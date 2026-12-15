@@ -153,7 +153,7 @@ class LardahCaptureTests(unittest.TestCase):
         p = self.p
         for phase in (3, 4, 5):
             with self.subTest(phase=phase):
-                p.setup('build_worm_release', o=Obj(phase=phase))
+                p.setup('build_worm_release', o=Obj(phase=phase, type=1))
                 fb, oreg = p.fb, p.frame['o']
                 start = next(i for i, op in enumerate(fb.ops) if op.op == 'Field'
                              and op.df['obj'].value == oreg
@@ -164,12 +164,12 @@ class LardahCaptureTests(unittest.TestCase):
                 self.assertEqual(reached, target_call if phase == 3 else 'a')
 
     def recovery(self, *, phase=3, current=0, mode=0, sync=None, path=True, point=True,
-                 replaced=False, held=False, fighting=False, moving=False, member=True):
+                 replaced=False, held=False, fighting=False, moving=False, member=True, kind=1):
         a = Obj(isFighting=fighting, isMoving=moving)
         step = Obj(mode=mode, sync=sync, to=Obj(x=31, y=57) if point else None)
         paths = {a: Obj(current=current, steps=[step])} if path else {}
-        order = Obj(phase=phase, priority=1, type=1, units=[a] if member else [],
-                    target=Obj(), unitPaths=paths)
+        order = Obj(phase=phase, priority=1, type=kind, units=[a] if member else [],
+                    target=Obj() if kind == 1 else None, unitPaths=paths)
         fac = Obj(aiController=Obj(aiOrders=Obj(orders=[order])))
         pending = {a: Obj(order) if replaced else order}
         p = self.p.setup('build_worm_release', fac=fac, my=[a], mlen=1, pending=pending)
@@ -183,8 +183,30 @@ class LardahCaptureTests(unittest.TestCase):
             self.assertEqual(p.run(start, {'end', 'resume_walk'}), 'end')
         return result
 
+    def test_worm_flee_keeps_a_resupply_and_moves_its_armies(self):
+        military, resupply = 1, 4
+        for kind, phase, stopped, resumed in ((resupply, 3, False, True), (resupply, 4, False, False),
+                                              (military, 3, True, False)):
+            with self.subTest(kind=kind, phase=phase):
+                a, b2 = Obj(), Obj()
+                order = Obj(type=kind, targetType=None, phase=phase, units=[a, b2])
+                p = self.p.setup('build_worm_flee', a=a, o=order, grp=None, resume=None, cancel='Cancel')
+                fb, oreg = p.fb, p.frame['o']
+                start = next(i for i, op in enumerate(fb.ops) if op.op == 'Field' and op.df['obj'].value == oreg
+                             and p.field_name(oreg, op.df['field'].value) == 'units')
+                p.handlers.update({fid: (lambda arr: list(arr)) for fid, n in p.names.items()
+                                   if n.endswith('ArrayObj.copy')})
+                p.handlers.update({fid: (lambda o_, why: None) for fid, n in p.names.items()
+                                   if n.endswith('AIOrder.stop')})
+                p.run(start, {'odone'})
+                self.assertEqual(any(n.endswith('AIOrder.stop') for n, _ in p.calls), stopped)
+                self.assertEqual(p.regs[p.frame['grp']], [a, b2])
+                self.assertIs(p.regs[p.frame['resume']], order if resumed else None)
+
     def test_only_the_original_idle_regroup_walk_resumes_once(self):
         self.assertEqual(self.recovery(), 'resume_walk')
+        self.assertEqual(self.recovery(kind=4), 'resume_walk')  # a kept Resupply resumes its Regroup walk too
+        self.assertEqual(self.recovery(kind=2), 'end')  # a Defense isn't kept: nothing to resume
         self.assertEqual(self.recovery(sync=False), 'resume_walk')
         for case in (dict(phase=4), dict(phase=5), dict(replaced=True), dict(member=False),
                      dict(current=-1), dict(current=1), dict(path=False), dict(point=False),

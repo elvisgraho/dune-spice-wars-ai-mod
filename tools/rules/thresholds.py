@@ -192,6 +192,8 @@ WFLEE_T = 3        # s: a worm-targeted army on sand is re-sent to rock at most 
 WORM_HOLD = 20     # s: an army sent off the sand isn't free for hunts / raids / strand (no relaunch onto the same sand)
 WORM_NEAR = 150    # an army moved off the sand waits there (out of vanilla's Resupply / mission picks) while a worm is
                    # this close, at most WORM_HOLD s; worm-flee moves the order's other armies on sand this close to it
+WORM_KEEP_RESUPPLY = True  # worm-flee keeps a Resupply order instead of cancelling it (docs/AI-REDESIGN.md step 5;
+                   # vanilla's fight retreat re-issued each cancelled one 0.2 s later). False: legacy cancel
 WORM_STEP = 20     # rock search: ring step ...
 WORM_R = 200       # ... up to this radius (none found: this far straight away from the worm)
 WORM_DETOUR = 30   # ... rings up to this much beyond the nearest land ring count when the army has a destination and

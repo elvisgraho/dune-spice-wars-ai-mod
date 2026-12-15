@@ -24,7 +24,7 @@ Our sieges (Military order on a structure), and any other Military order (hunt) 
 stray army on the way is): before Action the targeted army alone steps onto rock and stays in the order, held there while the
 worm is near (aimod_wormonly: vanilla's Regroup / Engage march call and our gather / stage / desert-step / spos skip it,
 strike.py strike_skip / common._skip_striking); in Action it leaves the order by removeUnit
-(its last army stays). Other orders (a lone-army Military order, raid walk, Resupply, Discovery, ...) are stopped and their armies on
+(its last army stays). A Resupply keeps its order (WORM_KEEP_RESUPPLY, its armies on sand move, a Regroup walk resumes). Other orders (a lone-army Military order, raid walk, Discovery, ...) are stopped and their armies on
 sand moved. Logs `wflee` per moved army (a, rock found, d to the point, w worm distance, ok). In a trap."""
 import math
 
@@ -193,6 +193,8 @@ def build_worm_flee(cx, helpers):
     # leaves it alone (removeUnit cancels nothing in Action while others stay), the last army stays and captures
     widx = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=widx, value=b.field(o, 'type'))
+    if WORM_KEEP_RESUPPLY:
+        fb.op('JEq', a=widx, b=b.const('i32', RESUPPLY), offset='wrsp')
     fb.op('JNotEq', a=widx, b=b.const('i32', MILITARY), offset='wstop')
     wtt = b.field(o, 'targetType')
     fb.op('JNull', reg=wtt, offset='wstop')
@@ -220,6 +222,15 @@ def build_worm_flee(cx, helpers):
     fb.op('JSLte', a=b.field(units, 'length'), b=one, offset='army')
     b.call('logic.ai.AIOrder.removeUnit', o, a)
     fb.op('JAlways', offset='odone')
+    if WORM_KEEP_RESUPPLY:
+        # a Resupply keeps its order (docs/AI-REDESIGN.md step 5): vanilla's fight retreat re-issues it every AIUnits
+        # tick, so a Cancel only churned (a Fremen pair to Damnun: 14 cancels in 26 s, match 2026-12-15). Its armies
+        # on sand step onto rock, the march skip holds them (strike.py, aimod_wormonly), the release resumes Regroup
+        fb.label('wrsp')
+        fb.op('Mov', dst=grp, src=b.call('hl.types.ArrayObj.copy', units))
+        fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='odone')
+        fb.op('Mov', dst=resume, src=o)
+        fb.op('JAlways', offset='odone')
     fb.label('wstop')
     fb.op('Mov', dst=grp, src=b.call('hl.types.ArrayObj.copy', units))
     b.call('logic.ai.AIOrder.stop', o, cancel)
@@ -346,7 +357,8 @@ def build_worm_flee(cx, helpers):
 
 def build_worm_release(cx, helpers):
     """aimod_wormrel(mil, dt), every WORM_T s: an army worm-flee moved (map `wfled`) whose hold is over
-    (aimod_wormonly false) can resume a walk in the original Regroup order once. Consume the pending order
+    (aimod_wormonly false) can resume a walk in the original Regroup order (Military on a structure, or a kept
+    Resupply: WORM_KEEP_RESUPPLY) once. Consume the pending order
     even if it ended or changed phase. Engage resumes order.action itself and its rally path is stale.
     Vanilla's Regroup re-commands an army only when it has no move target, a sync step only once
     every army syncs: after a Decoy Thumper's worm (2 min of flees) Fremen's 12 armies for Tuo-esek stood 160 from
@@ -384,11 +396,17 @@ def build_worm_release(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(a))
     _order_of(fb, b, cx, fac, a, o, 'a')
     fb.op('JNotEq', a=o, b=b.cast(saved, 'logic.ai.AIOrder'), offset='a')
-    fb.op('EnumIndex', dst=ix, value=b.field(o, 'type'))
-    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='a')
     fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='a')
+    tge = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=tge)
+    fb.op('EnumIndex', dst=ix, value=b.field(o, 'type'))
+    if WORM_KEEP_RESUPPLY:  # a kept Resupply resumes too (no siege target: tgt null)
+        fb.op('JEq', a=ix, b=b.const('i32', RESUPPLY), offset='rs_ok')
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='a')
     tg = b.cast(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure')
     fb.op('JNull', reg=tg, offset='a')
+    fb.op('Mov', dst=tge, src=tg)
+    fb.label('rs_ok')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='a')
     fb.op('JTrue', cond=b.call('ent.Unit.isMoving', a), offset='a')
     ups = b.field(o, 'unitPaths')
@@ -426,8 +444,6 @@ def build_worm_release(cx, helpers):
     fb.op('Field', dst=py, obj=to, field=y_i)
     fb.label('resume_walk')
     _move_to(fb, b, cx, a, px, py, fac, order=o, rejected='a')
-    tge = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=tge, src=tg)
     _log_ev(fb, b, cx, helpers, 'wrel', [('f', fb.get(fac, 'kind')), ('a', ae), ('tgt', tge)])
     fb.op('JAlways', offset='a')
     fb.label('end')
