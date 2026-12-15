@@ -53,7 +53,8 @@ FLIPS = {
 }
 
 
-def _ai_log(code):
+def _ai_log(code, wormtest=None):
+    """wormtest: the active scenario's `wormTest` (rules/wormtest.py); None emits no worm-test rule."""
     import json
     from pathlib import Path
     import inject
@@ -61,17 +62,21 @@ def _ai_log(code):
     micro_repeats = cfg.get('micro_repeats', False)
     if not isinstance(micro_repeats, bool):
         raise ValueError('ailog.json micro_repeats must be true or false')
-    return inject.apply(code, cfg.get('trace', []), cfg.get('trace_per_caller', []), micro_repeats=micro_repeats)
+    return inject.apply(code, cfg.get('trace', []), cfg.get('trace_per_caller', []), micro_repeats=micro_repeats,
+                        wormtest=wormtest)
 
 
-# Structural patches: id -> fn(code) -> report dict (must raise if anything isn't found)
+# Structural patches: id -> fn(code, wormtest) -> report dict (must raise if anything isn't found)
 STRUCTURAL = {
     'ai-log': _ai_log,
 }
 
 
-def apply(raw_path, patch_ids):
-    """Return (patched bytes, report). Raises unless every patch finds its expected original state."""
+def apply(raw_path, patch_ids, wormtest=None):
+    """Return (patched bytes, report). Raises unless every patch finds its expected original state.
+    wormtest (a scenario's `wormTest`) adds the worm-test rule to `ai-log`."""
+    if wormtest is not None and 'ai-log' not in patch_ids:
+        raise ValueError('wormTest needs the ai-log patch')
     code = load(raw_path)
     n_funcs = len(code.functions)
     report = {}
@@ -84,7 +89,7 @@ def apply(raw_path, patch_ids):
             slot.value = after
             report[pid] = 'flipped'
         else:
-            report[pid] = STRUCTURAL[pid](code)
+            report[pid] = STRUCTURAL[pid](code, wormtest)
     out = code.serialise()
     check = Bytecode.from_bytes(out)  # must re-parse
     for pid in patch_ids:

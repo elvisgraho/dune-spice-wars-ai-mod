@@ -23,12 +23,14 @@ Close the game before `testbed on/off`, `install` and `uninstall`.
 | `log --raw` | Raw AIMOD lines |
 | `log --score` | Per-faction scorecard of outcomes |
 | `log --around 12:30` | Timeline of every AI decision within ±60 s of game time 12:30 (`--window 30` to narrow, `--faction F` for one faction) |
+| `log <file> --worm-episodes` | Worm-test episodes (scenario `wormtest`): warning, order fate, release, cancels; exit 3 unless each kind is covered |
 | `launch` | Start the game via Steam |
+| `check-worm` | `testbed on --scenario wormtest`, a 10-minute match, then the worm-test episode report (TESTBED "Worm-test episodes") |
 | `match [min]` | Unattended match: launch, O, P, Tab, F10, run N real minutes (default 17), close the game (TESTBED "Unattended match") |
 | `verify` | Check game files match the pinned build (fails after a game update) |
 | `build` / `install` | Build / install the AI mod data pack only (release; testbed must be off) |
 | `uninstall` | Remove everything we installed |
-| `.venv\Scripts\python.exe tools\bcheck.py` | Offline lint of the appended functions; must report 0 issues before a match |
+| `.venv\Scripts\python.exe tools\bcheck.py` | Offline lint of the appended functions; must report 0 issues before a match (`--scenario wormtest`: with the scenario-gated rule) |
 | `.venv\Scripts\python.exe tools\bhash.py` | Hashes of both built boot files; equal before / after = a pure refactor |
 | `find <regex>…` | Search game function names (`--strings` for text). Several patterns = OR |
 | `dec <name or id>… [--asm]` | Decompile a game function (or raw disassembly) |

@@ -332,7 +332,7 @@ def tool_hash():
     return h.hexdigest()[:16]
 
 
-def build_boots(todo, patch_ids):
+def build_boots(todo, patch_ids, wormtest=None):
     import boot  # needs crashlink (.venv)
     if len(todo) > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -343,12 +343,13 @@ def build_boots(todo, patch_ids):
             print('Worker pool unavailable (access denied). Building boots sequentially.')
         else:
             with pool:
-                futs = {name: pool.submit(boot.apply, BACKUP / name, patch_ids) for name in todo}
+                futs = {name: pool.submit(boot.apply, BACKUP / name, patch_ids, wormtest) for name in todo}
                 return {name: f.result() for name, f in futs.items()}
-    return {name: boot.apply(BACKUP / name, patch_ids) for name in todo}
+    return {name: boot.apply(BACKUP / name, patch_ids, wormtest) for name in todo}
 
 
-def patch_boots(state, patch_ids):
+def patch_boots(state, patch_ids, wormtest=None):
+    """wormtest: the scenario's `wormTest` (rules/wormtest.py); a different value than the installed boots' re-patches."""
     BACKUP.mkdir(exist_ok=True)
     recs = state.setdefault('boot', {})
     todo = []
@@ -356,7 +357,8 @@ def patch_boots(state, patch_ids):
         path = GAME / name
         current = sha256(path)
         ours = name in recs and current == recs[name]['patched']
-        if ours and recs[name]['patches'] == patch_ids and recs[name].get('tool') == tool_hash():
+        if (ours and recs[name]['patches'] == patch_ids and recs[name].get('wormTest') == wormtest
+                and recs[name].get('tool') == tool_hash()):
             print(f'{name}: already patched')
             continue
         if ours:  # patch set or injector changed: start again from the verified original
@@ -368,12 +370,12 @@ def patch_boots(state, patch_ids):
             raise SystemExit(f'ERROR: {name} is not the baseline original; restore it (Steam > Verify files) first')
         todo.append(name)
     # Finish every requested build before replacing either installed boot.
-    results = build_boots(todo, patch_ids)
+    results = build_boots(todo, patch_ids, wormtest)
     for name in todo:
         out, report = results[name]
         path = GAME / name
         path.write_bytes(out)
-        recs[name] = {'patches': patch_ids, 'patched': sha256(path), 'tool': tool_hash()}
+        recs[name] = {'patches': patch_ids, 'patched': sha256(path), 'tool': tool_hash(), 'wormTest': wormtest}
         print(f'{name}: patched {report}')
 
 
@@ -435,7 +437,7 @@ def cmd_testbed(args):
         state['scenario'] = args.scenario
         sc = load_scenario(args.scenario)
         built = build(testbed=True, state=state)
-        patch_boots(state, TESTBED_BOOT_PATCHES)
+        patch_boots(state, TESTBED_BOOT_PATCHES, sc.get('wormTest'))
         save_state(state)
         set_prefs(state, sc)
         save_state(state)
@@ -585,6 +587,9 @@ def cmd_log(args):
         print(json.dumps(report, indent=2, allow_nan=False))
         finish()
         return
+    if args.worm_episodes:
+        worm_verdict(selected, finish)
+        return
     print(health_text)
     print(f'Source: {report["source"]["sha256"][:16]} | archive={provenance["status"]} | source map={crumbs is not None}')
     if provenance['issues'] or decode_errors:
@@ -616,9 +621,9 @@ def run_match(minutes):
         raise SystemExit(rc)
 
 
-def check_lardah(parser):
-    import logfeedback
-    cmd_testbed(parser.parse_args(['testbed', 'on', '--scenario', 'lardah']))
+def fresh_match(parser, scenario):
+    """Install the scenario, run a 10-minute Steam match and return the strict-checked rows of its one new log."""
+    cmd_testbed(parser.parse_args(['testbed', 'on', '--scenario', scenario]))
     log = GAME / 'game.log'
     previous = sha256(log) if log.exists() else None
     run_match(10)
@@ -627,7 +632,27 @@ def check_lardah(parser):
     rows, report = cmd_log(parser.parse_args(['log', '--strict']))
     if report.get('multiple_sessions') or not report['health'].startswith('HEALTH OK'):
         raise SystemExit('Expected one match with game health available.')
-    orders = logfeedback.lardah_exposure(rows)
+    return rows
+
+
+def worm_verdict(rows, finish=None):
+    """Print the worm-test episodes; after `finish` (strict checks), exit 3 unless every kind is covered."""
+    import logfeedback
+    report = logfeedback.worm_episodes(rows)
+    print(logfeedback.format_worm_episodes(report))
+    if finish:
+        finish()
+    if not report['covered']:
+        raise SystemExit(3)
+
+
+def check_worm(parser):
+    worm_verdict(fresh_match(parser, 'wormtest'))
+
+
+def check_lardah(parser):
+    import logfeedback
+    orders = logfeedback.lardah_exposure(fresh_match(parser, 'lardah'))
     if not orders:
         print('INCONCLUSIVE: no confirmed Harkonnen worm escape during Engage at Lardah.')
         raise SystemExit(3)
@@ -708,14 +733,19 @@ def main():
     lg.add_argument('--strict', action='store_true', help='exit 2 on malformed/incomplete data, integrity failures, or logged errors')
     view.add_argument('--score', action='store_true', help='per-faction scorecard: outcomes per task kind, economy')
     view.add_argument('--around', metavar='MM:SS', help='timeline of all decisions near a game time (e.g. a mark)')
+    view.add_argument('--worm-episodes', action='store_true',
+                      help='worm-test episodes (scenario wormtest); exit 3 unless each order kind is covered')
     lg.add_argument('--window', type=int, default=60, help='seconds either side for --around (default 60)')
     sub.add_parser('launch', help='start the game through Steam')
     sub.add_parser('check-lardah', help='install Lardah, run 10 minutes through Steam and check worm coverage')
+    sub.add_parser('check-worm', help='install wormtest, run 10 minutes through Steam and report worm-test episodes')
     m = sub.add_parser('match', help='unattended testbed match: launch, O P Tab F10, run N minutes, close')
     m.add_argument('minutes', nargs='?', type=float, default=17)
     a = p.parse_args()
     if a.cmd == 'check-lardah':
         return check_lardah(p)
+    if a.cmd == 'check-worm':
+        return check_worm(p)
     if a.cmd == 'match':
         return run_match(a.minutes)
     {'verify': lambda _: verify(), 'build': lambda _: build(False) or print('No AI data changes'),

@@ -17,11 +17,12 @@ class Obj(dict):
 
 
 class Probe:
-    def __init__(self):
+    def __init__(self, wormtest=None):
+        """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py."""
         self.frames = {}
         wanted = {'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                   'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
-                  '_observe_capture'}
+                  '_observe_capture', 'build_worm_test'}
 
         def capture(frame, event, arg):
             if event == 'return' and frame.f_code.co_name in wanted:
@@ -31,7 +32,7 @@ class Probe:
                               os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat'))
         sys.setprofile(capture)
         try:
-            boot._ai_log(self.code)
+            boot._ai_log(self.code, wormtest)
         finally:
             sys.setprofile(None)
         self.names = {f.findex.value: boot._name(self.code, f) for f in self.code.functions}
@@ -88,8 +89,12 @@ class Probe:
         if name.endswith('getDistTo'):
             return math.hypot(args[0].get('posx', 0)-args[1].get('posx', 0),
                               args[0].get('posy', 0)-args[1].get('posy', 0))
-        if name.endswith(('isDead', 'isTransported', 'isFighting', 'isMoving')):
+        if name.endswith(('isDead', 'isTransported', 'isFighting', 'isMoving', 'isWormTarget', 'canBeWormTarget')):
             return args[0].get(name.split('.')[-1], False)
+        if name.endswith('getCurrentWormActivity'):
+            return args[0].get('wormActivity', 1)
+        if name.endswith('hasAttribute'):
+            return args[1] in args[0].get('attributes', ())
         if name.endswith('AIOrder.getTarget'):
             return args[0].get('target')
         if name.endswith('String.__alloc__'):

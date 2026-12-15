@@ -38,7 +38,7 @@ def event(kind, time=0, **fields):
 class LardahTests(unittest.TestCase):
     def test_denied_pool_builds_both_boots_in_order(self):
         with patch('concurrent.futures.ProcessPoolExecutor', side_effect=PermissionError), \
-                patch('boot.apply', side_effect=lambda path, _: path.name) as build:
+                patch('boot.apply', side_effect=lambda path, *_: path.name) as build:
             results = mod.build_boots(mod.BOOTS, [])
             self.assertEqual(list(results.values()), list(mod.BOOTS))
             self.assertEqual(build.call_count, 2)

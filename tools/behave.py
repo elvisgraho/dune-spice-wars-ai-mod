@@ -39,6 +39,7 @@ from rules.memory import *  # noqa: F401,F403
 from rules.deploy import *  # noqa: F401,F403
 from rules.peace import *  # noqa: F401,F403
 from rules.worm import *  # noqa: F401,F403
+from rules.wormtest import build_worm_test
 from rules.desert import *  # noqa: F401,F403
 from rules.stage import *  # noqa: F401,F403
 from rules.gather import *  # noqa: F401,F403
@@ -319,7 +320,7 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, free)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.add(bkill)
-    tick = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, ttick, dmz, pguard, bkill, bkcamp, strat, hunt, leash, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, fpeace, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sweep])
+    tick = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), ttick, dmz, pguard, bkill, bkcamp, strat, hunt, leash, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, fpeace, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sweep])
     new_ids.update({bunker, drain, rsguard, leash, pcdump, ride, sdrop, dmz, pguard, sact, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spos,
                     memory, intel, ops, tick})
     report['strand'] = 1

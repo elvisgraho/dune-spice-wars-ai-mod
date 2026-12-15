@@ -2,6 +2,7 @@
 
 Usage: .venv\\Scripts\\python.exe tools\\bcheck.py  (from ai-mod; ~1 min, builds hlboot.dat in memory from backup/)
 Add --commands to list direct engine command sites in emitted functions, including diagnostic wrappers.
+Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`: rules/wormtest.py).
 
 - kinds: Mov / arithmetic / compares / call args and results / Ret / Field / SetField / constants with registers of
   different kinds (int, float, bool, pointer). A float result stored in a pointer register (a Python variable reused
@@ -132,7 +133,13 @@ def main():
     FB.TRACK_SRC = True
     code = boot.load(Path(__file__).resolve().parents[1] / 'backup' / 'hlboot.dat')
     n0 = len(code.functions)
-    boot._ai_log(code)
+    wormtest = None
+    if '--scenario' in sys.argv:
+        import json
+        name = sys.argv[sys.argv.index('--scenario') + 1]
+        scenario = Path(__file__).resolve().parents[1] / 'testbed' / 'scenarios' / f'{name}.json'
+        wormtest = json.loads(scenario.read_text(encoding='utf-8')).get('wormTest')
+    boot._ai_log(code, wormtest)
     if '--commands' in sys.argv:
         for site in command_sites(code, code.functions[n0:]):
             print('command', *site, sep='\t')

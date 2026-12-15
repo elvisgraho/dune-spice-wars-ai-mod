@@ -51,6 +51,7 @@ Top-level keys replace; later builds and `match` keep the selected variant until
 | `altar` | Altar capture-ownership reproduction, based on `raze` with map seed 5705907. Use `mod match 14`; verify claims against minor-raid defense. Combat timing can differ |
 | `late` | Late-game leader containment; L boost after `lateMinutes` real minutes, normally 6 |
 | `raze` | Short campaign test; boost after 1 real minute, larger armies and forced wars against the boosted leader. Use `mod match 20` to cover multiple attack windows; not an economy/expansion test |
+| `wormtest` | Lardah's setup plus `wormTest`: sandworms spawned beside AI armies on purpose. Use `mod check-worm` (see below) |
 
 Starting Hegemony resources are ignored by the game, so L grants the boost through `resAll` and `res`.
 `res` targets the faction currently in view (`game.me`), which follows Tab; do not assume a fixed leader.
@@ -59,6 +60,30 @@ Check `bthreat` to confirm the recipient. `charter DuneGovernor <faction>` can s
 After the boost, the macro and match script restore x4. If the L press misses, the script checks `bthreat` after
 90 seconds and retries, at most three presses, until a faction reaches 25k Hegemony.
 Both boot files are patched; which renderer the launcher selects remains unverified.
+
+### Worm-test episodes (`wormTest`)
+
+Natural matches rarely put a sandworm on an AI army in the order phase a worm check needs. A scenario key
+`"wormTest": {"every": s, "max": n, "orders": ["Regroup", "Engage", "Resupply"]}` builds `aimod_wormtest`
+(`tools/rules/wormtest.py`). The key reaches the boot build (`patch_boots` records it, so switching scenarios
+re-patches). Without the key, both boots stay byte-identical to a build without the rule.
+
+At most once per `every` game seconds and `max` times per match, the rule picks an AI army whose live order is the
+next kind: Military in Regroup, Military in Engage, or Resupply walking (phase Regroup). The army must pass the
+engine's `canBeWormTarget`, must not be marked by a worm yet, and must have no worm within `WORM_NEAR`. The rule
+spawns a non-instant worm (`State.spawnDebugWorm`) 45 away on worm-strikable sand and logs `wtest`
+{f, a, oid, ot, ph, x, y, k}.
+
+`mod check-worm` runs `testbed on --scenario wormtest`, a 10-minute match and the strict log checks. It then prints
+the episodes; `mod log FILE --worm-episodes` prints them for an existing log. Each row shows the army's first
+`wflee`/`wlet` within 25 s (and `weaten`), its order's fate within 60 s (kept, phase change, or end with its reason),
+the phases of `worm.build_worm_release` moves, `wrel`, and how many orders linked to the army ended Cancel. Linked
+orders are the spawn's order plus the orders on the army's worm moves. Exit 0 needs 3 warned episodes for each kind;
+otherwise the exit code is 3.
+
+It proves the flee and release logic on demand for each order kind. It does not prove behavior around natural worms:
+the spawned worm starts at a chosen distance. It also does not tell the worm-test spawn apart from another worm that
+arrives during the episode.
 
 ## Reading what the AI did
 

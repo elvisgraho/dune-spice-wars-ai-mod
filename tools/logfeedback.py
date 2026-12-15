@@ -93,6 +93,105 @@ def lardah_exposure(rows):
     return {oid: sorted(armies) for oid, armies in sorted(exposed.items())}
 
 
+WORM_TEST_KINDS = ('Regroup', 'Engage', 'Resupply')  # rules/wormtest.KINDS: what check-worm must cover
+WORM_TEST_MIN = 3     # warned episodes per kind for coverage
+WORM_WARN_S = 25      # s: a flee decision (wflee / wlet) or a death this soon after the spawn belongs to its episode
+WORM_EPISODE_S = 60   # s: order fate, release moves and cancellations are read this long (or until the next spawn there)
+WORM_RELEASE_SRC = 'worm.build_worm_release'
+
+
+def _army_id(row):
+    actor = row.get('a')
+    return actor['id'] if isinstance(actor, dict) and logdata.identity(actor.get('id')) else None
+
+
+def _worm_episode(spawn, later):
+    """One `wtest` spawn and the rows after it in its window: the army's warning, its order's fate, release moves
+    and the cancelled orders tied to the army (the flee's stop / vanilla re-issue churn)."""
+    at, army, oid = time_of(spawn), _army_id(spawn), spawn.get('oid')
+    own = [e for e in later if _army_id(e) == army]
+    warn = next((e for e in own if e.get('e') in ('wflee', 'wlet') and time_of(e) - at <= WORM_WARN_S), None)
+    eaten = next((e for e in own if e.get('e') == 'weaten' and time_of(e) - at <= WORM_WARN_S), None)
+    fate = ('kept', None)
+    for e in later:
+        if not logdata.identity(oid) or e.get('oid') != oid:
+            continue
+        if e.get('e') in ('end', 'stop'):
+            fate = ('end', e.get('why'))
+            break
+        if e.get('e') == 'phase' and e.get('to') != spawn.get('ph'):
+            fate = ('phase', e.get('to'))
+    worm_sends = [e for e in own if e.get('e') == 'dact' and str(e.get('src')).startswith('worm.')]
+    linked = {oid} | {e.get('oid') for e in worm_sends}
+    cancelled = {e['oid'] for e in later if e.get('e') in ('end', 'stop') and e.get('why') == 'Cancel'
+                 and logdata.identity(e.get('oid')) and e['oid'] in linked}
+    return {'session': spawn.get('_session', 1), 'game_s': at, 'faction': spawn.get('f'), 'army': army,
+            'unit': spawn['a'].get('k'), 'kind': spawn.get('k'), 'oid': oid, 'phase': spawn.get('ph'),
+            'warning': warn['e'] if warn else None, 'warning_s': time_of(warn) - at if warn else None,
+            'eaten_s': time_of(eaten) - at if eaten else None, 'fate': fate[0], 'fate_detail': fate[1],
+            'release_phases': [e.get('ph') for e in worm_sends if e.get('src') == WORM_RELEASE_SRC],
+            'released': sum(e.get('e') == 'wrel' for e in own), 'cancelled_orders': len(cancelled)}
+
+
+def worm_episodes(rows):
+    """Worm-test episodes (rules/wormtest.py `wtest`) per session, totals by order kind and the coverage verdict:
+    every WORM_TEST_KINDS kind needs WORM_TEST_MIN episodes whose army got a flee decision."""
+    sessions = defaultdict(list)
+    for row in rows:
+        if not row.get('_validation_errors') and row.get('_parse', 'full') == 'full' and time_of(row) is not None:
+            sessions[row.get('_session', 1)].append(row)
+    episodes = []
+    for _, events in sorted(sessions.items()):
+        for p, spawn in enumerate(events):
+            if spawn.get('e') != 'wtest' or _army_id(spawn) is None:
+                continue
+            at, later = time_of(spawn), []
+            for e in events[p + 1:]:
+                if time_of(e) - at > WORM_EPISODE_S or (e.get('e') == 'wtest' and _army_id(e) == _army_id(spawn)):
+                    break
+                later.append(e)
+            episodes.append(_worm_episode(spawn, later))
+    kinds = {kind: Counter() for kind in WORM_TEST_KINDS}
+    for ep in episodes:
+        c = kinds.setdefault(ep['kind'], Counter())
+        c['episodes'] += 1
+        c['warned'] += ep['warning'] is not None
+        c[ep['warning'] or 'no_warning'] += 1
+        c['eaten'] += ep['eaten_s'] is not None
+        c['end_cancel' if ep['fate_detail'] == 'Cancel' and ep['fate'] == 'end' else ep['fate']] += 1
+        c['release_moves'] += len(ep['release_phases'])
+        c['release_outside_regroup'] += sum(ph != 3 for ph in ep['release_phases'])
+        c['cancelled_orders'] += ep['cancelled_orders']
+        c['max_cancelled_orders'] = max(c['max_cancelled_orders'], ep['cancelled_orders'])
+    return {'episodes': episodes, 'kinds': {k: dict(c) for k, c in kinds.items()},
+            'covered': all(kinds[k]['warned'] >= WORM_TEST_MIN for k in WORM_TEST_KINDS)}
+
+
+def format_worm_episodes(report):
+    out = [f'# Worm test: {len(report["episodes"])} episodes (warning within {WORM_WARN_S} s; rest within {WORM_EPISODE_S} s)',
+           '  s time   faction    army                 kind      ph  warning       order        release  cancels']
+    for ep in report['episodes']:
+        warn = f'{ep["warning"]} +{ep["warning_s"]:.0f}s' if ep['warning'] else 'none'
+        if ep['eaten_s'] is not None:
+            warn += ' EATEN'
+        order = ep['fate'] if ep['fate'] == 'kept' else f'{ep["fate"]} {ep["fate_detail"]}'
+        rel = ','.join(str(ph) for ph in ep['release_phases']) or '-'
+        army = f'#{ep["army"]} {ep["unit"] or ""}'
+        out.append(f'  {ep["session"]} {clock(ep["game_s"])}  {ep["faction"]!s:10} {army:20} {ep["kind"]!s:9} '
+                   f'{ep["phase"]!s:3} {warn:13} {order:12} {rel:8} {ep["cancelled_orders"]}')
+    out.append('Totals (release phases: worm.build_worm_release moves; cancels: orders linked to the army ended Cancel)')
+    for kind, c in report['kinds'].items():
+        out.append(f'  {kind}: {c.get("episodes", 0)} episodes, warned {c.get("warned", 0)} (wflee {c.get("wflee", 0)}, '
+                   f'wlet {c.get("wlet", 0)}), eaten {c.get("eaten", 0)} | order kept {c.get("kept", 0)}, '
+                   f'phase change {c.get("phase", 0)}, end Cancel {c.get("end_cancel", 0)}, other end {c.get("end", 0)} | '
+                   f'release moves {c.get("release_moves", 0)} ({c.get("release_outside_regroup", 0)} outside Regroup) | '
+                   f'cancels {c.get("cancelled_orders", 0)} (max {c.get("max_cancelled_orders", 0)} per episode)')
+    warned = ', '.join(f'{k} {report["kinds"][k].get("warned", 0)}' for k in WORM_TEST_KINDS)
+    out.append(f'COVERED: warned episodes {warned}' if report['covered'] else
+               f'INCONCLUSIVE: warned episodes {warned}; need {WORM_TEST_MIN} per kind')
+    return '\n'.join(out)
+
+
 def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None):
     prepared = logdata.prepare(events)
     available = logdata.sessions(prepared)

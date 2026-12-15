@@ -816,8 +816,9 @@ def _short(name):
     return '.'.join(name.replace('logic.ai.', '').replace('$', '').split('.')[-2:])
 
 
-def apply(code, trace=(), trace_per_caller=(), micro_repeats=False):
-    """Inject EVENTS plus generic traces (function names). Returns {event: redirected call sites}."""
+def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=None):
+    """Inject EVENTS plus generic traces (function names). Returns {event: redirected call sites}.
+    wormtest: a scenario's `wormTest` for rules/wormtest.py (None: that rule is not built)."""
     cx = Ctx(code)
     helpers = {'log': build_log(cx), 'ent': build_ent(cx), 'str': build_str(cx), 'fac': build_fac(cx)}
     report = {}
@@ -859,6 +860,7 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False):
     import aware  # enemy army awareness scan (event `aw`)
     import behave  # behaviour on top of it: safe-heal + hunt (event `hunt`)
     helpers['log_ids'] = set(new_ids)  # the ai-log wrappers: rules/orders.py heal-dead tells them from rule functions
+    helpers['wormtest'] = wormtest
     try:
         rep, hunt = behave.install(cx, helpers, new_ids)
         report.update(rep)
