@@ -146,7 +146,9 @@ rules). Contract: docs/AI-REDESIGN.md "Live steering contract"; code: `tools/rul
 
 1. Build with `GOALS_READ = True` (`tools/rules/thresholds.py`), then `mod.cmd testbed on` with the game closed.
 2. Start a match. Within `GOAL_POLL_T` (5) game seconds of the first AI tick, `game.log` gets
-   `AIMOD {e : gsess, tok : ...}`: this match's token. A loaded save gets a new one.
+   `AIMOD {e : gsess, tok : ...}`: this match's token. A loaded save gets a new one. `gsess` comes before the P
+   macro: a goal for the player's faction (Harkonnen in `wormtest`) written then is `rejected faction` (not an AI
+   yet), and the game reads the file again only when it changes. Write goals after P.
 3. Pick a target id: entity `id` values in the log (`mod.cmd log --raw`, any `tgt` or `a` object of a village).
 4. While the match runs, from `ai-mod`:
    - `mod.cmd goal set Harkonnen 1304 --priority high --expires 1200 [--match TOKEN]`. `--expires` is the game

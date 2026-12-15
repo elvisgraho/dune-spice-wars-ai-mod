@@ -92,11 +92,70 @@
     "rows": "Fremen 2799 (g 674.8, fled 11 s before), Fremen 2727 and 2779 together (g 699.7), Harkonnen 2045 (1321.3), Harkonnen 9476 (1347.3), Harkonnen 20043 and 26595 together (1691.6; 20043 last fled 307 s before); one row without an owner (g 395.7)",
     "in_lever_episode": 0
    }
+  },
+  {
+   "archive": "work/logs/20261215-190627-2a745c85-7420e30b5f.log",
+   "source_sha256": "7420e30b5f4ac48e32cad83dfab6948e3974362efe7a20729da69721e7a194ba",
+   "source_commit": "0bb7a74",
+   "purpose": "step 6 comparison: WORM_ESC_USE (WESC_GAIN 20) and RSG_PER_ORDER live, GOALS_READ with a 6-step goal script (C:/ct/w/goal/live.json, started at gsess)",
+   "health": "HEALTH OK, 59,245 events, one session, 0 trap rows",
+   "verdict": "exit 0 COVERED: warned episodes Regroup 12, Engage 12, Resupply 12",
+   "episodes": {
+    "total": 36,
+    "match_end_g": 2314,
+    "eaten_in_episode": 0
+   },
+   "step6_use": "the evaluator's point went out for 63 of 325 flees (`wesc` use true, logged gain 20-103), the flee's own for 262. `wesc` scores are logged truncated to integers (common._log_ev), so 5 rows with a logged gain of exactly 20 were below WESC_GAIN",
+   "worm_deaths": {
+    "weaten": 3,
+    "owned": 3,
+    "rows": "Smugglers 2544 (g 275.5, last flee kept its own point, gain 10), Smugglers 2430 (502.1, gain 11), Fremen 2677 (1007.0: 4 flees in 13 s, the 2nd and 3rd to the evaluator's point, each undone by strike's ArmyFight re-send within 1 s)",
+    "in_lever_episode": 0,
+    "multi_army_bites": 0,
+    "comparison": "deaths per flee 3/325 vs 6/259 and 8/296 in the two matches before, multi-army bites 0 vs 1 and 2. 17 deaths over the three matches: one-sided binomial p 0.08, so consistent with step 6 helping, not proof"
+   },
+   "step4_rsg_per_order": "7 rsguard stops for 255 Resupply orders (0.027 per order) vs 70 / 287 (0.24) and 52 / 261 (0.20) in the two matches before; the remaining stops walked away from a real best (Fremen 20277: best 5, then 108)",
+   "step7_dstop_by_src": {
+    "disc_abort": 25,
+    "rally": 21,
+    "drain": 18,
+    "release removeUnit": 7,
+    "rsguard": 7,
+    "hunt": 4,
+    "no src": 1
+   },
+   "competing_writers": "within 5 s after a worm-flee Move (332): vanilla (no src) Move 45, ArmyFight 19, ArmySiege 1; strike ArmyFight 9; bkcamp ArmyFight 5; hunt Move 2; worm release Move 1. Vanilla rows carry no caller yet",
+   "goals": {
+    "gsess": "g 0.08 (t 33.2 real s after launch)",
+    "acks": [
+     "Harkonnen rev 1 rejected faction (g 10.2)",
+     "Harkonnen rev 2 accepted (g 458.2)",
+     "Fremen rev 1 accepted, Harkonnen rev 2 duplicate (g 575.2)",
+     "Atreides rev 1 accepted, Fremen rev 1 duplicate (g 687.1)",
+     "Harkonnen rev 3 (expiresGameS 10) rejected expires, Atreides rev 1 duplicate (g 809.2)",
+     "Harkonnen rev 4 clear accepted (g 926.1)"
+    ],
+    "timing": "relative to their scheduled write offsets, the five later acks lie within 0.95 real s of each other (one poll at x4 is 1.25 s), about 4.6 s earlier than rev 1's: rev 1 was read at x1 speed before the P macro. The script logs no write times, so the absolute write-to-ack delay is not measured",
+    "not_covered": "oversized file (gfile size), pause, save / load (new gsess), absolute write-to-ack delay"
+   },
+   "root_causes": [
+    {
+     "finding": "Fremen 2677 (no order) was eaten at g 1007.0 after 4 worm flees in 13 s; after each flee Move, strike.build_strike sent it at Atreides A_Demo 15890 near (735, 630) again, and it drifted west across the sand (x 851, 846, 791, 764)",
+     "cause": "strike pass 1 re-sends a striking army knocked off its target (ArmyFight) and its end stops the army; neither asks a worm hold, while strike's join loops and the vanilla march skip ask aimod_wormonly",
+     "fix": "STRIKE_WORM_HOLD: both writes skip an army aimod_wormonly holds (probe test_strike; removing either gate fails its test; switch off byte-identical). Not yet live"
+    },
+    {
+     "finding": "the first goal set (Harkonnen, written at gsess) was rejected `faction` at g 10.2",
+     "cause": "Harkonnen is the player's faction: isAI false from Player.__constructor__ until the P macro's `ai true` at g 12.98; the file did not change, so the reader did not read it again",
+     "fix": "none: the contract rejects a goal for a non-AI faction. TESTBED says to start a goal script after P"
+    }
+   ]
   }
  ],
  "limits": [
   "the lever's debug worms keep roaming after their episode, so later natural-looking deaths may come from them",
   "the shadow cannot show outcomes of the point it did not choose; step 6 enforcement needs its own comparison match",
-  "command_conflict warnings (Move and ArmyFight within 0.5 s, vanilla micro, Atreides and Fremen) are the open INPUT-SPAM-TODO item, not a worm or campaign effect"
+  "command_conflict warnings (Move and ArmyFight within 0.5 s, vanilla micro, Atreides and Fremen) are the open INPUT-SPAM-TODO item, not a worm or campaign effect",
+  "three wormtest matches with 17 worm deaths cannot separate step 6 from match-to-match worm variance (p 0.08); the worm count and exposure differ per match"
  ]
 }

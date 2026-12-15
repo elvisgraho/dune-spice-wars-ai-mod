@@ -17,7 +17,8 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   match the Smugglers muster and `rsguard` walked 9 armies back and forth at Hay-ur, 63 stops in 206 s. The 18:16
   rerun had 8 Smugglers `rsguard` stops. Its Harkonnen and Fremen stops (26, 12) came from `rsguard` judging a new
   Resupply order by the previous order's best distance; `RSG_PER_ORDER` starts the best over per order (probe
-  `test_rsguard`, not yet live). Campaign members stay listed in vanilla Smugglers Patrols (`capconflict`, 125 rows,
+  `test_rsguard`). Live in the 19:56 `wormtest` match: 7 stops for 255 Resupply orders, 0.027 per order against
+  0.24 and 0.20 in the two matches before. Campaign members stay listed in vanilla Smugglers Patrols (`capconflict`, 125 rows,
   13 armies); the Patrols never commanded them, so ownership enforcement there is not needed yet.
 - Step 5 (interruption) first slice is in source behind `WORM_KEEP_RESUPPLY`. Vanilla's fight retreat
   (`AIUnits.unitMicroManagement`) re-issues `Resupply(1,1)` every AIUnits tick, and our worm flee cancelled it later
@@ -38,13 +39,25 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   faction, whatever its order. `WORM_ESC_USE` lets the evaluator decide: the Move goes to its best point when that
   scores WESC_GAIN 20 above the flee's own (one ring of walk; 119 of the 259 rows gained that much). Probes cover the
   gain boundary, a point on the next ring, an army with no order and a throw inside the evaluator (the flee's own
-  point goes out); an independent review found no blocker. On for the next `wormtest` match; not yet seen live.
+  point goes out); an independent review found no blocker. Live in the 19:56 `wormtest` match (COVERED: warned
+  Regroup 12, Engage 12, Resupply 12, none eaten in an episode, no game exceptions), the evaluator's point went out
+  for 63 of 325 flees. Worm deaths fell to 3 and no bite took two armies (6 and 8 deaths, 1 and 2 shared bites in
+  the two matches before). With 17 deaths over three matches that is p 0.08, consistent with step 6 but not proof.
+  None of the 3 deaths followed an evaluator point as the last move. Fremen 2677 was sent back onto the sand by
+  `strike`'s re-send after each of 4 flees; `STRIKE_WORM_HOLD` now keeps a strike's re-send and stop off an army a
+  worm flee holds (probe `test_strike`, not yet live). Vanilla commands (no `src`) also re-command fleeing armies
+  within 5 s (45 Moves, 19 ArmyFights there); their callers aren't traced yet. `wesc` scores are logged truncated to
+  integers, so a logged gain of 20 can sit on either side of WESC_GAIN ([evidence](validation/worm-test.json)).
 - Step 9 (goals) first slice: the read-only file transport is in source behind `GOALS_READ`, on for the live check: the
   game polls `ai-mod/work/goals.json` every 5 game s, validates each update and logs `gack` / `gsess` / `gfile`; no
   AI decision reads it. `mod.cmd goal set|clear|play` writes the file (TESTBED "Goal transport"). Probes pass on
   both boots; with the switch off both boots are byte-identical. Review 2026-12-15: wrong-typed fields end in a
   `gack` rejection (tested), `--expires` is documented as absolute game time, and the parser's message can reach a
-  `trap` row only with TRAP_LOG on (one file character). Next: a live set / replace / clear check.
+  `trap` row only with TRAP_LOG on (one file character). Live in the 19:56 `wormtest` match: `gsess` at g 0.08;
+  a replace, two other factions' sets, an expired set (`rejected expires`) and a clear were acknowledged, and each
+  rewrite logged the previous faction's goal once as `duplicate`. The first set (Harkonnen, written at `gsess`) was
+  `rejected faction`: Harkonnen is the player's faction, AI only after the P macro at g 13. Relative to their write
+  offsets the five later acks lie within 0.95 real s of each other, about one poll at x4.
 - Base-kill campaigns reach attack windows, coordinate members, and cast Defense Breaches. A main base has not
   been razed in validation; the best recorded result left Arrakeen at 86% HP. Increasing sustained base damage
   remains the priority.
@@ -168,11 +181,14 @@ trigger a case before changing it; the historical pass criteria are in the archi
 - [ ] [AI redesign](docs/AI-REDESIGN.md) step 4. Review the capture comparison in a live match, cover remaining
   competing writers and verify handover before enabling owner enforcement. Coordinated escapes and live goal
   steering remain pending.
-- [ ] Goal transport live check (TESTBED "Goal transport"): in one testbed match, `gsess` appears; a `goal set`
-  is acknowledged `accepted` within 5 game s; a replace (new revision) and a `clear` follow; a rewrite for another
-  faction gives one `duplicate`; an oversized file logs `gfile size`; no `trap` and no stall at the poll. Also
-  pause (no polls), save/load (a new `gsess`; old revisions accepted again) and the delay from write to `gack`.
+- [ ] Goal transport, the rest of the live check (TESTBED "Goal transport"; set, replace, clear, `duplicate` and
+  `expires` passed on 2026-12-15): an oversized file logs `gfile size`; pause (no polls); save/load (a new `gsess`;
+  old revisions accepted again); the absolute delay from write to `gack` (log write times in the play script).
   Then let the director consume accepted goals (AI-REDESIGN step 9).
+- [ ] `STRIKE_WORM_HOLD` live: no `strike` ArmyFight within 5 s after a worm-flee Move of the same army
+  (`wormtest`; 9 in the 19:56 match).
+- [ ] Trace the vanilla callers that re-command fleeing armies (dact rows without `src`: 45 Moves, 19 ArmyFights
+  within 5 s of a flee Move in the 19:56 match), then gate them at their hooks (AI-REDESIGN step 5).
 - [ ] Refactor, remaining review steps (each needs one raze match, they change emitted layout): the three target
   pickers as one scan (the field picker's double walk merged); the raze loop as classify-then-dispatch; micro.py one
   wrapper per site; `build_retreat` (heal/retreat.py) as stage emitters; strike / route / opsbrain cleanups; then per-go
