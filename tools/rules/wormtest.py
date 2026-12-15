@@ -4,7 +4,8 @@ in the phase a worm check needs, so `mod check-worm` could not observe the flee,
 Built only when the active scenario has `wormTest` {"every": s, "max": n, "orders": [kind, ...]} (mod.cmd_testbed ->
 boot.apply -> inject.apply -> helpers['wormtest']); without it nothing is emitted and both boots stay byte-identical.
 Every WTEST_T s per faction, at most once per `every` game seconds over all factions and `max` times per match (map
-`wtest`: the State -> {t, n, k}): try the configured kinds in turn, starting after the last one served. The first army
+`wtest`: the State -> {t, n, k}): try the configured kinds in turn, starting after the last one served; for the first
+WTEST_GRACE s past `every` only the kind whose turn it is (else the kind found first won). The first army
 of this faction whose live order (common._order_of) matches the kind, that the engine could mark
 (`Unit.canBeWormTarget`: on sand, worm activity, no Zone_NoSandworm, no sietch nearby), that no worm marks yet and that
 has no worm within WORM_NEAR gets `State.spawnDebugWorm` WTEST_R away on worm-strikable sand (the first of WTEST_DIRS
@@ -21,6 +22,8 @@ KINDS = {'Regroup': (MILITARY, REGROUP), 'Engage': (MILITARY, ENGAGE), 'Resupply
 WTEST_T = 1      # s: candidate scan per faction while the spawn gate is open
 WTEST_R = 45     # spawn distance: inside the worm's detect radius (80), beyond its attack distance (40)
 WTEST_DIRS = 8   # spawn directions tried around the army
+WTEST_GRACE = 40  # game s: the kind whose turn it is waits this long past `every` before the next kinds are tried (match
+                  # 2026-12-15 16:30: whichever kind stood on sand first won, Regroup got 2 of 14 episodes)
 
 
 def parse_config(raw):
@@ -78,6 +81,11 @@ def build_worm_test(cx, helpers, new_ids):
     my, mlen = _my_armies(fb, b, fac, 'end')
     worms = b.field(st, 'worms')
     kn = b.const('i32', len(kinds))
+    lim = fb.reg(cx.t('i32'))  # kinds tried this pass: the turn's kind alone within the grace window
+    fb.op('Mov', dst=lim, src=kn)
+    fb.op('JSGte', a=q, b=b.const('f64', every + WTEST_GRACE), offset='lim')
+    fb.op('Mov', dst=lim, src=b.const('i32', 1))
+    fb.label('lim')
     j, cur, i, w, ix = (fb.reg(cx.t('i32')) for _ in range(5))
     want_t, want_ph = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     kname = fb.reg(cx.t('String'))
@@ -92,7 +100,7 @@ def build_worm_test(cx, helpers, new_ids):
     # kinds in turn from k: cur = (k + j) mod len(kinds)
     fb.op('Mov', dst=j, src=zi)
     b.loop_head('kind')
-    fb.op('JSGte', a=j, b=kn, offset='end')
+    fb.op('JSGte', a=j, b=lim, offset='end')
     fb.op('Add', dst=cur, a=k, b=j)
     fb.op('Incr', dst=j)
     fb.op('JSLt', a=cur, b=kn, offset='pick')

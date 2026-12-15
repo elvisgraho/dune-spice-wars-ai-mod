@@ -14,7 +14,7 @@ import logfeedback
 import mod
 from campaign_probe import Obj, Probe
 from rules.common import WORM_NEAR
-from rules.wormtest import KINDS, WTEST_R, build_worm_test, parse_config
+from rules.wormtest import KINDS, WTEST_GRACE, WTEST_R, build_worm_test, parse_config
 
 CONFIG = {'every': 40, 'max': 3, 'orders': ['Regroup', 'Engage', 'Resupply']}
 
@@ -78,12 +78,20 @@ class WormTestRuleTests(unittest.TestCase):
     def test_kinds_rotate_and_fall_back_to_one_that_has_an_army(self):
         engage, regroup = army(100, 200), army(500, 600)
         orders = [order(7, 'Engage', engage), order(9, 'Regroup', regroup)]
-        for t in (100.5, 140.5, 180.5):
+        for t in (100.5, 140.5, 180.5, 140.5 + CONFIG['every'] + WTEST_GRACE):
             self.tick([engage, regroup], orders, t)
-        # Regroup, then Engage, then Resupply has no army: Regroup again
+        # Regroup, then Engage, then Resupply has no army: it waits out the grace, then Regroup again
         self.assertEqual([log['k'] for log in self.p.logs], ['Regroup', 'Engage', 'Regroup'])
         self.assertEqual([log['a'] for log in self.p.logs], [regroup, engage, regroup])
-        self.assertEqual(dict(self.record()), {'t': 180.5, 'n': 3, 'k': 1})
+        self.assertEqual(dict(self.record()), {'t': 220.5, 'n': 3, 'k': 1})
+
+    def test_the_turns_kind_is_served_when_it_appears_within_the_grace(self):
+        regroup, engage = army(100, 200), army(500, 600)
+        self.tick([regroup], [order(9, 'Regroup', regroup)], 100.5)
+        self.tick([regroup], [order(9, 'Regroup', regroup)], 140.5)  # Engage's turn: no Engage army, Regroup waits
+        self.assertEqual(len(self.spawns), 1)
+        self.tick([regroup, engage], [order(9, 'Regroup', regroup), order(7, 'Engage', engage)], 170.5)
+        self.assertEqual([log['k'] for log in self.p.logs], ['Regroup', 'Engage'])
 
     def test_spacing_and_match_cap_gate_the_spawn(self):
         a = army(100, 200)

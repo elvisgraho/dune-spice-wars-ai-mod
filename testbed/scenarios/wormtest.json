@@ -125,7 +125,7 @@
   "lateMinutes": 1,
   "wormTest": {
     "every": 40,
-    "max": 14,
+    "max": 36,
     "orders": [
       "Regroup",
       "Engage",

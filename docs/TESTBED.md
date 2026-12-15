@@ -69,7 +69,10 @@ Natural matches rarely put a sandworm on an AI army in the order phase a worm ch
 re-patches). Without the key, both boots stay byte-identical to a build without the rule.
 
 At most once per `every` game seconds and `max` times per match, the rule picks an AI army whose live order is the
-next kind: Military in Regroup, Military in Engage, or Resupply walking (phase Regroup). The army must pass the
+next kind: Military in Regroup, Military in Engage, or Resupply walking (phase Regroup). For the first 40 game seconds
+(WTEST_GRACE) past `every`, only the kind whose turn it is counts; after that the next kinds are tried as well.
+Without this, whichever kind first had an army on sand won, and Regroup got 2 of 14 episodes (match 2026-12-15 16:30).
+The `wormtest` scenario allows 36 episodes: its first 14 were spent by log time 241 of 658. The army must pass the
 engine's `canBeWormTarget`, must not be marked by a worm yet, and must have no worm within `WORM_NEAR`. The rule
 spawns a non-instant worm (`State.spawnDebugWorm`) 45 away on worm-strikable sand and logs `wtest`
 {f, a, oid, ot, ph, x, y, k}.
