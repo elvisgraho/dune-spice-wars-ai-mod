@@ -32,7 +32,7 @@ own by WESC_GAIN."""
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to
+from rules.commands import _move_to, _order_change
 
 
 def _no_worm_zone(fb, b, cx, z, yes):
@@ -408,7 +408,7 @@ def build_worm_flee(cx, helpers):
     fb.label('nostg')
     fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='odone')
     fb.op('JSLte', a=b.field(units, 'length'), b=one, offset='army')
-    b.call('logic.ai.AIOrder.removeUnit', o, a)
+    _order_change(fb, b, cx, o, 'removeUnit', a)
     fb.op('JAlways', offset='odone')
     if WORM_KEEP_RESUPPLY:
         # a Resupply keeps its order (docs/AI-REDESIGN.md step 5): vanilla's fight retreat re-issues it every AIUnits
@@ -421,7 +421,7 @@ def build_worm_flee(cx, helpers):
         fb.op('JAlways', offset='odone')
     fb.label('wstop')
     fb.op('Mov', dst=grp, src=b.call('hl.types.ArrayObj.copy', units))
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     fb.label('odone')
     fb.op('JFalse', cond=hast, offset='hd_k')
     fb.op('Bool', dst=hasd, value=True)  # the siege target is the destination

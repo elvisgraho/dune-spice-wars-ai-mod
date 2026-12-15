@@ -1,6 +1,7 @@
 """Lardah: a fighting capture keeps its claims; worm recovery never resumes stale rally paths."""
 import unittest
 from campaign_probe import Obj, Probe
+from rules.thresholds import ACTION, MILITARY, T_STRUCT
 
 
 class LardahCaptureTests(unittest.TestCase):
@@ -226,10 +227,31 @@ class LardahCaptureTests(unittest.TestCase):
                                    if n.endswith('ArrayObj.copy')})
                 p.handlers.update({fid: (lambda o_, why: None) for fid, n in p.names.items()
                                    if n.endswith('AIOrder.stop')})
+                p.logs.clear()
                 p.run(start, {'odone'})
                 self.assertEqual(any(n.endswith('AIOrder.stop') for n, _ in p.calls), stopped)
+                # the stop is attributed (step 7: every rule's order change goes through commands._order_change)
+                self.assertEqual([(e.get('k'), e.get('src')) for e in p.logs if e.get('e') == 'dstop'],
+                                 [('stop', 'worm.build_worm_flee')] if stopped else [])
                 self.assertEqual(p.regs[p.frame['grp']], [a, b2])
                 self.assertIs(p.regs[p.frame['resume']], order if resumed else None)
+
+    def test_worm_flee_takes_one_army_out_of_a_siege_in_action(self):
+        a, b2 = Obj(), Obj()
+        order = Obj(type=MILITARY, targetType=T_STRUCT, phase=ACTION, units=[a, b2], target=Obj(posx=0, posy=0))
+        p = self.p.setup('build_worm_flee', a=a, o=order, grp=None, resume=None, cancel='Cancel', one=1)
+        fb, oreg = p.fb, p.frame['o']
+        start = next(i for i, op in enumerate(fb.ops) if op.op == 'Field' and op.df['obj'].value == oreg
+                     and p.field_name(oreg, op.df['field'].value) == 'units')
+        removed = []
+        p.handlers.update({fid: (lambda o_, army: removed.append(army)) for fid, n in p.names.items()
+                           if n.endswith('AIOrder.removeUnit')})
+        p.logs.clear()
+        p.run(start, {'odone'})
+        self.assertEqual(removed, [a])  # the siege goes on with the rest
+        self.assertFalse(any(n.endswith('AIOrder.stop') for n, _ in p.calls))
+        self.assertEqual([(e.get('k'), e.get('src')) for e in p.logs if e.get('e') == 'dstop'],
+                         [('removeUnit', 'worm.build_worm_flee')])
 
     def test_only_the_original_idle_regroup_walk_resumes_once(self):
         self.assertEqual(self.recovery(), 'resume_walk')

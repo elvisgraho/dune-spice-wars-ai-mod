@@ -26,10 +26,14 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   sand, and the release resumes a Regroup walk. Probes pass on both boots. Live (`wormtest` 18:16, COVERED: warned
   Regroup 8, Engage 9, Resupply 13, none eaten in an episode): worm flee kept every Resupply (the ones that ended were
   vanilla removeUnits), and all 17 release moves ran in Regroup ([evidence](validation/worm-test.json)). Patrol,
-  Defense and lone Military orders still cancel, through direct calls the log can't attribute yet.
+  Defense and lone Military orders still cancel; worm flee's stops and removals now log `dstop` too (step 7).
 - Step 7 (command migration) first slice: every rule's order stop and army removal goes through
-  `commands._order_change`, which logs `dstop` with the rule as `src`. Only worm flee is left; it moves in step 6.
-  Not yet seen in a live match.
+  `commands._order_change`, which logs `dstop` with the rule as `src`. Seen live in the 19:56 match (83 rows: disc
+  abort 25, rally 21, drain 18, release 7, rsguard 7, hunt 4, one with no src). Worm flee, the last direct caller,
+  moved too: its stop logs `worm.build_worm_flee` and so does the one army it takes out of a siege in Action
+  (`test_lardah_capture`; putting back either direct call fails its test). `bcheck --commands` now finds
+  `AIOrder.stop` / `removeUnit` outside the funnel only in orders.py's wrappers of vanilla calls (take-keep,
+  heal-dead). Not yet seen live.
 - Step 6 (coordinated escape) shadow is in source behind `WORM_ESC_SHADOW`. Worm flee logs `wesc` with its own
   escape point beside the best-scoring land point of its ring search, which penalizes points near another army of
   the same order. The flee still decides. In the first `wormtest` match 163 of 259 rows differed. Three Atreides
