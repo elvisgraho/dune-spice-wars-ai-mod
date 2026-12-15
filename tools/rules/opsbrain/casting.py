@@ -6,6 +6,7 @@ responses, combat and siege support. Detailed conditions: docs/AI-POLICY.md.
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.commands import _move_to
+from rules.tasks import _release_owner
 from rules.opsbrain.slots import _cell_drop, _bk_drop_slot, _cell_slot
 
 RULE_LOG_GROUP = 'opsbrain'  # stable dact source; independent of this module's physical filename
@@ -363,6 +364,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.label('ex_go')
     _throttle(fb, b, cx, 'exnm', exa, EXN_MOVE_T, 'exa')
     fb.label('ex_mv')
+    # an extraction is a safety exit: the army leaves its capture explicitly (`ownrel` why extract)
+    _release_owner(fb, b, cx, helpers, exa, 'extract', b.const('f64', P_HEAL))
     _move_to(fb, b, cx, exa, exx, exy, fac)
     fb.op('Incr', dst=exn_n)
     fb.op('JAlways', offset='exa')
@@ -623,6 +626,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('Mov', dst=xe, src=x)
     fb.op('JNotEq', a=b.call('ent.Entity.get_zone', xe), b=z, offset='x_a')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', xe, vze), b=b.const('f64', EXTRACT_R - 6), offset='x_a')
+    # an extraction is a safety exit: the army leaves its capture explicitly (`ownrel` why extract)
+    _release_owner(fb, b, cx, helpers, x, 'extract', b.const('f64', P_HEAL))
     _move_to(fb, b, cx, x, vx, vy, fac)
     fb.op('JAlways', offset='x_a')
     fb.label('x_mv')
@@ -1022,6 +1027,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('Mov', dst=xxe, src=xx)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', xxe, xve), b=b.const('f64', 3 * EXTRACT_R), offset='f_xa')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', xxe, xve), b=b.const('f64', EXTRACT_R - 6), offset='f_xa')
+    # an extraction is a safety exit: the army leaves its capture explicitly (`ownrel` why extract)
+    _release_owner(fb, b, cx, helpers, xx, 'extract', b.const('f64', P_HEAL))
     _move_to(fb, b, cx, xx, xvx, xvy, fac)
     fb.op('JAlways', offset='f_xa')
     fb.label('f_xn')

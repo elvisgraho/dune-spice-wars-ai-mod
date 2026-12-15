@@ -130,6 +130,16 @@ A lower goal starts only when every higher one is satisfied or impossible; a run
 
 Every army belongs to at most one task: our orders claim their armies by kind (main-base Defense 100, contest 80, capture in Action 70, rally gather 65, Defense 60, siege / raid walking 50, chase 40, Resupply 30, Patrol / Discovery 10); claims lapse after CLAIM_TTL 8 s unless refreshed. Vanilla's siege picks (30: any order's armies above Resupply stay), Defense picks (65: a rallying army is still a defender; main base 100) and world-event picks (10), and our free-army test (40: hunts, raids, strand), skip armies held above what they ask (`claimx`). A live rally claim also keeps the army out of vanilla's Resupply and, next to the rally's D, out of its Defense picks (`common._rallying`; replaced the `rallied` map, as claims replaced `keepord`). Not claims by design: `rlock` (a cooldown after a fight retreat, not an owner) and `take-keep` (a share limit on a capture before Action).
 
+**Mission ownership (docs/AI-REDESIGN.md step 4, `OWNER_TIE`).** A campaign capture owns its members (map `bccap` army → village, written with the claim). A tie keeps an owned claim: a Defense pick (65) no longer takes a capture member (Harkonnen's Defense 30376 took Lardah member 2080 while the campaign kept sending it ArmySiege, 8 sends in 20 s). The campaign renews its own members and asks strictly for any other army: an army a vanilla order holds at 65 stays there. Ownership ends explicitly, logged as `ownrel` (f, a, mission, why, prio). The reason (`why`) is one of these:
+- `claim`: a higher ask took the army, or any ask after the owner's claim lapsed.
+- `order`: the refresher took the army for an order above 65, or after the claim lapsed.
+- `reassign`: the campaign's own staging or assault claim moved the army.
+- `retreat`: vanilla's fight retreat put the army in its Resupply.
+- `heal`: vanilla's Resupply took a dying army (life < LIFE_CRIT).
+- `extract`: a Smugglers extraction moved the army.
+
+A safety exit wins, and the release stops the muster from sending the army back. Vanilla's ordinary Resupply pick leaves a live owned member alone (`stay` why capture). Worm flee does not release: an interruption never transfers ownership.
+
 ### Force size
 
 - **Hunts:** nearest free armies until HUNT_TO × their side (prey + `aimod_react` + enemy cover) / terrain (KILL restricted); past HUNT_CAP 2 × prey group + 1 armies stop once enter holds. Armies alone fill goal and gate (cover counts in the evaluation only: the prey doesn't stay under our guns). Contests take armies until HUNT_TO however many (all in reach if short). The force must still have enter × their side (KILL restricted), else no hunt; a contest goes short of that but not below DEF_HOPE_IN × their side (the defense's hopeless measure: rally / Defense own it); the candidate test and the `objective` abort apply the same floor.

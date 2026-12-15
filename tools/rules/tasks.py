@@ -39,8 +39,24 @@ def build_held(cx):
     return fb.build()
 
 
-def build_claim(cx):
-    """aimod_claim(a, prio) -> bool (see module doc)."""
+def _release_owner(fb, b, cx, helpers, a, why, prio):
+    """End army a's mission ownership explicitly (docs/AI-REDESIGN.md step 4: a preemption or a reassignment releases
+    the previous owner): remove map `bccap` a, log `ownrel` (f, a, mission, why, prio = the claim replacing it).
+    Nothing when a has no owner. The log has its own trap: the claim that called this already stands."""
+    u = _uid('own')
+    owners = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
+    mission = _map_val(fb, b, cx, owners, a, u, typ='ent.Entity')
+    b.call('haxe.ds.ObjectMap.remove', owners, fb.dyn(a))
+    g = fb.try_()
+    _log_ev(fb, b, cx, helpers, 'ownrel', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
+                                           ('mission', mission), ('why', why), ('prio', prio)])
+    fb.end_try(g)
+    fb.label(u)
+
+
+def build_claim(cx, helpers):
+    """aimod_claim(a, prio) -> bool (see module doc). Taking a claim ends a mission's ownership of the army
+    (`_release_owner` why claim): only a higher ask, or anyone after the owner's claim lapsed, gets here."""
     fb = FB(cx, [cx.t('ent.Army'), cx.t('f64')], cx.t('bool'))
     b = B(fb)
     r = fb.reg(cx.t('bool'))
@@ -54,6 +70,7 @@ def build_claim(cx):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkp'), fb.dyn(0), fb.dyn(1))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkt'), fb.dyn(0), fb.dyn(t))
     fb.op('Bool', dst=r, value=True)
+    _release_owner(fb, b, cx, helpers, 0, 'claim', 1)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=r)
@@ -257,6 +274,7 @@ def build_tasks_tick(cx, helpers):
     fb.label('uset')
     b.call('haxe.ds.ObjectMap.set', tkp, fb.dyn(a), fb.dyn(pr))
     b.call('haxe.ds.ObjectMap.set', tkt, fb.dyn(a), fb.dyn(t))
+    _release_owner(fb, b, cx, helpers, a, 'order', pr)  # an order above the owner's claim (or after its lapse) took it
     fb.op('JAlways', offset='u')
     fb.label('end')
     fb.end_try(guard)

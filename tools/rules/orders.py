@@ -27,6 +27,7 @@ another faction, and the order still has a live unit -> no cancel (vanilla's Act
 its idle armies and a new besieger starts), for at most BKEEP_T s per episode (map `bkeep`: first skip; `bkeepz`: last skip, a gap > BKEEP_GAP starts a new
 episode), then vanilla's cancel. Logs `bkeep` (f, tgt, n units, ph) once per order per 10 s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.tasks import _release_owner
 
 MILITARY_T = 1     # AIOrderType Military
 KEEP_MIN = 4       # order-keep: only orders of at least this many armies ...
@@ -520,6 +521,20 @@ def build_empty_resupply(cx, helpers, new_ids):
     fb.op('JAlways', offset='end')
     fb.label('call')
     fb.op('CallN', dst=res, fun=sites[0].df['fun'].value, args=list(range(len(at.args))))
+    # the retreat is a safety decision: a capture member in it leaves its capture explicitly (docs/AI-REDESIGN.md step
+    # 4: `ownrel` why retreat), so the muster stops sending it back into the lost fight
+    fb.op('JNull', reg=res, offset='end')
+    rg = fb.try_()
+    fb.op('Mov', dst=i, src=b.field(3, 'length'))
+    b.loop_head('ro')
+    fb.op('JSLte', a=i, b=zi, offset='ro_d')
+    fb.op('Sub', dst=i, a=i, b=one)
+    ra = b.cast(b.call('hl.types.ArrayObj.getDyn', 3, i), 'ent.Army')
+    fb.op('JNull', reg=ra, offset='ro')
+    _release_owner(fb, b, cx, helpers, ra, 'retreat', b.const('f64', P_HEAL))
+    fb.op('JAlways', offset='ro')
+    fb.label('ro_d')
+    fb.end_try(rg)
     fb.label('end')
     fb.op('Ret', ret=res)
     w = fb.build()

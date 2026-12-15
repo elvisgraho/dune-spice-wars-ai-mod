@@ -173,7 +173,7 @@ def _install(cx, helpers, new_ids):
     discabort = build_disc_abort(cx, helpers, pw, threat_far, terrain)
     sqr = build_sqr(cx)  # rules/sqlaw.py: square-law ratio vs a village's militia
     new_ids.add(sqr)
-    helpers['claim'], helpers['held'] = build_claim(cx), build_held(cx)  # rules/tasks.py: task claims
+    helpers['claim'], helpers['held'] = build_claim(cx, helpers), build_held(cx)  # rules/tasks.py: task claims
     new_ids.update({helpers['claim'], helpers['held']})
     helpers['trip'] = build_trip(cx)  # rules/travel.py: supply distance, deep desert at its real drain
     new_ids.add(helpers['trip'])

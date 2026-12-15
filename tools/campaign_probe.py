@@ -39,6 +39,7 @@ class Probe:
         self.map_ids = {n: i for n, (code, i) in common.GLOBALS.items() if code is self.code}
         self.calls = []
         self.handlers = {}
+        self.logs = []  # AIMOD events the emitted code logged (helpers['log']), shared with `claim`'s child
 
     def setup(self, section, **values):
         self.frame = self.frames[section]
@@ -120,7 +121,12 @@ class Probe:
         for key in ('pw', 'free'):
             if fid == self.frame.get(key):
                 return args[0].get('power', 100000) if key == 'pw' else args[0].get('free', True)
-        if fid == self.frame.get('helpers', {}).get('claim'):
+        helpers = self.frame.get('helpers', {})
+        if fid == helpers.get('log'):
+            return self.logs.append(args[0])
+        if fid == helpers.get('ent'):
+            return args[0]
+        if fid == helpers.get('claim'):
             return args[0].get('claim_ok', True)
         if name.endswith('sqrt'):
             return math.sqrt(args[0])
@@ -165,6 +171,14 @@ class Probe:
                 r[d['dst']] = len(obj) if field == 'length' else obj.get(field)
             elif name == 'DynGet':
                 r[d['dst']] = r[d['obj']].get(self.code.strings.value[d['field']])
+            elif name == 'ToInt':
+                r[d['dst']] = int(r[d['src']])
+            elif name == 'New':
+                r[d['dst']] = Obj()
+            elif name == 'DynSet':
+                r[d['obj']][self.code.strings.value[d['field']]] = r[d['src']]
+            elif name == 'SetField':
+                r[d['obj']][self.field_name(d['obj'], d['field'])] = r[d['src']]
             elif name == 'Incr':
                 r[d['dst']] += 1
             elif name in ('Add', 'Sub', 'Mul', 'SDiv'):

@@ -1,6 +1,7 @@
 """Army selection: protect healing and retreating armies, and reinforce local defenses."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
+from rules.tasks import _release_owner
 
 
 def build_flee_stamp(cx, helpers, new_ids):
@@ -625,6 +626,23 @@ def no_regen_heal(cx, helpers, new_ids):
                                           ('src', 'resupply')])
     fb.op('JAlways', offset='l')
     fb.label('nwh')
+    # a capture member (rules/tasks.py owner map, docs/AI-REDESIGN.md step 4) stays with its owning capture: the
+    # muster stops renewing a low one away from the village (its refill gate), so a live owned claim is one it keeps.
+    # Only a dying one (< LIFE_CRIT) goes, and its capture releases it first (`ownrel` why heal). Logs `stay` why capture
+    _claimed(fb, b, cx, a, b.const('f64', P_RALLY), b.field(_state(fb, b, cx), 'time'), 'cp_own', 'cp_go')
+    fb.label('cp_own')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a)),
+          offset='cp_go')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='cp_stay')
+    _release_owner(fb, b, cx, helpers, a, 'heal', b.const('f64', P_HEAL))
+    fb.op('JAlways', offset='cp_go')
+    fb.label('cp_stay')
+    b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+    _throttle(fb, b, cx, 'stay', a, 30, 'l')
+    _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
+                                         ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'capture')])
+    fb.op('JAlways', offset='l')
+    fb.label('cp_go')
     # a direct-raze army (rules/bkill.py map `bcdk`: sent by the base-kill campaign within DR_HOLD_T s) stays in the
     # attack: vanilla resupplies any idle army below AI_UnitSupply_LowValue / AI_UnitLife_LowValue 0.9, and an
     # orderless raze army is idle whenever it isn't shooting (match 53: Fremen's 13 and Smugglers' 10 at Arrakeen left

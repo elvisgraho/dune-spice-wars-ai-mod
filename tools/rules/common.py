@@ -651,7 +651,9 @@ def _fc_sides(fb, b, cx, fac, ours, theirs, missing):
 
 
 def _claimed(fb, b, cx, a, prio, t, held, free):
-    """Jump to `held` if army a holds a live claim above register prio at time t, else to `free`."""
+    """Jump to `held` if army a holds a live claim above register prio at time t, or an equal one owned by a mission
+    (OWNER_TIE, map bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
+    from rules import bkstate as bks  # bkstate imports this module
     u = _uid('cl')
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
     fb.op('JNull', reg=pv, offset=free)
@@ -663,6 +665,10 @@ def _claimed(fb, b, cx, a, prio, t, held, free):
     fb.op('Sub', dst=ct, a=t, b=ct)
     fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=free)
     fb.op('JSGt', a=cp, b=prio, offset=held)
+    if OWNER_TIE:
+        fb.op('JNotEq', a=cp, b=prio, offset=free)
+        owner = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a))
+        fb.op('JNotNull', reg=owner, offset=held)
     fb.op('JAlways', offset=free)
     return cp
 

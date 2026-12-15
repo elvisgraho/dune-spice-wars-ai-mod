@@ -6,10 +6,16 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 
 ## Status
 
-- [AI redesign](docs/AI-REDESIGN.md) on Steam build 26892463. Recovery, campaign renewal and shared
-  command handling are implemented in source. The capture ownership comparison is diagnostic only.
-  The installed boots are vanilla after the Steam update. The older testbed state and pack do not
-  establish that these changes are active. [Offline evidence](validation/lardah-capture.json).
+- [AI redesign](docs/AI-REDESIGN.md) on Steam build 26892463. Steps 1-3 (recovery, campaign renewal, shared
+  command handling) ran live on 2026-12-15. `check-lardah` exit 3 (inconclusive): Harkonnen took Lardah at 608.6
+  through the campaign with no vanilla siege order, so the Engage-escape check cannot fire. That match exposed a
+  step 4 double command and the step 5 Resupply churn. [Evidence](validation/lardah-capture.json).
+- Step 4 (mission ownership) is enforced in source behind `OWNER_TIE`. A capture owns its members, and a tie
+  keeps the owner. Safety exits (retreat, dying heal, extraction) release the member explicitly with `ownrel`.
+  Probes pass on both boots. Not yet verified in a live match.
+- Step 5 cause: vanilla's fight retreat (`AIUnits.unitMicroManagement`) re-issues `Resupply(1,1)` every AIUnits
+  tick, and our worm flee cancels it later in the same frame (14 cancels in 26 s for one Fremen pair). The fix keeps
+  the order and holds only the endangered army. The deliberate worm trigger (scenario `wormtest`) measures it.
 - Base-kill campaigns reach attack windows, coordinate members, and cast Defense Breaches. A main base has not
   been razed in validation; the best recorded result left Arrakeen at 86% HP. Increasing sustained base damage
   remains the priority.

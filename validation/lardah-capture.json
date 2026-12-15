@@ -88,8 +88,14 @@
     "module": "tools/test_lardah_capture.py",
     "scope": "Offline probes of emitted instructions with fixture engine calls. The original two failures were reproduced on build 26131664 before editing.",
     "builds": {
-      "26131664": {"hlboot.dat": 8, "hlbootdx.dat": 8},
-      "26892463": {"hlboot.dat": 8, "hlbootdx.dat": 8}
+      "26131664": {
+        "hlboot.dat": 8,
+        "hlbootdx.dat": 8
+      },
+      "26892463": {
+        "hlboot.dat": 8,
+        "hlbootdx.dat": 8
+      }
     },
     "counts": "passing tests per boot",
     "command_extraction_only": {
@@ -105,7 +111,10 @@
       "tool": "103c6ae7564a5169",
       "hash_seed": 0,
       "effective_database_sha256": "1cc3fec674018e45e84104f8ca4fa48e446da38e23c99d17ce78207b688e7b9f",
-      "patches": ["admin-always-on", "ai-log"],
+      "patches": [
+        "admin-always-on",
+        "ai-log"
+      ],
       "patched_and_reparsed_sha256": {
         "hlboot.dat": "01ba0d69cca5854b3708fa76e81d887d1e7574c73e2c17236c5c679486fe49b0",
         "hlbootdx.dat": "e832df0883264b79a49249e117cbabd98ddc198ed198d1e73460e9cd172643b5"
@@ -114,7 +123,10 @@
       "full_suite_passed": 71,
       "direct_engine_call_sites_including_wrappers": 79,
       "shared_command_sites": 40,
-      "legacy_reader_replay": {"events": 61707, "invalid": 0},
+      "legacy_reader_replay": {
+        "events": 61707,
+        "invalid": 0
+      },
       "isolated_testbed": {
         "scope": "Copies of installed files, serial build after worker pool permission denial",
         "both_patched_hashes_matched": true,
@@ -125,7 +137,31 @@
       }
     }
   },
-  "verification_match": null,
+  "verification_match": {
+    "date": "2026-12-15",
+    "command": "mod.cmd check-lardah",
+    "archive": "work/logs/20261215-150837-28537596-51d700f313.log",
+    "exit": 3,
+    "result": "INCONCLUSIVE: no Harkonnen worm escape during Engage at Lardah; log health OK",
+    "harkonnen_ownership_game_s": 608.6,
+    "capture_path": "campaign footgo 560.8, footann 586.6 Success; no vanilla Military order on Lardah",
+    "capconflict_rows": 0,
+    "worm_release_rows": 0,
+    "why_inconclusive": "The exposure check needs a vanilla ArmySiege order in Engage on Lardah; the campaign now captures without one, so a natural match cannot reach it. A deliberate worm trigger (testbed scenario wormtest) replaces it.",
+    "defects_found": [
+      {
+        "kind": "double command (step 4)",
+        "evidence": "Harkonnen Defense order 30376 (created 582.99, ended Cancel 634.03) took capture member 2080 on the 65/65 claim tie; the campaign sent 2080 ArmySiege Lardah 8 times 588.45-603.56",
+        "fix": "mission ownership: tie keeps an owned claim (OWNER_TIE), strict campaign ask, explicit ownrel"
+      },
+      {
+        "kind": "worm flee churn (step 5)",
+        "evidence": "54 fled orders all ended Cancel (47 Resupply(1,1), 4 Patrol, 2 Defense, 1 Military); vanilla re-issued the Resupply 0.21-0.22 s later; Fremen 21333/17424 to Damnun: 14 cancels in 26 s",
+        "root_cause": "vanilla fight retreat AIUnits.unitMicroManagement builds Resupply(1,1) every AIUnits tick (0.5 s game) from warzone.getFactionUnits, outside the checkUnits whold filter; our flee cancels it later in the same frame",
+        "fix": "pending: keep the order, hold only the endangered army (strike_skip already gates its march)"
+      }
+    ]
+  },
   "limits": [
     "The village eventually was captured; the observed defect is the avoidable command and ownership loop.",
     "The fixed seed reproduces geography, not identical combat timing."

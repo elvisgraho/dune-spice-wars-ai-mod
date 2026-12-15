@@ -11,6 +11,7 @@ class LardahCaptureTests(unittest.TestCase):
     def setUp(self):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}
         self.p.handlers = {}
+        self.p.logs.clear()
 
     def test_fighting_capture_army_refreshes_ownership(self):
         a, target = Obj(posx=100, posy=0, isFighting=True, free=False), Obj(posx=100, posy=0)
@@ -19,6 +20,7 @@ class LardahCaptureTests(unittest.TestCase):
                          orders=[], att=False, fac=Obj(), zero=0)
         p.maps[p.map_ids['tkp']][a] = 65
         p.maps[p.map_ids['tkt']][a] = 99
+        p.maps[p.map_ids['bccap']][a] = target
         for now in (100, 105, 110, 115):
             p.regs[p.frame['t']] = now
             p.handlers[p.frame['helpers']['claim']] = lambda army, rank: p.claim(army, rank, now)
@@ -33,6 +35,35 @@ class LardahCaptureTests(unittest.TestCase):
         p.run(p.fb.labels['mu'] - 1, {'mud'})
         self.assertEqual(owned[a], 115)
         self.assertTrue(p.claim(a, 50, 124))
+
+    def test_a_tie_keeps_the_owning_capture_and_only_a_higher_ask_or_a_lapse_releases_it(self):
+        a, village = Obj(owner=Obj(kind=1)), Obj()
+        logs = self.p.logs
+        tkp, tkt, owners = (self.p.maps[self.p.map_ids[k]] for k in ('tkp', 'tkt', 'bccap'))
+        for ask, now, taken in ((65, 101, False), (60, 101, False), (100, 101, True), (65, 109, True)):
+            with self.subTest(ask=ask, now=now):
+                tkp[a], tkt[a], owners[a] = 65, 100, village
+                logs.clear()
+                self.assertEqual(self.p.claim(a, ask, now), taken)
+                self.assertEqual(tkp[a], ask if taken else 65)
+                self.assertEqual(a in owners, not taken)
+                self.assertEqual([(d['e'], d['why'], d['mission']) for d in logs],
+                                 [('ownrel', 'claim', village)] if taken else [])
+        tkp[a], tkt[a] = 65, 100
+        owners.pop(a, None)
+        self.assertTrue(self.p.claim(a, 65, 101))  # an unowned tie still yields: a Defense takes a rallying army
+
+    def test_muster_does_not_take_an_army_a_vanilla_order_holds_at_its_priority(self):
+        a = Obj(free=False)
+        owned = {a: 99}
+        p = self.p.setup('_emit_muster', my=[a], mlen=1, ffv=Obj(), bcmc=owned, t=100,
+                         orders=[], att=False, fac=Obj(), zero=0)
+        p.maps[p.map_ids['tkp']][a] = 65  # the refresher's Defense claim: same value as the muster's own
+        p.maps[p.map_ids['tkt']][a] = 99
+        p.handlers[p.frame['helpers']['claim']] = lambda *_: self.fail('the muster must not ask')
+        p.run(p.fb.labels['mu'] - 1, {'mud'})
+        self.assertEqual(owned[a], 99)
+        self.assertNotIn(a, p.maps[p.map_ids['bccap']])
 
     def test_combat_cannot_recruit_a_fighter_or_revive_a_lost_claim(self):
         for stamp, priority, distance in ((None, 65, 0), (89, 65, 0), (99, 100, 0), (99, 65, 400)):
