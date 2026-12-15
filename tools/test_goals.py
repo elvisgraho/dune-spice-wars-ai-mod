@@ -236,6 +236,33 @@ class GoalTransportTests(unittest.TestCase):
             self.tick(100.0)
             self.assertEqual([a['status'] for a in self.acks()], ['accepted'])
 
+    def test_wrong_typed_fields_are_rejected_with_an_ack(self):
+        # review 2026-12-15: a wrong JSON type must end in a `gack`, not in a silent trap
+        goal = {'kind': 'capture', 'targetId': 1304, 'priority': 'high'}
+        cases = {
+            'op': update(1, op=3),
+            'match': update(1, match=7),
+            'version': update(1, v='1'),
+            'expires': update(1, expiresGameS='900'),
+            'goal': update(1, goal=[1304]),
+            'kind': update(1, goal={**goal, 'kind': 5}),
+            'priority': update(1, goal={**goal, 'priority': 2}),
+            'target': update(1, goal={**goal, 'targetId': '1304'}),
+            'revision': update('3'),
+        }
+        for why, u in cases.items():
+            with self.subTest(why):
+                self.setUp()
+                self.write(u)
+                self.tick(100.0)
+                self.assertEqual([(a['status'], a['why']) for a in self.acks()], [('rejected', why)])
+        for why, raw in (('faction', update(1, faction=5)), ('shape', 5), ('shape', 'set')):
+            with self.subTest(why, raw=raw):
+                self.setUp()
+                self.write(raw)
+                self.tick(100.0)
+                self.assertEqual([(a['f'], a['status'], a['why']) for a in self.acks()], [(None, 'rejected', why)])
+
     def test_factions_that_cannot_take_a_goal(self):
         self.write(update(1, faction='Atreides'), update(1, faction='Smugglers'))
         self.tick(100.0)

@@ -149,7 +149,8 @@ rules). Contract: docs/AI-REDESIGN.md "Live steering contract"; code: `tools/rul
    `AIMOD {e : gsess, tok : ...}`: this match's token. A loaded save gets a new one.
 3. Pick a target id: entity `id` values in the log (`mod.cmd log --raw`, any `tgt` or `a` object of a village).
 4. While the match runs, from `ai-mod`:
-   - `mod.cmd goal set Harkonnen 1304 --priority high --expires 1200 [--match TOKEN]`
+   - `mod.cmd goal set Harkonnen 1304 --priority high --expires 1200 [--match TOKEN]`. `--expires` is the game
+     time the goal lapses at, not a duration; leave it out for a goal that lasts the match.
    - `mod.cmd goal clear Harkonnen`
    - `mod.cmd goal play script.json`, where the script is `[{"at_real_s": 0, "update": {...}}, ...]`, written at
      those real-time offsets. A script update is sent as given (plus `v` and the next revision unless it has one),

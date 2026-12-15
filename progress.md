@@ -33,9 +33,9 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 - Step 9 (goals) first slice: the read-only file transport is in source behind `GOALS_READ` (off). With it on, the
   game polls `ai-mod/work/goals.json` every 5 game s, validates each update and logs `gack` / `gsess` / `gfile`; no
   AI decision reads it. `mod.cmd goal set|clear|play` writes the file (TESTBED "Goal transport"). Probes pass on
-  both boots; with the switch off both boots are byte-identical. Before turning it on (review 2026-12-15): reject
-  wrong-typed string fields with a `gack` instead of a silent trap, keep parser text out of `trap` logs, and make
-  `--expires` relative. Then a live set / replace / clear check.
+  both boots; with the switch off both boots are byte-identical. Review 2026-12-15: wrong-typed fields end in a
+  `gack` rejection (tested), `--expires` is documented as absolute game time, and the parser's message can reach a
+  `trap` row only with TRAP_LOG on (one file character). Next: a live set / replace / clear check.
 - Base-kill campaigns reach attack windows, coordinate members, and cast Defense Breaches. A main base has not
   been razed in validation; the best recorded result left Arrakeen at 86% HP. Increasing sustained base damage
   remains the priority.

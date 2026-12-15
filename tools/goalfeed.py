@@ -2,6 +2,7 @@
 
 Usage (from ai-mod; or .venv\\Scripts\\python.exe tools\\goalfeed.py ...):
   mod.cmd goal set FACTION TARGET_ID [--priority normal|high] [--expires GAME_S] [--match TOKEN]
+    --expires is the game time (State.time) the goal lapses at, not a duration: 300 mid-match is already past
   mod.cmd goal clear FACTION [--match TOKEN]
   mod.cmd goal play SCRIPT.json   a list of {"at_real_s": s, "update": {...}}, each written s real seconds after start
 
@@ -117,7 +118,8 @@ def main(argv=None, work=WORK):
     s.add_argument('faction')
     s.add_argument('target_id', type=int)
     s.add_argument('--priority', choices=PRIORITIES, default='normal')
-    s.add_argument('--expires', type=int, default=EXPIRES, help=f'game s (default {EXPIRES})')
+    s.add_argument('--expires', type=int, default=EXPIRES,
+                   help=f'absolute game time in s, not a duration (default {EXPIRES}: never within a match)')
     s.add_argument('--match', help='the gsess token of the running match')
     c = sub.add_parser('clear', help="drop FACTION's goal")
     c.add_argument('faction')
