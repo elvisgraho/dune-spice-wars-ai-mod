@@ -495,7 +495,7 @@ def build_pguard(cx, helpers, fpow, defend, pw):
     fb.op('EnumIndex', dst=ri, value=rr)
     fb.label('rlog')
     _log_ev(fb, b, cx, helpers, 'pguard', [('f', fb.get(fac, 'kind')), ('act', 'war'), ('vs', fb.get(e, 'kind')),
-                                           ('s', ve), ('r', ri), ('M', mp), ('E', ep), ('m', ml), ('e', el)])
+                                           ('s', ve), ('r', ri), ('M', mp), ('E', ep), ('m', ml), ('el', el)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)
