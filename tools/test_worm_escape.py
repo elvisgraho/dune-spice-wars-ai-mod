@@ -25,6 +25,7 @@ def resupply(oid, *units):
 class FleeRun:
     """Emits build_worm_flee once with `switches` patched and runs it over a fixture map."""
     switches = {'WORM_ESC_SHADOW': True}
+    probes = {}
 
     @classmethod
     def setUpClass(cls):
@@ -32,6 +33,11 @@ class FleeRun:
             for name, value in cls.switches.items():
                 stack.enter_context(patch.object(worm, name, value))
             cls.p = Probe()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p = None
+        cls.probes.clear()
 
     def flee(self, armies, orders, skip_shadow=False):
         """One worm-flee pass from the function start. Returns ({army: its wesc log}, [(army, x, y) of each Move],
@@ -130,8 +136,6 @@ class WormEscapeEnforceTests(FleeRun, unittest.TestCase):
     """WORM_ESC_USE: the evaluator decides the Move's point. No destination: the flee takes the first land point of the
     first ring, the east rock for armies at x = 0; the west rock, 20 off, is the evaluator's alternative."""
     switches = {'WORM_ESC_SHADOW': True, 'WORM_ESC_USE': True}
-
-    probes = {}
 
     def gain(self, value):
         """The flee emitted with WESC_GAIN = value (a threshold is baked into the bytecode): `flee` runs on it."""
