@@ -622,8 +622,15 @@ def run_match(minutes):
 
 
 def fresh_match(parser, scenario):
-    """Install the scenario, run a 10-minute Steam match and return the strict-checked rows of its one new log."""
+    """Install the scenario, run a 10-minute Steam match and return the strict-checked rows of its one new log. The
+    match starts without goals: an earlier session's goal file moves to goals.previous.json (every revision in it is
+    new to a new match, so its first poll applied the last match's goals: wormtest 2026-12-15 20:18)."""
+    from goalspec import GAME_PATH
     cmd_testbed(parser.parse_args(['testbed', 'on', '--scenario', scenario]))
+    goals = GAME / GAME_PATH
+    if goals.exists():
+        goals.replace(goals.with_name('goals.previous.json'))
+        print(f'Moved {GAME_PATH} to goals.previous.json: a check match starts without goals.')
     log = GAME / 'game.log'
     previous = sha256(log) if log.exists() else None
     run_match(10)

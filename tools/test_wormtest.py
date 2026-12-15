@@ -289,6 +289,23 @@ class WormTestGateTests(unittest.TestCase):
                 mod.main()
             self.assertEqual(exc.exception.code, 3)
 
+    def test_a_check_match_starts_without_the_last_matchs_goals(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mod, 'GAME', Path(tmp)),                 patch.object(sys, 'argv', ['mod', 'check-worm']), patch.object(mod, 'cmd_testbed'),                 patch.object(mod, 'run_match') as run,                 patch.object(mod, 'cmd_log', return_value=(logdata.prepare(covering_events()), {'health': 'HEALTH OK'})),                 contextlib.redirect_stdout(Console()):
+            goals = Path(tmp) / 'ai-mod' / 'work' / 'goals.json'
+            goals.parent.mkdir(parents=True)
+            goals.write_text('{"updates": ["last match"]}', encoding='utf-8')
+            seen = []
+
+            def match(_):
+                seen.append(goals.exists())
+                (Path(tmp) / 'game.log').write_text('match')
+
+            run.side_effect = match
+            mod.main()
+            self.assertEqual(seen, [False])
+            self.assertEqual(goals.with_name('goals.previous.json').read_text(encoding='utf-8'),
+                             '{"updates": ["last match"]}')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -160,8 +160,10 @@ rules). Contract: docs/AI-REDESIGN.md "Live steering contract"; code: `tools/rul
 5. Read the acknowledgments: `mod.cmd log --raw --event gack` (or search `game.log` for `gack`).
 
 `work/goals.json` is `{"updates": [...]}` with the latest update of each faction; `work/goals.state.json` counts
-revisions per faction. Both outlive the match: pass `--match` or delete `work/goals.json` before the next match,
-or an old update may be accepted in the new one.
+revisions per faction. Both outlive the match, so an old update is accepted at the next match's first poll unless
+its updates are pinned with `--match` (the 20:18 `wormtest` match took the 19:56 match's goals at g 0.1).
+`check-worm` and `check-lardah` move a leftover `work/goals.json` to `goals.previous.json` before launch; for a
+match started by hand, delete it.
 
 Events:
 
@@ -175,9 +177,10 @@ Events:
   `json` (doesn't parse), `format` (not `{"updates": [...]}`). Logged once per file version.
 
 The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
-later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.25 s real time at x4).
-Unverified until a live run: the path resolving from the game, polling across pause and load, and the worst-case
-latency.
+later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per
+real s of a `wormtest` match). Live (2026-12-15): the path resolves from the game, and each ack came 0.0-0.7 real s
+after its write, measured to +-1 s (`gsess`'s token pins the log clock to whole wall seconds). Unverified: polling
+across pause and load.
 
 ## Measuring
 
