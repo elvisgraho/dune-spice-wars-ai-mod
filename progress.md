@@ -35,12 +35,17 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 
 ## Next match checks
 
-First run the Lardah regression with Steam running, the game closed and the **D4X** game directory
-writable. The isolated install, second install and uninstall passed on copies of build 26892463.
-Live verification is still pending. From D4X run `.\ai-mod\mod.cmd check-lardah`. This installs
-the testbed, runs a 10-minute Steam match in the foreground, closes it and checks a fresh log.
-Exit 3 means no confirmed Harkonnen escape during Engage at Lardah. Exit 0 confirms coverage only.
-The testbed remains installed. Run `.\ai-mod\mod.cmd testbed off` before online play.
+Run with Steam running and the game closed. Both checks install the testbed, run a 10-minute Steam match in the
+foreground, close it and check the fresh log. The testbed remains installed. Run `.\ai-mod\mod.cmd testbed off`
+before online play.
+
+- `.\ai-mod\mod.cmd check-worm` (scenario `wormtest`) spawns worms beside AI armies in Military Regroup, Military
+  Engage and Resupply. Pass (exit 0): 3 warned episodes per kind. Then read the rows: a Resupply is kept (no Cancel
+  churn), release moves only in Regroup, no army eaten while its order holds it on sand. Also read `ownrel`, `stay`
+  (why capture) and `dstop` by `src` from the same log.
+- `.\ai-mod\mod.cmd check-lardah`: exit 3 means no confirmed Harkonnen escape during Engage at Lardah (the
+  2026-12-15 run was inconclusive: the campaign took Lardah without a vanilla siege order). Exit 0 confirms coverage
+  only.
 
 For separate steps and event inspection, run these from ai-mod instead.
 
