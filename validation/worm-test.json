@@ -150,12 +150,70 @@
      "fix": "none: the contract rejects a goal for a non-AI faction. TESTBED says to start a goal script after P"
     }
    ]
+  },
+  {
+   "archive": "work/logs/20261215-201841-849ec302-599329e860.log",
+   "source_sha256": "599329e86097b4675f7e741526c71f146cb40586910eea430d5cbe676076b9bb",
+   "source_commit": "77e2f92",
+   "purpose": "STRIKE_WORM_HOLD and worm flee's dstop rows live; goal transport delay and an oversized goal file (C:/ct/w/goal/live2.json: the 19:56 script after P, then a 5258-byte Fremen set and a clear)",
+   "health": "HEALTH OK, 59,483 events, one session, 0 trap rows",
+   "verdict": "exit 0 COVERED: warned episodes Regroup 10, Engage 12, Resupply 11",
+   "episodes": {
+    "total": 36,
+    "match_end_g": 2361,
+    "eaten_in_episode": 1
+   },
+   "strike_worm_hold": "no strike command within 5 s after any of 262 worm-flee Moves (9 of 332 at 19:56). Strike was active: 9 starts, 56 ends, 152 ArmyFight and 44 Move",
+   "step6_use": "the evaluator's point went out for 68 of 257 flees (`wesc` use true)",
+   "worm_deaths": {
+    "weaten": 3,
+    "owned": 3,
+    "rows": "Fremen 2822 (g 232.1, in its episode: the lever spawned the worm beside it, the flee went out 1 s in and it was eaten 0.9 s later), Fremen 2746 (730.4, fled 6 s before, own point), Harkonnen 1952 (2171.6, no order: 6 flees in 26 s, after each vanilla micro's ArmyFight on a Renegades drone 4-5 s later walked it back onto the sand)",
+    "multi_army_bites": 0
+   },
+   "step7_dstop_by_src": {
+    "worm_flee stop": 29,
+    "worm_flee removeUnit": 10,
+    "rally": 20,
+    "drain": 18,
+    "disc_abort": 15,
+    "hunt": 10,
+    "release removeUnit": 8,
+    "rsguard": 4,
+    "raid": 3,
+    "no src": 0
+   },
+   "competing_writers": "within 5 s after a worm-flee Move (262): vanilla (no src) ArmyFight 12, Move 10; worm release Move 3; strike 0 (9 at 19:56); bkcamp 0 (5 at 19:56)",
+   "goals": {
+    "gsess": "g 0.08 (t 33.0 real s after launch); the game ran 3.78 game s per real s, so one GOAL_POLL_T (5 game s) is 1.3 real s",
+    "stale_file": "at g 0.1 the previous match's work/goals.json was read: Fremen rev 1 and Atreides rev 1 accepted, Harkonnen rev 4 rejected faction. Fremen and Atreides had capture goals from the start, unlike 19:56",
+    "acks": [
+     "Harkonnen rev 5 accepted 0.2 s after the write (g 218.5)",
+     "Harkonnen rev 6 replace accepted 0.7 s (g 457.1)",
+     "Fremen rev 2 accepted 0.2 s (g 573.7)",
+     "Atreides rev 2 accepted within the 1 s resolution (g 685.1)",
+     "Harkonnen rev 7 (expiresGameS 10) rejected expires (g 802.0)",
+     "Harkonnen rev 8 clear accepted (g 913.6)",
+     "Fremen rev 3 with a 5100-char pad: file 5488 bytes, `gfile` why size once (g 1030.2), no ack",
+     "Fremen rev 4 clear accepted 0.3 s after the write (g 1147.1)"
+    ],
+    "duplicates": "each later poll of a rewritten file acked every unchanged entry once as duplicate",
+    "timing": "write to ack 0.0-0.7 real s: gsess's token pins t to the wall clock in whole seconds, so +-1 s"
+   },
+   "root_causes": [
+    {
+     "finding": "Harkonnen 1952 (no order) was eaten at g 2171.6 after 6 worm flees in 26 s; 4-5 s after each flee Move, vanilla unitMicroManagement sent it at Renegades_Drone 36236 (1032, 766) on the sand (ArmyFight, no src), every 0.5 s from g 2167",
+     "cause": "micro's our-hold (rules/micro.py) skips vanilla micro commands only OUR_HOLD_T 4 s after our Move; a worm flee holds its army up to WORM_HOLD 20 s while a worm is within WORM_NEAR",
+     "fix": "MICRO_WORM_HOLD: our-hold also skips while aimod_wormonly holds the army (test_micro_hold)"
+    }
+   ]
   }
  ],
  "limits": [
   "the lever's debug worms keep roaming after their episode, so later natural-looking deaths may come from them",
   "the shadow cannot show outcomes of the point it did not choose; step 6 enforcement needs its own comparison match",
   "command_conflict warnings (Move and ArmyFight within 0.5 s, vanilla micro, Atreides and Fremen) are the open INPUT-SPAM-TODO item, not a worm or campaign effect",
-  "three wormtest matches with 17 worm deaths cannot separate step 6 from match-to-match worm variance (p 0.08); the worm count and exposure differ per match"
+  "three wormtest matches with 17 worm deaths cannot separate step 6 from match-to-match worm variance (p 0.08); the worm count and exposure differ per match",
+  "goals.json survives matches: a scripted match reads the previous match's goals at its first poll unless the file is removed or the updates are pinned with --match"
  ]
 }
