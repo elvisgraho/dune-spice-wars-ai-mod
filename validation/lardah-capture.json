@@ -82,8 +82,49 @@
       "expected_failures": 2
     }
   },
-  "source_fixed": false,
-  "after_tests": null,
+  "source_fixed": true,
+  "after_tests": {
+    "date": "2026-12-15",
+    "module": "tools/test_lardah_capture.py",
+    "scope": "Offline probes of emitted instructions with fixture engine calls. The original two failures were reproduced on build 26131664 before editing.",
+    "builds": {
+      "26131664": {"hlboot.dat": 8, "hlbootdx.dat": 8},
+      "26892463": {"hlboot.dat": 8, "hlbootdx.dat": 8}
+    },
+    "counts": "passing tests per boot",
+    "command_extraction_only": {
+      "steam_build_id": "26131664",
+      "byte_identical_before_and_after": true,
+      "hash_seed": 0,
+      "hlboot.dat": "f0ae0c3e702c7fceadf405cccdd03d12f6263ae5de5ebc7a4ef9966ae939abf9",
+      "hlbootdx.dat": "661ab322fe569c1192e8bcc603fc9eb5a8daeffd6f683a34df04ca44d25cad37"
+    },
+    "offline_build": {
+      "steam_build_id": "26892463",
+      "game_version": "2.2.8.33028",
+      "tool": "103c6ae7564a5169",
+      "hash_seed": 0,
+      "effective_database_sha256": "1cc3fec674018e45e84104f8ca4fa48e446da38e23c99d17ce78207b688e7b9f",
+      "patches": ["admin-always-on", "ai-log"],
+      "patched_and_reparsed_sha256": {
+        "hlboot.dat": "01ba0d69cca5854b3708fa76e81d887d1e7574c73e2c17236c5c679486fe49b0",
+        "hlbootdx.dat": "e832df0883264b79a49249e117cbabd98ddc198ed198d1e73460e9cd172643b5"
+      },
+      "bcheck_issues": 0,
+      "full_suite_passed": 71,
+      "direct_engine_call_sites_including_wrappers": 79,
+      "shared_command_sites": 40,
+      "legacy_reader_replay": {"events": 61707, "invalid": 0},
+      "isolated_testbed": {
+        "scope": "Copies of installed files, serial build after worker pool permission denial",
+        "both_patched_hashes_matched": true,
+        "scenario_macros_and_packed_database_matched": true,
+        "repeat_install_state_unchanged": true,
+        "uninstall_restored_boots_macros_and_fog": true,
+        "original_game_files_and_state_unchanged": true
+      }
+    }
+  },
   "verification_match": null,
   "limits": [
     "The village eventually was captured; the observed defect is the avoidable command and ownership loop.",

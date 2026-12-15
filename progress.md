@@ -6,6 +6,10 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 
 ## Status
 
+- [AI redesign](docs/AI-REDESIGN.md) on Steam build 26892463. Recovery, campaign renewal and shared
+  command handling are implemented in source. The capture ownership comparison is diagnostic only.
+  The installed boots are vanilla after the Steam update. The older testbed state and pack do not
+  establish that these changes are active. [Offline evidence](validation/lardah-capture.json).
 - Base-kill campaigns reach attack windows, coordinate members, and cast Defense Breaches. A main base has not
   been razed in validation; the best recorded result left Arrakeen at 86% HP. Increasing sustained base damage
   remains the priority.
@@ -19,6 +23,27 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   occupation guard remain unverified and need targeted checks. Do not infer success from event presence.
 
 ## Next match checks
+
+First run the Lardah regression with Steam running, the game closed and the **D4X** game directory
+writable. The isolated install, second install and uninstall passed on copies of build 26892463.
+Live verification is still pending. From D4X run `.\ai-mod\mod.cmd check-lardah`. This installs
+the testbed, runs a 10-minute Steam match in the foreground, closes it and checks a fresh log.
+Exit 3 means no confirmed Harkonnen escape during Engage at Lardah. Exit 0 confirms coverage only.
+The testbed remains installed. Run `.\ai-mod\mod.cmd testbed off` before online play.
+
+For separate steps and event inspection, run these from ai-mod instead.
+
+```powershell
+.\mod.cmd verify
+.\mod.cmd testbed on --scenario lardah
+.\mod.cmd match 10
+.\mod.cmd log --strict
+.\mod.cmd log --event capconflict --event wrel --event wflee --event weaten --events-jsonl
+```
+
+Confirm the match actually exercised a warning during a capture. Require no recovery Move outside Regroup,
+no stuck pack, and no competing Pillage by committed members. Inspect each `capconflict` with the order and
+army IDs before enforcing ownership. Compare deaths and objective completion with the [recorded cases](validation/worm-exposure.json).
 
 Use `raze`, `mod match 20`. Pass: remove the row. Fail: retain one evidence-linked issue.
 
@@ -51,10 +76,8 @@ Use `raze`, `mod match 20`. Pass: remove the row. Fail: retain one evidence-link
 
 ## Open issues: campaign and fights
 
-- [ ] Lardah follow-up: compiled regressions reproduce expired claims while a capture army fights and worm
-  recovery following stale Regroup paths in Engage. The live match shows repeated backward Move sends and a
-  competing Pillage before Harkonnen eventually captures Lardah. Fixes await normal match shutdown;
-  [evidence and seed](validation/lardah-capture.json).
+- [ ] Lardah follow-up requires a live match with the new boots. Check capture completion, rejected moves,
+  order overlaps and recovery after a synchronized step. [Evidence and seed](validation/lardah-capture.json).
 - [ ] O-waz: the director canceled Harkonnen's liberation at 48:20 after counting about 230k nearby renegade
   raiders that were not targeting Harkonnen (179k reach vs 324k opposition). Check whether neutral-raid threat is
   too conservative before changing shared queries; the follow-up archive is in the capture-ownership record.
@@ -102,6 +125,9 @@ trigger a case before changing it; the historical pass criteria are in the archi
 
 ## Next work
 
+- [ ] [AI redesign](docs/AI-REDESIGN.md) step 4. Review the capture comparison in a live match, cover remaining
+  competing writers and verify handover before enabling owner enforcement. Coordinated escapes and live goal
+  steering remain pending.
 - [ ] Refactor, remaining review steps (each needs one raze match, they change emitted layout): the three target
   pickers as one scan (the field picker's double walk merged); the raze loop as classify-then-dispatch; micro.py one
   wrapper per site; `build_retreat` (heal/retreat.py) as stage emitters; strike / route / opsbrain cleanups; then per-go

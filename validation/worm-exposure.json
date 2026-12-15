@@ -1,0 +1,110 @@
+{
+  "scope": "Observed army deaths grouped by owner and exact game timestamp in two archived logs. No attack ID, path history or counterfactual. Positions at death are geometry fixtures only.",
+  "cases": [
+    {
+      "archive": "20261027-182735-b9273180-2fca88e3f0.log",
+      "sha256": "2fca88e3f06386fea0510a6a005d5e7f363cd8f047d0d9494b5a7c24408e31dc",
+      "tool": "4563f2991799e05d",
+      "death_lines_inclusive": [
+        25125,
+        25127
+      ],
+      "deaths": [
+        {
+          "id": 1952,
+          "kind": "H_Trooper",
+          "x": 1090.4770754587462,
+          "y": 899.4278289049962,
+          "fled_field": 0
+        },
+        {
+          "id": 1972,
+          "kind": "H_Trooper",
+          "x": 1093.516170649954,
+          "y": 902.0231165819536,
+          "fled_field": 2
+        },
+        {
+          "id": 1992,
+          "kind": "H_Trooper",
+          "x": 1104.3015570574416,
+          "y": 898.203674311434,
+          "fled_field": 3
+        }
+      ],
+      "game_time_s": "975.64330639838215",
+      "owner": "Harkonnen",
+      "max_pair_distance": 13.879,
+      "lardah": {
+        "window_game_s": [
+          930,
+          976.04
+        ],
+        "pillage_order": 17331,
+        "order_lines": [
+          24344,
+          24434,
+          25136
+        ],
+        "wrel_with_preceding_same_army_release_move": 41,
+        "wrel_by_army": {
+          "2012": 10,
+          "1952": 9,
+          "7664": 9,
+          "1972": 6,
+          "1992": 6,
+          "7689": 1
+        }
+      }
+    },
+    {
+      "archive": "20261027-181255-90f7dd1b-d9c1179a72.log",
+      "sha256": "d9c1179a7260d16b52244ae22b5f919d34e1a71ab3495dbbb13eea815a8c73be",
+      "tool": "6e90d3dc148523b1",
+      "death_lines_inclusive": [
+        89197,
+        89201
+      ],
+      "deaths": [
+        {
+          "id": 2149,
+          "kind": "A_Soldier",
+          "x": 568.4094944029898,
+          "y": 817.3417040203268,
+          "fled_field": 1
+        },
+        {
+          "id": 4525,
+          "kind": "A_Demo",
+          "x": 562.3059191392385,
+          "y": 810.8761028141772,
+          "fled_field": 2
+        },
+        {
+          "id": 47247,
+          "kind": "A_Trooper",
+          "x": 567.1202323485023,
+          "y": 813.6567544308518,
+          "fled_field": 3
+        },
+        {
+          "id": 38113,
+          "kind": "A_Elite",
+          "x": 570.7530955686665,
+          "y": 811.2823514621073,
+          "fled_field": 3
+        },
+        {
+          "id": 43198,
+          "kind": "Discovery_FremenTrooper",
+          "x": 564.4331131700171,
+          "y": 817.4440256633836,
+          "fled_field": 1
+        }
+      ],
+      "game_time_s": "3362.3892291073862",
+      "owner": "Atreides",
+      "max_pair_distance": 8.891
+    }
+  ]
+}
