@@ -731,7 +731,7 @@ SX_FC_T = 60
 
 
 # ---- external goal transport, read-only (rules/goals.py, docs/AI-REDESIGN.md step 9, docs/TESTBED.md)
-GOALS_READ = False  # poll ai-mod/work/goals.json and log `gack`; False: nothing is emitted (both boots byte-identical)
+GOALS_READ = True  # poll ai-mod/work/goals.json and log `gack`; False: nothing is emitted (both boots byte-identical)
 GOAL_POLL_T = 5     # game s between polls, once over all factions
 GOAL_MAX_BYTES = 4096  # a bigger goal file is skipped unread (logged once per file version)
 
