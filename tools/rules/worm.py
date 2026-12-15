@@ -35,6 +35,8 @@ import math
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.commands import _move_to, _order_change
 
+WFREE_T = 5  # game s: one `wfree` row per army this often
+
 
 def _no_worm_zone(fb, b, cx, z, yes):
     """Jump to `yes` when a sandworm can't strike in zone z (vanilla canBeWormTarget's environment test):
@@ -680,6 +682,51 @@ def build_worm_release(cx, helpers):
     fb.end_try(guard)
     fb.op('Ret', ret=void)
     return fb.build()
+
+
+def worm_free_log(fb, b, cx, helpers, a):
+    """`wfree` (f, a, q s since the flee, nz no-worm zone, wd nearest worm or -1, wn worms): army a (an ent.Entity
+    register) that worm-flee moved less than WORM_HOLD s ago was let through by aimod_wormonly; says which of its tests
+    failed. One row per army per WFREE_T s."""
+    done = _uid('wfr')
+    st = _state(fb, b, cx)
+    wv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfled'), fb.dyn(a))
+    fb.op('JNull', reg=wv, offset=done)
+    q, wd, d = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=wv)
+    fb.op('Sub', dst=q, a=b.field(st, 'time'), b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', WORM_HOLD), offset=done)
+    _throttle(fb, b, cx, 'wfree', a, WFREE_T, done)
+    nz = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=nz, value=True)
+    yes = _uid('wfz')
+    _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', a), yes)
+    fb.op('Bool', dst=nz, value=False)
+    fb.label(yes)
+    fb.op('Mov', dst=wd, src=b.const('f64', -1))
+    k, wn = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fb.op('Mov', dst=wn, src=b.const('i32', 0))
+    worms = b.field(st, 'worms')
+    out, head = _uid('wfo'), _uid('wfl')
+    fb.op('JNull', reg=worms, offset=out)
+    fb.op('Mov', dst=wn, src=b.field(worms, 'length'))
+    we = fb.reg(cx.t('ent.Entity'))
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=wn, offset=out)
+    fb.op('Mov', dst=we, src=b.cast(b.call('hl.types.ArrayObj.getDyn', worms, k), 'ent.Sandworm'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=we, offset=head)
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, we))
+    fb.op('JSLt', a=wd, b=b.const('f64', 0), offset=head + 's')
+    fb.op('JSGte', a=d, b=wd, offset=head)
+    fb.label(head + 's')
+    fb.op('Mov', dst=wd, src=d)
+    fb.op('JAlways', offset=head)
+    fb.label(out)
+    _log_ev(fb, b, cx, helpers, 'wfree', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
+                                          ('q', q, 'num'), ('nz', nz), ('wd', wd), ('wn', wn)])
+    fb.label(done)
 
 
 def build_wormheld(cx, rally=True):

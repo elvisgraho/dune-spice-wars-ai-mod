@@ -8,6 +8,7 @@ ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition
 to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not every 0.5 s tick); otherwise the call it had (the ai-log `dact` tracer
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.worm import worm_free_log
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
@@ -304,7 +305,7 @@ def _our_hold(cx, helpers, new_ids, site):
     the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). With
     MICRO_WORM_HOLD, also while a worm flee holds it (aimod_wormonly: WORM_HOLD s at most, a worm within WORM_NEAR).
     Wraps the site's current callee (it chains with flee-move / attack-resend). Logs `ohold` (f, a, n: both holds)
-    per army per FSKIP_T s."""
+    per army per FSKIP_T s; a command let through within WORM_HOLD s of a worm flee logs `wfree` (rules/worm.py)."""
     da = cx.fn('ent.Entity.doAction')
     orig = site.df['fun'].value
     ft = cx.code.types[da.type.value].definition
@@ -344,6 +345,10 @@ def _our_hold(cx, helpers, new_ids, site):
                                           ('n', fb.dyn(cn))])
     b.call('haxe.ds.ObjectMap.remove', on, fb.dyn(0))
     fb.label('chk_d')
+    if MICRO_WORM_HOLD:  # let through within WORM_HOLD s of a worm flee: say which wormonly test failed
+        fb.op('JTrue', cond=skip, offset='wfd')
+        worm_free_log(fb, b, cx, helpers, 0)
+        fb.label('wfd')
     fb.end_try(g)
     fb.op('JTrue', cond=skip, offset='ret')
     fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
