@@ -18,8 +18,10 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 - Step 5 (interruption) first slice is in source behind `WORM_KEEP_RESUPPLY`. Vanilla's fight retreat
   (`AIUnits.unitMicroManagement`) re-issues `Resupply(1,1)` every AIUnits tick, and our worm flee cancelled it later
   in the same frame (14 cancels in 26 s for one Fremen pair). Worm flee now keeps the Resupply, moves its armies on
-  sand, and the release resumes a Regroup walk. Probes pass on both boots. A deliberate worm trigger (scenario
-  `wormtest`) will measure it live. Patrol, Defense and lone Military orders still cancel.
+  sand, and the release resumes a Regroup walk. Probes pass on both boots. Live (`wormtest` 18:16, COVERED: warned
+  Regroup 8, Engage 9, Resupply 13, none eaten in an episode): worm flee kept every Resupply (the ones that ended were
+  vanilla removeUnits), and all 17 release moves ran in Regroup ([evidence](validation/worm-test.json)). Patrol,
+  Defense and lone Military orders still cancel, through direct calls the log can't attribute yet.
 - Step 7 (command migration) first slice: every rule's order stop and army removal goes through
   `commands._order_change`, which logs `dstop` with the rule as `src`. Only worm flee is left; it moves in step 6.
   Not yet seen in a live match.

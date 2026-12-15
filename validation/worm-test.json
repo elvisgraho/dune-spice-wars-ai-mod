@@ -51,10 +51,52 @@
     "near_rock_loop": "Harkonnen 1934 fled 7 times in 40 s to the nearest rock about 20 away with the worm 5-30 away, eaten at 509.5; the shadow's best lay 35-55 further from the worm every time (score 35-59 vs -20..4). Harkonnen 2061 the same (3 flees, eaten 463.4)",
     "wesc": "259 rows, 163 with diff"
    }
+  },
+  {
+   "archive": "work/logs/20261215-172702-8a1b0599-b221724458.log",
+   "source_sha256": "b221724458453814f5692893b85f40da0fa90da00586ef49ee4eeb455332fc87",
+   "source_commit": "ec6ef4a",
+   "purpose": "targeted rerun after MU_REFILL_KEEP and the lever's grace window (WTEST_GRACE 40, max 36)",
+   "health": "HEALTH OK, 54,538 events, one session, 0 trap rows",
+   "verdict": "exit 0 COVERED: warned episodes Regroup 8, Engage 9, Resupply 13",
+   "episodes": {
+    "total": 33,
+    "match_end_g": 2010,
+    "eaten_in_episode": 0
+   },
+   "step4_refill_keep": "Smugglers rsguard stops 65 -> 8 (match 1 -> 2); the muster logged `stay` why refill for Harkonnen 88, Smugglers 16, Fremen 9 rows (one per army per 30 s)",
+   "step5_resupply_keep": "worm flee kept every Resupply: the 2 Resupply orders that ended at a flee Move (g 1321.5, 1379.5) were emptied by vanilla AIOrder.removeUnits 0.5 s later, and of the 4 Resupply episodes that ended Cancel, 3 were vanilla removeUnit(s) and 1 an rsguard stop 1 s before the warning. Worm flee's direct stops of Patrol / Defense / lone Military orders log no source (`stop` src <none>), so this log can't count them (step 7 migration)",
+   "step1_release": "17 release moves, all in Regroup (phase 3)",
+   "step4_capconflict": [
+    "Smugglers 125 rows, 13 armies, 15 overlap episodes: vanilla Smugglers Patrols 14893, 21267, 23957, 25317 (priority 10, made on the 30 s cycle at g 690, 1110, 1260, 1350, all to their village 1252) kept listing armies the campaign then claimed at 65. All 112 commands to those armies during the overlaps came from bkcamp; none from the Patrols. 3 episodes ended with the campaign claim lapsing back to the Patrol (ownrel why order, prio 10), 11 with a campaign reassignment, 1 with no release logged. Same benign stale membership as match 1 army 14080, at a larger scale",
+    "Harkonnen 12 rows at g 1032: main-base Defense 20358 (priority 100) took 12 capture members with matching ownrel (why order, prio 100): legitimate preemption"
+   ],
+   "step7_dstop_by_src": {
+    "disc_abort": 55,
+    "rsguard": 52,
+    "rally": 12,
+    "release removeUnit": 9,
+    "drain": 7,
+    "hunt": 4
+   },
+   "root_causes": [
+    {
+     "finding": "rsguard stops rose for Harkonnen 2 -> 26 and Fremen 1 -> 12. Harkonnen 1865: Resupply to Aeg-Al'sud (1161) ended Success at g 1381.5 (supply 175/175); the campaign moved it at 1385, a worm flee at 1390; vanilla's next Resupply to 1161 (g 1391.5) was stopped at 1402 against the old best of 15 (now 83)",
+     "cause": "rsguard keeps one best distance per army and target (`rsgo`), so a new Resupply order to the same target inherits the previous walk's best and is judged walking away at once. 43 of 52 stops (match 2) and 68 of 70 (match 1) hit a same-target Resupply younger than RSG_T 20 s",
+     "fix": "RSG_PER_ORDER: map `rsgq` army -> order; a new order starts a new best. Probe test_rsguard; switch off is byte-identical"
+    }
+   ],
+   "worm_deaths": {
+    "weaten": 8,
+    "owned": 7,
+    "rows": "Fremen 2799 (g 674.8, fled 11 s before), Fremen 2727 and 2779 together (g 699.7), Harkonnen 2045 (1321.3), Harkonnen 9476 (1347.3), Harkonnen 20043 and 26595 together (1691.6; 20043 last fled 307 s before); one row without an owner (g 395.7)",
+    "in_lever_episode": 0
+   }
   }
  ],
  "limits": [
   "the lever's debug worms keep roaming after their episode, so later natural-looking deaths may come from them",
-  "the shadow cannot show outcomes of the point it did not choose; step 6 enforcement needs its own comparison match"
+  "the shadow cannot show outcomes of the point it did not choose; step 6 enforcement needs its own comparison match",
+  "command_conflict warnings (Move and ArmyFight within 0.5 s, vanilla micro, Atreides and Fremen) are the open INPUT-SPAM-TODO item, not a worm or campaign effect"
  ]
 }
