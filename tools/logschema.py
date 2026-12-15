@@ -6,6 +6,7 @@ from pathlib import Path
 
 WRITER = frozenset({'e', 't', 'g'})  # e: the kind; build_log stamps t (app s) and g (game s) on every row
 TAGS = frozenset({'str', 'int', 'num', 'bool', 'ent', 'list', 'any'})
+KEY_TAGS = {'f': 'str'}  # a field of this key is always this tag (f: the faction's kind, read through a dyn register)
 _KIND = re.compile(r'[a-z][A-Za-z0-9_]*')
 SCHEMA = {}  # kind -> [{'fields': {field: tag}, 'exact': bool, 'src': the first site that logs it}]
 DECLARED = []  # one entry per emitted log call of this build (test_log_schema: as many as Call ops to the log helper)
@@ -25,6 +26,8 @@ def tag(cx, t, f64):
         return 'int'
     if kind == 7:
         return 'bool'
+    if kind == 18:  # an enum prints as its constructor, a word: `Atreides`, `Attack(ent.Army)`
+        return 'str'
     if t in (cx.t('ent.Entity'), cx.t('ent.Army'), cx.t('ent.Structure')):
         return 'ent'
     return 'str' if t == cx.t('String') else 'any'
@@ -41,6 +44,7 @@ def caller():
 def declare(kind, fields, exact, src):
     """One site logs `kind` with `fields` [(key, tag)]. exact: the row always has every field (a rule row: all set
     before the log call); else a hook row, which may lack a field whose value threw."""
+    fields = [(k, KEY_TAGS.get(k, t) if t == 'any' else t) for k, t in fields]
     keys = [k for k, _ in fields]
     if not isinstance(kind, str) or not _KIND.fullmatch(kind):
         raise ValueError(f'{src}: log kind {kind!r} is not an identifier')

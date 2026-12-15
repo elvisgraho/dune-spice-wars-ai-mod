@@ -54,6 +54,11 @@ class LogSchemaTests(unittest.TestCase):
         self.assertGreater(self.log_calls, 400)
         self.assertEqual(len(self.declared), self.log_calls)
 
+    def test_the_faction_field_is_typed(self):
+        # f is the faction's kind, an enum: it is logged as its constructor's name, so a number there is a defect
+        tags = {v['fields']['f'] for vs in self.schema.values() for v in vs if 'f' in v['fields']}
+        self.assertEqual(tags, {'str'})
+
     def test_every_declared_row_reads_back_valid(self):
         for kind, variants in self.schema.items():
             for v in variants:
