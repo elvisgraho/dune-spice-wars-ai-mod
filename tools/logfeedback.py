@@ -39,6 +39,60 @@ def target_key(entity):
     return (entity.get('o'), entity.get('k'), entity.get('p'), entity.get('x'), entity.get('y'))
 
 
+def movement_samples(commands):
+    """Measure distance closed by the next observed command. Missing samples are not stalls."""
+    pending = {}
+    stats = defaultdict(Counter)
+    for row in commands:
+        actor = row.get('a')
+        at = time_of(row)
+        if at is None or not isinstance(actor, dict) or not logdata.identity(actor.get('id')):
+            continue
+        key = row.get('f'), actor['id']
+        previous = pending.pop(key, None)
+        x, y = actor.get('x'), actor.get('y')
+        located = number(x) and number(y)
+        if previous and located:
+            src, sent, tx, ty, initial = previous
+            if 0 < at - sent <= 5:
+                delta = initial - math.hypot(tx - x, ty - y)
+                stats[src]['samples'] += 1
+                stats[src]['distance_closed'] += delta
+        if row.get('k') != 'Move' or not row.get('src') or not isinstance(row.get('result'), str):
+            continue
+        src = row['src']
+        if row['result'] != 'Success':
+            stats[src]['rejected'] += 1
+            continue
+        stats[src]['accepted'] += 1
+        tx, ty = row.get('tx'), row.get('ty')
+        if located and number(tx) and number(ty):
+            pending[key] = src, at, tx, ty, math.hypot(tx - x, ty - y)
+    return {src: dict(values) for src, values in sorted(stats.items())}
+
+
+def lardah_exposure(rows):
+    """Single validated match. Require a successful escape tied to an active Lardah siege."""
+    active = set()
+    exposed = defaultdict(set)
+    for row in rows:
+        oid = row.get('oid')
+        if row.get('f') != 'Harkonnen' or not logdata.identity(oid):
+            continue
+        kind = row.get('e')
+        if kind in ('order', 'stop', 'end'):
+            active.discard(oid)
+            target = row.get('tgt')
+            if (kind == 'order' and row.get('act') == 'ArmySiege' and isinstance(target, dict)
+                    and target.get('k') == 'Village' and target.get('p') == 'Lardah'):
+                active.add(oid)
+        elif (kind == 'dact' and oid in active and row.get('ph') == 4  # Engage
+              and row.get('src') == 'worm.build_worm_flee' and row.get('k') == 'Move'
+              and row.get('result') == 'Success' and logdata.identity(row['a'].get('id'))):
+            exposed[oid].add(row['a']['id'])
+    return {oid: sorted(armies) for oid, armies in sorted(exposed.items())}
+
+
 def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None):
     prepared = logdata.prepare(events)
     available = logdata.sessions(prepared)
@@ -184,10 +238,16 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
     # position snapshots are deliberately not merged into guessed army tracks.
     actors = defaultdict(deque)
     conflicts = defaultdict(list)
+    capture_conflicts = defaultdict(list)
+    invalid_resumes = []
     command_sources = Counter()
     for e in timed:
+        if e.get('e') == 'capconflict':
+            capture_conflicts[e.get('f')].append(e)
         if e.get('e') != 'dact':
             continue
+        if e.get('src') == 'worm.build_worm_release' and e.get('ph') is not None and e['ph'] != 3:
+            invalid_resumes.append(e)
         command_sources[(e.get('f'), e.get('src') or 'vanilla micro')] += 1
         actor = e.get('a')
         if not isinstance(actor, dict) or not number(actor.get('id')):
@@ -199,6 +259,11 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
         if any({old.get('k'), e.get('k')} == {'Move', 'ArmyFight'} for old in recent):
             conflicts[key].append(e)
         recent.append(e)
+    if invalid_resumes:
+        finding('worm_resume_phase', 'error', invalid_resumes, 'Worm recovery attempted outside Regroup')
+    for fac, rows in capture_conflicts.items():
+        finding('capture_overlap', 'warning', rows,
+                'Military order overlaps a recent campaign capture assignment. Check priority and objective.', fac)
     for (fac, uid), rows in conflicts.items():
         if len(rows) >= 3:
             finding('command_conflict', 'warning', rows, f'army #{int(uid)} receives Move and ArmyFight within 0.5 seconds', fac)
@@ -264,6 +329,8 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
             'factions': [{'name': f, **dict(c), 'end_reasons': {k[4:]: n for k, n in c.items() if k.startswith('end_')}}
                          for f, c in sorted(per_faction.items(), key=lambda pair: str(pair[0]))],
             'campaigns': list(campaigns.values()), 'findings': findings,
+            'movement_samples': movement_samples(e for e in timed if e.get('e') == 'dact')
+                                if not (event_kinds or order) else {},
             'ai_control_observed': bool(controls), 'ai_off_windows': control_windows,
             'command_sources': [{'faction': f, 'source': s, 'attempts': n} for (f, s), n in command_sources.most_common()]}
 

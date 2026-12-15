@@ -144,6 +144,34 @@ def _siege_memory(fb, b, cx, helpers, fac, o, t, units):
     fb.label(u + 'd')
 
 
+def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets):
+    """Compare the campaign's accepted objective to current military orders. Never change a claim here."""
+    guard = fb.try_()
+    fb.label('cap_check')
+    target = _map_val(fb, b, cx, targets, a, 'cap_done', typ='ent.Entity')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.CLAIMED), a, t, 'cap_done')
+    fb.op('JSGt', a=age, b=b.const('f64', CLAIM_TTL), offset='cap_done')
+    active = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_ANNEX), fac, 'cap_done', typ='ent.Entity')
+    fb.op('JNotEq', a=active, b=target, offset='cap_done')
+    owner = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_CLAIM), target, 'cap_done', typ='ent.Faction')
+    fb.op('JNotEq', a=owner, b=fac, offset='cap_done')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', target), b=fac, offset='cap_done')
+    order_target = b.cast(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Entity')
+    fb.op('JNotEq', a=order_target, b=target, offset='cap_other')
+    action = b.cast(fb.get(o, 'siegeAction'), 'String')
+    fb.op('JNull', reg=action, offset='cap_other')
+    fb.op('JEq', a=b.call('String.__compare', action, fb.dyn(fb.string('Annex'))),
+          b=b.const('i32', 0), offset='cap_done')
+    fb.label('cap_other')
+    _throttle(fb, b, cx, 'capwarn', a, CLAIM_TTL, 'cap_done')
+    _log_ev(fb, b, cx, helpers, 'capconflict', [
+        ('f', fb.get(fac, 'kind')), ('a', a), ('mission', target), ('tgt', order_target),
+        ('oid', fb.get(o, '__uid')), ('ph', b.field(o, 'phase')), ('sa', fb.get(o, 'siegeAction')),
+        ('age', age), ('orderPriority', pr)])
+    fb.label('cap_done')
+    fb.end_try(guard)
+
+
 def build_tasks_tick(cx, helpers):
     """aimod_tasks(mil, dt): the refresher (see module doc)."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
@@ -160,6 +188,7 @@ def build_tasks_tick(cx, helpers):
     fb.op('JNull', reg=orders, offset='end')
     tkp, tkt = _global_map(fb, b, cx, 'tkp'), _global_map(fb, b, cx, 'tkt')
     conmap = _global_map(fb, b, cx, 'hcon')
+    targets = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
     k, ix, j = (fb.reg(cx.t('i32')) for _ in range(3))
     pr = fb.reg(cx.t('f64'))
     de = fb.reg(cx.t('ent.Entity'))
@@ -217,6 +246,10 @@ def build_tasks_tick(cx, helpers):
     _siege_memory(fb, b, cx, helpers, fac, o, t, units)
     fb.label('set')
     a = _army_loop(fb, b, units, b.field(units, 'length'), j, 'u', 'o', transported=True)
+    fb.op('EnumIndex', dst=ix, value=ot)
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='refresh')
+    _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets)
+    fb.label('refresh')
     # a live higher claim stays (its owner refreshes it, else it lapses): the rally's gather walk rides a Patrol order
     _claimed(fb, b, cx, a, pr, t, 'u', 'uset')
     fb.label('uset')

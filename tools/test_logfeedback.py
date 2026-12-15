@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+from unittest.mock import patch
 
 import aireport
 import logarchive
@@ -34,7 +35,71 @@ def event(kind, time=0, **fields):
     return {'e': kind, 'g': time, 'f': 'Fremen', **fields}
 
 
+class LardahTests(unittest.TestCase):
+    def test_denied_pool_builds_both_boots_in_order(self):
+        with patch('concurrent.futures.ProcessPoolExecutor', side_effect=PermissionError), \
+                patch('boot.apply', side_effect=lambda path, _: path.name) as build:
+            results = mod.build_boots(mod.BOOTS, [])
+            self.assertEqual(list(results.values()), list(mod.BOOTS))
+            self.assertEqual(build.call_count, 2)
+
+    def test_no_launch_after_failed_install(self):
+        with patch.object(sys, 'argv', ['mod', 'check-lardah']), patch.object(mod, 'run_match') as run, \
+                patch.object(mod, 'cmd_testbed', side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                mod.main()
+            run.assert_not_called()
+
+    def test_refuse_stale_log_and_require_coverage(self):
+        with folder() as root, patch.object(mod, 'GAME', root), patch.object(mod, 'cmd_testbed') as install, \
+                patch.object(sys, 'argv', ['mod', 'check-lardah']), patch.object(mod, 'run_match') as run, \
+                patch.object(mod, 'cmd_log', return_value=([], {'health': 'HEALTH OK'})) as log:
+            path = root / 'game.log'
+            path.write_text('old')
+            with self.assertRaisesRegex(SystemExit, 'No new game.log'):
+                mod.main()
+            log.assert_not_called()
+            self.assertEqual(install.call_args.args[0].scenario, 'lardah')
+            run.assert_called_once_with(10)
+            run.side_effect = lambda _: path.write_text('new')
+            with self.assertRaises(SystemExit) as exc:
+                mod.main()
+            self.assertEqual(exc.exception.code, 3)
+            self.assertTrue(log.call_args.args[0].strict)
+
+    def test_coverage_needs_same_live_order_and_accepted_engage_escape(self):
+        order = event('order', f='Harkonnen', oid=8, act='ArmySiege', tgt={'k': 'Village', 'p': 'Lardah'})
+        move = event('dact', f='Harkonnen', oid=8, a={'id': 42}, k='Move', ph=4, result='Success',
+                     src='worm.build_worm_flee')
+        end = event('end', f='Harkonnen', oid=8)
+        for change in (dict(oid=9), dict(ph=3), dict(result='Failure'), dict(f='Fremen'), dict(src='other')):
+            self.assertFalse(logfeedback.lardah_exposure([order, {**move, **change}]))
+        self.assertFalse(logfeedback.lardah_exposure([order, end, move]))
+        self.assertEqual(logfeedback.lardah_exposure([order, move, move, end]), {8: [42]})
+
+
 class ParserTests(unittest.TestCase):
+    def test_only_confirmed_wrong_phase_resumes_fail_validation(self):
+        events = [event('dact', 1, k='Move', a={'id': 7}, src='worm.build_worm_release', ph=3),
+                  event('dact', 2, k='Move', a={'id': 7}, src='worm.build_worm_release'),
+                  event('capconflict', 3, a={'id': 7})]
+        report = logfeedback.analyze(events)
+        self.assertIn('capture_overlap', {f['kind'] for f in report['findings']})
+        self.assertFalse(logfeedback.failed_validation(report))
+        events.append(event('dact', 4, k='Move', a={'id': 7}, src='worm.build_worm_release', ph=4))
+        report = logfeedback.analyze(events)
+        self.assertTrue(logfeedback.failed_validation(report))
+        self.assertEqual(next(f for f in report['findings'] if f['kind'] == 'worm_resume_phase')['count'], 1)
+
+    def test_move_progress_needs_success_and_a_followup_for_the_same_army(self):
+        def move(t, uid, x, result='Success'):
+            return event('dact', t, k='Move', a={'id': uid, 'x': x, 'y': 0},
+                         src='worm', tx=10, ty=0, result=result)
+        rows = [move(1, 7, 0), move(2, 8, 9), move(4, 7, 6, 'UnitIsBusy'),
+                move(5, 7, 7), move(11, 7, 9)]
+        self.assertEqual(logfeedback.analyze(rows)['movement_samples']['worm'],
+                         dict(accepted=4, rejected=1, samples=1, distance_closed=6))
+
     def test_nested_enum_points_and_old_fight_map_keep_following_fields(self):
         lines = ['game header', 'AIMOD {e : micro, f : Fremen, from : [ent.Army => Idle, '
                  'ent.Army => Flee({556.4,910},[])], to : Flee({556.4,910},[]), n : 2, g : 78.6}']

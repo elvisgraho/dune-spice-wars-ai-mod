@@ -332,8 +332,23 @@ def tool_hash():
     return h.hexdigest()[:16]
 
 
-def patch_boots(state, patch_ids):
+def build_boots(todo, patch_ids):
     import boot  # needs crashlink (.venv)
+    if len(todo) > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        try:
+            pool = ProcessPoolExecutor(max_workers=len(todo))
+        except PermissionError:
+            # Restricted Windows tokens may deny creation of the worker pipes.
+            print('Worker pool unavailable (access denied). Building boots sequentially.')
+        else:
+            with pool:
+                futs = {name: pool.submit(boot.apply, BACKUP / name, patch_ids) for name in todo}
+                return {name: f.result() for name, f in futs.items()}
+    return {name: boot.apply(BACKUP / name, patch_ids) for name in todo}
+
+
+def patch_boots(state, patch_ids):
     BACKUP.mkdir(exist_ok=True)
     recs = state.setdefault('boot', {})
     todo = []
@@ -352,15 +367,8 @@ def patch_boots(state, patch_ids):
         else:
             raise SystemExit(f'ERROR: {name} is not the baseline original; restore it (Steam > Verify files) first')
         todo.append(name)
-    # both files at once (independent, ~1 min each); every check above ran first, nothing is written on an error
-    results = {}
-    if len(todo) > 1:
-        from concurrent.futures import ProcessPoolExecutor
-        with ProcessPoolExecutor(max_workers=len(todo)) as ex:
-            futs = {name: ex.submit(boot.apply, BACKUP / name, patch_ids) for name in todo}
-            results = {name: f.result() for name, f in futs.items()}
-    elif todo:
-        results[todo[0]] = boot.apply(BACKUP / todo[0], patch_ids)
+    # Finish every requested build before replacing either installed boot.
+    results = build_boots(todo, patch_ids)
     for name in todo:
         out, report = results[name]
         path = GAME / name
@@ -595,6 +603,36 @@ def cmd_log(args):
     if archived:
         print(f'Archive: {archived}')
     finish()
+    return selected, report
+
+
+def run_match(minutes):
+    state = load_state()
+    # The scenario's L macro boosts the leader after lateMinutes.
+    late = load_scenario(state['scenario']).get('lateMinutes', 0) if state.get('prefs') and state.get('scenario') else 0
+    rc = subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                          str(Path(__file__).with_name('match.ps1')), '-Minutes', str(minutes), '-LateMin', str(late)])
+    if rc:
+        raise SystemExit(rc)
+
+
+def check_lardah(parser):
+    import logfeedback
+    cmd_testbed(parser.parse_args(['testbed', 'on', '--scenario', 'lardah']))
+    log = GAME / 'game.log'
+    previous = sha256(log) if log.exists() else None
+    run_match(10)
+    if not log.exists() or sha256(log) == previous:
+        raise SystemExit('No new game.log. Refusing to report an earlier match.')
+    rows, report = cmd_log(parser.parse_args(['log', '--strict']))
+    if report.get('multiple_sessions') or not report['health'].startswith('HEALTH OK'):
+        raise SystemExit('Expected one match with game health available.')
+    orders = logfeedback.lardah_exposure(rows)
+    if not orders:
+        print('INCONCLUSIVE: no confirmed Harkonnen worm escape during Engage at Lardah.')
+        raise SystemExit(3)
+    print(f'Lardah Engage escape orders and army IDs: {orders}')
+    print('Coverage confirmed. Review capture completion, losses and competing orders in the archive.')
 
 
 def cmd_index(args):
@@ -672,16 +710,14 @@ def main():
     view.add_argument('--around', metavar='MM:SS', help='timeline of all decisions near a game time (e.g. a mark)')
     lg.add_argument('--window', type=int, default=60, help='seconds either side for --around (default 60)')
     sub.add_parser('launch', help='start the game through Steam')
+    sub.add_parser('check-lardah', help='install Lardah, run 10 minutes through Steam and check worm coverage')
     m = sub.add_parser('match', help='unattended testbed match: launch, O P Tab F10, run N minutes, close')
     m.add_argument('minutes', nargs='?', type=float, default=17)
     a = p.parse_args()
+    if a.cmd == 'check-lardah':
+        return check_lardah(p)
     if a.cmd == 'match':
-        # a scenario's `lateMinutes`: the match script presses L (the scenario's mid-match macro) that long after start
-        st_ = load_state()  # only while a testbed with a scenario is installed (prefs hold its macros)
-        late = load_scenario(st_.get('scenario')).get('lateMinutes', 0) if st_.get('prefs') and st_.get('scenario') else 0
-        raise SystemExit(subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                                          str(Path(__file__).with_name('match.ps1')), '-Minutes', str(a.minutes),
-                                          '-LateMin', str(late)]))
+        return run_match(a.minutes)
     {'verify': lambda _: verify(), 'build': lambda _: build(False) or print('No AI data changes'),
      'install': cmd_install, 'uninstall': cmd_uninstall, 'testbed': cmd_testbed, 'index': cmd_index,
      'find': cmd_find, 'dec': cmd_dec, 'log': cmd_log, 'launch': lambda _: os.startfile('steam://rungameid/1605220')}[a.cmd](a)
