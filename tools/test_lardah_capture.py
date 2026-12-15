@@ -67,16 +67,21 @@ class LardahCaptureTests(unittest.TestCase):
 
     def test_capture_shadow_distinguishes_compatible_and_competing_orders(self):
         a, fac, village, other = Obj(), Obj(), Obj(), Obj()
-        for action, destination, age, captured, expected in (
-                ('Annex', village, 1, False, 'cap_done'),
-                ('Pillage', village, 1, False, 'cap_other'),
-                ('Annex', other, 1, False, 'cap_other'),
-                ('Pillage', village, 9, False, 'cap_done'),
-                ('Pillage', village, 1, True, 'cap_done')):
-            with self.subTest(action=action, age=age, captured=captured):
+        military, defense, resupply = 1, 2, 4
+        for kind, action, destination, age, captured, expected in (
+                (military, 'Annex', village, 1, False, 'cap_done'),
+                (military, 'Pillage', village, 1, False, 'cap_other'),
+                (military, 'Annex', other, 1, False, 'cap_other'),
+                (military, 'Pillage', village, 9, False, 'cap_done'),
+                (military, 'Pillage', village, 1, True, 'cap_done'),
+                (defense, None, None, 1, False, 'cap_other'),
+                (resupply, None, None, 1, False, 'cap_other'),
+                (defense, None, None, 9, False, 'cap_done')):
+            with self.subTest(kind=kind, action=action, age=age, captured=captured):
                 village['owner'] = fac if captured else None
                 order = Obj(target=destination, siegeAction=action)
-                p = self.p.setup('_observe_capture', a=a, fac=fac, o=order, t=100, targets={a: village})
+                p = self.p.setup('_observe_capture', a=a, fac=fac, o=order, t=100, targets={a: village},
+                                 kind=kind)
                 p.maps[p.map_ids['bcmc']][a] = 100 - age
                 p.maps[p.map_ids['bcfan']][fac] = village
                 p.maps[p.map_ids['bcffv']][village] = fac

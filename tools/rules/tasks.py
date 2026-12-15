@@ -144,8 +144,9 @@ def _siege_memory(fb, b, cx, helpers, fac, o, t, units):
     fb.label(u + 'd')
 
 
-def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets):
-    """Compare the campaign's accepted objective to current military orders. Never change a claim here."""
+def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind):
+    """Compare the campaign's accepted objective to every live order holding its member (`kind` = the order type).
+    Only a Military Annex of the same village executes the capture. Never change a claim here."""
     guard = fb.try_()
     fb.label('cap_check')
     target = _map_val(fb, b, cx, targets, a, 'cap_done', typ='ent.Entity')
@@ -156,7 +157,10 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets):
     owner = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_CLAIM), target, 'cap_done', typ='ent.Faction')
     fb.op('JNotEq', a=owner, b=fac, offset='cap_done')
     fb.op('JEq', a=b.call('ent.Entity.get_owner', target), b=fac, offset='cap_done')
-    order_target = b.cast(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Entity')
+    order_target = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=order_target)
+    fb.op('JNotEq', a=kind, b=b.const('i32', MILITARY), offset='cap_other')  # getTarget reads a Military target
+    fb.op('Mov', dst=order_target, src=b.cast(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Entity'))
     fb.op('JNotEq', a=order_target, b=target, offset='cap_other')
     action = b.cast(fb.get(o, 'siegeAction'), 'String')
     fb.op('JNull', reg=action, offset='cap_other')
@@ -166,7 +170,7 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets):
     _throttle(fb, b, cx, 'capwarn', a, CLAIM_TTL, 'cap_done')
     _log_ev(fb, b, cx, helpers, 'capconflict', [
         ('f', fb.get(fac, 'kind')), ('a', a), ('mission', target), ('tgt', order_target),
-        ('oid', fb.get(o, '__uid')), ('ph', b.field(o, 'phase')), ('sa', fb.get(o, 'siegeAction')),
+        ('oid', fb.get(o, '__uid')), ('ot', kind), ('ph', b.field(o, 'phase')), ('sa', fb.get(o, 'siegeAction')),
         ('age', age), ('orderPriority', pr)])
     fb.label('cap_done')
     fb.end_try(guard)
@@ -247,9 +251,7 @@ def build_tasks_tick(cx, helpers):
     fb.label('set')
     a = _army_loop(fb, b, units, b.field(units, 'length'), j, 'u', 'o', transported=True)
     fb.op('EnumIndex', dst=ix, value=ot)
-    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='refresh')
-    _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets)
-    fb.label('refresh')
+    _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, ix)
     # a live higher claim stays (its owner refreshes it, else it lapses): the rally's gather walk rides a Patrol order
     _claimed(fb, b, cx, a, pr, t, 'u', 'uset')
     fb.label('uset')
