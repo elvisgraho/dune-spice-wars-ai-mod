@@ -214,6 +214,13 @@ WESC_SEP = 25      # ... a point nearer than this to one chosen this pass for an
                    # (bite < 15 + path-grid snap and arrival spread: AI-REDESIGN "snapped points colliding")
 WESC_COLLIDE = 40  # ... - per collision: two extra rings of walk beat two armies on one landing point
 WESC_DIFF = 20     # `wesc` diff: best and current choice farther apart than one ring step (WORM_STEP)
+WORM_ESC_USE = False  # the flee Moves to the evaluator's best point when it outscores the flee's own by WESC_GAIN (step 6
+                   # enforcement; needs WORM_ESC_SHADOW). False: the flee's own point goes out, the evaluator only logs
+WESC_GAIN = 20     # ... one ring step (WORM_STEP) of walk: a smaller edge is no better than the next ring point's jitter.
+                   # Match 2026-12-15 (259 `wesc`, validation/worm-test.json): best - own score < 10 on 105 rows (nothing
+                   # to gain, equal points), 10-19 on 35, >= 20 on 119 (114 of the 163 `diff` rows). The two eaten loops
+                   # (Harkonnen 1934 / 2061, nearest rock with the worm 5-30 away) gained 31-79; one collision (WESC_COLLIDE
+                   # 40) minus a ring of extra walk (20) still clears it
 HFLEE_T = 20       # s: an attacked team harvester is released to vanilla's re-route at most this often (it packs up)
 RALLY_T = 2        # s: rally pass (rules/rally.py): gather strength when a structure faces more than we can beat
 RP_SNAP = 120      # rpoint: vanilla's recruit point belongs to our structure this close (its Airfield sits in the village)
