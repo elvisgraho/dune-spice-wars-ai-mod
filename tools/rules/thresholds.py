@@ -241,6 +241,10 @@ STRIKE_TO = 1.5     # ... joined nearest first until this x the target's side (n
 STRIKE_WORM_HOLD = True  # a striking army a worm flee holds (aimod_wormonly) is not sent at its target again or stopped
                          # (Fremen 2677: 4 flees, each undone by the strike's re-send within 1 s, eaten; wormtest match
                          # 2026-12-15 19:56). False: re-sent (rollback)
+MICRO_WORM_HOLD = True   # vanilla fight micro (Attack / Reposition / Flee: rules/micro.py our-hold) leaves an army a worm
+                         # flee holds (aimod_wormonly) alone for as long as it holds, not only OUR_HOLD_T s after our
+                         # Move (Harkonnen 1952: micro's Attack on a drone 4-5 s after each of 6 flees, eaten; wormtest
+                         # match 2026-12-15 20:18). False: OUR_HOLD_T s only (rollback)
 AA_R = 120          # Fremen F_Special_2 is an anti-air turret (trait: can only attack flying units, attack plane 2,
                     # range 80): installed only with an at-war flying army within this (80 + 40), and undeployed
                     # when none is (rules/deploy.py; 3 installed at Arkwaz held an Annex at balance 0 for 15 min)

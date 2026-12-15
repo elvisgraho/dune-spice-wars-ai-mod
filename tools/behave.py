@@ -116,6 +116,8 @@ def _install(cx, helpers, new_ids):
     before idle ones are sent home)."""
     busy = fix_busy_siege(cx)
     busy.update(fix_shuttle_null(cx))  # rules/orders.py: vanilla null fix in the order-termination Shuttle loop
+    if MICRO_WORM_HOLD:  # aimod_wormonly before the micro fixes: our-hold asks it (rules/micro.py)
+        helpers['wormonly'] = build_wormheld(cx, rally=False)
     busy.update(fix_micro_inputs(cx, helpers, new_ids))  # rules/micro.py: vanilla micro re-sends every tick
     pw = build_pw(cx)
     threat = build_threat(cx, pw)
@@ -244,7 +246,8 @@ def _install(cx, helpers, new_ids):
     sengage = build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral)
     idle = build_free(cx, pw, 0, 0, patrol_ok=False)
     helpers['wormheld'] = build_wormheld(cx)  # worm-flee hold: out of vanilla's Resupply / mission picks
-    helpers['wormonly'] = build_wormheld(cx, rally=False)  # ... worm part only: march skips (strike.py, _skip_striking)
+    if not MICRO_WORM_HOLD:
+        helpers['wormonly'] = build_wormheld(cx, rally=False)  # ... worm part only: march skips (strike.py, _skip_striking)
     new_ids.update({helpers['wormheld'], helpers['wormonly']})
     report.update(pick_life(cx, helpers, idle, new_ids))
     report.update(build_flee_stamp(cx, helpers, new_ids))  # rules/heal.py: map `fled` for the retreat lock

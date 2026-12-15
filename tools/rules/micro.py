@@ -301,8 +301,10 @@ def _attack_resend(cx, helpers, new_ids, site):
 def _our_hold(cx, helpers, new_ids, site):
     """our-hold: one of our rules moved this army (commands._move_to stamps map `ourmv` army -> time) within OUR_HOLD_T s:
     the micro command at this site is skipped (docs/INPUT-SPAM-TODO.md 6: worm flee, spos, dstep, leash, rsguard and
-    the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). Wraps the
-    site's current callee (it chains with flee-move / attack-resend). Logs `ohold` (f, a, n) per army per FSKIP_T s."""
+    the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). With
+    MICRO_WORM_HOLD, also while a worm flee holds it (aimod_wormonly: WORM_HOLD s at most, a worm within WORM_NEAR).
+    Wraps the site's current callee (it chains with flee-move / attack-resend). Logs `ohold` (f, a, n: both holds)
+    per army per FSKIP_T s."""
     da = cx.fn('ent.Entity.doAction')
     orig = site.df['fun'].value
     ft = cx.code.types[da.type.value].definition
@@ -315,12 +317,18 @@ def _our_hold(cx, helpers, new_ids, site):
     fb.op('Bool', dst=skip, value=False)
     g = fb.try_()
     fb.op('JNull', reg=0, offset='chk_d')
+    if MICRO_WORM_HOLD:  # on a worm flee's rock: an Attack walked Harkonnen 1952 back onto the sand 4 s after each flee
+        wh = fb.reg(cx.t('bool'))
+        fb.op('Call1', dst=wh, fun=helpers['wormonly'], arg0=0)
+        fb.op('JTrue', cond=wh, offset='held')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(0))
     fb.op('JNull', reg=mv, offset='chk_d')
     q = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=q, src=mv)
     fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
     fb.op('JSGte', a=q, b=b.const('f64', OUR_HOLD_T), offset='chk_d')
+    if MICRO_WORM_HOLD:
+        fb.label('held')
     fb.op('Bool', dst=skip, value=True)
     on = _global_map(fb, b, cx, 'ohn')
     cnv = b.call('haxe.ds.ObjectMap.get', on, fb.dyn(0))
