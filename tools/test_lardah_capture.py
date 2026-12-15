@@ -7,7 +7,7 @@ from rules.thresholds import ACTION, MILITARY, T_STRUCT
 class LardahCaptureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = Probe()
+        cls.p = Probe.shared()
 
     @classmethod
     def tearDownClass(cls):

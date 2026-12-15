@@ -11,7 +11,7 @@ RESUPPLY = 4
 class ResupplyGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = Probe()
+        cls.p = Probe.shared()
         cls.game = cls.p.frames['build_rsguard']['cx'].global_of('$Game')
         fid = {name: f for f, name in cls.p.names.items()}
         cls.hostile = fid['ent.Army.isInHostileZone']

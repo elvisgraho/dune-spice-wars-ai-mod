@@ -104,6 +104,11 @@ Each probe build of a boot file holds about 1.1 GB. Every test class that builds
 before parsing another. One `discover` now stays at 1.1 GB and peaks at 2.2 GB in the escape tests' threshold builds;
 it held 6-7 GB before. Run the full suite for one boot file at a time, never two runs at once; for a change, run its
 test modules.
+A build is ~4 s to parse the boot and ~13 s to emit the rules. Test classes on the default build share one per process
+(`Probe.shared()`, each caller gets fresh maps, handlers and logs); only a patched switch, a threshold or the wormtest
+scenario builds its own (6 builds per run). The probe captures builder locals with `sys.monitoring`, not
+`sys.setprofile`, which made each build 13 -> 22 s. The suite went from ~6 min to ~3 min per boot (2026-12-15:
+171 s hlboot, 185 s hlbootdx, peak 2.16 GB); half of what is left is the escape tests' four threshold builds.
 
 ## Documentation rule (mandatory)
 

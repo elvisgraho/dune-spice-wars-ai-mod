@@ -28,6 +28,9 @@ class FleeRun:
 
     @classmethod
     def setUpClass(cls):
+        if all(getattr(worm, name) == value for name, value in cls.switches.items()):
+            cls.p = Probe.shared()  # the switches are as shipped: the default build
+            return
         with ExitStack() as stack:
             for name, value in cls.switches.items():
                 stack.enter_context(patch.object(worm, name, value))

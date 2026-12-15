@@ -6,7 +6,7 @@ from campaign_probe import Obj, Probe
 class CampaignReviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = Probe()
+        cls.p = Probe.shared()
 
     @classmethod
     def tearDownClass(cls):

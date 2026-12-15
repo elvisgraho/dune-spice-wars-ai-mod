@@ -1,27 +1,25 @@
 """Campaign claims and objectives must survive unrelated defense and supply decisions."""
 from itertools import product
-from pathlib import Path
 import unittest
 
 import boot
-from inject import FB
+from campaign_probe import Probe
 
 
 class CampaignOwnershipTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        code = boot.load(Path(__file__).resolve().parents[1] / 'backup/hlboot.dat')
-        boot._ai_log(code)
-        cls.code = code
-        matches = [(f, FB.BUILT[f.findex.value][1]) for f in code.functions
-                   if f.findex.value in FB.BUILT and 'dr_in' in FB.BUILT[f.findex.value][1]]
+        p = Probe.shared()
+        cls.code, cls.built = p.code, p.built
+        matches = [(f, cls.built[f.findex.value][1]) for f in cls.code.functions
+                   if f.findex.value in cls.built and 'dr_in' in cls.built[f.findex.value][1]]
         cls.function, cls.labels = matches[0]
         assert len(matches) == 1, 'expected one campaign emitter'
 
     @classmethod
     def tearDownClass(cls):
         # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
-        cls.code = None
+        cls.code = cls.built = None
         cls.function = None
         cls.labels = None
 
@@ -73,12 +71,12 @@ class CampaignOwnershipTests(unittest.TestCase):
                                  drop and not inside and not turret and not field)
 
     def test_minor_defense_checks_live_claim_before_requiring_an_order(self):
-        held = [fid for fid, (src, _, _) in FB.BUILT.items() if src == 'tasks.build_held']
+        held = [fid for fid, (src, _, _) in self.built.items() if src == 'tasks.build_held']
         self.assertEqual(len(held), 1)
-        candidates = [(f, FB.BUILT[f.findex.value][1]) for f in self.code.functions
-                      if f.findex.value in FB.BUILT and FB.BUILT[f.findex.value][0] == 'picks.pick_life'
-                      and 'dk_go' in FB.BUILT[f.findex.value][1]]
-        self.assertEqual(len(candidates), 1, [(f.findex.value, FB.BUILT[f.findex.value][0]) for f, _ in candidates])
+        candidates = [(f, self.built[f.findex.value][1]) for f in self.code.functions
+                      if f.findex.value in self.built and self.built[f.findex.value][0] == 'picks.pick_life'
+                      and 'dk_go' in self.built[f.findex.value][1]]
+        self.assertEqual(len(candidates), 1, [(f.findex.value, self.built[f.findex.value][0]) for f, _ in candidates])
         f, labels = candidates[0]
         calls = [(pc, op) for pc, op in enumerate(f.ops) if labels['dk'] <= pc < labels['dk_end']
                  and op.op == 'Call2' and op.df.get('fun').value == held[0]]

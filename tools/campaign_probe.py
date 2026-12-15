@@ -1,5 +1,6 @@
 """Execute bounded sections of emitted campaign bytecode with explicit engine fixtures."""
 import contextlib
+import copy
 import math
 import os
 import sys
@@ -25,28 +26,48 @@ class Throw(Exception):
         self.value = value
 
 
+@contextlib.contextmanager
+def _capture(wanted, frames):
+    """frames[name] = the locals of each `wanted` function at its (last) return. sys.monitoring, not sys.setprofile: a
+    profile hook runs on every Python call and made one build 13 -> 22 s; here every other function's return location
+    is disabled at its first return."""
+    mon = sys.monitoring
+    tool = next(i for i in (mon.PROFILER_ID, 3, 4) if mon.get_tool(i) is None)
+    mon.use_tool_id(tool, 'campaign_probe')
+
+    def on_return(code, offset, retval):
+        if code.co_name not in wanted:
+            return mon.DISABLE
+        frames[code.co_name] = dict(sys._getframe(1).f_locals)
+
+    try:
+        mon.register_callback(tool, mon.events.PY_RETURN, on_return)
+        mon.restart_events()  # locations an earlier build disabled (it may have wanted other names)
+        mon.set_events(tool, mon.events.PY_RETURN)
+        yield
+    finally:
+        mon.set_events(tool, mon.events.NO_EVENTS)
+        mon.register_callback(tool, mon.events.PY_RETURN, None)
+        mon.free_tool_id(tool)
+
+
+_SHARED = {}  # AIMOD_TEST_BOOT -> the default build
+
+
 class Probe:
     WANTED = frozenset({'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
-                        '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike'})
+                        '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold'})
 
     def __init__(self, wormtest=None, wanted=WANTED, build=contextlib.nullcontext):
         """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py. wanted: the builders
         whose locals `frames` keeps. build: a context manager factory the rule build runs in (a patched switch)."""
         self.frames = {}
-
-        def capture(frame, event, arg):
-            if event == 'return' and frame.f_code.co_name in wanted:
-                self.frames[frame.f_code.co_name] = dict(frame.f_locals)
-
         self.code = boot.load(Path(__file__).resolve().parents[1] / 'backup' /
                               os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat'))
-        sys.setprofile(capture)
-        try:
-            with build():
-                boot._ai_log(self.code, wormtest)
-        finally:
-            sys.setprofile(None)
+        with _capture(wanted, self.frames), build():
+            boot._ai_log(self.code, wormtest)
+        self.built = dict(FB.BUILT)  # findex -> emitter source and labels as of this build (a later build rewrites it)
         self.names = {f.findex.value: boot._name(self.code, f) for f in self.code.functions}
         self.map_ids = common.globals_of(self.code)
         # common._new_array: Type; native alloc_array (a fresh list here); the static ArrayObj.alloc (unnamed) wraps it
@@ -55,6 +76,18 @@ class Probe:
         self.calls = []
         self.handlers = {}
         self.logs = []  # AIMOD events the emitted code logged (helpers['log']), shared with `claim`'s child
+
+    @classmethod
+    def shared(cls):
+        """The default build (no wormtest, WANTED, no patched switch), made once per process and boot file: a build
+        is ~20 s and ~1.1 GB, and most test modules run on this same one. Each caller gets its own fixture state."""
+        name = os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat')
+        if name not in _SHARED:
+            _SHARED[name] = cls()
+        p = copy.copy(_SHARED[name])
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.calls, p.handlers, p.logs = [], {}, []
+        return p
 
     def setup(self, section, **values):
         self.frame = self.frames[section]

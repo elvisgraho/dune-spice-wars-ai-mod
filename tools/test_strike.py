@@ -14,7 +14,7 @@ class Moved(Exception):
 class StrikeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = Probe()
+        cls.p = Probe.shared()
         frame = cls.p.frames['build_strike']
         cls.game = frame['cx'].global_of('$Game')
         fid = {name: f for f, name in cls.p.names.items()}
