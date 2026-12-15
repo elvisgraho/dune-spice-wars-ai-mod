@@ -134,6 +134,45 @@ Step-probe source locations require verified content binding and a matching inst
 sidecars remain readable but their maps are withheld as `legacy_unbound`; unknown provenance is reported and alone
 does not fail strict mode. Concatenated sessions never share one sidecar's source map.
 
+## Goal transport (read-only)
+
+A goal tells an AI faction which outcome to pursue, such as "capture village 1304". This slice only delivers and
+acknowledges goals: the game reads them, checks them and logs the verdict, and the AI still plays vanilla (plus our
+rules). Contract: docs/AI-REDESIGN.md "Live steering contract"; code: `tools/rules/goals.py`, `tools/goalfeed.py`,
+`tools/goalspec.py`.
+
+1. Build with `GOALS_READ = True` (`tools/rules/thresholds.py`), then `mod.cmd testbed on` with the game closed.
+2. Start a match. Within `GOAL_POLL_T` (5) game seconds of the first AI tick, `game.log` gets
+   `AIMOD {e : gsess, tok : ...}`: this match's token. A loaded save gets a new one.
+3. Pick a target id: entity `id` values in the log (`mod.cmd log --raw`, any `tgt` or `a` object of a village).
+4. While the match runs, from `ai-mod`:
+   - `mod.cmd goal set Harkonnen 1304 --priority high --expires 1200 [--match TOKEN]`
+   - `mod.cmd goal clear Harkonnen`
+   - `mod.cmd goal play script.json`, where the script is `[{"at_real_s": 0, "update": {...}}, ...]`, written at
+     those real-time offsets. A script update is sent as given (plus `v` and the next revision unless it has one),
+     so it can carry what the hook must reject.
+5. Read the acknowledgments: `mod.cmd log --raw --event gack` (or search `game.log` for `gack`).
+
+`work/goals.json` is `{"updates": [...]}` with the latest update of each faction; `work/goals.state.json` counts
+revisions per faction. Both outlive the match: pass `--match` or delete `work/goals.json` before the next match,
+or an old update may be accepted in the new one.
+
+Events:
+
+- `gsess` (tok): a new State (match start or load); polling starts.
+- `gack` (f, rev, status, why, kind, tgt, exp), once per faction and revision: `accepted`; `rejected` with `why` the
+  first failed check (`shape`, `faction`, `revision`, `stale`, `field`, `version`, `match`, `expires`, `op`,
+  `goal`, `kind`, `priority`, `target`, `changed`); `duplicate` (why = its first outcome) for the same revision
+  with the same content. The order and rules are in the `rules/goals.py` docstring. `f` is absent for an
+  unknown faction; `kind`, `tgt` and `exp` echo only valid-typed values, never the file's text.
+- `gfile` (why, sz): `size` (over `GOAL_MAX_BYTES` 4096, not read), `read` (the read failed: retried next poll),
+  `json` (doesn't parse), `format` (not `{"updates": [...]}`). Logged once per file version.
+
+The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
+later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.25 s real time at x4).
+Unverified until a live run: the path resolving from the game, polling across pause and load, and the worst-case
+latency.
+
 ## Measuring
 
 Copy `validation/case-template.json` per experiment: units lost, retreat success, target switches, engage/retreat oscillation, time to first contact. Keep scenario and difficulty identical between baseline and patched runs, and run several seeds; one match is noise.

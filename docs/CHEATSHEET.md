@@ -25,6 +25,7 @@ Close the game before `testbed on/off`, `install` and `uninstall`.
 | `log --around 12:30` | Timeline of every AI decision within ±60 s of game time 12:30 (`--window 30` to narrow, `--faction F` for one faction) |
 | `log <file> --worm-episodes` | Worm-test episodes (scenario `wormtest`): warning, order fate, release, cancels; exit 3 unless each kind is covered |
 | `launch` | Start the game via Steam |
+| `goal set Harkonnen 1304 --priority high` / `goal clear Harkonnen` / `goal play script.json` | Write a goal to `work/goals.json` for the read-only goal hook (`GOALS_READ`); the game logs `gack` (TESTBED "Goal transport") |
 | `check-worm` | `testbed on --scenario wormtest`, a 10-minute match, then the worm-test episode report (TESTBED "Worm-test episodes") |
 | `match [min]` | Unattended match: launch, O, P, Tab, F10, run N real minutes (default 17), close the game (TESTBED "Unattended match") |
 | `verify` | Check game files match the pinned build (fails after a game update) |

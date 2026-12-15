@@ -21,6 +21,10 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 - Step 7 (command migration) first slice: every rule's order stop and army removal goes through
   `commands._order_change`, which logs `dstop` with the rule as `src`. Only worm flee is left; it moves in step 6.
   Not yet seen in a live match.
+- Step 9 (goals) first slice: the read-only file transport is in source with `GOALS_READ = True`. The game polls
+  `ai-mod/work/goals.json` every 5 game s, validates each update and logs `gack` / `gsess` / `gfile`; no AI decision
+  reads it. `mod.cmd goal set|clear|play` writes the file (TESTBED "Goal transport"). Probes pass on both boots;
+  `bcheck` 0 issues; with the switch off both boots are byte-identical. Not yet run in a live match.
 - Base-kill campaigns reach attack windows, coordinate members, and cast Defense Breaches. A main base has not
   been razed in validation; the best recorded result left Arrakeen at 86% HP. Increasing sustained base damage
   remains the priority.
@@ -139,6 +143,11 @@ trigger a case before changing it; the historical pass criteria are in the archi
 - [ ] [AI redesign](docs/AI-REDESIGN.md) step 4. Review the capture comparison in a live match, cover remaining
   competing writers and verify handover before enabling owner enforcement. Coordinated escapes and live goal
   steering remain pending.
+- [ ] Goal transport live check (TESTBED "Goal transport"): in one testbed match, `gsess` appears; a `goal set`
+  is acknowledged `accepted` within 5 game s; a replace (new revision) and a `clear` follow; a rewrite for another
+  faction gives one `duplicate`; an oversized file logs `gfile size`; no `trap` and no stall at the poll. Also
+  pause (no polls), save/load (a new `gsess`; old revisions accepted again) and the delay from write to `gack`.
+  Then let the director consume accepted goals (AI-REDESIGN step 9).
 - [ ] Refactor, remaining review steps (each needs one raze match, they change emitted layout): the three target
   pickers as one scan (the field picker's double walk merged); the raze loop as classify-then-dispatch; micro.py one
   wrapper per site; `build_retreat` (heal/retreat.py) as stage emitters; strike / route / opsbrain cleanups; then per-go
