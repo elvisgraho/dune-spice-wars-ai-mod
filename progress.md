@@ -13,9 +13,14 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 - Step 4 (mission ownership) is enforced in source behind `OWNER_TIE`. A capture owns its members, and a tie
   keeps the owner. Safety exits (retreat, dying heal, extraction) release the member explicitly with `ownrel`.
   Probes pass on both boots. Not yet verified in a live match.
-- Step 5 cause: vanilla's fight retreat (`AIUnits.unitMicroManagement`) re-issues `Resupply(1,1)` every AIUnits
-  tick, and our worm flee cancels it later in the same frame (14 cancels in 26 s for one Fremen pair). The fix keeps
-  the order and holds only the endangered army. The deliberate worm trigger (scenario `wormtest`) measures it.
+- Step 5 (interruption) first slice is in source behind `WORM_KEEP_RESUPPLY`. Vanilla's fight retreat
+  (`AIUnits.unitMicroManagement`) re-issues `Resupply(1,1)` every AIUnits tick, and our worm flee cancelled it later
+  in the same frame (14 cancels in 26 s for one Fremen pair). Worm flee now keeps the Resupply, moves its armies on
+  sand, and the release resumes a Regroup walk. Probes pass on both boots. A deliberate worm trigger (scenario
+  `wormtest`) will measure it live. Patrol, Defense and lone Military orders still cancel.
+- Step 7 (command migration) first slice: every rule's order stop and army removal goes through
+  `commands._order_change`, which logs `dstop` with the rule as `src`. Only worm flee is left; it moves in step 6.
+  Not yet seen in a live match.
 - Base-kill campaigns reach attack windows, coordinate members, and cast Defense Breaches. A main base has not
   been razed in validation; the best recorded result left Arrakeen at 86% HP. Increasing sustained base damage
   remains the priority.
