@@ -21,6 +21,10 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 - Step 7 (command migration) first slice: every rule's order stop and army removal goes through
   `commands._order_change`, which logs `dstop` with the rule as `src`. Only worm flee is left; it moves in step 6.
   Not yet seen in a live match.
+- Step 6 (coordinated escape) shadow is in source behind `WORM_ESC_SHADOW`. Worm flee logs `wesc` with its own
+  escape point beside the best-scoring land point of its ring search, which penalizes points near another army of
+  the same order. The flee still decides. Probes pass on both boots. Not yet seen in a live match; a `wormtest`
+  match can compare `diff` rows with `weaten`.
 - Base-kill campaigns reach attack windows, coordinate members, and cast Defense Breaches. A main base has not
   been razed in validation; the best recorded result left Arrakeen at 86% HP. Increasing sustained base damage
   remains the priority.

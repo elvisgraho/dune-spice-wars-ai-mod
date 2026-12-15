@@ -204,6 +204,16 @@ WORM_DEST_T = 60   # s: ... remembered per army this long (map `wdest`): after o
 WORM_DIRS = 16     # ... directions per ring
 ZONE_NO_WORM = 1641  # attribute Zone_NoSandworm (trait WormCalling_Neighbors: regions next to a Decoy Thumper; vanilla
                      # canBeWormTarget: no worm target there)
+WORM_ESC_SHADOW = True  # worm flee scores its ring's land points and logs the best next to its own choice (`wesc`,
+                   # docs/AI-REDESIGN.md step 6 shadow); the flee still decides. False: nothing emitted
+WESC_W_WORM = 1    # shadow escape score: + per unit of the point's distance from the worm ...
+WESC_WORM_CAP = 60 # ... counted up to this (a strike lands <= 40 from the marked unit, its bite < 15 around it)
+WESC_W_PROG = 1    # ... + per unit the point is nearer the army's destination than the army (the flee weighs it 1 too)
+WESC_W_WALK = 1    # ... - per unit of walk to the point (time still on the sand)
+WESC_SEP = 25      # ... a point nearer than this to one chosen this pass for an army of the same order collides
+                   # (bite < 15 + path-grid snap and arrival spread: AI-REDESIGN "snapped points colliding")
+WESC_COLLIDE = 40  # ... - per collision: two extra rings of walk beat two armies on one landing point
+WESC_DIFF = 20     # `wesc` diff: best and current choice farther apart than one ring step (WORM_STEP)
 HFLEE_T = 20       # s: an attacked team harvester is released to vanilla's re-route at most this often (it packs up)
 RALLY_T = 2        # s: rally pass (rules/rally.py): gather strength when a structure faces more than we can beat
 RP_SNAP = 120      # rpoint: vanilla's recruit point belongs to our structure this close (its Airfield sits in the village)

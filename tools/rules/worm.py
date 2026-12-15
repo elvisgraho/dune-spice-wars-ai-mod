@@ -25,7 +25,9 @@ stray army on the way is): before Action the targeted army alone steps onto rock
 worm is near (aimod_wormonly: vanilla's Regroup / Engage march call and our gather / stage / desert-step / spos skip it,
 strike.py strike_skip / common._skip_striking); in Action it leaves the order by removeUnit
 (its last army stays). A Resupply keeps its order (WORM_KEEP_RESUPPLY, its armies on sand move, a Regroup walk resumes). Other orders (a lone-army Military order, raid walk, Discovery, ...) are stopped and their armies on
-sand moved. Logs `wflee` per moved army (a, rock found, d to the point, w worm distance, ok). In a trap."""
+sand moved. Logs `wflee` per moved army (a, rock found, d to the point, w worm distance, ok). In a trap.
+WORM_ESC_SHADOW: each moved army's escape is also scored against its ring's other land points, logged `wesc` (shadow
+only, _esc_shadow)."""
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -49,6 +51,168 @@ def _no_worm_zone(fb, b, cx, z, yes):
     fb.op('Call4', dst=hr, fun=has.findex.value, arg0=zo, arg1=b.const('i32', ZONE_NO_WORM), arg2=n2, arg3=n3)
     fb.op('JTrue', cond=hr, offset=yes)
     fb.label(no)
+
+
+def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur, rock, dest, ring, chosen):
+    """Shadow escape evaluator (WORM_ESC_SHADOW, docs/AI-REDESIGN.md step 6): after the flee sent army mv from
+    home = (x, y) to cur = (x, y) (requested, before the path-grid snap), score the points it could have chosen and log
+    the best beside cur. Observes only: it runs after the Move and writes no register the flee reads.
+
+    Candidates: the land points (World.isSandAt false) in the flee's WORM_DIRS directions (`dirs`, the same
+    registers: the same points) on its first ring with land and the next one, so at most 2 x WORM_DIRS; none when no
+    land lay within WORM_R (rock false: the away point). cur is scored first and stays best unless a candidate scores
+    strictly higher (cur may be thumper-protected sand, which the candidates don't test: no world query but
+    isSandAt). Score =
+    WESC_W_WORM x min(distance from the worm, WESC_WORM_CAP)
+    + WESC_W_PROG x (army's distance to its destination - the point's), when dest = (hasd, tx, ty) has one
+    - WESC_W_WALK x walk - WESC_COLLIDE per point chosen this pass for another army of the same order within WESC_SEP.
+    The best goes onto `chosen` (pass-local list of {x, y, o, n: next}), so the order's next army is scored as if this
+    evaluator had decided. Logs `wesc` (f, a, oid, cx cy cs = cur and its score, bx by bs = best, n land candidates,
+    diff = best farther than WESC_DIFF from cur) at most every WFLEE_T s per army.
+
+    Cost per moved army, K <= 2 x WORM_DIRS = 32 candidates, M armies already moved this pass: K isSandAt calls,
+    K + 1 scores of 3 sqrt each, one list step per entry of `chosen` per score: O(K x M) per army, O(K x M^2) per
+    pass (AI-REDESIGN "Cost"). The flee's own scan makes up to WORM_R / WORM_STEP x WORM_DIRS = 160 isSandAt calls
+    per army. In its own trap: a failure loses this army's log, never its move."""
+    f64 = cx.t('f64')
+    ax, ay = home
+    curx, cury = cur
+    hasd, tx, ty = dest
+    r, r0, rlim = ring
+    fb.label('wesc')
+    g = fb.try_()
+    e1, e2, e3, walk, dat, wx, wy, cs, sc, bx, by, bs = (fb.reg(f64) for _ in range(12))
+    er, elast, ec, es, qx, qy, nx, ny = (fb.reg(f64) for _ in range(8))
+    hasw, diff = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    n, en = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    node, nxt, od = (fb.reg(cx.t('dyn')) for _ in range(3))
+    co = fb.reg(cx.t('logic.ai.AIOrder'))
+    zero, step, rmax = b.const('f64', 0), b.const('f64', WORM_STEP), b.const('f64', WORM_R)
+    w_worm, cap, w_prog, w_walk = (b.const('f64', v) for v in (WESC_W_WORM, WESC_WORM_CAP, WESC_W_PROG, WESC_W_WALK))
+    sep2, pen = b.const('f64', WESC_SEP * WESC_SEP), b.const('f64', WESC_COLLIDE)
+
+    def dist(dst, x1, y1, x2, y2, root=True):
+        fb.op('Sub', dst=e1, a=x1, b=x2)
+        fb.op('Mul', dst=e1, a=e1, b=e1)
+        fb.op('Sub', dst=e2, a=y1, b=y2)
+        fb.op('Mul', dst=e2, a=e2, b=e2)
+        fb.op('Add', dst=dst, a=e1, b=e2)
+        if root:
+            fb.op('Mov', dst=dst, src=b.call('hxd.$Math.sqrt', dst))
+
+    def score(dst, x, y):
+        nw, capped, nd, nc, lp = (_uid(p) for p in ('wsw', 'wsk', 'wsd', 'wsc', 'wsl'))
+        dist(walk, x, y, ax, ay)
+        fb.op('Mul', dst=dst, a=walk, b=w_walk)
+        fb.op('Sub', dst=dst, a=zero, b=dst)
+        fb.op('JFalse', cond=hasw, offset=nw)
+        dist(e3, x, y, wx, wy)
+        fb.op('JSLte', a=e3, b=cap, offset=capped)
+        fb.op('Mov', dst=e3, src=cap)
+        fb.label(capped)
+        fb.op('Mul', dst=e3, a=e3, b=w_worm)
+        fb.op('Add', dst=dst, a=dst, b=e3)
+        fb.label(nw)
+        fb.op('JFalse', cond=hasd, offset=nd)
+        dist(e3, x, y, tx, ty)
+        fb.op('Sub', dst=e3, a=dat, b=e3)
+        fb.op('Mul', dst=e3, a=e3, b=w_prog)
+        fb.op('Add', dst=dst, a=dst, b=e3)
+        fb.label(nd)
+        fb.op('JNull', reg=o, offset=nc)  # no order, no group to keep apart
+        fb.op('Mov', dst=node, src=chosen)
+        b.loop_head(lp)
+        fb.op('JNull', reg=node, offset=nc)
+        fb.op('DynGet', dst=nx, obj=node, field=cx.s('x'))
+        fb.op('DynGet', dst=ny, obj=node, field=cx.s('y'))
+        fb.op('DynGet', dst=od, obj=node, field=cx.s('o'))
+        fb.op('SafeCast', dst=co, src=od)
+        fb.op('DynGet', dst=nxt, obj=node, field=cx.s('n'))
+        fb.op('Mov', dst=node, src=nxt)
+        fb.op('JNotEq', a=co, b=o, offset=lp)
+        dist(e3, x, y, nx, ny, root=False)
+        fb.op('JSGte', a=e3, b=sep2, offset=lp)
+        fb.op('Sub', dst=dst, a=dst, b=pen)
+        fb.op('JAlways', offset=lp)
+        fb.label(nc)
+
+    fb.op('Mov', dst=wx, src=zero)
+    fb.op('Mov', dst=wy, src=zero)
+    fb.op('Mov', dst=dat, src=zero)
+    fb.op('Bool', dst=hasw, value=False)
+    fb.op('JNull', reg=worm, offset='wesc_nw')
+    fb.op('Mov', dst=wx, src=b.field(worm, 'posx'))
+    fb.op('Mov', dst=wy, src=b.field(worm, 'posy'))
+    fb.op('Bool', dst=hasw, value=True)
+    fb.label('wesc_nw')
+    fb.op('JFalse', cond=hasd, offset='wesc_nd')
+    dist(dat, ax, ay, tx, ty)
+    fb.label('wesc_nd')
+    score(cs, curx, cury)
+    fb.op('Mov', dst=bs, src=cs)
+    fb.op('Mov', dst=bx, src=curx)
+    fb.op('Mov', dst=by, src=cury)
+    fb.op('Mov', dst=n, src=b.const('i32', 0))
+    fb.op('JFalse', cond=rock, offset='wesc_pick')
+    # the flee's first land ring: r where it took the first land point (no destination), else r0 = that ring + rlim
+    fb.op('Mov', dst=er, src=r)
+    fb.op('JFalse', cond=hasd, offset='wesc_r1')
+    fb.op('Sub', dst=er, a=r0, b=rlim)
+    fb.label('wesc_r1')
+    fb.op('Add', dst=elast, a=er, b=step)
+    b.loop_head('wesc_ring')
+    fb.op('JSGt', a=er, b=elast, offset='wesc_pick')
+    fb.op('JSGt', a=er, b=rmax, offset='wesc_pick')
+    fb.op('Mov', dst=en, src=b.const('i32', 0))
+    b.loop_head('wesc_dir')
+    fb.op('JSGte', a=en, b=b.const('i32', WORM_DIRS), offset='wesc_rn')
+    for k, (c, s) in enumerate(dirs[:-1]):  # (ec, es) = dirs[en]; the last one is the fall-through
+        nk = _uid('wek')
+        fb.op('JNotEq', a=en, b=b.const('i32', k), offset=nk)
+        fb.op('Mov', dst=ec, src=c)
+        fb.op('Mov', dst=es, src=s)
+        fb.op('JAlways', offset='wesc_dir1')
+        fb.label(nk)
+    fb.op('Mov', dst=ec, src=dirs[-1][0])
+    fb.op('Mov', dst=es, src=dirs[-1][1])
+    fb.label('wesc_dir1')
+    fb.op('Mul', dst=qx, a=er, b=ec)
+    fb.op('Add', dst=qx, a=ax, b=qx)
+    fb.op('Mul', dst=qy, a=er, b=es)
+    fb.op('Add', dst=qy, a=ay, b=qy)
+    fb.op('JTrue', cond=b.call('world.WorldBase.isSandAt', world, qx, qy), offset='wesc_dn')
+    fb.op('Incr', dst=n)
+    score(sc, qx, qy)
+    fb.op('JSLte', a=sc, b=bs, offset='wesc_dn')
+    fb.op('Mov', dst=bs, src=sc)
+    fb.op('Mov', dst=bx, src=qx)
+    fb.op('Mov', dst=by, src=qy)
+    fb.label('wesc_dn')
+    fb.op('Incr', dst=en)
+    fb.op('JAlways', offset='wesc_dir')
+    fb.label('wesc_rn')
+    fb.op('Add', dst=er, a=er, b=step)
+    fb.op('JAlways', offset='wesc_ring')
+    fb.label('wesc_pick')
+    fb.op('Bool', dst=diff, value=False)
+    dist(e3, bx, by, curx, cury, root=False)
+    fb.op('JSLte', a=e3, b=b.const('f64', WESC_DIFF * WESC_DIFF), offset='wesc_same')
+    fb.op('Bool', dst=diff, value=True)
+    fb.label('wesc_same')
+    pick = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=pick)
+    b.put(pick, 'x', bx)
+    b.put(pick, 'y', by)
+    b.put(pick, 'o', o)
+    b.put(pick, 'n', chosen)
+    fb.op('Mov', dst=chosen, src=fb.dyn(pick))
+    _throttle(fb, b, cx, 'wesc', mv, WFLEE_T, 'wesc_quiet')
+    _log_ev(fb, b, cx, helpers, 'wesc', [('f', fb.get(fac, 'kind')), ('a', mv), ('oid', fb.get(o, '__uid')),
+                                         ('cx', curx), ('cy', cury), ('cs', cs), ('bx', bx), ('by', by),
+                                         ('bs', bs), ('n', n), ('diff', diff)])
+    fb.label('wesc_quiet')
+    fb.end_try(g)
+    fb.label('wesc_done')
 
 
 def build_worm_flee(cx, helpers):
@@ -99,6 +263,12 @@ def build_worm_flee(cx, helpers):
         fb.op('JEq', a=q, b=t, offset=skip)
         fb.label(lbl)
 
+    if WORM_ESC_SHADOW:  # _esc_shadow: this pass's choices, the flee's own choice; tx / ty read only with a destination
+        chosen = fb.reg(cx.t('dyn'))
+        fb.op('Null', dst=chosen)
+        curx, cury = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=tx, src=b.const('f64', 0))
+        fb.op('Mov', dst=ty, src=b.const('f64', 0))
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
     fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', a), offset='army')
     fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', a), offset='army')
@@ -315,6 +485,9 @@ def build_worm_flee(cx, helpers):
     fb.op('SDiv', dst=py, a=py, b=q)
     fb.op('Add', dst=py, a=ay, b=py)
     fb.label('go')
+    if WORM_ESC_SHADOW:
+        fb.op('Mov', dst=curx, src=px)
+        fb.op('Mov', dst=cury, src=py)
     res = _move_to(fb, b, cx, mv, px, py, fac, order=o, rejected='nohv')
     b.call('haxe.ds.ObjectMap.set', wfled, fb.dyn(mv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(mv))
@@ -334,6 +507,9 @@ def build_worm_flee(cx, helpers):
     fb.op('Mov', dst=d, src=b.call('hxd.$Math.sqrt', d))
     _log_ev(fb, b, cx, helpers, 'wflee', [('f', fb.get(fac, 'kind')), ('a', mv), ('rock', rock), ('d', d),
                                           ('w', wd), ('ok', res)])
+    if WORM_ESC_SHADOW:
+        _esc_shadow(fb, b, cx, helpers, fac=fac, mv=mv, o=o, worm=worm, world=world, dirs=dirs, home=(ax, ay),
+                    cur=(curx, cury), rock=rock, dest=(hasd, tx, ty), ring=(r, r0, rlim), chosen=chosen)
     # next army of the stopped order still on sand (not a itself)
     fb.label('next')
     fb.op('JNull', reg=grp, offset='army')

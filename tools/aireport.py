@@ -75,6 +75,8 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   spos  : f, a, tgt, es, cv, ok (siege army under at-war guns moved to the target's far side from e; rules/spos.py)
   dstep : f, a, tgt, d, ok (our siege / raid army on the deep-desert side of its target moved 40 from it; rules/desert.py)
   wflee : f, a, rock, d, w, ok (worm-targeted army on sand sent to the nearest rock point; tools/rules/worm.py)
+  wesc  : f, a, oid, cx cy cs, bx by bs, n, diff (shadow escape, WORM_ESC_SHADOW: the flee's point and score beside the
+          best of n land points on its first two land rings; diff = more than 20 apart; worm._esc_shadow)
   weaten: o, a, fled (any army eaten by a worm; fled = s since our wflee moved it, -1 never)
   hflee : f, a, H, dg (attacked team harvester released to vanilla's re-route)
   hrun  : f, a, s, H, M, ok (fighting harvester outgunned within CONTACT sent to the nearest safe field, s null = main base; rules/memory.py)
