@@ -43,7 +43,7 @@ changing behavior. Source identity and coverage are in [logging-robustness.json]
 | 3 | Melee armies chase ranged targets more than 120 away. Consider a nearest-enemy target at the Attack site. | Command target distance, target changes and fight outcome. |
 | 4 | Flee can be reset repeatedly even when its Move is suppressed. Consider preserving `lastMicroChangeTime` for an unchanged Flee point. | Full micro audit and Flee stuck-exit behavior; retreat outcomes must not worsen. |
 | 5 | Strike and vanilla micro may choose different targets, then restart together after `done`. | `strike` start/end and `dact` sources for one stable army ID. |
-| 6 | Verify our Move holds during worm flee, siege positioning, desert steps, leash and Resupply guard. | Per-army Move/ArmyFight alternation and hold expiry; extend ownership only for a reproduced conflict. |
+| 6 | Verify our Move holds during worm flee, siege positioning, desert steps, leash and Resupply guard. | Per-army Move/ArmyFight alternation and hold expiry; extend ownership only for a reproduced conflict. Worm flee: reproduced in `wormtest` 19:56 (Fremen 2677: strike pass 1 re-sent the army at its target within 1 s of each of 4 flees; eaten) and gated by `STRIKE_WORM_HOLD`, not yet seen live. Commands with no `src` re-command fleeing armies too; their vanilla callers are not traced. |
 | 7 | Check repeated Siege Action sends and Waiting/Resupply cancel loops. | `dact` plus order IDs; prove a resend changes movement before adding suppression. |
 
 Historical Attack/Flee role flips persisted after the warzone retreat latch. Do not treat that observation as
