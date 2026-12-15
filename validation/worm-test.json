@@ -207,6 +207,35 @@
      "fix": "MICRO_WORM_HOLD: our-hold also skips while aimod_wormonly holds the army (test_micro_hold)"
     }
    ]
+  },
+  {
+   "archive": "work/logs/20261215-210337-2f2c6c21-83563f1781.log",
+   "source_sha256": "83563f17811ca09e00c0cdc669018754236dd7ec5a213aebeb9cb42672623351",
+   "source_commit": "5380392 (installed from the working tree before that commit)",
+   "purpose": "MICRO_WORM_HOLD live",
+   "health": "52,759 events, one session, 0 trap rows, 0 rfail",
+   "verdict": "exit 2 STRICT: one pguard row whose field `e` overwrote the event kind (logged kind 60835). Every other row parsed and, checked offline against the build's log contract (docs/LOG-CONTRACT.md), was valid. The behavior checks below read the archive directly",
+   "episodes": {
+    "total": 36,
+    "match_end_g": 2107
+   },
+   "micro_worm_hold": "225 worm-flee Moves. Within 4-20 s after one, on the same army: 26 micro state changes to Attack, 35 `ohold` skips in the whole match (12 in that window; throttled per army), and 28 vanilla micro commands (18 ArmyFight, 10 Move). The `dact` hook traces only unitMicroManagement's doAction calls, so every `dact` without `src` is vanilla micro and no other vanilla caller. None of the 28 went to an army that fled again within 20 s (next flee 20.5-588 s later, 3 never); the hold ends when the worm leaves WORM_NEAR, so these went out after the threat. Army 2189 alone got 12 ArmyFights 0.5 s apart, 14.5-20 s after its flee (micro's per-tick resend, the INPUT-SPAM item). Within 0-4 s: one Move, same frame as the flee (army 21992, next flee 25 s later). None of the 5 eaten armies got a micro command after a flee",
+   "worm_deaths": {
+    "weaten": 5,
+    "rows": "Atreides 2169 (g 414.8, fled 23), Atreides 8968 and 2279 (g 605.9, one bite, fled 0 and 1), Harkonnen 1880 (g 1036.2, fled 0), Fremen 19174 (g 1953.4, fled 17)",
+    "multi_army_bites": 1
+   },
+   "step7_dstop_by_src": {
+    "worm_flee": 31,
+    "rally": 18,
+    "disc_abort": 14,
+    "drain": 13,
+    "release": 10,
+    "hunt": 7,
+    "rsguard": 4,
+    "raid": 2,
+    "no src": 1
+   }
   }
  ],
  "limits": [

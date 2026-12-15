@@ -55,9 +55,11 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   the worm beside it and it was eaten 0.9 s after the flee. One (Harkonnen 1952, no order) followed vanilla micro's
   Attack on a drone 4-5 s after each of 6 flees: micro's our-hold waits OUR_HOLD_T 4 s after our Move, a worm flee
   holds up to WORM_HOLD 20 s. `MICRO_WORM_HOLD` now keeps micro off an army `aimod_wormonly` holds (probe
-  `test_micro_hold`, not yet live). Other vanilla commands (no `src`: 12 ArmyFights, 10 Moves within 5 s of a flee
-  at 20:18) aren't traced yet. `wesc` scores are logged truncated to integers, so a logged gain of 20 can sit on
-  either side of WESC_GAIN ([evidence](validation/worm-test.json)).
+  `test_micro_hold`). Live in the 21:03 match: no vanilla micro command reached an army that fled again within 20
+  s of it (28 went out 4-20 s after a flee, each after the threat had passed); `ohold` logged 35 skips. The `dact`
+  rows without `src` (12 ArmyFights, 10 Moves within 5 s of a flee at 20:18) are all vanilla micro: the hook
+  traces only `unitMicroManagement`. `wesc` scores are logged truncated to integers, so a logged gain of 20 can
+  sit on either side of WESC_GAIN ([evidence](validation/worm-test.json)).
 - Step 9 (goals) first slice: the read-only file transport is in source behind `GOALS_READ`, on for the live check: the
   game polls `ai-mod/work/goals.json` every 5 game s, validates each update and logs `gack` / `gsess` / `gfile`; no
   AI decision reads it. `mod.cmd goal set|clear|play` writes the file (TESTBED "Goal transport"). Probes pass on
@@ -78,10 +80,11 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   remains the priority.
 - Rule splits passed byte-identical build checks before logging changes. The rule-size check passes; module
   ownership and verification commands are in README.
-- Logging validation: 31,520 events over 20:07 game time, no game exceptions or rule failures, and 40 passing tool
-  tests. Strict reader replay checks 8,211 core records with no invalid rows. Evidence:
-  [runtime](validation/logging-feedback.json), [reader/export](validation/logging-robustness.json).
-  Unchecked event kinds are inventoried; event loss is not measured.
+- Log contract ([LOG-CONTRACT.md](docs/LOG-CONTRACT.md), 2026-12-15): the build declares every AIMOD row (206
+  kinds, 323 variants, 517 log calls) and the reader checks each row's kind, fields and types against the build that
+  wrote it. A field named `e`, `t` or `g` fails the build (the 21:03 `check-worm` exit 2 was pguard's `e` field).
+  Offline, the 21:03 log has 1 invalid row of 52,759 (that old pguard row). Not yet seen in a live match: boots
+  installed before it carry no schema, so their logs keep the 16-kind checks. Event loss is not measured.
 - Focus-fire `focus` events are observed. Their effect on combat, the one-objective wave policy and the turret
   occupation guard remain unverified and need targeted checks. Do not infer success from event presence.
 
@@ -199,10 +202,14 @@ trigger a case before changing it; the historical pass criteria are in the archi
 - [ ] Goal transport, the rest of the live check (TESTBED "Goal transport"; set, replace, clear, `duplicate`,
   `expires`, an oversized file and the write-to-ack delay passed on 2026-12-15): pause (no polls); save/load (a new
   `gsess`; old revisions accepted again). Then let the director consume accepted goals (AI-REDESIGN step 9).
-- [ ] `MICRO_WORM_HOLD` live: no vanilla ArmyFight / Move without `src` within 5 s after a worm-flee Move while a
-  worm is near (`wormtest`; 12 ArmyFights and 10 Moves in the 20:18 match, some after the worm left).
-- [ ] Trace the vanilla callers that still re-command fleeing armies after `MICRO_WORM_HOLD` (dact rows without
-  `src`), then gate them at their hooks (AI-REDESIGN step 5).
+- [ ] Log contract live: the next match's `mod.cmd log --strict` must report the schema checked (`_checked` equal to
+  the row count in the audit) with no invalid rows. Reduce `any` tags (603 of 1809 fields) where the register type
+  allows.
+- [ ] Worm deaths without a flee: in the 21:03 match Atreides 8968 and Harkonnen 1880 were eaten with `fled 0`
+  (no flee Move before the bite). Find why the flee did not fire (no warning, not ours, or the lever's spawn beside
+  them) before changing the flee.
+- [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a
+  command conflict points at an order phase's Move, add a per-caller `doAction` trace (`PER_CALLER`, like `stop`).
 - [ ] Refactor, remaining review steps (each needs one raze match, they change emitted layout): the three target
   pickers as one scan (the field picker's double walk merged); the raze loop as classify-then-dispatch; micro.py one
   wrapper per site; `build_retreat` (heal/retreat.py) as stage emitters; strike / route / opsbrain cleanups; then per-go
