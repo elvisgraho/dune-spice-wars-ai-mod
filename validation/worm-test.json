@@ -248,7 +248,7 @@
     "weaten": 2,
     "rows": "Atreides 2217 (g 1359.4, fled 1), Atreides 25097 (g 1448.2, fled 2)"
    },
-   "micro_worm_hold": "41 vanilla micro commands 0-20 s after a flee on the same army; 17 went to an army that fled again within 20 s. Smugglers 2430 (raiding the Harkonnen village at 1729,1101) got micro's Flee Move toward home 4-4.5 s after each of 4 flees (806.1, 815.1, 822.1, 830.1) with the worm 13-55 away: aimod_wormonly answered false while OUR_HOLD_T ran out. Smugglers 2544 likewise (2 Moves at 4.5 s). Same-frame Moves (2711, 2743, 2779, 2187, 15966) are micro commands in the flee's own tick, next flee 20 s later. `ohold` 58 rows. Cause not yet known: the `wfree` row (rules/worm.py) now says which wormonly test fails",
+   "micro_worm_hold": "41 vanilla micro commands 0-20 s after a flee on the same army; 17 went to an army that fled again within 20 s. Smugglers 2430 (raiding the Harkonnen village at 1729,1101) got micro's Flee Move toward home 4-4.5 s after each of 4 flees (806.1, 815.1, 822.1, 830.1) with the worm 13-55 away: aimod_wormonly answered false while OUR_HOLD_T ran out. Smugglers 2544 likewise (2 Moves at 4.5 s). The 13 same-frame commands (2711, 2743, 2779, 2187, 15966) all ran before the flee in that frame, whose Move replaces them. `ohold` 58 rows. Cause not yet known: the `wfree` row (rules/worm.py) now says which wormonly test fails",
    "step7_dstop_by_src": {
     "worm_flee": 35,
     "disc_abort": 21,
