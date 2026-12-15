@@ -1,4 +1,5 @@
 """Execute bounded sections of emitted campaign bytecode with explicit engine fixtures."""
+import contextlib
 import math
 import os
 import sys
@@ -25,12 +26,14 @@ class Throw(Exception):
 
 
 class Probe:
-    def __init__(self, wormtest=None):
-        """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py."""
+    WANTED = frozenset({'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
+                        'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
+                        '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike'})
+
+    def __init__(self, wormtest=None, wanted=WANTED, build=contextlib.nullcontext):
+        """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py. wanted: the builders
+        whose locals `frames` keeps. build: a context manager factory the rule build runs in (a patched switch)."""
         self.frames = {}
-        wanted = {'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
-                  'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
-                  '_observe_capture', 'build_worm_test', 'build_rsguard'}
 
         def capture(frame, event, arg):
             if event == 'return' and frame.f_code.co_name in wanted:
@@ -40,11 +43,14 @@ class Probe:
                               os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat'))
         sys.setprofile(capture)
         try:
-            boot._ai_log(self.code, wormtest)
+            with build():
+                boot._ai_log(self.code, wormtest)
         finally:
             sys.setprofile(None)
         self.names = {f.findex.value: boot._name(self.code, f) for f in self.code.functions}
         self.map_ids = common.globals_of(self.code)
+        # common._new_array: Type; native alloc_array (a fresh list here); the static ArrayObj.alloc (unnamed) wraps it
+        self.array_native, self.array_alloc, _ = common._alloc_fn(next(f['cx'] for f in self.frames.values() if 'cx' in f))
         self.maps = {i: {} for i in self.map_ids.values()}
         self.calls = []
         self.handlers = {}
@@ -80,6 +86,10 @@ class Probe:
         self.calls.append((name, args))
         if fid in self.handlers:
             return self.handlers[fid](*args)
+        if fid == self.array_native:
+            return []
+        if fid == self.array_alloc:
+            return args[0]
         if name.endswith('ObjectMap.get'):
             return args[0].get(args[1])
         if name.endswith('ObjectMap.set'):
@@ -176,6 +186,8 @@ class Probe:
                 r[d['dst']] = r[d['value']]
             elif name == 'String':
                 r[d['dst']] = self.code.strings.value[d['ptr']]
+            elif name == 'Type':
+                r[d['dst']] = d['ty']
             elif name == 'Bool':
                 r[d['dst']] = d['value']
             elif name == 'Null':

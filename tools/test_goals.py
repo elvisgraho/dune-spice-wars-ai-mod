@@ -1,18 +1,13 @@
 """Goal transport (rules/goals.py) run as emitted bytecode against fixture files, JSON and clocks.
 
-The probe has no exception model: a native that throws in the game (a failed read, bad JSON) returns null here, which
+The fixture natives don't throw: a native that throws in the game (a failed read, bad JSON) returns null here, which
 takes the same path as the trap that catches the throw. A cast that throws can't be modelled: an `updates` that isn't
 a list is left to the game. AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
 import json
-import os
-import sys
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-import boot
 from campaign_probe import Obj, Probe
-from rules import common
 from goalspec import GAME_PATH as PATH
 from rules.thresholds import GOAL_MAX_BYTES, GOAL_POLL_T
 
@@ -20,26 +15,10 @@ NOW_MS = 1_765_000_000_000  # the wall clock of the session token
 
 
 class GoalProbe(Probe):
-    """Probe of aimod_goals only: Probe's own capture list has no build_goals, and GOALS_READ is off by default."""
+    """Probe of aimod_goals only (Probe's own capture list has no build_goals), built with GOALS_READ on."""
 
     def __init__(self):
-        self.frames = {}
-
-        def capture(frame, event, arg):
-            if event == 'return' and frame.f_code.co_name == 'build_goals':
-                self.frames['build_goals'] = dict(frame.f_locals)
-
-        self.code = boot.load(Path(__file__).resolve().parents[1] / 'backup' /
-                              os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat'))
-        sys.setprofile(capture)
-        try:
-            with patch('rules.goals.GOALS_READ', True):
-                boot._ai_log(self.code, None)
-        finally:
-            sys.setprofile(None)
-        self.names = {f.findex.value: boot._name(self.code, f) for f in self.code.functions}
-        self.map_ids = common.globals_of(self.code)
-        self.maps, self.calls, self.handlers, self.logs = {}, [], {}, []
+        super().__init__(wanted={'build_goals'}, build=lambda: patch('rules.goals.GOALS_READ', True))
 
 
 def typeof(v):

@@ -21,7 +21,9 @@ chase), the target is dead or no longer at war (`done`), STRIKE_MAX s passed whi
 STRIKE_LEASH from where it started or the target 2 x STRIKE_R from it (`ran`: no chase across the map), or the
 balance there fell below STRIKE_END_K x STRIKE_RATIO (`weak`; start at STRIKE_RATIO: hysteresis). Ending stops the army (Move to its own position: idle, so vanilla
 re-sends the march at once), except a `done` / `time` / `weak` end of an army still fighting: that fight stays
-vanilla micro's (its fight retreat judges it) and the march resumes after it; `ran` always stops it. While a strike is fresh (aimod_striking: refreshed within 2 x STRIKE_T) vanilla's march calls
+vanilla micro's (its fight retreat judges it) and the march resumes after it; `ran` always stops it. With
+STRIKE_WORM_HOLD, an army a worm flee holds (aimod_wormonly) is neither sent at its target again nor stopped: the
+flee's Move to rock stands (Fremen 2677 was sent back onto the sand after 4 flees in 13 s and eaten). While a strike is fresh (aimod_striking: refreshed within 2 x STRIKE_T) vanilla's march calls
 (the doAction of checkRegroupOrder / checkEngageOrder) and our gather / stage / desert-step / spos moves skip the
 army; an
 army knocked off its target meanwhile is sent at it again. Logs `strike` act start (a, e, M, H, d, n) and end."""
@@ -270,6 +272,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     b.call('haxe.ds.ObjectMap.set', strk, fb.dyn(a), fb.dyn(t))
     fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', ae), b=ee, offset='r')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='r')
+    if STRIKE_WORM_HOLD:  # not off a worm flee's rock: the flee took it off the sand
+        fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ae)
+        fb.op('JTrue', cond=st, offset='r')
     _do_on(fb, b, cx, ae, 'ArmyFight', ee, fac)
     fb.op('JAlways', offset='r')
     fb.label('stop')
@@ -292,6 +297,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JTrue', cond=scamp, offset='slog')  # a campaign marcher: the campaign sends it on
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='slog')
     fb.label('smv')
+    if STRIKE_WORM_HOLD:  # a worm flee's walk to rock isn't stopped on the sand
+        fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ae)
+        fb.op('JTrue', cond=st, offset='slog')
     _move_to(fb, b, cx, a, b.field(a, 'posx'), b.field(a, 'posy'), fac)
     fb.label('slog')
     _log_ev(fb, b, cx, helpers, 'strike', [('f', fb.get(fac, 'kind')), ('act', 'end'), ('why', why), ('a', a)])
