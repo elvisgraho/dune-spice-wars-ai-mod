@@ -65,8 +65,10 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     isSandAt). Score =
     WESC_W_WORM x min(distance from the worm, WESC_WORM_CAP)
     + WESC_W_PROG x (army's distance to its destination - the point's), when dest = (hasd, tx, ty) has one
-    - WESC_W_WALK x walk - WESC_COLLIDE per point chosen this pass for another army of the same order within WESC_SEP.
-    The best goes onto `chosen` (pass-local list of {x, y, o, n: next}), so the order's next army is scored as if this
+    - WESC_W_WALK x walk - WESC_COLLIDE per point chosen this pass for any other army of the faction within WESC_SEP
+    (the pass runs per faction: `chosen` is the one structure holding its choices, whatever order an army is in: three
+    Atreides armies in three Resupply orders all took rocks within 15 of each other and one bite ate them).
+    The best goes onto `chosen` (pass-local list of {x, y, n: next}), so the faction's next army is scored as if this
     evaluator had decided. Logs `wesc` (f, a, oid, cx cy cs = cur and its score, bx by bs = best, n land candidates,
     diff = best farther than WESC_DIFF from cur) at most every WFLEE_T s per army.
 
@@ -85,8 +87,7 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     er, elast, ec, es, qx, qy, nx, ny = (fb.reg(f64) for _ in range(8))
     hasw, diff = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     n, en = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    node, nxt, od = (fb.reg(cx.t('dyn')) for _ in range(3))
-    co = fb.reg(cx.t('logic.ai.AIOrder'))
+    node, nxt = (fb.reg(cx.t('dyn')) for _ in range(2))
     zero, step, rmax = b.const('f64', 0), b.const('f64', WORM_STEP), b.const('f64', WORM_R)
     w_worm, cap, w_prog, w_walk = (b.const('f64', v) for v in (WESC_W_WORM, WESC_WORM_CAP, WESC_W_PROG, WESC_W_WALK))
     sep2, pen = b.const('f64', WESC_SEP * WESC_SEP), b.const('f64', WESC_COLLIDE)
@@ -119,17 +120,13 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
         fb.op('Mul', dst=e3, a=e3, b=w_prog)
         fb.op('Add', dst=dst, a=dst, b=e3)
         fb.label(nd)
-        fb.op('JNull', reg=o, offset=nc)  # no order, no group to keep apart
         fb.op('Mov', dst=node, src=chosen)
         b.loop_head(lp)
         fb.op('JNull', reg=node, offset=nc)
         fb.op('DynGet', dst=nx, obj=node, field=cx.s('x'))
         fb.op('DynGet', dst=ny, obj=node, field=cx.s('y'))
-        fb.op('DynGet', dst=od, obj=node, field=cx.s('o'))
-        fb.op('SafeCast', dst=co, src=od)
         fb.op('DynGet', dst=nxt, obj=node, field=cx.s('n'))
         fb.op('Mov', dst=node, src=nxt)
-        fb.op('JNotEq', a=co, b=o, offset=lp)
         dist(e3, x, y, nx, ny, root=False)
         fb.op('JSGte', a=e3, b=sep2, offset=lp)
         fb.op('Sub', dst=dst, a=dst, b=pen)
@@ -203,7 +200,6 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     fb.op('New', dst=pick)
     b.put(pick, 'x', bx)
     b.put(pick, 'y', by)
-    b.put(pick, 'o', o)
     b.put(pick, 'n', chosen)
     fb.op('Mov', dst=chosen, src=fb.dyn(pick))
     _throttle(fb, b, cx, 'wesc', mv, WFLEE_T, 'wesc_quiet')

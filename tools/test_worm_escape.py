@@ -92,11 +92,18 @@ class WormEscapeShadowTests(unittest.TestCase):
         self.assertGreaterEqual(math.hypot(log['bx'] - 20, log['by'] - 0), WESC_SEP)
         self.assertLess(log['cs'], log['bs'])
         self.assertTrue(log['diff'])
-        # the same two armies in different orders: no collision, b2 keeps the flee's point
+
+    def test_armies_of_different_orders_of_one_faction_are_separated(self):
+        # the same two armies, each in its own Resupply order (Atreides 2129 / 2169 / 2219, 2026-12-15): the faction's
+        # points count, not the order's, so b2 is steered off the point a took
         a, b2 = army(0, 0, dest=(300, 0)), army(0, 6, dest=(300, 0))
         shadow, _, _ = self.flee([a, b2], [resupply(7, a), resupply(8, b2)])
+        self.assertEqual((shadow[a]['bx'], shadow[a]['by']), (20, 0))
         log = shadow[b2]
-        self.assertEqual((log['cx'], log['cy'], log['bx'], log['by'], log['diff']), (20, 6, 20, 6, False))
+        self.assertEqual((log['oid'], log['cx'], log['cy'], log['bx'], log['by'], log['n']), (8, 20, 6, 0, 46, 5))
+        self.assertGreaterEqual(math.hypot(log['bx'] - 20, log['by'] - 0), WESC_SEP)
+        self.assertLess(log['cs'], log['bs'])
+        self.assertTrue(log['diff'])
 
     def test_the_shadow_never_changes_what_the_flee_sends(self):
         a, b2 = army(0, 0, dest=(300, 0)), army(0, 6)

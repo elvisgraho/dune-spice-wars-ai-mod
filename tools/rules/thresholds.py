@@ -210,7 +210,7 @@ WESC_W_WORM = 1    # shadow escape score: + per unit of the point's distance fro
 WESC_WORM_CAP = 60 # ... counted up to this (a strike lands <= 40 from the marked unit, its bite < 15 around it)
 WESC_W_PROG = 1    # ... + per unit the point is nearer the army's destination than the army (the flee weighs it 1 too)
 WESC_W_WALK = 1    # ... - per unit of walk to the point (time still on the sand)
-WESC_SEP = 25      # ... a point nearer than this to one chosen this pass for an army of the same order collides
+WESC_SEP = 25      # ... a point nearer than this to one chosen this pass for any army of the faction collides
                    # (bite < 15 + path-grid snap and arrival spread: AI-REDESIGN "snapped points colliding")
 WESC_COLLIDE = 40  # ... - per collision: two extra rings of walk beat two armies on one landing point
 WESC_DIFF = 20     # `wesc` diff: best and current choice farther apart than one ring step (WORM_STEP)
