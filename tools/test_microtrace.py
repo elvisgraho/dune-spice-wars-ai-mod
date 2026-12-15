@@ -14,7 +14,9 @@ class MicroWrapperTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
+        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB). The builders called
+        # directly fill inject's call-site caches, which only install() drops
+        inject.forget(cls.cx.code)
         cls.cx = None
         cls.helpers = None
 

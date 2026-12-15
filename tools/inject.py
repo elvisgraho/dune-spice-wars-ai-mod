@@ -773,6 +773,13 @@ _SITE_INDEX = {}  # id(code) -> [n functions indexed, [(function, name, refs)], 
 _FINDEX = {}  # id(code) -> [code, used findex set, n functions seen, n natives seen, lowest index not yet ruled out]
 
 
+def forget(code):
+    """Drop the call-site caches of `code` after its last build step: they hold the whole parsed code (a process
+    building both boot files, or a test calling the builders directly, kept every one alive)."""
+    _SITE_INDEX.pop(id(code), None)
+    _FINDEX.pop(id(code), None)
+
+
 def _next_findex(code):
     """= code.next_free_findex() (lowest unused function / native index), without re-scanning every function per new
     function (151 scans, ~3 s per boot file). The used set only grows (functions are appended), so the answer only
@@ -866,7 +873,5 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
         report.update(rep)
         report.update(aware.install(cx, helpers, new_ids, hunt))
     finally:
-        # the caches hold the whole parsed code: drop them (a process building both boot files kept both alive)
-        _SITE_INDEX.pop(id(code), None)
-        _FINDEX.pop(id(code), None)
+        forget(code)
     return report
