@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import boot
+import logschema
 from inject import FB
 from rules import common
 
@@ -68,6 +69,7 @@ class Probe:
         with _capture(wanted, self.frames), build():
             boot._ai_log(self.code, wormtest)
         self.built = dict(FB.BUILT)  # findex -> emitter source and labels as of this build (a later build rewrites it)
+        self.log_schema, self.log_declared = logschema.snapshot(), list(logschema.DECLARED)  # this build's log contract
         self.names = {f.findex.value: boot._name(self.code, f) for f in self.code.functions}
         self.map_ids = common.globals_of(self.code)
         # common._new_array: Type; native alloc_array (a fresh list here); the static ArrayObj.alloc (unnamed) wraps it

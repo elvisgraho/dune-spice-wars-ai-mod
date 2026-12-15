@@ -6,6 +6,7 @@ import weakref
 from pathlib import Path
 
 from inject import FB  # noqa: F401
+import logschema
 from aware import B  # noqa: F401
 
 from rules.game_data import _WORK, _DB, game_rows, const_index, no_building_factions
@@ -515,8 +516,13 @@ def _supply_share(fb, b, cx, a, nosup, q=None):
     return q
 
 def _log_ev(fb, b, cx, helpers, event, fields):
-    """Log one AIMOD event: fields = [(key, reg | str)]; f64 regs are logged x100 as ints when key ends with '%',
-    entities through the entity describer, strings as given."""
+    """Log one AIMOD event: fields = [(key, reg | str[, tag])]; f64 regs are logged x100 as ints when key ends with
+    '%', entities through the entity describer, strings as given. The row is declared in the log contract
+    (logschema, docs/LOG-CONTRACT.md); a field's tag comes from its register unless given."""
+    logschema.declare(event, [(f[0].rstrip('%'), f[2] if len(f) > 2 else 'str' if isinstance(f[1], str)
+                               else 'int' if f[0].endswith('%') else logschema.tag(cx, fb.regs[f[1]], f64='int'))
+                              for f in fields], True, logschema.caller())
+    fields = [f[:2] for f in fields]
     d = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=d)
     b.put(d, 'e', fb.string(event))

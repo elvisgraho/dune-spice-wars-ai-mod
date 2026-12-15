@@ -192,8 +192,8 @@ def format_worm_episodes(report):
     return '\n'.join(out)
 
 
-def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None):
-    prepared = logdata.prepare(events)
+def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None, schema=None):
+    prepared = logdata.prepare(events, schema)
     available = logdata.sessions(prepared)
     if session is not None:
         if session not in available:

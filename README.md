@@ -74,6 +74,7 @@ Do not play online with the testbed installed.
 | `rules/heal/`, `hunt/`, `annex/`, `opsbrain/`, `bkcamp/` | Rule packages split by responsibility |
 | `tools/goalspec.py`, `goalfeed.py`, `rules/goals.py` | Goal file contract, its writer and the read-only game hook |
 | `tools/aireport.py`, `logfeedback.py`, `logdata.py`, `logarchive.py`, `scorecard.py` | Reports, validation, export and archives |
+| `tools/logschema.py` | The log contract: every AIMOD row declared at build time ([docs/LOG-CONTRACT.md](docs/LOG-CONTRACT.md)) |
 | `patches/`, `testbed/`, `validation/` | Patch definitions, scenarios and evidence records |
 | `.venv/`, `work/`, `dist/`, `backup/` | Generated files, ignored by Git |
 

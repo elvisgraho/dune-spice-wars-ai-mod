@@ -375,7 +375,9 @@ def patch_boots(state, patch_ids, wormtest=None):
         out, report = results[name]
         path = GAME / name
         path.write_bytes(out)
-        recs[name] = {'patches': patch_ids, 'patched': sha256(path), 'tool': tool_hash(), 'wormTest': wormtest}
+        schema = report.get('ai-log', {}).pop('log_schema', None)  # docs/LOG-CONTRACT.md: archived with each log
+        recs[name] = {'patches': patch_ids, 'patched': sha256(path), 'tool': tool_hash(), 'wormTest': wormtest,
+                      'log_schema': schema}
         print(f'{name}: patched {report}')
 
 
@@ -551,7 +553,9 @@ def cmd_log(args):
         crumbs = logarchive.source_map(archived, provenance)
     health_text = health(src) if '[Game]' in text else 'HEALTH unavailable: AIMOD-only log; original game exceptions were not archived'
     events = aireport.parse_lines(lines)
-    prepared = logdata.prepare(events)
+    # the log contract of the build that wrote it (docs/LOG-CONTRACT.md); None for logs archived before it
+    schema = logarchive.log_schema(archived or src, provenance) if archived or args.file else None
+    prepared = logdata.prepare(events, schema)
     sessions = logdata.sessions(prepared)
     if args.session is not None and args.session not in sessions:
         raise ValueError(f'session {args.session} is not present; available sessions: {sessions}')
@@ -560,7 +564,8 @@ def cmd_log(args):
         if args.session is None and (args.details or args.all or args.score or args.around):
             raise ValueError('multiple sessions detected; choose --session N for a detailed report or timeline')
     selected = [e for e in prepared if logdata.matches(e, args.faction, args.event, args.entity, args.order, args.session)]
-    report = logfeedback.analyze(events, args.faction, args.event, crumbs, args.entity, args.order, args.session)
+    report = logfeedback.analyze(events, args.faction, args.event, crumbs, args.entity, args.order, args.session,
+                                 schema)
     report.update(health=health_text, archive=str(archived) if archived else None, source_map_available=crumbs is not None,
                   source={'path': str(src.resolve()), 'sha256': logarchive.digest(raw), 'bytes': len(raw),
                           'decode_errors': decode_errors},

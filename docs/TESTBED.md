@@ -121,13 +121,14 @@ Feedback JSON uses `schema_version=2`. `--events-jsonl` emits one normalized rec
 version 1, full source SHA-256, physical source line, session, parse status and validation errors. Its deterministic
 `record_id` is the source hash plus line number; valid entity/order IDs are integers. Non-finite values become null
 and carry validation errors. Failed parser rows retain a raw excerpt; the archived source preserves exact evidence.
-The feedback reader validates required fields for 16 core event kinds, inventories unchecked kinds, and excludes
-invalid or partially recovered records from behavioral metrics. Field checks do not prove that every event was
+The feedback reader checks every row against the log contract of the build that wrote it
+([LOG-CONTRACT.md](LOG-CONTRACT.md)): kind, field set and field types. Logs archived before that contract keep the
+16-kind required-field checks. Invalid or partially recovered records stay out of behavioral metrics. Field checks do not prove that every event was
 emitted or reached disk. Actor/order ID coverage is a fraction, including mixed legacy records.
 
 Add `--strict` for scripts: output is still emitted, then exit status 2 signals parser/schema damage, missing core
 game clocks, invalid UTF-8, archive integrity failure, logged game/rule errors, or no selected records. Behavioral
-warnings alone do not fail it. A passing check does not validate unchecked event-specific fields or prove AI quality.
+warnings alone do not fail it. A passing check does not prove AI quality.
 For example, `mod.cmd log --events-jsonl --entity 7729 --event dact --strict` exports one army's command attempts.
 
 Format-3 archives preserve original bytes, including line endings. The `.meta.json` sidecar binds the full content,

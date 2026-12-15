@@ -10,6 +10,8 @@ Parse with `mod log`. All ids are resolved by name, so this works on both boot f
 from crashlink.core import (DebugInfo, Enum, Function, Obj, Opcode, Reg, VarInt, fileRef, fIndex, tIndex)
 from crashlink.opcodes import opcodes
 
+import logschema
+
 KIND = {'void': 0, 'i32': 3, 'f64': 6, 'bool': 7, 'bytes': 8, 'dyn': 9, 'dynobj': 16}
 
 
@@ -393,9 +395,10 @@ def trace_wrapper(cx, target, label, helpers, src=None):
     d = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=d)
     fb.op('DynSet', obj=d, field=cx.s('e'), src=fb.string('call'))
-    fb.op('DynSet', obj=d, field=cx.s('fn'), src=fb.string(label))
+    fb.log_row = (d, {})
+    put(fb, d, 'fn', fb.string(label))
     if src:
-        fb.op('DynSet', obj=d, field=cx.s('src'), src=fb.string(src))
+        put(fb, d, 'src', fb.string(src))
     ctx = dict(helpers, args=list(range(len(args))), res=res)
     guard = fb.try_()
     if args:
@@ -418,6 +421,7 @@ def trace_wrapper(cx, target, label, helpers, src=None):
         v = describe(fb, res, ctx)
         if v is not None:
             put(fb, d, 'r', v)
+    _declare_row(fb, 'call')
     v = fb.reg(cx.t('void'))
     fb.op('Call1', dst=v, fun=helpers['log'], arg0=fb.dyn(d))
     fb.end_try(guard)
@@ -440,8 +444,9 @@ def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=F
     d = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=d)
     fb.op('DynSet', obj=d, field=cx.s('e'), src=fb.string(event))
+    fb.log_row = (d, {})
     if src:
-        fb.op('DynSet', obj=d, field=cx.s('src'), src=fb.string(src))
+        put(fb, d, 'src', fb.string(src))
     ctx = dict(helpers, args=list(range(len(args))), res=res)
     emit = None
     if event == 'micro':
@@ -464,6 +469,7 @@ def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=F
         after(fb, d, ctx)
     if emit is not None:
         fb.op('JFalse', cond=emit, offset='log_done')
+    _declare_row(fb, event)
     v = fb.reg(cx.t('void'))
     fb.op('Call1', dst=v, fun=helpers['log'], arg0=fb.dyn(d))
     if emit is not None:
@@ -473,14 +479,25 @@ def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=F
     return fb.build()
 
 
-def put(fb, d, key, reg):
+def put(fb, d, key, reg, tag=None):
+    """d.key = reg. On the row a wrapper is building (fb.log_row), the field is recorded for its log contract."""
+    row = getattr(fb, 'log_row', None)
+    if row is not None and row[0] == d:
+        t = tag or logschema.tag(fb.cx, fb.regs[reg], f64='num')
+        row[1][key] = t if row[1].get(key, t) == t else 'any'  # set on two paths with two types
     fb.op('DynSet', obj=d, field=fb.cx.s(key), src=reg)
+
+
+def _declare_row(fb, event):
+    """The wrapper's row is complete: declare it as a hook row (a field whose value threw may be missing)."""
+    logschema.declare(event, list(fb.log_row[1].items()), False, f'inject:{event}')
+    fb.log_row = None
 
 
 def put_ent(fb, d, key, reg, ctx):
     out = fb.reg(fb.cx.t('dyn'))
     fb.op('Call1', dst=out, fun=ctx['ent'], arg0=fb.dyn(reg))
-    put(fb, d, key, out)
+    put(fb, d, key, out, tag='ent')
 
 
 def faction_of_module(fb, reg):
@@ -827,6 +844,7 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
     """Inject EVENTS plus generic traces (function names). Returns {event: redirected call sites}.
     wormtest: a scenario's `wormTest` for rules/wormtest.py (None: that rule is not built)."""
     cx = Ctx(code)
+    logschema.clear()
     helpers = {'log': build_log(cx), 'ent': build_ent(cx), 'str': build_str(cx), 'fac': build_fac(cx)}
     report = {}
     new_ids = set(helpers.values())
@@ -874,4 +892,5 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
         report.update(aware.install(cx, helpers, new_ids, hunt))
     finally:
         forget(code)
+    report['log_schema'] = logschema.snapshot()  # docs/LOG-CONTRACT.md: kept with the patched boot's record
     return report

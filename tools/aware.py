@@ -263,16 +263,10 @@ def build_aware(cx, helpers):
     fb.op('JAlways', offset='armies')
 
     fb.label('done')
-    d = fb.reg(cx.t('dynobj'))
-    fb.op('New', dst=d)
-    b.put(d, 'e', fb.string('aw'))
-    b.put(d, 'f', fb.get(fac, 'kind'))
-    b.put(d, 'n', n)
-    b.put(d, 'en', b.to_int(en))
-    b.put(d, 'mine', b.to_int(mine))
+    from rules.common import _log_ev  # local: rules.common imports this module
     lst = b.call(add, b.call(add, fb.string('['), text), fb.string(']'))
-    b.put(d, 'a', lst)
-    fb.op('Call1', dst=void, fun=helpers['log'], arg0=fb.dyn(d))
+    _log_ev(fb, b, cx, helpers, 'aw', [('f', fb.get(fac, 'kind')), ('n', n), ('en', en), ('mine', mine),
+                                       ('a', lst, 'list')])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

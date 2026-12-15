@@ -5,29 +5,10 @@ HUNT_FC_T = 30  # s: a running hunt is judged on what can join its fight within 
 
 
 def _log_hunt(fb, b, cx, helpers, fac, act, why, tgt, h, m, extra):
-    d = fb.reg(cx.t('dynobj'))
-    fb.op('New', dst=d)
-    b.put(d, 'e', fb.string('hunt'))
-    b.put(d, 'f', fb.get(fac, 'kind'))
-    b.put(d, 'act', fb.string(act))
-    if why:
-        b.put(d, 'why', fb.string(why))
-    tent = fb.reg(cx.t('dyn'))
-    fb.op('Call1', dst=tent, fun=helpers['ent'], arg0=fb.dyn(tgt))
-    b.put(d, 'tgt', tent)
-    b.put(d, 'H', b.to_int(h))
-    b.put(d, 'M', b.to_int(m))
-    for k, r in extra.items():
-        if fb.regs[r] == cx.t('ent.Entity'):
-            er = fb.reg(cx.t('dyn'))
-            fb.op('Call1', dst=er, fun=helpers['ent'], arg0=fb.dyn(r))
-            b.put(d, k, er)
-        else:
-            b.put(d, k, b.to_int(r) if fb.regs[r] == cx.t('f64') else r)
-    b.put(d, 'x', b.to_int(b.field(tgt, 'posx')))
-    b.put(d, 'y', b.to_int(b.field(tgt, 'posy')))
-    v = fb.reg(cx.t('void'))
-    fb.op('Call1', dst=v, fun=helpers['log'], arg0=fb.dyn(d))
+    assert fb.regs[tgt] in (cx.t('ent.Entity'), cx.t('ent.Army'), cx.t('ent.Structure')), 'hunt tgt is an entity'
+    _log_ev(fb, b, cx, helpers, 'hunt', [('f', fb.get(fac, 'kind')), ('act', act), *([('why', why)] if why else []),
+                                         ('tgt', tgt), ('H', h), ('M', m), *extra.items(),
+                                         ('x', b.field(tgt, 'posx')), ('y', b.field(tgt, 'posy'))])
 
 
 

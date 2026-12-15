@@ -6,6 +6,8 @@ errors, but cannot contribute to behavioral conclusions. IDs are match-local.
 from collections import Counter
 import math
 
+import logschema
+
 
 def finite(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
@@ -93,8 +95,10 @@ def validate(event):
     return list(dict.fromkeys(errors))
 
 
-def prepare(events):
-    """Copies with file-order session labels; clock resets never merge reused IDs."""
+def prepare(events, schema=None):
+    """Copies with file-order session labels; clock resets never merge reused IDs. schema: the log contract of the
+    build that wrote the log (logschema, docs/LOG-CONTRACT.md); every row is checked against it. Without one (logs
+    archived before it), only the CONTRACTS kinds are checked."""
     result, session = [], 1
     previous = {}
     for event in events:
@@ -104,7 +108,11 @@ def prepare(events):
             session += 1
             previous.clear()
         previous.update({key: event[key] for key in ('t', 'g') if finite(event.get(key))})
-        result.append(dict(event, _session=session, _validation_errors=validate(event)))
+        errors = validate(event)
+        if schema is not None and event.get('_parse') != 'failed':
+            errors += logschema.check(event, schema)
+        result.append(dict(event, _session=session, _validation_errors=errors,
+                           _checked=schema is not None or event.get('e') in CONTRACTS))
     return result
 
 
@@ -136,10 +144,11 @@ def matches(event, faction=None, kinds=None, entity=None, order=None, session=No
 
 def audit(events):
     invalid = [e for e in events if e['_validation_errors']]
-    checked = sum(e.get('e') in CONTRACTS for e in events)
+    checked = sum(e.get('_checked', e.get('e') in CONTRACTS) for e in events)
     return {'checked_events': checked, 'invalid_events': len(invalid),
             'usable_events': sum(not e['_validation_errors'] and e.get('_parse', 'full') == 'full' for e in events),
-            'unchecked_event_kinds': dict(Counter(e.get('e') for e in events if e.get('e') not in CONTRACTS)),
+            'unchecked_event_kinds': dict(Counter(e.get('e') for e in events
+                                                  if not e.get('_checked', e.get('e') in CONTRACTS))),
             'sessions': [{'id': sid, 'events': sum(e['_session'] == sid for e in events)} for sid in sessions(events)]}
 
 

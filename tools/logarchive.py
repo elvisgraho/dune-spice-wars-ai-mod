@@ -96,6 +96,16 @@ def archive(source, directory, metadata):
     return path
 
 
+def log_schema(path, inspection=None):
+    """The log contract of the build that wrote an archived log (docs/LOG-CONTRACT.md), under the source map's
+    condition (verified archive, installed build matched the tools); None when the boots' schemas differ."""
+    checked = inspect_archive(path) if inspection is None else inspection
+    if checked['status'] != 'verified' or checked['metadata'].get('source_map_matches_build') is not True:
+        return None
+    schemas = [rec.get('log_schema') for rec in checked['metadata'].get('installed_boots', {}).values()]
+    return schemas[0] if schemas and schemas[0] is not None and all(s == schemas[0] for s in schemas) else None
+
+
 def source_map(path, inspection=None):
     checked = inspect_archive(path) if inspection is None else inspection
     if checked['status'] != 'verified':
