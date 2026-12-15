@@ -81,6 +81,11 @@ class GoalTransportTests(unittest.TestCase):
         cls.p = GoalProbe()
         cls.game = cls.p.frames['build_goals']['cx'].global_of('$Game')
 
+    @classmethod
+    def tearDownClass(cls):
+        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
+        cls.p = None
+
     def setUp(self):
         p = self.p
         p.maps = {i: {} for i in p.map_ids.values()}

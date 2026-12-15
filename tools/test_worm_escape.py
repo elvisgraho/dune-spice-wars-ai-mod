@@ -27,6 +27,11 @@ class WormEscapeShadowTests(unittest.TestCase):
         with patch.object(worm, 'WORM_ESC_SHADOW', True):
             cls.p = Probe()
 
+    @classmethod
+    def tearDownClass(cls):
+        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
+        cls.p = None
+
     def flee(self, armies, orders, skip_shadow=False):
         """One worm-flee pass from the function start. Returns ({army: its wesc log}, [(army, x, y) of each Move],
         [every other log])."""

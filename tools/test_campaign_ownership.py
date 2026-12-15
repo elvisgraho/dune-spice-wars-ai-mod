@@ -18,6 +18,13 @@ class CampaignOwnershipTests(unittest.TestCase):
         cls.function, cls.labels = matches[0]
         assert len(matches) == 1, 'expected one campaign emitter'
 
+    @classmethod
+    def tearDownClass(cls):
+        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
+        cls.code = None
+        cls.function = None
+        cls.labels = None
+
     def step_in_eligible(self, turret, field, drop, already_inside):
         """Execute objective selection and the real emitted drop gate with symbolic entities."""
         ops, labels = self.function.ops, self.labels

@@ -12,6 +12,12 @@ class MicroWrapperTests(unittest.TestCase):
         cls.cx = inject.Ctx(boot.load(Path(__file__).resolve().parents[1] / 'backup/hlboot.dat'))
         cls.helpers = {'log': inject.build_log(cls.cx), 'ent': inject.build_ent(cls.cx)}
 
+    @classmethod
+    def tearDownClass(cls):
+        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
+        cls.cx = None
+        cls.helpers = None
+
     def test_changes_and_verbose_modes_cannot_skip_or_repeat_vanilla(self):
         for repeats in (False, True):
             with self.subTest(repeats=repeats):

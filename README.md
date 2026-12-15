@@ -98,6 +98,11 @@ Tool regression tests run with `.venv\Scripts\python.exe -m unittest discover -s
 Campaign regressions execute bounded sections of the emitted bytecode with explicit engine fixtures
 (`tools/campaign_probe.py`, `tools/test_campaign_review.py`). `$env:AIMOD_TEST_BOOT='hlbootdx.dat'` selects the
 DirectX boot for that targeted test module; the default is `hlboot.dat`.
+Each probe build of a boot file holds about 1.1 GB, and module registries keep the latest build alive after it is
+released. Every test class that builds in `setUpClass` drops the build in `tearDownClass`, and
+`tools/test_suite_memory.py` fails without that. Before this, one `discover` kept all 8 builds and held 6-7 GB; now
+it peaks at 4.1 GB. Run the full suite for one boot file at a time, never two runs at once; for a change, run its test
+modules.
 
 ## Documentation rule (mandatory)
 

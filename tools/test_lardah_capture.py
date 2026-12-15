@@ -8,6 +8,11 @@ class LardahCaptureTests(unittest.TestCase):
     def setUpClass(cls):
         cls.p = Probe()
 
+    @classmethod
+    def tearDownClass(cls):
+        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
+        cls.p = None
+
     def setUp(self):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}
         self.p.handlers = {}

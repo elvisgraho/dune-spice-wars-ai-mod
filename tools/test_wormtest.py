@@ -38,6 +38,11 @@ class WormTestRuleTests(unittest.TestCase):
     def setUpClass(cls):
         cls.p = Probe(wormtest=CONFIG)
 
+    @classmethod
+    def tearDownClass(cls):
+        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
+        cls.p = None
+
     def setUp(self):
         p = self.p
         p.maps = {i: {} for i in p.map_ids.values()}
