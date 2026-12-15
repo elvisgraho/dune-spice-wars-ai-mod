@@ -208,8 +208,9 @@ trigger a case before changing it; the historical pass criteria are in the archi
   `gsess`; old revisions accepted again). Then let the director consume accepted goals (AI-REDESIGN step 9).
 - [ ] `MICRO_WORM_HOLD` gap (`check-worm`): read the `wfree` rows. Each says, for a micro command let through within
   WORM_HOLD s of a worm flee, whether the army's zone counts as worm-free (`nz`), the nearest worm (`wd`) and the
-  worm count (`wn`). Fix the failing `aimod_wormonly` test, then expect no micro command to an army that flees
-  again within 20 s (17 of 41 at 22:00).
+  worm count (`wn`). At 22:26 every row was a designed release (11 in a zone the worm can't target, 3 with the
+  worm gone) and 1 of 21 commands went to an army that fled again. Smugglers 2430's 22:00 pattern (micro's Flee
+  Move 4 s after each of 4 flees) did not recur. Read `wfree` in each `check-worm` match until it does.
 - [ ] Reduce the remaining `any` log tags (276 of 1810 fields; enums and `f` are `str` since a1b45ba) where the
   register type allows.
 - [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a

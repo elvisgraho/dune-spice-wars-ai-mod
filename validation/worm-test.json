@@ -259,6 +259,18 @@
     "release": 2,
     "no src": 1
    }
+  },
+  {
+   "archive": "work/logs/20261215-222646-8b9804a4-cc552a5ddf.log",
+   "source_commit": "bad46e7 (wfree diagnostic 3c4a920)",
+   "purpose": "MICRO_WORM_HOLD gap: which aimod_wormonly test lets micro through",
+   "health": "60,891 events, one session, HEALTH OK, every row checked against the build's schema, 0 invalid",
+   "verdict": "check-worm exit 0, COVERED: warned Regroup 12, Engage 10, Resupply 14",
+   "micro_worm_hold": "21 vanilla micro commands 4-20 s after a flee, 1 to an army that fled again within 20 s (17 of 41 over 0-20 s at 22:00). 14 `wfree` rows: 11 with nz true (Atreides armies around 360-530, 600-745 with a worm 45-141 away: a zone the worm can't target, canBeWormTarget's same environment test), of which one army (20106) fled again 14.5 s later; 3 with the worm gone (wn 0, or the nearest 1366 away). The hold answered as designed in every row. Smugglers 2430's pattern at 22:00 (micro's Flee Move 4 s after each of 4 flees on the same rock) did not recur, so its failing test is still unknown",
+   "worm_deaths": {
+    "weaten": 5,
+    "rows": "2503 (g 701.3, fled 1), 16379 (g 1760.1, fled 4), 1952 (g 1841.0, fled 2), 22741 (g 2008.0, fled 0), 20867 (g 2034.1, fled 1)"
+   }
   }
  ],
  "limits": [
