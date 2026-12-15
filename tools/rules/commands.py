@@ -119,3 +119,25 @@ def _do_on(fb, b, cx, unit, action, target, fac):
     fb.op('Call4', dst=res, fun=da.findex.value, arg0=who, arg1=fb.string(action), arg2=arg, arg3=fac)
     _dact_log(fb, b, cx, who, action, fac, res, tgt=te)
     return res
+
+
+def _order_change(fb, b, cx, order, kind, *args):
+    """Stop an AI order (`kind` 'stop', args = the reason enum register) or take one army out of it ('removeUnit',
+    args = the army), logging `dstop` first (src = the building rule, oid, ph, ot, n, a; docs/INPUT-SPAM-TODO.md):
+    the engine's own `stop` row names no caller for our rules (277 of 414 in match 2026-12-15 were `<none>`).
+    The log has its own trap; the engine call is the caller's, as before."""
+    if DACT is not None:
+        from inject import _trap_src
+        g = fb.try_()
+        ot = fb.reg(cx.t('i32'))
+        fb.op('EnumIndex', dst=ot, value=b.field(order, 'type'))
+        fields = [('k', kind), ('src', _trap_src()), ('oid', fb.get(order, '__uid')), ('ph', fb.get(order, 'phase')),
+                  ('ot', ot), ('n', b.field(b.field(order, 'units'), 'length'))]
+        if kind == 'removeUnit':
+            who = fb.reg(cx.t('dyn'))
+            fb.op('Call1', dst=who, fun=DACT['ent'], arg0=fb.dyn(args[0]))
+            fields.append(('a', who))
+        fields.append(('f', fb.get(order, 'orders', 'controller', 'owner', 'kind')))
+        _log_ev(fb, b, cx, DACT, 'dstop', fields)
+        fb.end_try(g)
+    return b.call(f'logic.ai.AIOrder.{kind}', order, *args)

@@ -55,6 +55,7 @@ Logs `raid` act=start / abort (why defend | home | weak), and once per RAID_GAP 
 refused candidate with our armies within RAID_R when nothing launched or it was nearer than the launched one (alt): why ready (no army passes life / supply budget), weak (H armies, C
 turrets, Mi militia vs M, tf terrain) or home (hh hostile vs ms ours near home). ax = the first excluded Annex choice
 (the top RAID_KEEP 3 by vanilla's Annex scores are excluded, affordable or not), nc = vanilla candidates. Fails safe: in a trap, nothing launched or cancelled on error."""
+from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.strat import _has_action
 
@@ -358,7 +359,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
                                                  ('sd', sd), ('n', un), ('sa', sa), ('rel', relf)])
             fb.op('JAlways', offset='ord')
             fb.label(f'ab_{why}_stop')
-        b.call('logic.ai.AIOrder.stop', o, cancel)
+        _order_change(fb, b, cx, o, 'stop', cancel)
         _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'abort'), ('why', why),
                                              ('tgt', ve), ('H', hr), ('M', mr), ('ph', ph), ('pr%', pr),
                                              ('sd', sd), ('n', un), ('sa', sa)])

@@ -18,8 +18,8 @@ power since then is making progress (a kill is coming): nobody leaves. Otherwise
 It is removed from the order (the last army: the order is stopped, Cancel) and Moves to our nearest structure not
 marked dead (as `rsguard`; vanilla's checkUnits then gives it a Resupply: life < 0.9). One per order per pass. Logs
 `leash` (f, a, hp%, ttl s, prey% progress, hero, why zone / gun, s = where it walks, ds, last). Fails safe: in a trap."""
+from rules.commands import _move_to, _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to
 
 LEASH_T = 5          # s between passes per faction (= the sampling window)
 LEASH_PREY = 0.1     # prey power lost since the last pass at least this share: the chase is getting somewhere
@@ -172,10 +172,10 @@ def build_leash(cx, helpers, cover, pw):
     fb.op('Mov', dst=last, src=zero)
     fb.op('JSGt', a=b.field(units, 'length'), b=b.const('i32', 1), offset='rm')
     fb.op('Mov', dst=last, src=b.const('f64', 1))
-    b.call('logic.ai.AIOrder.stop', o, cancel)  # its last army: the chase ends
+    _order_change(fb, b, cx, o, 'stop', cancel)  # its last army: the chase ends
     fb.op('JAlways', offset='mv')
     fb.label('rm')
-    b.call('logic.ai.AIOrder.removeUnit', o, a)
+    _order_change(fb, b, cx, o, 'removeUnit', a)
     fb.label('mv')
     _move_to(fb, b, cx, ae, b.field(near, 'posx'), b.field(near, 'posy'), fac)
     hf = fb.reg(cx.t('f64'))

@@ -4,10 +4,10 @@ The keyword inputs are register indices, helpers and callbacks allocated by
 build_hunt. Only the shared bytecode builder is changed; no Python values are
 returned to the new-hunt pass. Runtime labels may jump to that later pass.
 """
-from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.commands import _move_to
-from rules.hunt.support import HUNT_FC_T, _log_hunt, _near_base, _late
+from rules.commands import _move_to, _order_change
+from rules.common import *  # noqa: F401,F403
+from rules.hunt.support import HUNT_FC_T, _late, _log_hunt, _near_base
 
 
 def _emit_running(
@@ -507,10 +507,10 @@ def _emit_running(
     _log_hunt(fb, b, cx, helpers, fac, 'engage', None, first, h, q, {'sd': sd, 'dn': need, 'T': tc})
     fb.op('JAlways', offset='ord')
     fb.label('ab_nolog')
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     fb.op('JAlways', offset='ord')
     fb.label('ab_objective')
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     # start the contest at the next start pass: lift the start gap, and allow only contests for HUNT_GAP s
     # (no chase restart that this trigger would cancel again)
     tg = fb.reg(cx.t('f64'))
@@ -520,12 +520,12 @@ def _emit_running(
     _log_hunt(fb, b, cx, helpers, fac, 'abort', 'objective', first, h, m, {'sd': sd, 'dn': need, 'obj': found})
     fb.op('JAlways', offset='ord')
     fb.label('ab_defend')
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     fb.op('Mov', dst=ve, src=dfs)
     _log_hunt(fb, b, cx, helpers, fac, 'abort', 'defend', first, h, m, {'sd': sd, 'dn': need, 'obj': ve})
     fb.op('JAlways', offset='ord')
     fb.label('ab_chase')
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     # remember the runners: no new chase on them for GIVEUP_T s (a chase start / `chase` abort loop otherwise)
     gn = b.field(mem, 'length')
     fb.op('Mov', dst=j, src=zi)
@@ -541,7 +541,7 @@ def _emit_running(
     _log_hunt(fb, b, cx, helpers, fac, 'abort', 'chase', first, pp, m, {'sd': sd, 'dn': need, 'T': tc})
     fb.op('JAlways', offset='ord')
     fb.label('ab_won')
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     # the beaten group walks home: no chase on it for GIVEUP_T s (the start pass would follow it again)
     wn = b.field(mem, 'length')
     fb.op('Mov', dst=j, src=zi)
@@ -557,7 +557,7 @@ def _emit_running(
     fb.op('JAlways', offset='ord')
     for why in ('gone', 'truce', 'leash', 'home', 'supply', 'drift', 'lost', 'weak', 'turret', 'desert'):
         fb.label(f'ab_{why}')
-        b.call('logic.ai.AIOrder.stop', o, cancel)
+        _order_change(fb, b, cx, o, 'stop', cancel)
         if why in ('supply', 'weak', 'turret'):
             # the place beat us: no new chase there for HUNT_AREA_T s (Smugglers hunted three Fremen targets at
             # Tab-Al'san in 90 s, aborted `turret` then `supply`, running out and back). Not after `desert`: the sand

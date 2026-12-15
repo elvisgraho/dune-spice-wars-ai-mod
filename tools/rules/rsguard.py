@@ -11,8 +11,8 @@ updates both (map `rsgo` army -> that target: a re-targeted Resupply starts a ne
 and it now stands >= RSG_GROW farther than that best: the order is stopped (Cancel) and the army walks (Move) to
 our nearest structure not marked dead (common._heal_dead); both maps forget it. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
 Fails safe: in a trap."""
+from rules.commands import _move_to, _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to
 
 RSG_CHECK = 2
 RSG_T = 20        # s: no closer than its best for this long
@@ -104,7 +104,7 @@ def build_rsguard(cx, helpers):
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     _move_to(fb, b, cx, ae, b.field(near, 'posx'), b.field(near, 'posy'), fac)
     fb.op('JAlways', offset='end')  # one per tick: the order list changed
     fb.label('best')

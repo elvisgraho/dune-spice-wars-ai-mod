@@ -1,5 +1,6 @@
 """World-event trips: `discovery-gate` (no lone trip into superior at-war armies or past the supply budget) and its
 abort of a running trip once hostiles reaching it outmatch it."""
+from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
 
@@ -166,7 +167,7 @@ def build_disc_abort(cx, helpers, pw, threat_far, terrain):
     fb.op('Mul', dst=q, a=h, b=enter)
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('JSGte', a=m, b=q, offset='ord')
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'dfail'), fb.dyn(ve), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'disc', [('f', fb.get(fac, 'kind')), ('act', 'abort'), ('tgt', ve), ('H', h),
                                          ('M', m), ('tf%', tf), ('n', un)])

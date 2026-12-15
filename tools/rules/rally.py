@@ -43,8 +43,8 @@ Before any of this: when the defenders already within RALLY_HERE of D (+ turrets
 DEF_HOPE_IN x H, the rally commits at once (log act here, M = that force, Mall = all within RALLY_R): gathering
 elsewhere would walk an army that stands together at D away and back (Harkonnen at Qafiel).
 Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
+from rules.commands import _move_to, _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to
 
 RALLY_FC_T = RALLY_R // CONTEST_SPD  # s: the rally's pick, off and commit tests read the battle forecast at D over this window
 RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fight there is now)
@@ -95,7 +95,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
         fb.label(nx)
     fb.op('JAlways', offset='ds')
     fb.label('ds_stop')
-    b.call('logic.ai.AIOrder.stop', do_, cancel0)
+    _order_change(fb, b, cx, do_, 'stop', cancel0)
     _log_ev(fb, b, cx, helpers, 'dstop', [('f', fb.get(fac, 'kind')), ('s', dst_e), ('n', b.field(b.field(do_, 'units'), 'length'))])
     fb.op('JAlways', offset='ds')
     fb.label('ds_done')
@@ -654,7 +654,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JNull', reg=rao, offset='a')
     fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
     fb.op('JNotEq', a=rix, b=b.const('i32', DEFENSE), offset='a')
-    b.call('logic.ai.AIOrder.stop', rao, cancel)
+    _order_change(fb, b, cx, rao, 'stop', cancel)
     fb.op('JAlways', offset='a')
     fb.label('rwalk')
     # the walk must be payable: an army on hostile land (it drains) with less supply than SUP_WALK x the walk to the point
@@ -678,7 +678,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.label('rthr')
     _throttle(fb, b, cx, 'rallymv', a, RALLY_MOVE_T, 'a')
     fb.op('JNull', reg=rao, offset='nord')
-    b.call('logic.ai.AIOrder.stop', rao, cancel)
+    _order_change(fb, b, cx, rao, 'stop', cancel)
     fb.label('nord')
     # a Patrol order to the point (vanilla checkPatrols' shape, as strand's): vanilla plans the path, shuttles
     # included (user: armies walked across the map where they'd fly from the main base); a plain Move never shuttles

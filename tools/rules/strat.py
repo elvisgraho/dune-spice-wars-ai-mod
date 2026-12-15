@@ -28,8 +28,9 @@ Logs `strat` on every posture / target change and at least every STRAT_LOG s: po
 reach, war = [{f, ds (desiredStatus toward it), pw (its army power)}] per at-war faction; `strat` act drop on a
 dropped press (why done | gone | truce | slow | weak; + hn = raiders at it, the keep test's forecast fields,
 pr = our occupation progress, rem = its remaining s, -1 when not occupying). Fails safe: in a trap."""
+from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.intel import _seen_map, _rec_get, _rec_of
+from rules.intel import _rec_get, _rec_of, _seen_map
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
 
@@ -321,7 +322,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('EnumIndex', dst=idx, value=ott)
     fb.op('JNotEq', a=idx, b=b.const('i32', T_STRUCT), offset='co')
     fb.op('JNotEq', a=b.call('logic.ai.AIOrder.getTarget', o), b=ve, offset='co')
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     fb.op('JAlways', offset='co')
     fb.label('codone')
     b.call('haxe.ds.ObjectMap.set', sfail, fb.dyn(ve), fb.dyn(t))

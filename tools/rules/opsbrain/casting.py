@@ -3,11 +3,11 @@
 The trigger order is unchanged: slot maintenance, extraction, defense, worm
 responses, combat and siege support. Detailed conditions: docs/AI-POLICY.md.
 """
-from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.commands import _move_to
+from rules.commands import _move_to, _order_change
+from rules.common import *  # noqa: F401,F403
+from rules.opsbrain.slots import _bk_drop_slot, _cell_drop, _cell_slot
 from rules.tasks import _release_owner
-from rules.opsbrain.slots import _cell_drop, _bk_drop_slot, _cell_slot
 
 RULE_LOG_GROUP = 'opsbrain'  # stable dact source; independent of this module's physical filename
 
@@ -357,7 +357,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('EnumIndex', dst=exti, value=b.field(exoo, 'type'))
     fb.op('JNotEq', a=exti, b=b.const('i32', RESUPPLY), offset='exa')
     _throttle(fb, b, cx, 'exnm', exa, EXN_MOVE_T, 'exa')
-    b.call('logic.ai.AIOrder.removeUnit', exoo, exa)
+    _order_change(fb, b, cx, exoo, 'removeUnit', exa)
     fb.op('JAlways', offset='ex_mv')
     fb.label('ex_none')
     fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', exa), offset='exa')
@@ -619,7 +619,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
-    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _order_change(fb, b, cx, o, 'stop', cancel)
     j = fb.reg(cx.t('i32'))
     x = _army_loop(fb, b, arr, b.field(arr, 'length'), j, 'x_a', 'x_mv')
     xe = fb.reg(cx.t('ent.Entity'))
