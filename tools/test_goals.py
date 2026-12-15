@@ -13,7 +13,7 @@ from unittest.mock import patch
 import boot
 from campaign_probe import Obj, Probe
 from rules import common
-from rules.goals import PATH
+from goalspec import GAME_PATH as PATH
 from rules.thresholds import GOAL_MAX_BYTES, GOAL_POLL_T
 
 NOW_MS = 1_765_000_000_000  # the wall clock of the session token

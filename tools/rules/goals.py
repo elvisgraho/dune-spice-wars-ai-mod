@@ -6,8 +6,8 @@ tick chain, `aimod_goals(mil, dt)`, polls once over all factions:
 
 - Session (map `goalsess`: the State -> {tok, t, sz, mt}). A State seen first (a new match or a load) gets a token,
   wall-clock s '-' app ms, logged `gsess` (tok), and polls at once. Later polls wait GOAL_POLL_T game s.
-- File. PATH, relative to the game's working directory (the D4X folder: REVERSING "Goal file"). Missing: skipped.
-  Read only when its size or mtime (whole s) changed since the last read. Bigger than GOAL_MAX_BYTES: not read, logged
+- File. goalspec.GAME_PATH, relative to the game's working directory (the D4X folder: REVERSING "Goal file").
+  Missing: skipped. Read only when its size or mtime (whole s) changed since the last read. Bigger than GOAL_MAX_BYTES: not read, logged
   `gfile` (why size, sz) once per version. A failed read is logged `gfile` (why read) and retried at the next poll.
   JSON that doesn't parse: `gfile` (why json); another shape than {"updates": [update, ...]}: `gfile` (why format).
 - Updates, each in its own trap. An update names an AI faction by kind and carries a positive integer revision. Per
@@ -18,21 +18,18 @@ tick chain, `aimod_goals(mil, dt)`, polls once over all factions:
   numbers and this module's literals are logged, never the file's strings.
 
 Checks of a new revision, in order (why): revision <= the last accepted one (stale), a field outside UPDATE (field),
-v != 1 (version), a match other than the session token (match; absent is fine), the faction isn't AI-controlled
+v != VERSION (version), a match other than the session token (match; absent is fine), the faction isn't AI-controlled
 (faction), expiresGameS not a number above game time (expires; required for set), op outside OPS (op). clear: carries
 no goal (goal). set: goal is an object (goal) with fields from GOAL (field), kind in KINDS (kind), priority in
 PRIORITIES (priority), targetId the __uid of a live State.villages entry (target). observedGameS isn't checked yet.
 Before a record exists: an update that isn't an object (shape), an unknown faction (faction, f absent) or a revision
 that isn't a positive integer (revision) is rejected on every read."""
+from goalspec import GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, UPDATE, VERSION
 from rules.common import *  # noqa: F401,F403
 
-PATH = 'ai-mod/work/goals.json'
-UPDATE = ('v', 'match', 'faction', 'revision', 'observedGameS', 'expiresGameS', 'op', 'goal')
-GOAL = ('kind', 'targetId', 'priority')
-OPS = ('set', 'clear')
-KINDS = ('capture',)
-PRIORITIES = ('normal', 'high')
 T_INT, T_FLOAT, T_OBJECT = 1, 2, 4  # Type.ValueType indices: TNull, TInt, TFloat, TBool, TObject, ...
+if set(OPS) != {'set', 'clear'}:  # each op is its own branch of _validate
+    raise ValueError(f'rules/goals.py checks set and clear, goalspec.OPS is {OPS}')
 
 
 def build_goals(cx, helpers, new_ids):
@@ -113,7 +110,7 @@ def _stamp(fb, b, sess, sz, mt):
 
 def _read(fb, b, cx, helpers, sess):
     """The goal file's text (String) when its stamp changed since the last read, else a jump to 'end'."""
-    path = fb.string(PATH)
+    path = fb.string(GAME_PATH)
     fb.op('JTrue', cond=b.call('sys.$FileSystem.exists', path), offset='gr_have')
     _stamp(fb, b, sess, b.const('i32', 0), b.const('f64', 0))  # written again later: read even with the old stamp
     fb.op('JAlways', offset='end')
@@ -193,10 +190,12 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
     _if_type(fb, b, exp_in, (T_INT, T_FLOAT), exp)
     fb.op('JNotEq', a=_typeof(fb, b, goal), b=b.const('i32', T_OBJECT), offset='gu_seen')
     _if_type(fb, b, fb.get(goal, 'targetId'), (T_INT,), tgt)
-    _one_of(fb, b, fb.get(goal, 'kind'), KINDS, 'gu_kind')
-    fb.op('JAlways', offset='gu_seen')
-    fb.label('gu_kind')
-    fb.op('Mov', dst=kind, src=fb.dyn(fb.string(KINDS[0])))
+    goal_kind = fb.get(goal, 'kind')
+    for name in KINDS:
+        other = _uid('guk')
+        fb.op('JNotEq', a=b.call('String.__compare', fb.string(name), goal_kind), b=zero, offset=other)
+        fb.op('Mov', dst=kind, src=fb.dyn(fb.string(name)))
+        fb.label(other)
     fb.label('gu_seen')
     fb.op('Mov', dst=why, src=fb.string('faction'))
     fac = _faction(fb, b, cx, st, fb.get(u, 'faction'), 'gu_ack')
@@ -255,7 +254,7 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     check('version')
     v = fb.get(u, 'v')
     fb.op('JNotEq', a=_typeof(fb, b, v), b=b.const('i32', T_INT), offset='gv_no')
-    fb.op('JNotEq', a=b.cast(v, 'i32'), b=b.const('i32', 1), offset='gv_no')
+    fb.op('JNotEq', a=b.cast(v, 'i32'), b=b.const('i32', VERSION), offset='gv_no')
     check('match')
     match = fb.get(u, 'match')
     fb.op('JNull', reg=match, offset='gv_match')

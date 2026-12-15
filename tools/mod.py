@@ -741,6 +741,10 @@ def main():
     sub.add_parser('check-worm', help='install wormtest, run 10 minutes through Steam and report worm-test episodes')
     m = sub.add_parser('match', help='unattended testbed match: launch, O P Tab F10, run N minutes, close')
     m.add_argument('minutes', nargs='?', type=float, default=17)
+    sub.add_parser('goal', help='write an AI goal to work/goals.json: set | clear | play (tools/goalfeed.py)')
+    if sys.argv[1:2] == ['goal']:  # goalfeed parses its own arguments
+        import goalfeed
+        return goalfeed.main(sys.argv[2:])
     a = p.parse_args()
     if a.cmd == 'check-lardah':
         return check_lardah(p)
