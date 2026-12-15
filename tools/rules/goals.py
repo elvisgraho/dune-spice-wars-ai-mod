@@ -1,0 +1,386 @@
+"""External goal transport, read-only (docs/AI-REDESIGN.md step 9 "Live steering contract", docs/TESTBED.md "Goal
+transport"). It acknowledges goals and changes no AI decision: nothing reads what it stores.
+
+Built only with GOALS_READ (thresholds.py); off, nothing is emitted and both boots stay byte-identical. One entry in the
+tick chain, `aimod_goals(mil, dt)`, polls once over all factions:
+
+- Session (map `goalsess`: the State -> {tok, t, sz, mt}). A State seen first (a new match or a load) gets a token,
+  wall-clock s '-' app ms, logged `gsess` (tok), and polls at once. Later polls wait GOAL_POLL_T game s.
+- File. PATH, relative to the game's working directory (the D4X folder: REVERSING "Goal file"). Missing: skipped.
+  Read only when its size or mtime (whole s) changed since the last read. Bigger than GOAL_MAX_BYTES: not read, logged
+  `gfile` (why size, sz) once per version. A failed read is logged `gfile` (why read) and retried at the next poll.
+  JSON that doesn't parse: `gfile` (why json); another shape than {"updates": [update, ...]}: `gfile` (why format).
+- Updates, each in its own trap. An update names an AI faction by kind and carries a positive integer revision. Per
+  faction (map `goalrec`: Faction -> {rev, fp, lfp, st, acc}) its revisions are acknowledged as `gack` (f, rev,
+  status, why, kind, tgt, exp): a new revision `accepted` or `rejected` (why: the first failed check); the same
+  revision again `duplicate` (why: its first outcome) when its content (Std.string) is identical, else `rejected`
+  (why changed). A repeat is logged once per content, so a file rewritten for another faction stays quiet. Only
+  numbers and this module's literals are logged, never the file's strings.
+
+Checks of a new revision, in order (why): revision <= the last accepted one (stale), a field outside UPDATE (field),
+v != 1 (version), a match other than the session token (match; absent is fine), the faction isn't AI-controlled
+(faction), expiresGameS not a number above game time (expires; required for set), op outside OPS (op). clear: carries
+no goal (goal). set: goal is an object (goal) with fields from GOAL (field), kind in KINDS (kind), priority in
+PRIORITIES (priority), targetId the __uid of a live State.villages entry (target). observedGameS isn't checked yet.
+Before a record exists: an update that isn't an object (shape), an unknown faction (faction, f absent) or a revision
+that isn't a positive integer (revision) is rejected on every read."""
+from rules.common import *  # noqa: F401,F403
+
+PATH = 'ai-mod/work/goals.json'
+UPDATE = ('v', 'match', 'faction', 'revision', 'observedGameS', 'expiresGameS', 'op', 'goal')
+GOAL = ('kind', 'targetId', 'priority')
+OPS = ('set', 'clear')
+KINDS = ('capture',)
+PRIORITIES = ('normal', 'high')
+T_INT, T_FLOAT, T_OBJECT = 1, 2, 4  # Type.ValueType indices: TNull, TInt, TFloat, TBool, TObject, ...
+
+
+def build_goals(cx, helpers, new_ids):
+    """[aimod_goals(mil, dt)] for the tick chain, or [] without GOALS_READ (see module doc)."""
+    if not GOALS_READ:
+        return []
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='end')
+    t = b.field(st, 'time')
+    sess = _session(fb, b, cx, helpers, st, t)
+    text = _read(fb, b, cx, helpers, sess)
+    ups = _parse(fb, b, cx, helpers, text)
+    tok = fb.reg(cx.t('String'))
+    fb.op('DynGet', dst=tok, obj=sess, field=cx.s('tok'))
+    n = b.call('hl.types.ArrayDyn.get_length', ups)
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('gu')
+    fb.op('JSGte', a=i, b=n, offset='end')
+    u = b.call('hl.types.ArrayDyn.getDyn', ups, i)
+    fb.op('Incr', dst=i)
+    one = fb.try_()  # a throwing update skips to the next one
+    _update(fb, b, cx, helpers, st, t, tok, u)
+    fb.label('gu_next')
+    fb.end_try(one)
+    fb.op('JAlways', offset='gu')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    fid = fb.build()
+    new_ids.add(fid)
+    return [fid]
+
+
+def _session(fb, b, cx, helpers, st, t):
+    """The poll gate: this State's session record (dyn), or a jump to 'end' while no poll is due."""
+    sessions = _global_map(fb, b, cx, 'goalsess')
+    sess = fb.reg(cx.t('dyn'))
+    fb.op('Mov', dst=sess, src=b.call('haxe.ds.ObjectMap.get', sessions, fb.dyn(st)))
+    fb.op('JNull', reg=sess, offset='gs_new')
+    q = fb.reg(cx.t('f64'))
+    fb.op('DynGet', dst=q, obj=sess, field=cx.s('t'))
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSLt', a=q, b=b.const('f64', 0), offset='gs_due')  # a clock that went back
+    fb.op('JSLt', a=q, b=b.const('f64', GOAL_POLL_T), offset='end')
+    fb.op('JAlways', offset='gs_due')
+    fb.label('gs_new')
+    rec = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=rec)
+    tok = _token(fb, b, cx)
+    b.put(rec, 'tok', tok)
+    _stamp(fb, b, rec, b.const('i32', 0), b.const('f64', 0))  # no file has mtime 0: the first poll reads
+    fb.op('Mov', dst=sess, src=fb.dyn(rec))
+    b.call('haxe.ds.ObjectMap.set', sessions, fb.dyn(st), sess)
+    _log_ev(fb, b, cx, helpers, 'gsess', [('tok', tok)])
+    fb.label('gs_due')
+    b.put(sess, 't', t)
+    return sess
+
+
+def _token(fb, b, cx):
+    """Session token String: wall-clock s '-' app ms (no game RNG: a match replays the same)."""
+    s, ms = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=s, a=b.call('Date.getTime', b.call('$Date.now')), b=b.const('f64', 1000))
+    fb.op('Mul', dst=ms, a=b.call('$Const.get_appTime'), b=b.const('f64', 1000))
+    tail = b.call('$String.__add__', fb.string('-'), b.call('$Std.string', fb.dyn(b.to_int(ms))))
+    return b.call('$String.__add__', b.call('$Std.string', fb.dyn(b.to_int(s))), tail)
+
+
+def _stamp(fb, b, sess, sz, mt):
+    b.put(sess, 'sz', sz)
+    b.put(sess, 'mt', mt)
+
+
+def _read(fb, b, cx, helpers, sess):
+    """The goal file's text (String) when its stamp changed since the last read, else a jump to 'end'."""
+    path = fb.string(PATH)
+    fb.op('JTrue', cond=b.call('sys.$FileSystem.exists', path), offset='gr_have')
+    _stamp(fb, b, sess, b.const('i32', 0), b.const('f64', 0))  # written again later: read even with the old stamp
+    fb.op('JAlways', offset='end')
+    fb.label('gr_have')
+    stat = b.call('sys.$FileSystem.stat', path)
+    sz = b.cast(fb.get(stat, 'size'), 'i32')
+    mt = b.call('Date.getTime', b.cast(fb.get(stat, 'mtime'), 'Date'))
+    old_sz, old_mt = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
+    fb.op('DynGet', dst=old_sz, obj=sess, field=cx.s('sz'))
+    fb.op('DynGet', dst=old_mt, obj=sess, field=cx.s('mt'))
+    fb.op('JNotEq', a=sz, b=old_sz, offset='gr_new')
+    fb.op('JEq', a=mt, b=old_mt, offset='end')
+    fb.label('gr_new')
+    limit = b.const('i32', GOAL_MAX_BYTES)
+    fb.op('JSLte', a=sz, b=limit, offset='gr_small')
+    _stamp(fb, b, sess, sz, mt)
+    _log_ev(fb, b, cx, helpers, 'gfile', [('why', 'size'), ('sz', sz)])
+    fb.op('JAlways', offset='end')
+    fb.label('gr_small')
+    text = fb.reg(cx.t('String'))
+    fb.op('Null', dst=text)
+    trap = fb.try_()  # Windows refuses a read while the writer replaces the file: retried next poll
+    fb.op('Mov', dst=text, src=b.call('sys.io.$File.getContent', path))
+    fb.end_try(trap)
+    fb.op('JNotNull', reg=text, offset='gr_read')
+    _log_ev(fb, b, cx, helpers, 'gfile', [('why', 'read'), ('sz', sz)])
+    fb.op('JAlways', offset='end')
+    fb.label('gr_read')
+    _stamp(fb, b, sess, sz, mt)
+    fb.op('JSLte', a=b.field(text, 'length'), b=limit, offset='gr_ok')  # grown between stat and read
+    _log_ev(fb, b, cx, helpers, 'gfile', [('why', 'size'), ('sz', b.field(text, 'length'))])
+    fb.op('JAlways', offset='end')
+    fb.label('gr_ok')
+    return text
+
+
+def _parse(fb, b, cx, helpers, text):
+    """The update list (hl.types.ArrayDyn) of {"updates": [...]}, else `gfile` and a jump to 'end'. In its own trap:
+    JsonParser throws a String on bad input, the cast throws for an `updates` that isn't a list."""
+    parsed, ups = fb.reg(cx.t('dyn')), fb.reg(cx.t('hl.types.ArrayDyn'))
+    fb.op('Null', dst=parsed)
+    fb.op('Null', dst=ups)
+    trap = fb.try_()
+    parser = fb.reg(cx.t('haxe.format.JsonParser'))
+    fb.op('New', dst=parser)
+    b.call('haxe.format.$JsonParser.__constructor__', parser, text)
+    fb.op('Mov', dst=parsed, src=b.call('haxe.format.JsonParser.doParse', parser))
+    fb.op('JNotEq', a=_typeof(fb, b, parsed), b=b.const('i32', T_OBJECT), offset='gp_done')
+    _only_fields(fb, b, cx, parsed, ('updates',), 'gp_done')
+    fb.op('Mov', dst=ups, src=b.cast(fb.get(parsed, 'updates'), 'hl.types.ArrayDyn'))
+    fb.label('gp_done')
+    fb.end_try(trap)
+    fb.op('JNotNull', reg=ups, offset='gp_ok')
+    fb.op('JNotNull', reg=parsed, offset='gp_shape')
+    _log_ev(fb, b, cx, helpers, 'gfile', [('why', 'json')])
+    fb.op('JAlways', offset='end')
+    fb.label('gp_shape')
+    _log_ev(fb, b, cx, helpers, 'gfile', [('why', 'format')])
+    fb.op('JAlways', offset='end')
+    fb.label('gp_ok')
+    return ups
+
+
+def _update(fb, b, cx, helpers, st, t, tok, u):
+    """Acknowledge update `u` (dyn) once (module doc); every exit goes to 'gu_next'."""
+    zero = b.const('i32', 0)
+    fname, revd, exp, tgt, kind = (fb.reg(cx.t('dyn')) for _ in range(5))
+    for r in (fname, revd, exp, tgt, kind):
+        fb.op('Null', dst=r)
+    status, why = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
+    fb.op('Mov', dst=status, src=fb.string('rejected'))
+    fb.op('Mov', dst=why, src=fb.string('shape'))
+    fb.op('JNotEq', a=_typeof(fb, b, u), b=b.const('i32', T_OBJECT), offset='gu_ack')
+    # what an ack may echo: numbers by type and this module's literals
+    rev_in, exp_in, goal = fb.get(u, 'revision'), fb.get(u, 'expiresGameS'), fb.get(u, 'goal')
+    _if_type(fb, b, rev_in, (T_INT,), revd)
+    _if_type(fb, b, exp_in, (T_INT, T_FLOAT), exp)
+    fb.op('JNotEq', a=_typeof(fb, b, goal), b=b.const('i32', T_OBJECT), offset='gu_seen')
+    _if_type(fb, b, fb.get(goal, 'targetId'), (T_INT,), tgt)
+    _one_of(fb, b, fb.get(goal, 'kind'), KINDS, 'gu_kind')
+    fb.op('JAlways', offset='gu_seen')
+    fb.label('gu_kind')
+    fb.op('Mov', dst=kind, src=fb.dyn(fb.string(KINDS[0])))
+    fb.label('gu_seen')
+    fb.op('Mov', dst=why, src=fb.string('faction'))
+    fac = _faction(fb, b, cx, st, fb.get(u, 'faction'), 'gu_ack')
+    fb.op('Mov', dst=fname, src=fb.dyn(b.field(fac, 'kind')))
+    fb.op('Mov', dst=why, src=fb.string('revision'))
+    fb.op('JNull', reg=revd, offset='gu_ack')
+    rev = b.cast(revd, 'i32')
+    fb.op('JSLte', a=rev, b=zero, offset='gu_ack')
+    fp = b.call('$Std.string', u)
+    rec = _record(fb, b, cx, fac)
+    seen = fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=seen, obj=rec, field=cx.s('rev'))
+    fb.op('JNotEq', a=rev, b=seen, offset='gu_new')
+    # the same revision again: logged once per content
+    last = fb.reg(cx.t('dyn'))
+    fb.op('DynGet', dst=last, obj=rec, field=cx.s('lfp'))
+    fb.op('JEq', a=b.call('String.__compare', fp, last), b=zero, offset='gu_next')
+    b.put(rec, 'lfp', fp)
+    fb.op('Mov', dst=why, src=fb.string('changed'))
+    first = fb.reg(cx.t('dyn'))
+    fb.op('DynGet', dst=first, obj=rec, field=cx.s('fp'))
+    fb.op('JNotEq', a=b.call('String.__compare', fp, first), b=zero, offset='gu_ack')
+    fb.op('Mov', dst=status, src=fb.string('duplicate'))
+    fb.op('DynGet', dst=why, obj=rec, field=cx.s('st'))
+    fb.op('JAlways', offset='gu_ack')
+    fb.label('gu_new')
+    _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why)
+    b.put(rec, 'rev', rev)
+    b.put(rec, 'fp', fp)
+    nothing = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=nothing)
+    b.put(rec, 'lfp', nothing)
+    fb.op('JNotNull', reg=why, offset='gu_rejected')
+    fb.op('Mov', dst=status, src=fb.string('accepted'))
+    b.put(rec, 'acc', rev)
+    b.put(rec, 'st', status)
+    fb.op('JAlways', offset='gu_ack')
+    fb.label('gu_rejected')
+    b.put(rec, 'st', why)
+    fb.label('gu_ack')
+    _log_ev(fb, b, cx, helpers, 'gack', [('f', fname), ('rev', revd), ('status', status), ('why', why),
+                                         ('kind', kind), ('tgt', tgt), ('exp', exp)])
+
+
+def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why):
+    """why = the first failed check of a new revision (module doc), or null when it is accepted."""
+    def check(name):
+        fb.op('Mov', dst=why, src=fb.string(name))
+    zero = b.const('i32', 0)
+    acc = fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=acc, obj=rec, field=cx.s('acc'))
+    check('stale')
+    fb.op('JSLte', a=rev, b=acc, offset='gv_no')
+    check('field')
+    _only_fields(fb, b, cx, u, UPDATE, 'gv_no')
+    check('version')
+    v = fb.get(u, 'v')
+    fb.op('JNotEq', a=_typeof(fb, b, v), b=b.const('i32', T_INT), offset='gv_no')
+    fb.op('JNotEq', a=b.cast(v, 'i32'), b=b.const('i32', 1), offset='gv_no')
+    check('match')
+    match = fb.get(u, 'match')
+    fb.op('JNull', reg=match, offset='gv_match')
+    fb.op('JNotEq', a=b.call('String.__compare', tok, match), b=zero, offset='gv_no')
+    fb.label('gv_match')
+    check('faction')
+    fb.op('JFalse', cond=b.field(fac, 'isAI'), offset='gv_no')
+    fb.op('JNull', reg=b.field(fac, 'aiController'), offset='gv_no')
+    check('expires')
+    fb.op('JNull', reg=fb.get(u, 'expiresGameS'), offset='gv_op')
+    fb.op('JNull', reg=exp, offset='gv_no')
+    fb.op('JSLte', a=b.cast(exp, 'f64'), b=t, offset='gv_no')
+    fb.label('gv_op')
+    check('op')
+    op = fb.get(u, 'op')
+    _one_of(fb, b, op, ('set',), 'gv_set')
+    _one_of(fb, b, op, ('clear',), 'gv_clear')
+    fb.op('JAlways', offset='gv_no')
+    fb.label('gv_clear')
+    check('goal')
+    fb.op('JNotNull', reg=goal, offset='gv_no')
+    fb.op('JAlways', offset='gv_ok')
+    fb.label('gv_set')
+    check('expires')
+    fb.op('JNull', reg=exp, offset='gv_no')
+    check('goal')
+    fb.op('JNotEq', a=_typeof(fb, b, goal), b=b.const('i32', T_OBJECT), offset='gv_no')
+    check('field')
+    _only_fields(fb, b, cx, goal, GOAL, 'gv_no')
+    check('kind')
+    fb.op('JNull', reg=kind, offset='gv_no')
+    check('priority')
+    _one_of(fb, b, fb.get(goal, 'priority'), PRIORITIES, 'gv_prio')
+    fb.op('JAlways', offset='gv_no')
+    fb.label('gv_prio')
+    check('target')
+    fb.op('JNull', reg=tgt, offset='gv_no')
+    _live_village(fb, b, cx, st, b.cast(tgt, 'i32'), 'gv_ok', 'gv_no')
+    fb.label('gv_ok')
+    fb.op('Null', dst=why)
+    fb.label('gv_no')
+
+
+def _record(fb, b, cx, fac):
+    """Faction `fac`'s acknowledgment record (dyn), created as {rev 0, acc 0}: revisions start at 1."""
+    recs = _global_map(fb, b, cx, 'goalrec')
+    rec = fb.reg(cx.t('dyn'))
+    fb.op('Mov', dst=rec, src=b.call('haxe.ds.ObjectMap.get', recs, fb.dyn(fac)))
+    fb.op('JNotNull', reg=rec, offset='gc_have')
+    new = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=new)
+    b.put(new, 'rev', b.const('i32', 0))
+    b.put(new, 'acc', b.const('i32', 0))
+    fb.op('Mov', dst=rec, src=fb.dyn(new))
+    b.call('haxe.ds.ObjectMap.set', recs, fb.dyn(fac), rec)
+    fb.label('gc_have')
+    return rec
+
+
+def _faction(fb, b, cx, st, name, missing):
+    """The ent.Faction of this match whose kind is the String `name` (dyn), else a jump to `missing`."""
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset=missing)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fac = fb.reg(cx.t('ent.Faction'))
+    b.loop_head('gf_fac')
+    fb.op('JSGte', a=k, b=b.field(facs, 'length'), offset=missing)
+    fb.op('Mov', dst=fac, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, k), 'ent.Faction'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=fac, offset='gf_fac')
+    fb.op('JNotEq', a=b.call('String.__compare', b.field(fac, 'kind'), name), b=b.const('i32', 0), offset='gf_fac')
+    return fac
+
+
+def _live_village(fb, b, cx, st, uid, yes, no):
+    """Jump to `yes` when a live State.villages entry has __uid `uid` (i32), else to `no`."""
+    vs = b.field(st, 'villages')
+    fb.op('JNull', reg=vs, offset=no)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head('gv_v')
+    fb.op('JSGte', a=k, b=b.field(vs, 'length'), offset=no)
+    e = b.cast(b.call('hl.types.ArrayObj.getDyn', vs, k), 'ent.Entity')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=e, offset='gv_v')
+    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=uid, offset='gv_v')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', e), offset=no)
+    fb.op('JAlways', offset=yes)
+
+
+def _typeof(fb, b, v):
+    """i32: the Type.ValueType index of dyn `v` (T_INT, T_FLOAT, T_OBJECT; 0 for null)."""
+    ix = fb.reg(fb.cx.t('i32'))
+    fb.op('EnumIndex', dst=ix, value=b.call('$Type.typeof', v))
+    return ix
+
+
+def _if_type(fb, b, v, types, dst):
+    """dst = dyn `v` when its ValueType is one of `types` (dst keeps its value otherwise)."""
+    ty, take, skip = _typeof(fb, b, v), _uid('git'), _uid('gis')
+    for kind in types:
+        fb.op('JEq', a=ty, b=b.const('i32', kind), offset=take)
+    fb.op('JAlways', offset=skip)
+    fb.label(take)
+    fb.op('Mov', dst=dst, src=v)
+    fb.label(skip)
+
+
+def _one_of(fb, b, v, texts, yes):
+    """Jump to `yes` when dyn `v` is a String equal to one of `texts` (String.__compare: a non-String never is)."""
+    for text in texts:
+        fb.op('JEq', a=b.call('String.__compare', fb.string(text), v), b=b.const('i32', 0), offset=yes)
+
+
+def _only_fields(fb, b, cx, obj, allowed, bad):
+    """Jump to `bad` when dyn `obj` has a field outside `allowed` (Reflect.fields)."""
+    names = b.call('$Reflect.fields', obj)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    head, done = _uid('gof'), _uid('god')
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=b.field(names, 'length'), offset=done)
+    name = b.call('hl.types.ArrayObj.getDyn', names, k)
+    fb.op('Incr', dst=k)
+    _one_of(fb, b, name, allowed, head)
+    fb.op('JAlways', offset=bad)
+    fb.label(done)
