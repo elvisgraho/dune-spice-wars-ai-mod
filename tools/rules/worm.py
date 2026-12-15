@@ -27,7 +27,8 @@ strike.py strike_skip / common._skip_striking); in Action it leaves the order by
 (its last army stays). A Resupply keeps its order (WORM_KEEP_RESUPPLY, its armies on sand move, a Regroup walk resumes). Other orders (a lone-army Military order, raid walk, Discovery, ...) are stopped and their armies on
 sand moved. Logs `wflee` per moved army (a, rock found, d to the point, w worm distance, ok). In a trap.
 WORM_ESC_SHADOW: each moved army's escape is also scored against its ring's other land points, logged `wesc` (shadow
-only, _esc_shadow)."""
+only, _esc_shadow). WORM_ESC_USE: that evaluator runs before the Move and its best point is sent when it beats the flee's
+own by WESC_GAIN."""
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -53,10 +54,17 @@ def _no_worm_zone(fb, b, cx, z, yes):
     fb.label(no)
 
 
-def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur, rock, dest, ring, chosen):
+def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur, rock, dest, ring, chosen, move):
     """Shadow escape evaluator (WORM_ESC_SHADOW, docs/AI-REDESIGN.md step 6): after the flee sent army mv from
     home = (x, y) to cur = (x, y) (requested, before the path-grid snap), score the points it could have chosen and log
     the best beside cur. Observes only: it runs after the Move and writes no register the flee reads.
+
+    WORM_ESC_USE: it runs before the Move instead, with move = (px, py) the registers the Move reads, and when the best
+    scores at least WESC_GAIN above cur it writes the best into them (use = 1 in `wesc`): the flee then sends, logs
+    (`wflee` d) and records (`wfled`, `wresume`, the faction memory) the point it actually goes to. Candidates exist
+    only when `rock`, so a taken point is always land and the flee's rock flag stays true. `chosen` then holds the
+    point sent (cur when the gain was short), else the best (shadow). The decision precedes the throttle: a quiet log
+    never changes a Move. A failure before it leaves move untouched: the flee's own point goes out.
 
     Candidates: the land points (World.isSandAt false) in the flee's WORM_DIRS directions (`dirs`, the same
     registers: the same points) on its first ring with land and the next one, so at most 2 x WORM_DIRS; none when no
@@ -65,8 +73,10 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     isSandAt). Score =
     WESC_W_WORM x min(distance from the worm, WESC_WORM_CAP)
     + WESC_W_PROG x (army's distance to its destination - the point's), when dest = (hasd, tx, ty) has one
-    - WESC_W_WALK x walk - WESC_COLLIDE per point chosen this pass for another army of the same order within WESC_SEP.
-    The best goes onto `chosen` (pass-local list of {x, y, o, n: next}), so the order's next army is scored as if this
+    - WESC_W_WALK x walk - WESC_COLLIDE per point chosen this pass for any other army of the faction within WESC_SEP
+    (the pass runs per faction: `chosen` is the one structure holding its choices, whatever order an army is in: three
+    Atreides armies in three Resupply orders all took rocks within 15 of each other and one bite ate them).
+    The best goes onto `chosen` (pass-local list of {x, y, n: next}), so the faction's next army is scored as if this
     evaluator had decided. Logs `wesc` (f, a, oid, cx cy cs = cur and its score, bx by bs = best, n land candidates,
     diff = best farther than WESC_DIFF from cur) at most every WFLEE_T s per army.
 
@@ -84,9 +94,9 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     e1, e2, e3, walk, dat, wx, wy, cs, sc, bx, by, bs = (fb.reg(f64) for _ in range(12))
     er, elast, ec, es, qx, qy, nx, ny = (fb.reg(f64) for _ in range(8))
     hasw, diff = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    use = fb.reg(cx.t('bool')) if WORM_ESC_USE else None
     n, en = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    node, nxt, od = (fb.reg(cx.t('dyn')) for _ in range(3))
-    co = fb.reg(cx.t('logic.ai.AIOrder'))
+    node, nxt = (fb.reg(cx.t('dyn')) for _ in range(2))
     zero, step, rmax = b.const('f64', 0), b.const('f64', WORM_STEP), b.const('f64', WORM_R)
     w_worm, cap, w_prog, w_walk = (b.const('f64', v) for v in (WESC_W_WORM, WESC_WORM_CAP, WESC_W_PROG, WESC_W_WALK))
     sep2, pen = b.const('f64', WESC_SEP * WESC_SEP), b.const('f64', WESC_COLLIDE)
@@ -119,17 +129,13 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
         fb.op('Mul', dst=e3, a=e3, b=w_prog)
         fb.op('Add', dst=dst, a=dst, b=e3)
         fb.label(nd)
-        fb.op('JNull', reg=o, offset=nc)  # no order, no group to keep apart
         fb.op('Mov', dst=node, src=chosen)
         b.loop_head(lp)
         fb.op('JNull', reg=node, offset=nc)
         fb.op('DynGet', dst=nx, obj=node, field=cx.s('x'))
         fb.op('DynGet', dst=ny, obj=node, field=cx.s('y'))
-        fb.op('DynGet', dst=od, obj=node, field=cx.s('o'))
-        fb.op('SafeCast', dst=co, src=od)
         fb.op('DynGet', dst=nxt, obj=node, field=cx.s('n'))
         fb.op('Mov', dst=node, src=nxt)
-        fb.op('JNotEq', a=co, b=o, offset=lp)
         dist(e3, x, y, nx, ny, root=False)
         fb.op('JSGte', a=e3, b=sep2, offset=lp)
         fb.op('Sub', dst=dst, a=dst, b=pen)
@@ -194,6 +200,17 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     fb.op('Add', dst=er, a=er, b=step)
     fb.op('JAlways', offset='wesc_ring')
     fb.label('wesc_pick')
+    sx, sy = bx, by  # the point `chosen` records
+    if WORM_ESC_USE:
+        mx, my = move
+        sx, sy = mx, my
+        fb.op('Bool', dst=use, value=False)
+        fb.op('Sub', dst=e3, a=bs, b=cs)
+        fb.op('JSLt', a=e3, b=b.const('f64', WESC_GAIN), offset='wesc_keep')
+        fb.op('Bool', dst=use, value=True)
+        fb.op('Mov', dst=mx, src=bx)
+        fb.op('Mov', dst=my, src=by)
+        fb.label('wesc_keep')
     fb.op('Bool', dst=diff, value=False)
     dist(e3, bx, by, curx, cury, root=False)
     fb.op('JSLte', a=e3, b=b.const('f64', WESC_DIFF * WESC_DIFF), offset='wesc_same')
@@ -201,15 +218,14 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     fb.label('wesc_same')
     pick = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=pick)
-    b.put(pick, 'x', bx)
-    b.put(pick, 'y', by)
-    b.put(pick, 'o', o)
+    b.put(pick, 'x', sx)
+    b.put(pick, 'y', sy)
     b.put(pick, 'n', chosen)
     fb.op('Mov', dst=chosen, src=fb.dyn(pick))
     _throttle(fb, b, cx, 'wesc', mv, WFLEE_T, 'wesc_quiet')
     _log_ev(fb, b, cx, helpers, 'wesc', [('f', fb.get(fac, 'kind')), ('a', mv), ('oid', fb.get(o, '__uid')),
                                          ('cx', curx), ('cy', cury), ('cs', cs), ('bx', bx), ('by', by),
-                                         ('bs', bs), ('n', n), ('diff', diff)])
+                                         ('bs', bs), ('n', n), ('diff', diff)] + ([('use', use)] if WORM_ESC_USE else []))
     fb.label('wesc_quiet')
     fb.end_try(g)
     fb.label('wesc_done')
@@ -485,9 +501,15 @@ def build_worm_flee(cx, helpers):
     fb.op('SDiv', dst=py, a=py, b=q)
     fb.op('Add', dst=py, a=ay, b=py)
     fb.label('go')
+    if WORM_ESC_USE and not WORM_ESC_SHADOW:
+        raise ValueError('WORM_ESC_USE needs WORM_ESC_SHADOW: the evaluator is the one that decides')
     if WORM_ESC_SHADOW:
+        esc = dict(fac=fac, mv=mv, o=o, worm=worm, world=world, dirs=dirs, home=(ax, ay), cur=(curx, cury), rock=rock,
+                   dest=(hasd, tx, ty), ring=(r, r0, rlim), chosen=chosen, move=(px, py))
         fb.op('Mov', dst=curx, src=px)
         fb.op('Mov', dst=cury, src=py)
+    if WORM_ESC_USE:  # decides the point: before the Move
+        _esc_shadow(fb, b, cx, helpers, **esc)
     res = _move_to(fb, b, cx, mv, px, py, fac, order=o, rejected='nohv')
     b.call('haxe.ds.ObjectMap.set', wfled, fb.dyn(mv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(mv))
@@ -507,9 +529,8 @@ def build_worm_flee(cx, helpers):
     fb.op('Mov', dst=d, src=b.call('hxd.$Math.sqrt', d))
     _log_ev(fb, b, cx, helpers, 'wflee', [('f', fb.get(fac, 'kind')), ('a', mv), ('rock', rock), ('d', d),
                                           ('w', wd), ('ok', res)])
-    if WORM_ESC_SHADOW:
-        _esc_shadow(fb, b, cx, helpers, fac=fac, mv=mv, o=o, worm=worm, world=world, dirs=dirs, home=(ax, ay),
-                    cur=(curx, cury), rock=rock, dest=(hasd, tx, ty), ring=(r, r0, rlim), chosen=chosen)
+    if WORM_ESC_SHADOW and not WORM_ESC_USE:  # observes the Move
+        _esc_shadow(fb, b, cx, helpers, **esc)
     # next army of the stopped order still on sand (not a itself)
     fb.label('next')
     fb.op('JNull', reg=grp, offset='army')

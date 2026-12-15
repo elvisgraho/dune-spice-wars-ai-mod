@@ -1,19 +1,20 @@
 """Shadow escape evaluator (rules/worm.py _esc_shadow) run as emitted worm-flee bytecode over a fixture map."""
 import math
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 
 from campaign_probe import Obj, Probe
 from rules import worm
-from rules.common import REGROUP, RESUPPLY, WESC_SEP
+from rules.common import REGROUP, RESUPPLY, WESC_COLLIDE, WESC_GAIN, WESC_SEP
 
 WORM = Obj(posx=0, posy=-40)
 ROCKS = ((20, 0, 7), (-20, 0, 7), (0, 46, 3))  # (x, y, radius): east, west and a small rock north, away from the worm
 
 
-def army(x, y, dest=None, worm=WORM):
-    """An army on sand; with a destination it is also the worm's target walking there."""
-    return Obj(posx=x, posy=y, sand=True, isWormTarget=dest is not None, targettedByWorm=worm,
+def army(x, y, dest=None, worm=WORM, target=False):
+    """An army on sand; with a destination it is also the worm's target walking there (target: without one)."""
+    return Obj(posx=x, posy=y, sand=True, isWormTarget=target or dest is not None, targettedByWorm=worm,
                pathEnd=None if dest is None else Obj(x=dest[0], y=dest[1]))
 
 
@@ -21,16 +22,22 @@ def resupply(oid, *units):
     return Obj(__uid=oid, type=RESUPPLY, phase=REGROUP, priority=1, units=list(units))
 
 
-class WormEscapeShadowTests(unittest.TestCase):
+class FleeRun:
+    """Emits build_worm_flee once with `switches` patched and runs it over a fixture map."""
+    switches = {'WORM_ESC_SHADOW': True}
+    probes = {}
+
     @classmethod
     def setUpClass(cls):
-        with patch.object(worm, 'WORM_ESC_SHADOW', True):
+        with ExitStack() as stack:
+            for name, value in cls.switches.items():
+                stack.enter_context(patch.object(worm, name, value))
             cls.p = Probe()
 
     @classmethod
     def tearDownClass(cls):
-        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
         cls.p = None
+        cls.probes.clear()
 
     def flee(self, armies, orders, skip_shadow=False):
         """One worm-flee pass from the function start. Returns ({army: its wesc log}, [(army, x, y) of each Move],
@@ -74,9 +81,12 @@ class WormEscapeShadowTests(unittest.TestCase):
             df = fb.ops[at].df  # MakeEnum (the Cancel reason, a Move target): an Obj holding its arguments
             p.regs[df['dst'].value] = Obj(args=[p.regs[x.value] for x in df['args'].value])
             pc = at + 1
+        self.maps, self.map_ids = p.maps, p.map_ids
         shadow = {log['a']: log for log in p.logs if log['e'] == 'wesc'}
         return shadow, moves, [dict(log) for log in p.logs if log['e'] != 'wesc']
 
+
+class WormEscapeShadowTests(FleeRun, unittest.TestCase):
     def test_prefers_the_rock_on_the_objective_side(self):
         for side in (1, -1):
             with self.subTest(side=side):
@@ -97,11 +107,18 @@ class WormEscapeShadowTests(unittest.TestCase):
         self.assertGreaterEqual(math.hypot(log['bx'] - 20, log['by'] - 0), WESC_SEP)
         self.assertLess(log['cs'], log['bs'])
         self.assertTrue(log['diff'])
-        # the same two armies in different orders: no collision, b2 keeps the flee's point
+
+    def test_armies_of_different_orders_of_one_faction_are_separated(self):
+        # the same two armies, each in its own Resupply order (Atreides 2129 / 2169 / 2219, 2026-12-15): the faction's
+        # points count, not the order's, so b2 is steered off the point a took
         a, b2 = army(0, 0, dest=(300, 0)), army(0, 6, dest=(300, 0))
         shadow, _, _ = self.flee([a, b2], [resupply(7, a), resupply(8, b2)])
+        self.assertEqual((shadow[a]['bx'], shadow[a]['by']), (20, 0))
         log = shadow[b2]
-        self.assertEqual((log['cx'], log['cy'], log['bx'], log['by'], log['diff']), (20, 6, 20, 6, False))
+        self.assertEqual((log['oid'], log['cx'], log['cy'], log['bx'], log['by'], log['n']), (8, 20, 6, 0, 46, 5))
+        self.assertGreaterEqual(math.hypot(log['bx'] - 20, log['by'] - 0), WESC_SEP)
+        self.assertLess(log['cs'], log['bs'])
+        self.assertTrue(log['diff'])
 
     def test_the_shadow_never_changes_what_the_flee_sends(self):
         a, b2 = army(0, 0, dest=(300, 0)), army(0, 6)
@@ -113,6 +130,66 @@ class WormEscapeShadowTests(unittest.TestCase):
         self.assertTrue(shadow[b2]['diff'])  # ... although the shadow would send b2 elsewhere
         self.assertEqual(other, other_without)  # wflee, dact: every other log too
         self.assertEqual(quiet, {})
+
+
+class WormEscapeEnforceTests(FleeRun, unittest.TestCase):
+    """WORM_ESC_USE: the evaluator decides the Move's point. No destination: the flee takes the first land point of the
+    first ring, the east rock for armies at x = 0; the west rock, 20 off, is the evaluator's alternative."""
+    switches = {'WORM_ESC_SHADOW': True, 'WORM_ESC_USE': True}
+
+    def gain(self, value):
+        """The flee emitted with WESC_GAIN = value (a threshold is baked into the bytecode): `flee` runs on it."""
+        if value not in self.probes:
+            with ExitStack() as stack:
+                for name, v in {**self.switches, 'WESC_GAIN': value}.items():
+                    stack.enter_context(patch.object(worm, name, v))
+                self.probes[value] = Probe()
+        return patch.object(type(self), 'p', self.probes[value])
+
+    def pair(self):
+        """Two armies of one faction in their own Resupply orders, 6 apart: the flee sends both to the east rock."""
+        a, b2 = army(0, 0, target=True), army(0, 6, target=True)
+        return a, b2, [resupply(7, a), resupply(8, b2)]
+
+    def test_the_move_goes_to_the_best_point_when_it_gains_enough(self):
+        a, b2, orders = self.pair()
+        shadow, moves, other = self.flee([a, b2], orders)
+        self.assertEqual(moves, [(a, 20, 0), (b2, -20, 6)])  # the flee's own point for b2 was (20, 6), 6 from a's
+        self.assertEqual((shadow[a]['use'], shadow[a]['bx'], shadow[a]['by']), (False, 20, 0))
+        log = shadow[b2]
+        self.assertEqual((log['cx'], log['cy'], log['bx'], log['by'], log['use']), (20, 6, -20, 6, True))
+        self.assertGreaterEqual(log['bs'] - log['cs'], WESC_GAIN)
+        # the `wflee` of b2 describes the point it went to (the west rock, 20 from it), on land
+        flee = {e['a']: e for e in other if e['e'] == 'wflee'}
+        self.assertEqual((flee[b2]['d'], flee[b2]['rock']), (20, True))
+        self.assertEqual(flee[a]['d'], 20)
+
+    def test_below_the_gain_the_flee_keeps_its_own_point(self):
+        a, b2, orders = self.pair()
+        # the east and west points of b2 are the same walk and the same distance from the worm: its gain is exactly the
+        # one collision (WESC_COLLIDE), so the threshold sits on it
+        for threshold, point, used in ((WESC_COLLIDE, (-20, 6), True), (WESC_COLLIDE + 1, (20, 6), False)):
+            with self.subTest(threshold=threshold), self.gain(threshold):
+                shadow, moves, other = self.flee([a, b2], orders)
+                self.assertEqual(moves[1], (b2, *point))
+                self.assertEqual(shadow[b2]['use'], used)
+                self.assertEqual((shadow[b2]['bx'], shadow[b2]['by']), (-20, 6))  # the evaluator's best either way
+                self.assertEqual({e['a']: e['d'] for e in other if e['e'] == 'wflee'}[b2], 20)
+
+    def test_the_maps_and_later_armies_follow_the_point_moved_to(self):
+        a, b2, orders = self.pair()
+        self.flee([a, b2], orders)
+        self.assertEqual(self.maps[self.map_ids['wfled']], {a: 100.5, b2: 100.5})  # the hold reads the army, its time
+        self.assertEqual(self.maps[self.map_ids['wresume']], {a: orders[0], b2: orders[1]})
+        # b2's point kept (a gain no one reaches): `chosen` holds (20, 6) that went out, not the unused best (-20, 6).
+        # c, 3 from a and b2 on the same side, has two collisions at its own east point and none at the west rock;
+        # were the unused best in `chosen`, the west would collide too and c's best would stay its own point
+        c = army(0, 3, target=True)
+        with self.gain(1000):
+            kept, moves, _ = self.flee([a, b2, c], orders + [resupply(9, c)])
+        self.assertEqual((kept[b2]['use'], kept[b2]['bx'], kept[b2]['by']), (False, -20, 6))
+        self.assertEqual([m[1:] for m in moves], [(20, 0), (20, 6), (20, 3)])  # all kept
+        self.assertEqual((kept[c]['bx'], kept[c]['by']), (-20, 3))
 
 
 if __name__ == '__main__':
