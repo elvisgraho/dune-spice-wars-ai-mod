@@ -214,7 +214,7 @@ WESC_SEP = 25      # ... a point nearer than this to one chosen this pass for an
                    # (bite < 15 + path-grid snap and arrival spread: AI-REDESIGN "snapped points colliding")
 WESC_COLLIDE = 40  # ... - per collision: two extra rings of walk beat two armies on one landing point
 WESC_DIFF = 20     # `wesc` diff: best and current choice farther apart than one ring step (WORM_STEP)
-WORM_ESC_USE = False  # the flee Moves to the evaluator's best point when it outscores the flee's own by WESC_GAIN (step 6
+WORM_ESC_USE = True   # the flee Moves to the evaluator's best point when it outscores the flee's own by WESC_GAIN (step 6
                    # enforcement; needs WORM_ESC_SHADOW). False: the flee's own point goes out, the evaluator only logs
 WESC_GAIN = 20     # ... one ring step (WORM_STEP) of walk: a smaller edge is no better than the next ring point's jitter.
                    # Match 2026-12-15 (259 `wesc`, validation/worm-test.json): best - own score < 10 on 105 rows (nothing
@@ -752,8 +752,8 @@ SX_FC_T = 60
 
 
 # ---- external goal transport, read-only (rules/goals.py, docs/AI-REDESIGN.md step 9, docs/TESTBED.md)
-GOALS_READ = False  # poll ai-mod/work/goals.json and log `gack`; False: nothing is emitted (both boots byte-identical).
-                    # Off until the live check (progress.md step 9; review 2026-12-15)
+GOALS_READ = True   # poll ai-mod/work/goals.json and log `gack`; False: nothing is emitted (both boots byte-identical).
+                    # On for the live check (progress.md step 9); no AI decision reads a goal yet
 GOAL_POLL_T = 5     # game s between polls, once over all factions
 GOAL_MAX_BYTES = 4096  # a bigger goal file is skipped unread (logged once per file version)
 

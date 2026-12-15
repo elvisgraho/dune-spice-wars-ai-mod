@@ -38,8 +38,8 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   faction, whatever its order. `WORM_ESC_USE` lets the evaluator decide: the Move goes to its best point when that
   scores WESC_GAIN 20 above the flee's own (one ring of walk; 119 of the 259 rows gained that much). Probes cover the
   gain boundary, a point on the next ring, an army with no order and a throw inside the evaluator (the flee's own
-  point goes out); an independent review found no blocker. Not yet seen in a live match.
-- Step 9 (goals) first slice: the read-only file transport is in source behind `GOALS_READ` (off). With it on, the
+  point goes out); an independent review found no blocker. On for the next `wormtest` match; not yet seen live.
+- Step 9 (goals) first slice: the read-only file transport is in source behind `GOALS_READ`, on for the live check: the
   game polls `ai-mod/work/goals.json` every 5 game s, validates each update and logs `gack` / `gsess` / `gfile`; no
   AI decision reads it. `mod.cmd goal set|clear|play` writes the file (TESTBED "Goal transport"). Probes pass on
   both boots; with the switch off both boots are byte-identical. Review 2026-12-15: wrong-typed fields end in a
