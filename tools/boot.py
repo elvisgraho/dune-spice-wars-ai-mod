@@ -3,10 +3,15 @@
 Patches locate code by function name + expected instruction pattern (never raw offsets),
 then re-serialize, re-parse and confirm only the intended bytes changed.
 """
+import gc
+
 from crashlink import Bytecode
 
 
 def load(path):
+    # a released build (~1.1 GB) sits in reference cycles until a full collection, which a process rarely runs on its
+    # own: free it before parsing another (tests build up to 2 at once; without this one test module held 3)
+    gc.collect()
     return Bytecode.from_path(str(path))
 
 
