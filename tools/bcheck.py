@@ -9,6 +9,8 @@ Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`
   for two values) runs but reads garbage. Known harmless: Bool / Mov between bool and Null<Bool> (far-annex,
   harvester run: in-game fine).
 - traps: a Ret or jump leaving a try_() block without its EndTrap leaves the trap installed (REVERSING "Traps").
+- frame: a function whose registers take more than FRAME_BUDGET bytes of stack (frame_bytes). The game quit at the
+  first AI frame once the function with 1324 traps reached 209 KB (148 KB ran; TRAP_LOG bisect 2026-12-16).
 - unassigned: a register read on some path before any write (definite assignment over the control-flow graph; a
   trap handler starts from the state at its Trap). The builder pitfall: a forward jump over the code that loads a
   value leaves the register null (pointer: the rule's trap swallows the exception, the rule silently does nothing)
@@ -25,6 +27,7 @@ from crashlink.opcodes import opcodes  # noqa: E402
 from inject import FB  # noqa: E402
 
 BASELINE = Path(__file__).resolve().parent / 'bcheck_baseline.txt'
+FRAME_BUDGET = 128 * 1024  # bytes: below the 148 KB that ran, with room for vanilla's frames under ours
 JUMPS = {'JTrue', 'JFalse', 'JNull', 'JNotNull', 'JSLt', 'JSGte', 'JSGt', 'JSLte', 'JULt', 'JUGte', 'JNotLt',
          'JNotGte', 'JEq', 'JNotEq', 'JAlways'}
 
@@ -129,6 +132,11 @@ def command_sites(code, appended):
                 yield rule, pc, name, route, location
 
 
+def frame_bytes(f):
+    """The stack a function's registers take, 8 bytes each: the JIT gives every register a stack slot."""
+    return 8 * len(f.regs)
+
+
 def main():
     FB.TRACK_SRC = True
     code = boot.load(Path(__file__).resolve().parents[1] / 'backup' / 'hlboot.dat')
@@ -217,6 +225,8 @@ def main():
                 issues.append(f'f@{f.findex.value} op{i} {o} {msg}')
         nargs = len(T[f.type.value].definition.args)
         src, labels, srcs = FB.BUILT.get(f.findex.value, ('?', {}, []))
+        if frame_bytes(f) > FRAME_BUDGET:
+            issues.append(f'f@{f.findex.value} {src} frame {frame_bytes(f)} bytes over FRAME_BUDGET {FRAME_BUDGET}')
         for i, o, r, k in _flow(f, nargs, T, cls):
             at = srcs[i] if i < len(srcs) else '?'
             issues.append(f'f@{f.findex.value} {src} op{i} [{at}] {o} reads r{r} ({k}) unassigned on some path')

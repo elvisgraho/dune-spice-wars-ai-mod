@@ -194,6 +194,8 @@ class WormEscapeEnforceTests(FleeRun, unittest.TestCase):
         shadow, moves, other = self.flee([a, b2], orders, sand=sand)
         self.assertEqual(moves, [(a, 20, 0), (b2, 20, 6)])
         self.assertEqual(shadow, {})  # the evaluator's log is lost with it
+        # the handler reports it, once per army's evaluator (the probe's aimod_traplog has no throttle)
+        self.assertEqual([(e['src'], e['err']) for e in other if e['e'] == 'trap'], [('worm.build_worm_flee', 'isSandAt')] * 2)
         self.assertEqual({e['a']: e['d'] for e in other if e['e'] == 'wflee'}, {a: 20, b2: 20})
 
     def test_below_the_gain_the_flee_keeps_its_own_point(self):

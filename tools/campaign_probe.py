@@ -187,6 +187,8 @@ class Probe:
             return args[0]
         if fid == helpers.get('claim'):
             return args[0].get('claim_ok', True)
+        if self.built.get(fid, ('',))[0].endswith('build_traplog'):  # a rule trap's handler (common.make_trap_hook)
+            return self.logs.append({'e': 'trap', 'src': args[0], 'err': args[2]})
         if name.endswith('sqrt'):
             return math.sqrt(args[0])
         raise AssertionError(f'unsupported call {name} {args}')

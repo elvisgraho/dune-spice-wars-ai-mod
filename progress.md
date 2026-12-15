@@ -219,7 +219,10 @@ trigger a case before changing it; the historical pass criteria are in the archi
   pickers as one scan (the field picker's double walk merged); the raze loop as classify-then-dispatch; micro.py one
   wrapper per site; `build_retreat` (heal/retreat.py) as stage emitters; strike / route / opsbrain cleanups; then per-go
   records for the campaign state.
-- [ ] Safe trap logging (TRAP_LOG crashed the game at match start; bisect which handler).
+- [ ] Rule failures the trap log shows (first 4-minute `wormtest` match with TRAP_LOG, 2026-12-16): `micro._attack_resend`
+  "Can't cast ent.Structure to ent.Army" (19 rows), `sweep.build_sweep` "Can't cast ent.Army / ent.Structure to
+  logic.ai.AIOrder" (16), `opsbrain.build_ops` "Can't cast logic.ai.AIEntityGroup to ent.Structure" (9). Each aborts
+  its rule's pass silently. Fix each cast, then read `trap` rows after every match.
 - [ ] Activate task-board ranking for raids/sieges after a shadow comparison match
   ([ARCHITECTURE-PLAN.md](docs/ARCHITECTURE-PLAN.md), `BOARD_LIVE = ('raid', 'siege')`). Task values are already built.
 - [ ] Operation reactions and DLC coverage ([docs/OPERATIONS-IMPL.md](docs/OPERATIONS-IMPL.md)); verify remaining
@@ -232,7 +235,7 @@ trigger a case before changing it; the historical pass criteria are in the archi
 ## Ruled-out approaches and constraints
 
 - Launch patched games through Steam. Direct `D4X.exe` runs can report JIT failures even for working builds.
-- Keep `TRAP_LOG` off: trap-handler logging caused native exits. Use step probes and frozen source maps.
+- Keep every emitted function's register frame under `bcheck.FRAME_BUDGET` (128 KB): the inline trap handlers grew one to 528 KB and the game quit at the first AI frame. `bcheck` and `test_frames` enforce it.
 - Use `AIEntityGroup` for ArmyFight and live order scans instead of `Unit.aiOrder`. Read contest state from the
   structure's siege component. Smuggler HQs in hostile zones do not count as home.
 - Temporary armies leaving lost fights are deliberate vanilla behavior and remain unchanged by user choice.

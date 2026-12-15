@@ -87,7 +87,11 @@ from rules.orders import *  # noqa: F401,F403
 def install(cx, helpers, new_ids):
     """Rule builds with logging trap handlers (rules.common.make_trap_hook); the hook is cleared after, so the next
     boot file (other function ids) and inject's own wrappers never get it."""
-    FB.trap_hook = make_trap_hook(helpers) if TRAP_LOG else None
+    FB.trap_hook = None  # aimod_traplog's own trap: no logging handler
+    if TRAP_LOG:
+        traplog = build_traplog(cx, helpers)
+        new_ids.add(traplog)
+        FB.trap_hook = make_trap_hook(traplog)
     CRUMBS.clear()
     import rules.commands as _commands
     _commands.DACT = helpers  # our doAction sends log `dact` (docs/INPUT-SPAM-TODO.md 1)
