@@ -16,6 +16,14 @@ class Obj(dict):
     __ne__ = object.__ne__
 
 
+class Throw(Exception):
+    """A handler raises it to throw `value` from the called function: the innermost open Trap catches it."""
+
+    def __init__(self, value=None):
+        super().__init__(value)
+        self.value = value
+
+
 class Probe:
     def __init__(self, wormtest=None):
         """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py."""
@@ -46,6 +54,7 @@ class Probe:
         self.frame = self.frames[section]
         self.fb = self.frame['fb']
         self.regs = {}
+        self.traps = []  # open Traps, innermost last: (handler pc, exception register)
         for name, value in values.items():
             self.regs[self.frame[name]] = value
         self.calls = []
@@ -150,8 +159,13 @@ class Probe:
             name = op.op
             jump = False
             r = self.regs
-            if name in ('Label', 'Trap', 'EndTrap'):
+            if name == 'Label':
                 pass
+            elif name == 'Trap':
+                self.traps.append((pc + 1 + d['offset'], d['exc']))
+            elif name == 'EndTrap':
+                if self.traps:  # a run can start inside a Trap's range
+                    self.traps.pop()
             elif name in ('Mov', 'SafeCast', 'UnsafeCast', 'ToDyn', 'ToSFloat', 'ToVirtual'):
                 r[d['dst']] = r[d['src']]
             elif name == 'Int':
@@ -202,7 +216,14 @@ class Probe:
                 jump = True
             elif name.startswith('Call'):
                 argv = [x.value for x in d['args']] if name == 'CallN' else [d[f'arg{i}'] for i in range(int(name[4:]))]
-                r[d['dst']] = self.call(d['fun'], [r[i] for i in argv])
+                try:
+                    r[d['dst']] = self.call(d['fun'], [r[i] for i in argv])
+                except Throw as t:
+                    if not self.traps:
+                        raise
+                    pc, exc = self.traps.pop()
+                    r[exc] = t.value
+                    continue
             else:
                 raise AssertionError(f'unsupported opcode {name} at {pc}')
             pc += 1 + d['offset'] if jump else 1

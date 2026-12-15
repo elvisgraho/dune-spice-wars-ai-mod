@@ -60,11 +60,13 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     the best beside cur. Observes only: it runs after the Move and writes no register the flee reads.
 
     WORM_ESC_USE: it runs before the Move instead, with move = (px, py) the registers the Move reads, and when the best
-    scores at least WESC_GAIN above cur it writes the best into them (use = 1 in `wesc`): the flee then sends, logs
-    (`wflee` d) and records (`wfled`, `wresume`, the faction memory) the point it actually goes to. Candidates exist
-    only when `rock`, so a taken point is always land and the flee's rock flag stays true. `chosen` then holds the
-    point sent (cur when the gain was short), else the best (shadow). The decision precedes the throttle: a quiet log
-    never changes a Move. A failure before it leaves move untouched: the flee's own point goes out.
+    scores at least WESC_GAIN above cur it writes the best into them (use = 1 in `wesc`): the Move (and its `dact`) and
+    `wflee` d then use the point it actually goes to; `wfled` (army -> time), `wresume` (army -> order) and the zone
+    mark (the army's own zone) hold no point. Candidates exist only when `rock`, so a taken point is always land and the
+    flee's rock flag stays true. `chosen` then holds the point sent (cur when the gain was short), else the best
+    (shadow); a Move that then fails still leaves its point there for this pass. The decision precedes the throttle: a
+    quiet log never changes a Move. A failure before it leaves move untouched: the flee's own point goes out. A failure
+    after it (the `chosen` node, the throttle, the log) still sends the best but loses its `wesc` row.
 
     Candidates: the land points (World.isSandAt false) in the flee's WORM_DIRS directions (`dirs`, the same
     registers: the same points) on its first ring with land and the next one, so at most 2 x WORM_DIRS; none when no

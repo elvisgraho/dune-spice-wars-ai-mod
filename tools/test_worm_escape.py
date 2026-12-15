@@ -1,10 +1,10 @@
 """Shadow escape evaluator (rules/worm.py _esc_shadow) run as emitted worm-flee bytecode over a fixture map."""
 import math
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
-from campaign_probe import Obj, Probe
+from campaign_probe import Obj, Probe, Throw
 from rules import worm
 from rules.common import REGROUP, RESUPPLY, WESC_COLLIDE, WESC_GAIN, WESC_SEP
 
@@ -25,7 +25,6 @@ def resupply(oid, *units):
 class FleeRun:
     """Emits build_worm_flee once with `switches` patched and runs it over a fixture map."""
     switches = {'WORM_ESC_SHADOW': True}
-    probes = {}
 
     @classmethod
     def setUpClass(cls):
@@ -37,11 +36,10 @@ class FleeRun:
     @classmethod
     def tearDownClass(cls):
         cls.p = None
-        cls.probes.clear()
 
-    def flee(self, armies, orders, skip_shadow=False):
-        """One worm-flee pass from the function start. Returns ({army: its wesc log}, [(army, x, y) of each Move],
-        [every other log])."""
+    def flee(self, armies, orders, skip_shadow=False, rocks=ROCKS, sand=None):
+        """One worm-flee pass from the function start over `rocks` (sand: World.isSandAt in their place). Returns
+        ({army: its wesc log}, [(army, x, y) of each Move], [every other log])."""
         p = self.p.setup('build_worm_flee')
         p.maps = {i: {} for i in p.map_ids.values()}
         p.logs.clear()
@@ -56,9 +54,9 @@ class FleeRun:
             return success
 
         def on_rock(x, y):
-            return any(math.hypot(x - rx, y - ry) < rr for rx, ry, rr in ROCKS)
+            return any(math.hypot(x - rx, y - ry) < rr for rx, ry, rr in rocks)
 
-        handlers = {'world.WorldBase.isSandAt': lambda w, x, y: not on_rock(x, y),
+        handlers = {'world.WorldBase.isSandAt': sand or (lambda w, x, y: not on_rock(x, y)),
                     'world.World.getZoneAt': lambda w, x, y: None,
                     'ent.Entity.isOnSand': lambda e: e['sand'],
                     'ent.MobileEntity.getCurrentPathEnd': lambda e: e['pathEnd'],
@@ -137,14 +135,16 @@ class WormEscapeEnforceTests(FleeRun, unittest.TestCase):
     first ring, the east rock for armies at x = 0; the west rock, 20 off, is the evaluator's alternative."""
     switches = {'WORM_ESC_SHADOW': True, 'WORM_ESC_USE': True}
 
+    @contextmanager
     def gain(self, value):
-        """The flee emitted with WESC_GAIN = value (a threshold is baked into the bytecode): `flee` runs on it."""
-        if value not in self.probes:
-            with ExitStack() as stack:
-                for name, v in {**self.switches, 'WESC_GAIN': value}.items():
-                    stack.enter_context(patch.object(worm, name, v))
-                self.probes[value] = Probe()
-        return patch.object(type(self), 'p', self.probes[value])
+        """The flee emitted with WESC_GAIN = value (a threshold is baked into the bytecode): `flee` runs on it inside.
+        The build is dropped on exit, so at most two are alive at once (each ~1.1 GB)."""
+        with ExitStack() as stack:
+            for name, v in {**self.switches, 'WESC_GAIN': value}.items():
+                stack.enter_context(patch.object(worm, name, v))
+            probe = Probe()
+        with patch.object(type(self), 'p', probe):
+            yield
 
     def pair(self):
         """Two armies of one faction in their own Resupply orders, 6 apart: the flee sends both to the east rock."""
@@ -163,6 +163,35 @@ class WormEscapeEnforceTests(FleeRun, unittest.TestCase):
         flee = {e['a']: e for e in other if e['e'] == 'wflee'}
         self.assertEqual((flee[b2]['d'], flee[b2]['rock']), (20, True))
         self.assertEqual(flee[a]['d'], 20)
+
+    def test_a_point_on_the_next_ring_is_sent_and_logged_at_its_distance(self):
+        # the only other rock is two rings out: b2's gain is its collision (40) less a ring of walk (20) plus the worm
+        # distance it adds (60, capped, against 50.2), 29.8; `wflee` d then says 40, the point b2 went to, not its own 20
+        a, b2, orders = self.pair()
+        shadow, moves, other = self.flee([a, b2], orders, rocks=((20, 0, 7), (-40, 0, 7)))
+        self.assertEqual(moves, [(a, 20, 0), (b2, -40, 6)])
+        self.assertEqual((shadow[a]['use'], shadow[b2]['use']), (False, True))
+        flee = {e['a']: e for e in other if e['e'] == 'wflee'}
+        self.assertEqual((flee[a]['d'], flee[b2]['d'], flee[b2]['rock']), (20, 40, True))
+
+    def test_an_army_with_no_order_is_kept_off_a_taken_point(self):
+        a, b2, orders = self.pair()
+        shadow, moves, _ = self.flee([a, b2], orders[:1])
+        self.assertEqual(moves, [(a, 20, 0), (b2, -20, 6)])
+        self.assertIsNone(shadow[b2]['oid'])
+
+    def test_a_throw_inside_the_evaluator_sends_the_flees_own_point(self):
+        # only the evaluator looks at the second ring (y > 30 here): its search throws, the flee's own points go out
+        a, b2, orders = self.pair()
+
+        def sand(w, x, y):
+            if y > 30:
+                raise Throw('isSandAt')
+            return not any(math.hypot(x - rx, y - ry) < rr for rx, ry, rr in ROCKS)
+        shadow, moves, other = self.flee([a, b2], orders, sand=sand)
+        self.assertEqual(moves, [(a, 20, 0), (b2, 20, 6)])
+        self.assertEqual(shadow, {})  # the evaluator's log is lost with it
+        self.assertEqual({e['a']: e['d'] for e in other if e['e'] == 'wflee'}, {a: 20, b2: 20})
 
     def test_below_the_gain_the_flee_keeps_its_own_point(self):
         a, b2, orders = self.pair()

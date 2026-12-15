@@ -34,8 +34,11 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   the same order. The flee still decides. In the first `wormtest` match 163 of 259 rows differed. Three Atreides
   armies in separate Resupply orders fled to one rock patch and were eaten together: the same-order penalty missed
   them. Harkonnen 1934 fled 7 times in 40 s to rock about 20 away and was eaten, while the shadow's best lay 35-55
-  farther from the worm each time ([evidence](validation/worm-test.json)). Next: faction-wide spacing, then let the
-  evaluator decide.
+  farther from the worm each time ([evidence](validation/worm-test.json)). Spacing now counts every army of the
+  faction, whatever its order. `WORM_ESC_USE` lets the evaluator decide: the Move goes to its best point when that
+  scores WESC_GAIN 20 above the flee's own (one ring of walk; 119 of the 259 rows gained that much). Probes cover the
+  gain boundary, a point on the next ring, an army with no order and a throw inside the evaluator (the flee's own
+  point goes out); an independent review found no blocker. Not yet seen in a live match.
 - Step 9 (goals) first slice: the read-only file transport is in source behind `GOALS_READ` (off). With it on, the
   game polls `ai-mod/work/goals.json` every 5 game s, validates each update and logs `gack` / `gsess` / `gfile`; no
   AI decision reads it. `mod.cmd goal set|clear|play` writes the file (TESTBED "Goal transport"). Probes pass on
