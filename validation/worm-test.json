@@ -1,0 +1,60 @@
+{
+ "date": "2026-12-15",
+ "scenario": "wormtest",
+ "seed": 5705907,
+ "matches": [
+  {
+   "archive": "work/logs/20261215-163005-9a8ac214-2fa0b58d13.log",
+   "source_sha256": "2fa0b58d13086ddc700201a746285e8ef48a7dfb6f444e660572179b7ed5b4e3",
+   "source_commit": "22529b1",
+   "health": "HEALTH OK, 52,204 events, one session",
+   "verdict": "exit 3 INCONCLUSIVE: warned episodes Regroup 2, Engage 5, Resupply 6 (3 per kind needed)",
+   "episodes": {
+    "total": 14,
+    "cap_reached_at_log_t": 241,
+    "match_end_log_t": 658,
+    "warned_within_1s": 13,
+    "eaten_in_episode": 0
+   },
+   "step5_resupply_keep": "6 of 6 Resupply episodes ended Success; worm-flee moves left 140 Resupply orders live (13 Cancel); Patrol still cancels (48, legacy, uncovered)",
+   "step1_release": "release moves only in Regroup (0 outside Regroup)",
+   "step4_capconflict": [
+    "Harkonnen Defense 15731 at priority 100 (main base) took 10 Tuoin capture members at t 267.8 with matching ownrel (why order, prio 100): legitimate preemption",
+    "Smugglers army 14080 stayed listed in Patrol 15254 (priority 0) while a Sadram capture member, 7 rows 269-288; only the campaign commanded it, the Patrol ended Success at 331.9, a later Patrol pick was refused (claimx): benign stale membership"
+   ],
+   "step7_dstop_by_src": {
+    "rsguard": 70,
+    "rally": 28,
+    "disc_abort": 20,
+    "release removeUnit": 8,
+    "drain": 8,
+    "hunt": 4,
+    "strat": 1
+   },
+   "root_causes": [
+    {
+     "finding": "Smugglers: 63 rsguard stops of Resupply walks to Hay-ur in 206 s (log t 423.4-629.3) over 9 armies; 61 came within 20 s of a campaign command to the same army",
+     "cause": "bkcamp muster renewed its claim on members sitting in a live vanilla Resupply order and moved them toward staging Sadram; rsguard saw the heal walk leave its target and turned it back",
+     "fix": "MU_REFILL_KEEP (rules/bkcamp/muster.py): a member in a live Resupply order away from our capture is not renewed (stay why refill); rollback byte-identical",
+     "regression": "test_lardah_capture.test_muster_leaves_a_member_refilling_in_a_resupply_order"
+    },
+    {
+     "finding": "Regroup got 2 of 14 episodes",
+     "cause": "the lever served whichever kind first had an army on strikable sand once the spacing gate opened, and the 14-episode cap was spent by log t 241",
+     "fix": "WTEST_GRACE 40 game s: only the turn's kind until then; wormtest scenario max 36",
+     "regression": "test_wormtest.test_the_turns_kind_is_served_when_it_appears_within_the_grace"
+    }
+   ],
+   "worm_deaths": {
+    "weaten": 6,
+    "clustered": "Atreides 2129, 2169 and 2219 eaten together at log t 306.8 (2149 alone at 284.6); each fled to rock 19-20 away at (517-530, 804-813), within 15 of each other; separate Resupply orders, so the step 6 shadow's same-order spacing never applied and it agreed with the flee (diff false)",
+    "near_rock_loop": "Harkonnen 1934 fled 7 times in 40 s to the nearest rock about 20 away with the worm 5-30 away, eaten at 509.5; the shadow's best lay 35-55 further from the worm every time (score 35-59 vs -20..4). Harkonnen 2061 the same (3 flees, eaten 463.4)",
+    "wesc": "259 rows, 163 with diff"
+   }
+  }
+ ],
+ "limits": [
+  "the lever's debug worms keep roaming after their episode, so later natural-looking deaths may come from them",
+  "the shadow cannot show outcomes of the point it did not choose; step 6 enforcement needs its own comparison match"
+ ]
+}
