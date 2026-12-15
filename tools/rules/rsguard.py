@@ -7,7 +7,8 @@ Resupply walk.
 
 aimod_rsguard(mil, dt), tick chain every RSG_CHECK s per faction: for each army of our Resupply orders (AIOrderType 4)
 with a target: map `rsgd` army -> best (smallest) distance to the target seen, `rsgt` army -> when. A new best
-updates both (map `rsgo` army -> that target: a re-targeted Resupply starts a new best). When the army is in a hostile zone (Army.isInHostileZone: it loses supply), its best is RSG_T s old
+updates both (map `rsgo` army -> that target, `rsgq` army -> that order: a re-targeted Resupply or a new Resupply order
+starts a new best, RSG_PER_ORDER). When the army is in a hostile zone (Army.isInHostileZone: it loses supply), its best is RSG_T s old
 and it now stands >= RSG_GROW farther than that best: the order is stopped (Cancel) and the army walks (Move) to
 our nearest structure not marked dead (common._heal_dead); both maps forget it. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
 Fails safe: in a trap."""
@@ -35,6 +36,7 @@ def build_rsguard(cx, helpers):
     mpd = _global_map(fb, b, cx, 'rsgd')
     mpt = _global_map(fb, b, cx, 'rsgt')
     mpo = _global_map(fb, b, cx, 'rsgo')  # army -> the target its best belongs to
+    mpq = _global_map(fb, b, cx, 'rsgq') if RSG_PER_ORDER else None  # army -> the order its best belongs to
     k, ix, j = (fb.reg(cx.t('i32')) for _ in range(3))
     d, bd, q = (fb.reg(cx.t('f64')) for _ in range(3))
     o = fb.reg(cx.t('logic.ai.AIOrder'))
@@ -61,6 +63,13 @@ def build_rsguard(cx, helpers):
     ov = b.call('haxe.ds.ObjectMap.get', mpo, fb.dyn(a))
     fb.op('JNull', reg=ov, offset='best')
     fb.op('JNotEq', a=b.cast(ov, 'ent.Entity'), b=tgt, offset='best')
+    if RSG_PER_ORDER:
+        # a new order to the same target is a new walk: vanilla re-issues Resupply(1, 1) after a refill or a worm
+        # flee, and the best kept from the last order stopped it at once (Harkonnen 1865 to Aeg-Al'sud, best 15, now 83,
+        # 10 s into its new order; 43 of 52 stops hit an order younger than RSG_T, match 2026-12-15 18:16)
+        qv = b.call('haxe.ds.ObjectMap.get', mpq, fb.dyn(a))
+        fb.op('JNull', reg=qv, offset='best')
+        fb.op('JNotEq', a=b.cast(qv, 'logic.ai.AIOrder'), b=o, offset='best')
     bv = b.call('haxe.ds.ObjectMap.get', mpd, fb.dyn(a))
     fb.op('JNull', reg=bv, offset='best')
     fb.op('SafeCast', dst=bd, src=bv)
@@ -101,6 +110,8 @@ def build_rsguard(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', mpd, fb.dyn(a))
     b.call('haxe.ds.ObjectMap.remove', mpt, fb.dyn(a))
     b.call('haxe.ds.ObjectMap.remove', mpo, fb.dyn(a))
+    if RSG_PER_ORDER:
+        b.call('haxe.ds.ObjectMap.remove', mpq, fb.dyn(a))
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
@@ -111,6 +122,8 @@ def build_rsguard(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', mpd, fb.dyn(a), fb.dyn(d))
     b.call('haxe.ds.ObjectMap.set', mpt, fb.dyn(a), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', mpo, fb.dyn(a), fb.dyn(tgt))
+    if RSG_PER_ORDER:
+        b.call('haxe.ds.ObjectMap.set', mpq, fb.dyn(a), fb.dyn(o))
     fb.op('JAlways', offset='u')
     fb.label('end')
     fb.end_try(guard)

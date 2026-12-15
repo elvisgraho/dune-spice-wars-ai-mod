@@ -22,7 +22,7 @@ class Probe:
         self.frames = {}
         wanted = {'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                   'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
-                  '_observe_capture', 'build_worm_test'}
+                  '_observe_capture', 'build_worm_test', 'build_rsguard'}
 
         def capture(frame, event, arg):
             if event == 'return' and frame.f_code.co_name in wanted:

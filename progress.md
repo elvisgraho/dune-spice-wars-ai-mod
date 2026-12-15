@@ -14,7 +14,11 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   keeps the owner. Safety exits (retreat, dying heal, extraction) release the member explicitly with `ownrel`.
   Probes pass on both boots. Not yet verified in a live match. The muster also no longer renews a member that sits
   in a live Resupply order away from our capture (`MU_REFILL_KEEP`, `stay` why refill). In the 16:30 `wormtest`
-  match the Smugglers muster and `rsguard` walked 9 armies back and forth at Hay-ur, 63 stops in 206 s.
+  match the Smugglers muster and `rsguard` walked 9 armies back and forth at Hay-ur, 63 stops in 206 s. The 18:16
+  rerun had 8 Smugglers `rsguard` stops. Its Harkonnen and Fremen stops (26, 12) came from `rsguard` judging a new
+  Resupply order by the previous order's best distance; `RSG_PER_ORDER` starts the best over per order (probe
+  `test_rsguard`, not yet live). Campaign members stay listed in vanilla Smugglers Patrols (`capconflict`, 125 rows,
+  13 armies); the Patrols never commanded them, so ownership enforcement there is not needed yet.
 - Step 5 (interruption) first slice is in source behind `WORM_KEEP_RESUPPLY`. Vanilla's fight retreat
   (`AIUnits.unitMicroManagement`) re-issues `Resupply(1,1)` every AIUnits tick, and our worm flee cancelled it later
   in the same frame (14 cancels in 26 s for one Fremen pair). Worm flee now keeps the Resupply, moves its armies on
