@@ -27,7 +27,7 @@ when it is stronger), the peace gate refuses the leader's offers and leaves coal
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _do_on, _move_to
+from rules.commands import _do_on, _move_to
 
 BK_T = 10          # s between passes per faction
 DAY = 30           # s per game day

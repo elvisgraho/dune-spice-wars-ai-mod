@@ -27,7 +27,7 @@ army; an
 army knocked off its target meanwhile is sent at it again. Logs `strike` act start (a, e, M, H, d, n) and end."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _move_to, _do_on
+from rules.commands import _move_to, _do_on
 
 
 STRIKE_BC_T = 20  # s: an army the base-kill campaign claimed this recently marches with the campaign (pass 3)

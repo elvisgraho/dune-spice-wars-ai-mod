@@ -14,7 +14,7 @@ deep desert zone, with the target in a zone that isn't deep desert, more than DS
 army (in the village's zone, still in the fight), at most every DSTEP_T s per army. Micro re-engages from there.
 Logs `dstep` (a, tgt, d). In a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import _move_to
+from rules.commands import _move_to
 
 
 def build_desert_step(cx, helpers):

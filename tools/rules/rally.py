@@ -44,7 +44,7 @@ DEF_HOPE_IN x H, the rally commits at once (log act here, M = that force, Mall =
 elsewhere would walk an army that stands together at D away and back (Harkonnen at Qafiel).
 Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import _move_to
+from rules.commands import _move_to
 
 RALLY_FC_T = RALLY_R // CONTEST_SPD  # s: the rally's pick, off and commit tests read the battle forecast at D over this window
 RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fight there is now)

@@ -16,7 +16,7 @@ for hunts, raids and sieges; once home the army is off hostile land, so it is ne
 Logs `strand` (a army, s target, d distance). Fails safe: in a trap, nothing issued on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _move_to
+from rules.commands import _move_to
 
 
 STRAND_BC_T = 20  # s: an army the base-kill campaign claimed this recently isn't stranded

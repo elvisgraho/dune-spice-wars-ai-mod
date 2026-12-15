@@ -87,12 +87,12 @@ def install(cx, helpers, new_ids):
     boot file (other function ids) and inject's own wrappers never get it."""
     FB.trap_hook = make_trap_hook(helpers) if TRAP_LOG else None
     CRUMBS.clear()
-    import rules.worm as _worm
-    _worm.DACT = helpers  # our doAction sends log `dact` (docs/INPUT-SPAM-TODO.md 1)
+    import rules.commands as _commands
+    _commands.DACT = helpers  # our doAction sends log `dact` (docs/INPUT-SPAM-TODO.md 1)
     try:
         return _install(cx, helpers, new_ids)
     finally:
-        _worm.DACT = None
+        _commands.DACT = None
         FB.trap_hook = None
         import json
         from pathlib import Path

@@ -19,7 +19,7 @@ every 2-4 s against micro's attack kept Fremen's 15 armies at Arkkhelon in a tug
 Unstick (same pass, Action): an army stuck in the village footprint (see `_unstick`) is walked out to the target's
 safe position; vanilla only re-sends ArmySiege to it, which never takes hold (Fremen F_Sneak at Tabwan, 2.5 min)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import _move_to
+from rules.commands import _move_to
 
 
 def _unstick(fb, b, cx, helpers, fac, t, ph, a, ae, tgt, maps, sp_args, go, nxt):

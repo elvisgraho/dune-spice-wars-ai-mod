@@ -5,7 +5,7 @@ responses, combat and siege support. Detailed conditions: docs/AI-POLICY.md.
 """
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.worm import _move_to
+from rules.commands import _move_to
 from rules.opsbrain.slots import _cell_drop, _bk_drop_slot, _cell_slot
 
 RULE_LOG_GROUP = 'opsbrain'  # stable dact source; independent of this module's physical filename

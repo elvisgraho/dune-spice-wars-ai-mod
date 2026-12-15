@@ -20,7 +20,8 @@ class Probe:
     def __init__(self):
         self.frames = {}
         wanted = {'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
-                  'build_bk_campaign', 'build_forecast', 'build_worm_release'}
+                  'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
+                  '_observe_capture'}
 
         def capture(frame, event, arg):
             if event == 'return' and frame.f_code.co_name in wanted:
@@ -49,7 +50,19 @@ class Probe:
         return self
 
     def field_name(self, reg, index):
-        return self.code.types[self.fb.regs[reg]].definition.resolve_fields(self.code)[index].name.resolve(self.code)
+        t = self.code.types[self.fb.regs[reg]]
+        fields = t.definition.fields if t.kind.value == 15 else t.definition.resolve_fields(self.code)
+        return fields[index].name.resolve(self.code)
+
+    def claim(self, army, priority, now):
+        """Run the actual claim emitter against the caller's maps, with a fixture game clock."""
+        from copy import copy
+        child = copy(self).setup('build_claim')
+        child.regs.update({0: army, 1: priority})
+        child.maps = dict(self.maps)
+        child.maps[child.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
+        child.run(0, {'end'})
+        return child.regs[child.frame['r']]
 
     def call(self, fid, args):
         name = self.names.get(fid, str(fid))
@@ -74,8 +87,16 @@ class Probe:
         if name.endswith('getDistTo'):
             return math.hypot(args[0].get('posx', 0)-args[1].get('posx', 0),
                               args[0].get('posy', 0)-args[1].get('posy', 0))
-        if name.endswith('isDead') or name.endswith('isTransported') or name.endswith('isFighting'):
+        if name.endswith(('isDead', 'isTransported', 'isFighting', 'isMoving')):
             return args[0].get(name.split('.')[-1], False)
+        if name.endswith('AIOrder.getTarget'):
+            return args[0].get('target')
+        if name.endswith('String.__alloc__'):
+            return args[0]
+        if name.endswith('Reflect.field'):
+            return args[0].get(args[1])
+        if name.endswith('String.__compare'):
+            return (args[0] > args[1]) - (args[0] < args[1])
         if name.endswith('get_lifeRatio'):
             return args[0].get('life', 1)
         if name.endswith('get_maxSupply'):
@@ -118,12 +139,18 @@ class Probe:
             name = op.op
             jump = False
             r = self.regs
-            if name in ('Label', 'EndTrap'):
+            if name in ('Label', 'Trap', 'EndTrap'):
                 pass
             elif name in ('Mov', 'SafeCast', 'UnsafeCast', 'ToDyn', 'ToSFloat', 'ToVirtual'):
                 r[d['dst']] = r[d['src']]
             elif name == 'Int':
-                r[d['dst']] = self.code.ints[d['ptr']].value
+                # crashlink exposes raw bits. HashLink signed comparisons use -1 for no order.
+                value = self.code.ints[d['ptr']].value
+                r[d['dst']] = value - (1 << 32) if value >= 1 << 31 else value
+            elif name == 'EnumIndex':
+                r[d['dst']] = r[d['value']]
+            elif name == 'String':
+                r[d['dst']] = self.code.strings.value[d['ptr']]
             elif name == 'Bool':
                 r[d['dst']] = d['value']
             elif name == 'Null':

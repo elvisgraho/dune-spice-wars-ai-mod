@@ -29,111 +29,7 @@ sand moved. Logs `wflee` per moved army (a, rock found, d to the point, w worm d
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-
-DACT = None  # behave.install sets the helpers while rules build: our doAction sends log `dact` (src = the rule)
-
-
-def _dact_log(fb, b, cx, who, kind, fac, tgt=None, px=None, py=None):
-    """Log `dact` (a, k, tgt / tx ty, f, src = the building rule) for a command one of our rules sends
-    (docs/INPUT-SPAM-TODO.md 1); in its own trap, never throws into the caller."""
-    if DACT is None:
-        return
-    from inject import _trap_src
-    g = fb.try_()
-    fields = [('a', who), ('k', kind), ('src', _trap_src())]
-    if tgt is not None:
-        fields.append(('tgt', tgt))
-    if px is not None:
-        fields += [('tx', px), ('ty', py)]
-    fields.append(('f', fb.get(fac, 'kind')))  # a null faction throws here: this row is skipped (the trap)
-    _log_ev(fb, b, cx, DACT, 'dact', fields)
-    fb.end_try(g)
-
-
-def _move_to(fb, b, cx, army, px, py, fac):
-    """army.doAction("Move", {actionTarget: EWorldPosition({x: px, y: py})}, fac) (vanilla checkHarvestingTeams'
-    call shape, with a point). Returns the bool result register. A point the army's path grid blocks (a cliff, a
-    crater, a rock: PathGrid.getCollide) is moved to the nearest walkable one (PathGrid.firstValidPathPoint; user:
-    Atreides clicked the side of a hill all match); on any error the point as given."""
-    da = cx.fn('ent.Entity.doAction')
-    da_args = [a.value for a in cx.code.types[da.type.value].definition.args]
-    t_arg = da_args[2]
-    t_tgt = cx.code.types[t_arg].definition.fields[0].type.value
-    cons = cx.code.types[t_tgt].definition.constructs
-    wp = [c.name.resolve(cx.code) for c in cons].index('EWorldPosition')
-    t_pt = cons[wp].params[0].value
-    pt_fields = [f.name.resolve(cx.code) for f in cx.code.types[t_pt].definition.fields]
-    sx, sy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=sx, src=px)
-    fb.op('Mov', dst=sy, src=py)
-    snap = _uid('snap')
-    g = fb.try_()
-    pg = b.call('ent.MobileEntity.get_pathGrid', army)
-    fb.op('JNull', reg=pg, offset=snap)
-    gc = cx.fn('world.PathGrid.getCollide')
-    gca = [a.value for a in cx.code.types[gc.type.value].definition.args]
-    q = fb.reg(gca[1])
-    fb.op('New', dst=q)
-    q_fields = [f.name.resolve(cx.code) for f in cx.code.types[gca[1]].definition.fields]
-    fb.op('SetField', obj=q, field=q_fields.index('x'), src=px)
-    fb.op('SetField', obj=q, field=q_fields.index('y'), src=py)
-    nref = fb.reg(gca[2])
-    fb.op('Null', dst=nref)
-    blk = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
-    fb.op('Call3', dst=blk, fun=gc.findex.value, arg0=pg, arg1=q, arg2=nref)
-    fb.op('JFalse', cond=blk, offset=snap)
-    fv = cx.fn('world.PathGrid.firstValidPathPoint')
-    fva = [a.value for a in cx.code.types[fv.type.value].definition.args]
-    nref2 = fb.reg(fva[2])
-    fb.op('Null', dst=nref2)
-    np_ = fb.reg(cx.code.types[fv.type.value].definition.ret.value)
-    fb.op('Call3', dst=np_, fun=fv.findex.value, arg0=pg, arg1=q, arg2=nref2)
-    fb.op('JNull', reg=np_, offset=snap)
-    fb.op('Mov', dst=sx, src=b.field(np_, 'x'))
-    fb.op('Mov', dst=sy, src=b.field(np_, 'y'))
-    fb.label(snap)
-    fb.end_try(g)
-    pt = fb.reg(t_pt)
-    fb.op('New', dst=pt)
-    fb.op('SetField', obj=pt, field=pt_fields.index('x'), src=sx)
-    fb.op('SetField', obj=pt, field=pt_fields.index('y'), src=sy)
-    tg = fb.reg(t_tgt)
-    fb.op('MakeEnum', dst=tg, construct=wp, args=[pt])
-    arg = fb.reg(t_arg)
-    fb.op('New', dst=arg)
-    fb.op('SetField', obj=arg, field=0, src=tg)
-    who = fb.reg(da_args[0])
-    fb.op('Mov', dst=who, src=army)
-    res = fb.reg(cx.code.types[da.type.value].definition.ret.value)
-    fb.op('Call4', dst=res, fun=da.findex.value, arg0=who, arg1=fb.string('Move'), arg2=arg, arg3=fac)
-    _dact_log(fb, b, cx, who, 'Move', fac, px=sx, py=sy)
-    # our Move owns the army for a moment: vanilla's fight micro waits rules.micro.OUR_HOLD_T s (map `ourmv`)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ourmv'), fb.dyn(who), fb.dyn(b.field(_state(fb, b, cx), 'time')))
-    return res
-
-
-def _do_on(fb, b, cx, unit, action, target, fac):
-    """unit.doAction(action, {actionTarget: EEntity(target)}, fac) (vanilla checkHarvestingTeams' MoveAndDeploy
-    shape). Returns the bool result register."""
-    da = cx.fn('ent.Entity.doAction')
-    da_args = [a.value for a in cx.code.types[da.type.value].definition.args]
-    t_arg = da_args[2]
-    t_tgt = cx.code.types[t_arg].definition.fields[0].type.value
-    cons = cx.code.types[t_tgt].definition.constructs
-    ee = [c.name.resolve(cx.code) for c in cons].index('EEntity')
-    te = fb.reg(cons[ee].params[0].value)
-    fb.op('Mov', dst=te, src=target)
-    tg = fb.reg(t_tgt)
-    fb.op('MakeEnum', dst=tg, construct=ee, args=[te])
-    arg = fb.reg(t_arg)
-    fb.op('New', dst=arg)
-    fb.op('SetField', obj=arg, field=0, src=tg)
-    who = fb.reg(da_args[0])
-    fb.op('Mov', dst=who, src=unit)
-    res = fb.reg(cx.code.types[da.type.value].definition.ret.value)
-    fb.op('Call4', dst=res, fun=da.findex.value, arg0=who, arg1=fb.string(action), arg2=arg, arg3=fac)
-    _dact_log(fb, b, cx, who, action, fac, tgt=te)
-    return res
+from rules.commands import _move_to
 
 
 def _no_worm_zone(fb, b, cx, z, yes):
@@ -166,31 +62,21 @@ def build_worm_flee(cx, helpers):
     fb.op('JNull', reg=fac, offset='end')
     t = b.field(_state(fb, b, cx), 'time')
     _tick(fb, b, cx, t, WORM_T, 'end')
-    orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
-    fb.op('JNull', reg=orders, offset='end')
+    fb.op('JNull', reg=b.field(b.field(ctrl, 'aiOrders'), 'orders'), offset='end')
     gs = fb.reg(cx.t('$Game'))
     fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})
     world = b.field(b.field(gs, 'inst'), 'world')
     fb.op('JNull', reg=world, offset='end')
     my_armies, mlen = _my_armies(fb, b, fac, 'end')
     zi, one = b.const('i32', 0), b.const('i32', 1)
-    i, j, k = (fb.reg(cx.t('i32')) for _ in range(3))
+    i, k = (fb.reg(cx.t('i32')) for _ in range(2))
     wfled = _global_map(fb, b, cx, 'wfled')
+    pending = _global_map(fb, b, cx, 'wresume')
     from rules.memory import _faction_mem
     fmem = _faction_mem(fb, b, cx, fac, True, None)  # harvester moved: its zone counts as danger (team re-route)
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
-    # doAction("Move", {actionTarget: EWorldPosition({x, y})}, owner): vanilla checkHarvestingTeams' call shape
-    da = cx.fn('ent.Entity.doAction')
-    da_args = [a.value for a in cx.code.types[da.type.value].definition.args]
-    t_arg = da_args[2]  # virtual {actionTarget}
-    t_tgt = cx.code.types[t_arg].definition.fields[0].type.value  # ent.EActionTarget
-    cons = cx.code.types[t_tgt].definition.constructs
-    wp = [c.name.resolve(cx.code) for c in cons].index('EWorldPosition')
-    t_pt = cons[wp].params[0].value  # virtual {x, y}
-    pt_fields = [f.name.resolve(cx.code) for f in cx.code.types[t_pt].definition.fields]
-    move = fb.string('Move')
     # direction table (unrolled), ring loop over the radius
     dirs = [(_ratio(fb, b, math.cos(2 * math.pi * n / WORM_DIRS)), _ratio(fb, b, math.sin(2 * math.pi * n / WORM_DIRS)))
             for n in range(WORM_DIRS)]
@@ -295,18 +181,14 @@ def build_worm_flee(cx, helpers):
     b.put(wdo, 't', t)
     b.call('haxe.ds.ObjectMap.set', wdm, fb.dyn(a), fb.dyn(wdo))
     fb.label('nodest')
-    # stop the order holding it (backwards scan, first match)
+    # Resolve the same order as recovery, even when several orders list this army.
     fb.op('Null', dst=grp)
     fb.op('Bool', dst=hast, value=False)
-    fb.op('Mov', dst=j, src=b.field(orders, 'length'))
-    b.loop_head('ord')
-    fb.op('JSLte', a=j, b=zi, offset='odone')
-    fb.op('Sub', dst=j, a=j, b=one)
-    o = b.cast(b.call('hl.types.ArrayObj.getDyn', orders, j), 'logic.ai.AIOrder')
-    fb.op('JNull', reg=o, offset='ord')
+    o = fb.reg(cx.t('logic.ai.AIOrder'))
+    resume = fb.reg(cx.t('logic.ai.AIOrder'))
+    fb.op('Null', dst=resume)
+    _order_of(fb, b, cx, fac, a, o, 'odone')
     units = b.field(o, 'units')
-    fb.op('JNull', reg=units, offset='ord')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', units, fb.dyn(a)), offset='ord')
     # our siege in Action (Annex / Pillage / Liberate / strike under way, user): never stopped; the worm's target
     # leaves it alone (removeUnit cancels nothing in Action while others stay), the last army stays and captures
     widx = fb.reg(cx.t('i32'))
@@ -315,7 +197,11 @@ def build_worm_flee(cx, helpers):
     wtt = b.field(o, 'targetType')
     fb.op('JNull', reg=wtt, offset='wstop')
     fb.op('EnumIndex', dst=widx, value=wtt)
-    fb.op('JEq', a=widx, b=b.const('i32', T_STRUCT), offset='wkeep')
+    fb.op('JNotEq', a=widx, b=b.const('i32', T_STRUCT), offset='whunt')
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='wkeep')
+    fb.op('Mov', dst=resume, src=o)
+    fb.op('JAlways', offset='wkeep')
+    fb.label('whunt')
     # ... and any other Military order with armies besides it (hunts): Atreides' 7-army hunt on the renegades at
     # Fongah was stopped at live balance 7.1 (41:23) for one A_Soldier targeted 150 behind on sand; the rest fell into
     # Resupply and were picked off by the renegades in two smaller relaunches
@@ -418,20 +304,12 @@ def build_worm_flee(cx, helpers):
     fb.op('SDiv', dst=py, a=py, b=q)
     fb.op('Add', dst=py, a=ay, b=py)
     fb.label('go')
-    pt = fb.reg(t_pt)
-    fb.op('New', dst=pt)
-    fb.op('SetField', obj=pt, field=pt_fields.index('x'), src=px)
-    fb.op('SetField', obj=pt, field=pt_fields.index('y'), src=py)
-    tg = fb.reg(t_tgt)
-    fb.op('MakeEnum', dst=tg, construct=wp, args=[pt])
-    arg = fb.reg(t_arg)
-    fb.op('New', dst=arg)
-    fb.op('SetField', obj=arg, field=0, src=tg)
-    who = fb.reg(da_args[0])
-    fb.op('Mov', dst=who, src=mv)
-    res = fb.reg(cx.code.types[da.type.value].definition.ret.value)
-    fb.op('Call4', dst=res, fun=da.findex.value, arg0=who, arg1=move, arg2=arg, arg3=fac)
+    res = _move_to(fb, b, cx, mv, px, py, fac, order=o, rejected='nohv')
     b.call('haxe.ds.ObjectMap.set', wfled, fb.dyn(mv), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(mv))
+    fb.op('JNull', reg=resume, offset='harvest')
+    b.call('haxe.ds.ObjectMap.set', pending, fb.dyn(mv), fb.dyn(resume))
+    fb.label('harvest')
     fb.op('JNull', reg=b.field(mv, 'harvestComponent'), offset='nohv')
     hz = b.call('ent.Entity.get_zone', mv)
     fb.op('JNull', reg=hz, offset='nohv')
@@ -468,9 +346,9 @@ def build_worm_flee(cx, helpers):
 
 def build_worm_release(cx, helpers):
     """aimod_wormrel(mil, dt), every WORM_T s: an army worm-flee moved (map `wfled`) whose hold is over
-    (aimod_wormonly false) and that is still in one of our Military orders on a structure before Action gets one
-    Move to its current path step (`order.unitPaths[army]` step.to), once per flee (map `wrel` army -> the `wfled`
-    time it answered). Vanilla's Regroup re-commands an army only when it has no move target, a sync step only once
+    (aimod_wormonly false) can resume a walk in the original Regroup order once. Consume the pending order
+    even if it ended or changed phase. Engage resumes order.action itself and its rally path is stale.
+    Vanilla's Regroup re-commands an army only when it has no move target, a sync step only once
     every army syncs: after a Decoy Thumper's worm (2 min of flees) Fremen's 12 armies for Tuo-esek stood 160 from
     it for another minute (match 2026-10-04 22:05). Logs `wrel` (a, tgt). In a trap."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
@@ -482,39 +360,37 @@ def build_worm_release(cx, helpers):
     t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     _tick(fb, b, cx, t, WORM_T, 'end')
-    wfled, wrel = _global_map(fb, b, cx, 'wfled'), _global_map(fb, b, cx, 'wrel')
+    pending = _global_map(fb, b, cx, 'wresume')
     from rules.stage import _virtual, _vidx
     path_t = _virtual(cx, 'logic.ai.AIOrders.checkRegroupOrder', ['current', 'steps'])
     step_t = _virtual(cx, 'logic.ai.AIOrders.checkRegroupOrder', ['from', 'mode', 'sync', 'to'])
     cur_i, cur_t = _vidx(cx, path_t, 'current')
     steps_i, steps_t = _vidx(cx, path_t, 'steps')
+    mode_i, mode_t = _vidx(cx, step_t, 'mode')
+    sync_i, sync_t = _vidx(cx, step_t, 'sync')
+    modes = [c.name.resolve(cx.code) for c in cx.code.types[mode_t].definition.constructs]
     to_i, to_t = _vidx(cx, step_t, 'to')
     my, mlen = _my_armies(fb, b, fac, 'end')
     i, ix, cur = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    q, fq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     held = fb.reg(cx.t('bool'))
     o = fb.reg(cx.t('logic.ai.AIOrder'))
     a = _army_loop(fb, b, my, mlen, i, 'a', 'end')
-    fv = b.call('haxe.ds.ObjectMap.get', wfled, fb.dyn(a))
-    fb.op('JNull', reg=fv, offset='a')
-    fb.op('SafeCast', dst=fq, src=fv)
-    rv = b.call('haxe.ds.ObjectMap.get', wrel, fb.dyn(a))
-    fb.op('JNull', reg=rv, offset='nrel')
-    fb.op('SafeCast', dst=q, src=rv)
-    fb.op('JEq', a=q, b=fq, offset='a')  # this flee already answered
-    fb.label('nrel')
+    saved = b.call('haxe.ds.ObjectMap.get', pending, fb.dyn(a))
+    fb.op('JNull', reg=saved, offset='a')
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=a)
     fb.op('Call1', dst=held, fun=helpers['wormonly'], arg0=ae)
     fb.op('JTrue', cond=held, offset='a')
-    b.call('haxe.ds.ObjectMap.set', wrel, fb.dyn(a), fb.dyn(fq))
+    b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(a))
     _order_of(fb, b, cx, fac, a, o, 'a')
+    fb.op('JNotEq', a=o, b=b.cast(saved, 'logic.ai.AIOrder'), offset='a')
     fb.op('EnumIndex', dst=ix, value=b.field(o, 'type'))
     fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='a')
-    fb.op('JSGte', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='a')
-    fb.op('JSLt', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='a')
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='a')
     tg = b.cast(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure')
     fb.op('JNull', reg=tg, offset='a')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='a')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', a), offset='a')
     ups = b.field(o, 'unitPaths')
     fb.op('JNull', reg=ups, offset='a')
     pv = b.call('haxe.ds.ObjectMap.get', ups, fb.dyn(a))
@@ -526,10 +402,21 @@ def build_worm_release(cx, helpers):
     fb.op('JNull', reg=steps, offset='a')
     fb.op('Field', dst=ci, obj=path, field=cur_i)
     fb.op('Mov', dst=cur, src=ci)
+    fb.op('JSLt', a=cur, b=b.const('i32', 0), offset='a')
     fb.op('JSGte', a=cur, b=b.field(steps, 'length'), offset='a')
     sv = b.call('hl.types.ArrayObj.getDyn', steps, cur)
     fb.op('JNull', reg=sv, offset='a')
     fb.op('ToVirtual', dst=step, src=sv)
+    mode, sync, syncing = fb.reg(mode_t), fb.reg(sync_t), fb.reg(cx.t('bool'))
+    fb.op('Field', dst=mode, obj=step, field=mode_i)
+    fb.op('JNull', reg=mode, offset='a')
+    fb.op('EnumIndex', dst=ix, value=mode)
+    fb.op('JNotEq', a=ix, b=b.const('i32', modes.index('Walk')), offset='a')
+    fb.op('Field', dst=sync, obj=step, field=sync_i)
+    fb.op('JNull', reg=sync, offset='walk')
+    fb.op('SafeCast', dst=syncing, src=sync)
+    fb.op('JTrue', cond=syncing, offset='a')
+    fb.label('walk')
     fb.op('Field', dst=to, obj=step, field=to_i)
     fb.op('JNull', reg=to, offset='a')
     x_i, x_t = _vidx(cx, to_t, 'x')
@@ -537,7 +424,8 @@ def build_worm_release(cx, helpers):
     px, py = fb.reg(x_t), fb.reg(y_t)
     fb.op('Field', dst=px, obj=to, field=x_i)
     fb.op('Field', dst=py, obj=to, field=y_i)
-    _move_to(fb, b, cx, a, px, py, fac)
+    fb.label('resume_walk')
+    _move_to(fb, b, cx, a, px, py, fac, order=o, rejected='a')
     tge = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=tge, src=tg)
     _log_ev(fb, b, cx, helpers, 'wrel', [('f', fb.get(fac, 'kind')), ('a', ae), ('tgt', tge)])

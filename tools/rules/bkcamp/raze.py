@@ -2,7 +2,7 @@
 step-in, the siege of B, the go hold, the occupation Raze)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _do_on, _move_to
+from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_COH_FAR = 1450    # one column: a walker farther than this from the base is no anchor (a straggler far behind)
@@ -385,10 +385,7 @@ def _emit_raze(c):
     # still ours before the strike / worm skip below: a worm-held army (waiting on rock) kept its claim lapsing and
     # dropped out of the campaign after BC_CLAIM_KEEP (match 54: Fremen's 10 walkers 10 -> 0 on its own sand, 118
     # worm holds, none dead)
-    drc = fb.reg(cx.t('bool'))
-    fb.op('Call2', dst=drc, fun=helpers['claim'], arg0=dx_, arg1=b.const('f64', P_RAZE))
-    fb.op('JFalse', cond=drc, offset='dr')
-    b.call('haxe.ds.ObjectMap.set', bcmc, fb.dyn(dx_), fb.dyn(t))
+    _claim_member(fb, b, cx, helpers, bcmc, dx_, t, 'dr', P_RAZE)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SENT), fb.dyn(dx_), fb.dyn(t))  # stays in garr
     _skip_striking(fb, b, cx, helpers, dx_, 'dr')  # in an en-route strike, or waiting out a worm: not moved now
     fb.op('Mov', dst=dq, src=b.call('ent.Entity.getDistTo', dx_, be))

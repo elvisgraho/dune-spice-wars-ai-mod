@@ -2,7 +2,7 @@
 the strike commit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _do_on, _move_to
+from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_ALL_DIRECT = True  # every member razes directly once the force gathered (no Raze orders, no supporter fights)
@@ -56,9 +56,7 @@ def _emit_go(c):
     fb.op('JTrue', cond=ok, offset='gc_ok')
     _ours_claimed(gca, 'gc_ok', 'gcl')
     fb.label('gc_ok')
-    b.call('haxe.ds.ObjectMap.set', bcmc, fb.dyn(gca), fb.dyn(t))
-    gcc = fb.reg(cx.t('bool'))
-    fb.op('Call2', dst=gcc, fun=helpers['claim'], arg0=gca, arg1=b.const('f64', P_RALLY))
+    _claim_member(fb, b, cx, helpers, bcmc, gca, t, 'gcl')
     fb.op('JAlways', offset='gcl')
     fb.label('gcd')
     gv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
@@ -471,9 +469,7 @@ def _emit_go(c):
     fb.op('JTrue', cond=ok, offset='gz_ok')
     _ours_claimed(z, 'gz_ok', 'gz')
     fb.label('gz_ok')
-    b.call('haxe.ds.ObjectMap.set', bcmc, fb.dyn(z), fb.dyn(t))
-    zcl = fb.reg(cx.t('bool'))
-    fb.op('Call2', dst=zcl, fun=helpers['claim'], arg0=z, arg1=b.const('f64', P_RALLY))
+    _claim_member(fb, b, cx, helpers, bcmc, z, t, 'gz')
     _skip_striking(fb, b, cx, helpers, z, 'gz')  # in an en-route strike (rules/strike.py) or waiting out a worm
     zx, zy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     # inside B's own zone it is never ready (vanilla rallies outside it): back out to the strike point

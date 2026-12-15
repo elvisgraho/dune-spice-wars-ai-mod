@@ -2,7 +2,7 @@
 and the shared constants (docs/AI-POLICY.md, base-kill campaign)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _do_on, _move_to
+from rules.commands import _do_on, _move_to
 
 BC_T = 5             # s between campaign passes per faction (under CLAIM_TTL: the muster claims hold)
 BC_MUSTER_R = 450    # coalition armies this close to the leader's base are mustered (900 held nearly the whole
@@ -31,6 +31,20 @@ def _take(c, names):
 def _give(c, **kv):
     """Hand names to the later sections (attributes of the emitter context `c`)."""
     c.__dict__.update(kv)
+
+
+def _claim_member(fb, b, cx, helpers, members, army, now, refused, priority=P_RALLY, *, capture=None):
+    """Keep campaign membership and the shared claim in sync at every dispatch site."""
+    accepted = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=accepted, fun=helpers['claim'], arg0=army, arg1=b.const('f64', priority))
+    fb.op('JFalse', cond=accepted, offset=refused)
+    b.call('haxe.ds.ObjectMap.set', members, fb.dyn(army), fb.dyn(now))
+    # Record the actual objective only after acceptance. A staging or assault claim replaces it.
+    targets = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
+    if capture is None:
+        b.call('haxe.ds.ObjectMap.remove', targets, fb.dyn(army))
+    else:
+        b.call('haxe.ds.ObjectMap.set', targets, fb.dyn(army), fb.dyn(capture))
 
 
 def _refill_gate(fb, b, cx, a, refill, ok, q=None):

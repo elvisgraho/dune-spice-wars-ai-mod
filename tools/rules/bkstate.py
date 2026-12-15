@@ -56,6 +56,7 @@ FOOT_GO = 'bcffgo'     # village -> time the capture pack launched (BC_FF_GO_T)
 
 # ---- per army
 CLAIMED = 'bcmc'       # army -> last time the campaign claimed it (strike / strand / heal read it)
+CAPTURE_TARGET = 'bccap'  # army -> village at accepted muster claim, for ownership diagnostics only
 SENT = 'bcdk'          # army -> last time the direct raze sent / kept it (heal.py: the resupply hold)
 WAVE_LEFT = 'bcdpa'    # army -> time it left with a wave (in this go when >= GO_TIME)
 COH_WAIT = 'bccw'      # army -> since when it waits for the column

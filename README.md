@@ -2,7 +2,7 @@
 
 Better skirmish AI, with combat first: engagement, retreat, targeting and army cohesion, then economy and diplomacy.
 AI rules run through the testbed patch. The data pack can also be installed separately.
-Pinned game build: 26131664, game version 2.2.8.33024.
+Pinned game build: 26892463, game version 2.2.8.33028.
 
 Read [progress.md](progress.md) for current work. Before changing AI behavior, read
 [AI-POLICY.md](docs/AI-POLICY.md) and [ARCHITECTURE-PLAN.md](docs/ARCHITECTURE-PLAN.md).
@@ -26,6 +26,7 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [TESTBED.md](docs/TESTBED.md): scenarios, unattended matches and log/export formats.
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
 - [AI-POLICY.md](docs/AI-POLICY.md): rule behavior, priorities and thresholds.
+- [AI-REDESIGN.md](docs/AI-REDESIGN.md) covers the migration to mission ownership and live goal steering.
 - [strategy/GENERAL.md](docs/strategy/GENERAL.md): expert-play reference;
   [CANDIDATES.md](docs/strategy/CANDIDATES.md): ideas to evaluate.
 
@@ -69,6 +70,7 @@ Do not play online with the testbed installed.
 | `tools/behave.py`, `tools/rules/` | Rule wiring and behavior emitters |
 | `rules/common.py`, `thresholds.py`, `game_data.py` | Bytecode helpers/build state, shared tuning and CastleDB access |
 | `rules/world.py`, `forecast.py`, `tasks.py`, `value.py`, `board.py` | Shared queries, forecasts, claims, values and task ranking |
+| `rules/commands.py` | Shared movement, entity actions, accepted move holds and command diagnostics |
 | `rules/heal/`, `hunt/`, `annex/`, `opsbrain/`, `bkcamp/` | Rule packages split by responsibility |
 | `tools/aireport.py`, `logfeedback.py`, `logdata.py`, `logarchive.py`, `scorecard.py` | Reports, validation, export and archives |
 | `patches/`, `testbed/`, `validation/` | Patch definitions, scenarios and evidence records |

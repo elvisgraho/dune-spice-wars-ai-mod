@@ -32,7 +32,7 @@ call; vanilla re-sends it only while the village isn't under our siege, so a cap
 froze), at most once per order per REJOIN_T s; logs `rejoin` (tgt, a, d, pr, n). The keeper is protected from
 vanilla picks (heal.py pick-life: the last army of an order in Action). Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import _do_on
+from rules.commands import _do_on
 
 RELEASE_CHECK = 5   # s: scan period
 REJOIN_T = 10       # s: at most one rejoin per order this often (the walk in takes a few seconds)

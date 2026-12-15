@@ -1,7 +1,7 @@
 """Base-kill campaign section: the numbers (D, P, M, the strongest member's M)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _do_on, _move_to
+from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_FC_T = 120        # s: the base's defense = the battle forecast's their side at it over this window

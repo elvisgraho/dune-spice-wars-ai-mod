@@ -1,7 +1,7 @@
 """Base-kill campaign section: the shared phase machine per base (attrition / muster / go / regroup)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _do_on, _move_to
+from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_KILL = 1.5        # muster -> go: the mustered power >= this x the defense

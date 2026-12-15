@@ -18,6 +18,8 @@ Micro implementation: `tools/rules/micro.py`; current checks: [progress.md](../p
 ## Read the right evidence
 
 Use `dact` for command attempts. `micro` records state/target/point changes in `mode=changes`, not input counts.
+Shared command attempts include the engine `result`, requested movement coordinates and the snapped destination (`tx`, `ty`). Worm moves include order ID and phase when available. `movement_samples` in JSON reports distance closed at the next observed command for the same army within five game seconds. A sample alone cannot establish arrival. `capconflict` identifies competing Military orders during a recent campaign capture assignment. Review the action and priority before classifying a conflict.
+Run `tools/bcheck.py --commands` to inventory direct calls in emitted functions. The inventory includes wrappers and omits indirect calls.
 A full-call audit requires `micro_repeats=true` in `testbed/ailog.json` and `testbed on`.
 Use stable entity IDs for army attribution; old kind/position tracking can merge armies standing together.
 Old full-stream percentages are not directly comparable with current change-only logs.

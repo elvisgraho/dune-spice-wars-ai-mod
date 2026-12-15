@@ -19,8 +19,99 @@ class LardahCaptureTests(unittest.TestCase):
                          orders=[], att=False, fac=Obj(), zero=0)
         p.maps[p.map_ids['tkp']][a] = 65
         p.maps[p.map_ids['tkt']][a] = 99
+        for now in (100, 105, 110, 115):
+            p.regs[p.frame['t']] = now
+            p.handlers[p.frame['helpers']['claim']] = lambda army, rank: p.claim(army, rank, now)
+            p.run(p.fb.labels['mu'] - 1, {'mud'})
+            self.assertEqual(owned[a], now)
+            self.assertEqual(p.maps[p.map_ids['tkp']][a], 65)
+            self.assertEqual(p.maps[p.map_ids['tkt']][a], now)
+            self.assertIs(p.maps[p.map_ids['bccap']][a], target)
+            self.assertFalse(p.claim(a, 50, now + 4))
+        p.regs[p.frame['ffv']] = None
+        p.regs[p.frame['t']] = 120
         p.run(p.fb.labels['mu'] - 1, {'mud'})
-        self.assertEqual(owned[a], 100, 'combat must not make an eight-second claim expire')
+        self.assertEqual(owned[a], 115)
+        self.assertTrue(p.claim(a, 50, 124))
+
+    def test_combat_cannot_recruit_a_fighter_or_revive_a_lost_claim(self):
+        for stamp, priority, distance in ((None, 65, 0), (89, 65, 0), (99, 100, 0), (99, 65, 400)):
+            with self.subTest(stamp=stamp, priority=priority, distance=distance):
+                a = Obj(posx=distance, isFighting=True, free=True)
+                owned = {a: stamp} if stamp else {}
+                p = self.p.setup('_emit_muster', my=[a], mlen=1, ffv=Obj(), bcmc=owned,
+                                 t=100, orders=[], att=False, fac=Obj(), zero=0)
+                p.maps[p.map_ids['tkp']][a] = priority
+                p.maps[p.map_ids['tkt']][a] = 99
+                p.handlers[p.frame['helpers']['claim']] = lambda *_: self.fail('unexpected claim')
+                p.run(p.fb.labels['mu'] - 1, {'mud'})
+                self.assertEqual(owned.get(a), stamp)
+
+    def test_denied_muster_claim_neither_counts_nor_commands(self):
+        a = Obj()
+        owned = {}
+        p = self.p.setup('_emit_muster', my=[a], mlen=1, ffv=Obj(), bcmc=owned, t=100,
+                         orders=[], att=True, ffsp=0, ffcap=50000, fac=Obj(), zero=0)
+        attempts = []
+
+        def refuse(army, rank):
+            attempts.append((army, rank))
+            return False
+
+        p.handlers[p.frame['helpers']['claim']] = refuse
+        p.run(p.fb.labels['mu'] - 1, {'mud'})
+        self.assertEqual(attempts, [(a, 65)])
+        self.assertFalse(owned)
+        self.assertNotIn(a, p.maps[p.map_ids['bccap']])
+        self.assertEqual(p.regs[p.frame['ffsp']], 0)
+
+    def test_capture_shadow_distinguishes_compatible_and_competing_orders(self):
+        a, fac, village, other = Obj(), Obj(), Obj(), Obj()
+        for action, destination, age, captured, expected in (
+                ('Annex', village, 1, False, 'cap_done'),
+                ('Pillage', village, 1, False, 'cap_other'),
+                ('Annex', other, 1, False, 'cap_other'),
+                ('Pillage', village, 9, False, 'cap_done'),
+                ('Pillage', village, 1, True, 'cap_done')):
+            with self.subTest(action=action, age=age, captured=captured):
+                village['owner'] = fac if captured else None
+                order = Obj(target=destination, siegeAction=action)
+                p = self.p.setup('_observe_capture', a=a, fac=fac, o=order, t=100, targets={a: village})
+                p.maps[p.map_ids['bcmc']][a] = 100 - age
+                p.maps[p.map_ids['bcfan']][fac] = village
+                p.maps[p.map_ids['bcffv']][village] = fac
+                self.assertEqual(p.run('cap_check', {'cap_done', 'cap_other'}), expected)
+
+    def test_denied_campaign_claim_does_not_stamp_the_approach(self):
+        for label, loop, actor in [('gc_ok', 'gcl', 'gca'), ('gz_ok', 'gz', 'z')]:
+            with self.subTest(label=label):
+                owned = {}
+                p = self.p.setup('_emit_go', t=100, bcmc=owned, **{actor: Obj(claim_ok=False)})
+                p.run(label, {loop})
+                self.assertFalse(owned)
+
+    def test_escape_holds_and_recovery_require_engine_success(self):
+        for result in ('Success', 'UnitIsBusy', None):
+            with self.subTest(result=result):
+                a, order, fled, pending = Obj(), Obj(), {}, {}
+                p = self.p.setup('build_worm_flee', mv=a, resume=order, wfled=fled,
+                                 pending=pending, t=100)
+                p.maps[p.map_ids['ourmv']] = {}
+                fb = p.fb
+                res = p.frame['res']
+                names = [c.name.resolve(p.code) for c in p.code.types[fb.regs[res]].definition.constructs]
+                p.regs[res] = names.index(result) if result else None
+                send = next(op for op in fb.ops[fb.labels['go']:] if op.op == 'Call4'
+                            and op.df['dst'].value == res)
+                p.regs[send.df['arg0'].value] = a
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100)))
+                start = next(i for i in range(fb.labels['go'], fb.labels['nohv'])
+                             if fb.ops[i].op == 'JNull' and fb.ops[i].df['reg'].value == res)
+                p.run(start, {'nohv'})
+                expected = {a: 100} if result == 'Success' else {}
+                self.assertEqual(fled, expected)
+                self.assertEqual(p.maps[p.map_ids['ourmv']], expected)
+                self.assertEqual(pending, {a: order} if result == 'Success' else {})
 
     def test_worm_recovery_uses_rally_paths_only_during_regroup(self):
         p = self.p
@@ -35,6 +126,36 @@ class LardahCaptureTests(unittest.TestCase):
                                    and p.names.get(fb.ops[i].df.get('fun').value, '').endswith('AIOrder.getTarget'))
                 reached = p.run(start, {'a', target_call})
                 self.assertEqual(reached, target_call if phase == 3 else 'a')
+
+    def recovery(self, *, phase=3, current=0, mode=0, sync=None, path=True, point=True,
+                 replaced=False, held=False, fighting=False, moving=False, member=True):
+        a = Obj(isFighting=fighting, isMoving=moving)
+        step = Obj(mode=mode, sync=sync, to=Obj(x=31, y=57) if point else None)
+        paths = {a: Obj(current=current, steps=[step])} if path else {}
+        order = Obj(phase=phase, priority=1, type=1, units=[a] if member else [],
+                    target=Obj(), unitPaths=paths)
+        fac = Obj(aiController=Obj(aiOrders=Obj(orders=[order])))
+        pending = {a: Obj(order) if replaced else order}
+        p = self.p.setup('build_worm_release', fac=fac, my=[a], mlen=1, pending=pending)
+        p.handlers[p.frame['helpers']['wormonly']] = lambda army: held
+        start = p.fb.labels['a'] - 1
+        result = p.run(start, {'end', 'resume_walk'})
+        self.assertEqual(bool(pending), held)
+        if result == 'resume_walk':
+            self.assertEqual((p.regs[p.frame['px']], p.regs[p.frame['py']]), (31, 57))
+        if not held:
+            self.assertEqual(p.run(start, {'end', 'resume_walk'}), 'end')
+        return result
+
+    def test_only_the_original_idle_regroup_walk_resumes_once(self):
+        self.assertEqual(self.recovery(), 'resume_walk')
+        self.assertEqual(self.recovery(sync=False), 'resume_walk')
+        for case in (dict(phase=4), dict(phase=5), dict(replaced=True), dict(member=False),
+                     dict(current=-1), dict(current=1), dict(path=False), dict(point=False),
+                     dict(mode=1), dict(mode=2), dict(sync=True), dict(held=True),
+                     dict(fighting=True), dict(moving=True)):
+            with self.subTest(case=case):
+                self.assertEqual(self.recovery(**case), 'end')
 
 
 if __name__ == '__main__':

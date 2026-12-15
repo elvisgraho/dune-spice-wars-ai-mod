@@ -19,7 +19,7 @@ It is removed from the order (the last army: the order is stopped, Cancel) and M
 marked dead (as `rsguard`; vanilla's checkUnits then gives it a Resupply: life < 0.9). One per order per pass. Logs
 `leash` (f, a, hp%, ttl s, prey% progress, hero, why zone / gun, s = where it walks, ds, last). Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import _move_to
+from rules.commands import _move_to
 
 LEASH_T = 5          # s between passes per faction (= the sampling window)
 LEASH_PREY = 0.1     # prey power lost since the last pass at least this share: the chase is getting somewhere

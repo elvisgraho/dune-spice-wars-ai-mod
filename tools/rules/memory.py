@@ -11,7 +11,7 @@ Storage: added global 'mem' ObjectMap faction -> ObjectMap(zone -> last event ti
 load the faction has forgotten, never misremembers). Extend with new event kinds (own maps or weights, own decay) and
 new consumers reading aimod_danger; keep one query so every rule sees the same memory."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import _move_to, _do_on
+from rules.commands import _move_to, _do_on
 
 
 def _faction_mem(fb, b, cx, fac, create, miss):

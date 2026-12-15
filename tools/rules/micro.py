@@ -299,7 +299,7 @@ def _attack_resend(cx, helpers, new_ids, site):
 
 
 def _our_hold(cx, helpers, new_ids, site):
-    """our-hold: one of our rules moved this army (worm._move_to stamps map `ourmv` army -> time) within OUR_HOLD_T s:
+    """our-hold: one of our rules moved this army (commands._move_to stamps map `ourmv` army -> time) within OUR_HOLD_T s:
     the micro command at this site is skipped (docs/INPUT-SPAM-TODO.md 6: worm flee, spos, dstep, leash, rsguard and
     the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). Wraps the
     site's current callee (it chains with flee-move / attack-resend). Logs `ohold` (f, a, n) per army per FSKIP_T s."""

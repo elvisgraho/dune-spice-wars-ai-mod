@@ -6,7 +6,7 @@ keyword inputs. support owns shared logging, base proximity and arrival checks.
 """
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.worm import _move_to
+from rules.commands import _move_to
 from rules.hunt.support import HUNT_FC_T, _log_hunt, _near_base, _late
 from rules.hunt.running import _emit_running
 

@@ -2,7 +2,7 @@
 `_ours_claimed`), then the dispatch to the go or the muster."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _do_on, _move_to
+from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_BACK_D = 100      # a route hop this much farther from the target than the army: the plain (no worm pass) path

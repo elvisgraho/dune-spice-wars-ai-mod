@@ -12,7 +12,7 @@ and it now stands >= RSG_GROW farther than that best: the order is stopped (Canc
 our nearest structure not marked dead (common._heal_dead); both maps forget it. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import _move_to
+from rules.commands import _move_to
 
 RSG_CHECK = 2
 RSG_T = 20        # s: no closer than its best for this long

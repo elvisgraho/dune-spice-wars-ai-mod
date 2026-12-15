@@ -18,7 +18,7 @@ the staged point as usual; siege-engage counts armies within ENGAGE_R (> STAGE_R
 Engage still fires when the staged part is strong enough, and Engage sends them in together. Logs `stage` (a, tgt,
 d = old point's distance, arr = had arrived). In a trap: vanilla's point on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import _move_to
+from rules.commands import _move_to
 
 
 def _virtual(cx, fn_name, fields):

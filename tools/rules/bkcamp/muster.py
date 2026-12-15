@@ -2,7 +2,7 @@
 capture as one pack, the staging walk)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.worm import _do_on, _move_to
+from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
@@ -342,7 +342,14 @@ def _emit_muster(c):
     fb.label('ffgz_d')
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', x), offset='mu')
+    # A fight at our capture suspends commands, not ownership. Only renew an existing
+    # campaign member with a live P_RALLY claim. Never recruit by proximity alone.
+    fighting = b.call('ent.Entity.isFighting', x)
+    fb.op('JFalse', cond=fighting, offset='mu_ready')
+    fb.op('JNull', reg=ffv, offset='mu')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='mu')
+    _ours_claimed(x, 'mu_att', 'mu')
+    fb.label('mu_ready')
     # refill first (user 2026-10-25: Harkonnen turned back with bleeding units; it could have resupplied first): below
     # BC_DEP_SUP supply or BC_DEP_LIFE life it isn't mustered: vanilla resupplies it
     # ... except at our capture (within BC_DR_AT of it): its besiegers stay on it (review 2026-10-25)
@@ -357,15 +364,16 @@ def _emit_muster(c):
     fb.op('JFalse', cond=att, offset='mu_att')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_ATT_R), offset='mu')  # far: vanilla's
     fb.op('JSGte', a=ffsp, b=ffcap, offset='mu')  # enough sent: the rest stays vanilla's
+    fb.label('mu_att')
+    # every free army belongs to the muster (P_RALLY, refreshed each pass: vanilla's siege picks leave it), on its way
+    # or already there
+    _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', capture=ffv)
+    fb.op('JFalse', cond=att, offset='mu_owned')
     muap = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=muap, fun=pw, arg0=x)
     fb.op('Add', dst=ffsp, a=ffsp, b=muap)
-    fb.label('mu_att')
-    b.call('haxe.ds.ObjectMap.set', bcmc, fb.dyn(x), fb.dyn(t))
-    # every free army belongs to the muster (P_RALLY, refreshed each pass: vanilla's siege picks leave it), on its way
-    # or already there
-    rcl = fb.reg(cx.t('bool'))
-    fb.op('Call2', dst=rcl, fun=helpers['claim'], arg0=x, arg1=b.const('f64', P_RALLY))
+    fb.label('mu_owned')
+    fb.op('JTrue', cond=fighting, offset='mu')
     _skip_striking(fb, b, cx, helpers, x, 'mu')  # in an en-route strike (rules/strike.py) or waiting out a worm
     fb.op('JNull', reg=ffv, offset='mu_nff')
     ffxd = fb.reg(cx.t('f64'))

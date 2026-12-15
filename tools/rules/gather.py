@@ -16,7 +16,7 @@ army (refreshed within 2 x GATHER_T) reads as busy (a remembered non-null action
 once released vanilla re-issues the order's action at once. An order holds for at most GATHER_MAX s in all (map
 `gstart`): a far laggard can't stall the attack. Logs `gather` (a, d, dmax, n) when an army is first held."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import _move_to
+from rules.commands import _move_to
 from rules.world import _approaching
 
 
