@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from campaign_probe import Obj, Probe, Throw
 from rules import worm
-from rules.common import REGROUP, RESUPPLY, WESC_COLLIDE, WESC_GAIN, WESC_SEP
+from rules.common import REGROUP, RESUPPLY, WESC_COLLIDE, WESC_GAIN, WESC_SEP, WORM_EDGE_M
 
 WORM = Obj(posx=0, posy=-40)
 ROCKS = ((20, 0, 7), (-20, 0, 7), (0, 46, 3))  # (x, y, radius): east, west and a small rock north, away from the worm
@@ -222,6 +222,32 @@ class WormEscapeEnforceTests(FleeRun, unittest.TestCase):
         self.assertEqual((kept[b2]['use'], kept[b2]['bx'], kept[b2]['by']), (False, -20, 6))
         self.assertEqual([m[1:] for m in moves], [(20, 0), (20, 6), (20, 3)])  # all kept
         self.assertEqual((kept[c]['bx'], kept[c]['by']), (-20, 3))
+
+
+
+class WormEdgeMarginTests(FleeRun, unittest.TestCase):
+    """WORM_EDGE_M: the ring's first land point lies on the sand edge (21:03 match: 31 of 225 flees reached it and
+    stood on sand), so a rock point goes WORM_EDGE_M farther along the ray when that is rock too."""
+
+    def flee_one(self, rocks):
+        a = army(0, 0, target=True)
+        _, moves, other = self.flee([a], [resupply(7, a)], rocks=rocks)
+        return a, moves, next(e for e in other if e['e'] == 'wflee')
+
+    def test_a_point_on_wide_rock_goes_deeper(self):
+        a, moves, flee = self.flee_one(((45, 0, 26),))  # only the east ring point (20, 0) is land; (30, 0) too
+        self.assertEqual(moves, [(a, 20 + WORM_EDGE_M, 0)])
+        self.assertEqual((flee['rock'], flee['deep'], flee['d']), (True, True, 20 + WORM_EDGE_M))
+
+    def test_thin_rock_keeps_the_ring_point(self):
+        a, moves, flee = self.flee_one(ROCKS)  # the east rock's radius is 7: (30, 0) is sand
+        self.assertEqual(moves, [(a, 20, 0)])
+        self.assertEqual((flee['deep'], flee['d']), (False, 20))
+
+    def test_no_land_in_reach_is_not_moved_further(self):
+        a, moves, flee = self.flee_one(())  # straight away from the worm, WORM_R
+        self.assertEqual((flee['rock'], flee['deep']), (False, False))
+        self.assertEqual(moves, [(a, 0, 200)])
 
 
 if __name__ == '__main__':

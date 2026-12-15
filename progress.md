@@ -205,9 +205,11 @@ trigger a case before changing it; the historical pass criteria are in the archi
 - [ ] Log contract live: the next match's `mod.cmd log --strict` must report the schema checked (`_checked` equal to
   the row count in the audit) with no invalid rows. Reduce `any` tags (603 of 1809 fields) where the register type
   allows.
-- [ ] Worm deaths without a flee: in the 21:03 match Atreides 8968 and Harkonnen 1880 were eaten with `fled 0`
-  (no flee Move before the bite). Find why the flee did not fire (no warning, not ours, or the lever's spawn beside
-  them) before changing the flee.
+- [ ] `WORM_EDGE_M` live (`check-worm`): in the 21:03 match 31 of 225 flee Moves reached their rock point within 3
+  and the army fled again from it (`isOnSand` true: the ring's first land point lies on the sand edge); Harkonnen
+  1880 stood 2 from its point for 20 s and was eaten, Atreides 8968 stopped 10 short. A rock point now goes 10 deeper
+  when that is rock too (`wflee` deep; probes in `test_worm_escape`). Pass: re-flees from a reached point well
+  below 31 per 225, `deep` on most rock flees.
 - [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a
   command conflict points at an order phase's Move, add a per-caller `doAction` trace (`PER_CALLER`, like `stop`).
 - [ ] Refactor, remaining review steps (each needs one raze match, they change emitted layout): the three target

@@ -202,6 +202,10 @@ WORM_DETOUR = 30   # ... rings up to this much beyond the nearest land ring coun
 WORM_DEST_MIN = 30 # a path end at least this far is the army's destination for that choice
 WORM_DEST_T = 60   # s: ... remembered per army this long (map `wdest`): after one flee its path ends at our flee point
 WORM_DIRS = 16     # ... directions per ring
+WORM_EDGE_M = 10   # a rock point goes this much farther along the escape ray when that is rock too: the ring's
+                   # first land point sits on the sand edge (match 2026-12-15 21:03: 31 of 225 flee Moves reached their
+                   # point within 3 and fled again from it, isOnSand true; Harkonnen 1880 stood 2 from its point for
+                   # 20 s and was eaten). 0: the ring point as found
 ZONE_NO_WORM = 1641  # attribute Zone_NoSandworm (trait WormCalling_Neighbors: regions next to a Decoy Thumper; vanilla
                      # canBeWormTarget: no worm target there)
 WORM_ESC_SHADOW = True  # worm flee scores its ring's land points and logs the best next to its own choice (`wesc`,

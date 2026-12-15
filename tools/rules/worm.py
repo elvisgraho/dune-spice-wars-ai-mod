@@ -28,7 +28,8 @@ strike.py strike_skip / common._skip_striking); in Action it leaves the order by
 sand moved. Logs `wflee` per moved army (a, rock found, d to the point, w worm distance, ok). In a trap.
 WORM_ESC_SHADOW: each moved army's escape is also scored against its ring's other land points, logged `wesc` (shadow
 only, _esc_shadow). WORM_ESC_USE: that evaluator runs before the Move and its best point is sent when it beats the flee's
-own by WESC_GAIN."""
+own by WESC_GAIN. WORM_EDGE_M: a rock point then goes that much deeper along the escape ray when that is rock too
+(`wflee` deep, _edge_margin)."""
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -52,6 +53,32 @@ def _no_worm_zone(fb, b, cx, z, yes):
     fb.op('Call4', dst=hr, fun=has.findex.value, arg0=zo, arg1=b.const('i32', ZONE_NO_WORM), arg2=n2, arg3=n3)
     fb.op('JTrue', cond=hr, offset=yes)
     fb.label(no)
+
+
+def _edge_margin(fb, b, world, rock, deep, home, point):
+    """WORM_EDGE_M: a rock point moves WORM_EDGE_M farther along the ray from home when that point is rock too
+    (deep = true); the ring search's first land point lies on the sand edge, where an army arriving a few units short
+    still stands on sand (isOnSand reads the same safeRocksPixels map as isSandAt). Thin rock keeps the point."""
+    (ax, ay), (px, py) = home, point
+    ex, ey, el, e2 = (fb.reg(fb.cx.t('f64')) for _ in range(4))
+    done = _uid('edge')
+    fb.op('JFalse', cond=rock, offset=done)
+    fb.op('Sub', dst=ex, a=px, b=ax)
+    fb.op('Sub', dst=ey, a=py, b=ay)
+    fb.op('Mul', dst=el, a=ex, b=ex)
+    fb.op('Mul', dst=e2, a=ey, b=ey)
+    fb.op('Add', dst=el, a=el, b=e2)
+    fb.op('Mov', dst=el, src=b.call('hxd.$Math.sqrt', el))
+    fb.op('JSLte', a=el, b=b.const('f64', 1), offset=done)  # no ray: the army stands on the point
+    for e, p0 in ((ex, px), (ey, py)):
+        fb.op('Mul', dst=e, a=e, b=b.const('f64', WORM_EDGE_M))
+        fb.op('SDiv', dst=e, a=e, b=el)
+        fb.op('Add', dst=e, a=p0, b=e)
+    fb.op('JTrue', cond=b.call('world.WorldBase.isSandAt', world, ex, ey), offset=done)
+    fb.op('Mov', dst=px, src=ex)
+    fb.op('Mov', dst=py, src=ey)
+    fb.op('Bool', dst=deep, value=True)
+    fb.label(done)
 
 
 def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur, rock, dest, ring, chosen, move):
@@ -512,6 +539,10 @@ def build_worm_flee(cx, helpers):
         fb.op('Mov', dst=cury, src=py)
     if WORM_ESC_USE:  # decides the point: before the Move
         _esc_shadow(fb, b, cx, helpers, **esc)
+    deep = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=deep, value=False)
+    if WORM_EDGE_M:
+        _edge_margin(fb, b, world, rock, deep, (ax, ay), (px, py))
     res = _move_to(fb, b, cx, mv, px, py, fac, order=o, rejected='nohv')
     b.call('haxe.ds.ObjectMap.set', wfled, fb.dyn(mv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(mv))
@@ -529,8 +560,8 @@ def build_worm_flee(cx, helpers):
     fb.op('Mul', dst=py, a=py, b=py)
     fb.op('Add', dst=d, a=px, b=py)
     fb.op('Mov', dst=d, src=b.call('hxd.$Math.sqrt', d))
-    _log_ev(fb, b, cx, helpers, 'wflee', [('f', fb.get(fac, 'kind')), ('a', mv), ('rock', rock), ('d', d),
-                                          ('w', wd), ('ok', res)])
+    _log_ev(fb, b, cx, helpers, 'wflee', [('f', fb.get(fac, 'kind')), ('a', mv), ('rock', rock), ('deep', deep),
+                                          ('d', d), ('w', wd), ('ok', res)])
     if WORM_ESC_SHADOW and not WORM_ESC_USE:  # observes the Move
         _esc_shadow(fb, b, cx, helpers, **esc)
     # next army of the stopped order still on sand (not a itself)
