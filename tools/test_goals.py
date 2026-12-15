@@ -132,6 +132,11 @@ class GoalTransportTests(unittest.TestCase):
     def events(self, kind):
         return [log for log in self.p.logs if log['e'] == kind]
 
+    def test_switched_off_nothing_is_built(self):
+        from rules import goals
+        with patch('rules.goals.GOALS_READ', False):
+            self.assertEqual(goals.build_goals(None, {}, []), [])
+
     def test_first_poll_opens_a_session_and_a_missing_file_is_skipped(self):
         calls = self.tick(100.0)
         self.assertEqual([log['tok'] for log in self.events('gsess')], [f'{NOW_MS // 1000}-12500'])
