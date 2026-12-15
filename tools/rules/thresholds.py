@@ -734,7 +734,9 @@ OWNER_TIE = True  # mission ownership (docs/AI-REDESIGN.md step 4): a live claim
                   # a campaign capture's member) holds against an equal ask too (a tie keeps the incumbent): a Defense
                   # pick (DEFENSE_P = P_RALLY) took Harkonnen capture member 2080 at Lardah while the campaign kept
                   # sieging with it (match 2026-12-15 15:58, 8 ArmySiege sends in 20 s). False: plain priority (rollback)
-SX_MIN = 3       # siege memory (rules/tasks.py): an Action this big at least ...
+MU_REFILL_KEEP = True  # step 4: the campaign muster doesn't renew a member that sits in a live Resupply order (it
+                       # refills first; its claim lapses). False: renewed, walked off its heal point (rollback)
+SX_MIN = 3      # siege memory (rules/tasks.py): an Action this big at least ...
 SX_MEM = 600      # s: ... that lost half its armies marks its target lost for its faction this long (annex scoring drops it)
 SX_FC = 1.0         # ... and the order's survivors read a battle forecast below this at the target (over SX_FC_T)
 SX_FC_T = 60

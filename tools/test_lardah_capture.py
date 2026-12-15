@@ -65,6 +65,29 @@ class LardahCaptureTests(unittest.TestCase):
         self.assertEqual(owned[a], 99)
         self.assertNotIn(a, p.maps[p.map_ids['bccap']])
 
+    def test_muster_leaves_a_member_refilling_in_a_resupply_order(self):
+        # away in a RESUPPLY: it refills first; in a PATROL: still the muster's; at our capture: its besiegers stay
+        for kind, distance, renewed in ((4, 400, False), (6, 400, True), (4, 0, True)):
+            with self.subTest(kind=kind, distance=distance):
+                self.p.logs.clear()
+                a = Obj(free=False, posx=distance)
+                owned = {a: 99}
+                order = Obj(type=kind, priority=1, units=[a])
+                fac = Obj(aiController=Obj(aiOrders=Obj(orders=[order])))
+                village = Obj()
+                p = self.p.setup('_emit_muster', my=[a], mlen=1, ffv=village, bcmc=owned, t=100,
+                                 orders=[], att=False, fac=fac, zero=0)
+                p.maps[p.map_ids['tkp']][a] = 65  # the muster's own live rally claim
+                p.maps[p.map_ids['tkt']][a] = 99
+                p.maps[p.map_ids['bccap']][a] = village
+                asks = []
+                p.handlers[p.frame['helpers']['claim']] = lambda army, rank, asks=asks: asks.append(army) or True
+                p.run(p.fb.labels['mu'] - 1, {'mud', 'mu_owned'})
+                self.assertEqual(bool(asks), renewed)
+                self.assertEqual(owned[a], 100 if renewed else 99)
+                stays = [e for e in self.p.logs if e.get('e') == 'stay']
+                self.assertEqual([e.get('why') for e in stays], [] if renewed else ['refill'])
+
     def test_combat_cannot_recruit_a_fighter_or_revive_a_lost_claim(self):
         for stamp, priority, distance in ((None, 65, 0), (89, 65, 0), (99, 100, 0), (99, 65, 400)):
             with self.subTest(stamp=stamp, priority=priority, distance=distance):

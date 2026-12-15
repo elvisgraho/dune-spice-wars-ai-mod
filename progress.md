@@ -12,7 +12,9 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   step 4 double command and the step 5 Resupply churn. [Evidence](validation/lardah-capture.json).
 - Step 4 (mission ownership) is enforced in source behind `OWNER_TIE`. A capture owns its members, and a tie
   keeps the owner. Safety exits (retreat, dying heal, extraction) release the member explicitly with `ownrel`.
-  Probes pass on both boots. Not yet verified in a live match.
+  Probes pass on both boots. Not yet verified in a live match. The muster also no longer renews a member that sits
+  in a live Resupply order away from our capture (`MU_REFILL_KEEP`, `stay` why refill). In the 16:30 `wormtest`
+  match the Smugglers muster and `rsguard` walked 9 armies back and forth at Hay-ur, 63 stops in 206 s.
 - Step 5 (interruption) first slice is in source behind `WORM_KEEP_RESUPPLY`. Vanilla's fight retreat
   (`AIUnits.unitMicroManagement`) re-issues `Resupply(1,1)` every AIUnits tick, and our worm flee cancelled it later
   in the same frame (14 cancels in 26 s for one Fremen pair). Worm flee now keeps the Resupply, moves its armies on

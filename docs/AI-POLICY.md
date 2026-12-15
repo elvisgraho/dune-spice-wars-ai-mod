@@ -138,7 +138,7 @@ Every army belongs to at most one task: our orders claim their armies by kind (m
 - `heal`: vanilla's Resupply took a dying army (life < LIFE_CRIT).
 - `extract`: a Smugglers extraction moved the army.
 
-A safety exit wins, and the release stops the muster from sending the army back. Vanilla's ordinary Resupply pick leaves a live owned member alone (`stay` why capture). Worm flee does not release: an interruption never transfers ownership.
+A safety exit wins, and the release stops the muster from sending the army back. Vanilla's ordinary Resupply pick leaves a live owned member alone (`stay` why capture). The reverse holds away from our capture: the muster does not renew a member that sits in a live Resupply order (`stay` why refill, at most every 30 s per army; `MU_REFILL_KEEP`). Its claim lapses, it refills, and the muster takes it again once it is free. Renewing it walked it off its heal point, and `rsguard` turned it back (Smugglers at Hay-ur, 63 stops in 206 s for 9 armies, 61 right after a campaign Move; match 2026-12-15 16:30). Besiegers within BC_DR_AT of our capture stay as before. Worm flee does not release: an interruption never transfers ownership.
 
 ### Force size
 
