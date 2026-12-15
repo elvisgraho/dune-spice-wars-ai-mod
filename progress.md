@@ -25,8 +25,17 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   Not yet seen in a live match.
 - Step 6 (coordinated escape) shadow is in source behind `WORM_ESC_SHADOW`. Worm flee logs `wesc` with its own
   escape point beside the best-scoring land point of its ring search, which penalizes points near another army of
-  the same order. The flee still decides. Probes pass on both boots. Not yet seen in a live match; a `wormtest`
-  match can compare `diff` rows with `weaten`.
+  the same order. The flee still decides. In the first `wormtest` match 163 of 259 rows differed. Three Atreides
+  armies in separate Resupply orders fled to one rock patch and were eaten together: the same-order penalty missed
+  them. Harkonnen 1934 fled 7 times in 40 s to rock about 20 away and was eaten, while the shadow's best lay 35-55
+  farther from the worm each time ([evidence](validation/worm-test.json)). Next: faction-wide spacing, then let the
+  evaluator decide.
+- Step 9 (goals) first slice: the read-only file transport is in source behind `GOALS_READ` (off). With it on, the
+  game polls `ai-mod/work/goals.json` every 5 game s, validates each update and logs `gack` / `gsess` / `gfile`; no
+  AI decision reads it. `mod.cmd goal set|clear|play` writes the file (TESTBED "Goal transport"). Probes pass on
+  both boots; with the switch off both boots are byte-identical. Before turning it on (review 2026-12-15): reject
+  wrong-typed string fields with a `gack` instead of a silent trap, keep parser text out of `trap` logs, and make
+  `--expires` relative. Then a live set / replace / clear check.
 - Base-kill campaigns reach attack windows, coordinate members, and cast Defense Breaches. A main base has not
   been razed in validation; the best recorded result left Arrakeen at 86% HP. Increasing sustained base damage
   remains the priority.
@@ -150,6 +159,11 @@ trigger a case before changing it; the historical pass criteria are in the archi
 - [ ] [AI redesign](docs/AI-REDESIGN.md) step 4. Review the capture comparison in a live match, cover remaining
   competing writers and verify handover before enabling owner enforcement. Coordinated escapes and live goal
   steering remain pending.
+- [ ] Goal transport live check (TESTBED "Goal transport"): in one testbed match, `gsess` appears; a `goal set`
+  is acknowledged `accepted` within 5 game s; a replace (new revision) and a `clear` follow; a rewrite for another
+  faction gives one `duplicate`; an oversized file logs `gfile size`; no `trap` and no stall at the poll. Also
+  pause (no polls), save/load (a new `gsess`; old revisions accepted again) and the delay from write to `gack`.
+  Then let the director consume accepted goals (AI-REDESIGN step 9).
 - [ ] Refactor, remaining review steps (each needs one raze match, they change emitted layout): the three target
   pickers as one scan (the field picker's double walk merged); the raze loop as classify-then-dispatch; micro.py one
   wrapper per site; `build_retreat` (heal/retreat.py) as stage emitters; strike / route / opsbrain cleanups; then per-go
