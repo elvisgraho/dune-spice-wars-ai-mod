@@ -2,6 +2,7 @@
 Tuning values live in thresholds.py; CastleDB reads and their cache live in game_data.py.
 Rules import this shared interface; `__all__` exports the underscore helpers too."""
 import json
+import weakref
 from pathlib import Path
 
 from inject import FB  # noqa: F401
@@ -316,7 +317,13 @@ def _tick(fb, b, cx, t, period, skip):
     fb.op('JEq', a=b.to_int(q1), b=b.to_int(q2), offset=skip)
 
 
-GLOBALS = {}       # name -> (code, global index): added globals, one set per boot file build
+GLOBALS = {}       # name -> (weak ref to the code, global index): added globals, one set per boot file build. Weak, so
+                   # a released build's code is freed: a strong ref kept the last build (~1.1 GB) alive into the next
+
+
+def globals_of(code):
+    """{name: global index} of the globals added to `code`."""
+    return {name: g for name, (ref, g) in GLOBALS.items() if ref() is code}
 
 
 _UID = [0]
@@ -365,12 +372,12 @@ def _global_map(fb, b, cx, name):
     """Added global haxe.ds.ObjectMap `name` (state kept between calls; not saved with the game), created on
     first use. Maps: 'hunt' faction -> last hunt start time; 'heal'/'retreat' key -> last log time (throttle)."""
     om_t = cx.t('haxe.ds.ObjectMap')
-    if name not in GLOBALS or GLOBALS[name][0] is not cx.code:
+    if name not in GLOBALS or GLOBALS[name][0]() is not cx.code:
         from crashlink.core import tIndex
         ti = tIndex()
         ti.value = om_t
         cx.code.global_types.append(ti)
-        GLOBALS[name] = (cx.code, len(cx.code.global_types) - 1)
+        GLOBALS[name] = (weakref.ref(cx.code), len(cx.code.global_types) - 1)
     g = GLOBALS[name][1]
     r = fb.reg(om_t)
     have = _uid('havemap')

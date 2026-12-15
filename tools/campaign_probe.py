@@ -36,8 +36,8 @@ class Probe:
         finally:
             sys.setprofile(None)
         self.names = {f.findex.value: boot._name(self.code, f) for f in self.code.functions}
-        self.maps = {i: {} for code, i in common.GLOBALS.values() if code is self.code}
-        self.map_ids = {n: i for n, (code, i) in common.GLOBALS.items() if code is self.code}
+        self.map_ids = common.globals_of(self.code)
+        self.maps = {i: {} for i in self.map_ids.values()}
         self.calls = []
         self.handlers = {}
         self.logs = []  # AIMOD events the emitted code logged (helpers['log']), shared with `claim`'s child
