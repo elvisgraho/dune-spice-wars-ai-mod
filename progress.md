@@ -23,36 +23,33 @@ rule pass aborted by an exception.
 - `.\mod.cmd check-lardah`: still inconclusive (the pin fires but the footcap picked Sablat: Authority starts at 500
   although lardah.json says 1500, so the pin fails FF_AUTH). `"resourceCaps": {"Authority": 1500}` is built, not live.
   Rerun on a clean tree; check `snap` g 0 Authority 1500, `bcamp act pinx` rows, then `footcap` at Lardah, then `wesc`.
-- Fast match, base kill: `kstrike` s / why / ring / nm (s well under 300), `kring pen 0`, `direct` n > 0 after a commit,
-  `in80` near 0 before it, `bcp` rows, `window` rows, `hdead n:1`, `mudead`, `capyield`, razecheck siege rate and armies
-  lost per 1% of base.
+- Fast match, base kill. Trace `kring`, `gather`, `kstrike` (reason, ring, M and member count), `direct`,
+  `in80`, `bcp` and `window`. Check pre-commit exposure, actual participation and damage retained.
+  Review `hdead`, `mudead` and `capyield` separately for command conflicts.
 
 ## Open: base kill
 
-Judge by armies lost per 1% of base life (a kill needs about 0.3), not by the final base percent.
+Report damage at the end of each wave and before the next, time to reassemble and confirmed losses.
+Record zero-damage waves separately. `kitend.lost` counts missing wave presence, including possible exits.
+Where death or survival cannot be established, report unknowns.
 
-- [ ] Kit strike commit quality (152618): (1) the Da bar commits at 0.22-0.30 x M on one near member, partners stay
-  500-800 out; (2) no strike in the last 66 game min (phase bars compare against D with the 600k gun cover while M
-  falls); (3) the damage is not held: 1-3 armies inside lose to base healing and the ring is not refilled. Built: ring
-  bar 0.4 x the strongest member's M, one shared Dg, phase bars on Da. If every commit still times out, lower
-  `BC_KS_RING_M` toward 0.3. Not built: the striker / screen split.
-- [ ] Wave hold (2026-12-16): while the raze is live, a fight within 300 of B with a wave army holds at RETREAT + 0.01
-  with no lower bound (DR_RETREAT_ADJ deleted); the go ends on `kitend`, `rot` or time caps. A `retreat` row's `adj` is
-  logged before `bkdr` and the hold. Live: wave `retreat` rows without a same-tick `stay` wraze (25 of 54 in 152618,
-  target ~0); `kitend` armies lost per 1% base life; if damage falls, revisit the hold.
-- [ ] Ring gather before the commit: `bcdr` isn't live yet, so the vanilla retreat can still pull ring armies off. Read
-  `retreat` rows (wave 0, within 310 of B), `in80`, `uleave` between the first `kring` and `kstrike`; if armies are lost
-  there, give the ring claim its own hold, else close.
-- [ ] Rotation (`rotate.py`): all 3 exits in `20261216-122625` died within 13 s (0% survival, bar 60% `safe` and back
-  `in` within 120 s). Delete `rotate.py` unless a live match clears the bar.
+- [ ] In `20261216-152618` a member committed with partners 500–800 away. The base recovered from 89.5%
+  to full health. The current build shares gun cover and uses field defense for normal phase checks.
+  Separate a bad route, a weak gathering, a late ally and a blocked dispatch. Inspect which ring condition
+  could have fired before changing it. Compare the next wave's arrival with the healing window.
+- [ ] Check the wave hold against losses and time on the base. `retreat.adj` is sampled before the hold.
+  Trace a member between `kring` and `kstrike` and through its exit. A retreat can save a useful army.
+  Check whether it was premature, necessary or caused by a conflicting command before adding a hold.
+- [ ] All three observed rotations in `20261216-122625` died within 13 seconds. Match exits to health,
+  path safety, time under fire, return and replacement cost. Compare against similar exposed members
+  and repeat across seeds before deciding whether rotation helps.
 - [ ] Kit ops: Defense Sabotage on the base zone under the Breaches arrival condition, and base Supply Drop without
   the `BC_SD_LOW` gate. Live: `opcast` / `opfail` MGearSabotage why basekill; the zone target is unverified.
 - [ ] Siege Incentives multiplies after armor (Trooper 5 -> 7.5), so it is worth only its face value; vanilla weights it
   only for Statecraft AIs. Proposed, needs a user call (always on, every AI): `development.SupportStructures.aiWeights`
   `+{value: 40}`. Scenario key `grantDevelopments` pre-grants it (unverified live).
-- [ ] Base damage is not measurable per army yet: hit time on the base, base life under 1%, units per army. Wave
-  sieges of turret villages (Damha 70 from B, inside the 80 gun range) pin the wave outside the guns; the latch skips
-  them since 2026-12-16.
+- [ ] Attribute damage to time on the base. Link stable wave IDs to actual hits or mark the attribution
+  unknown. Direct raze targets the base. Check whether village defenders still intercept the approach.
 - [ ] Not built from the kill plan: a kill ETA from measured base damage, the switching rule's "kill close" test, and
   the anvil (Plan B: strike when the defender's army `Da` stays under half its median for 60 s; `window` rows are the
   shadow).
@@ -60,70 +57,79 @@ Judge by armies lost per 1% of base life (a kill needs about 0.3), not by the fi
 
 ## Open: commands and ownership
 
-- [ ] Command conflicts (hero #7729 got Move and ArmyFight within 0.5 s six times; 110 conflicts in 141526: strike vs
-  vanilla ArmyFight 24, campaign Move vs vanilla Move 18). Candidates, each needing a traced stable army id first:
-  `_do_on` (our ArmyFight / ArmySiege) stamps no `ourmv`, so micro's hold doesn't cover it; militia target switching
-  bypasses same-target suppression; melee armies chase ranged targets more than 120 away; a suppressed Flee Move can
-  still reset `lastMicroChangeTime`; strike and vanilla micro pick different targets and restart together after `done`.
-  Tool: `tools\ownership_report.py LOG`. Vanilla callers other than `unitMicroManagement` are untraced (add a
-  per-caller `doAction` trace only if a worm death or conflict points at an order phase's Move).
-- [ ] `removeUnit` cancels the whole order before phase Action, so a one-army extraction from a Patrol / Resupply /
-  Defense order is unbuilt (remove from `units` and `unitPaths` together). Until then rally leaves multi-army orders
-  alone. Accept: `whole.rally` 0 in `ownership_report`, `rally` rows not below half of baseline.
-- [ ] Rally timeout commit sends a strung-out force; a village is conceded at a near-even 0.9-1.0.
+- [ ] Command conflicts: a strike now ends when its order reaches Action (the capture leash owns occupiers; was 14 strike->spos pairs in 152618).
+  Open, no harm shown: `_do_on` stamp needs an Attack-site-only hold map (`ourmv` would block Flee); militia target
+  switching; distant melee targets. Tool: `tools\ownership_report.py LOG`.
+- [ ] Rally avoids stopping grouped orders. For any proposed extraction before Action, check the engine's
+  cancellation path, membership, paths and abilities. Verify surviving members continue and measure
+  successful relief alongside `whole.rally` in `ownership_report`.
+- [ ] Rally timeout (2026-12-16): the give-up clock is per D neighbourhood (a D > LOCAL from the running one starts its own).
+  Live: no giveup/commit(time) within 55 s of a D's first rally row (was 20 of 113); watch rally runs > 180 s (far-D
+  flicker). Near-even concessions left: 1 of ~10 lost the village in 152618; `aimod_defend`'s dhl also gates at 1.0.
 - [ ] Mission ownership tie: a match where a vanilla Defense or Patrol pick ties an owned member (`claimx` held == ask),
   to see the tie kept. Campaign members stay listed in vanilla Smugglers Patrols (`capconflict`); the Patrols never
   commanded them.
-- [ ] Press launch: 0 of 42 presses became an order in 141526. Built: one `_launch_ready` / `_press_reach` for pick,
-  keep and raid. Accept: launches within 30 s of a press; `strat` drops by `why` and `rw`. Annex-mode presses are
-  untraced.
+- [ ] Recheck pressure in a matched run. Follow faction, target and action from selection through order,
+  arrival, completion and retention. Split the old early drops into no order and actual cancellation.
+  `_press_force` now counts committed members and eligible spares. Compare unique IDs with arrivals.
+  Read `rw` for raid and trace Annex separately. Watch missed home defense and force lost per gain.
 
 ## Open: other behavior
 
-- [ ] Liberates win rarely (8 of 41 over 10 archives): 21 never reach Action (Regroup cancel 11, Waiting refusal 5 for
-  targets beyond LIB_REACH 450, Engage 5); of 20 in Action 7 end in fight retreat and 5 in siege lost. Failed targets
-  are retried with no cooldown. Do: an army-id trace per Liberate, then the Regroup jams, then a per-target cooldown.
-- [ ] Order balance spikes after the militia dies (enemy 0 -> 138.5M); `fight` me% counts expiring temporaries.
-- [ ] Turreted enemy villages kill far more than measured (cover priced by turret power); warzone vs order balance
-  disagree in captures; no reinforcement of a running siege; raid relief underestimated.
+- [ ] Liberates win rarely (8 of 41 over 10 archives). Regroup jams (14 of 115) were the stall clock; strike.py's Regroup
+  wrapper now sets it to now. Verify: Liberate Regroup cancels with src checkRegroupOrder under 2%, none within 5 s of
+  phase 3. Waiting refusals cost ~1.5 s each (`wfail` logs `sup` / `ld` to calibrate `trippick`). Engage 5, fight retreat 7, siege lost 5 are fight balance.
+- [ ] Turreted enemy villages kill far more than measured (TURRET_H 1500 prices a battery as one army's HP; Adron
+  2026-10-04 implies ~10000): log our life lost per second in Action plus the target's cover, then reprice. No
+  reinforcement of a running siege; raid relief underestimated.
 - [ ] Oppression (`oppress.py`): a pick is kept only at village production >= `opp_floor` 400 and never on an Office
   of Order village. Live: `opick` p / pay, `econ` vo / ve, rebel armies per match, Harkonnen `soln`. The floor may stop
   nearly all casts; Cron Vatia / Feyd bonuses not valued.
 - [ ] Harkonnen army losses: 2-13 `odead` per match, 44 of 52 on Resupply after a mission. Missing: the killer and an
-  `oid` on `odead` (28 of 52 had no army in view).
+  `oid` on `odead` (28 of 52 had no army in view). Live: no `odead` row with `hp%` > 0.
 - [ ] O-waz: the director canceled a liberation after counting ~230k nearby renegade raiders not targeting Harkonnen.
   Check whether neutral-raid threat is too conservative before changing shared queries.
 - [ ] Operation reactions (unbuilt, spec in git history of `docs/OPERATIONS-PLAN.md`): wait / jam / pivot when a
   Cease Fire hits our siege target, leave Orbital Strike / Toxic Vapors zones, retreat bias vs Sleeper Agent
   (OPS_SLEEPER_K 0.1), Probe Setup vs Fremen, a launch that waits for an op about to finish. Verify base-kill op
   timing and loadout purchase failures first.
-- [ ] Task board: shadow only (`BOARD_LIVE = ()`). 14 matches: of 63 would-yield launches the yielding siege won 86%
-  (77% for all 686) and in 31 the faction took the winner's target too. Needs a value term the yield can win on and a
-  shadow match where yields precede failed launches.
-- [ ] Backlog of ideas that need log evidence first: [CANDIDATES.md](docs/strategy/CANDIDATES.md). Also: veteran
+- [ ] Task board is observational. Earlier would-yield sieges often succeeded and both targets were
+  sometimes taken. Match each proposed displacement to the armies needed by both tasks and their deadlines.
+  Verify that the better task could use the released force and that holding both objectives was infeasible.
+- [ ] Other strategy questions are in [CANDIDATES.md](docs/strategy/CANDIDATES.md). Also investigate veteran
   Militia / Border Defense research under pressure, force peace for a besieged main base, contact tension step 3, intel
   memory, peace gate part 2.
 
-## Open: 8-agent program (user, 2026-12-16)
+## Open implementation checks
 
-Landed and unjudged: 1 strategic commitment (press keep counts the order's armies plus spare armies), 2 army ownership
-(`ownership_report`, `RALLY_KEEP_GROUP`), 8 benchmarks. Queued until those are judged: 3 combat forecast (deliverable
-power: arrival, health, supply, interception; one forecast for launch / continuation / retreat), 4 victory planner
-(extend `bkill.py`: our fastest route vs opponents' projected wins), 5 objective selection (gain, success chance,
-losses, opportunity cost; arbitration in shadow), 6 economic forecast (`efc.py` logs `econ` only), 7 LLM steering.
+The [policy](docs/AI-POLICY.md) describes the current code. The following questions still need live evidence.
 
-- [ ] Benchmarks (`tools/bench.py`, TESTBED "Benchmark"): next `bench.py plan pilot --limit 2 --run` (does rotation
-  move bases, snap g0 Solari 1000). No victory row exists in logs; elimination detection is unverified.
+- [ ] **Pilot first.** Inspect an existing matrix with `bench.py status NAME` or create a fresh one with
+  `bench.py new NAME --tier pilot --vanilla`. Inspect the plan before scheduling runs. Verify initial
+  stocks, actual seats and slot difficulty. Two runs can check setup but may cover only one arm.
+  Use comparable horizons and multiple seeds for play. See [benchmark limits](docs/TESTBED.md#measuring).
+- [ ] **Forecast.** Compare `sfc` estimates against selected units, arrival at first contact and relief
+  before occupation ends. Trace whether the full-array path credits late units or the ETA scan includes
+  unavailable reserves. Check whether the loss occurred before changing combat weights.
+- [ ] **Victory.** Compare the level entering and leaving `emit_vplan`. Only intervene raises the level.
+  Inspect `rej=kill` alongside an existing assault and whether the chosen action affected the threatened
+  route. Estimate setup time, sustained damage and healing before using a kill deadline.
+- [ ] **Economy.** Compare `econ` cover with actual stock at upcoming obligations in normal starts.
+  Separate one-off spending and temporary modifiers from persistent shortages. Include existing reserves
+  before proposing a new one.
 
 ## Open: goals, steering, testing
 
-- [ ] Goals (`mod goal set ...`): capture weight, Authority hold and the high-goal lead are built. Live-check the lead
-  (`mod goal set Atreides 1018 --priority high`: `gfx lead`, then `ascore` tgt 1018), the lead against the director's
-  pressed village, raid / liberate conflicts on a goal target, then the verbs `defend`, `pressure`, `recover`.
-- [ ] LLM steering (`mod.cmd steer`, TESTBED "Steered match"): a live steered match, `random` provider first, then
-  `claude`. Pass: digest under 4 KB, every edit has `expect` and a `hit` / `miss`, one goal runs accepted -> owned, 0
-  traps. Promotion: over 5 matched seeds the steered arm beats the random arm and is not worse than the bot alone.
-  Later: guards inside the game (dwell, flip, budget), a research-domain queue, doctrine / ops preferences. User
+- [ ] **Capture only.** Use a valid target from the current match. Check `gfx` weight, lead, waiting,
+  progress and release against the director and competing actions. Trace the same target to actual ownership.
+  Keep new verbs out of the transport until a consumer, completion condition and cancellation path exist.
+- [ ] **Steering lifecycle.** Compare the digest candidate cache with observed owner changes. Check a provider
+  reply arriving after capture, a rejected or superseded revision and a reload. The game emits `gfx expired`.
+  Verify exactly one terminal event per revision, including when a digest crosses expiry before that row.
+  Compare guard acceptance, publication and `gack` before attributing an outcome or applying a lockout.
+- [ ] **Steering impact.** Compare autonomous, random and provider runs on matched seeds and factions.
+  Report digest size and delivery faults separately from target retention, cost and overall progress.
+  A total structure increase can come from an unrelated capture. User
   decisions open: who the LLM is for, model and host, steered factions per match, closed stances vs numeric knobs,
   dwell / budget numbers, digest source (derived from rows vs a game-written snapshot), research default list, whether
   it may touch the campaign.
@@ -132,16 +138,18 @@ losses, opportunity cost; arbitration in shadow), 6 economic forecast (`efc.py` 
   trim.
 - [ ] Mixed play: one manual human match (O only, no P, no `mod match`) to confirm no tick row carries the human's
   faction; the 1-vs-3 benchmark series against vanilla AIs (`vsvanilla`).
-- [ ] Mod compatibility: triage the bcheck `untrapped` findings; run the `modded` scenario live (no `opcast` naming
-  another faction's op, no crash rows). User decisions: ship a whole `data.cdb` or move the 16 value edits into the boot
-  patch; whether `launch` auto-uninstalls a stale pack.
+- [ ] Mod compatibility: bcheck `untrapped` now means a throwing op outside every `try_()` in a function reachable from
+  vanilla (a wrapper's pass-through call of the original excepted); the first run on the stricter rule decides what is
+  left. Run the `modded` scenario live (no `opcast` naming another faction's op, no crash rows). User decisions: ship a
+  whole `data.cdb` or move the 16 value edits into the boot patch; whether `launch` auto-uninstalls a stale pack.
 - [ ] Remaining `any` log tags (44 of 1818 fields): tag only where a reader needs it.
 - [ ] Refactor steps (each needs one raze match, they change emitted layout): the three target pickers as one scan, the
   raze loop as classify-then-dispatch, one micro wrapper per site, `build_retreat` as stage emitters, per-go records.
 
 ## Coverage still needed
 
-Trigger a case deliberately before changing its rule; drop it after three matches without coverage.
+Reproduce the relevant case deliberately. If it does not occur, record the missing condition and defer
+or change the scenario. An unexercised branch has no gameplay verdict.
 
 - Rules: coalition pressure (BK_SPLIT), joint attack, urgent attrition, ETA clamp, Corrino Pyre, hero rebuild, air /
   drone / artillery styles, modded content, water by wind, stall ban, wonder steer, airfield first, slot reserve
@@ -162,12 +170,10 @@ Trigger a case deliberately before changing its rule; drop it after three matche
   static audit; shipped AI logging is stripped; release quickStart is disabled.
 - A main base permits one faction's siege. Direct commands replaced the lead / supporter Raze order; members muster on
   their own land because waiting in enemy land drains supply.
-- Base kill: do not tune BC_KILL, BC_POT, BC_KEEP, BC_M_R, the latch radius or the retreat window (the ratio they bar
-  cannot open a kill); do not synchronize by walk timers or besiege turret villages inside a go; Defense Breaches
-  without mass, or a go without the kit, wastes both. A higher entry bar can't help (M/D never reached 1.5). Logged M
-  overstates the wave 2-3x.
-- Fog-driven defense swings do not move campaign phases (27 of 1470 D readings jumped 1.5x, none preceded a backward
-  phase change): no smoothing needed.
+- Older campaign runs overestimated arrival power. The current phase and ring gates use different measures.
+  Check the active gate and travel before changing a ratio. Keep field defense distinct from base gun cover.
+- Earlier evidence found no link between abrupt defense readings and backward phase changes. Recheck only
+  if current traces show that connection.
 - The retreat latch does not resolve per-army role changes. Raw micro-call percentages from old logs cannot be compared
   with change-only observations.
 - Older investigations found no Smuggler micro-None anomaly, unbounded map leak, harvester re-entry into a hot field, or
