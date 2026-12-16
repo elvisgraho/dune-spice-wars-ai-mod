@@ -135,7 +135,10 @@ before online play.
   (why capture) and `dstop` by `src` from the same log.
 - `.\ai-mod\mod.cmd check-lardah`: exit 3 means no confirmed Harkonnen escape during Engage at Lardah (the
   2026-12-15 run was inconclusive: the campaign took Lardah without a vanilla siege order). Exit 0 confirms coverage
-  only.
+  only. The 2026-12-16 run was inconclusive too, for another reason: the Harkonnen campaign chose Arrakeen (Atreides
+  base, phases 3 -> 1 -> 2), never Lardah, and logged 0 `wesc` (archive `20261216-045720`; 0 traps, 59,136 rows,
+  0 invalid). Before another run, make the `lardah` scenario pin the Harkonnen campaign target to Lardah, or the
+  check can't fire.
 
 For separate steps and event inspection, run these from ai-mod instead.
 
