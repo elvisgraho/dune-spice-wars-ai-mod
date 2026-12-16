@@ -41,6 +41,15 @@ def fix_micro_inputs(cx, helpers, new_ids):
     return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3}
 
 
+def _if_rejected(fb, b, cx, res, done):
+    """Only doAction's explicit Success can start a resend timer or own an army."""
+    names = [c.name.resolve(cx.code) for c in cx.code.types[fb.regs[res]].definition.constructs]
+    idx = fb.reg(cx.t('i32'))
+    fb.op('JNull', reg=res, offset=done)
+    fb.op('EnumIndex', dst=idx, value=res)
+    fb.op('JNotEq', a=idx, b=b.const('i32', names.index('Success')), offset=done)
+
+
 def _flee_move(cx, helpers, new_ids, flee):
     da = cx.fn('ent.Entity.doAction')
     orig = flee.df['fun'].value
@@ -52,6 +61,9 @@ def _flee_move(cx, helpers, new_ids, flee):
     fb.op('Null', dst=res)
     skip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=skip, value=False)
+    track = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=track, value=False)
+    px, py, t = b.const('f64', 0), b.const('f64', 0), b.const('f64', 0)
     g = fb.try_()
     army = b.as_a(0, 'ent.Army', 'chk_d')
     et_t = cx.code.types[args[2]].definition.fields[0].type.value
@@ -66,10 +78,9 @@ def _flee_move(cx, helpers, new_ids, flee):
     fb.op('JNotEq', a=ix, b=b.const('i32', wi), offset='chk_d')
     pt = fb.reg(et.constructs[wi].params[0].value)
     fb.op('EnumField', dst=pt, value=tg, construct=wi, field=0)
-    px, py, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    q = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=px, src=b.field(pt, 'x'))
     fb.op('Mov', dst=py, src=b.field(pt, 'y'))
-    t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     # the same point sent within FLEE_RESEND_T s: skip (the movementMode test vanilla's Reposition uses never
     # matched here: the Move's stored Target isn't the point as given, match 2026-10-25 1028)
@@ -105,19 +116,37 @@ def _flee_move(cx, helpers, new_ids, flee):
                                           ('n', fb.dyn(cn))])
     b.call('haxe.ds.ObjectMap.remove', fsk, fb.dyn(army))
     fb.op('JAlways', offset='chk_d')
-    fb.label('send')  # sent: remember the point and the time
-    b.call('haxe.ds.ObjectMap.set', fmt, fb.dyn(army), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', fmx, fb.dyn(army), fb.dyn(px))
-    b.call('haxe.ds.ObjectMap.set', fmy, fb.dyn(army), fb.dyn(py))
+    fb.label('send')
+    fb.op('Bool', dst=track, value=True)
     fb.label('chk_d')
     fb.end_try(g)
     fb.op('JTrue', cond=skip, offset='ret')
     fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap: vanilla's call as it was
+    fb.op('JFalse', cond=track, offset='ret')  # unrecognized input or a trap in the pre-check
+    g2 = fb.try_()
+    _if_rejected(fb, b, cx, res, 'fm_d')
+    for key, value in (('fmx', px), ('fmy', py), ('fmt', t)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(0), fb.dyn(value))
+    fb.label('fm_d')
+    fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
     gate_site(cx, flee, w, new_ids, 0, ('@owner',))  # rules/vgate.py
+
+
+def _check_cached_target(fb, b, cx, fac, target, invalid):
+    """Revalidate before overriding micro's current pick. Ownerless militia and raiders can still be targets."""
+    valid = _uid('cached_target')
+    fb.op('JNull', reg=fac, offset=invalid)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', target), offset=invalid)
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', target, fac), offset=invalid)
+    owner = b.call('ent.Entity.get_owner', target)
+    fb.op('JNull', reg=owner, offset=valid)
+    fb.op('JEq', a=owner, b=fac, offset=invalid)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, owner), offset=invalid)
+    fb.label(valid)
 
 
 def _attack_resend(cx, helpers, new_ids, site):
@@ -137,6 +166,12 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('Bool', dst=skip, value=False)
     opt2 = fb.reg(args[2])  # the options vanilla sends (replaced by the focus retarget below)
     fb.op('Mov', dst=opt2, src=2)
+    # Keep these snapshots separate from scratch registers. A failed pre-check passes through without tracking.
+    pending = fb.reg(cx.t('ent.Entity'))
+    focus_zone = fb.reg(cx.t('ent.Zone'))
+    fb.op('Null', dst=pending)
+    fb.op('Null', dst=focus_zone)
+    t = b.const('f64', 0)
     g = fb.try_()
     army = b.as_a(0, 'ent.Army', 'chk_d')
     fb.op('JNull', reg=1, offset='chk_d')
@@ -153,12 +188,12 @@ def _attack_resend(cx, helpers, new_ids, site):
     te = fb.reg(et.constructs[ei].params[0].value)
     fb.op('EnumField', dst=te, value=tg, construct=ei, field=0)
     fb.op('JNull', reg=te, offset='chk_d')
-    t, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    q = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     # focus fire (user 2026-10-25, match 75: "humans take a stack and bash units one by one for faster kills"; Fremen's
     # armies at Qafnit spread over 2-4 targets per 10 s and were wiped): per faction and zone (map `ffoc` per faction:
-    # the attacking army's zone -> target), the focus is everyone's ArmyFight target while it lives, is visible and lies
-    # within FOCUS_R of the attacking army; otherwise micro's pick becomes the focus. Logs `focus` (a, fr, to)
+    # the attacking army's zone -> target), reuse a valid focus within FOCUS_R of the attacking army.
+    # Otherwise micro's pick becomes the focus on success. Logs `focus` (a, fr, to)
     fb.op('JNull', reg=3, offset='fc_d')
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='fc_d')
     b.as_a(te, 'ent.Army', 'fc_d')  # armies only (not a structure / turret)
@@ -171,8 +206,7 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('SafeCast', dst=fce, src=fcv)
     fb.op('JNull', reg=fce, offset='fc_set')
     fb.op('JEq', a=fce, b=te, offset='fc_d')  # micro picked the focus itself
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', fce), offset='fc_set')
-    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', fce, 3), offset='fc_set')
+    _check_cached_target(fb, b, cx, 3, fce, 'fc_set')
     fca = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=fca, src=army)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fca, fce), b=b.const('f64', FOCUS_R), offset='fc_set')
@@ -189,7 +223,7 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('Mov', dst=te, src=fce)
     fb.op('JAlways', offset='fc_d')
     fb.label('fc_set')
-    b.call('haxe.ds.ObjectMap.set', fcm, fb.dyn(fcz), fb.dyn(te))
+    fb.op('Mov', dst=focus_zone, src=fcz)  # publish only if this army actually gets the order
     fb.label('fc_d')
     # one owner across fights (an army in two fights got a Flee Move from one and an
     # ArmyFight from the other every tick): fleeing (a Flee Move sent within FLEE_OWN_T s, map `fmt`) -> no attack
@@ -243,13 +277,13 @@ def _attack_resend(cx, helpers, new_ids, site):
     b.call('haxe.ds.ObjectMap.remove', ask, fb.dyn(army))
     fb.op('JAlways', offset='chk_d')
     # stick to the target (user 2026-10-25: "click on the unit and try to kill it"; at Fonbat Atreides' armies flipped
-    # between two militia every 1-2 s): another target while the last one we sent is alive, within STICK_R and was
+    # between two militia every 1-2 s): another target while the last one we sent is still valid, within STICK_R and was
     # first sent less than STICK_MAX s ago -> skip. Logs `astick` (f, a, n) per army per FSKIP_T s
     fb.label('stick')
     lga = b.as_a(lg, 'ent.Army', 'send')  # armies only: away from a structure (a turret) to an army is a real switch
     lge = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=lge, src=lga)
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', lge), offset='send')
+    _check_cached_target(fb, b, cx, 3, lge, 'send')
     ae2 = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae2, src=army)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae2, lge), b=b.const('f64', STICK_R), offset='send')
@@ -273,7 +307,7 @@ def _attack_resend(cx, helpers, new_ids, site):
                                            ('n', fb.dyn(sn)), ('tgt', lge)])
     b.call('haxe.ds.ObjectMap.remove', asn, fb.dyn(army))
     fb.op('JAlways', offset='chk_d')
-    fb.label('send')  # sent: remember the target, the kind and the time (a new target: its first-send time)
+    fb.label('send')
     # (diagnostic 2026-10-25, match 74: an F_Sneak got ArmyFight on one Discovery_Sniper every 0.5 s for 20 s with no
     # `askip`): a send within ATK_RESEND_T s of the last one logs `adbg` (a, prev target / kind, now target / kind)
     dbv = b.call('haxe.ds.ObjectMap.get', amt, fb.dyn(army))
@@ -290,17 +324,26 @@ def _attack_resend(cx, helpers, new_ids, site):
                                          ('nt', te), ('pk', b.cast(b.call('haxe.ds.ObjectMap.get', amk, fb.dyn(army)), 'String')),
                                          ('nk', 1), ('dt%', dbq)])
     fb.label('db_d')
-    lg2 = b.call('haxe.ds.ObjectMap.get', amg, fb.dyn(army))
-    fb.op('JEq', a=lg2, b=fb.dyn(te), offset='same_t')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ams'), fb.dyn(army), fb.dyn(t))
-    fb.label('same_t')
-    b.call('haxe.ds.ObjectMap.set', amt, fb.dyn(army), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', amg, fb.dyn(army), fb.dyn(te))
-    b.call('haxe.ds.ObjectMap.set', amk, fb.dyn(army), fb.dyn(1))
+    fb.op('Mov', dst=pending, src=te)
     fb.label('chk_d')
     fb.end_try(g)
     fb.op('JTrue', cond=skip, offset='ret')
     fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=opt2, arg3=3)  # outside the trap (the focus retarget, if any)
+    fb.op('JNull', reg=pending, offset='ret')
+    g2 = fb.try_()
+    _if_rejected(fb, b, cx, res, 'am_d')
+    targets = _global_map(fb, b, cx, 'amg')
+    lg2 = b.call('haxe.ds.ObjectMap.get', targets, fb.dyn(0))
+    fb.op('JEq', a=lg2, b=fb.dyn(pending), offset='same_t')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ams'), fb.dyn(0), fb.dyn(t))
+    fb.label('same_t')
+    b.call('haxe.ds.ObjectMap.set', targets, fb.dyn(0), fb.dyn(pending))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amk'), fb.dyn(0), fb.dyn(1))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amt'), fb.dyn(0), fb.dyn(t))
+    fb.op('JNull', reg=focus_zone, offset='am_d')
+    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'ffoc', 3), fb.dyn(focus_zone), fb.dyn(pending))
+    fb.label('am_d')
+    fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)
     w = fb.build()
@@ -391,8 +434,9 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False, name=''):
     fb.end_try(g)
     fb.op('JTrue', cond=skip, offset='ret')
     fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
-    if name == 'reposition':  # the Move went out: this fight's micro owns the army for REPOS_OWN_T s (_attack_resend)
+    if name == 'reposition':  # an accepted Move owns the army for REPOS_OWN_T s (_attack_resend)
         g2 = fb.try_()  # the stamp's own trap: an error here must not escape into vanilla's micro
+        _if_rejected(fb, b, cx, res, 'rp_d')
         fb.op('JNull', reg=0, offset='rp_d')
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rpt'), fb.dyn(0), fb.dyn(b.field(_state(fb, b, cx), 'time')))
         fb.label('rp_d')

@@ -1,0 +1,110 @@
+"""Exercise the emitted micro wrappers against explicit doAction results."""
+from types import SimpleNamespace
+import unittest
+
+from campaign_probe import Obj, Probe
+
+
+class MicroInputTests(unittest.TestCase):
+    def setUp(self):
+        p = self.p = Probe.shared()
+        p.frame = p.frames['_our_hold']
+        cx, helpers = p.frame['cx'], p.frame['helpers']
+        self.state = Obj(time=100.0)
+        p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=self.state))
+        self.fac, self.zone = Obj(kind='Harkonnen'), Obj()
+        self.army = Obj(owner=self.fac, zone=self.zone)
+        self.focus = self.mapping('ffoc')[self.fac] = {}
+        self.sent = []
+        p.handlers[helpers['dact_w']] = self.action
+        p.handlers[helpers['wormonly']] = p.handlers[helpers['wormnear']] = lambda a: False
+        ft = p.code.types[cx.fn('ent.Entity.doAction').type.value].definition
+        opts = p.code.types[ft.args[2].value].definition
+        self.targets = [c.name.resolve(p.code) for c in p.code.types[opts.fields[0].type.value].definition.constructs]
+        results = [c.name.resolve(p.code) for c in p.code.types[ft.ret.value].definition.constructs]
+        self.ok = results.index('Success')
+        self.failed = next(i for i, name in enumerate(results) if name != 'Success')
+        # Skip diagnostic formatting on the duplicate and switch paths.
+        for key in ('askip', 'astick', 'adbg', 'focus', 'fskip'):
+            self.mapping(key)[self.army] = self.state['time']
+
+    def mapping(self, key):
+        return self.p.maps[self.p.map_ids[key]]
+
+    def action(self, army, kind, opts, fac):
+        self.sent.append(opts['actionTarget'][1])
+        return self.result
+
+    def issue(self, site, target, result):
+        # Probe captures only the last _our_hold. Use the same build's labels to find all three bodies.
+        p = self.p
+        marker = {'flee': 'fm_d', 'reposition': 'rp_d', 'attack': 'stick'}[site]
+        (fid, labels), = [(fid, labels) for fid, (_, labels, _) in p.built.items()
+                          if {marker, 'chk_d', 'ret'} <= labels.keys()]
+        f = p.code.fn(fid)
+        p.fb = SimpleNamespace(ops=f.ops, regs=[r.value for r in f.regs], labels=labels)
+        kind, tag = ('ArmyFight', 'EEntity') if site == 'attack' else ('Move', 'EWorldPosition')
+        opts = Obj(actionTarget=(self.targets.index(tag), target))
+        p.regs, p.traps = {0: self.army, 1: kind, 2: opts, 3: self.fac}, []
+        self.result = result
+        p.run(0, {'ret'})
+        self.assertFalse(p.traps)
+        return p.regs[f.ops[-1].df['ret'].value]
+
+    def test_failed_moves_do_not_hold_attack_or_suppress_retry(self):
+        point, enemy = Obj(x=5, y=4), Obj()
+        self.assertEqual(self.issue('flee', point, self.failed), self.failed)
+        self.issue('reposition', point, None)
+        for key in ('fmt', 'fmx', 'fmy', 'rpt'):
+            self.assertNotIn(self.army, self.mapping(key))
+        self.issue('attack', enemy, self.ok)
+        self.issue('flee', point, self.ok)
+        self.issue('flee', point, self.ok)
+        self.assertEqual(self.sent, [point, point, enemy, point])
+
+    def test_successful_reposition_holds_attack_without_publishing_focus(self):
+        point = Obj(x=5, y=4)
+        self.issue('reposition', point, self.ok)
+        self.issue('attack', Obj(), self.ok)
+        self.assertEqual(self.sent, [point])
+        self.assertNotIn(self.zone, self.focus)
+
+    def test_rejected_attack_neither_claims_focus_nor_sticks(self):
+        first, second = Obj(), Obj()
+        self.issue('attack', first, self.failed)
+        self.issue('attack', first, None)
+        for key in ('amt', 'amk', 'amg', 'ams'):
+            self.assertNotIn(self.army, self.mapping(key))
+        self.assertNotIn(self.zone, self.focus)
+        self.issue('attack', second, self.ok)
+        self.issue('attack', second, self.ok)
+        self.assertEqual(self.sent, [first, first, second])
+        self.assertIs(self.focus[self.zone], second)
+
+    def test_truce_releases_both_focus_and_individual_target(self):
+        rival = Obj()
+        first, second = Obj(owner=rival), Obj()
+        self.p.wars.add(frozenset((self.fac, rival)))
+        self.issue('attack', first, self.ok)
+        self.issue('attack', second, self.ok)
+        self.assertEqual(self.sent, [first])
+        self.p.wars.clear()
+        self.state['time'] += 1
+        self.issue('attack', second, self.ok)
+        self.assertEqual(self.sent, [first, second])
+        self.assertIs(self.focus[self.zone], second)
+        self.assertIs(self.mapping('amg')[self.army], second)
+
+    def test_ownerless_target_sticks_only_while_visible(self):
+        first, second = Obj(), Obj()
+        self.issue('attack', first, self.ok)
+        self.focus.clear()
+        self.issue('attack', second, self.ok)
+        self.assertEqual(self.sent, [first])
+        first['visible'] = False
+        self.issue('attack', second, self.ok)
+        self.assertEqual(self.sent, [first, second])
+
+
+if __name__ == '__main__':
+    unittest.main()
