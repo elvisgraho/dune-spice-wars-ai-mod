@@ -6,6 +6,35 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 
 ## Status
 
+- Match `20261216-141526` (fast, 20 real min = 92 game min, every base-kill switch on; judged in
+  `C:\ct\w\match-141526.md`). 0 traps. Arrakeen lost 1.0% (4.4 hp/min; baselines 2.3-11.7): no better.
+  Working: BK_BREACH_KEEP (Breaches held 47 game min, was 5-7), BK_FIELD_HOLD (flip pairs under 60 s 7 -> 0 after
+  razecheck's 0.1 s jitter rule), CAP_YIELD (capture overlap 65 -> 13), MU_DEAD_STAGE (muster Patrol loop gone),
+  `gather` rows. Not working, each fixed behind its switch 2026-12-16 (unverified live):
+  - Kit strike never committed on its bar (4/4 `timeout`): ring / D peaked 0.40-0.44 because D holds ~600k of gun
+    cover. New second bar: ring >= BC_KS_DA_K 0.6 x Da (Da = D - Dg, floored at 0.4 D); the engaged defender was
+    0.55-0.75 Da. The ring sat on the far side of B, so marches from staging passed 8 from the base (the stragglers
+    that died piecemeal): the ring bearing now clears every member's march (`kring pen`), and a route hop inside 145
+    of B is skipped. `direct` released no wave for ~2800 g because hunted ring armies read as fighting and left the
+    `dpk` count: the isFighting filter is off under kit strike. New rows: `gather` Da/Dg/M/Mn/n/n80, `bcamp in80`.
+  - Breaches gate: no bug. Its `noarmy` answers were right (the armies inside 80 were wave-0 stragglers); the cast
+    came 10 s before the one real wave.
+  - Sand-mara Resupply loop (35 cancels): the guard works; the loop is HDEAD_N=5 probes after each HDEAD_T expiry.
+    HDEAD_REPEAT: a structure dead again within 1800 s is re-marked on its first cancel, duration doubles to 2400.
+  - Move + ArmyFight flip on Fremen armies: strike `why camp` ArmyFight vs vanilla micro's Reposition Move.
+    STRIKE_REPOS_HOLD skips only that Reposition while the strike is fresh.
+  Next match must show: `kstrike why bar` with s well under 300, `kring pen 0`, `direct` n > 0 after the commit,
+  `in80` near 0 before it, repeat `hdead n:1`, `mudead` and `capyield` rows, and base hp.
+- Audit wave 2026-12-16 (3 audits, fixes behind default-off switches unless noted): order-Raze path, BC_NORAZE_T,
+  bks CUT / LAUNCH_ORDER / MIN_SUP / TURRET removed; switches BC_TIMED_EXITS_NO_D, SD_RESERVE_PHASE (kept off in
+  scenarios: drops become spendable outside a go), OPS_CAST_SKIP_CANCELLED, SLOST_PER_FAC, DEFENDS_SCAN,
+  RALLY_CLAIM_GATE, RSG_ONE_ARMY. Default build changes: `_ratio` exact for short fractions (SUP_RESERVE 16.67 ->
+  50/3, TEN_UP 0.06 -> 0.056, RAID_FAR, SD_EMERG, SELF_RACE x LVL_HYST), the sweep walks per-faction inner maps
+  in one worklist loop, once per period (default build 168k -> 110k ops). Tooling: suite builds shared per boot
+  (163 tests ~1.5 min per boot), crash-safe `mod.py` (staged boots, `pending` state; `save_state` refuses the
+  real state.json while a test moved GAME: a test wrote fake boots into it once), heavy.py job object and `-f`,
+  bcheck checks both boots and exits 1. Mod compat: unknown data warns and is skipped. Studies:
+  [MOD-COMPAT.md](docs/strategy/MOD-COMPAT.md), [MIXED-PLAY.md](docs/strategy/MIXED-PLAY.md).
 - The raze table is graded by `tools/razecheck.py` (2026-12-16). Three 20-min `raze` matches: far members passed
   (0 lone walks in 31-88 `farstage` rows; row removed). The direct raze's field target now outlasts fog: a kept one
   out of sight stays for `BC_FIELD_FOG_T` 20 s (before, 10 of 17 drops were fog flicker of an army still in range),
@@ -252,8 +281,9 @@ evidence-linked issue.
   base 100 -> 97% in both, but 1 raze pass against 11, and 9.26 armies lost per 1% of base against 4.67. Armies
   inside 80 of B: 0 in 662 of 729 `bcp` rows, peak 5; siege rate 0.39 %/min over 5.2 min. Per piece:
   - Kit strike: 2 rings (Fremen g 960, Harkonnen g 1850), both `kstrike why timeout` after 300-304 s: no member held
-    Breaches in time (1 Breaches cast all match, g 2236). The kit wait ate the attack time. Kit strike off until a
-    member can actually hold Breaches at the go (research / charge check), or the wait shrinks.
+    Breaches in time (1 Breaches cast all match, g 2236). Corrected 2026-12-16: the kit wait did not eat the attack
+    time; every timeout was the gather gate (ring armies kept out of `rarr`, fixed 24dbfd3), then an unreachable bar
+    and a ring on the far side of B (match 141526 below).
   - Defense Sabotage: 2 `opcast why basekill` (Harkonnen g 2152), 0 `opfail`; still 127 `ophold` rows. Supply drop
     at the base: 6 casts (`sdrop cast why basekill`), first at g 1023.
   - Rotation: 3 `rot out` (Smugglers, life 30-39%), all 3 `rot dead` within 11-13 s; no `safe`, `back` or `in`.
@@ -303,7 +333,12 @@ evidence-linked issue.
 - [ ] `doomed` can keep far armies fighting to death in a lost base fight. Decide whether the raze balance should
   override it.
 - [ ] Consider nearer footholds for members already at the base, improving drop/heal access.
-- [ ] Dormant order-Raze path (`BC_ALL_DIRECT=False`) and BC_GO_WIN: remove after direct raze demonstrates a base kill.
+- [x] Dormant order-Raze path removed 2026-12-16. BC_GO_WIN remains.
+- [ ] Ring armies pulled away mid-gather by `Resupply(1,1)` and `retreat` doomed/stranded orders (heal/*, orders.py),
+  and the defender's hunts on single ring armies. Read the next match's `in80` rows first.
+- [ ] Only Fremen reached the ring in match 141526; the Da bar can commit on one member's force. Check `gather n`
+  per member.
+- [ ] casting.py writes lost sieges through `_slost_set`; drop the old `slostf` read once SLOST_PER_FAC is judged.
 
 ## Older unresolved issues
 

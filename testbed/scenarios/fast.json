@@ -123,16 +123,24 @@
   },
   "lateMinutes": 1,
   "switches": {
-    "BK_KIT_OPS": true,
     "BC_KIT_STRIKE": true,
-    "BC_ROTATE": true,
-    "DR_RETREAT_HOLD": true,
     "BC_M_NEAR": true,
-    "BK_FIELD_HOLD": true,
+    "BC_ROTATE": true,
+    "BC_TIMED_EXITS_NO_D": true,
     "BK_BREACH_KEEP": true,
-    "RS_DEAD_RETREAT": true,
+    "BK_FIELD_HOLD": true,
+    "BK_KIT_OPS": true,
     "CAP_YIELD": true,
-    "MU_DEAD_STAGE": true
+    "DEFENDS_SCAN": true,
+    "DR_RETREAT_HOLD": true,
+    "HDEAD_REPEAT": true,
+    "MU_DEAD_STAGE": true,
+    "OPS_CAST_SKIP_CANCELLED": true,
+    "RALLY_CLAIM_GATE": true,
+    "RSG_ONE_ARMY": true,
+    "RS_DEAD_RETREAT": true,
+    "SLOST_PER_FAC": true,
+    "STRIKE_REPOS_HOLD": true
   },
   "grantDevelopments": {
     "Harkonnen": [
