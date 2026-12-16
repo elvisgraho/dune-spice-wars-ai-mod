@@ -96,7 +96,7 @@ class Probe:
                         'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_research_steer', 'build_annex_focus', 'build_choam_tick',
                         'build_council_tick', 'build_council_close', 'build_council_vote',
                         'build_pair_decide', 'build_pair_stance', 'build_pair_wake', 'build_peace_gate', 'build_order_war',
-                        'build_pannex_gate'})
+                        'build_pannex_gate', 'build_discovery'})
 
     def __init__(self, wormtest=None, wanted=WANTED, optest=None):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /

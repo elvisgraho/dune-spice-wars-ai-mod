@@ -75,7 +75,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     """Faction register `x`'s council objective, its Influence reserve and the charter investment (docs/AI-POLICY.md
     council paragraph), emitted in the estimate pass after the faction's `cnest` row. Only an AI of ours (a human buys by
     hand, a VANILLA_FACTIONS faction keeps vanilla) has one. From victory.py's response (`vobj`, `vtgt`) and the route
-    map `bkrt`: deny on a leader whose route is the Governor -> `deny`; lead / accelerate with our own route the Governor
+    map `bkrt`: deny on a leader whose route is the Governor -> `deny`; deny on a CHOAM-route leader while our own CHOAM
+    share is under CN_DIL_OWN and our route is not CHOAM -> `dilute` (the CHOAMDilution vote); lead / accelerate with our own route the Governor
     -> `hold` (we sit on the charter) or `pursue` (eligible, not yet governor). Publishes CN_OBJ / CN_RESERVE (absent when
     none), a `cnobj` row on a change, and while `pursue` and the charter is not the next council's one investment click per
     pass (`LandsraadManager.investOnCharter`, the call a human's click makes; the engine refuses it in a council, near the
@@ -118,8 +119,23 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     fb.op('JEq', a=tg, b=x, offset=clear)
     lrt = fb.reg(string)
     _mstr(fb, b, bkrt, tg, lrt, clear)
-    _ne(fb, b, lrt, 'gov', clear)
+    _ne(fb, b, lrt, 'gov', 'cnodc')
     fb.op('Mov', dst=obj, src=fb.string('deny'))
+    fb.op('JAlways', offset=setd)
+    # a CHOAM leader: the CHOAMDilution resolution takes 20% of every player's own shares (REVERSING "CHOAM market"), so
+    # only a faction with a small stake that is not on the CHOAM route itself votes it (objective `dilute`)
+    fb.label('cnodc')
+    _ne(fb, b, lrt, 'choam', clear)
+    _ne(fb, b, xr, 'choam', 'cnodk')
+    fb.op('JAlways', offset=clear)
+    fb.label('cnodk')
+    dst_ = _state(fb, b, cx)
+    fb.op('JNull', reg=dst_, offset=clear)
+    dmk = b.field(dst_, 'choamMarket')
+    fb.op('JNull', reg=dmk, offset=clear)
+    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', dmk, x), b=_ratio(fb, b, CN_DIL_OWN),
+          offset=clear)
+    fb.op('Mov', dst=obj, src=fb.string('dilute'))
     fb.op('JAlways', offset=setd)
     fb.label(own)
     _ne(fb, b, xr, 'gov', clear)
@@ -575,7 +591,7 @@ def build_council_vote(cx, helpers, new_ids):
     ballot first, then a faction with a council objective (map CN_OBJ, written by the estimate pass) puts every usable vote
     on one choice through `Politics.setVotes`, the call vanilla's own placeVotes makes (it checks the ballot against
     `getFactionVotesLeft`; `closeVotes` pays the Influence). deny: LossOfRights yes while another faction governs, else the
-    Governor charter's `no` choice (or our own candidacy); hold: LossOfRights no; pursue: our own candidacy on the Governor
+    Governor charter's `no` choice (or our own candidacy); dilute: CHOAMDilution yes; hold: LossOfRights no; pursue: our own candidacy on the Governor
     charter. The votes vanilla spread over the other resolutions are zeroed first (only where above the free votes), else
     the ballot would have no room. No resolution or choice of the objective on the agenda: vanilla's ballot stands.
     Row `cnact` act vote."""
@@ -606,8 +622,8 @@ def build_council_vote(cx, helpers, new_ids):
     np_ = b.field(arr, 'length')
     # the agenda's two resolutions of interest
     crt = cx.t('logic.state.CouncilResolution')
-    lor, gv, tr, r = (fb.reg(crt) for _ in range(4))
-    for reg in (lor, gv, tr):
+    lor, gv, tr, r, dil = (fb.reg(crt) for _ in range(5))
+    for reg in (lor, gv, tr, dil):
         fb.op('Null', dst=reg)
     j = fb.reg(i32)
     fb.op('Mov', dst=j, src=zi)
@@ -621,6 +637,10 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=lor, src=r)
     fb.op('JAlways', offset='cv_f')
     fb.label('cv_nl')
+    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('CHOAMDilution'))), b=zi, offset='cv_nd')
+    fb.op('Mov', dst=dil, src=r)
+    fb.op('JAlways', offset='cv_f')
+    fb.label('cv_nd')
     fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(gk)), b=zi, offset='cv_f')
     fb.op('Mov', dst=gv, src=r)
     fb.op('JAlways', offset='cv_f')
@@ -628,6 +648,12 @@ def build_council_vote(cx, helpers, new_ids):
     # the target resolution and choice by objective
     ch = _nul(fb, cx.t('EResolutionChoice'))
     fkd = fb.dyn(b.cast(fb.get(fac, 'kind'), 'String'))
+    _ne(fb, b, obj, 'dilute', 'cv_deny')
+    fb.op('JNull', reg=dil, offset='cv_end')
+    fb.op('Mov', dst=tr, src=dil)
+    _pick_choice(fb, b, cx, tr, 'yes', fkd, ch)
+    fb.op('JAlways', offset='cv_go')
+    fb.label('cv_deny')
     _ne(fb, b, obj, 'deny', 'cv_hold')
     fb.op('JNull', reg=lor, offset='cv_dgv')
     fb.op('JNull', reg=gov, offset='cv_dgv')

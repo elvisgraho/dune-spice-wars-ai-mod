@@ -126,6 +126,25 @@ class LiveCheck(unittest.TestCase):
         for word in ('dlead 4 act', 'refused 3', 'allowed (own deficit) 1', 'refused sends repeat: 3'):
             self.assertIn(word, out)
 
+    def test_plan_consistency_line(self):
+        tgt = lambda o: {'id': 1, 'k': 'Village', 'o': o}
+        ev = [{'e': 'dtrt', 'f': 'Atreides', 'to': 'Fremen', 'k': 'ImproveRelations', 'g': 100.0},
+              {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'confirm', 'r': 1, 'ot': 5.0, 'stre': ['ImproveRelations'], 'g': 100.0},
+              {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'cancel', 'ot': 5.0, 'g': 101.0},
+              {'e': 'pdec', 'f': 'Atreides', 'to': 'Fremen', 'act': 'war', 'g': 150.0},
+              {'e': 'pdec', 'f': 'Fremen', 'to': 'Atreides', 'act': 'truce', 'g': 150.0},
+              {'e': 'dtend', 'f': 'Atreides', 'to': 'Fremen', 'k': 'ImproveRelations', 'g': 150.0},
+              {'e': 'dwar', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'st0': 'Peace', 'g': 150.0},
+              {'e': 'order', 'oid': 1, 'f': 'Atreides', 'tgt': tgt('Fremen'), 'act': 'ArmySiege', 'g': 90.0},
+              {'e': 'order', 'oid': 2, 'f': 'Atreides', 'tgt': tgt('Fremen'), 'act': 'ArmySiege', 'g': 120.0},
+              {'e': 'stop', 'oid': 1, 'g': 400.0},
+              {'e': 'strike', 'act': 'start', 'a': {'o': 'Atreides'}, 'en': {'o': 'Fremen'}, 'g': 130.0}]
+        out = '\n'.join(scorecard.livecheck(ev))
+        for word in ('double response 2 (offer answered twice 1, pair acted twice in a pass 1)', 'contradictory declaration 1 (after an offer sent/accepted 1, on a partner 1)',
+                     'stale offensive command 3 (order kept after peace 1, issued under peace 1, strike under peace 1)'):
+            self.assertIn(word, out)
+        self.assertNotIn('plan consistency', '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}])))
+
     def test_default_report_carries_the_section(self):
         events = aireport.parse_lines(LINES.splitlines())
         text = logfeedback.format_feedback(logfeedback.analyze(events))

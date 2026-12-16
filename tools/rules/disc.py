@@ -5,6 +5,50 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 
 
+def _slot_test(fb, b, cx, u, tgt, noslot):
+    """Sets `noslot` when vanilla's own slot search for a trip of army `u` to `tgt` comes up empty: the point on the army's
+    side of the event at radius + 5 (AIOrders.getPosNextToTarget), then AIOrders.findPositions(pos, null, n, 0, null)
+    with n = the order's armies (fillMoveSteps; an empty first slot ends the order at once with InvalidMoveSlots).
+    An order has `u` only (the gate looks at the first army), n = 1. Fails open (noslot stays false) on a null result."""
+    fp = cx.fn('logic.ai.AIOrders.findPositions')
+    fpa = [a.value for a in cx.code.types[fp.type.value].definition.args]  # this, around, radius, count, flags, margin
+    f64 = cx.t('f64')
+    zero = b.const('f64', 0)
+    dx, dy, dd, k, rad, px, py = (fb.reg(f64) for _ in range(7))
+    fb.op('Sub', dst=dx, a=b.field(tgt, 'posx'), b=b.field(u, 'posx'))
+    fb.op('Sub', dst=dy, a=b.field(tgt, 'posy'), b=b.field(u, 'posy'))
+    fb.op('Mul', dst=dd, a=dx, b=dx)
+    fb.op('Mul', dst=k, a=dy, b=dy)
+    fb.op('Add', dst=dd, a=dd, b=k)
+    fb.op('Mov', dst=k, src=zero)
+    fb.op('JSLte', a=dd, b=b.const('f64', 1), offset='sl_k')  # same spot: vanilla's dir is 0, the point is the event's
+    fb.op('Mov', dst=dd, src=b.call('hxd.$Math.sqrt', dd))
+    fb.op('Add', dst=rad, a=b.call('ent.Entity.get_radius', tgt), b=b.const('f64', 5))
+    fb.op('SDiv', dst=k, a=rad, b=dd)
+    fb.label('sl_k')
+    fb.op('Mul', dst=px, a=dx, b=k)
+    fb.op('Sub', dst=px, a=b.field(tgt, 'posx'), b=px)
+    fb.op('Mul', dst=py, a=dy, b=k)
+    fb.op('Sub', dst=py, a=b.field(tgt, 'posy'), b=py)
+    pt = fb.reg(fpa[1])
+    fb.op('New', dst=pt)
+    names = [f.name.resolve(cx.code) for f in cx.code.types[fpa[1]].definition.fields]
+    fb.op('SetField', obj=pt, field=names.index('x'), src=px)
+    fb.op('SetField', obj=pt, field=names.index('y'), src=py)
+    nref, nmargin = fb.reg(fpa[2]), fb.reg(fpa[5])
+    fb.op('Null', dst=nref)
+    fb.op('Null', dst=nmargin)
+    slots = fb.reg(cx.code.types[fp.type.value].definition.ret.value)
+    fb.op('CallN', dst=slots, fun=fp.findex.value, args=[0, pt, nref, b.const('i32', 1), b.const('i32', 0), nmargin])
+    fb.op('JNull', reg=slots, offset='sl_end')
+    fb.op('JSLte', a=b.field(slots, 'length'), b=b.const('i32', 0), offset='sl_no')
+    first = b.call('hl.types.ArrayObj.getDyn', slots, b.const('i32', 0))
+    fb.op('JNotNull', reg=first, offset='sl_end')
+    fb.label('sl_no')
+    fb.op('Bool', dst=noslot, value=True)
+    fb.label('sl_end')
+
+
 def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     """Discovery gate on the single addOrder call in AIController.checkWorldEvents. Vanilla sends its nearest idle
     army, alone, to a world event (ruins, black market, ...) up to one zone into anyone's land, with no threat check:
@@ -16,9 +60,16 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     Also refused when the round trip doesn't fit the army's supply budget (aimod_supok(army, 2 x aimod_land(event))):
     vanilla picks events anywhere; Smugglers sent lone armies 1000-1160 from their land (CrashedShuttle, Hiereg,
     CrashedShip) every 1-2 min, each turned back by supply in Fremen land (log `dl` = the event's distance to our land).
+    And when the supply left on arrival (supply - SUP_U x dl, as a share of max) is under DISC_SUPPLY_FLOOR: vanilla's
+    Discovery termination cancels at that share whatever else holds. Refusal rows carry `sr` (supply share now, x100) and `ar`
+    (on arrival, 0 before the check); each launch the gate lets through logs `disc` act=launch (tgt, army, sr).
     Refusal = no order (the result is unused; vanilla still stamps lastResolvedWorldEventTime and retries later).
+    Also refused when vanilla's slot search beside the event finds nothing (`_slot_test`: such an order is cancelled in
+    Waiting with InvalidMoveSlots inside the addOrder call; the relic east of its army did that every DISC_RELAUNCH s):
+    logs `disc` act=noslot (tgt, army; once per 30 s per event), no dlaunch stamp. DISC_RELAUNCH stays for the trips
+    that end at once for other reasons (vanilla's Discovery termination cancels at supply < 50% of max).
     Logs `disc` (refusals only). Original call otherwise or on any error."""
-    add = cx.fn('logic.ai.AIOrders.addOrder')
+    add =cx.fn('logic.ai.AIOrders.addOrder')
     orig = helpers.get('addOrder', add.findex.value)  # the logging wrapper when installed (same signature)
     ft = cx.code.types[add.type.value].definition
     args = [a.value for a in ft.args]
@@ -27,8 +78,17 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     res = fb.reg(ft.ret.value)
     blocked = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=blocked, value=False)
-    h, m, tf, dl = (fb.reg(cx.t('f64')) for _ in range(4))
+    noslot = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=noslot, value=False)
+    h, m, tf, dl, sr, ar = (fb.reg(cx.t('f64')) for _ in range(6))
     fb.op('Mov', dst=dl, src=b.const('f64', 0))
+    fb.op('Mov', dst=tf, src=b.const('f64', 0))  # logged on every refusal, set by the threat check only
+    fb.op('Mov', dst=h, src=b.const('f64', 0))
+    fb.op('Mov', dst=m, src=b.const('f64', 0))
+    fb.op('Mov', dst=sr, src=b.const('f64', 0))  # the army's supply share / its share on arrival: logged on every row
+    fb.op('Mov', dst=ar, src=b.const('f64', 0))
+    uu = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=uu)  # the army, once read (the launch row below)
     tgt = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=tgt, src=4)  # set on every path (bcheck unassigned: the dlaunch write below reads it)
     guard = fb.try_()
@@ -39,6 +99,7 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     fb.op('Mov', dst=tgt, src=4)
     fb.op('JSLte', a=b.field(3, 'length'), b=b.const('i32', 0), offset='done')
     u = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, b.const('i32', 0)), 'ent.Unit', 'done')
+    fb.op('Mov', dst=uu, src=u)
     fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=tgt, arg2=b.const('f64', LOCAL))
     fb.op('Mov', dst=m, src=b.const('f64', 0))
     # given up recently (hostiles came): refused, logged with M 0
@@ -66,11 +127,26 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     fb.op('Add', dst=m0, a=dl, b=dl)
     sok = fb.reg(cx.t('bool'))
     fb.op('Call3', dst=sok, fun=supok, arg0=ua, arg1=m0, arg2=b.const('f64', 1))
-    fb.op('JTrue', cond=sok, offset='dsup')
+    fb.op('JTrue', cond=sok, offset='sfloor')
+    fb.op('Bool', dst=blocked, value=True)
+    fb.op('JAlways', offset='done')
+    # vanilla's Discovery termination cancels at supply < DISC_SUPPLY_FLOOR x max: the share left on arrival (the supply
+    # drains SUP_U per unit off our zones, `dl` out) must stay above it
+    fb.label('sfloor')
+    ms = b.call('ent.Army.get_maxSupply', ua)
+    fb.op('JSLte', a=ms, b=b.const('f64', 0), offset='dsup')
+    sup = b.call('ent.Army.get_supply', ua)
+    fb.op('SDiv', dst=sr, a=sup, b=ms)
+    fb.op('Mul', dst=ar, a=dl, b=_ratio(fb, b, SUP_U))
+    fb.op('Sub', dst=ar, a=sup, b=ar)
+    fb.op('SDiv', dst=ar, a=ar, b=ms)
+    fb.op('JSGte', a=ar, b=_ratio(fb, b, DISC_SUPPLY_FLOOR), offset='dsup')
     fb.op('Bool', dst=blocked, value=True)
     fb.op('JAlways', offset='done')
     fb.label('dsup')
     fb.op('Mov', dst=dl, src=b.const('f64', 0))  # logged dl > 0 only for a FAR refusal
+    _slot_test(fb, b, cx, u, tgt, noslot)
+    fb.op('JTrue', cond=noslot, offset='done')
     fb.op('JSLte', a=h, b=b.const('f64', 0), offset='done')
     fb.op('Call1', dst=m, fun=pw, arg0=u)
     fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', tgt))
@@ -81,10 +157,14 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     fb.op('Bool', dst=blocked, value=True)
     fb.label('done')
     fb.end_try(guard)
+    fb.op('JTrue', cond=noslot, offset='noslot')
     fb.op('JTrue', cond=blocked, offset='block')
     g3 = fb.try_()
     fb.op('JNull', reg=4, offset='nodl')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'dlaunch'), fb.dyn(tgt), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    fb.op('JNull', reg=uu, offset='nodl')
+    _log_ev(fb, b, cx, helpers, 'disc', [('f', fb.get(b.field(b.field(0, 'controller'), 'owner'), 'kind')),
+                                         ('act', 'launch'), ('tgt', tgt), ('army', uu), ('sr%', sr)])
     fb.label('nodl')
     fb.end_try(g3)
     fb.op('CallN', dst=res, fun=orig, args=list(range(len(args))))
@@ -92,13 +172,22 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     fb.label('block')
     guard2 = fb.try_()
     owner = b.field(b.field(0, 'controller'), 'owner')
-    ue = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=ue, src=u)
+    ue = uu  # the army read above (null on a path before it)
     _throttle(fb, b, cx, 'discx', tgt, 30, 'dnolog')  # re-asked every 1-2 s for the same event: once per 30 s
     _log_ev(fb, b, cx, helpers, 'disc', [('f', fb.get(owner, 'kind')), ('tgt', tgt), ('army', ue), ('H', h),
-                                         ('M', m), ('tf%', tf), ('dl', dl)])
+                                         ('M', m), ('tf%', tf), ('dl', dl), ('sr%', sr), ('ar%', ar)])
     fb.label('dnolog')
     fb.end_try(guard2)
+    fb.op('Null', dst=res)
+    fb.op('Ret', ret=res)
+    fb.label('noslot')  # no free slot beside the event on the army's side: vanilla's fillMoveSteps would cancel it in Waiting
+    guard4 = fb.try_()
+    owner4 = b.field(b.field(0, 'controller'), 'owner')
+    ue = uu
+    _throttle(fb, b, cx, 'discns', tgt, 30, 'nsnolog')  # re-asked every 1-2 s: logged once per 30 s per event
+    _log_ev(fb, b, cx, helpers, 'disc', [('f', fb.get(owner4, 'kind')), ('act', 'noslot'), ('tgt', tgt), ('army', ue)])
+    fb.label('nsnolog')
+    fb.end_try(guard4)
     fb.op('Null', dst=res)
     fb.op('Ret', ret=res)
     w = fb.build()

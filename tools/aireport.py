@@ -35,6 +35,8 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   bunker: k, tgt, was, mb (Annex redirected from `was` to the village tgt next to our main base mb)
   disc  : tgt, army, H, M, tf (world-event Discovery trip refused: the lone army's power M < ENTER x at-war threat H
           around the event / terrain tf x100)
+          refusals also carry sr / ar (x100: army supply share now / on arrival; ar under 50 = vanilla's supply floor); act=launch:
+          tgt, army, sr (a launch the gate let through); act=noslot: tgt, army (refused: vanilla's slot search beside the event is empty, the order would die in Waiting)
   strand: a, s, d, ok (idle army on hostile land sent home: Patrol Move to our structure s, d = its distance)
   tension: f, v, w, T (x100), d (hottest contact pair per faction every 30 s, rules/tension.py)
   hride / rride: f, a (hunt / raid army in transit: the order isn't re-judged, at most RIDE_MAX s)

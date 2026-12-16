@@ -293,6 +293,37 @@ class EmittedSectionsRun(unittest.TestCase):
             p.handlers = {hostile: lambda a: True}
             self.reaches(p, 0, {'end', 'rhsd'})  # rhsd: _nearest_home's scan done, the army is about to be sent home
 
+    def test_discovery_gate_slot_test_runs(self):
+        p = self.p
+        fac = Obj(kind='Smugglers')
+        by_name = {n: f for f, n in p.names.items()}
+        for slots, stop in (([], 'nsnolog'), ([Obj(x=1.0, y=1.0)], 'nodl')):  # no slot beside the event: refused, logged
+            p.setup('build_discovery')
+            frame = p.frame
+            game = frame['cx'].global_of('$Game')
+            p.regs.update({0: Obj(controller=Obj(owner=fac)), 3: [Obj(posx=100.0, posy=0.0)],
+                           4: Obj(posx=0.0, posy=0.0)})
+            p.maps[game] = Obj(inst=Obj(state=Obj(time=100.0)))
+            p.logs = []
+            p.handlers = {frame['threat']: lambda *a: 0.0, frame['land']: lambda *a: 0.0, frame['supok']: lambda *a: True,
+                          by_name['ent.Entity.get_radius']: lambda e: 10.0,
+                          by_name['logic.ai.AIOrders.findPositions']: lambda *a: slots,
+                          by_name['ent.Army.get_maxSupply']: lambda a: 100.0, by_name['ent.Army.get_supply']: lambda a: 100.0}
+            self.reaches(p, 0, {stop})
+            self.assertEqual([r.get('act') for r in p.logs if r.get('e') == 'disc'],
+                             ['noslot'] if not slots else ['launch'])
+        # supply floor: 30 of 100 with the event 100 from our land (drain SUP_U x 100) is under it on arrival: refused, logged
+        p.setup('build_discovery')
+        frame = p.frame
+        p.regs.update({0: Obj(controller=Obj(owner=fac)), 3: [Obj(posx=100.0, posy=0.0)], 4: Obj(posx=0.0, posy=0.0)})
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.logs = []
+        p.handlers = {frame['threat']: lambda *a: 0.0, frame['land']: lambda *a: 100.0, frame['supok']: lambda *a: True,
+                      by_name['ent.Army.get_maxSupply']: lambda a: 100.0, by_name['ent.Army.get_supply']: lambda a: 30.0}
+        self.reaches(p, 0, {'dnolog'})
+        row = [r for r in p.logs if r.get('e') == 'disc'][0]
+        self.assertEqual((row.get('sr'), row.get('ar') < 50), (30, True))  # x100 ints, keys without the %
+
     def test_micro_hold_runs(self):
         p = self.p.setup('_our_hold')
         frame = p.frame
@@ -377,6 +408,32 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 0, {'end'})
         self.assertEqual(p.maps[ids['vobj']][us], 'none')
         self.assertEqual(p.maps[ids['bkv']][us], 0)
+
+    def _deny_case(self, route, limit=None, cnobj=None):
+        """The decision pass against a leader on `route` whose finish a kill cannot beat: (response, gap, fallback, need)."""
+        p = self.p
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.logs = []
+        p, us, lead, state, ids = self._victory_world('build_victory_tick')
+        p.maps[ids['bkl']][state] = lead
+        for m, v in (('bke', 10.0), ('bkd', 9.0), ('bkrt', route)):
+            p.maps[ids[m]][lead] = v
+        p.maps[ids['bke']][us], p.maps[ids['bkrt']][us] = 40.0, 'heg'
+        if limit is not None:
+            p.maps[ids['chlim']][lead] = limit
+        if cnobj is not None:
+            p.maps[ids['cnobj']][us] = cnobj
+        self.reaches(p, 0, {'end'})
+        row = [r for r in p.logs if r.get('e') == 'vplan'][-1]
+        return p.maps[ids['vobj']][us], row['gap'], row['fb'], row['need'], p.maps[ids['bkv']][us]
+
+    def test_victory_deny_gap_follows_the_counter(self):
+        # a Governor leader: deny, the gap is named until the council holds a deny objective
+        self.assertEqual(self._deny_case('gov'), ('deny', 'vote', 'none', 'vote', 0))
+        self.assertEqual(self._deny_case('gov', cnobj='deny'), ('deny', '-', 'none', 'vote', 0))
+        # a CHOAM leader limited by Solari: the war on its villages (level 1, no deny fallback); another limit: deny, gap = limit
+        self.assertEqual(self._deny_case('choam', 'money'), ('disrupt', '-', 'none', 'villages', 1))
+        self.assertEqual(self._deny_case('choam', 'pool'), ('deny', 'pool', 'none', 'market', 0))
 
     def test_bkill_proposals_run(self):
         p, us, lead, state, ids = self._victory_world('build_bkill_propose', level=1)
@@ -1121,6 +1178,55 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(sets, [('Other', (1, True), 0), ('LossOfRights', (1, True), 80)])  # room first, then the ballot
         self.assertEqual([(r['act'], r['r'], r['n'], r['want'], r['res']) for r in rows],
                          [('vote', 'LossOfRights', 80, 80, 1)])
+
+    def test_council_vote_dilute_votes_choam_dilution_yes(self):
+        sets, rows, _ = self._council_ballot('dilute', ['Other', 'LossOfRights', 'CHOAMDilution'],
+                                             [[(1, True)], [(1, False), (1, True)], [(1, False), (1, True)]])
+        self.assertEqual(sets, [('Other', (1, True), 0), ('CHOAMDilution', (1, True), 80)])  # room first, then the ballot
+        self.assertEqual([(r['act'], r['r'], r['obj']) for r in rows], [('vote', 'CHOAMDilution', 'dilute')])
+        self.p.logs = []  # the probe keeps the first case's rows
+        sets, rows, _ = self._council_ballot('dilute', ['Other'], [[(1, True)]])  # not on the agenda: vanilla's ballot
+        self.assertEqual((sets, rows), ([], []))
+
+    def _dilute_objective(self, ratio, own_route):
+        """The estimate pass for a faction whose response is deny on a leader on the CHOAM route while its own share is
+        `ratio`: its objective."""
+        p = self.p
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.logs = []
+        frame = p.frames['build_council_tick']
+        us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
+        rival = Obj(kind='Harkonnen', mainBase=Obj())
+        state = Obj(time=100.0, factions=Arr([us, rival]), resolutions=Obj(), choamMarket=Obj(),
+                    landsraad=Obj(data=Obj(choosenCharter=None)))
+        by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor', 'Game.get_gameType': lambda g: 'Default',
+                   'logic.state.ResolutionManager.getAvailableCharters': lambda rm: Arr([Obj(id='DuneGovernor')]),
+                   'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: None,
+                   'logic.state.ResolutionManager.getGovernorRemainingTime': lambda rm: 600.0,
+                   'logic.state.ResolutionManager.isEligible': lambda rm, f, row: True,
+                   'logic.state.LandsraadManager.isInCouncil': lambda lm: False,
+                   'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0,
+                   'logic.state.LandsraadManager.getCharterPriority': lambda lm, k: 20,
+                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
+                   'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: ratio,
+                   'ent.Faction.getResource': lambda f, i: 100.0,
+                   'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.maps[p.map_ids['vobj']][us] = 'deny'
+        p.maps[p.map_ids['vtgt']][us] = rival
+        p.maps[p.map_ids['bkrt']][us] = own_route
+        p.maps[p.map_ids['bkrt']][rival] = 'choam'
+        p.setup('build_council_tick')
+        p.regs.update({0: Obj(), 1: 1.0})
+        self.reaches(p, 0, {'end'})
+        return p.maps[p.map_ids['cnobj']].get(us)
+
+    def test_council_dilute_objective_needs_a_small_own_stake(self):
+        self.assertEqual(self._dilute_objective(0.10, 'heg'), 'dilute')
+        self.assertIsNone(self._dilute_objective(0.40, 'heg'))  # the 20% cut would cost us more than it is worth
+        self.assertIsNone(self._dilute_objective(0.10, 'choam'))  # we race the CHOAM route ourselves
 
     def test_council_vote_pursue_votes_our_candidacy_and_hold_votes_no(self):
         sets, rows, us = self._council_ballot('pursue', ['DuneGovernor'], [lambda f: [(1, False), (0, f)]], pv=0)

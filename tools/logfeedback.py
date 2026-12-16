@@ -369,11 +369,13 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
             operation_failures[(fac, e.get('op'), e.get('r'))].append(e)
         order_key = (fac, str(e.get('type', '')).split('(')[0], target_key(e.get('tgt')), e.get('sa'))
         if kind == 'stop' and e.get('why') == 'Cancel':
-            latest_stop[order_key] = at
+            latest_stop[order_key] = (at, e.get('oid'))
             if e.get('ph') == 1:
                 waiting[order_key].append(e)
         elif kind == 'order' and order_key in latest_stop:
-            if 0 <= at - latest_stop.pop(order_key) <= 2:
+            stopped_at, stopped_oid = latest_stop.pop(order_key)
+            # the same oid is the addOrder call's own row (logged after the call returned), not a new order
+            if 0 <= at - stopped_at <= 2 and not (number(stopped_oid) and e.get('oid') == stopped_oid):
                 fast[order_key].append(e)
     for key, rows in waiting.items():
         if len(rows) >= 20:

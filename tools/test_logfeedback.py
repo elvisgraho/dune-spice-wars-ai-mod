@@ -94,6 +94,19 @@ class LogReadingTests(unittest.TestCase):
                   event('end', 11, oid=2, type='Military', why='Success')]
         self.assertEqual(logfeedback.analyze(events)['factions'][0]['end_Success'], 2)
 
+    def test_an_order_row_with_the_stopped_oid_is_no_reissue(self):
+        tgt = {'id': 5, 'k': 'Relic'}
+
+        def run(reissue_oid):
+            events = []
+            for i in range(10):  # cancelled in Waiting inside addOrder: the wrapper then logs that same order
+                events += [event('stop', 10 * i, oid=100 + i, type='Discovery', tgt=tgt, why='Cancel', ph=1, n=1),
+                           event('order', 10 * i, oid=reissue_oid(i), type='Discovery', tgt=tgt, n=1)]
+            return [f['kind'] for f in logfeedback.analyze(events)['findings']]
+
+        self.assertNotIn('order_churn', run(lambda i: 100 + i))
+        self.assertIn('order_churn', run(lambda i: 500 + i))
+
     def test_a_faction_filter_does_not_hide_unparsable_rows(self):
         events = [event('snap'), {'e': 'unparsed', '_parse': 'failed', '_line': 9}]
         report = logfeedback.analyze(events, faction='Fremen')

@@ -632,6 +632,7 @@ DISC_HORIZON = 40  # s: a running Discovery trip counts hostile movers that can 
                    # launch HORIZON): the lone army leaves while it still has a lead (Harkonnen H_Soldier at a relic saw
                    # 8 Smugglers armies walk 290 units at it for ~40 s and only left in contact, 1v8)
 DISC_RETRY = 60    # s: a world event whose Discovery trip we gave up isn't sent to again this soon (no launch/abort loop)
+DISC_SUPPLY_FLOOR = 0.5  # vanilla's Discovery termination (checkOrderTerminations, literal in f41156): any army under this share of its max supply cancels the order
 RAID_KEEP = 3      # raid never hits the top this many Annex choices (vanilla's scores), affordable or not: the next
                    # annexes; the rest of the map is fair game (vanilla's 2-5 + Devastated own pillages left Smugglers idle)
 AKEEP_T = 240      # s: a top-RAID_KEEP Annex choice stays protected this long after the last `annex-keep` scan listed
@@ -886,7 +887,10 @@ CN_LIMIT = 'cnlim'    # map: faction -> String: "hold" (sitting governor, exact)
                       # / "charter" (eligible, the Governor charter is not yet the next council's) / "inel" / "off"
 # council steering (rules/council.py: the objective, the Influence reserve, charter investment, the ballot)
 CN_OBJ = 'cnobj'      # map: faction -> String objective: "deny" (our response is deny on a Governor-route leader) / "hold" (we
-                      # lead on the Governor route and sit on it) / "pursue" (we lead on it, are eligible, not yet governor); absent: none
+                      # lead on the Governor route and sit on it) / "pursue" (we lead on it, are eligible, not yet governor) /
+                      # "dilute" (our response is deny on a CHOAM-route leader and our own stake is under CN_DIL_OWN); absent: none
+CN_DIL_OWN = 0.25     # our CHOAM share ratio under which we vote CHOAMDilution yes (it takes 20% of every player's own shares: a faction
+                      # at its 30% stake line would fall under it); a tuning guess, judged live
 CN_RESERVE = 'cnres'  # map: faction -> f64 Influence the objective needs by the next council (absent / 0: none); every other Influence
                       # spender keeps its stock above it (council.inf_reserve is the reader)
 CN_INV_COST = 10      # Landsraad_CharterInvestmentCost: Influence a charter investment click costs (attributes 833 / 834 may change it)

@@ -6,7 +6,8 @@ reason and the actions it still needs. Nothing else sets a level: the military l
 common._bk_target) is the projection of the response, written here and only here:
 
     intervene -> 2 (assault: the base kill that finishes before the leader's win; rules/bkcamp)
-    disrupt   -> 1 (war on the leader, its villages are the targets; hegemony leader whose win a kill cannot beat)
+    disrupt   -> 1 (war on the leader, its villages are the targets; a hegemony leader whose win a kill cannot beat, or a
+                    CHOAM leader whose finish is limited by Solari (`chlim` money): devastated villages cut its income)
     accelerate, lead, deny, none -> 0
 
 What it reads (rules/bkill.py, shared per State): the consensus leader (map `bkl`), every faction's padded ETA for ratios
@@ -22,9 +23,11 @@ The response, from the leader's ETA `el` and ours `es` (padded days, the ratio) 
 - intervene   the base kill ends before the leader's real finish (below), level 2.
 - disrupt     the kill cannot finish in time and the leader wins by hegemony: cut its economy (pillage / liberate its
               villages: a village is 600 / 1000 hegemony, a special +1000, GENERAL sources), level 1.
-- deny        the same for CHOAM / governor: the counter is the market (no rule implements it) or the Governor charter
-              vote (rules/council.py "Council steering" votes it from this response). The label alone changes nothing here:
-              level 0, no war; the row says `gap` (market / vote) so a missing counter is visible instead of looking handled.
+- deny        the same for a governor leader (the counter is the council ballot: rules/council.py "Council steering" votes
+              it from this response, and a CHOAM leader's CHOAMDilution too) and for a CHOAM leader whose finish is not
+              limited by money (pool / cd: buying cannot dilute it, no rule counters it). Level 0, no war. The row's `gap` is
+              `-` while council.py holds a deny objective (map `cnobj`), `vote` when it does not, the CHOAM limit otherwise,
+              so a missing counter is visible instead of looking handled.
 - none        no leader.
 The days a kill needs depend on the campaign's state (`need`, row field `kd`; lr = the leader's main base life ratio):
 The kill days `raw` = the damage days left + assembly: damage days = (lr + VP_EXTRA per further active main base of the leader,
@@ -132,8 +135,9 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=need, src=_ratio(fb, b, (VP_FULL_D + VP_ASM_D) * VP_SAFE))
     raw, dd, xs, ob = (fb.reg(cx.t('f64')) for _ in range(4))  # the kill days (raw: before the factors), their damage part, scratch
     fb.op('Mov', dst=raw, src=b.const('f64', 0))
-    resp, rl, rs, rj, mode, nd, fbk, gap = (fb.reg(cx.t('String')) for _ in range(8))
-    for r_, s_ in ((resp, 'none'), (rl, 'none'), (rs, 'none'), (rj, '-'), (mode, '-'), (nd, '-'), (fbk, '-'), (gap, '-')):
+    resp, rl, rs, rj, mode, nd, fbk, gap, cl = (fb.reg(cx.t('String')) for _ in range(9))
+    for r_, s_ in ((resp, 'none'), (rl, 'none'), (rs, 'none'), (rj, '-'), (mode, '-'), (nd, '-'), (fbk, '-'), (gap, '-'),
+                   (cl, '-')):
         fb.op('Mov', dst=r_, src=fb.string(s_))
     imm = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=imm, src=b.const('i32', 0))
@@ -254,7 +258,16 @@ def build_victory_tick(cx, helpers):
     fb.op('JAlways', offset='v_set')
     fb.label('v_rej')
     fb.op('Mov', dst=rj, src=fb.string('kill'))
-    _ne(fb, b, rl, 'heg', 'v_deny')
+    _ne(fb, b, rl, 'heg', 'v_nhg')
+    fb.op('Mov', dst=resp, src=fb.string('disrupt'))
+    fb.op('JAlways', offset='v_set')
+    fb.label('v_nhg')
+    # a CHOAM leader whose finish is limited by Solari: the war on its villages (devastated: -50% production) is the one
+    # counter that acts on that limit (a buy cannot dilute it; shares do not move with a war). Another limit: deny.
+    _ne(fb, b, rl, 'choam', 'v_deny')
+    _map_str(fb, b, _global_map(fb, b, cx, CH_LIMIT), cur, cl, 'v_cl')
+    fb.label('v_cl')
+    _ne(fb, b, cl, 'money', 'v_deny')
     fb.op('Mov', dst=resp, src=fb.string('disrupt'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_deny')
@@ -281,13 +294,26 @@ def build_victory_tick(cx, helpers):
     _ne(fb, b, rl, 'heg', skip)
     fb.op('Mov', dst=fbk, src=fb.string('disrupt'))
     fb.label(skip)
-    # a denial's counter (the market for CHOAM, the charter vote for the governor) is not implemented: the gap is named
+    skip = _uid('vwh')  # a CHOAM leader's disrupt has no deny fallback: nothing else acts on its Solari
+    _ne(fb, b, resp, 'disrupt', skip)
+    _ne(fb, b, rl, 'choam', skip)
+    fb.op('Mov', dst=fbk, src=fb.string('none'))
+    fb.label(skip)
+    # a denial's gap: the Governor's counter is council.py's ballot (gap '-' while map `cnobj` says deny, else `vote`); a
+    # CHOAM leader's finish not limited by money has no counter (buying cannot dilute it): the gap is its limit (pool / cd)
     skip = _uid('vwh')
     _ne(fb, b, resp, 'deny', skip)
     _ne(fb, b, rl, 'choam', 'v_gv')
     fb.op('Mov', dst=nd, src=fb.string('market'))
+    fb.op('Mov', dst=gap, src=fb.string('market'))
+    _map_str(fb, b, _global_map(fb, b, cx, CH_LIMIT), cur, gap, skip)
+    fb.op('JAlways', offset=skip)
     fb.label('v_gv')
     fb.op('Mov', dst=gap, src=nd)
+    cov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CN_OBJ), fb.dyn(fac))
+    fb.op('JNull', reg=cov, offset=skip)
+    _ne(fb, b, b.cast(cov, 'String'), 'deny', skip)
+    fb.op('Mov', dst=gap, src=fb.string('-'))
     fb.label(skip)
     # ---- persist: the response always, the target and the review when something changed
     fb.op('Mov', dst=q, src=_ratio(fb, b, 0))

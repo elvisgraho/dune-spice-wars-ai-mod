@@ -1,9 +1,6 @@
 bkcamp.build_bk_campaign  Field (ptr) unassigned on some path | self.fb.op('Field', dst=dst, obj=obj, field=self.cx.field(t, name)) <- fb.op('Mov', dst=apx, src=b.field(sge, 'posx'))
 bkcamp.build_bk_campaign  Field (ptr) unassigned on some path | self.fb.op('Field', dst=dst, obj=obj, field=self.cx.field(t, name)) <- fb.op('Mov', dst=apy, src=b.field(sge, 'posy'))
 bkcamp.build_bk_campaign  JSGt (f6) unassigned on some path | fb.op('JSGt', a=asd, b=b.const('f64', BC_FOOT_NEAR), offset='ap_ft')
-disc.build_discovery  Mov (ptr) unassigned on some path | fb.op('Mov', dst=ue, src=u)
-disc.build_discovery  Mul (f6) unassigned on some path | fb.op('Mul', dst=x, a=r, b=b.const('f64', 100)) <- _log_ev(fb, b, cx, helpers, 'disc', [('f', fb.get(owner, 'kind')), ('tgt', tgt), ('army', ue), ('H', h),
-disc.build_discovery  ToInt (f6) unassigned on some path | self.fb.op('ToInt', dst=dst, src=f) <- b.put(d, k, b.to_int(r)) <- _log_ev(fb, b, cx, helpers, 'disc', [('f', fb.get(owner, 'kind')), ('tgt', tgt), ('army', ue), ('H', h),
 forecast.build_forecast  JSGte (i3) unassigned on some path | fb.op('JSGte', a=i, b=alen, offset=done) <- a = _army_loop(fb, b, arr, b.field(arr, 'length'), j, 'a', 'adone')
 forecast.build_forecast  JSGte (i3) unassigned on some path | fb.op('JSGte', a=i, b=alen, offset=done) <- a2 = _army_loop(fb, b, arr, b.field(arr, 'length'), j, 'g', 'adone')
 hunt.build_hunt  Field (ptr) unassigned on some path | self.fb.op('Field', dst=dst, obj=obj, field=self.cx.field(t, name)) <- sg = b.field(s, 'siege') <- _pillaging(fb, b, cx, v, 'scpil')

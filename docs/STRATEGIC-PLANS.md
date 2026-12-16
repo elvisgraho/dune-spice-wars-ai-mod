@@ -295,8 +295,11 @@ reach (they answer inside `proposeTrade`). Keep instrumentation out of decision 
 
 ### 2. Make one local victory decision and persist its purpose
 
-`victory.py` is the single victory response selector. Add the missing deny counters: the CHOAM market and
-the Governor vote. Until then deny logs `gap market|vote`. A `deny` label alone never triggers war.
+`victory.py` is the single victory response selector. Deny counters (coded, batch 6): the Governor vote (council
+reads `vobj` deny; `gap` follows `cnobj`); a CHOAM leader limited by Solari gets `disrupt` (war on its villages:
+buying cannot dilute it); one limited by the pool or cooldown stays `deny` with `gap pool|cd` and no action;
+`CHOAMDilution` is voted yes (`dilute`) by a faction under 25% own shares and off the CHOAM route. A `deny` label
+alone never triggers war. Open: no CHOAM or Governor leader has appeared in a match yet, so all of it is unjudged.
 
 **Exit check.** In a partly enabled skirmish, judge live the 12/10 example, a close race without a leader
 and an imminent tax. The testbed blocks every victory, so it reads none enabled as all enabled and cannot

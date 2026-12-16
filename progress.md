@@ -15,9 +15,15 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
   was past 30000 in the testbed: no verdict once the finish is reached), and `dans` confirm failed 43 rows = one
   vanilla offer with a no-longer-captured agent re-confirmed each tick (Invalid; now refused at once, `dans refuse
   why confirm`). Live: afocus set/drop single digits per faction; `confirm failed` a few offers, each refused.
-  Smugglers Discovery at BeneGesseritRelic x20: vanilla `fillMoveSteps` finds no slot on the army's side
-  (InvalidMoveSlots inside `addOrder`; the "reissue" is the same oid logged after return). Agent: slot pre-check in
-  the discovery gate, detector fix, and the Smugglers CrashedHarvester ph-3 cancels (cause unknown).
+  Smugglers Discovery at BeneGesseritRelic x20: vanilla `fillMoveSteps` finds no slot (InvalidMoveSlots inside
+  `addOrder`; the "reissue" was the same oid). Coded (batch 6): the gate refuses with `disc act noslot`, and refuses
+  a launch whose arrival supply is under vanilla's 50% Discovery termination (`ar%`); `disc act launch sr%`;
+  logfeedback no longer counts the same oid as a reissue. Live: no Discovery `waiting_cancel`; the Smugglers
+  CrashedHarvester ph-3 cancels (supply < 50% is the only vanilla Cancel that fits, unconfirmed) gone, else compare
+  each cancel with its launch `sr%`.
+- Killplan match on 9d71cb6 never started: D4X.exe crashed 3 s after launch twice (0xc0000005 at +0x13d05, no
+  game.log). The build ran while agents edited victory.py / council.py, so it is not 9d71cb6: rebuild after the
+  batch 6 check before blaming the boot.
 - Match `20261216-222507` (build 6137e0c): Atreides reached 49.4% CHOAM eta 0 d through vanilla buying. Worm: the
   eaten Atreides trooper (Pillage siege, Engage) fled to rock 3 times in 9 s and was back on sand each time with no
   mod row naming the mover; the Engage / Regroup march is skipped inside the flee hold. Coded (batch 5): `wfree`
@@ -35,6 +41,14 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   `State.setDiplomaticStatus`), `dans` act cancel (`TradeManager.cancelTrade`; rpc, agent steal), `sw`/`rw` weights on
   `dsend`/`dans`, `sa`/`ph` back on the `peace` held-siege refuse row. Live: `sw`/`rw` on every offer row, a
   `dans refuse` with no `peace` row mostly sw < rw; `sa` non-null, `ph` 4/5 on held-siege refusals.
+- [ ] Step 4 gate tool (batch 6): `tools/revcompare.py OLD.log NEW.log` (TESTBED "Revision comparison"): per faction
+  and total per game hour, retention / missed / losses / capture tempo / decision overlap. 222507 vs 225407: overlap
+  73%; Atreides focus 64 re-sets/h with 104 `drop late` (the stale `best`, fixed in batch 5); `disc` refusals x3.5.
+  Open: no `afocus done` row and no campaign rows in those logs, so their retention is a proxy.
+- [ ] Step 3 exit check (batch 6): `mod log` line `plan consistency:` counts double responses, contradictory
+  declarations and stale offensive orders. 225407 / 222507: 0 double, 0 stale; 3 / 1 wars on a peace partner
+  (`dtend` and `dwar` st0 Peace in the same second; judge each by its `pdec` why). Open: `bcamp` rows have no
+  target faction; forgone gain is only `pdec` `lost`/`hold`.
 - [ ] Step 8 kill time coded, unchecked (batch 4): `VP_KILL_D` 35 is gone; `kr` = (life ratio + 0.75 per further
   main base) x 527 days (23 hp/s while hit x 11% duty, matches 141526/152618/175800, no base died) + 11 days
   assembly; a running campaign's own pace (after 10 days, maps `vkt0`/`vkl0`) can only shorten it; research reads
@@ -139,6 +153,13 @@ Where death or survival cannot be established, report unknowns.
   original row's `requires`); the campaign (level 2, deadline from the real `bkd`) is the first owner. Live: first
   `rsteer` at level 2 `why pick, pick SupportStructures, req 1`; Atreides `tree`; chain researched after the pick; no
   research stall during `gfx st wait` (research reads no Authority). Next owner: an opportunity request.
+- [ ] Deny counters coded, unchecked (batch 6): CHOAM leader limited by money -> `disrupt` (fb none); pool / cd ->
+  `deny gap pool|cd`; gov `gap -` once `cnobj deny`; `cnobj dilute` (own share < CN_DIL_OWN 0.25, own route not
+  choam) votes `CHOAMDilution` yes (every player loses 20% of its own shares, REVERSING). Needs a match with a CHOAM
+  or Governor leader (none in three matches): scenarios `choamlead` (Smugglers 42% shares, 3000 Solari: others
+  `disrupt lim money`) and `choamlead-cd` (25000 Solari: `deny gap cd|pool`, no war); both drop the L macro's
+  Hegemony grant. A Governor leader can't occur while the testbed blocks the Political victory (`cnest lim off`):
+  agent adding a scenario key that allows named victories, plus `govlead`.
 - [ ] Trade funding coded, unchecked (batch 5): dipobs `_leader_gate` refuses sending / accepting a deal that gives
   the leader our response targets its route's resource (heg Spice + Influence, gov Influence, choam Solari), except
   against our own Spice tax shortage. Evidence: the leader was party to 23/37 and 12/30 accepted deals, almost all with
