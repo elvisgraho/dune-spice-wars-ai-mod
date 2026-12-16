@@ -146,7 +146,9 @@ the phases of `worm.build_worm_release` moves, `wrel`, and how many orders linke
 orders are the spawn's order plus the orders on the army's worm moves. Exit 0 needs 3 warned episodes for each kind;
 otherwise the exit code is 3.
 
-It proves the flee and release logic on demand for each order kind. It does not prove behavior around natural worms:
+It proves the flee and release logic on demand for each order kind. The scorecard `worm:` line counts `weaten` rows of faction armies only (`o` set); bites on neutral camp units (Renegades, `o` null) are logged and shown as `neutral N`, never as "never fled".
+
+It does not prove behavior around natural worms:
 the spawned worm starts at a chosen distance. It also does not tell the worm-test spawn apart from another worm that
 arrives during the episode.
 
@@ -474,7 +476,11 @@ the lot + 400 + 3 days of any deficit; the following `choam` row says `why` buy 
 the purchases stop; after a `gen` row dilutes it below the target, `keep` rows resume. A starved faction shows `budget`
 (at most one row per 60 s), a closed window `refused` with `can` = `CHOAMCooldown` / `NotEnoughSharesToBuy`. Vanilla's own
 20-share buys of that faction keep appearing as `choam` `buy` rows without a `chbuy` row. A faction whose `bkrt` route is `choam`
-aims at 45 (`tgt%` 45). No row from a human or a VANILLA_FACTIONS faction; zero `trap` rows.
+aims at 45 (`tgt%` 45, `m` route, ceiling 450). Bid: once such a faction's own `choam` `eta` is within 6 days (`bkrt` choam
+needed), `chbuy` rows say `m` bid, `tgt%` 50 and keep buying past the 45 until `bp1` > 5000 (testbed blocks the actual win:
+the row shows the share above 50); `livecheck` prints `chbuy:` with the top share per faction. Price ceiling: no row with `n` > 0
+has `px` above its `ceil` (livecheck prints `LOTS ABOVE CEILING` otherwise); a lot above it logs `why` price with `n` 0 and
+the Solari stock is unchanged. No row from a human or a VANILLA_FACTIONS faction; zero `trap` rows.
 Live check line (`_live_choam`): `choam:` last share ratio, `eta` and `lim` per faction with `sfr` / `dsolf` from the last `econ` row; `choam: NO row` when the match passed game day 30 without one.
 
 For Harkonnen compare village count `nv`, active Oppression `vo`, aftermath `ve`, `opick` eligibility
@@ -514,6 +520,11 @@ usable votes in steps of 10 (`cnf` `us`, floored to 10), `res` 1, and `cnv` show
 (read `n` against `want`). Unverified until run: that the `placeVotes` call site was found (the build refuses otherwise), that
 vanilla places its ballot only once per Votes phase (repeated calls make repeated `cnact` rows with the same `n`), the cost of
 a click (attributes 833 / 834), and whether CN_VOTE_WANT 150 is enough to win.
+**Reserve readers live check.** While a faction's `cnobj` is not none (`pdec` `res` = its reserve): a `pdec` act wait why
+`reserve` (or act blocked why `order`) on a dmz / guard / order war when `inf` - 50 < `res`, no `dwar` for that war until
+`inf` >= `res` + 50 or the reserve ends; a `pdec` act war why `bk` is never held back. No `pagate` / peaceful Annex use
+below PANNEX_INF + `res`. Then the next council's `cnf` `us` and `cnact` `vote` `n` reach `want` (`res` 1) where the earlier
+council fell short. A `pdec` row with `res` > 0 and act war why dmz / guard means the war was affordable.
 
 ### Research request row `rsteer` (rules/research.py, always on)
 
@@ -524,10 +535,10 @@ pick serves: 1 campaign), `n` unresearched chain items left, `eta` the chain tim
 none). Scenario: force a level-2 campaign (the two-boost leader scenario of "Measuring") and read the first `rsteer` of
 the faction: `pick SupportStructures req 1 n 4` for a faction with no progress, then the chain researched in `n` steps
 with no second row. A faction racing Hegemony (`vplan` plan lead / accelerate, rs heg) posts the `route` request too:
-`req 2` (bit 2) with `pick OutpostLogistics`, Atreides / Smugglers `tree`. Row `afocus` (f, st set / drop, why heg / score / late / gone, sl
-the vhc slot and lt its landing game time on heg / late, tgt village uid, sc its score) at each change of the faction's own Annex focus, next to its `gfx` rows (`boost`, `wait`, `holdend`, `done`; `done` counts only a focus still held when the village turns ours; the focus is kept while our own launch on it is under AFOC_TTL old):
+`req 2` (bit 2) with `pick OutpostLogistics`, Atreides / Smugglers `tree`. Row `afocus` (f, st set / drop, why heg / score / late / gone / swap, sl
+the vhc slot and lt its landing game time on heg / late, tx the next payable tax game time, tgt village uid, sc its score) at each change of the faction's own Annex focus, next to its `gfx` rows (`boost`, `wait`, `holdend`, `done`; `done` counts only a focus still held when the village turns ours; the focus is kept while our own launch on it is under AFOC_TTL old):
 one `set` per race, `wait` rows with a falling `qty` while Authority is short, `drop` only when the village stopped being
-a candidate, `done` once it is ours. A deadline that the chain misses reads `late` and vanilla picks. Atreides read `tree`. Check that a
+a candidate, `done` once it is ours. Step 6 checks: a faction whose `vplan` plan is lead / accelerate with route heg gets a focus (a disrupt / intervene faction has none by design: in 20261216-215326 only the runaway leader Atreides had one); a `why score` focus followed by `drop why swap` + `set why heg` once a counted village (`vheg` c1-c3 with w1-w3 = its Hegemony, 1600 in a special region) appears; `lt` at most `tx` on a `why heg` row when a tax is payable; `gfx holdend` only after 300 s with no `wait` qty shrinking. A deadline that the chain misses reads `late` and vanilla picks. Atreides read `tree`. Check that a
 capture waiting on Authority (`gfx st wait`) does not delay the chain (research starts the same alert pass).
 Live check line (`_live_misc_rows`): `research steering:` rsteer count by `why` and `pick`; the same function prints `cease fire:` (`cfire` by choice / why) and `toxic vapors:` (`opcast` op MToxicVapors per faction).
 
@@ -675,9 +686,9 @@ An imminent tax: a boost that puts the leader at `elr` under 5 (`imm 1`): `bkill
 within two passes of the nearest finish becoming strictly unique. Testbed victories are blocked, so those
 rows come from the all-on fallback; a real skirmish with fewer routes enabled shows the narrower `en`.
 
-## Diplomacy rows (`dsend` `dans` `dwar` `dtrt` `dtend`, always on)
+## Diplomacy rows (`dsend` `dans` `dwar` `dbrk` `dtrt` `dtend`, always on)
 
-Observer rows of every offer, answer, war declaration and treaty start / end (docs/LOG-CONTRACT.md "Diplomacy rows", docs/REVERSING.md "Diplomacy transactions"). Read them with a line filter on the log (`grep "^AIMOD {e : d\(send\|ans\|war\|trt\|tend\)"`), pairing `dsend` and `dans` on (`f`/`to`, `ot`). Scenarios: an ordinary resource exchange (`dsend` r 1, then `dans confirm` r 1 within one AI tick; `dtrt` absent when the offer had no treaty), a bilateral pact (the same plus `dtrt`, `treaty` rows and `peace nt 2`), a refused or expired offer (`dans refuse`, exp 1 once age >= the duration), a forced truce (`fpeace` / bkill truce: `dans confirm` first, then `dsend`, `dtrt` with st0 War, st1 changed, the siege's `stop src AIOrders.onEvent` rows the same second). The goal end is `gfx st done`. Without `dsend` rows in a log whose build is newer than 2026-12-16 the build report's `dip:*` counts say which original has no direct call site.
+Observer rows of every offer, answer, war declaration and treaty start / end (docs/LOG-CONTRACT.md "Diplomacy rows", docs/REVERSING.md "Diplomacy transactions"). Read them with a line filter on the log (`grep "^AIMOD {e : d\(send\|ans\|war\|trt\|tend\)"`), pairing `dsend` and `dans` on (`f`/`to`, `ot`). Scenarios: an ordinary resource exchange (`dsend` r 1, then `dans confirm` r 1 within one AI tick; `dtrt` absent when the offer had no treaty), a bilateral pact (the same plus `dtrt`, `treaty` rows and `peace nt 2`), a refused or expired offer (`dans refuse`, exp 1 once age >= the duration), a forced truce (`fpeace` / bkill truce: `dans confirm` first, then `dsend`, `dtrt` with st0 War, st1 changed, the siege's `stop src AIOrders.onEvent` rows the same second). The goal end is `gfx st done`. `dbrk` and `dans act cancel` come only from a human (treaty window, `TreatyInput`) or a spy stealing an agent that sits in a pending offer: in a four-AI match expect 0 of both (a `dbrk` appears only when a war declaration breaks an agreement treaty, and none of those kinds was seen in the 2026-12-16 logs); to see one, break a treaty by hand in the UI or steal an agent. A refused `dans` carries `sw` / `rw`: `sw` < `rw` means vanilla's weight check refused it. A held-siege `peace` refuse carries `sa` / `ph` of the order it protects (live check: every such row has `sa` non null and `ph` 4 or 5). Without `dsend` rows in a log whose build is newer than 2026-12-16 the build report's `dip:*` counts say which original has no direct call site.
 
 Live check line (`mod.cmd log`, tools/scorecard.py `_live_diplomacy`): `diplomacy:` counts per kind, sent vs refused locally, accepted / refused / expired answers, wars declared by whom, treaties started and ended.
 Live check lines (`_live_offercap`, `_live_pdec`): `offer cap:` offers with `sres`, the median / max qty-to-stock ratio against the giver's last `snap` (same units, verified on a real log), offers over ceil(0.5 x stock) (and of those `stl` Normal), and givers whose next `snap` (within 90 s) is under 10 % of the stock before; `pair decisions:` `pdec` by `act` and `why`, with a `dwar` line counting wars on a pact partner (open `dtrt` treaty or a successful `pdec` truce) or within 120 s of our own `dsend` (both must be 0).
@@ -706,3 +717,5 @@ detection together: exactly one `opcell` why det first, `bkdrop` only after m ha
 Live check line (`_live_survival`): `survival ops:` detection episodes per faction, seconds from the first m 1 to a started search, `opcell` by `why`, `opcfail` count (must be 0), and a held search not released after the detection cleared.
 Live check line (`_live_opvan`): `launches:` `opvan` count by `op`, and CellSearch launches with / without `s` (a null `s` = the launch reported no target).
 
+
+**Kill estimate live check (strategic step 8; rules/victory.py `kr`).** Every `vplan` row carries `kr`, the raw kill days of the faction's intervene on its leader (damage days of the life ratio + `VP_EXTRA` per further active main base, + `VP_ASM_D` assembly when no campaign runs); `kd` = `kr` x `VP_SAFE` (fresh / finish) or x `VP_KEEP` (run). A whole base reads `kr` about 538 (527 + 11) until a running campaign beats the prior pace. Check against the `bcamp` rows that follow: for each faction with `vplan` why intervene, `kr` at the start vs the days from that row to `bcamp` `kitend` / the base's death, and the life ratio drop per day in `bcamp bcp` (`life`). A Corrino leader with 2 active bases reads about 395 days more. A faction at `rej kill` with `kr` far past `elr` is the new expected case (prior: no campaign in three matches killed a base). `rsteer` for the campaign owner: `dl%` uses `kr` / 1.5.

@@ -8,6 +8,7 @@ import scorecard
 LINES = '''AIMOD {e : wflee, f : Atreides, a : {id : 7, k : Army, o : Atreides}, rock : 1, d : 50.0, pl : 120.0, still : true, w : 3, ok : true, t : 1.0, g : 100.0}
 AIMOD {e : wsafe, f : Atreides, a : {id : 7, k : Army, o : Atreides}, dt : 20.0, n : 2, pl : 130.0, sd : 5, ord0 : 4, ord1 : 4, t : 2.0, g : 130.0}
 AIMOD {e : weaten, o : Atreides, a : 0, fled : -1, moves : 0, t : 3.0, g : 200.0}
+AIMOD {e : weaten, o : null, a : {id : 8, k : Renegades_Trooper, o : null}, fled : -1, moves : -1, t : 3.0, g : 201.0}
 AIMOD {e : rot, f : Atreides, act : out, a : 3, hp% : 40.0, hp0 : 40.0, t : 4.0, g : 300.0}
 AIMOD {e : rot, f : Atreides, act : back, a : 3, hp% : 80.0, hp0 : 40.0, t : 4.0, g : 400.0}
 AIMOD {e : bcamp, f : Harkonnen, act : skip, why : busy, t : 5.0, g : 500.0}
@@ -40,6 +41,8 @@ DIP_ETC = [
     {'e': 'dtend', 'f': 'Atreides', 'to': 'Fremen', 'k': 1, 'age%': 3000.0, 'g': 1500.0},
     {'e': 'choam', 'f': 'Atreides', 'why': 'seed', 'sh': 10, 'bp': 500, 'tot': 200, 'eta': 40.0, 'lim': 'money', 'g': 900.0},
     {'e': 'choam', 'f': 'Atreides', 'why': 'buy', 'sh': 30, 'bp': 1400, 'tot': 210, 'eta': 20.0, 'lim': 'cd', 'g': 990.0},
+    {'e': 'chbuy', 'f': 'Atreides', 'why': 'build', 'm': 'bid', 'px': 90, 'ceil': 1000, 'n': 5, 'bp1': 5100, 'g': 991.0},
+    {'e': 'chbuy', 'f': 'Atreides', 'why': 'price', 'm': 'route', 'px': 500, 'ceil': 450, 'n': 0, 'bp1': 4000, 'g': 992.0},
     {'e': 'econ', 'f': 'Atreides', 'sres': 100.0, 'sfr': 50.0, 'dsolf': 7.0, 'g': 995.0},
     {'e': 'cnf', 'f': 'Atreides', 'n': 1, 'inf': 10.5, 'cv%': 500.0, 'us': 15, 'pl': 3, 'g': 600.0},
     {'e': 'cnf', 'f': 'Fremen', 'n': 1, 'inf': 10.0, 'cv%': 0.0, 'us': 12, 'pl': 3, 'g': 600.0},
@@ -67,7 +70,7 @@ class LiveCheck(unittest.TestCase):
 
     def test_new_rows_report(self):
         out = '\n'.join(scorecard.livecheck(DIP_ETC))
-        for word in ('diplomacy:', 'accepted 1', 'expired 1', 'choam:', 'share 14.0%', 'council:', 'mismatch 1 of 2', 'governor Atreides',
+        for word in ('diplomacy:', 'accepted 1', 'expired 1', 'choam:', 'share 14.0%', 'chbuy: rows 2', 'Atreides 51.0%', 'council:', 'mismatch 1 of 2', 'governor Atreides',
                      'survival ops:', 'opcfail 1', 'HELD SEARCH NOT RELEASED', 'research steering:', 'cease fire:', 'toxic vapors:'):
             self.assertIn(word, out)
         self.assertNotIn('summary failed', out)
@@ -97,7 +100,7 @@ class LiveCheck(unittest.TestCase):
         out = '\n'.join(scorecard.livecheck(ev))
         for word in ('dsend with resources 1 (qty/stock-at-offer pairs 2', 'qty > ceil(0.5 x stock at offer) 1 (stl Normal 1; vs the snap before alone 1', 'below 10% of the stock before 1'.replace('below', '<').replace('< 10%', '< 10%'),
                      'vheg 1 rows, factions 1', 'rows cn>0 1 cm>0 0 sv>0 1', 'tax time (1530 + 750 k): 1 of 1', 'afocus Atreides set 1',
-                     'gfx 1 (st boost 1; boost 1 wait 0 done 0)', 'pdec 1 act war 1', 'dwar 1: on a partner 0, within 120 s of our dsend 1',
+                     'gfx 1 (st boost 1; boost 1 wait 0 done 0 holdend 0)', 'pdec 1 act war 1', 'dwar 1: on a partner 0, within 120 s of our dsend 1',
                      'with s 1, without s 1'):
             self.assertIn(word, out)
         zero = '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}]))

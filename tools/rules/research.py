@@ -35,7 +35,7 @@ rest unchanged. Research costs Knowledge speed only (no Authority, Solari or Inf
 
 The base-kill campaign is the first owner: while its plan level is 2 (intervene) and the leader is another faction, it
 requests the development that grants Unit_DamageVsMainBases_ARatio (Siege Incentives) at the leader's REAL finish minus
-VP_KILL_D / gain days (gain 1 + the attribute), RR_P_CAMPAIGN; at any other level it withdraws.
+the faction's kill days (rules/victory.py `VK_RAW`) / gain (gain 1 + the attribute), RR_P_CAMPAIGN; at any other level it withdraws.
 
 Log `rsteer` once per pick change per faction (f, why, pick, req, n, eta%, dl%): why none / tree / have / nospeed / late /
 pick, pick the development id raised ('-' none), req the served owners' bit mask (OWNERS order, bit 1 first), n the
@@ -48,7 +48,7 @@ from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, plan_level_below
 from rules.common import _age, _bk_target, _global_map, _log_ev, _map_val, _ratio, _state, _uid
 from rules.doctrine import _is_fac
 from rules.game_data import game_rows
-from rules.victory import VP_KILL_D
+from rules.victory import VK_RAW
 from rules.vgate import gate_site
 
 BONUS = 'Unit_DamageVsMainBases_ARatio'
@@ -215,7 +215,9 @@ def _campaign_request(fb, b, cx, fac, now, gain):
     ld = _bk_target(fb, b, cx, fac, wd)
     days = _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), ld, wd)
     dl = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=dl, a=days, b=_ratio(fb, b, VP_KILL_D / gain))
+    kd = _map_val(fb, b, cx, _global_map(fb, b, cx, VK_RAW), fac, wd)  # rules/victory.py: the kill days it needs now
+    fb.op('SDiv', dst=kd, a=kd, b=_ratio(fb, b, gain))
+    fb.op('Sub', dst=dl, a=days, b=kd)
     fb.op('Mul', dst=dl, a=dl, b=b.const('f64', DAY))
     fb.op('Add', dst=dl, a=dl, b=now)
     fb.op('JSGte', a=dl, b=b.const('f64', 1), offset=dl_ok)

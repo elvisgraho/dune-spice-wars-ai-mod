@@ -22,16 +22,21 @@ The response, from the leader's ETA `el` and ours `es` (padded days, the ratio) 
 - intervene   the base kill ends before the leader's real finish (below), level 2.
 - disrupt     the kill cannot finish in time and the leader wins by hegemony: cut its economy (pillage / liberate its
               villages: a village is 600 / 1000 hegemony, a special +1000, GENERAL sources), level 1.
-- deny        the same for CHOAM / governor: the counter is the market or the charter vote, which no rule implements yet.
-              The label alone changes nothing: level 0, no war; the row says `gap` (market / vote) so the missing counter
-              is visible instead of looking handled.
+- deny        the same for CHOAM / governor: the counter is the market (no rule implements it) or the Governor charter
+              vote (rules/council.py "Council steering" votes it from this response). The label alone changes nothing here:
+              level 0, no war; the row says `gap` (market / vote) so a missing counter is visible instead of looking handled.
 - none        no leader.
 The days a kill needs depend on the campaign's state (`need`, row field `kd`; lr = the leader's main base life ratio):
-- fresh   no campaign runs and the base is whole (lr > VP_DAMAGED): VP_KILL_D x VP_SAFE, the full time incl. setup.
-- finish  the base is damaged (lr <= VP_DAMAGED): the remaining hp only, VP_KILL_D x lr x VP_SAFE (healing not read).
-- run     our response already is intervene on this leader: VP_KILL_D x lr x VP_KEEP, below the start edge, so deadline
-          jitter (45 -> 40 -> 29 days) does not downgrade and relaunch it.
-It compares against `elr`, the real days (the +1 day of `bke` is for ratios only).
+The kill days `raw` = the damage days left + assembly: damage days = (lr + VP_EXTRA per further active main base of the leader,
+a Corrino has up to 2) x VP_FULL_D (a whole base at the measured campaign pace, constants below); assembly VP_ASM_D unless the
+campaign already runs. A running campaign's own progress (life ratio taken off since its intervene began, once it ran VP_OBS_D
+days, `VK_T0` / `VK_L0`) replaces the prior for the main base when it is faster. Healing is not read (seen once in 3 matches).
+- fresh   no campaign runs and the base is whole (lr > VP_DAMAGED): raw x VP_SAFE.
+- finish  the base is damaged (lr <= VP_DAMAGED): the same formula (the remaining hp only through lr), label only.
+- run     our response already is intervene on this leader: (raw without assembly) x VP_KEEP, below the start edge, so
+          deadline jitter does not downgrade and relaunch it.
+It compares against `elr`, the real days (the +1 day of `bke` is for ratios only). `raw` is stored per faction (`VK_RAW`) for
+rules/research.py's deadline.
 
 Persistence (rules/bkstate.py V_*): per faction the incumbent response (`vobj`) with its target (`vtgt`), the fallback it
 would take when this one lapses (`vfb`), the next review time (`vrev`) and what it still needs (`vneed`). A response
@@ -42,12 +47,10 @@ stored: the campaign target is the leader's main base through `bkl`.
 Rows: `bkill` act level (f, lvl, tgt, why = the response, eta_l, eta_s, need, fb) when the response changes, and `vplan`
 (f, lead, plan, rl, rs, el, es, kd, hp%, mode, rej, why, lvl; elr real finish, en route mask, need, gap, fb, imm 1 when
 the leader's finish is within IMMINENT_D, rev next review, soon / sd the nearest finish with or without a leader, sr / lim
-its route and the limit rules/choam.py or rules/council.py publish for it) every
-VPLAN_LOG s. `plan` and `why` are both the response. VP_KILL_D is read from match 20261216-152618 (its best go: 2528 hp
-in about 66 s = 38 hp/s with 3-7 armies inside 80 of a 40000 hp main base, `kstrike` / base-hp rows, match-152618.md):
-40000 / 38 / 30 s per day = 35 days of a go that never breaks off; no base died in that match, so it is the best measured
-rate, not a kill time. It is longer than the governor charter's 30 days (a base kill never beats that route: deny), so a
-fresh intervene needs a leader finish past VP_KILL_D x VP_SAFE. Fails safe: in the trap."""
+its route and the limit rules/choam.py or rules/council.py publish for it; kr the raw kill days) every
+VPLAN_LOG s. `plan` and `why` are both the response. The campaign pace constants are read from three finished matches, none of
+which killed a base (comment at VP_BASE_HP): a whole base is about 527 days of a go at its measured pace, so a fresh intervene
+needs a leader finish far past the hegemony / CHOAM / governor finishes seen so far until the campaign is faster. Fails safe: in the trap."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
@@ -55,8 +58,23 @@ from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 VPLAN_LOG = 60    # s between `vplan` rows per faction
 SELF_RACE = 1.25  # our own ETA within this x the leader's: we race, we don't join
 LVL_HYST = 1.3    # the race edge holds while accelerate is the incumbent: up to SELF_RACE x this
-VP_KILL_D = 35    # days a base kill takes: 40000 hp / 38 hp/s (152618's best go) / 30 s per day
-VP_SAFE = 1.25    # a kill that starts must end before the leader's win with this margin
+# The days a base kill takes (docs/AI-POLICY.md "Victory planner"): VP_ASM_D (assembly + travel) + the base hp / the hp a campaign
+# really takes off per day. Sources: matches 20261216-141526 / -152618 / -175800 (`bcamp bcp` rows: `life` of the campaign base,
+# `n80`; `kstrike` / `kitend` rows bound each faction's go; no base died in any of them, healing seen once, +54 hp/s from d240 in
+# 175800 after 26 days without damage). hp/s WHILE the base loses hp: 23 / 24 / 12 (the best, 175800: 14671 hp in 21.3 days of
+# dropping); duty = days the base loses hp / days from the first strike to the last go's end: 11% / 5% / 1% (189 / 123 / 135
+# days). The old 35 days read 152618's one 66 s window (38 hp/s) as if it never paused.
+VP_BASE_HP = 40000   # a main base's hp (REVERSING "Base death"); a Corrino base has 30000: VP_EXTRA of one
+VP_EXTRA = 0.75      # an additional active main base of the leader (Corrino has up to 2): its hp as a share of VP_BASE_HP
+VP_HPS = 23          # hp/s a go takes off while it hits (175800's go windows)
+VP_DUTY = 0.11       # the share of a go's days it hits (175800); a go pauses to regroup, refill and wait for the kit
+VP_ASM_D = 11        # days from the decision to the first strike: median of 11 / 6 / 10 / 40 / 41 (the five first strikes of the 3 matches)
+VP_OBS_D = 10        # days a running campaign must have run before its own measured rate may replace the prior
+VP_FULL_D = VP_BASE_HP / (VP_HPS * DAY * VP_DUTY)  # days of one whole base (527)
+VK_RAW = 'vkdy'      # faction -> the kill days it needs now, without the safety / keep factors (rules/research.py reads it)
+VK_T0 = 'vkt0'       # faction -> game time its intervene started on this leader (the observed progress is measured from here)
+VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
+VP_SAFE = 1.25   # a kill that starts must end before the leader's win with this margin
 VP_KEEP = 0.8     # a running campaign continues while the remaining kill x this still fits (hysteresis below VP_SAFE)
 VP_DAMAGED = 0.7  # leader main base life ratio at or below this: a finish of a damaged base, not a fresh campaign
 VR_REVIEW = 120   # s: the next review of a response
@@ -110,7 +128,9 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=es, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=elr, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=lr, src=_ratio(fb, b, 1))
-    fb.op('Mov', dst=need, src=_ratio(fb, b, VP_KILL_D * VP_SAFE))
+    fb.op('Mov', dst=need, src=_ratio(fb, b, (VP_FULL_D + VP_ASM_D) * VP_SAFE))
+    raw, dd, xs, ob = (fb.reg(cx.t('f64')) for _ in range(4))  # the kill days (raw: before the factors), their damage part, scratch
+    fb.op('Mov', dst=raw, src=b.const('f64', 0))
     resp, rl, rs, rj, mode, nd, fbk, gap = (fb.reg(cx.t('String')) for _ in range(8))
     for r_, s_ in ((resp, 'none'), (rl, 'none'), (rs, 'none'), (rj, '-'), (mode, '-'), (nd, '-'), (fbk, '-'), (gap, '-')):
         fb.op('Mov', dst=r_, src=fb.string(s_))
@@ -177,20 +197,57 @@ def build_victory_tick(cx, helpers):
     fb.op('JNull', reg=be, offset='v_lr')
     fb.op('Mov', dst=lr, src=b.call('ent.Entity.get_lifeRatio', be))
     fb.label('v_lr')
-    fb.op('Mul', dst=need, a=lr, b=b.const('f64', VP_KILL_D))
+    # the damage days left of the main base at the prior rate; a running campaign's own progress since it started (life ratio
+    # lost per day) replaces it when it is faster than the prior
+    fb.op('Mul', dst=dd, a=lr, b=_ratio(fb, b, VP_FULL_D))
+    _ne(fb, b, inc, 'intervene', 'v_nobs')
+    fb.op('Mov', dst=xs, src=b.const('f64', 0))
+    fb.op('Mov', dst=ob, src=b.const('f64', 0))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_T0), fac, 'v_nobs', xs)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_L0), fac, 'v_nobs', ob)
+    fb.op('Sub', dst=xs, a=t, b=xs)
+    fb.op('SDiv', dst=xs, a=xs, b=b.const('f64', DAY))  # days it has run
+    fb.op('JSLt', a=xs, b=b.const('f64', VP_OBS_D), offset='v_nobs')
+    fb.op('Sub', dst=ob, a=ob, b=lr)  # the life ratio it took off
+    fb.op('JSLt', a=ob, b=_ratio(fb, b, 0.01), offset='v_nobs')
+    fb.op('Mul', dst=xs, a=xs, b=lr)
+    fb.op('SDiv', dst=xs, a=xs, b=ob)  # the main base's days left at that pace
+    fb.op('JSGte', a=xs, b=dd, offset='v_nobs')
+    fb.op('Mov', dst=dd, src=xs)
+    fb.label('v_nobs')
+    # every further active main base of the leader (Corrino has up to 2) is another VP_EXTRA base to kill
+    fb.op('Mov', dst=xs, src=b.const('f64', 0))
+    mbs = b.field(cur, 'mainBases')
+    fb.op('JNull', reg=mbs, offset='v_xd')
+    xk = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=xk, src=b.const('i32', 0))
+    b.loop_head('v_xl')
+    fb.op('JSGte', a=xk, b=b.field(mbs, 'length'), offset='v_xe')
+    xm = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, xk), 'ent.Structure')
+    fb.op('Incr', dst=xk)
+    fb.op('JNull', reg=xm, offset='v_xl')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', xm), offset='v_xl')
+    fb.op('Add', dst=xs, a=xs, b=_ratio(fb, b, VP_EXTRA * VP_FULL_D))
+    fb.op('JAlways', offset='v_xl')
+    fb.label('v_xe')
+    fb.op('Sub', dst=xs, a=xs, b=_ratio(fb, b, VP_EXTRA * VP_FULL_D))  # the base the life ratio already counts
+    fb.op('JSGte', a=xs, b=b.const('f64', 0), offset='v_xd')
+    fb.op('Mov', dst=xs, src=b.const('f64', 0))
+    fb.label('v_xd')
+    fb.op('Add', dst=dd, a=dd, b=xs)
     _ne(fb, b, inc, 'intervene', 'v_nrun')
     fb.op('Mov', dst=mode, src=fb.string('run'))
-    fb.op('Mul', dst=need, a=need, b=_ratio(fb, b, VP_KEEP))
+    fb.op('Mov', dst=raw, src=dd)  # assembled already
+    fb.op('Mul', dst=need, a=dd, b=_ratio(fb, b, VP_KEEP))
     fb.op('JAlways', offset='v_need')
     fb.label('v_nrun')
-    fb.op('JSGt', a=lr, b=_ratio(fb, b, VP_DAMAGED), offset='v_full')
-    fb.op('Mov', dst=mode, src=fb.string('finish'))
-    fb.op('Mul', dst=need, a=need, b=_ratio(fb, b, VP_SAFE))
-    fb.op('JAlways', offset='v_need')
-    fb.label('v_full')
-    fb.op('Mov', dst=need, src=_ratio(fb, b, VP_KILL_D * VP_SAFE))
+    fb.op('Add', dst=raw, a=dd, b=b.const('f64', VP_ASM_D))  # a campaign that starts assembles first
+    fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_SAFE))
     fb.op('Mov', dst=mode, src=fb.string('fresh'))
+    fb.op('JSGt', a=lr, b=_ratio(fb, b, VP_DAMAGED), offset='v_need')
+    fb.op('Mov', dst=mode, src=fb.string('finish'))
     fb.label('v_need')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_RAW), fb.dyn(fac), fb.dyn(raw))
     fb.op('JSGt', a=need, b=elr, offset='v_rej')
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
@@ -257,6 +314,26 @@ def build_victory_tick(cx, helpers):
     fb.op('JSGte', a=t, b=q, offset='v_cd')
     fb.op('Bool', dst=chg, value=False)
     fb.label('v_cd')
+    # the progress anchor: when this intervene on this leader began and the base's life ratio then (the run estimate's own rate);
+    # any other response, a different leader or a first pass starts over
+    _ne(fb, b, resp, 'intervene', 'v_ac')
+    oiv = b.call('haxe.ds.ObjectMap.get', vobj, fb.dyn(fac))
+    fb.op('JNull', reg=oiv, offset='v_as')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(oiv, 'String'), fb.dyn(fb.string('intervene'))),
+          b=b.const('i32', 0), offset='v_as')
+    oit = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
+    fb.op('JNull', reg=oit, offset='v_as')
+    fb.op('JNotEq', a=b.cast(oit, 'ent.Faction'), b=cur, offset='v_as')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VK_T0), fb.dyn(fac)), offset='v_as')
+    fb.op('JAlways', offset='v_ad')
+    fb.label('v_as')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_T0), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_L0), fb.dyn(fac), fb.dyn(lr))
+    fb.op('JAlways', offset='v_ad')
+    fb.label('v_ac')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_T0), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_L0), fb.dyn(fac))
+    fb.label('v_ad')
     b.call('haxe.ds.ObjectMap.set', vobj, fb.dyn(fac), fb.dyn(resp))
     b.call('haxe.ds.ObjectMap.set', vneed, fb.dyn(fac), fb.dyn(nd))
     b.call('haxe.ds.ObjectMap.set', vfb, fb.dyn(fac), fb.dyn(fbk))
@@ -315,7 +392,7 @@ def build_victory_tick(cx, helpers):
            ('es', es), ('kd', need), ('hp%', lr), ('mode', fb.dyn(mode)), ('rej', fb.dyn(rj)),
            ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)), ('elr', elr), ('en', fb.dyn(en)), ('need', fb.dyn(nd)),
            ('gap', fb.dyn(gap)), ('fb', fb.dyn(fbk)), ('imm', fb.dyn(imm)), ('rev', rev), ('soon', fb.get(soon, 'kind')),
-           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim))]
+           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw)]
     fb.op('JNull', reg=cur, offset='v_nolead')
     _log_ev(fb, b, cx, helpers, 'vplan', row[:1] + [('lead', fb.get(cur, 'kind'))] + row[1:])
     fb.op('JAlways', offset='v_end')
@@ -344,9 +421,12 @@ def _heg_data():
 
 VH_VILLAGE, VH_TAX, VH_PERIOD = _heg_data()
 VH_T = 30          # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
-VH_N = 3           # captures kept: the nearest neutral villages to the main base, in that order
+VH_N = 3           # captures kept: the nearest neutral or enemy villages to the main base, in that order
 VH_TAXES = 3       # spice taxes projected (one per report, the next payable one and the two after it)
 ANNEX_DAYS = 1.5   # GENERAL "Siege actions": a neutral village's Annex siege (units in the circle)
+OCCUPY_DAYS = 6    # ... an enemy village's (GENERAL "Siege actions" table: Annex 1.5 days neutral / 6 days enemy)
+VH_SPECIAL = 1000  # hegemony of a special region on top of the village's own (GENERAL "Hegemony sources"); a village
+#                    counts as special like rules/annex/valuation.py does: its region's props.aiWeight >= 20
 VH_ITER = 18       # bisection steps over [0, ETA_MAX] days: 999 / 2^18 days
 VH_BIG = 1000000  # days: no such tax / capture
 VH_LOG = 60        # s between `vheg` rows per faction
@@ -354,12 +434,14 @@ VH_CAPS = ('vhc1', 'vhc2', 'vhc3')  # faction -> game time its k-th capture land
 VH_UIDS = ('vhu1', 'vhu2', 'vhu3')   # faction -> `__uid` (i32) of that k-th village; written by the scan
 VH_STAT = ('vhs1', 'vhs2', 'vhs3')   # faction -> the k-th capture's verdict (absent: none): 1 counted and saves days, 2 dropped
 #                                      (lands after the finish), 3 counted without a saving; rewritten every pass; read by annex/focus.py
+VH_VALS = ('vhw1', 'vhw2', 'vhw3')   # faction -> hegemony the k-th capture adds (village, + VH_SPECIAL in a special region)
+VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
 
 
-def _bisect(fb, b, cx, h, pr, taxes, caps, amt, win, out):
+def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out):
     """out = the smallest days d in [0, ETA_MAX] with h + pr x d + the taxes and captures landed by d >= win (ETA_MAX when
-    none): bisection, the sum is non-decreasing in d. taxes / caps: f64 registers of days (VH_BIG: absent); amt: the
-    hegemony of one capture (0 counts none)."""
+    none): bisection, the sum is non-decreasing in d. taxes / caps: f64 registers of days (VH_BIG: absent); amts: per
+    capture the f64 register of its hegemony (0 counts none)."""
     lo, hi, mid, tot = (fb.reg(cx.t('f64')) for _ in range(4))
     it = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=lo, src=b.const('f64', 0))
@@ -371,12 +453,11 @@ def _bisect(fb, b, cx, h, pr, taxes, caps, amt, win, out):
     fb.op('Mul', dst=mid, a=mid, b=_ratio(fb, b, 0.5))
     fb.op('Mul', dst=tot, a=pr, b=mid)
     fb.op('Add', dst=tot, a=tot, b=h)
-    for regs, val in ((taxes, VH_TAX), (caps, None)):
-        for r_ in regs:
-            skip = _uid('vhs')
-            fb.op('JSGt', a=r_, b=mid, offset=skip)
-            fb.op('Add', dst=tot, a=tot, b=b.const('f64', val) if val is not None else amt)
-            fb.label(skip)
+    for r_, am in [(r, b.const('f64', VH_TAX)) for r in taxes] + list(zip(caps, amts)):
+        skip = _uid('vhs')
+        fb.op('JSGt', a=r_, b=mid, offset=skip)
+        fb.op('Add', dst=tot, a=tot, b=am)
+        fb.label(skip)
     fb.op('JSLt', a=tot, b=b.const('f64', win), offset=below)
     fb.op('Mov', dst=hi, src=mid)
     fb.op('JAlways', offset=nxt)
@@ -389,9 +470,9 @@ def _bisect(fb, b, cx, h, pr, taxes, caps, amt, win, out):
 
 
 def _scan_captures(fb, b, cx, helpers, x, st, t, skip):
-    """The nearest VH_N neutral villages to x's main base: for each the days until it is ours = max(the nearest army's
+    """The nearest VH_N neutral or enemy villages (not ours) to x's main base: for each the days until it is ours = max(the nearest army's
     arrival (aimod_eta, walking or by airfield), the Authority wait for the cumulative Annex cost of it and the ones
-    before it) + ANNEX_DAYS. Writes the landing game time into map VH_CAPS[k] (removed when there is no such village).
+    before it) + the siege (ANNEX_DAYS neutral, OCCUPY_DAYS enemy). Writes the landing game time into map VH_CAPS[k], its hegemony into VH_VALS[k] (removed when there is no such village).
     The chosen force is checked here, not through the army-array forecast (which counts every supplied unit)."""
     me = fb.reg(cx.t('ent.Entity'))
     mb = b.call('ent.Faction.get_mainBase', x)
@@ -422,7 +503,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip):
         fb.op('Incr', dst=j)
         fb.op('JNull', reg=w, offset=lp)
         fb.op('Mov', dst=we, src=w)
-        fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', we), offset=lp)  # neutral villages only
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=lp)  # neutral and enemy villages, not our own
         fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', w), offset=lp)
         for ex in picked:
             fb.op('JEq', a=w, b=ex, offset=lp)
@@ -457,18 +538,38 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip):
         fb.op('JSGte', a=days, b=tmin, offset=gate)
         fb.op('Mov', dst=days, src=tmin)
         fb.label(gate)
-        fb.op('Add', dst=days, a=days, b=_ratio(fb, b, ANNEX_DAYS))
+        # the siege itself: an enemy village's Annex takes OCCUPY_DAYS, a neutral one's ANNEX_DAYS
+        sd, occ = fb.reg(cx.t('f64')), _uid('vhoc')
+        fb.op('Mov', dst=sd, src=_ratio(fb, b, ANNEX_DAYS))
+        fb.op('JNull', reg=b.call('ent.Entity.get_owner', ve), offset=occ)
+        fb.op('Mov', dst=sd, src=_ratio(fb, b, OCCUPY_DAYS))
+        fb.label(occ)
+        fb.op('Add', dst=days, a=days, b=sd)
         fb.op('Mul', dst=days, a=days, b=b.const('f64', DAY))
         fb.op('Add', dst=days, a=days, b=t)
+        # what it adds: the village, plus a special region's bonus (its region's aiWeight, as rules/annex/valuation.py)
+        val, spd = fb.reg(cx.t('f64')), _uid('vhsp')
+        fb.op('Mov', dst=val, src=b.const('f64', VH_VILLAGE))
+        zb = b.call('ent.Entity.get_zone', ve)
+        fb.op('JNull', reg=zb, offset=spd)
+        awd = fb.get(zb, 'inf', 'props', 'aiWeight')
+        fb.op('JNull', reg=awd, offset=spd)
+        awf = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=awf, src=awd)
+        fb.op('JSLt', a=awf, b=b.const('f64', 20), offset=spd)
+        fb.op('Add', dst=val, a=val, b=b.const('f64', VH_SPECIAL))
+        fb.label(spd)
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(x), fb.dyn(days))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_UIDS[k]), fb.dyn(x),
                fb.dyn(b.cast(fb.get(ve, '__uid'), 'i32')))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_VALS[k]), fb.dyn(x), fb.dyn(val))
         picked.append(best)
         nxt = _uid('vhk')
         fb.op('JAlways', offset=nxt)
         fb.label(none)
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(x))
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_UIDS[k]), fb.dyn(x))
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_VALS[k]), fb.dyn(x))
         fb.label(nxt)
 
 
@@ -477,10 +578,12 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     until `x` reaches `win` hegemony. The passive part is the cached net production only (no past tax jump in the rate,
     so the next tax is not added twice); steps are the next payable spice taxes (the report date from
     `SpiceReport.getNextReportDate`, then every VH_PERIOD days; payable = the Spice stock covers `Contracts.getOutValue`;
-    VH_TAX each) and the neutral captures that land by then (`_scan_captures`, every VH_T s): a capture that lands after
+    VH_TAX each) and the captures (neutral 1.5 days, enemy 6; a special region adds VH_SPECIAL) that land by then (`_scan_captures`, every VH_T s): a capture that lands after
     the finish counts for nothing, so a plan that needed it is dropped by construction (its Authority stays unreserved
     here; the Annex focus / goal hold own any reservation). Writes `fin` (-1 stays on any failure: the caller falls back
-    to the rate formula), map `vhfin0` (the same without captures) and logs `vheg`."""
+    to the rate formula), map `vhfin0` (the same without captures), map `vhtx` (game time of the next payable tax) and logs `vheg`
+    (c1-c3 landing days, w1-w3 the Hegemony each capture adds; a slot's verdict is 1 when the finish without that capture
+    alone is later)."""
     guard = fb.try_()
     end = _uid('vhe')
     scan_done = _uid('vhsd')
@@ -520,6 +623,16 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     for k, r_ in enumerate(tt):
         fb.op('Add', dst=r_, a=q, b=b.const('f64', VH_PERIOD * k))
     fb.label(notax)
+    # the next payable tax as a game time (map VH_TAXT, read by annex/focus.py: a village landing before it counts for it)
+    txm, notx, txd = _global_map(fb, b, cx, VH_TAXT), _uid('vhtn'), _uid('vhtd')
+    fb.op('JEq', a=pay, b=b.const('i32', 0), offset=notx)
+    fb.op('Mul', dst=q, a=tt[0], b=b.const('f64', DAY))
+    fb.op('Add', dst=q, a=q, b=t)
+    b.call('haxe.ds.ObjectMap.set', txm, fb.dyn(x), fb.dyn(q))
+    fb.op('JAlways', offset=txd)
+    fb.label(notx)
+    b.call('haxe.ds.ObjectMap.remove', txm, fb.dyn(x))
+    fb.label(txd)
     # captures: days to each landing (VH_BIG: none)
     cd = [fb.reg(cx.t('f64')) for _ in VH_CAPS]
     for r_, name in zip(cd, VH_CAPS):
@@ -533,9 +646,23 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.op('JSGte', a=r_, b=b.const('f64', 0), offset=cdone)
         fb.op('Mov', dst=r_, src=b.const('f64', 0))
         fb.label(cdone)
+    # what each capture adds (map VH_VALS: the village, + a special region's bonus)
+    am = [fb.reg(cx.t('f64')) for _ in VH_CAPS]
+    for r_, name in zip(am, VH_VALS):
+        vdone = _uid('vhv')
+        fb.op('Mov', dst=r_, src=b.const('f64', VH_VILLAGE))
+        v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name), fb.dyn(x))
+        fb.op('JNull', reg=v, offset=vdone)
+        fb.op('SafeCast', dst=r_, src=v)
+        fb.label(vdone)
+    zero = b.const('f64', 0)
     f0, f1 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    _bisect(fb, b, cx, h, pr, tt, cd, b.const('f64', 0), win, f0)  # without any capture
-    _bisect(fb, b, cx, h, pr, tt, cd, b.const('f64', VH_VILLAGE), win, f1)  # with those that land in time
+    _bisect(fb, b, cx, h, pr, tt, cd, [zero] * len(cd), win, f0)  # without any capture
+    _bisect(fb, b, cx, h, pr, tt, cd, am, win, f1)  # with those that land in time
+    # the finish without capture k alone: what that capture saves (its verdict below)
+    fm = [fb.reg(cx.t('f64')) for _ in cd]
+    for k, r_ in enumerate(fm):
+        _bisect(fb, b, cx, h, pr, tt, cd, [zero if j == k else am[j] for j in range(len(cd))], win, r_)
     fb.op('Mov', dst=fin, src=f1)
     # what the finish depends on: the taxes and captures landed by it, the captures it dropped
     tn, cn, cm_ = (fb.reg(cx.t('i32')) for _ in range(3))
@@ -555,15 +682,18 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'vhfin0'), fb.dyn(x), fb.dyn(f0))
     sv = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=sv, a=f0, b=f1)
-    # the verdict per capture slot, every pass (annex/focus.py reads it): 1 saves days, 3 counted without a saving, 2 dropped
-    for r_, stat in zip(cd, VH_STAT):
+    # the verdict per capture slot, every pass (annex/focus.py reads it): 1 saves days (the finish without this capture alone
+    # is later), 3 counted without a saving, 2 dropped (lands after the finish)
+    for r_, stat, fk in zip(cd, VH_STAT, fm):
         absent, late, done_, fin_ = _uid('vva'), _uid('vvl'), _uid('vvd'), _uid('vvf')
         mp = _global_map(fb, b, cx, stat)
         fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=absent)
         fb.op('JSGt', a=r_, b=f1, offset=late)
         v = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=v, src=b.const('i32', 1))
-        fb.op('JSGt', a=sv, b=_ratio(fb, b, 0.001), offset=done_)
+        sk = fb.reg(cx.t('f64'))
+        fb.op('Sub', dst=sk, a=fk, b=f1)
+        fb.op('JSGt', a=sk, b=_ratio(fb, b, 0.001), offset=done_)
         fb.op('Mov', dst=v, src=b.const('i32', 3))
         fb.op('JAlways', offset=done_)
         fb.label(late)
@@ -576,7 +706,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.label(fin_)
     _throttle(fb, b, cx, 'vhegl', x, VH_LOG, end)
     row = [('f', fb.get(x, 'kind')), ('h', h), ('p%', pr), ('tx', fb.dyn(pay)), ('td', tt[0]), ('tn', fb.dyn(tn)),
-           ('cn', fb.dyn(cn)), ('cm', fb.dyn(cm_)), ('c1', cd[0]), ('c2', cd[1]), ('c3', cd[2]), ('fin', f1),
+           ('cn', fb.dyn(cn)), ('cm', fb.dyn(cm_)), ('c1', cd[0]), ('c2', cd[1]), ('c3', cd[2]), ('w1', am[0]), ('w2', am[1]), ('w3', am[2]), ('fin', f1),
            ('fin0', f0), ('sv', sv)]
     _log_ev(fb, b, cx, helpers, 'vheg', row)
     fb.label(end)

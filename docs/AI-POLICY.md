@@ -100,7 +100,10 @@ Vanilla resource offers give at most their own intended quantity (`rules/offerca
 `min(ceil(requestedWeight / unitWeight), ceil(0.5 x stock))` (Spice also stops at the next contract's cost within 10
 days) per offered resource and gates on it, but vanilla passed the whole stock to `addResource`; the call now passes the
 computed amount. Everything else about vanilla offers and their acceptance (weights only, shortage-blind, treaties
-valued at their trade value) is unchanged and still the baseline; no rule may offer more than this cap.
+valued at their trade value) is unchanged and still the baseline; no rule may offer more than this cap. The dated
+Spice shortfall needs no rule of its own: vanilla already guards the Spice tax on both sides (the offer's contract
+window above; an accepted Spice ask is refused when production until the next contract cannot cover it), and only the
+whole-stock bug let a give bypass the first; the cap closed it. Do not add a second tax estimate to trades.
 
 ## 4. Plans, ratios and triggers
 
@@ -292,25 +295,27 @@ level. One race edge: **accelerate** when our padded ETA is within `SELF_RACE` x
 leader's real finish) is level 2. **Disrupt** (a kill cannot finish, hegemony leader) is level 1: war
 on the leader, its villages are the targets. **Deny** (CHOAM / governor leader, kill cannot finish)
 is level 0: the counters (market purchase, charter vote) are not implemented, so the row says
-`gap market|vote` and no war follows from the label. **Council steering** (`rules/council.py`; REVERSING "Landsraad council"): the estimate pass derives one objective per AI of ours from victory.py's `vobj` / `vtgt` and the route map `bkrt` (map `cnobj`): `deny` = our response is deny on a leader whose route is `gov`; `hold` = lead / accelerate on our own `gov` route while we sit on the charter; `pursue` = the same, eligible, not yet governor. A `VANILLA_FACTIONS` faction and a human have none. `pursue` invests (`investOnCharter`, one click per estimate pass, about 3 for score 50, early in the 20-day wait scores most) until the Governor charter is the next council's. The ballot (wrapper of `Politics.placeVotes`, vanilla first): `deny` puts every usable vote on LossOfRights yes while another faction governs, else on the Governor charter's `no` choice or our candidacy; `hold` on LossOfRights no; `pursue` on our candidacy; the paid votes vanilla spread over the other resolutions are zeroed first. No objective, or the resolution is not on the agenda: vanilla's ballot. **Influence owner**: council.py is the one owner; map `cnres` holds what the objective needs by the next council (the paid votes: CN_VOTE_WANT less the vote income, plus the clicks the charter still needs) and `council.inf_reserve` is the reader. Other spenders (sendTrade Influence bundles in dipobs, `declareWar` cost in bkill / dmz, the `_pannex_ok` gate, treaties, `Politics.checkResolutionDecisions`) do not read it yet: they add `inf_reserve` to their own floor, a change in their files (report in progress.md). **Lead** and **none** are level 0. The level in
-map `bkv` is the projection of the response; nothing else sets it. Kill time needed: fresh
-`VP_KILL_D` x `VP_SAFE`; finish a damaged base `VP_KILL_D` x life ratio x `VP_SAFE`; run (our
-response already is intervene on that leader) `VP_KILL_D` x life ratio x `VP_KEEP`, lower than the
-start edge so ETA jitter does not drop and relaunch it. Each faction keeps its incumbent response,
+`gap market|vote` and no war follows from the label. **Council steering** (`rules/council.py`; REVERSING "Landsraad council"): the estimate pass derives one objective per AI of ours from victory.py's `vobj` / `vtgt` and the route map `bkrt` (map `cnobj`): `deny` = our response is deny on a leader whose route is `gov`; `hold` = lead / accelerate on our own `gov` route while we sit on the charter; `pursue` = the same, eligible, not yet governor. A `VANILLA_FACTIONS` faction and a human have none. `pursue` invests (`investOnCharter`, one click per estimate pass, about 3 for score 50, early in the 20-day wait scores most) until the Governor charter is the next council's. The ballot (wrapper of `Politics.placeVotes`, vanilla first): `deny` puts every usable vote on LossOfRights yes while another faction governs, else on the Governor charter's `no` choice or our candidacy; `hold` on LossOfRights no; `pursue` on our candidacy; the paid votes vanilla spread over the other resolutions are zeroed first. No objective, or the resolution is not on the agenda: vanilla's ballot. **Influence owner**: council.py is the one owner; map `cnres` holds what the objective needs by the next council (the paid votes: CN_VOTE_WANT less the vote income, plus the clicks the charter still needs) and `council.inf_reserve` is the reader. Readers add `inf_reserve` to their own floor: **wars** (`aimod_pdec` and vanilla's order war, rules/pairs.py) wait while Influence - `PD_WAR_COST` (50, declareWar's base cost) is under the reserve, re-read every pass (`pdec` act wait why `reserve`, order: act blocked; no stale wake record), except the base-kill war (bk proposal): that war is the objective of the plan, so the council steering does not hold it back; dmz only proposes; the **peaceful-Annex gate** `_pannex_ok` needs `PANNEX_INF` + reserve (pannex gate and the siege launch gate). **Resolution actions** (`checkResolutionDecisions` placeCost <= 20 Influence each, `checkActionsOnActiveResolutions` cancel 100) stay vanilla's: the drain is bounded, a skip would be a guard, and a cancel of a resolution aimed at us protects a governor (REVERSING Landsraad council). Still to read it: sendTrade Influence bundles and treaties (dipobs / offercap, another change). **Lead** and **none** are level 0. The level in
+map `bkv` is the projection of the response; nothing else sets it. Kill time needed = the raw kill days
+(`vplan` `kr`, map `vkdy`) x a factor: raw = damage days + assembly. Damage days = (the leader's main base life ratio + `VP_EXTRA`
+per further active main base, Corrino has up to 2) x `VP_FULL_D` (a whole base at the measured campaign pace: `VP_HPS` hp/s
+while hitting x `VP_DUTY` share of a go's days it hits; read from three matches without a base kill, constants in victory.py);
+assembly `VP_ASM_D` unless the campaign already runs. A running campaign's own measured pace (life ratio taken off since its
+intervene began, after `VP_OBS_D` days; maps `vkt0` / `vkl0`) replaces the prior when faster. Fresh and finish: raw x `VP_SAFE`;
+run (our response already is intervene on that leader): raw without assembly x `VP_KEEP`, lower than the start edge so ETA
+jitter does not drop and relaunch it. Healing of the base is not read. Each faction keeps its incumbent response,
 target, fallback, next review time and the need (`route`, `kit`, `villages`, `market`, `vote`).
 `vplan` is logged after the level is applied, so its `lvl`/`why` match; `kd`, `hp%`, `mode` show
 the days needed and the case; `elr` is the leader's real finish, `imm` 1 within `IMMINENT_D`, `en`
 the enabled-route mask, `soon`/`sd` the nearest finish with or without a leader, `sr`/`lim` its route and the limit
 (`chlim`/`cnlim`) that bounds it. Deny stays military-free: the mod has no charter-vote verb and its CHOAM purchase is a stake, not a counter, so `gap` stays.
-**CHOAM stake** (`rules/choam.py` `_stake_buy`, one purchase verb, no victory bid): Corrino (CHOAM Manipulation: +0.5% unit power per 1%), Harkonnen and Smugglers (the best CHOAM factions, GENERAL) hold a standing 30% (`CH_STAKE`, the vote / buff line); any faction whose nearest finish is CHOAM (map `bkrt`) aims at `CH_ROUTE_STAKE` 45%, below the strict > 50% win until the bid is coded. Others buy nothing of their own (vanilla's surplus 20-lots stay). Every `CH_T` s per AI faction (never the human, never VANILLA_FACTIONS) more than one lot short of target x current total: `ChoamMarket.buyShares(5, f, null)`, the call vanilla's `checkCHOAMShares` makes (same `EReason` gate, same settlement). Budget: lot cost incl. price impact + `CH_KEEP_SOL` 400 + `CH_KEEP_D` 3 days of a negative net rate must fit in stock minus vanilla's reserved Solari (`sres`), so it spends only what vanilla has not spoken for; the spice tax is paid in Spice and is not touched. Dilution needs no state: the shortfall is measured against the current total on every pass (`keep` after the stake was reached once, map `chhit`). Rows `chbuy` (LOG-CONTRACT). `build_bkill_propose`
+**CHOAM stake** (`rules/choam.py` `_stake_buy`, one purchase verb): Corrino (CHOAM Manipulation: +0.5% unit power per 1%), Harkonnen and Smugglers (the best CHOAM factions, GENERAL) hold a standing 30% (`CH_STAKE`, the vote / buff line); any faction whose nearest finish is CHOAM (map `bkrt`) aims at `CH_ROUTE_STAKE` 45% and, once its own finish estimate (`chfin`, the `choam` row's `eta`) is within `CH_BID_D` 6 days (`CH_BID_HYST` x that once on, map `chbid`), **bids**: target 50%, bought while shares are not above half of the total (strictly more wins, checked right after the crossing buy, so no margin for the next report's dilution), no deficit-days reserve, ceiling `CH_BID_PX`; a bid whose finish slips beyond the wider horizon drops back to the route stake. No deny purchase: a buy moves pool shares to us and leaves a rival's ratio unchanged (REVERSING "CHOAM market"), so it only helps against a pool-limited finish at the price of every share. Price ceiling: a lot whose average price per share (quote x price impact) is above the mode's ceiling (`CH_STAKE_PX` 200, route `CH_ROUTE_PX` 450, bid `CH_BID_PX` 1000; win > route > stake, first values from one match, judged live) is not bought (`price` row); only a successful `buyShares` spends Solari, so a dear or blocked market consumes no budget. Others buy nothing of their own (vanilla's surplus 20-lots stay). Every `CH_T` s per AI faction (never the human, never VANILLA_FACTIONS) more than one lot short of target x current total: `ChoamMarket.buyShares(5, f, null)`, the call vanilla's `checkCHOAMShares` makes (same `EReason` gate, same settlement). Budget: lot cost incl. price impact + `CH_KEEP_SOL` 400 + `CH_KEEP_D` 3 days of a negative net rate must fit in stock minus vanilla's reserved Solari (`sres`), so it spends only what vanilla has not spoken for; the spice tax is paid in Spice and is not touched. Dilution needs no state: the shortfall is measured against the current total on every pass (`keep` after the stake was reached once, map `chhit`). Rows `chbuy` (LOG-CONTRACT). `build_bkill_propose`
 **proposes** (level >= 1 only): war on the leader and the coalition truce offers, as proposals the pair
 decision (`pairs.py`) checks through `DiplomacyManager.checkDeclareWar` / `checkStartTrade` and acts on. Read `vplan` alongside `bkill` and actual commitments.
 The log interval differs from the decision interval.
 
 Compare the next credible scoring event, including tax and captures, against the time until a
-counter takes effect. The fixed `VP_KILL_D` extrapolates one strong damage window. Include
-assembly, travel, downtime, healing and available replacements before treating it as a finish
-estimate. For a claimed denial, identify the specific action that delays the opponent's route
+counter takes effect. For a claimed denial, identify the specific action that delays the opponent's route
 and check whether racing our own route would finish sooner.
 
 Research requests: any rule asks for a development through one API in rules/research.py
@@ -322,7 +327,7 @@ its deadline; the highest priority feasible request gets +RR_W on its target's s
 same chain are served with it, the rest stay live. An effect any researched development already grants counts as had
 (bonuses are not stacked). Withdrawing or lapsing (RR_TTL) one request changes nothing for the others. Vanilla's queued
 chain is never touched and with no feasible request vanilla picks alone. The first owner is the base-kill campaign: at
-plan level 2 it requests Siege Incentives due VP_KILL_D / 1.5 days before the leader's real finish (`bkd`), priority
+plan level 2 it requests Siege Incentives due the faction's kill days (`vkdy`) / 1.5 before the leader's real finish (`bkd`), priority
 RR_P_CAMPAIGN. A second owner, `route`, is the faction's own objective: while its victory response is lead or accelerate on the Hegemony route
 (`vobj`, `bkrt`) it requests cheaper Annex (the effect Outpost_NumberCost_MRatio, Outpost Logistics) due after RR_ROUTE_FRAC of its
 real finish ETA, priority RR_P_ROUTE; Atreides and Smugglers replace that development with one without the effect (`tree`).
@@ -356,13 +361,19 @@ a siege of ours launched on it (map `alaunch`) is less than AFOC_TTL old: vanill
 no target, so the record stays unrefreshed and the goal sweep logs `gfx` done (captured) or expired. Its Authority
 wait clock (hs / hq / hx) is kept across refreshes. Row `afocus` (st, why, sl, tgt, sc, lt). Hegemony finish verdicts: the victory
 pass owns which captures count (per slot `vhu1`-`vhu3` village uid, `vhs1`-`vhs3` verdict: 1 counted and saves days, 2 dropped,
-3 counted without a saving, next to the landing time `vhc1`-`vhc3`) and the focus only reads them. A new focus takes the first
-valid candidate of a verdict-1 slot over the best score (why heg, sl slot, lt landing game time); a verdict-2 village is skipped
+3 counted without a saving, next to the landing time `vhc1`-`vhc3`, its value `vhw1`-`vhw3` and the next payable tax time
+`vhtx`) and the focus only reads them. The estimate scans neutral and enemy villages (not ours): the siege takes 1.5 days
+on a neutral village, 6 on an enemy one, and a village in a special region (region aiWeight >= 20, as the Annex value) adds
+1000 Hegemony; a verdict is 1 when the finish without that capture alone is later. A new focus takes the first valid candidate
+of a verdict-1 slot over the best score, one landing before the faction's next payable spice tax first (why heg, sl slot,
+lt landing game time, tx the tax time); a kept focus chosen by score (sl 0) is replaced the same way as soon as such a village
+is a valid candidate (drop why swap, then set why heg). A verdict-2 village is skipped
 by the scan and an own focus on it is dropped at once (why late), so the faction never waits Authority for a capture that
 misses the finish. No verdict: vanilla's best (why score). No Authority reservation was added: the only spenders besides
 Annex are one-off treaty fees (10 each) and the -10% income per economic treaty, Sietch pillage (40) and ops; none is an
-Annex competitor the mod schedules, and the focus record's own `goalhold` already holds the wait. Not done: swapping an
-existing vanilla-scored focus for a counted village that appears later (it changes only when dropped / gone).
+Annex competitor the mod schedules, and the focus record's own `goalhold` already holds the wait. The hold ends when its
+Authority shortfall has not shrunk for GOAL_HOLD_MAX s against the last reading (a rise after Authority went to another
+Annex is a new saving, not a stall).
 
 ### Base-kill campaign
 

@@ -288,13 +288,10 @@ capture input working during migration. Do not make external protocol work a dep
 
 ### 1. Observe the actual decision and its effect
 
-The transition rows exist. Add what is missing: a per-row session id, an objective ID beyond the goal
-revision, resource and order effects as rows instead of correlation, `breakTreaty` and `cancelTrade`.
-Offers start in `Trading.regularUpdate` and `AIController.requestTrade` is a stub, so draft has no engine
-entry point. Separate draft from sent only if one is found. Keep instrumentation out of decision inputs.
-
-**Exit check.** Reconstruct an ordinary resource exchange, a bilateral pact, a refused or expired offer and
-a forced truce during occupation from rows alone. Identify missing observations explicitly.
+The four exit-check cases (exchange, pact, refusal, forced truce) reconstruct from rows alone (LOG-CONTRACT
+"Reconstruction"); `breakTreaty` and `cancelTrade` are observed. Still inferred: why a treaty ended (`dtend` with a
+same-second `dwar` = the war), a treaty without a trade (a council resolution), and expiry, which AI receivers never
+reach (they answer inside `proposeTrade`). Keep instrumentation out of decision inputs.
 
 ### 2. Make one local victory decision and persist its purpose
 
@@ -330,8 +327,9 @@ shortage-blind (they read the partner's shortage, never our own, except the Spic
 instant with the sender's list escrowed for up to 2 days, and the engine has no per-pair cooldown after a trade. The
 whole-stock offer is capped (AI-POLICY): a typical offer now gives half the giver's stock, none leaves it under 10%.
 
-1. Guard what vanilla never reads: our own dated shortfall (the Spice tax, every 750 game s in the 2026-12-16 logs)
-   on offers we send and on offers we accept, with the same cap on how much of a resource we give.
+1. The Spice tax needs no guard: vanilla's contract guard covers sends and acceptances once the cap closed the
+   whole-stock bypass (0 of 31 accepted offers left a giver short of a tax, AI-POLICY). Open: Influence given below
+   the council reserve (`cnobj` `rsv` vs `dsend` Influence and the next `snap`); guard only if a log shows it.
 2. Decide who is funded: weigh a deal that feeds the leading rival or an earlier CHOAM finish. Leader identity is not
    in the rows read so far.
 3. Extend offer generation only for a gap that remains after the cap and the guard.
@@ -348,20 +346,22 @@ surplus given away and delayed scoring. Deal count and acceptance rate alone can
 Survival runs through the slot arbiter and Cell Search keeps one caster (AI-POLICY). Offer optional preparedness
 only if a distinct proactive action exists.
 
-The Hegemony finish and the Annex focus that follows its verdicts are coded (AI-POLICY "Annex focus"). Still open:
-swap a vanilla-scored focus for a counted village that appears later, prefer landing before the next tax, and count
-enemy occupation (6 days) and special-region value (+1000).
+The Hegemony finish (per-slot verdicts, enemy occupation, special-region value) and the Annex focus that follows it
+(swap to a counted village, landing before the next tax first) are coded (AI-POLICY "Annex focus"). Only a leading or
+accelerating faction focuses, so a runaway match shows one focus.
 
 **Exit check.** Compare a tax-plus-capture finish with a case where occupation ends too late.
 
 ### 7. Add CHOAM, then political control
 
-The stake purchase and its upkeep after dilution are coded (AI-POLICY "CHOAM stake"). Next: the victory bid (> 50%)
-and a price ceiling.
+The stake, the victory bid and per-mode price ceilings are coded (AI-POLICY "CHOAM stake"); a purchase cannot
+dilute a rival, so there is no deny purchase. Open: late quotes reach ~8x the opening price, so a bid is affordable
+only on a stake built early; judge the ceilings and the 6-day bid horizon live.
 
 Governor pursuit and denial (ballot, charter investment) and the Influence reserve owner are coded (AI-POLICY
-"Council steering"). Still open: the other Influence spenders honour the reserve (`sendTrade`, `declareWar`, the
-peaceful-Annex gate, resolution actions), and the case where another charter outscores the Governor charter.
+"Council steering"); wars and the peaceful-Annex gate keep the reserve, resolution actions stay vanilla (bounded,
+REVERSING). Still open: Influence given in trades below the reserve (step 5), the real declareWar quote in place of
+`PD_WAR_COST`, and the case where another charter outscores the Governor charter.
 
 **Exit check.** A diluted maintenance goal wakes while a completed one-shot
 goal stays closed. A blocked market cannot consume the operating budget. Check a missed ballot, a faction
@@ -371,9 +371,10 @@ exception, a lost charter, a LossOfRights yes at the next council, and the case 
 
 Each faction has a campaign target with enemy faction, exact base ID and generation, and
 [bkcamp](../tools/rules/bkcamp/__init__.py), Annex footholds, base-kill casts and raze retreat holds read the
-bound base. Verify eligibility, war, home coverage, travel and recovery. The 35-day
-estimate (`VP_KILL_D`) extrapolates one strong damage window. Include assembly, downtime and remaining
-bases before forecasting defeat.
+bound base. Verify eligibility, war, home coverage, travel and recovery. The kill time is measured (AI-POLICY): no
+base died in 3 campaigns (best 15k of 40k hp); the base is hit 1-11% of a go period at 12-24 hp/s, so a fresh
+intervene no longer passes. Next: why the armies hit the base so rarely (assembly 6-41 days, downtime 15-20 days,
+retreats, travel); the last two matches (`211441`, `215326`) logged no `bcamp bcp` rows at all.
 
 **Exit check.** Two factions choose different bases without sharing strength or redirecting each other. Swap
 during muster and after dispatch. Confirm safe release and continued local defense.

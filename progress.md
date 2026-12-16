@@ -7,18 +7,17 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 - No behavior switches (user, 2026-12-16). A change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
-- Match `20261216-190930` (fast, 98 game min, build 19805a6): 0 `trap` rows (was 63 in `bkcamp`), no game exceptions,
-  0 units eaten by worms, 68 oppression casts. But no base-kill campaign ran: the L macro's 14000 Hegemony put
-  Atreides past `H_WIN` (el 1 day) within 2 game minutes, so every rival logged disrupt rej=kill (grant now 8000); the
-  campaign, rotation and gate changes are still unexercised. Construction regressed (r=157 x4098, max 609 per pair).
-- Match `20261216-202515` (fast, 77 game min, build 234400e): P confirmed for all seats, no freeze, no game
-  exceptions, 0 `trap`. vplan/bkill level mismatch 0; intervene (kd 43) started a campaign on Tabr, but 0 `kstrike`
-  and `kring` (skip refill 34, busy 14, claim 12, worm 7): base HP 100 -> 99%. Liberate Waiting cancels 2 (was 11),
-  wfail 8 (sa None 6). Construction r=157 355 rows over 43 pairs, max 23 per pair (was 4098, max 609). Oppression
-  103 picks, 55 Success. `claimx` 1322 rows. Move+ArmyFight still flagged on Atreides armies (x5-x13) and a Fremen
-  Patrol cancel/reissue x14. The game ran L = +8000 (bthreat 0 -> 22300); the driver now reads the
-  grant from prefs.sav (PowerShell 5.1 `ConvertFrom-Json` fails on scenario.json's `M`/`m` keys). Minor behavior items
-  wait for the roadmap (user, 2026-12-16).
+- Match `20261216-222507` (fast, 91 game min, build 6137e0c): no exceptions, 0 `trap`. Offer cap: qty / stock at
+  the offer med 0.41, max 0.52, 1 over. pdec 23: PeaceGracePeriod refusals 2 (was 19), dwar 1, 0 on a partner or
+  after our offer. Annex focus: first `gfx done` (Atreides set 4, why heg 1 / score 3, holdend 0). CHOAM stake:
+  113 lots bought, 180 budget refusals (Harkonnen 16.7%, Smugglers 12.3% after a buy; target 30%); Atreides reached
+  49.4% eta 0 d through vanilla buying (a real match would end there). Council 9 sessions, 36/36 vote counts, every
+  objective `none`. vplan mismatch 0 (disrupt 187). Worm: 1 faction army eaten (after a flee; faction losses 0 / 5 /
+  1 over the last three matches, all after a flee); the other 9 `weaten` rows were neutral Renegades (`o` null), which
+  `_live_worm` counted as never fled (reader filter coded, batch 4). Open: the eaten Atreides trooper (Pillage siege,
+  Engage) fled to rock 3 times in 9 s and was back on sand each time with no mod row naming the mover (likely the
+  Engage march): log the re-entry command next. Fremen Patrol cancel/reissue x15 and Move+ArmyFight flags remain.
+  Construction r=157 354 rows, max 23.
 - state.json `prefs` (restored by `testbed off`) held only testbed macros and no clean original exists: `testbed off`
   now restores empty macro slots (warning), so the user re-enters their own. Snapshot rule: `mod.clean_macros`.
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
@@ -27,17 +26,31 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md) is the design (user, 2026-12-16: build it from the ground up before
 minor behavior bugs). Its sequence steps are deleted from it as they ship; shipped rules move to AI-POLICY.
-- [ ] Step 3 coded, unchecked: `rules/pairs.py` (`aimod_pstance`, `aimod_pwake`, `aimod_pdec`); `dmz`, `pguard`,
-  `bkprop`, `fpeace` only propose (pair maps `pp<kind>`); `pdec` makes one engine call per pair per pass (bk war >
-  coalition pact > force peace > pguard war > dmz war). Wake records replace retries (grace windows from
-  `HDiplomacy.getRemaining*GracePeriod`, MissingResources on Influence growth, sent offer = answer window). The peace
-  gate shares the stance and confirms a coalition pact only when it is exactly one `ImproveRelations` each side.
-  Live (`20261216-215326`): no `dwar` on a partner or within 120 s of our offer (0/6); all 6 wars came from pdec,
-  0 why `order` (no order completed on a partner). 19 PeaceGracePeriod refusals = 10 first + 9 repeats: the grace
-  read (`HTools.convertToDays`) floors (whole days from 2, tenths below, 0.0 in the last 3 s), so the wake came up to
-  a day early. Coded, unchecked (not in e841bd8): `aimod_pwake` waits read + 1 day (+ 0.1 under 2 days). Live: one
-  PeaceGracePeriod row per pair and window; the war within ~30 s of the window end. Open: Fremen's peace offer to
-  Atreides at g 3260 did not stop Atreides' war at 3305 (pair data directional?); `peace` refuse row lost `sa`/`ph`.
+- [ ] Step 1 observers coded, unchecked (batch 4): `dbrk` (`DiplomacyManager.breakTreaty`; callers: UI, rpc,
+  `State.setDiplomaticStatus`), `dans` act cancel (`TradeManager.cancelTrade`; rpc, agent steal), `sw`/`rw` weights on
+  `dsend`/`dans`, `sa`/`ph` back on the `peace` held-siege refuse row. Live: `sw`/`rw` on every offer row, a
+  `dans refuse` with no `peace` row mostly sw < rw; `sa` non-null, `ph` 4/5 on held-siege refusals.
+- [ ] Step 8 kill time coded, unchecked (batch 4): `VP_KILL_D` 35 is gone; `kr` = (life ratio + 0.75 per further
+  main base) x 527 days (23 hp/s while hit x 11% duty, matches 141526/152618/175800, no base died) + 11 days
+  assembly; a running campaign's own pace (after 10 days, maps `vkt0`/`vkl0`) can only shorten it; research reads
+  `vkdy`. A whole base reads ~538 days, so fresh intervene is rejected (`rej kill`) and the response falls to
+  disrupt/deny (lead's call: honest estimate kept; campaign duty is the problem). Live: `vplan` `kr` ~538 on a whole
+  base, falling only on a running campaign that takes > 0.2% life per day.
+- [ ] Step 6 rest coded, unchecked (batch 4): `vheg` scans the nearest neutral or enemy villages (enemy lands after
+  6 days, special region aiWeight >= 20 adds 1000, `w1`-`w3`), verdict 1 per slot, next payable tax in `vhtx`; a
+  score focus swaps to a counted village (`afocus drop why swap`), landing before `vhtx` first. `_hold_open` measures
+  the shortfall against the last reading: `holdend` at g 2988 / 3900 on `20261216-215326` came after vanilla spent
+  the saved Authority on another Annex, then a shrinking shortfall still read as a stall. Only lead/accelerate
+  factions focus (the other three were disrupt/intervene). Live: `afocus` swap rows, `lt` <= `tx`, `w` 600/1600,
+  `gfx done`, `holdend` only after 300 s of flat `wait` qty.
+- [ ] Reserve readers coded, unchecked (batch 4): `aimod_pdec` holds a dmz / guard war while Influence -
+  `PD_WAR_COST` 50 (guess, not the engine quote) < `cnres` (`pdec` act wait why reserve, `res` on every row); the bk
+  war is exempt; vanilla's order war is refused the same way. `_pannex_ok` needs PANNEX_INF + reserve. Live: TESTBED
+  "Reserve readers live check" (no `dwar` / peaceful Annex below the reserve before a council; `cnact` reaches want).
+- [ ] CHOAM victory bid coded, unchecked (batch 4): route choam and own `eta` < CH_BID_D 6 days latches a bid to
+  > 50% (map `chbid`, released at 9 days); lots priced above the mode's ceiling (stake 200 / route 450 / bid 1000,
+  guesses) are not bought (`chbuy` why price, n 0). On `20261216-215326` Smugglers' 42.6% stalled at eta 38 d:
+  91 more shares at 417 (~60k Solari vs 8.5k). Live: `chbuy` m bid then `bp1` > 5000; `LOTS ABOVE CEILING` absent.
 - [ ] `opvan` target coded, unchecked: `ops-target` wraps `MissionManager.onOperationUsed` (called by
   `doUseAbilityOn` inside the launch with the engine-chosen Structure/Zone), keeps it per faction (`opvt`), and
   `opvan` logs `s`/`zs`/`zid`. Live: every Cell Search `opvan` carries `s` (the searched village).
@@ -45,22 +58,9 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   Burden / Defense Breaches, `blb` cast to Structure) and raze retreat holds (heal/retreat 24/669/872) read
   `bks.camp_base`; own-base and order-target reads keep `get_mainBase`. Live: `bcamp state` tgt/cg, `opcast` why
   basekill and `bkdr`/`bkbal` name the same base; a fallen Corrino base moves casts and holds to the new one.
-- [ ] `_live_offercap` reads the stock at the offer, coded, unchecked: the 13 over-cap rows on `20261216-215326`
-  were growth within the 30 s `snap` interval (stock rebuilt per row; no whole-stock offer, `doTrade` has 2
-  `addResource` calls). The line now compares with max(snap before, next snap + the giver's sends since). Live: 0 over.
 - [ ] Victory estimates coded, unchecked: bkill's `bkdc`/`bkdg` read `chfin`/`cnfin` (CHOAM_DPD, CHOAM_SEEN and
   the holder-only governor countdown removed; contenders count); `vplan` adds `sr` (nearest rival's route) and
   `lim`. Live: `vplan` rl choam/gov with `sr` same, `lim` from the estimator, `gap` market|vote, lvl 0.
-- [ ] Step 3 follow-up coded, unchecked: voluntary writers scanned (REVERSING "Voluntary status writers"); the peace
-  gate marks its response consumed before confirm/refuse (a trap no longer replays vanilla); the coalition pact is
-  not sent while their equivalent offer waits in our requests.
-- [ ] Step 4 coded, unchecked: research owner `route` asks for `Outpost_NumberCost_MRatio` (Annex cost x0.7) while
-  the faction races Hegemony (`vobj` lead/accelerate, `bkrt` heg; deadline half its real ETA, priority 30 < campaign
-  50; Atreides/Smugglers have no source: `tree`); `rules/annex/focus.py` (`afocus` set/drop) leans Annex on one
-  candidate through a `goalfx` record rev 0 (weight 1.5, 300 s), kept while its village stays a candidate, replaced
-  alone when it stops; its Authority wait clock survives refreshes, and goals.py `_focus` keeps `hs/hq/hx` on a
-  same-village external `set`. Live: `rsteer req 2`, `afocus set` then `gfx boost`, `gfx wait` qty falling with no
-  reset, `gfx done`. Open: the step 4 release gate.
 - [ ] Step 6 Hegemony coded, unchecked (observation only): `victory.emit_heg_finish` feeds `bkdh`/`bkd` from
   passive production, the next payable spice taxes (date `SpiceReport.getNextReportDate`, payable = Spice stock >=
   `Contracts.getOutValue`, +1000 each, 25-day cadence) and up to 3 nearest neutral captures (army `aimod_eta`, Authority
@@ -68,36 +68,14 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   c1-c3 fin fin0 sv); old observed-rate formula is the fallback. Rate is cached production only (a fast grower may
   look slower). Live: `vheg` td reaches 0 at the 750 s tax times, `cn`/`sv` > 0 with a cheap neutral near base,
   `fin` vs `bthreat d`.
-- [ ] Annex focus follows the Hegemony finish, coded, unchecked (not in e841bd8): victory writes per slot the village
-  (`vhu1-3`) and a verdict every pass (`vhs1-3`: 1 counted + saves days, 2 dropped, 3 counted no saving); focus.py
-  prefers the first verdict-1 village (`afocus` why heg, sl, lt), skips verdict-2 and drops an own focus on one
-  (why late); else vanilla's best (why score). No Authority reservation (no competing mod spender). Live: `why heg`
-  lt <= vheg g + fin days; `late` with `cm` > 0; never `gfx wait` on a verdict-2 village.
-- [ ] Annex focus kept through our own launch, coded, unchecked: `20261216-215326` showed Atreides' only focus set
-  10 / dropped 9, `gfx done` 0: vanilla scores a village with our own launch running as no target, so the next scan
-  dropped the focus as "gone" seconds after each launch (episodes g 1420, 3230, 5710), before the capture. focus.py
-  now keeps the record (unrefreshed) while our `alaunch` on it is under AFOC_TTL old; the sweep logs `done` or
-  `expired`. Live: no `afocus drop` within seconds of an Annex `order`/`opgate` on the focus village; `gfx done`
-  rows appear. Open: 5 drops with no launch row; `holdend` (Authority shortfall flat 300 s) at g 2988 and 3900; why
-  no other faction got a focus (read `vobj` per faction).
-- [ ] Order-war coded, unchecked: `pairs.py` `build_order_war` replaces `AIOrders.addOrder`'s completion closure
-  (first `InstanceClosure`, found structurally): vanilla's war on a new order's peace target goes through the pair
-  decision (`pdec` why `order`); a refused one ends the order with reason `Invalid` (vanilla's failure path) instead
-  of stalling at the partner's village. `Trading.doTrade` sends stay ungated: the engine's AlreadyPendingTrade rule
-  serializes them. Live: with a truce partner, `pdec` why order act war then `dwar r 1`, or act blocked with no
-  `dwar` and no stalled siege (`tcan`/`cfire`); expect blocked rows once per 60 s per pair.
-- [ ] Watch: match `20261216-211441` froze once at g 1560 (`[AppBase] Null access` in `hxd.WaitEvent.update` every
-  frame): a null ENTRY in `Game.sysEvent.updateList` (WaitEvent.hx:52 `NullCheck` of the callback itself), never
-  removed, so `Game.update` aborts every frame. No mod code touches sysEvent; vanilla pushers are bound closures;
-  the off-thread one is `AppBase.threadSafe` (Save callback f@24968). The e841bd8 rerun (`20261216-215326`, 98 game
-  min) ran clean: read as a vanilla push/remove thread race. If it recurs, trace `hxd.WaitEvent.waitUntil` /
-  `AppBase.threadSafe` via ailog.json and bisect pairs/dipobs/council/offercap; no guard in `update`.
-- Match `20261216-215326` (fast, 98 game min, build e841bd8): no exceptions, 0 `trap`. Offer cap: dsend qty/stock
-  med 0.50 (was 0.97), givers below 10% 0 (was 4), 13 over-cap rows (agent classifying). pdec 112: dwar 6, on a
-  partner 0, within 120 s of our offer 0; blocked 25 (PeaceGracePeriod 19: agent checking the wake records).
-  Council 9 sessions, `us` = floor(cv+inf) 36/36. vplan 359, bkill mismatch 0. vheg 384 rows (cn>0 325, cm>0 88,
-  sv>0 152; td 0 at a tax time 12 of 48). afocus only Atreides, set 10 / drop 9, gfx done 0 (agent). CHOAM
-  Smugglers 42.6% eta 38 d through vanilla buying. Worm: 5 eaten of ~91 warned episodes (4 after a flee).
+- [ ] Order-war (e841bd8) unexercised: `pairs.py` `build_order_war` replaces `AIOrders.addOrder`'s completion
+  closure, so vanilla's war on a new order's peace target goes through `pdec` (why `order`); a refused one ends the
+  order (`Invalid`). 0 why `order` rows in two matches. Live: with a truce partner, `pdec` why order act war then
+  `dwar r 1`, or blocked with no `dwar` and no stalled siege.
+- [ ] Watch: `20261216-211441` froze once at g 1560 (`[AppBase] Null access` in `hxd.WaitEvent.update` every frame:
+  a null entry in `Game.sysEvent.updateList`; no mod code touches sysEvent). Two later matches ran clean: read as a
+  vanilla thread race (`AppBase.threadSafe`). If it recurs, trace `hxd.WaitEvent.waitUntil` via ailog.json and
+  bisect pairs/dipobs/council/offercap; no guard in `update`.
 - [ ] Step 8 coded, unchecked: `_bk_target` reads the faction's own `vtgt` (no State-wide `bkl` reader left outside
   bkill/victory); `bkstate.camp_base` binds the exact base (`bcb`) and generation (`bcgn`, logged `cg`); P, M, ring
   sums, kit and wave posts count only members bound to the same base; a rebind clears only the faction's own wave
@@ -110,51 +88,11 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   verified cancel each (`opcell`, refusal `opcfail`); victim = newest held op outside Supply Drop / Cell Search / Cease
   Fire / kit ops; Cell Search scores 145 while wanted. Row `opsurv` (mask det/started/held, attacker, pc%, slots, sol).
   Archive 20261004-2314: Harkonnen held a search 400+ s after 7 launches (~1400 Solari), no release: read `opsurv`.
-- [ ] Step 7 CHOAM coded, unchecked: `rules/choam.py` row `choam` (bp, tot, quote, cd, `can` = checkBuyShares
-  EReason, eta, lim money/cd/pool) and maps `chfin`/`chlim` (helper `choam_finish`); `econ` gains `sres` (vanilla's
-  reserved Solari), `sfr`, `dsolf`. Vanilla buys only from surplus, 20-share lots, never reads the ratio. Next:
-  victory/bkill read `chfin` instead of the `CHOAM_DPD` formula, then one legal purchase verb. Live: TESTBED "CHOAM
-  market row" (no rows before day 30, `gen` every 25 days +2-8%).
-- [ ] CHOAM stake coded, unchecked (not in e841bd8): `choam.py` `_stake_buy` calls `ChoamMarket.buyShares(5, f,
-  null)`, vanilla's own call (`AIController.checkCHOAMShares`). Corrino, Harkonnen, Smugglers hold 30%; a faction
-  whose nearest finish is CHOAM (`bkrt`) aims at 45%. Budget: lot cost + 400 + 3 days of deficit within stock minus
-  `sres`. Upkeep after dilution is automatic (shortfall vs the current total). Row `chbuy` (build/keep/budget/
-  refused). Live: `chbuy build` n 5 then `choam why buy`; `bp` to 30% then stop; `keep` after a `gen`; no row for
-  the human or VANILLA_FACTIONS; vanilla's 20-lot and ours can refuse each other briefly (`CHOAMCooldown`).
-- [ ] Council steering coded, unchecked (not in e841bd8): `council.py` objective per AI faction (`cnobj` deny / hold
-  / pursue from `vobj`/`vtgt`/`bkrt`); one `investOnCharter` click per estimate pass while pursuing (until score 50
-  or chosen); a `Politics.placeVotes` wrapper (`build_council_vote`) zeroes vanilla's paid votes elsewhere and puts
-  all usable votes on LossOfRights yes (deny), no (hold) or our candidacy (pursue). Influence reserve map `cnres`,
-  reader `council.inf_reserve`. `CN_VOTE_WANT` 150 is a guess. Live: TESTBED "Steering live check" (25+ game min, a
-  `vplan sr gov`): `cnact invest res 1` rising, `cnact vote n` = want with `cnv` matching, deny -> `cnr LossOfRights
-  wk true`. Next: other Influence spenders add `inf_reserve` to their floor (dipobs/offercap sendTrade, bkill/dmz
-  declareWar, common `_pannex_ok`, resolution actions); victory.py still says no rule votes the charter.
-- [ ] Step 7 council coded, unchecked: `rules/council.py` wraps `LandsraadManager.closeVotes` (rows `cnf` per faction,
-  `cnr` per resolution, `cnv` per faction x resolution) and estimates each faction's Governor finish (`cnest`, maps
-  `cnfin`/`cnlim` hold/next/charter/inel/off, helper `gov_finish`). Usable votes = floor(vote income + Influence);
-  eligibility Standing >= 450 + another charter (Fremen: regions/sietches); the Governor charter reaches the agenda
-  only by invested score >= 50 (`investOnCharter`, vanilla never invests). Next: victory reads `chfin`/`cnfin`, an
-  Influence budget, then charter investment / LossOfRights votes. Live: TESTBED "Council rows" (25+ game min).
-- [ ] Step 1 coded, unchecked: `rules/dipobs.py` wraps sendTrade/confirmTrade/refuseTrade/declareWar/startTreaty/
-  endTreaty, rows `dsend dans dwar dtrt dtend` (LOG-CONTRACT "Diplomacy rows"); `nt=2` is one bilateral pact counted on
-  both sides; capture goals end on ownership (`gfx st done`), the sidecar reads ownership, not an order's Success.
-  Live: `dsend r 1` then `dans confirm` with the same `ot`; `dans refuse exp 1`; build report `dip:*` counts.
-- [ ] Step 2 coded, unchecked: `bkill.py` observes (enabled routes via `Game.isVictoryAvailable`; none enabled, as in
-  the testbed, reads as all on), real vs padded ETAs, per-route finishes (`bkdh/bkdc/bkdg`, CHOAM from 30%
-  `CHOAM_SEEN`), an imminent finish (< `IMMINENT_D` 5 days) confirms a leader at once; `victory.build_victory_tick`
-  owns response/target/fallback/review/need (`vobj vtgt vfb vrev vneed`), `bkv` is its only projection (intervene 2,
-  disrupt 1, else 0); `build_bkill_propose` sends war and truces. CHOAM/Governor leaders no longer drive level 1:
-  `deny` is level 0 with `gap market|vote`. Live: 12/10 (accelerate, lvl 0, no war row), close race without a
-  leader and imminent finish need a `late` variant with a second `resAll` boost; vplan/bkill mismatch 0.
-- [ ] Next: step 3 (peace/conflict through one pair decision) after steps 1-2; step 4 Annex focus; step 6 survival
-  slots and tax-plus-capture; step 8 per-faction campaign target; step 5 trades after step 1's trace; step 9 last.
-
-## Next live checks
-
-Run `.\mod.cmd testbed on fast`, then `.\mod.cmd match 13`, `.\mod.cmd log --strict`,
-`.venv\Scripts\python.exe tools\razecheck.py <archive.log>`. Always read `trap` rows (`mod log --event trap`): each is a
-rule pass aborted by an exception.
-
+- [ ] Council steering (6137e0c) unexercised: `council.py` objective per AI faction (`cnobj` deny / hold / pursue
+  from `vobj`/`vtgt`/`bkrt`), `investOnCharter` while pursuing, `build_council_vote` puts all usable votes on
+  LossOfRights yes / no or our candidacy; reserve `cnres`. On `20261216-222507` every faction stayed `none` (no
+  Governor route), so `cnact` 0 and no reserve to test trades against. `CN_VOTE_WANT` 150 is a guess. Live: TESTBED
+  "Steering live check" needs a match with `vplan sr gov`.
 - `.\mod.cmd check-worm` (scenario `wormtest`). Exit 0 confirms coverage of three warned episodes per
   order kind. Check that Resupply survives, release moves occur only in Regroup and nobody is eaten while
   held. New: a standing army is re-sent, never `wlet` (`wflee` still); `wsafe` closes each surviving episode

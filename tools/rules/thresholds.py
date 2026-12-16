@@ -844,7 +844,17 @@ CH_LIMIT = 'chlim'    # map: faction -> String, what bounds that finish: "now" /
 # checkCHOAMShares makes), for a faction with a stake target
 CH_STAKE = (('Corrino', 0.30), ('Harkonnen', 0.30), ('Smugglers', 0.30))  # kind -> standing stake (share of the total): 30% is the vote /
                        # Corrino-buff line (GENERAL "CHOAM"), Harkonnen / Smugglers are the best CHOAM factions. Others hold none.
-CH_ROUTE_STAKE = 0.45  # a faction whose nearest finish is CHOAM (map bkrt) aims at this; the bid past it (> 0.5) is not coded
+CH_ROUTE_STAKE = 0.45  # a faction whose nearest finish is CHOAM (map bkrt) aims at this until it can bid
+CH_BID_D = 6           # days: a CHOAM-route faction whose own finish estimate (`chfin`) is within this bids: buys on to > 50% (strict)
+CH_BID_HYST = 1.5      # the bid, once on (map CH_BID), holds while the estimate stays within CH_BID_D x this (the lots' own price impact
+                       # lengthens it; dropping out half way would leave the shares bought at the raised price without the win)
+# price ceilings: the most a share may cost on average over the lot (quote x the lot's price impact, Solari). Value ranks win > route > stake.
+# First values from match 20261216-215326 (quotes 53 at opening, 150-290 from day 50 as the pool drained, 420-530 late): the stake is a
+# buff / vote line and is bought in the cheap part of the game, the route's accumulation pays up to the late quote, the bid is the win.
+CH_STAKE_PX = 200
+CH_ROUTE_PX = 450
+CH_BID_PX = 1000
+CH_BID = 'chbid'       # map: faction -> 1 while its bid is on (hysteresis latch)
 CH_BUY_LOT = 5         # shares per purchase (CMarket_Transaction_Options 5, the engine's small option)
 CH_KEEP_SOL = 400      # Solari a purchase never takes below, on top of vanilla's reserve (sres)
 CH_KEEP_D = 3          # days of a Solari deficit (negative net rate) kept in stock as well
@@ -861,6 +871,8 @@ PD_OTHER = 60      # s: wake delay after a refusal whose circumstance has no rea
 PD_STATUS = 300    # s: wake delay after IsAlly / tribute refusals (only a status change lifts them: 10 game days)
 PD_SLACK = 1       # s: added to a legal window so the retry lands after it, not on its last second
 PD_LOG = 60        # s: `pdec` act=wait log period per pair
+PD_WAR_COST = 50   # Influence: declareWar's base cost (REVERSING: 50 x attributes; the quote is not read); a war other than the
+#                    base-kill war waits while Influence - this < the council reserve (rules/council.py inf_reserve)
 
 # ---- Landsraad council observation and Governor finish estimate (rules/council.py; REVERSING "Landsraad council")
 CN_RES_STANDING = 8   # resource sheet row Standing (the Governor's non-Fremen prerequisite: >= 450)

@@ -387,11 +387,13 @@ class EmittedSectionsRun(unittest.TestCase):
 
     @staticmethod
     def _wrappers(p, builder):
-        """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: confirm, then refuse)."""
+        """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: cancel, confirm, then refuse)."""
         return sorted(f for f, v in p.built.items() if v[0].endswith(builder))
 
-    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False):
+    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None):
         p, frame, us, them, state, calls, reason = self._pair_world('build_pair_decide')
+        if reserve is not None:  # the council's Influence reserve (map cnres, rules/council.py inf_reserve)
+            p.maps[p.map_ids['cnres']][us] = reserve
         if incoming:  # their offer to us is already waiting in our requests
             us['tradeManager']['tradeRequests'] = Obj(array=[Obj(sendRes=Obj(object=them))])
         reason['check'] = check
@@ -413,6 +415,16 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual([(r['act'], r['why'], r['lost']) for r in rows], [('war', 'bk', 1)])
         self.assertNotIn(them, p.maps[p.map_ids['pp1']].get(us, {}))  # consumed
         self.assertNotIn(them, p.maps[p.map_ids['pp3']].get(us, {}))
+
+    def test_pair_decision_keeps_the_council_reserve_from_a_war(self):
+        # Influence 80 (the stub), war cost 50: a reserve of 60 would be spent into, 20 would not
+        p, us, them, calls, rows = self._decide([1], reserve=60.0)
+        self.assertEqual(calls['war'], [])
+        self.assertEqual([(r['act'], r['why'], r['res']) for r in rows], [('wait', 'reserve', 60.0)])
+        p, us, them, calls, rows = self._decide([3], stance=1, reserve=60.0)  # the base-kill war is the objective
+        self.assertEqual(calls['war'], [(us, them)])
+        p, us, them, calls, rows = self._decide([1], reserve=20.0)
+        self.assertEqual(calls['war'], [(us, them)])
 
     def test_pair_decision_never_declares_on_a_partner(self):
         p, us, them, calls, rows = self._decide([1, 2], stance=2)
@@ -480,7 +492,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertIs(p.maps[ids['psh']][us][mate], village)  # the siege we hold on the member
         self.assertNotIn(lead, p.maps[ids['psh']][us])
 
-    def _order_war(self, stance=0, peace=True, check=1):
+    def _order_war(self, stance=0, peace=True, check=1, reserve=None):
         """Vanilla's order-completion closure on Success for an order on a structure of `them`: (the reason the original
         closure is finally run with, the engine calls and wake records, the `pdec` rows). One probe serves every case of a
         test, so each case starts from empty maps and an empty log."""
@@ -489,6 +501,8 @@ class EmittedSectionsRun(unittest.TestCase):
         p, frame, us, them, state, calls, reason = self._pair_world(
             'build_order_war', **{'logic.state.State.areAtPeace': lambda st, a, b: peace})
         reason['check'] = check
+        if reserve is not None:
+            p.maps[p.map_ids['cnres']][us] = reserve
         ran = []
         p.handlers[frame['fpow']] = lambda a, b: 100.0
         p.handlers[frame['stance']] = lambda f, e: stance
@@ -514,13 +528,16 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual((calls['war'], calls['wake'], ran), ([], [(0, grace)], [invalid]))
         ran, calls, rows, us, them = self._order_war(peace=False)  # at war already: vanilla's closure untouched
         self.assertEqual((calls['war'], rows, ran), ([], [], [1]))
+        ran, calls, rows, us, them = self._order_war(reserve=60.0)  # Influence 80 - 50 would spend the council reserve
+        self.assertEqual((calls['war'], ran), ([], [invalid]))
+        self.assertEqual([(r['act'], r['why'], r['res']) for r in rows], [('blocked', 'order', 60.0)])
 
     def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False):
         """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
         whether it goes on to vanilla (tid)."""
         p, frame, us, them, state, calls, _ = self._pair_world('build_peace_gate')
         answers = []
-        confirm, refuse = self._wrappers(p, 'build_dip_answer')  # dipobs wrappers of confirmTrade / refuseTrade
+        _cancel, confirm, refuse = self._wrappers(p, 'build_dip_answer')  # dipobs wrappers of cancelTrade / confirmTrade / refuseTrade
         p.handlers.update({frame['stance']: lambda f, e: stance, frame['tid']: lambda *a: answers.append('vanilla'),
                            confirm: lambda tm, o: answers.append('confirm'),
                            refuse: lambda tm, o: answers.append('refuse')})
@@ -545,6 +562,27 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(self._gate(2, resources=1, hold=True), ['refuse'])  # siege protection still applies
         self.assertEqual(self._gate(1), ['refuse'])  # the leader
         self.assertEqual(self._gate(0), ['vanilla'])
+
+    def test_pannex_gate_keeps_the_council_reserve(self):
+        """rules/pannex.py wrapper of canUseAbilityOn, `_pannex_ok`: peaceful Annex needs PANNEX_INF Influence PLUS the
+        council reserve (the stub holds 130 Influence)."""
+        p = self.p
+        frame = p.frames['build_pannex_gate']
+        us = Obj(kind='Atreides')
+        by_name = {'ent.Faction.getVillages': lambda f: Arr([Obj() for _ in range(9)]), 'ent.Entity.get_zone': lambda e: Obj(),
+                   'ent.Faction.getResource': lambda f, i: 130.0,
+                   'ent.Zone.getDistanceToPlayerBase': lambda z, f, n: 9}
+        results = {}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the throttled `pagate` row
+        for reserve in (None, 20.0, 60.0):
+            p.setup('build_pannex_gate')
+            p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+            p.handlers[frame['orig'].findex.value] = lambda *a: True
+            p.maps[p.map_ids['cnres']] = {} if reserve is None else {us: reserve}
+            p.regs.update({0: Obj(owner=us), 1: 'PeacefullyAnnex', 2: Obj(struct=Obj(owner=us)), 3: None, 4: None})
+            self.reaches(p, 0, {'end'})
+            results[reserve] = p.regs[p.frame['res']]
+        self.assertEqual(results, {None: True, 20.0: True, 60.0: False})
 
     def test_choam_market_pass_runs(self):
         """rules/choam.py: an open market is read for every living faction, the finish map is published, a first sight
@@ -625,6 +663,51 @@ class EmittedSectionsRun(unittest.TestCase):
         rows = [r for r in p.logs if r.get('e') == 'chbuy']
         self.assertEqual([(r['why'], r['n']) for r in rows], [('build', 5), ('budget', 0), ('refused', 0)])
         self.assertTrue(all(r['f'] == 'Smugglers' for r in rows))
+
+    def test_choam_bid_and_price_ceiling_run(self):
+        """rules/choam.py `_stake_buy`: a faction whose route is choam with a finish within the horizon buys on past the
+        45% route stake (mode `bid`, latched in `chbid`); a lot dearer than the mode's ceiling is logged `price` and not
+        bought. Code path only: no assertion on the horizon or a ceiling value beyond the sides of it."""
+        p = self.p
+        frame = p.frames['build_choam_tick']
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=470.0, sol=9000.0, net=40.0,
+                 aiController=Obj(resourceManager=Obj()))
+        state = Obj(time=100.0, factions=Arr([us]), choamMarket=Obj(totalShares=1000, openShares=100, minorHousesShares=300))
+        calls, quote = [], [40.0]
+
+        def buy(m, n, f, ref):
+            calls.append(n)
+            f['shares'] += n
+            f['sol'] -= n * quote[0]
+            return 1
+        by_name = {'logic.state.ChoamMarket.isMarketOpen': lambda m: True,
+                   'logic.state.ChoamMarket.getHolder': lambda m, f: f,
+                   'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: f['shares'] / 1000,
+                   'logic.state.ChoamMarket.getShareBuyPrice': lambda m, f: quote[0],
+                   'logic.state.ChoamMarket.getShareSellPrice': lambda m, f: 25.0,
+                   'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
+                   'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
+                   'logic.state.ChoamMarket.buyShares': buy,
+                   'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+                   'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
+                   'ent.Faction.getCachedResNetProd': lambda f, i: f['net']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.maps[p.map_ids['bkrt']][us] = 'choam'
+        for t, q, n_calls in ((100.0, 40.0, 1), (110.0, 40.0, 2), (120.0, 4000.0, 2)):
+            state['time'] = t
+            quote[0] = q
+            if q > 1000:
+                us['shares'] = 300.0  # below the 45% route stake, so the dear lot is wanted and refused on price
+            p.setup('build_choam_tick')
+            p.regs.update({0: Obj(), 1: 1.0})
+            self.reaches(p, 0, {'end'})
+            self.assertEqual(len(calls), n_calls)
+        rows = [r for r in p.logs if r.get('e') == 'chbuy']
+        # the third pass: the quote made the finish unreachable, the bid and its latch end, the route ceiling refuses the lot
+        self.assertEqual([(r['why'], r['m']) for r in rows], [('build', 'bid'), ('build', 'bid'), ('price', 'route')])
+        self.assertNotIn(us, p.maps[p.map_ids['chbid']])
 
     def test_cfire_cancel_wrapper_runs(self):
         p = self.p
@@ -708,6 +791,14 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 0, {'ret'})
         self.assertEqual(len(called), 1)
         self.assertEqual([r['e'] for r in p.logs], ['dwar'])
+
+    def test_dip_break_wrapper_runs(self):
+        us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
+        p, called = self._dip_fixture('build_dip_break', 1)
+        p.regs.update({0: Obj(), 1: 'TradeAgreement', 2: us, 3: them})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 1)
+        self.assertEqual([(r['e'], r['k']) for r in p.logs], [('dbrk', 'TradeAgreement')])
 
     def test_dip_treaty_wrappers_run(self):
         us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
@@ -949,6 +1040,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.map_ids[V_TGT]] = {fac: ld}   # the faction's own campaign target (common._bk_target reads `vtgt`)
         p.maps[p.map_ids['vtgt']] = {fac: ld}  # `_bk_target` reads the faction's own target
         p.maps[p.map_ids['bkd']] = {ld: 40.0}
+        p.maps[p.map_ids['vkdy']] = {fac: 10.0}   # the kill days rules/victory.py posted for the faction
         if race:   # the faction's own Hegemony race: response lead, route heg, 60 days to its finish
             p.maps[p.map_ids['vobj']] = {fac: 'lead'}
             p.maps[p.map_ids['bkrt']] = {fac: 'heg'}
@@ -985,8 +1077,8 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertNotIn(fac, p.maps[p.map_ids['rrt_route']])   # response and route gone: withdrawn
 
     # autonomous Annex focus (rules/annex/focus.py `build_annex_focus`): record plumbing only, no pick is judged
-    def _afocus(self, p=None, fac=None, race=True, cands=None, scores=None, now=100.0, verdict=None, launch=None):
-        """launch: (candidate index, launch time) in map `alaunch`. verdict: {slot 1-3: (status, village uid, landing time)}, the victory pass's maps `vhsK` / `vhuK` / `vhcK`."""
+    def _afocus(self, p=None, fac=None, race=True, cands=None, scores=None, now=100.0, verdict=None, launch=None, tax=None):
+        """tax: the faction's next payable tax game time (map `vhtx`). launch: (candidate index, launch time) in map `alaunch`. verdict: {slot 1-3: (status, village uid, landing time)}, the victory pass's maps `vhsK` / `vhuK` / `vhcK`."""
         fac = fac or Obj(kind='Fremen')
         cands = [Obj(**{'__uid': 7}), Obj(**{'__uid': 9})] if cands is None else cands
         scores = {cands[0]: 5.0, cands[1]: 8.0} if scores is None else scores
@@ -1000,6 +1092,7 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.map_ids[f'vhs{k}']][fac] = stat
             p.maps[p.map_ids[f'vhu{k}']][fac] = uid
             p.maps[p.map_ids[f'vhc{k}']][fac] = lt
+        p.maps[p.map_ids['vhtx']] = {} if tax is None else {fac: tax}
         p.maps[p.map_ids['vobj']] = {fac: 'accelerate'} if race else {}
         p.maps[p.map_ids['bkrt']] = {fac: 'heg'}
         p.regs.update({0: cands, 1: fac, 2: 'Annex', 3: scores})
@@ -1051,6 +1144,35 @@ class EmittedSectionsRun(unittest.TestCase):
         # no verdict at all: vanilla's best, as before
         p, fac, _ = self._afocus()
         self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 9)
+
+    def test_annex_focus_swaps_a_score_focus_for_a_counted_village_and_prefers_the_next_tax(self):
+        p, fac, cands = self._afocus()
+        fx = p.maps[p.map_ids['goalfx']]
+        self.assertEqual((fx[fac]['tgt'], fx[fac]['sl']), (9, 0))   # chosen by vanilla's score
+        # village 7 became a counted capture: the score focus gives way to it
+        self._afocus(p=p, fac=fac, cands=cands, now=130.0, verdict={1: (1, 7, 200.0)})
+        self.assertEqual((fx[fac]['tgt'], fx[fac]['sl']), (7, 1))
+        rows = [(r['st'], r['why']) for r in p.logs if r.get('e') == 'afocus']
+        self.assertEqual(rows[-2:], [('drop', 'swap'), ('set', 'heg')])
+        n = len(p.logs)
+        self._afocus(p=p, fac=fac, cands=cands, now=140.0, verdict={1: (1, 7, 200.0)})
+        self.assertEqual(len(p.logs), n)   # a counted focus is never swapped again
+        # the score focus village is itself the counted one: the same record is marked, not replaced
+        p, fac, cands = self._afocus()
+        self._afocus(p=p, fac=fac, cands=cands, now=130.0, verdict={1: (1, 9, 200.0)})
+        self.assertEqual((p.maps[p.map_ids['goalfx']][fac]['tgt'], p.maps[p.map_ids['goalfx']][fac]['sl']), (9, 1))
+        # no valid counted candidate: the score focus stays
+        p, fac, cands = self._afocus()
+        self._afocus(p=p, fac=fac, cands=cands, now=130.0, verdict={1: (1, 99, 200.0)})
+        self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 9)
+        # two counted villages: the one landing before the next tax goes first, else the first slot
+        two = {1: (1, 7, 500.0), 2: (1, 9, 200.0)}
+        p, fac, cands = self._afocus(verdict=two, tax=300.0)
+        self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 9)
+        p, fac, cands = self._afocus(verdict=two, tax=100.0)   # none lands before it: the first counted
+        self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 7)
+        p, fac, cands = self._afocus(verdict=two)
+        self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 7)
 
     def test_annex_focus_leaves_an_external_goal_and_a_missing_objective_alone(self):
         fac = Obj(kind='Fremen')

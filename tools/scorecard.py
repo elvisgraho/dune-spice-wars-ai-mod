@@ -354,6 +354,8 @@ def _reasons(rows):
 
 def _live_worm(ev):
     wf, ws, we = ev['wflee'], ev['wsafe'], ev['weaten']
+    neutral = sum(1 for e in we if e.get('o') in (None, 'null'))  # camp units (Renegades): not ours, no flee applies
+    we = [e for e in we if e.get('o') not in (None, 'null')]
     if not (wf or ws or we):
         return []
     episodes = set()
@@ -367,14 +369,14 @@ def _live_worm(ev):
     ratio = [p / d for p, d in ((_n(e.get('pl')), _n(e.get('d'))) for e in wf if _true(e.get('still'))) if p and d]
     fled = [e for e in we if (_n(e.get('fled')) or -1) >= 0]
     return ['worm: wflee rows %d (warned episodes ~%d, standing %d, move refused %d, pl/d standing med %s max %s, pl>2d %d) | '
-            'wsafe survived %d (dt med %s, order continued %d, order gone %d) | weaten %d (after flee %d, never fled %d, moves 0: %d)'
+            'wsafe survived %d (dt med %s, order continued %d, order gone %d) | weaten %d (after flee %d, never fled %d, moves 0: %d, neutral %d)'
             % (len(wf), len(episodes), sum(_true(e.get('still')) for e in wf),
                sum(1 for e in wf if e.get('ok') is not None and not _true(e.get('ok')) and e.get('ok') != 'Success'),
                f'{_med(ratio):.2f}' if ratio else '-', f'{max(ratio):.2f}' if ratio else '-', sum(r > 2 for r in ratio),
                len(ws), _fmt(_med(_vals(ws, 'dt'))),
                sum(1 for e in ws if (_n(e.get('ord0')) or 0) > 0 and _n(e.get('ord1')) == _n(e.get('ord0'))),
                sum(1 for e in ws if (_n(e.get('ord0')) or 0) > 0 and not _n(e.get('ord1'))), len(we), len(fled), len(we) - len(fled),
-               sum(1 for e in we if _n(e.get('moves')) == 0))]
+               sum(1 for e in we if _n(e.get('moves')) == 0), neutral)]
 
 
 def _fmt(v):
@@ -566,7 +568,25 @@ def _live_choam(ev):
         if x and (x.get('sfr') is not None or x.get('dsolf') is not None):
             s += f" (sfr {_r0(x.get('sfr'))} dsolf {_r0(x.get('dsolf'))})"
         parts.append(s)
-    return [f'choam: rows {len(ch)} (why {_cnt(e.get("why") for e in ch)}) | last per faction: ' + '; '.join(parts)]
+    return [f'choam: rows {len(ch)} (why {_cnt(e.get("why") for e in ch)}) | last per faction: ' + '; '.join(parts)] + _live_chbuy(ev)
+
+
+def _live_chbuy(ev):
+    """Stake / bid purchases (`chbuy`): per faction the rows by why and mode, the highest share after a purchase (a bid shows
+    > 50%) and the lots bought above their own ceiling (must be 0)."""
+    cb = ev['chbuy']
+    if not cb:
+        return []
+    bought = [e for e in cb if (_n(e.get('n')) or 0) > 0]
+    over = [e for e in bought if _n(e.get('px')) is not None and _n(e.get('ceil')) is not None and _n(e['px']) > _n(e['ceil'])]
+    top = {}
+    for e in bought:
+        bp = _n(e.get('bp1'))
+        if bp is not None and bp > top.get(e.get('f'), -1):
+            top[e.get('f')] = bp
+    return [f'chbuy: rows {len(cb)} (why {_cnt(e.get("why") for e in cb)}, mode {_cnt(e.get("m") for e in bought)}) bought {len(bought)} lots '
+            f'| top share after a buy: ' + ', '.join(f'{f} {bp / 100:.1f}%' for f, bp in sorted(top.items(), key=lambda kv: str(kv[0])))
+            + f' | LOTS ABOVE CEILING {len(over)}' * bool(over)]
 
 
 def _r0(v):
@@ -732,7 +752,8 @@ def _live_afocus(ev):
     by = collections.Counter((e.get('f'), e.get('st')) for e in af)
     return ['annex focus: afocus ' + (', '.join(f'{f} {st} {n}' for (f, st), n in sorted(by.items(), key=str)) or '0 rows')
             + f' | gfx {len(gf)} (st {_cnt(e.get("st") for e in gf)}; boost {sum(e.get("st") == "boost" for e in gf)} '
-              f'wait {sum(e.get("st") == "wait" for e in gf)} done {sum(e.get("st") == "done" for e in gf)})']
+              f'wait {sum(e.get("st") == "wait" for e in gf)} done {sum(e.get("st") == "done" for e in gf)} '
+              f'holdend {sum(e.get("st") == "holdend" for e in gf)}) | why {_cnt(e.get("why") for e in af)}']
 
 
 def _live_pdec(ev):
@@ -770,7 +791,7 @@ def _live_opvan(ev):
 
 
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
-              'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'econ',
+              'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
               'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
               'opvan')
 

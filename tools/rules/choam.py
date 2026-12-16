@@ -49,28 +49,42 @@ def _null_arg(fb, cx, fn_name, index):
     return r
 
 
-def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free):
+def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free, d):
     """The one purchase verb (docs/AI-POLICY.md "CHOAM stake"), emitted in the pass for faction register `x`: when the
     faction is an AI of ours (not a human, not in VANILLA_FACTIONS) with a stake target `tgt` (CH_STAKE by kind, raised
     to CH_ROUTE_STAKE while map bkrt says its nearest finish is CHOAM) and more than a lot short of `tgt` x total, buy
     CH_BUY_LOT shares through `ChoamMarket.buyShares(n, f, null)`, the call vanilla's checkCHOAMShares makes (same
     EReason gate, same settlement). Budget: the lot's cost incl. price impact + CH_KEEP_SOL + CH_KEEP_D days of a
     deficit must fit in `free` (stock minus vanilla's reserved Solari). Dilution needs no code: the deficit is measured
-    against the current total on every pass. Rows `chbuy` for a purchase and, throttled, for a pass that did not buy."""
+    against the current total on every pass. Rows `chbuy` for a purchase and, throttled, for a pass that did not buy.
+
+    Mode (row `m`): `stake` CH_STAKE, ceiling CH_STAKE_PX; `route` (bkrt choam) CH_ROUTE_STAKE, ceiling CH_ROUTE_PX; `bid`
+    when the route is choam and this pass's own finish estimate `d` is within CH_BID_D days (CH_BID_HYST x that while the
+    map CH_BID latch holds): target 0.5, bought while shares <= half of the total (strictly more wins), ceiling
+    CH_BID_PX, no deficit-days reserve. A purchase moves pool shares to the buyer (total unchanged), so it never lowers a
+    rival's share: there is no deny purchase (docs/REVERSING.md "CHOAM market"). The lot's average price `px` (quote x
+    price impact) above the mode's `ceil` is not bought (why `price`); only a successful `buyShares` spends Solari, so a
+    blocked or dear market costs nothing."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     nb = _uid('chnb')
     zero, one, zi = b.const('f64', 0), b.const('f64', 1), b.const('i32', 0)
     lot_i, lot_f = b.const('i32', CH_BUY_LOT), b.const('f64', CH_BUY_LOT)
     c_imp, c_route = _ratio(fb, b, CH_IMPACT), _ratio(fb, b, CH_ROUTE_STAKE)
     c_ksol, c_kd, bpk = b.const('f64', CH_KEEP_SOL), b.const('f64', CH_KEEP_D), b.const('f64', 10000)
+    c_bd, c_bh = b.const('f64', CH_BID_D), _ratio(fb, b, CH_BID_HYST)
+    c_spx, c_rpx, c_bpx = (b.const('f64', v) for v in (CH_STAKE_PX, CH_ROUTE_PX, CH_BID_PX))
     stakes = [(name, _ratio(fb, b, v)) for name, v in CH_STAKE]
-    hitm = _global_map(fb, b, cx, CH_HIT)
+    hitm, bidm = _global_map(fb, b, cx, CH_HIT), _global_map(fb, b, cx, CH_BID)
     bkrt = _global_map(fb, b, cx, bks.ROUTE_NAME)
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=nb)  # a human buys by hand
     vanilla_gate(fb, b, x, nb)
     # ---- the target share of the total
     tgt, rt = fb.reg(f64), fb.reg(string)
     fb.op('Mov', dst=tgt, src=zero)
+    bid, ceil, mode = fb.reg(i32), fb.reg(f64), fb.reg(string)
+    fb.op('Mov', dst=bid, src=zi)
+    fb.op('Mov', dst=ceil, src=c_spx)
+    fb.op('Mov', dst=mode, src=fb.string('stake'))
     kind = b.field(x, 'kind')
     for name, val in stakes:
         nx = _uid('chk')
@@ -82,16 +96,39 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free)
     fb.op('JNull', reg=v, offset=nr)
     fb.op('Mov', dst=rt, src=b.cast(v, 'String'))
     fb.op('JNotEq', a=b.call('String.__compare', rt, fb.dyn(fb.string('choam'))), b=zi, offset=nr)
+    fb.op('Mov', dst=ceil, src=c_rpx)
+    fb.op('Mov', dst=mode, src=fb.string('route'))
+    # the bid: this faction's own finish estimate `d` is within the horizon (wider while the latch holds)
+    hz, nbid, nl = fb.reg(f64), _uid('chnbid'), _uid('chnl')
+    fb.op('Mov', dst=hz, src=c_bd)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', bidm, fb.dyn(x)), offset=nl)
+    fb.op('Mul', dst=hz, a=hz, b=c_bh)
+    fb.label(nl)
+    fb.op('JSGte', a=d, b=hz, offset=nbid)
+    b.call('haxe.ds.ObjectMap.set', bidm, fb.dyn(x), fb.dyn(one))
+    fb.op('Mov', dst=bid, src=b.const('i32', 1))
+    fb.op('Mov', dst=mode, src=fb.string('bid'))
+    fb.op('Mov', dst=ceil, src=c_bpx)
+    fb.op('Mov', dst=tgt, src=_ratio(fb, b, 0.5))
+    fb.op('JAlways', offset=nr)
+    fb.label(nbid)
+    b.call('haxe.ds.ObjectMap.remove', bidm, fb.dyn(x))
     fb.op('JSGte', a=tgt, b=c_route, offset=nr)
     fb.op('Mov', dst=tgt, src=c_route)
     fb.label(nr)
     fb.op('JSLte', a=tgt, b=zero, offset=nb)
-    # ---- shares short of it; within one lot: the stake is reached (later purchases are maintenance)
-    want = fb.reg(f64)
+    # ---- shares short of it; within one lot: the stake is reached (later purchases are maintenance). The bid needs
+    # strictly more than half: it buys while the shortfall is not negative
+    want, thr = fb.reg(f64), fb.reg(f64)
     fb.op('Mul', dst=want, a=tgt, b=tot)
     fb.op('Sub', dst=want, a=want, b=s)
+    fb.op('Mov', dst=thr, src=lot_f)
+    nt = _uid('chth')
+    fb.op('JEq', a=bid, b=zi, offset=nt)
+    fb.op('Mov', dst=thr, src=zero)
+    fb.label(nt)
     short = _uid('chs')
-    fb.op('JSGte', a=want, b=lot_f, offset=short)
+    fb.op('JSGte', a=want, b=thr, offset=short)
     b.call('haxe.ds.ObjectMap.set', hitm, fb.dyn(x), fb.dyn(one))
     fb.op('JAlways', offset=nb)
     fb.label(short)
@@ -103,14 +140,15 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free)
     fb.op('Mov', dst=why, src=fb.string('keep'))
     fb.label(nh)
     # ---- the budget
-    cost, keep, q = (fb.reg(f64) for _ in range(3))
+    cost, keep, q, px = (fb.reg(f64) for _ in range(4))
     fb.op('SDiv', dst=q, a=lot_f, b=tot)
     fb.op('Mul', dst=q, a=q, b=c_imp)
     fb.op('Add', dst=q, a=q, b=one)
-    fb.op('Mul', dst=cost, a=lot_f, b=qb)
-    fb.op('Mul', dst=cost, a=cost, b=q)
+    fb.op('Mul', dst=px, a=qb, b=q)  # the lot's average price per share
+    fb.op('Mul', dst=cost, a=lot_f, b=px)
     fb.op('Mov', dst=keep, src=zero)
     nk = _uid('chd')
+    fb.op('JNotEq', a=bid, b=zi, offset=nk)  # the bid keeps no deficit days: the win ends the match
     fb.op('JSGte', a=net, b=zero, offset=nk)
     fb.op('Sub', dst=keep, a=zero, b=net)
     fb.op('Mul', dst=keep, a=keep, b=c_kd)
@@ -121,6 +159,11 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free)
     note, buy, ok, lg = _uid('chn'), _uid('chy'), _uid('chok'), _uid('chlg')
     fb.op('Mov', dst=ri, src=zi)
     fb.op('Mov', dst=nlog, src=zero)
+    px_ok = _uid('chpx')
+    fb.op('JSLte', a=px, b=ceil, offset=px_ok)  # value: a lot dearer than the objective's ceiling is not bought, nothing spent
+    fb.op('Mov', dst=why, src=fb.string('price'))
+    fb.op('JAlways', offset=note)
+    fb.label(px_ok)
     fb.op('JSLte', a=cost, b=free, offset=buy)
     fb.op('Mov', dst=why, src=fb.string('budget'))
     fb.op('JAlways', offset=note)
@@ -147,7 +190,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free)
     fb.op('Mov', dst=bp1, src=bp)
     fb.label(lg)
     _log_ev(fb, b, cx, helpers, 'chbuy',
-            [('f', fb.get(x, 'kind')), ('why', why), ('n', nlog), ('cost', cost), ('sh', s), ('sh1', s1), ('bp', bp),
+            [('f', fb.get(x, 'kind')), ('why', why), ('m', mode), ('px', px), ('ceil', ceil), ('eta', d), ('n', nlog), ('cost', cost), ('sh', s), ('sh1', s1), ('bp', bp),
              ('bp1', bp1), ('tgt%', tgt), ('can', ri), ('tot', tot), ('free', free)])
     fb.label(nb)
 
@@ -335,7 +378,7 @@ def build_choam_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', chsh, fb.dyn(x), fb.dyn(s))
     b.call('haxe.ds.ObjectMap.set', chtt, fb.dyn(x), fb.dyn(tot))
     b.call('haxe.ds.ObjectMap.set', chrs, fb.dyn(x), fb.dyn(can))
-    _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free)  # after the stores: the next pass logs `buy`
+    _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free, d)  # after the stores: the next pass logs `buy`
     fb.op('JAlways', offset='ch_l')
     fb.label('end')
     fb.end_try(guard)

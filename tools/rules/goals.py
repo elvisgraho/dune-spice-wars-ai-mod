@@ -595,7 +595,7 @@ def build_goal_hold(cx, helpers, new_ids):
 def _hold_open(fb, b, cx, helpers, fx, tgt, rev):
     """Inside build_goal_hold once the best candidate is the goal's target: fall through while the
     hold may stand, else jump to 'end' (no hold, so `aswap` resumes). The focus keeps hs (game time the missing qty
-    last shrank, or the hold first stood), hq (that qty) and hx (1 once ended: for good, the goal stays a score weight).
+    last shrank, or the hold first stood), hq (the last reading of the qty: a rise after Authority was spent elsewhere is no stall, only a qty that does not shrink for GOAL_HOLD_MAX s is) and hx (1 once ended: for good, the goal stays a score weight).
     A hold whose qty has not shrunk for GOAL_HOLD_MAX s ends and logs `gfx` st holdend (f, rev, tgt, qty, age)."""
     t = b.field(_state(fb, b, cx), 'time')
     zero, cap = b.const('f64', 0), b.const('f64', GOAL_HOLD_MAX)
@@ -623,6 +623,8 @@ def _hold_open(fb, b, cx, helpers, fx, tgt, rev):
     b.put(fx, 'hq', q)
     fb.op('JAlways', offset=stands)
     fb.label(still)
+    b.put(fx, 'hq', q)   # progress is measured against the last reading, not the lowest ever: Authority spent elsewhere
+    #                      raises the shortfall, and the saving that follows is progress again (match 20261216-215326)
     fb.op('Sub', dst=age, a=t, b=hs)
     fb.op('JSLt', a=age, b=cap, offset=stands)
     b.put(fx, 'hx', b.const('i32', 1))

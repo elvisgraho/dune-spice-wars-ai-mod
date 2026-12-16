@@ -22,12 +22,12 @@ unchanged; the response is marked consumed before the confirm / refuse call, so 
 (a partial confirm or refusal stands), and so
 does every offer while one of our structures is besieged (peace may be what saves it, policy §3b "accept when
 losing"). Treaties are counted on both sides of the deal (sendRes and receiveRes; rows dsend / dans / dtrt,
-rules/dipobs.py, give the terms). Logs `peace` act=refuse with the sender and the protected target (`tgt`), or why
+rules/dipobs.py, give the terms). Logs `peace` act=refuse with the sender, the protected target (`tgt`) and the held order's siege action and phase (`sa`, `ph`), or why
 leader, and act=accept why coalition.
 """
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import vanilla_gate
-from rules.pairs import _pair_map, propose, ST_LEADER, ST_PARTNER, PK_FORCE
+from rules.pairs import _pair_map, propose, ST_LEADER, ST_PARTNER, PK_FORCE, ENGAGE
 
 
 def build_peace_gate(cx, helpers, stance, new_ids):
@@ -118,13 +118,46 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     # losing). Vanilla's fight retreat cancels a siege that is losing, so an order still there is one we hold.
     hv = b.cast(b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), 'ent.Structure')
     fb.op('JNull', reg=hv, offset='end')
+    # the held order (row fields sa / ph): the Military order on hv in Engage / Action that aimod_pstance found (a
+    # structure may carry several; the first one). Its own trap: a failed read leaves them null / -1, never the refusal.
+    sa, ph = fb.reg(cx.t('dyn')), fb.reg(cx.t('i32'))
+    fb.op('Null', dst=sa)
+    fb.op('Mov', dst=ph, src=b.const('i32', -1))
+    gk = fb.try_()
+    ctl = b.field(fac, 'aiController')
+    fb.op('JNull', reg=ctl, offset='pk_end')
+    orders = b.field(b.field(ctl, 'aiOrders'), 'orders')
+    fb.op('JNull', reg=orders, offset='pk_end')
+    on = b.field(orders, 'length')
+    oi, ox = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Int', dst=oi, ptr=cx.code.add_i32(0).value)
+    b.loop_head('pk_lp')
+    fb.op('JSGte', a=oi, b=on, offset='pk_end')
+    o = b.cast(b.call('hl.types.ArrayObj.getDyn', orders, oi), 'logic.ai.AIOrder')
+    fb.op('Incr', dst=oi)
+    fb.op('JNull', reg=o, offset='pk_lp')
+    fb.op('EnumIndex', dst=ox, value=b.field(o, 'type'))
+    fb.op('JNotEq', a=ox, b=b.const('i32', MILITARY), offset='pk_lp')
+    tt = b.field(o, 'targetType')
+    fb.op('JNull', reg=tt, offset='pk_lp')
+    fb.op('EnumIndex', dst=ox, value=tt)
+    fb.op('JNotEq', a=ox, b=b.const('i32', T_STRUCT), offset='pk_lp')
+    os_ = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', 'pk_lp')
+    fb.op('JNotEq', a=os_, b=hv, offset='pk_lp')
+    oph = b.field(o, 'phase')
+    fb.op('JSLt', a=oph, b=b.const('i32', ENGAGE), offset='pk_lp')
+    fb.op('JSGt', a=oph, b=b.const('i32', ACTION), offset='pk_lp')
+    fb.op('Mov', dst=ph, src=oph)
+    fb.op('Mov', dst=sa, src=fb.get(o, 'siegeAction'))
+    fb.label('pk_end')
+    fb.end_try(gk)
     # refuse the way vanilla does
     tm = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm, offset='end')
     fb.op('Bool', dst=done, value=True)  # consumed BEFORE the possibly mutating call: a trap inside it never replays vanilla
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm, sender))
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
-                                          ('tgt', hv), ('nt', n)])
+                                          ('tgt', hv), ('sa', sa), ('ph', ph), ('nt', n)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('JTrue', cond=done, offset='ret')

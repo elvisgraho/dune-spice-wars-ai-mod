@@ -12,7 +12,13 @@ call sites (vanilla's, ours, the UI's), the original called outside any trap:
   offer is `refuse` with exp = 1: `TradeManager.regularUpdate` calls refuseTrade itself once now - trade.time >=
   HTrade.getTradeDuration (a ForcePeace request is confirmed at once by proposeTrade instead). r TradeExpired: no
   request was pending.
+- `TradeManager.cancelTrade(from)` -> `dans` act cancel: the request `from` sent was removed without an answer
+  (callers: `SpyManager.stealAgent` through `cancelAgentTrade`, and the network rpc; the engine's implCancelTrade
+  only removes the request and refunds nothing).
 - `DiplomacyManager.declareWar(instigator, victim)` -> `dwar`.
+- `DiplomacyManager.breakTreaty(k, f, with)` -> `dbrk` the attempt to cancel treaty k (callers: the UI's TreatyInput,
+  the network rpc, and `State.setDiplomaticStatus` for each treaty between the pair that has flag 1<<4 when their
+  status changes; never the AI's own decisions). Its effect is the `dtend` row that follows.
 - `DiplomacyManager.startTreaty(k, f1, f2)` -> `dtrt` the treaty exists now (the settled effect, separate from the
   engine result of the confirm that caused it; re = 1: it was already active and only its start time was renewed).
 - `DiplomacyManager.endTreaty(t, ..)` -> `dtend` (k, the parties, the treaty's age).
@@ -21,14 +27,17 @@ Common fields. `f` / `to` (or `from`): the directed pair, the acting faction fir
 instigator for dwar; faction1 / faction2 for dtrt, dtend). `r`: EReason index (tools/ereason.json; 1 Success).
 `ot`: the offer id, trade.time (game s, set by proposeTrade; the same value on the dsend and the dans of one offer; null
 before it is sent). `stl`: ProposeStyle (Normal | ForcePeace). `sres` / `rres`: Std.string of what the sender gives /
-asks (resource {res, qty} lists, cut at 240 chars), `sag` / `rag`: the agent counts, `stre` / `rtre`: the treaty ids on
+asks (resource {res, qty} lists, cut at 240 chars), `sw` / `rw`: their weights as stored on the trade (what the receiver's
+value judgement compares: sw < rw is the weight refusal), `sag` / `rag`: the agent counts, `stre` / `rtre`: the treaty ids on
 each side (a bilateral treaty is on both sides: TradeManager.addTreaty pushes it onto the other side too unless
 HDiplomacy.isTreatyOneWay, so one pact counts twice in `peace` nt). `st0` / `st1`: the acting faction's diplomatic
 status with the other (Faction.getSelfDiplomaticStatus String: War, ...) before / after the call. `gr` / `gt`: the
 acting faction's capture goal (maps `goalfx`: revision, target id) and `bk` its base-kill level (map `bkv`), null
 when it has none. `cost` (dsend): Std.string(getProposeCost): the Influence a ForcePeace costs, [] for Normal. `age`:
-game s the request waited. Not logged: the resources that moved (the `snap` rows of both factions, the
-day after, show them) and the orders a treaty cancels (`stop` / `treaty` rows at the same game second).
+game s the request waited. Not logged: a settlement row of the resources that moved (settlement is escrow, so
+the terms of a `dans` confirm with r 1 are the transfer: docs/REVERSING.md "Settlement is instant and escrowed"), the
+cause of a treaty that no trade made (a `dtrt` with no `dans` confirm after it at that game second: council
+resolution, see the `cnr` rows) and the orders a treaty cancels (`stop` / `treaty` rows at the same game second).
 
 Every wrapper first reads its facts in one trap, calls the original, then logs in a second trap: a fact that throws
 leaves its field null, never the original's call changed."""
@@ -36,9 +45,11 @@ from rules.common import *  # noqa: F401,F403
 
 SEND, CONFIRM, REFUSE = 'logic.TradeManager.sendTrade', 'logic.TradeManager.confirmTrade', \
     'logic.TradeManager.refuseTrade'
+CANCEL = 'logic.TradeManager.cancelTrade'
+BREAK = 'logic.state.DiplomacyManager.breakTreaty'
 WAR, START, END = 'logic.state.DiplomacyManager.declareWar', 'logic.state.DiplomacyManager.startTreaty', \
     'logic.state.DiplomacyManager.endTreaty'
-TERMS = ('sres', 'rres', 'sag', 'rag', 'stre', 'rtre')  # the term fields of a trade, in row order
+TERMS = ('sres', 'rres', 'sag', 'rag', 'stre', 'rtre', 'sw', 'rw')  # the term fields of a trade, in row order
 
 
 def _shell(cx, name):
@@ -107,7 +118,8 @@ def _text(fb, helpers, r):
 
 def _terms(fb, helpers, hold, trd):
     """hold[TERMS] = the terms of trade `trd` (Dyn; null leaves them null)."""
-    for side, (res, ag, tre) in (('sendRes', ('sres', 'sag', 'stre')), ('receiveRes', ('rres', 'rag', 'rtre'))):
+    for side, (res, ag, tre, w) in (('sendRes', ('sres', 'sag', 'stre', 'sw')), ('receiveRes', ('rres', 'rag', 'rtre', 'rw'))):
+        fb.op('Mov', dst=hold[w], src=fb.get(trd, side, 'weight'))
         fb.op('Mov', dst=hold[res], src=_text(fb, helpers, fb.get(trd, side, 'list')))
         fb.op('Mov', dst=hold[ag], src=fb.get(trd, side, 'agents', 'length'))
         fb.op('Mov', dst=hold[tre], src=_text(fb, helpers, fb.get(trd, side, 'treaties')))
@@ -182,8 +194,9 @@ def build_dip_send(cx, helpers, new_ids):
 
 
 def build_dip_answer(cx, helpers, new_ids, act):
-    """Wrapper of TradeManager.confirmTrade / refuseTrade(from) -> `dans` act confirm | refuse (module doc)."""
-    tid, args, ret_t, fb, b = _shell(cx, CONFIRM if act == 'confirm' else REFUSE)
+    """Wrapper of TradeManager.confirmTrade / refuseTrade / cancelTrade(from) -> `dans` act confirm | refuse | cancel
+    (module doc); a cancel has no exp."""
+    tid, args, ret_t, fb, b = _shell(cx, {'confirm': CONFIRM, 'refuse': REFUSE, 'cancel': CANCEL}[act])
     af, sf = _nul(fb, cx.t('ent.Faction')), _nul(fb, cx.t('ent.Faction'))  # the receiver (us), the sender (from)
     st0, st1 = _nul(fb, cx.t('String')), _nul(fb, cx.t('String'))
     hold = _holders(fb, cx)
@@ -218,10 +231,10 @@ def build_dip_answer(cx, helpers, new_ids, act):
     t0 = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=t0, src=ot)
     fb.op('Sub', dst=age, a=b.field(_state(fb, b, cx), 'time'), b=t0)
-    # expired: the age reached the duration regularUpdate refuses it at
-    dur = b.call('_Time.$Time_Impl_.fromDays', b.call('$HTrade.getTradeDuration', trd))
-    fb.op('JSLt', a=age, b=dur, offset='da_end')
-    fb.op('Bool', dst=exp, value=True)
+    if act != 'cancel':  # expired: the age reached the duration regularUpdate answers it at (a cancel is no answer)
+        dur = b.call('_Time.$Time_Impl_.fromDays', b.call('$HTrade.getTradeDuration', trd))
+        fb.op('JSLt', a=age, b=dur, offset='da_end')
+        fb.op('Bool', dst=exp, value=True)
     fb.label('da_end')
     fb.end_try(g)
     _call_orig(fb, res, tid, len(args))
@@ -232,6 +245,28 @@ def build_dip_answer(cx, helpers, new_ids, act):
                                          ('r', ri), ('stl', stl), ('ot', ot), ('age%', age), ('exp', exp),
                                          *((k, hold[k]) for k in TERMS), ('st0', st0), ('st1', st1),
                                          ('gr', hold['gr']), ('gt', hold['gt']), ('bk', hold['bk'])])
+    fb.end_try(g2)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    return tid, w
+
+
+def build_dip_break(cx, helpers, new_ids):
+    """Wrapper of DiplomacyManager.breakTreaty(k, f, with) -> `dbrk` (module doc)."""
+    tid, args, ret_t, fb, b = _shell(cx, BREAK)
+    st0, st1 = _nul(fb, cx.t('String')), _nul(fb, cx.t('String'))
+    res = fb.reg(ret_t)
+    g = fb.try_()
+    _status(fb, b, cx, st0, 2, 3)
+    fb.end_try(g)
+    _call_orig(fb, res, tid, len(args))
+    g2 = fb.try_()
+    _status(fb, b, cx, st1, 2, 3)
+    ri = _result(fb, cx, res)
+    _log_ev(fb, b, cx, helpers, 'dbrk', [('f', fb.get(2, 'kind')), ('to', fb.get(3, 'kind')), ('k', 1), ('r', ri),
+                                         ('st0', st0), ('st1', st1)])
     fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)
@@ -316,10 +351,12 @@ def build_dip_end(cx, helpers, new_ids):
 
 
 def build_dip_observer(cx, helpers, new_ids):
-    """Build the six wrappers and point every direct call site of each original at its wrapper (module doc). Built
+    """Build the eight wrappers and point every direct call site of each original at its wrapper (module doc). Built
     last (like wind-fallback), so our own rules' calls (peace gate, fpeace, dmz, pguard, bkill) are observed too."""
-    pairs = [build_dip_send(cx, helpers, new_ids), build_dip_answer(cx, helpers, new_ids, 'confirm'),
-             build_dip_answer(cx, helpers, new_ids, 'refuse'), build_dip_war(cx, helpers, new_ids),
+    # cancel first: the campaign probe keeps the last build_dip_answer frame, which the tests read as refuse
+    pairs = [build_dip_send(cx, helpers, new_ids), build_dip_answer(cx, helpers, new_ids, 'cancel'),
+             build_dip_answer(cx, helpers, new_ids, 'confirm'), build_dip_answer(cx, helpers, new_ids, 'refuse'),
+             build_dip_war(cx, helpers, new_ids), build_dip_break(cx, helpers, new_ids),
              build_dip_treaty(cx, helpers, new_ids), build_dip_end(cx, helpers, new_ids)]
     wrap = dict(pairs)
     mine = set(wrap.values())
@@ -334,7 +371,7 @@ def build_dip_observer(cx, helpers, new_ids):
             if fn.value in wrap:
                 n[fn.value] += 1
                 fn.value = wrap[fn.value]
-    names = {cx.fn(nm).findex.value: nm for nm in (SEND, CONFIRM, REFUSE, WAR, START, END)}
+    names = {cx.fn(nm).findex.value: nm for nm in (SEND, CONFIRM, REFUSE, CANCEL, WAR, BREAK, START, END)}
     for core in (SEND, CONFIRM, REFUSE):
         if not n[cx.fn(core).findex.value]:
             raise ValueError(f'dip-observer: no direct call site of {core}')

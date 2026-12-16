@@ -1065,13 +1065,17 @@ def _base_near(fb, b, cx, fac, e, r, yes):
 def _pannex_ok(fb, b, cx, fac, s, no):
     """Jump to `no` unless fac may spend PeacefullyAnnex on structure s (pannex fallback and vanilla's
     checkPeacefulAnnexation, rules/pannex.py): we own >= PANNEX_MIN_VILLAGES villages, hold >= PANNEX_INF Influence
+    PLUS the council reserve (rules/council.py `inf_reserve`: the Annex spends Influence the council objective needs)
     and s's zone lies >= PANNEX_HOPS zones from our main base (no main base: any distance)."""
+    from rules.council import inf_reserve  # lazy: council.py star-imports this module
     fb.op('JSLt', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', PANNEX_MIN_VILLAGES),
           offset=no)
     inf = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=inf, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
           arg1=b.const('i32', RES_INFLUENCE))
-    fb.op('JSLt', a=inf, b=b.const('f64', PANNEX_INF), offset=no)
+    rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))
+    fb.op('Add', dst=rsv, a=rsv, b=b.const('f64', PANNEX_INF))
+    fb.op('JSLt', a=inf, b=rsv, offset=no)
     z = b.call('ent.Entity.get_zone', s)
     fb.op('JNull', reg=z, offset=no)
     gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')

@@ -23,13 +23,18 @@ The victory pass (rules/victory.py `emit_heg_finish`) owns which captures count:
 landing time `vhc1`-`vhc3`; this module only reads them, no second scan. A new focus prefers the first valid candidate of
 a verdict-1 slot over the best score (why heg, sl the slot, lt its landing game time); a village of a verdict-2 slot is
 never chosen (the scan skips it), and an own focus on one is dropped at once (why late) so the faction never waits
-Authority for a capture that misses the finish. No verdict (no scan yet, no neighbour village): vanilla's best (why score).
-Rows `afocus` (f, st set / drop, why heg / score / late / gone, sl, tgt village uid, sc its score, lt) at each change. Original scores on any error: it only
+Authority for a capture that misses the finish. Among counted villages the first one landing before the faction's next
+payable spice tax (map `vhtx`) goes first: it counts for that tax's Hegemony; none such, the first counted. The verdict
+covers enemy villages too (their Annex takes 6 days, a special region adds 1000 Hegemony: victory.py). No verdict (no scan
+yet, no neighbour village): vanilla's best (why score; the record keeps sl 0). A kept focus with sl 0 is checked again each
+scan: once a counted village is a valid candidate it takes over (drop why swap, then set why heg; the same village only
+gets its sl set). Rows `afocus` (f, st set / drop, why heg / score / late / gone / swap, sl, tgt village uid, sc its score,
+lt landing game time, tx next payable tax game time, 0 none) at each change. Original scores on any error: it only
 adds a record, the weight and the hold are the goal hooks'."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.common import _global_map, _log_ev, _ratio, _state, _uid
 from rules.research import route_objective
-from rules.victory import VH_CAPS, VH_STAT, VH_UIDS
+from rules.victory import VH_CAPS, VH_STAT, VH_TAXT, VH_UIDS
 
 
 def _slots(fb, b, cx, fac):
@@ -149,6 +154,16 @@ def build_annex_focus(cx, helpers, new_ids):
         fb.op('Mov', dst=r, src=b.const('f64', 0))
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)
+    swap, otgt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))   # swap 1: a vanilla-scored focus checks for a counted village
+    fb.op('Mov', dst=swap, src=b.const('i32', 0))
+    fb.op('Mov', dst=otgt, src=b.const('i32', -1))
+    taxt = fb.reg(cx.t('f64'))   # game time of the faction's next payable spice tax (0: none)
+    fb.op('Mov', dst=taxt, src=b.const('f64', 0))
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_TAXT), fb.dyn(1))
+    notx = _uid('aftn')
+    fb.op('JNull', reg=tv, offset=notx)
+    fb.op('SafeCast', dst=taxt, src=tv)
+    fb.label(notx)
     fb.op('JNull', reg=fx, offset='choose')
     rev, tgt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     exp = fb.reg(cx.t('f64'))
@@ -183,7 +198,13 @@ def build_annex_focus(cx, helpers, new_ids):
         fb.label(nk)
     route_objective(fb, b, cx, 1, 'end')   # objective gone: no refresh, the record lapses
     b.put(fx, 'exp', _plus(fb, b, cx, now, AFOC_TTL))
-    fb.op('JAlways', offset='end')
+    # a focus chosen by vanilla's score (sl 0) gives way to a counted village that has appeared since: choose looks
+    sl0 = fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=sl0, obj=fx, field=cx.s('sl'))
+    fb.op('JSGt', a=sl0, b=zero, offset='end')
+    fb.op('Mov', dst=swap, src=b.const('i32', 1))
+    fb.op('Mov', dst=otgt, src=tgt)
+    fb.op('JAlways', offset='choose')
     fb.label('choose')
     route_objective(fb, b, cx, 1, 'end')
     fb.op('Mov', dst=cnt, src=b.const('f64', 0))
@@ -200,29 +221,54 @@ def build_annex_focus(cx, helpers, new_ids):
     ltime = fb.reg(cx.t('f64'))
     fb.op('Null', dst=hit)   # read only after a slot's scan found its village, but set on every path
     fb.op('Mov', dst=ltime, src=b.const('f64', 0))   # logged (lt) only with a slot, else unread
-    for k, (s, u, _lu) in enumerate(slots):
-        nk, hd, hdn =_uid('afq'), _uid('afh'), _uid('afd')
-        fb.op('JNotEq', a=s, b=b.const('i32', 1), offset=nk)
-        for r_ in (found, bs2, cnt2):
-            fb.op('Mov', dst=r_, src=b.const('f64', 0))
-        _scan(fb, b, cx, 3, n, hd, hdn, u, cnt2, found, best2, bs2, hit=hit)
-        fb.label(hdn)
-        fb.op('JSLte', a=found, b=b.const('f64', 0), offset=nk)
-        fb.op('Mov', dst=best, src=hit)
-        fb.op('Mov', dst=bs, src=found)
-        fb.op('Mov', dst=slot, src=b.const('i32', k + 1))
-        _landing(fb, b, cx, 1, k, ltime)
-        fb.op('JAlways', offset='picked')
-        fb.label(nk)
+    # the first slot that is a valid candidate wins; one landing before the faction's next payable tax first (a village that
+    # lands before it counts for that tax's Hegemony), when a tax is known
+    for pas in (0, 1):
+        if pas == 0:
+            fb.op('JSLte', a=taxt, b=b.const('f64', 0), offset='afp1')
+        else:
+            fb.label('afp1')
+        for k, (s, u, _lu) in enumerate(slots):
+            nk, hd, hdn = _uid('afq'), _uid('afh'), _uid('afd')
+            fb.op('JNotEq', a=s, b=b.const('i32', 1), offset=nk)
+            if pas == 0:
+                _landing(fb, b, cx, 1, k, ltime)
+                fb.op('JSGt', a=ltime, b=taxt, offset=nk)
+            for r_ in (found, bs2, cnt2):
+                fb.op('Mov', dst=r_, src=b.const('f64', 0))
+            _scan(fb, b, cx, 3, n, hd, hdn, u, cnt2, found, best2, bs2, hit=hit)
+            fb.label(hdn)
+            fb.op('JSLte', a=found, b=b.const('f64', 0), offset=nk)
+            fb.op('Mov', dst=best, src=hit)
+            fb.op('Mov', dst=bs, src=found)
+            fb.op('Mov', dst=slot, src=b.const('i32', k + 1))
+            _landing(fb, b, cx, 1, k, ltime)
+            fb.op('JAlways', offset='picked')
+            fb.label(nk)
     fb.label('picked')
     fb.op('JNull', reg=best, offset='end')
     uid = b.cast(fb.get(best, '__uid'), 'i32')
+    fresh = _uid('aff')
+    fb.op('JEq', a=swap, b=zero, offset=fresh)
+    fb.op('JSLte', a=slot, b=zero, offset='end')   # no counted village: the vanilla-scored focus stays
+    repl = _uid('afr')
+    fb.op('JNotEq', a=uid, b=otgt, offset=repl)
+    b.put(fx, 'sl', slot)   # the focus village itself is counted now: the same record, marked
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'set'), ('why', 'heg'), ('sl', slot),
+                                           ('tgt', uid), ('sc', bs), ('lt', ltime), ('tx', taxt)])
+    fb.op('JAlways', offset='end')
+    fb.label(repl)
+    b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'swap'), ('sl', slot),
+                                           ('tgt', otgt)])
+    fb.label(fresh)
     rec = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=rec)
     b.put(rec, 'k', fb.string('capture'))
     b.put(rec, 'tgt', uid)
     b.put(rec, 'exp', _plus(fb, b, cx, now, AFOC_TTL))
     b.put(rec, 'rev', b.const('i32', 0))
+    b.put(rec, 'sl', slot)   # 0: vanilla's score chose it; else the victory pass's counted slot
     b.put(rec, 'w', _ratio(fb, b, AFOC_W))
     b.put(rec, 'hi', b.const('i32', 0))
     b.put(rec, 'hs', b.const('f64', 0))   # the hold's progress clock (rules/goals.py _hold_open)
@@ -232,7 +278,7 @@ def build_annex_focus(cx, helpers, new_ids):
     plain = _uid('afp')
     fb.op('JSLte', a=slot, b=b.const('i32', 0), offset=plain)
     _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'set'), ('why', 'heg'), ('sl', slot),
-                                           ('tgt', uid), ('sc', bs), ('lt', ltime)])
+                                           ('tgt', uid), ('sc', bs), ('lt', ltime), ('tx', taxt)])
     fb.op('JAlways', offset='end')
     fb.label(plain)
     _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'set'), ('why', 'score'), ('tgt', uid), ('sc', bs)])
