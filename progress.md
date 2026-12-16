@@ -188,6 +188,8 @@ evidence-linked issue.
 
 - [ ] Lardah follow-up requires a live match with the new boots. Check capture completion, rejected moves,
   order overlaps and recovery after a synchronized step. [Evidence and seed](validation/lardah-capture.json).
+  Blocked: the 2026-12-16 run never reached Lardah (see `check-lardah` above). The scenario sets only resources and
+  armies, and the goal transport steers Annex picks, not the campaign, so a campaign target pin is needed first.
 - [ ] O-waz: the director canceled Harkonnen's liberation at 48:20 after counting about 230k nearby renegade
   raiders that were not targeting Harkonnen (179k reach vs 324k opposition). Check whether neutral-raid threat is
   too conservative before changing shared queries; the follow-up archive is in the capture-ownership record.
