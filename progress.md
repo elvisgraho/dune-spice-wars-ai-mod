@@ -231,8 +231,9 @@ trigger a case before changing it; the historical pass criteria are in the archi
   steering remain pending.
 - [ ] Goals, next slices (AI-REDESIGN step 9). Built: transport (verified live), the capture weight and the
   Authority hold with its shortfall (Status). Open: a near-zero target score stays low under `GOAL_W`
-  (Atreides' goal on 1018, sc0 0-6, never beat its top pick, 2026-12-16), so decide whether a high goal should lead
-  outright; then the raid / liberate conflicts on a goal target, and the `defend`, `pressure`, `recover` verbs.
+  (Atreides' goal on 1018, sc0 0-6, never beat its top pick, 2026-12-16). A high goal leading outright (the design's
+  "prioritize a feasible matching task") belongs in annex/valuation.py's value loop, where `best` / `bs` / `bc`
+  are set (~line 877) before the ring hold and top 3; a step at `an_h3` would leave `ascore` naming the old pick; then the raid / liberate conflicts on a goal target, and the `defend`, `pressure`, `recover` verbs.
 - [ ] The last 44 `any` log tags (of 1818 fields; 277 before 2026-12-16): entity lists (`armies`, `ents`, `cand`),
   the `dact` hook's `a0`-`a3` arguments and a few Dyn values with no static type. Tag them only where a reader needs it.
 - [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a
