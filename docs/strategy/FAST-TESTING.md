@@ -225,7 +225,18 @@ campaign sooner by raising M at the muster, validated against the M/D gate.
 
 Scripts used (scratch, not part of the tool): `C:\ct\w\ft\rate.py`, `batch.py`, `kinds.py`, `cscan*.py`.
 
-## Built 2026-12-16 (not yet run live)
+## First live run (2026-12-16)
+
+Scenario `fast` (raze + `speed` 8 + `noRender3d`), archive `20261216-131648`, `mod match 13`. [M] 74 game min in
+13.5 real min: 5.51 game s per real s on average (6.61 over the first 5 game-min window, 5.22 later), against 3.42
+for the x4 raze `20261216-122625` (3.6-3.84 early, 3.13-3.15 late): 1.6x. Health OK, 0 traps. Every key went as
+`(post)` with no WARN and no fallback, with the game window in the background. The render skip booted on both
+boots (2 calls skipped). Play kept its shape: the kit strike timed out 300 s after each ring at both speeds, the base
+lost 2-3%, armies inside 80 of the base averaged 1.5-1.7 with a peak of 5. One match per arm and both levers stacked,
+so the share of speed and of the render skip is unmeasured [H: the late rate of 5.2 says the sim, not render, now
+limits].
+
+## Built 2026-12-16
 
 Status per lever. Nothing below has been run: the game was closed, no build, no test.
 
