@@ -12,7 +12,7 @@ load the faction has forgotten, never misremembers). Extend with new event kinds
 new consumers reading aimod_danger; keep one query so every rule sees the same memory."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
-from rules.commands import _move_to, _do_on
+from rules.commands import _move_to, _do_on, _if_rejected
 
 
 def _faction_mem(fb, b, cx, fac, create, miss):
@@ -81,6 +81,10 @@ def build_memory(cx, helpers, danger, threat, own):
     _tick(fb, b, cx, t, START, 'end')
     my_armies, mlen = _my_armies(fb, b, fac, 'end')
     mem = _faction_mem(fb, b, cx, fac, True, None)
+    # Direct MoveAndDeploy orders can precede the next refresh of harvestingTeams. Keep accepted field
+    # assignments local to this faction's pass so the next harvester cannot take the same field.
+    assigned = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    fb.op('Null', dst=assigned)
     i = fb.reg(cx.t('i32'))
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
     fb.op('JNull', reg=b.field(a, 'harvestComponent'), offset='army')
@@ -97,7 +101,8 @@ def build_memory(cx, helpers, danger, threat, own):
     fb.op('JSLte', a=h, b=b.const('f64', 0), offset='army')
     fb.op('Call4', dst=m, fun=own, arg0=fac, arg1=ae, arg2=b.const('f64', CONTACT), arg3=a)
     fb.op('JSGte', a=m, b=h, offset='army')
-    _throttle(fb, b, cx, 'hrun', a, HRUN_T, 'army')
+    # Limit attempts independently. Only an accepted order may suppress harvest_flee's team reroute.
+    _throttle(fb, b, cx, 'hrun_try', a, HRUN_T, 'army')
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)
     fb.op('Mov', dst=bd, src=b.const('f64', 1 << 30))
@@ -111,6 +116,9 @@ def build_memory(cx, helpers, danger, threat, own):
     fb.op('Mov', dst=fe, src=b.cast(b.call('hl.types.ArrayObj.getDyn', fields, k), 'ent.Structure'))
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=fe, offset='fl')
+    fb.op('JNull', reg=assigned, offset='unassigned')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', assigned, fb.dyn(fe)), offset='fl')
+    fb.label('unassigned')
     fz = b.call('ent.Entity.get_zone', fe)
     fb.op('JNull', reg=fz, offset='fl')
     fb.op('JEq', a=fz, b=z, offset='fl')
@@ -142,11 +150,20 @@ def build_memory(cx, helpers, danger, threat, own):
     okr = fb.reg(cx.code.types[da_.type.value].definition.ret.value)  # doAction's result (an enum, not a bool)
     fb.op('JNull', reg=best, offset='home')
     fb.op('Mov', dst=okr, src=_do_on(fb, b, cx, a, 'MoveAndDeploy', best, fac))
-    fb.op('JAlways', offset='rlog')
+    fb.op('JAlways', offset='result')
     fb.label('home')
     mb = b.call('ent.Faction.get_mainBase', fac)
     fb.op('JNull', reg=mb, offset='army')
     fb.op('Mov', dst=okr, src=_move_to(fb, b, cx, a, b.field(mb, 'posx'), b.field(mb, 'posy'), fac))
+    fb.label('result')
+    _if_rejected(fb, b, cx, okr, 'rlog')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'hrun'), fb.dyn(a), fb.dyn(t))
+    fb.op('JNull', reg=best, offset='rlog')
+    fb.op('JNotNull', reg=assigned, offset='reserve')
+    fb.op('New', dst=assigned)
+    fb.op('Call1', dst=void, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=assigned)
+    fb.label('reserve')
+    b.call('haxe.ds.ObjectMap.set', assigned, fb.dyn(best), fb.dyn(a))
     fb.label('rlog')
     _log_ev(fb, b, cx, helpers, 'hrun', [('f', fb.get(fac, 'kind')), ('a', a), ('s', best), ('H', h), ('M', m),
                                          ('ok', okr)])

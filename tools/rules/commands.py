@@ -26,6 +26,15 @@ def _dact_log(fb, b, cx, who, kind, fac, result, tgt=None, point=None, order=Non
     fb.end_try(g)
 
 
+def _if_rejected(fb, b, cx, res, done):
+    """Jump to done unless doAction returned an explicit Success."""
+    names = [c.name.resolve(cx.code) for c in cx.code.types[fb.regs[res]].definition.constructs]
+    idx = fb.reg(cx.t('i32'))
+    fb.op('JNull', reg=res, offset=done)
+    fb.op('EnumIndex', dst=idx, value=res)
+    fb.op('JNotEq', a=idx, b=b.const('i32', names.index('Success')), offset=done)
+
+
 def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None):
     """army.doAction("Move", {actionTarget: EWorldPosition({x: px, y: py})}, fac) (vanilla checkHarvestingTeams'
     call shape, with a point). Returns the result enum. Only successful moves hold micro.
@@ -85,11 +94,7 @@ def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None):
     fb.op('Call4', dst=res, fun=da.findex.value, arg0=who, arg1=fb.string('Move'), arg2=arg, arg3=fac)
     _dact_log(fb, b, cx, who, 'Move', fac, res, point=(px, py, sx, sy), order=order)
     failed = rejected or _uid('move_failed')
-    names = [c.name.resolve(cx.code) for c in cx.code.types[fb.regs[res]].definition.constructs]
-    idx = fb.reg(cx.t('i32'))
-    fb.op('JNull', reg=res, offset=failed)
-    fb.op('EnumIndex', dst=idx, value=res)
-    fb.op('JNotEq', a=idx, b=b.const('i32', names.index('Success')), offset=failed)
+    _if_rejected(fb, b, cx, res, failed)
     # our Move owns the army for a moment: vanilla's fight micro waits rules.micro.OUR_HOLD_T s (map `ourmv`)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ourmv'), fb.dyn(who), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     if rejected is None:

@@ -8,6 +8,7 @@ ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition
 to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not every 0.5 s tick); otherwise the call it had (the ai-log `dact` tracer
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.commands import _if_rejected
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
 
@@ -39,15 +40,6 @@ def fix_micro_inputs(cx, helpers, new_ids):
     for i, s_ in enumerate(sites):  # all three (Reposition included), around what they call now
         _our_hold(cx, helpers, new_ids, s_, strike_hold=i == 1, name=('attack', 'reposition', 'flee')[i])
     return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3}
-
-
-def _if_rejected(fb, b, cx, res, done):
-    """Only doAction's explicit Success can start a resend timer or own an army."""
-    names = [c.name.resolve(cx.code) for c in cx.code.types[fb.regs[res]].definition.constructs]
-    idx = fb.reg(cx.t('i32'))
-    fb.op('JNull', reg=res, offset=done)
-    fb.op('EnumIndex', dst=idx, value=res)
-    fb.op('JNotEq', a=idx, b=b.const('i32', names.index('Success')), offset=done)
 
 
 def _flee_move(cx, helpers, new_ids, flee):
