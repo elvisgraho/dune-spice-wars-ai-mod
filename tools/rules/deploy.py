@@ -34,6 +34,7 @@ Fix:
   per UNDEPLOY_GAP s (an enemy that stays near without fighting could make vanilla re-install it).
 Logs `undeploy` (a army, ok, nm = blocks removed, sup, air = flying hostiles in reach). Fails safe: in a trap, nothing done on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 
 NO_ENEMY = 1 << 20  # order balance returned instead of vanilla's 1.0 "no enemy power": above every ability threshold
 UNDEPLOY_GAP = 20   # s between two undeploy attempts on one army (bounds an install / undeploy loop)
@@ -55,14 +56,16 @@ def build_ability_gate(cx, new_ids):
     b = B(fb)
     bal = fb.reg(f64)
     fb.op('Call2', dst=bal, fun=tid, arg0=0, arg1=1)
+    guard = fb.try_()  # an error keeps vanilla's balance
     fb.op('JNotEq', a=bal, b=b.const('f64', 1), offset='end')
     fb.op('Mov', dst=bal, src=b.const('f64', NO_ENEMY))
     fb.label('end')
+    fb.end_try(guard)
     fb.op('Ret', ret=bal)
     w = fb.build()
     new_ids.add(w)
     for op in sites:
-        op.df['fun'].value = w
+        gate_site(cx, op, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     return {'ability-gate': len(sites)}
 
 
@@ -142,7 +145,7 @@ def build_aa_gate(cx, helpers, air, new_ids):
     if len(sites) != 1:
         raise ValueError(f'aa-gate: expected 1 canUseAbilityOn call in useAbilities, found {len(sites)}')
     for op in sites:
-        op.df['fun'].value = w
+        gate_site(cx, op, w, new_ids, 0, ('owner',))  # rules/vgate.py
     return {'aa-gate': len(sites)}
 
 

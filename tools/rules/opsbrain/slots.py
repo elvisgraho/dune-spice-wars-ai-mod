@@ -85,8 +85,7 @@ def _bk_drop_slot(fb, b, cx, helpers, fac, mm, lst):
     fb.op('Bool', dst=wa, value=False)
     r = fb.reg(cx.code.types[cm.type.value].definition.ret.value)
     fb.op('Call4', dst=r, fun=cm.findex.value, arg0=mm, arg1=b.field(low, 'id'), arg2=tf, arg3=wa)
-    if OPS_CAST_SKIP_CANCELLED:
-        b.call('hl.types.ArrayObj.remove', lst, fb.dyn(low))  # cancelled (refunded): no trigger of this pass may cast it
+    b.call('hl.types.ArrayObj.remove', lst, fb.dyn(low))  # cancelled (refunded): no trigger of this pass may cast it
     _log_ev(fb, b, cx, helpers, 'opcell', [('f', fb.get(fac, 'kind')), ('why', 'bkdrop'), ('drop', b.field(low, 'id'))])
     fb.label('bds_end')
 
@@ -135,7 +134,6 @@ def _cell_slot(fb, b, cx, helpers, fac, mm, lst):
     fb.op('Bool', dst=wa, value=False)
     r = fb.reg(cx.code.types[cm.type.value].definition.ret.value)
     fb.op('Call4', dst=r, fun=cm.findex.value, arg0=mm, arg1=b.field(low, 'id'), arg2=tf, arg3=wa)
-    if OPS_CAST_SKIP_CANCELLED:
-        b.call('hl.types.ArrayObj.remove', lst, fb.dyn(low))  # cancelled (refunded): no trigger of this pass may cast it
+    b.call('hl.types.ArrayObj.remove', lst, fb.dyn(low))  # cancelled (refunded): no trigger of this pass may cast it
     _log_ev(fb, b, cx, helpers, 'opcell', [('f', fb.get(fac, 'kind')), ('drop', b.field(low, 'id'))])
     fb.label('cs_end')

@@ -6,6 +6,7 @@ hash-checked and backed up to ai-mod/backup/ first. Close the game before those 
 """
 import argparse
 import ast
+import copy
 import hashlib
 import importlib.metadata
 import itertools
@@ -171,7 +172,59 @@ def load_scenario(name=None):
     return sc
 
 
+def clone_row(db, sheet, src_id, new_id, changes=None):
+    """Append a deep copy of sheet.src_id as new_id (appended: row order and ids of every existing row stay). `changes`
+    maps a dotted path inside the row (list indexes are numbers) to a new value."""
+    if new_id in db.ids(sheet):
+        raise SystemExit(f'ERROR: dataMods: {sheet}.{new_id} already exists')
+    row = copy.deepcopy(db.row(sheet, src_id))
+    row['id'] = new_id
+    for dotted, value in (changes or {}).items():
+        *path, last = dotted.split('.')
+        target = row
+        for key in path:
+            target = target[int(key) if isinstance(target, list) else key]
+        target[int(last) if isinstance(target, list) else last] = value
+    db.rows(sheet).append(row)
+    return row
+
+
+def clone_faction(db, src, new):
+    """A playable copy of faction `src` as `new`: the faction row, its main-base region and structure, and the units
+    that structure starts with (ids `<new>_<unit>`, faction `new`). Everything else (traits, buildings, research, the
+    rest of the roster) stays the original's, as a content mod that reuses existing rows would leave it."""
+    faction = clone_row(db, 'faction', src, new)
+    region = faction['landmarks']['region']
+    clone_row(db, 'region', region, f'{new}Base', {'props.faction': new})
+    base = next((s for s in db.rows('structure') if s['id'] == faction['landmarks']['city']), None)
+    if base is None:
+        raise SystemExit(f'ERROR: dataMods: {src} main base {faction["landmarks"]["city"]} not found')
+    start = []
+    for entry in base.get('startUnits') or []:
+        uid = f'{new}_{entry["unit"]}'
+        clone_row(db, 'unit', entry['unit'], uid, {'faction': new})
+        start.append(entry | {'unit': uid})
+    city = f'{new}Base'
+    clone_row(db, 'structure', base['id'], city, {'startUnits': start})
+    faction['landmarks'] |= {'region': city, 'city': city, 'conquestCity': city, 'conquestRegion': city}
+
+
+def apply_data_mods(db, mods):
+    """Scenario `dataMods`: a stand-in for another mod's rows, to run the AI on content it has never seen.
+    {"op": "clone", "sheet", "from", "id", "set": {dotted path: value}} adds one row copied from an existing one;
+    {"op": "cloneFaction", "from", "id"} adds a whole playable faction. Rows are only appended."""
+    for mod in mods:
+        op = mod.get('op')
+        if op == 'clone':
+            clone_row(db, mod['sheet'], mod['from'], mod['id'], mod.get('set'))
+        elif op == 'cloneFaction':
+            clone_faction(db, mod['from'], mod['id'])
+        else:
+            raise SystemExit(f'ERROR: dataMods: unknown op {op!r} (clone | cloneFaction)')
+
+
 def apply_scenario(db, sc):
+    apply_data_mods(db, sc.get('dataMods', []))
     factions = sc['factions']
     unknown = set(factions) - db.ids('faction')
     if unknown or not 2 <= len(factions) <= 7 or not 0 <= sc['humanSlot'] < len(factions):
@@ -324,7 +377,8 @@ def build(testbed, state=None):
     raw = db.dump()
     (WORK / 'data.effective.cdb').write_bytes(raw)  # what the rules read for content lists (rules.common.game_rows)
     info = {'name': 'Dune Spice Wars AI mod (ai-mod)', 'kind': 'testbed' if testbed else 'aimod',
-            'game_build': BASELINE['steam_build_id'], 'data_base': source}
+            'game_build': BASELINE['steam_build_id'], 'data_base': source,
+            'base_data_sha256': BASELINE['database_sha256']}
     pack = pak.write({'data.cdb': raw, PACK_INFO: json.dumps(info, indent=1).encode()})
     out = DIST / ('testbed.pak' if testbed else 'aimod.pak')
     out.write_bytes(pack)
@@ -366,16 +420,49 @@ def remove_pack(state):
 
 
 def pack_check(state):
-    """Warn when our pack is no longer what the game uses: not last, or other mods changed since the build."""
+    """The one check of our installed pack, used by verify, launch and match. Prints a loud warning per problem, naming
+    the cause and the fix command. Returns True only when the base game data changed under our pack: our full data.cdb
+    copy would then silently replace the new game data in the last slot (the caller refuses to start the game)."""
     rec = state.get('pack')
     if not rec:
-        return
+        return False
+    fix = 'Run `mod.cmd install` (or `mod.cmd testbed on`) again with the game closed.'
     packs = mod_packs()
-    if not packs or not is_ours(packs[-1][1], state):
+    ours = next((p for _, p in packs if is_ours(p, state)), None)
+    if ours is None:
+        print(f'WARNING: our pack {rec["name"]} is gone from the game folder. {fix}')
+    elif ours != packs[-1][1]:
         print(f'WARNING: our pack is not the last one loaded ({[p.name for _, p in packs]}): another mod\'s '
-              'data.cdb replaces ours. Run `testbed on` / `install` again (game closed).')
+              f'data.cdb replaces ours. {fix}')
     elif rec.get('base') is not None and rec['base'] != base_fingerprint(state):
-        print('WARNING: other mods changed since our pack was built. Run `testbed on` / `install` again (game closed).')
+        print(f'WARNING: the packs of other mods changed since our pack was built (an update or a new mod). {fix}')
+    if ours is not None:
+        try:
+            info = json.loads(pak.read_file(ours, PACK_INFO))
+        except (ValueError, OSError, KeyError):
+            info = {}
+        if info.get('game_build') not in (None, BASELINE['steam_build_id']):
+            print(f'WARNING: our pack was built for game build {info["game_build"]}, baseline is '
+                  f'{BASELINE["steam_build_id"]}. {fix}')
+        if info.get('base_data_sha256') not in (None, BASELINE['database_sha256']):
+            print(f'WARNING: our pack was built on a different vanilla data.cdb than baseline.json. {fix}')
+    try:
+        base_sha = hashlib.sha256(pak.read_file(pack_path(0), 'data.cdb')).hexdigest()
+    except (ValueError, OSError, KeyError) as e:
+        print(f'WARNING: cannot read data.cdb of res.compressed.pak ({e}); the base data was not checked.')
+        return False
+    if base_sha != BASELINE['database_sha256']:
+        print('ERROR: the base game data.cdb changed (game update?). Our pack holds a full copy of the OLD data and, '
+              'as the last pack, would silently replace the new game data. Run `mod.cmd uninstall` (game closed), '
+              're-verify the patches on the new build, update baseline.json, then `mod.cmd install`.')
+        return True
+    return False
+
+
+def launch_check():
+    """Before `launch` / `match`: warn loudly on any pack problem, refuse when the base game data changed."""
+    if pack_check(load_state()):
+        raise SystemExit('Refusing to start the game: stale data pack (see above).')
 
 
 BUILD_ROOTS = ('boot.py', 'inject.py', 'microtrace.py', 'aware.py', 'behave.py')  # tools/ files the boot patch starts from
@@ -444,9 +531,9 @@ def build_boots(todo, patch_ids, wormtest=None, campaign_target=None):
 
 
 def set_switches(switches):
-    """A scenario's `switches` ({rules/thresholds.py name: bool}) reach the build through AIMOD_SWITCHES, which
-    thresholds.py applies at import, before any rule module copies its values (build workers inherit it). Validated
-    here, before any build: an unknown name or a non-bool stops `testbed on`."""
+    """A scenario's `switches` ({rules/thresholds.py config name: list of faction kinds}, VANILLA_FACTIONS) reach the build
+    through AIMOD_SWITCHES, which thresholds.py applies at import, before any rule module copies its values (build workers
+    inherit it). Validated here, before any build: an unknown name or kind stops `testbed on`."""
     if 'rules.thresholds' in sys.modules:
         raise SystemExit('ERROR: switches must be set before the rules are imported')
     os.environ['AIMOD_SWITCHES'] = json.dumps(switches or {})
@@ -580,7 +667,9 @@ def expand_macros(sc):
 def set_prefs(state, sc):
     path = GAME / 'prefs.sav'
     prefs = hxser.load_save(path.read_text(encoding='utf-8'))
-    state.setdefault('prefs', {'shortcutCommands': prefs['shortcutCommands'], 'noFog': prefs['admin']['noFog']})
+    # a scenario's `seed N` macro line stores N in prefs.sav for good (PREFS.seed > 0 fixes every later map), so the seed is restored too
+    state.setdefault('prefs', {'shortcutCommands': prefs['shortcutCommands'], 'noFog': prefs['admin']['noFog'],
+                               'seed': prefs.get('seed', 0)})
     prefs['shortcutCommands'] = expand_macros(sc)
     prefs['admin']['noFog'] = bool(sc['noFog'])
     path.write_text(hxser.dump_save(prefs), encoding='utf-8')
@@ -594,8 +683,10 @@ def restore_prefs(state):
     path = GAME / 'prefs.sav'
     prefs = hxser.load_save(path.read_text(encoding='utf-8'))
     prefs['shortcutCommands'], prefs['admin']['noFog'] = old['shortcutCommands'], old['noFog']
+    if 'seed' in old:  # records written before 2026-12-16 have no seed
+        prefs['seed'] = old['seed']
     path.write_text(hxser.dump_save(prefs), encoding='utf-8')
-    print('prefs.sav: restored macros/fog')
+    print('prefs.sav: restored macros/fog/seed')
 
 
 # ---------------------------------------------------------------- commands
@@ -648,6 +739,11 @@ def cmd_uninstall(args):
     state.pop('scenario', None)  # a later plain match must not run the old scenario's L macro (review)
     save_state(state)
     print('Game restored to vanilla (our files only)')
+
+
+def cmd_launch(args):
+    launch_check()
+    os.startfile('steam://rungameid/1605220')
 
 
 def funcs_index():
@@ -822,6 +918,7 @@ def match_args(sc, minutes, fg=False):
 
 
 def run_match(minutes, fg=False):
+    launch_check()
     state = load_state()
     sc = load_scenario(state['scenario']) if state.get('prefs') and state.get('scenario') else {}
     if scenario_speed(sc) != FAST_SPEED:
@@ -978,7 +1075,7 @@ def main():
         return run_match(a.minutes, a.fg)
     {'verify': lambda _: verify(), 'build': lambda _: build(False) or print('No AI data changes'),
      'install': cmd_install, 'uninstall': cmd_uninstall, 'testbed': cmd_testbed, 'index': cmd_index,
-     'find': cmd_find, 'dec': cmd_dec, 'log': cmd_log, 'launch': lambda _: os.startfile('steam://rungameid/1605220')}[a.cmd](a)
+     'find': cmd_find, 'dec': cmd_dec, 'log': cmd_log, 'launch': cmd_launch}[a.cmd](a)
 
 
 if __name__ == '__main__':

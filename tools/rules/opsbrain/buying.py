@@ -4,6 +4,7 @@ OPS_RESTORE adds wanted operations omitted by vanilla's candidate filter.
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.vgate import gate_site
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 
 
@@ -204,5 +205,5 @@ def build_ops_buy(cx, helpers, new_ids):
              and op.df['fun'].value == orig.findex.value]
     if len(sites) != 1:
         raise ValueError(f'opsbuy: expected 1 getAllPossibleMissions call in checkMissions, found {len(sites)}')
-    sites[0].df['fun'].value = w
+    gate_site(cx, sites[0], w, new_ids, 0, ('f',))  # rules/vgate.py
     return {'opsbuy': 1}

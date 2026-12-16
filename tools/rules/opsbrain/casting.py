@@ -6,6 +6,7 @@ responses, combat and siege support. Detailed conditions: docs/AI-POLICY.md.
 from rules import bkstate as bks
 from rules.commands import _move_to, _order_change
 from rules.common import *  # noqa: F401,F403
+from rules.opsbrain.kinds import KNOWN_KINDS
 from rules.opsbrain.slots import _bk_drop_slot, _cell_drop, _cell_slot
 from rules.tasks import _release_owner
 
@@ -241,7 +242,7 @@ def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end):
 
 
 def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
-    """BK_KIT_OPS: Defense Sabotage (MGearSabotage, -30% gun power, 90 s) on the leader's base zone under the Breaches'
+    """Kit ops: Defense Sabotage (MGearSabotage, -30% gun power, 90 s) on the leader's base zone under the Breaches'
     arrival condition (a wave army of the current go within BC_BREACH_R of the base), so both 90 s effects overlap the
     wave's arrival. It sits behind no order phase (the direct raze has no order; match 20261216-102437 held it 127 times
     and never cast it). One cast per base per OPS_DUR across the coalition (map `bcgs` B -> cast time)."""
@@ -463,9 +464,22 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
         fb.op('Add', dst=exp_, a=t, b=b.const('f64', OPS_DUR))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'exnt'), fb.dyn(fac), fb.dyn(exp_))
 
+    # a kind none of KNOWN_KINDS names (modded) passes every is_kind: the kind-specific blocks below are gated by the op
+    # being held, so it plays the generic version of each (rules/opsbrain/kinds.py)
+    unk, ukd = fb.reg(cx.t('bool')), _uid('uk')
+    fb.op('Bool', dst=unk, value=False)
+    fb.op('JNull', reg=kind, offset=ukd)
+    for kk in KNOWN_KINDS:
+        fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string(kk))), b=b.const('i32', 0), offset=ukd)
+    fb.op('Bool', dst=unk, value=True)
+    fb.label(ukd)
+
     def is_kind(name, no):
+        ok = _uid('ik')
         fb.op('JNull', reg=kind, offset=no)
+        fb.op('JTrue', cond=unk, offset=ok)
         fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string(name))), b=b.const('i32', 0), offset=no)
+        fb.label(ok)
 
     k = fb.reg(cx.t('i32'))
     o = fb.reg(cx.t('logic.ai.AIOrder'))
@@ -616,8 +630,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     _log_ev(fb, b, cx, helpers, 'bkopx', [('f', fb.get(fac, 'kind')), ('why', bkowhy)])
     fb.label('bk_end')
     fb.end_try(g0)
-    if BK_KIT_OPS:
-        _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state)
+    _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state)
 
     # ---- 1 extract (Smugglers): a siege going badly far from home
     g = fb.try_()

@@ -5,6 +5,8 @@ scores for categories outside the faction's table.
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.opsbrain.kinds import GENERIC_AGENT_CATS
+from rules.vgate import gate_site
 
 
 AGENT_CATS = {
@@ -44,16 +46,20 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='end')
     kind = b.cast(fb.get(1, 'kind'), 'String')
     fb.op('JNull', reg=kind, offset='end')
-    for fk, cats in AGENT_CATS.items():
-        nxt = 'k' + fk
-        fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string(fk))), b=b.const('i32', 0), offset=nxt)
+    def steer(cats):
         for rank, cat in enumerate(cats):
             sk = _uid('ag')
             fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(cat)), offset=sk)
             b.call('haxe.ds.StringMap.set', res, fb.string(cat), fb.dyn(b.const('f64', AG_W - rank * AG_STEP)))
             fb.label(sk)
+
+    for fk, cats in AGENT_CATS.items():
+        nxt = 'k' + fk
+        fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string(fk))), b=b.const('i32', 0), offset=nxt)
+        steer(cats)
         fb.op('JAlways', offset='auth')
         fb.label(nxt)
+    steer(GENERIC_AGENT_CATS)  # a kind no entry names (modded): the generic list (rules/opsbrain/kinds.py)
     # base-kill Landsraad (common.BK_OPS: Defense Breaches needs Landsraad 2, which no member reached in 7 late
     # matches): one plan member (level >= 2) pushes Landsraad above every category until it holds level 2, the one
     # whose Landsraad is highest among the partners (level >= 1, not the leader; ties: the first in faction order);
@@ -149,5 +155,5 @@ def build_agent_steer(cx, helpers, new_ids):
              and op.df['fun'].value == orig.findex.value]
     if len(sites) != 1:
         raise ValueError(f'agent-steer: expected 1 agentAssignments call in checkAgentAssignments, found {len(sites)}')
-    sites[0].df['fun'].value = w
+    gate_site(cx, sites[0], w, new_ids, 1, ())  # rules/vgate.py
     return {'agent-steer': 1}

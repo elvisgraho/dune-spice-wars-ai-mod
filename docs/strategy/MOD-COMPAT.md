@@ -189,19 +189,19 @@ Fail open per faction, sketch:
 
 Risk = chance of a broken install or broken game with another mod, not effort.
 
-1. **Do not abort an install on unknown content (doctrine.py:73, 103, 171).** On a non-vanilla data base, skip the
+1. **DONE (ee4e415).** **Do not abort an install on unknown content (doctrine.py:73, 103, 171).** On a non-vanilla data base, skip the
    unit / gear / column with a printed warning instead of `raise`. Keep the raise on vanilla data so a game update still
    fails loud. Evidence: the only data-dependent raises in `tools/rules`. Build-time only, no runtime change; the switch-off
    build is byte-identical on vanilla data.
-2. **Check at launch, not only at install (mod.py:867).** `launch` and `match` call `verify()`/`pack_check()` first and
+2. **DONE 2026-12-16 (`pack_check` + `launch_check`, mod.py).** **Check at launch, not only at install.** `launch` and `match` call `verify()`/`pack_check()` first and
    refuse (or print a loud warning) when our pack is not last, the other packs changed, or `res.compressed.pak`'s
    `data.cdb` no longer hashes to `baseline.json` `database_sha256` (game update; our full copy would override the new
    data). Evidence: mod.py:336-346, 52-58, `original_db` 66-75 not reached at launch.
-3. **Record game build in the pack and compare** (`info['game_build']` already written, mod.py:294-295): `verify` also
+3. **DONE 2026-12-16 (pack info now records `base_data_sha256`; `pack_check` compares build and hash).** **Record game build in the pack and compare** (`info['game_build']` already written, mod.py:294-295): `verify` also
    compares the pak's data.cdb hash. Same fix as 2, listed apart because it can be done in `verify` alone.
-4. **Resolve the four attribute indexes by name at build** (thresholds.py:133, 505, 698; travel.py:75) from the
+4. **DONE (ee4e415).** **Resolve the four attribute indexes by name at build** (thresholds.py:133, 505, 698; travel.py:75) from the
    `attribute` sheet of the vanilla data, as `const_index` does for constants. Today a literal.
-5. **Audit the untrapped redirect builders** (section 3 list): add a `try_()` or prove null-safety, and let `bcheck`
+5. **LINT DONE 2026-12-16 (bcheck `untrapped` issue kind, baseline-acceptable with --reason; findings not yet triaged).** **Audit the untrapped redirect builders** (section 3 list): add a `try_()` or prove null-safety, and let `bcheck`
    report any function reachable from a vanilla call site without a trap. A lint is the durable form.
 6. **Per-faction vanilla fallback gate** (3, sketch): one switch, default off, one predicate, one edit in `build_chain`.
    Only worth building once the user chooses policy A below.
@@ -215,15 +215,26 @@ risk only, already guarded by `verify`).
 
 ## 6. Decisions only the user can make
 
-- **Unknown faction policy.** Keep the generic version of our AI for a modded faction (today), or hand it to vanilla.
+- **Unknown faction policy. DECIDED 2026-12-16 (user): "Our generic AI".** A modded faction keeps our generic AI, not vanilla; item 6 (vanilla fallback gate) is not wanted. The `modded` scenario (TESTBED.md) runs this live: a Corrino clone with a new kind. Sites that switch on the kind string with no default branch decide whether it is really generic: opsbrain/agents.py:47 (unknown kind keeps vanilla agent scores, not our order). Before this decision the options were: keep the generic version of our AI for a modded faction (today), or hand it to vanilla.
   Generic plays with the new content (our econ, doctrine and ops fall back to defaults) but runs tuning made for seven
   houses. Vanilla is the safest and the weakest. The gate in 3 supports both.
+- **Generic profile (done 2026-12-16, `rules/opsbrain/kinds.py`).** The one place that says what a kind outside
+  `KNOWN_KINDS` gets. Agent steer: `GENERIC_AGENT_CATS` (Space Guild, Choam, Field, Counter-Intel: the categories the shared ops need) replaces
+  vanilla's scores, which the fall-through used to keep. Operation purchases: `GENERIC_WANTS` (already the default branch of
+  `loadouts._wants_for`; now named there). Casting: `is_kind` passes for an unknown kind, so each kind-specific trigger
+  (Extraction Network, Cease Fire, Combat Drugs, Hiding Tracks, Awaken the People) also runs for it, still gated by the op
+  being held. A null kind skips all. Known kinds behave as before (the emitted code gains a bool and compares). Kind
+  branches that are a plain "is it Fremen / Smugglers" test (dmz, fopen, siege, raid, strat, orni, uhq, annex/valuation)
+  already treat an unknown kind as the other case; the annex special tables carry a default beside the per-kind map.
+  Duplicates of the kind list: `thresholds._FACTION_KINDS` (validates `VANILLA_FACTIONS` only, so a modded kind cannot be
+  named there on purpose). Check in a live `modded` match: no `opcast` / `ophold` row for it naming a Smugglers, Atreides,
+  Harkonnen or Fremen op unless it holds one, an agent-steer effect (its agents fill Space Guild first), no crash rows.
 - **Data delivery.** Keep shipping a whole `data.cdb` pack (last slot; any later pack or game update can supersede it,
   re-run `install` after every mod change), or move our 16 value edits into the boot patch (no `data.cdb` replacement,
   so no conflict with other data mods and no stale copy after a game update; but then the plain data-only release
   disappears and every user needs the boot patch, which conflicts with any other boot patcher). Either way the user
   should say whether a release without boot patches is a goal.
-- **Auto-remove on mismatch.** When `launch` finds our pack stale (game update, order drift), warn only, refuse, or
+- **Auto-remove on mismatch.** DONE as warn plus refuse: `launch` / `match` warn on every pack problem and refuse only when the base `data.cdb` no longer hashes to baseline.json. Open: whether to auto-uninstall. When `launch` finds our pack stale (game update, order drift), warn only, refuse, or
   uninstall it automatically.
 - **Scope of "other mods".** Which mods matter first (data-only content packs are covered by this note; a mod that
   patches hlboot cannot coexist and is refused by design).

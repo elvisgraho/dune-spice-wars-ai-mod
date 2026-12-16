@@ -108,10 +108,10 @@ def build_orni_refund(cx, new_ids):
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
     res = fb.reg(ft.ret.value)
     fb.op('MakeEnum', dst=res, construct=INVALID, args=[])
-    fb.op('Ret', ret=res)
+    fb.op('Ret', ret=res)  # a constant: calling vanilla's requestRefund as a fallback would pay the refund out
     w = fb.build()
     new_ids.add(w)
-    _redirect(cx, 'ent.Entity.requestRefund', ['logic.ai.AIController.checkOrnithopters'], w)
+    _redirect(cx, 'ent.Entity.requestRefund', ['logic.ai.AIController.checkOrnithopters'], w, new_ids, 0, ('@owner',))
 
 
 def build_orni_crew(cx, new_ids):
@@ -122,14 +122,16 @@ def build_orni_crew(cx, new_ids):
     b = B(fb)
     res = fb.reg(ft.ret.value)
     fb.op('Call4', dst=res, fun=orig.findex.value, arg0=0, arg1=1, arg2=2, arg3=3)
+    guard = fb.try_()  # an error keeps vanilla's value
     one = b.const('f64', 1)
     fb.op('JSGte', a=res, b=one, offset='ret')
     fb.op('Mov', dst=res, src=one)
     fb.label('ret')
+    fb.end_try(guard)
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    _redirect(cx, 'ent.Object.getAtbVal', ['logic.ai.AIController.checkOrnithopters'], w)
+    _redirect(cx, 'ent.Object.getAtbVal', ['logic.ai.AIController.checkOrnithopters'], w, new_ids, 0, ())  # the receiver is the Faction (CrewPoints 845)
 
 
 def build_orni_keep(cx, helpers, need_fn, new_ids, land):
@@ -230,7 +232,7 @@ def build_orni_keep(cx, helpers, need_fn, new_ids, land):
     fb.op('Ret', ret=void)
     w = fb.build()
     new_ids.add(w)
-    _redirect(cx, 'logic.ai.AIController.checkOrnithopters', ['logic.ai.AIController.regularUpdate'], w)
+    _redirect(cx, 'logic.ai.AIController.checkOrnithopters', ['logic.ai.AIController.regularUpdate'], w, new_ids, 0, ('owner',))
 
 
 def build_orni(cx, helpers, new_ids, land):

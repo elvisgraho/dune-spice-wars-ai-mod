@@ -181,6 +181,9 @@ stay on for vanilla factions (they must, or vanilla crashes; they are not "our b
 
 ### What breaks with N agents
 
+Progress (2026-12-16): point 1 is fixed. `goalfeed.publish` takes `work/goals.lock` (msvcrt) itself; the sidecar's outer lock is
+gone. `tools/steer/stress_publish.py` is the N-process check (written, not yet run). Sidecar state is per faction (item 3 of the brief: see report).
+
 1. `goalfeed.publish` does read, modify, write of `goals.json` and `goals.state.json` with no lock
    (goalfeed.py:60-77). Two sidecars writing within the same few ms lose one update (a lost-update race; each `os.replace`
    is atomic, the pair is not). Likelihood is low (2 edits per 600 s per faction by design), consequence is a silently
@@ -278,3 +281,33 @@ cap; whether to fix the Medium slot or use a filler faction.
    with `bhash` identity when the set is empty.
 4. Pick the data-pack baseline (option 1 or 2), fix the Medium slot, and run the 1-vs-3 series.
 5. MCP bridge (section 3) once the plain arms have numbers.
+
+## Progress
+
+Step 3 (2026-12-16), written without a build or test run:
+
+- Done: `VANILLA_FACTIONS` (rules/thresholds.py; a scenario `switches` list of faction kinds), `vanilla_gate` and `gate_tick`
+  (rules/vgate.py), layer A (behave.py wraps the tick chain). `testbed/scenarios/vsvanilla.json` lists Atreides.
+- Not done, each one `vanilla_gate(fb, b, fac, <label>)` line in a file outside the step's ownership: layer B
+  (rules/peace.py `build_peace_gate`, after `JNull fac`, label `end`; `build_treaty_scope`, after `JNull fac`, label `end`),
+  layer C (rules/ops.py `build_ops_block` after `JNull fac` -> `g_end`, and its second wrapper -> `o_end`; sdrop's own
+  buy / trip wrappers). Layer D: the other files with call-site redirects (army, build, deploy, disc, doctrine, econ, gather,
+  join, memory, micro, oppress, orders, orni, pannex, raid, rally, ride, siege, spos, strand, strat, strike, sweep, uhq, worm,
+  annex/scoring, heal/*, opsbrain/agents, opsbrain/buying) and the `aimod_aware` call in aware.py install.
+- `isai-guard` stays on for every faction (it undoes a testbed `ai true` re-init that would hurt a vanilla faction too).
+
+Step 4 (2026-12-16), written without a build or test run:
+
+- Layer B done: `build_peace_gate` and `build_treaty_scope` call `vanilla_gate` after `JNull fac` (label `end`).
+- Layer C done: `build_ops_block` (both wrappers) and `build_ops_gate` (the addOrder op-list strip) call `vanilla_gate_path`;
+  `build_sdrop_buy` and `build_sdrop_trip` call `vanilla_gate`. `ops-keep` stays on (it has no faction: a Mission only).
+- Layer D done through one mechanism: `vgate.gated` / `gate_site` (and `common._redirect(..., new_ids, arg, path)`). The
+  redirected site calls a trampoline that reads the faction from argument `arg` by field `path` and calls the vanilla target
+  (through a closure, so no other rule's call-site scan sees a `Call orig`) for a listed faction, the wrapper otherwise.
+  About 50 `gate_site` sites and 12 `_redirect` calls, one line each. Empty list: `gated` returns the wrapper, nothing added.
+- Left on for a vanilla faction: `isai-guard`, `ops-keep`, `buyx` (army.py), `bpick` (build.py), `gear` log (doctrine.py),
+  `oterm` term-probe log (orders.py; its Shuttle keep `skeep` is gated now, and `opick` is gated in oppress.py), `weaten` (worm.py), `aw` scan (aware.py install: it only logs and its
+  rows feed the scorecard census), the sweep stub inside the tick chain.
+- Decisions for the user: micro and order keeps (`siege-keep`, `order-keep`, `take-keep`, empty / dead resupply, `heal-dead`) are
+  gated as behavior, not as crash fixes; `allyStructure` turret stats are gated by the structure's owner (the call has no
+  judging faction), so our faction sees a vanilla faction's structures without our turret cover.

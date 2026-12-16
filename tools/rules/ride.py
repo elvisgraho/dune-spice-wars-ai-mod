@@ -42,6 +42,7 @@ from crashlink.core import Opcode, Reg
 from crashlink.opcodes import opcodes
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site, gated
 from rules.stage import _virtual, _vidx
 
 RIDE_CLAIM_T = 180  # s: a worm plan's thumper claim lapses after this (its order still waiting: the stall fallback walks it)
@@ -379,6 +380,11 @@ def build_wplan(cx, helpers, new_ids):
         b = B(fb)
         out = fb.reg(ft.ret.value)
         fb.op('Null', dst=out)
+        clo = fb.reg(done_t)
+        fb.op('Null', dst=clo)
+        via_worm = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=via_worm, value=False)
+        g = fb.try_()  # our plan choice and closures; an error (clo stays null) runs vanilla's own call
         vb = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=vb, value=van)
         w = fb.reg(cx.t('bool'))
@@ -388,25 +394,36 @@ def build_wplan(cx, helpers, new_ids):
         fb.op('New', dst=ctx)
         for k, r in (('ao', 0), ('o', 1), ('d', 2)):
             fb.op('DynSet', obj=ctx, field=cx.s(k), src=fb.dyn(r))
-        clo = fb.reg(done_t)
         fb.op('InstanceClosure', dst=clo, fun=wdone, obj=ctx)  # failure -> walk plan (above)
-        r1 = fb.reg(cx.code.types[worm.type.value].definition.ret.value)
-        fb.op('Call3', dst=r1, fun=worm.findex.value, arg0=0, arg1=1, arg2=clo)
-        if van:
-            fb.op('Mov', dst=out, src=r1)
-        fb.op('Ret', ret=out)
+        fb.op('Bool', dst=via_worm, value=True)
+        fb.op('JAlways', offset='built')
         fb.label('walk')
         wctx = fb.reg(ctx_t)
         fb.op('New', dst=wctx)
         for k, r in (('ao', 0), ('o', 1), ('d', 2)):
             fb.op('DynSet', obj=wctx, field=cx.s(k), src=fb.dyn(r))
-        wclo = fb.reg(done_t)
-        fb.op('InstanceClosure', dst=wclo, fun=wlog, obj=wctx)  # failure reason logged (wlog above)
+        fb.op('InstanceClosure', dst=clo, fun=wlog, obj=wctx)  # failure reason logged (wlog above)
+        fb.label('built')
+        fb.end_try(g)
+        fb.op('JNull', reg=clo, offset='vanilla')
+        fb.op('JFalse', cond=via_worm, offset='dowalk')
+        r1 = fb.reg(cx.code.types[worm.type.value].definition.ret.value)
+        fb.op('Call3', dst=r1, fun=worm.findex.value, arg0=0, arg1=1, arg2=clo)
+        if van:
+            fb.op('Mov', dst=out, src=r1)
+        fb.op('Ret', ret=out)
+        fb.label('dowalk')
         r2 = fb.reg(cx.code.types[walk.type.value].definition.ret.value)
-        fb.op('Call3', dst=r2, fun=walk.findex.value, arg0=0, arg1=1, arg2=wclo)
+        fb.op('Call3', dst=r2, fun=walk.findex.value, arg0=0, arg1=1, arg2=clo)
         if not van:
             fb.op('Mov', dst=out, src=r2)
         fb.op('Ret', ret=out)  # addOrder never reads the coroutine instance
+        fb.label('vanilla')
+        rv = fb.reg(ft.ret.value)
+        fb.op('Call3', dst=rv, fun=orig.findex.value, arg0=0, arg1=1, arg2=2)
+        if van:
+            fb.op('Mov', dst=out, src=rv)
+        fb.op('Ret', ret=out)
         wrappers[orig.findex.value] = fb.build()
         new_ids.add(wrappers[orig.findex.value])
     n = 0
@@ -415,7 +432,7 @@ def build_wplan(cx, helpers, new_ids):
                  and op.df['fun'].value == fid]
         if len(sites) != 1:
             raise ValueError(f'wplan: expected 1 call of f{fid} in addOrder, found {len(sites)}')
-        sites[0].df['fun'].value = w
+        gate_site(cx, sites[0], w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
         n += 1
     return {'wplan': n}
 
@@ -686,7 +703,7 @@ def build_wride(cx, helpers, new_ids):
     for field, typ in opcodes['CallN'].items():
         new.df[field] = Opcode.TYPE_MAP[typ]()
     new.df['dst'].value = old.df['dst'].value
-    new.df['fun'].value = w
+    new.df['fun'].value = gated(cx, old.df['fun'].value, w, new_ids, 4, ('orders', 'controller', 'owner'))  # rules/vgate.py
     new.df['args'].value = [Reg(old.df[f'arg{j}'].value) for j in range(4)] + [Reg(1)]
     reg_fn.ops[k] = new
     return {'wride': 1}

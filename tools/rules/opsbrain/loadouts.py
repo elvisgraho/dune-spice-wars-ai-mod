@@ -5,6 +5,7 @@ added by other mods stay under vanilla control. Shared by buying and Supply Drop
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.opsbrain.kinds import GENERIC_WANTS
 
 
 WANTS = {
@@ -26,7 +27,7 @@ OPS_VANILLA = ('CellSearch', 'InfiltrationCells', 'Assassination', 'MMaraudersRa
 WAR3 = ('Atreides', 'Harkonnen', 'Fremen')
 
 
-WANTS_DEFAULT = [('MSupplyDrop', None), ('MScavengerTeam', None), ('MDecoyThumper', None), ('MGearSabotage', None)]
+WANTS_DEFAULT = GENERIC_WANTS  # rules/opsbrain/kinds.py: the loadout of a kind no entry names
 
 
 OPS_MISSIONS = tuple(r['id'] for r in game_rows('mission'))
