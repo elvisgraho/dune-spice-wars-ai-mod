@@ -1,4 +1,4 @@
-"""Base-kill rotation (BC_ROTATE, rules/rotate.py): the switch-off build has none of it, and with the switch on the emitted
+"""Base-kill rotation (rules/rotate.py): the emitted
 sections run from their entry to their end without a trap: the fight retreat wrapper's start / scan block logs its `rot`
 rows and the hold (aimod_striking) reads the rotation state. Which armies leave, at what life and how far is judged in
 a live raze match (README "What offline tests may check"), not here."""
@@ -7,10 +7,6 @@ import unittest
 
 from campaign_probe import Obj, Probe
 from test_retreat_wave import Wrapper, NOW
-
-def probe(on):
-    return Probe.all_on() if on else Probe.shared()
-
 
 class Fixture(Wrapper):
     """The fight retreat wrapper of test_retreat_wave with the handlers the rotation Move needs; `moves` collects them."""
@@ -43,23 +39,16 @@ class Fixture(Wrapper):
         return [e for e in logs if e.get('e') == 'rot' and (act is None or e.get('act') == act)]
 
 
-class SwitchOff(unittest.TestCase):
-    def test_the_default_build_has_no_rotation(self):
-        off = probe(False)
-        self.assertNotIn('rotm', off.map_ids)
-        self.assertNotIn('rot', off.log_schema)
-
-
 class RotationRuns(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = probe(True)
+        cls.p = Probe.shared()
 
     @classmethod
     def tearDownClass(cls):
         cls.p = None  # one build is ~1.1 GB
 
-    def test_the_switch_adds_the_rotation_state_and_row(self):
+    def test_the_build_has_the_rotation_state_and_row(self):
         self.assertIn('rotm', self.p.map_ids)
         self.assertIn('rot', self.p.log_schema)
 

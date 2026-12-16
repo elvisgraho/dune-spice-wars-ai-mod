@@ -3,7 +3,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.bkcamp.go import BC_GATHER_MAX, BC_KS_GATHER_MAX
+from rules.bkcamp.go import BC_GATHER_MAX, BC_KS_GATHER_MAX, _emit_da
 
 BC_KILL = 1.5        # muster -> go: the mustered power >= this x the defense
 BC_POT = BC_KILL * 1.1  # attrition -> muster: the coalition's whole army >= this x the base's defense (it can reach
@@ -15,7 +15,6 @@ BC_URG_ETA = 10     # days: the leader this close to winning (map `bke`) -> urge
 BC_POT_URG = 1.2    # BC_POT_OUT (match 2026-10-24 18:00: P 1.5M vs D 1.2M all match, ETA 1 day, the coalition never
 BC_KILL_URG = 1.25  # mustered; better a thin go than a leader's win)
 BC_POT_OUT_URG = 1.0
-BC_KEEP = 0.7        # go -> regroup: the mustered power < this x the defense
 BC_HOLD = 20         # s a phase change's condition must hold
 BC_COMMIT = 600      # s: no return to attrition sooner than this after leaving it
 BC_REGROUP = 120     # s of regroup before mustering again
@@ -25,7 +24,7 @@ BC_GO_CAP = 600      # s: a go held by its live Raze ends after this anyway ...
 BC_GO_CAP_DMG = 1200 # ... this long once the base is below BC_DMG_HP of its life (keep pressing)
 BC_DMG_HP = 0.97
 BC_STALE = 30       # s: a campaign no member ran this long starts over in attrition
-BC_KS_KIT_WAIT = 600  # kit strike (BC_KIT_STRIKE): a go waits for Defense Breaches held by a member this long into the muster
+BC_KS_KIT_WAIT = 600  # kit strike: a go waits for Defense Breaches held by a member this long into the muster
 BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs every BC_T)
 BC_KS_LOST_MIN = 3   # kit strike: the trade is read once this many wave armies are gone from the campaign area ...
 BC_KS_TRADE = 0.6    # ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
@@ -166,12 +165,12 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph):
 
 def _emit_phase(c):
     """The shared phase machine per base B (attrition / muster / go / regroup) and its change log."""
-    (b, be, cx, dd, fac, fb, gm, gmn, helpers, ld, mm_, mn, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb gm gmn helpers ld mm_ mn pp q st t zero')
+    (b, be, cx, dd, fac, fb, helpers, ld, mm_, mn, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mm_ mn pp q st t zero')
+    dg = c.dg
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
-    shift = BC_KS_GATHER_MAX - BC_GATHER_MAX if BC_KIT_STRIKE else 0  # kit strike: the go's time caps start after the longer gather
-    if BC_KIT_STRIKE:
-        kit, ksab = _emit_kit_posts(fb, b, cx, fac, st, t)
+    shift = BC_KS_GATHER_MAX - BC_GATHER_MAX  # kit strike: the go's time caps start after the longer gather
+    kit, ksab = _emit_kit_posts(fb, b, cx, fac, st, t)
     # the change's hold timer is per member (map `bccs` faction -> base -> since): one member's view held BC_HOLD s
     # moves the shared phase (a shared timer was reset by members seeing other numbers: Smugglers / Harkonnen read
     # P = 2 D for 3 min while Fremen's pass reset it every 10 s, match 2026-10-24 14:20)
@@ -220,6 +219,8 @@ def _emit_phase(c):
     fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL_URG))
     fb.op('Mov', dst=kout, src=_ratio(fb, b, BC_POT_OUT_URG))
     fb.label('urg_d')
+    # the defender power the P / M bars compare with: Da = D - Dg as the ring bar reads it
+    dda = _emit_da(fb, b, cx, dd, dg, _uid('pda'))
 
     def kit_gate(tag):
         """Kit strike: a go starts only with Defense Breaches held by a member (or urgent, or BC_KS_KIT_WAIT s of muster);
@@ -237,39 +238,33 @@ def _emit_phase(c):
         _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kittimeout'), ('tgt', be), ('el', el),
                                               ('M', mm_), ('D', dd), ('sab', ksab)])
         fb.label(ok_)
-    if not BC_TIMED_EXITS_NO_D:
-        fb.op('JSLte', a=dd, b=zero, offset='p_none')  # no defense reading (forecast failed): every bar would be 0
     for n_ in range(4):
         fb.op('JEq', a=ph, b=b.const('i32', n_), offset=f'p{n_}')
     fb.op('JAlways', offset='p_none')
     fb.label('p0')  # attrition -> muster
-    if BC_TIMED_EXITS_NO_D:
-        fb.op('JSLte', a=dd, b=zero, offset='p_none')  # the bars need a defense reading: every one would be 0
-    fb.op('Mul', dst=thr, a=dd, b=kpot)
+    fb.op('JSLte', a=dd, b=zero, offset='p_none')  # the bars need a defense reading: every one would be 0
+    fb.op('Mul', dst=thr, a=dda, b=kpot)
     fb.op('JSLt', a=pp, b=thr, offset='p_none')
     fb.op('Mov', dst=nph, src=b.const('i32', 1))
     fb.op('JAlways', offset='p_cond')
     fb.label('p1')  # muster -> go / attrition
-    if BC_TIMED_EXITS_NO_D:
-        # no defense reading: no bar can be read, the time exit still runs (back to attrition after BC_MUSTER_MAX s)
-        fb.op('JSGt', a=dd, b=zero, offset='p1d')
-        fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p_none')
-        fb.op('JAlways', offset='p1c')
-        fb.label('p1d')
-    fb.op('Mul', dst=thr, a=dd, b=kkill)
+    # no defense reading: no bar can be read, the time exit still runs (back to attrition after BC_MUSTER_MAX s)
+    fb.op('JSGt', a=dd, b=zero, offset='p1d')
+    fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p_none')
+    fb.op('JAlways', offset='p1c')
+    fb.label('p1d')
+    fb.op('Mul', dst=thr, a=dda, b=kkill)
     fb.op('JSLt', a=mm_, b=thr, offset='p1b')
-    if BC_KIT_STRIKE:
-        kit_gate('1')
+    kit_gate('1')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
     fb.op('JAlways', offset='p_cond')
     fb.label('p1b')
     # a muster that doesn't reach go within BC_MUSTER_MAX: go at an even fight, else attrition (no muster holding the
     # armies forever)
     fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p1c')
-    fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_EVEN))
+    fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_EVEN))  # D with the guns: parity with the army alone loses to them
     fb.op('JSLt', a=mm_, b=thr, offset='p1c')
-    if BC_KIT_STRIKE:
-        kit_gate('2')
+    kit_gate('2')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
     fb.op('JAlways', offset='p_set')
     fb.label('p1c')
@@ -278,12 +273,10 @@ def _emit_phase(c):
     atq = _age(fb, b, cx, _global_map(fb, b, cx, bks.LEFT_ATT), be, t, 'p1o')
     fb.op('JSLt', a=atq, b=b.const('f64', BC_COMMIT), offset='p_none')
     fb.label('p1o')
-    if BC_TIMED_EXITS_NO_D:
-        fb.op('JSLte', a=dd, b=zero, offset='p1n')  # no reading: the potential bar is skipped (it would read 0)
-    fb.op('Mul', dst=thr, a=dd, b=kout)
+    fb.op('JSLte', a=dd, b=zero, offset='p1n')  # no reading: the potential bar is skipped (it would read 0)
+    fb.op('Mul', dst=thr, a=dda, b=kout)
     fb.op('JSGte', a=pp, b=thr, offset='p_none')
-    if BC_TIMED_EXITS_NO_D:
-        fb.label('p1n')
+    fb.label('p1n')
     fb.op('Mov', dst=nph, src=b.const('i32', 0))
     fb.op('JAlways', offset='p_cond')
     fb.label('p2')  # go -> regroup: the try's time is up, or too weak to go on
@@ -323,21 +316,7 @@ def _emit_phase(c):
     fb.op('JSGt', a=rlq, b=b.const('f64', BK_DR_LIVE), offset='p2r')
     fb.label('p2k')
     fb.op('Mov', dst=nph, src=ph)
-    if BC_KIT_STRIKE:
-        _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph)
-    if BC_TIMED_EXITS_NO_D:
-        fb.op('JSLte', a=dd, b=zero, offset='p_none')  # the keep bar needs a defense reading (it would read 0)
-    fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_KEEP))
-    gk = gm  # the strongest member's M (above)
-    if BC_M_NEAR:  # ... its near M once BC_M_GRACE s into the go (the wave is still walking in before that)
-        gk = fb.reg(cx.t('f64'))
-        fb.op('Mov', dst=gk, src=gm)
-        fb.op('JSLt', a=el, b=b.const('f64', BC_M_GRACE), offset='p2g')
-        fb.op('Mov', dst=gk, src=gmn)
-        fb.label('p2g')
-    fb.op('JSGte', a=gk, b=thr, offset='p_none')
-    fb.op('Mov', dst=nph, src=b.const('i32', 3))
-    fb.op('JAlways', offset='p_cond')
+    _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph)  # the go ends on the trade: every path jumps
     fb.label('p3')  # regroup -> muster after BC_REGROUP
     fb.op('JSLt', a=el, b=b.const('f64', BC_REGROUP), offset='p_none')
     fb.op('Mov', dst=nph, src=b.const('i32', 1))
@@ -379,9 +358,8 @@ def _emit_phase(c):
     fb.op('JNotEq', a=nph, b=b.const('i32', 2), offset='p_log')
     b.call('haxe.ds.ObjectMap.set', bcgo, fb.dyn(be), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))  # a new go: the strike starts over
-    if BC_KIT_STRIKE:  # ... the ring, the wave count's peak, the strike life and the trade timer
-        for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD):
-            b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
+    for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD):  # ... the ring, the wave count's peak, the strike life and the trade timer
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
                                           ('to', fb.dyn(nph)), ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('urg', urg),

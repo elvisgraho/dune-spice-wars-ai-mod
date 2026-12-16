@@ -28,7 +28,81 @@ LOSS_K = 1.0        # weight of the armies' value lost in a losing fight
 YIELD_MAX = 3       # a winner that made this many launches yield without acting itself is stale ...
 YIELD_WIN = 120     # s: ... within this window from its first counted yield (then the count starts over)
 TPOST_T = 30        # s: `tpost` log throttle per target
+TPICK_T = 20        # s: `tpick` log throttle per target
 BOARD_VCAP = 20000  # V counts at most this (a main base's VAL_MB 1M outranked every task near it; review)
+
+
+def _portfolio(fb, b, cx, helpers, scal, maps, lst):
+    """Shadow row: one objective list under one force budget (register 0 the faction, 2 the candidate target, 1 its kind;
+    scal = its V, A, sc and the time; maps `bsc` `bst` `bsk` `bsa`; lst the faction's target list). F = the value of the
+    faction's armies no task at SIEGE_P or above holds (`aimod_held`); the live entries scoring above the candidate
+    take their A off F in score order (one prefix: a first-fit that skipped a task too big would need a sort). The
+    candidate is in the portfolio when what the better ones need plus its own A fits F. Logs `tpick` (f, k, tgt the
+    rules' pick, sc, inb, F, U the better ones' A, n how many, top / topk / topsc the board's pick: the best live
+    entry). It never refuses a launch (see docs/AI-POLICY.md "Objective selection": the refusal was removed, the score
+    has no siege duration / owner / village value). Entries are read as the yield pass reads them (live: posted within
+    BOARD_T s)."""
+    v, a, sc, now = scal
+    msc, mst, msk, msa = maps
+    f64, ent = cx.t('f64'), cx.t('ent.Entity')
+    zero = b.const('f64', 0)
+    fav, used, topsc, qa, qx, yv, ya = (fb.reg(f64) for _ in range(7))
+    for r in (fav, used):
+        fb.op('Mov', dst=r, src=zero)
+    fb.op('Mov', dst=topsc, src=sc)
+    top, ye = fb.reg(ent), fb.reg(ent)
+    fb.op('Mov', dst=top, src=2)
+    nhi, j, k = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=nhi, src=b.const('i32', 0))
+    arr, alen = _my_armies(fb, b, 0, 'pf_nf')
+    xf = _army_loop(fb, b, arr, alen, j, 'pf_a', 'pf_nf', transported=True)
+    kh = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=kh, fun=helpers['held'], arg0=xf, arg1=b.const('f64', SIEGE_P - 1))  # a siege / raid walking holds
+    fb.op('JTrue', cond=kh, offset='pf_a')
+    fb.op('Call1', dst=qa, fun=helpers['aval'], arg0=xf)
+    fb.op('Add', dst=fav, a=fav, b=qa)
+    fb.op('JAlways', offset='pf_a')
+    fb.label('pf_nf')
+    fb.op('Mov', dst=k, src=b.field(lst, 'length'))
+    b.loop_head('pf_y')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='pf_d')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    fb.op('Mov', dst=ye, src=b.cast(b.call('hl.types.ArrayObj.getDyn', lst, k), 'ent.Entity'))
+    fb.op('JNull', reg=ye, offset='pf_y')
+    fb.op('JEq', a=ye, b=2, offset='pf_y')
+    tv = b.call('haxe.ds.ObjectMap.get', mst, fb.dyn(ye))
+    fb.op('JNull', reg=tv, offset='pf_y')
+    fb.op('SafeCast', dst=qx, src=tv)
+    fb.op('Sub', dst=qx, a=now, b=qx)
+    fb.op('JSGt', a=qx, b=b.const('f64', BOARD_T), offset='pf_y')
+    sv = b.call('haxe.ds.ObjectMap.get', msc, fb.dyn(ye))
+    fb.op('JNull', reg=sv, offset='pf_y')
+    fb.op('SafeCast', dst=yv, src=sv)
+    fb.op('JSLte', a=yv, b=zero, offset='pf_y')
+    fb.op('JSLte', a=yv, b=topsc, offset='pf_nt')
+    fb.op('Mov', dst=topsc, src=yv)
+    fb.op('Mov', dst=top, src=ye)
+    fb.label('pf_nt')
+    fb.op('JSLte', a=yv, b=sc, offset='pf_y')
+    av = b.call('haxe.ds.ObjectMap.get', msa, fb.dyn(ye))
+    fb.op('JNull', reg=av, offset='pf_y')
+    fb.op('SafeCast', dst=ya, src=av)
+    fb.op('Add', dst=used, a=used, b=ya)
+    fb.op('Incr', dst=nhi)
+    fb.op('JAlways', offset='pf_y')
+    fb.label('pf_d')
+    inb = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=inb, value=True)
+    fb.op('Add', dst=qa, a=used, b=a)
+    fb.op('JSLte', a=qa, b=fav, offset='pf_in')
+    fb.op('Bool', dst=inb, value=False)
+    fb.label('pf_in')
+    _throttle(fb, b, cx, 'tpick', 2, TPICK_T, 'pf_end')
+    tk = b.call('haxe.ds.ObjectMap.get', msk, fb.dyn(top))
+    _log_ev(fb, b, cx, helpers, 'tpick', [('f', fb.get(0, 'kind')), ('k', 1), ('tgt', 2), ('sc', sc), ('inb', inb),
+                                          ('F', fav), ('U', used), ('n', nhi), ('top', top), ('topk', tk),
+                                          ('topsc', topsc)])
+    fb.label('pf_end')
 
 
 def build_board(cx, helpers):
@@ -103,7 +177,7 @@ def build_board(cx, helpers):
     fb.op('Add', dst=q, a=t, b=b.const('f64', T0))
     fb.op('SDiv', dst=sc, a=g, b=q)
     # post
-    msc, mst, msk, myc = (_fac_map(fb, b, cx, n, 0) for n in ('bsc', 'bst', 'bsk', 'byc'))
+    msc, mst, msk, myc, msa = (_fac_map(fb, b, cx, n, 0) for n in ('bsc', 'bst', 'bsk', 'byc', 'bsa'))
     top = _global_map(fb, b, cx, 'bls')
     lst = fb.reg(cx.t('hl.types.ArrayObj'))
     lv = b.call('haxe.ds.ObjectMap.get', top, fb.dyn(0))
@@ -137,6 +211,7 @@ def build_board(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', msc, fb.dyn(2), fb.dyn(sc))
     b.call('haxe.ds.ObjectMap.set', mst, fb.dyn(2), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', msk, fb.dyn(2), fb.dyn(1))
+    b.call('haxe.ds.ObjectMap.set', msa, fb.dyn(2), fb.dyn(a))
     fb.label('p_keep')
     _throttle(fb, b, cx, 'tpost', 2, TPOST_T, 'posted')
     _log_ev(fb, b, cx, helpers, 'tpost', [('f', fb.get(0, 'kind')), ('k', 1), ('tgt', 2), ('V', v), ('A', a),
@@ -148,6 +223,7 @@ def build_board(cx, helpers):
     bld = _bk_target(fb, b, cx, 0, 'bk_no')
     fb.op('JEq', a=b.call('ent.Entity.get_owner', 2), b=bld, offset='end')
     fb.label('bk_no')
+    _portfolio(fb, b, cx, helpers, (v, a, sc, now), (msc, mst, msk, msa), lst)
     # ask: the best live entry that beats this one by RANK_HYST and could use one of its armies
     need = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=need, a=sc, b=_ratio(fb, b, RANK_HYST))

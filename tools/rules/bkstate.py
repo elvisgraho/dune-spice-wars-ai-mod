@@ -24,18 +24,16 @@ COND_TO = 'bccn'       # per faction (_fac_map): B -> the proposed destination p
 D_OWN = 'bcd'          # faction -> its own defense reading D at B
 D_OWN_T = 'bcdt'       # faction -> when D_OWN was posted
 D_OWN_B = 'bcdb'       # faction -> the base D_OWN describes
+DG_OWN = 'bcdg'        # faction -> its own gun-cover reading Dg at B, posted with D_OWN (same time / base maps); every member reads the largest fresh one
 D_SHARED = 'bcdsh'     # faction -> the shared (trimmed) D its last pass used (heal.py: the raze fight balance)
 M_POST = 'bcmm'        # faction -> its mustered power M
 M_POST_T = 'bcmmt'     # faction -> when M_POST was posted
 M_POST_B = 'bcmmb'     # faction -> the base B its M_POST is for
-M_NEAR_POST = 'bcmn'   # faction -> its near M (the part of M within BC_M_R of B; BC_M_NEAR), posted with M_POST
 NEAR_PW = 'bcpm'       # faction -> its power near B this pass (cleared each pass)
 GO_PW = 'bcgp'         # faction -> its go power (armies that can launch: supply-filtered)
 GO_PW_T = 'bcgpt'      # faction -> when GO_PW was posted
 GO_PW_NOW = 'bcgpr'    # faction -> its present power at B
 STAGING = 'bcsg'       # faction -> its staging structure
-WALK = 'bcwd'          # faction -> its walk from the strike point to B (staggered departure)
-WALK_T = 'bcwdt'       # faction -> when WALK was posted
 GO_TIME = 'bcgt'       # faction -> the go time of its current go (heal.py's wave test)
 
 # ---- per member faction: the go's launch / raze
@@ -44,9 +42,6 @@ RAZE_ACT = 'bcdr'      # faction -> last pass its direct raze acted (holds the g
 WAVE_GONE = 'bcdep'    # faction -> time this go's (last) wave left the strike point
 WAVE_PW = 'bcdepw'     # faction -> the first wave's power (a second wave needs BC_WAVE2_K of it)
 WORM_WAIT = 'bcpw'     # faction -> since when a worm-held walker holds the wave
-FIELD = 'bcfa'         # faction -> the field-army target (sticky while alive, visible, in range)
-FIELD_SEEN = 'bcfas'   # faction -> when that target was last visible (fog grace BC_FIELD_FOG_T)
-LATCH = 'bclat'        # faction -> the go time of the go whose wave latched onto the base (raze.py: B is the objective for it)
 
 # ---- per member faction / village: captures
 FOOT_ANNEX = 'bcfan'   # faction -> its own foothold / step village (held through a go)
@@ -60,9 +55,8 @@ CAPTURE_TARGET = 'bccap'  # army -> village at accepted muster claim, for owners
 SENT = 'bcdk'          # army -> last time the direct raze sent / kept it (heal.py: the resupply hold)
 WAVE_LEFT = 'bcdpa'    # army -> time it left with a wave (in this go when >= GO_TIME)
 COH_WAIT = 'bccw'      # army -> since when it waits for the column
-FIELD_SENT = 'bcdfe'   # army -> the field target it was last sent at
 
-# ---- kit strike (BC_KIT_STRIKE, rules/bkcamp: the experiment lever; every member posts, every member reads)
+# ---- kit strike (rules/bkcamp; every member posts, every member reads)
 KIT_BREACH = 'bckb'    # faction -> last pass it held Defense Breaches (MDefenseSabotage) unused: the go waits for one
 KIT_SAB = 'bckg'       # faction -> last pass it held Defense Sabotage (MGearSabotage) unused (logged only)
 KS_RING_X = 'bcsrx'    # B -> the assembly ring point (x), shared by every member of the go

@@ -43,7 +43,7 @@ def _claim_member(fb, b, cx, helpers, members, army, now, refused, priority=P_RA
     u = _uid('cm')
     if capture is None:
         _release_owner(fb, b, cx, helpers, army, 'reassign', b.const('f64', priority))
-    elif OWNER_TIE:
+    else:
         owned = b.call('haxe.ds.ObjectMap.get', targets, fb.dyn(army))
         fb.op('JNotNull', reg=owned, offset=u + 'own')
         _claimed(fb, b, cx, army, _ratio(fb, b, priority - 0.5), now, refused, u + 'ask')  # held at >= priority

@@ -37,7 +37,7 @@ def build_bk_campaign(cx, helpers, pw, free):
       1 -> 2 go at M >= BC_KILL x D (the go time is recorded); urgent (the leader's ETA <= BC_URG_ETA days): BC_POT_URG,
       BC_KILL_URG, BC_POT_OUT_URG instead; after BC_MUSTER_MAX s of muster: go at M >= BC_EVEN x D,
       else 0; 1 -> 0 at P < BC_POT_OUT x D after BC_COMMIT;
-      2 -> 3 regroup at M < BC_KEEP x D or after BC_GO_MAX s (one try); 3 -> 1 after BC_REGROUP s. A change needs its condition for BC_HOLD s;
+      2 -> 3 regroup when the strike's trade reads bad (_emit_trade) or after BC_GO_MAX s (one try); 3 -> 1 after BC_REGROUP s. A change needs its condition for BC_HOLD s;
     - this member's part (no movement code of its own, 7c): muster / regroup: each free army (aimod_free) farther than
       BC_STAGE_AT from our staging structure (ours, nearest B, BC_STAGE_MIN..BC_STAGE_MAX from it) gets a Patrol order
       there, at most every BC_MOVE_T s; every free army is claimed P_RALLY each pass (on its way or there); go: no

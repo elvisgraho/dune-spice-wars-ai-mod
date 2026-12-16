@@ -232,7 +232,7 @@ needs about 0.3 [H].
 
 **Stop doing.**
 
-- Tuning BC_KILL, BC_POT, BC_KEEP and BC_M_NEAR. The ratio they bar cannot open a kill (W1).
+- Tuning BC_KILL, BC_POT, BC_KEEP and the near M (BC_M_R). The ratio they bar cannot open a kill (W1).
 - Besieging turret villages inside a go. Keep a village only as a one-time camp.
 - Tuning the latch radius and razecheck's latch share. The latch repairs a ladder that should go.
 - Tuning the retreat window. It changes about 2 retreats a match [M P 251-252].

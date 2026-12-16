@@ -27,6 +27,7 @@ when it is stronger), the peace gate refuses the leader's offers and leaves coal
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.victory import emit_vplan
 from rules.commands import _do_on, _move_to
 
 BK_T = 10          # s between passes per faction
@@ -117,6 +118,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('Bool', dst=late, value=True)
     fb.label('ng')
     h, r, prod, eta, e2, q, d = (fb.reg(cx.t('f64')) for _ in range(7))
+    rt = fb.reg(cx.t('String'))  # the route that set eta (map bkrt, read by rules/victory.py)
     best, best2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     lead1 = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=lead1)
@@ -156,11 +158,13 @@ def build_bkill_tick(cx, helpers):
     fb.op('Bool', dst=late, value=True)
     fb.label('nlate')
     fb.op('Mov', dst=eta, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=rt, src=fb.string('none'))
     fb.op('JSLte', a=r, b=b.const('f64', 1), offset='he_d')
     fb.op('Sub', dst=q, a=b.const('f64', H_WIN), b=h)
     fb.op('SDiv', dst=q, a=q, b=r)
     fb.op('JSGte', a=q, b=eta, offset='he_d')
     fb.op('Mov', dst=eta, src=q)
+    fb.op('Mov', dst=rt, src=fb.string('heg'))
     fb.label('he_d')
     # CHOAM ETA: the clear top holder only
     fb.op('SafeCast', dst=c, src=b.call('haxe.ds.ObjectMap.get', bkc, fb.dyn(x)))
@@ -172,6 +176,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mul', dst=q, a=q, b=b.const('f64', CHOAM_DPD))
     fb.op('JSGte', a=q, b=eta, offset='ce_d')
     fb.op('Mov', dst=eta, src=q)
+    fb.op('Mov', dst=rt, src=fb.string('choam'))
     fb.label('ce_d')
     # Governor ETA
     fb.op('JNotEq', a=x, b=gov, offset='ge_d')
@@ -179,6 +184,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('SDiv', dst=q, a=grem, b=b.const('f64', DAY))
     fb.op('JSGte', a=q, b=eta, offset='ge_d')
     fb.op('Mov', dst=eta, src=q)
+    fb.op('Mov', dst=rt, src=fb.string('gov'))
     fb.label('ge_d')
     # past the win line (a testbed match doesn't end at 30k: everyone reached 40k) the ETA would go negative and the
     # LEAD_RATIO test would crown one of several tied factions: clamp at 0, + 1 day, so a tie stays a tie (no leader)
@@ -187,6 +193,7 @@ def build_bkill_tick(cx, helpers):
     fb.label('eta_pos')
     fb.op('Add', dst=eta, a=eta, b=b.const('f64', 1))
     b.call('haxe.ds.ObjectMap.set', bke, fb.dyn(x), fb.dyn(eta))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bkrt'), fb.dyn(x), fb.dyn(rt))
     # best two
     fb.op('JSGte', a=eta, b=best2, offset='bt_d')
     fb.op('JSGte', a=eta, b=best, offset='bt_2')
@@ -309,6 +316,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=why, src=fb.string('assault'))
     fb.op('Mov', dst=lvl, src=b.const('i32', 2))
     fb.label('lv_set')
+    emit_vplan(fb, b, cx, helpers, fac, cur, el, es, lvl, why)  # rules/victory.py: the plan row (and its level)
     bkv, bkw = _global_map(fb, b, cx, 'bkv'), _global_map(fb, b, cx, 'bkw')
     ov = b.call('haxe.ds.ObjectMap.get', bkw, fb.dyn(fac))
     fb.op('JNull', reg=ov, offset='lv_chg')
