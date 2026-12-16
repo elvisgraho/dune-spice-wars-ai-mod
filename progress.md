@@ -229,7 +229,13 @@ evidence-linked issue.
 - [ ] Siege supply starvation in militia fights (militia isn't in the warzone balance; no siege arrival budget).
 - [ ] Rally timeout commit sends a strung-out force; conceded village at a near-even 0.9-1.0.
 - [ ] Rebels never killed / Harkonnen rebellions (the cause, water / stability, is never fixed).
-- [ ] Liberates win rarely (1 of 24 in one match): captures shrink in Action, where the armies go isn't traced.
+- [ ] Liberates win rarely: 8 of 41 over 10 archives (2026-12-15 x8, 2026-10-27 x2; scans `C:\ct\w\lib\`). 21
+  never reach Action: Regroup cancel 11 (7 `checkRegroupOrder` jams, median 23 s after launch, all armies alive),
+  Waiting refusal 5 (targets 600-890 away, beyond LIB_REACH 450), Engage 5. Of 20 in Action, 7 end in fight retreat
+  (median 56 s; `fightb` b0 median 1.2 vs 4.3 for wins, enemy power grows after launch) and 5 in siege lost (3 while
+  winning: probably the only besieger died); wins need 209-302 s in Action. Failed targets are retried with no
+  cooldown (Gur-nun 10 attempts, 1 win). Open: an army-id trace per Liberate (in progress), then the Regroup jams;
+  then a per-target cooldown after a Cancel.
 - [ ] Harkonnen (Meat grinder) burns its army: 38-54 deaths on missions, Manpower 5 / day.
 - [ ] Turreted enemy villages kill far more than measured (cover priced by turret power); warzone vs order balance
   disagree in captures; no reinforcement of a running siege; raid relief underestimated; lone army fights on after
