@@ -127,7 +127,12 @@
     "BC_KIT_STRIKE": true,
     "BC_ROTATE": true,
     "DR_RETREAT_HOLD": true,
-    "BC_M_NEAR": true
+    "BC_M_NEAR": true,
+    "BK_FIELD_HOLD": true,
+    "BK_BREACH_KEEP": true,
+    "RS_DEAD_RETREAT": true,
+    "CAP_YIELD": true,
+    "MU_DEAD_STAGE": true
   },
   "grantDevelopments": {
     "Harkonnen": [
