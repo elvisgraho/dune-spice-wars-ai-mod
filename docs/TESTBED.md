@@ -136,7 +136,7 @@ target structure's `siege.besiegers`, `-` when not (always `-` for a target that
   A jam in Regroup reads as the `stop` row (`why` Cancel, src `AIOrders.checkRegroupOrder` or the cancelling closure) with every army's distance and whether one besieges.
 - `uleave` (new): one row per call of `AIOrder.removeUnit` / `removeUnits` on a siege order, written before the engine removes them, so the order still lists the army.
   Fields: `via` (`removeUnit` or `removeUnits`), `oid`, `f`, `ph`, `n` (armies in the order before), `tgt` (ent), `arm` (the leaving army / armies in the `arm` format).
-  `removeUnit` is logged only for an army that is in the order. Callers: vanilla's dead-army sweep (checkOrderTerminations' closure, `removeUnits`), an army taken by
+  `removeUnit` is logged only for an army that is in the order, `removeUnits` only for a non-empty list (vanilla calls it empty on most order ticks: 14,749 empty calls in a 20-min raze match, archive `20261216-102437`). Callers: vanilla's dead-army sweep (checkOrderTerminations' closure, `removeUnits`), an army taken by
   another order (`addOrder`, `removeUnitFromOrders`), the rules' fallthrough to vanilla, and the rules' own `_order_change` removals (these also write `dstop`).
   Vanilla cancels the order in the same call before Action (phase < 5) or when it empties, so a `stop` row follows with the cancel reason. The rules `okeep` / `tkeep`
   paths take armies out without calling the engine and write no `uleave` (they have their own rows, no `oid`).

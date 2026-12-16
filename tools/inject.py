@@ -854,7 +854,14 @@ def _leave_before(fb, d, c, many):
     fb.op('SafeCast', dst=ua, src=fb.get(o, 'units'))
     fb.op('JNull', reg=ua, offset=skip)
     fb.op('JNull', reg=a[1], offset=skip)
-    if not many:
+    if many:  # vanilla calls removeUnits with an empty list on most order ticks: no army leaves, no row
+        from aware import B
+        la = fb.reg(cx.t('hl.types.ArrayObj'))
+        fb.op('SafeCast', dst=la, src=a[1])
+        fb.op('JNull', reg=la, offset=skip)
+        b = B(fb)
+        fb.op('JSLte', a=b.field(la, 'length'), b=b.const('i32', 0), offset=skip)
+    else:
         has = fb.reg(cx.t('bool'))
         fb.op('Call2', dst=has, fun=cx.fn('hl.types.ArrayObj.contains').findex.value, arg0=ua, arg1=fb.dyn(a[1]))
         fb.op('JFalse', cond=has, offset=skip)

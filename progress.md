@@ -229,21 +229,32 @@ evidence-linked issue.
   Logged M overstates the wave 2-3x (g 1900: M 1.55M vs 0.59M within 250; Smugglers 500-750 out, Harkonnen 750+), so
   the real arrival is ~0.4-0.7 x D. A higher entry bar can't help: M/D never reached 1.5 in muster nor 2.0 at all.
   Damage is 1.2-3.3 hp per army-s inside 80; the base (40000 hp, no regen) needs ~13,000 army-s. Breaches timing was
-  already fine in 074636 (cast 8 s before arrival) but nothing stood inside 80. Built offline 2026-12-16, not yet
-  live: the latch fires at BC_APPROACH 250 for an army not bound to a village and then skips turret villages for
-  the go (latch row `ot`); Breaches waits for a wave army of the go within BC_BREACH_R 250 (opcast `d`); `Mn` (power
-  within BC_M_R 450) is logged on `state` / `phase` rows, and BC_M_NEAR (default off) ends the go on it. Next raze
-  match: razecheck Base latch and Defense Breaches, latch `ot`, opcast `d`, `Mn` vs `M`.
+  already fine in 074636 (cast 8 s before arrival) but nothing stood inside 80. Built 2026-12-16: the latch fires at
+  BC_APPROACH 250 for an army not bound to a village and then skips turret villages for the go (latch row `ot`);
+  Breaches waits for a wave army of the go within BC_BREACH_R 250 (opcast `d`); `Mn` (power within BC_M_R 450) is
+  logged on `state` / `phase` rows, and BC_M_NEAR (default off) ends the go on it.
+  Live 2026-12-16 (raze, archive `20261216-102437`, 107,270 events, 0 traps, 0 invalid): Arrakeen 100 -> 97% (earlier
+  raze matches 95-99%: one match is no improvement yet). 4 latches (was 1): Fremen g 1015 / 1660 / 2800 and Smugglers
+  g 2805, at d 230-249, all `ot` none. While latched 61-70% of Fremen's commands named the base (Smugglers 17%); base
+  loss 0.40 %/min latched vs 0.02 %/min unlatched. razecheck fails Base latch only on its share cutoff (`LATCH_SHARE`).
+  Breaches: 1 cast (Fremen g 2830, `d` 142), base loss 0.00 -> 1.41 %/min. `Mn` is 0.35-0.7 x `M` at the phase rows
+  (g 820: M 1.42M, Mn 0.58M; Mn 0 at a go start), confirming M overstates the wave. Next: why Fremen's latched waves
+  still send a third of their commands elsewhere (`--around` the latch g), then a match with BC_M_NEAR on.
   Not measurable yet: per-army hit time on the base, base life below 1%, units per army.
 - [ ] Fight retreat pulls raze wave armies off the base (not starvation; checked 2026-12-16 over the four raze
   archives, scans `C:\ct\w\diag\`): 74 Resupply leaves of 56 in-go armies, 61 right after our own `retreat` row
   (`adj` 0-55 against 16k-740k enemy power), 79% of those with a known supply at 0.5 or more (3 below 0.15), 40 of
   74 within 150 of B, about 25 died within 90 s (034822 g 2980: 4 of 4 gone). Vanilla idle Resupply is held as
-  designed (`stay` why raze 87-243 per match). Built offline, not yet live: `retreat` rows carry `wave` and `dB`;
-  DR_RETREAT_HOLD (default off) holds a wave army within BC_DR_AT of B at a final balance in [0.40, 0.65] (`stay`
-  why wraze). Next raze match: count retreats with `wave` true near B, then decide on the switch.
-- [ ] Siege order trace (`arm` on order / phase / stop / end, new `uleave` row, both gated) is built, not yet read
-  live. `bcheck --commands` no longer lists the removeUnit call sites the trace wraps.
+  designed (`stay` why raze 87-243 per match). Built: `retreat` rows carry `wave` and `dB`; DR_RETREAT_HOLD
+  (default off) holds a wave army within BC_DR_AT of B at a final balance in [0.40, 0.65] (`stay` why wraze).
+  Live `20261216-102437`: 52 of 163 `retreat` rows are wave armies (29 retreat, 11 stranded, 8 doomed, 4
+  disengage), almost all within 300 of B, but only about 2 retreats fall in the hold's [40, 65] window; the rest
+  read `adj` 0-10, a fight already lost. The switch would change about 2 retreats a match. Next: decide whether a
+  losing wave fight near the base should be held at all (user policy), not a wider window.
+- [ ] Siege order trace (`arm` on order / phase / stop / end, `uleave`, both gated). Live `20261216-102437`: 14,749
+  of 14,782 `uleave` rows were vanilla's empty `removeUnits` calls (3.5 MB); `removeUnits` with an empty list no
+  longer logs (built, not yet live). 33 real `removeUnit` leaves remain to read. `bcheck --commands` no longer lists
+  the removeUnit call sites the trace wraps.
 - [ ] Since the test cut, two switch-on paths have no smoke: BC_M_NEAR on, and the Lardah pin scan (it builds only
   with `--scenario lardah`; bcheck covers it statically). DR_RETREAT_HOLD on is smoked. A trap there shows only live; read `trap` rows
   after the first match with a switch on. Offline tests now check breakage only (README "What offline tests may
