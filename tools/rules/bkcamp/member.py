@@ -9,16 +9,134 @@ BC_BACK_D = 100      # a route hop this much farther from the target than the ar
 BC_HOP_AT = 25       # a route hop whose zone centre is this close to the army: walk straight on
 
 
+BC_WIN_T = 60        # s: Da under half its running median this long = a strike window (Plan B shadow log, logging only)
+BC_PASSROW_T = 4     # s: the per-pass go row (`bcamp` act bcp) at most this often per faction
+BC_GUN_R = 80        # armies this close to the base are inside its guns (the siege count)
+BC_HOME_R = 450      # the leader's armies this close to its base are its home army
+
+
+def _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero):
+    """Logging only (docs/strategy/BASE-KILL-BRAINSTORM.md step 1 + Plan B's shadow log). Returns f64 / i32 registers:
+    da = D - Dg (the defender's army part, never below 0), nlead = the leader's armies within BC_HOME_R of the base,
+    n80 = our armies within BC_GUN_R of it, hpv / hpm = the base's raw life and max life. Also keeps the strike window:
+    a running median of Da (frugal tracker: x1.03 / x0.97 per pass, not updated while Da is under half of it) in map
+    `bcdam`; Da under half of it for BC_WIN_T s logs `window` w=open (t0 = start), the end of that logs w=close."""
+    da, hpv, hpm = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Sub', dst=da, a=dd, b=dg)
+    u = _uid('bki')
+    fb.op('JSGte', a=da, b=zero, offset=u + 'p')
+    fb.op('Mov', dst=da, src=zero)
+    fb.label(u + 'p')
+    fb.op('Mov', dst=hpv, src=b.field(be, 'life'))
+    # max life = life / lifeRatio (0 when the ratio is 0: a dead base)
+    fb.op('Mov', dst=hpm, src=zero)
+    lr = b.call('ent.Entity.get_lifeRatio', be)
+    fb.op('JSLte', a=lr, b=zero, offset=u + 'q')
+    fb.op('SDiv', dst=hpm, a=hpv, b=lr)
+    fb.label(u + 'q')
+    nlead, n80, k = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=nlead, src=b.const('i32', 0))
+    fb.op('Mov', dst=n80, src=b.const('i32', 0))
+    sarr = b.field(st, 'armies')
+    fb.op('JNull', reg=sarr, offset=u + 'd')
+    a = _army_loop(fb, b, sarr, b.field(sarr, 'length'), k, u + 'l', u + 'd')
+    ao = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=ao, offset=u + 'l')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'l')
+    dist = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dist, src=b.call('ent.Entity.getDistTo', a, be))
+    fb.op('JEq', a=ao, b=ld, offset=u + 'n')
+    fb.op('JNotEq', a=ao, b=fac, offset=u + 'l')
+    fb.op('JSGt', a=dist, b=b.const('f64', BC_GUN_R), offset=u + 'l')
+    fb.op('Incr', dst=n80)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'n')
+    fb.op('JSGt', a=dist, b=b.const('f64', BC_HOME_R), offset=u + 'l')
+    fb.op('Incr', dst=nlead)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
+    # strike window
+    bcdam, bcdaw, bcdao = (_global_map(fb, b, cx, nm) for nm in ('bcdam', 'bcdaw', 'bcdao'))
+    mv = b.call('haxe.ds.ObjectMap.get', bcdam, fb.dyn(fac))
+    m = fb.reg(cx.t('f64'))
+    fb.op('JNotNull', reg=mv, offset=u + 'm')
+    b.call('haxe.ds.ObjectMap.set', bcdam, fb.dyn(fac), fb.dyn(da))
+    fb.op('JAlways', offset=u + 'w')
+    fb.label(u + 'm')
+    fb.op('SafeCast', dst=m, src=mv)
+    half = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=half, a=m, b=_ratio(fb, b, 0.5))
+    fb.op('JSLt', a=da, b=half, offset=u + 'b')
+    # not under half: close an open window, drop the start, move the median
+    ov = b.call('haxe.ds.ObjectMap.get', bcdao, fb.dyn(fac))
+    fb.op('JNull', reg=ov, offset=u + 'nc')
+    wst = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=wst, src=ov)
+    dur = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=dur, a=t, b=wst)
+    _log_ev(fb, b, cx, helpers, 'window', [('f', fb.get(fac, 'kind')), ('w', 'close'), ('tgt', be), ('t0', wst),
+                                           ('dur', dur), ('Da', da), ('med', m)])
+    b.call('haxe.ds.ObjectMap.remove', bcdao, fb.dyn(fac))
+    fb.label(u + 'nc')
+    b.call('haxe.ds.ObjectMap.remove', bcdaw, fb.dyn(fac))
+    fb.op('JSGt', a=da, b=m, offset=u + 'up')
+    fb.op('JSLt', a=da, b=m, offset=u + 'dn')
+    fb.op('JAlways', offset=u + 'sv')
+    fb.label(u + 'up')
+    fb.op('Mul', dst=m, a=m, b=_ratio(fb, b, 1.03))
+    fb.op('Add', dst=m, a=m, b=b.const('f64', 1))  # (a median stuck at 0 can rise)
+    fb.op('JAlways', offset=u + 'sv')
+    fb.label(u + 'dn')
+    fb.op('Mul', dst=m, a=m, b=_ratio(fb, b, 0.97))
+    fb.label(u + 'sv')
+    b.call('haxe.ds.ObjectMap.set', bcdam, fb.dyn(fac), fb.dyn(m))
+    fb.op('JAlways', offset=u + 'w')
+    # under half of the median: start the clock; BC_WIN_T s on, open the window (once)
+    fb.label(u + 'b')
+    sv = b.call('haxe.ds.ObjectMap.get', bcdaw, fb.dyn(fac))
+    wst2 = fb.reg(cx.t('f64'))
+    fb.op('JNotNull', reg=sv, offset=u + 'hs')
+    b.call('haxe.ds.ObjectMap.set', bcdaw, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset=u + 'w')
+    fb.label(u + 'hs')
+    fb.op('SafeCast', dst=wst2, src=sv)
+    dur2 = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=dur2, a=t, b=wst2)
+    fb.op('JSLt', a=dur2, b=b.const('f64', BC_WIN_T), offset=u + 'w')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', bcdao, fb.dyn(fac)), offset=u + 'w')
+    b.call('haxe.ds.ObjectMap.set', bcdao, fb.dyn(fac), fb.dyn(wst2))
+    _log_ev(fb, b, cx, helpers, 'window', [('f', fb.get(fac, 'kind')), ('w', 'open'), ('tgt', be), ('t0', wst2),
+                                           ('dur', dur2), ('Da', da), ('med', m)])
+    fb.label(u + 'w')
+    return da, nlead, n80, hpv, hpm
+
+
+def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, hpv, hpm):
+    """Logging only: during a go (phase 2) one `bcamp` act bcp row per pass (at most one per BC_PASSROW_T s per
+    faction): the base's raw life `life` / `lifemax` (the old `hp` stays the rounded percent), our armies inside BC_GUN_R of it (`n80`), and D split into the gun
+    part `Dg` and the defender's army part `Da` (D = Dg + Da unless Da was clamped at 0)."""
+    u = _uid('bkp')
+    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset=u)
+    _throttle(fb, b, cx, 'bcpr', fac, BC_PASSROW_T, u)
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'bcp'), ('tgt', be), ('life', hpv),
+                                          ('lifemax', hpm), ('n80', n80), ('D', dd), ('Dg', dg), ('Da', da)])
+    fb.label(u)
+
+
 def _emit_member(c):
     """This member's pass setup: the state log, the Siege-doctrine mark, our orders / armies, the shared move / claim
     helpers, and the dispatch to the go or the muster."""
-    (b, be, ctrl, cx, dd, fac, fb, helpers, mm_, mn, ph, pp, t, zero,) = _take(c, 'b be ctrl cx dd fac fb helpers mm_ mn ph pp t zero')
+    (b, be, ctrl, cx, dd, dg, fac, fb, helpers, ld, mm_, mn, ph, pp, st, t, zero,) = _take(c, 'b be ctrl cx dd dg fac fb helpers ld mm_ mn ph pp st t zero')
     fb.label('act')
+    da, nlead, n80, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
     _throttle(fb, b, cx, 'bcst', fac, 60, 'act2')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'state'), ('tgt', be), ('ph', fb.dyn(ph)),
                                           ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp),
+                                          ('Da', da), ('Larm', nlead),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.label('act2')
+    _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, hpv, hpm)
+    fb.label('bki_end')
     # base-cracking prep (user 2026-10-25: "AI wants to crack the base, it prepares proper units for this"): a member
     # committed to the assault (plan level >= 2, map `bkv`) holds the doctrine's Siege mode (rules/doctrine.py: the
     # base-crack unit mix and gear, docs/strategy/DOCTRINE.md) from then on, not only from its first raze pass (the

@@ -125,8 +125,9 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
 
     def test_member_state_row_runs(self):
-        p = self.p.setup('_emit_member', fac=Obj(kind='Fremen'), be=Obj(life=1.0), dd=1000.0, mm_=1500.0, mn=600.0,
-                         pp=1600.0, ph=2, t=100.0)
+        p = self.p.setup('_emit_member', fac=Obj(kind='Fremen'), ld=Obj(kind='Atreides'), be=Obj(life=1.0, posx=0, posy=0),
+                         dd=1000.0, dg=400.0, mm_=1500.0, mn=600.0, pp=1600.0, ph=2, t=100.0, zero=0.0,
+                         st=Obj(armies=[], time=100.0))
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.reaches(p, 'act', {'act2'})
 

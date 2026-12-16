@@ -25,7 +25,7 @@ import aireport  # noqa: E402
 import logdata  # noqa: E402
 
 PASS, FAIL, NODATA = 'pass', 'fail', 'no-data'
-KINDS = ('bcamp', 'dact', 'opcast', 'trap', 'odead', 'end', 'focus')
+KINDS = ('bcamp', 'dact', 'opcast', 'trap', 'odead', 'end', 'focus', 'window')
 
 
 def _rule_const(rel, name, default):
@@ -57,6 +57,8 @@ FOCUS_CELL = 250      # map units: the attacker's position cell stands in for it
 OCC_WINDOW = 120      # s: a turret occupation must complete within this long
 FIELD_NEAR_T = 35     # s: the `field` row paired with a `turocc` row is at most this old
 OP_COINCIDE_T = 30    # s: Defense Breaches cast and base attack rows this close are coincident
+SIEGE_GAP = 30        # s: two `bcp` rows of one base further apart than this are not one siege step
+LOSS_R = 250          # a coalition army that died this close to the base died at its siege
 OP_EFFECT_W = 120     # s: damage window before / after the cast
 BREACH_OPS = ('MDefenseSabotage', 'MDefenseBreaches')   # the base-kill op (rules/thresholds.py BK_OPS)
 
@@ -552,6 +554,137 @@ def check_base_latch(events):
     return _result(name, PASS, ev, ungraded)
 
 
+# ---- base-kill metrics: numbers for the report, never graded (docs/strategy/BASE-KILL-BRAINSTORM.md) ----
+
+def _bcp(events):
+    """`bcamp bcp` rows (one per go pass: raw `life` / `lifemax`, `n80` our armies inside the guns), numeric ones only."""
+    return [e for e in _bcamp(events, 'bcp') if isinstance(e.get('life'), (int, float))
+            and isinstance(e.get('lifemax'), (int, float)) and e['lifemax'] > 0 and isinstance(e.get('n80'), (int, float))]
+
+
+def _base_series(events):
+    """{base id: [(g, base percent)]}: from `bcp` rows (raw life), else from the `hp` percent of any `bcamp` row (old
+    archives: whole percents). Sorted by g, one sample per g."""
+    rows = [(e, 100.0 * e['life'] / e['lifemax']) for e in _bcp(events)]
+    if not rows:
+        rows = [(e, float(e['hp'])) for e in _bcamp(events) if isinstance(e.get('hp'), (int, float))]
+    out = collections.defaultdict(dict)
+    for e, pct in rows:
+        out[_ent(e, 'tgt').get('id')][_g(e)] = pct
+    return {k: sorted(v.items()) for k, v in out.items()}
+
+
+def metric_siege(events):
+    """Siege rate: base percent lost per minute over the steps (rows of one base, at most SIEGE_GAP apart) where the
+    coalition had an army inside the guns (sum over members of their latest `n80` > 0); mean and peak armies inside."""
+    name = 'Siege rate'
+    by_base = collections.defaultdict(list)
+    for e in _bcp(events):
+        by_base[_ent(e, 'tgt').get('id')].append(e)
+    if not by_base:
+        return name, 'no-data: no `bcamp bcp` rows (archive from before the instrumentation)'
+    lost = minutes = 0.0
+    inside = []
+    for rows in by_base.values():
+        rows.sort(key=_g)
+        last = {}
+        for a, b in zip(rows, rows[1:]):
+            last[a.get('f')] = a['n80']
+            total = sum(last.values())
+            gap = _g(b) - _g(a)
+            if total > 0 and 0 < gap <= SIEGE_GAP:
+                lost += 100.0 * (a['life'] - b['life']) / a['lifemax']
+                minutes += gap / 60
+                inside.append(total)
+    if not inside:
+        return name, f'no-data: no step with an army inside {GUN_R_LOG}'
+    return name, (f"{lost / minutes:.2f} %/min over {minutes:.1f} min with a wave army inside {GUN_R_LOG}; armies inside "
+                  f"mean {sum(inside) / len(inside):.1f} peak {max(inside):.0f}")
+
+
+GUN_R_LOG = 80
+
+
+def metric_losses(events):
+    """Armies lost per 1% of base: `odead` rows of coalition armies (not the base owner's) within LOSS_R of the base,
+    over the base percent lost (first sample minus lowest). Old archives work off the rounded `hp` percent."""
+    name = 'Armies lost per 1% of base'
+    series = _base_series(events)
+    bases = {}
+    for e in _bcamp(events):
+        b = _ent(e, 'tgt')
+        if _pos(b) and b.get('id') in series:
+            bases[b['id']] = b
+    if not bases:
+        return name, 'no-data: no base percent samples'
+    dead = [e for e in events if e.get('e') == 'odead']
+    parts = []
+    for bid, base in bases.items():
+        ser = series[bid]
+        pct = ser[0][1] - min(p for _, p in ser)
+        n = sum(1 for e in dead if e.get('f') != base.get('o') and _pos(_ent(e, 'a')) and _dist(_ent(e, 'a'), base) <= LOSS_R)
+        parts.append(f"{base.get('o')} base: {n} armies died within {LOSS_R}, base lost {pct:.1f}%"
+                     + (f" -> {n / pct:.2f} per 1%" if pct > 0 else ''))
+    return name, '; '.join(parts)
+
+
+def _windows(events):
+    """Strike windows [(g0, g1)] merged over members: a `window` open row starts one at its `t0`, its close row ends it
+    (at the close row's g); one still open at the end of the log lasts to the last row."""
+    rows = sorted((e for e in events if e.get('e') == 'window' and isinstance(e.get('t0'), (int, float))), key=_g)
+    end = max((_g(e) for e in events), default=0.0)
+    opened, spans = {}, []
+    for e in rows:
+        key = (e.get('f'), e['t0'])
+        if e.get('w') == 'open':
+            opened[key] = e['t0']
+        elif e.get('w') == 'close':
+            opened.pop(key, None)
+            spans.append((float(e['t0']), _g(e)))
+    spans += [(float(t0), end) for t0 in opened.values()]
+    merged = []
+    for a, b in sorted(spans):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def metric_windows(events):
+    """Strike windows (`window` rows: the defender's army part Da under half its running median for 60 s): seconds in
+    total, and the base percent lost per minute inside against outside them."""
+    name = 'Strike windows'
+    if not any(e.get('e') == 'window' for e in events):
+        if _bcp(events):
+            return name, '0 windows (the instrumentation was on, Da never stayed under half its median for 60 s)'
+        return name, 'no-data: no `window` rows (archive from before the instrumentation)'
+    spans = _windows(events)
+    secs = sum(b - a for a, b in spans)
+    ins = [0.0, 0.0]
+    out = [0.0, 0.0]
+    for ser in _base_series(events).values():
+        (a, b) = _hp_rates(ser, spans)
+        ins[0] += a[0]; ins[1] += a[1]; out[0] += b[0]; out[1] += b[1]
+    rate = lambda t: f"{t[0] / t[1]:.2f} %/min over {t[1]:.1f} min" if t[1] > 0 else 'no samples'
+    return name, f"{len(spans)} windows, {secs:.0f} s; base lost inside: {rate(ins)}; outside: {rate(out)}"
+
+
+METRICS = (metric_siege, metric_losses, metric_windows)
+
+
+def metrics(events):
+    """[(name, text)] for the report. A metric that cannot be computed returns 'no-data: ...' (never raises on an old or
+    odd log)."""
+    out = []
+    for m in METRICS:
+        try:
+            out.append(m(events))
+        except Exception as ex:  # a report line must not take the grader down
+            out.append((m.__name__, f'no-data: {type(ex).__name__}: {ex}'))
+    return out
+
+
 CHECKS = (check_one_wave_objective, check_field_hysteresis, check_focus_fire, check_turret_guard,
           check_defense_breaches, check_far_members, check_base_latch)
 
@@ -582,6 +715,8 @@ def main(argv):
     for r in grade(events):
         extra = f" [not graded: {'; '.join(r['ungraded'])}]" if r['ungraded'] else ''
         print(f"{r['verdict']:8} {r['check']}: {r['evidence']}{extra}")
+    for name, text in metrics(events):
+        print(f"{'metric':8} {name}: {text}")
     return 0
 
 

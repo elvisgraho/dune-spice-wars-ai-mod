@@ -155,6 +155,12 @@ because the game overwrites `game.log` on launch. Report an incident with its ti
 
 `bcamp` `state` (every 60 s per faction) and `phase` rows carry `M` (mustered power, staging side included) and `Mn` (the part of M within BC_M_R 450 of the base), always, switch on or off. Comparing them shows how much of M stands at the base; with `BC_M_NEAR` on, the go ends on `Mn` after BC_M_GRACE s.
 
+Base-kill instrumentation (logging only, always on; `rules/bkcamp/member.py`, `numbers.py`; docs/strategy/BASE-KILL-BRAINSTORM.md step 1 and Plan B's shadow log):
+- `bcamp` `act: bcp` (one per campaign pass of a faction in phase 2 = the go, at most one per 4 s): `tgt` (the base), `life` / `lifemax` (the base's raw hp, whole numbers; `hp` stays the rounded percent of the state row), `n80` (this member's armies within 80 of the base, harvesters excluded), `D` (the shared D), `Dg` (the base's gun cover, this member's reading of the forecast's cover term), `Da` = max(D - Dg, 0) (the defender's army part). Coalition armies inside 80 = the sum of `n80` over members' rows at that time.
+- `bcamp` `state` rows (every 60 s) also carry `Da` and `Larm` (the leader's armies within 450 of its base).
+- `window` rows (Plan B shadow): per faction, `Da` under half its running median for 60 s. `w: open` when the 60 s are met (`t0` = when it started, `dur` = 60), `w: close` when `Da` is back over half (`t0`, `dur` = the whole window, `g` = its end). Also `Da`, `med` (the median), `tgt`, `f`. The median is a frugal tracker (x1.03 / x0.97 a pass, frozen while `Da` is under half of it), seeded by the first `Da`. A window still open at the match end has no close row. Every member logs its own; `razecheck` merges them.
+- `tools/razecheck.py` prints `metric` lines after the grades (not graded): siege rate (base %/min while a coalition army stands inside 80, mean / peak armies inside), armies lost per 1% of base (`odead` of coalition armies within 250 of the base), strike-window seconds and base % lost per minute inside against outside windows. An archive without the new rows prints `no-data`.
+
 Filtering `log --raw` rows by game time: match the field as `, g : ` (hunt start rows also carry `ng : `, and a split on `g : ` takes that one and silently drops the rows).
 
 ### Data contracts and exports

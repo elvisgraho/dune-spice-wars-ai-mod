@@ -72,6 +72,16 @@ def _emit_numbers(c):
     # the shared D this pass used (heal.py's raze fight retreat reads it: a member's own reading ran 135k-912k for one
     # base, match 70) (map `bcdsh` faction -> D)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.D_SHARED), fb.dyn(fac), fb.dyn(dd))
+    # D split (logging only): Dg = the base's own gun cover (the forecast's cover term, own reading), the army part
+    # Da = D - Dg is the defender's army side (member.py logs both; Plan B's window watches Da)
+    dg = fb.reg(cx.t('f64'))
+    dg_ne = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=dg_ne)
+    dg_na = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=dg_na)
+    dg_f = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=dg_f, value=False)
+    fb.op('CallN', dst=dg, fun=helpers['cover'], args=[fac, be, dg_ne, dg_f, dg_na])
     fb.op('Mov', dst=mm_, src=zero)
     fb.op('Mov', dst=pp, src=zero)
     # the near M: the part of M within BC_M_R of B (logged as `Mn`; BC_M_NEAR: the go ends on it, see below)
@@ -187,4 +197,4 @@ def _emit_numbers(c):
         fb.op('Mov', dst=gm, src=gmq)
     fb.op('JAlways', offset='gml')
     fb.label('gm_d')
-    _give(c, dd=dd, dk=dk, gm=gm, gmn=gmn, mm_=mm_, mn=mn, pp=pp, q=q, sarr=sarr)
+    _give(c, dd=dd, dg=dg, dk=dk, gm=gm, gmn=gmn, mm_=mm_, mn=mn, pp=pp, q=q, sarr=sarr)

@@ -141,6 +141,7 @@ def _install(cx, helpers, new_ids):
     helpers['short'] = short  # vanilla Defense picks: absolute supply test (rules/heal.py pick-life)
     sieged = build_sieged(cx)
     cover = build_cover(cx, helpers)
+    helpers['cover'] = cover  # bkcamp's Dg / Da log split (rules/bkcamp/numbers.py)
     new_ids.add(helpers['cover1'])
     # the battle forecast and its inputs first: aimod_defend's hopeless test reads it (rules/forecast.py)
     mission = build_mission(cx)
