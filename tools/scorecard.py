@@ -363,15 +363,17 @@ def _live_worm(ev):
         if k not in last or g - last[k] > 120:
             episodes.add((k, g))
         last[k] = g
-    ratio = [d and p / d for p, d in ((_n(e.get('pl')), _n(e.get('d'))) for e in wf) if p is not None and d]
+    # pl is read right after the command: only a standing army's path is the new one (0 = unknown otherwise)
+    ratio = [p / d for p, d in ((_n(e.get('pl')), _n(e.get('d'))) for e in wf if _true(e.get('still'))) if p and d]
     fled = [e for e in we if (_n(e.get('fled')) or -1) >= 0]
-    return ['worm: wflee rows %d (warned episodes ~%d, standing %d, move refused %d, pl/d med %s max %s, pl>2d %d) | '
-            'wsafe survived %d (dt med %s, pl max %s, oid2 set %d) | weaten %d (after flee %d, never fled %d, moves 0: %d)'
+    return ['worm: wflee rows %d (warned episodes ~%d, standing %d, move refused %d, pl/d standing med %s max %s, pl>2d %d) | '
+            'wsafe survived %d (dt med %s, order continued %d, order gone %d) | weaten %d (after flee %d, never fled %d, moves 0: %d)'
             % (len(wf), len(episodes), sum(_true(e.get('still')) for e in wf),
                sum(1 for e in wf if e.get('ok') is not None and not _true(e.get('ok')) and e.get('ok') != 'Success'),
                f'{_med(ratio):.2f}' if ratio else '-', f'{max(ratio):.2f}' if ratio else '-', sum(r > 2 for r in ratio),
-               len(ws), _fmt(_med(_vals(ws, 'dt'))), _fmt(max(_vals(ws, 'pl'), default=None)),
-               sum(1 for e in ws if _n(e.get('oid2')) not in (None, 0)), len(we), len(fled), len(we) - len(fled),
+               len(ws), _fmt(_med(_vals(ws, 'dt'))),
+               sum(1 for e in ws if (_n(e.get('ord0')) or 0) > 0 and _n(e.get('ord1')) == _n(e.get('ord0'))),
+               sum(1 for e in ws if (_n(e.get('ord0')) or 0) > 0 and not _n(e.get('ord1'))), len(we), len(fled), len(we) - len(fled),
                sum(1 for e in we if _n(e.get('moves')) == 0))]
 
 
@@ -432,8 +434,12 @@ def _live_victory(ev):
     pairs = bad = 0
     ex = []
     for e in vp:
-        near = min(lv.get(e.get('f'), []), key=lambda b: abs((_n(b.get('g')) or 0) - (_n(e.get('g')) or 0)), default=None)
-        if near is None or abs((_n(near.get('g')) or 0) - (_n(e.get('g')) or 0)) > 60:
+        # a `bkill` level row is logged only when the level or why changes, so the level in force at a vplan row is the
+        # latest row at or before it (same pass: the vplan row is written first, the level row 0.5 s of game time later)
+        vg = _n(e.get('g')) or 0
+        prior = [b for b in lv.get(e.get('f'), []) if (_n(b.get('g')) or 0) <= vg + 0.5]
+        near = max(prior, key=lambda b: _n(b.get('g')) or 0, default=None)
+        if near is None:
             continue
         pairs += 1
         if _n(e.get('lvl')) != _n(near.get('lvl')) or e.get('why') != near.get('why'):
@@ -443,7 +449,7 @@ def _live_victory(ev):
                           f"{near.get('lvl')}/{near.get('why')}")
     wl = _cnt(str(e.get('why')) + ':' + _cnt([e.get('lvl')]).split(' ')[0] for e in vp)
     return [f'victory: vplan rows {len(vp)}, why:lvl {wl}'
-            f' | vs bkill level (<=60 s apart) compared {pairs}, mismatch {bad}' + (' [' + '; '.join(ex) + ']' if ex else '')
+            f' | vs the bkill level in force compared {pairs}, mismatch {bad}' + (' [' + '; '.join(ex) + ']' if ex else '')
             + f' | kd {_rng(_vals(vp, "kd"), 1)} target hp% {_rng(_vals(vp, "hp%"))} mode {_cnt(e.get("mode") for e in vp)}']
 
 
@@ -453,7 +459,8 @@ def _live_oppress(ev):
         return []
     pay = _vals(op, 'pay')
     return [f'oppression: opick {len(op)} (pay>0 {sum(p > 0 for p in pay)}/{len(pay)}, p {_rng(_vals(op, "p"))}, '
-            f'bn {_rng(_vals(op, "bn"))}, mv% {_rng(_vals(op, "mv%"))}) | casts {_reasons(oc)}']
+            f'bn {_rng(_vals(op, "bn"))}, mv% {_rng(_vals(op, "mv"))}, '
+            f'cron {sum(v > 0 for v in _vals(op, "cr"))} feyd {sum(v > 0 for v in _vals(op, "fy"))}) | casts {_reasons(oc)}']
 
 
 def _live_construction(ev):

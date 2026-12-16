@@ -26,7 +26,9 @@ Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`
   reviewing new ones: `bcheck.py --update-baseline --reason "why"` (prints each added/dropped entry, keeps a dated
   reason line in the file).
 - untrapped: an appended function reachable from a vanilla call site, over direct calls outside any try_() block,
-  that has no Trap op at all. A throw in it propagates into vanilla code. Accepted the same way as unassigned reads.
+  with an op outside every try_() that can throw (not in _NO_THROW, not a wrapper's pass-through call of the
+  original). A throw in it propagates into vanilla code. Accepted the same way as unassigned reads.
+- dead trap: a try_() whose body holds only ops that cannot throw. Not baselinable: drop the try_().
 Not a load test: the JIT can still reject what this passes; only a Steam launch proves a build loads."""
 import json
 import re
@@ -221,19 +223,81 @@ def _static_calls(f):
     return [(j, op.df['fun'].value) for j, op in enumerate(f.ops) if op.op.startswith('Call') and 'fun' in op.df]
 
 
-# Ops that cannot throw: constants, register moves, boolean jumps, returns, and a constructor alloc (HL's
-# out-of-memory is a fatal abort, not a catchable exception). Calls, field reads, casts, indexing, arithmetic do not.
-_NO_THROW = frozenset(('Bool', 'Int', 'Float', 'Null', 'Mov', 'Ret', 'JAlways', 'JTrue', 'JFalse', 'Label', 'Not',
-                       'MakeEnum'))
+# Ops that cannot throw: constants, register moves, every jump (a compare of two registers or a null test), plain
+# int / float arithmetic and conversions, returns, a string constant load, a global slot read (`GetGlobal`: a plain load of the module's global table, no null check), and a constructor alloc (HL's
+# out-of-memory is a fatal abort, not a catchable exception). Calls, field reads, casts, indexing and the integer
+# divisions do not. A DynSet on an object this function built itself (`_fresh`) and the string-box alloc
+# `$String.__alloc__` (`_ALLOC`) cannot throw either: _leaks() excepts them, so a log row can be built before its try_().
+_NO_THROW = frozenset(('Bool', 'Int', 'Float', 'Null', 'Mov', 'Ret', 'Label', 'Not', 'MakeEnum', 'Incr', 'Decr',
+                       'Add', 'Sub', 'Mul', 'Neg', 'ToInt', 'ToSFloat', 'ToUFloat', 'New', 'String', 'GetGlobal')) | JUMPS
+_ALLOC = '$String.__alloc__'
+
+
+def call_targets(code, n=None):
+    """Multiset of the functions the first n functions of the code (all if None) call directly."""
+    from collections import Counter
+    return Counter(op.df['fun'].value for f in code.functions[:n] for op in f.ops
+                   if op.op.startswith('Call') and 'fun' in op.df)
+
+
+def mark_wrapped(code, before, n0):
+    """Set code.wrapped_originals: the vanilla functions whose direct calls the build redirected (the multiset
+    `call_targets(code)` taken before the build lost them, counted over the vanilla functions only). A wrapper's call of one is its pass-through of the original.
+    Every build that is linted calls this: bcheck.build and campaign_probe.Probe."""
+    code.wrapped_originals = {t for t, n in (before - call_targets(code, n0)).items() if t < n0 and n > 0}
+
+
+def _forwards(op, wrapped, appended):
+    """A call of a wrapped original (whatever it throws, vanilla's caller got before the wrapper existed) or of another
+    appended function (untrapped() follows every direct call outside a try_() and checks that callee's own ops)."""
+    if not op.op.startswith('Call') or 'fun' not in op.df:
+        return False
+    t = op.df['fun'].value
+    return t in wrapped or t in appended
+
+
+def _guarded(f):
+    """Indices of the ops a try_() covers: its body and its handler (the logging handler calls aimod_traplog, which
+    has a trap of its own)."""
+    out = set()
+    for i, op in enumerate(f.ops):
+        if op.op != 'Trap':
+            continue
+        h = i + 1 + op.df['offset'].value  # the handler's first op
+        end = h
+        if f.ops[h - 1].op == 'JAlways':  # the normal path jumps over a logging handler
+            end = h + f.ops[h - 1].df['offset'].value
+        out.update(range(i + 1, end))
+    return out
+
+
+def _fresh(f):
+    """Registers that only a `New` writes: an object this function allocated, never null."""
+    new, other = set(), set()
+    for op in f.ops:
+        if 'dst' in op.df:
+            (new if op.op == 'New' else other).add(op.df['dst'].value)
+    return new - other
+
+
+def _leaks(f, wrapped, appended, alloc=None):
+    """Indices of the ops of f that can throw outside every try_() and are no pass-through call."""
+    guarded, fresh = _guarded(f), _fresh(f)
+    return [j for j, op in enumerate(f.ops) if j not in guarded and op.op not in _NO_THROW
+            and op.op not in ('Trap', 'EndTrap') and not _forwards(op, wrapped, appended)
+            and not (op.op == 'DynSet' and op.df['obj'].value in fresh)
+            and not (op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == alloc)]
 
 
 def untrapped(code, n0, n1, built):
-    """Issues for appended functions reachable from a vanilla call site with no trap on the way. A vanilla function
-    that calls an appended one outside its own try block is a root; from each root follow the direct calls that sit
-    outside a try_() block. A reached function with no Trap op at all is an issue: a throw in it, or in anything it
-    calls untrapped, goes to vanilla's caller. A function whose ops are all in _NO_THROW cannot throw and is no
-    issue. Closures and method calls are not followed. Accept a reviewed one with `--update-baseline --reason`."""
+    """Issues for appended functions reachable from a vanilla call site with a throwing op outside every try_().
+    A vanilla function that calls an appended one outside its own try block is a root; from each root follow the
+    direct calls that sit outside a try_() block. In a reached function every op must be unable to throw (_NO_THROW),
+    sit inside a try_() (body or handler), or call a wrapped original or an appended function (_forwards): anything else throws into vanilla's caller.
+    Closures and method calls are not followed. Accept a reviewed one with `--update-baseline --reason`."""
     appended = {f.findex.value: f for f in code.functions[n0:n1]}
+    alloc = boot.func_by_name(code, _ALLOC).findex.value
+    wrapped = getattr(code, 'wrapped_originals', frozenset())
     parent = {}
     for f in code.functions[:n0]:
         calls = [(j, t) for j, t in _static_calls(f) if t in appended]
@@ -256,15 +320,32 @@ def untrapped(code, n0, n1, built):
         return built.get(t, ('?',))[0]
     out = []
     for t, f in appended.items():
-        if t not in parent or any(op.op == 'Trap' for op in f.ops) or all(op.op in _NO_THROW for op in f.ops):
+        if t not in parent:
+            continue
+        leak = _leaks(f, wrapped, appended, alloc)
+        if not leak:
             continue
         chain, cur = [], t
         while parent[cur][0] is not None:
             chain.append(src(cur))
             cur = parent[cur][0]
         chain.append(src(cur))
-        out.append(f'f@{t} {src(t)} untrapped: reachable from vanilla {parent[cur][1]} without a trap, '
-                   f'via {" <- ".join(chain)}')
+        srcs = built.get(t, ('?', {}, []))[2]
+        at = srcs[leak[0]] if leak[0] < len(srcs) else '?'
+        out.append(f'f@{t} {src(t)} untrapped: {f.ops[leak[0]].op} [{at}] outside any try_(), reachable from vanilla '
+                   f'{parent[cur][1]} without a trap, via {" <- ".join(chain)}')
+    return out
+
+
+def dead_traps(code, n0, n1, built):
+    """Issues for a try_() whose body holds only ops that cannot throw: the trap guards nothing (an error there
+    would have been a builder bug, not an exception), so drop it; a wrapper's call to the original stays outside."""
+    out = []
+    for f in code.functions[n0:n1]:
+        for a, b in _trap_ranges(f):
+            if all(op.op in _NO_THROW or op.op == 'EndTrap' for op in f.ops[a:b + 1]):
+                out.append(f'f@{f.findex.value} {built.get(f.findex.value, ("?",))[0]} dead trap at op{a - 1}: '
+                           'the try_() body cannot throw')
     return out
 
 
@@ -275,7 +356,9 @@ def build(boot_name, wormtest=None, campaign_target=None):
     FB.TRACK_SRC = True
     code = boot.load(Path(__file__).resolve().parents[1] / 'backup' / boot_name)
     n0 = len(code.functions)
+    before = call_targets(code)
     boot._ai_log(code, wormtest, campaign_target)
+    mark_wrapped(code, before, n0)
     return code, n0, len(code.functions), dict(FB.BUILT)
 
 
@@ -367,6 +450,7 @@ def lint(code, n0, n1, built):
             at = srcs[i] if i < len(srcs) else '?'
             issues.append(f'f@{f.findex.value} {src} op{i} [{at}] {o} reads r{r} ({k}) unassigned on some path')
     issues += untrapped(code, n0, n1, built)
+    issues += dead_traps(code, n0, n1, built)
     # unassigned reads: many are guarded by a separate flag set together with the register (the builder's usual
     # `ok` / `apok` pattern), which a flow check can't see. Reviewed ones are accepted in BASELINE (key = rule, source
     # line, op, kind); only new ones count. `--update-baseline` rewrites it after a review.

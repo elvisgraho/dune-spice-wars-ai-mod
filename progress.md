@@ -7,11 +7,10 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 - No behavior switches (user, 2026-12-16). A change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
-- [ ] The next `fast` match judges the 16 Dec audit batch. `bkcamp.build_bk_campaign` trapped (Access violation) x63 in
-  `20261216-175800`; the suspected cause, backward jumps onto non-Label ops, is now impossible by construction
-  (`FB.label` emits `Label`, bcheck `backward_non_label`). If `trap` rows persist, that was not the cause.
-- [ ] Stricter bcheck untrapped rule and dead-trap report parked in `C:\ct\w\bcheck-strict.patch`: it flags about
-  40 sites per boot, mostly vanilla pass-through calls (vgate:137/139). Decide if those are safe before applying.
+- Match `20261216-190930` (fast, 98 game min, build 19805a6): 0 `trap` rows (was 63 in `bkcamp`), no game exceptions,
+  0 units eaten by worms, 68 oppression casts. But no base-kill campaign ran: the L macro's 14000 Hegemony put
+  Atreides past `H_WIN` (el 1 day) within 2 game minutes, so every rival logged disrupt rej=kill (grant now 8000); the
+  campaign, rotation and gate changes are still unexercised. Construction regressed (r=157 x4098, max 609 per pair).
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 
 ## Next live checks
@@ -23,9 +22,9 @@ rule pass aborted by an exception.
 - `.\mod.cmd check-worm` (scenario `wormtest`). Exit 0 confirms coverage of three warned episodes per
   order kind. Check that Resupply survives, release moves occur only in Regroup and nobody is eaten while
   held. New: a standing army is re-sent, never `wlet` (`wflee` still); `wsafe` closes each surviving episode
-  (dt, n, pl, oid = oid2 when the order continued); a Patrol with other armies shows `dstop` removeUnit, not a whole
-  stop; every `weaten` has `moves`. Watch `pl` far above `d` (detour). Was: 13 of 407 warned episodes eaten.
-  `mod log` "Live checks" summarizes these. `weaten` logs `a` as 0, so the eaten army can't be joined: log its id.
+  (dt, n, pl); a Patrol with other armies shows `dstop` removeUnit, not a whole
+  stop; every `weaten` has `moves`. `wsafe` ord0/ord1 (0 = no order). `pl` is logged only for a standing army
+  (a walking army's path is not rebuilt yet when read). Was: 13 of 407 warned episodes eaten; `20261216-190930`: 0.
 - `.\mod.cmd check-lardah`: still inconclusive (the pin fires but the footcap picked Sablat: Authority starts at 500
   although lardah.json says 1500, so the pin fails FF_AUTH). `"resourceCaps": {"Authority": 1500}` is built, not live.
   Rerun on a clean tree; check `snap` g 0 Authority 1500, `bcamp act pinx` rows, then `footcap` at Lardah, then `wesc`.
@@ -66,6 +65,12 @@ Where death or survival cannot be established, report unknowns.
 
 ## Open: commands and ownership
 
+- [ ] Move + ArmyFight within 0.5 s: 526 pairs in `20261216-190930`, 437 vanilla micro/micro (two fights steering one
+  army; Harkonnen #9767 x18). Only a Flee Move made the Attack site yield; now the Reposition site stamps `rpt` and
+  `_attack_resend` skips for `REPOS_OWN_T` 2 s (site inferred from 0.5 s repeats, `dact` has no site tag). Live:
+  `command_conflict` micro/micro near 0; no army left without a fight for long after repositioning. Left: spos re-send
+  every `SPOS_T` 4 s equals `OUR_HOLD_T`, so micro's ArmyFight slips in at each re-send (~20 pairs); strike's own
+  Move + ArmyFight (14).
 - [ ] Command conflicts: a strike now ends when its order reaches Action (the capture leash owns occupiers; was 14 strike->spos pairs in 152618).
   Open, no harm shown: `_do_on` stamp needs an Attack-site-only hold map (`ourmv` would block Flee); militia target
   switching; distant melee targets. Tool: `tools\ownership_report.py LOG`.
@@ -85,15 +90,19 @@ Where death or survival cannot be established, report unknowns.
 
 ## Open: other behavior
 
-- [ ] Liberates win rarely (12 of 89 resolved; Pillage 107/150, Annex 377/486). 7 of 19 died whole in Waiting
-  0.4-0.5 s after launch (`src <none>`, then the gauge relaunched the freed armies; not a take). Suspect peace with the
-  owner (12 of 14 came 300-330 s after a `treaty narrow` with that pair), unconfirmed. Scoring now drops structures of a
-  faction at Peace/Tribute (`untgt`); `sfc` logs `pc`, `wfail` logs `oid`/`sa`. Live: Waiting cancels near 0, each one
-  left joined to its `sfc` pc and `wfail`; if pc is 0, tag the `checkOrderTerminations` cancel in rules/orders.py with
-  `canBeAttacked`/`isUnderSiege`/`areAtPeace`. Action cancels (9 of 19): `sact` fo/ft against M/H at first contact.
-- [ ] Construction (econ.py): a building refused with VillageUpgradesLimitReached twice at the same village capacity
-  state is scored NaN there (`esteer` why `full`) until buildings or slots change; the timed `BSTALL_*` ban stays for
-  other refusals. Live: `bstall` r=157 at most ~1 per pair per state (was 270 rows, Rab-mur Research Hub x16); no
+- [ ] Liberates win rarely (12 of 89 resolved; Pillage 107/150, Annex 377/486). `20261216-190930`: 8 of 11 siege
+  Waiting cancels with armies were `wfail` InsufficientSupply (vanilla's check, REVERSING "Raid vs vanilla supply
+  check"; 4 Fremen Liberates 262-689 off our land, weakest army 87-300 supply); `sfc` pc 0, so not peace. Fix: one
+  shared check `aimod_vsupc`/`aimod_vsup` (rules/world.py) used by raid's `aimod_raidsup` and both siege-join filters;
+  a free drop no longer switches it off. `VSUP_PATH` 1.3 is fitted to 3 cases (vanilla cost 1.07-1.3x the straight
+  leg); if cancels remain, read vanilla's own path cost instead of scaling the line. Live: Waiting cancels with
+  `wfail` InsufficientSupply near 0, `trippick` rows rise; any other Waiting cancel has a `tcan` row (`w` site,
+  `cba`/`usg`/`pc`; `w` numbering from the decompile, unverified). Action cancels (12): `sact` fo against M, ftm
+  against H.
+- [ ] Construction (econ.py): a building refused with VillageUpgradesLimitReached (157) twice at the same village
+  capacity state is scored NaN there (`esteer` why `full`) until buildings or slots change. The ban is per (village,
+  kind) in StringMaps `bstc`/`bstg`/`bstgt`; the per-village version cost 4098 rows in `20261216-190930`. The timed
+  `BSTALL_*` ban stays for other refusals. Live: `bstall` r=157 at most ~1 per (village, kind, capacity state); no
   village loses two buildings to the replace path while one is pending; no village idle with free slots.
 - [ ] Known refusals: war asks (dmz, pguard, bkill stage 2) go through `DiplomacyManager.checkDeclareWar` first; zone
   casts need the caster's own `Zone.isDiscovered`. Live: `dmz`/`pguard`/`bkill` war rows with no PeaceGracePeriod or
@@ -102,11 +111,13 @@ Where death or survival cannot be established, report unknowns.
 - [ ] Turreted enemy villages kill far more than measured: built `sfire` rows (rules/sdiag.py) and `scorecard.siege_fire`.
   Next match: `mod log --score` 'siege fire' pooled life/s per 1k cv on clean pairs (Adron 2026-10-04 implies ~24);
   reprice TURRET_H from it, then delete the item. No reinforcement of a running siege; raid relief underestimated.
-- [ ] Oppression (`oppress.py`): `opscore` picks the best-net village (Office of Order excluded). Net = P x 0.2
-  (3 burst - 2 aftermath - 0.8 rebellion production-days) + Feyd bonus - Manpower cost x 4 x mv, mv = 1 - stock/cap
-  (free at cap), Cron refunds 2 per empty slot. Nothing pays: skip scoring 30 s (`oppnone`). Live: `opick`
-  p/pay/bn/mv%, casts when Manpower is plentiful and none when scarce, `econ` vo/ve, rebels per match, Harkonnen `soln`.
-  Check the Cron/Feyd attributes read true and the Feyd Agent term's size (`bn`, tradeValue 2000 may dominate).
+- [ ] Oppression (`oppress.py`): `opscore` casts on the best-net village when net > 0. Net = P x 0.2 + Feyd bonus -
+  Manpower cost x 4 x mv, mv = 1 - stock/`getMaxResStock`, Cron refunds 2 per empty slot. Office of Order and
+  `InCombat` villages are skipped; nothing pays: no rescoring for 30 s (`oppnone`). `20261216-190930`: 68 Success, 12
+  IsInCombat; 94 rebel armies (6 in a no-cast match), no village lost; `soln` +177 in burst, -104 in aftermath, so the
+  aftermath may cost more than the model's -20%. Live: IsInCombat near 0 (the `InCombat` trait skip is a guess);
+  `opick` `cr`/`fy` (do the councillor attributes read true; `bn` was always 0); compare `soln` and rebel armies with a
+  non-casting match on the same seed before raising `OPP_REBEL_DAYS` or adding an aftermath term.
 - [ ] Harkonnen army losses: 2-13 `odead` per match, 44 of 52 on Resupply after a mission. Missing: the killer and an
   `oid` on `odead` (28 of 52 had no army in view). Live: no `odead` row with `hp%` > 0.
 - [ ] O-waz: the director canceled a liberation after counting ~230k nearby renegade raiders not targeting Harkonnen.
@@ -131,13 +142,19 @@ The [policy](docs/AI-POLICY.md) describes the current code. The following questi
   stocks, actual seats and slot difficulty. Two runs can check setup but may cover only one arm.
   Use comparable horizons and multiple seeds for play. See [benchmark limits](docs/TESTBED.md#measuring).
 - [ ] **Forecast.** `fco` is committed (explicit units in full), `fco_t` timely (armies within T); callers still read
-  `fco`. Compare `sact` fo with M and ft with H on Liberate/Pillage. If late armies explain Action losses, switch
-  the explicit-units callers (tasks.py, hunt, strike, bkcamp) to `fco_t`. Committed stays full because of the
-  Fremen Ashmon case (447 away, read 0 vs 0 at 75 s, aborted `weak`).
+  `fco`. The forecast writes the launch record per structure (`sfo` `sft` `sfa` `sfv` `sfm`; the first judgement in
+  120 s stays), read by `sact` at first contact, so Pillage (raid.py, no `sfc`) is covered if raid passes the attack
+  flag (unverified: Pillage `sact` fo non-zero). `ft` is armies + cover + militia, `H` militia only: compare H with
+  `ftm`, M with `fo` (`20261216-190930` ft/H med 3.65 is expected). If late armies explain Action losses, switch the
+  explicit-units callers (tasks.py, hunt, strike, bkcamp) to `fco_t`. Committed stays full because of the Fremen
+  Ashmon case (447 away, read 0 vs 0 at 75 s, aborted `weak`).
 - [ ] **Victory.** Only `victory.py` sets level 2 (intervene); bkill has no assault edge. Kill days needed are fresh
-  (43.75), finish (`VP_KILL_D` x lr x `VP_SAFE`) or run (x `VP_KEEP`, map `vpt`). Live, on a normal start: `vplan`
-  lvl/why equal the `bkill` level rows, disrupt/deny never show lvl 2, a running campaign survives ETA jitter and
-  drops only when kd > el. `VP_KILL_D`, `VP_KEEP`, `VP_DAMAGED` are untuned: measure setup, damage and healing.
+  (43.75), finish (`VP_KILL_D` x lr x `VP_SAFE`) or run (x `VP_KEEP`, map `vpt`). The fast and raze L macro now grants
+  8000 Hegemony (about 20200 total, inside the intervene window). Expected: disrupt for about 20 game days, then
+  intervene (mode fresh, `kd` about 43), then run, then a `bcamp` campaign. Live: `mod log` Live checks victory line
+  (vplan lvl equals the bkill level in force), disrupt/deny never lvl 2, a running campaign drops only when kd > el;
+  the leader's rate stays at or below about 229 per day (watch for another unexplained +4400 jump).
+  `VP_KILL_D`, `VP_KEEP`, `VP_DAMAGED` are untuned: measure setup, damage and healing.
 - [ ] **Economy.** Compare `econ` cover with actual stock at upcoming obligations in normal starts.
   Separate one-off spending and temporary modifiers from persistent shortages. Include existing reserves
   before proposing a new one.
@@ -159,9 +176,7 @@ The [policy](docs/AI-POLICY.md) describes the current code. The following questi
   volume and comparable outcomes. Run one match at a time on the shared installation.
 - [ ] Mixed play: one manual human match (O only, no P, no `mod match`) to confirm no tick row carries the human's
   faction; the 1-vs-3 benchmark series against vanilla AIs (`vsvanilla`).
-- [ ] Mod compatibility: bcheck `untrapped` now means a throwing op outside every `try_()` in a function reachable from
-  vanilla (a wrapper's pass-through call of the original excepted); the first run on the stricter rule decides what is
-  left. Run the `modded` scenario live (no `opcast` naming another faction's op, no crash rows). User decisions: ship a
+- [ ] Mod compatibility: run the `modded` scenario live (no `opcast` naming another faction's op, no crash rows). User decisions: ship a
   whole `data.cdb` or move the 16 value edits into the boot patch; whether `launch` auto-uninstalls a stale pack.
 - [ ] Remaining `any` log tags (44 of 1818 fields): tag only where a reader needs it.
 - [ ] Refactor steps (each needs one raze match, they change emitted layout): the three target pickers as one scan, the

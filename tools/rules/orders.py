@@ -166,6 +166,81 @@ def build_siege_keep(cx, helpers, new_ids):
     return {'siege-keep': 1}
 
 
+def build_term_cancel(cx, helpers, new_ids):
+    """Diagnostic (no decision): every cancel call of checkOrderTerminations' closure on a Military siege order logs
+    `tcan` before it runs: f, oid, sa, ph, n (units), tgt, w (the cancel's place in the closure: 0 and 1 the Shuttle
+    path refusals, 2 no units left, 3 target owner at Peace, 4 target can't be attacked, 5 besieged by another),
+    cba / usg / pc = Entity.canBeAttacked(us), SiegeComponent.isUnderSiege, State.areAtPeace(us, owner) read then.
+    Why: Liberates died in Waiting 0.5 s after launch with `stop src <none>`, `wfail` silent on 2 of 6, and no cause
+    could be told from the rows (`sfc` pc was 0 on all). Runs before siege-keep, which wraps the last cancel."""
+    f = _closure(cx)
+    order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
+    funs = {g.findex.value: g for g in cx.code.functions}
+
+    def is_cancel(op):
+        g = funs.get(op.df['fun'].value) if op.op == 'Call2' else None
+        if g is None:
+            return False
+        d = cx.code.types[g.type.value].definition
+        return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t \
+            and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
+
+    sites = [op for op in f.ops if is_cancel(op)]
+    made = {}
+    for w_i, op in enumerate(sites):
+        fid = op.df['fun'].value
+        if (fid, w_i) in made:
+            continue
+        fn = funs[fid]
+        fargs = [a.value for a in cx.code.types[fn.type.value].definition.args]
+        fb = FB(cx, fargs, void_t, fun_type=fn.type.value)
+        b = B(fb)
+        void = fb.reg(void_t)
+        guard = fb.try_()
+        fb.op('JNull', reg=0, offset='orig')
+        ix = fb.reg(cx.t('i32'))
+        fb.op('JNull', reg=1, offset='orig')
+        fb.op('EnumIndex', dst=ix, value=1)
+        fb.op('JNotEq', a=ix, b=b.const('i32', CANCEL), offset='orig')
+        sa = b.cast(fb.get(0, 'siegeAction'), 'String')
+        fb.op('JNull', reg=sa, offset='orig')
+        fac = b.call('logic.ai.AIOrder.get_faction', 0)
+        fb.op('JNull', reg=fac, offset='orig')
+        te = b.call('logic.ai.AIOrder.getTarget', 0)
+        fb.op('JNull', reg=te, offset='orig')
+        wv, cba, usg, pc = (fb.reg(cx.t('i32')) for _ in range(4))
+        fb.op('Mov', dst=wv, src=b.const('i32', w_i))
+        for r_ in (cba, usg, pc):
+            fb.op('Mov', dst=r_, src=b.const('i32', 0))
+        fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', te, fac), offset='tc1')
+        fb.op('Mov', dst=cba, src=b.const('i32', 1))
+        fb.label('tc1')
+        s_ = b.as_a(te, 'ent.Structure', 'tc3')
+        sg = b.field(s_, 'siege')
+        fb.op('JNull', reg=sg, offset='tc3')
+        fb.op('JFalse', cond=b.field(sg, 'isUnderSiege'), offset='tc2')
+        fb.op('Mov', dst=usg, src=b.const('i32', 1))
+        fb.label('tc2')
+        fb.label('tc3')
+        own = b.call('ent.Entity.get_owner', te)
+        fb.op('JNull', reg=own, offset='tc4')
+        fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), fac, own), offset='tc4')
+        fb.op('Mov', dst=pc, src=b.const('i32', 1))
+        fb.label('tc4')
+        _log_ev(fb, b, cx, helpers, 'tcan', [('f', fb.get(fac, 'kind')), ('oid', fb.get(0, '__uid')), ('sa', sa),
+                                             ('ph', fb.dyn(b.field(0, 'phase'))), ('tgt', te), ('w', fb.dyn(wv)),
+                                             ('cba', fb.dyn(cba)), ('usg', fb.dyn(usg)), ('pc', fb.dyn(pc))])
+        fb.label('orig')
+        fb.end_try(guard)
+        fb.op('Call2', dst=void, fun=fid, arg0=0, arg1=1)
+        fb.op('Ret', ret=void)
+        w = fb.build()
+        new_ids.add(w)
+        op.df['fun'].value = w
+        made[(fid, w_i)] = w
+    return {'term-cancel': len(sites)}
+
+
 def build_order_keep(cx, helpers, new_ids):
     """Redirect the removeUnits call in checkOrderTerminations' closure (f40838 in hlboot: found as the only function
     calling it alongside Unit.isDead and the Shuttle ability check) to the wrapper (see module doc)."""

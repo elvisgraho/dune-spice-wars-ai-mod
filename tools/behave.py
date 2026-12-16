@@ -190,6 +190,9 @@ def _install(cx, helpers, new_ids):
     new_ids.update({helpers['claim'], helpers['held']})
     helpers['trip'] = build_trip(cx)  # rules/travel.py: supply distance, deep desert at its real drain
     new_ids.add(helpers['trip'])
+    vcore = build_vsup_core(cx)  # rules/world.py: the vanilla siege supply check, one measure (raidsup, siege-join)
+    helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
+    new_ids.update({vcore, helpers['vsup']})
     helpers['route'] = build_route(cx)  # rules/travel.py: next zone on a path around the deep desert
     helpers['route_nw'] = build_route(cx, worm=False)  # ... the same without the worm-activity pass
     helpers['ddline'] = build_ddline(cx)  # rules/travel.py: a straight line crosses deep desert
@@ -222,7 +225,7 @@ def _install(cx, helpers, new_ids):
     hunt = build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieged, cover, defend, neutral,
                       owner_pw)
     raidable = build_free(cx, pw, RAID_LIFE, 0, resupply_ok=True)
-    raidsup = build_raidsup(cx)
+    raidsup = build_raidsup(cx, vcore)
     relunits = build_relunits(cx, pw)  # rules/release.py: who leaves an occupation under way (release, raid split)
     new_ids.add(relunits)
     raid = build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend, militia, threat, free,
@@ -273,6 +276,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_research_steer(cx, helpers, new_ids))  # rules/research.py: Siege Incentives while a leader must be killed
     report.update(build_oppress(cx, helpers, new_ids))  # Harkonnen oppress when Manpower >= OPP_MP
     report.update(build_term_probe(cx, helpers, new_ids))  # rules/orders.py (before order-keep, which redirects the closure's removeUnits): logs why an order dies at once (refused Shuttle step)
+    report.update(build_term_cancel(cx, helpers, new_ids))  # rules/orders.py (before siege-keep): logs `tcan` (canBeAttacked / isUnderSiege / areAtPeace) at every siege cancel of the termination closure
     report.update(build_siege_keep(cx, helpers, new_ids))  # rules/orders.py: a dead lone besieger doesn't scrap the siege (before order-keep: it finds the closure by its removeUnits call)
     report.update(build_order_keep(cx, helpers, new_ids))  # rules/orders.py: one dead unit doesn't scrap a siege before Action
     report.update(build_take_keep(cx, helpers, new_ids))  # rules/orders.py: one army taken by another order doesn't scrap it

@@ -21,7 +21,7 @@ the draw ignores that, so the rule picks the village itself.
   then picks no village and the wrapper records `oppnone`). Net = P x OPP_NET + Feyd's bonus - Manpower cost x
   Manpower's price now; the price is 4 x mv, mv = 1 - stock / cap (Faction.getMaxResStock), and Cron Vatia's refund of
   2 per empty slot (getEmptyOutpostSlots) comes off the 20. Logs `opick` (f, s = best candidate, p = its P, pay 1 / 0,
-  bn = Feyd's bonus, mv% = mv) once per scoring.
+  bn = Feyd's bonus, mv% = mv (the row key is `mv`, x100), cr / fy = Cron / Feyd attribute read) once per scoring.
 - `oppress`: the useAbilityOn call -> logs its result (f, r), except NoVillageSelected (vanilla casts with an
   empty pick every cycle: 1811 of 2013 calls in match 2026-10-04 19:36).
 Original answer / call on any error."""
@@ -182,6 +182,14 @@ def build_oppress(cx, helpers, new_ids):
     cron = fb.reg(cx.t('bool'))
     _has_atb(fb, b, cx, 1, CRON_ATB, cron)
     _has_atb(fb, b, cx, 1, FEYD_ATB, has)
+    cri, fyi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # logged: do the councillor attributes read true?
+    fb.op('Mov', dst=cri, src=b.const('i32', 0))
+    fb.op('Mov', dst=fyi, src=b.const('i32', 0))
+    for flag, out in ((cron, cri), (has, fyi)):
+        sk = _uid('opi')
+        fb.op('JFalse', cond=flag, offset=sk)
+        fb.op('Mov', dst=out, src=b.const('i32', 1))
+        fb.label(sk)
     nofeyd = _uid('opf')
     fb.op('JFalse', cond=has, offset=nofeyd)
     fo = fb.reg(cx.t('ent.Object'))
@@ -233,6 +241,7 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Add', dst=p, a=p, b=b.const('f64', OPP_MIN_SCORE))
     _has_atb(fb, b, cx, v, OFFICE_ATB, has)
     fb.op('JTrue', cond=has, offset=head)
+    _has_trait(fb, b, cx, v, 'InCombat', head)  # useAbilityOn refuses a village in combat (IsInCombat: 12 of 80 casts)
     mpq = fb.reg(cx.t('f64'))  # Manpower this cast costs: the price less Cron's refund for the village's empty slots
     fb.op('Mov', dst=mpq, src=b.const('f64', int(OPP_MP_COST)))
     nocr = _uid('opc')
@@ -267,7 +276,7 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('JNull', reg=best, offset=nolog)
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=best)
-    _log_ev(fb, b, cx, helpers, 'opick', [('f', fb.get(1, 'kind')), ('s', se), ('p', best_p), ('pay', pay), ('bn', bonus), ('mv%', mv)])
+    _log_ev(fb, b, cx, helpers, 'opick', [('f', fb.get(1, 'kind')), ('s', se), ('p', best_p), ('pay', pay), ('bn', bonus), ('mv%', mv), ('cr', cri), ('fy', fyi)])
     fb.label(nolog)
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     head2 = _uid('opr')

@@ -19,8 +19,8 @@ Landsraad resolutions, revolts) and it must not panic over it).
   village (Upgrades) the picked k and since when it has been refused (maps `bstk` / `bsts`; Success clears them).
   Full village (VillageUpgradesLimitReached: the village's buildings incl. pending >= its district slot count, k not
   built yet; vanilla then demolishes the lowest-scored building if it scores below the pick, else nothing happens):
-  the same k refused twice at the same capacity state (`_village_sig`: buildings + slots; map `bstg`) is banned there
-  (`econ-score` NaN, why `full`; maps `bstc` state, `bstck` k) until that state changes: a slot from development /
+  the same k refused twice at the same capacity state (`_village_sig`: buildings + slots; per-village StringMaps k -> state `bstg`, since `bstgt`) is banned there
+  (`econ-score` NaN, why `full`; StringMap k -> state `bstc`; per pair, since several pairs alternate at a village) until that state changes: a slot from development /
   upgrade, a finished or demolished building. No timer: the pick moves on to the next feasible pair at once and the
   pair returns the moment capacity changes (a refusal that started the replace path changes the state itself). Any
   other refusal (resources, combat, ...): the same k refused for BSTALL_T s (BSTALL_RES_T while only resources are
@@ -375,10 +375,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('noban')
     # a pair refused for a full village, while the village's capacity state is the one it was refused at
     fb.op('JNull', reg=up, offset='nocap')
-    ck = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bstck'), fb.dyn(up))
-    fb.op('JNull', reg=ck, offset='nocap')
-    fb.op('JNotEq', a=b.call('String.__compare', ks, ck), b=b.const('i32', 0), offset='nocap')
-    cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bstc'), fb.dyn(up))
+    cv = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstc', up), ks)
     fb.op('JNull', reg=cv, offset='nocap')
     csig, nsig = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=csig, src=cv)
@@ -607,31 +604,25 @@ def build_bres(cx, helpers, new_ids):
     # (vanilla demolishes a lower-scored building) changes the state itself, so it is not banned
     sig, gsig = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _village_sig(fb, b, cx, 0, sig)
-    mg = _global_map(fb, b, cx, 'bstg')
-    ok_ = b.call('haxe.ds.ObjectMap.get', mk, up)
-    fb.op('JNull', reg=ok_, offset='cnew')
-    fb.op('JNotEq', a=b.call('String.__compare', 1, ok_), b=b.const('i32', 0), offset='cnew')
-    gv = b.call('haxe.ds.ObjectMap.get', mg, up)
+    sg, stm, sc = (_sub_map(fb, b, cx, n_, 0) for n_ in ('bstg', 'bstgt', 'bstc'))
+    gv = b.call('haxe.ds.StringMap.get', sg, 1)
     fb.op('JNull', reg=gv, offset='cnew')
     fb.op('SafeCast', dst=gsig, src=gv)
     fb.op('JSLt', a=sig, b=gsig, offset='cnew')
     fb.op('JSLt', a=gsig, b=sig, offset='cnew')
-    sv = b.call('haxe.ds.ObjectMap.get', ms, up)
+    sv = b.call('haxe.ds.StringMap.get', stm, 1)
     fb.op('JNull', reg=sv, offset='cnew')
     since, el = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=since, src=sv)
     fb.op('Sub', dst=el, a=t, b=since)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bstc'), up, fb.dyn(sig))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bstck'), up, fb.dyn(1))
-    b.call('haxe.ds.ObjectMap.remove', mk, up)
-    b.call('haxe.ds.ObjectMap.remove', ms, up)
-    b.call('haxe.ds.ObjectMap.remove', mg, up)
+    b.call('haxe.ds.StringMap.set', sc, 1, fb.dyn(sig))
+    b.call('haxe.ds.StringMap.remove', sg, 1)
+    b.call('haxe.ds.StringMap.remove', stm, 1)
     _log_ev(fb, b, cx, helpers, 'bstall', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf), ('for', el)])
     fb.op('JAlways', offset='end')
     fb.label('cnew')
-    b.call('haxe.ds.ObjectMap.set', mk, up, fb.dyn(1))
-    b.call('haxe.ds.ObjectMap.set', ms, up, fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', mg, up, fb.dyn(sig))
+    b.call('haxe.ds.StringMap.set', sg, 1, fb.dyn(sig))
+    b.call('haxe.ds.StringMap.set', stm, 1, fb.dyn(t))
     fb.op('JAlways', offset='end')
     fb.label('tstall')
     # any other refusal: same k as the record: how long refused; else a new record

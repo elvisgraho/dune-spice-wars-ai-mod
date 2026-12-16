@@ -552,7 +552,7 @@ def build_supok(cx):
     return fb.build()
 
 
-def build_raidsup(cx):
+def build_raidsup(cx, vcore):
     """aimod_raidsup(a, d_to, d_home, ride) -> a can raid a village d_to away that lies d_home from our land (a free Supply
     Drop, rules/sdrop.py: non-mech armies need only SUP_RESERVE on arrival and get SD_REFILL more): it arrives
     with >= RAID_ARRIVE supply (supply - SUP_U x d_to; fighting the militia drains too), occupying doesn't
@@ -607,14 +607,13 @@ def build_raidsup(cx):
     # x SUP_U (raids died in Waiting 0-1 s after launch 4-8 times a match, Harkonnen relaunched Tabsan 3x, matches
     # 2026-10-04 21:42 / 22:05)
     fb.op('JTrue', cond=sdok, offset='vck_ok')
-    vleg, vcap = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    vleg, vok = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=vleg, src=dto)
     fb.op('JSLte', a=vleg, b=2, offset='vleg_ok')
     fb.op('Mov', dst=vleg, src=2)
     fb.label('vleg_ok')
-    fb.op('Mul', dst=vleg, a=vleg, b=su)
-    fb.op('Mul', dst=vcap, a=b.call('ent.Army.get_supply', 0), b=_ratio(fb, b, SD_VAN_K))
-    fb.op('JSGt', a=vleg, b=vcap, offset='end')
+    fb.op('Call2', dst=vok, fun=vcore, arg0=0, arg1=vleg)  # the shared vanilla check (build_vsup_core)
+    fb.op('JFalse', cond=vok, offset='end')
     fb.label('vck_ok')
     fb.op('JSLt', a=arrive, b=q, offset='end')
     fb.op('Mul', dst=q, a=ms, b=_ratio(fb, b, OCC_REFILL))
@@ -631,6 +630,77 @@ def build_raidsup(cx):
     fb.op('Add', dst=need, a=need, b=q)
     fb.op('JSLt', a=arrive, b=need, offset='end')
     fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def build_vsup_core(cx):
+    """aimod_vsupc(a, leg) -> true when army a walking a leg `leg` long off our land passes vanilla's siege supply check
+    (AIOrders.hx:1943: InsufficientSupply in Waiting when the path cost > SD_VAN_K x the lowest order army's supply).
+    One measure for every siege launcher (raid `aimod_raidsup`, siege-join's candidate and add filters via
+    `aimod_vsup`): cost = leg x SUP_U x VSUP_PATH (vanilla prices the real path, longer than the straight line: 3 of 7
+    InsufficientSupply cancels in match 20261216-190930 passed the straight estimate). A free Supply Drop
+    (map `sdfree`, non-mech army) lifts the cap to supply - SUP_RESERVE, as rules/sdrop.py `sdrop-trip` reads it (it
+    only does so for a target beyond vanilla's reach: optimistic for near ones). True for armies without supply."""
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=True)
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', 0), b=b.const('f64', 0), offset='end')
+    cost, cap, q = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mul', dst=cost, a=1, b=_ratio(fb, b, SUP_U * VSUP_PATH))
+    fb.op('Mul', dst=cap, a=b.call('ent.Army.get_supply', 0), b=_ratio(fb, b, SD_VAN_K))
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', 0), offset='vc')
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=0)
+    own = b.call('ent.Entity.get_owner', ae)
+    fb.op('JNull', reg=own, offset='vc')
+    seen = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(own))
+    fb.op('JNull', reg=seen, offset='vc')
+    fb.op('SafeCast', dst=q, src=seen)
+    fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', SD_FRESH), offset='vc')
+    fb.op('Sub', dst=q, a=b.call('ent.Army.get_supply', 0), b=_ratio(fb, b, SUP_RESERVE))
+    fb.op('JSLte', a=q, b=cap, offset='vc')
+    fb.op('Mov', dst=cap, src=q)
+    fb.label('vc')
+    fb.op('JSLte', a=cost, b=cap, offset='end')
+    fb.op('Bool', dst=res, value=False)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def build_vsup(cx, land, trip, vcore):
+    """aimod_vsup(fac, a, s) -> army a's walk to the entity s passes vanilla's siege supply check (aimod_vsupc): the leg
+    is the straight distance, at most the army's distance to our land + the target's (only the leg off our land
+    drains), less a worm ride's leg when rules/ride.py would ride it, x the deep-desert factor aimod_trip / straight."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=True)
+    for r_ in (0, 1, 2):
+        fb.op('JNull', reg=r_, offset='end')
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=1)
+    dd, leg, l1, l2, k = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', ae, 2))
+    fb.op('Mov', dst=leg, src=dd)
+    fb.op('Call2', dst=l1, fun=land, arg0=0, arg1=ae)
+    fb.op('Call2', dst=l2, fun=land, arg0=0, arg1=2)
+    fb.op('Add', dst=l1, a=l1, b=l2)
+    fb.op('JSGte', a=l1, b=leg, offset='vl')
+    fb.op('Mov', dst=leg, src=l1)
+    fb.label('vl')
+    _ride_leg(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), leg)
+    fb.op('JSLte', a=dd, b=b.const('f64', 1), offset='vk')
+    fb.op('Call2', dst=k, fun=trip, arg0=1, arg1=2)
+    fb.op('SDiv', dst=k, a=k, b=dd)
+    fb.op('Mul', dst=leg, a=leg, b=k)
+    fb.label('vk')
+    fb.op('Call2', dst=res, fun=vcore, arg0=1, arg1=leg)
     fb.label('end')
     fb.op('Ret', ret=res)
     return fb.build()

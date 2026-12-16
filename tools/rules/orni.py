@@ -122,12 +122,10 @@ def build_orni_crew(cx, new_ids):
     b = B(fb)
     res = fb.reg(ft.ret.value)
     fb.op('Call4', dst=res, fun=orig.findex.value, arg0=0, arg1=1, arg2=2, arg3=3)
-    guard = fb.try_()  # an error keeps vanilla's value
     one = b.const('f64', 1)
-    fb.op('JSGte', a=res, b=one, offset='ret')
+    fb.op('JSGte', a=res, b=one, offset='ret')  # compare and move: nothing here can throw
     fb.op('Mov', dst=res, src=one)
     fb.label('ret')
-    fb.end_try(guard)
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)

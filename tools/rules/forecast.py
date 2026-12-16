@@ -22,6 +22,7 @@ FC_MAX_R = 900     # their armies counted within at most this (a long T must not
 FC_NONE = 1 << 20  # ratio when their side is 0
 PARTNER_W = 0.7    # a base-kill partner's army at the leader's structure takes this much off the leader's side (it
                    # fights its own plan, not ours) ...
+FC_KEEP = 120      # s: a place's launch record (`sfo` ...) is kept this long against later judgements
 PARTNER_FLOOR = 0.3  # ... the leader's side never below this share of itself
 
 
@@ -40,6 +41,11 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mn), fb.dyn(0), fb.dyn(zero))
     fb.op('JNull', reg=1, offset='end')
     ours, theirs, q, r, d = (fb.reg(cx.t('f64')) for _ in range(5))
+    # their side's parts (maps `sfa` / `sfv` / `sfm` with the launch record below): armies (threat, owner floor),
+    # turret cover, militia
+    ta, tc, tm = (fb.reg(cx.t('f64')) for _ in range(3))
+    for r_ in (ta, tc, tm):
+        fb.op('Mov', dst=r_, src=zero)
     no_ent = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=no_ent)
     no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
@@ -88,8 +94,10 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('JSLte', a=q, b=theirs, offset='noown')
     fb.op('Mov', dst=theirs, src=q)
     fb.label('noown')
+    fb.op('Mov', dst=ta, src=theirs)
     fb.op('CallN', dst=q, fun=cover, args=[0, 1, no_ent, t_false, no_arr])
     fb.op('Add', dst=theirs, a=theirs, b=q)
+    fb.op('Mov', dst=tc, src=q)
     # our turrets (attack: x OWN_COVER_ATK)
     fb.op('CallN', dst=ours, fun=cover, args=[0, 1, no_ent, t_true, no_arr])
     fb.op('JFalse', cond=3, offset='cdef')
@@ -102,6 +110,7 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     if contest:  # a contested village's militia fights its besieger, not us
         fb.op('JAlways', offset='nomil')
     fb.op('Add', dst=theirs, a=theirs, b=q)
+    fb.op('Mov', dst=tm, src=q)
     fb.op('JAlways', offset='nomil')
     fb.label('milo')
     fb.op('Add', dst=ours, a=ours, b=q)
@@ -202,6 +211,24 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.label('noterr')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fco'), fb.dyn(0), fb.dyn(ours))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fco_t'), fb.dyn(0), fb.dyn(ours_t))
+    # launch record per place (rules/sdiag.py `sact` reads it at first contact): the first attack judgement of a
+    # structure in FC_KEEP s stays (a later judgement of the same place, by a hunt or a raid, doesn't replace the
+    # launch's sides)
+    fb.op('JFalse', cond=3, offset='nrec')
+    fb.op('JNull', reg=st, offset='nrec')
+    qm = _global_map(fb, b, cx, 'sfq')
+    rnow = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rnow, src=b.field(_state(fb, b, cx), 'time'))
+    rv = b.call('haxe.ds.ObjectMap.get', qm, fb.dyn(1))
+    fb.op('JNull', reg=rv, offset='rset')
+    fb.op('SafeCast', dst=q, src=rv)
+    fb.op('Sub', dst=q, a=rnow, b=q)
+    fb.op('JSLt', a=q, b=b.const('f64', FC_KEEP), offset='nrec')
+    fb.label('rset')
+    b.call('haxe.ds.ObjectMap.set', qm, fb.dyn(1), fb.dyn(rnow))
+    for mn, rg in (('sfo', ours), ('sft', theirs), ('sfa', ta), ('sfv', tc), ('sfm', tm)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mn), fb.dyn(1), fb.dyn(rg))
+    fb.label('nrec')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fct'), fb.dyn(0), fb.dyn(theirs))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fct_raw'), fb.dyn(0), fb.dyn(raw_theirs))
     fb.op('JSLte', a=theirs, b=zero, offset='end')

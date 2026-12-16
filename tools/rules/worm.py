@@ -34,8 +34,8 @@ more distance from the worm. An army that stands (`Unit.isMoving` false) is neve
 nothing (three of the 13 eaten stood 10-14 s after a Success Move). An order with other armies (Patrol, Defense,
 Discovery) is not stopped: the threatened armies leave it one by one (`_take_army`), its last army ends it.
 Episodes (map `wepi`, army -> first Move's time / place / path length / order uid, Moves n): `wflee` also logs pl (the
-path its Move got, 0 unknown) and still (it stood when sent); `wsafe` (f, a, dt, n, pl, sd straight distance moved,
-oid the order at the start, oid2 the order now, 0 none) closes the episode when the army is off the sand or no
+path its Move got, only read for a standing army: 0 unknown) and still (it stood when sent); `wsafe` (f, a, dt, n, pl, sd straight distance moved,
+ord0 the order at the start, ord1 the order now, 0 none) closes the episode when the army is off the sand or no
 longer a target; `weaten` carries moves (-1: no episode)."""
 import math
 
@@ -307,8 +307,8 @@ def _episode_note(fb, b, cx, wepi, mv, o, t, home, pl):
 
 def _episode_close(fb, b, cx, helpers, fac, a, wepi, t):
     """An army with an open episode that is no longer a worm target on sand has made it: log `wsafe` (f, a, dt game s
-    since the first Move, n Moves, pl the first path length, sd the straight distance from its start, oid the order
-    when the episode began, oid2 the order now (0: none; equal: the mission continued)) and drop the record. An army
+    since the first Move, n Moves, pl the first path length, sd the straight distance from its start, ord0 the order
+    when the episode began, ord1 the order now (0: none; equal: the mission continued)) and drop the record. An army
     eaten mid-episode never closes it: `weaten` carries that loss."""
     rec = fb.reg(cx.t('dyn'))
     none, close = _uid('epn'), _uid('epc')
@@ -335,7 +335,7 @@ def _episode_close(fb, b, cx, helpers, fac, a, wepi, t):
     fb.label(nord)
     b.call('haxe.ds.ObjectMap.remove', wepi, fb.dyn(a))
     _log_ev(fb, b, cx, helpers, 'wsafe', [('f', fb.get(fac, 'kind')), ('a', a), ('dt', dt), ('n', n), ('pl', pl0),
-                                          ('sd', sd), ('oid', oid), ('oid2', oid2)])
+                                          ('sd', sd), ('ord0', oid), ('ord1', oid2)])
     fb.label(none)
 
 
@@ -643,6 +643,11 @@ def build_worm_flee(cx, helpers):
     fb.op('JNull', reg=plr, offset='nopl')
     fb.op('SafeCast', dst=pl, src=plr)
     fb.label('nopl')
+    # the path is built after the command: a walking army still reads its OLD path (match 2026-12-16: pl 5.97 x d at
+    # the median for walking armies, 1.03 x d for standing ones), so only a standing army's length counts
+    fb.op('JTrue', cond=still, offset='plok')
+    fb.op('Mov', dst=pl, src=b.const('f64', 0))
+    fb.label('plok')
     _episode_note(fb, b, cx, wepi, mv, o, t, (ax, ay), pl)
     b.call('haxe.ds.ObjectMap.set', wfled, fb.dyn(mv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(mv))

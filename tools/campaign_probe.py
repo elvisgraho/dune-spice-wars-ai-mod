@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+import bcheck
 import boot
 import logschema
 from inject import FB
@@ -88,7 +89,7 @@ class Probe:
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold',
                         'build_retreat', 'build_ops', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
                         'build_striking', 'build_empty_resupply', 'build_goals', 'build_goal_weight',
-                        'build_goal_hold', 'build_goal_lead'})
+                        'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup'})
 
     def __init__(self, wormtest=None, wanted=WANTED):
         """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py. wanted: the builders
@@ -97,8 +98,10 @@ class Probe:
         FB.TRACK_SRC = True  # the baseline of tools/bcheck.py keys on each op's rule source line
         self.code = boot.load(_boot_path())
         self.n0 = len(self.code.functions)  # the appended functions are code.functions[n0:n1]
+        before = bcheck.call_targets(self.code)
         with _capture(wanted, self.frames):
             boot._ai_log(self.code, wormtest)
+        bcheck.mark_wrapped(self.code, before, self.n0)  # tools/bcheck.py untrapped: calls of wrapped originals
         self.n1 = len(self.code.functions)
         self.built = dict(FB.BUILT)  # findex -> emitter source and labels as of this build (a later build rewrites it)
         self.log_schema, self.log_declared = logschema.snapshot(), list(logschema.DECLARED)  # this build's log contract
@@ -216,6 +219,8 @@ class Probe:
             return args[0].get('supply', 100)
         if name.endswith('get_owner'):
             return args[0].get('owner')
+        if name.endswith('isMechanical'):
+            return args[0].get('mechanical', False)
         if name.endswith('isFlying'):
             return args[0].get('flying', False)
         if name.endswith('get_zone'):

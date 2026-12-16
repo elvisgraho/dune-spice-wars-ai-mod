@@ -362,6 +362,7 @@ SD_CAST_FIGHT = SUP_DRAIN_S * 20  # a locked drop is cast when an order army los
 SD_EMERG = SUP_DRAIN_S * 20  # emergency drop: an army off our land with less supply than ~20 s of drain ...
 SD_EMERG_LAND = 150  # ... at least this far from our land (and short for the walk home), staying in its zone
 SD_FRESH = SD_CHECK * 2 + 1  # s: raid supply budget counts on a free (unlocked) drop seen this recently
+VSUP_PATH = 1.3    # vanilla prices the real path: its cost exceeded SUP_U x the straight leg by 1.07-1.3 in 3 of 7 Waiting InsufficientSupply cancels (20261216-190930)
 SD_VAN_K = 0.7     # vanilla siege supply check (AIOrders.hx:1943): InsufficientSupply when the path cost > 0.7 x the
                    # lowest army supply (30% kept for the target fight and the way home: a drop at the target covers
                    # both, so with one the trip may use all but SUP_RESERVE; never more: at 0 supply an army loses up to

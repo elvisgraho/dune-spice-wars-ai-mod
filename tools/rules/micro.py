@@ -16,6 +16,7 @@ FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
 OUR_HOLD_T = 4  # s: after one of our Moves on an army, micro's commands to it wait this long
 FLEE_OWN_T = 4  # s: an army sent a Flee Move this recently gets no Attack from another fight
+REPOS_OWN_T = 2  # s: ... same for a Reposition Move (vanilla re-sends it every 0.5 s tick while the fight wants it moved)
 ATK_RESEND_T = 6  # s: the same Attack target / kind is re-sent this often at most (vanilla: every tick while walking;
                   # 2 still re-sent every 2 s at Fonbat, each re-send can restart the attack)
 FOCUS_R = 100     # focus fire: the faction's focus in the zone is an attacking army's target while this close to it
@@ -201,6 +202,16 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('nfl')
+    # same for a Reposition Move sent by another fight's micro (map `rpt`, stamped by _our_hold at the Reposition site):
+    # 18 Move / ArmyFight pairs on one Harkonnen army in 60 min, every one micro's own (no src)
+    rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpt'), fb.dyn(army))
+    fb.op('JNull', reg=rpv, offset='nrp')
+    fb.op('SafeCast', dst=q, src=rpv)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', REPOS_OWN_T), offset='nrp')
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='chk_d')
+    fb.label('nrp')
     amt, amg, amk = _global_map(fb, b, cx, 'amt'), _global_map(fb, b, cx, 'amg'), _global_map(fb, b, cx, 'amk')
     lt = b.call('haxe.ds.ObjectMap.get', amt, fb.dyn(army))
     fb.op('JNull', reg=lt, offset='send')
@@ -381,6 +392,12 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False, name=''):
     fb.end_try(g)
     fb.op('JTrue', cond=skip, offset='ret')
     fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
+    if name == 'reposition':  # the Move went out: this fight's micro owns the army for REPOS_OWN_T s (_attack_resend)
+        g2 = fb.try_()  # the stamp's own trap: an error here must not escape into vanilla's micro
+        fb.op('JNull', reg=0, offset='rp_d')
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rpt'), fb.dyn(0), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+        fb.label('rp_d')
+        fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)
     w = fb.build()

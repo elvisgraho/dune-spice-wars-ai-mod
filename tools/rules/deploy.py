@@ -56,11 +56,9 @@ def build_ability_gate(cx, new_ids):
     b = B(fb)
     bal = fb.reg(f64)
     fb.op('Call2', dst=bal, fun=tid, arg0=0, arg1=1)
-    guard = fb.try_()  # an error keeps vanilla's balance
-    fb.op('JNotEq', a=bal, b=b.const('f64', 1), offset='end')
+    fb.op('JNotEq', a=bal, b=b.const('f64', 1), offset='end')  # compare and move: nothing here can throw
     fb.op('Mov', dst=bal, src=b.const('f64', NO_ENEMY))
     fb.label('end')
-    fb.end_try(guard)
     fb.op('Ret', ret=bal)
     w = fb.build()
     new_ids.add(w)

@@ -105,10 +105,42 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 'act', {'act2'})
 
     def test_forecast_runs(self):
-        fac = Obj()
-        p = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0)
-        p.regs.update({0: fac, 1: Obj(zone=None)})
+        fac, place = Obj(), Obj(zone=None)
+        p = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=600000,
+                         tc=100000, tm=300000, st=Obj())
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.regs.update({0: fac, 1: place, 3: True})  # an attack on a structure: the launch record is written
         self.reaches(p, 'nojoint', {'end'})
+        self.assertEqual(p.maps[p.map_ids['sfo']][place], 700000)
+        self.assertEqual(p.maps[p.map_ids['sfm']][place], 300000)
+        p2 = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=0, tc=0,
+                          tm=0, st=Obj())
+        p2.maps = p.maps
+        p2.regs.update({0: fac, 1: place, 3: True})
+        p2.maps[p.map_ids['sfo']][place] = 1
+        self.reaches(p2, 'nojoint', {'end'})
+        self.assertEqual(p.maps[p.map_ids['sfo']][place], 1)  # the first record within FC_KEEP stays
+
+    def test_vanilla_supply_check_runs(self):
+        mech = next(i for i, n in self.p.names.items() if n.endswith('Unit.isMechanical'))
+        self.p.handlers[mech] = lambda a: False
+        weak, strong = Obj(maxSupply=300, supply=100, posx=0, posy=0), Obj(maxSupply=300, supply=300, posx=0, posy=0)
+        p = self.p.setup('build_vsup_core')
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        for army, leg, ok in ((weak, 300.0, False), (strong, 300.0, True), (weak, 10.0, True)):
+            p.regs = {0: army, 1: leg}
+            self.reaches(p, 0, {'end'})
+            self.assertEqual(p.regs[p.frame['res']], ok)
+
+    def test_vanilla_supply_check_target_runs(self):
+        p = self.p.setup('build_vsup')
+        p.handlers[p.frame['land']] = lambda fac, e: 0.0
+        p.handlers[p.frame['trip']] = lambda a, e: 10.0
+        p.handlers[p.frame['vcore']] = lambda a, leg: leg < 100
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.regs = {0: Obj(), 1: Obj(posx=0, posy=0), 2: Obj(posx=10, posy=0)}
+        self.reaches(p, 0, {'end'})
+        self.assertTrue(p.regs[p.frame['res']])
 
     # capture / go / claim
     def test_capture_observation_runs(self):
@@ -247,7 +279,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for result, recorded in (('Success', True), ('UnitIsBusy', False), (None, False)):
             with self.subTest(result=result):
                 a, order, fled, pending = Obj(), Obj(), {}, {}
-                p = self.p.setup('build_worm_flee', mv=a, resume=order, wfled=fled, pending=pending, t=100, ax=0.0, ay=0.0, pl=0.0, o=None, wepi={})
+                p = self.p.setup('build_worm_flee', mv=a, resume=order, wfled=fled, pending=pending, t=100, ax=0.0, ay=0.0, pl=0.0, o=None, wepi={}, still=False)
                 p.maps[p.map_ids['ourmv']] = {}
                 fb, res = p.fb, p.frame['res']
                 names = [c.name.resolve(p.code) for c in p.code.types[fb.regs[res]].definition.constructs]

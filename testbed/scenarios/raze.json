@@ -1,5 +1,5 @@
 {
-  "_doc": "Short base-kill test (Raze mechanics in ~8 real minutes instead of 25): the late scenario with the L macro pressed lateMinutes 1 real minute in (game ~4 min at x4), the members starting with the late scenario's 12 units and the leader with 8 (24 overflowed the command points at match start, user 2026-10-25) and the L macro also forcing War between the boosted leader and each member (the start-of-game peace grace would delay the coalition's own declarations). The leader is the faction in view after the match script's Tab (Atreides in every late match so far; check `bthreat` / scorecard 'base-kill plan'). `mod testbed on --scenario raze`, `mod match 8`. Tests the campaign (muster, strike, direct raze, base damage), not the economy or the expansion. Base-kill behavior is the one default build (no switches; each piece is judged by its own rows), and `grantDevelopments` gives the members Siege Incentives from the start.",
+  "_doc": "Short base-kill test (Raze mechanics in ~8 real minutes instead of 25): the late scenario with the L macro pressed lateMinutes 1 real minute in (game ~4 min at x4), the members starting with the late scenario's 12 units and the leader with 8 (24 overflowed the command points at match start, user 2026-10-25) and the L macro also forcing War between the boosted leader and each member (the start-of-game peace grace would delay the coalition's own declarations). The leader is the faction in view after the match script's Tab (Atreides in every late match so far; check `bthreat` / scorecard 'base-kill plan'). `mod testbed on --scenario raze`, `mod match 8`. Tests the campaign (muster, strike, direct raze, base damage), not the economy or the expansion. Base-kill behavior is the one default build (no switches; each piece is judged by its own rows), and `grantDevelopments` gives the members Siege Incentives from the start. The L macro gives every faction 8000 Hegemony (`resAll`) and the leader 8000 more (additive: the 2026-12-16 match read 4200 -> 26200 with 14000), so the leader sits at about 20200: the Late gate (20000) opens, and past its first rate window (20 days) its ETA is (30000 - h) / rate + 1, inside the victory planner's fresh intervene window (ETA >= 35 x 1.25 = 43.75 days) for a rate up to about 229 per day; the run's measured rate was 17-200 per day. Before that window rolls the jump itself reads as a rate of about 1000 per day, so the plan is disrupt (level 1) for the first ~20 game days. The old 14000 grant put the leader past 30000 inside two game minutes: a testbed match never ends, so every other faction logged disrupt for 90 min and no campaign ran.",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,
@@ -109,7 +109,7 @@
     ],
     "L": [
       "resAll Hegemony 8000",
-      "res Hegemony 14000",
+      "res Hegemony 8000",
       "relationship Atreides Harkonnen War",
       "relationship Atreides Smugglers War",
       "relationship Atreides Fremen War",

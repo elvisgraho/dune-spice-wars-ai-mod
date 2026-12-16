@@ -6,7 +6,7 @@ import logfeedback
 import scorecard
 
 LINES = '''AIMOD {e : wflee, f : Atreides, a : {id : 7, k : Army, o : Atreides}, rock : 1, d : 50.0, pl : 120.0, still : true, w : 3, ok : true, t : 1.0, g : 100.0}
-AIMOD {e : wsafe, f : Atreides, a : {id : 7, k : Army, o : Atreides}, dt : 20.0, n : 2, pl : 130.0, sd : 5, oid : 4, oid2 : 0, t : 2.0, g : 130.0}
+AIMOD {e : wsafe, f : Atreides, a : {id : 7, k : Army, o : Atreides}, dt : 20.0, n : 2, pl : 130.0, sd : 5, ord0 : 4, ord1 : 4, t : 2.0, g : 130.0}
 AIMOD {e : weaten, o : Atreides, a : 0, fled : -1, moves : 0, t : 3.0, g : 200.0}
 AIMOD {e : rot, f : Atreides, act : out, a : 3, hp% : 40.0, hp0 : 40.0, t : 4.0, g : 300.0}
 AIMOD {e : rot, f : Atreides, act : back, a : 3, hp% : 80.0, hp0 : 40.0, t : 4.0, g : 400.0}
@@ -17,7 +17,7 @@ AIMOD {e : bcamp, f : Harkonnen, act : wave, K : 3, A : 4, since : 30.0, nw : 2,
 AIMOD {e : bcamp, f : Harkonnen, act : direct, n : 4, ns : 3, dmin : 20.0, age : 12.0, t : 5.0, g : 540.0}
 AIMOD {e : vplan, f : Harkonnen, kd : 10.5, hp% : 60, mode : run, why : disrupt, lvl : 1, t : 6.0, g : 600.0}
 AIMOD {e : bkill, f : Harkonnen, act : level, lvl : 2, why : intervene, t : 6.0, g : 601.0}
-AIMOD {e : opick, f : Harkonnen, s : {id : 9, k : Village}, p : 5.0, pay : 1.5, bn : 0.0, mv% : 30, t : 7.0, g : 700.0}
+AIMOD {e : opick, f : Harkonnen, s : {id : 9, k : Village}, p : 5.0, pay : 1.5, bn : 0.0, mv : 30, cr : 1, fy : 0, t : 7.0, g : 700.0}
 AIMOD {e : oppress, f : Harkonnen, r : 1, t : 7.0, g : 701.0}
 AIMOD {e : bstall, f : Harkonnen, s : {id : 9, k : Village}, k : 1, r : 157, for : 1.0, t : 8.0, g : 800.0}
 AIMOD {e : bstall, f : Harkonnen, s : {id : 9, k : Village}, k : 1, r : 157, for : 2.0, t : 8.0, g : 810.0}
