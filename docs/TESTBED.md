@@ -179,7 +179,8 @@ Events:
   `json` (doesn't parse), `format` (not `{"updates": [...]}`). Logged once per file version.
 - `gfx` (f, st, rev, tgt, and sc0 / sc, n or need / qty), with `GOALS_USE`: in an Annex scan of a faction with an unexpired
   accepted capture goal, `boost` when the target is a candidate (its score sc0 became sc = sc0 x `GOAL_W`: 3 normal,
-  10 high), else `nocand` (n candidates); `wait` when the target is the best pick but unaffordable and `aswap`
+  10 high), else `nocand` (n candidates); `lead` (a high goal only, after the Annex value's rescore) when the target is a valid
+  candidate and leads the choice (sc0 its score before, sc after: raised to 1.01 x the best other, or unchanged when already ahead); `wait` when the target is the best pick but unaffordable and `aswap`
   leaves it standing (need = the first resource it lacks, qty = how much, `?` / 0 when the game gave none). At most one row per status, faction and `GOAL_LOG_T` 30 game s.
 
 The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second

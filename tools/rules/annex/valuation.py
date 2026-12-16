@@ -877,6 +877,24 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mov', dst=best, src=se)
     fb.op('JAlways', offset='an2')
     fb.label('an2d')
+    # a live high capture goal's target that is a valid candidate leads (rules/goals.py build_goal_lead): best is fixed
+    # on it, the scout wait and the lone-candidate drop are skipped, the ring hold keeps it
+    gld = None
+    if helpers.get('goallead') is not None:
+        gld = fb.reg(cx.t('ent.Entity'))
+        gbs, gbc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=gbs, src=zero)
+        fb.op('Mov', dst=gbc, src=zero)
+        fb.op('Call3', dst=gld, fun=helpers['goallead'], arg0=0, arg1=fac, arg2=res)
+        fb.op('JNull', reg=gld, offset='an_gl0')
+        fb.op('SafeCast', dst=gbs, src=b.call('haxe.ds.ObjectMap.get', res, fb.dyn(gld)))
+        cost_of(b.cast(fb.dyn(gld), 'ent.Structure'), gbc)
+        fb.op('Mov', dst=best, src=gld)
+        fb.op('Mov', dst=bs, src=gbs)
+        fb.op('Mov', dst=bc, src=gbc)
+        fb.op('Mov', dst=bdd, src=zero)
+        fb.op('JAlways', offset='an_lone')
+        fb.label('an_gl0')
     # scout wait (user): too few choices for an early village -> no Annex yet, the ornithopters discover more.
     # Needed candidates by structures owned (main base included): Fremen / Vernius (no spice field needed first)
     # SCOUT_FV (1st village 2, 2nd 3, 3rd 2), others SCOUT_ANY (2nd 2, 3rd 2); taken anyway after SCOUT_WAIT s
@@ -1004,6 +1022,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mov', dst=se, src=s3)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', res, fb.dyn(se)), offset='an3')
     fb.op('JEq', a=fb.dyn(se), b=prs, offset='an3')  # pressed in annex mode: the director's call stands
+    if gld is not None:
+        fb.op('JEq', a=se, b=gld, offset='an3')  # the leading goal target stands
     rv = b.call('haxe.ds.ObjectMap.get', dring, fb.dyn(se))
     fb.op('JNull', reg=rv, offset='an3x')
     fb.op('SafeCast', dst=q, src=rv)
@@ -1017,6 +1037,13 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mov', dst=bs, src=brs)
     fb.op('Mov', dst=bc, src=brc)
     fb.op('Mov', dst=bdd, src=brdd)
+    if gld is not None:
+        fb.op('JNull', reg=gld, offset='an_gl1')
+        fb.op('Mov', dst=best, src=gld)
+        fb.op('Mov', dst=bs, src=gbs)
+        fb.op('Mov', dst=bc, src=gbc)
+        fb.op('Mov', dst=bdd, src=zero)
+        fb.label('an_gl1')
     fb.label('an_h3')
     # top 3: the best is unaffordable now (vanilla reserves Authority and waits on it; our retry block then walks the
     # list one pick at a time) and the 2nd or 3rd is affordable -> the unaffordable ones above it drop just below it

@@ -250,10 +250,13 @@ trigger a case before changing it; the historical pass criteria are in the archi
   competing writers (vanilla order-phase commands are untraced). Coordinated escapes and live goal
   steering remain pending.
 - [ ] Goals, next slices (AI-REDESIGN step 9). Built: transport (verified live), the capture weight and the
-  Authority hold with its shortfall (Status). Open: a near-zero target score stays low under `GOAL_W`
-  (Atreides' goal on 1018, sc0 0-6, never beat its top pick, 2026-12-16). A high goal leading outright (the design's
-  "prioritize a feasible matching task") belongs in annex/valuation.py's value loop, where `best` / `bs` / `bc`
-  are set (~line 877) before the ring hold and top 3; a step at `an_h3` would leave `ascore` naming the old pick; then the raid / liberate conflicts on a goal target, and the `defend`, `pressure`, `recover` verbs.
+  Authority hold with its shortfall (Status), and (2026-12-16, offline only) the high goal lead: after the Annex
+  value's rescore a high goal's target that is a valid candidate (score > 0) is raised to `GOAL_LEAD` 1.01 x the best
+  other and fixed as `best` before the scout wait, lone-candidate drop, ring hold and top 3 (`build_goal_lead`, log
+  `gfx lead` sc0 / sc); the Authority hold still applies. `test_goals` 36 OK on both boots. Open: see it live
+  (`mod goal set Atreides 1018 --priority high`: `gfx lead`, then `ascore` tgt 1018; a normal goal shows `boost`
+  only), the lead against the director's pressed village, then the raid / liberate conflicts on a goal target, and
+  the `defend`, `pressure`, `recover` verbs.
 - [ ] The last 44 `any` log tags (of 1818 fields; 277 before 2026-12-16): entity lists (`armies`, `ents`, `cand`),
   the `dact` hook's `a0`-`a3` arguments and a few Dyn values with no static type. Tag them only where a reader needs it.
 - [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a

@@ -770,6 +770,7 @@ GOAL_MAX_BYTES = 4096  # a bigger goal file is skipped unread (logged once per f
 GOALS_USE = True    # an accepted capture goal weights its target in the faction's Annex scores (goals.build_goal_weight);
                     # False: the focus is neither stored nor read (needs GOALS_READ)
 GOAL_W = {'normal': 3, 'high': 10}  # Annex score x this for the goal's target (high = PRESS_W: it leads the scan)
+GOAL_LEAD = 1.01  # a leading high goal's target scores this x the best of the other candidates (rules/goals.py)
 GOAL_LOG_T = 30     # game s between `gfx` rows per faction and status
 
 

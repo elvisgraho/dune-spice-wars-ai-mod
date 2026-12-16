@@ -10,17 +10,17 @@ from unittest.mock import patch
 
 from campaign_probe import Obj, Probe
 from goalspec import GAME_PATH as PATH
-from rules.thresholds import GOAL_LOG_T, GOAL_MAX_BYTES, GOAL_POLL_T, GOAL_W
+from rules.thresholds import GOAL_LEAD, GOAL_LOG_T, GOAL_MAX_BYTES, GOAL_POLL_T, GOAL_W
 
 NOW_MS = 1_765_000_000_000  # the wall clock of the session token
 
 
 class GoalProbe(Probe):
-    """Probe of aimod_goals, aimod_goalw and aimod_goalhold (Probe's own capture list has none), built with
+    """Probe of aimod_goals, aimod_goalw, aimod_goallead and aimod_goalhold (Probe's own capture list has none), built with
     GOALS_READ and GOALS_USE on."""
 
     def __init__(self):
-        super().__init__(wanted={'build_goals', 'build_goal_weight', 'build_goal_hold'}, build=switches_on)
+        super().__init__(wanted={'build_goals', 'build_goal_weight', 'build_goal_hold', 'build_goal_lead'}, build=switches_on)
 
 
 @contextlib.contextmanager
@@ -398,6 +398,79 @@ class GoalTransportTests(unittest.TestCase):
         self.write(update(4, op='clear', goal=None, expiresGameS=None))
         self.poll()
         self.assertFalse(self.holds(1304))
+
+
+    # ... a high goal leads the choice outright (aimod_goallead: the Annex value fixes `best` on it)
+
+    def lead(self, scores, faction=0):
+        """aimod_goallead over candidates {uid: score}: (the uid it returns or None, the scores it leaves, by uid)."""
+        p = self.p.setup('build_goal_lead')
+        p.maps[self.game] = Obj(inst=Obj(state=self.state))
+        res = {Obj(__uid=uid): score for uid, score in scores.items()}
+        p.regs.update({0: list(res), 1: self.state['factions']['array'][faction], 2: res})
+        p.run(0, {'end'}, limit=20000)
+        got = p.regs[p.frame['r']]
+        return (got['__uid'] if got else None), {s['__uid']: v for s, v in res.items()}
+
+    def test_switched_off_no_lead_is_built(self):
+        from rules import goals
+        with patch('rules.goals.GOALS_USE', False):
+            self.assertIsNone(goals.build_goal_lead(None, {}, []))
+        with patch('rules.goals.GOALS_READ', False):
+            self.assertIsNone(goals.build_goal_lead(None, {}, []))
+
+    def test_a_high_goal_on_a_near_zero_target_becomes_the_best(self):
+        self.write(update(3))
+        self.tick(100.0)
+        won = 80.0 * GOAL_LEAD
+        self.assertEqual(self.lead({1304: 3.0, 1400: 80.0, 1500: 40.0}), (1304, {1304: won, 1400: 80.0, 1500: 40.0}))
+        self.assertEqual(self.gfx(), [{'st': 'lead', 'rev': 3, 'tgt': 1304, 'sc0': 3, 'sc': 80}])  # the log holds ints
+
+    def test_a_target_already_ahead_keeps_its_score(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.assertEqual(self.lead({1304: 90.0, 1400: 80.0}), (1304, {1304: 90.0, 1400: 80.0}))
+        self.assertEqual(self.gfx(), [{'st': 'lead', 'rev': 3, 'tgt': 1304, 'sc0': 90.0, 'sc': 90.0}])
+
+    def test_a_normal_goal_does_not_lead(self):
+        self.write(update(3, goal={'kind': 'capture', 'targetId': 1304, 'priority': 'normal'}))
+        self.tick(100.0)
+        self.assertEqual(self.lead({1304: 0.5, 1400: 80.0}), (None, {1304: 0.5, 1400: 80.0}))
+        self.assertEqual(self.gfx(), [])
+
+    def test_a_target_that_is_no_valid_candidate_leaves_the_choice_alone(self):
+        self.write(update(3))
+        self.tick(100.0)
+        for scores in ({1400: 80.0}, {1304: 0.0, 1400: 80.0}, {1304: -12.0, 1400: 80.0}):
+            with self.subTest(scores):
+                self.assertEqual(self.lead(scores), (None, scores))
+        self.assertEqual(self.gfx(), [])
+
+    def test_no_lead_for_another_faction_after_a_clear_or_at_expiry(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.assertEqual(self.lead({1304: 0.5, 1400: 80.0}, faction=1)[0], None)
+        self.state['time'] = 900.0
+        self.assertEqual(self.lead({1304: 0.5, 1400: 80.0})[0], None)
+        self.state['time'] = 100.0
+        self.write(update(4, op='clear', goal=None, expiresGameS=None))
+        self.poll()
+        self.assertEqual(self.lead({1304: 0.5, 1400: 80.0})[0], None)
+
+    def test_an_unaffordable_leading_target_still_holds(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.assertEqual(self.lead({1304: 0.5, 1400: 80.0})[0], 1304)
+        self.assertTrue(self.holds(1304, missing=[Obj(res='Authority', qty=26.5)]))
+
+    def test_the_lead_row_is_throttled_per_faction(self):
+        self.write(update(3))
+        self.tick(100.0)
+        for _ in range(2):
+            self.lead({1304: 0.5, 1400: 80.0})
+        self.state['time'] += GOAL_LOG_T
+        self.lead({1304: 0.5, 1400: 80.0})
+        self.assertEqual([g['st'] for g in self.gfx()], ['lead'] * 2)
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 """External goal transport, read-only (docs/AI-REDESIGN.md step 9 "Live steering contract", docs/TESTBED.md "Goal
 transport"). It acknowledges goals, and with GOALS_USE an accepted capture goal weights its target's Annex score
-(`build_goal_weight`) and holds Authority for it while unaffordable (`build_goal_hold`).
+(`build_goal_weight`), a high one leads the Annex choice outright (`build_goal_lead`), and an unaffordable target
+holds Authority (`build_goal_hold`).
 
 Built only with GOALS_READ (thresholds.py); off, nothing is emitted and both boots stay byte-identical. One entry in the
 tick chain, `aimod_goals(mil, dt)`, polls once over all factions:
@@ -26,8 +27,8 @@ PRIORITIES (priority), targetId the __uid of a live State.villages entry (target
 Before a record exists: an update that isn't an object (shape), an unknown faction (faction, f absent) or a revision
 that isn't a positive integer (revision) is rejected on every read.
 
-Focus (GOALS_USE): an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> {k, tgt, w, exp, rev}, w
-from GOAL_W by priority), an accepted `clear` removes it. A rejected update leaves it as it was."""
+Focus (GOALS_USE): an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> {k, tgt, w, hi, exp, rev},
+w from GOAL_W by priority, hi 1 for a high one), an accepted `clear` removes it. A rejected update leaves it as it was."""
 from goalspec import GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, UPDATE, VERSION
 from rules.common import *  # noqa: F401,F403
 
@@ -314,12 +315,15 @@ def _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp):
     b.put(rec, 'tgt', b.cast(tgt, 'i32'))
     b.put(rec, 'exp', b.cast(exp, 'f64'))
     b.put(rec, 'rev', rev)
-    w = fb.reg(cx.t('f64'))
+    w, hi = fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=w, src=b.const('f64', GOAL_W['high']))
+    fb.op('Mov', dst=hi, src=b.const('i32', 1))
     _one_of(fb, b, fb.get(goal, 'priority'), ('high',), 'gx_w')
     fb.op('Mov', dst=w, src=b.const('f64', GOAL_W['normal']))
+    fb.op('Mov', dst=hi, src=b.const('i32', 0))
     fb.label('gx_w')
     b.put(rec, 'w', w)
+    b.put(rec, 'hi', hi)
     b.call('haxe.ds.ObjectMap.set', fx, fb.dyn(fac), fb.dyn(rec))
     fb.op('JAlways', offset='gx_done')
     fb.label('gx_clear')
@@ -377,6 +381,78 @@ def build_goal_weight(cx, helpers, new_ids):
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)
+    fid = fb.build()
+    new_ids.add(fid)
+    return fid
+
+
+def build_goal_lead(cx, helpers, new_ids):
+    """aimod_goallead(structures, faction, scores) -> Entity for the Annex value (rules/annex/valuation.py, after its
+    rescore), or None without GOALS_USE. A high capture goal's target that is a valid candidate (scored above 0: 0 is
+    vanilla's invalid target) leads whatever its base score: when another candidate scores as much, its score goes
+    to GOAL_LEAD x the best of the others. Returns the target (null: no live high goal, not a candidate, not valid)
+    so the valuation fixes `best` on it before the ring hold and the top 3. `gfx` st lead (f, rev, tgt, sc0 = its
+    score before, sc = after) at most every GOAL_LOG_T per faction. A normal goal never leads: it only weighs
+    (`build_goal_weight`). Null on any error."""
+    if not (GOALS_READ and GOALS_USE):
+        return None
+    orig = cx.fn('logic.ai.$HScoring.structures')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    fb = FB(cx, [args[0], args[1], ft.ret.value], cx.t('ent.Entity'))
+    b = B(fb)
+    zero = b.const('f64', 0)
+    r = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=r)
+    guard = fb.try_()
+    fx, tgt, rev = _capture_focus(fb, b, cx, 1, 'end')
+    hi = fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=hi, obj=fx, field=cx.s('hi'))
+    fb.op('JSLte', a=hi, b=b.const('i32', 0), offset='end')
+    n = b.field(0, 'length')
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    e, o = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    s0, s1, m, q = (fb.reg(cx.t('f64')) for _ in range(4))
+    b.loop_head('gl')
+    fb.op('JSGte', a=i, b=n, offset='end')
+    s = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=s, offset='gl')
+    fb.op('Mov', dst=e, src=s)
+    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=tgt, offset='gl')
+    sc = b.call('haxe.ds.ObjectMap.get', 2, fb.dyn(e))
+    fb.op('JNull', reg=sc, offset='end')
+    fb.op('SafeCast', dst=s0, src=sc)
+    fb.op('JSLte', a=s0, b=zero, offset='end')
+    fb.op('Mov', dst=m, src=zero)  # the best of the others
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('gm')
+    fb.op('JSGte', a=i, b=n, offset='gm_done')
+    t = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=t, offset='gm')
+    fb.op('Mov', dst=o, src=t)
+    fb.op('JEq', a=o, b=e, offset='gm')
+    ov = b.call('haxe.ds.ObjectMap.get', 2, fb.dyn(o))
+    fb.op('JNull', reg=ov, offset='gm')
+    fb.op('SafeCast', dst=q, src=ov)
+    fb.op('JSLte', a=q, b=m, offset='gm')
+    fb.op('Mov', dst=m, src=q)
+    fb.op('JAlways', offset='gm')
+    fb.label('gm_done')
+    fb.op('Mov', dst=r, src=e)
+    fb.op('Mov', dst=s1, src=s0)
+    fb.op('JSGt', a=s0, b=m, offset='gl_log')  # already ahead
+    fb.op('Mul', dst=s1, a=m, b=_ratio(fb, b, GOAL_LEAD))
+    b.call('haxe.ds.ObjectMap.set', 2, fb.dyn(e), fb.dyn(s1))
+    fb.label('gl_log')
+    _throttle(fb, b, cx, 'gfxl', 1, GOAL_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(1, 'kind')), ('st', 'lead'), ('rev', rev), ('tgt', tgt),
+                                        ('sc0', s0), ('sc', s1)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
     fid = fb.build()
     new_ids.add(fid)
     return fid
