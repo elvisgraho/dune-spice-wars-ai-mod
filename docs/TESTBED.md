@@ -17,7 +17,8 @@ ai-mod\mod.cmd launch          # or start normally
 ### Unattended match (agents)
 
 `ai-mod\mod.cmd match [minutes]` (default 17; `tools/match.ps1`): launches through Steam (or uses the running game), waits 30 s for the menu, then O → 45 s load → P → Tab → F10 (x4), runs the given real minutes, closes the game normally (`CloseMainWindow`, killed after 30 s; prefs.sav is rewritten on exit). At x4, 17 min real ≈ 60-70 min game time. Exit 2 = the game vanished mid-run (crash). Run it in the background and read `mod log` afterwards.
-- Keys: `keybd_event` with scan codes after an Alt tap + `SetForegroundWindow` on the game window, per key. Computer-use tools don't work for this: each screenshot / key call left the desktop in front and minimized the fullscreen game, so keys landed nowhere. No screen capture is needed; `mod log` (HEALTH, game time, AI OFF windows) is the check.
+- Keys (default since 2026-12-16): `WM_KEYDOWN`/`WM_KEYUP` posted to the game window's own handle (`PostMessage`, F10 as the SYS pair), no foreground change, no `keybd_event`, no mouse. `mod match N --fg` (`match.ps1 -InputMode fg`) is the old path below. If `game.log` is not being written 40 s after P/Tab/F10, the script says so and presses P/Tab/F10 again the old way. `-ProcId`/`-GameDir` pick an instance and its folder.
+- Old path: `keybd_event` with scan codes after an Alt tap + `SetForegroundWindow` on the game window, per key. Computer-use tools don't work for this: each screenshot / key call left the desktop in front and minimized the fullscreen game, so keys landed nowhere. No screen capture is needed; `mod log` (HEALTH, game time, AI OFF windows) is the check.
 
 `ai-mod\mod.cmd testbed off` restores vanilla (boot files from `backup/`, pack removed, prefs macros restored).
 
@@ -41,6 +42,10 @@ Seed stays random (`PREFS.seed = 0`). AI difficulty is **Insane** (hard-coded in
 ## Scenario knobs (`testbed/scenario.json`)
 
 `factions` (2–7, from Atreides/Harkonnen/Smugglers/Fremen/Corrino/Ecaz/Vernius; DLC factions need the DLC), `humanSlot` (index in data order of the faction you start as), `mapCells`, `noFog`, `startResources`, `armies` (unit ids must belong to that faction; see `unit` sheet), `constants` (`{"AI_X": 5}` or a per-difficulty list), `macros` (key → console lines; `{WAR_ALL}` expands to War between all `factions`, `{humanSlot}` to the index).
+
+Fast-testing keys (docs/strategy/FAST-TESTING.md; absent = unchanged behavior, a bad value stops `testbed on`):
+- `speed` (number 1-20, default 4): every macro command that is exactly `speed 4` (P, F10, L) becomes `speed <v>`; `speed 2` (F9) stays. `lateMinutes` stays "real minutes at x4": `mod match` converts it to the same game minute (`lateMinutes * 60 * 3.75` game s, read from the live log, real time `lateMinutes * 4 / speed` x2 as the cap). `mod match N` stays N real minutes, so at speed 8 give half for the same game time; it prints the expected game minutes. Above x5 the engine's frame clamp tightens (1/30 s), so a slow frame loses game time: measure game s per real s from `t`/`g` rather than trusting the nominal speed.
+- `noRender3d` (bool, default false): adds the `no-render3d` boot patch (testbed only; `AppBase.render` skips both `s3d.render` calls, the UI and the game update stay). It also skips the scene objects' per-frame sync, so compare one match with a normal one before trusting it. The window shows the UI over an undrawn world.
 
 `mod testbed on --scenario <name>` overlays `testbed/scenarios/<name>.json` on the base scenario.
 Top-level keys replace; later builds and `match` keep the selected variant until the next `testbed on`.
@@ -251,17 +256,17 @@ Events:
   10 high), else `nocand` (n candidates); `lead` (a high goal only, after the Annex value's rescore) when the target is a valid
   candidate and leads the choice (sc0 its score before, sc after: raised to 1.01 x the best other, or unchanged when already ahead); `wait` when the target is the best pick but unaffordable and `aswap`
   leaves it standing (need = the first resource it lacks, qty = how much, `?` / 0 when the game gave none). At most one row per status, faction and `GOAL_LOG_T` 30 game s.
-
-The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
-later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per
-real s of a `wormtest` match). Live (2026-12-15): the path resolves from the game, and each ack came 0.0-0.7 real s
-after its write, measured to +-1 s (`gsess`'s token pins the log clock to whole wall seconds).
   `holdend` (f, rev, tgt, qty, age; switch `GOAL_HOLD_CAP`, default off): the hold stood `GOAL_HOLD_MAX` 300 game s with
   the missing qty not shrinking, so it ended for good (`aswap` resumes; the goal stays a score weight). Logged once per goal.
   `GOAL_STALE_CHECK` (default off) rejects an update whose `observedGameS` is not a number or is more than
   `GOAL_STALE_MAX` 120 game s before game time: `gack` rejected, why `observed` (`stale` already means a revision
   not above the last accepted one). Turn both on for a match with a scenario `"switches": {"GOAL_HOLD_CAP": true,
   "GOAL_STALE_CHECK": true}`.
+
+The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
+later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per
+real s of a `wormtest` match). Live (2026-12-15): the path resolves from the game, and each ack came 0.0-0.7 real s
+after its write, measured to +-1 s (`gsess`'s token pins the log clock to whole wall seconds).
 
 Pause and save/load (2026-12-16, `tools/goalcheck.ps1`): while paused (Space) the game makes no poll: a goal
 written then got no `gack` in 20 real s at a frozen game time, and was accepted 1.4 game s after resume. The console
@@ -273,11 +278,6 @@ with the game closed and `testbed on --scenario wormtest` installed, start these
 script sends keys with match.ps1's method (US layout scan codes, `/` opens the console) and prints each step's rows.
 It reads game.log with ReadWrite sharing: the running game holds the file open for writing.
 
-## Base-kill rotation row (`rot`, switch `BC_ROTATE`, default off)
-
-`AIMOD {e : rot, f, act, a, hp, d, age, why, ph}`, written by `rules/rotate.py` from the fight retreat wrapper. `act`:
-`out` (a wave army of the current go inside `ROT_R` 100 of the base, life under `ROT_LIFE` 40%, walks to the point
-`ROT_OUT_R` 130 out on the ray base -> army; `hp` life and `d` distance when it left), `safe` (alive beyond `ROT_SAFE_D`
 ## Steered match (LLM sidecar, `tools/steer/`)
 
 An outside process follows `game.log`, builds a digest of one faction (about 0.6-1.5 KB, hard cap 4 KB), wakes a
@@ -314,6 +314,11 @@ lifts that), a named trigger, dwell 180 s, no return to a dropped target for 600
 `game:<why>`. Providers: `none`, `random` (same menu and guards, the noise control), `claude` (Anthropic SDK, structured
 output). The SDK is imported only when `claude` is chosen. A local model is another class in `steer/providers.py`.
 
+## Base-kill rotation row (`rot`, switch `BC_ROTATE`, default off)
+
+`AIMOD {e : rot, f, act, a, hp, d, age, why, ph}`, written by `rules/rotate.py` from the fight retreat wrapper. `act`:
+`out` (a wave army of the current go inside `ROT_R` 100 of the base, life under `ROT_LIFE` 40%, walks to the point
+`ROT_OUT_R` 130 out on the ray base -> army; `hp` life and `d` distance when it left), `safe` (alive beyond `ROT_SAFE_D`
 100: it survived the walk out), `back` (released at `ROT_BACK` 70% life, `why life`, or after `ROT_CAP` 90 s, `why
 cap`), `in` (inside 100 again), `dead` (`ph` the phase it died in: 0 walking out, 1 out, 2 after release). `age` is
 the seconds since `out`. The experiment: one raze match, count `out` rows and, per `a`, `safe` and `in` within 120 s.

@@ -357,6 +357,11 @@ def tool_hash():
     return h.hexdigest()[:16]
 
 
+def testbed_patch_ids(sc):
+    """The testbed's boot patches: the fixed set, plus `no-render3d` when the scenario has `noRender3d` (never in a plain install)."""
+    return TESTBED_BOOT_PATCHES + (['no-render3d'] if sc.get('noRender3d') else [])
+
+
 def build_boots(todo, patch_ids, wormtest=None, campaign_target=None):
     import boot  # needs crashlink (.venv)
     if len(todo) > 1:
@@ -437,12 +442,39 @@ def restore_boots(state):
         del state['boot'][name]
 
 
+FAST_SPEED = 4  # the speed every shipped macro sets (`speed 4`); a scenario's `speed` replaces exactly that command
+
+
+def scenario_speed(sc):
+    """The scenario's `speed` key (docs/TESTBED.md), validated: a number in [1, 20] (20 = the game's own
+    Game_GigaFastForward_Speed), default FAST_SPEED. Raises SystemExit on anything else."""
+    v = sc.get('speed', FAST_SPEED)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 1 <= v <= 20:
+        raise SystemExit(f'ERROR: scenario speed must be a number from 1 to 20, got {v!r}')
+    return int(v) if v == int(v) else v
+
+
+def check_fast_keys(sc):
+    """Validate the fast-testing keys (`speed`, `noRender3d`) before any build; see docs/strategy/FAST-TESTING.md."""
+    scenario_speed(sc)
+    if not isinstance(sc.get('noRender3d', False), bool):
+        raise SystemExit(f'ERROR: scenario noRender3d must be true or false, got {sc["noRender3d"]!r}')
+
+
+def x4_scale(sc):
+    """Factor from x4 real time to this scenario's speed (real minutes shrink by it): 4 / speed."""
+    return FAST_SPEED / scenario_speed(sc)
+
+
 def expand_macros(sc):
     wars = [f'relationship {a} {b} War' for a, b in itertools.combinations(sc['factions'], 2)]
     slots = [[] for _ in MACRO_KEYS]
+    speed = scenario_speed(sc)
     for key, cmds in sc['macros'].items():
         out = []
         for c in cmds:
+            if c == f'speed {FAST_SPEED}':
+                c = f'speed {speed}'
             out += wars if c == '{WAR_ALL}' else [c.replace('{humanSlot}', str(sc['humanSlot']))]
         slots[MACRO_KEYS[key]] = out
     return slots
@@ -481,9 +513,10 @@ def cmd_testbed(args):
         verify()
         state['scenario'] = args.scenario
         sc = load_scenario(args.scenario)
+        check_fast_keys(sc)
         set_switches(sc.get('switches'))
         built = build(testbed=True, state=state)
-        patch_boots(state, TESTBED_BOOT_PATCHES, sc.get('wormTest'), sc.get('campaignTarget'), sc.get('switches'))
+        patch_boots(state, testbed_patch_ids(sc), sc.get('wormTest'), sc.get('campaignTarget'), sc.get('switches'))
         save_state(state)
         set_prefs(state, sc)
         save_state(state)
@@ -660,12 +693,28 @@ def cmd_log(args):
     return selected, report
 
 
-def run_match(minutes):
+EARLY_RATE = 3.75  # game s per real s at x4 over the first minutes (FAST-TESTING.md, measured on nine archives)
+
+
+def match_args(sc, minutes, fg=False):
+    """match.ps1 arguments. The scenario's L macro boosts the leader after lateMinutes (real minutes at x4): at another
+    `speed` that is a game time (lateMinutes * 60 * EARLY_RATE game s), which the script waits for in the live log, with
+    the real time scaled by 4 / speed as the fallback. `minutes` stays real minutes: at speed 8 give half for the same game time."""
+    late = sc.get('lateMinutes', 0)
+    args = ['-Minutes', str(minutes), '-LateMin', str(late * x4_scale(sc))]
+    if late and scenario_speed(sc) != FAST_SPEED:
+        args += ['-LateGame', str(late * 60 * EARLY_RATE)]
+    return args + (['-InputMode', 'fg'] if fg else [])
+
+
+def run_match(minutes, fg=False):
     state = load_state()
-    # The scenario's L macro boosts the leader after lateMinutes.
-    late = load_scenario(state['scenario']).get('lateMinutes', 0) if state.get('prefs') and state.get('scenario') else 0
+    sc = load_scenario(state['scenario']) if state.get('prefs') and state.get('scenario') else {}
+    if scenario_speed(sc) != FAST_SPEED:
+        print(f'speed x{scenario_speed(sc)}: {minutes} real min = about {minutes * scenario_speed(sc) * 60 * EARLY_RATE / FAST_SPEED / 60:.0f} game min '
+              'if the rate keeps up (measure it: docs/strategy/FAST-TESTING.md)')
     rc = subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                          str(Path(__file__).with_name('match.ps1')), '-Minutes', str(minutes), '-LateMin', str(late)])
+                          str(Path(__file__).with_name('match.ps1'))] + match_args(sc, minutes, fg))
     if rc:
         raise SystemExit(rc)
 
@@ -797,17 +846,22 @@ def main():
     sub.add_parser('check-worm', help='install wormtest, run 10 minutes through Steam and report worm-test episodes')
     m = sub.add_parser('match', help='unattended testbed match: launch, O P Tab F10, run N minutes, close')
     m.add_argument('minutes', nargs='?', type=float, default=17)
+    m.add_argument('--fg', action='store_true', help='old input path: force the game window to the foreground and use keybd_event')
     sub.add_parser('goal', help='write an AI goal to work/goals.json: set | clear | play (tools/goalfeed.py)')
     if sys.argv[1:2] == ['goal']:  # goalfeed parses its own arguments
         import goalfeed
         return goalfeed.main(sys.argv[2:])
+    sub.add_parser('steer', help='LLM steering sidecar for one faction: --replay LOG (dry run) | --live (tools/steer)')
+    if sys.argv[1:2] == ['steer']:  # the sidecar parses its own arguments
+        from steer.__main__ import main as steer_main
+        return steer_main(sys.argv[2:])
     a = p.parse_args()
     if a.cmd == 'check-lardah':
         return check_lardah(p)
     if a.cmd == 'check-worm':
         return check_worm(p)
     if a.cmd == 'match':
-        return run_match(a.minutes)
+        return run_match(a.minutes, a.fg)
     {'verify': lambda _: verify(), 'build': lambda _: build(False) or print('No AI data changes'),
      'install': cmd_install, 'uninstall': cmd_uninstall, 'testbed': cmd_testbed, 'index': cmd_index,
      'find': cmd_find, 'dec': cmd_dec, 'log': cmd_log, 'launch': lambda _: os.startfile('steam://rungameid/1605220')}[a.cmd](a)
@@ -818,7 +872,3 @@ if __name__ == '__main__':
         main()
     except (ValueError, KeyError, OSError) as e:
         raise SystemExit(f'ERROR: {e}')
-    sub.add_parser('steer', help='LLM steering sidecar for one faction: --replay LOG (dry run) | --live (tools/steer)')
-    if sys.argv[1:2] == ['steer']:  # the sidecar parses its own arguments
-        from steer.__main__ import main as steer_main
-        return steer_main(sys.argv[2:])

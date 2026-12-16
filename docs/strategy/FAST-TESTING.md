@@ -224,3 +224,98 @@ campaign sooner by raising M at the muster, validated against the M/D gate.
 4. Parallel instances (option 4), only after the above, since it multiplies whatever per-instance rate you have.
 
 Scripts used (scratch, not part of the tool): `C:\ct\w\ft\rate.py`, `batch.py`, `kinds.py`, `cscan*.py`.
+
+## Built 2026-12-16 (not yet run live)
+
+Status per lever. Nothing below has been run: the game was closed, no build, no test.
+
+### Built: scenario `speed` (option 1)
+- Key `speed` (1-20, default 4) in a scenario. `mod.expand_macros` rewrites each macro command that is exactly `speed 4` (P, F10 and
+  the L macro's last line) to `speed <v>`; F9 `speed 2` stays. Without the key the macros are identical. A bad value stops
+  `testbed on` (`check_fast_keys`). One place sets the speed, so the F10 re-press in `match.ps1` (every 60 s, idempotent) now
+  re-applies the scenario's speed too.
+- Real-time knobs: `lateMinutes` is defined as real minutes at x4. With another `speed`, `mod match` passes `-LateGame`
+  (`lateMinutes * 60 * 3.75` game s, 3.75 = measured early rate at x4) and `match.ps1` presses L when the live log reaches
+  that game time (cap: `lateMinutes * 4 / speed * 2` real min). `mod match N` is still N real minutes: it prints the expected
+  game minutes (`N * speed * 0.94`), so give half the minutes at speed 8. The F10 cadence (60 s real) and the 90 s late-boost
+  retry are real-time and unchanged: at x8 they cover twice the game time, which is harmless (idempotent). `check-*` poll
+  windows are real time too: their 10 minutes become about twice the game time at x8.
+- Live proof: `mod testbed on --scenario fast8` (a copy of `raze` with `"speed": 8`), `mod match 8`, then `rate.py` on the
+  archive. Pass: more than 5 game s per real s for the first 300 s; the first `bcamp state` row at about the same game minute as
+  an x4 archive (11.7); the L boost row (`bthreat` hegemony 25000+) near game 225 s; `mod log` HEALTH OK. If the rate stays near
+  3.8, the sim is the ceiling and speed alone buys nothing (then lean on `noRender3d`).
+
+### Built: `noRender3d` boot patch (option 2)
+- Key `noRender3d: true` adds boot patch `no-render3d` (`tools/boot.py` `_no_render3d`, listed by `mod.testbed_patch_ids`;
+  never in `install`). Decompiled `AppBase.render` (f@12334 hlboot, f@12333 hlbootdx, found by name): it calls
+  `this.s3d.render(e)` twice (debugging branch and try branch), then `this.s2d.render(e)`. Both `s3d` calls (ops 36 and 42 on
+  both boots) become `Null` on the scene register: same op count, no jump moves. The patch raises unless it finds exactly those two
+  calls on `this.s3d`, and the build re-parses and checks none remain. The UI render, the postFilter step and `hxd.App.mainLoop`'s
+  update are untouched. In-memory check on both backup boots: 2 calls found, 0 after.
+- Not safe to assume: `Scene.render` (f@1534) also runs `syncRec` (per-frame `sync` of every scene object), `camera.update` and the
+  render context start/done. They are skipped too. `Scene.syncOnly(et)` (f@1531) does the sync without drawing, but needs a Float
+  argument where the call has the engine, and an op insert shifts the jumps: left out as fragile. If game logic reads state that only
+  `sync` updates, a match with the key differs from one without. Check one match for each: same `lardah` seed, compare `mod log` HEALTH
+  (exceptions first), and the order of `bcamp` acts. The JIT's tolerance of the changed function is unverified until the first boot.
+- Also unverified: the postFilter target is never cleared, so the window may show stale or garbage world pixels under the UI.
+- Live proof: `mod match 8` on a `noRender3d` copy of `raze` at speed 4: game s per real s above the 3.75 early rate (the GPU
+  clocks in Task Manager should drop too), no `ERROR`/exception rows.
+
+### Savestate start (option 3): design only, not built
+Needs more than a modest change, so no code. What a build needs:
+1. A scenario key `saveAt` (game minutes, before the first `bcamp state` row at 11.7, so 8-10) and a macro `S` that runs `save`; the
+   key slots are full (`MACRO_KEYS`: O P K L F9 F10), so either reuse K or extend `MACRO_KEYS` and the `shortcutCommands` array length
+   (a prefs.sav format change: check `hxser` writes it back). Triggered by `match.ps1` the same way as L (`-SaveGame`).
+2. A second path, `mod match --from-save`: skip O and the 28 s load, start with the menu's Continue or a `reload` macro (console `reload` is
+   `Game.restart` with `PREFS.lastSave`; it needs a running game, so O is still needed once), then Space to unpause (TESTBED "Pause and
+   save/load"). Press order O, `reload`, P, Tab, F10 gains nothing over a fresh start (the load is 9 s vs 28 s): the gain is the 5 skipped real
+   minutes, so the save must be taken in game and kept in `save/`.
+3. Our rule state (`hcrush`, `bcamp` memory, goal files) lives in boot globals and is not in the save. With the save before the campaign it
+   is nearly empty, but `razecheck` and `mod log` must treat the new `gsess` token as a session start (the README log contract).
+The risk is the second use (A/B from one position), which is where it pays; build it after the speed and render levers show their rates.
+
+### Input without hijacking the keyboard and mouse (user, 2026-12-16)
+- Facts [D, hlboot decompiled by name]: the game reads keys only through its own event queue. `hxd.Key.isPressed/isDown` read the
+  `keyPressed` array that `hxd.Key.onEvent` fills from `EKeyDown`/`EKeyUp`; `hxd.Window.onEvent` turns window events into those, and
+  an `EFocusLost` clears all keys. No `GetAsyncKeyState`, DirectInput or raw input in Haxe. The macros are polled in `Game.adminKeys`
+  (O in `ui.menu.Menu.adminKeys` at the main menu) every frame as `hxd.Key.isPressed(79/80/75/76/120/121)`, each running
+  `ui.console.runCommand(line)` for the prefs `shortcutCommands` slot, then `console.hide()`. Tab (9) is a separate branch of
+  `Game.adminKeys` (`set_me` to the next player, camera refocus) and not a macro.
+- Which boot: both `hlboot.dat` (SDL window) and `hlbootdx.dat` (DirectX window) exist; `D4X.exe` is a launcher. `shadercache.dx` suggests the DirectX
+  boot, but this is not proved here. Check live (below). The Haxe side is identical, so what matters is the native layer (`directx.hdll` /
+  `sdl.hdll`, not decompilable here): both take `WM_KEYDOWN`/`WM_SYSKEYDOWN` from the window procedure, which a `PostMessage` to the window
+  handle reaches without focus. SDL needs a real scan code in lParam (the script sends one) and may drop key events while it holds no
+  keyboard focus [H]: that is the case the fallback and `--fg` cover.
+- Built: `match.ps1 -InputMode post` (default). `K.Post` sends `WM_KEYDOWN`/`WM_KEYUP` (F10: `WM_SYSKEYDOWN`/`WM_SYSKEYUP`, which is what a
+  keyboard sends) to `MainWindowHandle`, lParam = repeat 1 | scan << 16 (+ bits 30/31 on release). No `SetForegroundWindow`, no Alt tap,
+  no `keybd_event`; a minimized window is restored with `SW_SHOWNOACTIVATE`. The script never calls `mouse_event`/`SetCursorPos`: no mouse
+  input at all (checked by reading it). `-ProcId` selects the instance and `-GameDir` its `game.log`, so two games do not share a
+  window or a log. Delivery cannot be confirmed by the sender: 40 s after the first F10 the script checks that `game.log` is being
+  written; if not it warns and replays P/Tab/F10 with the old path. `mod match --fg` forces the old path. A missed `O` is not retried
+  (pressing O in a running match would start a new game).
+- Live proof (lead): `mod testbed on --scenario raze`, then `mod match 6` while typing in another window. Expect the log line
+  `pressed O (post)`, ..., `pressed F10 (post)` with no `WARN`, the game window never taking focus from the editor, `mod log` showing
+  game time advancing, and for a `speed 8` scenario the `speed` macro taking effect (game s per real s above x4). Also open Task
+  Manager > Details > `D4X.exe` > modules: `directx.hdll` loaded means the DirectX boot is the one in use. If the window ignores the
+  posted keys (WARN, then the fallback runs), the unfocused window drops input: report it and keep `--fg`.
+- Unknown [H]: whether the engine keeps running while the window is behind another or minimized (the earlier computer-use run only
+  shows that minimized + `keybd_event` lost the keys, not that the sim stopped). The first live run answers it with the rate.
+
+### Not built: an in-game autopilot (idea (a))
+What exists to build on: the macros are plain console lines, run by `ui.console.runCommand` from `Game.adminKeys` each frame, so a patch can run them
+without a key. The smallest hook is the start of `Game.adminKeys` (not the AI tick chain): when `state.time` passes a scenario-set time and a
+per-session flag is unset, loop `shortcutCommands[slot]` through `runCommand`. Reasons it is not built here: (1) the hook needs bytecode
+written and checked blind (no build, no test allowed in this task); (2) running `resAll`, `relationship` or `ai true` inside our AI tick chain,
+the other hook, mutates state mid-tick (diplomacy during an army loop) and was not judged safe; (3) Tab (`set_me`) and `O` (menu) are not
+macros: `O` needs `Menu.adminKeys` or a launch argument (`Const.flags.quickStart` exists, set in `Main` argument parsing: not read yet; Steam launch
+options are the user's, and starting `D4X.exe` directly broke the testbed boots before, progress-log 2026-10). With posted keys the hijack is gone
+anyway, and the keys only fire at start, on L and on the 60 s speed re-press. Why F10 is re-pressed: match 33 (2026-10-25) stayed at x1 after the L
+macro, which then had no `speed 4` line; every shipped L macro now ends with `speed 4`, so the re-press is a safety net for any other reset. To find
+what else resets the speed, decompile `State.set_gameSpeed` callers (not done).
+
+### Log trim (option 5): proposal only, nothing removed
+Rows in the 63-game-minute archive 20261216-1024 (107k rows): `uleave` 14.8k, `fpw` 14.2k, `micro` 10.5k, `fightb` 9.9k = 49.4k rows, 46%. Who reads them
+(grep of tools/): `uleave` only `inject.py` (emitter) and `test_order_trace.py`: the best candidate to gate. `fpw` and `fightb` are read by `aireport.py`
+only (reporting, not a verdict). `micro` is read by `microtrace`, `logdata`, `logfeedback`, `razecheck` tests: keep. Proposal: a scenario key
+`quietRows: ["uleave", "fpw", "fightb"]` that `inject.py` skips emitting, default empty, and a first measurement run (option 5's experiment) before building:
+the gain is unproven (0-10% [H]) and the rows feed `mod log --around` timelines. I did not touch `inject.py`.
