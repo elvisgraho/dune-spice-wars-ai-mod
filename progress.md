@@ -12,7 +12,9 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   step 4 double command and the step 5 Resupply churn. [Evidence](validation/lardah-capture.json).
 - Step 4 (mission ownership) is enforced in source behind `OWNER_TIE`. A capture owns its members, and a tie
   keeps the owner. Safety exits (retreat, dying heal, extraction) release the member explicitly with `ownrel`.
-  Probes pass on both boots. Not yet verified in a live match. The muster also no longer renews a member that sits
+  Probes pass on both boots. Live 2026-12-16 (wormtest 6 min, check-lardah): all 37 `ownrel` releases had
+  designed reasons (30 reassign, 7 order after the claim lapsed) and no vanilla command reached a member while
+  owned; no 65/65 tie arose, so the tie path is still unobserved live. The muster also no longer renews a member that sits
   in a live Resupply order away from our capture (`MU_REFILL_KEEP`, `stay` why refill). In the 16:30 `wormtest`
   match the Smugglers muster and `rsguard` walked 9 armies back and forth at Hay-ur, 63 stops in 206 s. The 18:16
   rerun had 8 Smugglers `rsguard` stops. Its Harkonnen and Fremen stops (26, 12) came from `rsguard` judging a new
@@ -205,8 +207,9 @@ trigger a case before changing it; the historical pass criteria are in the archi
 
 ## Next work
 
-- [ ] [AI redesign](docs/AI-REDESIGN.md) step 4. Review the capture comparison in a live match, cover remaining
-  competing writers and verify handover before enabling owner enforcement. Coordinated escapes and live goal
+- [ ] [AI redesign](docs/AI-REDESIGN.md) step 4. Releases verified live 2026-12-16 (Status). Open: a match where
+  a vanilla Defense or Patrol pick ties an owned member (claimx held == ask) to see the tie kept, and the remaining
+  competing writers (vanilla order-phase commands are untraced). Coordinated escapes and live goal
   steering remain pending.
 - [ ] Goal transport, the rest of the live check (TESTBED "Goal transport"; set, replace, clear, `duplicate`,
   `expires`, an oversized file and the write-to-ack delay passed on 2026-12-15): pause (no polls); save/load (a new
@@ -224,7 +227,8 @@ trigger a case before changing it; the historical pass criteria are in the archi
   pickers as one scan (the field picker's double walk merged); the raze loop as classify-then-dispatch; micro.py one
   wrapper per site; `build_retreat` (heal/retreat.py) as stage emitters; strike / route / opsbrain cleanups; then per-go
   records for the campaign state.
-- [ ] Read `trap` rows after every match (`grep "e : trap" game.log`): each is a rule pass aborted by an exception. The 01:07 `wormtest` match (6 min, after the as_a fixes) had none.
+- [ ] Read `trap` rows after every match (`grep "e : trap" game.log`): each is a rule pass aborted by an
+  exception. The 01:07 `wormtest` match (6 min, after the as_a fixes) had none.
 - [ ] Activate task-board ranking for raids/sieges after a shadow comparison match
   ([ARCHITECTURE-PLAN.md](docs/ARCHITECTURE-PLAN.md), `BOARD_LIVE = ('raid', 'siege')`). Task values are already built.
 - [ ] Operation reactions and DLC coverage ([docs/OPERATIONS-IMPL.md](docs/OPERATIONS-IMPL.md)); verify remaining
@@ -237,7 +241,8 @@ trigger a case before changing it; the historical pass criteria are in the archi
 ## Ruled-out approaches and constraints
 
 - Launch patched games through Steam. Direct `D4X.exe` runs can report JIT failures even for working builds.
-- Keep every emitted function's register frame under `bcheck.FRAME_BUDGET` (128 KB): the inline trap handlers grew one to 528 KB and the game quit at the first AI frame. `bcheck` and `test_frames` enforce it.
+- Keep every emitted function's register frame under `bcheck.FRAME_BUDGET` (128 KB): the inline trap handlers grew
+  one to 528 KB and the game quit at the first AI frame. `bcheck` and `test_frames` enforce it.
 - Use `AIEntityGroup` for ArmyFight and live order scans instead of `Unit.aiOrder`. Read contest state from the
   structure's siege component. Smuggler HQs in hostile zones do not count as home.
 - Temporary armies leaving lost fights are deliberate vanilla behavior and remain unchanged by user choice.
