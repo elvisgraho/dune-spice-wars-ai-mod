@@ -1,10 +1,10 @@
 """Fight-retreat eligibility and terrain, supply and mission balance adjustments."""
 from rules.common import *  # noqa: F401,F403
+from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T
 from rules.rotate import rotate_block
 
-MISSION_BC_T = 20  # s: an army the base-kill campaign claimed this recently is on a mission
 
 
 def _wave_near(fb, b, cx, wx, wy, wave, dist):
@@ -48,7 +48,7 @@ def _wave_near(fb, b, cx, wx, wy, wave, dist):
 
 
 def _wave_hold(fb, b, cx, helpers, bal, zforce):
-    """Switch DR_RETREAT_HOLD, after the balance is final (terrain, supply, bkbal, bkdr): a fight with a wave army of
+    """Wave hold, after the balance is final (terrain, supply, bkbal, bkdr): a fight with a wave army of
     the current go within BC_DR_AT of B (`_wave_near`), while our direct raze runs (RAZE_ACT within BK_DR_LIVE s), whose
     balance is in [DR_RETREAT_ADJ, RETREAT] is held: balance RETREAT + 0.01, so neither vanilla nor our latch retreats
     it. Not over a deliberate 0 (`zforce`). Logs `stay` (f, why wraze, adj%, dB) once per warzone per 5 s."""
@@ -79,20 +79,21 @@ def _wave_hold(fb, b, cx, helpers, bal, zforce):
 def build_mission(cx):
     """aimod_mission(fac, a) -> a is a unit of one of fac's Military orders (siege, hunt, raid: AIOrderType Military only, a Defense is no
     mission here), or an army
-    the base-kill campaign claimed within MISSION_BC_T (rules/bkill.py `bcmc`: marching to the strike point has no
-    order; the low-supply recall pulled such armies home, `recall` x 11 next to Arrakeen). Army.aiOrder is unreliable
+    the base-kill campaign owns (common._campaign_owned, CLAIM_TTL: marching to the strike point has no
+    order; the low-supply recall pulled such armies home, `recall` x 11 next to Arrakeen) while its supply share is
+    at least DR_HOLD_SUP (the short loop's floor): a starving owned army is judged by its orders like any other, so it no longer
+    blocks the "all short and none on a mission" recall. Army.aiOrder is unreliable
     (null on many AI besiegers and on our hunts), so the order list is scanned."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army')], cx.t('bool'))
     b = B(fb)
     res = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=False)
     guard = fb.try_()
-    mbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CLAIMED), fb.dyn(1))
-    fb.op('JNull', reg=mbv, offset='nobc')
-    mbq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=mbq, src=mbv)
-    fb.op('Sub', dst=mbq, a=b.field(_state(fb, b, cx), 'time'), b=mbq)
-    fb.op('JSGt', a=mbq, b=b.const('f64', MISSION_BC_T), offset='nobc')
+    _campaign_owned(fb, b, cx, 1, b.field(_state(fb, b, cx), 'time'), 'bcown', 'nobc')
+    fb.label('bcown')
+    sq = _supply_share(fb, b, cx, 1, 'bcyes')  # no supply tracked: owned counts
+    fb.op('JSLt', a=sq, b=_ratio(fb, b, DR_HOLD_SUP), offset='nobc')  # starving (the short loop's floor): judged by its orders
+    fb.label('bcyes')
     fb.op('Bool', dst=res, value=True)
     fb.op('JAlways', offset='end')
     fb.label('nobc')
@@ -264,6 +265,16 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('JSGt', a=dx, b=r2, offset='sfl')
     fb.op('Call1', dst=p, fun=pw, arg0=a)
     fb.op('Add', dst=tot, a=tot, b=p)
+    # a base-campaign army is the campaign's until its go ends (common._campaign_owned): not short here, so neither the
+    # supply penalty nor the recall pulls it off the ring at full supply (Harkonnen 22908, match 152618). Dying (< LIFE_CRIT)
+    # or starving (supply share < DR_HOLD_SUP, raze.py's BC_DR_SUP floor) it is judged like any other army
+    _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'sfown', 'sfco')
+    fb.label('sfown')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='sfco')
+    sfq = _supply_share(fb, b, cx, a, 'sfl')
+    fb.op('JSLt', a=sfq, b=_ratio(fb, b, DR_HOLD_SUP), offset='sfco')
+    fb.op('JAlways', offset='sfl')
+    fb.label('sfco')
     fb.op('Call2', dst=ok, fun=short, arg0=1, arg1=a)
     fb.op('JFalse', cond=ok, offset='sfl')
     # stranded: can't pay the walk home anyway -> not counted as short
@@ -909,10 +920,8 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
                                          ('D', dzd)])
     fb.label('dz_end')
     fb.end_try(g4)
-    if DR_RETREAT_HOLD:
-        _wave_hold(fb, b, cx, helpers, bal, zforce)
-    if BC_ROTATE:
-        rotate_block(fb, b, cx, helpers, bal, zforce)
+    _wave_hold(fb, b, cx, helpers, bal, zforce)
+    rotate_block(fb, b, cx, helpers, bal, zforce)
     # vanilla's own retreat (the balance we return is <= RETREAT) is held RETREAT_LATCH_T s like ours (map `rlatch`):
     # a balance hovering at the bar flipped armies Attack / Flee every 0.5 s (user 2026-10-25, match 74: Fremen's
     # armies ran around clicking; F_Hero_1 flipped 43 times in 160 s, F_Sneak 28). Not over a deliberate 0 (already
@@ -945,5 +954,5 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     if len(sites) != 2:
         raise ValueError(f'retreat: expected 2 getWarzonePowerBalance calls in unitMicroManagement, found {len(sites)}')
     for op in sites:
-        op.df['fun'].value = w
+        gate_site(cx, op, w, new_ids, 1, ())  # rules/vgate.py
     return {'retreat-terrain': len(sites)}

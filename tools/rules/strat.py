@@ -30,12 +30,101 @@ dropped press (why done | gone | truce | slow | weak; + hn = raiders at it, the 
 pr = our occupation progress, rem = its remaining s, -1 when not occupying). Fails safe: in a trap."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 from rules.intel import _rec_get, _rec_of, _seen_map
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
 
 
 PRESS_FC_T = 60  # s: the press keep's forecast window before our occupation of it runs
+
+
+def _press_reach(fb, b, cx, fac, ve, prr):
+    """prr = how far from village ve a spare army may stand and still count for the press: PRESS_R, BK_PRESS_R for
+    the base-kill leader's village. The pick, the keep and raid's launch use this one reach."""
+    u = _uid('prr')
+    fb.op('Mov', dst=prr, src=b.const('f64', PRESS_R))
+    bkt = _bk_target(fb, b, cx, fac, u + 'nb')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=bkt, offset=u + 'nb')
+    fb.op('Mov', dst=prr, src=b.const('f64', BK_PRESS_R))
+    fb.label(u + 'nb')
+
+
+def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip):
+    """Jump to `skip` unless army y is one a siege launch on village ve can take: not fighting, raidable (no order of
+    another kind) and within the supply budget of the walk (aimod_raidsup; sd = our land's distance to ve). One test
+    for the press pick, the keep (`_press_force`) and raid's count and selection (rules/raid.py)."""
+    u = _uid('lrd')
+    ok = fb.reg(cx.t('bool'))
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset=skip)
+    fb.op('Call2', dst=ok, fun=raidable, arg0=y, arg1=orders)
+    fb.op('JFalse', cond=ok, offset=skip)
+    rdo = fb.reg(cx.t('bool'))  # an owned village: a worm ride may carry the army there (ride.py `npil`)
+    fb.op('Bool', dst=rdo, value=False)
+    fb.op('JNull', reg=b.call('ent.Entity.get_owner', ve), offset=u + 'n')
+    fb.op('Bool', dst=rdo, value=True)
+    fb.label(u + 'n')
+    tdy = fb.reg(cx.t('f64'))  # the walk's supply distance: deep desert at its real drain (rules/travel.py)
+    fb.op('Call2', dst=tdy, fun=helpers['trip'], arg0=y, arg1=ve)
+    fb.op('CallN', dst=ok, fun=helpers['raidsup'], args=[y, tdy, sd, rdo])
+    fb.op('JFalse', cond=ok, offset=skip)
+
+
+def _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip):
+    """The press's test for a spare army (pick and keep): the launch's (`_launch_ready`)."""
+    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip)
+
+
+def _press_why(fb, b, cx, fac, why):
+    """Raid's verdict on the pressed village this pass, map `prw` faction -> String, read by the press's drop row
+    (`rw`): gap | def | dfn | gauge | await (faction gates before any candidate), annex (vanilla's siege takes it),
+    nolist (not in vanilla's Pillage list) | pre (listed, then filtered: besieged, left < RAID_RETRY ago, our HQ),
+    far (no army of ours within the press reach), ready | weak | home (candidate refused), late (passed the candidate
+    tests: the raid refuse row on that target says why) | start (raid launched it)."""
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'prw'), fb.dyn(fac), fb.dyn(fb.string(why)))
+
+
+def _press_force(fb, b, cx, helpers, fac, ve, orders, my_armies, mlen, raidable, land):
+    """Array of the armies the press keep counts for us at village ve, in full wherever they stand (the forecast's
+    `units` path): the armies of our Military orders on ve, plus the spare armies the selection counted (raidable, not
+    fighting, within PRESS_R, BK_PRESS_R for the base-kill leader's village). One definition for the pick and the
+    keep: the null-units forecast drops an army on a Military mission farther than RALLY_HERE and one whose walk
+    exceeds PRESS_FC_T, so a freshly assigned or still-walking press force read 0 and the press was dropped `weak` 9-10 s
+    after it began (170 drops in 5 matches 2026-12-16; Fremen's Sha-dud, archive 141526 g950-960, 10 armies 338 out)."""
+    u = _uid('pfo')
+    arr = _new_array(fb, b, cx)
+    i, idx, j = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=i, src=b.field(orders, 'length'))
+    b.loop_head(u + 'o')
+    fb.op('JSLte', a=i, b=b.const('i32', 0), offset=u + 'od')
+    fb.op('Sub', dst=i, a=i, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, i), 'logic.ai.AIOrder', u + 'o')
+    fb.op('EnumIndex', dst=idx, value=b.field(o, 'type'))
+    fb.op('JNotEq', a=idx, b=b.const('i32', MILITARY), offset=u + 'o')
+    ott = b.field(o, 'targetType')
+    fb.op('JNull', reg=ott, offset=u + 'o')
+    fb.op('EnumIndex', dst=idx, value=ott)
+    fb.op('JNotEq', a=idx, b=b.const('i32', T_STRUCT), offset=u + 'o')
+    fb.op('JNotEq', a=b.call('logic.ai.AIOrder.getTarget', o), b=ve, offset=u + 'o')
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset=u + 'o')
+    a = _army_loop(fb, b, ou, b.field(ou, 'length'), j, u + 'u', u + 'o')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'u')
+    b.call('hl.types.ArrayObj.push', arr, fb.dyn(a))
+    fb.op('JAlways', offset=u + 'u')
+    fb.label(u + 'od')
+    prr = fb.reg(cx.t('f64'))
+    _press_reach(fb, b, cx, fac, ve, prr)
+    sd = fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=sd, fun=land, arg0=fac, arg1=ve)
+    y = _army_loop(fb, b, my_armies, mlen, j, u + 'a', u + 'ad')
+    fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset=u + 'a')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, ve), b=prr, offset=u + 'a')
+    _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, u + 'a')
+    b.call('hl.types.ArrayObj.push', arr, fb.dyn(y))
+    fb.op('JAlways', offset=u + 'a')
+    fb.label(u + 'ad')
+    return arr
 
 def build_fpow(cx, pw):
     """aimod_fpow(f, obs) -> power of faction f's combat armies (no militia, harvesters, transported, dead) as obs
@@ -107,7 +196,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     sfail, spost, stgt = (_global_map(fb, b, cx, n) for n in ('sfail', 'spost', 'stgt'))
 
     zi, zero, big, one = b.const('i32', 0), b.const('f64', 0), b.const('f64', 1 << 30), b.const('i32', 1)
-    local, press_r, front_r = b.const('f64', LOCAL), b.const('f64', PRESS_R), b.const('f64', FRONT_R)
+    local, front_r = b.const('f64', LOCAL), b.const('f64', FRONT_R)
     enter, own_t = _ratio(fb, b, ENTER), _ratio(fb, b, OWN_T)
     press, keep = _ratio(fb, b, PRESS), _ratio(fb, b, PRESS_KEEP)
     t_false, t_true = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
@@ -119,7 +208,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     S, T, need, p, q, r, h, m, tf, d, dm, et, age = (fb.reg(cx.t('f64')) for _ in range(13))
     hold, reach = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     ok, annex = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    ve, tgt, ye = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    ve, tgt = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     pv = fb.reg(cx.t('ent.Structure'))
     pf = fb.reg(cx.t('ent.Faction'))
     why = fb.reg(cx.t('String'))
@@ -149,7 +238,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
         fb.op('Add', dst=dst, a=dst, b=q)
 
     def clear_press():
-        for mp in (spv, spf, spa, spt):
+        for mp in (spv, spf, spa, spt, _global_map(fb, b, cx, 'prw')):
             b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
 
     # ---- picture: spare power (free for an offensive, minus the home need) and our total
@@ -294,7 +383,8 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=kt, src=b.const('f64', REACT_R // CONTEST_SPD))
     fb.label('kfull')
     kfc = fb.reg(cx.t('f64'))
-    fb.op('CallN', dst=kfc, fun=helpers['forecast'], args=[fac, ve, kt, t_true, no_arr])
+    kfu = _press_force(fb, b, cx, helpers, fac, ve, orders, my_armies, mlen, raidable, land)
+    fb.op('CallN', dst=kfc, fun=helpers['forecast'], args=[fac, ve, kt, t_true, kfu])
     _fc_sides(fb, b, cx, fac, reach, hold, 'pressing')
     fb.op('Call3', dst=hn, fun=neutral, arg0=fac, arg1=ve, arg2=local)
     fb.op('Add', dst=hold, a=hold, b=hn)
@@ -326,10 +416,17 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.label('codone')
     b.call('haxe.ds.ObjectMap.set', sfail, fb.dyn(ve), fb.dyn(t))
     fb.label('drop_quiet')
+    # raid's last verdict on the pressed village (`prw`, rules/raid.py): why it never became an order
+    rw = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=rw, src=fb.string('-'))
+    rwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'prw'), fb.dyn(fac))
+    fb.op('JNull', reg=rwv, offset='rwnone')
+    fb.op('Mov', dst=rw, src=b.cast(rwv, 'String'))
+    fb.label('rwnone')
     clear_press()
     _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('act', 'drop'), ('why', why), ('tgt', ve),
                                           ('age', age), ('hold', hold), ('reach', reach), ('hn', hn), ('pr%', kpr),
-                                          ('rem', krem)])
+                                          ('rem', krem), ('rw', rw)])
     fb.op('Null', dst=tgt)
     fb.op('Mov', dst=hold, src=zero)
     fb.op('Mov', dst=reach, src=zero)
@@ -415,17 +512,14 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     cover_at(m, ve, True, atk=True)
     fb.op('Mov', dst=dm, src=big)
     prr = fb.reg(cx.t('f64'))  # reach: PRESS_R, BK_PRESS_R for the leader's villages
-    fb.op('Mov', dst=prr, src=press_r)
-    fb.op('JFalse', cond=bkp, offset='prr_d')
-    fb.op('Mov', dst=prr, src=b.const('f64', BK_PRESS_R))
-    fb.label('prr_d')
+    _press_reach(fb, b, cx, fac, ve, prr)
+    psd = fb.reg(cx.t('f64'))  # our land's distance to it: the launch's supply budget
+    fb.op('Call2', dst=psd, fun=land, arg0=fac, arg1=ve)
     y = _army_loop(fb, b, my_armies, mlen, j, 'rc', 'rcdone')
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='rc')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', y, ve))
     fb.op('JSGt', a=d, b=prr, offset='rc')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='rc')
-    fb.op('Call2', dst=ok, fun=raidable, arg0=y, arg1=orders)
-    fb.op('JFalse', cond=ok, offset='rc')
+    _army_ready(fb, b, cx, helpers, y, ve, psd, orders, raidable, 'rc')
     fb.op('Call1', dst=p, fun=pw, arg0=y)
     fb.op('Add', dst=m, a=m, b=p)
     fb.op('JSGte', a=d, b=dm, offset='rc')
@@ -740,7 +834,7 @@ def strat_levers(cx, new_ids):
     w = fb.build()
     new_ids.add(w)
     report['press-target'] = _redirect(cx, 'logic.ai.Diplomacy.getTargetStatus',
-                                       ['logic.ai.$AIMilitary.getSiegeableVillages'], w)
+                                       ['logic.ai.$AIMilitary.getSiegeableVillages'], w, new_ids, 0, ('@ai',))
     # supply range of siege targets: vanilla lists villages within maxSupplyDistZones of our territory, 1 zone in
     # practice (+1 per AI_SupplyEstimation_MaxDistance_BonusesCount 3 / 5 / 15 reached by Recycling Vats + Spectral
     # Imaging, at most 2). A faction whose Annex cost doesn't grow with distance (attribute 952
@@ -899,7 +993,7 @@ def strat_levers(cx, new_ids):
     w = fb.build()
     new_ids.add(w)
     report['far-annex'] = _redirect(cx, 'logic.ai.AIMilitary.isInSupplyRange',
-                                    ['logic.ai.$AIMilitary.getSiegeableVillages'], w)
+                                    ['logic.ai.$AIMilitary.getSiegeableVillages'], w, new_ids, 0, ('@ai',))
     # Annex scan marker: vanilla's getSiegeableVillages(out, k, faction, args) calls with k "Annex" (target choice in
     # tryAction / forceAction, the gauge's target test in increaseGauges, peaceful annex) set map `ascan`
     # faction -> now around the call, read by the supply-range wrapper above
@@ -941,7 +1035,7 @@ def strat_levers(cx, new_ids):
         if (want and len(sites) != want) or not sites:
             raise ValueError(f'annex-reach: expected {want} getSiegeableVillages calls in {caller}, found {len(sites)}')
         for op in sites:
-            op.df['fun'].value = w
+            gate_site(cx, op, w, new_ids, 2, ())  # rules/vgate.py
         nr += len(sites)
     report['annex-reach'] = nr
     # aggressiveness gate (tryAnnexation only)
@@ -965,5 +1059,5 @@ def strat_levers(cx, new_ids):
     w = fb.build()
     new_ids.add(w)
     report['press-aggr'] = _redirect(cx, 'logic.ai.AIMilitary.get_aggressiveness',
-                                     ['logic.ai.AIMilitary.tryAnnexation'], w)
+                                     ['logic.ai.AIMilitary.tryAnnexation'], w, new_ids, 0, ('controller', 'owner'))
     return report

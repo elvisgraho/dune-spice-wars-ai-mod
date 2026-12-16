@@ -8,6 +8,7 @@ ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition
 to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not every 0.5 s tick); otherwise the call it had (the ai-log `dact` tracer
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
@@ -35,7 +36,7 @@ def fix_micro_inputs(cx, helpers, new_ids):
     _attack_resend(cx, helpers, new_ids, sites[0])  # AIUnits.hx:1081 Attack
     _flee_move(cx, helpers, new_ids, sites[2])  # AIUnits.hx:1114 Flee
     for i, s_ in enumerate(sites):  # all three (Reposition included), around what they call now
-        _our_hold(cx, helpers, new_ids, s_, strike_hold=STRIKE_REPOS_HOLD and i == 1)
+        _our_hold(cx, helpers, new_ids, s_, strike_hold=i == 1)
     return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3}
 
 
@@ -115,7 +116,7 @@ def _flee_move(cx, helpers, new_ids, flee):
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    flee.df['fun'].value = w
+    gate_site(cx, flee, w, new_ids, 0, ('@owner',))  # rules/vgate.py
 
 
 def _attack_resend(cx, helpers, new_ids, site):
@@ -293,19 +294,21 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    site.df['fun'].value = w
+    gate_site(cx, site, w, new_ids, 0, ('@owner',))  # rules/vgate.py
 
 
 def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
     """our-hold: one of our rules moved this army (commands._move_to stamps map `ourmv` army -> time) within OUR_HOLD_T s:
     the micro command at this site is skipped (docs/INPUT-SPAM-TODO.md 6: worm flee, spos, dstep, leash, rsguard and
     the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). With
-    MICRO_WORM_HOLD, also while a worm flee holds it (aimod_wormonly: WORM_HOLD s at most, a worm within WORM_NEAR).
+    Also while a worm flee holds it (aimod_wormonly: WORM_HOLD s at most, a worm within WORM_NEAR).
     In a zone the worm can't strike, only a command whose target lies in one it can (aimod_wormnear, worm_dest_open).
     Wraps the site's current callee (it chains with flee-move / attack-resend). Logs `ohold` (f, a, n: both holds)
     per army per FSKIP_T s; a command let through within WORM_HOLD s of a worm flee logs `wfree` (rules/worm.py).
-    strike_hold (STRIKE_REPOS_HOLD, the Reposition site): also while the army's strike is fresh (map `strk` refreshed within
-    2 x STRIKE_T, as aimod_striking; rules/strike.py): strike's ArmyFight and this Move alternated every ~0.5 s."""
+    strike_hold (the Reposition site): also while the army's strike is fresh (map `strk` refreshed within
+    2 x STRIKE_T, as aimod_striking; rules/strike.py): strike's ArmyFight and this Move alternated every ~0.5 s; and
+    while the base-kill campaign owns the army (common._campaign_owned: a ring / raze army is not repositioned by
+    vanilla micro until its go ends)."""
     da = cx.fn('ent.Entity.doAction')
     orig = site.df['fun'].value
     ft = cx.code.types[da.type.value].definition
@@ -318,14 +321,14 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
     fb.op('Bool', dst=skip, value=False)
     g = fb.try_()
     fb.op('JNull', reg=0, offset='chk_d')
-    if MICRO_WORM_HOLD:  # on a worm flee's rock: an Attack walked Harkonnen 1952 back onto the sand 4 s after each flee
-        wh = fb.reg(cx.t('bool'))
-        fb.op('Call1', dst=wh, fun=helpers['wormonly'], arg0=0)
-        fb.op('JTrue', cond=wh, offset='held')
-        fb.op('Call1', dst=wh, fun=helpers['wormnear'], arg0=0)  # waiting in a protected zone: no walk back out
-        fb.op('JFalse', cond=wh, offset='wnd')
-        worm_dest_open(fb, b, cx, 2, 'held')
-        fb.label('wnd')
+    # on a worm flee's rock: an Attack walked Harkonnen 1952 back onto the sand 4 s after each flee
+    wh = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=wh, fun=helpers['wormonly'], arg0=0)
+    fb.op('JTrue', cond=wh, offset='held')
+    fb.op('Call1', dst=wh, fun=helpers['wormnear'], arg0=0)  # waiting in a protected zone: no walk back out
+    fb.op('JFalse', cond=wh, offset='wnd')
+    worm_dest_open(fb, b, cx, 2, 'held')
+    fb.label('wnd')
     if strike_hold:
         sk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(0))
         fb.op('JNull', reg=sk, offset='sh_no')
@@ -335,14 +338,15 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
         fb.op('JSGt', a=sq, b=b.const('f64', 2 * STRIKE_T), offset='sh_no')
         fb.op('JAlways', offset='held')
         fb.label('sh_no')
+        _campaign_owned(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), 'held', 'co_no')
+        fb.label('co_no')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(0))
     fb.op('JNull', reg=mv, offset='chk_d')
     q = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=q, src=mv)
     fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
     fb.op('JSGte', a=q, b=b.const('f64', OUR_HOLD_T), offset='chk_d')
-    if MICRO_WORM_HOLD or strike_hold:
-        fb.label('held')
+    fb.label('held')
     fb.op('Bool', dst=skip, value=True)
     on = _global_map(fb, b, cx, 'ohn')
     cnv = b.call('haxe.ds.ObjectMap.get', on, fb.dyn(0))
@@ -358,10 +362,10 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
                                           ('n', fb.dyn(cn))])
     b.call('haxe.ds.ObjectMap.remove', on, fb.dyn(0))
     fb.label('chk_d')
-    if MICRO_WORM_HOLD:  # let through within WORM_HOLD s of a worm flee: say which wormonly test failed
-        fb.op('JTrue', cond=skip, offset='wfd')
-        worm_free_log(fb, b, cx, helpers, 0)
-        fb.label('wfd')
+    # let through within WORM_HOLD s of a worm flee: say which wormonly test failed
+    fb.op('JTrue', cond=skip, offset='wfd')
+    worm_free_log(fb, b, cx, helpers, 0)
+    fb.label('wfd')
     fb.end_try(g)
     fb.op('JTrue', cond=skip, offset='ret')
     fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
@@ -369,4 +373,4 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    site.df['fun'].value = w
+    gate_site(cx, site, w, new_ids, 0, ('@owner',))  # rules/vgate.py

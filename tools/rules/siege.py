@@ -1,10 +1,20 @@
 """Vanilla siege and order inputs: turret/third-party-aware power reports, bunker target score, siege launch gate
 (defend / bunker / annex-spacing), discovery gate, busy-siege null fix."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 from rules.intel import _seen_map, _rec_get, _rec_of
 
 
 
+SIEGE_ANNEX_S = 180       # s: an enemy Annex / Liberate / Raze takes 6 days (GENERAL.md siege table); the owner's armies come and its
+                          # units in the circle pause progress. A Liberate of an Atreides village takes SIEGE_ATR_LIB x longer
+                          # (Atreides.md); Smugglers' Stakkanov councillor doubles it for a village with no Smugglers neighbour, which
+                          # we cannot see (the owner's councillor is hidden), so that case is not counted
+SIEGE_PILLAGE_S = 60      # s: a Pillage takes 2 days
+SIEGE_ATR_LIB = 1.1
+SIEGE_WALK_S = 100        # s: the walk to the village: match 152618's enemy Annex / Liberate took 261-351 s from order to success, 81-171 s
+                          # over the 180 s action (aimod_forecast's armies arrive within the window, so the window is walk + action)
+SIEGE_FC_ENTER = 1.2      # launch bar on the forecast ratio (RAID_FC_ENTER: bolder than ENTER; ours is every army that can be there)
 OWNER_F = (1, 0.5, 0.25, 0.1, 0, 0)   # an owner's army by zones away (data AI_PowerScore_EnemyAdditionalArmy_Factor
 # 1 / .75 / .5 / .25 / .1 / 0: user, an army zones away gets seen coming and the capture retreats if it returns; Fremen
 # never started on Zayur with Harkonnen's stack 360 away, match 2026-10-04 21:4x); main bases keep vanilla's table
@@ -255,7 +265,7 @@ def build_turret_stats(cx, cover, silence, threat_stats, new_ids, pw):
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    report['turret:getEnemyCombatStats'] = _redirect(cx, 'logic.ai.AIUnits.getEnemyCombatStats', callers, w)
+    report['turret:getEnemyCombatStats'] = _redirect(cx, 'logic.ai.AIUnits.getEnemyCombatStats', callers, w, new_ids, 0, ('controller', 'owner'))
     # our side
     orig = cx.fn('$HCombatStats.structureCombatStats')
     fb = FB(cx, [cx.t('ent.Structure')], arr_t, fun_type=orig.type.value)
@@ -283,7 +293,7 @@ def build_turret_stats(cx, cover, silence, threat_stats, new_ids, pw):
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    report['turret:allyStructure'] = _redirect(cx, '$HCombatStats.structureCombatStats', callers, w)
+    report['turret:allyStructure'] = _redirect(cx, '$HCombatStats.structureCombatStats', callers, w, new_ids, 0, ('@owner',))
     return report
 
 
@@ -403,7 +413,7 @@ def build_ddclean(cx, strict=False, threat=None):
     return fb.build()
 
 
-def build_spacing(cx, helpers, defend, land, home, homeown):
+def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     """Wrapper for the single tryAction -> tryArmyAction(k, s, data) call (every vanilla siege launch: Annex,
     Pillage, Raze, ...), strategic order of checks:
     1. defend: one of our structures is besieged (aimod_defend) -> no new offensive: refuse (log `space`, why defend,
@@ -534,8 +544,53 @@ def build_spacing(cx, helpers, defend, land, home, homeown):
     fb.op('Bool', dst=decay, value=True)
     fb.op('JAlways', offset='done')
 
-    # 2. bunker: Annex only
+    # 1d. battle forecast at a village an at-war faction owns (every kind: Annex / Liberate / Raze / Pillage of an enemy
+    # village): ours = all our armies that can be there in time (rules/forecast.py), vs the owner's armies, turrets and
+    # militia over the walk + the siege (SIEGE_WALK_S + SIEGE_ANNEX_S / SIEGE_PILLAGE_S). A main base is not judged here: the
+    # base kill has its own gates (rules/bkill.py, bkcamp). The leader's villages are already relaxed inside the forecast
+    # (O1: partner credit PARTNER_W, split leader side BK_SPLIT) and BK_PRESS (1.2) = SIEGE_FC_ENTER, so there is no second bar.
+    # Vanilla launched on its own power score: 8 of 22 enemy-village fights in 152618 began under 1.0 and 10 of 42 orders never
+    # got to fight. Below SIEGE_FC_ENTER: refuse (`sfc` row, why fc); the gauge decays and re-asks later like `exposed`
     fb.label('bunker2')
+    fcow = b.call('ent.Entity.get_owner', 2)
+    fb.op('JNull', reg=fcow, offset='fc_skip')  # neutral: not an enemy village
+    fb.op('JEq', a=fcow, b=fac, offset='fc_skip')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', 2), offset='fc_skip')
+    fb.op('Mov', dst=s_e, src=2)
+    fct = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fct, src=b.const('f64', SIEGE_WALK_S + SIEGE_ANNEX_S))
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Pillage'))), b=zi, offset='fc_nopil')
+    fb.op('Mov', dst=fct, src=b.const('f64', SIEGE_WALK_S + SIEGE_PILLAGE_S))
+    fb.op('JAlways', offset='fc_t')
+    fb.label('fc_nopil')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Liberate'))), b=zi, offset='fc_t')
+    fck = b.cast(fb.get(fcow, 'kind'), 'String')
+    fb.op('JNull', reg=fck, offset='fc_t')
+    fb.op('JNotEq', a=b.call('String.__compare', fck, fb.dyn(fb.string('Atreides'))), b=zi, offset='fc_t')
+    fb.op('Mov', dst=fct, src=_ratio(fb, b, SIEGE_WALK_S + SIEGE_ANNEX_S * SIEGE_ATR_LIB))
+    fb.label('fc_t')
+    fcn, fcr = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('f64'))
+    fb.op('Null', dst=fcn)
+    fct_true = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fct_true, value=True)
+    fb.op('CallN', dst=fcr, fun=helpers['forecast'], args=[fac, s_e, fct, fct_true, fcn])
+    fco, fcth = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _fc_sides(fb, b, cx, fac, fco, fcth, 'fc_skip')
+    guard_f = fb.try_()
+    _throttle(fb, b, cx, 'sfcx', fac, 10, 'fc_nolog')
+    _log_ev(fb, b, cx, helpers, 'sfc', [('f', fb.get(fac, 'kind')), ('k', 1), ('tgt', s_e), ('fc%', fcr), ('ours', fco),
+                                        ('theirs', fcth)])
+    fb.label('fc_nolog')
+    fb.end_try(guard_f)
+    fb.op('JSGte', a=fcr, b=_ratio(fb, b, SIEGE_FC_ENTER), offset='fc_skip')
+    fb.op('Mov', dst=near, src=s_e)
+    fb.op('Mov', dst=why, src=fb.string('fc'))
+    fb.op('Bool', dst=blocked, value=True)
+    fb.op('Bool', dst=decay, value=True)
+    fb.op('JAlways', offset='done')
+    fb.label('fc_skip')
+
+    # 2. bunker: Annex only
     cmp = b.call('String.__compare', 1, fb.dyn(fb.string('Annex')))
     fb.op('JNotEq', a=cmp, b=zi, offset='spacing')
     # 1c. Fremen opening scout hold (rules/fopen.py): no first Annex before a ring village or FOPEN_N choices are known
@@ -1055,7 +1110,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown):
     sites = [op for op in caller.ops if op.df.get('fun') is not None and op.df['fun'].value == orig.findex.value]
     if len(sites) != 1:
         raise ValueError(f'annex-spacing: expected 1 tryArmyAction call in tryAction, found {len(sites)}')
-    sites[0].df['fun'].value = w
+    gate_site(cx, sites[0], w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     return w
 
 
@@ -1145,7 +1200,7 @@ def build_wind_fallback(cx, helpers, new_ids):
             continue
         for op in f.ops:
             if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == oid:
-                op.df['fun'].value = w
+                gate_site(cx, op, w, new_ids, 2, ())  # rules/vgate.py
                 n += 1
     if n < 1:
         raise ValueError('wind-fallback: no getSiegeableVillages call site')

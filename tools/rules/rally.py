@@ -45,9 +45,22 @@ elsewhere would walk an army that stands together at D away and back (Harkonnen 
 Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
 from rules.commands import _move_to, _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 
 RALLY_FC_T = RALLY_R // CONTEST_SPD  # s: the rally's pick, off and commit tests read the battle forecast at D over this window
 RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fight there is now)
+
+
+def _own_mission(fb, b, cx, a, ok, tag):
+    """ok = true when army a is on a Military mission or belongs to the base-kill campaign (common._campaign_owned): a
+    ring / raze army is the campaign's until its go ends, like an army in a Military order: the rally neither counts
+    it as a defender nor walks it."""
+    u = _uid('om' + tag)
+    fb.op('JTrue', cond=ok, offset=u + 'e')
+    _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), u + 'y', u + 'e')
+    fb.label(u + 'y')
+    fb.op('Bool', dst=ok, value=True)
+    fb.label(u + 'e')
 
 
 def build_rally(cx, helpers, pw, threat, mission, forecast):
@@ -162,6 +175,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
         fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, at))
         fb.op('JSGt', a=d, b=rad, offset=lbl)
         fb.op('Call2', dst=ok, fun=mission, arg0=fac, arg1=a)
+        _own_mission(fb, b, cx, a, ok, lbl)
         fb.op('JFalse', cond=ok, offset=lbl + 'c')
         fb.op('JSGt', a=d, b=b.const('f64', RALLY_HERE), offset=lbl)
         fb.label(lbl + 'c')
@@ -602,6 +616,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='a')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, dz), b=rr, offset='a')
     fb.op('Call2', dst=ok, fun=mission, arg0=fac, arg1=a)
+    _own_mission(fb, b, cx, a, ok, 'rw')
     fb.op('JTrue', cond=ok, offset='a')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='a')  # in contact: the retreat logic decides
     # defending another structure (vanilla Defense of one farther than RALLY_MIN from D): that fight is winnable on
@@ -650,6 +665,8 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JNull', reg=rao, offset='a')
     fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
     fb.op('JNotEq', a=rix, b=b.const('i32', DEFENSE), offset='a')
+    # a Defense of several armies keeps running: stopping it ended it for all of them
+    fb.op('JSGt', a=b.field(b.field(rao, 'units'), 'length'), b=b.const('i32', 1), offset='a')
     _order_change(fb, b, cx, rao, 'stop', cancel)
     fb.op('JAlways', offset='a')
     fb.label('rwalk')
@@ -662,12 +679,19 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Add', dst=rsq, a=rsq, b=b.const('f64', int(round(SUP_RESERVE))))
     fb.op('JSLt', a=b.call('ent.Army.get_supply', a), b=rsq, offset='a')
     fb.label('rpay')
+    # an army in a Resupply / Defense of several armies stays there: the one stop below (removeUnit does the same
+    # before phase Action) cancelled the order of every army in it (match 2026-12-16 14:15: 52 rally stops, 121 armies)
+    fb.op('JNull', reg=rao, offset='rkg')
+    fb.op('JSLte', a=b.field(b.field(rao, 'units'), 'length'), b=b.const('i32', 1), offset='rkg')
+    fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
+    fb.op('JEq', a=rix, b=b.const('i32', PATROL), offset='rkg')
+    fb.op('JAlways', offset='a')
+    fb.label('rkg')
     # task claim (rules/tasks.py): every pass while it walks to the point, P_RALLY (its Patrol order alone reads P_IDLE);
     # the live claim keeps it out of vanilla's Resupply / mission picks (common._rallying; was the `rallied` map)
     rcl = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=rcl, fun=helpers['claim'], arg0=a, arg1=b.const('f64', P_RALLY))
-    if RALLY_CLAIM_GATE:
-        fb.op('JFalse', cond=rcl, offset='a')  # a higher live claim (capture, contest, raze, Defense) keeps the army
+    fb.op('JFalse', cond=rcl, offset='a')  # a higher live claim (capture, contest, raze, Defense) keeps the army
     # already on its way in our Patrol order to the point: leave it (it may be flying)
     fb.op('JNull', reg=rao, offset='rthr')
     fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
@@ -837,5 +861,5 @@ def build_rpoint(cx, helpers, threat, new_ids):
     w = fb.build()
     new_ids.add(w)
     for op in sites:
-        op.df['fun'].value = w
+        gate_site(cx, op, w, new_ids, 0, ())  # rules/vgate.py
     return {'rpoint': 1}

@@ -15,19 +15,16 @@ within AT_HOME_R of it (the Patrol would end at once: re-issue loop); there, an 
 for hunts, raids and sieges; once home the army is off hostile land, so it is never re-issued (no loop).
 Logs `strand` (a army, s target, d distance). Fails safe: in a trap, nothing issued on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules import bkstate as bks
+from rules.vgate import gate_site
 from rules.commands import _move_to
-
-
-STRAND_BC_T = 20  # s: an army the base-kill campaign claimed this recently isn't stranded
 
 
 def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u):
     """The walk target of rsguard and leash: near (ent.Entity reg) = our structure nearest army a (ae: the same army
     as an ent.Entity reg), nd = its distance; jump to `no` when we own none. Skips a structure marked dead (`hbad`).
-    RSG_ONE_ARMY: also skips one aimod_unsafe rates overwhelming and counts a contested one DETOUR farther, as the
+    Also skips one aimod_unsafe rates overwhelming and counts a contested one DETOUR farther, as the
     strand scan does (helpers['unsafe'], set by build_strand). u = unique label prefix."""
-    unsafe = helpers.get('unsafe') if RSG_ONE_ARMY else None
+    unsafe = helpers.get('unsafe')
     ss = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ss, offset=no)
     fb.op('Null', dst=near)
@@ -106,15 +103,10 @@ def build_strand(cx, helpers, idle, unsafe):
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
     fb.op('Call2', dst=ok, fun=idle, arg0=a, arg1=orders)
     fb.op('JFalse', cond=ok, offset='army')
-    # a base-kill campaign army (claimed by rules/bkill.py within STRAND_BC_T, map `bcmc`) stays: a Raze cancelled in
-    # Waiting left Smugglers' 15 armies orderless next to Arrakeen and this walked them home over the sand (user
-    # 2026-10-24: they stepped into the deep desert, froze and retreated)
-    smv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CLAIMED), fb.dyn(a))
-    fb.op('JNull', reg=smv, offset='nobc')
-    smq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=smq, src=smv)
-    fb.op('Sub', dst=smq, a=t, b=smq)
-    fb.op('JSLte', a=smq, b=b.const('f64', STRAND_BC_T), offset='army')
+    # a base-kill campaign army (common._campaign_owned, CLAIM_TTL) stays: a Raze cancelled in Waiting left Smugglers'
+    # 15 armies orderless next to Arrakeen and this walked them home over the sand (user 2026-10-24: they stepped into
+    # the deep desert, froze and retreated)
+    _campaign_owned(fb, b, cx, a, t, 'army', 'nobc')
     fb.label('nobc')
     # near our open Extraction Network (rules/opsbrain.py `exn` / `exnt`, EXN_R): the circle takes it home
     sxv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'exn'), fb.dyn(fac))
@@ -366,7 +358,7 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    site.df['fun'].value = w
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     # the other call (every idle army home to the main base when no border is scored): claimed armies stay out of it
     # too (Smugglers' 13 / 9 / 2 approaching campaign armies got a Patrol to Tuek every 15-30 s, match 2026-10-24 23:2x)
     site0 = sites[0]
@@ -394,5 +386,5 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     fb.op('Ret', ret=res0)
     w0 = fb.build()
     new_ids.add(w0)
-    site0.df['fun'].value = w0
+    gate_site(cx, site0, w0, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     return {'patrol-gate': 1, 'patrol-home': 1}

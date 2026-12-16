@@ -104,7 +104,7 @@ def _defends(fb, b, cx, fac, a, ds, none):
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(a)), offset=lo)
     ot = b.field(o, 'type')
     fb.op('EnumIndex', dst=ix, value=ot)
-    nxt = lo if DEFENDS_SCAN else none  # DEFENDS_SCAN: an army in two orders (Patrol and Defense) is found in either
+    nxt = lo  # an army in two orders (Patrol and Defense) is found in either
     fb.op('JNotEq', a=ix, b=b.const('i32', DEFENSE), offset=nxt)
     st = fb.reg(cx.t('ent.Entity'))
     fb.op('EnumField', dst=st, value=ot, construct=DEFENSE, field=0)
@@ -291,8 +291,13 @@ def _riding(fb, b, cx, helpers, fac, order, units, event, skip):
     fb.label(done)
 
 
-def _redirect(cx, target, callers, wrapper):
+def _redirect(cx, target, callers, wrapper, new_ids=None, arg=None, path=()):
+    """Point the one `target` call in each of `callers` at `wrapper`. `arg` (+ `path`) names the faction of a wrapper
+    that carries a decision: a vanilla faction (rules/vgate.py) then reaches `target` itself."""
     tid = cx.fn(target).findex.value
+    if arg is not None:
+        from rules.vgate import gated  # local: rules.vgate imports this module
+        wrapper = gated(cx, tid, wrapper, new_ids, arg, path)
     n = 0
     for caller in callers:
         sites = [op for op in cx.fn(caller).ops if op.op.startswith('Call') and op.df.get('fun') is not None
@@ -674,7 +679,7 @@ def _fc_sides(fb, b, cx, fac, ours, theirs, missing):
 
 def _claimed(fb, b, cx, a, prio, t, held, free):
     """Jump to `held` if army a holds a live claim above register prio at time t, or an equal one owned by a mission
-    (OWNER_TIE, map bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
+    (map bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
     from rules import bkstate as bks  # bkstate imports this module
     u = _uid('cl')
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
@@ -687,10 +692,9 @@ def _claimed(fb, b, cx, a, prio, t, held, free):
     fb.op('Sub', dst=ct, a=t, b=ct)
     fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=free)
     fb.op('JSGt', a=cp, b=prio, offset=held)
-    if OWNER_TIE:
-        fb.op('JNotEq', a=cp, b=prio, offset=free)
-        owner = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a))
-        fb.op('JNotNull', reg=owner, offset=held)
+    fb.op('JNotEq', a=cp, b=prio, offset=free)
+    owner = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a))
+    fb.op('JNotNull', reg=owner, offset=held)
     fb.op('JAlways', offset=free)
     return cp
 
@@ -724,6 +728,21 @@ def _rallying(fb, b, cx, a, t, yes, no):
     fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=no)
     fb.op('JEq', a=cp, b=b.const('f64', P_RALLY), offset=yes)
     fb.op('JAlways', offset=no)
+
+
+def _campaign_owned(fb, b, cx, a, t, yes, no):
+    """Jump to `yes` if army a belongs to the base-kill campaign at time t, else to `no`: the campaign claimed it (map
+    bkstate.CLAIMED: muster, ring march, strike, direct raze; each pass renews it every BC_T s) within CLAIM_TTL s. The one
+    definition of "a ring / raze army is the campaign's until its go ends": a rule that moves armies on its own account
+    (rally, vanilla micro's Reposition, the fight retreat's Resupply) reads this instead of adding its own exception."""
+    from rules import bkstate as bks  # bkstate imports this module
+    cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CLAIMED), fb.dyn(a))
+    fb.op('JNull', reg=cv, offset=no)
+    ct = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=ct, src=cv)
+    fb.op('Sub', dst=ct, a=t, b=ct)
+    fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=no)
+    fb.op('JAlways', offset=yes)
 
 
 def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
@@ -1179,17 +1198,10 @@ def _nbump(fb, b, cx, fac, s_e, r):
     fb.label(u)
 
 
-def _slost_set(fb, b, cx, fac, tgt, t, slm=None, slf=None):
-    """Lost-siege memory: fac lost its siege at tgt at time t. SLOST_PER_FAC: per faction (`_fac_map` `slostp`, read
-    in _recent_launch); else the global maps `slost` target -> time, `slostf` target -> faction (a second faction's
-    loss at the same target overwrote the first one's tag, so its block vanished)."""
-    if SLOST_PER_FAC:
-        b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'slostp', fac), fb.dyn(tgt), fb.dyn(t))
-    else:
-        slm = _global_map(fb, b, cx, 'slost') if slm is None else slm
-        slf = _global_map(fb, b, cx, 'slostf') if slf is None else slf
-        b.call('haxe.ds.ObjectMap.set', slm, fb.dyn(tgt), fb.dyn(t))
-        b.call('haxe.ds.ObjectMap.set', slf, fb.dyn(tgt), fb.dyn(fac))
+def _slost_set(fb, b, cx, fac, tgt, t):
+    """Lost-siege memory: fac lost its siege at tgt at time t, kept per faction (`_fac_map` `slostp`, read in
+    _recent_launch: a second faction's loss at the same target must not overwrite the first one's)."""
+    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'slostp', fac), fb.dyn(tgt), fb.dyn(t))
 
 
 def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
@@ -1200,7 +1212,7 @@ def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
     faction's failed launch on a village blocked ours too. Lost siege (fac given): that order reached Engage and
     ended with at least 1 / LOST_SHARE_DEN of the armies it launched with (map `aunits`, copied at launch) dead ->
     s_e is out for LOST_T s from when this is first seen within LOST_WIN of that launch, never on a village of
-    ours (maps `slost` / `slostf`, or `slostp` per faction with SLOST_PER_FAC; log `slost`): Harkonnen lost 10
+    ours (map `slostp` per faction; log `slost`): Harkonnen lost 10
     armies under Mar-iel / Qartnin's batteries at Atreides' Yawan (28:16) and sent 14 more the same way at 43:47."""
     old = _uid('old')
     if fac is not None:
@@ -1210,22 +1222,12 @@ def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
         fb.op('JNotEq', a=b.field(b.field(aos, 'controller'), 'owner'), b=fac, offset=old)
         fb.label(old + 'own')
         # lost siege memory
-        if SLOST_PER_FAC:
-            pfv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'slostp', fac), fb.dyn(s_e))
-            fb.op('JNull', reg=pfv, offset=old + 'pf')
-            pfq = fb.reg(cx.t('f64'))
-            fb.op('SafeCast', dst=pfq, src=pfv)
-            fb.op('Sub', dst=pfq, a=t, b=pfq)
-            fb.op('JSLt', a=pfq, b=b.const('f64', LOST_T), offset=recent)
-            fb.label(old + 'pf')
-        slm, slf = _global_map(fb, b, cx, 'slost'), _global_map(fb, b, cx, 'slostf')
-        lsv = b.call('haxe.ds.ObjectMap.get', slm, fb.dyn(s_e))
-        fb.op('JNull', reg=lsv, offset=old + 'det')
-        fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', slf, fb.dyn(s_e)), b=fb.dyn(fac), offset=old + 'det')
-        lsq = fb.reg(cx.t('f64'))
-        fb.op('SafeCast', dst=lsq, src=lsv)
-        fb.op('Sub', dst=lsq, a=t, b=lsq)
-        fb.op('JSLt', a=lsq, b=b.const('f64', LOST_T), offset=recent)
+        pfv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'slostp', fac), fb.dyn(s_e))
+        fb.op('JNull', reg=pfv, offset=old + 'det')
+        pfq = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=pfq, src=pfv)
+        fb.op('Sub', dst=pfq, a=t, b=pfq)
+        fb.op('JSLt', a=pfq, b=b.const('f64', LOST_T), offset=recent)
         fb.label(old + 'det')
         aum = _global_map(fb, b, cx, 'aunits')
         au = b.cast(b.call('haxe.ds.ObjectMap.get', aum, fb.dyn(s_e)), 'hl.types.ArrayObj')
@@ -1270,7 +1272,7 @@ def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
             _log_ev(fb, b, cx, helpers, 'slost', [('f', fb.get(fac, 'kind')), ('tgt', s_e), ('why', 'bump')])
         fb.op('JAlways', offset=old + 'n')
         fb.label(old + 'nn')
-        _slost_set(fb, b, cx, fac, s_e, t, slm, slf)  # maps read above
+        _slost_set(fb, b, cx, fac, s_e, t)
         if helpers is not None:
             anf, adf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
             fb.op('ToSFloat', dst=anf, src=an)

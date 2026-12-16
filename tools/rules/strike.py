@@ -21,13 +21,14 @@ chase), the target is dead or no longer at war (`done`), STRIKE_MAX s passed whi
 STRIKE_LEASH from where it started or the target 2 x STRIKE_R from it (`ran`: no chase across the map), or the
 balance there fell below STRIKE_END_K x STRIKE_RATIO (`weak`; start at STRIKE_RATIO: hysteresis). Ending stops the army (Move to its own position: idle, so vanilla
 re-sends the march at once), except a `done` / `time` / `weak` end of an army still fighting: that fight stays
-vanilla micro's (its fight retreat judges it) and the march resumes after it; `ran` always stops it. With
-STRIKE_WORM_HOLD, an army a worm flee holds (aimod_wormonly) is neither sent at its target again nor stopped: the
+vanilla micro's (its fight retreat judges it) and the march resumes after it; `ran` always stops it. An
+army a worm flee holds (aimod_wormonly) is neither sent at its target again nor stopped: the
 flee's Move to rock stands (Fremen 2677 was sent back onto the sand after 4 flees in 13 s and eaten). While a strike is fresh (aimod_striking: refreshed within 2 x STRIKE_T) vanilla's march calls
 (the doAction of checkRegroupOrder / checkEngageOrder) and our gather / stage / desert-step / spos moves skip the
 army; an
 army knocked off its target meanwhile is sent at it again. Logs `strike` act start (a, e, M, H, d, n) and end."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.commands import _move_to, _do_on
 from rules.rotate import held as rot_held
@@ -55,7 +56,7 @@ def _strike_free(fb, b, cx, e, t, skip):
 
 
 def build_striking(cx):
-    """aimod_striking(a) -> bool: army a's strike was refreshed within 2 x STRIKE_T (map `strk`); with BC_ROTATE also an army
+    """aimod_striking(a) -> bool: army a's strike was refreshed within 2 x STRIKE_T (map `strk`); also an army
     rotating out of the base's gun (rules/rotate.py `held`)."""
     fb = FB(cx, [cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
@@ -64,17 +65,16 @@ def build_striking(cx):
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(0))
-    miss = 'rot' if BC_ROTATE else 'end'
-    fb.op('JNull', reg=v, offset=miss)
+    fb.op('JNull', reg=v, offset='rot')
     q = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=q, src=v)
     fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
-    fb.op('JSGt', a=q, b=b.const('f64', 2 * STRIKE_T), offset=miss)
+    fb.op('JSGt', a=q, b=b.const('f64', 2 * STRIKE_T), offset='rot')
     fb.op('Bool', dst=ok, value=True)
-    if BC_ROTATE:  # an army rotating out of the base's gun (rules/rotate.py) is held like a striking one
-        fb.op('JAlways', offset='end')
-        fb.label('rot')
-        rot_held(fb, b, cx, 0, ok, 'end')
+    # an army rotating out of the base's gun (rules/rotate.py) is held like a striking one
+    fb.op('JAlways', offset='end')
+    fb.label('rot')
+    rot_held(fb, b, cx, 0, ok, 'end')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=ok)
@@ -93,15 +93,18 @@ def strike_skip(cx, new_ids, striking, wormheld):
 
     def wrapper(worm):
         fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=da.type.value)
-        b = B(fb)
         res = fb.reg(ft.ret.value)
         st = fb.reg(cx.t('bool'))
         e = fb.reg(cx.t('ent.Entity'))
+        fb.op('Bool', dst=st, value=False)  # an error in the check leaves it false: vanilla's doAction runs
+        guard = fb.try_()
         fb.op('Mov', dst=e, src=0)
         fb.op('Call1', dst=st, fun=striking, arg0=e)
         if worm:
-            fb.op('JTrue', cond=st, offset='skip')
+            fb.op('JTrue', cond=st, offset='held')
             fb.op('Call1', dst=st, fun=wormheld, arg0=e)
+        fb.label('held')
+        fb.end_try(guard)
         fb.op('JFalse', cond=st, offset='go')
         fb.label('skip')
         fb.op('Null', dst=res)  # Null<Bool>: nothing done (both callers ignore the result)
@@ -119,7 +122,7 @@ def strike_skip(cx, new_ids, striking, wormheld):
                  and op.df['fun'].value == da.findex.value]
         if len(sites) != 1:
             raise ValueError(f'strike: expected 1 doAction call in {name}, found {len(sites)}')
-        sites[0].df['fun'].value = wrapper(worm)
+        gate_site(cx, sites[0], wrapper(worm), new_ids, 0, ('@owner',))  # rules/vgate.py
     return {'strike-skip': 1}
 
 
@@ -279,9 +282,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     b.call('haxe.ds.ObjectMap.set', strk, fb.dyn(a), fb.dyn(t))
     fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', ae), b=ee, offset='r')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='r')
-    if STRIKE_WORM_HOLD:  # not off a worm flee's rock: the flee took it off the sand
-        fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ae)
-        fb.op('JTrue', cond=st, offset='r')
+    # not off a worm flee's rock: the flee took it off the sand
+    fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ae)
+    fb.op('JTrue', cond=st, offset='r')
     _do_on(fb, b, cx, ae, 'ArmyFight', ee, fac)
     fb.op('JAlways', offset='r')
     fb.label('stop')
@@ -304,9 +307,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JTrue', cond=scamp, offset='slog')  # a campaign marcher: the campaign sends it on
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='slog')
     fb.label('smv')
-    if STRIKE_WORM_HOLD:  # a worm flee's walk to rock isn't stopped on the sand
-        fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ae)
-        fb.op('JTrue', cond=st, offset='slog')
+    # a worm flee's walk to rock isn't stopped on the sand
+    fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ae)
+    fb.op('JTrue', cond=st, offset='slog')
     _move_to(fb, b, cx, a, b.field(a, 'posx'), b.field(a, 'posy'), fac)
     fb.label('slog')
     _log_ev(fb, b, cx, helpers, 'strike', [('f', fb.get(fac, 'kind')), ('act', 'end'), ('why', why), ('a', a)])

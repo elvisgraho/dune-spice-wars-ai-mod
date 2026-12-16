@@ -1,5 +1,6 @@
 """Army selection: protect healing and retreating armies, and reinforce local defenses."""
 from rules.common import *  # noqa: F401,F403
+from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.tasks import _release_owner
 
@@ -36,7 +37,7 @@ def build_flee_stamp(cx, helpers, new_ids):
             continue
         for op in f.ops:
             if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == tid:
-                op.df['fun'].value = w
+                gate_site(cx, op, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
                 n += 1
     if not n:
         raise ValueError('flee-stamp: no changeArmyMicro call')
@@ -75,7 +76,7 @@ def pick_life(cx, helpers, idle, new_ids):
             if key not in wrappers:
                 wrappers[key] = _pick_life_wrapper(cx, helpers, ft, gu.type.value, op.df['fun'].value, tag)
                 new_ids.add(wrappers[key])
-            op.df['fun'].value = wrappers[key]
+            gate_site(cx, op, wrappers[key], new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
             n += 1
     n += _defense_extras(cx, helpers, idle, new_ids)
     return {'pick-life': n}
@@ -208,9 +209,8 @@ def _defense_extras(cx, helpers, idle, new_ids):
     lcand = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('SafeCast', dst=lcand, src=fb.dyn(lcv))
     fb.op('JNull', reg=lcand, offset='rl_done')
-    lk, lidx, lrm = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    lk, lrm = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Int', dst=lrm, ptr=cx.code.add_i32(0).value)
-    lo = fb.reg(cx.t('logic.ai.AIOrder'))
     fb.op('Mov', dst=lk, src=b.field(lcand, 'length'))
     b.loop_head('rl')  # backwards: removal shifts the tail
     fb.op('JSLte', a=lk, b=b.const('i32', 0), offset='rl_end')
@@ -398,7 +398,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     w = fb.build()
-    sites[0].df['fun'].value = w
+    gate_site(cx, sites[0], w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
     return 1
 
@@ -621,6 +621,23 @@ def no_regen_heal(cx, helpers, new_ids):
                                           ('src', 'resupply')])
     fb.op('JAlways', offset='l')
     fb.label('nwh')
+    # a base-campaign army (common._campaign_owned: ring / raze / strike claim) stays out of this Resupply / pick: its heal
+    # target, the worm flee and this pick each re-Moved Harkonnen's 22908 at full supply (heal at dead Village 1167, g2010-2220,
+    # match 152618), undoing the campaign's Moves. It goes only when dying (< LIFE_CRIT) or starving (supply share <
+    # DR_HOLD_SUP = raze.py's BC_DR_SUP, the raze's own release floor): attrition from 0 supply is what kills it
+    # (REVERSING.md Army_Supply_NoSupplies_MaxHealthDamageRatio), then the normal Resupply runs
+    _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'bc_own', 'bc_go')
+    fb.label('bc_own')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='bc_go')
+    bcq = _supply_share(fb, b, cx, a, 'bc_ok')
+    fb.op('JSLt', a=bcq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bc_go')
+    fb.label('bc_ok')
+    b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+    _throttle(fb, b, cx, 'stay', a, 30, 'l')
+    _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
+                                         ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'campaign')])
+    fb.op('JAlways', offset='l')
+    fb.label('bc_go')
     # a capture member (rules/tasks.py owner map, docs/AI-REDESIGN.md step 4) stays with its owning capture: the
     # muster stops renewing a low one away from the village (its refill gate), so a live owned claim is one it keeps.
     # Only a dying one (< LIFE_CRIT) goes, and its capture releases it first (`ownrel` why heal). Logs `stay` why capture
@@ -774,6 +791,6 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     w = fb.build()
-    site.df['fun'].value = w
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
     return {'no-regen-heal': 1}

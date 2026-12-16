@@ -57,7 +57,8 @@ turrets, Mi militia vs M, tf terrain) or home (hh hostile vs ms ours near home).
 (the top RAID_KEEP 3 by vanilla's Annex scores are excluded, affordable or not), nc = vanilla candidates. Fails safe: in a trap, nothing launched or cancelled on error."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.strat import _has_action
+from rules.vgate import gate_site
+from rules.strat import _has_action, _launch_ready, _press_reach, _press_why
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
 RAID_FC_ENTER = 1.2  # forecast entry for a raid (abort ABORT): bolder than ENTER (user: raids on enemies were too
@@ -143,6 +144,7 @@ def _behind(fb, b, cx, state, fac, ve, nbh, skip):
 def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend, militia, threat, free, home,
                homeown, scores, neutral, relunits, sqr):
     """aimod_raid(mil, dt) (see module doc)."""
+    helpers['raidsup'] = raidsup  # the press pick and keep (rules/strat.py `_launch_ready`) run the same supply test
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -381,9 +383,11 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JNull', reg=last, offset='gapok')
     fb.op('SafeCast', dst=lastf, src=last)
     fb.op('Sub', dst=lastf, a=t, b=lastf)
+    _press_why(fb, b, cx, fac, 'gap')
     fb.op('JSLt', a=lastf, b=b.const('f64', RAID_GAP), offset='end')
     fb.label('gapok')
     fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
+    _press_why(fb, b, cx, fac, 'def')
     fb.op('JNotNull', reg=dfs, offset='end')
     # ... nor while a Defense order of ours holds armies (vanilla checkStructures: a fight at one of our structures,
     # siege or not): it takes the raid's armies (prio 5 > 1) seconds later, the raid relaunches next pass (Smugglers'
@@ -401,6 +405,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     dou = b.field(dor, 'units')
     fb.op('JNull', reg=dou, offset='dfl')
     fb.op('JSLte', a=b.field(dou, 'length'), b=b.const('i32', 0), offset='dfl')
+    _press_why(fb, b, cx, fac, 'dfn')
     _throttle(fb, b, cx, 'rdfn', fac, RAID_GAP, 'end')
     dnf = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=dnf, src=b.field(dou, 'length'))
@@ -431,6 +436,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     b.call('haxe.ds.ObjectMap.remove', rgm, fb.dyn(fac))
     fb.op('JAlways', offset='gaugeok')
     fb.label('gfull')
+    _press_why(fb, b, cx, fac, 'gauge')
     rgv = b.call('haxe.ds.ObjectMap.get', rgm, fb.dyn(fac))
     fb.op('JNotNull', reg=rgv, offset='gseen')
     b.call('haxe.ds.ObjectMap.set', rgm, fb.dyn(fac), fb.dyn(t))
@@ -454,6 +460,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('SafeCast', dst=gv, src=an0)
     fb.op('Sub', dst=gv, a=t, b=gv)
     fb.op('JSGt', a=gv, b=b.const('f64', RAID_ANNEX_MAX), offset='gaugeok')
+    _press_why(fb, b, cx, fac, 'await')
     _throttle(fb, b, cx, 'rawait', fac, 30, 'end')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'annexwait'),
                                          ('st', gv)])
@@ -549,6 +556,15 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mov', dst=rej_why, src=why_ready)
     nbh = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=nbh, src=zi)
+    # the pressed village's way through this pass (`prw`, logged by the press's drop row): in vanilla's list or not
+    fb.op('JNull', reg=pvd, offset='prwd')
+    _press_why(fb, b, cx, fac, 'nolist')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', cands, pvd), offset='prwd')
+    _press_why(fb, b, cx, fac, 'pre')
+    fb.label('prwd')
+    # a pressed village counts and takes armies within the press reach (strat `_press_reach`), not RAID_R
+    rr, best_rr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=best_rr, src=raid_r)
 
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('v')
@@ -579,7 +595,9 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Bool', dst=pref, value=False)
     fb.op('JNull', reg=pvd, offset='notpress')
     fb.op('JNotEq', a=fb.dyn(ve), b=pvd, offset='notpress')
+    _press_why(fb, b, cx, fac, 'annex')
     fb.op('JTrue', cond=pan, offset='v')  # pressed for Annex: the siege takes it
+    _press_why(fb, b, cx, fac, 'cand')
     fb.op('Bool', dst=pref, value=True)
     fb.op('JAlways', offset='mbdone')  # pressed for pillage: no annex-choice / bunker exclusion
     fb.label('notpress')
@@ -761,6 +779,10 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mov', dst=nr, src=zi)
     fb.op('Mov', dst=nready, src=zi)
     fb.op('Mov', dst=mh, src=zero)
+    fb.op('Mov', dst=rr, src=raid_r)
+    fb.op('JFalse', cond=pref, offset='rrd')
+    _press_reach(fb, b, cx, fac, ve, rr)
+    fb.label('rrd')
     y = _army_loop(fb, b, my_armies, mlen, k, 'y', 'ydone')
     fb.op('Mov', dst=ye, src=y)
     fb.op('Mov', dst=ly, src=big)
@@ -771,26 +793,13 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Add', dst=ms, a=ms, b=p)
     fb.label('yraid')
     fb.op('Mov', dst=dy, src=b.call('ent.Entity.getDistTo', y, ve))
-    fb.op('JSGt', a=dy, b=raid_r, offset='y')
+    fb.op('JSGt', a=dy, b=rr, offset='y')
     fb.op('Incr', dst=nr)
     fb.op('JSGte', a=dy, b=dall, offset='yall')
     fb.op('Mov', dst=dall, src=dy)
     fb.label('yall')
     # in a fight: micro holds it (a new order stalls in Regroup and, being a mission, keeps it chasing)
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='y')
-    fb.op('Call2', dst=ok, fun=raidable, arg0=y, arg1=orders)
-    fb.op('JFalse', cond=ok, offset='y')
-    rdo = fb.reg(cx.t('bool'))  # a neutral village: no worm ride there (ride.py `npil`)
-    fb.op('Bool', dst=rdo, value=False)
-    rde_ = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=rde_, src=ve)
-    fb.op('JNull', reg=b.call('ent.Entity.get_owner', rde_), offset='rdo_ve')
-    fb.op('Bool', dst=rdo, value=True)
-    fb.label('rdo_ve')
-    tdy = fb.reg(cx.t('f64'))  # the walk's supply distance: deep desert at its real drain (rules/travel.py)
-    fb.op('Call2', dst=tdy, fun=helpers['trip'], arg0=y, arg1=rde_)
-    fb.op('CallN', dst=ok, fun=raidsup, args=[y, tdy, sd, rdo])
-    fb.op('JFalse', cond=ok, offset='y')
+    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, 'y')  # the press pick runs the same test
     fb.op('JFalse', cond=rec, offset='yrecok')
     fb.op('JSGt', a=dy, b=ly, offset='y')  # recovering: the village must be nearer than our land
     fb.label('yrecok')
@@ -804,7 +813,11 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mov', dst=dmin, src=dy)
     fb.op('JAlways', offset='y')
     fb.label('ydone')
-    fb.op('JSLte', a=nr, b=zi, offset='v')  # none of ours near it
+    fb.op('JSGt', a=nr, b=zi, offset='nrnear')
+    fb.op('JFalse', cond=pref, offset='v')  # none of ours near it
+    _press_why(fb, b, cx, fac, 'far')
+    fb.op('JAlways', offset='v')
+    fb.label('nrnear')
     fb.op('Mov', dst=hq, src=zero)
     fb.op('Mov', dst=cq, src=zero)
     fb.op('Mov', dst=mq, src=zero)
@@ -895,10 +908,13 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.label('noeff')
     fb.op('JSGte', a=eff, b=best_d, offset='v')
     for dst, src in ((best, ve), (best_d, eff), (best_h, h), (best_sd, sd), (best_tf, tf),
-                     (best_hh, hh), (best_ms, ms), (best_lib, vlib)):
+                     (best_hh, hh), (best_ms, ms), (best_lib, vlib), (best_rr, rr)):
         fb.op('Mov', dst=dst, src=src)
     fb.op('JAlways', offset='v')
     fb.label('refuse')
+    fb.op('JFalse', cond=pref, offset='refpd')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'prw'), fb.dyn(fac), fb.dyn(rej_why_c))
+    fb.label('refpd')
     fb.op('JSGte', a=dall, b=rej_d, offset='v')
     for dst, src in ((rej, ve), (rej_d, dall), (rej_h, hq), (rej_c, cq), (rej_mi, mq), (rej_m, m), (rej_tf, tf),
                      (rej_sd, sd), (rej_nr, nr), (rej_n, nready), (rej_why, rej_why_c), (rej_hh, hh),
@@ -922,6 +938,17 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JNotNull', reg=best, offset='launch')
     fb.op('JAlways', offset='end')
     fb.label('launch')
+    prs = fb.reg(cx.t('bool'))  # the launched village is the director's press: press -> order lag in the row
+    pag = fb.reg(cx.t('f64'))
+    fb.op('Bool', dst=prs, value=False)
+    fb.op('Mov', dst=pag, src=zero)
+    fb.op('JNull', reg=pvd, offset='prld')
+    fb.op('JNotEq', a=fb.dyn(best), b=pvd, offset='prld')
+    _press_why(fb, b, cx, fac, 'late')
+    fb.op('Bool', dst=prs, value=True)
+    fb.op('SafeCast', dst=pag, src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spt'), fb.dyn(fac)))
+    fb.op('Sub', dst=pag, a=t, b=pag)
+    fb.label('prld')
 
     # launch: the nearest raid-ready armies in reach until RAID_TO x their side (at least one)
     fb.op('Mul', dst=need, a=best_h, b=raid_to)
@@ -935,27 +962,14 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mov', dst=nd, src=big)
     y = _army_loop(fb, b, my_armies, mlen, k, 'g', 'gdone')
     fb.op('Mov', dst=dy, src=b.call('ent.Entity.getDistTo', y, best))
-    fb.op('JSGt', a=dy, b=raid_r, offset='g')
+    fb.op('JSGt', a=dy, b=best_rr, offset='g')
     fb.op('JSGte', a=dy, b=nd, offset='g')
     fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', arr, fb.dyn(y)), offset='g')
     # the first army picked walks (flyers can't occupy; nearest-first would otherwise pick a lone ship every time)
     fb.op('JSGt', a=b.field(arr, 'length'), b=zi, offset='gfly')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', y), offset='g')
     fb.label('gfly')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='g')
-    fb.op('Call2', dst=ok, fun=raidable, arg0=y, arg1=orders)
-    fb.op('JFalse', cond=ok, offset='g')
-    rdo = fb.reg(cx.t('bool'))  # a neutral village: no worm ride there (ride.py `npil`)
-    fb.op('Bool', dst=rdo, value=False)
-    rde_ = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=rde_, src=best)
-    fb.op('JNull', reg=b.call('ent.Entity.get_owner', rde_), offset='rdo_best')
-    fb.op('Bool', dst=rdo, value=True)
-    fb.label('rdo_best')
-    tdy2 = fb.reg(cx.t('f64'))
-    fb.op('Call2', dst=tdy2, fun=helpers['trip'], arg0=y, arg1=rde_)
-    fb.op('CallN', dst=ok, fun=raidsup, args=[y, tdy2, best_sd, rdo])
-    fb.op('JFalse', cond=ok, offset='g')
+    _launch_ready(fb, b, cx, helpers, y, best, best_sd, orders, raidable, 'g')
     fb.op('JFalse', cond=rec, offset='grecok')
     fb.op('Mov', dst=ye, src=y)
     fb.op('Call2', dst=q, fun=land, arg0=fac, arg1=ye)
@@ -1079,11 +1093,14 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     b.call('haxe.ds.ObjectMap.set', lastmap, fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', retrymap, fb.dyn(best), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rord'), fb.dyn(res), fb.dyn(t))  # ours: `weak` applies
+    fb.op('JFalse', cond=prs, offset='fail')
+    _press_why(fb, b, cx, fac, 'start')
     fb.label('fail')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'start'), ('tgt', best), ('H', best_h),
                                          ('M', m), ('n', b.field(arr, 'length')), ('dm', best_d),
                                          ('sd', best_sd), ('hh', best_hh), ('ms', best_ms), ('ax', ax),
-                                         ('nc', vn), ('ok', ok), ('rec', rec), ('bh', nbh), ('lib', best_lib)])
+                                         ('nc', vn), ('ok', ok), ('rec', rec), ('bh', nbh), ('lib', best_lib),
+                                         ('pr', prs), ('pa', pag)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)
@@ -1222,7 +1239,7 @@ def build_annex_wait(cx, helpers, new_ids):
             continue
         for op in f.ops:
             if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == orig.findex.value:
-                op.df['fun'].value = w
+                gate_site(cx, op, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
                 n += 1
     if n == 0:
         raise ValueError('annex-wait: no onActionEnd call sites')

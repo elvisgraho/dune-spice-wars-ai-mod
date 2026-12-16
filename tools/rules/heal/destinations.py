@@ -1,5 +1,6 @@
 """Healing destination safety, distance penalties and retreat gathering points."""
 from rules.common import *  # noqa: F401,F403
+from rules.vgate import gate_site
 
 
 def build_unsafe(cx, threat, own, pw, terrain):
@@ -386,7 +387,7 @@ def _micro_owner(cx, new_ids):
     w = fb.build()
     new_ids.add(w)
     return _redirect(cx, 'logic.ai.AIUnits.unitMicroManagement',
-                     ['logic.ai.AIUnits.onReady', 'logic.ai.AIUnits.regularUpdate'], w)
+                     ['logic.ai.AIUnits.onReady', 'logic.ai.AIUnits.regularUpdate'], w, new_ids, 0, ('controller', 'owner'))
 
 
 
@@ -565,7 +566,7 @@ def safe_heal(cx, unsafe, new_ids, threat_now, own, pw, threat, helpers):
             fb.end_try(guard)
             fb.op('Ret', ret=d)
             w = fb.build()
-            op.df['fun'].value = w
+            gate_site(cx, op, w, new_ids, 1 if args[0] == cx.t('logic.state.Warzone') else 0, ('@owner',))  # rules/vgate.py
             new_ids.add(w)
         report[f'safe-heal:{caller.split(".")[-1]}'] = len(refs)
     return report

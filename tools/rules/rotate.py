@@ -1,11 +1,11 @@
-"""Base-kill rotation, first experiment (switch BC_ROTATE; docs/strategy/BASE-KILL-BRAINSTORM.md Plan C): does a wave army
+"""Base-kill rotation, first experiment (docs/strategy/BASE-KILL-BRAINSTORM.md Plan C): does a wave army
 that leaves the base's gun on a life bar get out alive?
 
 Hook: the fight retreat wrapper (heal/retreat.py build_retreat) runs from vanilla's unitMicroManagement for every fight
 of ours on every micro tick (0.5 s), the cadence that catches a gun kill of 10-13 s; the campaign pass (5 s) and the
 strike tick (2 s) are too slow. `rotate_block` runs after the balance is final (terrain, supply, bkbal, bkdr, the wave
 hold) and never starts a rotation while the balance is at or under RETREAT: the fight retreat (ours, vanilla's, the
-DR_RETREAT_HOLD hold) keeps its fight and the rotation does not touch its armies.
+wave hold) keeps its fight and the rotation does not touch its armies.
 
 Start: a wave army of this faction's current go (`bcdpa` >= `bcgt`, left within DR_WAVE_T s) in this fight (within FLEE_R
 of the warzone centroid), within ROT_R of the campaign base B, with life under ROT_LIFE, while our direct raze runs
@@ -191,7 +191,7 @@ def _start(fb, b, cx, helpers, arr, be, bx, by, now, gt, bal, end):
 
 
 def rotate_block(fb, b, cx, helpers, bal, zforce):
-    """Switch BC_ROTATE, in the fight retreat wrapper after the balance is final (reg 0 = warzone, reg 1 = faction)."""
+    """In the fight retreat wrapper after the balance is final (reg 0 = warzone, reg 1 = faction)."""
     g = fb.try_()
     end, nxt = _uid('rte'), _uid('rtn')
     fb.op('JTrue', cond=zforce, offset=end)

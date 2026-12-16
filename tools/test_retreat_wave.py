@@ -1,5 +1,5 @@
-"""Fight retreat wrapper (heal/retreat.py build_retreat) with and without the DR_RETREAT_HOLD switch: it runs from its
-entry to its `Ret` without a trap, logs its `retreat` row, and the default build has no hold block. The hold's
+"""Fight retreat wrapper (heal/retreat.py build_retreat): it runs from its
+entry to its `Ret` without a trap and logs its `retreat` row. The hold's
 decisions (which armies, which bar) are judged in live matches, not here."""
 import unittest
 
@@ -14,11 +14,6 @@ class Arr(list):
 
     def get(self, key):
         return self if key == 'array' else None
-
-
-def probe(on):
-    """The default build (switch off), or the all-switches-on build (DR_RETREAT_HOLD among them)."""
-    return Probe.all_on() if on else Probe.shared()
 
 
 class Wrapper:
@@ -80,24 +75,18 @@ class Wrapper:
 
 
 class RetreatWrapperRuns(unittest.TestCase):
-    def test_the_default_build_runs_and_logs_its_row(self):
-        p = probe(False)
+    def test_the_wrapper_runs_and_logs_its_row(self):
+        p = Probe.shared()
         bal, logs = Wrapper(p).run()
         self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
         self.assertIsNotNone(bal)
 
-    def test_the_hold_build_runs_with_and_without_a_wave_army(self):
-        p = probe(True)
+    def test_the_wrapper_runs_with_and_without_a_wave_army(self):
+        p = Probe.shared()
         for kw in ({}, {'wave_left': None}, {'plan': False}, {'in_fight': False}):
             with self.subTest(kw=kw):
                 bal, logs = Wrapper(p, **kw).run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
-
-    def test_the_switch_is_off_by_default(self):
-        off, on = probe(False), probe(True)
-        self.assertNotIn('wraze', off.frames['build_retreat']['cx'].code.strings.value)
-        self.assertNotIn('wraze', off.map_ids)
-        self.assertIn('wraze', on.map_ids)
 
 
 if __name__ == '__main__':
