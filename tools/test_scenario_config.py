@@ -81,7 +81,9 @@ class GrantDevelopmentsTests(unittest.TestCase):
 
     def test_without_the_key_the_traits_are_unchanged(self):
         base, granted = self.mod.Db(self.raw), self.mod.Db(self.raw)
-        self.mod.apply_scenario(base, self.mod.load_scenario('raze'))
+        plain = self.mod.load_scenario('raze')
+        plain.pop('grantDevelopments', None)
+        self.mod.apply_scenario(base, plain)
         self.mod.apply_scenario(granted, self._scenario({}))
         self.assertEqual(base.row('trait', 'Fremen'), granted.row('trait', 'Fremen'))
 
@@ -89,6 +91,29 @@ class GrantDevelopmentsTests(unittest.TestCase):
         for grants in ({'Nope': ['SupportStructures']}, {'Fremen': ['Nope']}):
             with self.assertRaises(SystemExit, msg=grants):
                 self.mod.apply_scenario(self.mod.Db(self.raw), self._scenario(grants))
+
+
+class SwitchesTests(unittest.TestCase):
+    """A scenario's `switches` reach the build through AIMOD_SWITCHES (rules/thresholds.py); a typo must stop the
+    build, not silently test the defaults."""
+
+    def test_every_scenario_names_bool_switches(self):
+        from rules import thresholds
+        for path in SCENARIOS.glob('*.json'):
+            for name in json.loads(path.read_text(encoding='utf-8')).get('switches', {}):
+                self.assertIsInstance(getattr(thresholds, name, None), bool, f'{path.name}: {name}')
+
+    def test_the_override_applies_and_refuses_unknown_names(self):
+        import os
+        import subprocess
+        import sys
+        tools = Path(__file__).resolve().parent
+
+        def run(switches):
+            return subprocess.run([sys.executable, '-c', 'import rules.thresholds as t; print(t.BC_ROTATE)'], cwd=tools,
+                                  env=dict(os.environ, AIMOD_SWITCHES=json.dumps(switches)), capture_output=True, text=True)
+        self.assertEqual(run({'BC_ROTATE': True}).stdout.strip(), 'True')
+        self.assertIn('not a bool switch', run({'BC_ROTAT': True}).stderr)
 
 
 if __name__ == '__main__':

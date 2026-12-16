@@ -39,6 +39,10 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
    and wire them through `tools/behave.py`.
 4. Run `.venv\Scripts\python.exe tools\bcheck.py`; it must report zero issues.
    Review new findings before changing `tools/bcheck_baseline.txt`.
+   It checks two builds: the default, then every off switch of `rules/thresholds.py` on (`--- all switches on`).
+   A new behavior ships behind an off switch, and the default build never emits that code, so only the second pass
+   sees it (2026-12-16: the kit strike's never-built code had three build errors the default pass could not catch).
+   A scenario's `"switches"` key turns switches on for a testbed match (docs/TESTBED.md).
 5. Rebuild with `mod.cmd testbed on`, run through Steam, and check health plus the intended behavioral metric.
    A direct `D4X.exe` launch is not a valid test of patched boot files.
 6. For a data-pack release, run `testbed off`, then `install`.

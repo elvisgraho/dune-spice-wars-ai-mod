@@ -88,6 +88,10 @@ records it, so switching scenarios re-patches). Without the key, both boots stay
   Authority 500 for 1500). A scenario key `"resourceCaps": {"Authority": 1500}` raises that cap (data patch, all
   factions, whole match). Only `lardah.json` sets it. The other scenarios' Authority / Influence / Manpower /
   Plascrete starts are still clamped.
+- `"switches": {"BC_ROTATE": true}` turns rules/thresholds.py switches on (or off) for this scenario's build only: `testbed
+  on` puts them in AIMOD_SWITCHES, which thresholds.py applies at import, before any rule copies the values. An unknown
+  name or a non-bool stops `testbed on`; a different set re-patches; the boot record archived with each log names them.
+  `raze.json` turns every base-kill experiment on. The defaults stay off for plain installs.
 - `"grantDevelopments": {"Fremen": ["SupportStructures"]}` lays a development's attributes on that faction's own
   trait from the first second (hidden; the development itself stays unresearched, so researching it later stacks).
   Unknown faction or development ids stop the build. For testing the base-kill kit without waiting for research;

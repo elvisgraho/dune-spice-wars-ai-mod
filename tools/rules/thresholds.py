@@ -805,4 +805,18 @@ GOAL_LEAD = 1.01  # a leading high goal's target scores this x the best of the o
 GOAL_LOG_T = 30     # game s between `gfx` rows per faction and status
 
 
+def _switch_override():
+    """A test build's switches: AIMOD_SWITCHES, JSON {name: bool} (mod.py `testbed on` sets it from a scenario's
+    `switches`; bcheck's all-on pass from every off switch). Applied here, at import, because every rule module copies
+    these values when it imports them. Only existing bool switches: a typo fails the build instead of testing nothing."""
+    import json
+    import os
+    for name, value in json.loads(os.environ.get('AIMOD_SWITCHES') or '{}').items():
+        if not isinstance(globals().get(name), bool) or not isinstance(value, bool):
+            raise ValueError(f'AIMOD_SWITCHES: {name}={value!r}: not a bool switch of rules/thresholds.py')
+        globals()[name] = value
+
+
+_switch_override()
+
 __all__ = [name for name in globals() if name.isupper()]

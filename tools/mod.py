@@ -373,9 +373,23 @@ def build_boots(todo, patch_ids, wormtest=None, campaign_target=None):
     return {name: boot.apply(BACKUP / name, patch_ids, wormtest, campaign_target) for name in todo}
 
 
-def patch_boots(state, patch_ids, wormtest=None, campaign_target=None):
-    """wormtest / campaign_target: the scenario's `wormTest` (rules/wormtest.py) / `campaignTarget`
-    (rules/bkcamp/muster.py); a different value than the installed boots' re-patches."""
+def set_switches(switches):
+    """A scenario's `switches` ({rules/thresholds.py name: bool}) reach the build through AIMOD_SWITCHES, which
+    thresholds.py applies at import, before any rule module copies its values (build workers inherit it). Validated
+    here, before any build: an unknown name or a non-bool stops `testbed on`."""
+    if 'rules.thresholds' in sys.modules:
+        raise SystemExit('ERROR: switches must be set before the rules are imported')
+    os.environ['AIMOD_SWITCHES'] = json.dumps(switches or {})
+    try:
+        import rules.thresholds  # noqa: F401
+    except ValueError as e:
+        raise SystemExit(f'ERROR: scenario switches: {e}')
+
+
+def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=None):
+    """wormtest / campaign_target / switches: the scenario's `wormTest` (rules/wormtest.py) / `campaignTarget`
+    (rules/bkcamp/muster.py) / `switches` (set_switches, applied by the caller); a different value than the installed
+    boots' re-patches, and the boot record (archived with each log) names them."""
     BACKUP.mkdir(exist_ok=True)
     recs = state.setdefault('boot', {})
     todo = []
@@ -385,6 +399,7 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None):
         ours = name in recs and current == recs[name]['patched']
         if (ours and recs[name]['patches'] == patch_ids and recs[name].get('wormTest') == wormtest
                 and recs[name].get('campaignTarget') == campaign_target
+                and (recs[name].get('switches') or {}) == (switches or {})
                 and recs[name].get('tool') == tool_hash()):
             print(f'{name}: already patched')
             continue
@@ -404,7 +419,7 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None):
         path.write_bytes(out)
         schema = report.get('ai-log', {}).pop('log_schema', None)  # docs/LOG-CONTRACT.md: archived with each log
         recs[name] = {'patches': patch_ids, 'patched': sha256(path), 'tool': tool_hash(), 'wormTest': wormtest,
-                      'campaignTarget': campaign_target,
+                      'campaignTarget': campaign_target, 'switches': switches or {},
                       'log_schema': schema}
         print(f'{name}: patched {report}')
 
@@ -466,8 +481,9 @@ def cmd_testbed(args):
         verify()
         state['scenario'] = args.scenario
         sc = load_scenario(args.scenario)
+        set_switches(sc.get('switches'))
         built = build(testbed=True, state=state)
-        patch_boots(state, TESTBED_BOOT_PATCHES, sc.get('wormTest'), sc.get('campaignTarget'))
+        patch_boots(state, TESTBED_BOOT_PATCHES, sc.get('wormTest'), sc.get('campaignTarget'), sc.get('switches'))
         save_state(state)
         set_prefs(state, sc)
         save_state(state)

@@ -20,6 +20,7 @@ Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`
   or 0 (number). Reviewed findings are accepted in tools/bcheck_baseline.txt; a new one is an issue. After
   reviewing new ones: `bcheck.py --update-baseline`.
 Not a load test: the JIT can still reject what this passes; only a Steam launch proves a build loads."""
+import os
 import re
 import sys
 from pathlib import Path
@@ -304,9 +305,24 @@ def main():
     new = [x for x in flow if key(x) not in known]
     issues = other + new
     print('\n'.join(issues))
-    print(f'{len(code.functions) - n0} appended functions, {len(issues)} issues ({len(flow) - len(new)} accepted '
+    n_ops = sum(len(f.ops) for f in code.functions[n0:])  # the all-on pass must differ here, or the switches did not apply
+    print(f'{len(code.functions) - n0} appended functions ({n_ops} ops), {len(issues)} issues ({len(flow) - len(new)} accepted '
           f'unassigned reads in {BASELINE.name})')
+
+
+def all_on_pass():
+    """Again with every off switch of rules/thresholds.py on (AIMOD_SWITCHES), in a new process because the rules copy
+    the switches at import: the default build never emits switch-on code, so a broken experiment would pass."""
+    import json
+    import subprocess
+    from rules import thresholds
+    off = {k: True for k, v in vars(thresholds).items() if k.isupper() and v is False}
+    print(f'--- all switches on: {", ".join(off)}', flush=True)
+    args = [a for a in sys.argv[1:] if a != '--update-baseline']  # the baseline is the default build's
+    sys.exit(subprocess.call([sys.executable, __file__, *args], env=dict(os.environ, AIMOD_SWITCHES=json.dumps(off))))
 
 
 if __name__ == '__main__':
     main()
+    if 'AIMOD_SWITCHES' not in os.environ:  # the default build; a scenario's or the all-on pass's switches run once
+        all_on_pass()
