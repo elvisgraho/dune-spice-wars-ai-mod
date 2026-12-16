@@ -12,8 +12,8 @@ our / their side of the last call (logs). `fct_raw` keeps the enemy side before 
   travel time (aimod_eta: walking or via our airfields / main base) is <= T (an army on a Military mission only if
   already within RALLY_HERE of `place`), + our
   turret cover (attack: x OWN_COVER_ATK: a battery doesn't follow the fight), + the militia of our own structure,
-  x terrain at `place`; at the base-kill leader's structure their side minus our partners' armies within LOCAL x PARTNER_W (floor
-  PARTNER_FLOOR x their side).
+  x terrain at `place`; against the campaign target's structure their side minus visible armies within LOCAL
+  from partners targeting that faction x PARTNER_W (floor PARTNER_FLOOR x their side).
 Fails safe: ratio FC_NONE (no decision changes on an error); the maps are cleared to 0 / 0 at entry, so a reader of a
 failed call's sides (_fc_sides / _fc_theirs) sees 0, never the previous call's place (review 2026-10-24)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -71,29 +71,30 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('Mov', dst=r, src=b.const('f64', FC_MAX_R))
     fb.label('rhi')
     fb.op('Call3', dst=theirs, fun=threat, arg0=0, arg1=1, arg2=r)
-    # base-kill plan: at the leader's structure, with another plan member at war with it, what isn't there yet (beyond
-    # LOCAL) counts x BK_SPLIT (common._bk_split; user: the coalition never chipped at a parked leader)
-    fb.op('JNull', reg=po, offset='nosplit')
-    fb.op('JNull', reg=st, offset='nosplit')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='nosplit')  # its whole army comes home
-    _bk_split(fb, b, cx, 0, po, 'split', 'nosplit')
-    fb.label('split')
-    fb.op('Call3', dst=q, fun=threat, arg0=0, arg1=1, arg2=b.const('f64', LOCAL))
-    fb.op('Sub', dst=d, a=theirs, b=q)
-    fb.op('JSLte', a=d, b=zero, offset='nosplit')
-    fb.op('Mul', dst=d, a=d, b=_ratio(fb, b, BK_SPLIT))
-    fb.op('Add', dst=theirs, a=q, b=d)
-    fb.label('nosplit')
-    # ... at least the owner's armies as we know them (another faction's structure; not for a contest)
-    if contest:
-        fb.op('JAlways', offset='noown')
-    fb.op('JNull', reg=st, offset='noown')
-    fb.op('JNull', reg=po, offset='noown')
-    fb.op('JEq', a=po, b=0, offset='noown')
-    fb.op('Call2', dst=q, fun=owner_pw, arg0=0, arg1=st)
-    fb.op('JSLte', a=q, b=theirs, offset='noown')
-    fb.op('Mov', dst=theirs, src=q)
-    fb.label('noown')
+    # Both coalition adjustments require a fight against the structure's owner. A contest is against
+    # the besieger, and a field hunt has no structure. Resolve the common eligibility check once.
+    joint = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=joint, value=False)
+    if not contest:
+        fb.op('JNull', reg=st, offset='noown')
+        fb.op('JNull', reg=po, offset='noown')
+        fb.op('JEq', a=po, b=0, offset='noown')
+        _bk_split(fb, b, cx, 0, po, 'split', 'nosplit')
+        fb.label('split')
+        fb.op('Bool', dst=joint, value=True)
+        # A main base still draws its whole army home, even when our partners are there.
+        fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='nosplit')
+        fb.op('Call3', dst=q, fun=threat, arg0=0, arg1=1, arg2=b.const('f64', LOCAL))
+        fb.op('Sub', dst=d, a=theirs, b=q)
+        fb.op('JSLte', a=d, b=zero, offset='nosplit')
+        fb.op('Mul', dst=d, a=d, b=_ratio(fb, b, BK_SPLIT))
+        fb.op('Add', dst=theirs, a=q, b=d)
+        fb.label('nosplit')
+        # At least the owner's armies as we know them.
+        fb.op('Call2', dst=q, fun=owner_pw, arg0=0, arg1=st)
+        fb.op('JSLte', a=q, b=theirs, offset='noown')
+        fb.op('Mov', dst=theirs, src=q)
+        fb.label('noown')
     fb.op('Mov', dst=ta, src=theirs)
     fb.op('CallN', dst=q, fun=cover, args=[0, 1, no_ent, t_false, no_arr])
     fb.op('Add', dst=theirs, a=theirs, b=q)
@@ -167,9 +168,7 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     # _fc_theirs; user: the coalition should chip at the leader together, not one by one)
     jh = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=jh, src=zero)
-    fb.op('JNull', reg=po, offset='nojoint')
-    _bk_split(fb, b, cx, 0, po, 'joint', 'nojoint')
-    fb.label('joint')
+    fb.op('JFalse', cond=joint, offset='nojoint')
     jst = _state(fb, b, cx)
     jarr = b.field(jst, 'armies')
     fb.op('JNull', reg=jarr, offset='nojoint')
@@ -180,14 +179,12 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('JEq', a=jo, b=0, offset='jl')
     fb.op('JEq', a=jo, b=po, offset='jl')
     fb.op('JNotNull', reg=b.field(ja, 'harvestComponent'), offset='jl')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ja, 0), offset='jl')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ja, 1), b=b.const('f64', LOCAL), offset='jl')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', jst, 0, jo), offset='jl')  # not a partner of ours
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', jst, jo, po), offset='jl')
-    jv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(jo))
-    fb.op('JNull', reg=jv, offset='jl')
-    jli = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=jli, src=jv)
-    fb.op('JSLt', a=jli, b=b.const('i32', 1), offset='jl')
+    partner_target = _bk_target(fb, b, cx, jo, 'jl')
+    fb.op('JNotEq', a=partner_target, b=po, offset='jl')
     fb.op('Call1', dst=q, fun=pw, arg0=ja)
     fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, PARTNER_W))
     fb.op('Add', dst=jh, a=jh, b=q)
