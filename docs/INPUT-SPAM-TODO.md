@@ -38,7 +38,7 @@ changing behavior. Source identity and coverage are in [logging-robustness.json]
 
 | Priority | Question or candidate change | Required evidence |
 |---|---|---|
-| 1 | Can overlapping fights command the same army? Consider one owner per tick, with retreat precedence. | Trace stable army IDs and both fight contexts; distinguish intended Reposition from competing ownership. |
+| 1 | Can overlapping fights command the same army? Consider one owner per tick, with retreat precedence. | Trace stable army IDs and both fight contexts; distinguish intended Reposition from competing ownership. Campaign vs vanilla micro within 1 s (2026-12-16 Lardah archive): 4 per match (2 in the 15:08 baseline), e.g. Fremen 28571 ArmySiege on village 707 at 605.28 between micro's ArmyFight on its militia at 604.38 and 606.02. `_do_on` (our ArmyFight / ArmySiege) stamps no `ourmv`, so micro's our-hold does not cover it. |
 | 2 | Militia target switching bypasses same-target suppression. Consider target hysteresis across one village's militia. | `adbg` target IDs and `dact` switches; compare focus fire and enemy losses. |
 | 3 | Melee armies chase ranged targets more than 120 away. Consider a nearest-enemy target at the Attack site. | Command target distance, target changes and fight outcome. |
 | 4 | Flee can be reset repeatedly even when its Move is suppressed. Consider preserving `lastMicroChangeTime` for an unchanged Flee point. | Full micro audit and Flee stuck-exit behavior; retreat outcomes must not worsen. |

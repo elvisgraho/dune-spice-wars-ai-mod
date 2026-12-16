@@ -6,6 +6,11 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 
 ## Status
 
+- Fog-driven defense swings no longer move campaign phases (checked 2026-12-16, no change). Since 2026-10-24
+  the phase reads one shared D (trimmed mean of the members' fresh readings, `bkcamp/numbers.py`). In 22 distinct
+  archives (2026-10-25 to 2026-12-16) 27 of 1470 consecutive per-base `bcamp` D readings moved by 1.5x or more,
+  and none of the 30 backward phase transitions followed one: D at a drop was 0.97 to 1.46 x D at the phase's
+  start, so the drops follow M. Scans `C:\ct\w\dswing.py` and `phflip.py` (not kept). Smoothing is not needed.
 - Worm hold gap closed 2026-12-16: an army waiting out a worm inside a protected zone no longer gets a fight-micro
   command whose target lies in a zone the worm can strike (`aimod_wormnear` + `worm.worm_dest_open`). Before, Fremen
   2817 was walked across the zone border and re-fled 4 times in 25 s (00:40 wormtest, 4 of 9 let-through commands
@@ -170,8 +175,6 @@ Use `raze`, `mod match 20`. Pass: remove the row. Fail: retain one evidence-link
   too conservative before changing shared queries; the follow-up archive is in the capture-ownership record.
 - [ ] Base damage remains too low. Diagnose time under the guns, Siege mix, operations and supply before adding
   attack exceptions. Main-base damage mechanics are in REVERSING.
-- [ ] Defense estimate fluctuates with fog, including a 455k -> 979k reading, reopening/closing attack windows.
-  Evaluate smoothing the shared estimate.
 - [ ] Starving wave armies leave for vanilla Resupply through hostile land. Verify whether the one-objective wave
   fix resolves this before changing `doomed` or drop policy.
 - [ ] Command conflicts, militia target changes and distant melee targets:
