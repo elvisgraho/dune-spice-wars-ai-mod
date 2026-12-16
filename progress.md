@@ -247,6 +247,25 @@ evidence-linked issue.
   user decisions listed at its end. Measured in `20261216-102437`: Defense Sabotage (`MGearSabotage`) was held in
   127 `ophold` rows and never cast, because its cast sits behind an order phase (casting.py, `ph` >= ENGAGE) and
   the direct raze has no order; Supply Drop was held 167 times, never cast at the base.
+  Built 2026-12-16 from the brainstorm (offline smokes pass on hlboot; nothing run live yet):
+  - [ ] Instrumentation, always on: `bcamp bcp` rows (base raw `life`, `n80` armies inside 80, `D` = `Dg` + `Da`),
+    `Da` / `Larm` on `state`, `window` rows (Plan B shadow: `Da` under half its running median for 60 s);
+    razecheck prints siege rate, armies lost per 1% of base, strike-window seconds. Check the rows in the next
+    raze match, then read the first numbers.
+  - [ ] `BK_KIT_OPS` (off): Defense Sabotage on the base zone under the Breaches arrival condition; base Supply Drop
+    without the `BC_SD_LOW` gate (the `sdrop` see rows: n 0 in 51 of 64, Fremen n 9-13 at 61-98% supply: a design
+    gate, not a bug). Live: `opcast`/`opfail` MGearSabotage why basekill; the zone target is unverified.
+  - [ ] `BC_KIT_STRIKE` (off, changes user rules, see AI-POLICY "Kit strike"): kit gate on Breaches, shared ring 100
+    from B away from turret villages, B-only objective, no walk timers or pack bar, go ends on the trade. Not built:
+    the striker / screen split. Live: `kring` `kstrike` `kitwait` `kitend` rows, siege rate.
+  - [ ] `BC_ROTATE` (off, Plan C first experiment): a wave army under 40% life inside 100 of B walks 130 out until
+    70% or 90 s (`rot` rows). Proven if 60% of exits are `safe` and back `in` within 120 s; under 40% kills Plan C.
+    130 out is usually enemy land: survival is measured, healing may not happen.
+  - [ ] Siege Incentives: its +50% multiplies after armor (Trooper 5 -> 7.5, not 12.5; brainstorm table and kill
+    rows corrected: 20 armies with the kit ~88%, not a kill). Vanilla weights it only for Statecraft AIs (rank 24-47
+    for the rest). Proposed, not applied (user call: always on, every AI): `development.SupportStructures.aiWeights`
+    + `{value: 40}` (rank 2-3 for Military / Economy AIs). Scenario key `grantDevelopments` pre-grants it
+    (unverified live).
 - [ ] Fight retreat pulls raze wave armies off the base (not starvation; checked 2026-12-16 over the four raze
   archives, scans `C:\ct\w\diag\`): 74 Resupply leaves of 56 in-go armies, 61 right after our own `retreat` row
   (`adj` 0-55 against 16k-740k enemy power), 79% of those with a known supply at 0.5 or more (3 below 0.15), 40 of

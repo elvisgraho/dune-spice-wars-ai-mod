@@ -24,16 +24,18 @@ So a multiplier on power is worth far more than its face value to a low-power un
 
 | Unit (power, cycle) [D] | plain | + Breaches | + Siege Incentives | both |
 |---|---|---|---|---|
-| Trooper (15, melee 2 s) | 5 | 12 | 12.5 | 23 |
-| Flanker / Skirmisher (11) | 1 | 6 | 6.5 | 14 |
-| Sniper (21, half armor, 3 s) | 16 | 26 | 26.5 | 42 |
-| Heavy Weapon Squad (23, half armor, 3 s) | 18 | 29 | 29.5 | 46 |
-| Fremen Mobile Turret (30, half armor, range 80) | 25 | 40 | 40 | 62 |
+| Trooper (15, melee 2 s) | 5 | 12 | 7.5 | 18 |
+| Flanker / Skirmisher (11) | 1 | 6 | 1.5 | 9 |
+| Sniper (21, half armor, 3 s) | 16 | 26 | 24 | 39 |
+| Heavy Weapon Squad (23, half armor, 3 s) | 18 | 29 | 27 | 44 |
+| Fremen Mobile Turret (30, half armor, range 80) | 25 | 40 | 37.5 | 60 |
 
 Breaches is x1.5 damage received and -3 armor [D `TDefenseSabotage_MainBase`]. Siege Incentives is +50% damage
-against main bases [D development `SupportStructures`, Military tier 3]. The last two columns assume that bonus
-multiplies power before armor [H, from the formula in REV 144]. The plain Trooper, Flanker and Sniper values
-match REV 144 [M].
+against main bases [D development `SupportStructures`, Military tier 3]. It multiplies after armor, like
+Breaches' x1.5: `Unit.getDamageModifier` adds it to the offense factor of `Entity.getReducedDamage`, which computes
+(power - armor) x defense x offense [M REV, corrected 2026-12-16; an earlier draft of this table assumed before
+armor and showed 12.5 / 23 for the Trooper]. So it is worth only its face value, and Breaches' -3 armor is what
+lifts low-power units. The plain Trooper, Flanker and Sniper values match REV 144 [M].
 
 **Gun G.** The base fires 3 missiles of power 80 per 6 s combo, blast radius 7, ignoring half armor [D
 `MainBase_Missiles`, `Main_Demo`]. That is about 230 hp per cycle on whatever stands in the blast, near 39 hp/s
@@ -48,14 +50,15 @@ tau x N(N+1)/2 army-seconds, where tau is one army's life under the gun (450 hp 
 |---|---|---|
 | 10 armies, trooper mix (r 2.5 hp/s, G 39) | 630 | 1,600 hp = 4% |
 | 20 armies, trooper mix | 2,400 | 6,000 hp = 15% |
-| 10 armies with the kit (r 13 hp/s, G 27) | 920 | 11,900 hp = 30% |
-| 20 armies with the kit | 3,500 | 45,000 hp = a kill |
+| 10 armies with the kit (r 10 hp/s, G 27) | 920 | 9,200 hp = 23% |
+| 20 armies with the kit | 3,500 | 35,000 hp = 88%, short of a kill |
 
 The first row matches what goes straight at the base achieved, 3-4% [M P 228]. Two waves of 10 do half the
-damage of one wave of 20. The measured rates say only 1-3 armies were inside 80 at a time, even while latched:
+damage of one wave of 20. The kit rows use r 10, corrected 2026-12-16 from 13 when Siege Incentives was found to
+multiply after armor (Trooper 5 -> 18 per hit, 3.6x, not 23). The measured rates say only 1-3 armies were inside 80 at a time, even while latched:
 0.40 %/min is 2.7 hp/s, and 1.41 %/min with Breaches is 9.4 hp/s [M P 239-240; division H].
 
-**So a kill needs three things at once.** The **kit** raises r 4-6x and cuts G by a third. **Mass** means 15-20
+**So a kill needs three things at once.** The **kit** raises r 3.5-4.5x and cuts G by a third. **Mass** means 15-20
 armies inside 80 in the same 20 s. A **window** means the defender's army is dead or away, so the gun is the
 only killer. The current campaign gates on none of them. It gates on a power ratio, M / D.
 
