@@ -354,10 +354,14 @@ trigger a case before changing it; the historical pass criteria are in the archi
   s per real s, slowing to 2.65-3.0 late; the main thread sits at one core, GPU 19-37%, so more speed alone gains
   little. The console `speed v` has no clamp. Next: a `speed 8` probe and a minimized-window run, then a savestate
   probe at game 10 min, then a 3D-render skip patch (`AppBase.render`) if render cost shows.
-  Built 2026-12-16, not yet live: scenario `speed` and `noRender3d` keys (`fast8`, `fastnr`); `mod match` posts keys
-  to the game window (no focus steal, no keybd_event; `--fg` is the old path). Designs only: savestate start, in-game
-  autopilot. Next: a raze match while typing elsewhere (log reads `pressed X (post)`, no WARN), then fast8 (pass:
-  over 5 game s per real s in the first 300 s), then fastnr (boots, same `bcamp` order as a plain raze).
+  Built 2026-12-16: scenario `speed` and `noRender3d` keys; `mod match` posts keys to the game window (`--fg` is the
+  old path). Designs only: savestate start, in-game autopilot. Live `20261216-131648` (scenario `fast` = raze +
+  speed 8 + noRender3d, `mod match 13`): 74 game min in 13.5 real min, 5.51 game s per real s against 3.42 for the
+  x4 raze `20261216-122625` (1.6x; 6.6 early, 5.2 late), health OK, 0 traps, every key `(post)` with no WARN or
+  fallback, the L boost on its game-time trigger. Play kept its shape: kit strike timed out 300 s after each of 3
+  rings (2 of 2 at x4), base 100 -> 98% (97%), armies inside 80 mean 1.7 peak 5 (1.5 / 5), focus fire 96% (89%).
+  One match each, speed and render skip stacked: not yet split, and not proof of identical play. Use `fast` for
+  live checks. Next: split the two levers (fast8 alone), then a savestate start.
 - [ ] LLM steering: [LLM-STEERING](docs/strategy/LLM-STEERING.md) (2026-12-16, research only). Step 1: an
   out-of-game sidecar (digest, event queue, ledger, guards) writing capture goals through goalfeed, one steered
   faction, plus a random-edit provider as the noise control; no bytecode change. Gaps found: no hold limit on a
