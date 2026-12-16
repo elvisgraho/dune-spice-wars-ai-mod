@@ -1,5 +1,5 @@
 {
-  "_doc": "Short base-kill test (Raze mechanics in ~8 real minutes instead of 25): the late scenario with the L macro pressed lateMinutes 1 real minute in (game ~4 min at x4), the members starting with the late scenario's 12 units and the leader with 8 (24 overflowed the command points at match start, user 2026-10-25) and the L macro also forcing War between the boosted leader and each member (the start-of-game peace grace would delay the coalition's own declarations). The leader is the faction in view after the match script's Tab (Atreides in every late match so far; check `bthreat` / scorecard 'base-kill plan'). `mod testbed on --scenario raze`, `mod match 8`. Tests the campaign (muster, strike, direct raze, base damage), not the economy or the expansion.",
+  "_doc": "Short base-kill test (Raze mechanics in ~8 real minutes instead of 25): the late scenario with the L macro pressed lateMinutes 1 real minute in (game ~4 min at x4), the members starting with the late scenario's 12 units and the leader with 8 (24 overflowed the command points at match start, user 2026-10-25) and the L macro also forcing War between the boosted leader and each member (the start-of-game peace grace would delay the coalition's own declarations). The leader is the faction in view after the match script's Tab (Atreides in every late match so far; check `bthreat` / scorecard 'base-kill plan'). `mod testbed on --scenario raze`, `mod match 8`. Tests the campaign (muster, strike, direct raze, base damage), not the economy or the expansion. Base-kill experiments on (2026-12-16, user: test them all together): `switches` turns every off switch on for this scenario only (each piece is judged by its own rows; the archived boot record names the switches), and `grantDevelopments` gives the members Siege Incentives from the start (docs/strategy/BASE-KILL-BRAINSTORM.md).",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,
@@ -121,5 +121,23 @@
       "speed 4"
     ]
   },
-  "lateMinutes": 1
+  "lateMinutes": 1,
+  "switches": {
+    "BK_KIT_OPS": true,
+    "BC_KIT_STRIKE": true,
+    "BC_ROTATE": true,
+    "DR_RETREAT_HOLD": true,
+    "BC_M_NEAR": true
+  },
+  "grantDevelopments": {
+    "Harkonnen": [
+      "SupportStructures"
+    ],
+    "Smugglers": [
+      "SupportStructures"
+    ],
+    "Fremen": [
+      "SupportStructures"
+    ]
+  }
 }
