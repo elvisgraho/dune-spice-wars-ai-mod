@@ -23,7 +23,9 @@ Checks of a new revision, in order (why): revision <= the last accepted one (sta
 v != VERSION (version), a match other than the session token (match; absent is fine), the faction isn't AI-controlled
 (faction), expiresGameS not a number above game time (expires; required for set), op outside OPS (op). clear: carries
 no goal (goal). set: goal is an object (goal) with fields from GOAL (field), kind in KINDS (kind), priority in
-PRIORITIES (priority), targetId the __uid of a live State.villages entry (target). observedGameS isn't checked yet.
+PRIORITIES (priority), targetId the __uid of a live State.villages entry (target). observedGameS isn't checked, except
+with GOAL_STALE_CHECK: after the expiry check, one absent is fine, a non-number or one more than GOAL_STALE_MAX game s
+before game time is `rejected` why observed (every op; `stale` already names the revision check).
 Before a record exists: an update that isn't an object (shape), an unknown faction (faction, f absent) or a revision
 that isn't a positive integer (revision) is rejected on every read.
 
@@ -275,6 +277,9 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     fb.op('JNull', reg=exp, offset='gv_no')
     fb.op('JSLte', a=b.cast(exp, 'f64'), b=t, offset='gv_no')
     fb.label('gv_op')
+    if GOAL_STALE_CHECK:
+        check('observed')
+        _observed_fresh(fb, b, cx, t, u)
     check('op')
     op = fb.get(u, 'op')
     _one_of(fb, b, op, ('set',), 'gv_set')
@@ -305,6 +310,22 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     fb.label('gv_no')
 
 
+def _observed_fresh(fb, b, cx, t, u):
+    """GOAL_STALE_CHECK: fall through when update `u` has no observedGameS or a number within GOAL_STALE_MAX game s
+    of game time `t`; else jump to 'gv_no' (the caller set why). A non-number is as stale as an old one."""
+    obs = fb.get(u, 'observedGameS')
+    fresh, num = _uid('gsf'), _uid('gsn')
+    fb.op('JNull', reg=obs, offset=fresh)
+    ty = _typeof(fb, b, obs)
+    fb.op('JEq', a=ty, b=b.const('i32', T_INT), offset=num)
+    fb.op('JNotEq', a=ty, b=b.const('i32', T_FLOAT), offset='gv_no')
+    fb.label(num)
+    age = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=age, a=t, b=b.cast(obs, 'f64'))
+    fb.op('JSGt', a=age, b=b.const('f64', GOAL_STALE_MAX), offset='gv_no')
+    fb.label(fresh)
+
+
 def _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp):
     """An accepted update: `set` replaces faction `fac`'s focus, `clear` removes it (module doc)."""
     fx = _global_map(fb, b, cx, 'goalfx')
@@ -324,6 +345,10 @@ def _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp):
     fb.label('gx_w')
     b.put(rec, 'w', w)
     b.put(rec, 'hi', hi)
+    if GOAL_HOLD_CAP:  # the hold's progress clock (_hold_open)
+        b.put(rec, 'hs', b.const('f64', 0))
+        b.put(rec, 'hq', b.const('f64', 0))
+        b.put(rec, 'hx', b.const('i32', 0))
     b.call('haxe.ds.ObjectMap.set', fx, fb.dyn(fac), fb.dyn(rec))
     fb.op('JAlways', offset='gx_done')
     fb.label('gx_clear')
@@ -464,7 +489,8 @@ def build_goal_hold(cx, helpers, new_ids):
     AIController.getMissingResources says it lacks, [{res, qty}] or null): true when it is the target of the
     faction's unexpired capture goal, so it stands like the pressed village and vanilla saves for it until the goal
     ends. `gfx` st wait (f, rev, tgt, need = the first missing resource, qty = how much of it) at most every
-    GOAL_LOG_T per faction tells the goal's setter what blocks it. False on any error."""
+    GOAL_LOG_T per faction tells the goal's setter what blocks it. With GOAL_HOLD_CAP the hold ends for good once the
+    missing qty has not shrunk for GOAL_HOLD_MAX game s (`_hold_open`, `gfx` st holdend). False on any error."""
     if not (GOALS_READ and GOALS_USE):
         return None
     gmr = cx.fn('logic.ai.AIController.getMissingResources')
@@ -475,8 +501,10 @@ def build_goal_hold(cx, helpers, new_ids):
     fb.op('Bool', dst=r, value=False)
     guard = fb.try_()
     fb.op('JNull', reg=1, offset='end')
-    _, tgt, rev = _capture_focus(fb, b, cx, 0, 'end')
+    fx, tgt, rev = _capture_focus(fb, b, cx, 0, 'end')
     fb.op('JNotEq', a=b.cast(fb.get(1, '__uid'), 'i32'), b=tgt, offset='end')
+    if GOAL_HOLD_CAP:
+        _hold_open(fb, b, cx, helpers, fx, tgt, rev)
     fb.op('Bool', dst=r, value=True)
     _throttle(fb, b, cx, 'gfxw', 0, GOAL_LOG_T, 'end')
     need, qty = fb.reg(cx.t('String')), fb.reg(cx.t('f64'))
@@ -496,6 +524,46 @@ def build_goal_hold(cx, helpers, new_ids):
     fid = fb.build()
     new_ids.add(fid)
     return fid
+
+
+def _hold_open(fb, b, cx, helpers, fx, tgt, rev):
+    """GOAL_HOLD_CAP, inside build_goal_hold once the best candidate is the goal's target: fall through while the
+    hold may stand, else jump to 'end' (no hold, so `aswap` resumes). The focus keeps hs (game time the missing qty
+    last shrank, or the hold first stood), hq (that qty) and hx (1 once ended: for good, the goal stays a score weight).
+    A hold whose qty has not shrunk for GOAL_HOLD_MAX s ends and logs `gfx` st holdend (f, rev, tgt, qty, age)."""
+    t = b.field(_state(fb, b, cx), 'time')
+    zero, cap = b.const('f64', 0), b.const('f64', GOAL_HOLD_MAX)
+    hx = fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=hx, obj=fx, field=cx.s('hx'))
+    fb.op('JSGt', a=hx, b=b.const('i32', 0), offset='end')
+    q = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=q, src=zero)
+    have = _uid('ghq')
+    fb.op('JNull', reg=2, offset=have)
+    fb.op('JSLte', a=b.field(2, 'length'), b=b.const('i32', 0), offset=have)
+    fb.op('DynGet', dst=q, obj=b.call('hl.types.ArrayObj.getDyn', 2, b.const('i32', 0)), field=cx.s('qty'))
+    fb.label(have)
+    hs, hq, age = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('DynGet', dst=hs, obj=fx, field=cx.s('hs'))
+    fb.op('DynGet', dst=hq, obj=fx, field=cx.s('hq'))
+    run, still, stands = _uid('ghr'), _uid('ghs'), _uid('ghh')
+    fb.op('JSGt', a=hs, b=zero, offset=run)
+    b.put(fx, 'hs', t)
+    b.put(fx, 'hq', q)
+    fb.op('JAlways', offset=stands)
+    fb.label(run)
+    fb.op('JSGte', a=q, b=hq, offset=still)
+    b.put(fx, 'hs', t)
+    b.put(fx, 'hq', q)
+    fb.op('JAlways', offset=stands)
+    fb.label(still)
+    fb.op('Sub', dst=age, a=t, b=hs)
+    fb.op('JSLt', a=age, b=cap, offset=stands)
+    b.put(fx, 'hx', b.const('i32', 1))
+    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(0, 'kind')), ('st', 'holdend'), ('rev', rev), ('tgt', tgt),
+                                        ('qty', q), ('age', age)])
+    fb.op('JAlways', offset='end')
+    fb.label(stands)
 
 
 def _capture_focus(fb, b, cx, fac, none):

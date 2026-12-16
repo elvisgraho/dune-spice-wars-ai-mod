@@ -1,0 +1,68 @@
+r"""python tools/steer ... | mod.cmd steer ...   (docs/TESTBED.md "Steered match")
+
+  mod.cmd steer --faction Atreides --provider random --replay work\logs\X.log [--lines 5000]   dry run, writes nothing
+  mod.cmd steer --faction Atreides --provider claude --live                                   follows game.log, writes goals
+
+One steered faction per run; the others are the control. `--live` is the only mode that writes work/goals.json."""
+import argparse
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parents[1]
+
+
+def main(argv=None):
+    if str(TOOLS) not in sys.path:  # run as a script, sys.path[0] is tools/steer: its modules would shadow others
+        sys.path.insert(0, str(TOOLS))
+    sys.path[:] = [p for p in sys.path if Path(p or '.').resolve() != Path(__file__).resolve().parent]
+    from steer import providers, sidecar
+    from steer.model import Limits
+
+    p = argparse.ArgumentParser(prog='steer', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--faction', required=True, help='the one steered faction (kind name as in the log, e.g. Atreides)')
+    p.add_argument('--provider', choices=('none', 'random', 'claude'), required=True)
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--replay', type=Path, help='dry run over an archived log: nothing is written to goals.json')
+    mode.add_argument('--live', action='store_true', help='follow game.log and write capture goals via goalfeed')
+    p.add_argument('--lines', type=int, help='replay: stop after this many log lines')
+    p.add_argument('--seed', type=int, default=0, help='random provider seed')
+    p.add_argument('--model', help=f'claude provider model (default {providers.ClaudeProvider.MODEL})')
+    p.add_argument('--ledger', type=Path, help='decision ledger JSONL (live default: work/steer/...)')
+    p.add_argument('--digest-log', type=Path, help='append each call\'s digest and events here (JSONL)')
+    p.add_argument('--sim-latency', type=float, default=30.0, help='replay: game s a provider answer takes')
+    p.add_argument('--log', type=Path, default=sidecar.GAME_LOG, help='live: the log to follow (default game.log)')
+    p.add_argument('--from-start', action='store_true', help='live: read game.log from its start, not its end')
+    p.add_argument('--max-real-s', type=float, help='live: stop after this many real seconds')
+    p.add_argument('--idle-exit', type=float, default=600.0, help='live: stop after this many real s without rows')
+    for name in ('dwell', 'window', 'stale_s'):
+        p.add_argument(f'--{name.replace("_", "-")}', type=float, help=f'override Limits.{name}')
+    p.add_argument('--budget-goal', type=int, help='override Limits.budget_goal')
+    a = p.parse_args(argv)
+
+    over = {k: v for k, v in (('dwell', a.dwell), ('window', a.window), ('stale_s', a.stale_s),
+                              ('budget_goal', a.budget_goal)) if v is not None}
+    lim = Limits(**over)
+    ledger = a.ledger
+    if ledger is None and a.live:
+        ledger = sidecar.WORK / 'steer' / f"{a.faction}-{a.provider}-{datetime.now():%Y%m%d-%H%M%S}.ledger.jsonl"
+    if a.digest_log:
+        a.digest_log.parent.mkdir(parents=True, exist_ok=True)
+        a.digest_log.write_text('', encoding='utf-8')
+    prov = providers.make(a.provider, a.seed, a.model)
+    publish = sidecar.live_publish() if a.live and prov.makes_calls else None
+    sc = sidecar.Sidecar(a.faction, prov, lim, publish, ledger, a.digest_log, a.sim_latency)
+    if a.live:
+        try:
+            why = sidecar.follow(sc, a.log, a.from_start, max_real_s=a.max_real_s, idle_exit=a.idle_exit)
+        except KeyboardInterrupt:
+            why = 'interrupted'
+        print(f'stopped: {why}', file=sys.stderr)
+    else:
+        sidecar.replay(sc, a.replay, a.lines)
+    print(json.dumps(sidecar.report(sc), indent=1, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

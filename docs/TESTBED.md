@@ -241,7 +241,7 @@ Events:
 - `gsess` (tok): a new State (match start or load); polling starts.
 - `gack` (f, rev, status, why, kind, tgt, exp), once per faction and revision: `accepted`; `rejected` with `why` the
   first failed check (`shape`, `faction`, `revision`, `stale`, `field`, `version`, `match`, `expires`, `op`,
-  `goal`, `kind`, `priority`, `target`, `changed`); `duplicate` (why = its first outcome) for the same revision
+  `goal`, `kind`, `priority`, `target`, `changed`, and `observed` with `GOAL_STALE_CHECK`); `duplicate` (why = its first outcome) for the same revision
   with the same content. The order and rules are in the `rules/goals.py` docstring. `f` is absent for an
   unknown faction; `kind`, `tgt` and `exp` echo only valid-typed values, never the file's text.
 - `gfile` (why, sz): `size` (over `GOAL_MAX_BYTES` 4096, not read), `read` (the read failed: retried next poll),
@@ -256,6 +256,12 @@ The game reads the file when its size or whole-second mtime changed; `goalfeed` 
 later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per
 real s of a `wormtest` match). Live (2026-12-15): the path resolves from the game, and each ack came 0.0-0.7 real s
 after its write, measured to +-1 s (`gsess`'s token pins the log clock to whole wall seconds).
+  `holdend` (f, rev, tgt, qty, age; switch `GOAL_HOLD_CAP`, default off): the hold stood `GOAL_HOLD_MAX` 300 game s with
+  the missing qty not shrinking, so it ended for good (`aswap` resumes; the goal stays a score weight). Logged once per goal.
+  `GOAL_STALE_CHECK` (default off) rejects an update whose `observedGameS` is not a number or is more than
+  `GOAL_STALE_MAX` 120 game s before game time: `gack` rejected, why `observed` (`stale` already means a revision
+  not above the last accepted one). Turn both on for a match with a scenario `"switches": {"GOAL_HOLD_CAP": true,
+  "GOAL_STALE_CHECK": true}`.
 
 Pause and save/load (2026-12-16, `tools/goalcheck.ps1`): while paused (Space) the game makes no poll: a goal
 written then got no `gack` in 20 real s at a frozen game time, and was accepted 1.4 game s after resume. The console
@@ -272,6 +278,42 @@ It reads game.log with ReadWrite sharing: the running game holds the file open f
 `AIMOD {e : rot, f, act, a, hp, d, age, why, ph}`, written by `rules/rotate.py` from the fight retreat wrapper. `act`:
 `out` (a wave army of the current go inside `ROT_R` 100 of the base, life under `ROT_LIFE` 40%, walks to the point
 `ROT_OUT_R` 130 out on the ray base -> army; `hp` life and `d` distance when it left), `safe` (alive beyond `ROT_SAFE_D`
+## Steered match (LLM sidecar, `tools/steer/`)
+
+An outside process follows `game.log`, builds a digest of one faction (about 0.6-1.5 KB, hard cap 4 KB), wakes a
+provider only on real events and writes `capture` goals through `goalfeed`. Design and guards:
+[strategy/LLM-STEERING.md](strategy/LLM-STEERING.md) sections 2-4 and 6. No bytecode change is needed; the two switches
+above add the in-game bounds.
+
+Command: `mod.cmd steer ...` (the same as `python tools\steer ...`). It is a `mod.cmd` subcommand because the other
+goal tools are (`mod.cmd goal`), the venv python is picked up, and the game paths resolve from `ai-mod` whatever
+the current folder is. One steered faction per run (`--faction`); the other factions are the control.
+
+1. Dry run over an archive (writes nothing; use it before every live match, and to compare providers on one log):
+   `mod.cmd steer --faction Atreides --provider random --seed 1 --replay work\logs\X.log [--lines 5000] --digest-log C:\ct\w\d.jsonl`
+   The report is JSON on stdout: events per game hour, calls, digest bytes, edits accepted, guard rejections by reason.
+   A replay has no game, so an accepted edit gets a synthetic `gack` (goal shown as accepted and progressing) and
+   `--sim-latency` (30 game s) stands for the provider's delay.
+2. A live match with the goal switches on (scenario `"switches": {"GOAL_HOLD_CAP": true, "GOAL_STALE_CHECK": true}`),
+   the game running, the log of this match being `game.log`:
+   - `mod.cmd steer --faction Atreides --provider random --seed 1 --live` (the noise control),
+   - `mod.cmd steer --faction Atreides --provider claude --live` (needs `ANTHROPIC_API_KEY` or `ant auth login`;
+     `--model claude-sonnet-5-5` for a cheaper model; the default is `claude-opus-5-5`),
+   - `--provider none --live` builds digests and counts the calls it would make, and never writes a goal.
+   Start the sidecar BEFORE the first AI tick, or pass `--from-start`: it pins its updates to the match's `gsess`
+   token, and without that a leftover `work/goals.json` of an earlier match is not protected (delete it first for a
+   match started by hand). It stops after `--idle-exit` real s (600) without rows, `--max-real-s`, or Ctrl-C, and prints
+   the report. It never launches or closes the game.
+3. Outputs: the report; `work/steer/<faction>-<provider>-<time>.ledger.jsonl` (every decision: edit, trigger, why, the
+   metric it expects to move and its review time, then `hit` or `miss`); `--digest-log` (digest and events of each call).
+
+Guards the sidecar enforces (Step 1; numbers are proposals, `--dwell`, `--window`, `--stale-s`, `--budget-goal` override
+four): digest freshness, a valid `expect`, a target from the digest, no edit while the goal is progressing (a P0 event
+lifts that), a named trigger, dwell 180 s, no return to a dropped target for 600 s, 2 goal edits per 600 s, lock for
+900 s after two misses in a row. A `clear` and a `noop` are free. A game-side `gack` rejection marks the ledger entry
+`game:<why>`. Providers: `none`, `random` (same menu and guards, the noise control), `claude` (Anthropic SDK, structured
+output). The SDK is imported only when `claude` is chosen. A local model is another class in `steer/providers.py`.
+
 100: it survived the walk out), `back` (released at `ROT_BACK` 70% life, `why life`, or after `ROT_CAP` 90 s, `why
 cap`), `in` (inside 100 again), `dead` (`ph` the phase it died in: 0 walking out, 1 out, 2 after release). `age` is
 the seconds since `out`. The experiment: one raze match, count `out` rows and, per `a`, `safe` and `in` within 120 s.

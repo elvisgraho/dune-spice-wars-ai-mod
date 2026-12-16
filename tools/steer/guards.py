@@ -1,0 +1,143 @@
+"""Guards and decision memory (LLM-STEERING.md sections 3 and 4). In Step 1 the sidecar enforces these; Step 2 moves them
+into the game. Pure logic over game seconds: no clock, no file, no network.
+
+Guards.check says yes or no to an Edit and names the first failed check. A `clear` and a `noop` are free (the LLM can
+always step back to the default); a `set` must pass, in order: freshness of the view (stale), a valid Expect, a target
+from the digest (target), an unlocked domain (locked), the good-enough bar (bar), not already the goal (duplicate), a
+named trigger (trigger), the dwell (dwell), no return (flip) and the budget (budget). A P0 event (a commitment ended or
+its premise changed) lifts the bar and the dwell."""
+from steer.model import (DIRS, DOMAIN_GOAL, METRICS, OP_CLEAR, OP_NOOP, P0, LedgerEntry, Verdict)
+
+
+class Guards:
+    def __init__(self, limits):
+        self.lim = limits
+        self.accepted = []          # (g, domain) of accepted sets, for the budget window
+        self.last_set = {}          # domain -> g of the last accepted set
+        self.dropped = {}           # target id -> g the LLM dropped it (replaced or cleared)
+        self.streak = {}            # domain -> misses in a row
+        self.locked_until = {}      # domain -> g
+        self.rejects = {}           # reason -> count (the steering metric "rejected edits by reason")
+
+    def _window(self, now):
+        return [d for g, d in self.accepted if now - g < self.lim.window]
+
+    def budget_view(self, now):
+        used = self._window(now)
+        left = min(self.lim.budget_goal - used.count(DOMAIN_GOAL), self.lim.budget_total - len(used))
+        return {'left': max(left, 0), 'locked': [d for d, until in self.locked_until.items() if until > now]}
+
+    def check(self, edit, now, digest, events):
+        v = self._check(edit, now, digest, events)
+        if not v.ok:
+            self.rejects[v.reason] = self.rejects.get(v.reason, 0) + 1
+        return v
+
+    def _check(self, edit, now, digest, events):
+        lim, goal = self.lim, digest['goal']
+        if edit.op == OP_NOOP:
+            return Verdict(True, 'noop')
+        if edit.op == OP_CLEAR:
+            return Verdict(bool(goal['active']), 'ok' if goal['active'] else 'nothing')
+        if now - digest['g'] > lim.stale_s:
+            return Verdict(False, 'stale')
+        ex = edit.expect
+        if (ex is None or ex.metric not in METRICS or ex.dir not in DIRS or not ex.by > 0
+                or not lim.review_min <= ex.review_g - now <= lim.review_max):
+            return Verdict(False, 'expect')
+        if edit.target_id not in {t['id'] for t in digest['targets']}:
+            return Verdict(False, 'target')
+        if self.locked_until.get(edit.domain, 0) > now:
+            return Verdict(False, 'locked')
+        p0 = any(e.prio == P0 for e in events)
+        if goal['active'] and goal['progressing'] and not p0:
+            return Verdict(False, 'bar')
+        if goal['active'] and goal['tgt'] == edit.target_id:
+            return Verdict(False, 'duplicate')
+        if edit.trigger not in {e.kind for e in events}:
+            return Verdict(False, 'trigger')
+        last = self.last_set.get(edit.domain)
+        if last is not None and now - last < lim.dwell and not p0:
+            return Verdict(False, 'dwell')
+        if now - self.dropped.get(edit.target_id, -1e9) < lim.flip_window:
+            return Verdict(False, 'flip')
+        if self.budget_view(now)['left'] <= 0:
+            return Verdict(False, 'budget')
+        return Verdict(True, 'ok')
+
+    def commit(self, edit, now, digest):
+        """Book an accepted edit: budget, dwell, and the target it drops."""
+        goal = digest['goal']
+        if edit.op == OP_NOOP:
+            return
+        if goal['active'] and goal['tgt'] and (edit.op == OP_CLEAR or goal['tgt'] != edit.target_id):
+            self.dropped[goal['tgt']] = now
+        if edit.op != OP_CLEAR:
+            self.accepted.append((now, edit.domain))
+            self.last_set[edit.domain] = now
+
+    def note_outcome(self, domain, outcome, now):
+        """A reviewed Expect: two misses in a row lock the domain for lock_s."""
+        if outcome == 'hit':
+            self.streak[domain] = 0
+            return
+        self.streak[domain] = self.streak.get(domain, 0) + 1
+        if self.streak[domain] >= self.lim.lock_misses:
+            self.streak[domain] = 0
+            self.locked_until[domain] = now + self.lim.lock_s
+
+
+class Ledger:
+    """The sidecar's decision memory: one LedgerEntry per Edit the guards saw (accepted, rejected or noop). Appended
+    to a JSONL file when `path` is given. The `why` text lives here only; the game never sees it."""
+
+    def __init__(self, path=None):
+        self.entries, self.path, self.rev = [], path, 0
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('', encoding='utf-8')
+
+    def record(self, edit, verdict, now, base=None):
+        self.rev += 1
+        if edit.op == OP_NOOP:
+            status = 'noop'
+        else:
+            status = 'active' if verdict.ok and edit.op != OP_CLEAR else 'closed' if verdict.ok else 'rejected'
+        ex = edit.expect
+        entry = LedgerEntry(self.rev, now, edit.domain, edit.label(), edit.trigger, edit.why, status,
+                            reason=verdict.reason, target_id=edit.target_id, base=base,
+                            expect=None if ex is None else {'metric': ex.metric, 'dir': ex.dir, 'by': ex.by, 'review_g': ex.review_g})
+        self.entries.append(entry)
+        self._write(entry)
+        return entry
+
+    def _write(self, entry):
+        if self.path is not None:
+            import json
+            from dataclasses import asdict
+            with self.path.open('a', encoding='utf-8') as fh:
+                fh.write(json.dumps(asdict(entry), sort_keys=True) + '\n')
+
+    def due(self, now):
+        return [e for e in self.entries if e.status == 'active' and e.expect and e.expect['review_g'] <= now]
+
+    def close(self, entry, outcome):
+        entry.status, entry.outcome = 'closed', outcome
+        self._write(entry)
+
+    def tail(self, n):
+        return [e.brief() for e in self.entries[-n:]]
+
+    def hit_rate(self):
+        done = [e for e in self.entries if e.outcome]
+        return (sum(e.outcome == 'hit' for e in done), len(done))
+
+
+def review(entry, metrics):
+    """'hit' when the Expect's metric moved the promised way by at least `by` since the edit, else 'miss' (also when
+    the metric is unreadable)."""
+    ex, now = entry.expect, metrics.get(entry.expect['metric'])
+    if not isinstance(now, (int, float)) or not isinstance(entry.base, (int, float)):
+        return 'miss'
+    moved = now - entry.base if ex['dir'] == 'up' else entry.base - now
+    return 'hit' if moved >= ex['by'] else 'miss'

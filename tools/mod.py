@@ -818,3 +818,7 @@ if __name__ == '__main__':
         main()
     except (ValueError, KeyError, OSError) as e:
         raise SystemExit(f'ERROR: {e}')
+    sub.add_parser('steer', help='LLM steering sidecar for one faction: --replay LOG (dry run) | --live (tools/steer)')
+    if sys.argv[1:2] == ['steer']:  # the sidecar parses its own arguments
+        from steer.__main__ import main as steer_main
+        return steer_main(sys.argv[2:])

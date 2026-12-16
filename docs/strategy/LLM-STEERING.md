@@ -8,6 +8,31 @@ Fact labels: **[M]** measured in this repo's logs or live matches, **[D]** decom
 **[H]** hypothesis or proposed number that no match has tested. Outside sources are cited as [S1] to [S10] and
 listed at the end. Every proposed number in this document is [H] unless it carries another label.
 
+## Built (2026-12-16)
+
+- **Step 1 sidecar** `tools/steer/` (run: `mod.cmd steer`, how-to in [TESTBED.md](../TESTBED.md) "Steered match"): digest
+  builder, event queue, decision ledger, the section 3 and 4 guards (dwell, no return, budget, lock after two misses,
+  `noop` default, good-enough bar, named trigger and `expect`), providers `none`, `random`, `claude` behind one
+  `decide(digest, events)`, one steered faction per run. Dry-run (replay) only so far: no live match, no API call.
+  Dry run over archive `20261216-122625` (1.17 game h, 117,401 rows, 6 s per run), provider `none`, each faction as the
+  steered one: 27 to 44 events per game hour (incl. 7 heartbeats), 28 to 39 would-be calls per game hour, digest 566 to
+  773 bytes (mean about 650), no call skipped as an unchanged digest. `random` on Atreides: 28 calls, 10 `noop`,
+  6 accepted edits, guard rejections `bar` 9 and `budget` 3, 4 hits and 1 miss of 5 reviews, digest up to 1,428 bytes
+  with the ledger tail. The reviews are of a goal the game never saw, so the hit rate means nothing yet.
+- **Gap: Authority hold** built as `GOAL_HOLD_CAP` / `GOAL_HOLD_MAX` 300 (`rules/goals.py` `_hold_open`, row `gfx`
+  st `holdend`), default off. Contained change: three fields on the goal's focus record. One difference from the
+  proposal: the clock restarts only when the missing qty shrinks, and a hold that ended stays ended for that goal
+  (a new revision starts a new hold).
+- **Gap: stale view** built as `GOAL_STALE_CHECK` / `GOAL_STALE_MAX` 120 (`rules/goals.py` `_observed_fresh`),
+  default off. The reject word is `observed`, not `stale`: `stale` is taken by the revision check. A missing
+  `observedGameS` is accepted; a non-number is rejected.
+- **Not built:** guards in the game (Step 2), the per-domain queues (Steps 3-5), a local provider, `expect` metrics
+  beyond `structs armies sol wat win_eta`, the game-written snapshot row (open decision 6).
+- **Sidecar limits found while building:** the digest is derived from rows (decision 6 stays open); a village's owner
+  is known only from the steered faction's own rows, so `lost` and `target_invalid` fire late or not at all for a
+  village the faction never logs; `taken` is the owner changing to the faction in its own rows; `gfx` rows exist only in
+  a live match, so a replay cannot show a goal running (the dry run fakes the ack).
+
 ## Summary
 
 The bot keeps playing the whole game on its own. The LLM is a slow adviser that may change a small, closed set of
@@ -371,6 +396,8 @@ ids, village ids. An unknown item is rejected, as `target` is today.
 ## 6. Phased path
 
 ### Step 1: capture goals through a guarded sidecar (one live match, no bytecode change)
+
+**Built 2026-12-16, not yet run live** (see Built above).
 
 Build `tools/steer/` outside the game: a `game.log` follower, the digest builder, the event queue, the ledger, the
 LLM call and the section 3 and 4 guards, enforced in the sidecar for now. It writes through `tools/goalfeed.py`.

@@ -803,6 +803,11 @@ GOALS_USE = True    # an accepted capture goal weights its target in the faction
 GOAL_W = {'normal': 3, 'high': 10}  # Annex score x this for the goal's target (high = PRESS_W: it leads the scan)
 GOAL_LEAD = 1.01  # a leading high goal's target scores this x the best of the other candidates (rules/goals.py)
 GOAL_LOG_T = 30     # game s between `gfx` rows per faction and status
+GOAL_HOLD_CAP = False  # a capture goal's Authority hold ends after GOAL_HOLD_MAX game s without the missing qty shrinking
+                       # (docs/strategy/LLM-STEERING.md section 1: Smugglers held Eygah 15 min and never afforded it)
+GOAL_HOLD_MAX = 300    # game s; the goal then stays a plain score weight and `aswap` resumes (`gfx` st holdend)
+GOAL_STALE_CHECK = False  # reject an update whose observedGameS is older than GOAL_STALE_MAX at the read (`gack` why observed)
+GOAL_STALE_MAX = 120   # game s: how old a view an edit may act on (about 40 real s at 3 game s per real s)
 
 
 def _switch_override():
