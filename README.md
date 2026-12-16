@@ -43,6 +43,22 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
    A direct `D4X.exe` launch is not a valid test of patched boot files.
 6. For a data-pack release, run `testbed off`, then `install`.
 
+### What offline tests may check
+
+Offline tests (`tools/test_*.py`) guard against breakage. They never judge how well the AI plays. A test that
+pins an AI choice locks the bot at its current level: every improvement then fails a test and gets bent back
+toward the old behavior. Judge play only in live matches (`razecheck`, `mod log`, archives), against a baseline.
+
+- Test that the emitted code doesn't trap or crash, calls vanilla exactly once where it wraps it, keeps no dead
+  army or leaked claim, and writes rows the log reader accepts. Test that a default-off switch leaves the build
+  unchanged, with one check per switch. Test tooling: installs, hashes, parsers, archives, graders not crashing.
+- Don't test which target, army or village a rule picks. Don't test a radius, bar or weight at its boundary
+  (249 vs 251), which `why` or phase a row reports, a grader's pass/fail cutoff, or exact row text.
+- A tuning change that breaks a test means the test was wrong. Delete or loosen it in the same change. Don't
+  bend the change to keep the old number.
+- When a rule has no other test, keep one smoke test that runs its emitted code over a plain fixture and checks
+  only that it reaches its end.
+
 Patch code by function name and expected instruction, never by a function ID shared between boot files.
 Both `hlboot.dat` and `hlbootdx.dat` must patch and re-parse. Keep CastleDB row order and IDs unchanged;
 resolve constants by name. Use `mod.cmd` for installed game files; it checks hashes and keeps backups.
