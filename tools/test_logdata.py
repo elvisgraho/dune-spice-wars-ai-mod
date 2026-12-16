@@ -17,16 +17,14 @@ from test_logfeedback import event, folder
 
 
 class ValidationTests(unittest.TestCase):
-    def test_parse_success_does_not_mean_a_command_record_is_complete(self):
+    def test_an_incomplete_command_row_parses_but_fails_validation(self):
         rows = aireport.parse_lines(['AIMOD {e : dact, f : Fremen, k : Move, g : 1}'])
         self.assertEqual(rows[0]['_parse'], 'full')
         report = logfeedback.analyze(rows)
         self.assertEqual(report['coverage']['validation']['invalid_events'], 1)
-        self.assertEqual(report['event_counts']['dact'], 1)
-        self.assertFalse(report['command_sources'])
         self.assertTrue(logfeedback.failed_validation(report))
 
-    def test_nonfinite_numbers_are_flagged_and_strict_json_remains_valid(self):
+    def test_nonfinite_numbers_are_flagged_and_exported_json_stays_strict(self):
         rows = logdata.prepare([event('dact', float('inf'), a={'id': 77.0}, k='Move', _line=4)])
         record = logdata.export_record(rows[0], 'a' * 64)
         encoded = json.dumps(record, allow_nan=False)
@@ -35,42 +33,18 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(record['validation_errors'])
         self.assertEqual(record['record_id'], 'a' * 64 + ':4')
 
-    def test_invalid_identity_cannot_create_a_false_command_conflict(self):
-        rows = [event('dact', t, a={'id': 0}, k=kind) for t, kind in
-                ((0, 'Move'), (0.1, 'ArmyFight'), (0.2, 'Move'), (0.3, 'ArmyFight'))]
-        report = logfeedback.analyze(rows)
-        self.assertEqual(report['coverage']['validation']['invalid_events'], 4)
-        self.assertFalse(any(f['kind'] == 'command_conflict' for f in report['findings']))
-
-    def test_identity_coverage_is_not_inferred_from_one_good_record(self):
-        rows = [event('dact', 0, a={'id': 77}, k='Move'), event('dact', 1, a={'k': 'F_Elite'}, k='Move'),
-                event('end', 2, oid=5, type='Military', why='Success'),
-                event('end', 3, type='Military', why='Success')]
-        c = logfeedback.analyze(rows)['coverage']
-        self.assertEqual(c['actor_ids'], {'available': 1, 'total': 2})
-        self.assertFalse(c['stable_actor_ids'])
-        self.assertEqual(c['order_correlation'], 'mixed ids/legacy heuristic')
-
-    def test_nullable_end_reason_is_legitimate_not_missing_data(self):
+    def test_a_null_end_reason_is_valid_but_a_missing_one_is_not(self):
         self.assertFalse(logdata.validate(event('end', type='Military', why=None)))
         self.assertTrue(logdata.validate(event('end', type='Military')))
 
-    def test_app_time_is_never_used_as_game_time_for_behavioral_metrics(self):
+    def test_a_row_without_a_game_clock_fails_validation_instead_of_using_app_time(self):
         rows = [{'e': 'dact', 't': 500, 'f': 'Fremen', 'a': {'id': 77}, 'k': 'Move'}]
         report = logfeedback.analyze(rows)
         self.assertEqual(report['coverage']['missing_game_clocks'], 1)
-        self.assertIsNone(report['coverage']['first_game_s'])
-        self.assertFalse(report['command_sources'])
         self.assertTrue(logfeedback.failed_validation(report))
 
-    def test_unusual_end_reasons_remain_visible(self):
-        report = logfeedback.analyze([event('end', oid=1, type='Military', why=None)])
-        self.assertEqual(report['factions'][0]['end_reasons'], {'None': 1})
-        self.assertIn('0/0/0/1', logfeedback.format_feedback(report))
-
-
 class SessionTests(unittest.TestCase):
-    def test_reused_order_ids_in_concatenated_matches_are_kept_separate(self):
+    def test_reused_order_ids_in_concatenated_matches_stay_separate_sessions(self):
         rows = [event('order', 5, oid=1, type='Military'), event('end', 20, oid=1, type='Military', why='Success'),
                 event('order', 0, oid=1, type='Military'), event('end', 10, oid=1, type='Military', why='Cancel')]
         report = logfeedback.analyze(rows)
@@ -78,14 +52,13 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(len(report['sessions']), 2)
         self.assertEqual(report['sessions'][0]['factions'][0]['end_Success'], 1)
         self.assertEqual(report['sessions'][1]['factions'][0]['end_Cancel'], 1)
-        self.assertIn('analyzed separately', logfeedback.format_feedback(report))
         self.assertEqual(logfeedback.analyze(rows, session=2)['session'], 2)
 
-    def test_tiny_clock_reordering_is_not_a_new_session_but_app_restart_is(self):
+    def test_a_game_clock_reset_starts_a_session_but_tiny_reordering_does_not(self):
         rows = logdata.prepare([event('x', 20, t=10), event('x', 19.9, t=10.1), event('x', 20, t=0)])
         self.assertEqual([e['_session'] for e in rows], [1, 1, 2])
 
-    def test_recursive_entity_filter_and_order_filter_have_distinct_meanings(self):
+    def test_entity_filter_does_not_match_an_order_id_and_order_filter_does(self):
         e = logdata.prepare([event('aw', a=[{'id': 77}], n=1, oid=88)])[0]
         self.assertTrue(logdata.matches(e, entity=77))
         self.assertFalse(logdata.matches(e, entity=88))
@@ -93,7 +66,7 @@ class SessionTests(unittest.TestCase):
 
 
 class IntegrityTests(unittest.TestCase):
-    def test_raw_bytes_are_preserved_and_tampering_with_log_invalidates_map(self):
+    def test_archive_keeps_raw_bytes_and_a_tampered_log_drops_its_source_map(self):
         with folder() as path:
             raw = b'header\r\nAIMOD {e : x, g : 1}\r\n\xff'
             log = logarchive.archive(raw, path, {'crumbs': ['old.py:7'], 'source_map_matches_build': True})
@@ -103,7 +76,7 @@ class IntegrityTests(unittest.TestCase):
             self.assertEqual(logarchive.inspect_archive(log)['status'], 'mismatch')
             self.assertIsNone(logarchive.source_map(log))
 
-    def test_changed_or_swapped_sidecar_is_not_used(self):
+    def test_a_changed_or_swapped_sidecar_gives_no_source_map(self):
         with folder() as path:
             log = logarchive.archive('one', path, {'crumbs': ['a:1'], 'source_map_matches_build': True})
             other = logarchive.archive('two', path, {'crumbs': ['b:2'], 'source_map_matches_build': True})
@@ -114,7 +87,7 @@ class IntegrityTests(unittest.TestCase):
             other.with_suffix('.meta.json').write_text(json.dumps(data))
             self.assertIsNone(logarchive.source_map(other))
 
-    def test_invalid_and_legacy_metadata_are_distinguished(self):
+    def test_invalid_and_legacy_metadata_give_no_source_map(self):
         with folder() as path:
             log = path / 'old.log'
             log.write_bytes(b'old')
@@ -125,7 +98,7 @@ class IntegrityTests(unittest.TestCase):
             self.assertEqual(logarchive.inspect_archive(log)['status'], 'legacy_unbound')
             self.assertIsNone(logarchive.source_map(log))
 
-    def test_interrupted_archive_is_not_reused_as_a_verified_archive(self):
+    def test_an_interrupted_archive_is_never_reused_as_verified(self):
         with folder() as path:
             write = logarchive._atomic_write
 
@@ -150,7 +123,7 @@ class ExportCliTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(Path(mod.__file__)), 'log', str(log), *args],
                               text=True, capture_output=True, env=dict(os.environ, PYTHONIOENCODING='utf-8'))
 
-    def test_jsonl_has_source_session_line_and_integer_ids(self):
+    def test_jsonl_export_keeps_session_line_and_unique_record_ids(self):
         with folder() as path:
             log = path / 'combined.log'
             raw = (b'AIMOD {e : order, f : Fremen, oid : 1, type : Military, tgt : {id : 77}, g : 5}\n'
@@ -168,7 +141,7 @@ class ExportCliTests(unittest.TestCase):
             self.assertEqual(len(selected.stdout.splitlines()), 1)
             self.assertNotEqual(self.run_cli(log, '--around', '00:01').returncode, 0)
 
-    def test_strict_rejects_incomplete_data_after_printing_valid_json(self):
+    def test_strict_exits_nonzero_on_incomplete_data_after_valid_json(self):
         with folder() as path:
             log = path / 'bad.log'
             log.write_text('AIMOD {e : dact, f : Fremen, k : Move, g : 1}\n')

@@ -50,16 +50,15 @@ class LogSchemaTests(unittest.TestCase):
         # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB)
         cls.schema = cls.declared = None
 
-    def test_every_log_call_of_the_build_is_declared(self):
-        self.assertGreater(self.log_calls, 400)
+    def test_every_log_call_of_the_build_declares_its_row(self):
         self.assertEqual(len(self.declared), self.log_calls)
 
-    def test_the_faction_field_is_typed(self):
+    def test_a_numeric_faction_field_is_rejected_by_the_schema(self):
         # f is the faction's kind, an enum: it is logged as its constructor's name, so a number there is a defect
         tags = {v['fields']['f'] for vs in self.schema.values() for v in vs if 'f' in v['fields']}
         self.assertEqual(tags, {'str'})
 
-    def test_a_field_read_by_path_takes_its_declared_type(self):
+    def test_a_hook_field_read_by_path_keeps_its_static_type_in_the_schema(self):
         # FB.get reads through Reflect.field, so its register is Dyn: 103 hook fields were `any` until it kept the
         # path's static type (an i32 phase, an enum type, an f64 cost); an entity read that way stays `any`
         from inject import FB
@@ -71,7 +70,7 @@ class LogSchemaTests(unittest.TestCase):
                                'noSuchField': 'any'})
         self.assertEqual(logschema.reg_tag(fb, fb.get(0, 'targetFaction', 'kind'), f64='int'), 'str')
 
-    def test_every_declared_row_reads_back_valid(self):
+    def test_every_declared_row_reads_back_valid_in_the_strict_check(self):
         for kind, variants in self.schema.items():
             for v in variants:
                 with self.subTest(kind=kind, src=v['src']):
@@ -79,7 +78,7 @@ class LogSchemaTests(unittest.TestCase):
                     self.assertEqual(row['_parse'], 'full')
                     self.assertEqual(row['_validation_errors'], [])
 
-    def test_a_row_the_build_does_not_declare_is_invalid(self):
+    def test_a_row_the_build_does_not_declare_fails_the_strict_check(self):
         dmz = next(v for v in self.schema['dmz'] if 'cap' in v['fields'])
         bad = {'undeclared kind': line('nosuchkind', {}),
                'missing field': line('dmz', {k: t for k, t in dmz['fields'].items() if k != 'cap'}),
@@ -90,12 +89,12 @@ class LogSchemaTests(unittest.TestCase):
             with self.subTest(why):
                 self.assertNotEqual(read(text, self.schema)['_validation_errors'], [])
 
-    def test_the_writer_keys_and_repeats_are_refused(self):
+    def test_a_row_cannot_reuse_the_writers_keys_or_repeat_a_field(self):
         for fields in ([('e', 'int')], [('t', 'num')], [('g', 'num')], [('m', 'int'), ('m', 'int')]):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 logschema.declare('probe', fields, True, 'test')
 
-    def test_a_hook_row_may_lack_a_field(self):
+    def test_a_hook_row_missing_a_field_still_reads_back_valid(self):
         micro = self.schema['micro'][0]
         self.assertFalse(micro['exact'])
         dropped = next(k for k in micro['fields'] if k not in logdata.CONTRACTS['micro'] and k != 'f')

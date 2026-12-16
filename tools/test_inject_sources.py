@@ -18,14 +18,12 @@ def source_of(name, group=None):
 
 
 class RuleSourceTests(unittest.TestCase):
-    def test_default_identity_uses_physical_module(self):
-        self.assertEqual(source_of('build_example'), ('casting.build_example', 'casting'))
-
-    def test_stable_identity_preserves_physical_source_location(self):
-        self.assertEqual(source_of('build_example', 'opsbrain'), ('opsbrain.build_example', 'casting'))
-
-    def test_non_builder_fallback_uses_the_stable_identity(self):
-        self.assertEqual(source_of('ordinary', 'opsbrain'), ('opsbrain.ordinary', 'casting'))
+    def test_trap_identity_is_stable_while_the_source_location_follows_the_code(self):
+        for name, group, want in (('build_example', None, ('casting.build_example', 'casting')),
+                                  ('build_example', 'opsbrain', ('opsbrain.build_example', 'casting')),
+                                  ('ordinary', 'opsbrain', ('opsbrain.ordinary', 'casting'))):
+            with self.subTest(name=name, group=group):
+                self.assertEqual(source_of(name, group), want)
 
 
 if __name__ == '__main__':
