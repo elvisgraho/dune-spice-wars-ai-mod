@@ -4,6 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.bkcamp.go import BC_APPROACH
 from rules.bkcamp.phase import BC_KEEP
 
 BC_COH_FAR = 1450    # one column: a walker farther than this from the base is no anchor (a straggler far behind)
@@ -22,8 +23,9 @@ BC_FIELD_K_KEEP = 0.2  # ... a sticky one is kept down to this x ours (hysteresi
 BC_FIELD_T = 4       # ... its ArmyFight re-sent at most this often per army
 BC_FIELD_FOG_T = 20  # ... a sticky one out of sight is kept this many s after we last saw it (raze 2026-12-16: 10 of 17
                      # drops were fog flicker of an army still in range; Fremen went 41867 -> 40757 -> 41867 in 70 s)
-BC_LATCH_R = 110     # base-first latch: a wave army this close to B makes B the objective for the rest of the go (raze
-                     # 2026-12-16: the objective was the base in 2.5% of the passes, waves sat 60-80 out besieging villages)
+BC_LATCH_R = BC_APPROACH  # base-first latch: a wave army this close to B (the approach ring) whose order is not a village
+                     # siege makes B the objective for the rest of the go (raze 2026-12-16: the objective was the base in
+                     # 2.5% of the passes; waves sat 190-600 s besieging turret villages, pinned at 90-108 by militia)
 BC_FIELD_RATIO_MAX = 1000  # the logged field-pick ratio is capped (ours near B may be 0)
 BC_COH_WAIT = 60     # ... on our own land only, at most this many s
 BC_COH = 150         # direct raze: an army this much nearer the base than its member's rearmost walker waits for it
@@ -308,6 +310,16 @@ def _emit_raze(c):
     # (startOccupationAction; the first that starts one). Map `bctv` faction -> it; log `bcamp` act turret (tgt, c, r)
     tve = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=tve)
+    dlt, dltq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
+    fb.label('tv_gate')  # latched in this go (and the member still above the keep bar): no turret village is chosen
+    bclt = _global_map(fb, b, cx, bks.LATCH)
+    fb.op('Mul', dst=dltq, a=dd, b=_ratio(fb, b, BC_KEEP))
+    fb.op('JSLt', a=mm_, b=dltq, offset='tv_sel')
+    dltv = b.call('haxe.ds.ObjectMap.get', bclt, fb.dyn(fac))
+    fb.op('JNull', reg=dltv, offset='tv_sel')
+    fb.op('SafeCast', dst=dltq, src=dltv)
+    fb.op('JSGte', a=dltq, b=gt, offset='tv_e')
+    fb.label('tv_sel')
     tvbd, tvq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tvbd, src=b.const('f64', 1 << 20))
     tvna = fb.reg(cx.t('hl.types.ArrayObj'))
@@ -390,7 +402,6 @@ def _emit_raze(c):
     # village. Let go only when the member's mustered power is below the go's keep bar (BC_KEEP x D). Logs `bcamp` latch
     fb.label('dob_lt')
     bclt = _global_map(fb, b, cx, bks.LATCH)
-    dlt, dltq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     fb.op('Bool', dst=dlt, value=False)
     fb.op('Mul', dst=dltq, a=dd, b=_ratio(fb, b, BC_KEEP))
     fb.op('JSLt', a=mm_, b=dltq, offset='lt_d')
@@ -409,10 +420,27 @@ def _emit_raze(c):
     fb.op('JSLt', a=dltq, b=gt, offset='ltl')  # not in a wave of this go
     fb.op('Mov', dst=dltq, src=b.call('ent.Entity.getDistTo', dltx, be))
     fb.op('JSGt', a=dltq, b=b.const('f64', BC_LATCH_R), offset='ltl')
+    ltot = fb.reg(cx.t('String'))  # the army's order target kind: none / other (an army, ...) / base; a village never latches
+    fb.op('Mov', dst=ltot, src=fb.string('none'))
+    ltb = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ltb, src=b.field(orders, 'length'))
+    b.loop_head('ltb')
+    fb.op('JSLte', a=ltb, b=b.const('i32', 0), offset='lt_ok')
+    fb.op('Sub', dst=ltb, a=ltb, b=b.const('i32', 1))
+    ltbo = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, ltb), 'logic.ai.AIOrder', 'ltb')
+    ltbu = b.field(ltbo, 'units')
+    fb.op('JNull', reg=ltbu, offset='ltb')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ltbu, fb.dyn(dltx)), offset='ltb')
+    fb.op('Mov', dst=ltot, src=fb.string('other'))
+    ltbt = b.as_a(b.call('logic.ai.AIOrder.getTarget', ltbo), 'ent.Structure', 'lt_ok')
+    fb.op('Mov', dst=ltot, src=fb.string('base'))
+    fb.op('JEq', a=ltbt, b=be, offset='lt_ok')
+    fb.op('JAlways', offset='ltl')  # bound to a village: not the base's army
+    fb.label('lt_ok')
     fb.op('Bool', dst=dlt, value=True)
     b.call('haxe.ds.ObjectMap.set', bclt, fb.dyn(fac), fb.dyn(gt))
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'latch'), ('tgt', be), ('d', dltq),
-                                          ('army', dltx)])
+                                          ('army', dltx), ('ot', ltot)])
     fb.label('lt_d')
     fb.op('JFalse', cond=dlt, offset='lt_n')
     fb.op('Null', dst=fte)

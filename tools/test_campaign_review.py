@@ -71,15 +71,19 @@ class CampaignReviewTests(unittest.TestCase):
         self.assertEqual((where, p.maps[p.map_ids['bcfas']][fac]), ('ft_d', 100.0))
 
     def latch_objective(self, dists, field=True, turret=True, mm=100.0, latched=None, gt=50.0, wave=60.0, maps=None,
-                        **army):
+                        order=None, **army):
         """Run the direct raze's objective pick with one wave army at each distance from the base B (go time gt, game
         time 100), a valid field army and a turret village, the member's M `mm` against D 100 (keep bar 70) and the
-        latch map holding `latched` for the member. Returns the probe with .dob / .base / .fte / .tve / .fac set."""
+        latch map holding `latched` for the member. `order` ('base' / 'village', else none) is the target of the
+        AIOrder every army is in. Returns the probe with .dob / .base / .fte / .tve / .fac set."""
         fac, owner, base = Obj(kind='Fremen'), Obj(), Obj(posx=0, posy=0)
         fte = Obj(owner=owner, posx=200, posy=0) if field else None
         tve = Obj(posx=150, posy=0) if turret else None
         armies = [Obj(posx=d, posy=0, **army) for d in dists]
-        p = self.p.setup('_emit_raze', garr=armies, fte=fte, tve=tve, be=base, fac=fac, mm_=mm, dd=100.0, gt=gt,
+        base.update(_cls='ent.Structure')
+        order = {'base': base, 'village': Obj(_cls='ent.Structure', posx=150, posy=0)}.get(order)
+        orders = [] if order is None else [Obj(units=armies, target=order)]
+        p = self.p.setup('_emit_raze', garr=armies, orders=orders, fte=fte, tve=tve, be=base, fac=fac, mm_=mm, dd=100.0, gt=gt,
                          t=100.0, ld=owner)
         p.logs = []
         if maps is not None:
@@ -90,8 +94,13 @@ class CampaignReviewTests(unittest.TestCase):
         if latched is not None:
             p.maps[p.map_ids['bclat']][fac] = latched
         p.run('dob_lt', {'dob_d'})
+        p.gate = lambda: self.turret_gate(p)
         p.dob, p.base, p.fte, p.tve, p.fac = p.regs[p.frame['dob']], base, fte, tve, fac
         return p
+
+    def turret_gate(self, p):
+        """Where the turret-village pick goes next with the probe's maps: 'tv_sel' (it runs) or 'tv_e' (skipped)."""
+        return p.run('tv_gate', {'tv_sel', 'tv_e'})
 
     def latch_rows(self, p):
         return [e for e in p.logs if e.get('act') == 'latch']
@@ -102,13 +111,47 @@ class CampaignReviewTests(unittest.TestCase):
         self.assertEqual(p.maps[p.map_ids['bclat']][p.fac], 50.0)
         rows = self.latch_rows(p)
         self.assertEqual([r['d'] for r in rows], [100])
+        self.assertEqual([r['ot'] for r in rows], ['none'])
+
+    def test_an_army_at_the_approach_ring_latches(self):
+        p = self.latch_objective([400, 200])
+        self.assertIs(p.dob, p.base)
+        self.assertEqual([r['d'] for r in self.latch_rows(p)], [200])
+
+    def test_an_army_ordered_at_the_base_latches_and_logs_it(self):
+        p = self.latch_objective([200], order='base')
+        self.assertIs(p.dob, p.base)
+        self.assertEqual([r['ot'] for r in self.latch_rows(p)], ['base'])
+
+    def test_an_army_in_the_ring_ordered_at_a_village_does_not_latch(self):
+        p = self.latch_objective([200], order='village')
+        self.assertIs(p.dob, p.fte)
+        self.assertEqual(self.latch_rows(p), [])
+        self.assertNotIn(p.fac, p.maps[p.map_ids['bclat']])
+        p = self.latch_objective([200, 240], order='village', field=False)
+        self.assertIs(p.dob, p.tve)
+
+    def test_an_army_beyond_the_ring_does_not_latch(self):
+        p = self.latch_objective([260])
+        self.assertIs(p.dob, p.fte)
+
+    def test_no_turret_village_is_chosen_once_latched_in_this_go(self):
+        p = self.latch_objective([400])
+        self.assertEqual(p.gate(), 'tv_sel')
+        p.maps[p.map_ids['bclat']][p.fac] = 50.0
+        self.assertEqual(p.gate(), 'tv_e')
+        p.maps[p.map_ids['bclat']][p.fac] = 30.0
+        self.assertEqual(p.gate(), 'tv_sel', 'an earlier go latched')
+        p.maps[p.map_ids['bclat']][p.fac] = 50.0
+        p.regs[p.frame['mm_']] = 60.0
+        self.assertEqual(p.gate(), 'tv_sel', 'below the keep bar')
 
     def test_without_an_army_in_the_latch_radius_the_old_order_stands(self):
-        p = self.latch_objective([400, 150])
+        p = self.latch_objective([400, 300])
         self.assertIs(p.dob, p.fte)
         self.assertNotIn(p.fac, p.maps[p.map_ids['bclat']])
         self.assertEqual(self.latch_rows(p), [])
-        p = self.latch_objective([400, 150], field=False)
+        p = self.latch_objective([400, 300], field=False)
         self.assertIs(p.dob, p.tve)
 
     def test_the_latch_holds_after_the_army_steps_back_out_in_the_same_go(self):
