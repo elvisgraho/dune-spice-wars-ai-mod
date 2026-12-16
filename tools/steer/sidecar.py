@@ -6,7 +6,9 @@
 
 One steered faction per run; every other faction is the control. Output goes through `publish`: tools/goalfeed.py in a
 live run, a list in a dry run. The sidecar never decides alone: the provider proposes, Guards dispose."""
+import contextlib
 import json
+import os
 import time
 from collections import Counter
 from pathlib import Path
@@ -33,9 +35,10 @@ class Stats:
         self.reviews = Counter()
         self.ack_latency_g = []      # game s from a write to its gack
         self.g_first = self.g_last = None
+        self.done_s = 0.0            # game s of earlier matches in this run
 
     def summary(self, sc):
-        hours = max(((self.g_last or 0) - (self.g_first or 0)) / 3600.0, 1e-9)
+        hours = max((self.done_s + (self.g_last or 0) - (self.g_first or 0)) / 3600.0, 1e-9)
         db = self.digest_bytes
         return {
             'game_hours': round(hours, 2), 'rows': self.rows, 'faction_rows': self.faction_rows,
@@ -58,22 +61,48 @@ class Sidecar:
         """publish(update dict) -> the update as written (with its revision), or None in a dry run.
         drain(): live only, feeds the rows the game wrote while the provider was thinking (so `now` is real)."""
         self.f, self.provider, self.lim = faction, provider, limits or Limits()
-        self.builder = DigestBuilder(faction, self.lim)
-        self.detector = EventDetector(faction, self.lim, self._goal_target)
-        self.queue = EventQueue(self.lim)
-        self.guards, self.ledger = G.Guards(self.lim), G.Ledger(ledger_path)
+        self.ledger = G.Ledger(ledger_path)
+        self._fresh_match_state()
         self.publish, self.drain, self.sim_latency = publish, drain, sim_latency
         self.digest_log = digest_log
         self.stats, self.match = Stats(), None
-        self.last_call_g, self.last_hash, self.in_call = None, None, False
-        self.pending = {}    # revision -> (LedgerEntry, game s of the write)
+        self.in_call, self.session_n = False, 0
         self.written = []    # every update handed to publish (dry run: what would have been written)
+
+    def _fresh_match_state(self):
+        """Everything keyed to one match's game clock. A new match restarts that clock at 0, so keeping any of it
+        (last_call_g above all: `ready` needs g - last_call_g >= gap) leaves the sidecar silent until the new clock
+        passes the old one."""
+        self.builder = DigestBuilder(self.f, self.lim)
+        self.detector = EventDetector(self.f, self.lim, self._goal_target)
+        self.queue = EventQueue(self.lim)
+        rejects = getattr(getattr(self, 'guards', None), 'rejects', {})
+        self.guards = G.Guards(self.lim)
+        self.guards.rejects = rejects  # a cumulative metric, not game state
+        self.last_call_g, self.last_hash = None, None
+        self.pending = {}    # revision -> (LedgerEntry, game s of the write)
+
+    def reset(self):
+        """A new match began (new gsess token, or the log shrank): drop the old match's state. Goal edits still
+        awaiting review there are closed unreviewed, since their review times belong to the old clock."""
+        for entry in self.ledger.entries:
+            if entry.status == 'active':
+                entry.status, entry.reason = 'closed', 'new match'
+                self.ledger._write(entry)
+        self.session_n += 1
+        self.match = None
+        self._fresh_match_state()
+        st = self.stats
+        st.done_s += (st.g_last or 0) - (st.g_first or 0)
+        st.g_first = st.g_last = None
 
     def _goal_target(self):
         return self.builder.goal.get('tgt') if self.builder.goal_active() else None
 
     # ---- one row
     def on_row(self, row):
+        if row.get('e') == 'gsess' and self.match is not None and row.get('tok') != self.match:
+            self.reset()
         st = self.stats
         st.rows += 1
         g = row.get('g')
@@ -140,11 +169,14 @@ class Sidecar:
             return
         self.stats.calls += 1
         self.in_call = True
+        session = self.session_n
         try:
             edit = self.provider.decide(digest, events)
             decided = self._clock_after(now)
         finally:
             self.in_call = False
+        if session != self.session_n:
+            return  # a new match began while the provider was thinking: its answer is about the old one
         self.stats.proposals[edit.op] += 1
         verdict = self.guards.check(edit, decided, digest, events)
         base = self.builder.metrics().get(edit.expect.metric) if edit.expect else None
@@ -185,11 +217,38 @@ class Sidecar:
 
 
 # ---- sources
+@contextlib.contextmanager
+def _publish_lock(work, wait_s=10.0):
+    """An OS byte lock on work/goals.lock (released if the process dies). It covers only writers that take it, so a
+    manual `mod.cmd goal` still races (tools/goalfeed.py would need the same lock)."""
+    import msvcrt
+    work.mkdir(parents=True, exist_ok=True)
+    fd = os.open(work / 'goals.lock', os.O_RDWR | os.O_CREAT | os.O_BINARY)
+    try:
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError('goals.lock held for more than %ss' % wait_s)
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
+
+
 def live_publish(work=WORK):
     import goalfeed
 
     def publish(update):
-        return goalfeed.publish(dict(update), work)
+        with _publish_lock(work):  # goalfeed.publish reads then rewrites goals.json: serialize the sidecars
+            return goalfeed.publish(dict(update), work)
     return publish
 
 
@@ -210,12 +269,13 @@ class Follower:
     def __init__(self, path, from_start=False):
         self.path, self.pos = Path(path), 0 if from_start else (Path(path).stat().st_size if Path(path).exists() else 0)
         self.partial = b''
+        self.restarted = False  # set when the file shrank; the caller resets the sidecar and clears it
 
     def lines(self):
         if not self.path.exists():
             return []
         if self.path.stat().st_size < self.pos:
-            self.pos, self.partial = 0, b''
+            self.pos, self.partial, self.restarted = 0, b'', True
         with open(self.path, 'rb') as fh:
             fh.seek(self.pos)
             data = fh.read()
@@ -231,7 +291,11 @@ def follow(sc, path=GAME_LOG, from_start=False, poll=0.5, max_real_s=None, idle_
 
     def pump():
         got = 0
-        for line in fol.lines():
+        lines = fol.lines()
+        if fol.restarted:
+            fol.restarted = False
+            sc.reset()
+        for line in lines:
             if 'AIMOD {' in line:
                 for row in parse_lines([line]):
                     sc.on_row(row)

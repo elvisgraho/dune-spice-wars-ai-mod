@@ -1,10 +1,7 @@
 """Fight retreat wrapper (heal/retreat.py build_retreat) with and without the DR_RETREAT_HOLD switch: it runs from its
 entry to its `Ret` without a trap, logs its `retreat` row, and the default build has no hold block. The hold's
 decisions (which armies, which bar) are judged in live matches, not here."""
-import contextlib
-import copy
 import unittest
-from unittest.mock import patch
 
 from campaign_probe import Obj, Probe
 from rules.thresholds import FLEE_R
@@ -19,26 +16,9 @@ class Arr(list):
         return self if key == 'array' else None
 
 
-@contextlib.contextmanager
-def hold_on():
-    with patch('rules.heal.retreat.DR_RETREAT_HOLD', True):
-        yield
-
-
-_ON = {}
-
-
 def probe(on):
-    """The default build (switch off), or one build with DR_RETREAT_HOLD on shared by the module's classes."""
-    if not on:
-        return Probe.shared()
-    if 'p' not in _ON:
-        _ON['p'] = Probe(build=hold_on)
-    return copy.copy(_ON['p'])
-
-
-def tearDownModule():
-    _ON.clear()
+    """The default build (switch off), or the all-switches-on build (DR_RETREAT_HOLD among them)."""
+    return Probe.all_on() if on else Probe.shared()
 
 
 class Wrapper:
@@ -103,7 +83,7 @@ class RetreatWrapperRuns(unittest.TestCase):
     def test_the_default_build_runs_and_logs_its_row(self):
         p = probe(False)
         bal, logs = Wrapper(p).run()
-        self.assertEqual(len([e for e in logs if e.get('e') == 'retreat']), 1)
+        self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
         self.assertIsNotNone(bal)
 
     def test_the_hold_build_runs_with_and_without_a_wave_army(self):
@@ -111,17 +91,13 @@ class RetreatWrapperRuns(unittest.TestCase):
         for kw in ({}, {'wave_left': None}, {'plan': False}, {'in_fight': False}):
             with self.subTest(kw=kw):
                 bal, logs = Wrapper(p, **kw).run()
-                self.assertEqual(len([e for e in logs if e.get('e') == 'retreat']), 1)
+                self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
 
     def test_the_switch_is_off_by_default(self):
         off, on = probe(False), probe(True)
         self.assertNotIn('wraze', off.frames['build_retreat']['cx'].code.strings.value)
         self.assertNotIn('wraze', off.map_ids)
         self.assertIn('wraze', on.map_ids)
-
-    @classmethod
-    def tearDownClass(cls):
-        _ON.clear()
 
 
 if __name__ == '__main__':

@@ -8,44 +8,33 @@
   improve"). No baseline is stored, so the tool prints the measured numbers and leaves the comparison to a human.
   A `pass` with a non-empty `ungraded` list is not a full pass: keep the row until the comparison is done.
 
-Clocks are game seconds (`g`). Events come from `aireport.parse_lines` (one match; the CLI picks the session with
-the most `bcamp` rows). Constants are read from the rule source so they follow a retune.
+Clocks are game seconds (`g`). Events come from `logdata.load_events` (the rows and line numbers `mod log`
+uses; one match: the CLI picks the session with the most `bcamp` rows). Constants are imported from the rule modules, so they follow a retune.
 
 CLI: python tools/razecheck.py <archive.log>   (one line per check; exit 0 whatever the verdicts)
 """
 import collections
 import math
-import re
 import sys
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
-import aireport  # noqa: E402
 import logdata  # noqa: E402
+from rules.bkcamp import go as go_rule, raze as raze_rule, shared as shared_rule  # noqa: E402
 
 PASS, FAIL, NODATA = 'pass', 'fail', 'no-data'
 KINDS = ('bcamp', 'dact', 'opcast', 'trap', 'odead', 'end', 'focus', 'window')
 
-
-def _rule_const(rel, name, default):
-    """`NAME = number` from a rule source file, so the grader follows a retune; the default when it is missing."""
-    try:
-        text = (TOOLS / 'rules' / rel).read_text(encoding='utf-8')
-        return float(re.search(rf'^{name}\s*=\s*([\d.]+)', text, re.M).group(1))
-    except (OSError, AttributeError, ValueError):
-        return default
-
-
-GUARD_R = _rule_const('bkcamp/raze.py', 'BC_GUARD_R', 120)
-FAR_STAGE = _rule_const('bkcamp/go.py', 'BC_FAR_STAGE', 500)
-DR_AT = _rule_const('bkcamp/shared.py', 'BC_DR_AT', 300)
-BK_OP_R = _rule_const('thresholds.py', 'BK_OP_R', 150)
+GUARD_R = raze_rule.BC_GUARD_R
+FAR_STAGE = go_rule.BC_FAR_STAGE
+DR_AT = shared_rule.BC_DR_AT
 
 PASS_GAP = 1.0        # s: bkcamp commands of one faction closer together than this are one campaign pass
 BASE_NEAR = 100       # a Move whose point lies this close to the base "walks at the base"
 OBJ_FAR = 150         # ... and this far from the wave's objective
 FIELD_MIN_GAP = 60    # s: one field take / drop per member per this long
+FIELD_JITTER = 0.1    # s: the 60 s pairs of two sampled rows differ by pass timing (59.99 vs 60.01 s): compare the gap to 0.1 s
 FIELD_RELOG = 45      # s: a `field` row is re-logged every 30 s while the target stays; a longer gap means a drop
 LATCH_SHARE = 0.8     # a latched go keeps this share of its attack commands on the base
 GO_GAP = 120          # s: a member's bkcamp commands further apart than this end a go with no phase row after it
@@ -229,24 +218,36 @@ def check_field_hysteresis(events):
     A take is a `bcamp field` row whose target id differs from the member's previous `field` row, or that follows
     one by more than FIELD_RELOG s (the row repeats every 30 s while the sticky target stays, so a longer gap is a
     drop and a re-take). A pair whose first target was let go dead (`bcamp fdrop` why dead) is a kill, not a flip,
-    and doesn't count. Pass when no member has two other takes less than FIELD_MIN_GAP (60 s) apart. Fail otherwise.
+    and doesn't count. Nor does a pair whose first target was let go by `fog` (the owner's armies out of sight longer
+    than BC_FIELD_FOG_HOLD: the designed drop under BK_FIELD_HOLD): the `fog` drops are counted on their own, apart
+    from the hysteresis breaks. Pass when no member has two other takes less than FIELD_MIN_GAP (60 s) apart (the gap
+    to 0.1 s: rows are sampled, a 59.99 s pair is a 60 s pair). Fail otherwise.
     No-data when no member logged a `field` row.
     The rows are 30 s samples: a flip between two samples is invisible, so a pass is an upper bound on calm."""
     name = 'Field hysteresis'
     takes = _field_takes(events)
     if not takes:
         return _result(name, NODATA, 'no `bcamp field` rows')
-    killed = {(e.get('f'), _ent(e, 'tgt').get('id')) for e in _bcamp(events, 'fdrop') if e.get('why') == 'dead'}
-    bad, total, kills = [], 0, 0
+    drops = _bcamp(events, 'fdrop')
+    killed = {(e.get('f'), _ent(e, 'tgt').get('id')) for e in drops if e.get('why') == 'dead'}
+    fogged = [(e.get('f'), _ent(e, 'tgt').get('id'), _g(e)) for e in drops if e.get('why') == 'fog']
+    bad, total, kills, fogs = [], 0, 0, 0
     for f, ts in sorted(takes.items()):
         total += len(ts)
         for (g0, t0), (g1, t1) in zip(ts, ts[1:]):
-            if g1 - g0 < FIELD_MIN_GAP and (f, t0) in killed:
+            if round(g1 - g0, 1) >= FIELD_MIN_GAP:
+                continue
+            if (f, t0) in killed:
                 kills += 1
-            elif g1 - g0 < FIELD_MIN_GAP:
-                bad.append(f"{f} g={g0:.0f}->{g1:.0f} ({g1 - g0:.0f}s) target {t0:.0f}->{t1:.0f}")
+            elif any(df == f and dt == t0 and g0 <= dg <= g1 for df, dt, dg in fogged):
+                fogs += 1
+            else:
+                bad.append(f"{f} g={g0:.0f}->{g1:.0f} ({g1 - g0:.2f}s) target {t0:.0f}->{t1:.0f}")
     per = ', '.join(f"{f} {len(ts)}" for f, ts in sorted(takes.items()))
-    ev = f"{total} takes ({per}); {len(bad)} pairs under {FIELD_MIN_GAP}s ({kills} more after a kill)"
+    by_why = collections.Counter(e.get('why') for e in drops)
+    ev = (f"{total} takes ({per}); {len(bad)} pairs under {FIELD_MIN_GAP}s ({kills} more after a kill, {fogs} after a "
+          f"fog drop); fdrop " + (', '.join(f"{w} {n}" for w, n in sorted(by_why.items(), key=lambda kv: str(kv[0])))
+                                  or 'none') + " (fog = the designed drop, not a break)")
     ratios = _ratio_evidence(events)
     if ratios:
         ev += f"; {ratios}"
@@ -359,7 +360,7 @@ def check_turret_guard(events):
 
 
 def _slope(samples, g0, g1):
-    """Percent hp lost per second over [g0, g1] from (g, hp) samples; None with fewer than two samples."""
+    """Hp lost per second over [g0, g1] from (g, hp) samples (raw or percent: the unit of the samples); None with fewer than two samples."""
     pts = [(g, h) for g, h in samples if g0 <= g <= g1]
     if len(pts) < 2 or pts[-1][0] == pts[0][0]:
         return None
@@ -372,8 +373,9 @@ def check_defense_breaches(events):
 
     Coincides: a `bcamp direct` / `raze` row on the cast's base, or a bkcamp ArmySiege / ArmyFight `dact` on it, at
     most OP_COINCIDE_T s from the cast (the base is matched by id, else by position within 5). Damage per second:
-    base hp (percent, from `bcamp` rows of any member on that base) lost per second in the OP_EFFECT_W s after the
-    cast against the OP_EFFECT_W s before; it improves when the after rate is higher. Pass when every cast
+    base hp lost per second in the OP_EFFECT_W s after the cast against the OP_EFFECT_W s before (raw `life` of the
+    `bcp` rows of any member on that base, as hp/min; else the rounded percent of any `bcamp` row, as %/min, which
+    reads 0 for a loss under 0.5 %); it improves when the after rate is higher. Pass when every cast
     coincides and its hp rates improve where measurable; fail when one does not coincide or the rate drops;
     no-data when there is no such cast, or no cast has two hp samples on both sides (hp is logged in whole percent
     about every minute, so this is often unmeasurable)."""
@@ -385,6 +387,7 @@ def check_defense_breaches(events):
                or (e.get('e') == 'dact' and str(e.get('src', '')).startswith('bkcamp')
                    and e.get('k') in ('ArmySiege', 'ArmyFight'))]
     hp_rows = [e for e in _bcamp(events) if isinstance(e.get('hp'), (int, float))]
+    life_rows = _bcp(events)
 
     def on_base(row, base):
         t = _ent(row, 'tgt')
@@ -402,16 +405,22 @@ def check_defense_breaches(events):
         if not near:
             bad.append(tag + f' no attack on the base within {OP_COINCIDE_T}s')
             continue
-        samples = sorted({(_g(e), e['hp']) for e in hp_rows if on_base(e, base)})
+        unit = 'hp/min'
+        samples = sorted({(_g(e), e['life']) for e in life_rows if on_base(e, base)})
         before = _slope(samples, g - OP_EFFECT_W, g)
         after = _slope(samples, g, g + OP_EFFECT_W)
+        if before is None or after is None:
+            unit = '%/min'
+            samples = sorted({(_g(e), e['hp']) for e in hp_rows if on_base(e, base)})
+            before = _slope(samples, g - OP_EFFECT_W, g)
+            after = _slope(samples, g, g + OP_EFFECT_W)
         if before is None or after is None:
             unmeasured += 1
             good.append(tag + ' coincides, hp rate not measurable')
         elif after > before:
-            good.append(tag + f' coincides, hp loss {before * 60:.2f}->{after * 60:.2f} %/min')
+            good.append(tag + f' coincides, hp loss {before * 60:.2f}->{after * 60:.2f} {unit}')
         else:
-            bad.append(tag + f' hp loss {before * 60:.2f}->{after * 60:.2f} %/min did not improve')
+            bad.append(tag + f' hp loss {before * 60:.2f}->{after * 60:.2f} {unit} did not improve')
     ev = f"{len(casts)} casts: {len(good)} ok, {len(bad)} bad, {unmeasured} without a measurable hp rate"
     if bad:
         return _result(name, FAIL, ev + ' | ' + '; '.join(bad[:3]))
@@ -694,24 +703,25 @@ def grade(events):
 
 
 def load(path):
-    """Events of the match in a log file: only the kinds the checks read are parsed, and the session with the most
-    `bcamp` rows is kept (a log can hold more than one match)."""
-    want = re.compile(r'AIMOD \{e : (?:' + '|'.join(KINDS) + '),')
-    with open(path, encoding='utf-8', errors='replace') as fh:
-        lines = [ln for ln in fh if want.search(ln)]
-    events = logdata.prepare(aireport.parse_lines(lines))
+    """(events, dropped) of the match in a log file, read by `logdata.load_events` (the rows and line numbers `mod log`
+    uses; only the kinds the checks read are parsed). The session with the most `bcamp` rows is kept (a log can hold
+    more than one match). dropped: rows of those kinds left out as failed, salvaged or invalid."""
+    events, dropped = logdata.load_events(path, KINDS)
     counts = collections.Counter(e['_session'] for e in events if e.get('e') == 'bcamp')
     if not counts:
-        return events
+        return events, dropped
     best = counts.most_common(1)[0][0]
-    return [e for e in events if e['_session'] == best]
+    return [e for e in events if e['_session'] == best], dropped
 
 
 def main(argv):
     if len(argv) != 2:
         print(__doc__.splitlines()[-1])
         return 2
-    events = load(argv[1])
+    events, dropped = load(argv[1])
+    if dropped:
+        print(f"{'warning':8} left out of the grading: " + ', '.join(f'{n} {k}' for k, n in sorted(dropped.items()))
+              + ' rows (damaged or invalid; `mod log` drops them too)')
     for r in grade(events):
         extra = f" [not graded: {'; '.join(r['ungraded'])}]" if r['ungraded'] else ''
         print(f"{r['verdict']:8} {r['check']}: {r['evidence']}{extra}")

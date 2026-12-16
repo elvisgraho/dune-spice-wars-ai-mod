@@ -103,11 +103,14 @@ def edit_from_reply(reply, now):
 
 class ClaudeProvider:
     name, makes_calls = 'claude', True
+    TIMEOUT_S = 45.0
     MODEL = 'claude-opus-5-5'  # the skill's default; --model overrides (e.g. claude-sonnet-5-5 for cost)
 
     def __init__(self, model=None):
         import anthropic  # only here: no other provider needs the SDK or a key
-        self.client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY (or an `ant auth login` profile)
+        # reads ANTHROPIC_API_KEY (or an `ant auth login` profile). The SDK default is a 10 minute timeout with 2
+        # retries, and decide() blocks the follow loop: bound it well under Limits.stale_s.
+        self.client = anthropic.Anthropic(timeout=self.TIMEOUT_S, max_retries=1)
         self.anthropic = anthropic
         self.model = model or self.MODEL
         self.calls = self.in_tokens = self.out_tokens = self.errors = 0

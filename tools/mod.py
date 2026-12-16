@@ -5,7 +5,9 @@ Game files are only modified by `install`, `testbed on` and `uninstall`; origina
 hash-checked and backed up to ai-mod/backup/ first. Close the game before those commands.
 """
 import argparse
+import ast
 import hashlib
+import importlib.metadata
 import itertools
 import json
 import os
@@ -22,23 +24,49 @@ MOD = Path(__file__).resolve().parents[1]
 GAME = MOD.parent
 WORK, DIST, BACKUP = MOD / 'work', MOD / 'dist', MOD / 'backup'
 STATE = WORK / 'state.json'
+_REAL_GAME, _REAL_STATE = GAME, STATE
 BASELINE = json.loads((MOD / 'baseline.json').read_text())
 BOOTS = ('hlboot.dat', 'hlbootdx.dat')
 TESTBED_BOOT_PATCHES = ['admin-always-on', 'ai-log']
 MACRO_KEYS = {'O': 0, 'P': 1, 'K': 2, 'L': 3, 'F9': 4, 'F10': 5}  # Menu/Game.adminKeys slot order
 
 
+class UserError(Exception):
+    """An expected failure (bad argument, missing input): main prints one line. Anything else shows a traceback."""
+
+
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def atomic_write(path, data):
+    """Write to a sibling temp file, flush it to disk, then os.replace: a kill leaves the old file or the new one."""
+    tmp = path.with_name(path.name + '.aimod.tmp')
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def load_state():
-    return json.loads(STATE.read_text()) if STATE.exists() else {}
+    if not STATE.exists():
+        return {}
+    try:
+        return json.loads(STATE.read_text())
+    except ValueError as e:
+        raise UserError(f'{STATE} is not valid JSON ({e}). Restore it from a copy, or if the game files are '
+                        'untouched delete it; `testbed off` needs it to undo a boot patch.')
 
 
 def save_state(state):
-    WORK.mkdir(exist_ok=True)
-    STATE.write_text(json.dumps(state, indent=2))
+    if GAME != _REAL_GAME and STATE == _REAL_STATE:  # a test that moved the game but not the state would record fake boots
+        raise RuntimeError('save_state: GAME is patched but STATE is the real state.json; patch mod.STATE too')
+    STATE.parent.mkdir(exist_ok=True)
+    atomic_write(STATE, json.dumps(state, indent=2).encode('utf-8'))
 
 
 def require_game_closed():
@@ -55,7 +83,11 @@ def verify():
         raise SystemExit(f'ERROR: files differ from baseline build {BASELINE["steam_build_id"]}: {bad}. '
                          'Game updated? Re-verify all function lookups, then update baseline.json.')
     print(f'OK: build {BASELINE["steam_build_id"]} (patched by us: {[n for n in BOOTS if patched_by_us(n)] or "none"})')
-    pack_check(load_state())
+    state = load_state()
+    if state.get('pending'):
+        print(f'WARNING: an interrupted boot patch ({state["pending"]}) is recorded in state.json. Each boot is either '
+              'the original or our patched version; run `testbed on` to finish it or `testbed off` to undo it (game closed).')
+    pack_check(state)
 
 
 def patched_by_us(name):
@@ -346,14 +378,47 @@ def pack_check(state):
         print('WARNING: other mods changed since our pack was built. Run `testbed on` / `install` again (game closed).')
 
 
+BUILD_ROOTS = ('boot.py', 'inject.py', 'microtrace.py', 'aware.py', 'behave.py')  # tools/ files the boot patch starts from
+
+
+def build_sources():
+    """Every tools/ file the boot patch can import: BUILD_ROOTS, all of tools/rules/, and whatever they import,
+    followed through the import statements (parsed, not executed: needs neither crashlink nor the game data)."""
+    tools = MOD / 'tools'
+    todo = [tools / r for r in BUILD_ROOTS] + sorted((tools / 'rules').rglob('*.py'))
+    seen = set()
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for node in ast.walk(ast.parse(path.read_bytes(), str(path))):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                parts = name.split('.')
+                for i in range(1, len(parts) + 1):  # a.b.c: a/__init__.py, a/b.py or a/b/__init__.py, ...
+                    base = tools.joinpath(*parts[:i])
+                    todo += [c for c in (base.with_suffix('.py'), base / '__init__.py') if c.is_file()]
+    return sorted(seen)
+
+
 def tool_hash():
     """Changes whenever the patch code changes, forcing a re-patch."""
     h = hashlib.sha256()
-    files = ['tools/boot.py', 'tools/inject.py', 'tools/microtrace.py', 'tools/aware.py', 'tools/behave.py', 'testbed/ailog.json']
-    files += sorted(str(p.relative_to(MOD)) for p in (MOD / 'tools' / 'rules').rglob('*.py'))  # rules/bkcamp/ too
-    files += ['work/data.effective.cdb'] if (WORK / 'data.effective.cdb').exists() else []  # other mods' content
+    files = build_sources() + [MOD / 'testbed' / 'ailog.json']
+    if (WORK / 'data.effective.cdb').exists():  # other mods' content
+        files.append(WORK / 'data.effective.cdb')
     for f in files:
-        h.update((MOD / f).read_bytes())
+        h.update(f.relative_to(MOD).as_posix().encode() + b'\0' + f.read_bytes())
+    try:
+        h.update(importlib.metadata.version('crashlink').encode())  # the bytecode library the build rewrites with
+    except importlib.metadata.PackageNotFoundError:
+        pass
     return h.hexdigest()[:16]
 
 
@@ -394,9 +459,17 @@ def set_switches(switches):
 def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=None):
     """wormtest / campaign_target / switches: the scenario's `wormTest` (rules/wormtest.py) / `campaignTarget`
     (rules/bkcamp/muster.py) / `switches` (set_switches, applied by the caller); a different value than the installed
-    boots' re-patches, and the boot record (archived with each log) names them."""
+    boots' re-patches, and the boot record (archived with each log) names them.
+
+    Crash-safe: the new boots are staged as temp files, state.json then records every new boot (`boot`) and the names
+    being swapped (`pending`), and only then does each temp file replace its boot (os.replace, atomic). A kill leaves each
+    boot either original or patched, and state.json knows what the patched hash is: `testbed on` converges,
+    `testbed off` restores."""
     BACKUP.mkdir(exist_ok=True)
+    for name in BOOTS:
+        (GAME / (name + '.aimod.tmp')).unlink(missing_ok=True)  # staged by a killed run
     recs = state.setdefault('boot', {})
+    tool = tool_hash()
     todo = []
     for name in BOOTS:
         path = GAME / name
@@ -405,41 +478,65 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=
         if (ours and recs[name]['patches'] == patch_ids and recs[name].get('wormTest') == wormtest
                 and recs[name].get('campaignTarget') == campaign_target
                 and (recs[name].get('switches') or {}) == (switches or {})
-                and recs[name].get('tool') == tool_hash()):
+                and recs[name].get('tool') == tool):
             print(f'{name}: already patched')
             continue
         if ours:  # patch set or injector changed: start again from the verified original
             if sha256(BACKUP / name) != BASELINE['files'][name]:
                 raise SystemExit(f'ERROR: backup of {name} is invalid; use Steam > Verify files')
         elif current == BASELINE['files'][name]:
-            shutil.copyfile(path, BACKUP / name)
+            atomic_write(BACKUP / name, path.read_bytes())
         else:
             raise SystemExit(f'ERROR: {name} is not the baseline original; restore it (Steam > Verify files) first')
         todo.append(name)
     # Finish every requested build before replacing either installed boot.
     results = build_boots(todo, patch_ids, wormtest, campaign_target)
-    for name in todo:
-        out, report = results[name]
-        path = GAME / name
-        path.write_bytes(out)
-        schema = report.get('ai-log', {}).pop('log_schema', None)  # docs/LOG-CONTRACT.md: archived with each log
-        recs[name] = {'patches': patch_ids, 'patched': sha256(path), 'tool': tool_hash(), 'wormTest': wormtest,
-                      'campaignTarget': campaign_target, 'switches': switches or {},
-                      'log_schema': schema}
-        print(f'{name}: patched {report}')
+    staged, reports = {}, {}
+    try:
+        for name in todo:
+            out, report = results[name]
+            tmp = GAME / (name + '.aimod.tmp')
+            with open(tmp, 'wb') as f:
+                f.write(out)
+                f.flush()
+                os.fsync(f.fileno())
+            staged[name] = tmp
+            schema = report.get('ai-log', {}).pop('log_schema', None)  # docs/LOG-CONTRACT.md: archived with each log
+            reports[name] = report
+            recs[name] = {'patches': patch_ids, 'patched': hashlib.sha256(out).hexdigest(), 'tool': tool,
+                          'wormTest': wormtest, 'campaignTarget': campaign_target, 'switches': switches or {},
+                          'log_schema': schema}
+        if staged:
+            require_game_closed()  # `testbed on` builds for minutes; a Steam launch could have started meanwhile
+            state['pending'] = list(staged)
+            save_state(state)  # before the first replace: the record `testbed off` / `verify` / the next `on` work from
+            for name in list(staged):
+                os.replace(staged.pop(name), GAME / name)
+                print(f'{name}: patched {reports[name]}')
+            state.pop('pending')
+            save_state(state)
+    finally:
+        for tmp in staged.values():
+            tmp.unlink(missing_ok=True)
 
 
 def restore_boots(state):
+    """Put each recorded boot back, saving state.json after each one so a failure part-way keeps what is left to do."""
     for name, rec in list(state.get('boot', {}).items()):
         path, backup = GAME / name, BACKUP / name
-        if sha256(path) == rec['patched']:
+        current = sha256(path)
+        if current == rec['patched']:
             if sha256(backup) != BASELINE['files'][name]:
                 raise SystemExit(f'ERROR: backup of {name} is invalid; use Steam > Verify files')
-            shutil.copyfile(backup, path)
+            atomic_write(path, backup.read_bytes())
             print(f'{name}: restored')
+        elif current == BASELINE['files'][name]:
+            print(f'{name}: already the original (an interrupted patch never replaced it)')
         else:
             print(f'{name}: not our patched version (game updated?); left untouched')
         del state['boot'][name]
+        save_state(state)
+    state.pop('pending', None)
 
 
 FAST_SPEED = 4  # the speed every shipped macro sets (`speed 4`); a scenario's `speed` replaces exactly that command
@@ -544,7 +641,9 @@ def cmd_uninstall(args):
     require_game_closed()
     state = load_state()
     remove_pack(state)
+    save_state(state)  # after each step: a failure later keeps the steps already undone out of the record
     restore_prefs(state)
+    save_state(state)
     restore_boots(state)
     state.pop('scenario', None)  # a later plain match must not run the old scenario's L macro (review)
     save_state(state)
@@ -558,22 +657,37 @@ def funcs_index():
     return [line.split('\t', 1) for line in idx.read_text(encoding='utf-8').splitlines()]
 
 
-def health(path):
-    """Game exceptions in game.log; injected functions have debug info 'hxd/App.hx line 0'."""
+GAME_LINE = re.compile(r'^\s*[\d.]+\s+\[\w+\] ')  # `<seconds>  [Tag] message`: starts a game.log entry
+GAME_FAULT = re.compile(r'Access violation|Null access|Uncaught exception|\w*Exception\b'
+                        r'|Invalid (?:memory|field|array|object|enum|cast|access)')
+
+
+def health(path, text=None):
+    """Game exceptions in game.log; injected functions have debug info 'hxd/App.hx line 0'. An exception is a `[Game]`
+    line matching GAME_FAULT plus the lines after it up to the next log entry, blank line or AIMOD row."""
     errors, ours, kinds = 0, 0, {}
     block = []
-    text = path.read_text(encoding='utf-8', errors='replace')
-    for line in text.splitlines() + ['']:
-        if re.match(r'^\s*[\d.]+\s+\[Game\] ', line) or not line.strip():
-            if block and ('Access violation' in block[0] or 'Invalid' in block[0] or 'Exception' in block[0]
-                          or 'Null access' in block[0]):
-                errors += 1
-                msg = block[0].split('] ', 1)[-1][:60]
-                kinds[msg] = kinds.get(msg, 0) + 1
-                ours += any('hxd/App.hx line 0' in b for b in block)
-            block = [line] if line.strip() else []
+    if text is None:
+        text = path.read_text(encoding='utf-8', errors='replace')
+
+    def close():
+        nonlocal errors, ours
+        if block and '[Game] ' in block[0] and GAME_FAULT.search(block[0].split('] ', 1)[-1]):
+            errors += 1
+            msg = block[0].split('] ', 1)[-1][:60]
+            kinds[msg] = kinds.get(msg, 0) + 1
+            ours += any('hxd/App.hx line 0' in b for b in block)
+        block.clear()
+
+    for line in text.splitlines():
+        if GAME_LINE.match(line):
+            close()
+            block.append(line)
+        elif not line.strip() or 'AIMOD {' in line:
+            close()
         elif block:
             block.append(line)
+    close()
     # exceptions our rules caught themselves (rules.common.make_trap_hook: `trap` rows, 1 per rule per 30 s)
     traps = {}
     for m in re.finditer(r'AIMOD \{e : trap, src : ([\w.]+), err : (.{0,80})', text):
@@ -602,7 +716,7 @@ def cmd_log(args):
     import logdata
     for name in ('entity', 'order', 'session'):
         if getattr(args, name) is not None and getattr(args, name) <= 0:
-            raise ValueError(f'--{name} must be a positive integer')
+            raise UserError(f'--{name} must be a positive integer')
     src = Path(args.file) if args.file else GAME / 'game.log'
     raw = src.read_bytes()
     decode_errors = False
@@ -628,21 +742,21 @@ def cmd_log(args):
                                       'source_map_matches_build': tools_match})
         provenance = logarchive.inspect_archive(archived, raw)
         crumbs = logarchive.source_map(archived, provenance)
-    health_text = health(src) if '[Game]' in text else 'HEALTH unavailable: AIMOD-only log; original game exceptions were not archived'
+    health_text = health(src, text) if '[Game]' in text else 'HEALTH unavailable: AIMOD-only log; original game exceptions were not archived'
     events = aireport.parse_lines(lines)
     # the log contract of the build that wrote it (docs/LOG-CONTRACT.md); None for logs archived before it
     schema = logarchive.log_schema(archived or src, provenance) if archived or args.file else None
     prepared = logdata.prepare(events, schema)
     sessions = logdata.sessions(prepared)
     if args.session is not None and args.session not in sessions:
-        raise ValueError(f'session {args.session} is not present; available sessions: {sessions}')
+        raise UserError(f'session {args.session} is not present; available sessions: {sessions}')
     if len(sessions) > 1:
         crumbs = None  # one sidecar cannot establish the build map for every concatenated run
         if args.session is None and (args.details or args.all or args.score or args.around):
-            raise ValueError('multiple sessions detected; choose --session N for a detailed report or timeline')
+            raise UserError('multiple sessions detected; choose --session N for a detailed report or timeline')
     selected = [e for e in prepared if logdata.matches(e, args.faction, args.event, args.entity, args.order, args.session)]
     report = logfeedback.analyze(events, args.faction, args.event, crumbs, args.entity, args.order, args.session,
-                                 schema)
+                                 schema, prepared=prepared)
     report.update(health=health_text, archive=str(archived) if archived else None, source_map_available=crumbs is not None,
                   source={'path': str(src.resolve()), 'sha256': logarchive.digest(raw), 'bytes': len(raw),
                           'decode_errors': decode_errors},
@@ -870,5 +984,8 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, KeyError, OSError) as e:
+    except UserError as e:
         raise SystemExit(f'ERROR: {e}')
+    except OSError as e:  # a missing or locked file: environment, not a bug; its type and path stay in the line
+        raise SystemExit(f'ERROR: {type(e).__name__}: {e}')
+    # anything else (ValueError, KeyError, ...) is a bug: let the traceback show where

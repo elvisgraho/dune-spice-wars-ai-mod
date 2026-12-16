@@ -1,6 +1,9 @@
 """Offline lint of the appended (testbed) functions: register-kind mismatches and trap leaks.
 
-Usage: .venv\\Scripts\\python.exe tools\\bcheck.py  (from ai-mod; ~1 min, builds hlboot.dat in memory from backup/)
+Usage: .venv\\Scripts\\python.exe tools\\bcheck.py  (from ai-mod). Exits 1 on any issue. Builds both boots in
+memory from backup/, with default switches and then with all switches on: 4 builds of 2-6 min each (heavy.log), one parse
+per build because inject.apply edits the parsed code in place and the rules copy the switches at import.
+Add --boot hlboot.dat (or hlbootdx.dat) to lint one boot only.
 Add --commands to list direct engine command sites in emitted functions, including diagnostic wrappers.
 Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`: rules/wormtest.py; `campaignTarget`: rules/bkcamp/muster.py).
 
@@ -18,11 +21,14 @@ Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`
   trap handler starts from the state at its Trap). The builder pitfall: a forward jump over the code that loads a
   value leaves the register null (pointer: the rule's trap swallows the exception, the rule silently does nothing)
   or 0 (number). Reviewed findings are accepted in tools/bcheck_baseline.txt; a new one is an issue. After
-  reviewing new ones: `bcheck.py --update-baseline`.
+  reviewing new ones: `bcheck.py --update-baseline --reason "why"` (prints each added/dropped entry, keeps a dated
+  reason line in the file).
 Not a load test: the JIT can still reject what this passes; only a Steam launch proves a build loads."""
+import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,6 +36,8 @@ import boot  # noqa: E402
 from crashlink.opcodes import opcodes  # noqa: E402
 from inject import FB  # noqa: E402
 
+NL = chr(10)
+BOOTS = ('hlboot.dat', 'hlbootdx.dat')
 BASELINE = Path(__file__).resolve().parent / 'bcheck_baseline.txt'
 FRAME_BUDGET = 128 * 1024  # bytes: below the 148 KB that ran, with room for vanilla's frames under ours
 JUMPS = {'JTrue', 'JFalse', 'JNull', 'JNotNull', 'JSLt', 'JSGte', 'JSGt', 'JSLte', 'JULt', 'JUGte', 'JNotLt',
@@ -176,21 +184,17 @@ def frame_bytes(f):
     return 8 * len(f.regs)
 
 
-def main():
+def check_boot(boot_name, wormtest, campaign_target):
+    """Build one boot in memory and lint its appended functions. Returns (non-flow issues, unassigned-read issues,
+    key function for baseline entries, appended function count, op count). One parse per call: inject.apply edits
+    the parsed code in place, so a parse cannot serve two builds."""
     FB.TRACK_SRC = True
-    code = boot.load(Path(__file__).resolve().parents[1] / 'backup' / 'hlboot.dat')
+    code = boot.load(Path(__file__).resolve().parents[1] / 'backup' / boot_name)
     n0 = len(code.functions)
-    wormtest = campaign_target = None
-    if '--scenario' in sys.argv:
-        import json
-        name = sys.argv[sys.argv.index('--scenario') + 1]
-        scenario = Path(__file__).resolve().parents[1] / 'testbed' / 'scenarios' / f'{name}.json'
-        keys = json.loads(scenario.read_text(encoding='utf-8'))
-        wormtest, campaign_target = keys.get('wormTest'), keys.get('campaignTarget')
     boot._ai_log(code, wormtest, campaign_target)
     if '--commands' in sys.argv:
         for site in command_sites(code, code.functions[n0:]):
-            print('command', *site, sep='\t')
+            print('command', *site, sep=chr(9))
     T = code.types
 
     def cls(t):
@@ -298,31 +302,87 @@ def main():
         return re.sub(r'f@\d+ | op\d+| reads r\d+|\[[^\]]*\]', '', x) + ' | ' + chain
     flow = [x for x in issues if 'unassigned' in x]
     other = [x for x in issues if 'unassigned' not in x]
-    if '--update-baseline' in sys.argv:
-        BASELINE.write_text('\n'.join(sorted({key(x) for x in flow})) + '\n', encoding='utf-8')
-        print(f'baseline: {len({key(x) for x in flow})} accepted unassigned reads written to {BASELINE.name}')
-    known = set(BASELINE.read_text(encoding='utf-8').splitlines()) if BASELINE.exists() else set()
-    new = [x for x in flow if key(x) not in known]
-    issues = other + new
-    print('\n'.join(issues))
     n_ops = sum(len(f.ops) for f in code.functions[n0:])  # the all-on pass must differ here, or the switches did not apply
-    print(f'{len(code.functions) - n0} appended functions ({n_ops} ops), {len(issues)} issues ({len(flow) - len(new)} accepted '
-          f'unassigned reads in {BASELINE.name})')
+    return other, flow, key, len(code.functions) - n0, n_ops
+
+
+def _boots():
+    """--boot NAME (repeatable) picks boots; the default is both. Function ids differ between hlboot.dat and
+    hlbootdx.dat, so an id-keyed lint of one says nothing certain about the other."""
+    names = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == '--boot' and i + 1 < len(sys.argv)]
+    bad = [n for n in names if n not in BOOTS]
+    if bad:
+        sys.exit(f'bcheck: unknown boot {bad}; choose from {BOOTS}')
+    return names or list(BOOTS)
+
+
+def _reason():
+    i = sys.argv.index('--reason') if '--reason' in sys.argv else -1
+    return sys.argv[i + 1].strip() if 0 <= i < len(sys.argv) - 1 else ''
+
+
+def _update_baseline(keys, known):
+    """Rewrite the baseline to exactly `keys`, but only with `--reason "why"`: print every entry added or dropped
+    and keep a `# date reason` trail line in the file so a review of the file shows who accepted what and why."""
+    reason = _reason()
+    added, dropped = sorted(keys - known), sorted(known - keys)
+    print(f'baseline: accepting {len(added)} new, dropping {len(dropped)} gone ({reason})')
+    for x in added:
+        print('  + ' + x)
+    for x in dropped:
+        print('  - ' + x)
+    trail = [x for x in (BASELINE.read_text(encoding='utf-8').splitlines() if BASELINE.exists() else [])
+             if x.startswith('# ')]
+    trail.append(f'# {time.strftime("%Y-%m-%d")} +{len(added)} -{len(dropped)}: {reason}')
+    BASELINE.write_text(NL.join(trail + sorted(keys)) + NL, encoding='utf-8')
+
+
+def main():
+    if '--update-baseline' in sys.argv and not _reason():
+        sys.exit('bcheck: --update-baseline needs --reason "why these unassigned reads are fine" (nothing built)')
+    wormtest = campaign_target = None
+    if '--scenario' in sys.argv:
+        name = sys.argv[sys.argv.index('--scenario') + 1]
+        scenario = Path(__file__).resolve().parents[1] / 'testbed' / 'scenarios' / f'{name}.json'
+        keys = json.loads(scenario.read_text(encoding='utf-8'))
+        wormtest, campaign_target = keys.get('wormTest'), keys.get('campaignTarget')
+    known = {x for x in BASELINE.read_text(encoding='utf-8').splitlines() if x and not x.startswith('#')}         if BASELINE.exists() else set()
+    total, seen = 0, set()
+    for name in _boots():
+        other, flow, key, n_funcs, n_ops = check_boot(name, wormtest, campaign_target)
+        seen |= {key(x) for x in flow}
+        new = [x for x in flow if key(x) not in known]
+        issues = other + new
+        print(NL.join(issues))
+        print(f'{name}: {n_funcs} appended functions ({n_ops} ops), {len(issues)} issues ({len(flow) - len(new)} accepted '
+              f'unassigned reads in {BASELINE.name})', flush=True)
+        total += len(issues)
+    if '--update-baseline' in sys.argv:
+        _update_baseline(seen, known)
+    print(f'{total} issues')
+    return 1 if total else 0
 
 
 def all_on_pass():
     """Again with every off switch of rules/thresholds.py on (AIMOD_SWITCHES), in a new process because the rules copy
     the switches at import: the default build never emits switch-on code, so a broken experiment would pass."""
-    import json
     import subprocess
     from rules import thresholds
     off = {k: True for k, v in vars(thresholds).items() if k.isupper() and v is False}
     print(f'--- all switches on: {", ".join(off)}', flush=True)
-    args = [a for a in sys.argv[1:] if a != '--update-baseline']  # the baseline is the default build's
-    sys.exit(subprocess.call([sys.executable, __file__, *args], env=dict(os.environ, AIMOD_SWITCHES=json.dumps(off))))
+    args, skip = [], False  # the baseline is the default build's: drop --update-baseline and its --reason value
+    for a in sys.argv[1:]:
+        if skip:
+            skip = False
+        elif a == '--reason':
+            skip = True
+        elif a != '--update-baseline':
+            args.append(a)
+    return subprocess.call([sys.executable, __file__, *args], env=dict(os.environ, AIMOD_SWITCHES=json.dumps(off)))
 
 
 if __name__ == '__main__':
-    main()
+    rc = main()
     if 'AIMOD_SWITCHES' not in os.environ:  # the default build; a scenario's or the all-on pass's switches run once
-        all_on_pass()
+        rc = all_on_pass() or rc
+    sys.exit(rc)

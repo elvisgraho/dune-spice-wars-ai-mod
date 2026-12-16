@@ -12,11 +12,11 @@ from unittest.mock import patch
 import logdata
 import logfeedback
 import mod
-from campaign_probe import Obj, Probe
+from campaign_probe import WORMTEST_CONFIG, Obj, Probe
 from rules.common import WORM_NEAR
 from rules.wormtest import KINDS, WTEST_R, build_worm_test, parse_config
 
-CONFIG = {'every': 40, 'max': 3, 'orders': ['Regroup', 'Engage', 'Resupply']}
+CONFIG = WORMTEST_CONFIG
 
 
 class Console(io.StringIO):
@@ -36,7 +36,7 @@ def order(oid, kind, *units):
 class WormTestRuleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = Probe(wormtest=CONFIG)
+        cls.p = Probe.all_on()
 
     @classmethod
     def tearDownClass(cls):
@@ -193,6 +193,7 @@ class WormTestGateTests(unittest.TestCase):
                 return {name: (repr((name, wormtest)).encode(), {}) for name in todo}
 
             with patch.object(mod, 'GAME', game), patch.object(mod, 'BACKUP', backup), \
+                    patch.object(mod, 'STATE', Path(tmp) / 'state.json'), \
                     patch.object(mod, 'BASELINE', {'files': vanilla}), patch.object(mod, 'tool_hash', return_value='h'), \
                     patch.object(mod, 'build_boots', side_effect=build) as built, \
                     contextlib.redirect_stdout(io.StringIO()):

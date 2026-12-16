@@ -192,9 +192,13 @@ def format_worm_episodes(report):
     return '\n'.join(out)
 
 
-def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None, schema=None):
-    prepared = logdata.prepare(events, schema)
+def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None, schema=None,
+            prepared=None):
+    """prepared: logdata.prepare(events, schema) when the caller already has it (it walks every row; pass it, don't redo)."""
+    if prepared is None:
+        prepared = logdata.prepare(events, schema)
     available = logdata.sessions(prepared)
+    all_sessions = len(available)
     if session is not None:
         if session not in available:
             raise ValueError(f'session {session} is not present; available sessions: {available}')
@@ -202,7 +206,7 @@ def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, or
     reports = []
     for sid in available or [1]:
         rows = [e for e in prepared if e['_session'] == sid]
-        report = _single_report(rows, faction, event_kinds, crumbs if len(logdata.sessions(prepared)) <= 1 else None,
+        report = _single_report(rows, faction, event_kinds, crumbs if all_sessions <= 1 else None,
                                 entity=entity, order=order)
         report['session'] = sid
         reports.append(report)

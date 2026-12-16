@@ -120,6 +120,35 @@ def sessions(events):
     return sorted({e['_session'] for e in events})
 
 
+def usable(event):
+    """A fully parsed row with no validation error: the only rows a grader or report may draw conclusions from."""
+    return event.get('_parse', 'full') == 'full' and not event['_validation_errors']
+
+
+def load_events(path, kinds=None):
+    """(usable events, dropped) of one log file, the way `mod log` reads it: the same line numbering (`str.splitlines`
+    of the UTF-8 text, so `_line` is the real 1-based log line), the schema of the build that wrote an archived log
+    (None when the archive is unverified or the log is not an archive), and the same rows kept (`usable`).
+    kinds: only rows of these `e` kinds are parsed (a 40 MB log parses in seconds); `_line` stays the real line.
+    dropped: {'failed'|'salvaged'|'invalid': count} of the wanted rows that were left out, so a caller can say so."""
+    from pathlib import Path
+    import aireport
+    import logarchive
+    raw = Path(path).read_bytes()
+    lines = raw.decode('utf-8', errors='replace').splitlines()
+    if kinds:
+        want = tuple('AIMOD {e : %s,' % k for k in kinds)
+        lines = [ln if any(w in ln for w in want) else '' for ln in lines]
+    schema = logarchive.log_schema(Path(path), logarchive.inspect_archive(Path(path), raw))
+    prepared = prepare(aireport.parse_lines(lines), schema)
+    dropped = Counter()
+    for e in prepared:
+        if not usable(e):
+            dropped['failed' if e.get('_parse') == 'failed' else 'salvaged' if e.get('_parse') == 'salvaged'
+                    else 'invalid'] += 1
+    return [e for e in prepared if usable(e)], dict(dropped)
+
+
 def matches(event, faction=None, kinds=None, entity=None, order=None, session=None):
     if faction and event.get('f') != faction or kinds and event.get('e') not in kinds:
         return False

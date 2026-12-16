@@ -6,7 +6,6 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import goalfeed
 import test_goals as tg
@@ -141,29 +140,12 @@ class ProviderAndSidecarTests(unittest.TestCase):
             self.assertEqual(json.loads((work / 'goals.json').read_text())['updates'][0]['op'], 'clear')
 
 
-class CapProbe(Probe):
-    def __init__(self):
-        super().__init__(wanted={'build_goals', 'build_goal_weight', 'build_goal_hold', 'build_goal_lead'}, build=caps_on)
-
-
-def caps_on():
-    from contextlib import ExitStack, contextmanager
-
-    @contextmanager
-    def on():
-        with ExitStack() as stack:
-            for name in ('GOALS_READ', 'GOALS_USE', 'GOAL_HOLD_CAP', 'GOAL_STALE_CHECK'):
-                stack.enter_context(patch(f'rules.goals.{name}', True))
-            yield
-    return on()
-
-
 class CappedGoalTests(tg.GoalTransportTests):
     """The transport tests again with GOAL_HOLD_CAP and GOAL_STALE_CHECK on, plus a smoke per new section."""
 
     @classmethod
     def setUpClass(cls):
-        cls.p = CapProbe()
+        cls.p = Probe.all_on()
         cls.game = cls.p.frames['build_goals']['cx'].global_of('$Game')
 
     @classmethod

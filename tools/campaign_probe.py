@@ -5,6 +5,7 @@ import math
 import os
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import boot
@@ -57,14 +58,41 @@ def _capture(wanted, frames):
         mon.free_tool_id(tool)
 
 
-_SHARED = {}  # AIMOD_TEST_BOOT -> the default build
+_SHARED = {}  # (AIMOD_TEST_BOOT, 'off' | 'on') -> the build
+
+# Every module constant a test used to patch for its own build. A rule module copies a switch at import, so each is
+# patched where it is read. The one all-on build (Probe.all_on) has all of them on; the default build has none.
+ALL_ON_SWITCHES = (
+    'rules.ops.BK_BREACH_KEEP', 'rules.bkcamp.raze.BK_FIELD_HOLD',
+    'rules.opsbrain.casting.BK_KIT_OPS', 'rules.sdrop.BK_KIT_OPS',
+    'rules.bkcamp.go.BC_KIT_STRIKE', 'rules.bkcamp.raze.BC_KIT_STRIKE', 'rules.bkcamp.phase.BC_KIT_STRIKE',
+    'rules.heal.retreat.BC_ROTATE', 'rules.strike.BC_ROTATE', 'rules.heal.retreat.DR_RETREAT_HOLD',
+    'rules.orders.RS_DEAD_RETREAT', 'rules.tasks.CAP_YIELD', 'rules.bkcamp.muster.MU_DEAD_STAGE',
+    'rules.goals.GOALS_READ', 'rules.goals.GOALS_USE', 'rules.goals.GOAL_HOLD_CAP', 'rules.goals.GOAL_STALE_CHECK',
+    'rules.common.SLOST_PER_FAC', 'rules.common.DEFENDS_SCAN', 'rules.rally.RALLY_CLAIM_GATE',
+    'rules.rsguard.RSG_ONE_ARMY', 'rules.strand.RSG_ONE_ARMY',
+    'rules.bkcamp.phase.BC_TIMED_EXITS_NO_D', 'rules.sdrop.SD_RESERVE_PHASE', 'rules.opsbrain.slots.OPS_CAST_SKIP_CANCELLED',
+    'rules.orders.HDEAD_REPEAT', 'rules.micro.STRIKE_REPOS_HOLD',
+)
+WORMTEST_CONFIG = {'every': 40, 'max': 3, 'orders': ['Regroup', 'Engage', 'Resupply']}
+
+
+@contextlib.contextmanager
+def all_switches_on():
+    with contextlib.ExitStack() as stack:
+        for target in ALL_ON_SWITCHES:
+            stack.enter_context(patch(target, True))
+        yield
 
 
 class Probe:
+    # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
     WANTED = frozenset({'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold',
-                        'build_retreat', 'build_ops'})
+                        'build_retreat', 'build_ops', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
+                        'build_striking', 'build_empty_resupply', 'build_goals', 'build_goal_weight',
+                        'build_goal_hold', 'build_goal_lead'})
 
     def __init__(self, wormtest=None, wanted=WANTED, build=contextlib.nullcontext):
         """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py. wanted: the builders
@@ -86,16 +114,26 @@ class Probe:
         self.logs = []  # AIMOD events the emitted code logged (helpers['log']), shared with `claim`'s child
 
     @classmethod
-    def shared(cls):
-        """The default build (no wormtest, WANTED, no patched switch), made once per process and boot file: a build
-        is ~20 s and ~1.1 GB, and most test modules run on this same one. Each caller gets its own fixture state."""
-        name = os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat')
-        if name not in _SHARED:
-            _SHARED[name] = cls()
-        p = copy.copy(_SHARED[name])
+    def _cached(cls, variant, **build):
+        key = (os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat'), variant)
+        if key not in _SHARED:
+            _SHARED[key] = cls(**build)
+        p = copy.copy(_SHARED[key])
         p.maps = {i: {} for i in p.map_ids.values()}
-        p.calls, p.handlers, p.logs = [], {}, []
+        p.calls, p.handlers, p.logs, p.wars = [], {}, [], set()
         return p
+
+    @classmethod
+    def shared(cls):
+        """The default build (no wormtest, no patched switch), made once per process and boot file: a build is ~25 s
+        and ~1.1 GB, and most test modules run on this same one. Each caller gets its own fixture state."""
+        return cls._cached('off')
+
+    @classmethod
+    def all_on(cls):
+        """The one build with every test switch of ALL_ON_SWITCHES on and the worm test lever configured. A test of a
+        switch's emitted code reads its frames here and its absence from `shared()`. Once per process and boot file."""
+        return cls._cached('on', wormtest=WORMTEST_CONFIG, build=all_switches_on)
 
     def setup(self, section, **values):
         self.frame = self.frames[section]

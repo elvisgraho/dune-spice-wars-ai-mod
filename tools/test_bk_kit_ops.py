@@ -2,36 +2,14 @@
 (rules/opsbrain/casting.py `_bk_kit_sabotage`) and the base-zone Supply Drop without the supply gate (rules/sdrop.py).
 Smoke only: the new cast path runs to its cast call without a trap, the drop path reaches its cast, and the default
 build (switch off) emits none of it. Which cast fires when is judged in live matches. AIMOD_TEST_BOOT picks the boot."""
-import contextlib
-import copy
 import unittest
-from unittest.mock import patch
 
 from campaign_probe import Obj, Probe
 
-WANTED = Probe.WANTED | {'_bk_kit_sabotage', 'build_sdrop'}
-_ON = {}
-
-
-@contextlib.contextmanager
-def kit_on():
-    with patch('rules.opsbrain.casting.BK_KIT_OPS', True), patch('rules.sdrop.BK_KIT_OPS', True):
-        yield
-
 
 def probe(on):
-    """A build with BK_KIT_OPS on (one per process), or with it off."""
-    if 'p' not in _ON:
-        _ON['p'] = Probe(wanted=WANTED, build=kit_on)
-        _ON['off'] = Probe(wanted=WANTED)
-    p = copy.copy(_ON['p' if on else 'off'])
-    p.maps = {i: {} for i in p.map_ids.values()}
-    p.calls, p.handlers, p.logs, p.wars = [], {}, [], set()
-    return p
-
-
-def tearDownModule():
-    _ON.clear()
+    """The all-switches-on build, or the default build."""
+    return Probe.all_on() if on else Probe.shared()
 
 
 class KitOps(unittest.TestCase):
@@ -58,7 +36,7 @@ class KitOps(unittest.TestCase):
         for on, stop in ((True, 'cb_go'), (False, 'emerg2')):
             with self.subTest(on=on):
                 p = probe(on)
-                p.setup('build_sdrop', cbz=Obj(), cdc=False, cn=3, csum=0.9)
+                p.setup('build_sdrop', cbz=Obj(), cn=3, csum=0.9)
                 self.assertEqual(p.run('cb_lg', {'cb_go', 'emerg2'}), stop)
 
 

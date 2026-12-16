@@ -208,7 +208,7 @@ class EmittedSectionsRun(unittest.TestCase):
             p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order]))), 1: 1.0})
             p.maps[game] = Obj(inst=Obj(state=Obj(time=t)))
             p.handlers = {hostile: lambda a: True}
-            self.reaches(p, 0, {'end', 'sd'})
+            self.reaches(p, 0, {'end', 'rhsd'})  # rhsd: _nearest_home's scan done, the army is about to be sent home
 
     def test_micro_hold_runs(self):
         p = self.p.setup('_our_hold')

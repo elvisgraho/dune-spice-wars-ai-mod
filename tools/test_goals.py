@@ -5,7 +5,6 @@ file's strings, an unread oversized file stays unread, the goal sections run, an
 The fixture natives don't throw: a native that throws in the game (a failed read, bad JSON) returns null here, which
 takes the same path as the trap that catches the throw. A cast that throws can't be modelled: an `updates` that isn't
 a list is left to the game. AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
-import contextlib
 import json
 import unittest
 from unittest.mock import patch
@@ -15,20 +14,6 @@ from goalspec import GAME_PATH as PATH
 from rules.thresholds import GOAL_MAX_BYTES, GOAL_POLL_T
 
 NOW_MS = 1_765_000_000_000  # the wall clock of the session token
-
-
-class GoalProbe(Probe):
-    """Probe of aimod_goals, aimod_goalw, aimod_goallead and aimod_goalhold (Probe's own capture list has none), built with
-    GOALS_READ and GOALS_USE on."""
-
-    def __init__(self):
-        super().__init__(wanted={'build_goals', 'build_goal_weight', 'build_goal_hold', 'build_goal_lead'}, build=switches_on)
-
-
-@contextlib.contextmanager
-def switches_on():
-    with patch('rules.goals.GOALS_READ', True), patch('rules.goals.GOALS_USE', True):
-        yield
 
 
 def typeof(v):
@@ -67,7 +52,7 @@ def update(rev, faction='Harkonnen', **fields):
 class GoalTransportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = GoalProbe()
+        cls.p = Probe.all_on()
         cls.game = cls.p.frames['build_goals']['cx'].global_of('$Game')
 
     @classmethod
