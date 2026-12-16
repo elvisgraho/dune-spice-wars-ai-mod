@@ -1,14 +1,11 @@
 """Fast-testing levers (docs/strategy/FAST-TESTING.md): scenario `speed`, `noRender3d`, match.ps1 arguments.
 Breakage only (README "What offline tests may check"): a key left off changes nothing, a bad value is refused, the
 boot patch finds its calls on this boot. No match, no boot file is written."""
-import os
 import unittest
-from pathlib import Path
 
 import boot
 import mod
-
-BOOT = os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat')
+from campaign_probe import pristine
 
 
 def scenario(**over):
@@ -59,7 +56,7 @@ class RenderKey(unittest.TestCase):
                 mod.check_fast_keys(scenario(noRender3d=bad))
 
     def test_patch_skips_both_world_renders(self):
-        code = boot.load(Path(mod.BACKUP) / BOOT)
+        code = pristine()
         before = len(boot._render3d_calls(code)[1])
         self.assertEqual(before, 2)
         boot._no_render3d(code)

@@ -305,6 +305,7 @@ def build_ent(cx):
     fb = FB(cx, [cx.t('dyn')], cx.t('dyn'))
     out = fb.reg(cx.t('dyn'))
     fb.op('Null', dst=out)
+    guard = fb.try_()  # called from log rows inside vanilla's functions: an error gives null, not a throw into vanilla
     fb.op('JNull', reg=0, offset='end')
     obj = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=obj)
@@ -312,6 +313,7 @@ def build_ent(cx):
         fb.op('DynSet', obj=obj, field=cx.s(key), src=fb.get(0, *path))
     fb.op('Mov', dst=out, src=obj)
     fb.label('end')
+    fb.end_try(guard)
     fb.op('Ret', ret=out)
     return fb.build()
 
@@ -990,31 +992,25 @@ def _site_refs(f):
     return refs
 
 
-_SITE_INDEX = {}  # id(code) -> [n functions indexed, [(function, name, refs)], code]
-_FINDEX = {}  # id(code) -> [code, used findex set, n functions seen, n natives seen, lowest index not yet ruled out]
-
-
-def forget(code):
-    """Drop the call-site caches of `code` after its last build step: they hold the whole parsed code (a process
-    building both boot files, or a test calling the builders directly, kept every one alive)."""
-    _SITE_INDEX.pop(id(code), None)
-    _FINDEX.pop(id(code), None)
+# The scan caches below are attributes of the parsed code itself, so they live and die with it. They were module dicts
+# keyed by id(code), freed by hand: a build that raised before the hand-off kept its whole parsed code (~1.1 GB) alive
+# for the life of the process, and a test suite retrying a failing build reached 23 GB (2026-12-16).
 
 
 def _next_findex(code):
     """= code.next_free_findex() (lowest unused function / native index), without re-scanning every function per new
     function (151 scans, ~3 s per boot file). The used set only grows (functions are appended), so the answer only
     moves forward; natives changing or functions removed: full rebuild."""
-    st = _FINDEX.get(id(code))
-    if st is None or st[0] is not code or st[3] != len(code.natives) or st[2] > len(code.functions):
-        st = _FINDEX[id(code)] = [code, {n.findex.value for n in code.natives}, 0, len(code.natives), 0]
-    for f in code.functions[st[2]:]:
-        st[1].add(f.findex.value)
-    st[2] = len(code.functions)
-    i = st[4]
-    while i in st[1]:
+    st = getattr(code, '_aimod_findex', None)  # [used findex set, n functions seen, n natives seen, lowest free]
+    if st is None or st[2] != len(code.natives) or st[1] > len(code.functions):
+        st = code._aimod_findex = [{n.findex.value for n in code.natives}, 0, len(code.natives), 0]
+    for f in code.functions[st[1]:]:
+        st[0].add(f.findex.value)
+    st[1] = len(code.functions)
+    i = st[3]
+    while i in st[0]:
         i += 1
-    st[4] = i
+    st[3] = i
     return i
 
 
@@ -1022,9 +1018,9 @@ def _sites(code, target_id, skip, caller=None):
     """Direct call / closure-creation ops referencing target_id, grouped by caller name. The ops of each function
     are indexed once per code object (25 full scans took ~20 s per boot file); refs are compared by their current
     value, so earlier redirects and functions appended since are seen exactly as a fresh scan would."""
-    idx = _SITE_INDEX.get(id(code))
-    if idx is None or idx[0] > len(code.functions) or idx[2] is not code:
-        idx = _SITE_INDEX[id(code)] = [0, [], code]
+    idx = getattr(code, '_aimod_sites', None)  # [n functions indexed, [(function, name, refs)]]
+    if idx is None or idx[0] > len(code.functions):
+        idx = code._aimod_sites = [0, []]
     for f in code.functions[idx[0]:]:  # functions appended since the last call (ours, normally in skip)
         idx[1].append((f, code.full_func_name(f), _site_refs(f)))
     idx[0] = len(code.functions)
@@ -1094,12 +1090,9 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
     helpers['log_ids'] = set(new_ids)  # the ai-log wrappers: rules/orders.py heal-dead tells them from rule functions
     helpers['wormtest'] = wormtest
     helpers['campaign_target'] = campaign_target
-    try:
-        rep, hunt = behave.install(cx, helpers, new_ids)
-        report.update(rep)
-        report.update(aware.install(cx, helpers, new_ids, hunt))
-        report.update(trace_leaves(cx, helpers, new_ids))
-    finally:
-        forget(code)
+    rep, hunt = behave.install(cx, helpers, new_ids)
+    report.update(rep)
+    report.update(aware.install(cx, helpers, new_ids, hunt))
+    report.update(trace_leaves(cx, helpers, new_ids))
     report['log_schema'] = logschema.snapshot()  # docs/LOG-CONTRACT.md: kept with the patched boot's record
     return report

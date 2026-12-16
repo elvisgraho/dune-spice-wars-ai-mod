@@ -1,22 +1,18 @@
 """All logging-gate paths must still call vanilla changeArmyMicro exactly once."""
-from pathlib import Path
 import unittest
 
-import boot
 import inject
+from campaign_probe import pristine
 
 
 class MicroWrapperTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.cx = inject.Ctx(boot.load(Path(__file__).resolve().parents[1] / 'backup/hlboot.dat'))
+        cls.cx = inject.Ctx(pristine())
         cls.helpers = {'log': inject.build_log(cls.cx), 'ent': inject.build_ent(cls.cx)}
 
     @classmethod
     def tearDownClass(cls):
-        # one build is ~1.1 GB: kept, every module's build stayed alive for the whole run (6-7 GB). The builders called
-        # directly fill inject's call-site caches, which only install() drops
-        inject.forget(cls.cx.code)
         cls.cx = None
         cls.helpers = None
 

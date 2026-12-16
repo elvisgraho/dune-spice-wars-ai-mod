@@ -1,19 +1,14 @@
 """Order tracing (docs/TESTBED.md, rows `uleave` and `arm`): a Military siege's armies are listed with their distance to
 the target when the order is made, changes phase, is stopped or ends, and each army that leaves it logs `uleave`.
 The helpers and the removeUnit wrapper run here on fixtures; the full build is checked for its call sites and rows."""
-import os
 import unittest
-from pathlib import Path
 
 import aireport
 import boot
 import inject
 import logdata
-from campaign_probe import Obj, Probe
+from campaign_probe import Obj, Probe, pristine
 from inject import FB
-
-BOOT = Path(__file__).resolve().parents[1] / 'backup' / os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat')
-
 
 def unit(uid, x, y=0):
     return Obj(__uid=uid, posx=x, posy=y)
@@ -56,7 +51,7 @@ class Machine:
 class OrderTraceHelpers(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.code = boot.load(BOOT)
+        cls.code = pristine()
         cx = cls.cx = inject.Ctx(cls.code)
         cls.fbs = {}
         build = FB.build
@@ -80,7 +75,6 @@ class OrderTraceHelpers(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        inject.forget(cls.code)
         cls.code = cls.cx = cls.fbs = cls.names = None
 
     def setUp(self):

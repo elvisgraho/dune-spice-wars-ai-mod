@@ -74,6 +74,7 @@ from rules.ride import build_wplan, build_wride, build_ride_tick
 from rules.ops import *  # noqa: F401,F403
 from rules.fopen import *  # noqa: F401,F403
 from rules.isai import *  # noqa: F401,F403
+from rules.vgate import gate_tick
 from rules.dmz import *  # noqa: F401,F403
 from rules.claim import *  # noqa: F401,F403
 from rules.strike import *  # noqa: F401,F403
@@ -120,10 +121,9 @@ def _install(cx, helpers, new_ids):
     before idle ones are sent home)."""
     busy = fix_busy_siege(cx)
     busy.update(fix_shuttle_null(cx))  # rules/orders.py: vanilla null fix in the order-termination Shuttle loop
-    if MICRO_WORM_HOLD:  # aimod_wormonly before the micro fixes: our-hold asks it (rules/micro.py)
-        helpers['wormonly'] = build_wormheld(cx, rally=False)
-        helpers['wormnear'] = build_wormheld(cx, rally=False, zone=False)
-        new_ids.add(helpers['wormnear'])
+    helpers['wormonly'] = build_wormheld(cx, rally=False)  # aimod_wormonly before the micro fixes: our-hold asks it (rules/micro.py)
+    helpers['wormnear'] = build_wormheld(cx, rally=False, zone=False)
+    new_ids.add(helpers['wormnear'])
     busy.update(fix_micro_inputs(cx, helpers, new_ids))  # rules/micro.py: vanilla micro re-sends every tick
     pw = build_pw(cx)
     threat = build_threat(cx, pw)
@@ -173,7 +173,7 @@ def _install(cx, helpers, new_ids):
     homeown = build_home(cx, pw, land, own=True)
     helpers['fopen'] = build_fopen(cx, helpers)  # rules/fopen.py: Fremen opening scout hold (read by the launch gate)
     new_ids.add(helpers['fopen'])
-    spacing = build_spacing(cx, helpers, defend, land, home, homeown)
+    spacing = build_spacing(cx, helpers, defend, land, home, homeown, new_ids)
     new_ids.add(spacing)
     report['annex-spacing'] = 1
     threat_stats = build_threat(cx, pw, stats=True)
@@ -258,8 +258,6 @@ def _install(cx, helpers, new_ids):
     sengage = build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral)
     idle = build_free(cx, pw, 0, 0, patrol_ok=False)
     helpers['wormheld'] = build_wormheld(cx)  # worm-flee hold: out of vanilla's Resupply / mission picks
-    if not MICRO_WORM_HOLD:
-        helpers['wormonly'] = build_wormheld(cx, rally=False)  # ... worm part only: march skips (strike.py, _skip_striking)
     new_ids.update({helpers['wormheld'], helpers['wormonly']})
     report.update(pick_life(cx, helpers, idle, new_ids))
     report.update(build_flee_stamp(cx, helpers, new_ids))  # rules/heal.py: map `fled` for the retreat lock
@@ -336,7 +334,8 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, free)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.add(bkill)
-    tick = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, bkill, bkcamp, strat, hunt, leash, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, fpeace, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sweep])
+    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, bkill, bkcamp, strat, hunt, leash, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, fpeace, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sweep])
+    tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
     new_ids.update({bunker, drain, rsguard, leash, pcdump, ride, sdrop, dmz, pguard, sact, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spos,
                     memory, intel, ops, tick})
     report['strand'] = 1
@@ -353,7 +352,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_empty_resupply(cx, helpers, new_ids))  # rules/orders.py: no empty retreat Resupply orders
     report.update(build_dead_resupply(cx, helpers, new_ids))  # rules/orders.py: no Resupply to a dead heal target
     report['strat'] = 1
-    report.update(install_sweep(cx, helpers, new_ids, tick, sweep))  # last: sees every added map
+    report.update(install_sweep(cx, helpers, new_ids, chain, sweep))  # last: sees every added map; its stub is in the chain
     report.update(build_demo_gate(cx, helpers, new_ids))  # rules/econ.py: vanilla surplus demolition only when it lasts
     report.update(build_goal_smooth(cx, helpers, new_ids))  # ... over / under-producing readings averaged (after cp-need)
     return report, tick
