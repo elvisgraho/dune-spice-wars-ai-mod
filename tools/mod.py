@@ -194,6 +194,21 @@ def apply_scenario(db, sc):
             raise SystemExit(f'ERROR: resourceCaps: {res} has no stats entry to cap')
         stats[0]['baseStock'] = cap
 
+    # a development's attributes laid on the faction's own trait (the faction row's first starting trait, id = faction):
+    # the bonus works from the first second, so a raze match can test a kit piece (Siege Incentives) without research.
+    # The development itself stays unresearched (the AI may still research it: the bonus then stacks).
+    devs = {r['id']: r for r in db.rows('development')}
+    for faction, grants in sc.get('grantDevelopments', {}).items():
+        if faction not in db.ids('faction'):
+            raise SystemExit(f'ERROR: grantDevelopments: unknown faction {faction}')
+        bad = [g for g in grants if g not in devs]
+        if bad:
+            raise SystemExit(f'ERROR: grantDevelopments.{faction}: unknown development {bad}')
+        trait = db.row('trait', faction)
+        for g in grants:
+            trait['attributes'] += [{k: a[k] for k in ('target', 'target2', 'ref', 'val', 'desc') if k in a} | {'displayed': False}
+                                    for a in devs[g].get('attributes', []) if a.get('faction') in (None, faction)]
+
     for cid, value in sc.get('constants', {}).items():
         row = db.row('constant', cid)
         if isinstance(value, list):

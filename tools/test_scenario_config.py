@@ -53,5 +53,43 @@ class ResourceCapsTests(unittest.TestCase):
             self.mod.apply_scenario(db, sc)
 
 
+class GrantDevelopmentsTests(unittest.TestCase):
+    """`grantDevelopments` lays a development's attributes on the faction's own trait."""
+
+    @classmethod
+    def setUpClass(cls):
+        import mod
+        cls.mod = mod
+        cls.raw = (Path(__file__).resolve().parents[1] / 'work' / 'data.original.cdb').read_bytes()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.raw = cls.mod = None
+
+    def _scenario(self, grants):
+        sc = self.mod.load_scenario('raze')
+        sc['grantDevelopments'] = grants
+        return sc
+
+    def test_the_bonus_lands_on_the_faction_trait_only(self):
+        db = self.mod.Db(self.raw)
+        before = {f: len(db.row('trait', f)['attributes']) for f in ('Fremen', 'Harkonnen')}
+        self.mod.apply_scenario(db, self._scenario({'Fremen': ['SupportStructures']}))
+        refs = [a['ref'] for a in db.row('trait', 'Fremen')['attributes'][before['Fremen']:]]
+        self.assertIn('Unit_DamageVsMainBases_ARatio', refs)
+        self.assertEqual(len(db.row('trait', 'Harkonnen')['attributes']), before['Harkonnen'])
+
+    def test_without_the_key_the_traits_are_unchanged(self):
+        base, granted = self.mod.Db(self.raw), self.mod.Db(self.raw)
+        self.mod.apply_scenario(base, self.mod.load_scenario('raze'))
+        self.mod.apply_scenario(granted, self._scenario({}))
+        self.assertEqual(base.row('trait', 'Fremen'), granted.row('trait', 'Fremen'))
+
+    def test_unknown_faction_or_development_is_refused(self):
+        for grants in ({'Nope': ['SupportStructures']}, {'Fremen': ['Nope']}):
+            with self.assertRaises(SystemExit, msg=grants):
+                self.mod.apply_scenario(self.mod.Db(self.raw), self._scenario(grants))
+
+
 if __name__ == '__main__':
     unittest.main()

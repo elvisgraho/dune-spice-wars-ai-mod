@@ -88,6 +88,10 @@ records it, so switching scenarios re-patches). Without the key, both boots stay
   Authority 500 for 1500). A scenario key `"resourceCaps": {"Authority": 1500}` raises that cap (data patch, all
   factions, whole match). Only `lardah.json` sets it. The other scenarios' Authority / Influence / Manpower /
   Plascrete starts are still clamped.
+- `"grantDevelopments": {"Fremen": ["SupportStructures"]}` lays a development's attributes on that faction's own
+  trait from the first second (hidden; the development itself stays unresearched, so researching it later stacks).
+  Unknown faction or development ids stop the build. For testing the base-kill kit without waiting for research;
+  whether the game applies the copied attributes is unverified until a raze match shows Trooper damage 5 -> 7.5.
 - This is a testbed lever, not AI behavior. The base raze target (the leader's main base) is not pinned.
 
 ### Worm-test episodes (`wormTest`)
