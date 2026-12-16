@@ -142,7 +142,8 @@ send a scattered group. Reopen a concession on changed conditions.
 exposure and return supply checks. Compare chasing a wounded enemy with completing an occupation.
 Neutral raiders may be fighting a rival. For raids, account for loot and refill, devastation,
 future Annex cost, faction traits and protected expansion targets. A Liberate creates a neutral
-buffer with a recovery window. It does not deliver ownership. A strike (pass 1) ends at phase Action; the leash (spos `capl`) owns occupiers.
+buffer with a recovery window. Ownership requires a later capture. The first strike pass ends at
+Action, when the capture leash (`spos.py`, `capl`) takes over the occupiers.
 
 **Expansion and target value.** Follow `annex/`, `siege.py`, `join.py`, `gather.py`, `spos.py`,
 `drain.py` and `release.py` from candidate to occupation. Preserve the value of spice access,
@@ -219,8 +220,9 @@ before generalizing an incident to all factions.
 
 `value.py` estimates economic value. `board.py` posts tasks and logs hypothetical decisions.
 `BOARD_LIVE = ()`. The portfolio compares a score-ordered sum of army values against one budget.
-`tpick` and `tyield` do not allocate armies or cancel launches. The score's interpolated power
-ratio has no empirical probability calibration.
+`tpick` and `tyield` do not allocate armies or cancel launches. The score interpolates between
+combat thresholds. Check its predictions separately for neutral and defended targets before
+interpreting the result as a probability. Count pre-contact failures separately from lost fights.
 
 Keep arbitration observational until a competing task would actually benefit from the same
 scarce units or resources by its deadline. Compare the cost of interruption with the gain,

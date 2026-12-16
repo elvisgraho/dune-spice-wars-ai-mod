@@ -269,8 +269,9 @@ rules). Code: `tools/rules/goals.py`, `tools/goalfeed.py`,
 revisions per faction. `goalfeed.publish` holds an OS lock on `work/goals.lock` around its read-modify-write, so several
 sidecars (one per faction) and `mod.cmd goal` never drop each other's entry; `tools/steer/stress_publish.py` checks it. Both outlive the match, so an old update is accepted at the next match's first poll unless
 its updates are pinned with `--match` (the 20:18 `wormtest` match took the 19:56 match's goals at g 0.1).
-`check-worm` and `check-lardah` move a leftover `work/goals.json` to `goals.previous.json` before launch; for a
-match started by hand, delete it.
+`check-worm` and `check-lardah` move a leftover `work/goals.json` to `goals.previous.json` before launch.
+For a manual match, stop any old publisher and preserve unpinned goals under a distinct backup name
+before starting. Use the new session token for updates.
 
 Events:
 
@@ -335,8 +336,8 @@ the current folder is. One steered faction per run (`--faction`); the other fact
      `--model claude-sonnet-5-5` for a cheaper model; the default is `claude-opus-5-5`),
    - `--provider none --live` builds digests and counts the calls it would make, and never writes a goal.
    Start the sidecar BEFORE the first AI tick, or pass `--from-start`: it pins its updates to the match's `gsess`
-   token, and without that a leftover `work/goals.json` of an earlier match is not protected (delete it first for a
-   match started by hand). It stops after `--idle-exit` real s (600) without rows, `--max-real-s`, or Ctrl-C, and prints
+   token. Check for unpinned goals before a manual launch as described under goal transport.
+   It stops after `--idle-exit` real s (600) without rows, `--max-real-s`, or Ctrl-C, and prints
    the report. It never launches or closes the game.
 3. Outputs: the report; `work/steer/<faction>-<provider>-<time>.ledger.jsonl` (every decision: edit, trigger, why, the
    metric it expects to move and its review time, then `hit` or `miss`); `--digest-log` (digest and events of each call).
@@ -355,13 +356,25 @@ target per `TPICK_T` 20 s at every launch decision that asks the board (hunt sta
 base-kill leader). `k` / `tgt` / `sc` are the launching rule's pick and its board score (gain / (T + 30)); `top` /
 `topk` / `topsc` the best live board entry of the faction (the board's pick; `top` = `tgt` when the rule picked it).
 `F` is the value of the faction's armies no claim at `SIEGE_P` or above holds, `U` the armies' value the `n` live entries
-scoring above `sc` need, `inb` whether `U` + this launch's own A would fit `F` (the launch is never refused). Read per match: the share of rows with `top` not
-`tgt` and `topsc` over 1.3 x `sc` (the rules picked the lesser objective), the share with `inb` false (force oversubscribed), and, per launch, how it ended (`end` rows on that structure, as the scorecard does for
-`tyield`). Keep the row if: `inb` false launches
-end Cancel or Failure clearly more often than the `inb` true ones, with `n` > 0 on them.
+scoring above `sc` need, and `inb` indicates whether `U` plus this launch's A fits `F`. The portfolio only logs.
+A different top pick shows disagreement. `inb=false` describes a budget estimate. Neither proves
+lost value. Link the candidate to actual orders by session, faction, target, action and time. Check
+overlapping army IDs, feasibility and deadlines before treating a successful task as expendable.
+Compare outcomes for both objectives, including cases where both succeeded.
 
 ## Siege launch forecast row (`sfc`, rules/siege.py gate 1d)
-`sfc` (one per faction per 10 s while a launch is asked at a village an at-war faction owns): `f`, `k` (siege action kind), `tgt`, `fc` (forecast ratio x100, rules/forecast.py with all our armies that can be there over SIEGE_WALK_S 100 s + SIEGE_ANNEX_S 180 s (x 1.1 for a Liberate of an Atreides village), Pillage 100 + 60 s; a main base is skipped; no supply scaling), `ours`, `theirs` (the two sides). Ratio under SIEGE_FC_ENTER 1.2 refuses the launch (`space` row, why `fc`). Read per match: enemy-village sieges launched / `Success` (scorecard `siege_outcomes`, target owner not null) against 152618's 5 of 42; `fightb` `b` at Action start (8 of 22 were under 1.0); `space` why `fc` count per faction; the `fc` of launches that ended Cancel in Action. Keep if completion rises without the launch count collapsing.
+
+The vanilla gate for another faction's village logs at most one `sfc` per faction per 10 game seconds.
+It skips neutral targets and main bases. Fields are faction, siege kind, target, `fc` (ratio × 100),
+`ours` and `theirs`. The null-unit forecast uses a walk allowance plus action duration, including the
+Atreides liberation adjustment. See `SIEGE_*` in `rules/siege.py`. A refusal can appear as `space` with
+reason `fc`. Logging is throttled and the final force has yet to be picked.
+
+For enemy-village results, filter the launch target by kind and owner before joining ends by session,
+faction and order ID. The aggregate scorecard groups by action and includes neutral targets.
+Separate unmatched or unfinished orders. Report attempts, successes per game hour, completion among
+ended orders, retained territory and losses. Compare predicted power with participants at first contact.
+A quiet log cannot establish whether a candidate passed.
 
 ## Base-kill rotation row (`rot`, rotation always on)
 
@@ -370,19 +383,27 @@ end Cancel or Failure clearly more often than the `inb` true ones, with `n` > 0 
 `ROT_OUT_R` 130 out on the ray base -> army; `hp` life and `d` distance when it left), `safe` (alive beyond `ROT_SAFE_D`
 100: it survived the walk out), `back` (released at `ROT_BACK` 70% life, `why life`, or after `ROT_CAP` 90 s, `why
 cap`), `in` (inside 100 again), `dead` (`ph` the phase it died in: 0 walking out, 1 out, 2 after release). `age` is
-the seconds since `out`. The experiment: one raze match, count `out` rows and, per `a`, `safe` and `in` within 120 s.
-60% of exits with `safe` and `in` is proven, under 40% is dead.
+the seconds since `out`. Match each exit to the same army and campaign attempt. Report the numbers
+reaching safety, returning, dying and remaining unobserved, with the available follow-up time.
+Compare damage retained and replacement losses across similar waves. A single exit rate from one
+match cannot establish that rotation helps.
 
 ### Economic forecast row `econ`
 
-`econ` (rules/efc.py): per faction every 30 game s: `f`, `cpf` (free CP), then per resource stock / net rate per game day / cover in game days (`sol` `soln` `dsol`, `mp` `mpn` `dmp`, `pc` `pcn` `dpc`, `fc` `fcn` `dfc`, `au` `aun` `dau`, `inf` `infn` `dinf`; cover 99 = net not negative), then `nv` (villages), `vo` (under Oppression's +100%), `ve` (carrying its aftermath TOppression_Ended; 0 for other factions). Judge: Harkonnen `soln` against `vo` / `ve` (the first diagnosis blamed upkeep-only buildings and was reverted: its income follows its Oppression), mean (benchmetrics inc_mean) above 0 in a 45+ real-minute run; `opick` rows (f, s, p = the village's production, pay 1 = cast kept, 0 = dropped as below OPP_MIN_P 400 or an Office of Order village): casts (`oppress` r Success) only where pay 1, rebel armies per cast (was 0.19) and the `ve` mean falling. Works with `bench-normal` (1000 Solari start).
+`efc.py` logs faction, free CP and stock, net rate per game day and days of cover every 30 game
+seconds. Resource keys are `sol`, `mp`, `pc`, `fc`, `au` and `inf`. For example, `soln` is the net
+rate and `dsol` the cover. **99 is a cap.** It can mean nonnegative flow or at least 99 days of stock
+at a negative rate. Read the net field too. The calculation does not reserve future spending.
+
+For Harkonnen compare village count `nv`, active Oppression `vo`, aftermath `ve`, `opick` eligibility
+and actual successful casts. Measure net income over the full effect and aftermath, rebellions per
+cast and missed production. Use matched game-time horizons and verify the actual starting stocks.
 
 ## Benchmark (normal-resource and late-game, several seeds, rotated seating, baseline vs experimental)
 
-Every archive before 2026-12-16 is resource-boosted (`fast` / `raze` / `late`: 25000 Solari, 12 armies, forced wars, boosted leader) on one
-map. The benchmark runs the game's own start. Tools: `tools/bench.py` (matrix, commands, runs, report), `tools/benchmetrics.py` (metrics of
-one archive and the paired comparison; `benchmetrics.py LOG` prints one match). Scenarios `bench-normal`, `bench-late`, `bench-late-adv`
-are templates; `bench.py prep` writes the one `bench_run.json` that `testbed on --scenario bench_run` reads (generated, never edited).
+Use `tools/bench.py` for the matrix and paired summaries. `tools/benchmetrics.py LOG` reports a single match.
+The templates are `bench-normal`, `bench-late` and `bench-late-adv`. Each prep writes the same generated
+`bench_run.json`. Serialize runs on this installation. Keep boosted campaigns separate from ordinary starts.
 
 | Scenario | Start | Game min | Real min per run (+4 overhead) |
 |---|---|---|---|
@@ -390,9 +411,11 @@ are templates; `bench.py prep` writes the one `bench_run.json` that `testbed on 
 | `bench-late` | Same start, a long match: expansion is over (about 51 villages for four factions, 4 neutral left at 92 min in a boosted match) and the base-kill phases are reachable unboosted. Optional per-run `late_boost_min` presses late.json's L (hegemony only) | 150 | 32.6 |
 | `bench-late-adv` | Advanced start by equal stockpile and armies (fast.json's), no grants, no wars, no L. Boosted on purpose: compare only with itself | 90 | 19.6 |
 
-Real minutes are game minutes / 4.6 (speed 8, noRender3d; 20261216-141526 ran 4.56 game s per real s, 131648 ran 5.5). Runs are compared at the shortest
-run's game minute (`report --horizon`), so a slow match does not skew them. `mapCells` 130 on the testbed map (not the real Dune Medium map), difficulty Insane for every faction (`allFactionsNewGame` hard-codes it; the slot faction's AI reads Medium after `ai true`), hegemony / political / economy victory blocked (`bench-late` does not exercise the 30k close-out), the data pack and `speed 8` are
-the same in every arm.
+Compare runs at a common game time. By default the report rounds the shortest finished run down to
+five minutes. Set `--horizon` explicitly when comparing revisions and check that every run covers it.
+The 130-cell testbed differs from a standard skirmish. Non-slot AI uses Insane and the slot reads
+Medium after `ai true`. Hegemony, political and economic victory are disabled. Keep data pack, game build,
+speed and rendering settings identical across arms.
 
 **Controls.** Seed: `seed N` in the O macro (`bench.py` writes it per run). It fixes the geography and village layout, not combat or AI
 randomness: `bench.py new --reps 2` runs a setup twice and `report` prints the repeat spread. Seating: the faction list is rotated left by
@@ -402,25 +425,39 @@ answers it. If the bases stay put, rotation still rotates the slot, the vanilla 
 geography control; the closest substitute is more seeds. Arm `base` runs the mod on every faction; arm `mixed` (`--vanilla`) adds `VANILLA_FACTIONS` on list index 0 for the in-match A/B (`report --ctrl`: that faction against the
 same faction, same seed, on our AI in the other rotations). The archive's boot record is checked against the arm's `VANILLA_FACTIONS` at `finish`. One matrix is one build: to compare two builds, run the same matrix at two git revisions and read both reports.
 
-**Run it.** `bench.py new NAME --tier pilot|standard|late [--vanilla] [--reps N]` writes `work/bench/NAME.json`; `bench.py plan NAME
-[--limit N] [--only ID]` prints each run's five commands (prep, `testbed on --scenario bench_run`, `match N`, `log --score`, finish); `plan --run`
-runs them, one match at a time, refusing while `D4X.exe` runs, and stops at the first failure. Runs are ordered by arm so the boots are re-patched once
-per arm (`--interleave` alternates arms every run: one more patch per run). `status`, `report NAME --a base --b mixed [--ctrl] [--horizon MIN]`.
-Sizes: `pilot` (4 rotations of one seed: 4 runs per arm, about 1.6 h; start with `--limit 2`), `normal` (3 seeds), `late` (2 seeds). Matrices written before the behavior switches were removed carry an `exp` arm (`report --b exp`).
+**Running a comparison**
 
-**Metrics (per faction per match; `benchmetrics.py`).**
-- Victory. `alive` (last `snap` within 90 s of the match's last), `won` (the only faction alive), `top` (most villages at the end), `place`. No
-  victory or defeat row exists in the log, and no archive has an eliminated faction, so elimination by a stopped `snap` is unverified; most matches
-  read `winner none`, so `top` and the village counts carry the comparison.
+From `ai-mod/`, using the project Python, replace `NAME` with a fresh matrix name.
+
+1. `tools/bench.py new NAME --tier pilot --vanilla` creates both `base` and `mixed`. Without
+   `--vanilla` a new matrix contains only the base arm. Use `--interleave` when alternating arms.
+2. `tools/bench.py plan NAME --limit 2` previews the first two pending runs. Adding `--run`
+   executes them. Check which arms ran, initial stocks, seats and archive switch metadata.
+3. `tools/bench.py status NAME` shows remaining work. `tools/bench.py report NAME --a base --b mixed`
+   compares lineups. `--ctrl` compares the same faction under mod and vanilla control across mixed
+   rotations. Other factions influence one another and the data pack is global.
+4. For a behavior change, use separate identically configured matrices at the two revisions. Match
+   by scenario, seed, rotation, faction and horizon. Record revision and boot hashes. The pilot has
+   one seed, `standard` three and `late` two. Check repeated runs before generalizing.
+
+**Metrics per faction per match** (`benchmetrics.py`)
+
+- `alive` estimates activity from a final `snap` within 90 game seconds of the latest faction snapshot.
+  `won` flags a sole inferred survivor. `place` ranks villages held with structure and army tie-breakers.
+  `top` marks a living faction ranked first. Missing telemetry can mimic elimination. These fields
+  cannot establish a game's victory condition or a competitive win rate.
 - Territory. Villages held at 10/20/30/45/60/90/120 min, at the end, peak, village-minutes, gained, lost, lost to an enemy, retention = end / peak. Read from
   every row that carries a village entity with its owner `o` (51 villages, 52k observations in the archive below); `lost` counts a change from f
   to anyone, `lost to an enemy` only to another faction. Gained matches the Annex `Success` count for Fremen, Harkonnen and Smugglers; Atreides gained 16 against 13 Annex / Liberate `Success` (3 villages have no `end` row for it; cause not traced).
 - Economy. `soln`, the net Solari the game reports per game day (30 game s: consecutive `snap` stock deltas are about one `soln`), mean from 5 min,
   mean of the last 6 days, least-squares slope per game hour, values at the checkpoints; structures (all buildings) and army cap `cp`.
-- Casualties. `odead` rows (armies removed from an order as dead, per game hour), armies at the end, worm-eaten. Armies lost outside an order are not
-  logged, so this undercounts, equally in every arm.
-- Objectives. Siege orders launched, ended, `Success`, `Cancel`, cancelled within 5 s (`scorecard.siege_outcomes`), completion = Success / ended, Annex
-  completion, main bases razed (Raze `Success` on a non-village), lowest own-base hp % (`bcamp` rows; only when a base-kill campaign targeted it).
+- Casualties. `odead` counts removals as dead on orders. Off-order deaths can be missing. Changes
+  in order use or direct commands can change coverage differently between arms. Compare observed
+  losses, end strength and worm deaths separately. Do not equate absence from a wave with death.
+- Objectives. Compare siege launches, ends, cancellations, successes and open orders. Completion is
+  successes divided by ended orders. `siege_base_kills` counts successful non-village Raze order ends.
+  Direct campaign commands can bypass that signal. Verify base life, recovery and elimination
+  independently before reporting a kill.
 - Responsiveness. Threat: another faction's Military siege order on a village we own (orders on one village under 120 s apart = one). Response: our
   first `Defense` or Military ArmyFight order whose target lies within 300 of the village, or our first `fight` row within 300, from 60 s before to 600 s
   after. Latency = response - threat (0 if already there); unanswered counts as 600 in the median and in the unanswered share; a threat with no response
@@ -428,13 +465,13 @@ Sizes: `pilot` (4 rotations of one seed: 4 runs per arm, about 1.6 h; start with
 
 **Aggregation.** Pairs are (scenario, seed, rotation, faction) for arm B against arm A (`--ctrl`: (scenario, seed, faction), vanilla against our AI). Per metric: pairs,
 both means, mean difference, 95% bootstrap interval, sign-flip p (exact up to 14 pairs), pairs needed for 80% power. Verdict `noise` = the interval holds 0
-and p >= 0.1; under 5 pairs no verdict. The `normal` matrix gives 36 pooled pairs (12 matches x 3 non-slot factions) and 9 per faction (3 seeds x the 3 rotations in which it is not the
-slot). The pairs share a map and a faction, not combat randomness.
+and p >= 0.1. Under five pairs there is no verdict. In a complete `standard` two-arm matrix, the
+36 pooled faction pairs share 12 match pairs and three seeds. Factions in one match interact.
+Treat the printed intervals as descriptive, inspect results by seed and match, and report repeat
+spread. A noise verdict cannot establish equivalence.
 
-**One archive (`benchmetrics.py work/logs/20261216-141526-3da08637-6ef70dfd03.log`, boosted `fast`, 92 game min at 4.56 game s per real s, no faction out):**
-villages end 16 / 12 / 10 / 9 (Atreides / Harkonnen / Fremen / Smugglers; 16 / 12 / 11 / 9 gained, Fremen lost 1 by Liberate to neutral), mean income 246 / 108 / 178 / 136
-(Atreides 138 at 10 min, 710 at 90), armies dead 21 / 34 / 30 / 10 (sum 95 = the `odead` rows), sieges 23 / 20 / 18 / 13 launched, completion 0.6 / 0.9 / 0.7 / 0.9, Atreides base lowest 99.0%
-(matches progress.md's 1.0% lost), threats 4 / 1 / 5 / 4 with median latency 8 / 0 / 64 / 600 s (Smugglers answered 1 of 4).
+The boosted archive `20261216-141526` is useful for checking the reader against a known log.
+Its 95 `odead` rows count recorded order deaths. It cannot establish normal-start attrition.
 
 ## Check cost (offline check: unit suite, bcheck, lifecycle)
 
@@ -472,6 +509,11 @@ vanilla-scenario build (drops the bcheck-v process, about 26 s).
 
 ## Measuring
 
-Copy `validation/case-template.json` per experiment: units lost, retreat success, target switches, engage/retreat oscillation, time to first contact. Keep scenario and difficulty identical between baseline and patched runs, and run several seeds; one match is noise.
+Before comparing runs, choose the outcome, time horizon and cost to monitor. Record health, missing
+coverage and any configuration mismatch. Keep session boundaries and deduplicate repeated terminal
+events. Trace individual failures on a fixed setup and assess improvements across matched seeds.
 
-- `vplan` (rules/victory.py, every 60 s per faction, always): f, lead (absent without a leader), plan (lead/accelerate/intervene/disrupt/deny/none), rl / rs (leader / our win route), el / es (ETAs in days), kd (assumed kill days, 35 from the 152618 best go: 38 hp/s on 40000 hp), rej (kill / -), lvl (the plan level after the planner). New map `bkrt`, `vplanl`.
+`vplan` is throttled by `VPLAN_LOG`. It records the faction, optional leader, plan, leader and own
+routes (`rl`, `rs`), ETAs in days (`el`, `es`), assumed kill days (`kd`), rejection (`rej`) and resulting
+level (`lvl`). Compare against `bkill` level changes and actual actions. Only `intervene` can raise
+the level here. A logged `deny` or `disrupt` alone does not demonstrate a counter.

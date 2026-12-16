@@ -4,9 +4,9 @@ Better skirmish AI, with combat first: engagement, retreat, targeting and army c
 AI rules run through the testbed patch. The data pack can also be installed separately.
 Pinned game build: 26892463, game version 2.2.8.33028.
 
-Read [progress.md](progress.md) for current work. Before changing AI behavior, read
-[AI-POLICY.md](docs/AI-POLICY.md). It is binding: use the shared world model, battle forecast (`rules/forecast.py`),
-task claims (`rules/tasks.py`) and value model (`rules/value.py`) instead of private measures.
+Start with [current work](progress.md) and [AI design policy](docs/AI-POLICY.md). Follow the relevant
+decision from the engine hook to the result. Check [game mechanics](docs/strategy/GENERAL.md) and the
+affected faction's notes. Tuning lives in code. Keep proposed strategies separate from shipped behavior.
 
 ## Start and inspect a match
 
@@ -25,7 +25,7 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [CHEATSHEET.md](docs/CHEATSHEET.md): commands, hotkeys and console reference.
 - [TESTBED.md](docs/TESTBED.md): scenarios, unattended matches and log/export formats.
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
-- [AI-POLICY.md](docs/AI-POLICY.md): rule behavior, priorities and thresholds.
+- [AI-POLICY.md](docs/AI-POLICY.md) explains decision ownership, current behavior and known limits.
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
 - [strategy/GENERAL.md](docs/strategy/GENERAL.md) and the faction files: game knowledge;
   [DOCTRINE.md](docs/strategy/DOCTRINE.md) and [ARMORY-OPS.md](docs/strategy/ARMORY-OPS.md): unit and gear tables read
@@ -38,8 +38,8 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - Base-kill threat table, coalition and campaign: `rules/bkill.py`, `rules/bkcamp/`, `rules/bkstate.py`; AI-POLICY
   "Base-kill campaign". Kit strike and rotation: `bkcamp/`, `rotate.py`. Vanilla's base-attack path and the kill
   arithmetic: REVERSING.
-- Operations takeover (fog of war `intel.py`, `ops.py`, `opsbrain/`): AI-POLICY "Operations"; facts in REVERSING.
-- Worm flee, escape evaluator, rides: `rules/worm.py`, `rules/ride.py`; AI-POLICY "Worms", "Worm rides".
+- Operations takeover and cast timing live in `rules/ops.py` and `rules/opsbrain/`. Visibility lives in `rules/intel.py`.
+- Worm escapes and rides live in `rules/worm.py` and `rules/ride.py`. See AI-POLICY under field decisions.
 - Mission ownership, command funnel (`dstop`), goals transport and weights: `rules/commands.py`, `claim.py`,
   `rules/goals.py`, `tools/goalfeed.py`; TESTBED "Goal transport".
 - LLM steering sidecar: `tools/steer/` (TESTBED "Steered match"). Fast testing keys `speed`, `noRender3d`: TESTBED.
@@ -48,35 +48,35 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 
 ## Change and verify AI behavior
 
-1. Reproduce a weakness in the testbed. Press L to mark an incident and inspect it with `mod log`.
-2. Check the policy and architecture, then locate code with `mod find` and `mod dec`.
-   Read existing findings before researching the same path again.
-3. Prefer `patches/data.json` when data can express the change. Put code rules under `tools/rules/`
-   and wire them through `tools/behave.py`.
+1. State the outcome to improve and one cost to watch. Start from a reported incident, an existing archive,
+   a reproducible code defect or a requested capability. Use a focused scenario when the relevant case is missing.
+   Check the scenario's key bindings before using L. It can change the match.
+2. Identify the first failed decision and the owner responsible. Read the current emitter and its callers.
+   Use `mod find` and `mod dec` for unresolved engine behavior. Check [REVERSING](docs/REVERSING.md) first.
+3. Edit `patches/data.json` only for a verified data reader and an intended global effect. Per-faction rules
+   belong in `tools/rules/` with wiring in `tools/behave.py`. Check mixed play and unknown mod content.
 4. Run `.venv\Scripts\python.exe tools\bcheck.py`; it must report zero issues.
    Review new findings before changing `tools/bcheck_baseline.txt`.
-   It checks the one build players get. There are no behavior switches (user, 2026-12-16): a change is written as the
-   behavior itself, a live match judges it, and git reverts it. A scenario's `"switches"` key holds config values
-   only (`VANILLA_FACTIONS`, docs/TESTBED.md).
+   There is one shipped behavior. Compare revisions using equivalent scenarios. Do not introduce behavior
+   switches. Scenario `switches` is for configuration such as `VANILLA_FACTIONS`.
 5. Rebuild with `mod.cmd testbed on`, run through Steam, and check health plus the intended behavioral metric.
    A direct `D4X.exe` launch is not a valid test of patched boot files.
 6. For a data-pack release, run `testbed off`, then `install`.
 
 ### What offline tests may check
 
-Offline tests (`tools/test_*.py`) guard against breakage. They never judge how well the AI plays. A test that
-pins an AI choice locks the bot at its current level: every improvement then fails a test and gets bent back
-toward the old behavior. Judge play only in live matches (`razecheck`, `mod log`, archives), against a baseline.
+Offline checks guard correctness. Judge gameplay in live matches against a comparable baseline.
+For a documentation-only change, review the referenced code, links and diff. Editing parsed doctrine or
+gear tables counts as a behavior change.
 
-- Test that the emitted code doesn't trap or crash, calls vanilla exactly once where it wraps it, keeps no dead
-  army or leaked claim, and writes rows the log reader accepts. One smoke per new emitted section is enough.
-  Never compare a build with and without a behavior: there is no such pair. Test tooling: installs, hashes, parsers, archives, graders not crashing.
-- Don't test which target, army or village a rule picks. Don't test a radius, bar or weight at its boundary
-  (249 vs 251), which `why` or phase a row reports, a grader's pass/fail cutoff, or exact row text.
-- A tuning change that breaks a test means the test was wrong. Delete or loosen it in the same change. Don't
-  bend the change to keep the old number.
-- When a rule has no other test, keep one smoke test that runs its emitted code over a plain fixture and checks
-  only that it reaches its end.
+- Check engine and data contracts, including valid emitted instructions, wrapper call counts on each
+  path, cleanup of claims and dead entities, and readable log rows. Keep a plain execution smoke for a
+  new section with no other coverage. Exercise error and cleanup paths when those contracts change.
+- Check tooling against malformed input, repeated events, missing data and session boundaries.
+  Keep fixtures independent of preferred targets, transient phase choices, tuned thresholds and exact prose.
+- Investigate a failure first. Fix a regression if the contract still applies. If a check encoded an
+  obsolete preference, replace that assertion with the invariant it was meant to protect and explain the
+  change. Retain independent coverage. A passing smoke test establishes execution only.
 
 Patch code by function name and expected instruction, never by a function ID shared between boot files.
 Both `hlboot.dat` and `hlbootdx.dat` must patch and re-parse. Keep CastleDB row order and IDs unchanged;
@@ -152,8 +152,8 @@ Docs describe the current state. Keep match narratives and completed implementat
 
 - README owns orientation and workflow; CHEATSHEET owns command lookup; TESTBED owns testing and logging.
   AI-POLICY owns behavior; REVERSING owns code facts. Link to the owner instead of copying its catalog.
-- `progress.md` owns current checks, unresolved issues and next work. Keep evidence only where it justifies an open
-  issue. Remove passed checks; after three matches without coverage, trigger the case deliberately or drop the check.
+- `progress.md` owns the next check and unresolved evidence. Mark missing coverage as inconclusive.
+  Use a targeted scenario or defer the question with a reason. Close it when the evidence resolves it.
 - Mark unverified behavior explicitly. Update findings in the same session. Keep ruled-out approaches terse so
   later work does not repeat them.
 - Done items are deleted, not annotated. A plan doc whose design is built is deleted in the same change; one line in

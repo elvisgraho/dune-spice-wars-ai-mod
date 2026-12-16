@@ -94,21 +94,26 @@ Mechanics every faction plays by; the faction files list only deviations.
 
 AI relevance: every economic treaty costs 10% of Authority income, so a faction with several treaties expands slower (check the treaty count when an AI is Authority-starved, e.g. the Atreides 28-minute Annex gap); a NAP cancels running sieges between the two (built: treaty scope); Guarantee of Safety is a paid answer to an assassination whose cells we can't find.
 
-## Core principle: biases with overrides, not locks
+## Applying faction knowledge
 
-Every faction can win on every condition and has to be able to hit an enemy on its own territory to stop that enemy from winning. A faction profile therefore changes **how much a choice is worth and how much margin it needs**, not whether the choice exists. In AI-POLICY terms a profile is a multiplier on the one ratio / one score (like the terrain factor), not a gate.
+These are player strategies and hypotheses. Check legality and available information for the actual
+faction, councilors, technology and map. Read [AI policy](../AI-POLICY.md) for what the mod implements.
+Observed faction tendencies can suggest what to investigate. They cannot establish an opponent's intent.
 
-- **Comfort zone → ratio modifier.** Where a faction fights well (Vernius next to its nodes, Atreides and Harkonnen on their land, Fremen on sand in stealth) its power counts more; where it fights badly, less. Its armies then still attack outside the comfort zone, with more margin (C14).
-- **Phase defaults expire on triggers.** "Turtle early" (Corrino, Ecaz, Vernius) holds until a milestone (5k / Border Defense) or an override; "pressure early" (Smugglers, Harkonnen, Fremen) fades once the target has its defensive tech.
-- **Overrides** (each one lifts a profile bias; they don't lift supply budget or goal 1-2 survival rules):
+- Verify that a bonus is active and whether combat stats, terrain or cover already include it.
+  Apply a missing effect once, at its source. Compounding a faction multiplier with that same bonus
+  distorts both launch and retreat.
+- Tie an opening preference to the constraint it solves. Reconsider it when scouting, technology,
+  resource pressure or a victory deadline changes. Keep profitable alternatives available.
+- Use the questions below to compare actions. These identifiers also appear in the faction notes.
 
-| Id | Trigger | Effect |
-|---|---|---|
-| O1 Stop a win | an at-war faction is within one spice tax of 30k hegemony, near 50% CHOAM, or on a Governor countdown (R5) | its villages and armies get top value for everyone at war with it; offensive entry ratio relaxes from ENTER toward KEEP; comfort penalties waived (C6) |
-| O2 Defend | our structure besieged | AI-POLICY goal 2 (built) outranks every profile |
-| O3 Opportunity | the target's armies are wiped, far away, or tied up elsewhere, and our force passes KILL × at the target | comfort penalties waived (a 65 vs 40 CP fight snowballs: Lanchester) |
-| O4 We lead | we lead hegemony by ≥ LEAD_GAP or are within one tax of 30k | expect containment: keep a home reserve, prefer holding to risky raids, protect close-out villages (C15) |
-| O5 Stop a base kill | a leader is killing a third faction's main base (Corrino gets a 3rd base, Fremen a deep desert, the killer the specials) | that siege becomes a contest target for us even when not near our land (R5 for "leader") |
+| Situation | What could change the decision? |
+|---|---|
+| O1 Stop a win | Which route and scoring event threaten us? Compare the earliest effective counter with the time to finish our own route. Only a target that affects the race merits extra risk. |
+| O2 Defend | Which assets can still be saved? Compare arrival with remaining occupation time and leave unrelated forces productive. |
+| O3 Opportunity | Can the available force finish before relief arrives and still cover home? An unseen enemy might be returning. |
+| O4 We lead | Identify what a coalition can deny. Reserve only the force and resources needed to protect the next scoring event. |
+| O5 Stop a base kill | Compare the attacker's likely gain from elimination against the cost and timing of intervention. A distant siege may be over before help arrives. |
 
 ## Tiers and timing (meta consensus)
 

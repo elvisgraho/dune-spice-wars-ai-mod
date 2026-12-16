@@ -17,9 +17,9 @@ Run `.\mod.cmd testbed on fast`, then `.\mod.cmd match 13`, `.\mod.cmd log --str
 `.venv\Scripts\python.exe tools\razecheck.py <archive.log>`. Always read `trap` rows (`mod log --event trap`): each is a
 rule pass aborted by an exception.
 
-- `.\mod.cmd check-worm` (scenario `wormtest`): pass is exit 0 (3 warned episodes per order kind). Read: Resupply kept,
-  release moves only in Regroup, nobody eaten while held, `wfree` rows (they name the failing hold test when vanilla
-  micro still commands a fleeing army), `ownrel`, `stay` why capture, `dstop` by `src`.
+- `.\mod.cmd check-worm` (scenario `wormtest`). Exit 0 confirms coverage of three warned episodes per
+  order kind. Check that Resupply survives, release moves occur only in Regroup and nobody is eaten while
+  held. Trace repeated warnings, group losses and mission completion using `wfree`, `ownrel`, `stay` and `dstop`.
 - `.\mod.cmd check-lardah`: still inconclusive (the pin fires but the footcap picked Sablat: Authority starts at 500
   although lardah.json says 1500, so the pin fails FF_AUTH). `"resourceCaps": {"Authority": 1500}` is built, not live.
   Rerun on a clean tree; check `snap` g 0 Authority 1500, `bcamp act pinx` rows, then `footcap` at Lardah, then `wesc`.
@@ -129,13 +129,10 @@ The [policy](docs/AI-POLICY.md) describes the current code. The following questi
   Compare guard acceptance, publication and `gack` before attributing an outcome or applying a lockout.
 - [ ] **Steering impact.** Compare autonomous, random and provider runs on matched seeds and factions.
   Report digest size and delivery faults separately from target retention, cost and overall progress.
-  A total structure increase can come from an unrelated capture. User
-  decisions open: who the LLM is for, model and host, steered factions per match, closed stances vs numeric knobs,
-  dwell / budget numbers, digest source (derived from rows vs a game-written snapshot), research default list, whether
-  it may touch the campaign.
-- [ ] Fast testing: `fast` (speed 8 + `noRender3d`) ran 5.5 game s per real s against 3.4 at x4, play kept its shape.
-  Not done: split the two levers (`fast8` alone), a savestate start at game 8-10 min, 2-3 parallel game instances, a log
-  trim.
+  A total structure increase can come from an unrelated capture. Open choices include audience, model,
+  host, steered factions, stances, review budgets, digest source and scope of campaign control.
+- [ ] Fast testing. Measure speed and rendering changes independently. Check game-time throughput, log
+  volume and comparable outcomes. Run one match at a time on the shared installation.
 - [ ] Mixed play: one manual human match (O only, no P, no `mod match`) to confirm no tick row carries the human's
   faction; the 1-vs-3 benchmark series against vanilla AIs (`vsvanilla`).
 - [ ] Mod compatibility: bcheck `untrapped` now means a throwing op outside every `try_()` in a function reachable from
