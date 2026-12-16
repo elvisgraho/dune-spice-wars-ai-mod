@@ -820,6 +820,12 @@ CAP_YIELD = False  # a campaign capture member (map `bccap`, live claim) sitting
                    # order (removeUnit, logged `dstop`) instead of two commanders moving it for up to 3 min (capconflict x87, Patrol
                    # created before the claim; match 2026-12-16 12:26). False: the build is unchanged
 
+# ---- held Defense Breaches (rules/ops.py ops-keep; tools/test_bk_breach_keep.py)
+BK_BREACH_KEEP = False  # vanilla's Spying.regularUpdate cancels (and refunds) every held complete non-victory op after
+                        # AI_Spying_MaximumOperationTime 15 days (~430-490 log g): 5 held Defense Breaches vanished uncast in 2
+                        # matches 2026-12-16 (the go came ~70 g before the expiry or later). True: that sweep skips
+                        # MDefenseSabotage, so it is held until cast. False: the build is unchanged
+
 MU_DEAD_STAGE = False  # the campaign muster (rules/bkcamp/muster.py) does not Patrol an army to a staging structure marked dead
                        # (`hbad`): vanilla cancelled each in Waiting 0.5 s later and the muster re-issued (Fremen -> Tuo-Al'mah
                        # x33, match 2026-12-16 13:16); the army walks there by a plain move instead. False: the build is unchanged

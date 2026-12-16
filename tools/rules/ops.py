@@ -106,7 +106,50 @@ def build_ops_block(cx, helpers, new_ids):
                 op.df['fun'].value = w2
                 n += 1
     report['ops-block:fromOrder'] = n
+    if BK_BREACH_KEEP:
+        report.update(build_ops_keep(cx, new_ids))
     return report
+
+
+def build_ops_keep(cx, new_ids):
+    """ops-keep: Spying.regularUpdate cancels and refunds every held complete mission its filter (`!isSpecialMission`,
+    a static closure) passes once it has been held AI_Spying_MaximumOperationTime days: a finished Defense Breaches
+    went uncast between its purchase and the base-kill go. The closure becomes a wrapper that also rejects
+    MDefenseSabotage, so the sweep neither times nor cancels it."""
+    caller = cx.fn('logic.ai.Spying.regularUpdate')
+    special = cx.fn('$HSpying.isSpecialMission').findex.value
+    by_index = {f.findex.value: f for f in cx.code.functions}
+    sites = []
+    for op in caller.ops:
+        if op.op != 'StaticClosure':
+            continue
+        tgt = by_index.get(op.df['fun'].value)
+        if tgt is not None and any(o.op.startswith('Call') and o.df.get('fun') is not None
+                                   and o.df['fun'].value == special for o in tgt.ops):
+            sites.append((op, tgt))
+    if len(sites) != 1:
+        raise ValueError(f'ops-keep: expected 1 isSpecialMission filter closure in Spying.regularUpdate, found {len(sites)}')
+    site, orig = sites[0]
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    if len(args) != 1 or args[0] != cx.t('logic.faction.Mission') or ft.ret.value != cx.t('bool'):
+        raise ValueError('ops-keep: the filter closure must be (Mission) -> Bool')
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=res, fun=orig.findex.value, arg0=0)  # vanilla first: it null-checks the mission
+    fb.op('JFalse', cond=res, offset='ret')
+    mid = b.field(0, 'id')
+    fb.op('JNull', reg=mid, offset='ret')
+    fb.op('JNotEq', a=b.call('String.__compare', mid, fb.dyn(fb.string('MDefenseSabotage'))), b=b.const('i32', 0),
+          offset='ret')
+    fb.op('Bool', dst=res, value=False)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    site.df['fun'].value = w
+    return {'ops-keep': 1}
 
 
 def build_ops_gate(cx, helpers, new_ids):
