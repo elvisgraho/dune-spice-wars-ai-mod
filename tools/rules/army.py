@@ -16,6 +16,8 @@ which can be a permanent unit, or nothing at all when only unbuyable kinds carry
   (canRecruit / the recruit cost check still apply). Logs `mpgate` (f, mp = Manpower stock) once per faction per
   MP_LOG_T s when the gate would have blocked."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
+from rules.efc import econ_row
 
 CP_RES = 13          # resource sheet index of CommandPoint
 MP_RES = 3           # ... of Manpower
@@ -93,6 +95,7 @@ def build_cp_overflow(cx, helpers, new_ids):
     guard = fb.try_()
     fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
     fb.op('JNull', reg=fac, offset='orig')
+    econ_row(fb, b, cx, helpers, fac)
     ki = b.const('i32', CP_RES)
     zero = b.const('f64', 0)
     free = b.call('ent.Faction.getCachedResNetProd', fac, ki)
@@ -169,7 +172,7 @@ def build_cp_overflow(cx, helpers, new_ids):
     fb.op('Call1', dst=void, fun=ccp.findex.value, arg0=0)
     fb.op('Ret', ret=void)
     w = fb.build()
-    site.df['fun'].value = w
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
     return {'cp-overflow': 1}
 
@@ -207,8 +210,8 @@ def build_mp_gate(cx, helpers, new_ids):
     fb.op('Bool', dst=no, value=False)
     fb.op('Ret', ret=no)
     wb = fb.build()
-    cg_site.df['fun'].value = wc
-    bg_site.df['fun'].value = wb
+    gate_site(cx, cg_site, wc, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+    gate_site(cx, bg_site, wb, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.update({wc, wb})
     return {'mp-gate': 1}
 
@@ -244,7 +247,7 @@ def build_cp_need(cx, helpers, new_ids):
     fb.end_try(guard)
     fb.op('Ret', ret=r)
     w = fb.build()
-    site.df['fun'].value = w
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
     return {'cp-need': 1}
 
@@ -274,7 +277,7 @@ def build_cp_defense(cx, helpers, new_ids):
     fb.end_try(guard)
     fb.op('Ret', ret=r)
     w = fb.build()
-    site.df['fun'].value = w
+    gate_site(cx, site, w, new_ids, 0, ())  # rules/vgate.py
     new_ids.add(w)
     return {'cp-defense': 1}
 

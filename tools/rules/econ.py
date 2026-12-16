@@ -45,6 +45,7 @@ Landsraad resolutions, revolts) and it must not panic over it).
   Recruitment Offices up while short; vanilla's Manpower goals stay (raising them would starve crews / militia).
 Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 from rules.build import _nan_f, _write_names
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
@@ -581,7 +582,7 @@ def build_bres(cx, helpers, new_ids):
     fb.op('Ret', ret=r)
     w = fb.build()
     new_ids.add(w)
-    sites[0].df['fun'].value = w
+    gate_site(cx, sites[0], w, new_ids, 0, ('entity', '@owner'))  # rules/vgate.py
     return {'bres': 1}
 
 
@@ -663,7 +664,7 @@ def build_demo_gate(cx, helpers, new_ids):
     fb.op('Ret', ret=r)
     w = fb.build()
     new_ids.add(w)
-    site.df['fun'].value = w
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     return {'demo-gate': 1}
 
 
@@ -717,7 +718,7 @@ def build_goal_smooth(cx, helpers, new_ids):
     fb.op('Ret', ret=r)
     w = fb.build()
     new_ids.add(w)
-    site.df['fun'].value = w
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     return {'goal-smooth': 1}
 
 
