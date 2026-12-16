@@ -26,6 +26,10 @@ BC_FIELD_FOG_T = 20  # ... a sticky one out of sight is kept this many s after w
 BC_LATCH_R = BC_APPROACH  # base-first latch: a wave army this close to B (the approach ring) whose order is not a village
                      # siege makes B the objective for the rest of the go (raze 2026-12-16: the objective was the base in
                      # 2.5% of the passes; waves sat 190-600 s besieging turret villages, pinned at 90-108 by militia)
+BC_FIELD_R_KEEP = 400  # BK_FIELD_HOLD: a sticky field target is kept out to this (the take ring BC_FIELD_R is only for new ones;
+                     # raze 2026-12-16: 8 of 21 drops were `range`, an army jittering at 300 was taken then dropped within 5 s)
+BC_FIELD_FOG_HOLD = 60  # BK_FIELD_HOLD: a sticky one out of sight is kept this long (9 of 21 drops were `fog`, then the
+                     # other army was picked and the first retaken when it showed again: A -> B -> A inside 70 s)
 BC_FIELD_RATIO_MAX = 1000  # the logged field-pick ratio is capped (ours near B may be 0)
 BC_COH_WAIT = 60     # ... on our own land only, at most this many s
 BC_COH = 150         # direct raze: an army this much nearer the base than its member's rearmost walker waits for it
@@ -245,12 +249,12 @@ def _emit_raze(c):
     ftls = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=ftls, src=ftlv)
     fb.op('Sub', dst=ftls, a=t, b=ftls)
-    fb.op('JSGt', a=ftls, b=b.const('f64', BC_FIELD_FOG_T), offset='ftx_fog')
+    fb.op('JSGt', a=ftls, b=b.const('f64', BC_FIELD_FOG_HOLD if BK_FIELD_HOLD else BC_FIELD_FOG_T), offset='ftx_fog')
     fb.op('JAlways', offset='ft_vok')
     fb.label('ft_vis')
     b.call('haxe.ds.ObjectMap.set', bcfs, fb.dyn(fac), fb.dyn(t))
     fb.label('ft_vok')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fte, be), b=b.const('f64', BC_FIELD_R), offset='ftx_range')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fte, be), b=b.const('f64', BC_FIELD_R_KEEP if BK_FIELD_HOLD else BC_FIELD_R), offset='ftx_range')
     fb.op('Mov', dst=ftbar, src=_ratio(fb, b, BC_FIELD_K_KEEP))  # hysteresis (the target flipped on / off at the bar)
     fb.op('Bool', dst=fthad, value=True)
     fb.op('JAlways', offset='ft_d')
@@ -284,6 +288,8 @@ def _emit_raze(c):
     fb.op('JAlways', offset='ftl')
     fb.label('ft_d')
     fb.op('JNull', reg=fte, offset='ft_rm')
+    if BK_FIELD_HOLD:  # a kept target is committed to: the bar only gates a new one (an unseen or far kept target adds 0
+        fb.op('JTrue', cond=fthad, offset='ft_hold')  # to `fts`, so the keep bar read it as a threat drop, `bar` s=0)
     fb.op('Mul', dst=ftq, a=fto2, b=ftbar)
     fb.op('JSGte', a=fts, b=ftq, offset='ft_k2')
     fb.op('JFalse', cond=fthad, offset='ft_nb')
@@ -294,6 +300,8 @@ def _emit_raze(c):
     fb.op('Null', dst=fte)
     fb.op('JAlways', offset='ft_rm')
     fb.label('ft_k2')
+    if BK_FIELD_HOLD:
+        fb.label('ft_hold')
     b.call('haxe.ds.ObjectMap.set', bcft, fb.dyn(fac), fb.dyn(fte))
     fb.op('JTrue', cond=fthad, offset='ft_seen')  # a kept one: its sight time was set above, only while visible
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FIELD_SEEN), fb.dyn(fac), fb.dyn(t))  # new: seen now

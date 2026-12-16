@@ -809,6 +809,9 @@ GOAL_HOLD_MAX = 300    # game s; the goal then stays a plain score weight and `a
 GOAL_STALE_CHECK = False  # reject an update whose observedGameS is older than GOAL_STALE_MAX at the read (`gack` why observed)
 GOAL_STALE_MAX = 120   # game s: how old a view an edit may act on (about 40 real s at 3 game s per real s)
 
+BK_FIELD_HOLD = False  # base-kill field target commitment (rules/bkcamp/raze.py): a kept field target is held out to BC_FIELD_R_KEEP,
+                       # BC_FIELD_FOG_HOLD s out of sight, and the threat bar no longer drops it (razecheck Field hysteresis)
+
 
 def _switch_override():
     """A test build's switches: AIMOD_SWITCHES, JSON {name: bool} (mod.py `testbed on` sets it from a scenario's
