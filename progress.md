@@ -14,6 +14,8 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   An unaffordable goal target now holds (`build_goal_hold`): `aswap` leaves it standing and vanilla saves for it.
   Live (archive `20261216-023605`): Smugglers held Eygah 1265 for 15 game min (26 `gfx` wait rows), annexed
   nothing else and never afforded it, so a long goal can stall a faction (AI-POLICY "External capture goal").
+  The `wait` row names the shortfall (`need`, `qty`). Live (archive `20261216-032427`): Smugglers held Hay-ur
+  1239, which `aswap` had been swapping away, through 11 rows of Authority short 25 to 4, then annexed it (g 1245).
 - Fog-driven defense swings no longer move campaign phases (checked 2026-12-16, no change). Since 2026-10-24
   the phase reads one shared D (trimmed mean of the members' fresh readings, `bkcamp/numbers.py`). In 22 distinct
   archives (2026-10-25 to 2026-12-16) 27 of 1470 consecutive per-base `bcamp` D readings moved by 1.5x or more,
@@ -227,9 +229,10 @@ trigger a case before changing it; the historical pass criteria are in the archi
   a vanilla Defense or Patrol pick ties an owned member (claimx held == ask) to see the tie kept, and the remaining
   competing writers (vanilla order-phase commands are untraced). Coordinated escapes and live goal
   steering remain pending.
-- [ ] Goals, next slices (AI-REDESIGN step 9). Built: transport (verified live) and the capture weight (Status).
-  and the Authority hold (Status). Open: report the blocker in `gack`/`gfx` (missing Authority) so the director can
-  drop a stalled goal; then the raid / liberate conflicts on a goal target, and the `defend`, `pressure`, `recover`.
+- [ ] Goals, next slices (AI-REDESIGN step 9). Built: transport (verified live), the capture weight and the
+  Authority hold with its shortfall (Status). Open: a near-zero target score stays low under `GOAL_W`
+  (Atreides' goal on 1018, sc0 0-6, never beat its top pick, 2026-12-16), so decide whether a high goal should lead
+  outright; then the raid / liberate conflicts on a goal target, and the `defend`, `pressure`, `recover` verbs.
 - [ ] The last 44 `any` log tags (of 1818 fields; 277 before 2026-12-16): entity lists (`armies`, `ents`, `cand`),
   the `dact` hook's `a0`-`a3` arguments and a few Dyn values with no static type. Tag them only where a reader needs it.
 - [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a

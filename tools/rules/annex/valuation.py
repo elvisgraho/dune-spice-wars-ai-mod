@@ -1058,14 +1058,21 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     aff = fb.reg(cx.t('bool'))
     prio3 = fb.dyn(b.const('i32', 3))
 
-    def affordable(st, lbl_no):
-        """Fall through when st's Annex cost is affordable now, else jump to lbl_no."""
+    gmr = cx.fn('logic.ai.AIController.getMissingResources')
+    miss1 = fb.reg(cx.code.types[gmr.type.value].definition.ret.value)  # what the best lacks (for the goal hold)
+    fb.op('Null', dst=miss1)
+
+    def affordable(st, lbl_no, miss_out=None):
+        """Fall through when st's Annex cost is affordable now, else jump to lbl_no (miss_out = the missing
+        resources when known)."""
         sg = b.field(b.cast(fb.dyn(st), 'ent.Structure'), 'siege')
         fb.op('JNull', reg=sg, offset=lbl_no)
         arr = fb.reg(cx.code.types[oc.type.value].definition.ret.value)
         fb.op('Call4', dst=arr, fun=oc.findex.value, arg0=sg, arg1=annex, arg2=onull, arg3=fac)
         fb.op('JNull', reg=arr, offset=lbl_no)
         miss = b.call('logic.ai.AIController.getMissingResources', ctl, arr, prio3)
+        if miss_out is not None:
+            fb.op('Mov', dst=miss_out, src=miss)
         ok_ = _uid('afy')
         fb.op('JNull', reg=miss, offset=ok_)
         fb.op('JSGt', a=b.field(miss, 'length'), b=zi, offset=lbl_no)
@@ -1076,13 +1083,13 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     prs2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spv'), fb.dyn(fac))
     fb.op('JEq', a=fb.dyn(t1), b=prs2, offset='an_lgb0')  # the director's pressed village stands
     aswt = _global_map(fb, b, cx, 'aswt')  # faction -> since when the best is unaffordable
-    affordable(t1, 'af1no')
+    affordable(t1, 'af1no', miss1)
     b.call('haxe.ds.ObjectMap.remove', aswt, fb.dyn(fac))
     fb.op('JAlways', offset='an_lgb0')  # the best is affordable: vanilla takes it
     fb.label('af1no')
     if helpers.get('goalhold') is not None:  # an external capture goal's target stands (rules/goals.py)
         gh = fb.reg(cx.t('bool'))
-        fb.op('Call2', dst=gh, fun=helpers['goalhold'], arg0=fac, arg1=t1)
+        fb.op('Call3', dst=gh, fun=helpers['goalhold'], arg0=fac, arg1=t1, arg2=miss1)
         fb.op('JTrue', cond=gh, offset='an_lgb0')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', aswt, fb.dyn(fac)), offset='aswt_ok')
     b.call('haxe.ds.ObjectMap.set', aswt, fb.dyn(fac), fb.dyn(now))

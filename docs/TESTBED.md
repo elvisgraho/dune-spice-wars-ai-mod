@@ -177,10 +177,10 @@ Events:
   unknown faction; `kind`, `tgt` and `exp` echo only valid-typed values, never the file's text.
 - `gfile` (why, sz): `size` (over `GOAL_MAX_BYTES` 4096, not read), `read` (the read failed: retried next poll),
   `json` (doesn't parse), `format` (not `{"updates": [...]}`). Logged once per file version.
-- `gfx` (f, st, rev, tgt, and sc0 / sc or n), with `GOALS_USE`: in an Annex scan of a faction with an unexpired
+- `gfx` (f, st, rev, tgt, and sc0 / sc, n or need / qty), with `GOALS_USE`: in an Annex scan of a faction with an unexpired
   accepted capture goal, `boost` when the target is a candidate (its score sc0 became sc = sc0 x `GOAL_W`: 3 normal,
   10 high), else `nocand` (n candidates); `wait` when the target is the best pick but unaffordable and `aswap`
-  leaves it standing. At most one row per status, faction and `GOAL_LOG_T` 30 game s.
+  leaves it standing (need = the first resource it lacks, qty = how much, `?` / 0 when the game gave none). At most one row per status, faction and `GOAL_LOG_T` 30 game s.
 
 The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
 later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per

@@ -363,10 +363,10 @@ class GoalTransportTests(unittest.TestCase):
 
     # ... and its Authority hold: the Annex value's swap leaves an unaffordable goal target standing (aimod_goalhold)
 
-    def holds(self, uid, faction=0):
+    def holds(self, uid, faction=0, missing=None):
         p = self.p.setup('build_goal_hold')
         p.maps[self.game] = Obj(inst=Obj(state=self.state))
-        p.regs.update({0: self.state['factions']['array'][faction], 1: Obj(__uid=uid)})
+        p.regs.update({0: self.state['factions']['array'][faction], 1: Obj(__uid=uid), 2: missing})
         p.run(0, {'end'}, limit=20000)
         return p.regs[p.frame['r']]
 
@@ -375,11 +375,19 @@ class GoalTransportTests(unittest.TestCase):
         with patch('rules.goals.GOALS_USE', False):
             self.assertIsNone(goals.build_goal_hold(None, {}, []))
 
-    def test_an_unaffordable_goal_target_stands(self):
+    def test_an_unaffordable_goal_target_stands_and_says_what_it_lacks(self):
         self.write(update(3))
         self.tick(100.0)
-        self.assertEqual([self.holds(1304), self.holds(1400), self.holds(1304, faction=1)], [True, False, False])
-        self.assertEqual(self.gfx(), [{'st': 'wait', 'rev': 3, 'tgt': 1304}])
+        lacks = [Obj(res='Authority', qty=26.5), Obj(res='Solari', qty=40.0)]
+        self.assertEqual([self.holds(1304, missing=lacks), self.holds(1400, missing=lacks),
+                          self.holds(1304, faction=1, missing=lacks)], [True, False, False])
+        self.assertEqual(self.gfx(), [{'st': 'wait', 'rev': 3, 'tgt': 1304, 'need': 'Authority', 'qty': 26}])
+
+    def test_a_hold_without_a_known_shortfall_still_stands(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.assertTrue(self.holds(1304, missing=[]))
+        self.assertEqual(self.gfx(), [{'st': 'wait', 'rev': 3, 'tgt': 1304, 'need': '?', 'qty': 0}])
 
     def test_no_hold_without_a_live_goal(self):
         self.assertFalse(self.holds(1304))

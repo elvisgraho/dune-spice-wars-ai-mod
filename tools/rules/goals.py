@@ -383,13 +383,17 @@ def build_goal_weight(cx, helpers, new_ids):
 
 
 def build_goal_hold(cx, helpers, new_ids):
-    """aimod_goalhold(faction, best) -> bool for the Annex value's swap (rules/annex/valuation.py `aswap`), or None
-    without GOALS_USE. Called when the faction's best Annex candidate is unaffordable: true when it is the target of
-    the faction's unexpired capture goal, so it stands like the pressed village and vanilla saves Authority for it
-    until the goal ends (`gfx` st wait: f, rev, tgt; at most every GOAL_LOG_T per faction). False on any error."""
+    """aimod_goalhold(faction, best, missing) -> bool for the Annex value's swap (rules/annex/valuation.py `aswap`),
+    or None without GOALS_USE. Called when the faction's best Annex candidate is unaffordable (`missing`: what
+    AIController.getMissingResources says it lacks, [{res, qty}] or null): true when it is the target of the
+    faction's unexpired capture goal, so it stands like the pressed village and vanilla saves for it until the goal
+    ends. `gfx` st wait (f, rev, tgt, need = the first missing resource, qty = how much of it) at most every
+    GOAL_LOG_T per faction tells the goal's setter what blocks it. False on any error."""
     if not (GOALS_READ and GOALS_USE):
         return None
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('bool'))
+    gmr = cx.fn('logic.ai.AIController.getMissingResources')
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.code.types[gmr.type.value].definition.ret.value],
+            cx.t('bool'))
     b = B(fb)
     r = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=r, value=False)
@@ -399,7 +403,17 @@ def build_goal_hold(cx, helpers, new_ids):
     fb.op('JNotEq', a=b.cast(fb.get(1, '__uid'), 'i32'), b=tgt, offset='end')
     fb.op('Bool', dst=r, value=True)
     _throttle(fb, b, cx, 'gfxw', 0, GOAL_LOG_T, 'end')
-    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(0, 'kind')), ('st', 'wait'), ('rev', rev), ('tgt', tgt)])
+    need, qty = fb.reg(cx.t('String')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=need, src=fb.string('?'))
+    fb.op('Mov', dst=qty, src=b.const('f64', 0))
+    fb.op('JNull', reg=2, offset='gw_log')
+    fb.op('JSLte', a=b.field(2, 'length'), b=b.const('i32', 0), offset='gw_log')
+    m0 = b.call('hl.types.ArrayObj.getDyn', 2, b.const('i32', 0))
+    fb.op('DynGet', dst=need, obj=m0, field=cx.s('res'))
+    fb.op('DynGet', dst=qty, obj=m0, field=cx.s('qty'))
+    fb.label('gw_log')
+    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(0, 'kind')), ('st', 'wait'), ('rev', rev), ('tgt', tgt),
+                                        ('need', need), ('qty', qty)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=r)
