@@ -639,7 +639,7 @@ def scenario_speed(sc):
 
 
 def check_fast_keys(sc):
-    """Validate the fast-testing keys (`speed`, `noRender3d`) before any build; see docs/strategy/FAST-TESTING.md."""
+    """Validate the fast-testing keys (`speed`, `noRender3d`) before any build."""
     scenario_speed(sc)
     if not isinstance(sc.get('noRender3d', False), bool):
         raise SystemExit(f'ERROR: scenario noRender3d must be true or false, got {sc["noRender3d"]!r}')
@@ -903,7 +903,7 @@ def cmd_log(args):
     return selected, report
 
 
-EARLY_RATE = 3.75  # game s per real s at x4 over the first minutes (FAST-TESTING.md, measured on nine archives)
+EARLY_RATE = 3.75  # game s per real s at x4 over the first minutes (measured on nine archives)
 
 
 def match_args(sc, minutes, fg=False):
@@ -923,7 +923,7 @@ def run_match(minutes, fg=False):
     sc = load_scenario(state['scenario']) if state.get('prefs') and state.get('scenario') else {}
     if scenario_speed(sc) != FAST_SPEED:
         print(f'speed x{scenario_speed(sc)}: {minutes} real min = about {minutes * scenario_speed(sc) * 60 * EARLY_RATE / FAST_SPEED / 60:.0f} game min '
-              'if the rate keeps up (measure it: docs/strategy/FAST-TESTING.md)')
+              'if the rate keeps up (measure it)')
     rc = subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                           str(Path(__file__).with_name('match.ps1'))] + match_args(sc, minutes, fg))
     if rc:
@@ -1025,6 +1025,7 @@ def main():
     sub.add_parser('uninstall', help='remove everything we installed (pack, boot patch, prefs macros)')
     t = sub.add_parser('testbed', help='combat test harness: on | off | status')
     t.add_argument('action', choices=['on', 'off', 'status'])
+    t.add_argument('name', nargs='?', help='scenario name, the same as --scenario (testbed on fast)')
     t.add_argument('--scenario', help='overlay testbed/scenarios/<name>.json on testbed/scenario.json (e.g. late)')
     sub.add_parser('index', help='write work/funcs.tsv + work/strings.txt from hlboot.dat')
     f = sub.add_parser('find', help='regex search function names (or --strings); several patterns = OR')
@@ -1067,6 +1068,10 @@ def main():
         from steer.__main__ import main as steer_main
         return steer_main(sys.argv[2:])
     a = p.parse_args()
+    if a.cmd == 'testbed':
+        if a.name and a.scenario and a.name != a.scenario:
+            p.error(f'testbed: scenario given twice ({a.name} and --scenario {a.scenario})')
+        a.scenario = a.scenario or a.name
     if a.cmd == 'check-lardah':
         return check_lardah(p)
     if a.cmd == 'check-worm':
