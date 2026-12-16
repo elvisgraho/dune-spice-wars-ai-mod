@@ -127,6 +127,22 @@ Health includes uncaught game exceptions and caught rule failures. Historical AI
 
 `micro` uses `mode=changes` by default: previous state is read for that army, identical states/targets/points are omitted, and the original game call always runs. `testbed/ailog.json` `micro_repeats=true` restores all observations after `testbed on`. Real command attempts (`dact`) remain complete. Entity `id` and order `oid` are match-local identities. Economy snapshots omit the truncated gauge-map text; gauge attempt/outcome traces remain.
 
+**Order trace (Military sieges: `sa` set, i.e. Annex, Liberate, Pillage, PillageSietch, Raze, Dismantle).** Rows of other orders are unchanged.
+`arm` (str) lists the order's armies as `id/dist/b` joined by `|` (at most 24): `id` = the army's entity id (the `a`/`ent` id of `micro`
+and `dact`), `dist` = integer `Entity.getDistTo` to the order's target (`-1` without a target entity), `b` = `b` when the army is in the
+target structure's `siege.besiegers`, `-` when not (always `-` for a target that is not a structure). `?` = no list.
+- `order` (addOrder): the existing fields plus `arm` = the armies handed to the order, with their distance, at assignment.
+- `phase` (changePhase / nextPhase; `ph` = the phase before), `stop` (src = the caller) and `end` (`why`): the same `arm` = the armies still in the order at that moment.
+  A jam in Regroup reads as the `stop` row (`why` Cancel, src `AIOrders.checkRegroupOrder` or the cancelling closure) with every army's distance and whether one besieges.
+- `uleave` (new): one row per call of `AIOrder.removeUnit` / `removeUnits` on a siege order, written before the engine removes them, so the order still lists the army.
+  Fields: `via` (`removeUnit` or `removeUnits`), `oid`, `f`, `ph`, `n` (armies in the order before), `tgt` (ent), `arm` (the leaving army / armies in the `arm` format).
+  `removeUnit` is logged only for an army that is in the order. Callers: vanilla's dead-army sweep (checkOrderTerminations' closure, `removeUnits`), an army taken by
+  another order (`addOrder`, `removeUnitFromOrders`), the rules' fallthrough to vanilla, and the rules' own `_order_change` removals (these also write `dstop`).
+  Vanilla cancels the order in the same call before Action (phase < 5) or when it empties, so a `stop` row follows with the cancel reason. The rules `okeep` / `tkeep`
+  paths take armies out without calling the engine and write no `uleave` (they have their own rows, no `oid`).
+- No periodic row: the order's armies' distances are logged at every phase change, stop and end; a timer row needs per-order state and a hook point that only the rules own.
+Read a siege with `grep "oid : N"` over `order`, `phase`, `uleave`, `stop`, `end`. Test: `tools/test_order_trace.py`.
+
 `--details` reports military order timelines, targets, force sizing, phase changes, outcomes, marks, rejected picks,
 operations, awareness and rule diagnostics. `--all` includes non-military orders. `--around MM:SS --window 30`
 shows nearby decisions; repeat `--event` to select kinds. For awareness rows, `S/V/M/L/H` mean sand, visible, moving,

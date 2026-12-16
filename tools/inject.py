@@ -361,6 +361,80 @@ def build_fac(cx):
     return fb.build()
 
 
+def build_armu(cx):
+    """aimod_armu(unit: Dyn, target: Dyn) -> String `id/distance/b`: the unit's id, its distance to the target (ints; -1
+    without a target entity) and b when it is one of the target structure's besiegers, - when not (`?` for a null unit)."""
+    from aware import B
+    fb = FB(cx, [cx.t('dyn'), cx.t('dyn')], cx.t('String'))
+    b = B(fb)
+    out = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=out, src=fb.string('?'))
+    fb.op('JNull', reg=0, offset='end')
+    add = cx.fn('$String.__add__').findex.value
+    ue = b.as_a(0, 'ent.Entity', 'end')
+    uid = b.call('$Std.string', fb.get(0, '__uid'))
+    dist = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dist, src=b.const('f64', -1))
+    flag = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=flag, src=fb.string('-'))
+    te = b.as_a(1, 'ent.Entity', 'nodist')
+    fb.op('Mov', dst=dist, src=b.call('ent.Entity.getDistTo', ue, te))
+    fb.label('nodist')
+    st = b.as_a(1, 'ent.Structure', 'nob')
+    sg = b.field(st, 'siege')
+    fb.op('JNull', reg=sg, offset='nob')
+    bs = b.field(sg, 'besiegers')
+    fb.op('JNull', reg=bs, offset='nob')
+    ba = b.cast(b.field(bs, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ba, offset='nob')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ba, 0), offset='nob')
+    fb.op('Mov', dst=flag, src=fb.string('b'))
+    fb.label('nob')
+    sep = fb.string('/')
+    ds = b.call('$Std.string', fb.dyn(b.to_int(dist)))
+    for part in (sep, ds, sep, flag):
+        fb.op('Call2', dst=uid, fun=add, arg0=uid, arg1=part)
+    fb.op('Mov', dst=out, src=uid)
+    fb.label('end')
+    fb.op('Ret', ret=out)
+    return fb.build()
+
+
+ARM_MAX = 24  # armies listed per row
+
+
+def build_arm(cx, armu):
+    """aimod_arm(units: ArrayObj, target: Dyn) -> String: aimod_armu of each of the first ARM_MAX units, `|` between."""
+    from aware import B
+    fb = FB(cx, [cx.t('hl.types.ArrayObj'), cx.t('dyn')], cx.t('String'))
+    b = B(fb)
+    out = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=out, src=fb.string('?'))
+    fb.op('JNull', reg=0, offset='end')
+    add = cx.fn('$String.__add__').findex.value
+    fb.op('Mov', dst=out, src=fb.string(''))
+    sep = fb.string('|')
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    n = b.field(0, 'length')
+    b.loop_head('al')
+    fb.op('JSGte', a=i, b=n, offset='end')
+    fb.op('JSGte', a=i, b=b.const('i32', ARM_MAX), offset='end')
+    u = b.call('hl.types.ArrayObj.getDyn', 0, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=u, offset='al')
+    fb.op('JSLte', a=i, b=b.const('i32', 1), offset='first')
+    fb.op('Call2', dst=out, fun=add, arg0=out, arg1=sep)
+    fb.label('first')
+    piece = fb.reg(cx.t('String'))
+    fb.op('Call2', dst=piece, fun=armu, arg0=u, arg1=1)
+    fb.op('Call2', dst=out, fun=add, arg0=out, arg1=piece)
+    fb.op('JAlways', offset='al')
+    fb.label('end')
+    fb.op('Ret', ret=out)
+    return fb.build()
+
+
 def _is_sub(cx, t, base):
     code = cx.code
     while t is not None and t >= 0:
@@ -450,6 +524,8 @@ def trace_wrapper(cx, target, label, helpers, src=None):
 
 # ------------------------------------------------------------------ wrappers
 
+GATED = frozenset({'micro', 'uleave'})  # rows whose callback decides whether the row is written (ctx['emit'])
+
 def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=False):
     """New function with target's exact signature: logs, calls target, returns its result.
 
@@ -468,9 +544,9 @@ def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=F
         put(fb, d, 'src', fb.string(src))
     ctx = dict(helpers, args=list(range(len(args))), res=res)
     emit = None
-    if event == 'micro':
+    if event in GATED:
         emit = fb.reg(cx.t('bool'))
-        fb.op('Bool', dst=emit, value=True)  # a logging error keeps the observation
+        fb.op('Bool', dst=emit, value=event == 'micro')  # micro: a logging error keeps the observation; uleave: only the callback's gate logs
         ctx.update(emit=emit, micro_repeats=micro_repeats)
     if before:
         guard = fb.try_()
@@ -694,8 +770,10 @@ def _dact_before(fb, d, c):
 
 
 def _stop_before(fb, d, c):
-    _order_fields(fb, d, c['args'][0], c)
+    o = c['args'][0]
+    tgt = _order_fields(fb, d, o, c)
     put(fb, d, 'why', fb.dyn(c['args'][1]))
+    _siege_arm(fb, d, c, o, tgt)
 
 
 def _pw_after(fb, d, c):
@@ -716,18 +794,44 @@ def _order_after(fb, d, c):
     put(fb, d, 'act', fb.dyn(a[5]))
     put(fb, d, 'sa', fb.dyn(a[6]))
     _first_pos(fb, d, a[3])
+    skip = f'_oa{len(fb.ops)}'
+    fb.op('JNull', reg=a[6], offset=skip)
+    arm = fb.reg(fb.cx.t('String'))
+    fb.op('Call2', dst=arm, fun=c['arm'], arg0=a[3], arg1=fb.dyn(a[4]))
+    put(fb, d, 'arm', arm)
+    fb.label(skip)
 
 
-def _order_fields(fb, d, o, ctx):
-    put(fb, d, 'oid', fb.get(o, '__uid'))
-    put(fb, d, 'f', faction_of_order(fb, o))
-    # target lives in enum targetType; call AIOrder.getTarget() only when targetType != null
+def _order_target(fb, o):
+    """The order's target entity (null without one). It lives in enum targetType: AIOrder.getTarget() only when
+    targetType != null."""
     tt, tgt = fb.get(o, 'targetType'), fb.reg(fb.cx.t('ent.Entity'))
     skip = f'_tt{len(fb.ops)}'
     fb.op('Null', dst=tgt)
     fb.op('JNull', reg=tt, offset=skip)
     fb.op('Call1', dst=tgt, fun=fb.cx.fn('logic.ai.AIOrder.getTarget').findex.value, arg0=o)
     fb.label(skip)
+    return tgt
+
+
+def _siege_arm(fb, d, c, o, tgt):
+    """arm = the order's armies as `id/distance to the target/b` joined by `|` (b: a besieger of the target, - not),
+    for a Military siege (siegeAction set: Annex, Liberate, Pillage, ...) only. Written last: a throw loses only it."""
+    skip = f'_sa{len(fb.ops)}'
+    fb.op('JNull', reg=fb.get(o, 'siegeAction'), offset=skip)
+    ua = fb.reg(fb.cx.t('hl.types.ArrayObj'))
+    fb.op('SafeCast', dst=ua, src=fb.get(o, 'units'))
+    fb.op('JNull', reg=ua, offset=skip)
+    arm = fb.reg(fb.cx.t('String'))
+    fb.op('Call2', dst=arm, fun=c['arm'], arg0=ua, arg1=fb.dyn(tgt))
+    put(fb, d, 'arm', arm)
+    fb.label(skip)
+
+
+def _order_fields(fb, d, o, ctx):
+    put(fb, d, 'oid', fb.get(o, '__uid'))
+    put(fb, d, 'f', faction_of_order(fb, o))
+    tgt = _order_target(fb, o)
     put_ent(fb, d, 'tgt', tgt, ctx)
     put(fb, d, 'type', fb.get(o, 'type'))
     put(fb, d, 'act', fb.get(o, 'action'))
@@ -735,16 +839,60 @@ def _order_fields(fb, d, o, ctx):
     put(fb, d, 'tf', fb.get(o, 'targetFaction', 'kind'))
     put(fb, d, 'n', length(fb, fb.get(o, 'units')))
     put(fb, d, 'ph', fb.get(o, 'phase'))
+    return tgt
+
+
+def _leave_before(fb, d, c, many):
+    """AIOrder.removeUnit(unit) / removeUnits(units) of a Military siege (siegeAction set): row `uleave` before the
+    call (the order still lists the army): which order (oid, f, tgt, ph), its army count n, the leaving army / armies
+    as `arm` (aimod_armu, the same format as the order's `arm`). removeUnit only when the army is in the order."""
+    a, cx = c['args'], fb.cx
+    o, skip = a[0], f'_ul{len(fb.ops)}'
+    fb.op('JNull', reg=o, offset=skip)
+    fb.op('JNull', reg=fb.get(o, 'siegeAction'), offset=skip)
+    ua = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('SafeCast', dst=ua, src=fb.get(o, 'units'))
+    fb.op('JNull', reg=ua, offset=skip)
+    fb.op('JNull', reg=a[1], offset=skip)
+    if not many:
+        has = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=has, fun=cx.fn('hl.types.ArrayObj.contains').findex.value, arg0=ua, arg1=fb.dyn(a[1]))
+        fb.op('JFalse', cond=has, offset=skip)
+    fb.op('Bool', dst=c['emit'], value=True)
+    put(fb, d, 'via', fb.string('removeUnits' if many else 'removeUnit'))
+    put(fb, d, 'oid', fb.get(o, '__uid'))
+    put(fb, d, 'f', faction_of_order(fb, o))
+    put(fb, d, 'ph', fb.get(o, 'phase'))
+    put(fb, d, 'n', length(fb, ua))
+    tgt = _order_target(fb, o)
+    put_ent(fb, d, 'tgt', tgt, c)
+    arm = fb.reg(cx.t('String'))
+    if many:
+        fb.op('Call2', dst=arm, fun=c['arm'], arg0=a[1], arg1=fb.dyn(tgt))
+    else:
+        fb.op('Call2', dst=arm, fun=c['armu'], arg0=fb.dyn(a[1]), arg1=fb.dyn(tgt))
+    put(fb, d, 'arm', arm)
+    fb.label(skip)
+
+
+def _leave_one(fb, d, c):
+    _leave_before(fb, d, c, False)
+
+
+def _leave_many(fb, d, c):
+    _leave_before(fb, d, c, True)
 
 
 def _end_before(fb, d, c):
     a = c['args']  # this(AIOrders), order, reason
-    _order_fields(fb, d, a[1], c)
+    tgt = _order_fields(fb, d, a[1], c)
     put(fb, d, 'why', fb.dyn(a[2]))
+    _siege_arm(fb, d, c, a[1], tgt)
 
 
 def _phase_before(fb, d, c):
-    _order_fields(fb, d, c['args'][0], c)  # ph = phase before
+    o = c['args'][0]
+    _siege_arm(fb, d, c, o, _order_fields(fb, d, o, c))  # ph = phase before
 
 
 def _phase_to(fb, d, c):
@@ -790,6 +938,36 @@ EVENTS = [
     ('dact', 'ent.Entity.doAction', 'logic.ai.AIUnits.unitMicroManagement', _dact_before, None),  # micro's commands
     ('stop', 'logic.ai.AIOrder.stop', PER_CALLER, _stop_before, None),  # src = which code cancelled it
 ]
+
+
+LEAVES = (('logic.ai.AIOrder.removeUnit', _leave_one), ('logic.ai.AIOrder.removeUnits', _leave_many))
+
+
+def trace_leaves(cx, helpers, new_ids):
+    """Row `uleave` for every call of AIOrder.removeUnit / removeUnits left after the rules are built: the engine's own
+    (closure of checkOrderTerminations for dead armies, an army taken by another order) and the rules' fallthrough to
+    vanilla. It runs last because the rules locate those calls by name and redirect them themselves; their own
+    removals (commands._order_change) are logged `dstop` and pass here as well."""
+    code = cx.code
+    targets, mine = {}, set()
+    for name, before in LEAVES:
+        target = cx.fn(name)
+        w = wrapper(cx, target, 'uleave', before, None, helpers)
+        targets[target.findex.value] = (name, w)
+        mine.add(w)
+    n = dict.fromkeys(targets, 0)
+    for f in code.functions:
+        if f.findex.value in mine:
+            continue
+        for op in f.ops:
+            if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value in targets:
+                tid = op.df['fun'].value
+                op.df['fun'].value = targets[tid][1]
+                n[tid] += 1
+    if not all(n.values()):
+        raise ValueError(f'uleave: no call sites for {[targets[t][0] for t, c in n.items() if not c]}')
+    new_ids.update(mine)
+    return {f'uleave:{_short(targets[t][0])}': c for t, c in n.items()}
 
 
 def _site_refs(f):
@@ -866,6 +1044,8 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
     cx = Ctx(code)
     logschema.clear()
     helpers = {'log': build_log(cx), 'ent': build_ent(cx), 'str': build_str(cx), 'fac': build_fac(cx)}
+    helpers['armu'] = build_armu(cx)
+    helpers['arm'] = build_arm(cx, helpers['armu'])
     report = {}
     new_ids = set(helpers.values())
     jobs = [(ev, tgt, caller, before, after, 'event') for ev, tgt, caller, before, after in EVENTS]
@@ -911,6 +1091,7 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
         rep, hunt = behave.install(cx, helpers, new_ids)
         report.update(rep)
         report.update(aware.install(cx, helpers, new_ids, hunt))
+        report.update(trace_leaves(cx, helpers, new_ids))
     finally:
         forget(code)
     report['log_schema'] = logschema.snapshot()  # docs/LOG-CONTRACT.md: kept with the patched boot's record
