@@ -257,6 +257,16 @@ with the game closed and `testbed on --scenario wormtest` installed, start these
 script sends keys with match.ps1's method (US layout scan codes, `/` opens the console) and prints each step's rows.
 It reads game.log with ReadWrite sharing: the running game holds the file open for writing.
 
+## Base-kill rotation row (`rot`, switch `BC_ROTATE`, default off)
+
+`AIMOD {e : rot, f, act, a, hp, d, age, why, ph}`, written by `rules/rotate.py` from the fight retreat wrapper. `act`:
+`out` (a wave army of the current go inside `ROT_R` 100 of the base, life under `ROT_LIFE` 40%, walks to the point
+`ROT_OUT_R` 130 out on the ray base -> army; `hp` life and `d` distance when it left), `safe` (alive beyond `ROT_SAFE_D`
+100: it survived the walk out), `back` (released at `ROT_BACK` 70% life, `why life`, or after `ROT_CAP` 90 s, `why
+cap`), `in` (inside 100 again), `dead` (`ph` the phase it died in: 0 walking out, 1 out, 2 after release). `age` is
+the seconds since `out`. The experiment: one raze match, count `out` rows and, per `a`, `safe` and `in` within 120 s.
+60% of exits with `safe` and `in` is proven, under 40% is dead (docs/strategy/BASE-KILL-BRAINSTORM.md Plan C).
+
 ## Measuring
 
 Copy `validation/case-template.json` per experiment: units lost, retreat success, target switches, engage/retreat oscillation, time to first contact. Keep scenario and difficulty identical between baseline and patched runs, and run several seeds; one match is noise.

@@ -2,6 +2,7 @@
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T
+from rules.rotate import rotate_block
 
 MISSION_BC_T = 20  # s: an army the base-kill campaign claimed this recently is on a mission
 
@@ -909,6 +910,8 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.end_try(g4)
     if DR_RETREAT_HOLD:
         _wave_hold(fb, b, cx, helpers, bal, zforce)
+    if BC_ROTATE:
+        rotate_block(fb, b, cx, helpers, bal, zforce)
     # vanilla's own retreat (the balance we return is <= RETREAT) is held RETREAT_LATCH_T s like ours (map `rlatch`):
     # a balance hovering at the bar flipped armies Attack / Flee every 0.5 s (user 2026-10-25, match 74: Fremen's
     # armies ran around clicking; F_Hero_1 flipped 43 times in 160 s, F_Sneak 28). Not over a deliberate 0 (already

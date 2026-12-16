@@ -30,6 +30,7 @@ army knocked off its target meanwhile is sent at it again. Logs `strike` act sta
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.commands import _move_to, _do_on
+from rules.rotate import held as rot_held
 
 
 STRIKE_BC_T = 20  # s: an army the base-kill campaign claimed this recently marches with the campaign (pass 3)
@@ -54,7 +55,8 @@ def _strike_free(fb, b, cx, e, t, skip):
 
 
 def build_striking(cx):
-    """aimod_striking(a) -> bool: army a's strike was refreshed within 2 x STRIKE_T (map `strk`)."""
+    """aimod_striking(a) -> bool: army a's strike was refreshed within 2 x STRIKE_T (map `strk`); with BC_ROTATE also an army
+    rotating out of the base's gun (rules/rotate.py `held`)."""
     fb = FB(cx, [cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     ok = fb.reg(cx.t('bool'))
@@ -62,12 +64,17 @@ def build_striking(cx):
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(0))
-    fb.op('JNull', reg=v, offset='end')
+    miss = 'rot' if BC_ROTATE else 'end'
+    fb.op('JNull', reg=v, offset=miss)
     q = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=q, src=v)
     fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
-    fb.op('JSGt', a=q, b=b.const('f64', 2 * STRIKE_T), offset='end')
+    fb.op('JSGt', a=q, b=b.const('f64', 2 * STRIKE_T), offset=miss)
     fb.op('Bool', dst=ok, value=True)
+    if BC_ROTATE:  # an army rotating out of the base's gun (rules/rotate.py) is held like a striking one
+        fb.op('JAlways', offset='end')
+        fb.label('rot')
+        rot_held(fb, b, cx, 0, ok, 'end')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=ok)

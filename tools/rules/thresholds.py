@@ -476,6 +476,19 @@ DR_HOLD_SUP = 0.15  # ... unless below this supply share (= bkill.BC_DR_SUP) or 
 DR_RETREAT_HOLD = False  # fight retreat (heal/retreat.py): a fight with a wave army of the current go within BC_DR_AT of B, while our raze
                          # runs, is held (balance just above RETREAT, `stay` why wraze) when its final balance is >= DR_RETREAT_ADJ
 DR_RETREAT_ADJ = 0.40    # ... the bar: the balance the retreat compares (adj%, after the coalition raise of `bkdr`) must be at least this
+BC_ROTATE = False  # rules/rotate.py (BASE-KILL-BRAINSTORM Plan C, first experiment): a wave army of the current go within ROT_R of B
+                   # whose life falls below ROT_LIFE walks ROT_OUT_R out on the ray from B (fight retreat wrapper, every micro tick), is
+                   # held out of every mover (`aimod_striking`) until ROT_BACK life or ROT_CAP s, then the raze sends it back in.
+                   # Logs `rot` (act out / safe / back / in / dead). Off: the build is unchanged
+ROT_LIFE = 0.40    # ... the exit bar: life below this (the measured gun kill takes 10-13 s from full)
+ROT_R = 100        # ... only an army this close to B leaves; back `in` once it is this close again
+ROT_OUT_R = 130    # ... the exit point: this far from B on the ray B -> the army (gun range 80)
+ROT_SAFE_D = 100   # ... `safe`: alive this far from B (it survived the walk out)
+ROT_BACK = 0.70    # ... the re-entry bar: life at or above this releases the hold
+ROT_CAP = 90       # s: ... or this long out (the experiment's bar: back within 120 s)
+ROT_TRACK_T = 240  # s: a released army is followed this long for `in` / `dead` rows
+ROT_T = 1          # s: the rotation scan (rows, release, Move re-send) runs this often per faction
+ROT_RESEND_T = 2   # s: an army still walking out gets its Move again this often (micro waits OUR_HOLD_T 4 s after one)
 LIFE_CRIT = 0.25   # an army in a fight with others of ours leaves alone to heal only below this life (heal.py `stay`)
 RS_GAP = 15        # s: vanilla's checkUnits Resupply for an army in a fight at most once per this (no 2 s re-issue loop)
 HDEAD_N = 5        # heal-dead (rules/orders.py): this many Resupply / Patrol orders to one structure cancelled in Waiting ...

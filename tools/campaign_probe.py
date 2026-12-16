@@ -243,6 +243,8 @@ class Probe:
                 r[d['dst']] = v[0] if isinstance(v, tuple) else v
             elif name == 'EnumField':
                 r[d['dst']] = r[d['value']][1 + d['field']]
+            elif name == 'MakeEnum':  # (index, *params), the shape EnumIndex / EnumField read
+                r[d['dst']] = (d['construct'], *(r[x.value] for x in d['args']))
             elif name == 'String':
                 r[d['dst']] = self.code.strings.value[d['ptr']]
             elif name == 'Type':
