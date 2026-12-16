@@ -37,7 +37,7 @@ Code: `tools/logschema.py`; test: `tools/test_log_schema.py`.
    is always the same kind even through a dynamic register: `f`, the faction's kind, is `str`. A value read with
    `FB.get` (a `Reflect.field` path, so a Dyn register) takes the type its path declares when every class on the path
    declares the field and the type is a number, a bool, an enum or a String (`logschema.reg_tag`; an f64 there is
-   `num`). An entity read that way stays `any`. `null` fits every tag. `aireport` reads every number as a float, so
+   `num`). A value boxed with `FB.dyn` takes the type of the register it boxed, under the same rule. An entity read that way stays `any`. `null` fits every tag. `aireport` reads every number as a float, so
    `int` accepts integral floats. The game logs f64 values as ints.
 5. `inject.apply` returns the schema in the build report. `mod.py` stores it with each installed boot in the state
    file. `mod.cmd log` archives it in the log's `.meta.json` (`installed_boots`). `logarchive.log_schema` returns it

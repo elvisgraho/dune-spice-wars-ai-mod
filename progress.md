@@ -219,9 +219,8 @@ trigger a case before changing it; the historical pass criteria are in the archi
 - [ ] Goal transport, the rest of the live check (TESTBED "Goal transport"; set, replace, clear, `duplicate`,
   `expires`, an oversized file and the write-to-ack delay passed on 2026-12-15): pause (no polls); save/load (a new
   `gsess`; old revisions accepted again). Then let the director consume accepted goals (AI-REDESIGN step 9).
-- [ ] Reduce the remaining `any` log tags: 202 of 1828 fields. `FB.get` paths take their declared type since
-  2026-12-16 (277 before; a 6-minute match read 38,349 rows with 0 invalid). Most left are counts and ratios the
-  rules build as Dyn (`n` 40, `r` 23, `zid` 16; casting.py 33, the hooks 62).
+- [ ] The last 44 `any` log tags (of 1818 fields; 277 before 2026-12-16): entity lists (`armies`, `ents`, `cand`),
+  the `dact` hook's `a0`-`a3` arguments and a few Dyn values with no static type. Tag them only where a reader needs it.
 - [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a
   command conflict points at an order phase's Move, add a per-caller `doAction` trace (`PER_CALLER`, like `stop`).
 - [ ] Refactor, remaining review steps (each needs one raze match, they change emitted layout): the three target

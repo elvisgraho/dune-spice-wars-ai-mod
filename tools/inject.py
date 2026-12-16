@@ -123,7 +123,7 @@ class FB:
         self.fun_type = fun_type
         self.ops, self.fix, self.labels, self.srcs = [], [], {}, []
         self._nargs = len(arg_types)
-        self.dyn_static = {}  # Dyn register from get() -> the static type its path declares (log contract tags)
+        self.dyn_static = {}  # Dyn register from get() or dyn() -> the static type behind it (log contract tags)
 
     def reg(self, t):
         self.regs.append(t)
@@ -176,6 +176,7 @@ class FB:
         d = self.reg(self.cx.t('dyn'))
         kind = self.code.types[self.regs[r]].kind.value
         self.op('ToDyn' if kind in (1, 2, 3, 4, 5, 6, 7, 8, 13, 17) else 'Mov', dst=d, src=r)
+        self.dyn_static[d] = self.regs[r]  # its log tag (logschema.reg_tag)
         return d
 
     def get(self, obj, *path):
