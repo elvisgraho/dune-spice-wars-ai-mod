@@ -95,7 +95,7 @@ class LiveCheck(unittest.TestCase):
               {'e': 'opvan', 'f': 'Fremen', 'op': 'CellSearch', 's': None, 'g': 5.0},
               {'e': 'opvan', 'f': 'Fremen', 'op': 'CellSearch', 's': 3, 'g': 6.0}]
         out = '\n'.join(scorecard.livecheck(ev))
-        for word in ('dsend with resources 1 (qty/stock pairs 2', 'qty > ceil(0.5 x stock) 1 (stl Normal 1)', 'below 10% of the stock before 1'.replace('below', '<').replace('< 10%', '< 10%'),
+        for word in ('dsend with resources 1 (qty/stock-at-offer pairs 2', 'qty > ceil(0.5 x stock at offer) 1 (stl Normal 1; vs the snap before alone 1', 'below 10% of the stock before 1'.replace('below', '<').replace('< 10%', '< 10%'),
                      'vheg 1 rows, factions 1', 'rows cn>0 1 cm>0 0 sv>0 1', 'tax time (1530 + 750 k): 1 of 1', 'afocus Atreides set 1',
                      'gfx 1 (st boost 1; boost 1 wait 0 done 0)', 'pdec 1 act war 1', 'dwar 1: on a partner 0, within 120 s of our dsend 1',
                      'with s 1, without s 1'):
@@ -103,6 +103,15 @@ class LiveCheck(unittest.TestCase):
         zero = '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}]))
         self.assertIn('vheg 0 rows', zero)
         self.assertIn('afocus 0 rows, gfx 0 rows', zero)
+
+    def test_offer_cap_allows_growth_within_a_snap_interval(self):
+        # Plascrete 110 at the snap, 169 at the offer (growth), 76 given = ceil(169 / 2) - 9: capped, not over; a whole-stock offer is
+        snap = lambda g, pc: {'e': 'snap', 'f': 'Atreides', 'pc': pc, 'g': g}
+        give = lambda g, q: {'e': 'dsend', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'stl': None, 'g': g, 'sres': [{'qty': q, 'res': 'Plascrete'}]}
+        out = '\n'.join(scorecard.livecheck([snap(0.0, 110.0), give(20.0, 76.0), snap(30.0, 93.0)]))
+        self.assertIn('qty > ceil(0.5 x stock at offer) 0 (stl Normal 0; vs the snap before alone 1', out)
+        out = '\n'.join(scorecard.livecheck([snap(0.0, 110.0), give(20.0, 150.0), snap(30.0, 3.0)]))
+        self.assertIn('qty > ceil(0.5 x stock at offer) 1 (stl Normal 0; vs the snap before alone 1', out)
 
     def test_default_report_carries_the_section(self):
         events = aireport.parse_lines(LINES.splitlines())

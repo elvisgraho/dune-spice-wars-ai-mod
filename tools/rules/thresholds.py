@@ -840,6 +840,17 @@ CH_NONE = 99          # days: no plausible finish within this (also the cap of e
 CH_DAY_S = 30         # s per game day
 CH_FINISH = 'chfin'   # map: faction -> days to its plausible CHOAM majority (absent: market closed / faction dead); capability, not intent
 CH_LIMIT = 'chlim'    # map: faction -> String, what bounds that finish: "now" / "money" / "cd" / "pool" / "win"
+# the stake purchase (rules/choam.py; AI-POLICY "CHOAM stake"): one legal verb, `ChoamMarket.buyShares` (the call vanilla's
+# checkCHOAMShares makes), for a faction with a stake target
+CH_STAKE = (('Corrino', 0.30), ('Harkonnen', 0.30), ('Smugglers', 0.30))  # kind -> standing stake (share of the total): 30% is the vote /
+                       # Corrino-buff line (GENERAL "CHOAM"), Harkonnen / Smugglers are the best CHOAM factions. Others hold none.
+CH_ROUTE_STAKE = 0.45  # a faction whose nearest finish is CHOAM (map bkrt) aims at this; the bid past it (> 0.5) is not coded
+CH_BUY_LOT = 5         # shares per purchase (CMarket_Transaction_Options 5, the engine's small option)
+CH_KEEP_SOL = 400      # Solari a purchase never takes below, on top of vanilla's reserve (sres)
+CH_KEEP_D = 3          # days of a Solari deficit (negative net rate) kept in stock as well
+CH_REFUSE_LOG = 60     # s between `chbuy` rows of one faction that did not buy (budget / refused)
+CH_HIT = 'chhit'       # map: faction -> 1 once it reached its stake (later purchases are maintenance, why `keep`)
+CH_REFUSED = 'chbr'    # map: faction -> time of its last unbought `chbuy` row (throttle)
 
 # ---- pair decision (rules/pairs.py, docs/STRATEGIC-PLANS.md step 3): producers propose, one dispatcher decides
 PD_T = 5           # s: dispatcher pass per faction (the producers' own ticks are DMZ_T 5 / BK_T 10 / START 10)
@@ -863,6 +874,15 @@ CN_CHARTER_MIN = 50   # Landsraad_MinimumCharterInvestment: a charter needs this
 CN_FINISH = 'cnfin'   # map: faction -> days to its earliest Governor win (absent: not eligible / victory off); capability, not intent
 CN_LIMIT = 'cnlim'    # map: faction -> String: "hold" (sitting governor, exact) / "next" (eligible, charter set for the next council)
                       # / "charter" (eligible, the Governor charter is not yet the next council's) / "inel" / "off"
+# council steering (rules/council.py: the objective, the Influence reserve, charter investment, the ballot)
+CN_OBJ = 'cnobj'      # map: faction -> String objective: "deny" (our response is deny on a Governor-route leader) / "hold" (we
+                      # lead on the Governor route and sit on it) / "pursue" (we lead on it, are eligible, not yet governor); absent: none
+CN_RESERVE = 'cnres'  # map: faction -> f64 Influence the objective needs by the next council (absent / 0: none); every other Influence
+                      # spender keeps its stock above it (council.inf_reserve is the reader)
+CN_INV_COST = 10      # Landsraad_CharterInvestmentCost: Influence a charter investment click costs (attributes 833 / 834 may change it)
+CN_VOTE_STEP = 10     # Landsraad_VotesStep: ballots move in steps of this many votes
+CN_VOTE_WANT = 150    # votes (income + Influence) a steered ballot is worth reserving for; a tuning guess, not measured: the Minor
+                      # Houses spread 300 votes over a council, one resolution's rival total is read from `cnr` v0 / v1
 
 # ---- mixed play (rules/vgate.py)
 VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: the tick chain returns at once for them and every

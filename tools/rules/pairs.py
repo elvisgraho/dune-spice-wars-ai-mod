@@ -29,7 +29,8 @@ offered while their equivalent offer waits in our requests (the peace gate answe
 
 Wake conditions instead of retries (`aimod_pwake`, per pair and action class WAR / TRUCE / FORCE, maps `pw<c>` wake
 time and `pf<c>` Influence needed): a refusal is recorded with its EReason and the pair waits for what the reason
-needs: PeaceGracePeriod / WarGracePeriod the remaining legal window (`HDiplomacy.getRemaining*GracePeriod`, days),
+needs: PeaceGracePeriod / WarGracePeriod the remaining legal window (`HDiplomacy.getRemaining*GracePeriod`, days,
+read rounded down: the wait is the read plus one day from 2 days up, plus a tenth below, so it never ends early),
 MissingResources Influence grown by PD_FUNDS (the quote itself is not read), IsAlly / tribute PD_STATUS s, any other
 PD_OTHER s. A sent offer waits PD_HOLD s for its answer (a refusal or expiry both end by then). A success clears the
 records. Rows: the executed action keeps its producer's old row (`dmz` / `pguard` / `bkill` act war, `bkill` act truce,
@@ -169,7 +170,16 @@ def build_pair_wake(cx):
     fb.label('wg')
     fb.op('Mov', dst=gq, src=b.call('$HDiplomacy.getRemainingWarGracePeriod', 0, 1))
     fb.label('window')  # the legal window in game days; a window already over leaves the delay of an unread reason
-    fb.op('JSLte', a=gq, b=b.const('f64', 0), offset='save')
+    # the engine reads the window ROUNDED DOWN (HTools.convertToDays: whole days from 2 days up, tenths of a day below):
+    # the true remainder is in [gq, gq + step), so wait the upper bound and the retry never lands inside the window
+    # (waiting gq itself cost 2-3 refusals per window: 9.7 days -> 9, then 0.4 -> 0.3, then 0.0 -> the unread delay)
+    fb.op('JSLt', a=gq, b=b.const('f64', 0), offset='save')
+    step = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=step, src=b.const('f64', 1))
+    fb.op('JSGte', a=gq, b=b.const('f64', 2), offset='whole')
+    fb.op('SDiv', dst=step, a=step, b=b.const('f64', 10))
+    fb.label('whole')
+    fb.op('Add', dst=gq, a=gq, b=step)
     fb.op('Mul', dst=gq, a=gq, b=b.const('f64', DAY))
     fb.op('Add', dst=wt, a=t, b=gq)
     fb.op('Add', dst=wt, a=wt, b=b.const('f64', PD_SLACK))

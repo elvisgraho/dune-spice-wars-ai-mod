@@ -443,14 +443,25 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(calls['send'], [])
 
     def test_pair_wake_records_what_the_refusal_needs(self):
-        for reason, wake, funds in (('PeaceGracePeriod', 100.0 + 2 * 30 + 1, None), ('WarGracePeriod', 100.0 + 30 + 1, None),
+        for reason, wake, funds in (('PeaceGracePeriod', 100.0 + 3 * 30 + 1, None), ('WarGracePeriod', 100.0 + 33 + 1, None),
                                     ('MissingResources', 100.0, 90.0), ('UnitsInEnemyTerritory', 160.0, None)):
             p, frame, us, them, state, calls, _ = self._pair_world('build_pair_wake')
             p.regs.update({0: us, 1: them, 2: 0, 3: self.EREASON.index(reason)})
             self.reaches(p, 0, {'end'})
             ids = p.map_ids
-            self.assertEqual(p.maps[ids['pw0']][us][them], wake, reason)
+            self.assertAlmostEqual(p.maps[ids['pw0']][us][them], wake, msg=reason)
             self.assertEqual(p.maps[ids['pf0']].get(us, {}).get(them), funds, reason)
+
+    def test_pair_wake_waits_out_the_rounded_down_grace_read(self):
+        # the engine reads the window rounded down (whole days from 2 days, tenths below): the wake is the read plus one
+        # step, so it is never before the window's end (the match log retried 9.7 -> 9 days, 0.4 -> 0.3, 0.0 -> 60 s)
+        name = '$HDiplomacy.getRemainingPeaceOfferingGracePeriod'
+        for read, wake in ((9.0, 100.0 + 10 * 30 + 1), (2.0, 100.0 + 3 * 30 + 1), (1.9, 100.0 + 2.0 * 30 + 1),
+                           (0.3, 100.0 + 0.4 * 30 + 1), (0.0, 100.0 + 0.1 * 30 + 1), (-0.5, 160.0)):
+            p, frame, us, them, state, calls, _ = self._pair_world('build_pair_wake', **{name: lambda f, e, v=read: v})
+            p.regs.update({0: us, 1: them, 2: 0, 3: self.EREASON.index('PeaceGracePeriod')})
+            self.reaches(p, 0, {'end'})
+            self.assertAlmostEqual(p.maps[p.map_ids['pw0']][us][them], wake, msg=str(read))
 
     def test_pair_stance_reads_the_plan_and_the_held_siege(self):
         p, frame, us, them, state, calls, _ = self._pair_world('build_pair_stance')
@@ -567,6 +578,53 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertIn(rival, lim)
         rows = [r for r in p.logs if r.get('e') == 'choam']
         self.assertEqual([r['why'] for r in rows], ['seed', 'seed', 'buy'])
+
+    def test_choam_stake_buy_runs(self):
+        """rules/choam.py `_stake_buy`: an AI with a stake target buys one lot through buyShares and logs `chbuy`; a pass
+        whose budget does not fit logs `budget` without calling it; a refusal is logged `refused`; a human is never
+        bought for. No assertion on a number beyond the lot."""
+        p = self.p
+        frame = p.frames['build_choam_tick']
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=120.0, sol=900.0, net=40.0,
+                 aiController=Obj(resourceManager=Obj()))
+        human = Obj(kind='Harkonnen', mainBase=Obj(), shares=100.0, sol=9000.0, net=40.0)
+        state = Obj(time=100.0, factions=Arr([us, human]),
+                    choamMarket=Obj(totalShares=1000, openShares=100, minorHousesShares=500))
+        calls, result = [], [1]
+
+        def buy(m, n, f, ref):
+            calls.append((n, f))
+            if result[0] == 1:
+                f['shares'] += n
+                f['sol'] -= n * 40.0
+            return result[0]
+        by_name = {'logic.state.ChoamMarket.isMarketOpen': lambda m: True,
+                   'logic.state.ChoamMarket.getHolder': lambda m, f: f,
+                   'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: f['shares'] / 1000,
+                   'logic.state.ChoamMarket.getShareBuyPrice': lambda m, f: 40.0,
+                   'logic.state.ChoamMarket.getShareSellPrice': lambda m, f: 25.0,
+                   'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
+                   'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
+                   'logic.state.ChoamMarket.buyShares': buy,
+                   'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 100.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+                   'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
+                   'ent.Faction.getCachedResNetProd': lambda f, i: f['net']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        for t, n_calls, res, sol in ((100.0, 1, 1, None), (110.0, 1, 1, None), (200.0, 2, 7, 3000.0)):
+            state['time'] = t
+            result[0] = res
+            if sol:
+                us['sol'] = sol
+            p.setup('build_choam_tick')
+            p.regs.update({0: Obj(), 1: 1.0})
+            self.reaches(p, 0, {'end'})
+            self.assertEqual(len(calls), n_calls)
+        self.assertEqual(calls[0], (5, us))
+        rows = [r for r in p.logs if r.get('e') == 'chbuy']
+        self.assertEqual([(r['why'], r['n']) for r in rows], [('build', 5), ('budget', 0), ('refused', 0)])
+        self.assertTrue(all(r['f'] == 'Smugglers' for r in rows))
 
     def test_cfire_cancel_wrapper_runs(self):
         p = self.p
@@ -733,6 +791,94 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(kinds.count('cnr'), 1)
         self.assertEqual(kinds.count('cnv'), 1)
 
+    # council steering (rules/council.py `_objective`, `build_council_vote`): the objective / reserve maps, one investment
+    # click and the ballot move. No assertion on whether the objective is a good idea.
+    def test_council_objective_reserves_and_invests(self):
+        p = self.p
+        frame = p.frames['build_council_tick']
+        us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
+        rival = Obj(kind='Harkonnen', mainBase=Obj())
+        state = Obj(time=100.0, factions=Arr([us, rival]), resolutions=Obj(),
+                    landsraad=Obj(data=Obj(choosenCharter=None)))
+        invested = []
+        by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor', 'Game.get_gameType': lambda g: 'Default',
+                   'logic.state.ResolutionManager.getAvailableCharters': lambda rm: Arr([Obj(id='DuneGovernor')]),
+                   'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: rival,
+                   'logic.state.ResolutionManager.getGovernorRemainingTime': lambda rm: 600.0,
+                   'logic.state.ResolutionManager.isEligible': lambda rm, f, row: True,
+                   'logic.state.LandsraadManager.isInCouncil': lambda lm: False,
+                   'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0,
+                   'logic.state.LandsraadManager.getCharterPriority': lambda lm, k: 20,
+                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
+                   'logic.state.LandsraadManager.canInvestOnCharter': lambda lm, f, k: True,
+                   'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
+                   'ent.Faction.getResource': lambda f, i: 100.0,
+                   'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.maps[p.map_ids['vobj']][us] = 'lead'  # our response leads, our nearest finish is the Governor
+        p.maps[p.map_ids['bkrt']][us] = 'gov'
+        p.setup('build_council_tick')
+        p.regs.update({0: Obj(), 1: 1.0})
+        self.reaches(p, 0, {'end'})
+        self.assertEqual(p.maps[p.map_ids['cnobj']][us], 'pursue')
+        self.assertNotIn(rival, p.maps[p.map_ids['cnobj']])  # not an AI of ours
+        # 100 more votes than the income of 50 buy 150 votes, plus 3 clicks (30 left to 50, 10 per click at 10 days left)
+        self.assertEqual(p.maps[p.map_ids['cnres']][us], 130.0)
+        self.assertEqual(invested, [(us, 'DuneGovernor')])
+        acts = [r for r in p.logs if r.get('e') == 'cnact']
+        self.assertEqual([(r['act'], r['res']) for r in acts], [('invest', 1)])
+        self.assertEqual([r['obj'] for r in p.logs if r.get('e') == 'cnobj' and r['f'] == 'Atreides'], ['pursue'])
+
+    def _council_ballot(self, obj, kinds, choices, pv=30):
+        """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
+        index of `choices`): (the setVotes calls, the logged rows)."""
+        p = self.p
+        frame = p.frames['build_council_vote']
+        us, rival = Obj(kind='Atreides'), Obj(kind='Harkonnen')
+        props = [Obj(kind=k, possibleChoices=Obj(array=Arr(c(us) if callable(c) else c)), pv=pv if k == 'Other' else 0)
+                 for k, c in zip(kinds, choices)]
+        state = Obj(time=100.0, resolutions=Obj(),
+                    landsraad=Obj(data=Obj(resolutionProposals=Obj(array=Arr(props)))))
+        sets = []
+
+        def set_votes(pol, r, c, n):
+            sets.append((r['kind'], c, n))
+            r['pv'] = n
+        by_name = {'logic.ai.AIModule.get_aiOwner': lambda pol: us,
+                   'Game.getGovernorKind': lambda g: 'DuneGovernor',
+                   'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: rival,
+                   'logic.state.CouncilResolution.getPlayerVotes': lambda r, f: r['pv'],
+                   'logic.state.CouncilResolution.getFreeVotes': lambda r, f: 0,
+                   'logic.state.LandsraadManager.getFactionVotesLeft': lambda lm, r, f, c: 80,
+                   'logic.state.LandsraadManager.getFactionPlacedInfluence': lambda lm, f, c: 40,
+                   'logic.ai.Politics.setVotes': set_votes,
+                   'ent.Faction.getResource': lambda f, i: 100.0}
+        p.setup('build_council_vote')
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.maps[p.map_ids['cnobj']][us] = obj
+        called = []
+        p.handlers[frame['tid']] = lambda *a: called.append(a)
+        p.regs.update({0: Obj()})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 1)  # vanilla's ballot ran first
+        return sets, [r for r in p.logs if r.get('e') == 'cnact'], us
+
+    def test_council_vote_deny_puts_every_vote_on_loss_of_rights_yes(self):
+        sets, rows, _ = self._council_ballot('deny', ['Other', 'LossOfRights'], [[(1, True)], [(1, False), (1, True)]])
+        self.assertEqual(sets, [('Other', (1, True), 0), ('LossOfRights', (1, True), 80)])  # room first, then the ballot
+        self.assertEqual([(r['act'], r['r'], r['n'], r['want'], r['res']) for r in rows],
+                         [('vote', 'LossOfRights', 80, 80, 1)])
+
+    def test_council_vote_pursue_votes_our_candidacy_and_hold_votes_no(self):
+        sets, rows, us = self._council_ballot('pursue', ['DuneGovernor'], [lambda f: [(1, False), (0, f)]], pv=0)
+        self.assertEqual([(k, c, n) for k, c, n in sets], [('DuneGovernor', (0, us), 80)])
+        self.assertEqual(rows[0]['obj'], 'pursue')
+        sets, rows, _ = self._council_ballot('hold', ['LossOfRights'], [[(1, True), (1, False)]], pv=0)
+        self.assertEqual(sets, [('LossOfRights', (1, False), 80)])
+
     def _vapors_run(self, own_army):
         """Toxic Vapors value / cost decision (rules/opsbrain/vapors.py `_vapors`) on a zone with one standing enemy army
         (and optionally one of ours): which label the zone try reaches, the cast's first op (`MakeEnum`) or its skip."""
@@ -839,12 +985,21 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertNotIn(fac, p.maps[p.map_ids['rrt_route']])   # response and route gone: withdrawn
 
     # autonomous Annex focus (rules/annex/focus.py `build_annex_focus`): record plumbing only, no pick is judged
-    def _afocus(self, p=None, fac=None, race=True, cands=None, scores=None, now=100.0):
+    def _afocus(self, p=None, fac=None, race=True, cands=None, scores=None, now=100.0, verdict=None, launch=None):
+        """launch: (candidate index, launch time) in map `alaunch`. verdict: {slot 1-3: (status, village uid, landing time)}, the victory pass's maps `vhsK` / `vhuK` / `vhcK`."""
         fac = fac or Obj(kind='Fremen')
         cands = [Obj(**{'__uid': 7}), Obj(**{'__uid': 9})] if cands is None else cands
         scores = {cands[0]: 5.0, cands[1]: 8.0} if scores is None else scores
         p = (p or self.p).setup('build_annex_focus')
-        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now, villages=cands)))
+        p.maps[p.map_ids['alaunch']] = {} if launch is None else {cands[launch[0]]: launch[1]}
+        for k in (1, 2, 3):
+            for nm in ('vhs', 'vhu', 'vhc'):
+                p.maps[p.map_ids[f'{nm}{k}']] = {}
+        for k, (stat, uid, lt) in (verdict or {}).items():
+            p.maps[p.map_ids[f'vhs{k}']][fac] = stat
+            p.maps[p.map_ids[f'vhu{k}']][fac] = uid
+            p.maps[p.map_ids[f'vhc{k}']][fac] = lt
         p.maps[p.map_ids['vobj']] = {fac: 'accelerate'} if race else {}
         p.maps[p.map_ids['bkrt']] = {fac: 'heg'}
         p.regs.update({0: cands, 1: fac, 2: 'Annex', 3: scores})
@@ -862,6 +1017,40 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(fx[fac]['tgt'], 7)   # its village is no candidate while another is: replaced
         self._afocus(p=p, fac=fac, cands=cands, scores={}, now=150.0)
         self.assertEqual(fx[fac]['tgt'], 7)   # a blocked scan changes nothing
+
+    def test_annex_focus_survives_our_own_launch_on_it(self):
+        p, fac, cands = self._afocus()
+        fx = p.maps[p.map_ids['goalfx']]
+        self.assertEqual(fx[fac]['tgt'], 9)
+        exp = fx[fac]['exp']
+        # village 9 left the scores because its siege was launched 10 s ago: the record stays, not refreshed
+        self._afocus(p=p, fac=fac, cands=cands, scores={cands[0]: 5.0}, now=110.0, launch=(1, 105.0))
+        self.assertEqual((fx[fac]['tgt'], fx[fac]['exp']), (9, exp))
+        # a launch long past: it is simply gone, the other village takes over
+        self._afocus(p=p, fac=fac, cands=cands, scores={cands[0]: 5.0}, now=500.0, launch=(1, 105.0))
+        self.assertEqual(fx[fac]['tgt'], 7)
+
+    def test_annex_focus_follows_the_hegemony_finish_verdicts(self):
+        # slot 1 = village 7 counted (lands before the finish): preferred over village 9's better score
+        p, fac, cands = self._afocus(verdict={1: (1, 7, 180.0)})
+        fx = p.maps[p.map_ids['goalfx']]
+        self.assertEqual(fx[fac]['tgt'], 7)
+        row = [r for r in p.logs if r.get('e') == 'afocus'][-1]
+        self.assertEqual((row['why'], row['sl'], row['lt']), ('heg', 1, 180.0))
+        # a village the estimate dropped is never chosen, even as the best score
+        p, fac, cands = self._afocus(verdict={2: (2, 9, 900.0)})
+        self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 7)
+        self.assertEqual([r for r in p.logs if r.get('e') == 'afocus'][-1]['why'], 'score')
+        # an own focus whose capture became a dropped one is released, and the counted village takes its place
+        p, fac, cands = self._afocus()
+        self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 9)
+        self._afocus(p=p, fac=fac, cands=cands, now=130.0, verdict={1: (2, 9, 900.0), 2: (1, 7, 200.0)})
+        self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 7)
+        whys = [r['why'] for r in p.logs if r.get('e') == 'afocus']
+        self.assertEqual(whys[-2:], ['late', 'heg'])
+        # no verdict at all: vanilla's best, as before
+        p, fac, _ = self._afocus()
+        self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 9)
 
     def test_annex_focus_leaves_an_external_goal_and_a_missing_objective_alone(self):
         fac = Obj(kind='Fremen')

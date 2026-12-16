@@ -328,7 +328,7 @@ abstractions if the decisions are unchanged.
 Vanilla's path is in REVERSING "Trade valuation, offers, settlement": acceptance reads weights only, offers are
 shortage-blind (they read the partner's shortage, never our own, except the Spice contract guard), settlement is
 instant with the sender's list escrowed for up to 2 days, and the engine has no per-pair cooldown after a trade. The
-whole-stock offer is capped (AI-POLICY); re-measure after it first.
+whole-stock offer is capped (AI-POLICY): a typical offer now gives half the giver's stock, none leaves it under 10%.
 
 1. Guard what vanilla never reads: our own dated shortfall (the Spice tax, every 750 game s in the 2026-12-16 logs)
    on offers we send and on offers we accept, with the same cap on how much of a resource we give.
@@ -348,24 +348,20 @@ surplus given away and delayed scoring. Deal count and acceptance rate alone can
 Survival runs through the slot arbiter and Cell Search keeps one caster (AI-POLICY). Offer optional preparedness
 only if a distinct proactive action exists.
 
-The Hegemony finish (`victory.emit_heg_finish`, row `vheg`) already counts payable taxes and up to three neutral
-captures that land in time. Still open: act on it. `rules/annex/focus.py` reads the landing maps `vhc1`-`vhc3`
-and reserves Authority only for a capture that lands before the finish. Add enemy occupation (6 days) and
-special-region value (+1000).
+The Hegemony finish and the Annex focus that follows its verdicts are coded (AI-POLICY "Annex focus"). Still open:
+swap a vanilla-scored focus for a counted village that appears later, prefer landing before the next tax, and count
+enemy occupation (6 days) and special-region value (+1000).
 
 **Exit check.** Compare a tax-plus-capture finish with a case where occupation ends too late.
 
 ### 7. Add CHOAM, then political control
 
-Start with one legal purchase toward a stake, then maintenance after dilution, then a victory bid. A disabled
-economic win still permits a useful stake, for example [Corrino's](strategy/Corrino.md) CHOAM Manipulation.
+The stake purchase and its upkeep after dilution are coded (AI-POLICY "CHOAM stake"). Next: the victory bid (> 50%)
+and a price ceiling.
 
-Save Influence by a date through verified gates (`sendTrade`, `declareWar`, the peaceful-Annex gate,
-`Politics.placeVotes` and `setVotes`). Then add a ballot objective. Then add Governor pursuit or denial. The
-Governor charter reaches the agenda only by investment score >= 50, `investOnCharter` costs 10 Influence a
-click and about 3 clicks are needed, which vanilla never does. Pursue only when eligible. Deny with a
-LossOfRights yes. It is on the agenda every council while someone governs, unless the Governor charter is
-chosen.
+Governor pursuit and denial (ballot, charter investment) and the Influence reserve owner are coded (AI-POLICY
+"Council steering"). Still open: the other Influence spenders honour the reserve (`sendTrade`, `declareWar`, the
+peaceful-Annex gate, resolution actions), and the case where another charter outscores the Governor charter.
 
 **Exit check.** A diluted maintenance goal wakes while a completed one-shot
 goal stays closed. A blocked market cannot consume the operating budget. Check a missed ballot, a faction

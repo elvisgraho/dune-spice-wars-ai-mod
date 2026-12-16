@@ -659,12 +659,21 @@ _STOCK = {'Solari': 'sol', 'Spice': 'spi', 'Water': 'wat', 'Plascrete': 'pc', 'I
 
 
 def _live_offercap(ev):
-    """Offer cap (rules/offercap.py): `dsend` sres quantities against the giver's `snap` stock just before (same units on a
-    real log: Solari 18473 vs snap sol 25000; Intel has no snap stock and is skipped)."""
+    """Offer cap (rules/offercap.py): `dsend` sres quantities against the giver's stock. A `snap` is logged every 30 s, so the
+    stock at the offer is not logged: Plascrete, Influence and Solari grow by up to ~60 % within one snap interval, and the
+    ratio to the snap before reads over 0.5 for a capped offer (the 2026-12-16 fast match: 13 of 36 offers, all explained).
+    The stock at the offer is taken as the larger of the snap before and the next snap (<= 90 s later) plus what the giver
+    sent of that resource from the offer to that snap (income after the offer only raises it, so a real whole-stock offer,
+    which leaves ~0, stays over). Same units on a real log: Solari 18473 vs snap sol 25000; Intel has no snap stock and is skipped."""
     snaps = collections.defaultdict(list)
     for e in sorted(ev['snap'], key=_g):
         snaps[e.get('f')].append(e)
-    offers = over = overn = low = checked = 0
+    sent = collections.defaultdict(list)  # (giver, res) -> [(g, qty)] of accepted-or-not offers' sres
+    for e in ev['dsend']:
+        for r in e.get('sres') or []:
+            if isinstance(r, dict) and _n(r.get('qty')) is not None:
+                sent[(e.get('f'), r.get('res'))].append((_g(e), _n(r.get('qty'))))
+    offers = over = overn = low = checked = raw = 0
     ratios = []
     for e in ev['dsend']:
         sres = e.get('sres')
@@ -675,7 +684,7 @@ def _live_offercap(ev):
         g = _g(e)
         before = max((s for s in rows if _g(s) <= g), key=_g, default=None)
         after = min((s for s in rows if g < _g(s) <= g + 90), key=_g, default=None)
-        isover = islow = False
+        isover = israwover = islow = False
         for r in sres:
             k = _STOCK.get(r.get('res')) if isinstance(r, dict) else None
             q = _n(r.get('qty')) if isinstance(r, dict) else None
@@ -683,17 +692,22 @@ def _live_offercap(ev):
             if q is None or not st or st <= 0:
                 continue
             checked += 1
-            ratios.append(q / st)
-            isover |= q > math.ceil(0.5 * st) + 1e-6
             a = _n(after.get(k)) if after else None
+            gone = sum(x for t, x in sent[(e.get('f'), r.get('res'))] if g <= t <= _g(after)) if after else q
+            at = max(st, a + gone) if a is not None else st
+            ratios.append(q / at)
+            israwover |= q > math.ceil(0.5 * st) + 1e-6
+            isover |= q > math.ceil(0.5 * at) + 1e-6
             islow |= _n(e.get('r')) == 1 and a is not None and a < 0.1 * st
+        raw += israwover
         over += isover
         overn += isover and e.get('stl') == 'Normal'
         low += islow
     if not offers:
         return ['offer cap: 0 dsend rows with resources'] if ev['dsend'] else []
-    return [f'offer cap: dsend with resources {offers} (qty/stock pairs {checked}, med {_fmt2(_med(ratios))} max {_fmt2(max(ratios, default=None))}) '
-            f'| qty > ceil(0.5 x stock) {over} (stl Normal {overn}) | giver next snap < 10% of the stock before {low}']
+    return [f'offer cap: dsend with resources {offers} (qty/stock-at-offer pairs {checked}, med {_fmt2(_med(ratios))} max {_fmt2(max(ratios, default=None))}) '
+            f'| qty > ceil(0.5 x stock at offer) {over} (stl Normal {overn}; vs the snap before alone {raw}, the rest is growth within the 30 s snap interval) '
+            f'| giver next snap < 10% of the stock before {low}']
 
 
 def _fmt2(v):

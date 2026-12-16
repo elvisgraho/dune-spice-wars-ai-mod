@@ -92,7 +92,7 @@ reading the peace gate also uses for an incoming offer: a partner is never a war
 force offer, a war is not declared within `PD_HOLD` s of our own offer to the pair, a coalition pact is not offered while theirs waits in our requests (the gate answers it), and the gate confirms a member's
 pact only when it is exactly one `ImproveRelations` on each side and nothing else (anything else gets vanilla's value
 judgement and its upkeep-trait refusal; the gate marks its response consumed before the confirm / refuse call). Vanilla's own war declaration on a new order against a peace target (`AIOrders.addOrder`'s completion closure) goes through the same decision (`pdec` why `order`): a refused one ends the order at once instead of stalling at a partner's village. `Trading.doTrade` offers still start on their own (the engine serializes them with ours, the gate answers them; docs/REVERSING.md voluntary writers). A refusal is not retried: it is recorded with its reason and the pair waits
-for it to change (grace periods: the remaining legal window from `HDiplomacy.getRemaining*GracePeriod`; missing
+for it to change (grace periods: the remaining legal window from `HDiplomacy.getRemaining*GracePeriod`, which the engine reads rounded down, so the wake adds one step (a day from 2 days up, else a tenth) and never ends early; missing
 Influence: growth by `PD_FUNDS`; a sent offer: its answer window). A faction reads only public state and its own maps,
 never another faction's proposals or wake records.
 
@@ -292,7 +292,7 @@ level. One race edge: **accelerate** when our padded ETA is within `SELF_RACE` x
 leader's real finish) is level 2. **Disrupt** (a kill cannot finish, hegemony leader) is level 1: war
 on the leader, its villages are the targets. **Deny** (CHOAM / governor leader, kill cannot finish)
 is level 0: the counters (market purchase, charter vote) are not implemented, so the row says
-`gap market|vote` and no war follows from the label. **Lead** and **none** are level 0. The level in
+`gap market|vote` and no war follows from the label. **Council steering** (`rules/council.py`; REVERSING "Landsraad council"): the estimate pass derives one objective per AI of ours from victory.py's `vobj` / `vtgt` and the route map `bkrt` (map `cnobj`): `deny` = our response is deny on a leader whose route is `gov`; `hold` = lead / accelerate on our own `gov` route while we sit on the charter; `pursue` = the same, eligible, not yet governor. A `VANILLA_FACTIONS` faction and a human have none. `pursue` invests (`investOnCharter`, one click per estimate pass, about 3 for score 50, early in the 20-day wait scores most) until the Governor charter is the next council's. The ballot (wrapper of `Politics.placeVotes`, vanilla first): `deny` puts every usable vote on LossOfRights yes while another faction governs, else on the Governor charter's `no` choice or our candidacy; `hold` on LossOfRights no; `pursue` on our candidacy; the paid votes vanilla spread over the other resolutions are zeroed first. No objective, or the resolution is not on the agenda: vanilla's ballot. **Influence owner**: council.py is the one owner; map `cnres` holds what the objective needs by the next council (the paid votes: CN_VOTE_WANT less the vote income, plus the clicks the charter still needs) and `council.inf_reserve` is the reader. Other spenders (sendTrade Influence bundles in dipobs, `declareWar` cost in bkill / dmz, the `_pannex_ok` gate, treaties, `Politics.checkResolutionDecisions`) do not read it yet: they add `inf_reserve` to their own floor, a change in their files (report in progress.md). **Lead** and **none** are level 0. The level in
 map `bkv` is the projection of the response; nothing else sets it. Kill time needed: fresh
 `VP_KILL_D` x `VP_SAFE`; finish a damaged base `VP_KILL_D` x life ratio x `VP_SAFE`; run (our
 response already is intervene on that leader) `VP_KILL_D` x life ratio x `VP_KEEP`, lower than the
@@ -301,7 +301,8 @@ target, fallback, next review time and the need (`route`, `kit`, `villages`, `ma
 `vplan` is logged after the level is applied, so its `lvl`/`why` match; `kd`, `hp%`, `mode` show
 the days needed and the case; `elr` is the leader's real finish, `imm` 1 within `IMMINENT_D`, `en`
 the enabled-route mask, `soon`/`sd` the nearest finish with or without a leader, `sr`/`lim` its route and the limit
-(`chlim`/`cnlim`) that bounds it. Deny stays military-free: the mod has no CHOAM purchase or charter-vote verb, so `gap` stays. `build_bkill_propose`
+(`chlim`/`cnlim`) that bounds it. Deny stays military-free: the mod has no charter-vote verb and its CHOAM purchase is a stake, not a counter, so `gap` stays.
+**CHOAM stake** (`rules/choam.py` `_stake_buy`, one purchase verb, no victory bid): Corrino (CHOAM Manipulation: +0.5% unit power per 1%), Harkonnen and Smugglers (the best CHOAM factions, GENERAL) hold a standing 30% (`CH_STAKE`, the vote / buff line); any faction whose nearest finish is CHOAM (map `bkrt`) aims at `CH_ROUTE_STAKE` 45%, below the strict > 50% win until the bid is coded. Others buy nothing of their own (vanilla's surplus 20-lots stay). Every `CH_T` s per AI faction (never the human, never VANILLA_FACTIONS) more than one lot short of target x current total: `ChoamMarket.buyShares(5, f, null)`, the call vanilla's `checkCHOAMShares` makes (same `EReason` gate, same settlement). Budget: lot cost incl. price impact + `CH_KEEP_SOL` 400 + `CH_KEEP_D` 3 days of a negative net rate must fit in stock minus vanilla's reserved Solari (`sres`), so it spends only what vanilla has not spoken for; the spice tax is paid in Spice and is not touched. Dilution needs no state: the shortfall is measured against the current total on every pass (`keep` after the stake was reached once, map `chhit`). Rows `chbuy` (LOG-CONTRACT). `build_bkill_propose`
 **proposes** (level >= 1 only): war on the leader and the coalition truce offers, as proposals the pair
 decision (`pairs.py`) checks through `DiplomacyManager.checkDeclareWar` / `checkStartTrade` and acts on. Read `vplan` alongside `bkill` and actual commitments.
 The log interval differs from the decision interval.
@@ -350,8 +351,18 @@ Annex focus: under the same objective (`route_objective`), rules/annex/focus.py 
 its Annex scans, through the external capture goal's hooks (`goalfx` record rev 0, weight AFOC_W, expiry AFOC_TTL, `goalhold`
 Authority hold, the goal sweep that ends it on ownership). It takes the best valid candidate, keeps it while it stays a
 candidate and the objective stands, never touches an external goal, changes nothing on a scan with no candidate (a supply
-block) and, when its village is no candidate while others are, drops only that record and takes the best one. Its Authority
-wait clock (hs / hq / hx) is kept across refreshes. Row `afocus`.
+block) and, when its village is no candidate while others are, drops only that record and takes the best one, except while
+a siege of ours launched on it (map `alaunch`) is less than AFOC_TTL old: vanilla scores a village with its own launch running as
+no target, so the record stays unrefreshed and the goal sweep logs `gfx` done (captured) or expired. Its Authority
+wait clock (hs / hq / hx) is kept across refreshes. Row `afocus` (st, why, sl, tgt, sc, lt). Hegemony finish verdicts: the victory
+pass owns which captures count (per slot `vhu1`-`vhu3` village uid, `vhs1`-`vhs3` verdict: 1 counted and saves days, 2 dropped,
+3 counted without a saving, next to the landing time `vhc1`-`vhc3`) and the focus only reads them. A new focus takes the first
+valid candidate of a verdict-1 slot over the best score (why heg, sl slot, lt landing game time); a verdict-2 village is skipped
+by the scan and an own focus on it is dropped at once (why late), so the faction never waits Authority for a capture that
+misses the finish. No verdict: vanilla's best (why score). No Authority reservation was added: the only spenders besides
+Annex are one-off treaty fees (10 each) and the -10% income per economic treaty, Sietch pillage (40) and ops; none is an
+Annex competitor the mod schedules, and the focus record's own `goalhold` already holds the wait. Not done: swapping an
+existing vanilla-scored focus for a counted village that appears later (it changes only when dropped / gone).
 
 ### Base-kill campaign
 

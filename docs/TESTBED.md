@@ -468,13 +468,20 @@ row per faction at the opening; `buy` rows when an AI buys (20 shares each, `sh`
 `cd` ~15 s right after); a `gen` row at each spice report (`tot` +2-8%, every 25 days); `can` 1 for an AI with
 Solari and no cooldown, `CHOAMCooldown` / `MissingResource` / `NotEnoughSharesToBuy` indexes otherwise; `eta` of
 the share leader falling over a match while `lim` names the real bottleneck. Zero `trap` rows from `rules/choam.py`.
+Live check of the stake purchase (`chbuy`, LOG-CONTRACT): a Corrino / Harkonnen / Smugglers AI (not VANILLA_FACTIONS, not the
+human) logs `build` rows with `n` 5, `sh1` = `sh` + 5, `cost` ~ 5 x `qb` (+ impact) once the market is open and `free` covers
+the lot + 400 + 3 days of any deficit; the following `choam` row says `why` buy with `sh` +5; `bp` climbs to `tgt%` (30) and then
+the purchases stop; after a `gen` row dilutes it below the target, `keep` rows resume. A starved faction shows `budget`
+(at most one row per 60 s), a closed window `refused` with `can` = `CHOAMCooldown` / `NotEnoughSharesToBuy`. Vanilla's own
+20-share buys of that faction keep appearing as `choam` `buy` rows without a `chbuy` row. A faction whose `bkrt` route is `choam`
+aims at 45 (`tgt%` 45). No row from a human or a VANILLA_FACTIONS faction; zero `trap` rows.
 Live check line (`_live_choam`): `choam:` last share ratio, `eta` and `lim` per faction with `sfr` / `dsolf` from the last `econ` row; `choam: NO row` when the match passed game day 30 without one.
 
 For Harkonnen compare village count `nv`, active Oppression `vo`, aftermath `ve`, `opick` eligibility
 and actual successful casts. Measure net income over the full effect and aftermath, rebellions per
 cast and missed production. Use matched game-time horizons and verify the actual starting stocks.
 
-### Council rows `cnf` `cnr` `cnv` `cnest` (rules/council.py, always on; observer only)
+### Council rows `cnf` `cnr` `cnv` `cnest` `cnobj` `cnact` (rules/council.py, always on; steering rows `cnobj` / `cnact` below)
 
 `cnf` (one per living faction), `cnr` (one per resolution) and `cnv` (one per faction and resolution that cast votes) are
 written when a council's votes close (the wrapper of `LandsraadManager.closeVotes`: `cnf` before the Influence is paid,
@@ -496,6 +503,18 @@ run: that `EnumField` of the winning choice reads (`wi` / `wk` null means the ca
 failed), and that the `closeVotes` call site was found (the build refuses to build otherwise).
 Live check lines (`_live_council`): `council:` councils seen, per resolution the winner and the votes, the Governor holder and `grem%`, `cnest` `lim` per faction, and the `us` = floor(`cv` + `inf`) mismatch count.
 
+**Steering live check (`cnobj`, `cnact`; needs 25+ game minutes, a faction whose route is `gov`: a `vplan` row with `sr` gov).**
+`cnobj` per AI faction on a change: `obj` `pursue` only with `vplan` plan lead / accelerate, `sr` gov and `cnest` `el` 1;
+`deny` only with `vplan` plan deny and the leader's route gov; none for a human or a `VANILLA_FACTIONS` faction. `rsv` =
+CN_VOTE_WANT less `cv` plus 10 per click still needed. While `pursue` and `cnest` `ch` is not DuneGovernor: `cnact` act
+`invest`, `res` 1, `n` (score) rising by about the days left, `inf2` = `inf` - 10, until `sc` >= 50; the next council's agenda
+then holds DuneGovernor (`cnr` r DuneGovernor). Before each council's close: `cnact` act `vote` rows with `n` = `want` = the
+usable votes in steps of 10 (`cnf` `us`, floored to 10), `res` 1, and `cnv` showing the same votes on that resolution only;
+`deny` against a sitting governor: `cnr` r LossOfRights with `wk` true. `res` 0 means the engine took fewer votes than asked
+(read `n` against `want`). Unverified until run: that the `placeVotes` call site was found (the build refuses otherwise), that
+vanilla places its ballot only once per Votes phase (repeated calls make repeated `cnact` rows with the same `n`), the cost of
+a click (attributes 833 / 834), and whether CN_VOTE_WANT 150 is enough to win.
+
 ### Research request row `rsteer` (rules/research.py, always on)
 
 One row per change of a faction's research pick, requests or reason, not per pick call: `f`, `why` (`none`, `tree` no
@@ -505,8 +524,8 @@ pick serves: 1 campaign), `n` unresearched chain items left, `eta` the chain tim
 none). Scenario: force a level-2 campaign (the two-boost leader scenario of "Measuring") and read the first `rsteer` of
 the faction: `pick SupportStructures req 1 n 4` for a faction with no progress, then the chain researched in `n` steps
 with no second row. A faction racing Hegemony (`vplan` plan lead / accelerate, rs heg) posts the `route` request too:
-`req 2` (bit 2) with `pick OutpostLogistics`, Atreides / Smugglers `tree`. Row `afocus` (f, st set / drop, tgt village uid, sc
-its score) at each change of the faction's own Annex focus, next to its `gfx` rows (`boost`, `wait`, `holdend`, `done`):
+`req 2` (bit 2) with `pick OutpostLogistics`, Atreides / Smugglers `tree`. Row `afocus` (f, st set / drop, why heg / score / late / gone, sl
+the vhc slot and lt its landing game time on heg / late, tgt village uid, sc its score) at each change of the faction's own Annex focus, next to its `gfx` rows (`boost`, `wait`, `holdend`, `done`; `done` counts only a focus still held when the village turns ours; the focus is kept while our own launch on it is under AFOC_TTL old):
 one `set` per race, `wait` rows with a falling `qty` while Authority is short, `drop` only when the village stopped being
 a candidate, `done` once it is ours. A deadline that the chain misses reads `late` and vanilla picks. Atreides read `tree`. Check that a
 capture waiting on Authority (`gfx st wait`) does not delay the chain (research starts the same alert pass).
@@ -663,7 +682,7 @@ Observer rows of every offer, answer, war declaration and treaty start / end (do
 Live check line (`mod.cmd log`, tools/scorecard.py `_live_diplomacy`): `diplomacy:` counts per kind, sent vs refused locally, accepted / refused / expired answers, wars declared by whom, treaties started and ended.
 Live check lines (`_live_offercap`, `_live_pdec`): `offer cap:` offers with `sres`, the median / max qty-to-stock ratio against the giver's last `snap` (same units, verified on a real log), offers over ceil(0.5 x stock) (and of those `stl` Normal), and givers whose next `snap` (within 90 s) is under 10 % of the stock before; `pair decisions:` `pdec` by `act` and `why`, with a `dwar` line counting wars on a pact partner (open `dtrt` treaty or a successful `pdec` truce) or within 120 s of our own `dsend` (both must be 0).
 
-Offer cap check (`rules/offercap.py`, always on; build report `offer-cap` 1). Read the `dsend` rows of AI-generated offers (`stl` Normal, `sres` the resources the sender gives, with `call Trading.doTrade` rows from the same game second): every `sres` quantity must be <= ceil(0.5 x the sender's stock of that resource) (stock from the sender's `snap` row just before), and no giver's `snap` stock of an offered resource may fall below 10 % of its previous value in the window around an accepted offer (before the patch: 143 such drops in 30 logs, e.g. Atreides Solari 24129 -> 104 on a dump). A Spice offer within 10 days of the next contract must leave the contract cost (tax every 750 game s in the 2026-12-16 logs). Without `dsend` rows in the log, use the `snap` pairs only.
+Offer cap check (`rules/offercap.py`, always on; build report `offer-cap` 1). Read the `dsend` rows of AI-generated offers (`stl` Normal, `sres` the resources the sender gives, with `call Trading.doTrade` rows from the same game second): every `sres` quantity must be <= ceil(0.5 x the sender's stock of that resource) (stock at the offer: `snaps` come every 30 s and Plascrete / Influence / Solari grow up to ~60 % between two, so the live line takes the larger of the snap before and the next snap plus what the giver sent since the offer; the 2026-12-16 fast match had 13 of 36 offers over 0.5 x the snap before alone, all of them growth, 0 by the stock at the offer), and no giver's `snap` stock of an offered resource may fall below 10 % of its previous value in the window around an accepted offer (before the patch: 143 such drops in 30 logs, e.g. Atreides Solari 24129 -> 104 on a dump). A Spice offer within 10 days of the next contract must leave the contract cost (tax every 750 game s in the 2026-12-16 logs). Without `dsend` rows in the log, use the `snap` pairs only.
 
 ## Pair decisions (`pdec`, with the old `dmz` / `pguard` / `bkill` / `fpeace` action rows)
 

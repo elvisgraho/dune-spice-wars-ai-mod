@@ -79,6 +79,10 @@ Changes to older rows: `dmz` act `on` also carries `cap`; `pguard` act war no lo
 
 `goalfx` rows: `gfx` `st` `done` (f, rev, tgt, age) = the held capture goal's village is owned by the faction (any way); it ends the goal for good.
 
+## CHOAM stake row (rules/choam.py `_stake_buy`)
+
+`chbuy`, all fields present: `f` faction kind, `why` (`build` a purchase toward the stake, `keep` a purchase after the stake was reached once and dilution took it below, `budget` the lot did not fit the budget and `buyShares` was not called, `refused` `buyShares` returned a refusal), `n` shares bought (0 when not bought), `cost` Solari the purchase took (stock before minus after), `sh` / `sh1` shares before / after, `bp` / `bp1` ratio in basis points before / after, `tgt%` the target share x 100 (30 = 30%), `can` the `EReason` index `buyShares` returned (1 = Success; 0 when not called), `tot` total shares, `free` stock minus vanilla's reserved Solari. A purchase logs every time; a pass that did not buy logs at most once per `CH_REFUSE_LOG` s per faction.
+
 ## Council rows (rules/council.py; observer only, nothing reads them except the maps below)
 
 All rows exact (every field present, null when it could not be read); `f` is a faction kind, `n` the number of the council that closes (1 = the first).
@@ -89,5 +93,7 @@ All rows exact (every field present, null when it could not be read); `f` is a f
 | `cnr` | after the count, one per resolution of the council | `r` kind, `nc` choices with a vote entry, `v0` / `v1` total votes of the first / second choice (`v0` > 0: applied), `wi` winning choice (0 faction, 1 yes / no, -1 unread) and `wk` its faction kind / yes / no, `own` the faction holding that resolution's application now (a charter's owner), `gov` the Governor charter holder and `grem%` its remaining days x100 (-100: none) |
 | `cnv` | after the count, per resolution and faction with cast votes | `r`, `v` votes cast, `fr` free votes on it, `w` voted for the winning choice |
 | `cnest` | the per-faction Governor estimate changed its limit, first seen, or 300 s passed | `why` seed / chg / beat, `lim` hold / next / charter / inel / off, `d%` days x100 to its earliest Governor win (0: none), `el` eligible now, `hold` sitting governor, `sc` Governor charter score, `ch` charter chosen for the next council, `nx%` days x100 to the next council (0 inside one), `gov`, `grem%`, `n` councils held |
+| `cnobj` | an AI faction's council objective changed (`none` / `deny` / `hold` / `pursue`), first seen included | `obj`, `rs` victory.py's response, `rsv` Influence reserved for it (CN_RESERVE), `sc` Governor charter score, `rdy` 1 when the charter is the next council's, `el` eligible, `hold` sits on the charter |
+| `cnact` | the objective acted: act `invest` (one `LandsraadManager.investOnCharter` click) or `vote` (the ballot after vanilla's `placeVotes`) | `r` charter / resolution kind, `n` score after the click / votes now on the resolution, `want` 50 (the minimum score) / votes asked, `inf` Influence stock before, `inf2` stock after the click (invest) / Influence the ballot will cost at the close (`getFactionPlacedInfluence`, vote), `obj`, `res` EReason index of the click (1 = Success) / 1 when the engine took every vote asked, else 0 |
 
 Maps (ObjectMap, not saved): `cnfin` faction -> f64 days (`hold`: the engine's remaining governor time; eligible: days to the next council + the tenure 30 / 25: a lower bound that assumes the Governor charter is on that council's agenda and the faction wins it; absent when `inel` / `off` / no main base) and `cnlim` faction -> String. `rules.council.gov_finish(fb, b, cx, fac, dst, missing)` loads `cnfin`.

@@ -13,16 +13,88 @@ external goal's revision is 1 or more), weight AFOC_W, expiry AFOC_TTL s. Each l
   is gone it lapses at its expiry;
 - a scan with no valid candidate at all (a supply or retry block) changes nothing;
 - our own focus whose village is not a candidate while others are (taken, out of reach, DMZ, not attackable) is dropped
-  and the best candidate takes its place: only this dependent step is replaced, the objective stays.
-Rows `afocus` (f, st set / drop, tgt village uid, sc its score) at each change. Original scores on any error: it only
+  and the best candidate takes its place: only this dependent step is replaced, the objective stays. Exception: a siege
+  of ours launched on it less than AFOC_TTL s ago (map `alaunch`): vanilla scores a village with its own launch running as
+  no target, so that is the Annex under way, not a loss. The record stays untouched (no refresh) and the goal sweep ends
+  it: `gfx` st done when the village turns ours, expired at its expiry (live match 20261216-215326: 9 of 10 focuses were
+  dropped "gone" at or right after the faction's own launch, so `done` could never be logged).
+The victory pass (rules/victory.py `emit_heg_finish`) owns which captures count: per capture slot it writes the village uid
+(`vhu1`-`vhu3`) and a verdict (`vhs1`-`vhs3`: 1 counted and saves days, 2 dropped, 3 counted without a saving) next to the
+landing time `vhc1`-`vhc3`; this module only reads them, no second scan. A new focus prefers the first valid candidate of
+a verdict-1 slot over the best score (why heg, sl the slot, lt its landing game time); a village of a verdict-2 slot is
+never chosen (the scan skips it), and an own focus on one is dropped at once (why late) so the faction never waits
+Authority for a capture that misses the finish. No verdict (no scan yet, no neighbour village): vanilla's best (why score).
+Rows `afocus` (f, st set / drop, why heg / score / late / gone, sl, tgt village uid, sc its score, lt) at each change. Original scores on any error: it only
 adds a record, the weight and the hold are the goal hooks'."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.common import _global_map, _log_ev, _ratio, _state, _uid
 from rules.research import route_objective
+from rules.victory import VH_CAPS, VH_STAT, VH_UIDS
 
 
-def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs):
-    """Loop over the candidates (reg 0): cnt valid ones, `found` the target's score (tgt None: skip), best / bs the best."""
+def _slots(fb, b, cx, fac):
+    """The victory pass's verdict per capture slot (rules/victory.py `vhs1`-`vhs3`, `vhu1`-`vhu3`): [(status, uid)] i32
+    registers, status 0 / uid -1 when the slot is absent; the third is the uid only when dropped (else -1). 1 = counted and
+    saves days, 2 = dropped (lands after the finish), 3 = counted without a saving."""
+    out = []
+    for k in range(3):
+        s, u, lu = (fb.reg(cx.t('i32')) for _ in range(3))
+        fb.op('Mov', dst=s, src=b.const('i32', 0))
+        fb.op('Mov', dst=u, src=b.const('i32', -1))
+        fb.op('Mov', dst=lu, src=b.const('i32', -1))
+        skip = _uid('afs')
+        sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STAT[k]), fb.dyn(fac))
+        fb.op('JNull', reg=sv, offset=skip)
+        uv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[k]), fb.dyn(fac))
+        fb.op('JNull', reg=uv, offset=skip)
+        fb.op('SafeCast', dst=s, src=sv)
+        fb.op('SafeCast', dst=u, src=uv)
+        fb.op('JNotEq', a=s, b=b.const('i32', 2), offset=skip)
+        fb.op('Mov', dst=lu, src=u)
+        fb.label(skip)
+        out.append((s, u, lu))
+    return out
+
+
+def _landing(fb, b, cx, fac, k, out):
+    """out (f64) = the game time slot k lands (0 when absent)."""
+    skip = _uid('afl')
+    fb.op('Mov', dst=out, src=b.const('f64', 0))
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_CAPS[k]), fb.dyn(fac))
+    fb.op('JNull', reg=v, offset=skip)
+    fb.op('SafeCast', dst=out, src=v)
+    fb.label(skip)
+
+
+def _launched(fb, b, cx, uid, now, yes):
+    """Jump to `yes` when the live village `uid` (i32) had a siege launched on it (map `alaunch`, rules/siege.py) less than
+    AFOC_TTL game s ago: vanilla scores a village with its own launch running as no target at all, so the focus finds it
+    "gone" the moment its Annex starts. The record then waits for the goal sweep (rules/goals.py `_sweep`: `gfx` st done
+    on capture, expired at its expiry) instead of being replaced; falls through otherwise."""
+    no, head = _uid('afln'), _uid('aflh')
+    vs = b.field(_state(fb, b, cx), 'villages')
+    fb.op('JNull', reg=vs, offset=no)
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    e = fb.reg(cx.t('ent.Entity'))
+    b.loop_head(head)
+    fb.op('JSGte', a=i, b=b.field(vs, 'length'), offset=no)
+    fb.op('Mov', dst=e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Entity'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=head)
+    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=uid, offset=head)
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'alaunch'), fb.dyn(e))
+    fb.op('JNull', reg=lv, offset=no)
+    age = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=age, src=lv)
+    fb.op('Sub', dst=age, a=now, b=age)
+    fb.op('JSLt', a=age, b=b.const('f64', AFOC_TTL), offset=yes)
+    fb.label(no)
+
+
+def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, late=()):
+    """Loop over the candidates (reg 0): cnt valid ones, `found` the target's score (tgt None: skip), `hit` its entity, best /
+    bs the best. `late`: i32 registers of villages the Hegemony estimate dropped; they are skipped (not candidates)."""
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     e = fb.reg(cx.t('ent.Entity'))
@@ -37,11 +109,15 @@ def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs):
     fb.op('JNull', reg=sv, offset=head)
     fb.op('SafeCast', dst=sc, src=sv)
     fb.op('JSLte', a=sc, b=b.const('f64', 0), offset=head)
+    for lt in late:
+        fb.op('JEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=lt, offset=head)
     fb.op('Add', dst=cnt, a=cnt, b=b.const('f64', 1))
     if tgt is not None:
         nt = _uid('afn')
         fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=tgt, offset=nt)
         fb.op('Mov', dst=found, src=sc)
+        if hit is not None:
+            fb.op('Mov', dst=hit, src=e)
         fb.label(nt)
     fb.op('JSLte', a=sc, b=bs, offset=head)
     fb.op('Mov', dst=bs, src=sc)
@@ -66,6 +142,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fxm = _global_map(fb, b, cx, 'goalfx')
     fx = fb.reg(cx.t('dyn'))
     fb.op('Mov', dst=fx, src=b.call('haxe.ds.ObjectMap.get', fxm, fb.dyn(1)))
+    slots = _slots(fb, b, cx, 1)   # the victory pass's verdicts (it owns which captures count)
     n = b.field(0, 'length')
     cnt, found, bs = (fb.reg(cx.t('f64')) for _ in range(3))
     for r in (cnt, found, bs):
@@ -87,10 +164,23 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.label('afm_d')
     fb.op('JSGt', a=found, b=b.const('f64', 0), offset='keep')
     fb.op('JSLte', a=cnt, b=b.const('f64', 0), offset='end')   # a blocked scan: the record and its wait clock stay
+    _launched(fb, b, cx, tgt, now, 'end')   # our launch on it is under way: keep the record, no refresh (the sweep ends it)
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))   # the village is no candidate while others are: replace it
-    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('tgt', tgt), ('sc', found)])
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'gone'), ('tgt', tgt), ('sc', found)])
     fb.op('JAlways', offset='choose')
     fb.label('keep')
+    # its capture lands after the Hegemony finish (the victory pass dropped it): never wait for it
+    ltime = fb.reg(cx.t('f64'))
+    for k, (s, u, _lu) in enumerate(slots):
+        nk = _uid('afk')
+        fb.op('JNotEq', a=s, b=b.const('i32', 2), offset=nk)
+        fb.op('JNotEq', a=u, b=tgt, offset=nk)
+        b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
+        _landing(fb, b, cx, 1, k, ltime)
+        _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'late'),
+                                               ('sl', b.const('i32', k + 1)), ('tgt', tgt), ('lt', ltime)])
+        fb.op('JAlways', offset='choose')
+        fb.label(nk)
     route_objective(fb, b, cx, 1, 'end')   # objective gone: no refresh, the record lapses
     b.put(fx, 'exp', _plus(fb, b, cx, now, AFOC_TTL))
     fb.op('JAlways', offset='end')
@@ -98,8 +188,33 @@ def build_annex_focus(cx, helpers, new_ids):
     route_objective(fb, b, cx, 1, 'end')
     fb.op('Mov', dst=cnt, src=b.const('f64', 0))
     fb.op('Mov', dst=bs, src=b.const('f64', 0))
-    _scan(fb, b, cx, 3, n, 'afc', 'afc_d', None, cnt, found, best, bs)
+    _scan(fb, b, cx, 3, n, 'afc', 'afc_d', None, cnt, found, best, bs, late=[lu for _s, _u, lu in slots])
     fb.label('afc_d')
+    # a capture the estimate counts (lands before the finish, saves days) is preferred over the best score; the first slot
+    # that is a valid candidate wins. Otherwise vanilla's best stays (a dropped village was skipped by the scan above)
+    slot = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=slot, src=b.const('i32', 0))
+    hit = fb.reg(cx.t('ent.Entity'))
+    cnt2, bs2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    best2 = fb.reg(cx.t('ent.Entity'))
+    ltime = fb.reg(cx.t('f64'))
+    fb.op('Null', dst=hit)   # read only after a slot's scan found its village, but set on every path
+    fb.op('Mov', dst=ltime, src=b.const('f64', 0))   # logged (lt) only with a slot, else unread
+    for k, (s, u, _lu) in enumerate(slots):
+        nk, hd, hdn =_uid('afq'), _uid('afh'), _uid('afd')
+        fb.op('JNotEq', a=s, b=b.const('i32', 1), offset=nk)
+        for r_ in (found, bs2, cnt2):
+            fb.op('Mov', dst=r_, src=b.const('f64', 0))
+        _scan(fb, b, cx, 3, n, hd, hdn, u, cnt2, found, best2, bs2, hit=hit)
+        fb.label(hdn)
+        fb.op('JSLte', a=found, b=b.const('f64', 0), offset=nk)
+        fb.op('Mov', dst=best, src=hit)
+        fb.op('Mov', dst=bs, src=found)
+        fb.op('Mov', dst=slot, src=b.const('i32', k + 1))
+        _landing(fb, b, cx, 1, k, ltime)
+        fb.op('JAlways', offset='picked')
+        fb.label(nk)
+    fb.label('picked')
     fb.op('JNull', reg=best, offset='end')
     uid = b.cast(fb.get(best, '__uid'), 'i32')
     rec = fb.reg(cx.t('dynobj'))
@@ -114,7 +229,13 @@ def build_annex_focus(cx, helpers, new_ids):
     b.put(rec, 'hq', b.const('f64', 0))
     b.put(rec, 'hx', b.const('i32', 0))
     b.call('haxe.ds.ObjectMap.set', fxm, fb.dyn(1), fb.dyn(rec))
-    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'set'), ('tgt', uid), ('sc', bs)])
+    plain = _uid('afp')
+    fb.op('JSLte', a=slot, b=b.const('i32', 0), offset=plain)
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'set'), ('why', 'heg'), ('sl', slot),
+                                           ('tgt', uid), ('sc', bs), ('lt', ltime)])
+    fb.op('JAlways', offset='end')
+    fb.label(plain)
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'set'), ('why', 'score'), ('tgt', uid), ('sc', bs)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

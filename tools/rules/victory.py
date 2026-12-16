@@ -351,6 +351,9 @@ VH_ITER = 18       # bisection steps over [0, ETA_MAX] days: 999 / 2^18 days
 VH_BIG = 1000000  # days: no such tax / capture
 VH_LOG = 60        # s between `vheg` rows per faction
 VH_CAPS = ('vhc1', 'vhc2', 'vhc3')  # faction -> game time its k-th capture lands (absent: none); written by the scan
+VH_UIDS = ('vhu1', 'vhu2', 'vhu3')   # faction -> `__uid` (i32) of that k-th village; written by the scan
+VH_STAT = ('vhs1', 'vhs2', 'vhs3')   # faction -> the k-th capture's verdict (absent: none): 1 counted and saves days, 2 dropped
+#                                      (lands after the finish), 3 counted without a saving; rewritten every pass; read by annex/focus.py
 
 
 def _bisect(fb, b, cx, h, pr, taxes, caps, amt, win, out):
@@ -458,11 +461,14 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip):
         fb.op('Mul', dst=days, a=days, b=b.const('f64', DAY))
         fb.op('Add', dst=days, a=days, b=t)
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(x), fb.dyn(days))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_UIDS[k]), fb.dyn(x),
+               fb.dyn(b.cast(fb.get(ve, '__uid'), 'i32')))
         picked.append(best)
         nxt = _uid('vhk')
         fb.op('JAlways', offset=nxt)
         fb.label(none)
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(x))
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_UIDS[k]), fb.dyn(x))
         fb.label(nxt)
 
 
@@ -547,9 +553,28 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
                 fb.op('Add', dst=miss, a=miss, b=b.const('i32', 1))
             fb.label(skip)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'vhfin0'), fb.dyn(x), fb.dyn(f0))
-    _throttle(fb, b, cx, 'vhegl', x, VH_LOG, end)
     sv = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=sv, a=f0, b=f1)
+    # the verdict per capture slot, every pass (annex/focus.py reads it): 1 saves days, 3 counted without a saving, 2 dropped
+    for r_, stat in zip(cd, VH_STAT):
+        absent, late, done_, fin_ = _uid('vva'), _uid('vvl'), _uid('vvd'), _uid('vvf')
+        mp = _global_map(fb, b, cx, stat)
+        fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=absent)
+        fb.op('JSGt', a=r_, b=f1, offset=late)
+        v = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=v, src=b.const('i32', 1))
+        fb.op('JSGt', a=sv, b=_ratio(fb, b, 0.001), offset=done_)
+        fb.op('Mov', dst=v, src=b.const('i32', 3))
+        fb.op('JAlways', offset=done_)
+        fb.label(late)
+        fb.op('Mov', dst=v, src=b.const('i32', 2))
+        fb.label(done_)
+        b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(x), fb.dyn(v))
+        fb.op('JAlways', offset=fin_)
+        fb.label(absent)
+        b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(x))
+        fb.label(fin_)
+    _throttle(fb, b, cx, 'vhegl', x, VH_LOG, end)
     row = [('f', fb.get(x, 'kind')), ('h', h), ('p%', pr), ('tx', fb.dyn(pay)), ('td', tt[0]), ('tn', fb.dyn(tn)),
            ('cn', fb.dyn(cn)), ('cm', fb.dyn(cm_)), ('c1', cd[0]), ('c2', cd[1]), ('c3', cd[2]), ('fin', f1),
            ('fin0', f0), ('sv', sv)]
