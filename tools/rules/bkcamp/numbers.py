@@ -101,7 +101,7 @@ def _emit_numbers(c):
     fb.op('JEq', a=ao, b=fac, offset='mcount')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ao), offset='ma')  # not a partner of ours
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ao, ld), offset='ma')
-    av = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(ao))
+    av = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(ao))
     fb.op('JNull', reg=av, offset='m_hum')
     ai = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=ai, src=av)
@@ -160,7 +160,7 @@ def _emit_numbers(c):
     bcmmb = _global_map(fb, b, cx, bks.M_POST_B)  # ... posted for this base (another campaign's M doesn't count)
     b.call('haxe.ds.ObjectMap.set', bcmmb, fb.dyn(fac), fb.dyn(be))
     if BC_M_NEAR:  # ... and the near M the same way (map `bcmn`; fresh / for-this-base by the M_POST_T / M_POST_B above)
-        bcmn = _global_map(fb, b, cx, 'bcmn')
+        bcmn = _global_map(fb, b, cx, bks.M_NEAR_POST)
         b.call('haxe.ds.ObjectMap.set', bcmn, fb.dyn(fac), fb.dyn(mn))
     gm, gmq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     gmn = fb.reg(cx.t('f64'))

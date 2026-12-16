@@ -3,6 +3,7 @@
 Loadouts are held at peace too. Unknown factions use the default loadout; missions
 added by other mods stay under vanilla control. Shared by buying and Supply Drop.
 """
+from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 
 
@@ -99,11 +100,7 @@ def ops_scores(fb, b, cx, res, fac):
     # a plan member at level >= 2 buys a Supply Drop before anything (the campaign drop at the strike point: no
     # member held one at go time in 3 matches)
     sdl = _uid('sdl')
-    sdlv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
-    fb.op('JNull', reg=sdlv, offset=sdl)
-    sdli = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=sdli, src=sdlv)
-    fb.op('JSLt', a=sdli, b=b.const('i32', 2), offset=sdl)
+    bks.plan_level_below(fb, b, cx, fac, 2, sdl)
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('MSupplyDrop')), offset=sdl)
     b.call('haxe.ds.StringMap.set', res, fb.string('MSupplyDrop'), fb.dyn(b.const('f64', OPS_W + 2 * OPS_W_STEP)))
     fb.label(sdl)

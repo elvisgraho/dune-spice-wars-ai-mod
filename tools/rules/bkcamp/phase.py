@@ -24,8 +24,6 @@ BC_GO_MAX = 300      # s: a try lasts at most this, then regroup (300: a Raze de
 BC_GO_CAP = 600      # s: a go held by its live Raze ends after this anyway ...
 BC_GO_CAP_DMG = 1200 # ... this long once the base is below BC_DMG_HP of its life (keep pressing)
 BC_DMG_HP = 0.97
-BC_NORAZE_T = 300    # s: a go with no Raze launched by then ends in regroup (route around the desert, refill under
-                     # the campaign Supply Drop at the approach ring, then strike)
 BC_STALE = 30       # s: a campaign no member ran this long starts over in attrition
 BC_KS_KIT_WAIT = 600  # kit strike (BC_KIT_STRIKE): a go waits for Defense Breaches held by a member this long into the muster
 BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs every BC_T)
@@ -212,7 +210,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT))
     fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL))
     fb.op('Mov', dst=kout, src=_ratio(fb, b, BC_POT_OUT))
-    uev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bke'), fb.dyn(ld))
+    uev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_ETA), fb.dyn(ld))
     fb.op('JNull', reg=uev, offset='urg_d')
     uq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=uq, src=uev)
@@ -239,16 +237,25 @@ def _emit_phase(c):
         _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kittimeout'), ('tgt', be), ('el', el),
                                               ('M', mm_), ('D', dd), ('sab', ksab)])
         fb.label(ok_)
-    fb.op('JSLte', a=dd, b=zero, offset='p_none')  # no defense reading (forecast failed): every bar would be 0
+    if not BC_TIMED_EXITS_NO_D:
+        fb.op('JSLte', a=dd, b=zero, offset='p_none')  # no defense reading (forecast failed): every bar would be 0
     for n_ in range(4):
         fb.op('JEq', a=ph, b=b.const('i32', n_), offset=f'p{n_}')
     fb.op('JAlways', offset='p_none')
     fb.label('p0')  # attrition -> muster
+    if BC_TIMED_EXITS_NO_D:
+        fb.op('JSLte', a=dd, b=zero, offset='p_none')  # the bars need a defense reading: every one would be 0
     fb.op('Mul', dst=thr, a=dd, b=kpot)
     fb.op('JSLt', a=pp, b=thr, offset='p_none')
     fb.op('Mov', dst=nph, src=b.const('i32', 1))
     fb.op('JAlways', offset='p_cond')
     fb.label('p1')  # muster -> go / attrition
+    if BC_TIMED_EXITS_NO_D:
+        # no defense reading: no bar can be read, the time exit still runs (back to attrition after BC_MUSTER_MAX s)
+        fb.op('JSGt', a=dd, b=zero, offset='p1d')
+        fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p_none')
+        fb.op('JAlways', offset='p1c')
+        fb.label('p1d')
     fb.op('Mul', dst=thr, a=dd, b=kkill)
     fb.op('JSLt', a=mm_, b=thr, offset='p1b')
     if BC_KIT_STRIKE:
@@ -271,13 +278,17 @@ def _emit_phase(c):
     atq = _age(fb, b, cx, _global_map(fb, b, cx, bks.LEFT_ATT), be, t, 'p1o')
     fb.op('JSLt', a=atq, b=b.const('f64', BC_COMMIT), offset='p_none')
     fb.label('p1o')
+    if BC_TIMED_EXITS_NO_D:
+        fb.op('JSLte', a=dd, b=zero, offset='p1n')  # no reading: the potential bar is skipped (it would read 0)
     fb.op('Mul', dst=thr, a=dd, b=kout)
     fb.op('JSGte', a=pp, b=thr, offset='p_none')
+    if BC_TIMED_EXITS_NO_D:
+        fb.label('p1n')
     fb.op('Mov', dst=nph, src=b.const('i32', 0))
     fb.op('JAlways', offset='p_cond')
-    fb.label('p2')  # go -> regroup: the try's time is up, or too weak to go on, or nobody razed
+    fb.label('p2')  # go -> regroup: the try's time is up, or too weak to go on
     fb.op('Mov', dst=nph, src=b.const('i32', 3))
-    fb.op('JSLt', a=el, b=b.const('f64', BC_GO_MAX + shift), offset='p2t')
+    fb.op('JSLt', a=el, b=b.const('f64', BC_GO_MAX + shift), offset='p2k')
     gcap = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP + shift))
     # a damaged base (no regen: REVERSING 'Main-base Raze') keeps the go longer
@@ -285,65 +296,37 @@ def _emit_phase(c):
     fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP_DMG + shift))
     fb.label('gcap_d')
     fb.op('JSGte', a=el, b=gcap, offset='p_set')  # never longer than the cap
-    # time is up, unless this go's Raze still lives (map `bclo`, launched at >= the go time, units left): the go
-    # holds while it does, so the supporters keep fighting (user 2026-10-24: Fremen committed while the others
-    # mustered back: the go timed out at 240 s with Fremen's Raze on Arrakeen at 87%)
+    # time is up, unless a member's direct raze of this go (map `bcdr` faction -> last pass, launched at >= the go
+    # time) ran within BK_DR_LIVE s (match 42: 6-14 armies walking 740-960 from their land were called back by the
+    # regroup at 300 s)
     rgv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
     fb.op('JNull', reg=rgv, offset='p_set')
     rgq, rlq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=rgq, src=rgv)
-    rbcl, rbclo = _global_map(fb, b, cx, bks.LAUNCH), _global_map(fb, b, cx, bks.LAUNCH_ORDER)
+    rbcl = _global_map(fb, b, cx, bks.LAUNCH)
     rfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=rfs, offset='p_set')
     rk_ = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=rk_, src=b.const('i32', 0))
     b.loop_head('p2r')
-    fb.op('JSGte', a=rk_, b=b.field(rfs, 'length'), offset='p_set')  # no live Raze: regroup now
+    fb.op('JSGte', a=rk_, b=b.field(rfs, 'length'), offset='p_set')  # no live direct raze: regroup now
     rfx = b.call('hl.types.ArrayObj.getDyn', rfs, rk_)
     fb.op('Incr', dst=rk_)
     rbv = b.call('haxe.ds.ObjectMap.get', rbcl, rfx)
     fb.op('JNull', reg=rbv, offset='p2r')
     fb.op('SafeCast', dst=rlq, src=rbv)
     fb.op('JSLt', a=rlq, b=rgq, offset='p2r')
-    rov = b.call('haxe.ds.ObjectMap.get', rbclo, rfx)
-    fb.op('JNull', reg=rov, offset='p2dr')
-    rou = b.field(b.cast(rov, 'logic.ai.AIOrder'), 'units')
-    fb.op('JNull', reg=rou, offset='p2r')
-    fb.op('JSLte', a=b.field(rou, 'length'), b=b.const('i32', 0), offset='p2r')
-    fb.op('JAlways', offset='p2t')
-    # ... or its direct raze (no order: map `bcdr` faction -> last pass) ran within 15 s (match 42: 6-14 armies walking
-    # 740-960 from their land were called back by the regroup at 300 s)
-    fb.label('p2dr')
     rdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.RAZE_ACT), rfx)
     fb.op('JNull', reg=rdv, offset='p2r')
     fb.op('SafeCast', dst=rlq, src=rdv)
     fb.op('Sub', dst=rlq, a=t, b=rlq)
     fb.op('JSGt', a=rlq, b=b.const('f64', BK_DR_LIVE), offset='p2r')
-    fb.label('p2t')
-    # no Raze launched by any member BC_GO_WIN + 15 s into the go (no army passed the supply filter): the go ends
-    # (user 2026-10-24: Fremen moved forwards and backwards: with no Raze every member only fought / approached)
-    fb.op('JSLt', a=el, b=b.const('f64', BC_NORAZE_T + shift), offset='p2k')
-    pgv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
-    fb.op('JNull', reg=pgv, offset='p2k')
-    pgq, plq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=pgq, src=pgv)
-    pbcl = _global_map(fb, b, cx, bks.LAUNCH)
-    pfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=pfs, offset='p2k')
-    pk_ = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=pk_, src=b.const('i32', 0))
-    b.loop_head('p2l')
-    fb.op('JSGte', a=pk_, b=b.field(pfs, 'length'), offset='p_set')  # nobody launched: regroup now
-    pfx = b.call('hl.types.ArrayObj.getDyn', pfs, pk_)
-    fb.op('Incr', dst=pk_)
-    pbv = b.call('haxe.ds.ObjectMap.get', pbcl, pfx)
-    fb.op('JNull', reg=pbv, offset='p2l')
-    fb.op('SafeCast', dst=plq, src=pbv)
-    fb.op('JSLt', a=plq, b=pgq, offset='p2l')
     fb.label('p2k')
     fb.op('Mov', dst=nph, src=ph)
     if BC_KIT_STRIKE:
         _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph)
+    if BC_TIMED_EXITS_NO_D:
+        fb.op('JSLte', a=dd, b=zero, offset='p_none')  # the keep bar needs a defense reading (it would read 0)
     fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_KEEP))
     gk = gm  # the strongest member's M (above)
     if BC_M_NEAR:  # ... its near M once BC_M_GRACE s into the go (the wave is still walking in before that)
@@ -395,8 +378,7 @@ def _emit_phase(c):
     fb.label('p_at')
     fb.op('JNotEq', a=nph, b=b.const('i32', 2), offset='p_log')
     b.call('haxe.ds.ObjectMap.set', bcgo, fb.dyn(be), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.clear', _global_map(fb, b, cx, bks.CUT))  # a new go: cuts start over
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))  # ... and the strike
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))  # a new go: the strike starts over
     if BC_KIT_STRIKE:  # ... the ring, the wave count's peak, the strike life and the trade timer
         for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD):
             b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
@@ -406,4 +388,4 @@ def _emit_phase(c):
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('Mov', dst=ph, src=nph)
     # this member's part
-    _give(c, bcgo=bcgo, n_=n_, ph=ph)
+    _give(c, bcgo=bcgo, ph=ph)

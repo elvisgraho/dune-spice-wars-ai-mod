@@ -19,7 +19,7 @@ BC_STAGE_MIN = 90    # staging structure: ours, at least this far from the leade
                      # a foothold at 150-250 counts) ...
 BC_STAGE_MAX = 4000  # ... at most this far (the whole map: user 2026-10-25, match 59: Harkonnen had none within 1000 of
                      # Arrakeen, never mustered and its armies never counted in M; the campaign held off all match)
-BC_TRACE = ('act', 'go', 'go_new', 'gad', 'lead_d', 'go_raze', 'go_ef', 'gap', 'gzd', 'go_nr', 'go_r', 'go_dr',
+BC_TRACE = ('act', 'go', 'go_new', 'gad', 'go_raze', 'go_ef', 'gap', 'gzd', 'go_nr', 'go_r', 'go_dr',
             'drd', 'mu_st')  # `bcpass`: the last of these a pass reached
 BC_PASS_T = 10       # s: one `bcpass` row per faction this often
 
@@ -40,16 +40,14 @@ def build_bk_campaign(cx, helpers, pw, free):
       2 -> 3 regroup at M < BC_KEEP x D or after BC_GO_MAX s (one try); 3 -> 1 after BC_REGROUP s. A change needs its condition for BC_HOLD s;
     - this member's part (no movement code of its own, 7c): muster / regroup: each free army (aimod_free) farther than
       BC_STAGE_AT from our staging structure (ours, nearest B, BC_STAGE_MIN..BC_STAGE_MAX from it) gets a Patrol order
-      there, at most every BC_MOVE_T s; every free army is claimed P_RALLY each pass (on its way or there); go: once per go time, within BC_GO_WIN, a Military ArmySiege
-      Raze order on B (prio BC_PRIO) with our armies within BC_MUSTER_R of B by the lead only (the member with the most
-      power near B: a structure holds one besieging faction), every other member an ArmyFight on L's armies it sees
-      within BC_MUSTER_R of B (map `bcfo` order -> B: no hunt leash / home / drift abort), again whenever its last one
-      ended, all go long; while it sees none, all go
-      long, its free armies (claimed P_RALLY) march to BC_APPROACH from B on their side (log act approach) (map `bcl` faction -> the go
-      it launched; tasks.py marks the siege: doctrine Siege mode). The fight is the existing rules' (retreat, drain,
-      forecast).
-    Logs `bcamp` act phase (from, to, D, M, P, hp) on a change; act muster (n sent, s staging) per 30 s; act go (n,
-    ok). Fails safe: in a trap.
+      there, at most every BC_MOVE_T s; every free army is claimed P_RALLY each pass (on its way or there); go: no
+      orders. Every member's free armies (claimed P_RALLY) march to the strike point (our land's edge on the line from
+      the staging structure to B, never nearer B than BC_APPROACH; log act approach) and, once the gathered force
+      commits the strike (map `bcsk`: the members' present power >= BC_RING_K x D, or >= BC_RING_M x M, or
+      BC_GATHER_MAX s into the go), raze B directly (bkcamp/raze.py: ArmySiege on B, then the occupation Raze; map `bcl`
+      faction -> the time it direct-razed; tasks.py marks the siege: doctrine Siege mode).
+    Logs `bcamp` act phase (from, to, D, M, P, hp) on a change; act muster (n sent, s staging) per 30 s; act strike /
+    direct / raze. Fails safe: in a trap.
     Emitted as one function by the section emitters below the prologue, in order: _emit_numbers, _emit_phase,
     _emit_member, _emit_muster, _emit_go, _emit_raze. They share the context `c` (this function's locals): each takes
     the names it reads from earlier sections (`_take`) and hands on the ones later sections read (`_give`)."""
@@ -78,7 +76,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('Mov', dst=t, src=b.field(st, 'time'))
     _tick(fb, b, cx, t, BC_T, 'end')
     fb.op('Mov', dst=tfac, src=fac)  # a real pass: traced
-    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
     fb.op('JNull', reg=lv, offset='end')
     li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=li, src=lv)

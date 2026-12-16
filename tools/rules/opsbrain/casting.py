@@ -214,7 +214,7 @@ def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end):
     """Base-kill ops: loop the armies and fall through with (army, distance) of one at war with leader `bkl`, within
     BC_BREACH_R of its base `blbe`, of its owner's current go's wave (`bcdpa` >= `bcgt`, an army idling near B does not
     time the cast) and with the owner's plan level >= 1. Jumps to `miss` when none, `end` when state has no armies."""
-    bkv0 = _global_map(fb, b, cx, 'bkv')
+    bkv0 = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     bsa = b.field(state, 'armies')
     fb.op('JNull', reg=bsa, offset=end)
     bak = fb.reg(cx.t('i32'))
@@ -263,7 +263,7 @@ def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
     fb.op('SafeCast', dst=ct, src=sv)
     fb.op('Sub', dst=ct, a=t, b=ct)
     fb.op('JSGt', a=ct, b=b.const('f64', BK_LIVE_T), offset='kg_end')
-    bcgs = _global_map(fb, b, cx, 'bcgs')
+    bcgs = _global_map(fb, b, cx, bks.GEAR_SAB_CAST)
     cv = b.call('haxe.ds.ObjectMap.get', bcgs, fb.dyn(kbe))
     fb.op('JNull', reg=cv, offset='kg_go')
     fb.op('SafeCast', dst=ct, src=cv)
@@ -559,7 +559,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     b.call('haxe.ds.ObjectMap.set', bkpk, fb.dyn(bkl), fb.dyn(bcur))
     b.call('haxe.ds.ObjectMap.set', bkpkt, fb.dyn(bkl), fb.dyn(t))
     fb.label('bk_pk_ok')
-    bcab = _global_map(fb, b, cx, 'bcab')
+    bcab = _global_map(fb, b, cx, bks.BURDEN_CAST)
     mab = o_.held(lst, 'MAdministrativeBurden', 'bk_ph')
     fb.op('JSLt', a=bpk, b=b.const('f64', BK_AB_MIN), offset='bk_ph')
     bwq = fb.reg(cx.t('f64'))
@@ -578,7 +578,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     # (diagnostic 2026-10-25, match 72: Smugglers held Defense Breaches from ~1700 s with coalition armies 31-81 from
     # Arrakeen in a go, and nothing was cast or failed: `bkopx` (f, why) names the gate that stopped a holder, once per
     # 60 s: phase / stale / recent / trait / noarmy)
-    bcds = _global_map(fb, b, cx, 'bcds')
+    bcds = _global_map(fb, b, cx, bks.BREACH_CAST)
     mds = o_.held(lst, 'MDefenseSabotage', 'bk_end')
     bkowhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=bkowhy, src=fb.string('phase'))
@@ -688,8 +688,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     _move_to(fb, b, cx, x, vx, vy, fac)
     fb.op('JAlways', offset='x_a')
     fb.label('x_mv')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'slost'), fb.dyn(se), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'slostf'), fb.dyn(se), fb.dyn(fac))
+    _slost_set(fb, b, cx, fac, se, t)
     fb.op('Bool', dst=casted, value=True)
     fb.label('x_end')
     fb.end_try(g)
@@ -1143,7 +1142,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JAlways', offset='f_po')
     fb.label('f_jam')
     # cost: our own drop there (removed by the jam) while it runs
-    sdv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'sdz', fac), fb.dyn(z))  # our own drop
+    sdv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(z))  # our own drop
     fb.op('JNull', reg=sdv, offset='f_jc')
     fb.op('SafeCast', dst=q, src=sdv)
     fb.op('JSGt', a=q, b=t, offset='f_po')

@@ -8,8 +8,6 @@ from rules.bkcamp.go import BC_APPROACH, BC_KS_AT
 from rules.bkcamp.phase import BC_KEEP
 
 BC_COH_FAR = 1450    # one column: a walker farther than this from the base is no anchor (a straggler far behind)
-BC_RAZE_SHARE = 0.4  # a Raze needs this share of the member's campaign power ready
-BC_RAZE_T = 8        # s: one Raze launch per member this often at most
 BC_DR_SUP = 0.15     # ... unless below this supply share (starving; 0.3 dropped Fremen's walkers 550 out, before the
                      # drop at the attack could refill them, match 55)
 BC_WALK_SPD = 6      # units / s an army walks (match 52: 400 -> 176 in 40 s, 820 -> 534 in 45 s): staggered departure
@@ -42,9 +40,9 @@ BC_PACK_WORM_T = 40  # ... and no walker of ours waits out a worm (it holds the 
 def _emit_raze(c):
     """The direct raze: waves at the strike point, one column, the field-army / turret-village targets, the drop step-in,
     the siege of B, the go hold and the occupation Raze."""
-    (_route_move, add, apok, apx, apy, apz, at, b, bcl, bcmc, be, ctrl, cx, dd, fac, fb, garr, gminr, gt, helpers,
-     lb, ld, mm_, n, nbusy, ndd, nlow, ok, orders, pw, rarr, st, stg, t, zero,) = _take(c, '_route_move add apok apx apy apz at b bcl bcmc be ctrl cx dd fac fb garr gminr gt helpers lb ld mm_ '
-        'n nbusy ndd nlow ok orders pw rarr st stg t zero')
+    (_route_move, apok, apx, apy, apz, b, bcl, bcmc, be, cx, dd, fac, fb, garr, gt, helpers,
+     ld, mm_, n, orders, pw, st, stg, t, zero,) = _take(c, '_route_move apok apx apy apz b bcl bcmc be cx dd fac fb garr gt helpers ld mm_ '
+        'n orders pw st stg t zero')
     at_r = BC_KS_AT if BC_KIT_STRIKE else BC_AT_RING  # the ring radius (kit strike: the base ring)
     fb.label('go_dr')
     b.call('haxe.ds.ObjectMap.set', bcl, fb.dyn(fac), fb.dyn(t))
@@ -159,7 +157,8 @@ def _emit_raze(c):
     _age(fb, b, cx, bcmc, dpx_, t, 'drp', dst=dpq)
     fb.op('JSGt', a=dpq, b=b.const('f64', BC_CLAIM_KEEP), offset='drp')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', dpx_), b=_ratio(fb, b, LIFE_CRIT), offset='drp')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', dpx_), offset='drp')
+    if not BC_KIT_STRIKE:  # kit strike: a ringed army the defender is hunting is part of the wave (it left nobody to count, `direct` n=0 for 2500 g)
+        fb.op('JTrue', cond=b.call('ent.Entity.isFighting', dpx_), offset='drp')
     _refill_gate(fb, b, cx, dpx_, 'drp', 'drp_s', q=dpq)  # refilling: not waited for
     # only one that hasn't left with a wave of this go (map `bcdpa`), within BC_DR_AT too (the strike point may lie
     # inside): a second wave is measured against the armies still here
@@ -388,7 +387,6 @@ def _emit_raze(c):
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', fte, tve), b=b.const('f64', BC_GUARD_R), offset='tvg_d')
     fb.op('Null', dst=fte)
     fb.label('tvg_d')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.TURRET), fb.dyn(fac), fb.dyn(tve))
     tvr = fb.reg(cx.code.types[cx.fn('ent.comp.SiegeComponent.startOccupationAction').type.value].definition.ret.value)
     fb.op('Null', dst=tvr)
     tvsg2 = b.field(b.cast(fb.dyn(tve), 'ent.Structure'), 'siege')
@@ -475,7 +473,7 @@ def _emit_raze(c):
     bdz = fb.reg(cx.t('ent.Zone'))
     fb.op('Mov', dst=bdz, src=b.call('ent.Entity.get_zone', be))
     fb.op('JNull', reg=bdz, offset='bdz_d')
-    bdzv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'sdz', fac), fb.dyn(bdz))
+    bdzv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(bdz))
     fb.op('JNull', reg=bdzv, offset='bdz_x')
     bdzq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=bdzq, src=bdzv)
@@ -693,7 +691,7 @@ def _emit_raze(c):
     fb.op('JSLte', a=dfg, b=b.const('i32', 0), offset='dr_nh')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.RAZE_ACT), fb.dyn(fac), fb.dyn(t))  # holds the go
     # the doctrine's Siege mode (unit mix / gear for structures), as a Raze order would mark it (tasks._siege_mark)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'dsiege'), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SIEGE_MARK), fb.dyn(fac), fb.dyn(t))
     fb.label('dr_nh')
     # occupied by us with no occupation action yet: the Raze
     dsg = b.field(b.cast(fb.dyn(be), 'ent.Structure'), 'siege')
@@ -713,48 +711,3 @@ def _emit_raze(c):
                                           ('n', fb.dyn(n)), ('ns', fb.dyn(dns)), ('dmin', dmn),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='end')
-    fb.label('dr_no')
-    # a real Raze: the ready armies hold >= BC_RAZE_SHARE of this member's campaign power (match 34: Fremen launched
-    # 1-army Razes every second while 11 armies were still marching; each death raised the cut), and one launch per
-    # BC_RAZE_T at most
-    rzr, rzg, rzq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rzr, src=zero)
-    fb.op('Mov', dst=rzg, src=zero)
-    rzk = fb.reg(cx.t('i32'))
-    rza = _army_loop(fb, b, rarr, b.field(rarr, 'length'), rzk, 'rzr', 'rzrd')
-    fb.op('Call1', dst=rzq, fun=pw, arg0=rza)
-    fb.op('Add', dst=rzr, a=rzr, b=rzq)
-    fb.op('JAlways', offset='rzr')
-    fb.label('rzrd')
-    rzb = _army_loop(fb, b, garr, b.field(garr, 'length'), rzk, 'rzg', 'rzgd')
-    fb.op('Call1', dst=rzq, fun=pw, arg0=rzb)
-    fb.op('Add', dst=rzg, a=rzg, b=rzq)
-    fb.op('JAlways', offset='rzg')
-    fb.label('rzgd')
-    fb.op('Mul', dst=rzq, a=rzg, b=_ratio(fb, b, BC_RAZE_SHARE))
-    fb.op('JSLt', a=rzr, b=rzq, offset='gap')
-    _throttle(fb, b, cx, 'bcrz', fac, BC_RAZE_T, 'gap')
-    kind = fb.reg(cx.t('logic.ai.AIOrderType'))
-    fb.op('MakeEnum', dst=kind, construct=MILITARY, args=[])
-    gmm, gom = _new_array(fb, b, cx), _new_array(fb, b, cx)  # no missions (vanilla iterates these arrays)
-    gnul = []
-    for n_ in (9, 10):  # data, onComplete
-        r_ = fb.reg(at[n_])
-        fb.op('Null', dst=r_)
-        gnul.append(r_)
-    gres = fb.reg(cx.t('logic.ai.AIOrder'))
-    fb.op('CallN', dst=gres, fun=helpers.get('addOrder', add.findex.value),
-          args=[b.field(ctrl, 'aiOrders'), kind, b.const('i32', BC_PRIO), rarr, lb, fb.string('ArmySiege'),
-                fb.string('Raze'), gmm, gom] + gnul)
-    fb.op('Bool', dst=ok, value=False)
-    fb.op('JNull', reg=gres, offset='go_log')  # refused: no launch recorded, the next pass may try again
-    fb.op('Bool', dst=ok, value=True)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.MIN_SUP), fb.dyn(fac), fb.dyn(gminr))
-    b.call('haxe.ds.ObjectMap.set', bcl, fb.dyn(fac), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.LAUNCH_ORDER), fb.dyn(fac), fb.dyn(gres))
-    fb.label('go_log')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'go'), ('tgt', be),
-                                          ('n', b.field(rarr, 'length')), ('low', fb.dyn(nlow)), ('busy', fb.dyn(nbusy)),
-                                          ('dd', fb.dyn(ndd)), ('minr%', gminr), ('ok', ok), ('D', dd), ('M', mm_),
-                                          ('ax', apx), ('ay', apy)])
-    fb.op('JAlways', offset='gap')  # the lead's other armies approach too

@@ -2,6 +2,7 @@
 
 Emits into the casting pass's builder, using that pass's copied mission list.
 """
+from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 
 
@@ -40,11 +41,7 @@ def _bk_drop_slot(fb, b, cx, helpers, fac, mm, lst):
     newest held op (not a Supply Drop, base-kill op, Cell Search or Cease Fire): vanilla then buys the drop (scored
     first for a member, ops_scores). The members' slots were full of other ops and Supply Drop was never offered after
     the plan began (match 2026-10-24 23:3x: no campaign drop in 5 matches). Log `opcell` why bkdrop."""
-    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
-    fb.op('JNull', reg=lv, offset='bds_end')
-    lvi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=lvi, src=lv)
-    fb.op('JSLt', a=lvi, b=b.const('i32', 2), offset='bds_end')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'bds_end')
     sdid = fb.dyn(fb.string('MSupplyDrop'))
     gsm = cx.fn('logic.faction.MissionManager.getStartedMissions')
     snull = fb.reg(cx.code.types[gsm.type.value].definition.args[1].value)
@@ -88,6 +85,8 @@ def _bk_drop_slot(fb, b, cx, helpers, fac, mm, lst):
     fb.op('Bool', dst=wa, value=False)
     r = fb.reg(cx.code.types[cm.type.value].definition.ret.value)
     fb.op('Call4', dst=r, fun=cm.findex.value, arg0=mm, arg1=b.field(low, 'id'), arg2=tf, arg3=wa)
+    if OPS_CAST_SKIP_CANCELLED:
+        b.call('hl.types.ArrayObj.remove', lst, fb.dyn(low))  # cancelled (refunded): no trigger of this pass may cast it
     _log_ev(fb, b, cx, helpers, 'opcell', [('f', fb.get(fac, 'kind')), ('why', 'bkdrop'), ('drop', b.field(low, 'id'))])
     fb.label('bds_end')
 
@@ -136,5 +135,7 @@ def _cell_slot(fb, b, cx, helpers, fac, mm, lst):
     fb.op('Bool', dst=wa, value=False)
     r = fb.reg(cx.code.types[cm.type.value].definition.ret.value)
     fb.op('Call4', dst=r, fun=cm.findex.value, arg0=mm, arg1=b.field(low, 'id'), arg2=tf, arg3=wa)
+    if OPS_CAST_SKIP_CANCELLED:
+        b.call('hl.types.ArrayObj.remove', lst, fb.dyn(low))  # cancelled (refunded): no trigger of this pass may cast it
     _log_ev(fb, b, cx, helpers, 'opcell', [('f', fb.get(fac, 'kind')), ('drop', b.field(low, 'id'))])
     fb.label('cs_end')

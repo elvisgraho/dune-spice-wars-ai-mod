@@ -2,6 +2,7 @@
 
 OPS_RESTORE adds wanted operations omitted by vanilla's candidate filter.
 """
+from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 
@@ -54,7 +55,7 @@ def build_ops_buy(cx, helpers, new_ids):
     # base-kill ops (common.BK_OPS, user: the base attack uses ops its members prepare, never stacked): candidates
     # for a member at level >= 2 while no other plan member (level >= 1, not the leader) prepares or holds the same
     bkl = _bk_target(fb, b, cx, fac, 'bko_end')
-    bkv = _global_map(fb, b, cx, 'bkv')
+    bkv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     blv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(fac))
     fb.op('JNull', reg=blv, offset='bko_end')
     bli = fb.reg(cx.t('i32'))

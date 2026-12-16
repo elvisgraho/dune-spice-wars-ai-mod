@@ -56,7 +56,7 @@ def _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero):
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'd')
     # strike window
-    bcdam, bcdaw, bcdao = (_global_map(fb, b, cx, nm) for nm in ('bcdam', 'bcdaw', 'bcdao'))
+    bcdam, bcdaw, bcdao = (_global_map(fb, b, cx, nm) for nm in (bks.WIN_MEDIAN, bks.WIN_START, bks.WIN_OPEN))
     mv = b.call('haxe.ds.ObjectMap.get', bcdam, fb.dyn(fac))
     m = fb.reg(cx.t('f64'))
     fb.op('JNotNull', reg=mv, offset=u + 'm')
@@ -141,12 +141,12 @@ def _emit_member(c):
     # committed to the assault (plan level >= 2, map `bkv`) holds the doctrine's Siege mode (rules/doctrine.py: the
     # base-crack unit mix and gear, docs/strategy/DOCTRINE.md) from then on, not only from its first raze pass (the
     # mode needs CAND_T s as candidate first: at the go it came too late to re-recruit / re-gear)
-    sgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
+    sgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
     fb.op('JNull', reg=sgv, offset='sg_d')
     sgi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=sgi, src=sgv)
     fb.op('JSLt', a=sgi, b=b.const('i32', 2), offset='sg_d')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'dsiege'), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SIEGE_MARK), fb.dyn(fac), fb.dyn(t))
     fb.label('sg_d')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='end')

@@ -32,7 +32,6 @@ def parse_campaign_target(raw):
 
 def _emit_pin_name(fb, b, cx, fac, pinned):
     """String register: this faction's pinned village name (`campaignTarget`), null when it has none."""
-    fb.label('ffpn_s')
     pn = fb.reg(cx.t('String'))
     fb.op('Null', dst=pn)
     fkd = b.field(fac, 'kind')
@@ -66,7 +65,6 @@ def _emit_pinx(fb, b, cx, helpers, fac, ffv, ffpa, ffpk, ffpw, pxa, pxb):
 def _emit_pin_alive(fb, b, cx, st, fac, pn, alive):
     """`alive` (bool register) = the pinned village exists and isn't ours yet. It decides whether the pin overrides the
     foothold gates; the candidate scan below still holds the village to the usual eligibility checks."""
-    fb.label('ffpa_s')
     fb.op('Bool', dst=alive, value=False)
     fb.op('JNull', reg=pn, offset='ffpa_d')
     pvl = b.field(st, 'villages')
@@ -517,7 +515,7 @@ def _emit_muster(c):
         muix = fb.reg(cx.t('i32'))
         fb.op('EnumIndex', dst=muix, value=b.field(muo, 'type'))
         fb.op('JNotEq', a=muix, b=b.const('i32', RESUPPLY), offset='mu_nrs')
-        murs = _global_map(fb, b, cx, 'murs')  # army -> its last `stay` refill log (one per 30 s)
+        murs = _global_map(fb, b, cx, bks.STAY_LOG)  # army -> its last `stay` refill log (one per 30 s)
         mura = _age(fb, b, cx, murs, x, t, 'mu_rsl')
         fb.op('JSLt', a=mura, b=b.const('f64', 30), offset='mu')
         fb.label('mu_rsl')
@@ -616,6 +614,11 @@ def _emit_muster(c):
     fb.op('JAlways', offset='mu')
     if MU_DEAD_STAGE:
         fb.label('mu_mv')
+        # one `mudead` row (f, s = the dead staging structure, a = the army walked there) per structure per 30 s
+        mdl = _uid('mdl')
+        _throttle(fb, b, cx, 'mudead', stg, 30, mdl)
+        _log_ev(fb, b, cx, helpers, 'mudead', [('f', fb.get(fac, 'kind')), ('s', stg), ('a', x)])
+        fb.label(mdl)
         _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
         fb.op('Incr', dst=n)
         fb.op('JAlways', offset='mu')
@@ -626,4 +629,4 @@ def _emit_muster(c):
                                           ('n', fb.dyn(n)), ('ph', fb.dyn(ph))])
     fb.op('JAlways', offset='end')
     # go: once per go time, our armies near the base launch the assault together
-    _give(c, gpq=gpq, gpx=gpx, gpy=gpy, n_=n_, r_=r_)
+    _give(c, gpq=gpq, gpx=gpx, gpy=gpy)

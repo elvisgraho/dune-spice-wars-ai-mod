@@ -3,6 +3,7 @@
 Category ranks preserve free slots, the opening Authority preference and vanilla
 scores for categories outside the faction's table.
 """
+from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 
 
@@ -70,7 +71,7 @@ def build_agent_steer(cx, helpers, new_ids):
     bkwhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=bkwhy, src=fb.string('noslot'))
     bkl = _bk_target(fb, b, cx, 1, 'bkl_d')
-    bkv = _global_map(fb, b, cx, 'bkv')
+    bkv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     blv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(1))
     fb.op('JNull', reg=blv, offset='bkl_d')
     bli = fb.reg(cx.t('i32'))
