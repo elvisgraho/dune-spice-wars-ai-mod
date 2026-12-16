@@ -80,6 +80,7 @@ def pristine():
     return _SHARED[key]
 
 WORMTEST_CONFIG = {'every': 40, 'max': 3, 'orders': ['Regroup', 'Engage', 'Resupply']}
+OPTEST_CONFIG = {'every': 30, 'max': 2, 'op': 'TToxicVapors'}  # the worm build also emits rules/optest.py
 
 
 class Probe:
@@ -89,10 +90,12 @@ class Probe:
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold',
                         'build_retreat', 'build_ops', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
                         'build_striking', 'build_empty_resupply', 'build_goals', 'build_goal_weight',
-                        'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup'})
+                        'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup', 'build_opzone',
+                        'build_op_test'})
 
-    def __init__(self, wormtest=None, wanted=WANTED):
-        """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py. wanted: the builders
+    def __init__(self, wormtest=None, wanted=WANTED, optest=None):
+        """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /
+        rules/optest.py. wanted: the builders
         whose locals `frames` keeps."""
         self.frames = {}
         FB.TRACK_SRC = True  # the baseline of tools/bcheck.py keys on each op's rule source line
@@ -100,7 +103,7 @@ class Probe:
         self.n0 = len(self.code.functions)  # the appended functions are code.functions[n0:n1]
         before = bcheck.call_targets(self.code)
         with _capture(wanted, self.frames):
-            boot._ai_log(self.code, wormtest)
+            boot._ai_log(self.code, wormtest, None, optest)
         bcheck.mark_wrapped(self.code, before, self.n0)  # tools/bcheck.py untrapped: calls of wrapped originals
         self.n1 = len(self.code.functions)
         self.built = dict(FB.BUILT)  # findex -> emitter source and labels as of this build (a later build rewrites it)
@@ -139,7 +142,7 @@ class Probe:
     def worm(cls):
         """The default build with the worm test lever (a scenario `wormTest` config, rules/wormtest.py) configured: the
         only other build. Once per process and boot file."""
-        return cls._cached('worm', wormtest=WORMTEST_CONFIG)
+        return cls._cached('worm', wormtest=WORMTEST_CONFIG, optest=OPTEST_CONFIG)
 
     def setup(self, section, **values):
         self.frame = self.frames[section]

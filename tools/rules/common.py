@@ -677,16 +677,65 @@ def _fc_sides(fb, b, cx, fac, ours, theirs, missing):
     fb.op('SafeCast', dst=theirs, src=vt)
 
 
+EMERG_UNTIL = 'emu'  # army -> game time its emergency owner holds it until (the one record; readers: _emerg_held)
+EMERG_BY = 'emb'     # army -> who holds it (EMERG_ROT / EMERG_OPZ)
+EMERG_ROT, EMERG_OPZ = 1, 2
+EMERG_P = 1000  # the priority an emergency hold reads as in `_claimed` (above every ask, P_MAINBASE 100 included)  # rules/rotate.py base-kill rotation, rules/opzone.py operation-zone exit
+
+
+def _emerg_set(fb, b, cx, army, owner, span):
+    """An emergency owner takes `army` for `span` s (f64 register; `owner` an EMERG_* int): the army's other commanders
+    (vanilla micro, _skip_striking rules, strike's march, every claim / pick) leave it alone until then or `_emerg_clear`.
+    One record for every owner: a hold written again replaces the earlier one."""
+    until = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=until, a=b.field(_state(fb, b, cx), 'time'), b=span)
+    ov = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ov, src=b.const('f64', owner))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, EMERG_UNTIL), fb.dyn(army), fb.dyn(until))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, EMERG_BY), fb.dyn(army), fb.dyn(ov))
+
+
+def _emerg_clear(fb, b, cx, army):
+    """The emergency owner lets `army` go."""
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, EMERG_UNTIL), fb.dyn(army))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, EMERG_BY), fb.dyn(army))
+
+
+def _emerg_held(fb, b, cx, army, ok, end, not_owner=None):
+    """The one reader of the emergency record: set bool `ok` and fall through when `army` is held by an emergency owner
+    (now before its hold's end); jump to `end` otherwise. not_owner (an EMERG_* int): a hold of that owner doesn't count
+    (the owner asking about its own army)."""
+    u = _uid('emh')
+    uv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, EMERG_UNTIL), fb.dyn(army))
+    fb.op('JNull', reg=uv, offset=end)
+    q = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=uv)
+    fb.op('JSGte', a=b.field(_state(fb, b, cx), 'time'), b=q, offset=end)
+    if not_owner is not None:
+        bv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, EMERG_BY), fb.dyn(army))
+        fb.op('JNull', reg=bv, offset=u)
+        fb.op('SafeCast', dst=q, src=bv)
+        fb.op('JEq', a=q, b=b.const('f64', not_owner), offset=end)
+        fb.label(u)
+    fb.op('Bool', dst=ok, value=True)
+
+
 def _claimed(fb, b, cx, a, prio, t, held, free):
-    """Jump to `held` if army a holds a live claim above register prio at time t, or an equal one owned by a mission
-    (map bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
+    """Jump to `held` if army a is held by an emergency owner (_emerg_held), holds a live claim above register prio at time t,
+    or an equal one owned by a mission (map bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
     from rules import bkstate as bks  # bkstate imports this module
     u = _uid('cl')
+    cp, ct = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=cp, src=b.const('f64', EMERG_P))  # an emergency owner's hold outranks every claim and ask
+    eh = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=eh, value=False)
+    _emerg_held(fb, b, cx, a, eh, u + 'ne')
+    fb.op('JAlways', offset=held)
+    fb.label(u + 'ne')
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
     fb.op('JNull', reg=pv, offset=free)
     tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkt'), fb.dyn(a))
     fb.op('JNull', reg=tv, offset=free)
-    cp, ct = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=cp, src=pv)
     fb.op('SafeCast', dst=ct, src=tv)
     fb.op('Sub', dst=ct, a=t, b=ct)

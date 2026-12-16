@@ -18,6 +18,7 @@ ai-mod\mod.cmd launch          # or start normally
 
 `ai-mod\mod.cmd match [minutes]` (default 17; `tools/match.ps1`): launches through Steam (or uses the running game), waits 30 s for the menu, then O → 45 s load → P → Tab → F10 (x4), runs the given real minutes, closes the game normally (`CloseMainWindow`, killed after 30 s; prefs.sav is rewritten on exit). At x4, 17 min real ≈ 60-70 min game time. Exit 2 = the game vanished mid-run (crash). Run it in the background and read `mod log` afterwards.
 - Keys (default since 2026-12-16): `WM_KEYDOWN`/`WM_KEYUP` posted to the game window's own handle (`PostMessage`, F10 as the SYS pair), no foreground change, no `keybd_event`, no mouse. `mod match N --fg` (`match.ps1 -InputMode fg`) is the old path below. If `game.log` is not being written 40 s after P/Tab/F10, the script says so and presses P/Tab/F10 again the old way. `-ProcId`/`-GameDir` pick an instance and its folder.
+- Driver checks (2026-12-16; the 19:50 match ran 20 min on a frozen game): `match.ps1` waits for game time `g > 0` in `game.log` before P (a P pressed while the match still loaded was lost: Harkonnen stayed human, and the game froze at g 600.18 = the first council vote, which waited for the human seat; no other seat logged a `set_isAI` true row either). P is then confirmed: every seat of the `Player.__constructor__` rows needs a `Faction.set_isAI ... a1 : true` row with another src (`<none>`); up to 3 presses, then `FAIL` and exit 3. The late boost is judged by the delta of the maximum `bthreat` hegemony over the maximum before the L press (>= 90% of the scenario's `resAll Hegemony` sum, read from `work/state.json` + `testbed/scenarios/<name>.json`), not by a fixed total. Game time `g` not advancing for 75 s ends the match (exit 4) with the last council `placeVotes` rows saying which seat did not vote. Exit 3 = never started / P never took, 4 = frozen, 2 = crash.
 - Old path: `keybd_event` with scan codes after an Alt tap + `SetForegroundWindow` on the game window, per key. Computer-use tools don't work for this: each screenshot / key call left the desktop in front and minimized the fullscreen game, so keys landed nowhere. No screen capture is needed; `mod log` (HEALTH, game time, AI OFF windows) is the check.
 
 `ai-mod\mod.cmd testbed off` restores vanilla (boot files from `backup/`, pack removed, prefs macros restored).
@@ -69,6 +70,7 @@ will not start, that is the finding.
 | `lardah` | Lardah capture and worm recovery on map seed 5705907, with `campaignTarget` pinning Harkonnen's foothold capture to Lardah. Use `mod check-lardah` |
 | `raze` | Short campaign test; boost after 1 real minute, larger armies and forced wars against the boosted leader. Use `mod match 20` to cover multiple attack windows; not an economy/expansion test |
 | `wormtest` | Lardah's setup plus `wormTest`: sandworms spawned beside AI armies on purpose. Use `mod check-worm` (see below) |
+| `opzone` | `fast` (speed 8, no 3D render) plus `opTest`: a Toxic Vapors zone trait forced onto zones holding AI armies. Use `mod check-opzone` (see "Operation zone row") |
 
 Starting Hegemony resources are ignored by the game, so L grants the boost through `resAll` and `res`.
 `res` targets the faction currently in view (`game.me`), which follows Tab; do not assume a fixed leader.
@@ -383,6 +385,36 @@ Separate unmatched or unfinished orders. Report attempts, successes per game hou
 ended orders, retained territory and losses. Compare predicted power with participants at first contact.
 A quiet log cannot establish whether a candidate passed.
 
+## Operation zone row (`opz`, always on)
+
+`AIMOD {e : opz, f, a, op, left, hp, rpm, eta, gain, ex, d, zx, zy, ch}`, written by `rules/opzone.py` (tick chain after leash,
+every `OPZ_T` 2 s per faction). An army of ours under Toxic Vapors (`TToxicVapors_Armies` on it) or in a zone with
+`OrbitalStrike`. `op` the zone trait, `left` seconds until the zone application ends (`getAppEndTime` - now; `OPZ_OP_T` 90 when
+none), `hp` life %, `rpm` life % lost per minute used (data rate or the larger observed one), `eta` seconds until its capture
+completes (-1 not occupying, -2 no progress sample yet, 1048576 frozen), `gain` life % saved by walking out against staying,
+`ex` the walk out in s, `d` its length, `zx` / `zy` the zone centre. `ch`: `go` (left its order and Moved to the nearest
+operation-free neighbour zone's centre), `fail` (the Move was refused), `stay` (the gain is under `OPZ_GAIN` 10%), `siege` (the
+capture completes first), `wait` (first sample of an occupying army), `nodest`, or an owner that keeps the army: `rot`, `worm`,
+`strike`, `camp`. `go` / `fail` always log, the rest once per army per 6 s. Live check: a Harkonnen (vanilla or human) Toxic
+Vapors or a Corrino Orbital Strike on a zone holding armies of an AI faction; the `go` rows' `hp` against the same army's later
+rows (`hp` after the walk), `left` against the cast time + 90 s, `rpm` against the data rate (`OPZ_ORB_RATE` is a guess).
+
+### Forcing a cast (`opTest`, scenario `opzone`)
+
+Natural matches rarely put a vapors zone on an AI army. `"opTest": {"every": s, "max": n, "op": "TToxicVapors"}` builds
+`aimod_optest` (`tools/rules/optest.py`; the key reaches the boot build like `wormTest`: `patch_boots` records it as `opTest`, so
+switching scenarios re-patches; without it nothing is emitted). Every 1 s per faction, at most once per `every` game s over all
+factions and `max` times per match: the first army (not a harvester) standing in a zone that does not carry the trait gets it applied
+exactly like the ability (`TraitsManager.apply` on the zone, `Ability(ToxicVapors)` source, temporary `OPZ_OP_T` 90 s, no caster
+faction; REVERSING "Zone trait applications"). Only `TToxicVapors` is offered. Row `AIMOD {e : optest, f, a, zx, zy, op, ok}`: `ok` 1 =
+the engine returned an Application, 0 = it refused. A mechanical-only army takes no `TToxicVapors_Armies`, so its cast gets no `opz`
+row (the report then says INCONCLUSIVE; run again).
+
+`mod check-opzone` runs `testbed on opzone`, a 10-minute match and the strict log checks, then lists each cast with the first `opz`
+row of the same army within 30 game s (`ch`, `left`, `hp`, `gain`, `ex`) and the go / stay counts of all `opz` rows. Exit 0 when every
+cast was applied and decided on, 3 otherwise. Check by hand: `left` ~ 90 on the first row (confirms the seconds unit), `hp` of the
+`go` army after the walk, `stay` rows only when `gain` is under `OPZ_GAIN`.
+
 ## Base-kill rotation row (`rot`, rotation always on)
 
 `AIMOD {e : rot, f, act, a, hp, hp0, d, age, why, ph, k}`, written by `rules/rotate.py` from the fight retreat wrapper and
@@ -462,7 +494,7 @@ From `ai-mod/`, using the project Python, replace `NAME` with a fresh matrix nam
   to anyone, `lost to an enemy` only to another faction. Gained matches the Annex `Success` count for Fremen, Harkonnen and Smugglers; Atreides gained 16 against 13 Annex / Liberate `Success` (3 villages have no `end` row for it; cause not traced).
 - Economy. `soln`, the net Solari the game reports per game day (30 game s: consecutive `snap` stock deltas are about one `soln`), mean from 5 min,
   mean of the last 6 days, least-squares slope per game hour, values at the checkpoints; structures (all buildings) and army cap `cp`.
-- Casualties. `odead` counts removals as dead on orders. Off-order deaths can be missing. Changes
+- Casualties. `odead` counts removals as dead on orders. Off-order deaths can be missing. `odead` fields: `f`, `a` (army, with position), `tgt`, `hp` (0 = dead), `ph`, `n` (armies in the order), `oid` (the order), `kl` (killer: first opponent in the victim's `combatInfos`, entity with kind / owner / position; null when none left), `ci` (opponents listed), `db` (distance to the owner's nearest active main base, 1073741824 = none). Changes
   in order use or direct commands can change coverage differently between arms. Compare observed
   losses, end strength and worm deaths separately. Do not equate absence from a wave with death.
 - Objectives. Compare siege launches, ends, cancellations, successes and open orders. Completion is

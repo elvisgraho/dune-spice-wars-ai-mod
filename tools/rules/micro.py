@@ -9,7 +9,6 @@ to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not eve
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
-from rules.rotate import held as rot_held
 from rules.worm import worm_dest_open, worm_free_log
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
@@ -321,7 +320,7 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False, name=''):
     2 x STRIKE_T, as aimod_striking; rules/strike.py): strike's ArmyFight and this Move alternated every ~0.5 s; and
     while the base-kill campaign owns the army (common._campaign_owned: a ring / raze army is not repositioned by
     vanilla micro until its go ends).
-    Every site: also while the base-kill rotation owns the army (rotate.held: phase under 2, under ROT_CAP s): no
+    Every site: also while an emergency owner holds the army (common `_emerg_held`: the base-kill rotation, the operation-zone exit): no
     ArmyFight / ArmySiege / Move from micro until the rotation releases it. Logs `rot` act `hold` (k = the site) per
     army per 10 s. A worm flee is not a micro command (worm.py sends its own Move) and is not held by this."""
     da = cx.fn('ent.Entity.doAction')
@@ -346,7 +345,7 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False, name=''):
     fb.label('wnd')
     ro = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ro, value=False)
-    rot_held(fb, b, cx, 0, ro, 'ro_no')
+    _emerg_held(fb, b, cx, 0, ro, 'ro_no')
     _throttle(fb, b, cx, 'rothold', 0, 10, 'held')
     _log_ev(fb, b, cx, helpers, 'rot', [('f', fb.get(b.call('ent.Entity.get_owner', 0), 'kind')), ('act', 'hold'),
                                         ('a', 0), ('k', name)])

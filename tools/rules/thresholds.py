@@ -126,6 +126,7 @@ CONTEST_HOME_W = 0.25  # ... + this for a contest within DEF_NEAR_R of our main 
 HOME_RING_R = 250  # a neutral village this close to our active main base, besieged by an at-war faction, is defended
                    # like our own (aimod_defend: posture, contest from GATHER_R, our walking Annexes released)
 RENEGADE_R = 150   # aimod_defend: a Renegade_Drop raid army this close to a raider-besieged village = a Takeover
+NEUTRAL_AT = 60    # aimod_neutral: a raider not targeting us counts only this close to p (it never auto-engages us, REVERSING)
 DEF_HOPE_IN = 1.0  # aimod_defend: skip a defense whose battle forecast side (defend, DEF_FC_T; = the dgate measure) is
 DEF_HOPE_OUT = 1.2 # ... below this x their side there; it counts again at this (hysteresis)
 DEF_HOPE_COMMIT = 0.7  # ... and within RALLY_COOL of a rally commit (map `rlyc`), below this only: the commit decided
@@ -789,6 +790,19 @@ GOAL_STALE_MAX = 120   # game s: how old a view an edit may act on (about 40 rea
 
 # ---- kit strike: base-kill follow-ups from match 20261216-152618 (docs/AI-POLICY.md base-kill campaign, "Kit strike: ring share / phase Da / feed")
 
+
+
+# ---- operation zones (rules/opzone.py, AI-POLICY "Operation zones"): armies leave a zone under Toxic Vapors / Orbital Strike
+OPZ_T = 2             # s between passes per faction (the loss-rate sample window)
+OPZ_OP_T = 90         # s: an operation's length (3 days) when the zone's trait application has no end time
+OPZ_VAPOR_RATE = 0.01  # life share / s lost under Toxic Vapors (TToxicVapors_Armies: -0.3 / day, 1 day = 30 s, no regeneration)
+OPZ_ORB_RATE = 0.01   # life share / s floor under Orbital Strike (UNVERIFIED guess: 1 missile / 2-6 s, power 40, radius 7); the observed loss wins when larger
+OPZ_GAIN = 0.1        # life share: leave only when staying costs this much more than the walk out
+OPZ_END_LIFE = 0.2    # life share an occupying army must still hold when its capture completes, else it leaves
+OPZ_LOG_T = 6         # s: one `opz` row per army for a stay / skip decision (a leave always logs)
+OPZ_NEAR_T = 3        # x OPZ_T: a loss / progress sample older than this is not a rate
+OPZ_HOLD_T = 20       # s: an exit holds the army against every other commander this long at most (the walk out)
+OPZ_RESEND_T = 6      # s: an army this rule moved is not decided again (the Move is on its way)
 
 
 # ---- mixed play (rules/vgate.py)

@@ -14,7 +14,9 @@ level 1 a detour farther; none, or already within ROT_HOME_R of it: no rotation)
 army -> out time, `rotp` army -> phase (0 walking out, 1 seen alive beyond ROT_SAFE_D, 2 released), `rotv` army -> life
 at exit, and `rotl` faction -> the armies it tracks (the scan walks this list: a dead army still shows up in it).
 
-Owner: while the phase is under 2 and ROT_CAP s have not passed, the rotation is the army's only commander. Every micro
+Owner: while the phase is under 2 and ROT_CAP s have not passed, the rotation is the army's only commander: it writes the
+shared emergency hold (common `_emerg_set` at the exit, `_emerg_clear` at release; one record for every emergency owner, read by
+`_emerg_held`). Every micro
 site of unitMicroManagement (Attack = ArmyFight / ArmySiege, Reposition, Flee; micro.py `_our_hold`, `rot_held`) skips its
 command, and `aimod_striking` (heal strike.py build_striking) reads true so the direct raze, vanilla's march, the
 strike and our gather / stage / desert-step / spos moves leave it alone. Before this the micro sites only waited
@@ -41,17 +43,6 @@ ROT_MOVED = 'rotm'  # army -> game time it left
 ROT_PHASE = 'rotp'  # army -> 0 walking out, 1 seen alive beyond ROT_SAFE_D, 2 released
 ROT_LIST = 'rotl'   # faction -> ArrayObj of the armies it tracks
 ROT_LIFE0 = 'rotv'  # army -> its life when it left (rows `hp0`: health regained = hp - hp0)
-
-
-def held(fb, b, cx, army, ok, end):
-    """Set bool `ok` and fall through when `army` (register) is rotating out: phase under 2 and out less than ROT_CAP s;
-    jump to `end` otherwise."""
-    t = b.field(_state(fb, b, cx), 'time')
-    ph = _map_val(fb, b, cx, _global_map(fb, b, cx, ROT_PHASE), army, end)
-    fb.op('JSGte', a=ph, b=b.const('f64', 2), offset=end)
-    age = _age(fb, b, cx, _global_map(fb, b, cx, ROT_MOVED), army, t, end)
-    fb.op('JSGte', a=age, b=b.const('f64', ROT_CAP), offset=end)
-    fb.op('Bool', dst=ok, value=True)
 
 
 def _rot_list(fb, b, cx, fac):
@@ -142,11 +133,13 @@ def _scan(fb, b, cx, helpers, arr, be, now, nxt):
     fb.label(rl)
     fb.op('Mov', dst=ph, src=two_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
+    _emerg_clear(fb, b, cx, e)
     _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'life')
     fb.op('JAlways', offset=head)
     fb.label(rc)
     fb.op('Mov', dst=ph, src=two_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
+    _emerg_clear(fb, b, cx, e)
     _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'cap')
     fb.op('JAlways', offset=head)
     fb.label(rel)  # released: followed until it is inside ROT_R again, or ROT_TRACK_T s
@@ -161,6 +154,7 @@ def _scan(fb, b, cx, helpers, arr, be, now, nxt):
     b.call('haxe.ds.ObjectMap.remove', mv, fb.dyn(e))
     b.call('haxe.ds.ObjectMap.remove', mt, fb.dyn(e))
     b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(e))
+    _emerg_clear(fb, b, cx, e)
     fb.op('JAlways', offset=head)
     fb.label(dead)
     fb.op('Mov', dst=ph, src=neg)
@@ -207,6 +201,7 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     life = b.call('ent.Entity.get_lifeRatio', a)
     b.call('haxe.ds.ObjectMap.set', mt, fb.dyn(a), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(a), fb.dyn(zero))
+    _emerg_set(fb, b, cx, a, EMERG_ROT, b.const('f64', ROT_CAP))  # the rotation is its only commander until released / capped
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, ROT_LIFE0), fb.dyn(a), fb.dyn(life))
     b.call('hl.types.ArrayObj.push', arr, fb.dyn(a))
     _row(fb, b, cx, helpers, 'out', ae, life, d, zero, zero, life)

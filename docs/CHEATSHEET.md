@@ -27,13 +27,14 @@ Close the game before `testbed on/off`, `install` and `uninstall`.
 | `launch` | Start the game via Steam |
 | `goal set Harkonnen 1304 --priority high` / `goal clear Harkonnen` / `goal play script.json` | Write a goal to `work/goals.json` for the goal hook; the game logs `gack`, and `gfx` when a capture goal weights an Annex scan or holds Authority (TESTBED "Goal transport") |
 | `check-worm` | `testbed on wormtest`, a 10-minute match, then the worm-test episode report (TESTBED "Worm-test episodes") |
+| `check-opzone` | `testbed on opzone`, a 10-minute match, then each forced Toxic Vapors cast (`optest`) with its `opz` decision; exit 3 unless every cast got one (TESTBED "Forcing a cast") |
 | `check-lardah` | `testbed on lardah`, a 10-minute match, then the Lardah capture / worm coverage check |
 | `steer --replay LOG` / `steer --live` | LLM steering sidecar for one faction (TESTBED "Steered match") |
 | `match [min]` | Unattended match: launch, O, P, Tab, F10, run N real minutes (default 17), close the game; `--fg` uses the old foreground-keys path (TESTBED "Unattended match") |
 | `verify` | Check game files match the pinned build (fails after a game update) |
 | `build` / `install` | Build / install the AI mod data pack only (release; testbed must be off) |
 | `uninstall` | Remove everything we installed |
-| `.venv\Scripts\python.exe tools\bcheck.py` | Offline lint of the appended functions; must report 0 issues before a match (`--scenario wormtest`: with the scenario-gated rule) |
+| `.venv\Scripts\python.exe tools\bcheck.py` | Offline lint of the appended functions; must report 0 issues before a match (`--scenario wormtest` / `opzone`: with the scenario-gated rule) |
 | `.venv\Scripts\python.exe tools\bhash.py` | Hashes of both built boot files; equal before / after = a pure refactor |
 | `find <regex>…` | Search game function names (`--strings` for text). Several patterns = OR |
 | `dec <name or id>… [--asm]` | Decompile a game function (or raw disassembly) |

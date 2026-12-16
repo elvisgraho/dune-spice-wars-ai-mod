@@ -71,17 +71,17 @@ class RotationRuns(unittest.TestCase):
                 bal, logs = fx.run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
 
-    def test_the_hold_reads_the_rotation_state(self):
+    def test_the_hold_reads_the_emergency_record(self):
         p = copy.copy(self.p)
         fb_cx = p.frames['build_striking']['cx']
-        for label, phase, out_ago, held in (('walking out', 0, 5, True), ('released', 2, 5, False),
-                                            ('past the cap', 1, 500, False), ('no state', None, 0, False)):
+        for label, until, held in (('walking out', NOW + 100, True), ('released (no record)', None, False),
+                                   ('past its end', NOW - 1, False)):
             with self.subTest(label):
                 p.maps = {i: {} for i in p.map_ids.values()}
                 army = Obj()
-                if phase is not None:
-                    p.maps[p.map_ids['rotp']][army] = phase
-                    p.maps[p.map_ids['rotm']][army] = NOW - out_ago
+                if until is not None:
+                    p.maps[p.map_ids['emu']][army] = until
+                    p.maps[p.map_ids['emb']][army] = 1
                 p.maps[fb_cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=NOW)))
                 p.handlers = {}
                 p.setup('build_striking')
@@ -90,7 +90,6 @@ class RotationRuns(unittest.TestCase):
                 p.regs[0] = army
                 p.run(0, {ret})
                 self.assertEqual(p.regs[p.frame['ok']], held)
-
 
 if __name__ == '__main__':
     unittest.main()

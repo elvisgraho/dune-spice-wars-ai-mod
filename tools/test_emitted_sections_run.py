@@ -253,6 +253,22 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 0, {'ret'})
         self.assertTrue(got, 'the vanilla micro command must reach an army no rule holds')
 
+    def test_opzone_pass_runs(self):
+        p = self.p
+        frame = p.frames['build_opzone']
+        by_name = {'ent.Zone.getCenter': lambda z: z['center'], 'logic.TraitsManager.getAppEndTime': lambda tm, app: 160.0}
+        fac = Obj(kind='Harkonnen', aiController=Obj(aiOrders=Obj(orders=[])))
+        outside = Obj(traits=Obj(applications=Obj(array=Arr())), neighbors=Arr(), owner=None, center=Obj(x=120.0, y=0.0))
+        zone = Obj(traits=Obj(applications=Obj(array=Arr([Obj(id='TToxicVapors', style=(2, 90.0))]))),
+                   neighbors=Arr([outside]), owner=None, center=Obj(x=0.0, y=0.0))
+        army = Obj(owner=fac, zone=zone, posx=0.0, posy=0.0, life=0.9, isMilitia=False, traits=Obj({'TToxicVapors_Armies': 1}))
+        fac['armies'] = Obj(array=Arr([army]))
+        p.setup('build_opzone')
+        p.regs.update({0: Obj(controller=Obj(owner=fac)), 1: 1.0})
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        self.reaches(p, 0, {'oz_go', 'oz_log', 'end'})  # the send itself needs the engine's path grid
+
     def test_ops_breach_block_runs(self):
         p = self.p
         fac, leader, blbe = Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(posx=0, posy=0)

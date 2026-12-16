@@ -28,7 +28,7 @@ import logdata  # noqa: E402
 
 CONFLICT_S, WHOLE_S, RESUME_S, PRESS_S, BLOCK_S = 1.0, 2.0, 240.0, 15.0, 60.0
 EMERGENCY = ('worm.build_worm_flee', 'rsguard.build_rsguard', 'leash.', 'strand.build_strand',
-             'worm.build_worm_release')
+             'worm.build_worm_release', 'opzone.')
 OWN_ORDER = ('strike.', 'spos.', 'desert.')  # steward the order's own armies (strike, siege positioning): not a claim breach
 VANILLA_EMERG =('AIUnits.unitMicroManagement',)
 ASK = {'rally.build_rally': 65, 'gather.build_gather': 65, 'stage.build_stage': 65, 'bkcamp.build_bk_campaign': 65}  # others FREE_P 40

@@ -11,6 +11,11 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
   0 units eaten by worms, 68 oppression casts. But no base-kill campaign ran: the L macro's 14000 Hegemony put
   Atreides past `H_WIN` (el 1 day) within 2 game minutes, so every rival logged disrupt rej=kill (grant now 8000); the
   campaign, rotation and gate changes are still unexercised. Construction regressed (r=157 x4098, max 609 per pair).
+- [ ] Match `20261216-195030` (build 7f52b93) is void: P was pressed while loading, Harkonnen stayed human, and the
+  first council vote (g 600) waited for it. `match.ps1` now presses P after g > 0 and confirms `set_isAI` true for
+  every seat (else exit 3), judges the boost by the scenario's `resAll` delta, and ends a match frozen 75 s (exit 4).
+  Next match: driver log "P confirmed ..." and "late boost seen" with one L press; Harkonnen votes at g 600.
+  Batch 2 and 3 are unjudged live.
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 
 ## Next live checks
@@ -108,9 +113,11 @@ Where death or survival cannot be established, report unknowns.
   casts need the caster's own `Zone.isDiscovered`. Live: `dmz`/`pguard`/`bkill` war rows with no PeaceGracePeriod or
   MissingResources; `opfail` ZoneNotDiscovered 0; MGearSabotage still casts once the zone is seen; a war that never
   fires after grace ends would mean EReason Success is not index 1.
-- [ ] Turreted enemy villages kill far more than measured: built `sfire` rows (rules/sdiag.py) and `scorecard.siege_fire`.
-  Next match: `mod log --score` 'siege fire' pooled life/s per 1k cv on clean pairs (Adron 2026-10-04 implies ~24);
-  reprice TURRET_H from it, then delete the item. No reinforcement of a running siege; raid relief underestimated.
+- [ ] Turret lethality (`TURRET_H` 1500, a guess): `20261216-190930` (587 `sfire` rows) has one turreted target with
+  clean data (Smugglers at Birnin, one MissileBattery, 130 s): 6.3 life/s against a ~5/s cv-0 baseline, too thin to
+  reprice (Adron's 24 per 1k cv was a main base). Needs a match where one army sieges several 2+ turret villages with
+  no defenders, plus a main-base siege (`mb` true); take TURRET_H from the excess over the cv-0 baseline in
+  `mod log --score` 'siege fire'. No reinforcement of a running siege; raid relief underestimated.
 - [ ] Oppression (`oppress.py`): `opscore` casts on the best-net village when net > 0. Net = P x 0.2 + Feyd bonus -
   Manpower cost x 4 x mv, mv = 1 - stock/`getMaxResStock`, Cron refunds 2 per empty slot. Office of Order and
   `InCombat` villages are skipped; nothing pays: no rescoring for 30 s (`oppnone`). `20261216-190930`: 68 Success, 12
@@ -118,12 +125,27 @@ Where death or survival cannot be established, report unknowns.
   aftermath may cost more than the model's -20%. Live: IsInCombat near 0 (the `InCombat` trait skip is a guess);
   `opick` `cr`/`fy` (do the councillor attributes read true; `bn` was always 0); compare `soln` and rebel armies with a
   non-casting match on the same seed before raising `OPP_REBEL_DAYS` or adding an aftermath term.
-- [ ] Harkonnen army losses: 2-13 `odead` per match, 44 of 52 on Resupply after a mission. Missing: the killer and an
-  `oid` on `odead` (28 of 52 had no army in view). Live: no `odead` row with `hp%` > 0.
-- [ ] O-waz: the director canceled a liberation after counting ~230k nearby renegade raiders not targeting Harkonnen.
-  Check whether neutral-raid threat is too conservative before changing shared queries.
+- [ ] Harkonnen army losses: 2-13 `odead` per match, 44 of 52 on Resupply after a mission. `20261216-190930`: 9 of 18
+  were lone armies on a Move to an own village (likely Resupply) dying 220-314 from it, 5 with an ArmyFight on
+  neutral militia or a `Renegade_Ship` 1-3 s before. `odead` now logs `oid`, `kl` (first `combatInfos` opponent),
+  `ci`, `db` (to the owner's main base). Live: `kl` kind/owner on Resupply deaths (if mostly null with `ci` 0, hook
+  `Entity.killedBy`, which gets the killer); if neutral militia or turrets, make the Resupply path avoid their cover.
+  No `odead` row with `hp%` > 0.
+- [ ] Neutral raiders (O-waz: a Liberate dropped `weak` on `hn` 230k of renegades 110 away, not targeting us):
+  `aimod_neutral` now counts a raider bound for another faction only within `NEUTRAL_AT` 60 (a guess from
+  `Siege_Occupation_Distance` 20 + radii), not `LOCAL` 250 (`canAutoFightWith` needs `isHostileWith`, REVERSING).
+  Affects strat, raid, release, join, hunt, defend. Live: `strat` drop `hn` > 0 only for raiders at the village; no
+  fight with a "neutral" raider we sat next to at 60-250 (else raise `NEUTRAL_AT`).
+- [ ] Operation zones (rules/opzone.py, row `opz`, AI-POLICY "Operation zones"): an army under Toxic Vapors or an
+  Orbital Strike leaves for the nearest op-free zone unless its capture completes first. Rotation and opzone share
+  one emergency hold (`common._emerg_set`/`_emerg_held`, maps `emu`/`emb`), read by micro, `aimod_striking` and every
+  claim/pick through `_claimed`. Live (needs a vapors cast on an AI army; no AI casts Orbital Strike): `opz` left ~90
+  after a cast (Application duration in seconds, assumed), rpm vs data (vapors ~60%/min), `go` followed by higher hp
+  and no return (ping-pong = repeated `go`); `rot` rows unchanged. Forced by `.\mod.cmd check-opzone` (scenario
+  `opzone`, lever `opTest` in rules/optest.py applies TToxicVapors to an AI army's zone every 30 s, row `optest`);
+  exit 0 = every cast `ok` 1 with an `opz` row. Unverified: the Ability id = sheet row index, null caster accepted.
 - [ ] Operation reactions (unbuilt): wait / jam / pivot when a
-  Cease Fire hits our siege target, leave Orbital Strike / Toxic Vapors zones, retreat bias vs Sleeper Agent
+  Cease Fire hits our siege target, retreat bias vs Sleeper Agent
   (OPS_SLEEPER_K 0.1), Probe Setup vs Fremen, a launch that waits for an op about to finish. Verify base-kill op
   timing and loadout purchase failures first.
 - [ ] Task board is observational. Earlier would-yield sieges often succeeded and both targets were

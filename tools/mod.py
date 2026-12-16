@@ -514,7 +514,7 @@ def testbed_patch_ids(sc):
     return TESTBED_BOOT_PATCHES + (['no-render3d'] if sc.get('noRender3d') else [])
 
 
-def build_boots(todo, patch_ids, wormtest=None, campaign_target=None):
+def build_boots(todo, patch_ids, wormtest=None, campaign_target=None, optest=None):
     import boot  # needs crashlink (.venv)
     if len(todo) > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -525,9 +525,10 @@ def build_boots(todo, patch_ids, wormtest=None, campaign_target=None):
             print('Worker pool unavailable (access denied). Building boots sequentially.')
         else:
             with pool:
-                futs = {name: pool.submit(boot.apply, BACKUP / name, patch_ids, wormtest, campaign_target) for name in todo}
+                futs = {name: pool.submit(boot.apply, BACKUP / name, patch_ids, wormtest, campaign_target, optest)
+                        for name in todo}
                 return {name: f.result() for name, f in futs.items()}
-    return {name: boot.apply(BACKUP / name, patch_ids, wormtest, campaign_target) for name in todo}
+    return {name: boot.apply(BACKUP / name, patch_ids, wormtest, campaign_target, optest) for name in todo}
 
 
 def set_switches(switches):
@@ -543,9 +544,9 @@ def set_switches(switches):
         raise SystemExit(f'ERROR: scenario switches: {e}')
 
 
-def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=None):
-    """wormtest / campaign_target / switches: the scenario's `wormTest` (rules/wormtest.py) / `campaignTarget`
-    (rules/bkcamp/muster.py) / `switches` (set_switches, applied by the caller); a different value than the installed
+def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=None, optest=None):
+    """wormtest / campaign_target / switches / optest: the scenario's `wormTest` (rules/wormtest.py) / `campaignTarget`
+    (rules/bkcamp/muster.py) / `switches` (set_switches, applied by the caller) / `opTest` (rules/optest.py); a different value than the installed
     boots' re-patches, and the boot record (archived with each log) names them.
 
     Crash-safe: the new boots are staged as temp files, state.json then records every new boot (`boot`) and the names
@@ -564,6 +565,7 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=
         ours = name in recs and current == recs[name]['patched']
         if (ours and recs[name]['patches'] == patch_ids and recs[name].get('wormTest') == wormtest
                 and recs[name].get('campaignTarget') == campaign_target
+                and recs[name].get('opTest') == optest
                 and (recs[name].get('switches') or {}) == (switches or {})
                 and recs[name].get('tool') == tool):
             print(f'{name}: already patched')
@@ -577,7 +579,7 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=
             raise SystemExit(f'ERROR: {name} is not the baseline original; restore it (Steam > Verify files) first')
         todo.append(name)
     # Finish every requested build before replacing either installed boot.
-    results = build_boots(todo, patch_ids, wormtest, campaign_target)
+    results = build_boots(todo, patch_ids, wormtest, campaign_target, optest)
     staged, reports = {}, {}
     try:
         for name in todo:
@@ -591,7 +593,8 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=
             schema = report.get('ai-log', {}).pop('log_schema', None)  # docs/LOG-CONTRACT.md: archived with each log
             reports[name] = report
             recs[name] = {'patches': patch_ids, 'patched': hashlib.sha256(out).hexdigest(), 'tool': tool,
-                          'wormTest': wormtest, 'campaignTarget': campaign_target, 'switches': switches or {},
+                          'wormTest': wormtest, 'campaignTarget': campaign_target, 'opTest': optest,
+                          'switches': switches or {},
                           'log_schema': schema}
         if staged:
             require_game_closed()  # `testbed on` builds for minutes; a Steam launch could have started meanwhile
@@ -704,7 +707,8 @@ def cmd_testbed(args):
         check_fast_keys(sc)
         set_switches(sc.get('switches'))
         built = build(testbed=True, state=state)
-        patch_boots(state, testbed_patch_ids(sc), sc.get('wormTest'), sc.get('campaignTarget'), sc.get('switches'))
+        patch_boots(state, testbed_patch_ids(sc), sc.get('wormTest'), sc.get('campaignTarget'), sc.get('switches'),
+                    sc.get('opTest'))
         save_state(state)
         set_prefs(state, sc)
         save_state(state)
@@ -966,6 +970,43 @@ def check_worm(parser):
     worm_verdict(fresh_match(parser, 'wormtest'))
 
 
+OPZ_WINDOW_S = 30  # game s after a forced cast in which the army's `opz` row must appear (rules/opzone.py ticks every 2 s)
+
+
+def opzone_report(rows):
+    """Print each forced cast (`optest`, rules/optest.py) with the first `opz` row of the same army in OPZ_WINDOW_S after it, and
+    the go / stay counts of every `opz` row. Returns True when every cast was applied (ok 1) and got such a row."""
+    import logfeedback as lf
+    ok_rows = [r for r in rows if not r.get('_validation_errors') and lf.time_of(r) is not None]
+    army = lambda r: r['a'].get('id') if isinstance(r.get('a'), dict) else None  # noqa: E731
+    casts = [r for r in ok_rows if r.get('e') == 'optest']
+    opz = [r for r in ok_rows if r.get('e') == 'opz']
+    print(f'# Op-zone test: {len(casts)} forced casts, {len(opz)} opz rows (decision window {OPZ_WINDOW_S} s)')
+    print('  time   faction    army                 applied  first opz  left  hp%  gain%  ex s')
+    covered = bool(casts)
+    for c in casts:
+        at = lf.time_of(c)
+        hit = next((r for r in opz if army(r) == army(c) and 0 <= lf.time_of(r) - at <= OPZ_WINDOW_S), None)
+        covered &= c.get('ok') == 1 and hit is not None
+        name = f'#{army(c)} {c["a"].get("k", "")}' if isinstance(c.get('a'), dict) else '?'
+        rest = f'{hit.get("ch")!s:9}  {hit.get("left")!s:4}  {hit.get("hp")!s:3}  {hit.get("gain")!s:5}  {hit.get("ex")}' \
+            if hit else 'none'
+        print(f'  {lf.clock(at)}  {c.get("f")!s:10} {name:20} {"yes" if c.get("ok") == 1 else "NO":7}  {rest}')
+    counts = {}
+    for r in opz:
+        counts[r.get('ch')] = counts.get(r.get('ch'), 0) + 1
+    print('opz decisions: ' + (', '.join(f'{k} {v}' for k, v in sorted(counts.items(), key=str)) or 'none')
+          + f' (go {counts.get("go", 0)}, stay {counts.get("stay", 0)})')
+    print('COVERED: every cast was applied and decided on' if covered else
+          'INCONCLUSIVE: a cast was refused by the engine or its army got no opz row (a mechanical-only army takes no vapors)')
+    return covered
+
+
+def check_opzone(parser):
+    if not opzone_report(fresh_match(parser, 'opzone')):
+        raise SystemExit(3)
+
+
 def check_lardah(parser):
     import logfeedback
     orders = logfeedback.lardah_exposure(fresh_match(parser, 'lardah'))
@@ -1056,6 +1097,8 @@ def main():
     sub.add_parser('launch', help='start the game through Steam')
     sub.add_parser('check-lardah', help='install Lardah, run 10 minutes through Steam and check worm coverage')
     sub.add_parser('check-worm', help='install wormtest, run 10 minutes through Steam and report worm-test episodes')
+    sub.add_parser('check-opzone', help='install opzone, run 10 minutes through Steam and report forced Toxic Vapors casts '
+                                        'and the op-zone decisions; exit 3 unless each cast got an opz row')
     m = sub.add_parser('match', help='unattended testbed match: launch, O P Tab F10, run N minutes, close')
     m.add_argument('minutes', nargs='?', type=float, default=17)
     m.add_argument('--fg', action='store_true', help='old input path: force the game window to the foreground and use keybd_event')
@@ -1076,6 +1119,8 @@ def main():
         return check_lardah(p)
     if a.cmd == 'check-worm':
         return check_worm(p)
+    if a.cmd == 'check-opzone':
+        return check_opzone(p)
     if a.cmd == 'match':
         return run_match(a.minutes, a.fg)
     {'verify': lambda _: verify(), 'build': lambda _: build(False) or print('No AI data changes'),

@@ -61,12 +61,14 @@ SFIRE_GAP = 15  # s: two `sfire` rows of one target further apart than this are 
 
 
 def siege_fire(events):
-    """Lines for the `sfire` rows (rules/sdiag.py): per target, consecutive row pairs <= SFIRE_GAP s apart.
-    Attackers' life lost = ah0 - ah1 counted only when the attacker count did not rise (an arrival would add life; a
-    death plus an arrival still hides). Target life lost = tl0 - tl1 when positive (healing ignored). Clean pairs
-    have dn 0 in both rows (no defending army within COVER_R: the loss is guns / militia only). Rates are per second
-    of pair time; per-army rates divide by the mean attacker count (a main base: the ones within 80, `ni`, its guns). cv is the forecast's cover term at the target.
-    Compare: Adron 2026-10-04, cover 98k, ~544k life lost in 230 s = 2.4k/s = 24 per s per 1k cv."""
+    """Lines for the `sfire` rows (rules/sdiag.py): per target, consecutive row pairs <= SFIRE_GAP s apart. A pair is
+    steady (usable for rates) when the attacker count `n` is equal in both rows (no arrival, death or departure), cv is
+    equal in both rows and dn is 0 in both (no defending army within COVER_R: the loss is guns / militia only). Rate =
+    attackers' life lost (ah0 - ah1, floored at 0) per second of steady pair time. Target life lost = tl0 - tl1 when
+    positive over all pairs (healing ignored). cv is the forecast's cover term at the target (100k per turret at
+    TURRET_H 1500). Pooled: cv 0 = baseline (no turret in reach: attrition / militia), cv > 0 = turrets; excess per 1k
+    cv = (cv>0 rate - baseline rate) / mean cv. Compare: Adron 2026-10-04, main base, cover 98k, ~544k life lost in
+    230 s = 24 per s per 1k cv. 2026-12-16 match 999193c1: baseline ~5/s, one turret ~6.3/s (too thin)."""
     rows = collections.defaultdict(list)
     for e in events:
         if e.get('e') == 'sfire' and isinstance(e.get('tgt'), dict):
@@ -74,47 +76,44 @@ def siege_fire(events):
             tid = tg.get('id') if tg.get('id') is not None else (tg.get('p') or tg.get('k'))
             rows[(_f(e), tid, _tgt_name(e), bool(e.get('mb')))].append(e)
     out = []
-    tot = collections.defaultdict(float)  # sums over clean pairs at a target with cv > 0
-    for (f, _, name, mb), rs in sorted(rows.items(), key=lambda kv: -len(kv[1])):
+    pool = {0: [0.0, 0.0, 0.0, set()], 1: [0.0, 0.0, 0.0, set()]}  # cv 0 / cv > 0: [life lost, s, cv x s, targets]
+    for (f, tid, name, mb), rs in sorted(rows.items(), key=lambda kv: -len(kv[1])):
         rs.sort(key=lambda e: float(e.get('g') or 0))
-        secs = lost = aarm = tlost = csec = cvs = 0.0
-        pairs = cleanp = 0
+        secs = tlost = 0.0
+        pairs = 0
         for r0, r1 in zip(rs, rs[1:]):
             dt = float(r1.get('g') or 0) - float(r0.get('g') or 0)
             if not 0 < dt <= SFIRE_GAP:
                 continue
             pairs += 1
-            n0, n1 = float(r0.get('n') or 0), float(r1.get('n') or 0)
-            i0, i1 = ((float(r.get('ni') or 0) if mb else float(r.get('n') or 0)) for r in (r0, r1))  # armies in the guns of a base
-            clean = not float(r0.get('dn') or 0) and not float(r1.get('dn') or 0)
-            loss = max(float(r0.get('ah') or 0) - float(r1.get('ah') or 0), 0) if n1 <= n0 else None
-            tlost += max(float(r0.get('tl') or 0) - float(r1.get('tl') or 0), 0)
-            aarm += dt * (i0 + i1) / 2
             secs += dt
-            cvs += dt * float(r0.get('cv') or 0)
-            if clean and loss is not None:
-                cleanp += 1
-                csec += dt
-                lost += loss
-        if not pairs:
-            continue
-        cv = cvs / secs
-        t0 = int(float(rs[0].get('g') or 0)) // 60
-        line = (f"  {f} {'BASE ' if mb else ''}{name} @{t0}m: {len(rs)} rows, {pairs} pairs {secs:.0f} s, "
-                f"attackers {aarm / secs:.1f}, cv {cv / 1000:.0f}k, target life lost {tlost:.0f} "
-                f"= {tlost / secs:.1f}/s = {(tlost / aarm if aarm else 0):.2f} per army-s")
-        if csec:
-            line += f" | clean {cleanp} pairs {csec:.0f} s: our life lost {lost:.0f} = {lost / csec:.0f}/s"
-            if cv:
-                line += f" = {1000 * lost / csec / cv:.1f}/s per 1k cv"
-                tot['lost'] += lost
-                tot['sec'] += csec
-                tot['cvs'] += cv * csec
-        out.append(line)
-    if tot['sec']:
-        out.append(f"  clean pairs with cv > 0: {tot['lost'] / tot['sec']:.0f} life/s over {tot['sec']:.0f} s at mean cv "
-                   f"{tot['cvs'] / tot['sec'] / 1000:.0f}k = {1000 * tot['lost'] / tot['cvs']:.1f}/s per 1k cv "
-                   "(reprice TURRET_H by this against the Adron 24)")
+            tlost += max(float(r0.get('tl') or 0) - float(r1.get('tl') or 0), 0)
+            cv0, cv1 = float(r0.get('cv') or 0), float(r1.get('cv') or 0)
+            steady = (not float(r0.get('dn') or 0) and not float(r1.get('dn') or 0) and cv0 == cv1
+                      and float(r0.get('n') or 0) == float(r1.get('n') or 0))
+            if steady:
+                p = pool[1 if cv0 > 0 else 0]
+                p[0] += max(float(r0.get('ah') or 0) - float(r1.get('ah') or 0), 0)
+                p[1] += dt
+                p[2] += cv0 * dt
+                p[3].add((f, tid))
+        if pairs:
+            t0 = int(float(rs[0].get('g') or 0)) // 60
+            out.append(f"  {f} {'BASE ' if mb else ''}{name} @{t0}m: {len(rs)} rows, {pairs} pairs {secs:.0f} s, "
+                       f"target life lost {tlost:.0f} = {tlost / secs:.1f}/s")
+    base, tur = pool[0], pool[1]
+    brate = base[0] / base[1] if base[1] else 0.0
+    if base[1]:
+        out.append(f"  steady pairs, cv 0 (no turret in reach): {base[1]:.0f} s, {len(base[3])} targets, "
+                   f"our life lost {brate:.1f}/s = baseline (attrition / militia)")
+    if tur[1]:
+        rate = tur[0] / tur[1]
+        mcv = tur[2] / tur[1]
+        line = (f"  steady pairs, cv > 0: {tur[1]:.0f} s, {len(tur[3])} targets, mean cv {mcv / 1000:.0f}k, our life "
+                f"lost {rate:.1f}/s, excess over baseline {rate - brate:.1f}/s = {1000 * (rate - brate) / mcv:.2f}/s per 1k cv")
+        if len(tur[3]) < 3 or tur[1] < 300:
+            line += " | too thin (need >= 3 targets and >= 300 s)"
+        out.append(line + " (reprice TURRET_H by the excess, not the raw rate, against the Adron 24 main base)")
     return out
 
 

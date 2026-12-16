@@ -5,9 +5,13 @@
 # foreground change, no keybd_event, so the user's keyboard and mouse stay theirs and several games can run at once
 # (-ProcId picks the instance, -GameDir its folder). -InputMode fg is the old path (Alt tap + SetForegroundWindow +
 # keybd_event with scan codes). The script never moves or clicks the mouse.
+# Checks (exit 3 = the match never started, or P did not make every seat AI; exit 4 = game time froze; 2 = crash):
+# P waits for game time > 0 in game.log (-LoadSec = longest wait) and is repeated up to 3 times until every seat's
+# Faction.set_isAI true row shows; the late boost is judged by the hegemony delta of the scenario's L macro; a game time
+# that stops advancing for 75 s ends the match with the reason.
 # -LateMin is real minutes; -LateGame > 0 (game s) presses L when the live log reaches that game time instead (mod.py
 # sets it when the scenario has a `speed` other than 4, so the boost keeps its game minute).
-param([double]$Minutes = 17, [int]$MenuSec = 14, [int]$LoadSec = 28, [double]$LateMin = 0, [double]$LateGame = 0,
+param([double]$Minutes = 17, [int]$MenuSec = 14, [int]$LoadSec = 120, [double]$LateMin = 0, [double]$LateGame = 0,
       [ValidateSet('post', 'fg')][string]$InputMode = 'post', [int]$ProcId = 0, [string]$GameDir = '')
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -53,6 +57,33 @@ function Press($name, $vk, $scan) {
   }
   Log "pressed $name ($InputMode)"
 }
+if (-not $GameDir) { $GameDir = Split-Path (Split-Path $PSScriptRoot) }
+$gameLog = Join-Path $GameDir 'game.log'
+function LogLen { try { return (Get-Item $gameLog).Length } catch { return 0 } }
+# the log text from byte offset $off (0 when the file is shorter: a new launch recreated it), at most the last $cap bytes
+function LogText($off, $cap) {
+  try {
+    $fs = [IO.File]::Open($gameLog, 'Open', 'Read', 'ReadWrite')
+    $from = if ($off -gt $fs.Length) { 0 } else { $off }
+    $from = [Math]::Max($from, $fs.Length - $cap); $n = $fs.Length - $from
+    $fs.Seek($from, 'Begin') | Out-Null
+    $buf = New-Object byte[] $n; $fs.Read($buf, 0, $n) | Out-Null; $fs.Close()
+    return [Text.Encoding]::UTF8.GetString($buf)
+  } catch { return '' }
+}
+# game time of the last AIMOD row since $off; -1 = none
+function LastG($off = 0) {
+  $ms = [regex]::Matches((LogText $off 200KB), ', g : ([0-9.]+)\}')
+  if ($ms.Count -gt 0) { return [double]$ms[$ms.Count - 1].Groups[1].Value }
+  return -1
+}
+# end the match with a reason: close the game (killed after 30 s) so a dead match does not run out the clock
+function Fail($msg, $code) {
+  Log "FAIL: $msg"
+  $p = Game
+  if ($p) { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(30000)) { Stop-Process -Id $p.Id -Force; Log 'no exit in 30 s: killed' } else { Log 'game closed' } }
+  exit $code
+}
 
 if (-not (Game)) {
   Start-Process 'steam://rungameid/1605220'; Log 'launched through Steam'
@@ -60,68 +91,99 @@ if (-not (Game)) {
   if (-not (Game)) { Log 'game window never appeared'; exit 1 }
   Log "window up after $t s, waiting $MenuSec s for the main menu"; Start-Sleep $MenuSec
 }
+$offO = LogLen   # a new match's rows all come after this offset (a fresh launch recreates game.log: LogText then reads from 0)
 Press 'O' 0x4F 0x18
-Log "waiting $LoadSec s for the match to load"; Start-Sleep $LoadSec
-Press 'P' 0x50 0x19
+# O is confirmed by the match running: game time g > 0 in the live log. P pressed while the match was still loading
+# was lost (2026-12-16 19:50: P at real t 45, game time 0 until t 54, Harkonnen stayed human).
+function WaitStart {
+  Log "waiting up to $LoadSec s for the match to start (game time > 0 in game.log)"
+  for ($w = 0; $w -lt $LoadSec; $w += 2) { if ((LastG $offO) -gt 0) { Log ("match running after {0} s (g {1})" -f $w, (LastG $offO)); return $true }; Start-Sleep 2 }
+  return $false
+}
+if (-not (WaitStart)) {
+  if ($InputMode -ne 'post') { Fail 'match never started: game time stayed 0 / game.log silent' 3 }
+  Log 'WARN: no match start in game.log (posted keys not taken?): falling back to foreground keys for the rest of the match'
+  $InputMode = 'fg'; Press 'O' 0x4F 0x18
+  if (-not (WaitStart)) { Fail 'match never started: game time stayed 0 / game.log silent' 3 }
+}
+# P = `ai true` for every seat: the log must show a Faction.set_isAI true row (src not the Player constructor) for each
+# seat the Player constructors logged, the human seat included. A press that missed leaves a human seat that waits for
+# input at the first council vote (g 600): the game freezes there (2026-12-16 19:50).
+$seats = @([regex]::Matches((LogText $offO 8MB), 'fn : Faction\.set_isAI, src : Player\.__constructor__, f : (\w+)') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+if ($seats.Count -eq 0) { Fail 'no Player constructor set_isAI rows in game.log: cannot confirm P' 3 }
+function AiMissing($off) {
+  $got = @([regex]::Matches((LogText $off 8MB), 'fn : Faction\.set_isAI, src : (?!Player\.__constructor__)[^,]+, f : (\w+),.*?a1 : true') | ForEach-Object { $_.Groups[1].Value })
+  return @($seats | Where-Object { $got -notcontains $_ })
+}
+$offP = LogLen; $missing = $seats
+for ($try = 1; $try -le 3 -and $missing.Count -gt 0; $try++) {
+  Press 'P' 0x50 0x19
+  for ($w = 0; $w -lt 12 -and $missing.Count -gt 0; $w++) { Start-Sleep 1; $missing = AiMissing $offP }
+  if ($missing.Count -gt 0) { Log "P try ${try}: no set_isAI true row yet for $($missing -join ', ')" }
+}
+if ($missing.Count -gt 0) { Fail "P never took: seats still human: $($missing -join ', ') (the match would freeze at the first council vote)" 3 }
+Log "P confirmed: set_isAI true for $($seats -join ', ')"
 Start-Sleep 2
 Press 'Tab' 0x09 0x0F
 Start-Sleep 1
 Press 'F10' 0x79 0x44
 $start = Get-Date
 Log "running $Minutes min"
-# the L macro's effect, read from the live game.log (testbed ai-log): the largest hegemony in the bthreat rows after
-# the press; -1 = no rows yet (no retry on that: a log that isn't live must not get L pressed twice)
-if (-not $GameDir) { $GameDir = Split-Path (Split-Path $PSScriptRoot) }
-$gameLog = Join-Path $GameDir 'game.log'
-function MaxHeg($since) {
+# the L macro's effect, read from the live game.log (testbed ai-log): the largest hegemony in the bthreat rows. The
+# expected jump comes from the installed scenario's L macro (every `resAll Hegemony N` raises every faction by N, so the
+# maximum rises by at least the resAll sum), not from a fixed total.
+function LateGrant {
   try {
-    $fs = [IO.File]::Open($gameLog, 'Open', 'Read', 'ReadWrite')
-    $n = [Math]::Min($fs.Length, 3MB); $fs.Seek(-$n, 'End') | Out-Null
-    $buf = New-Object byte[] $n; $fs.Read($buf, 0, $n) | Out-Null; $fs.Close()
-    $txt = [Text.Encoding]::UTF8.GetString($buf)
-  } catch { return -1 }
+    $st = Get-Content (Join-Path $PSScriptRoot '..\work\state.json') -Raw | ConvertFrom-Json
+    $sc = Get-Content (Join-Path $PSScriptRoot '..\testbed\scenario.json') -Raw | ConvertFrom-Json
+    if ($st.scenario) {
+      $o = Get-Content (Join-Path $PSScriptRoot "..\testbed\scenarios\$($st.scenario).json") -Raw | ConvertFrom-Json
+      if ($o.macros) { $sc.macros = $o.macros }
+    }
+    $sum = 0.0
+    foreach ($l in @($sc.macros.L)) { if ($l -match '^\s*resAll\s+Hegemony\s+(-?[0-9.]+)') { $sum += [double]$Matches[1] } }
+    return $sum
+  } catch { return 0.0 }
+}
+$lateGrant = LateGrant
+if ($LateMin -gt 0) { Log "late boost expected: max hegemony +$lateGrant (resAll Hegemony sum of the scenario's L macro)" }
+# largest hegemony in bthreat rows with gLo < g <= gHi; -1 = none
+function HegMax($gLo, $gHi) {
   $best = -1
-  foreach ($m in [regex]::Matches($txt, 'e : bthreat, f : \w+, h : ([0-9.]+),.*?, g : ([0-9.]+)')) {
-    if ([double]$m.Groups[2].Value -gt $since) { $best = [Math]::Max($best, [double]$m.Groups[1].Value) }
+  foreach ($m in [regex]::Matches((LogText $offO 3MB), 'e : bthreat, f : \w+, h : ([0-9.]+),.*?, g : ([0-9.]+)')) {
+    $g = [double]$m.Groups[2].Value
+    if ($g -gt $gLo -and $g -le $gHi) { $best = [Math]::Max($best, [double]$m.Groups[1].Value) }
   }
   return $best
 }
-function LastG {
-  try {
-    $fs = [IO.File]::Open($gameLog, 'Open', 'Read', 'ReadWrite')
-    $n = [Math]::Min($fs.Length, 200KB); $fs.Seek(-$n, 'End') | Out-Null
-    $buf = New-Object byte[] $n; $fs.Read($buf, 0, $n) | Out-Null; $fs.Close()
-    $ms = [regex]::Matches([Text.Encoding]::UTF8.GetString($buf), ', g : ([0-9.]+)\}')
-    if ($ms.Count -gt 0) { return [double]$ms[$ms.Count - 1].Groups[1].Value }
-  } catch {}
-  return -1
-}
-# posted keys can't be confirmed from the sender: the match is live when game.log is being written. Not live 40 s after
-# the first F10 -> say so, and when the keys were posted press the start sequence again the old way (-InputMode fg).
-function LogLive { try { return ((Get-Date) - (Get-Item $gameLog).LastWriteTime).TotalSeconds -lt 30 } catch { return $false } }
-Start-Sleep 40
-if (-not (LogLive)) {
-  Log "WARN: game.log not written in the last 30 s after P/Tab/F10 (input mode $InputMode)"
-  if ($InputMode -eq 'post') {
-    $InputMode = 'fg'; Log 'falling back to foreground keys for the rest of the match'
-    Press 'P' 0x50 0x19; Start-Sleep 2; Press 'Tab' 0x09 0x0F; Start-Sleep 1; Press 'F10' 0x79 0x44
-  }
-}
-$lateDone = $false; $lateTries = 0; $lateG = -1; $lateAt = $null; $lastSpeed = Get-Date
+$lateDone = $false; $lateTries = 0; $lateG = -1; $lateAt = $null; $lateBase = 0; $lastSpeed = Get-Date
+# a stalled match: game time in the AIMOD rows not advancing for $StallSec s while the game runs. The usual cause is a
+# window that waits for the human (council vote, popup, end screen); the log's last Politics rows say which.
+$StallSec = 75; $gLast = LastG $offO; $gAt = Get-Date
 while (((Get-Date) - $start).TotalMinutes -lt $Minutes) {
   Start-Sleep 15
-  $lateNow = ((Get-Date) - $start).TotalMinutes -ge $LateMin
-  if ($LateGame -gt 0) { $lateNow = ((LastG) -ge $LateGame) -or (((Get-Date) - $start).TotalMinutes -ge $LateMin * 2) }
-  if ($LateMin -gt 0 -and -not $lateDone -and $lateNow) {
-    $lateG = LastG; Press 'L' 0x4C 0x26; Start-Sleep 1; Press 'F10' 0x79 0x44; $lateTries++; $lateDone = $true; $lateAt = Get-Date
+  $gNow = LastG $offO
+  if ($gNow -gt $gLast) { $gLast = $gNow; $gAt = Get-Date }
+  elseif (((Get-Date) - $gAt).TotalSeconds -ge $StallSec) {
+    $gs = ([string]$gLast); $gs = $gs.Substring(0, [Math]::Min(7, $gs.Length))
+    $voters = @([regex]::Matches((LogText $offO 400KB), "fn : Politics\.placeVotes, f : (\w+),[^\r\n]*?g : $([regex]::Escape($gs))[0-9]*\}") | ForEach-Object { $_.Groups[1].Value })
+    $why = if ($voters.Count -gt 0) { "council vote at that time: placeVotes rows from $($voters -join ', '), none from $((@($seats | Where-Object { $voters -notcontains $_ })) -join ', ') (a seat waiting for a human vote/popup)" } else { 'no council rows at that game time (pause, popup or end screen: look at the game window)' }
+    Fail ("game time frozen at g $gLast for {0:n0} s: $why" -f ((Get-Date) - $gAt).TotalSeconds) 4
   }
-  # the press can miss (2026-10-24 17:30: nobody passed 14k, no leader all match): 90 s later no faction near the
-  # boosted level (>= 25000) in fresh threat rows (90 s: the rows are throttled and 45 s saw none) -> press again, at most 3 presses
+  $lateNow = ((Get-Date) - $start).TotalMinutes -ge $LateMin
+  if ($LateGame -gt 0) { $lateNow = ((LastG $offO) -ge $LateGame) -or (((Get-Date) - $start).TotalMinutes -ge $LateMin * 2) }
+  if ($LateMin -gt 0 -and -not $lateDone -and $lateNow) {
+    $lateG = LastG $offO; $lateBase = [Math]::Max(0, (HegMax ($lateG - 300) $lateG)); Press 'L' 0x4C 0x26; Start-Sleep 1; Press 'F10' 0x79 0x44; $lateTries++; $lateDone = $true; $lateAt = Get-Date
+  }
+  # the press can miss (2026-10-24 17:30: nobody passed 14k, no leader all match): 90 s later (the rows are throttled and
+  # 45 s saw none) the maximum hegemony in fresh threat rows must have risen by the scenario's resAll grant (90% of it)
+  # over the maximum before the press, else press again, at most 3 presses. No grant in the L macro or no rows: no judgement.
   if ($lateAt -and $lateTries -lt 3 -and ((Get-Date) - $lateAt).TotalSeconds -ge 90) {
-    $h = MaxHeg $lateG
-    if ($h -ge 25000) { Log "late boost seen (max hegemony $h)"; $lateAt = $null }
+    $h = HegMax $lateG 1e12
+    if ($lateGrant -le 0) { Log 'late boost: the scenario L macro has no resAll Hegemony grant, not judged'; $lateAt = $null }
     elseif ($h -lt 0) { Log 'late boost: no threat rows after the press, not retrying'; $lateAt = $null }
-    else { Log "late boost missing (max hegemony $h): pressing L again"; $lateG = LastG; Press 'L' 0x4C 0x26; Start-Sleep 1; Press 'F10' 0x79 0x44; $lateTries++; $lateAt = Get-Date }
+    elseif ($h - $lateBase -ge 0.9 * $lateGrant) { Log "late boost seen (max hegemony $lateBase -> $h, expected +$lateGrant)"; $lateAt = $null }
+    else { Log "late boost missing (max hegemony $lateBase -> $h, expected +$lateGrant): pressing L again"; $lateG = LastG $offO; $lateBase = [Math]::Max(0, $h); Press 'L' 0x4C 0x26; Start-Sleep 1; Press 'F10' 0x79 0x44; $lateTries++; $lateAt = Get-Date }
   }
   # speed x4 again every minute (idempotent macro): match 33 (2026-10-25 02:18) stayed at x1 after the L press
   # (36 game min in 18 real, the match before 67)

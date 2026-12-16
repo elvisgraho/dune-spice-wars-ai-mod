@@ -7,7 +7,7 @@ The default build of hlboot.dat is also linted by tools/test_bcheck.py on the bu
 (`--boot hlbootdx.dat`) and for builds with other AIMOD_SWITCHES.
 Add --boot hlboot.dat (or hlbootdx.dat) to lint one boot only.
 Add --commands to list direct engine command sites in emitted functions, including diagnostic wrappers.
-Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`: rules/wormtest.py; `campaignTarget`: rules/bkcamp/muster.py).
+Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`: rules/wormtest.py; `opTest`: rules/optest.py; `campaignTarget`: rules/bkcamp/muster.py).
 
 - kinds: Mov / arithmetic / compares / call args and results / Ret / Field / SetField / constants with registers of
   different kinds (int, float, bool, pointer). A float result stored in a pointer register (a Python variable reused
@@ -349,7 +349,7 @@ def dead_traps(code, n0, n1, built):
     return out
 
 
-def build(boot_name, wormtest=None, campaign_target=None):
+def build(boot_name, wormtest=None, campaign_target=None, optest=None):
     """Parse one boot and build the mod into it, with each op's rule source line recorded (the baseline keys use them).
     Returns (code, n0, n1, built): the appended functions are code.functions[n0:n1], `built` is FB.BUILT as of this build.
     inject.apply edits the parsed code in place, so a parse serves one build."""
@@ -357,7 +357,7 @@ def build(boot_name, wormtest=None, campaign_target=None):
     code = boot.load(Path(__file__).resolve().parents[1] / 'backup' / boot_name)
     n0 = len(code.functions)
     before = call_targets(code)
-    boot._ai_log(code, wormtest, campaign_target)
+    boot._ai_log(code, wormtest, campaign_target, optest)
     mark_wrapped(code, before, n0)
     return code, n0, len(code.functions), dict(FB.BUILT)
 
@@ -529,16 +529,16 @@ def new_issues(code, n0, n1, built):
 def main():
     if '--update-baseline' in sys.argv and not _reason():
         sys.exit('bcheck: --update-baseline needs --reason "why these unassigned reads are fine" (nothing built)')
-    wormtest = campaign_target = None
+    wormtest = campaign_target = optest = None
     if '--scenario' in sys.argv:
         name = sys.argv[sys.argv.index('--scenario') + 1]
         scenario = Path(__file__).resolve().parents[1] / 'testbed' / 'scenarios' / f'{name}.json'
         keys = json.loads(scenario.read_text(encoding='utf-8'))
-        wormtest, campaign_target = keys.get('wormTest'), keys.get('campaignTarget')
+        wormtest, campaign_target, optest = keys.get('wormTest'), keys.get('campaignTarget'), keys.get('opTest')
     known = accepted()
     total, seen = 0, set()
     for name in _boots():
-        code, n0, n1, built = build(name, wormtest, campaign_target)
+        code, n0, n1, built = build(name, wormtest, campaign_target, optest)
         if '--commands' in sys.argv:
             for site in command_sites(code, code.functions[n0:n1], built):
                 print('command', *site, sep=chr(9))

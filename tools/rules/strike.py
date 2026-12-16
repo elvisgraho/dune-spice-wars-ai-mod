@@ -31,7 +31,6 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.commands import _move_to, _do_on
-from rules.rotate import held as rot_held
 
 
 STRIKE_BC_T = 20  # s: an army the base-kill campaign claimed this recently marches with the campaign (pass 3)
@@ -55,26 +54,31 @@ def _strike_free(fb, b, cx, e, t, skip):
     fb.label(u)
 
 
+def strike_fresh(fb, b, cx, army, ok, end):
+    """Set bool `ok` and fall through when army's strike was refreshed within 2 x STRIKE_T (map `strk`); jump to `end`
+    otherwise."""
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(army))
+    fb.op('JNull', reg=v, offset=end)
+    q = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=v)
+    fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', 2 * STRIKE_T), offset=end)
+    fb.op('Bool', dst=ok, value=True)
+
+
 def build_striking(cx):
-    """aimod_striking(a) -> bool: army a's strike was refreshed within 2 x STRIKE_T (map `strk`); also an army
-    rotating out of the base's gun (rules/rotate.py `held`)."""
+    """aimod_striking(a) -> bool: army a's strike was refreshed within 2 x STRIKE_T (map `strk`); also an army held by an
+    emergency owner (common `_emerg_held`: base-kill rotation, operation-zone exit)."""
     fb = FB(cx, [cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     ok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ok, value=False)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
-    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(0))
-    fb.op('JNull', reg=v, offset='rot')
-    q = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=q, src=v)
-    fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
-    fb.op('JSGt', a=q, b=b.const('f64', 2 * STRIKE_T), offset='rot')
-    fb.op('Bool', dst=ok, value=True)
-    # an army rotating out of the base's gun (rules/rotate.py) is held like a striking one
+    strike_fresh(fb, b, cx, 0, ok, 'rot')
     fb.op('JAlways', offset='end')
     fb.label('rot')
-    rot_held(fb, b, cx, 0, ok, 'end')
+    _emerg_held(fb, b, cx, 0, ok, 'end')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=ok)

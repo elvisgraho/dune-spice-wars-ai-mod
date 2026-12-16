@@ -138,6 +138,13 @@ share the defense assessment. Distinguish a main base, a recoverable village, a 
 hopeless defense. Check the actual group sent after a forecast passes. A rally timeout can still
 send a scattered group. Reopen a concession on changed conditions.
 
+**Operation zones.** `opzone.py`: an army under Toxic Vapors or Orbital Strike leaves for the nearest operation-free neighbour
+zone when walking out saves at least `OPZ_GAIN` of its life, unless it is capturing a structure and the capture completes
+(life at the end above `OPZ_END_LIFE`) before the operation kills it or ends. An army another rule owns (rotation, worm flee,
+en-route strike, base-kill campaign) is never moved by it: that owner decides. Emergency owners (rotation, this exit) share one
+hold record (`common._emerg_set` / `_emerg_held`, maps `emu` / `emb`): micro, `aimod_striking`, strike's march and every
+claim / pick (`_claimed`) read it, so a new emergency owner writes the record and touches no reader. Judge by `opz` rows (TESTBED).
+
 **Hunts and raids.** In `hunt/`, `leash.py`, `strike.py` and `raid.py`, preserve sight, home
 exposure and return supply checks. Compare chasing a wounded enemy with completing an occupation.
 Neutral raiders may be fighting a rival. For raids, account for loot and refill, devastation,

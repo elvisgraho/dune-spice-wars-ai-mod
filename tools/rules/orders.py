@@ -286,10 +286,30 @@ def build_order_keep(cx, helpers, new_ids):
     fb.op('Incr', dst=inn)
     fb.op('Mov', dst=ue, src=u)
     fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', ue), b=b.const('f64', 0), offset='lg')  # expired temporary: alive, no `odead`
+    # killer: the first opponent in the victim's combatInfos (what Entity.killedBy walks), if not yet cleared
+    kil = fb.reg(cx.t('ent.Entity'))
+    nci = fb.reg(cx.t('i32'))
+    fb.op('Null', dst=kil)
+    fb.op('Mov', dst=nci, src=b.const('i32', 0))
+    cis = b.field(ue, 'combatInfos')
+    fb.op('JNull', reg=cis, offset='odk')
+    fb.op('Mov', dst=nci, src=b.field(cis, 'length'))
+    fb.op('JSLte', a=nci, b=b.const('i32', 0), offset='odk')
+    ci0 = b.call('hl.types.ArrayObj.getDyn', cis, b.const('i32', 0))
+    fb.op('Mov', dst=kil, src=b.cast(fb.get(ci0, 'opponent'), 'ent.Entity'))
+    fb.label('odk')
+    # distance to the owner's nearest active main base (1 << 30: none)
+    own = b.call('ent.Entity.get_owner', ue)
+    odb = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=odb, src=b.const('f64', 1 << 30))
+    fb.op('JNull', reg=own, offset='odbd')
+    fb.op('Mov', dst=odb, src=_base_dist(fb, b, ue, own))
+    fb.label('odbd')
     _log_ev(fb, b, cx, helpers, 'odead', [('f', fb.get(b.call('ent.Entity.get_owner', ue), 'kind')), ('a', ue),
                                           ('tgt', b.cast(fb.dyn(b.call('logic.ai.AIOrder.getTarget', 0)), 'ent.Entity')),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', ue)), ('ph', fb.dyn(ph)),
-                                          ('n', fb.dyn(n0))])
+                                          ('n', fb.dyn(n0)), ('oid', fb.get(0, '__uid')), ('kl', kil),
+                                          ('ci', fb.dyn(nci)), ('db', fb.dyn(odb))])
     fb.op('JAlways', offset='lg')
     fb.label('lgd')
     # keep: our Military order before Action with armies left

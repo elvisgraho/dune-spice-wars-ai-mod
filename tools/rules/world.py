@@ -193,12 +193,18 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
 
 def build_neutral(cx, pw):
     """aimod_neutral(fac, p, r) -> power of the neutral raiders within r of p that aimod_threat doesn't count
-    (raiding someone else: they ignore us, but fight back when we hunt them)."""
+    (raiding someone else: they never auto-engage us and we never auto-engage them, `Entity.canAutoFightWith` skips
+    a raid army whose targetFaction is not the engager's owner; they fight only where we attack them or at the
+    village they occupy). So only those within NEUTRAL_AT of p count, whatever r the caller passes (O-waz 2026-10-27:
+    230k of renegades 110 away, bound elsewhere, cancelled a Liberate)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64')], cx.t('f64'))
     b = B(fb)
     tot = b.const('f64', 0)
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
+    fb.op('JSLte', a=2, b=b.const('f64', NEUTRAL_AT), offset='rok')
+    fb.op('Mov', dst=2, src=b.const('f64', NEUTRAL_AT))
+    fb.label('rok')
     armies = b.field(_state(fb, b, cx), 'armies')
     alen = b.field(armies, 'length')
     i = fb.reg(cx.t('i32'))
