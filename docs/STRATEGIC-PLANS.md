@@ -307,8 +307,8 @@ show the real change.
 
 ### 3. Coordinate peace, conflict and coalition decisions
 
-Verify every voluntary status writer, including vanilla's direct `declareWar` and `sendTrade` sites, before
-claiming exclusive control.
+Every war goes through the pair decision, vanilla's order-completion war included. Offers stay exclusive by the
+engine's pending-request rule, not by a gate (REVERSING "Voluntary status writers").
 
 **Exit check.** Exercise both sides initiating a truce, a partner's unaffordable bundle, a third-party
 treaty, an old offer after a leader change and an enemy becoming a partner. Record the chosen action and
@@ -316,10 +316,7 @@ forgone gain. No double response, contradictory declaration or stale offensive c
 
 ### 4. Prove autonomous parallel work and mid-match replanning
 
-Use a research objective selected by the faction beyond the campaign request. Select one eligible Annex
-focus through the existing `rules/annex/` hooks. Retain existing local choices when no objective justifies
-steering. Preserve Authority wait history across unrelated replans. If the target is no longer useful,
-replace only the dependent step.
+The research `route` request and the Annex focus (`rules/annex/focus.py`) are coded (AI-POLICY).
 
 **First release gate.** With no external process, demonstrate the opening scenario through a truce or
 refusal, a changed deadline and a continued independent activity. Compare target retention, missed
@@ -328,10 +325,19 @@ abstractions if the decisions are unchanged.
 
 ### 5. Improve resource trades and continuing agreements
 
-Use the observed vanilla path from step 1. First address a demonstrated missed deal or harmful acceptance
-around a dated shortfall. Guard both incoming and outgoing terms. Check the actual owner of settlement,
-cooldowns and stock reservations. Extend offer generation only for a remaining gap. Add continuing treaty
-valuation after bilateral exchanges are reliable. Keep sietch relationships separate from faction diplomacy.
+Vanilla's path is in REVERSING "Trade valuation, offers, settlement": acceptance reads weights only, offers are
+shortage-blind (they read the partner's shortage, never our own, except the Spice contract guard), settlement is
+instant with the sender's list escrowed for up to 2 days, and the engine has no per-pair cooldown after a trade. The
+whole-stock offer is capped (AI-POLICY); re-measure after it first.
+
+1. Guard what vanilla never reads: our own dated shortfall (the Spice tax, every 750 game s in the 2026-12-16 logs)
+   on offers we send and on offers we accept, with the same cap on how much of a resource we give.
+2. Decide who is funded: weigh a deal that feeds the leading rival or an earlier CHOAM finish. Leader identity is not
+   in the rows read so far.
+3. Extend offer generation only for a gap that remains after the cap and the guard.
+4. Continuing agreements last: vanilla values one at its trade value (300) and ignores the 10 % Authority upkeep per
+   active treaty; no agreement kind appears in the logs. Compare research time saved, Solari or Influence gained
+   against the Annex delayed. Keep sietch relationships separate from faction diplomacy.
 
 **Exit check.** A timely exchange closes a real deficit. Repeat with a late settlement, a suddenly affordable
 alternative, a deal funding the leading rival and an agreement delaying an Annex. Measure prevented shortfalls,
@@ -339,13 +345,13 @@ surplus given away and delayed scoring. Deal count and acceptance rate alone can
 
 ### 6. Extend survival and Hegemony decisions
 
-Detection is `stateData.assassinationDetected`. The only response is Cell Search, bought and launched by
-vanilla. Cell Search launches log no target, and a held search with no release was seen once. Explain both.
-Do not add a second caster. Offer optional preparedness only if a distinct proactive action exists.
+Survival runs through the slot arbiter and Cell Search keeps one caster (AI-POLICY). Offer optional preparedness
+only if a distinct proactive action exists.
 
-For Hegemony, evaluate the next payable tax and feasible captures together in the victory pass. Reuse Annex,
-`strat.py`, `forecast.py` and `travel.py`. Check the actual chosen force's arrival separately because the explicit
-army-array forecast counts all supplied units. Do not save Authority indefinitely for a capture that misses.
+The Hegemony finish (`victory.emit_heg_finish`, row `vheg`) already counts payable taxes and up to three neutral
+captures that land in time. Still open: act on it. `rules/annex/focus.py` reads the landing maps `vhc1`-`vhc3`
+and reserves Authority only for a capture that lands before the finish. Add enemy occupation (6 days) and
+special-region value (+1000).
 
 **Exit check.** Compare a tax-plus-capture finish with a case where occupation ends too late.
 
@@ -368,9 +374,8 @@ exception, a lost charter, a LossOfRights yes at the next council, and the case 
 ### 8. Decouple campaigns from the global leader
 
 Each faction has a campaign target with enemy faction, exact base ID and generation, and
-[bkcamp](../tools/rules/bkcamp/__init__.py) reads the bound base. Annex village targeting, operations
-(casting), heal and retreat, doctrine and dmz/peace still read `get_mainBase` of the target. Migrate each
-according to which fact it needs. Verify eligibility, war, home coverage, travel and recovery. The 35-day
+[bkcamp](../tools/rules/bkcamp/__init__.py), Annex footholds, base-kill casts and raze retreat holds read the
+bound base. Verify eligibility, war, home coverage, travel and recovery. The 35-day
 estimate (`VP_KILL_D`) extrapolates one strong damage window. Include assembly, downtime and remaining
 bases before forecasting defeat.
 

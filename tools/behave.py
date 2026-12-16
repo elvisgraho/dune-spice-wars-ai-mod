@@ -39,11 +39,13 @@ from rules.memory import *  # noqa: F401,F403
 from rules.deploy import *  # noqa: F401,F403
 from rules.peace import *  # noqa: F401,F403
 from rules.dipobs import build_dip_observer
-from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide
+from rules.offercap import build_offer_cap
+from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide, build_order_war
 from rules.worm import *  # noqa: F401,F403
 from rules.optest import build_op_test
 from rules.wormtest import build_worm_test
 from rules.goals import build_goal_hold, build_goal_lead, build_goal_weight, build_goals
+from rules.annex.focus import build_annex_focus
 from rules.desert import *  # noqa: F401,F403
 from rules.stage import *  # noqa: F401,F403
 from rules.gather import *  # noqa: F401,F403
@@ -225,6 +227,7 @@ def _install(cx, helpers, new_ids):
         helpers['goalw'] = goalw
         helpers['goalhold'] = build_goal_hold(cx, helpers, new_ids)  # ... and its Authority hold (annex valuation)
         helpers['goallead'] = build_goal_lead(cx, helpers, new_ids)  # ... and a high goal's lead (annex valuation)
+        helpers['afocus'] = build_annex_focus(cx, helpers, new_ids)  # ... and the faction's own Hegemony-race focus (rules/annex/focus.py)
     report.update(build_scoring(cx, new_ids, helpers))
     report.update(build_supply_block(cx, helpers, new_ids))  # rules/annex/scoring.py: no target right after InsufficientSupply
     hthreat = build_threat(cx, pw, prey=True)
@@ -250,6 +253,7 @@ def _install(cx, helpers, new_ids):
     stance = build_pair_stance(cx, defend)  # rules/pairs.py: the directed pair reading (leader / member / held siege)
     pwake = build_pair_wake(cx)  # rules/pairs.py: wake records of refused actions
     new_ids.update({stance, pwake})
+    new_ids.add(build_order_war(cx, helpers, fpow, stance, pwake))  # rules/pairs.py: vanilla's war on a new order's peace target goes through the pair decision
     report.update(build_peace_gate(cx, helpers, stance, new_ids))  # reuses the stance synchronously
     report.update(build_treaty_scope(cx, helpers, new_ids))
     # Underworld HQs (rules/uhq.py): cap, placement, extension scores (under turret-steer on the same scoring call)
@@ -373,6 +377,7 @@ def _install(cx, helpers, new_ids):
     report.update(log_worm_kill(cx, helpers, new_ids))
     report.update(build_wind_fallback(cx, helpers, new_ids))  # last: also redirects our own rules' calls
     report.update(build_dip_observer(cx, helpers, new_ids))  # rules/dipobs.py: `dsend` `dans` `dwar` `dtrt` `dtend` rows (observer only)
+    report.update(build_offer_cap(cx))  # rules/offercap.py: vanilla doTrade's offer gives its own finalQty, not the whole stock
     report.update(build_council_observer(cx, helpers, new_ids))  # rules/council.py: `cnf` `cnr` `cnv` rows at each council's close (observer only)
     report['undeploy'] = 1
     report['raid'] = 1

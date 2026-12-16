@@ -5,10 +5,11 @@ order, every BK_T s per faction, and share their state through global maps (rule
    AI (public numbers): per alive faction X its win ETA in game days (DAY s each) on each ENABLED route
    (`Game.isVictoryAvailable`; with none enabled, as in the testbed where victories are blocked so a match never ends,
    all three read as on, or no leader would ever form there; mask in map `bken`):
-   - hegemony (H_WIN - h) / rate, rate = hegemony gained per day over RATE_WIN (map `bkh0` / `bkt0` / `bkr`; the cached
+   - hegemony: rules/victory.py `emit_heg_finish` (the cached net production + the next payable spice taxes + the neutral
+     captures that land in time; log `vheg`); only when it fails, (H_WIN - h) / rate, rate = hegemony gained per day over RATE_WIN (map `bkh0` / `bkt0` / `bkr`; the cached
      net production until a window closes, at least that: spice taxes are steps), map `bkdh`;
-   - CHOAM (0.5 - ratio) x CHOAM_DPD for every holder from CHOAM_SEEN, map `bkdc`;
-   - Governor: X holds the charter and its countdown runs: remaining s / DAY, map `bkdg`.
+   - CHOAM rules/choam.py `chfin` for every faction that has an estimate, map `bkdc`;
+   - Governor: rules/council.py `cnfin` (holder countdown, next election or charter hold), map `bkdg`;
    Each faction keeps its real days to the nearest enabled finish (`bkd`, clamped at 0, the deadline) and its route
    (`bkrt`); the padded ETA for ratios `bke` is the minimum of the old leader inputs (CHOAM only from a clear top holder:
    CHOAM_MIN while nobody else is at CHOAM_RIVAL) + 1 day (several factions past the win line, possible in a testbed match
@@ -36,14 +37,15 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 from rules.pairs import propose, PK_BKWAR, PK_TRUCE
+from rules.choam import choam_finish
+from rules.council import gov_finish
+from rules.victory import emit_heg_finish
 
 H_WIN = 30000      # const Game_Victory_HegemonyScore
 LATE_HEG = 20000   # const 9 (near victory): nobody is a threat before someone reaches it (or a governor / CHOAM threat)
 RATE_WIN = 600     # s: hegemony rate window (20 days: spans spice taxes)
-CHOAM_SEEN = 0.30  # a holder from this share has a plausible CHOAM finish of its own (the win is strictly over 0.5)
 CHOAM_MIN = 0.38   # user: one faction above ~38% CHOAM ... (the coalition's clear top holder)
 CHOAM_RIVAL = 0.30  # ... while nobody else is close
-CHOAM_DPD = 200    # days per share ratio point left to 0.5 (~1% per 2 days; Solari banked not read yet)
 ETA_Q = 80         # days: a leader's ETA at most this
 LEAD_RATIO = 0.7   # a new leader's ETA <= this x the next best (crabs: a close race forms no coalition)
 SWITCH_RATIO = 0.6  # another faction replaces the sitting leader only at <= this x its ETA
@@ -204,9 +206,14 @@ def build_bkill_tick(cx, helpers):
     fb.op('JSLt', a=h, b=b.const('f64', LATE_HEG), offset='nlate')
     fb.op('Bool', dst=late, value=True)
     fb.label('nlate')
-    fb.op('JSLte', a=r, b=b.const('f64', 1), offset='he_d')
+    # rules/victory.py: passive production + the next payable spice taxes + the captures that land in time (-1: failed)
+    fb.op('Mov', dst=q, src=b.const('f64', -1))
+    emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, q, H_WIN)
+    fb.op('JSGte', a=q, b=zero, offset='he_q')
+    fb.op('JSLte', a=r, b=b.const('f64', 1), offset='he_d')  # fallback: the observed rate
     fb.op('Sub', dst=q, a=b.const('f64', H_WIN), b=h)
     fb.op('SDiv', dst=q, a=q, b=r)
+    fb.label('he_q')
     fb.op('Mov', dst=d, src=q)
     fb.op('JSGte', a=d, b=zero, offset='he_pos')
     fb.op('Mov', dst=d, src=zero)
@@ -222,9 +229,7 @@ def build_bkill_tick(cx, helpers):
     # CHOAM: the real days of every plausible holder, the padded ETA only for the clear top holder
     fb.op('SafeCast', dst=c, src=b.call('haxe.ds.ObjectMap.get', bkc, fb.dyn(x)))
     fb.op('JFalse', cond=ec, offset='ce_d')
-    fb.op('JSLt', a=c, b=_ratio(fb, b, CHOAM_SEEN), offset='ce_d')
-    fb.op('Sub', dst=d, a=_ratio(fb, b, 0.5), b=c)
-    fb.op('Mul', dst=d, a=d, b=b.const('f64', CHOAM_DPD))
+    choam_finish(fb, b, cx, x, d, 'ce_d')  # rules/choam.py: its plausible days (absent: no CHOAM route for it)
     fb.op('JSGte', a=d, b=zero, offset='ce_pos')
     fb.op('Mov', dst=d, src=zero)
     fb.label('ce_pos')
@@ -237,16 +242,15 @@ def build_bkill_tick(cx, helpers):
     fb.op('JSLt', a=c, b=cm1, offset='ce_d')
     fb.op('JSGte', a=cm2, b=_ratio(fb, b, CHOAM_RIVAL), offset='ce_d')
     fb.op('Bool', dst=late, value=True)
-    fb.op('Sub', dst=q, a=_ratio(fb, b, 0.5), b=c)
-    fb.op('Mul', dst=q, a=q, b=b.const('f64', CHOAM_DPD))
-    fb.op('JSGte', a=q, b=eta, offset='ce_d')
-    fb.op('Mov', dst=eta, src=q)
+    fb.op('JSGte', a=d, b=eta, offset='ce_d')
+    fb.op('Mov', dst=eta, src=d)
     fb.label('ce_d')
-    # Governor
+    # Governor: rules/council.py's days to its earliest win (holder countdown, next election or charter hold)
     fb.op('JFalse', cond=eg, offset='ge_d')
-    fb.op('JNotEq', a=x, b=gov, offset='ge_d')
-    fb.op('JSLt', a=grem, b=zero, offset='ge_d')
-    fb.op('SDiv', dst=q, a=grem, b=b.const('f64', DAY))
+    gov_finish(fb, b, cx, x, q, 'ge_d')
+    fb.op('JSGte', a=q, b=zero, offset='ge_pos')
+    fb.op('Mov', dst=q, src=zero)
+    fb.label('ge_pos')
     b.call('haxe.ds.ObjectMap.set', bkdg, fb.dyn(x), fb.dyn(q))
     fb.op('JSGte', a=q, b=rd, offset='ge_r')
     fb.op('Mov', dst=rd, src=q)

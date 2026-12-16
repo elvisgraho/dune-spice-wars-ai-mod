@@ -89,12 +89,18 @@ protection checks unchanged. `aimod_pdec` runs after all of them, takes each oth
 makes at most one engine call per pair, in priority bk war > coalition pact > force peace > pguard war > dmz war. The
 stance (`aimod_pstance`: the leader our response targets, a coalition member, a siege we hold on the pair) is the one
 reading the peace gate also uses for an incoming offer: a partner is never a war target, the leader gets no truce or
-force offer, a war is not declared within `PD_HOLD` s of our own offer to the pair, and the gate confirms a member's
+force offer, a war is not declared within `PD_HOLD` s of our own offer to the pair, a coalition pact is not offered while theirs waits in our requests (the gate answers it), and the gate confirms a member's
 pact only when it is exactly one `ImproveRelations` on each side and nothing else (anything else gets vanilla's value
-judgement and its upkeep-trait refusal). A refusal is not retried: it is recorded with its reason and the pair waits
+judgement and its upkeep-trait refusal; the gate marks its response consumed before the confirm / refuse call). Vanilla's own war declaration on a new order against a peace target (`AIOrders.addOrder`'s completion closure) goes through the same decision (`pdec` why `order`): a refused one ends the order at once instead of stalling at a partner's village. `Trading.doTrade` offers still start on their own (the engine serializes them with ours, the gate answers them; docs/REVERSING.md voluntary writers). A refusal is not retried: it is recorded with its reason and the pair waits
 for it to change (grace periods: the remaining legal window from `HDiplomacy.getRemaining*GracePeriod`; missing
 Influence: growth by `PD_FUNDS`; a sent offer: its answer window). A faction reads only public state and its own maps,
 never another faction's proposals or wake records.
+
+Vanilla resource offers give at most their own intended quantity (`rules/offercap.py`). `Trading.doTrade` computes
+`min(ceil(requestedWeight / unitWeight), ceil(0.5 x stock))` (Spice also stops at the next contract's cost within 10
+days) per offered resource and gates on it, but vanilla passed the whole stock to `addResource`; the call now passes the
+computed amount. Everything else about vanilla offers and their acceptance (weights only, shortage-blind, treaties
+valued at their trade value) is unchanged and still the baseline; no rule may offer more than this cap.
 
 ## 4. Plans, ratios and triggers
 
@@ -268,8 +274,15 @@ score alone is insufficient evidence to block a launch.
 
 Three chain functions share maps, every 10 s per faction, in this order. `bkill.py` `build_bkill_tick`
 **observes**: for each enabled route (`Game.isVictoryAvailable`; none enabled, as in the testbed, reads as all
-on) it keeps every faction's real days to finish (Hegemony, CHOAM from 30% of the shares, Governor
-countdown), the nearest enabled one (`bkd`, a deadline) and a padded ETA for ratios (`bke`, one day
+on) it keeps every faction's real days to finish (Hegemony from `victory.py` `emit_heg_finish`: the cached
+net production only, so a past tax jump is not in the rate, plus the next payable spice taxes (report date
+`SpiceReport.getNextReportDate`, every 25 days, payable when the Spice stock covers `Contracts.getOutValue`, 1000 each)
+and up to three neutral captures (nearest to the main base; landing = max(nearest army's `aimod_eta`, Authority wait for
+the cumulative Annex cost) + 1.5 days). A capture landing after the finish counts for nothing, so a plan that needed it
+is dropped; observation only, no request is posted and nothing reserves Authority here. Row `vheg` (tx payable, td days
+to the tax, tn taxes and cn captures counted, cm captures dropped, c1-c3 landing days, fin / fin0 days with / without
+captures, sv saved). CHOAM and Governor read from
+`rules/choam.py` `chfin` and `rules/council.py` `cnfin`, no own projection; an absent estimate is no route), the nearest enabled one (`bkd`, a deadline) and a padded ETA for ratios (`bke`, one day
 more, kept only for ratios). It detects the coalition leader (clear holder, ratio and confirmation
 gates). An imminent real finish (`IMMINENT_D` days, strictly the nearest) is examined there: it
 needs neither the clear-holder gate nor the ratio gate and confirms on the next pass. `victory.py`
@@ -287,7 +300,8 @@ start edge so ETA jitter does not drop and relaunch it. Each faction keeps its i
 target, fallback, next review time and the need (`route`, `kit`, `villages`, `market`, `vote`).
 `vplan` is logged after the level is applied, so its `lvl`/`why` match; `kd`, `hp%`, `mode` show
 the days needed and the case; `elr` is the leader's real finish, `imm` 1 within `IMMINENT_D`, `en`
-the enabled-route mask, `soon`/`sd` the nearest finish with or without a leader. `build_bkill_propose`
+the enabled-route mask, `soon`/`sd` the nearest finish with or without a leader, `sr`/`lim` its route and the limit
+(`chlim`/`cnlim`) that bounds it. Deny stays military-free: the mod has no CHOAM purchase or charter-vote verb, so `gap` stays. `build_bkill_propose`
 **proposes** (level >= 1 only): war on the leader and the coalition truce offers, as proposals the pair
 decision (`pairs.py`) checks through `DiplomacyManager.checkDeclareWar` / `checkStartTrade` and acts on. Read `vplan` alongside `bkill` and actual commitments.
 The log interval differs from the decision interval.
@@ -308,7 +322,10 @@ same chain are served with it, the rest stay live. An effect any researched deve
 (bonuses are not stacked). Withdrawing or lapsing (RR_TTL) one request changes nothing for the others. Vanilla's queued
 chain is never touched and with no feasible request vanilla picks alone. The first owner is the base-kill campaign: at
 plan level 2 it requests Siege Incentives due VP_KILL_D / 1.5 days before the leader's real finish (`bkd`), priority
-RR_P_CAMPAIGN. Research costs Knowledge speed only, so a capture waiting for Authority never holds it. `rsteer` logs one
+RR_P_CAMPAIGN. A second owner, `route`, is the faction's own objective: while its victory response is lead or accelerate on the Hegemony route
+(`vobj`, `bkrt`) it requests cheaper Annex (the effect Outpost_NumberCost_MRatio, Outpost Logistics) due after RR_ROUTE_FRAC of its
+real finish ETA, priority RR_P_ROUTE; Atreides and Smugglers replace that development with one without the effect (`tree`).
+No request: vanilla's choice stands. Research costs Knowledge speed only, so a capture waiting for Authority never holds it. `rsteer` logs one
 row per pick change (f, why none/tree/have/nospeed/late/pick, pick, req owners mask, n chain left, eta%, dl%).
 
 ### Campaign target
@@ -323,9 +340,18 @@ member's state is touched. Readers: rotation (`rotate.py`) and the strike's camp
 `_bk_partner` and `_bk_split` count only factions aimed at the same target. A shared estimate counts another member only
 when it targets the same faction (`bkstate.member_of`: P, M) and is bound to the same base (`bkstate.same_base`: the ring's
 `bcgpr`/`bcgpa` sums, kit posts, wave counts, the staging-bearing check, the live-raze hold). D and M readings already carry
-their base (`bcdb`, `bcmmb`). One major assault per faction: a faction binds one base at a time. Still reading the leader's
-main base on its own: `opsbrain/casting.py`, `heal/retreat.py` and `annex/scoring.py` (village targeting) and `peace.py`/`dmz.py`
-partner tests (they already go through `_bk_target`, so the target is per faction; only the base is not yet the bound one).
+their base (`bcdb`, `bcmmb`). One major assault per faction: a faction binds one base at a time. The bound base (`camp_base`, fallback
+the target's main base) is also read by the foothold test in `annex/scoring.py`, the base-kill op casts in `opsbrain/casting.py`
+and the raze retreat holds in `heal/retreat.py`. `get_mainBase` stays where it means a faction's own or an order target's main
+base (`doctrine.py`, scoring's DMZ home distance, retreat's order-target test). `peace.py`/`dmz.py` partner tests go through
+`_bk_target` (per faction).
+
+Annex focus: under the same objective (`route_objective`), rules/annex/focus.py gives the faction one village to lean on in
+its Annex scans, through the external capture goal's hooks (`goalfx` record rev 0, weight AFOC_W, expiry AFOC_TTL, `goalhold`
+Authority hold, the goal sweep that ends it on ownership). It takes the best valid candidate, keeps it while it stays a
+candidate and the objective stands, never touches an external goal, changes nothing on a scan with no candidate (a supply
+block) and, when its village is no candidate while others are, drops only that record and takes the best one. Its Authority
+wait clock (hs / hq / hx) is kept across refreshes. Row `afocus`.
 
 ### Base-kill campaign
 

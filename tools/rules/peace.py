@@ -17,7 +17,9 @@ bundle, third treaty or kind takes the path below, so vanilla's value judgement 
 Otherwise the offer is refused (TradeManager.refuseTrade(sender), the vanilla refusal) while the stance holds a siege
 record: one of our Military orders targets a structure of the sender in Engage or Action and none of our structures is
 besieged (vanilla's fight retreat cancels a siege that is losing, so an order still there is one we hold: the policy's
-"local ratio >= keep" without another power query). Everything else, and any error, goes to vanilla unchanged, and so
+"local ratio >= keep" without another power query). Everything else, and any error before our answer, goes to vanilla
+unchanged; the response is marked consumed before the confirm / refuse call, so an error inside it never replays vanilla
+(a partial confirm or refusal stands), and so
 does every offer while one of our structures is besieged (peace may be what saves it, policy §3b "accept when
 losing"). Treaties are counted on both sides of the deal (sendRes and receiveRes; rows dsend / dans / dtrt,
 rules/dipobs.py, give the terms). Logs `peace` act=refuse with the sender and the protected target (`tgt`), or why
@@ -77,8 +79,8 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset='not_leader')
     tm0 = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm0, offset='end')
+    fb.op('Bool', dst=done, value=True)  # consumed BEFORE the possibly mutating call: a trap inside it never replays vanilla
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm0, sender))
-    fb.op('Bool', dst=done, value=True)
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
                                           ('why', 'leader'), ('nt', n)])
     fb.op('JAlways', offset='end')
@@ -105,8 +107,8 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('JNull', reg=tm1, offset='end')
     so1 = fb.reg(cx.t('ent.Object'))
     fb.op('Mov', dst=so1, src=sender)
+    fb.op('Bool', dst=done, value=True)  # consumed BEFORE the possibly mutating call: a trap inside it never replays vanilla
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.confirmTrade', tm1, so1))
-    fb.op('Bool', dst=done, value=True)
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'accept'), ('from', fb.get(sender, 'kind')),
                                           ('why', 'coalition'), ('nt', n)])
     fb.op('JAlways', offset='end')
@@ -119,8 +121,8 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     # refuse the way vanilla does
     tm = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm, offset='end')
+    fb.op('Bool', dst=done, value=True)  # consumed BEFORE the possibly mutating call: a trap inside it never replays vanilla
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm, sender))
-    fb.op('Bool', dst=done, value=True)
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
                                           ('tgt', hv), ('nt', n)])
     fb.label('end')

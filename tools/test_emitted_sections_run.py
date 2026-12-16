@@ -309,6 +309,8 @@ class EmittedSectionsRun(unittest.TestCase):
                    'Game.isVictoryAvailable': lambda g, v: True}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         ids = p.map_ids
+        p.maps[ids['chfin']][lead], p.maps[ids['chlim']][lead] = 20.0, 'money'  # rules/choam.py's estimate
+        p.maps[ids['cnfin']][us], p.maps[ids['cnlim']][us] = 6.0, 'next'  # rules/council.py's estimate
         if level is not None:
             p.maps[ids['bkv']][us] = level
             p.maps[ids['bkl']][state] = lead
@@ -320,6 +322,11 @@ class EmittedSectionsRun(unittest.TestCase):
         for name in ('bke', 'bkd', 'bkrt', 'bkdh'):
             self.assertIn(lead, p.maps[ids[name]], name)  # every enabled route's finish and the real / padded ETA
         self.assertEqual(p.maps[ids['bken']][state], 7)
+        self.assertEqual(p.maps[ids['bkdc']][lead], 20.0)  # read from chfin, not projected from the share
+        self.assertEqual(p.maps[ids['bkdg']][us], 6.0)  # read from cnfin
+        # Hegemony: no spice report or village in the fixture, so (30000 - 24000) / 200 per day from the passive rate alone
+        self.assertAlmostEqual(p.maps[ids['bkdh']][lead], 30.0, delta=0.1)
+        self.assertTrue([r for r in p.logs if r.get('e') == 'vheg'])
 
     def test_victory_decision_runs(self):
         p, us, lead, state, ids = self._victory_world('build_victory_tick')
@@ -383,8 +390,10 @@ class EmittedSectionsRun(unittest.TestCase):
         """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: confirm, then refuse)."""
         return sorted(f for f, v in p.built.items() if v[0].endswith(builder))
 
-    def _decide(self, proposals, stance=0, at_war=False, check=1):
+    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False):
         p, frame, us, them, state, calls, reason = self._pair_world('build_pair_decide')
+        if incoming:  # their offer to us is already waiting in our requests
+            us['tradeManager']['tradeRequests'] = Obj(array=[Obj(sendRes=Obj(object=them))])
         reason['check'] = check
         p.handlers[frame['fpow']] = lambda a, b: 100.0
         p.handlers[frame['stance']] = lambda f, e: stance
@@ -425,6 +434,10 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(p.maps[ids['pw1']][us][them], 100.0 + 120)  # the answer's window, not a retry
         self.assertEqual([(r['act'], r['why']) for r in rows], [('truce', 'coalition')])
 
+    def test_pair_decision_reuses_an_incoming_offer_instead_of_sending(self):
+        p, us, them, calls, rows = self._decide([4], stance=2, at_war=True, incoming=True)
+        self.assertEqual(calls['send'], [])
+
     def test_pair_decision_never_offers_peace_to_the_leader(self):
         p, us, them, calls, rows = self._decide([4, 5], stance=1, at_war=True)
         self.assertEqual(calls['send'], [])
@@ -455,6 +468,41 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertEqual(p.regs[p.frame['res']], want)
         self.assertIs(p.maps[ids['psh']][us][mate], village)  # the siege we hold on the member
         self.assertNotIn(lead, p.maps[ids['psh']][us])
+
+    def _order_war(self, stance=0, peace=True, check=1):
+        """Vanilla's order-completion closure on Success for an order on a structure of `them`: (the reason the original
+        closure is finally run with, the engine calls and wake records, the `pdec` rows). One probe serves every case of a
+        test, so each case starts from empty maps and an empty log."""
+        self.p.maps = {i: {} for i in self.p.map_ids.values()}
+        self.p.logs = []
+        p, frame, us, them, state, calls, reason = self._pair_world(
+            'build_order_war', **{'logic.state.State.areAtPeace': lambda st, a, b: peace})
+        reason['check'] = check
+        ran = []
+        p.handlers[frame['fpow']] = lambda a, b: 100.0
+        p.handlers[frame['stance']] = lambda f, e: stance
+        p.handlers[frame['wake']] = lambda f, e, c, r: calls['wake'].append((c, r))
+        p.handlers[frame['tid']] = lambda *a: ran.append(a[2][0] if isinstance(a[2], tuple) else a[2])
+        p.handlers.update({fid: (lambda o, us=us: us) for fid, n in p.names.items()
+                           if n == 'logic.ai.AIOrder.get_faction'})
+        p.regs.update({0: Obj(), 1: Obj(target=Obj(owner=them)), 2: 1})  # the planned route succeeded (reason Success)
+        p.run(0, set(), before_op='Ret')
+        return ran, calls, [r for r in p.logs if r.get('e') == 'pdec'], us, them
+
+    def test_order_war_goes_through_the_pair_decision(self):
+        invalid = self.EREASON.index('Invalid')
+        ran, calls, rows, us, them = self._order_war()  # allowed: we declare, the closure then sees war
+        self.assertEqual(calls['war'], [(us, them)])
+        self.assertEqual(ran, [1])
+        self.assertEqual([(r['act'], r['why']) for r in rows], [('war', 'order')])
+        ran, calls, rows, us, them = self._order_war(stance=2)  # a coalition partner: no war, the order ends
+        self.assertEqual((calls['war'], ran), ([], [invalid]))
+        self.assertEqual([(r['act'], r['why']) for r in rows], [('blocked', 'order')])
+        grace = self.EREASON.index('PeaceGracePeriod')
+        ran, calls, rows, us, them = self._order_war(check=grace)  # the engine refuses: waited out, the order ends
+        self.assertEqual((calls['war'], calls['wake'], ran), ([], [(0, grace)], [invalid]))
+        ran, calls, rows, us, them = self._order_war(peace=False)  # at war already: vanilla's closure untouched
+        self.assertEqual((calls['war'], rows, ran), ([], [], [1]))
 
     def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False):
         """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
@@ -732,7 +780,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual((a in fled, a in pending), (recorded, recorded))
 
     # research requests (rules/research.py `build_research_steer`): plumbing only, no pick is judged
-    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None):
+    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None, race=False):
         """One run of the rsteer wrapper after vanilla's score call, for Fremen at plan `level` against a leader with a
         real finish in 40 days. Returns (probe, faction, score map)."""
         fac, ld, st = fac or Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(time=now)
@@ -755,6 +803,12 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.map_ids[V_TGT]] = {fac: ld}   # the faction's own campaign target (common._bk_target reads `vtgt`)
         p.maps[p.map_ids['vtgt']] = {fac: ld}  # `_bk_target` reads the faction's own target
         p.maps[p.map_ids['bkd']] = {ld: 40.0}
+        if race:   # the faction's own Hegemony race: response lead, route heg, 60 days to its finish
+            p.maps[p.map_ids['vobj']] = {fac: 'lead'}
+            p.maps[p.map_ids['bkrt']] = {fac: 'heg'}
+            p.maps[p.map_ids['bkd']][fac] = 60.0
+        else:
+            p.maps[p.map_ids['vobj']], p.maps[p.map_ids['bkrt']] = {}, {}
         p.regs.update({0: [], 1: fac, 2: None, 3: None})
         self.assertEqual(p.run(0, {'end'}), 'end')
         return p, fac, scores
@@ -776,6 +830,46 @@ class EmittedSectionsRun(unittest.TestCase):
         before = len(p.logs)
         self._rsteer(2, now=110.0, p=p, fac=fac)
         self.assertEqual(len(p.logs), before)   # the same pick and why: no second row
+
+    def test_route_request_follows_the_hegemony_race(self):
+        p, fac, _ = self._rsteer(0, race=True)
+        self.assertIn(fac, p.maps[p.map_ids['rrt_route']])
+        self.assertNotIn(fac, p.maps[p.map_ids['rrt_campaign']])   # level 0: no campaign request
+        self._rsteer(0, p=p, fac=fac)
+        self.assertNotIn(fac, p.maps[p.map_ids['rrt_route']])   # response and route gone: withdrawn
+
+    # autonomous Annex focus (rules/annex/focus.py `build_annex_focus`): record plumbing only, no pick is judged
+    def _afocus(self, p=None, fac=None, race=True, cands=None, scores=None, now=100.0):
+        fac = fac or Obj(kind='Fremen')
+        cands = [Obj(**{'__uid': 7}), Obj(**{'__uid': 9})] if cands is None else cands
+        scores = {cands[0]: 5.0, cands[1]: 8.0} if scores is None else scores
+        p = (p or self.p).setup('build_annex_focus')
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
+        p.maps[p.map_ids['vobj']] = {fac: 'accelerate'} if race else {}
+        p.maps[p.map_ids['bkrt']] = {fac: 'heg'}
+        p.regs.update({0: cands, 1: fac, 2: 'Annex', 3: scores})
+        self.assertEqual(p.run(0, {'end'}), 'end')
+        return p, fac, cands
+
+    def test_annex_focus_is_set_kept_and_replaced(self):
+        p, fac, cands = self._afocus()
+        fx = p.maps[p.map_ids['goalfx']]
+        self.assertEqual((fx[fac]['tgt'], fx[fac]['rev']), (9, 0))   # the best valid candidate, an own record
+        fx[fac]['hs'] = 55.0   # an Authority wait in progress
+        self._afocus(p=p, fac=fac, cands=cands, now=130.0)
+        self.assertEqual((fx[fac]['hs'], fx[fac]['exp'] > 400.0), (55.0, True))   # kept: clock and a longer expiry
+        self._afocus(p=p, fac=fac, cands=cands[:1], scores={cands[0]: 5.0}, now=140.0)
+        self.assertEqual(fx[fac]['tgt'], 7)   # its village is no candidate while another is: replaced
+        self._afocus(p=p, fac=fac, cands=cands, scores={}, now=150.0)
+        self.assertEqual(fx[fac]['tgt'], 7)   # a blocked scan changes nothing
+
+    def test_annex_focus_leaves_an_external_goal_and_a_missing_objective_alone(self):
+        fac = Obj(kind='Fremen')
+        p, _, cands = self._afocus(fac=fac, race=False)
+        self.assertNotIn(fac, p.maps[p.map_ids['goalfx']])
+        p.maps[p.map_ids['goalfx']][fac] = Obj(tgt=7, rev=3, exp=500.0)
+        self._afocus(p=p, fac=fac, cands=cands)
+        self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 7)
 
     def test_research_steer_leaves_a_faction_without_a_source_alone(self):
         scores = Obj({'AtreidesOfficers': 0.0})

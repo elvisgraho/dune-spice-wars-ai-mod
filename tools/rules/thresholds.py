@@ -823,6 +823,10 @@ RR_W = 1000           # added to the picked development's score: vanilla's score
 RR_TTL = 120          # s a request stays live after its owner last posted it (an owner posts every tick or withdraws)
 RR_P_CAMPAIGN = 50    # priority of the base-kill campaign's request (Siege Incentives); 0-100: 100 survival, 50 campaign, 10 opportunistic
 RR_MAX_OWNERS = 6     # owners in rules/research.py OWNERS (the `req` log mask and pick signature hold 6 bits)
+RR_P_ROUTE = 30       # priority of the Hegemony-race request (cheaper Annex), under the campaign's
+RR_ROUTE_FRAC = 0.5   # the route request is due after this share of our own real finish ETA (a later saving is not worth it)
+AFOC_TTL = 300        # s the autonomous Annex focus (rules/annex/focus.py) lives without a refresh while its objective stands
+AFOC_W = 1.5          # its Annex score weight (the external goal's is GOAL_W 3 / 10): a lean, not a command
 
 # ---- CHOAM market observation and finish estimate (rules/choam.py; REVERSING "CHOAM market")
 RES_SHARE = 46        # resource sheet row CHOAMShare: a faction's shares are `getResource(46)`; ratio = that / market.totalShares

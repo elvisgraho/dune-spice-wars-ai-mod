@@ -253,10 +253,7 @@ def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
     and never cast it). One cast per base per OPS_DUR across the coalition (map `bcgs` B -> cast time)."""
     g = fb.try_()
     kl = _bk_target(fb, b, cx, fac, 'kg_end')
-    kb = b.call('ent.Faction.get_mainBase', kl)
-    fb.op('JNull', reg=kb, offset='kg_end')
-    kbe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=kbe, src=kb)
+    kbe = bks.camp_base(fb, b, cx, fac, kl, 'kg_end')  # the base this faction's campaign is bound to
     mgs = o_.held(lst, 'MGearSabotage', 'kg_end')
     ct = fb.reg(cx.t('f64'))
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kbe))
@@ -545,10 +542,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     # across the coalition (maps `bcab` / `bcds` B -> cast time)
     g0 = fb.try_()
     bkl = _bk_target(fb, b, cx, fac, 'bk_end')
-    blb = b.call('ent.Faction.get_mainBase', bkl)
-    fb.op('JNull', reg=blb, offset='bk_end')
-    blbe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=blbe, src=blb)
+    blbe = bks.camp_base(fb, b, cx, fac, bkl, 'bk_end')  # the base this faction's campaign is bound to
+    blb = b.cast(blbe, 'ent.Structure')  # a main base is a Structure
     bct = fb.reg(cx.t('f64'))
     # the leader's army peak (every holder's tick updates it)
     bcur, bpk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))

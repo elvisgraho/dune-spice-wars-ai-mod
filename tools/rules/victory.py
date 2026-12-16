@@ -41,7 +41,8 @@ stored: the campaign target is the leader's main base through `bkl`.
 
 Rows: `bkill` act level (f, lvl, tgt, why = the response, eta_l, eta_s, need, fb) when the response changes, and `vplan`
 (f, lead, plan, rl, rs, el, es, kd, hp%, mode, rej, why, lvl; elr real finish, en route mask, need, gap, fb, imm 1 when
-the leader's finish is within IMMINENT_D, rev next review, soon / sd the nearest finish with or without a leader) every
+the leader's finish is within IMMINENT_D, rev next review, soon / sd the nearest finish with or without a leader, sr / lim
+its route and the limit rules/choam.py or rules/council.py publish for it) every
 VPLAN_LOG s. `plan` and `why` are both the response. VP_KILL_D is read from match 20261216-152618 (its best go: 2528 hp
 in about 66 s = 38 hp/s with 3-7 armies inside 80 of a 40000 hp main base, `kstrike` / base-hp rows, match-152618.md):
 40000 / 38 / 30 s per day = 35 days of a go that never breaks off; no base died in that match, so it is the best measured
@@ -49,7 +50,7 @@ rate, not a kill time. It is longer than the governor charter's 30 days (a base 
 fresh intervene needs a leader finish past VP_KILL_D x VP_SAFE. Fails safe: in the trap."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
-from rules.bkstate import BK_T, ETA_MAX, IMMINENT_D
+from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 
 VPLAN_LOG = 60    # s between `vplan` rows per faction
 SELF_RACE = 1.25  # our own ETA within this x the leader's: we race, we don't join
@@ -297,11 +298,24 @@ def build_victory_tick(cx, helpers):
     fb.op('JNull', reg=sdv, offset='v_sd')
     fb.op('SafeCast', dst=sd, src=sdv)
     fb.label('v_sd')
+    # which route the nearest rival is on and what limits it (rules/choam.py `chlim`, rules/council.py `cnlim`)
+    lim, sr = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
+    fb.op('Mov', dst=lim, src=fb.string('-'))
+    fb.op('Mov', dst=sr, src=fb.string('none'))
+    fb.op('JNull', reg=soon, offset='v_lim')
+    _map_str(fb, b, bkrt, soon, sr, 'v_sr')
+    fb.label('v_sr')
+    for route, mp in (('choam', CH_LIMIT), ('gov', CN_LIMIT)):
+        skip = _uid('vlm')
+        _ne(fb, b, sr, route, skip)
+        _map_str(fb, b, _global_map(fb, b, cx, mp), soon, lim, skip)
+        fb.label(skip)
+    fb.label('v_lim')
     row = [('f', fb.get(fac, 'kind')), ('plan', fb.dyn(resp)), ('rl', fb.dyn(rl)), ('rs', fb.dyn(rs)), ('el', el),
            ('es', es), ('kd', need), ('hp%', lr), ('mode', fb.dyn(mode)), ('rej', fb.dyn(rj)),
            ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)), ('elr', elr), ('en', fb.dyn(en)), ('need', fb.dyn(nd)),
            ('gap', fb.dyn(gap)), ('fb', fb.dyn(fbk)), ('imm', fb.dyn(imm)), ('rev', rev), ('soon', fb.get(soon, 'kind')),
-           ('sd', sd)]
+           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim))]
     fb.op('JNull', reg=cur, offset='v_nolead')
     _log_ev(fb, b, cx, helpers, 'vplan', row[:1] + [('lead', fb.get(cur, 'kind'))] + row[1:])
     fb.op('JAlways', offset='v_end')
@@ -312,3 +326,233 @@ def build_victory_tick(cx, helpers):
     fb.end_try(guard)
     fb.op('Ret', ret=void)
     return fb.build()
+
+
+# ---- the Hegemony finish: passive rate + the next payable spice taxes + the captures that can land in time ----------
+def _heg_data():
+    """(hegemony per village, per tax paid, days between spice reports) from this build's data; GENERAL's figures if the
+    rows are unreadable (medium map village 600, `ImperialTaxPaid` 1000, `CCT_Spice_Report_Frequency` 25)."""
+    try:
+        rows = {r['id']: r for r in game_rows('hegemony')}
+        vil = next(a['val'] for a in rows['ControlledRegions']['amount'] if a.get('mapType') == 'Medium')
+        tax = rows['ImperialTaxPaid']['amount'][0]['val']
+        per = next(r['value'] for r in game_rows('constant') if r['id'] == 'CCT_Spice_Report_Frequency')
+        return int(vil), int(tax), int(per)
+    except (KeyError, StopIteration, IndexError, TypeError):
+        return 600, 1000, 25
+
+
+VH_VILLAGE, VH_TAX, VH_PERIOD = _heg_data()
+VH_T = 30          # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
+VH_N = 3           # captures kept: the nearest neutral villages to the main base, in that order
+VH_TAXES = 3       # spice taxes projected (one per report, the next payable one and the two after it)
+ANNEX_DAYS = 1.5   # GENERAL "Siege actions": a neutral village's Annex siege (units in the circle)
+VH_ITER = 18       # bisection steps over [0, ETA_MAX] days: 999 / 2^18 days
+VH_BIG = 1000000  # days: no such tax / capture
+VH_LOG = 60        # s between `vheg` rows per faction
+VH_CAPS = ('vhc1', 'vhc2', 'vhc3')  # faction -> game time its k-th capture lands (absent: none); written by the scan
+
+
+def _bisect(fb, b, cx, h, pr, taxes, caps, amt, win, out):
+    """out = the smallest days d in [0, ETA_MAX] with h + pr x d + the taxes and captures landed by d >= win (ETA_MAX when
+    none): bisection, the sum is non-decreasing in d. taxes / caps: f64 registers of days (VH_BIG: absent); amt: the
+    hegemony of one capture (0 counts none)."""
+    lo, hi, mid, tot = (fb.reg(cx.t('f64')) for _ in range(4))
+    it = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=lo, src=b.const('f64', 0))
+    fb.op('Mov', dst=hi, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=it, src=b.const('i32', 0))
+    head, below, nxt = _uid('vhb'), _uid('vhl'), _uid('vhn')
+    b.loop_head(head)
+    fb.op('Add', dst=mid, a=lo, b=hi)
+    fb.op('Mul', dst=mid, a=mid, b=_ratio(fb, b, 0.5))
+    fb.op('Mul', dst=tot, a=pr, b=mid)
+    fb.op('Add', dst=tot, a=tot, b=h)
+    for regs, val in ((taxes, VH_TAX), (caps, None)):
+        for r_ in regs:
+            skip = _uid('vhs')
+            fb.op('JSGt', a=r_, b=mid, offset=skip)
+            fb.op('Add', dst=tot, a=tot, b=b.const('f64', val) if val is not None else amt)
+            fb.label(skip)
+    fb.op('JSLt', a=tot, b=b.const('f64', win), offset=below)
+    fb.op('Mov', dst=hi, src=mid)
+    fb.op('JAlways', offset=nxt)
+    fb.label(below)
+    fb.op('Mov', dst=lo, src=mid)
+    fb.label(nxt)
+    fb.op('Incr', dst=it)
+    fb.op('JSLt', a=it, b=b.const('i32', VH_ITER), offset=head)
+    fb.op('Mov', dst=out, src=hi)
+
+
+def _scan_captures(fb, b, cx, helpers, x, st, t, skip):
+    """The nearest VH_N neutral villages to x's main base: for each the days until it is ours = max(the nearest army's
+    arrival (aimod_eta, walking or by airfield), the Authority wait for the cumulative Annex cost of it and the ones
+    before it) + ANNEX_DAYS. Writes the landing game time into map VH_CAPS[k] (removed when there is no such village).
+    The chosen force is checked here, not through the army-array forecast (which counts every supplied unit)."""
+    me = fb.reg(cx.t('ent.Entity'))
+    mb = b.call('ent.Faction.get_mainBase', x)
+    fb.op('JNull', reg=mb, offset=skip)
+    fb.op('Mov', dst=me, src=mb)
+    vl = b.field(st, 'villages')
+    fb.op('JNull', reg=vl, offset=skip)
+    stock, aprod, cum, bd, d, cost, tmin, days = (fb.reg(cx.t('f64')) for _ in range(8))
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', x, b.const('i32', 6)))
+    fb.op('Mov', dst=aprod, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 6)))
+    ok = _uid('vha')
+    fb.op('JSGte', a=aprod, b=_ratio(fb, b, 0.01), offset=ok)
+    fb.op('Mov', dst=aprod, src=_ratio(fb, b, 0.01))
+    fb.label(ok)
+    fb.op('Mov', dst=cum, src=b.const('f64', 0))
+    j, i2 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    we, ae, ve = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
+    picked = []
+    for k, name in enumerate(VH_CAPS):
+        best = fb.reg(cx.t('ent.Structure'))
+        fb.op('Null', dst=best)
+        fb.op('Mov', dst=bd, src=b.const('f64', 10 ** 9))
+        fb.op('Mov', dst=j, src=b.const('i32', 0))
+        lp, sdone, none, adone, have = (_uid(p) for p in ('vhj', 'vhd', 'vhx', 'vhz', 'vhh'))
+        b.loop_head(lp)
+        fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=sdone)
+        w = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
+        fb.op('Incr', dst=j)
+        fb.op('JNull', reg=w, offset=lp)
+        fb.op('Mov', dst=we, src=w)
+        fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', we), offset=lp)  # neutral villages only
+        fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', w), offset=lp)
+        for ex in picked:
+            fb.op('JEq', a=w, b=ex, offset=lp)
+        fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', me, we))
+        fb.op('JSGte', a=d, b=bd, offset=lp)
+        fb.op('Mov', dst=bd, src=d)
+        fb.op('Mov', dst=best, src=w)
+        fb.op('JAlways', offset=lp)
+        fb.label(sdone)
+        fb.op('JNull', reg=best, offset=none)
+        # Authority wait for the cumulative cost, the nearest army's arrival, the Annex siege itself
+        fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, best, x))
+        fb.op('Add', dst=cum, a=cum, b=cost)
+        fb.op('Sub', dst=days, a=cum, b=stock)
+        fb.op('SDiv', dst=days, a=days, b=aprod)
+        fb.op('Mov', dst=ve, src=best)
+        fb.op('Mov', dst=tmin, src=b.const('f64', 10 ** 9))
+        arr, alen = _my_armies(fb, b, x, adone)
+        nm = _uid('vhm')
+        ap = _army_loop(fb, b, arr, alen, i2, nm, adone)
+        fb.op('Mov', dst=ae, src=ap)
+        fb.op('Call3', dst=d, fun=helpers['eta'], arg0=x, arg1=ae, arg2=ve)
+        fb.op('JSGte', a=d, b=tmin, offset=nm)
+        fb.op('Mov', dst=tmin, src=d)
+        fb.op('JAlways', offset=nm)
+        fb.label(adone)
+        fb.op('JSLt', a=tmin, b=b.const('f64', 10 ** 8), offset=have)
+        fb.op('Call3', dst=tmin, fun=helpers['eta'], arg0=x, arg1=me, arg2=ve)  # no army: from the main base
+        fb.label(have)
+        fb.op('SDiv', dst=tmin, a=tmin, b=b.const('f64', DAY))
+        gate = _uid('vhg')
+        fb.op('JSGte', a=days, b=tmin, offset=gate)
+        fb.op('Mov', dst=days, src=tmin)
+        fb.label(gate)
+        fb.op('Add', dst=days, a=days, b=_ratio(fb, b, ANNEX_DAYS))
+        fb.op('Mul', dst=days, a=days, b=b.const('f64', DAY))
+        fb.op('Add', dst=days, a=days, b=t)
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(x), fb.dyn(days))
+        picked.append(best)
+        nxt = _uid('vhk')
+        fb.op('JAlways', offset=nxt)
+        fb.label(none)
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(x))
+        fb.label(nxt)
+
+
+def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
+    """Emit, in the observation pass for faction register `x`: fin (f64 register, set to -1 first by the caller) = days
+    until `x` reaches `win` hegemony. The passive part is the cached net production only (no past tax jump in the rate,
+    so the next tax is not added twice); steps are the next payable spice taxes (the report date from
+    `SpiceReport.getNextReportDate`, then every VH_PERIOD days; payable = the Spice stock covers `Contracts.getOutValue`;
+    VH_TAX each) and the neutral captures that land by then (`_scan_captures`, every VH_T s): a capture that lands after
+    the finish counts for nothing, so a plan that needed it is dropped by construction (its Authority stays unreserved
+    here; the Annex focus / goal hold own any reservation). Writes `fin` (-1 stays on any failure: the caller falls back
+    to the rate formula), map `vhfin0` (the same without captures) and logs `vheg`."""
+    guard = fb.try_()
+    end = _uid('vhe')
+    scan_done = _uid('vhsd')
+    _throttle(fb, b, cx, 'vhscan', x, VH_T, scan_done)
+    _scan_captures(fb, b, cx, helpers, x, st, t, scan_done)
+    fb.label(scan_done)
+    pr = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pr, src=prod)
+    pok = _uid('vhp')
+    fb.op('JSGte', a=pr, b=_ratio(fb, b, 0.001), offset=pok)
+    fb.op('Mov', dst=pr, src=_ratio(fb, b, 0.001))
+    fb.label(pok)
+    # taxes: days to each (VH_BIG: not payable)
+    tt = [fb.reg(cx.t('f64')) for _ in range(VH_TAXES)]
+    for r_ in tt:
+        fb.op('Mov', dst=r_, src=b.const('f64', VH_BIG))
+    pay = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pay, src=b.const('i32', 0))
+    nd, owed, spice, q = (fb.reg(cx.t('f64')) for _ in range(4))
+    notax = _uid('vhn')
+    sr = b.field(st, 'spiceReport')
+    fb.op('JNull', reg=sr, offset=notax)
+    cm = b.call('ent.Faction.get_contractManager', x)
+    fb.op('JNull', reg=cm, offset=notax)
+    fb.op('Mov', dst=nd, src=b.call('logic.state.SpiceReport.getNextReportDate', sr))
+    fb.op('Mov', dst=owed, src=b.call('logic.faction.Contracts.getOutValue', cm))
+    fb.op('Mov', dst=spice, src=b.call('ent.Faction.getResource', x, b.const('i32', 0)))
+    fb.op('JSLte', a=owed, b=b.const('f64', 0), offset=notax)
+    fb.op('JSLt', a=spice, b=owed, offset=notax)  # the stock does not cover it now: no tax is counted
+    fb.op('Mov', dst=pay, src=b.const('i32', 1))
+    fb.op('Sub', dst=q, a=nd, b=t)
+    fb.op('SDiv', dst=q, a=q, b=b.const('f64', DAY))
+    tok = _uid('vht')
+    fb.op('JSGte', a=q, b=b.const('f64', 0), offset=tok)
+    fb.op('Mov', dst=q, src=b.const('f64', 0))
+    fb.label(tok)
+    for k, r_ in enumerate(tt):
+        fb.op('Add', dst=r_, a=q, b=b.const('f64', VH_PERIOD * k))
+    fb.label(notax)
+    # captures: days to each landing (VH_BIG: none)
+    cd = [fb.reg(cx.t('f64')) for _ in VH_CAPS]
+    for r_, name in zip(cd, VH_CAPS):
+        cdone = _uid('vhq')
+        fb.op('Mov', dst=r_, src=b.const('f64', VH_BIG))
+        v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name), fb.dyn(x))
+        fb.op('JNull', reg=v, offset=cdone)
+        fb.op('SafeCast', dst=r_, src=v)
+        fb.op('Sub', dst=r_, a=r_, b=t)
+        fb.op('SDiv', dst=r_, a=r_, b=b.const('f64', DAY))
+        fb.op('JSGte', a=r_, b=b.const('f64', 0), offset=cdone)
+        fb.op('Mov', dst=r_, src=b.const('f64', 0))
+        fb.label(cdone)
+    f0, f1 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _bisect(fb, b, cx, h, pr, tt, cd, b.const('f64', 0), win, f0)  # without any capture
+    _bisect(fb, b, cx, h, pr, tt, cd, b.const('f64', VH_VILLAGE), win, f1)  # with those that land in time
+    fb.op('Mov', dst=fin, src=f1)
+    # what the finish depends on: the taxes and captures landed by it, the captures it dropped
+    tn, cn, cm_ = (fb.reg(cx.t('i32')) for _ in range(3))
+    for r_ in (tn, cn, cm_):
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
+    for regs, cnt, miss in ((tt, tn, None), (cd, cn, cm_)):
+        for r_ in regs:
+            skip, late = _uid('vhk'), _uid('vhw')
+            fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=skip)  # absent
+            fb.op('JSGt', a=r_, b=f1, offset=late)
+            fb.op('Add', dst=cnt, a=cnt, b=b.const('i32', 1))
+            fb.op('JAlways', offset=skip)
+            fb.label(late)
+            if miss is not None:
+                fb.op('Add', dst=miss, a=miss, b=b.const('i32', 1))
+            fb.label(skip)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'vhfin0'), fb.dyn(x), fb.dyn(f0))
+    _throttle(fb, b, cx, 'vhegl', x, VH_LOG, end)
+    sv = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=sv, a=f0, b=f1)
+    row = [('f', fb.get(x, 'kind')), ('h', h), ('p%', pr), ('tx', fb.dyn(pay)), ('td', tt[0]), ('tn', fb.dyn(tn)),
+           ('cn', fb.dyn(cn)), ('cm', fb.dyn(cm_)), ('c1', cd[0]), ('c2', cd[1]), ('c3', cd[2]), ('fin', f1),
+           ('fin0', f0), ('sv', sv)]
+    _log_ev(fb, b, cx, helpers, 'vheg', row)
+    fb.label(end)
+    fb.end_try(guard)

@@ -52,13 +52,38 @@ def build_ops_block(cx, helpers, new_ids):
     fb.label('g_end')
     fb.end_try(guard)
     fb.op('JTrue', cond=blk, offset='no')
+    gp = fb.try_()  # forget the target of the faction's last operation use: only this launch's may reach `opvan`
+    pf = b.field(0, 'f')
+    fb.op('JNull', reg=pf, offset='p_end')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'opvt'), fb.dyn(pf))
+    fb.label('p_end')
+    fb.end_try(gp)
     fb.op('Call2', dst=res, fun=orig.findex.value, arg0=0, arg1=1)  # vanilla, outside any trap
     # a vanilla launch that went through (Cell Search during an assassination, ...): `opvan` f, op
     fb.op('JFalse', cond=res, offset='ret')
     g2 = fb.try_()
     vf = b.field(0, 'f')
     fb.op('JNull', reg=vf, offset='v_end')
-    _log_ev(fb, b, cx, helpers, 'opvan', [('f', fb.get(vf, 'kind')), ('op', b.field(1, 'id'))])
+    # the launch's target: `build_ops_target` keeps the object the engine passed to MissionManager.onOperationUsed, which
+    # doUseAbilityOn calls inside this launch: a Structure (s) or a Zone (zs its village, zid)
+    tvm = _global_map(fb, b, cx, 'opvt')
+    tv = b.call('haxe.ds.ObjectMap.get', tvm, fb.dyn(vf))
+    se, zs = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    zid = fb.reg(cx.t('dyn'))
+    for r in (se, zs, zid):
+        fb.op('Null', dst=r)
+    st = b.as_a(tv, 'ent.Structure', 'v_nst')
+    fb.op('Mov', dst=se, src=st)
+    fb.label('v_nst')
+    zn = b.as_a(tv, 'ent.Zone', 'v_nzn')
+    zv = b.call('ent.Zone.getVillage', zn)
+    fb.op('JNull', reg=zv, offset='v_nvl')
+    fb.op('Mov', dst=zs, src=zv)
+    fb.label('v_nvl')
+    fb.op('Mov', dst=zid, src=fb.dyn(b.field(zn, 'id')))
+    fb.label('v_nzn')
+    _log_ev(fb, b, cx, helpers, 'opvan', [('f', fb.get(vf, 'kind')), ('op', b.field(1, 'id')), ('s', se), ('zs', zs),
+                                          ('zid', zid)])
     fb.label('v_end')
     fb.end_try(g2)
     fb.label('ret')
@@ -112,7 +137,45 @@ def build_ops_block(cx, helpers, new_ids):
                 n += 1
     report['ops-block:fromOrder'] = n
     report.update(build_ops_keep(cx, new_ids))
+    report.update(build_ops_target(cx, new_ids))
     return report
+
+
+def build_ops_target(cx, new_ids):
+    """ops-target: `AbilityManager.doUseAbilityOn` reports every mission operation use to `MissionManager.onOperationUsed(
+    kind, target, targetFactions, success)` with the object the ability acted on (the Structure or Zone `getApplyTarget`
+    chose). The wrapper keeps it per faction (global map `opvt`, faction -> target) before vanilla runs; the `opvan` row of
+    ops-block reads and logs it. Vanilla picks the target inside tryLaunchOperation and stores it nowhere else."""
+    orig = cx.fn('logic.faction.MissionManager.onOperationUsed')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    if len(args) != 5 or args[1] != cx.t('String') or args[2] != cx.t('ent.Object'):
+        raise ValueError('ops-target: onOperationUsed(manager, String, Object, Array, Bool) expected')
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    guard = fb.try_()
+    fb.op('JNull', reg=2, offset='t_end')
+    own = b.field(0, 'owner')
+    fb.op('JNull', reg=own, offset='t_end')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'opvt'), fb.dyn(own), fb.dyn(2))
+    fb.label('t_end')
+    fb.end_try(guard)
+    void = fb.reg(cx.t('void'))
+    fb.op('CallN', dst=void, fun=orig.findex.value, args=list(range(len(args))))
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    new_ids.add(w)
+    n = 0
+    for f in cx.code.functions:
+        if f.findex.value in new_ids:
+            continue
+        for op in f.ops:
+            if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == orig.findex.value:
+                op.df['fun'].value = w
+                n += 1
+    if not n:
+        raise ValueError('ops-target: no onOperationUsed call site found')
+    return {'ops-target': n}
 
 
 def build_ops_keep(cx, new_ids):

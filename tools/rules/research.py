@@ -44,7 +44,7 @@ unresearched chain items left of the pick, eta% its chain time T in days x100, d
 from collections import namedtuple
 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
-from rules.bkstate import DAY, REAL_ETA, plan_level_below
+from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, plan_level_below
 from rules.common import _age, _bk_target, _global_map, _log_ev, _map_val, _ratio, _state, _uid
 from rules.doctrine import _is_fac
 from rules.game_data import game_rows
@@ -53,9 +53,10 @@ from rules.vgate import gate_site
 
 BONUS = 'Unit_DamageVsMainBases_ARatio'
 Key = namedtuple('Key', 'kind ref')
-KEYS = (Key('effect', BONUS),)   # every key a request may carry (index = the stored key id)
-OWNERS = ('campaign',)           # every owner (bit 1 << index in the `req` mask)
-CAMPAIGN = 'campaign'
+ANNEX_COST = 'Outpost_NumberCost_MRatio'   # Outpost Logistics: the owned-village term of every Annex cost x0.7
+KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST))   # every key a request may carry (index = the stored key id)
+OWNERS = ('campaign', 'route')   # every owner (bit 1 << index in the `req` mask)
+CAMPAIGN, ROUTE = OWNERS
 WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')   # the code of a pick state: the highest reached wins
 
 
@@ -169,6 +170,41 @@ def _load_owner(fb, b, cx, fac, now, owner):
     fb.op('Bool', dst=live, value=True)
     fb.label(skip)
     return live, k, p, d
+
+
+def route_objective(fb, b, cx, fac, no):
+    """Jump to `no` unless faction register `fac` races its own Hegemony route: its victory response (rules/victory.py
+    `vobj`) is lead or accelerate and the route of its real finish (`bkrt`) is heg. The one predicate of the faction's own
+    expansion objective: the research request below and the Annex focus (rules/annex/focus.py) both read it."""
+    rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(fac))
+    fb.op('JNull', reg=rv, offset=no)
+    resp = b.cast(rv, 'String')
+    yes = _uid('rtl')
+    for lit in ('lead', 'accelerate'):
+        fb.op('JEq', a=b.call('String.__compare', resp, fb.dyn(fb.string(lit))), b=b.const('i32', 0), offset=yes)
+    fb.op('JAlways', offset=no)
+    fb.label(yes)
+    rt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ROUTE_NAME), fb.dyn(fac))
+    fb.op('JNull', reg=rt, offset=no)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(rt, 'String'), fb.dyn(fb.string('heg'))), b=b.const('i32', 0),
+          offset=no)
+
+
+def _route_request(fb, b, cx, fac, now):
+    """The route owner: while the faction races its own Hegemony route, cheaper Annex (Outpost Logistics) is due after
+    RR_ROUTE_FRAC of its real finish ETA; else withdraw. A faction whose tree has no such source reads why `tree`."""
+    wd, done = _uid('rrw'), _uid('rrd')
+    route_objective(fb, b, cx, fac, wd)
+    days = _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), fac, wd)
+    dl = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=dl, a=days, b=_ratio(fb, b, RR_ROUTE_FRAC))
+    fb.op('Mul', dst=dl, a=dl, b=b.const('f64', DAY))
+    fb.op('Add', dst=dl, a=dl, b=now)
+    post_research_request(fb, b, cx, fac, ROUTE, KEYS[1], b.const('f64', RR_P_ROUTE), dl, now)
+    fb.op('JAlways', offset=done)
+    fb.label(wd)
+    withdraw_research_request(fb, b, cx, fac, ROUTE)
+    fb.label(done)
 
 
 def _campaign_request(fb, b, cx, fac, now, gain):
@@ -344,6 +380,7 @@ def build_research_steer(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='end')
     now = b.field(_state(fb, b, cx), 'time')
     _campaign_request(fb, b, cx, 1, now, gain)
+    _route_request(fb, b, cx, 1, now)
     owners = [_load_owner(fb, b, cx, 1, now, o) for o in OWNERS]
     dvl = b.call('ent.Faction.get_developments', 1)
     fb.op('JNull', reg=dvl, offset='end')

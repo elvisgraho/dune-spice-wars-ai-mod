@@ -93,9 +93,9 @@ class Probe:
                         'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup', 'build_opzone',
                         'build_op_test', '_vapors', 'build_cfire', 'build_bkill_tick', 'build_victory_tick',
                         'build_bkill_propose', 'build_dip_send', 'build_dip_answer', 'build_dip_war',
-                        'build_dip_treaty', 'build_dip_end', 'build_research_steer', 'build_choam_tick',
+                        'build_dip_treaty', 'build_dip_end', 'build_research_steer', 'build_annex_focus', 'build_choam_tick',
                         'build_council_tick', 'build_council_close',
-                        'build_pair_decide', 'build_pair_stance', 'build_pair_wake', 'build_peace_gate'})
+                        'build_pair_decide', 'build_pair_stance', 'build_pair_wake', 'build_peace_gate', 'build_order_war'})
 
     def __init__(self, wormtest=None, wanted=WANTED, optest=None):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /

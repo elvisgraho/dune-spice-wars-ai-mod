@@ -11,7 +11,7 @@ def _wave_near(fb, b, cx, wx, wy, wave, dist):
     """The fight at centroid (wx, wy) as the base campaign sees it. wave (f64 register) = 1 when one of our armies within
     FLEE_R of it left with a wave of our faction's current go (map WAVE_LEFT >= GO_TIME, within DR_WAVE_T s: the
     resupply hold's test, heal/picks.py), else 0; dist (f64) = the nearest such army's distance to the campaign base B
-    (the leader's main base, as `bkdr` reads it), -1 when there is none or no go / base."""
+    (the campaign's bound base, bkstate.camp_base), -1 when there is none or no go / base."""
     zero = b.const('f64', 0)
     fb.op('Mov', dst=wave, src=zero)
     fb.op('Mov', dst=dist, src=b.const('f64', -1))
@@ -21,10 +21,7 @@ def _wave_near(fb, b, cx, wx, wy, wave, dist):
     fb.op('JNull', reg=gv, offset=done)
     gt = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=gt, src=gv)
-    mb = b.call('ent.Faction.get_mainBase', ld)
-    fb.op('JNull', reg=mb, offset=done)
-    be = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=be, src=mb)
+    be = bks.camp_base(fb, b, cx, 1, ld, done)  # the campaign base this faction is bound to
     now = b.field(_state(fb, b, cx), 'time')
     arr, alen = _my_armies(fb, b, 1, done)
     i = fb.reg(cx.t('i32'))
@@ -666,10 +663,7 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('JSLte', a=cgq, b=b.const('f64', BC_FF_GO_T), offset='end')
     fb.label('cg_rz')
     cgl = _bk_target(fb, b, cx, 1, 'cg_d')
-    cgb = b.call('ent.Faction.get_mainBase', cgl)
-    fb.op('JNull', reg=cgb, offset='cg_d')
-    cgbe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=cgbe, src=cgb)
+    cgbe = bks.camp_base(fb, b, cx, 1, cgl, 'cg_d')  # the campaign base this faction is bound to
     _dist2(fb, b, cgbe, ncx, ncy, ex, ey)
     fb.op('JSGt', a=ex, b=b.const('f64', BK_BAL_R * BK_BAL_R), offset='cg_d')
     cgr = _age(fb, b, cx, _global_map(fb, b, cx, bks.RAZE_ACT), 1, cgt, 'cg_d')
@@ -869,10 +863,7 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     g4 = fb.try_()
     fb.op('JTrue', cond=zforce, offset='dz_end')
     dzl = _bk_target(fb, b, cx, 1, 'dz_end')
-    dzb = b.call('ent.Faction.get_mainBase', dzl)
-    fb.op('JNull', reg=dzb, offset='dz_end')
-    dzbe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=dzbe, src=dzb)
+    dzbe = bks.camp_base(fb, b, cx, 1, dzl, 'dz_end')  # the campaign base this faction is bound to
     dzt = fb.reg(cx.t('f64'))
     dzv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.RAZE_ACT), fb.dyn(1))
     fb.op('JNull', reg=dzv, offset='dz_end')

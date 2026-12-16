@@ -37,13 +37,57 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   writers; the gate marks a response consumed only after the call; `peace` refuse row lost `sa`/`ph`.
 - [ ] Live-check lines coded, unchecked: scorecard `_live_diplomacy`, `_live_choam` (flags no row after day 30),
   `_live_council` (`us` = floor(cv+inf) mismatches), `_live_survival` (detect -> search delay, held with no release),
-  `_live_misc_rows` (rsteer, cfire, Toxic Vapors casts); aireport lists `opsurv`/`opcfail`. Open: `opvan` has no
-  target (Mission shows only `targetFaction`; decompile `tryLaunchOperation` for where vanilla stores the target).
+  `_live_misc_rows` (rsteer, cfire, Toxic Vapors casts); aireport lists `opsurv`/`opcfail`. Added: `offer cap:`
+  (dsend `sres` vs the giver's last `snap`, units equal), `hegemony finish:` (vheg), `annex focus:` (afocus, gfx),
+  `pair decisions:` (pdec by act/why; dwar on a partner or within 120 s of our offer), `launches:` (opvan, Cell
+  Search with/without `s`). On `20261216-211441` (pre-cap): 6 of 6 checkable offers over the cap, 4 givers under
+  10%. Next match: over-cap with `stl` Normal 0, dwar flags 0, Cell Search without `s` 0.
+- [ ] `opvan` target coded, unchecked: `ops-target` wraps `MissionManager.onOperationUsed` (called by
+  `doUseAbilityOn` inside the launch with the engine-chosen Structure/Zone), keeps it per faction (`opvt`), and
+  `opvan` logs `s`/`zs`/`zid`. Live: every Cell Search `opvan` carries `s` (the searched village).
 - [ ] Agent running: step 5 trade research (docs only).
-- [ ] Next code wave (during the match): victory reads `chfin`/`cnfin` and fills the deny `gap market|vote`;
-  migrate the remaining `get_mainBase` callers to `bks.camp_base` (annex/scoring.py, opsbrain/casting.py,
-  heal/retreat.py, doctrine.py, then dmz/peace after step 3); step 4 Annex focus after that migration; step 6
-  Hegemony tax-plus-capture in the victory pass after the chfin/cnfin read.
+- [ ] Step 8 migration coded, unchecked: annex foothold test, base-kill op casts (`_bk_kit_sabotage`, Administrative
+  Burden / Defense Breaches, `blb` cast to Structure) and raze retreat holds (heal/retreat 24/669/872) read
+  `bks.camp_base`; own-base and order-target reads keep `get_mainBase`. Live: `bcamp state` tgt/cg, `opcast` why
+  basekill and `bkdr`/`bkbal` name the same base; a fallen Corrino base moves casts and holds to the new one.
+- [ ] Step 5 offer cap coded, unchecked: vanilla `Trading.doTrade` handed over the giver's whole stock of the
+  offered resource (op 1058 passes the `getResource` stock, not its gated `finalQty` = min(ceil(stock/2), needed),
+  Spice contract cap); 143 of 472 inferred acceptances in 30 logs left the giver at <= 10% (20261216-190930 g 934
+  Atreides 24129 -> 104 Solari for ~43 Spice + 7 Water). `rules/offercap.py` retargets that one argument (found
+  structurally, raises if absent); `test_offer_cap.py`. Live: TESTBED "Offer cap check" (`dsend` `sres` <=
+  ceil(0.5 x stock); no giver below 10% of an offered resource). Next in step 5: guard our own dated shortfall
+  (Spice tax every 750 game s) on sent and accepted offers, then leader funding.
+- [ ] Victory estimates coded, unchecked: bkill's `bkdc`/`bkdg` read `chfin`/`cnfin` (CHOAM_DPD, CHOAM_SEEN and
+  the holder-only governor countdown removed; contenders count); `vplan` adds `sr` (nearest rival's route) and
+  `lim`. Live: `vplan` rl choam/gov with `sr` same, `lim` from the estimator, `gap` market|vote, lvl 0.
+- [ ] Step 3 follow-up coded, unchecked: voluntary writers scanned (REVERSING "Voluntary status writers"); the peace
+  gate marks its response consumed before confirm/refuse (a trap no longer replays vanilla); the coalition pact is
+  not sent while their equivalent offer waits in our requests.
+- [ ] Step 4 coded, unchecked: research owner `route` asks for `Outpost_NumberCost_MRatio` (Annex cost x0.7) while
+  the faction races Hegemony (`vobj` lead/accelerate, `bkrt` heg; deadline half its real ETA, priority 30 < campaign
+  50; Atreides/Smugglers have no source: `tree`); `rules/annex/focus.py` (`afocus` set/drop) leans Annex on one
+  candidate through a `goalfx` record rev 0 (weight 1.5, 300 s), kept while its village stays a candidate, replaced
+  alone when it stops; its Authority wait clock survives refreshes, and goals.py `_focus` keeps `hs/hq/hx` on a
+  same-village external `set`. Live: `rsteer req 2`, `afocus set` then `gfx boost`, `gfx wait` qty falling with no
+  reset, `gfx done`. Open: the step 4 release gate.
+- [ ] Step 6 Hegemony coded, unchecked (observation only): `victory.emit_heg_finish` feeds `bkdh`/`bkd` from
+  passive production, the next payable spice taxes (date `SpiceReport.getNextReportDate`, payable = Spice stock >=
+  `Contracts.getOutValue`, +1000 each, 25-day cadence) and up to 3 nearest neutral captures (army `aimod_eta`, Authority
+  wait, +1.5 days), bisected to 30000; a capture landing after the finish is dropped. Row `vheg` (tx td tn cn cm
+  c1-c3 fin fin0 sv); old observed-rate formula is the fallback. Rate is cached production only (a fast grower may
+  look slower). Live: `vheg` td reaches 0 at the 750 s tax times, `cn`/`sv` > 0 with a cheap neutral near base,
+  `fin` vs `bthreat d`. Next: annex/focus reads `vhc1`-`vhc3`.
+- [ ] Order-war coded, unchecked: `pairs.py` `build_order_war` replaces `AIOrders.addOrder`'s completion closure
+  (first `InstanceClosure`, found structurally): vanilla's war on a new order's peace target goes through the pair
+  decision (`pdec` why `order`); a refused one ends the order with reason `Invalid` (vanilla's failure path) instead
+  of stalling at the partner's village. `Trading.doTrade` sends stay ungated: the engine's AlreadyPendingTrade rule
+  serializes them. Live: with a truce partner, `pdec` why order act war then `dwar r 1`, or act blocked with no
+  `dwar` and no stalled siege (`tcan`/`cfire`); expect blocked rows once per 60 s per pair.
+- [ ] BLOCKER: match `20261216-211441` (build of the 041f8ed tree + uncommitted batch) froze at g 1560:
+  `[AppBase] Null access` in `hxd.WaitEvent.update` every frame (187836 times), no AIMOD rows after; none of the 8
+  earlier logs have it. Agent diagnosing. Until then the 22:08 batch is not committable. The rows before the freeze
+  were sane: 2 councils, `cnf us` = floor(cv+inf) 8/8, dsend 17 / dans 9 (8 accepted), 3 ImproveRelations pacts,
+  18 `pdec`, 107 `choam`, 96 `vplan` (bkill mismatch 0), 3 `rsteer`, 2 Cease Fire casts, 0 `trap`.
 - [ ] Step 8 coded, unchecked: `_bk_target` reads the faction's own `vtgt` (no State-wide `bkl` reader left outside
   bkill/victory); `bkstate.camp_base` binds the exact base (`bcb`) and generation (`bcgn`, logged `cg`); P, M, ring
   sums, kit and wave posts count only members bound to the same base; a rebind clears only the faction's own wave
@@ -56,7 +100,6 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   verified cancel each (`opcell`, refusal `opcfail`); victim = newest held op outside Supply Drop / Cell Search / Cease
   Fire / kit ops; Cell Search scores 145 while wanted. Row `opsurv` (mask det/started/held, attacker, pc%, slots, sol).
   Archive 20261004-2314: Harkonnen held a search 400+ s after 7 launches (~1400 Solari), no release: read `opsurv`.
-  Open: `opvan` has no target (rules/ops.py); aireport lacks `opsurv`/`opcfail`; the Hegemony half of step 6.
 - [ ] Step 7 CHOAM coded, unchecked: `rules/choam.py` row `choam` (bp, tot, quote, cd, `can` = checkBuyShares
   EReason, eta, lim money/cd/pool) and maps `chfin`/`chlim` (helper `choam_finish`); `econ` gains `sres` (vanilla's
   reserved Solari), `sfr`, `dsolf`. Vanilla buys only from surplus, 20-share lots, never reads the ratio. Next:

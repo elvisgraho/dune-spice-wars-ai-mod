@@ -19,6 +19,12 @@ class ResearchTree(unittest.TestCase):
         self.assertTrue(plan('Fremen'))
         self.assertFalse(plan('Atreides'))
 
+    def test_annex_cost_effect_has_no_source_where_replaced(self):
+        """Outpost Logistics is replaced by rows without the Annex cost effect for Atreides and Smugglers."""
+        self.assertEqual(candidates('Atreides', KEYS[1]), [])
+        self.assertEqual(candidates('Smugglers', KEYS[1]), [])
+        self.assertTrue(plan('Fremen'))
+
     def test_dev_key_maps_the_slot_to_the_faction_row(self):
         (target, chain), = candidates('Vernius', Key('dev', 'HighCommand'))
         self.assertEqual(target, 'AutomatedManufacture')

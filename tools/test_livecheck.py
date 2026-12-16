@@ -77,10 +77,32 @@ class LiveCheck(unittest.TestCase):
         self.assertTrue(any('choam: NO row' in x for x in out))
 
     def test_old_or_junk_rows_do_not_crash(self):
-        self.assertEqual(scorecard.livecheck([]), [])
+        self.assertNotIn('summary failed', '\n'.join(scorecard.livecheck([])))
         junk = [{'e': k, 'act': x, 'f': None, 'r': 'x', 'ph': {}, 'pl': 'nan', 'hp%': None, 'why': None}
                 for k in scorecard.LIVE_KINDS for x in ('war', 'level', 'skip', 'out', 'wave', None)]
         self.assertNotIn('summary failed', '\n'.join(scorecard.livecheck(junk)))
+
+    def test_batch_lines(self):
+        ev = [{'e': 'snap', 'f': 'Atreides', 'sol': 1000, 'spi': 100, 'g': 600.0},
+              {'e': 'snap', 'f': 'Atreides', 'sol': 10, 'spi': 100, 'g': 660.0},
+              {'e': 'dsend', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'stl': 'Normal', 'g': 630.0,
+               'sres': [{'qty': 800.0, 'res': 'Solari'}, {'qty': 40.0, 'res': 'Spice'}]},
+              {'e': 'dwar', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'g': 700.0},
+              {'e': 'pdec', 'f': 'Atreides', 'to': 'Fremen', 'act': 'war', 'why': 'x', 'g': 700.0},
+              {'e': 'vheg', 'f': 'Atreides', 'fin': 20.0, 'fin0': 25.0, 'cn': 1, 'cm': 0, 'sv': 5, 'td': 0, 'g': 1530.0},
+              {'e': 'afocus', 'f': 'Atreides', 'st': 'set', 'g': 100.0},
+              {'e': 'gfx', 'f': 'Atreides', 'st': 'boost', 'g': 101.0},
+              {'e': 'opvan', 'f': 'Fremen', 'op': 'CellSearch', 's': None, 'g': 5.0},
+              {'e': 'opvan', 'f': 'Fremen', 'op': 'CellSearch', 's': 3, 'g': 6.0}]
+        out = '\n'.join(scorecard.livecheck(ev))
+        for word in ('dsend with resources 1 (qty/stock pairs 2', 'qty > ceil(0.5 x stock) 1 (stl Normal 1)', 'below 10% of the stock before 1'.replace('below', '<').replace('< 10%', '< 10%'),
+                     'vheg 1 rows, factions 1', 'rows cn>0 1 cm>0 0 sv>0 1', 'tax time (1530 + 750 k): 1 of 1', 'afocus Atreides set 1',
+                     'gfx 1 (st boost 1; boost 1 wait 0 done 0)', 'pdec 1 act war 1', 'dwar 1: on a partner 0, within 120 s of our dsend 1',
+                     'with s 1, without s 1'):
+            self.assertIn(word, out)
+        zero = '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}]))
+        self.assertIn('vheg 0 rows', zero)
+        self.assertIn('afocus 0 rows, gfx 0 rows', zero)
 
     def test_default_report_carries_the_section(self):
         events = aireport.parse_lines(LINES.splitlines())

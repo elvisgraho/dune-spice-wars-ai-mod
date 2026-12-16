@@ -504,7 +504,11 @@ misses every deadline, `pick` the score was raised), `pick` (development id, `-`
 pick serves: 1 campaign), `n` unresearched chain items left, `eta` the chain time in days, `dl` days to the deadline (0:
 none). Scenario: force a level-2 campaign (the two-boost leader scenario of "Measuring") and read the first `rsteer` of
 the faction: `pick SupportStructures req 1 n 4` for a faction with no progress, then the chain researched in `n` steps
-with no second row. A deadline that the chain misses reads `late` and vanilla picks. Atreides read `tree`. Check that a
+with no second row. A faction racing Hegemony (`vplan` plan lead / accelerate, rs heg) posts the `route` request too:
+`req 2` (bit 2) with `pick OutpostLogistics`, Atreides / Smugglers `tree`. Row `afocus` (f, st set / drop, tgt village uid, sc
+its score) at each change of the faction's own Annex focus, next to its `gfx` rows (`boost`, `wait`, `holdend`, `done`):
+one `set` per race, `wait` rows with a falling `qty` while Authority is short, `drop` only when the village stopped being
+a candidate, `done` once it is ours. A deadline that the chain misses reads `late` and vanilla picks. Atreides read `tree`. Check that a
 capture waiting on Authority (`gfx st wait`) does not delay the chain (research starts the same alert pass).
 Live check line (`_live_misc_rows`): `research steering:` rsteer count by `why` and `pick`; the same function prints `cease fire:` (`cfire` by choice / why) and `toxic vapors:` (`opcast` op MToxicVapors per faction).
 
@@ -632,6 +636,15 @@ fallback (`need`, `fb`), `gap` (a denial whose counter, `market` or `vote`, is n
 days) and `rt` (route). Compare against `bkill` level changes and actual actions. A logged `deny` or
 `disrupt` alone does not demonstrate a counter.
 
+`vheg` (per faction every 60 s, from the observation pass): `h`, `p%` passive hegemony per day, `tx` 1 when the next
+spice tax is payable, `td` days to it, `tn` / `cn` taxes and captures landed by the finish, `cm` captures that land
+after it (dropped), `c1`-`c3` their landing days, `fin` / `fin0` finish days with / without captures, `sv` the days the
+captures save. Tax-plus-capture finish: `cn` 1+, `sv` > 0. Occupation too late: `cm` 1+ with `sv` 0 (the capture's
+`c` is past `fin`). A correct tax read shows `td` falling to 0 at game time 1530, 2280, 3030, ... (every 750 s) and
+the faction's Spice dropping then.
+
+Live check lines (`_live_hegfinish`, `_live_afocus`): `hegemony finish:` rows, factions, `fin` / `fin0` min/med/max, rows with `cn` / `cm` / `sv` above 0, and rows with `td` 0 within 60 s of 1530 + 750 k; `annex focus:` `afocus` set / drop per faction and `gfx` counts by `st` (both print "0 rows" on an older log).
+
 Victory decision scenarios (judged live, offline tests check breakage only). `late` (L boost at
 `lateMinutes`) gives a hegemony leader. 12/10: read the `vplan` rows of a rival at es 12 against a leader
 at el 10 (`el`, `es` in the row): the response must be `accelerate`, level 0, and `bkill` must log no `war`.
@@ -648,6 +661,9 @@ rows come from the all-on fallback; a real skirmish with fewer routes enabled sh
 Observer rows of every offer, answer, war declaration and treaty start / end (docs/LOG-CONTRACT.md "Diplomacy rows", docs/REVERSING.md "Diplomacy transactions"). Read them with a line filter on the log (`grep "^AIMOD {e : d\(send\|ans\|war\|trt\|tend\)"`), pairing `dsend` and `dans` on (`f`/`to`, `ot`). Scenarios: an ordinary resource exchange (`dsend` r 1, then `dans confirm` r 1 within one AI tick; `dtrt` absent when the offer had no treaty), a bilateral pact (the same plus `dtrt`, `treaty` rows and `peace nt 2`), a refused or expired offer (`dans refuse`, exp 1 once age >= the duration), a forced truce (`fpeace` / bkill truce: `dans confirm` first, then `dsend`, `dtrt` with st0 War, st1 changed, the siege's `stop src AIOrders.onEvent` rows the same second). The goal end is `gfx st done`. Without `dsend` rows in a log whose build is newer than 2026-12-16 the build report's `dip:*` counts say which original has no direct call site.
 
 Live check line (`mod.cmd log`, tools/scorecard.py `_live_diplomacy`): `diplomacy:` counts per kind, sent vs refused locally, accepted / refused / expired answers, wars declared by whom, treaties started and ended.
+Live check lines (`_live_offercap`, `_live_pdec`): `offer cap:` offers with `sres`, the median / max qty-to-stock ratio against the giver's last `snap` (same units, verified on a real log), offers over ceil(0.5 x stock) (and of those `stl` Normal), and givers whose next `snap` (within 90 s) is under 10 % of the stock before; `pair decisions:` `pdec` by `act` and `why`, with a `dwar` line counting wars on a pact partner (open `dtrt` treaty or a successful `pdec` truce) or within 120 s of our own `dsend` (both must be 0).
+
+Offer cap check (`rules/offercap.py`, always on; build report `offer-cap` 1). Read the `dsend` rows of AI-generated offers (`stl` Normal, `sres` the resources the sender gives, with `call Trading.doTrade` rows from the same game second): every `sres` quantity must be <= ceil(0.5 x the sender's stock of that resource) (stock from the sender's `snap` row just before), and no giver's `snap` stock of an offered resource may fall below 10 % of its previous value in the window around an accepted offer (before the patch: 143 such drops in 30 logs, e.g. Atreides Solari 24129 -> 104 on a dump). A Spice offer within 10 days of the next contract must leave the contract cost (tax every 750 game s in the 2026-12-16 logs). Without `dsend` rows in the log, use the `snap` pairs only.
 
 ## Pair decisions (`pdec`, with the old `dmz` / `pguard` / `bkill` / `fpeace` action rows)
 
@@ -661,7 +677,7 @@ Producers propose, `aimod_pdec` acts once per pair (docs/AI-POLICY.md 3b, docs/L
 
 Scenario: a match where an AI faction is assassinated (an enemy with Assassination bought, Infiltration Cells and a level 3
 Faction agent; `opbuy` cand shows `Assassination`). Per faction read: `opsurv` m 1 (detected: by, pc, det) -> `opcell` why det
-(drop, n = sl while full) within `SURV_T` -> `opsurv` m 3 (search started) -> `opvan` op CellSearch per launch -> `opsurv` m
+(drop, n = sl while full) within `SURV_T` -> `opsurv` m 3 (search started) -> `opvan` op CellSearch per launch (`s` = the searched village; null `s` / `zs` / `zid` = the launch reported no target, a wrapper miss) -> `opsurv` m
 5 / 4 (held) -> `opsurv` m 0 and `opcell` why end (cleared, slot released). Check: the first launch comes seconds after the
 drop (`opcell` t to `opvan` t), no `opcell` why bkdrop for a member while m has bit 1 and no search yet, `opcfail` absent (`er`
 is the refusal), `sol` stays >= 200 at the drop. Full operation bar with a campaign member (plan level 2, no Supply Drop) and a
@@ -669,4 +685,5 @@ detection together: exactly one `opcell` why det first, `bkdrop` only after m ha
 `opcell` (drop only, no why = the assassination response) and `opvan`; they carry no detection time (read `ophold` held / started).
 
 Live check line (`_live_survival`): `survival ops:` detection episodes per faction, seconds from the first m 1 to a started search, `opcell` by `why`, `opcfail` count (must be 0), and a held search not released after the detection cleared.
+Live check line (`_live_opvan`): `launches:` `opvan` count by `op`, and CellSearch launches with / without `s` (a null `s` = the launch reported no target).
 

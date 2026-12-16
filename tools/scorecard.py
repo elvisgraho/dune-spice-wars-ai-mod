@@ -11,6 +11,7 @@ Per faction:
 - army at the end: unit kinds by share of the other factions' `aw` sightings in the last CENSUS_S s (doctrine check)."""
 import collections
 import json
+import math
 from pathlib import Path
 
 CENSUS_S = 240  # s: the army census reads the last this many seconds of `aw` scans
@@ -654,9 +655,110 @@ def _live_misc_rows(ev):
     return out
 
 
+_STOCK = {'Solari': 'sol', 'Spice': 'spi', 'Water': 'wat', 'Plascrete': 'pc', 'Influence': 'inf'}  # sres res -> snap key
+
+
+def _live_offercap(ev):
+    """Offer cap (rules/offercap.py): `dsend` sres quantities against the giver's `snap` stock just before (same units on a
+    real log: Solari 18473 vs snap sol 25000; Intel has no snap stock and is skipped)."""
+    snaps = collections.defaultdict(list)
+    for e in sorted(ev['snap'], key=_g):
+        snaps[e.get('f')].append(e)
+    offers = over = overn = low = checked = 0
+    ratios = []
+    for e in ev['dsend']:
+        sres = e.get('sres')
+        if not isinstance(sres, list) or not sres:
+            continue
+        offers += 1
+        rows = snaps.get(e.get('f'), [])
+        g = _g(e)
+        before = max((s for s in rows if _g(s) <= g), key=_g, default=None)
+        after = min((s for s in rows if g < _g(s) <= g + 90), key=_g, default=None)
+        isover = islow = False
+        for r in sres:
+            k = _STOCK.get(r.get('res')) if isinstance(r, dict) else None
+            q = _n(r.get('qty')) if isinstance(r, dict) else None
+            st = _n(before.get(k)) if before and k else None
+            if q is None or not st or st <= 0:
+                continue
+            checked += 1
+            ratios.append(q / st)
+            isover |= q > math.ceil(0.5 * st) + 1e-6
+            a = _n(after.get(k)) if after else None
+            islow |= _n(e.get('r')) == 1 and a is not None and a < 0.1 * st
+        over += isover
+        overn += isover and e.get('stl') == 'Normal'
+        low += islow
+    if not offers:
+        return ['offer cap: 0 dsend rows with resources'] if ev['dsend'] else []
+    return [f'offer cap: dsend with resources {offers} (qty/stock pairs {checked}, med {_fmt2(_med(ratios))} max {_fmt2(max(ratios, default=None))}) '
+            f'| qty > ceil(0.5 x stock) {over} (stl Normal {overn}) | giver next snap < 10% of the stock before {low}']
+
+
+def _fmt2(v):
+    return '-' if v is None else f'{v:.2f}'
+
+
+def _live_hegfinish(ev):
+    rows = ev['vheg']
+    if not rows:
+        return ['hegemony finish: vheg 0 rows']
+    tax = [e for e in rows if any(abs(_g(e) - t) <= 60 for t in range(1530, 12000, 750)) and (_n(e.get('td')) is not None)]
+    zero = [e for e in tax if _n(e.get('td')) <= 1e-6]
+    return [f'hegemony finish: vheg {len(rows)} rows, factions {len(set(e.get("f") for e in rows))} | fin {_rng(_vals(rows, "fin"), 1)} '
+            f'fin0 {_rng(_vals(rows, "fin0"), 1)} | rows cn>0 {sum(v > 0 for v in _vals(rows, "cn"))} cm>0 {sum(v > 0 for v in _vals(rows, "cm"))} '
+            f'sv>0 {sum(v > 0 for v in _vals(rows, "sv"))} | td 0 within 60 s of a tax time (1530 + 750 k): {len(zero)} of {len(tax)} rows']
+
+
+def _live_afocus(ev):
+    af, gf = ev['afocus'], ev['gfx']
+    if not (af or gf):
+        return ['annex focus: afocus 0 rows, gfx 0 rows']
+    by = collections.Counter((e.get('f'), e.get('st')) for e in af)
+    return ['annex focus: afocus ' + (', '.join(f'{f} {st} {n}' for (f, st), n in sorted(by.items(), key=str)) or '0 rows')
+            + f' | gfx {len(gf)} (st {_cnt(e.get("st") for e in gf)}; boost {sum(e.get("st") == "boost" for e in gf)} '
+              f'wait {sum(e.get("st") == "wait" for e in gf)} done {sum(e.get("st") == "done" for e in gf)})']
+
+
+def _live_pdec(ev):
+    pd, dw = ev['pdec'], ev['dwar']
+    if not (pd or dw):
+        return []
+    out = []
+    if pd:
+        out.append(f'pair decisions: pdec {len(pd)} act {_cnt(e.get("act") for e in pd)} | why {_cnt(e.get("why") for e in pd)}')
+    # a dwar on a pact partner (a treaty started by dtrt and not ended since, or our own truce that succeeded) or within
+    # 120 s of our own dsend to the target breaks the "one decision per pair" rule
+    bad = []
+    for e in dw:
+        pair, g = {e.get('f'), e.get('to')}, _g(e)
+        recent = any(d.get('f') == e.get('f') and d.get('to') == e.get('to') and 0 <= g - _g(d) <= 120 for d in ev['dsend'])
+        started = [d for d in ev['dtrt'] if {d.get('f'), d.get('to')} == pair and _g(d) <= g]
+        ended = [d for d in ev['dtend'] if {d.get('f'), d.get('to')} == pair and _g(d) <= g]
+        partner = len(started) > len(ended) or any(
+            {p.get('f'), p.get('to')} == pair and p.get('act') == 'truce' and _n(p.get('r')) == 1 and _g(p) <= g for p in pd)
+        if recent or partner:
+            bad.append((e, recent, partner))
+    if dw:
+        out.append(f'  dwar {len(dw)}: on a partner {sum(1 for _, _, p in bad if p)}, within 120 s of our dsend {sum(1 for _, r, _ in bad if r)}'
+                   + (' [' + '; '.join(f"{e.get('f')}->{e.get('to')} g{int(_g(e))}" for e, _, _ in bad[:3]) + ']' if bad else ''))
+    return out
+
+
+def _live_opvan(ev):
+    ov = ev['opvan']
+    if not ov:
+        return []
+    cs = [e for e in ov if e.get('op') == 'CellSearch']
+    return [f'launches: opvan {len(ov)} (op {_cnt(e.get("op") for e in ov)}) | CellSearch with s {sum(e.get("s") is not None for e in cs)}, '
+            f'without s {sum(e.get("s") is None for e in cs)}']
+
+
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
               'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'econ',
-              'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast')
+              'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
+              'opvan')
 
 
 def livecheck(events):
@@ -668,7 +770,8 @@ def livecheck(events):
     ev['gmax'] = [max((_g(e) for e in events), default=0)]
     out = []
     for fn in (_live_worm, _live_rot, _live_basekill, _live_victory, _live_oppress, _live_construction, _live_liberate,
-               _live_war, _live_diplomacy, _live_choam, _live_council, _live_survival, _live_misc_rows):
+               _live_war, _live_diplomacy, _live_choam, _live_council, _live_survival, _live_misc_rows,
+               _live_offercap, _live_hegfinish, _live_afocus, _live_pdec, _live_opvan):
         try:
             out.extend(fn(ev))
         except Exception as exc:  # noqa: BLE001 - one malformed row must not hide the other areas

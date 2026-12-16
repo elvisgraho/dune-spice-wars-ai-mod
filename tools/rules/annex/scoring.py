@@ -4,6 +4,7 @@ Builds the vanilla scoring wrapper and its action-end hook. Annex-specific value
 adjustments are emitted by valuation.py after the shared candidate filters.
 """
 from rules.common import *  # noqa: F401,F403
+from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.annex.valuation import _annex_value
 
@@ -184,10 +185,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JSLt', a=fti, b=b.const('i32', 2), offset='bft_d')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)), b=b.const('f64', FOOT_AUTH),
           offset='bft_d')
-    ftb = b.call('ent.Faction.get_mainBase', bkt)
-    fb.op('JNull', reg=ftb, offset='bft_d')
-    ftbe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=ftbe, src=ftb)
+    ftbe = bks.camp_base(fb, b, cx, 1, bkt, 'bft_d')  # the base our campaign is bound to (not the leader's main base in general)
     fts = b.cast(fb.get(1, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=fts, offset='bft_d')
     ftk = fb.reg(cx.t('i32'))
@@ -370,6 +368,8 @@ def build_scoring(cx, new_ids, helpers):
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(pse))
     fb.op('JAlways', offset='ps')
     fb.label('nopress')
+    if helpers.get('afocus') is not None:  # the faction's own Annex focus while it races Hegemony (rules/annex/focus.py)
+        fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['afocus'], arg0=0, arg1=1, arg2=2, arg3=res)
     if helpers.get('goalw') is not None:  # an accepted capture goal (rules/goals.py build_goal_weight)
         fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['goalw'], arg0=0, arg1=1, arg2=2, arg3=res)
     # tension lift (strat_levers): an at-war owner vanilla doesn't target (desiredStatus 0) keeps only the villages

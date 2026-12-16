@@ -16,7 +16,7 @@ living faction in turn: our facts (at war, outstanding offer of ours, the pair's
 than PD_TTL (a dead one is simply not read), the stance (`aimod_pstance`), then ONE action: the first proposal in
 priority BKWAR > TRUCE > FORCE > GUARD > DMZ that is legal now. A proposal is consumed whatever happens; a producer
 that still holds writes it again. Only one engine mutation per pair per pass: declareWar, or one sendTrade. The other
-live proposals are the forgone ones (`lost`). Every decision reads only public state and our own maps: another
+live proposals are the forgone ones (`lost`). Vanilla's own war on a new order's peace target (`build_order_war`) is decided the same way. Every decision reads only public state and our own maps: another
 faction's proposals, plans and wake records are never read (every map is `faction -> pair map`).
 
 Stance (`aimod_pstance(fac, e)`, the one directed reading, shared with the peace gate in rules/peace.py): 0 none, 1
@@ -24,7 +24,8 @@ Stance (`aimod_pstance(fac, e)`, the one directed reading, shared with the peace
 ours names a leader), and, as a side record `psh` (e -> structure), the siege we hold on `e` (one of our Military
 orders on a structure of `e` in Engage / Action, not while one of our structures is besieged: peace may save it).
 Contradictions are removed here, not by ordering: a partner is never a war target, the leader never gets a truce or
-a ForcePeace offer, a war is not declared within PD_HOLD s of our own offer to the pair.
+a ForcePeace offer, a war is not declared within PD_HOLD s of our own offer to the pair. A coalition pact is not
+offered while their equivalent offer waits in our requests (the peace gate answers it).
 
 Wake conditions instead of retries (`aimod_pwake`, per pair and action class WAR / TRUCE / FORCE, maps `pw<c>` wake
 time and `pf<c>` Influence needed): a refusal is recorded with its EReason and the pair waits for what the reason
@@ -374,6 +375,22 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         else:
             fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # never peace with the plan's target
         wake_ok(cls, nxt)
+        if k == PK_TRUCE:
+            # an equivalent offer of theirs is already waiting in our requests (sendRes.object = them): the peace gate
+            # answers it (accepts a member's exact pact), so a second offer of ours would be a double response
+            il, idn = _uid('inl'), _uid('ind')
+            reqs = b.cast(fb.get(tm, 'tradeRequests', 'array'), 'hl.types.ArrayObj')
+            fb.op('JNull', reg=reqs, offset=idn)
+            ik = fb.reg(cx.t('i32'))
+            fb.op('Mov', dst=ik, src=zero)
+            fb.label(il)
+            fb.op('JSGte', a=ik, b=b.field(reqs, 'length'), offset=idn)
+            rq = b.call('hl.types.ArrayObj.getDyn', reqs, ik)
+            fb.op('Incr', dst=ik)
+            fb.op('JNull', reg=rq, offset=il)
+            fb.op('JNotEq', a=b.cast(fb.get(rq, 'sendRes', 'object'), 'ent.Object'), b=x, offset=il)
+            fb.op('JAlways', offset=nxt)
+            fb.label(idn)
         if k == PK_FORCE:  # Influence is one budget: one forced send per FP_RETRY s, whichever pair it is for
             fa = _uid('fpa')
             _age(fb, b, cx, fpb, fac, t, fa, dst=q)
@@ -435,3 +452,140 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     fb.end_try(guard)
     fb.op('Ret', ret=void)
     return fb.build()
+
+
+def build_order_war(cx, helpers, fpow, stance, wake):
+    """The war vanilla declares when an order it creates targets a faction at peace, decided by the pair decision.
+
+    `AIOrders.addOrder` plans the order's move steps and passes the result to its completion closure (`onOrderComplete`,
+    bound at addOrder's first InstanceClosure): on Success, when the target structure's owner is not the AI itself and
+    `State.areAtPeace`, vanilla calls `DiplomacyManager.declareWar(us, owner)` and goes on with the order. Orders at
+    peace partners are made by vanilla's own selection (AIMilitary.checkStructures / tryArmyAction / forceAction,
+    Spying, AIUnits) and by our rules' orders; this closure was a second, unconditional writer of the war status that
+    ignored the stance, the wake records and our offer window. Declined it would not have stopped the order: the order
+    would walk to a peace partner's village and stall there (siege on a target that cannot be attacked).
+
+    The wrapper (installed on the InstanceClosure op, same signature as the closure) leaves everything but "Success
+    against a peace target" to vanilla. For that case it asks what `aimod_pdec` asks of a war proposal: the stance (a
+    partner is never a war target), our own offer window `pto`, the WAR wake record, the engine's checkDeclareWar. Allowed:
+    it declares the war itself (so the closure sees war and declares nothing), clears the wake record, logs `pdec` act war
+    why order, and runs the closure with the result unchanged. Refused: the wake record is set for the engine's reason
+    (a refusal by a gate before the engine logs nothing new), `pdec` act blocked why order is logged (throttled PD_LOG
+    s per pair), and the closure runs with reason Invalid: vanilla's own failure path, `AIOrder.stop(order, Cancel)` and
+    the creator's callback, so the order ends at once and nothing stalls. Any error goes to the closure unchanged."""
+    from rules.vgate import vanilla_gate
+    names = _reasons(cx)
+    succ = names.index('Success')
+    add = cx.fn('logic.ai.AIOrders.addOrder')
+    war_fn = cx.fn('logic.state.DiplomacyManager.declareWar').findex.value
+    by_id = {f.findex.value: f for f in cx.code.functions}
+    sites = [op for op in add.ops if op.op == 'InstanceClosure' and any(
+        o.op.startswith('Call') and o.df.get('fun') is not None and o.df['fun'].value == war_fn
+        for o in by_id[op.df['fun'].value].ops)]
+    if len(sites) != 1:
+        raise ValueError(f'order-war: expected 1 addOrder completion closure that declares war, found {len(sites)}')
+    orig = by_id[sites[0].df['fun'].value]
+    tid = orig.findex.value
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    if len(args) != 3 or args[2] != cx.code.types[cx.fn('logic.TradeManager.sendTrade').type.value].definition.ret.value:
+        raise ValueError('order-war: the completion closure is not (ctx, AIOrder, EReason)')
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    void = fb.reg(ft.ret.value)
+    rsn, inv = fb.reg(args[2]), fb.reg(args[2])
+    fb.op('Mov', dst=rsn, src=2)
+    fb.op('MakeEnum', dst=inv, construct=names.index('Invalid'), args=[])
+    guard = fb.try_()
+    fb.op('JNull', reg=1, offset='end')
+    ri, stc = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ri, value=2)
+    fb.op('JNotEq', a=ri, b=b.const('i32', succ), offset='end')
+    fac = b.call('logic.ai.AIOrder.get_faction', 1)
+    fb.op('JNull', reg=fac, offset='end')
+    vanilla_gate(fb, b, fac, 'end')  # rules/vgate.py: a vanilla faction keeps vanilla's declaration
+    tgt = b.call('logic.ai.AIOrder.getTarget', 1)
+    fb.op('JNull', reg=tgt, offset='end')
+    victim = b.call('ent.Entity.get_owner', tgt)
+    fb.op('JNull', reg=victim, offset='end')
+    fb.op('JEq', a=victim, b=fac, offset='end')
+    st = _state(fb, b, cx)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, victim), offset='end')  # war or other: vanilla
+    dm = b.field(st, 'diplomacy')
+    fb.op('JNull', reg=dm, offset='end')
+    t = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    q = fb.reg(cx.t('f64'))
+    pto, pw0, pf0, psh = (_pair_map(fb, b, cx, n, fac) for n in ('pto', 'pw0', 'pf0', 'psh'))
+    lgm = _pair_map(fb, b, cx, 'pdlo', fac)
+    inf = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
+    fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=victim)
+    fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
+
+    def row(act):
+        mp, ep, lv, nn, oa = (fb.reg(cx.t(x)) for x in ('f64', 'f64', 'i32', 'i32', 'f64'))
+        fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
+        fb.op('Call2', dst=ep, fun=fpow, arg0=victim, arg1=fac)
+        fb.op('Mov', dst=lv, src=b.const('i32', 0))
+        fb.op('Mov', dst=nn, src=b.const('i32', -1))
+        fb.op('Mov', dst=oa, src=b.const('f64', -1))
+        hv = b.cast(b.call('haxe.ds.ObjectMap.get', psh, fb.dyn(victim)), 'ent.Structure')
+        _log_ev(fb, b, cx, helpers, 'pdec', [('f', fb.get(fac, 'kind')), ('to', fb.get(victim, 'kind')), ('act', act),
+                                             ('why', 'order'), ('r', ri), ('st', stc), ('live', lv), ('lost', lv),
+                                             ('n', nn), ('cap', nn), ('oa', oa), ('s', tgt), ('hold', hv),
+                                             ('M', mp), ('E', ep), ('inf', inf)])
+
+    def blocked(why_logged):
+        """Refused: the order ends through vanilla's failure path (row throttled per pair)."""
+        fb.label(why_logged)
+        fb.op('Mov', dst=rsn, src=inv)
+        no = _uid('ob')
+        _age(fb, b, cx, lgm, victim, t, no, dst=q)
+        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset='end')
+        fb.label(no)
+        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(victim), fb.dyn(t))
+        row('blocked')
+        fb.op('JAlways', offset='end')
+
+    fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset='gated')  # a partner is never a war target
+    off = _uid('oo')
+    _age(fb, b, cx, pto, victim, t, off, dst=q)  # our own offer to the pair is waiting for its answer
+    fb.op('JSLte', a=q, b=b.const('f64', PD_HOLD), offset='gated')
+    fb.label(off)
+    a1, a2 = _uid('ow'), _uid('of')
+    _map_val(fb, b, cx, pw0, victim, a1, dst=q)  # the WAR wake record
+    fb.op('JSLt', a=t, b=q, offset='gated')
+    fb.label(a1)
+    _map_val(fb, b, cx, pf0, victim, a2, dst=q)
+    fb.op('JSLt', a=inf, b=q, offset='gated')
+    fb.label(a2)
+    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, victim)
+    fb.op('JNull', reg=ck, offset='end')
+    fb.op('EnumIndex', dst=ri, value=ck)
+    fb.op('JEq', a=ri, b=b.const('i32', succ), offset='declare')
+    v = fb.reg(cx.t('void'))
+    fb.op('Call4', dst=v, fun=wake, arg0=fac, arg1=victim, arg2=b.const('i32', WAR), arg3=ri)
+    fb.op('JAlways', offset='gated')
+    fb.label('declare')
+    rr = b.call('logic.state.DiplomacyManager.declareWar', dm, fac, victim)
+    fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
+    nr = _uid('onr')
+    fb.op('JNull', reg=rr, offset=nr)
+    fb.op('EnumIndex', dst=ri, value=rr)
+    fb.label(nr)
+    fb.op('JEq', a=ri, b=b.const('i32', succ), offset='won')
+    fb.op('Call4', dst=v, fun=wake, arg0=fac, arg1=victim, arg2=b.const('i32', WAR), arg3=ri)
+    fb.op('JAlways', offset='gated')
+    fb.label('won')
+    b.call('haxe.ds.ObjectMap.remove', pw0, fb.dyn(victim))
+    b.call('haxe.ds.ObjectMap.remove', pf0, fb.dyn(victim))
+    row('war')
+    fb.op('JAlways', offset='end')
+    blocked('gated')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Call3', dst=void, fun=tid, arg0=0, arg1=1, arg2=rsn)
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    sites[0].df['fun'].value = w
+    return w
