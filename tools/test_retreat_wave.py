@@ -40,7 +40,7 @@ class Wrapper:
         ids = p.map_ids
         if plan:
             p.maps[ids['bkv']][f] = 1
-            p.maps[ids['bkl']][st] = ld
+            p.maps[ids['vtgt']][f] = ld
         if go is not None:
             p.maps[ids['bcgt']][f] = go
         if wave_left is not None:

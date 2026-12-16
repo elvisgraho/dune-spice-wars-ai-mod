@@ -667,12 +667,48 @@ def expand_macros(sc):
     return slots
 
 
+TESTBED_CMD = re.compile(r'(?:allFactionsNewGame\b.*|ai true|fog|speed [\d.]+|seed \d+|resAll \w+ \d+|res \w+ \d+'
+                         r'|relationship \w+ \w+ \w+)')
+
+
+def is_testbed_slot(slot):
+    """True when a prefs macro slot is one the testbed wrote: non-empty and every command is one a scenario macro
+    emits (the fixed shapes above, or a line some testbed/scenarios/*.json or scenario.json macro lists verbatim)."""
+    if not slot:
+        return False
+    known = set()
+    for path in (MOD / 'testbed').glob('**/*.json'):
+        try:
+            macros = json.loads(path.read_text()).get('macros') or {}
+        except (ValueError, AttributeError):
+            continue
+        known.update(c for cmds in macros.values() if isinstance(cmds, list) for c in cmds if isinstance(c, str))
+    return all(TESTBED_CMD.fullmatch(c) or c in known for c in slot)
+
+
+def clean_macros(slots):
+    """(slots with every testbed-written slot emptied and padded to all MACRO_KEYS, number of slots dropped). The one
+    rule for what a `prefs` snapshot may hold: the user's own macros, never ours."""
+    out = [list(s) for s in slots][:len(MACRO_KEYS)]
+    out += [[] for _ in range(len(MACRO_KEYS) - len(out))]
+    dropped = 0
+    for i, slot in enumerate(out):
+        if is_testbed_slot(slot):
+            out[i], dropped = [], dropped + 1
+    return out, dropped
+
+
 def set_prefs(state, sc):
     path = GAME / 'prefs.sav'
     prefs = hxser.load_save(path.read_text(encoding='utf-8'))
     # a scenario's `seed N` macro line stores N in prefs.sav for good (PREFS.seed > 0 fixes every later map), so the seed is restored too
-    state.setdefault('prefs', {'shortcutCommands': prefs['shortcutCommands'], 'noFog': prefs['admin']['noFog'],
-                               'seed': prefs.get('seed', 0)})
+    if 'prefs' not in state:  # never re-taken: prefs.sav may already hold our macros (an earlier `on` whose record was lost)
+        macros, dropped = clean_macros(prefs['shortcutCommands'])
+        if dropped:
+            print(f'WARNING: prefs.sav already held {dropped} testbed macro slot(s) and no snapshot existed; the snapshot '
+                  'keeps those slots empty (the game default), not the testbed macros')
+        state['prefs'] = {'shortcutCommands': macros, 'noFog': prefs['admin']['noFog'], 'seed': prefs.get('seed', 0)}
+    save_state(state)  # the snapshot is on disk before prefs.sav changes: a crash between the two must not lose it
     prefs['shortcutCommands'] = expand_macros(sc)
     prefs['admin']['noFog'] = bool(sc['noFog'])
     path.write_text(hxser.dump_save(prefs), encoding='utf-8')
@@ -685,7 +721,11 @@ def restore_prefs(state):
         return
     path = GAME / 'prefs.sav'
     prefs = hxser.load_save(path.read_text(encoding='utf-8'))
-    prefs['shortcutCommands'], prefs['admin']['noFog'] = old['shortcutCommands'], old['noFog']
+    macros, dropped = clean_macros(old['shortcutCommands'])  # also cleans a snapshot polluted before this rule existed
+    if dropped:
+        print(f'WARNING: the prefs snapshot held {dropped} testbed macro slot(s) (no clean original was ever saved); '
+              'those slots are restored empty (the game default). Re-enter your own macros in the game if you had any')
+    prefs['shortcutCommands'], prefs['admin']['noFog'] = macros, old['noFog']
     if 'seed' in old:  # records written before 2026-12-16 have no seed
         prefs['seed'] = old['seed']
     path.write_text(hxser.dump_save(prefs), encoding='utf-8')
@@ -698,6 +738,8 @@ def cmd_testbed(args):
     state = load_state()
     if args.action == 'status':
         print(json.dumps(state, indent=2) if state else 'Nothing installed')
+        if state.get('prefs') and clean_macros(state['prefs']['shortcutCommands'])[1]:
+            print('WARNING: prefs snapshot holds testbed macros (not your own); `testbed off` restores those slots empty')
         return
     require_game_closed()
     if args.action == 'on':

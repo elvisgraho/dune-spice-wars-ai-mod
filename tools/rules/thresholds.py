@@ -324,6 +324,8 @@ PANNEX_MIN_VILLAGES = 4  # ... and only once we own this many villages: the open
 OPS_CHECK = 2      # s: operations pass (rules/opsbrain.py) per AI faction holding an op
 OPS_W = 100        # opsbuy: a wanted op scores this minus OPS_W_STEP x its loadout rank (vanilla data weights 0-10)
 OPS_W_STEP = 15
+SURV_T = 30        # s: opsbrain slot arbiter: assassination response / Cell Search release retry period per faction
+BKD_T = 60         # s: opsbrain slot arbiter: campaign Supply Drop slot request retry period per faction
 OPS_EXTRACT_B = 0.45  # Extraction Network: our armies at the siege below this x their side there ...
 OPS_EXTRACT_LAND = 300  # ... and the target at least this far from our land (a long walk home)
 OPS_EXTRACT_HP = 0.5  # ... and those armies down to this share of their health (power-weighted): the last-moment escape
@@ -348,6 +350,13 @@ OPS_FIGHT_H = 60000  # fight ops: their visible side at least this (B is ours / 
 OPS_SCAV_H = 120000  # Scavenger Team on a fight: their side at least this (their dead pay)
 OPS_DRUG_SITE = 1.2  # Harkonnen Combat Drugs on a sietch / renegade garrison fight only while winning by this
 OPS_SAB_SHARE = 0.3  # Defense Sabotage: enemy turret cover at the target at least this share of their side
+VAP_MIN_L = 60000    # Toxic Vapors (rules/opsbrain/vapors.py): expected life removed from visible enemy armies, in power (~1 army worth), at least this
+VAP_LIFE = 0.9       # ... an army that stays the full 90 s loses this life share (OPZ_VAPOR_RATE 0.01 / s x OPS_DUR 90)
+VAP_MOVE_K = 0.3     # ... a moving army stays this share of it (it walks out; a besieging / defending one stands)
+VAP_FRIEND_K = 3     # ... and at least this x the same sum over our / allied / neutral armies in the zone (it hurts them too)
+VAP_ARR_MIN_T = 90   # s: a Military order's target zone: its nearest army still this far away (the vapors are over on arrival) ...
+VAP_ARR_MAX_T = 150  # ... and no farther than this (the cast stays near the fight)
+VAP_PH_MAX = 4       # ... order phase Regroup (REGROUP) .. Engage (this)
 SD_OP = 'MSupplyDrop'  # Supply Drop operation (rules/sdrop.py): ability SupplyDrop, zone effect TSupplyDrop: allied
                    # non-mech units in the zone +80 supply / day and no supply loss, 3 days
 SD_DUR = 90        # s: its duration (3 days x 30 s)
@@ -804,6 +813,52 @@ OPZ_NEAR_T = 3        # x OPZ_T: a loss / progress sample older than this is not
 OPZ_HOLD_T = 20       # s: an exit holds the army against every other commander this long at most (the walk out)
 OPZ_RESEND_T = 6      # s: an army this rule moved is not decided again (the Move is on its way)
 
+# ---- Cease Fire reaction (rules/cfire.py, AI-POLICY "Cease Fire on a siege target")
+CF_WAIT_T = 40        # s: a siege order whose target is blocked by Cease Fire for at most this much longer keeps its armies (a re-march costs more; a full block is 90 s)
+CF_LOG_T = 10         # s: one `cfire` row per order
+
+
+# ---- research requests (rules/research.py)
+RR_W = 1000           # added to the picked development's score: vanilla's scores sit within a few tens of 0 (mean-centered + 20)
+RR_TTL = 120          # s a request stays live after its owner last posted it (an owner posts every tick or withdraws)
+RR_P_CAMPAIGN = 50    # priority of the base-kill campaign's request (Siege Incentives); 0-100: 100 survival, 50 campaign, 10 opportunistic
+RR_MAX_OWNERS = 6     # owners in rules/research.py OWNERS (the `req` log mask and pick signature hold 6 bits)
+
+# ---- CHOAM market observation and finish estimate (rules/choam.py; REVERSING "CHOAM market")
+RES_SHARE = 46        # resource sheet row CHOAMShare: a faction's shares are `getResource(46)`; ratio = that / market.totalShares
+CH_T = 5              # s: market pass pace (one pass for all factions, whichever controller ticks)
+CH_BEAT = 90          # s: a faction's `choam` row at least this often while nothing changed (3 game days)
+CH_LOT = 20           # shares: the lot the quote, cost and refusal check use (max of CMarket_Transaction_Options 5 / 20)
+CH_SAME_CD_D = 25     # days: CMarket_Transaction_Same_Cooldown, a same-direction cooldown is this x qty / totalShares days
+CH_GEN_D = 0.002      # share of totalShares added per day on average (generateShares: 0.2 x days since last, in %, +-3 %)
+CH_IMPACT = 0.75      # price rise per share bought / totalShares averaged over a purchase (CMarket_Share_Price_IncreasePerShareTransaction 1.5 / 2)
+CH_NONE = 99          # days: no plausible finish within this (also the cap of every limiter)
+CH_DAY_S = 30         # s per game day
+CH_FINISH = 'chfin'   # map: faction -> days to its plausible CHOAM majority (absent: market closed / faction dead); capability, not intent
+CH_LIMIT = 'chlim'    # map: faction -> String, what bounds that finish: "now" / "money" / "cd" / "pool" / "win"
+
+# ---- pair decision (rules/pairs.py, docs/STRATEGIC-PLANS.md step 3): producers propose, one dispatcher decides
+PD_T = 5           # s: dispatcher pass per faction (the producers' own ticks are DMZ_T 5 / BK_T 10 / START 10)
+PD_TTL = 30        # s: a proposal older than this is dead (its producer rewrites it every tick while it still holds)
+PD_HOLD = 120      # s: after our own truce / force offer to a faction, no war declaration on it (the offer's own life)
+PD_FUNDS = 10      # Influence: a MissingResources refusal wakes when Influence has grown by this since it
+PD_OTHER = 60      # s: wake delay after a refusal whose circumstance has no reader (units in their land, shuttle ...)
+PD_STATUS = 300    # s: wake delay after IsAlly / tribute refusals (only a status change lifts them: 10 game days)
+PD_SLACK = 1       # s: added to a legal window so the retry lands after it, not on its last second
+PD_LOG = 60        # s: `pdec` act=wait log period per pair
+
+# ---- Landsraad council observation and Governor finish estimate (rules/council.py; REVERSING "Landsraad council")
+CN_RES_STANDING = 8   # resource sheet row Standing (the Governor's non-Fremen prerequisite: >= 450)
+CN_RES_VOTE = 12      # resource sheet row CouncilVote: LandsraadManager.getFactionSpendableVotes = floor(net rate of this + Influence stock)
+CN_T = 30             # s: estimate pass pace (one pass for all factions, whichever controller ticks)
+CN_BEAT = 300         # s: a faction's `cnest` row at least this often while nothing changed (10 game days)
+CN_DAY_S = 30         # s per game day
+CN_GOV_DAYS = 30      # Game_Victory_GovernorDuration, default game (read from the engine for a sitting governor)
+CN_GOV_DAYS_KANLY = 25  # ... Kanly (Game.get_gameType "Kanly")
+CN_CHARTER_MIN = 50   # Landsraad_MinimumCharterInvestment: a charter needs this score to be the next council's charter
+CN_FINISH = 'cnfin'   # map: faction -> days to its earliest Governor win (absent: not eligible / victory off); capability, not intent
+CN_LIMIT = 'cnlim'    # map: faction -> String: "hold" (sitting governor, exact) / "next" (eligible, charter set for the next council)
+                      # / "charter" (eligible, the Governor charter is not yet the next council's) / "inel" / "off"
 
 # ---- mixed play (rules/vgate.py)
 VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: the tick chain returns at once for them and every

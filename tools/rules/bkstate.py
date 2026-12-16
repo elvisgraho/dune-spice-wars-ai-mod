@@ -4,10 +4,10 @@ and typed accessors for the reads other rules make (rules/heal.py, strike.py, ..
 The map names are the strings the maps are stored under (logs, docs and the bcheck baseline refer to them), so the
 strings stay as they are; the constants carry their meaning. B = the leader's main base (the campaign target), go =
 one try (phase 2) from its go time `GO` on. Times are game seconds (State.time). The base-kill plan's own maps (`bkv`
-level, `bkl` leader, `bkw` / `bke` / `bkc` / `bkh0` / `bkt0` / `bkr`: rules/bkill.py `build_bk_tick`, read by common
+level, `bkl` leader, `bke` / `bkc` / `bkh0` / `bkt0` / `bkr`: rules/bkill.py `build_bkill_tick`, read by common
 `_bk_target`) are not campaign state; only the two the campaign and the ops brain read are named here (PLAN_LEVEL,
-PLAN_ETA)."""
-from rules.common import _global_map, _map_val
+PLAN_ETA). The victory observation / decision maps are named below."""
+from rules.common import _bk_target, _global_map, _map_val, _uid
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -71,8 +71,30 @@ KS_BAD = 'bcsbd'       # B -> since when the trade (base life lost per wave army
 KS_GIVEUP = 'bcsgu'    # B -> time a member found the ring plus the arriving power under the floor: the phase regroups the go (read at p2)
 
 # ---- maps of other rules the campaign, sdrop and the ops brain read (the strings stay as stored: logs and docs name them)
-PLAN_LEVEL = 'bkv'     # faction -> its base-kill plan level (0 none, 1 check, 2 assault; rules/bkill.py)
-PLAN_ETA = 'bke'       # leader -> its win ETA in days (rules/bkill.py; BC_URG_ETA)
+PLAN_LEVEL = 'bkv'     # faction -> its military level, the one projection of the victory decision (0 none, 1 disrupt, 2 intervene;
+                       # written only by rules/victory.py `build_victory_tick`, read by every consumer)
+PLAN_ETA = 'bke'       # leader -> its win ETA in days for ratios, one day padded (rules/bkill.py; BC_URG_ETA)
+
+# ---- the victory observation (rules/bkill.py `build_bkill_tick`, every BK_T s per faction) and decision (rules/victory.py)
+BK_T = 10              # s between passes per faction (observation, decision and proposals fire on the same ticks, in chain order)
+DAY = 30               # s per game day
+ETA_MAX = 999          # days: no finish
+IMMINENT_D = 5         # days: a real finish this near is examined in leader confirmation at once (no clear-holder / LEAD_RATIO gate,
+                       # no LEAD_CONFIRM wait); not measured, a tax step and its ETA jitter are a few days
+REAL_ETA = 'bkd'       # faction -> days to its nearest enabled finish, not padded (a deadline; `bke` is the padded ratio ETA)
+ROUTE_HEG = 'bkdh'     # faction -> days to its Hegemony finish (absent: route off or no rate)
+ROUTE_CHOAM = 'bkdc'   # faction -> days to its CHOAM finish (absent: route off or under CHOAM_SEEN of the shares)
+ROUTE_GOV = 'bkdg'     # faction -> days left on its Governor countdown (absent: route off or not the charter owner)
+ROUTE_NAME = 'bkrt'    # faction -> the route of REAL_ETA: "heg" / "choam" / "gov" / "none"
+ROUTES_ON = 'bken'     # State -> bit mask of the enabled routes (1 heg, 2 choam, 4 gov), Game.isVictoryAvailable
+SOON = 'bkn'           # State -> the faction with the nearest real finish (consensus leader or not)
+SOON_D = 'bkns'        # State -> its days
+# the faction's own victory decision (rules/victory.py): response, target, fallback, next review, what it still needs
+V_RESP = 'vobj'        # faction -> String: none / lead / accelerate / intervene / disrupt / deny
+V_TGT = 'vtgt'         # faction -> the leader the response is about (absent: none)
+V_FALL = 'vfb'         # faction -> String: the response it falls back to when this one lapses
+V_REV = 'vrev'         # faction -> game time of the next review (the incumbent's hysteresis ends there)
+V_NEED = 'vneed'       # faction -> String: what the response still needs (route / kit / villages / market / vote)
 SIEGE_MARK = 'dsiege'  # faction -> time its doctrine Siege mode was last marked (rules/tasks.py `_siege_mark`; doctrine.py reads it)
 STAY_LOG = 'murs'      # army -> last `stay` refill log of the muster (one per 30 s)
 WIN_MEDIAN = 'bcdam'   # faction -> running median of Da (the strike window, bkcamp/member.py)
@@ -85,6 +107,15 @@ BURDEN_CAST = 'bcab'   # B -> time the coalition last cast Administrative Burden
 DROP_ZONES = 'sdz'     # per faction (_fac_map): zone -> expiry of its own Supply Drop there (rules/sdrop.py)
 DROP_LOCK = 'sdlk'     # faction -> the order its Supply Drop is locked to (rules/sdrop.py)
 DROP_FREE = 'sdfree'   # faction -> last time it held a free Supply Drop (rules/sdrop.py; raids and hunts read it)
+
+# ---- the per-faction campaign target (docs/AI-POLICY.md "Campaign target"). The enemy faction is the faction's own victory
+# decision (`V_TGT`, read through common `_bk_target`); these two name the exact base and the generation.
+CAMP_BASE = 'bcb'      # faction -> the exact base entity its campaign is bound to (bound by bkcamp each pass; a reader without a
+                       # bound base, or one whose base left the leader's active main bases, falls to the leader's main base)
+CAMP_GEN = 'bcgn'      # faction -> campaign generation: +1 each time the faction binds to a different base (logged `cg`)
+REBIND_RESET = ('bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt')  # WAVE_GONE WAVE_PW WORM_WAIT LAUNCH RAZE_ACT
+                       # GO_TIME KS_WAVE KS_WAVE_T: the faction's own wave state of the base it left, dropped at a rebind (nobody
+                       # else's: the shared per-base maps are keyed by the base and stay)
 
 # ---- per order
 FIGHT_ORDER = 'bcfo'   # order -> B: never written since the order-Raze path was removed (hunt/running.py and tasks.py still read it)
@@ -109,3 +140,85 @@ def shared_defense(fb, b, cx, fac, missing, dst=None):
     """The shared (trimmed) defense reading D faction `fac`'s last pass used (map D_SHARED)."""
     return _map_val(fb, b, cx, _global_map(fb, b, cx, D_SHARED), fac, missing, dst)
 
+
+
+def camp_base(fb, b, cx, fac, ld, no, bind=False):
+    """The exact base faction `fac`'s campaign against leader `ld` (a Faction register; from common `_bk_target`) is about,
+    in an Entity register; jump to `no` when `ld` has no main base. The base the faction is bound to (map CAMP_BASE) holds while
+    it is still one of `ld`'s active main bases (a Corrino base that fell is not the next one's campaign: the next pass takes
+    `ld`'s main base); otherwise `ld`'s main base. `bind` (the campaign's own pass): writes the binding, and on a different
+    base counts the generation (CAMP_GEN) and drops the faction's own wave state of the old one (REBIND_RESET). A reader
+    (rotate, strike, ...) binds nothing."""
+    u = _uid('cpb')
+    cbm = _global_map(fb, b, cx, CAMP_BASE)
+    be = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=be)
+    ov = b.call('haxe.ds.ObjectMap.get', cbm, fb.dyn(fac))
+    fb.op('JNull', reg=ov, offset=u + 'f')
+    cand = b.cast(ov, 'ent.Entity')
+    mbs = b.field(ld, 'mainBases')
+    fb.op('JNull', reg=mbs, offset=u + 'f')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=k, b=b.field(mbs, 'length'), offset=u + 'f')
+    ms = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, k), 'ent.Structure')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=ms, offset=u + 'l')
+    me = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=me, src=ms)
+    fb.op('JNotEq', a=me, b=cand, offset=u + 'l')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ms), offset=u + 'l')
+    fb.op('Mov', dst=be, src=cand)
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'f')
+    mb = b.call('ent.Faction.get_mainBase', ld)
+    fb.op('JNull', reg=mb, offset=no)
+    fb.op('Mov', dst=be, src=mb)
+    if bind:
+        ov2 = b.call('haxe.ds.ObjectMap.get', cbm, fb.dyn(fac))
+        fb.op('JNull', reg=ov2, offset=u + 'n')
+        fb.op('JEq', a=ov2, b=fb.dyn(be), offset=u + 'd')  # the same base re-resolved: no new generation
+        fb.label(u + 'n')
+        b.call('haxe.ds.ObjectMap.set', cbm, fb.dyn(fac), fb.dyn(be))
+        g = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=g, src=b.const('f64', 0))
+        gm = _global_map(fb, b, cx, CAMP_GEN)
+        gv = b.call('haxe.ds.ObjectMap.get', gm, fb.dyn(fac))
+        fb.op('JNull', reg=gv, offset=u + 'g')
+        fb.op('SafeCast', dst=g, src=gv)
+        fb.label(u + 'g')
+        fb.op('Add', dst=g, a=g, b=b.const('f64', 1))
+        b.call('haxe.ds.ObjectMap.set', gm, fb.dyn(fac), fb.dyn(g))
+        for name in REBIND_RESET:
+            b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(fac))
+    fb.label(u + 'd')
+    return be
+
+
+def camp_gen(fb, b, cx, fac):
+    """Faction `fac`'s campaign generation (map CAMP_GEN) in an f64 register; 0 before its first binding."""
+    g = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=g, src=b.const('f64', 0))
+    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CAMP_GEN), fb.dyn(fac))
+    u = _uid('cpg')
+    fb.op('JNull', reg=gv, offset=u)
+    fb.op('SafeCast', dst=g, src=gv)
+    fb.label(u)
+    return g
+
+
+def same_base(fb, b, cx, key, be, no):
+    """Jump to `no` unless the faction behind `key` (a Dynamic register: `fb.dyn(faction)`, or a State.factions element read
+    with getDyn) is bound to base `be` (map CAMP_BASE): the test before another member's shared reading, post or sum is used
+    (the same target base; its post's freshness is its own map's)."""
+    cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CAMP_BASE), key)
+    fb.op('JNotEq', a=cv, b=fb.dyn(be), offset=no)
+
+
+def member_of(fb, b, cx, ao, ld, be, no):
+    """Jump to `no` unless faction `ao` (a Faction register) is a member of the campaign against `ld` on base `be`: its own
+    victory decision targets `ld` (common `_bk_target`: level >= 1) and it is bound to `be`."""
+    tg = _bk_target(fb, b, cx, ao, no)
+    fb.op('JNotEq', a=tg, b=ld, offset=no)
+    same_base(fb, b, cx, fb.dyn(ao), be, no)

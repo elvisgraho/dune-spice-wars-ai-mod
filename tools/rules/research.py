@@ -1,78 +1,333 @@
-"""Research steering (docs/AI-POLICY.md "Research steering"; user, 2026-12-16: players who decide a clear leader must
-be eliminated pivot to Siege Incentives, `SupportStructures`, +50% damage vs main bases; research time scales with the
-tree and the game, so it is no blanket choice).
+"""Research requests (docs/AI-POLICY.md "Research requests"; docs/REVERSING.md "Faction development tree").
 
-Vanilla (`AIController.startDevelopment`, only when nothing is being researched) scores every unresearched development
-with `HScoring.developments` and picks among the best few by weight; it queues the pick's `requires` chain. Siege
-Incentives scores for Statecraft AIs only. `rsteer` wraps that one call (the doctrine gear-pick pattern: vanilla runs
-first, the wrapper edits its score map) and, when all of these hold, adds RS_W to the Siege Incentives score so the
-pick is it and vanilla's own loop queues the prerequisites:
-- our base-kill plan level is 2 (assault: `victory.py` intervene; `bkv`), the leader
-  is another faction, and its win ETA `bke` is known (days);
-- the faction's tree reaches it: `chains()` walks the original tree's `requires` from Siege Incentives and maps each
-  node to the faction's replacement (data `development.faction` / `replaces`). A faction whose Siege Incentives is
-  replaced (Atreides: Proud Liberator, no main-base bonus) has no chain: why `tree`, vanilla stands. Siege Incentives
-  or a prerequisite missing from the score map is already researched: why `have`;
-- the research finishes in time to matter: T, the days to research the unresearched chain, must leave the kill
-  VP_KILL_D / gain days before the leader wins (gain 1 + the development's own Unit_DamageVsMainBases_ARatio, 1.5): T
-  <= el - VP_KILL_D / gain. Before the research completes the campaign runs at normal speed, so only the time after
-  it counts. Else why `late`.
-Research time (decompiled, `Developments.getDevelopmentDuration`): days = cost / speed. cost = floor(Development_BaseCost
-x 1.036^S x (1.036^(steps x stepFactor) - 1) / 0.036), S = total steps researched so far, steps = Development_StepsPerTier
-[tier] = 2 / 3 / 4 / 5. speed = the faction's net Knowledge production per day x (1 + completion-speed bonuses) x
-(1.2 when a Research Agreement boosts it); 0 stops research. The chain is researched one at a time, so each
-later item costs 1.036^steps more (`chains()` growth, two decimals): T = sum of duration_i x prod(growth_j, j < i), the
-durations at today's speed; a speed of 0 reads why `nospeed`. The AI's own queue drains before the next score
-pass, so a chain started once runs to its end; the test runs at each pick.
-Log `rsteer` (f, why, pick, n, rt%, el%, win%): n chain items still to research, rt% T in days x100, el% the leader's ETA,
-win% the latest T that still counts (el - VP_KILL_D / gain), pick 1 when the score was raised; per faction per RS_LOG
-s, only while the level is 2. Fails safe: vanilla's score map is returned unchanged from a trap."""
+Vanilla (`AIController.startDevelopment`, only when its own `researchQueue` is empty) scores every unresearched
+development with `HScoring.developments`, picks among the best few by weight and queues the pick's `requires` chain.
+`rsteer` wraps that one call (the doctrine gear-pick pattern: vanilla runs first, the wrapper edits its score map).
+Any rule can ask for an outcome through ONE request API; the next pick serves every live request that one chain can
+satisfy. A chain vanilla already queued is never touched (the wrapper does not run while the queue holds items, and it
+only adds to a score).
+
+Request = (owner, key, priority, deadline), posted by `post_research_request` from the owner's own tick and withdrawn
+by `withdraw_research_request`; an owner that stops posting lapses after RR_TTL s. One live request per owner (a new post
+replaces the owner's old one). Owners and keys are compile-time lists here (`OWNERS`, `KEYS`): a new owner adds its name,
+a new key its `Key`. A key is typed:
+- `Key('effect', attribute id)`: any development that grants the attribute (resolved on the faction's EFFECTIVE tree: a
+  replacement that lacks the effect, e.g. Atreides' Proud Liberator for Siege Incentives, is not a source; why `tree`);
+  once any source is researched the effect counts as had (why `have`: bonuses are never stacked from a second source);
+- `Key('dev', development id)`: a tree slot (the original id); a faction that replaces it researches its replacement.
+priority 1-100 (higher wins; RR_P_*); deadline = absolute game second by which the development must be done (0: none).
+
+Effective tree (`candidates`): per faction the original rows, each slot replaced by the faction's row (data
+`development.faction` / `replaces`). The prerequisites are the ORIGINAL row's `requires`, each mapped to the faction's
+replacement (decompiled `Developments.getTreeItem` / `isBasicUnlocked` read `Data.development.byId[original].requires`
+then `getValidDevelopmentKind`; a replacement's own `requires` column, Vernius', is not read).
+Chain time (decompiled `Developments.getDevelopmentDuration`): days = cost / speed, speed = the faction's net Knowledge
+per day x bonuses; the chain is researched one at a time, each later item costs growth = Development_ScalePerStep ^
+Development_StepsPerTier[tier] more (`candidates` growth): T = sum duration_i x (1 - progress_i) x prod(growth_j, j < i)
+over the unresearched items at today's speed (progress from `getDevProgress`); a speed of 0 reads why `nospeed`. A
+request with a deadline is feasible when T x DAY fits before it, else why `late`.
+
+The pick: among live requests that are feasible, the highest priority (an earlier owner on a tie); RR_W is added to its
+target's score, so vanilla's loop queues the target and its prerequisites. Requests whose target lies in the picked chain
+are served by it too (`req` mask), the others stay live for the next pick. A withdrawn or lapsed request leaves the
+rest unchanged. Research costs Knowledge speed only (no Authority, Solari or Influence): `startDevelopment` runs from
+`checkAlerts` per alert and reads no AI reservation, so an Annex waiting for Authority holds nothing here.
+
+The base-kill campaign is the first owner: while its plan level is 2 (intervene) and the leader is another faction, it
+requests the development that grants Unit_DamageVsMainBases_ARatio (Siege Incentives) at the leader's REAL finish minus
+VP_KILL_D / gain days (gain 1 + the attribute), RR_P_CAMPAIGN; at any other level it withdraws.
+
+Log `rsteer` once per pick change per faction (f, why, pick, req, n, eta%, dl%): why none / tree / have / nospeed / late /
+pick, pick the development id raised ('-' none), req the served owners' bit mask (OWNERS order, bit 1 first), n the
+unresearched chain items left of the pick, eta% its chain time T in days x100, dl% the days left to the deadline x100
+(0: none). Fails safe: vanilla's score map is returned unchanged from a trap."""
+from collections import namedtuple
+
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
-from rules.bkstate import plan_level_below
-from rules.common import _bk_target, _global_map, _log_ev, _map_val, _ratio, _throttle, _uid
+from rules.bkstate import DAY, REAL_ETA, plan_level_below
+from rules.common import _age, _bk_target, _global_map, _log_ev, _map_val, _ratio, _state, _uid
 from rules.doctrine import _is_fac
 from rules.game_data import game_rows
 from rules.victory import VP_KILL_D
 from rules.vgate import gate_site
 
-GOAL = 'SupportStructures'
 BONUS = 'Unit_DamageVsMainBases_ARatio'
-RS_W = 1000   # added to the score: vanilla's scores sit within a few tens of 0 (mean-centered + 20), so the pick is it
-RS_LOG = 30   # s between `rsteer` rows per faction
+Key = namedtuple('Key', 'kind ref')
+KEYS = (Key('effect', BONUS),)   # every key a request may carry (index = the stored key id)
+OWNERS = ('campaign',)           # every owner (bit 1 << index in the `req` mask)
+CAMPAIGN = 'campaign'
+WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')   # the code of a pick state: the highest reached wins
 
+
+# ---- the effective tree (data only)
 
 def _const(cid):
     return next(r for r in game_rows('constant', False) if r['id'] == cid)
 
 
-def chains():
-    """(faction -> [(development id, growth)] root first, ending in GOAL; gain). growth = Development_ScalePerStep ^
-    Development_StepsPerTier[tier]: how much later research costs more once the item is researched."""
+def _tree():
+    """(rows by id, {faction: {original id: its replacement id}}) of the effective development data."""
     rows = {r['id']: r for r in game_rows('development', False)}
-    goal = rows.get(GOAL)
-    bonus = next((a.get('val') for a in (goal or {}).get('attributes', []) if a.get('ref') == BONUS), None)
-    if bonus is None:
-        return {}, 1.0
-    scale = _const('Development_ScalePerStep')['value']
-    steps = [v['val'] for v in _const('Development_StepsPerTier')['values']]
     repl = {}
     for r in rows.values():
         if r.get('faction') and r.get('replaces'):
             repl.setdefault(r['faction'], {})[r['replaces']] = r['id']
-    out = {}
-    for fac, rp in repl.items():  # the playable factions: each has its own development rows
-        ids, x = [], GOAL
+    return rows, repl
+
+
+def factions():
+    """The playable factions: each has its own development rows."""
+    return sorted(_tree()[1])
+
+
+def _grants(row, ref):
+    return any(a.get('ref') == ref and isinstance(a.get('val'), (int, float)) and a['val'] > 0
+               for a in row.get('attributes', []))
+
+
+def effect_gain(ref):
+    """1 + the largest value the effect has in any development row (the damage factor of Siege Incentives: 1.5)."""
+    rows, _ = _tree()
+    vals = [a['val'] for r in rows.values() for a in r.get('attributes', [])
+            if a.get('ref') == ref and isinstance(a.get('val'), (int, float)) and a['val'] > 0]
+    if not vals:
+        raise ValueError(f'research: no development grants {ref}')
+    return 1 + max(vals)
+
+
+def candidates(fac, key):
+    """[(target development id, chain)] of faction `fac` for `key`; chain = [(id, growth)] root first, ending in the
+    target, ids as the faction researches them. Empty when the faction's tree has no source (Atreides: Siege Incentives
+    is replaced by Proud Liberator, which has no main-base damage)."""
+    rows, repl = _tree()
+    rp = repl[fac]
+    scale = _const('Development_ScalePerStep')['value']
+    steps = [v['val'] for v in _const('Development_StepsPerTier')['values']]
+    if key.kind == 'effect':
+        slots = [s for s, r in rows.items() if not r.get('faction') and _grants(rows[rp.get(s, s)], key.ref)]
+    elif key.kind == 'dev':
+        slots = [rows[key.ref].get('replaces') or key.ref]
+    else:
+        raise ValueError(f'research: unknown key kind {key.kind!r}')
+    out = []
+    for slot in slots:
+        ids, x = [], slot
         while x:
             ids.append(rp.get(x, x))
             x = rows[x].get('requires')
-        if ids[0] == GOAL:
-            out[fac] = [(i, scale ** steps[rows[i]['tier']]) for i in reversed(ids)]
-    return out, 1 + bonus
+        out.append((ids[0], [(i, scale ** steps[rows[i]['tier']]) for i in reversed(ids)]))
+    return out
+
+
+def plan(fac):
+    """[(key index, target id, chain)] over all KEYS for faction `fac`."""
+    return [(k, t, ch) for k, key in enumerate(KEYS) for t, ch in candidates(fac, key)]
+
+
+def _check():
+    if not 0 < len(OWNERS) <= RR_MAX_OWNERS:
+        raise ValueError(f'research: {len(OWNERS)} owners, at most {RR_MAX_OWNERS}')
+    for key in KEYS:
+        if not any(candidates(f, key) for f in factions()):
+            raise ValueError(f'research: key {key} has no development in any faction tree')
+
+
+# ---- the request API (emitters: inline code of the calling rule)
+
+def _rr(field, owner):
+    return f'rr{field}_{owner}'   # map: faction -> k key index / p priority / d deadline / t time posted (f64)
+
+
+def post_research_request(fb, b, cx, fac, owner, key, pri, dl, now):
+    """Emit: owner `owner` asks faction register `fac` for `key` (a KEYS entry) at priority register `pri` (f64), done by
+    absolute game second register `dl` (f64; None or 0: no deadline). `now` is the game time register. Replaces the
+    owner's earlier request."""
+    if key not in KEYS or owner not in OWNERS:
+        raise ValueError(f'research request: {owner!r} / {key} is not in OWNERS / KEYS (rules/research.py)')
+    for field, reg in (('k', b.const('f64', KEYS.index(key))), ('p', pri),
+                       ('d', dl if dl is not None else b.const('f64', 0)), ('t', now)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, _rr(field, owner)), fb.dyn(fac), fb.dyn(reg))
+
+
+def withdraw_research_request(fb, b, cx, fac, owner):
+    """Emit: owner `owner` has no request for faction register `fac` any more."""
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, _rr('t', owner)), fb.dyn(fac))
+
+
+def _load_owner(fb, b, cx, fac, now, owner):
+    """(live, k, p, d) registers: owner's request for `fac` when it was posted within RR_TTL s."""
+    live = fb.reg(cx.t('bool'))
+    k, p, d = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Bool', dst=live, value=False)
+    for r in (k, p, d):
+        fb.op('Mov', dst=r, src=b.const('f64', 0))
+    skip = _uid('rro')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, _rr('t', owner)), fac, now, skip)
+    fb.op('JSGt', a=age, b=b.const('f64', RR_TTL), offset=skip)
+    for field, reg in (('k', k), ('p', p), ('d', d)):
+        _map_val(fb, b, cx, _global_map(fb, b, cx, _rr(field, owner)), fac, skip, reg)
+    fb.op('Bool', dst=live, value=True)
+    fb.label(skip)
+    return live, k, p, d
+
+
+def _campaign_request(fb, b, cx, fac, now, gain):
+    """The campaign owner: plan level 2 against a leader with a real finish ETA -> request Siege Incentives by the
+    leader's finish less the kill time; else withdraw."""
+    wd, done, dl_ok = _uid('rcw'), _uid('rcd'), _uid('rck')
+    plan_level_below(fb, b, cx, fac, 2, wd)
+    ld = _bk_target(fb, b, cx, fac, wd)
+    days = _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), ld, wd)
+    dl = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=dl, a=days, b=_ratio(fb, b, VP_KILL_D / gain))
+    fb.op('Mul', dst=dl, a=dl, b=b.const('f64', DAY))
+    fb.op('Add', dst=dl, a=dl, b=now)
+    fb.op('JSGte', a=dl, b=b.const('f64', 1), offset=dl_ok)
+    fb.op('Mov', dst=dl, src=b.const('f64', 1))   # past already: 1 s is never 'no deadline' (0)
+    fb.label(dl_ok)
+    post_research_request(fb, b, cx, fac, CAMPAIGN, KEYS[0], b.const('f64', RR_P_CAMPAIGN), dl, now)
+    fb.op('JAlways', offset=done)
+    fb.label(wd)
+    withdraw_research_request(fb, b, cx, fac, CAMPAIGN)
+    fb.label(done)
+
+
+# ---- the pick
+
+def _note(fb, b, why, code):
+    s = _uid('rnt')
+    fb.op('JSGte', a=why, b=b.const('i32', code), offset=s)
+    fb.op('Mov', dst=why, src=b.const('i32', code))
+    fb.label(s)
+
+
+def _chain_stats(fb, b, cx, res, dvl, chain):
+    """(T days, n items, bad): the unresearched part of `chain` (items absent from the score map are done)."""
+    f64 = cx.t('f64')
+    tt, ns, sc = (fb.reg(f64) for _ in range(3))
+    bad = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=tt, src=b.const('f64', 0))
+    fb.op('Mov', dst=ns, src=b.const('f64', 0))
+    fb.op('Mov', dst=sc, src=b.const('f64', 1))
+    fb.op('Bool', dst=bad, value=False)
+    for cid, growth in chain:
+        skip, good = _uid('ri'), _uid('rg')
+        fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(cid)), offset=skip)
+        d = b.call('logic.faction.Developments.getDevelopmentDuration', dvl, fb.string(cid))
+        fb.op('JSGt', a=d, b=b.const('f64', 0), offset=good)
+        fb.op('Bool', dst=bad, value=True)
+        fb.label(good)
+        left = fb.reg(f64)   # progress already made is not researched again
+        fb.op('Sub', dst=left, a=b.const('f64', 1), b=b.call('logic.faction.Developments.getDevProgress', dvl, fb.string(cid)))
+        fb.op('Mul', dst=d, a=d, b=left)
+        fb.op('Mul', dst=d, a=d, b=sc)
+        fb.op('Add', dst=tt, a=tt, b=d)
+        fb.op('Add', dst=ns, a=ns, b=b.const('f64', 1))
+        fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, growth))
+        fb.label(skip)
+    return tt, ns, bad
+
+
+class _Pick:
+    """The registers the faction blocks share: the best request so far and why nothing was picked."""
+
+    def __init__(self, fb, b, cx):
+        f64, i32 = cx.t('f64'), cx.t('i32')
+        self.p, self.t, self.n, self.left = (fb.reg(f64) for _ in range(4))
+        self.k, self.why = fb.reg(i32), fb.reg(i32)   # candidate number + 1 (0: none); WHY code
+        self.pick = fb.reg(cx.t('String'))
+        self.srv = [fb.reg(i32) for _ in OWNERS]   # 1: the pick serves this owner
+        for r in (self.p, self.t, self.n, self.left):
+            fb.op('Mov', dst=r, src=b.const('f64', 0))
+        for r in (self.k, self.why, *self.srv):
+            fb.op('Mov', dst=r, src=b.const('i32', 0))
+        fb.op('Mov', dst=self.pick, src=fb.string('-'))
+
+
+def _faction(fb, b, cx, fac, res, dvl, now, owners, s):
+    """One faction's candidates, requests and pick (inside its `_is_fac` branch)."""
+    cands = plan(fac)
+    keyed = {k for k, _, _ in cands}
+    for ki in range(len(KEYS)):   # a key with no source in this tree: a live request reads why `tree`
+        if ki in keyed:
+            continue
+        for live, k, _, _ in owners:
+            sk = _uid('rtr')
+            fb.op('JFalse', cond=live, offset=sk)
+            fb.op('JNotEq', a=k, b=b.const('f64', ki), offset=sk)
+            _note(fb, b, s.why, WHY.index('tree'))
+            fb.label(sk)
+    haves = {}   # key -> a source already researched (absent from the score map): never a second source
+    for ki in sorted(keyed):
+        h = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=h, value=False)
+        for k, t, _ in cands:
+            if k == ki:
+                nxt = _uid('rhv')
+                fb.op('JNotNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t)), offset=nxt)
+                fb.op('Bool', dst=h, value=True)
+                fb.label(nxt)
+        haves[ki] = h
+    stats = [_chain_stats(fb, b, cx, res, dvl, ch) for _, _, ch in cands]
+    for live, k, p, d in owners:
+        for ci, (ki, t, ch) in enumerate(cands):
+            tt, ns, bad = stats[ci]
+            skip, nh, nb, okdl = _uid('rsk'), _uid('rnh'), _uid('rnb'), _uid('rdl')
+            fb.op('JFalse', cond=live, offset=skip)
+            fb.op('JNotEq', a=k, b=b.const('f64', ki), offset=skip)
+            fb.op('JFalse', cond=haves[ki], offset=nh)
+            _note(fb, b, s.why, WHY.index('have'))
+            fb.op('JAlways', offset=skip)
+            fb.label(nh)
+            fb.op('JFalse', cond=bad, offset=nb)
+            _note(fb, b, s.why, WHY.index('nospeed'))
+            fb.op('JAlways', offset=skip)
+            fb.label(nb)
+            dleft, need = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+            fb.op('Mov', dst=dleft, src=b.const('f64', 0))
+            fb.op('JSLte', a=d, b=b.const('f64', 0), offset=okdl)   # no deadline
+            fb.op('Sub', dst=dleft, a=d, b=now)
+            fb.op('Mul', dst=need, a=tt, b=b.const('f64', DAY))
+            fb.op('JSLte', a=need, b=dleft, offset=okdl)
+            _note(fb, b, s.why, WHY.index('late'))
+            fb.op('JAlways', offset=skip)
+            fb.label(okdl)
+            fb.op('JSLte', a=p, b=s.p, offset=skip)   # a lower or equal priority (an earlier owner on a tie) stays
+            fb.op('Mov', dst=s.p, src=p)
+            fb.op('Mov', dst=s.k, src=b.const('i32', ci + 1))
+            fb.op('Mov', dst=s.t, src=tt)
+            fb.op('Mov', dst=s.n, src=ns)
+            fb.op('Mov', dst=s.left, src=dleft)
+            fb.label(skip)
+    done = _uid('rpd')
+    fb.op('JEq', a=s.k, b=b.const('i32', 0), offset=done)
+    for ci, (ki, t, ch) in enumerate(cands):
+        nxt = _uid('rpn')
+        fb.op('JNotEq', a=s.k, b=b.const('i32', ci + 1), offset=nxt)
+        sc0 = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=sc0, src=b.call('haxe.ds.StringMap.get', res, fb.string(t)))
+        fb.op('Add', dst=sc0, a=sc0, b=b.const('f64', RR_W))
+        b.call('haxe.ds.StringMap.set', res, fb.string(t), fb.dyn(sc0))
+        fb.op('Mov', dst=s.pick, src=fb.string(t))
+        chain_ids = {i for i, _ in ch}
+        for o, (live, k, _, _) in enumerate(owners):   # the owners this chain serves: their target is on it
+            for kj, tj, _ in cands:
+                if tj in chain_ids:
+                    s2 = _uid('rsv')
+                    fb.op('JFalse', cond=live, offset=s2)
+                    fb.op('JNotEq', a=k, b=b.const('f64', kj), offset=s2)
+                    fb.op('Mov', dst=s.srv[o], src=b.const('i32', 1))
+                    fb.label(s2)
+        fb.op('Mov', dst=s.why, src=b.const('i32', WHY.index('pick')))
+        fb.op('JAlways', offset=done)
+        fb.label(nxt)
+    fb.label(done)
 
 
 def build_research_steer(cx, helpers, new_ids):
     """rsteer wrapper on the HScoring.developments call in AIController.startDevelopment (see module doc)."""
-    table, gain = chains()
+    _check()
+    gain = effect_gain(BONUS)
     hs = cx.fn('logic.ai.$HScoring.developments')
     sd = cx.fn('logic.ai.AIController.startDevelopment')
     sites = [op for op in sd.ops if op.op.startswith('Call') and op.df.get('fun') is not None
@@ -87,63 +342,56 @@ def build_research_steer(cx, helpers, new_ids):
     guard = fb.try_()
     fb.op('JNull', reg=res, offset='end')
     fb.op('JNull', reg=1, offset='end')
-    plan_level_below(fb, b, cx, 1, 2, 'end')
-    ld = _bk_target(fb, b, cx, 1, 'end')
-    el = _map_val(fb, b, cx, _global_map(fb, b, cx, 'bke'), ld, 'end')
-    win, tt, ns, sc = (fb.reg(cx.t('f64')) for _ in range(4))
-    pick, bad = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    why = fb.reg(cx.t('String'))
-    fb.op('Sub', dst=win, a=el, b=_ratio(fb, b, VP_KILL_D / gain))
-    fb.op('Mov', dst=tt, src=b.const('f64', 0))
-    fb.op('Mov', dst=ns, src=b.const('f64', 0))
-    fb.op('Mov', dst=pick, src=b.const('i32', 0))
-    fb.op('Mov', dst=bad, src=b.const('i32', 0))
-    fb.op('Mov', dst=why, src=fb.string('tree'))
+    now = b.field(_state(fb, b, cx), 'time')
+    _campaign_request(fb, b, cx, 1, now, gain)
+    owners = [_load_owner(fb, b, cx, 1, now, o) for o in OWNERS]
     dvl = b.call('ent.Faction.get_developments', 1)
     fb.op('JNull', reg=dvl, offset='end')
-    for fac, chain in table.items():
+    s = _Pick(fb, b, cx)
+    for fac in factions():
         nf = _uid('rf')
         _is_fac(fb, b, cx, 1, fac, nf)
-        fb.op('Mov', dst=why, src=fb.string('have'))
-        fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(GOAL)), offset='decide')
-        fb.op('Mov', dst=why, src=fb.string('ok'))
-        fb.op('Mov', dst=sc, src=b.const('f64', 1))
-        for cid, growth in chain:
-            skip, good = _uid('ri'), _uid('rg')
-            fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(cid)), offset=skip)
-            d = b.call('logic.faction.Developments.getDevelopmentDuration', dvl, fb.string(cid))
-            fb.op('JSGt', a=d, b=b.const('f64', 0), offset=good)
-            fb.op('Mov', dst=bad, src=b.const('i32', 1))
-            fb.label(good)
-            fb.op('Mul', dst=d, a=d, b=sc)
-            fb.op('Add', dst=tt, a=tt, b=d)
-            fb.op('Add', dst=ns, a=ns, b=b.const('f64', 1))
-            fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, growth))
-            fb.label(skip)
+        _faction(fb, b, cx, fac, res, dvl, now, owners, s)
         fb.op('JAlways', offset='decide')
         fb.label(nf)
     fb.label('decide')
-    ok = b.call('String.__compare', why, fb.dyn(fb.string('ok')))
-    fb.op('JNotEq', a=ok, b=b.const('i32', 0), offset='dlog')
-    fb.op('JEq', a=bad, b=b.const('i32', 0), offset='nsp')
-    fb.op('Mov', dst=why, src=fb.string('nospeed'))
-    fb.op('JAlways', offset='dlog')
-    fb.label('nsp')
-    fb.op('JSLte', a=tt, b=win, offset='dopick')
-    fb.op('Mov', dst=why, src=fb.string('late'))
-    fb.op('JAlways', offset='dlog')
-    fb.label('dopick')
-    fb.op('Mov', dst=why, src=fb.string('pick'))
-    fb.op('Mov', dst=pick, src=b.const('i32', 1))
-    old = b.call('haxe.ds.StringMap.get', res, fb.string(GOAL))
-    sc0 = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=sc0, src=old)
-    fb.op('Add', dst=sc0, a=sc0, b=b.const('f64', RS_W))
-    b.call('haxe.ds.StringMap.set', res, fb.string(GOAL), fb.dyn(sc0))
-    fb.label('dlog')
-    _throttle(fb, b, cx, 'rsteerl', 1, RS_LOG, 'end')
-    _log_ev(fb, b, cx, helpers, 'rsteer', [('f', fb.get(1, 'kind')), ('why', fb.dyn(why)), ('pick', fb.dyn(pick)),
-                                           ('n', ns), ('rt%', tt), ('el%', el), ('win%', win)])
+    f64 = cx.t('f64')
+    mask, sig, kf, wf = (fb.reg(f64) for _ in range(4))
+    fb.op('Mov', dst=mask, src=b.const('f64', 0))
+    for o, r in enumerate(s.srv):
+        nx = _uid('rms')
+        fb.op('JNotEq', a=r, b=b.const('i32', 1), offset=nx)
+        fb.op('Add', dst=mask, a=mask, b=b.const('f64', 1 << o))
+        fb.label(nx)
+    fb.op('ToSFloat', dst=kf, src=s.k)
+    fb.op('ToSFloat', dst=wf, src=s.why)
+    fb.op('Mul', dst=sig, a=kf, b=b.const('f64', 1000))
+    fb.op('Mul', dst=wf, a=wf, b=b.const('f64', 100))
+    fb.op('Add', dst=sig, a=sig, b=wf)
+    fb.op('Add', dst=sig, a=sig, b=mask)
+    lm = _global_map(fb, b, cx, 'rrl')   # faction -> the signature (pick, why, served owners) last logged
+    last, lv = fb.reg(f64), b.call('haxe.ds.ObjectMap.get', lm, fb.dyn(1))
+    fb.op('Mov', dst=last, src=b.const('f64', 0))
+    nl = _uid('rnl')
+    fb.op('JNull', reg=lv, offset=nl)
+    fb.op('SafeCast', dst=last, src=lv)
+    fb.label(nl)
+    fb.op('JEq', a=sig, b=last, offset='end')
+    b.call('haxe.ds.ObjectMap.set', lm, fb.dyn(1), fb.dyn(sig))
+    whys = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=whys, src=fb.string(WHY[0]))
+    wd = _uid('rwd')
+    for code, name in enumerate(WHY):
+        nx = _uid('rwn')
+        fb.op('JNotEq', a=s.why, b=b.const('i32', code), offset=nx)
+        fb.op('Mov', dst=whys, src=fb.string(name))
+        fb.op('JAlways', offset=wd)
+        fb.label(nx)
+    fb.label(wd)
+    dl = fb.reg(f64)
+    fb.op('SDiv', dst=dl, a=s.left, b=b.const('f64', DAY))
+    _log_ev(fb, b, cx, helpers, 'rsteer', [('f', fb.get(1, 'kind')), ('why', fb.dyn(whys)), ('pick', fb.dyn(s.pick)),
+                                           ('req', mask), ('n', s.n), ('eta%', s.t), ('dl%', dl)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)

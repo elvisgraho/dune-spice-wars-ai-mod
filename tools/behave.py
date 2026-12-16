@@ -1,5 +1,5 @@
 """AI rules built on the enemy army awareness scan (testbed patch `aware-ai`, installed with `ai-log`): wiring only.
-The code lives in tools/rules/: common (thresholds, bytecode helpers), world (shared queries), heal, hunt, siege, raid, strat, strand (+ patrol gate), memory, deploy, peace (+ treaty scope, force peace), build (turret steering), uhq (Underworld HQ cap, placement, extensions), orni (ornithopter count, harvester escorts, safe mode), army (army size: CP overflow, Manpower pick gate).
+The code lives in tools/rules/: common (thresholds, bytecode helpers), world (shared queries), heal, hunt, siege, raid, strat, strand (+ patrol gate), memory, deploy, peace (+ treaty scope, force-peace proposals), pairs (pair stance and the one diplomatic decision per pair), build (turret steering), uhq (Underworld HQ cap, placement, extensions), orni (ornithopter count, harvester escorts, safe mode), army (army size: CP overflow, Manpower pick gate).
 Thresholds and rationale: docs/AI-POLICY.md §4; mechanics and hook points: docs/REVERSING.md "AI rules".
 
 Shared queries (appended functions): aimod_pw, aimod_threat(fac, p, r) (at-war power + neutral raiders targeting fac
@@ -38,6 +38,8 @@ from rules.strand import *  # noqa: F401,F403
 from rules.memory import *  # noqa: F401,F403
 from rules.deploy import *  # noqa: F401,F403
 from rules.peace import *  # noqa: F401,F403
+from rules.dipobs import build_dip_observer
+from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide
 from rules.worm import *  # noqa: F401,F403
 from rules.optest import build_op_test
 from rules.wormtest import build_worm_test
@@ -56,7 +58,10 @@ from rules.bunker import *  # noqa: F401,F403
 from rules.pannex import *  # noqa: F401,F403
 from rules.sdrop import *  # noqa: F401,F403
 from rules.intel import build_intel
-from rules.bkill import build_bkill_tick  # noqa: E402
+from rules.bkill import build_bkill_propose, build_bkill_tick  # noqa: E402
+from rules.choam import build_choam_tick  # noqa: E402
+from rules.council import build_council_tick, build_council_observer  # noqa: E402
+from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
 from rules.micro import fix_micro_inputs  # noqa: E402
 from rules.opsbrain import build_ops, build_ops_buy, build_agent_steer
@@ -86,6 +91,7 @@ from rules.doctrine import build_doctrine  # noqa: E402
 from rules.research import build_research_steer  # noqa: E402
 from rules.oppress import build_oppress
 from rules.orders import *  # noqa: F401,F403
+from rules.cfire import build_cfire
 
 
 def install(cx, helpers, new_ids):
@@ -239,9 +245,12 @@ def _install(cx, helpers, new_ids):
     strat = build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, home,
                         short, neutral, threat)
     report.update(strat_levers(cx, new_ids))
-    dmz = build_dmz(cx, helpers, fpow, defend)  # rules/dmz.py: border counts, truce break
-    pguard = build_pguard(cx, helpers, fpow, defend, pw)  # rules/dmz.py: truce break over our next Annex
-    report.update(build_peace_gate(cx, helpers, defend, new_ids))
+    dmz = build_dmz(cx, helpers, fpow, defend)  # rules/dmz.py: border observation, truce-break proposal
+    pguard = build_pguard(cx, helpers, fpow, defend, pw)  # rules/dmz.py: truce-break proposal over our next Annex
+    stance = build_pair_stance(cx, defend)  # rules/pairs.py: the directed pair reading (leader / member / held siege)
+    pwake = build_pair_wake(cx)  # rules/pairs.py: wake records of refused actions
+    new_ids.update({stance, pwake})
+    report.update(build_peace_gate(cx, helpers, stance, new_ids))  # reuses the stance synchronously
     report.update(build_treaty_scope(cx, helpers, new_ids))
     # Underworld HQs (rules/uhq.py): cap, placement, extension scores (under turret-steer on the same scoring call)
     uhqval, uhqgain = build_uhq_value(cx), build_uhq_best_gain(cx)
@@ -279,6 +288,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_oppress(cx, helpers, new_ids))  # Harkonnen oppress when Manpower >= OPP_MP
     report.update(build_term_probe(cx, helpers, new_ids))  # rules/orders.py (before order-keep, which redirects the closure's removeUnits): logs why an order dies at once (refused Shuttle step)
     report.update(build_term_cancel(cx, helpers, new_ids))  # rules/orders.py (before siege-keep): logs `tcan` (canBeAttacked / isUnderSiege / areAtPeace) at every siege cancel of the termination closure
+    report.update(build_cfire(cx, helpers, new_ids))  # rules/cfire.py (after term-cancel): a siege on a Cease Fire target waits out a short block
     report.update(build_siege_keep(cx, helpers, new_ids))  # rules/orders.py: a dead lone besieger doesn't scrap the siege (before order-keep: it finds the closure by its removeUnits call)
     report.update(build_order_keep(cx, helpers, new_ids))  # rules/orders.py: one dead unit doesn't scrap a siege before Action
     report.update(build_take_keep(cx, helpers, new_ids))  # rules/orders.py: one army taken by another order doesn't scrap it
@@ -341,11 +351,18 @@ def _install(cx, helpers, new_ids):
     intel = build_intel(cx, helpers, pw, land)  # rules/intel.py: fog of war, sightings first
     tasks = build_tasks_tick(cx, helpers)  # rules/tasks.py: claims refreshed from our orders
     new_ids.add(tasks)
-    bkill = build_bkill_tick(cx, helpers)  # rules/bkill.py: base-kill plan stage 1 (threat picture, leader, levels)
+    choam = build_choam_tick(cx, helpers)  # rules/choam.py: CHOAM market row + per-faction finish estimate (maps chfin / chlim)
+    new_ids.add(choam)
+    council = build_council_tick(cx, helpers)  # rules/council.py: Governor finish estimate (maps cnfin / cnlim) + `cnest` row
+    new_ids.add(council)
+    bkill = build_bkill_tick(cx, helpers)  # rules/bkill.py: victory observation (routes, ETAs, leader)
+    victory = build_victory_tick(cx, helpers)  # rules/victory.py: the one victory decision, level = its projection
+    bkprop = build_bkill_propose(cx, helpers)  # rules/bkill.py: proposals: war on the leader, coalition truce offers
+    pdec = build_pair_decide(cx, helpers, fpow, stance, pwake)  # rules/pairs.py: the one decision per pair (after every producer)
     bkcamp = build_bk_campaign(cx, helpers, pw, free)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
-    new_ids.add(bkill)
-    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, bkill, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, fpeace, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
+    new_ids.update({bkill, victory, bkprop, pdec})
+    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
     new_ids.update({bunker, drain, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spos,
                     memory, intel, ops, tick})
@@ -355,6 +372,8 @@ def _install(cx, helpers, new_ids):
     report['stage'] = 1
     report.update(log_worm_kill(cx, helpers, new_ids))
     report.update(build_wind_fallback(cx, helpers, new_ids))  # last: also redirects our own rules' calls
+    report.update(build_dip_observer(cx, helpers, new_ids))  # rules/dipobs.py: `dsend` `dans` `dwar` `dtrt` `dtend` rows (observer only)
+    report.update(build_council_observer(cx, helpers, new_ids))  # rules/council.py: `cnf` `cnr` `cnv` rows at each council's close (observer only)
     report['undeploy'] = 1
     report['raid'] = 1
     report['bunker-split'] = 1

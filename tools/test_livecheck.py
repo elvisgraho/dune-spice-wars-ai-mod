@@ -15,7 +15,8 @@ AIMOD {e : bcamp, f : Harkonnen, act : kstrike, why : ring, arr : 4, sup : 5, ho
 AIMOD {e : bcamp, f : Harkonnen, act : kabort, ring : 100.0, need : 400.0, t : 5.0, g : 520.0}
 AIMOD {e : bcamp, f : Harkonnen, act : wave, K : 3, A : 4, since : 30.0, nw : 2, hp% : 55, t : 5.0, g : 530.0}
 AIMOD {e : bcamp, f : Harkonnen, act : direct, n : 4, ns : 3, dmin : 20.0, age : 12.0, t : 5.0, g : 540.0}
-AIMOD {e : vplan, f : Harkonnen, kd : 10.5, hp% : 60, mode : run, why : disrupt, lvl : 1, t : 6.0, g : 600.0}
+AIMOD {e : vplan, f : Harkonnen, kd : 10.5, hp% : 60, mode : run, why : disrupt, lvl : 1, elr : 9, en : 7, need : villages, gap : -, fb : deny, imm : 0, rev : 720, soon : Atreides, sd : 9, t : 6.0, g : 600.0}
+AIMOD {e : vplan, f : Fremen, lead : Atreides, plan : deny, why : deny, lvl : 0, need : market, gap : market, imm : 1, en : 7, t : 6.0, g : 600.0}
 AIMOD {e : bkill, f : Harkonnen, act : level, lvl : 2, why : intervene, t : 6.0, g : 601.0}
 AIMOD {e : opick, f : Harkonnen, s : {id : 9, k : Village}, p : 5.0, pay : 1.5, bn : 0.0, mv : 30, cr : 1, fy : 0, t : 7.0, g : 700.0}
 AIMOD {e : oppress, f : Harkonnen, r : 1, t : 7.0, g : 701.0}
@@ -29,6 +30,32 @@ AIMOD {e : wfail, f : Fremen, tgt : {id : 11, k : Village}, r : 1, oid : 5, sa :
 AIMOD {e : dmz, f : Fremen, act : war, vs : Harkonnen, r : 3, t : 10.0, g : 1000.0}
 AIMOD {e : opfail, f : Fremen, op : MGearSabotage, why : basekill, r : -1, t : 10.0, g : 1010.0}'''
 
+DIP_ETC = [
+    {'e': 'dsend', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'stl': 2, 'ot': 5.0, 'g': 1000.0},
+    {'e': 'dsend', 'f': 'Atreides', 'to': 'Fremen', 'r': 2, 'stl': 2, 'ot': 6.0, 'g': 1010.0},
+    {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'confirm', 'r': 1, 'ot': 5.0, 'g': 1001.0},
+    {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'refuse', 'exp': True, 'ot': 6.0, 'g': 1011.0},
+    {'e': 'dwar', 'f': 'Harkonnen', 'to': 'Atreides', 'r': 1, 'g': 1020.0},
+    {'e': 'dtrt', 'f': 'Atreides', 'to': 'Fremen', 'k': 1, 're': 0, 'g': 1002.0},
+    {'e': 'dtend', 'f': 'Atreides', 'to': 'Fremen', 'k': 1, 'age%': 3000.0, 'g': 1500.0},
+    {'e': 'choam', 'f': 'Atreides', 'why': 'seed', 'sh': 10, 'bp': 500, 'tot': 200, 'eta': 40.0, 'lim': 'money', 'g': 900.0},
+    {'e': 'choam', 'f': 'Atreides', 'why': 'buy', 'sh': 30, 'bp': 1400, 'tot': 210, 'eta': 20.0, 'lim': 'cd', 'g': 990.0},
+    {'e': 'econ', 'f': 'Atreides', 'sres': 100.0, 'sfr': 50.0, 'dsolf': 7.0, 'g': 995.0},
+    {'e': 'cnf', 'f': 'Atreides', 'n': 1, 'inf': 10.5, 'cv%': 500.0, 'us': 15, 'pl': 3, 'g': 600.0},
+    {'e': 'cnf', 'f': 'Fremen', 'n': 1, 'inf': 10.0, 'cv%': 0.0, 'us': 12, 'pl': 3, 'g': 600.0},
+    {'e': 'cnr', 'n': 1, 'r': 'Governor', 'v0': 20, 'v1': 5, 'wi': 0, 'wk': 'Atreides', 'gov': 'Atreides', 'grem%': 3000, 'g': 600.0},
+    {'e': 'cnv', 'n': 1, 'r': 'Governor', 'f': 'Atreides', 'v': 20, 'fr': 0, 'w': True, 'g': 600.0},
+    {'e': 'cnest', 'f': 'Fremen', 'why': 'seed', 'lim': 'inel', 'd%': 0, 'g': 610.0},
+    {'e': 'opsurv', 'f': 'Fremen', 'p': 0, 'm': 1, 'det': 1, 'by': 'Harkonnen', 'g': 1000.0},
+    {'e': 'opsurv', 'f': 'Fremen', 'p': 1, 'm': 3, 'det': 1, 'g': 1010.0},
+    {'e': 'opsurv', 'f': 'Fremen', 'p': 3, 'm': 4, 'det': 0, 'g': 1100.0},
+    {'e': 'opcell', 'f': 'Fremen', 'why': 'det', 'drop': 'X', 'g': 1005.0},
+    {'e': 'opcfail', 'f': 'Fremen', 'why': 'det', 'drop': 'X', 'er': 2, 'g': 1006.0},
+    {'e': 'rsteer', 'f': 'Fremen', 'why': 'pick', 'pick': 'SupportStructures', 'g': 700.0},
+    {'e': 'cfire', 'f': 'Fremen', 'choice': 'wait', 'why': 'short', 'g': 800.0},
+    {'e': 'opcast', 'f': 'Fremen', 'op': 'MToxicVapors', 'why': 'x', 'g': 900.0},
+]
+
 
 class LiveCheck(unittest.TestCase):
     def test_every_area_reports(self):
@@ -37,6 +64,17 @@ class LiveCheck(unittest.TestCase):
                      'war/ops refusals:'):
             self.assertIn(word, out)
         self.assertNotIn('summary failed', out)
+
+    def test_new_rows_report(self):
+        out = '\n'.join(scorecard.livecheck(DIP_ETC))
+        for word in ('diplomacy:', 'accepted 1', 'expired 1', 'choam:', 'share 14.0%', 'council:', 'mismatch 1 of 2', 'governor Atreides',
+                     'survival ops:', 'opcfail 1', 'HELD SEARCH NOT RELEASED', 'research steering:', 'cease fire:', 'toxic vapors:'):
+            self.assertIn(word, out)
+        self.assertNotIn('summary failed', out)
+
+    def test_choam_missing_after_day_30(self):
+        out = scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1200.0}])
+        self.assertTrue(any('choam: NO row' in x for x in out))
 
     def test_old_or_junk_rows_do_not_crash(self):
         self.assertEqual(scorecard.livecheck([]), [])

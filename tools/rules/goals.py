@@ -34,7 +34,9 @@ scan. A target under a truce or not attackable passes here and shows as `nocand`
 the kinds with an executor; any other kind is rejected (kind).
 
 Held focus: at each poll every focus is revalidated, file change or not (`_sweep`): expired or its village gone ->
-removed, `gfx` st expired / invalid (f, rev, tgt, age).
+removed, `gfx` st expired / invalid (f, rev, tgt, age); its village now owned by the faction (any way: siege, treaty,
+trade) -> removed, `gfx` st done. A capture goal is one-shot: losing the village later never revives it (retention is
+a separate outcome).
 
 Focus: an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> {k, tgt, w, hi, exp, rev},
 w from GOAL_W by priority, hi 1 for a high one), an accepted `clear` removes it. A rejected update leaves it as it was."""
@@ -346,10 +348,18 @@ def _sweep(fb, b, cx, helpers, st, t):
     fb.op('JAlways', offset=gone)
     fb.label(live)
     fb.op('Mov', dst=age, src=b.const('f64', 0))
-    _live_village(fb, b, cx, st, tgt, head, nxt, _uid('gsv'))
+    owned = _uid('gso')
+    _live_village(fb, b, cx, st, tgt, head, nxt, _uid('gsv'), own=fac, owned=owned)
     fb.label(nxt)
     b.call('haxe.ds.ObjectMap.remove', fx, fb.dyn(fac))
     _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(fac, 'kind')), ('st', 'invalid'), ('rev', rev), ('tgt', tgt),
+                                        ('age', age)])
+    fb.op('JAlways', offset=head)
+    # the game's verdict: the village is ours however we got it (siege, treaty, trade). The goal ends for good: a later
+    # loss of the village is the retention problem, not this goal again
+    fb.label(owned)
+    b.call('haxe.ds.ObjectMap.remove', fx, fb.dyn(fac))
+    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(fac, 'kind')), ('st', 'done'), ('rev', rev), ('tgt', tgt),
                                         ('age', age)])
     fb.op('JAlways', offset=head)
     fb.label(gone)
@@ -653,9 +663,9 @@ def _faction(fb, b, cx, st, name, missing):
     return fac
 
 
-def _live_village(fb, b, cx, st, uid, yes, no, head='gv_v', own=None):
+def _live_village(fb, b, cx, st, uid, yes, no, head='gv_v', own=None, owned=None):
     """Jump to `yes` when a live State.villages entry has __uid `uid` (i32), else to `no`. head: the loop label. own: a
-    Faction register whose own village (its zone's owner) is `no`."""
+    Faction register whose own village (its zone's owner) is `no`, or `owned` when that label is given."""
     vs = b.field(st, 'villages')
     fb.op('JNull', reg=vs, offset=no)
     k = fb.reg(cx.t('i32'))
@@ -670,7 +680,7 @@ def _live_village(fb, b, cx, st, uid, yes, no, head='gv_v', own=None):
     if own is not None:
         zone = b.call('ent.Entity.get_zone', e)
         fb.op('JNull', reg=zone, offset=yes)
-        fb.op('JEq', a=b.field(zone, 'owner'), b=own, offset=no)
+        fb.op('JEq', a=b.field(zone, 'owner'), b=own, offset=owned or no)
     fb.op('JAlways', offset=yes)
 
 

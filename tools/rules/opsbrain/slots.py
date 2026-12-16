@@ -1,148 +1,202 @@
-"""Free held-operation slots for Cell Search and base-kill operations.
+"""The one operation-slot arbiter of the casting pass, and the survival observation next to it.
 
-Emits into the casting pass's builder, using that pass's copied mission list.
+Every request for a free operation slot goes through `_slot_arbiter`, which scans the faction's started and held
+missions once and then answers the requests in priority order, one cancellation per request:
+  1. release (`why end`): no assassination against us is detected and a Cell Search sits held (complete, unused):
+     cancel it, the slot is free again.
+  2. assassination response (`why det`): an assassination against us is detected, no Cell Search is started or held and
+     every slot is full: cancel one held op so vanilla's checkMissions buys the Cell Search (vanilla owns the purchase
+     and the launch; loadouts.py `ops_scores` ranks it above every want while it is wanted). While it is pending (no
+     Cell Search yet, whether or not a slot is free) no other request may touch the slots.
+  3. campaign (`why bkdrop`): a base-kill member (plan level >= 2) with no Supply Drop started or held and every slot
+     full cancels one held op so vanilla buys the drop (the members' slots were full of other ops: match 2026-10-24).
+The victim is the newest held op outside `KEEP_BK` (plan / defence ops); the assassination response falls back to the
+newest held op of any kind when every held one is protected. Vapors and the casting triggers never request a slot: they
+cast what is held, and the arbiter runs before them, so a cancelled op is out of their `lst`.
+
+A cancellation counts only once verified: the complete-mission list is read again and the cancelled mission must be
+gone from it (the engine cancels by id and target, so an identical twin can go instead). `lst` is replaced by that
+fresh copy either way. Verified: row `opcell` (f, why, drop, n slots used, sl slots, det detections). Not verified: row
+`opcfail` (the same plus er, the EReason index of the refusal).
+
+Row `opsurv` is the survival state, one row per change of the faction's mask: m / p = new / previous mask (1 an
+assassination against us is detected, 2 a Cell Search is started, 4 a Cell Search is held), det detections, by the
+first detecting faction's kind, pc its progress x100 (over 100 we lose), n / sl slots used / total, sol Solari. With the
+vanilla launches (`opvan`) the rows tell detected -> searched -> cleared; a match lost to the assassination ends after
+the last row.
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
-from rules.opsbrain.buying import _assassination
+
+KEEP_BK = ('MSupplyDrop', 'CellSearch', 'MCeaseFire') + BK_OPS  # never the victim of the campaign request
 
 
-def _cancel_held(fb, b, cx, mm, lst, mission, unchanged):
-    """Refresh the casting pass's private list after cancelMission. Only report a confirmed removal.
+def _assassination(fb, b, fac, none):
+    """Jump to `none` unless an assassination against fac is detected (stateData.assassinationDetected non-empty)."""
+    det = b.cast(fb.get(fac, 'stateData', 'assassinationDetected', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=det, offset=none)
+    fb.op('JSLte', a=b.field(det, 'length'), b=b.const('i32', 0), offset=none)
 
-    Cancellation addresses an id and faction, not the selected Mission object. A refused cancellation
-    or a different matching instance disappearing must not hide a still-held operation from this pass.
-    """
-    mid = b.field(mission, 'id')
+
+def _not_id(fb, b, mi, mid, no):
+    """Jump to `no` unless mission id `mi` is `mid`."""
+    fb.op('JNotEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(mid))), b=b.const('i32', 0), offset=no)
+
+
+def _scan(fb, b, cx, mm, lst):
+    """One pass over the started missions and the held (complete, unused) ones: n slots used, cs_s / cs_h a Cell Search
+    started / held (cs_m the held one), sd a Supply Drop started or held, low the newest held op, lbk the newest held op
+    outside KEEP_BK. Returns (n, cs_s, cs_h, cs_m, sd, low, lbk)."""
+    i32, mt = cx.t('i32'), cx.t('logic.faction.Mission')
+    n, cs_s, cs_h, sd, i = (fb.reg(i32) for _ in range(5))
+    for r in (n, cs_s, cs_h, sd):
+        fb.op('Mov', dst=r, src=b.const('i32', 0))
+    cs_m, low, lbk = fb.reg(mt), fb.reg(mt), fb.reg(mt)
+    for r in (cs_m, low, lbk):
+        fb.op('Null', dst=r)
+    gsm = cx.fn('logic.faction.MissionManager.getStartedMissions')
+    snull = fb.reg(cx.code.types[gsm.type.value].definition.args[1].value)
+    fb.op('Null', dst=snull)
+    started = b.call('hl.types.ArrayObj.copy', b.call('logic.faction.MissionManager.getStartedMissions', mm, snull))
+    for k_, arr in enumerate((started, lst)):
+        u = f'sa{k_}'
+        fb.op('JNull', reg=arr, offset=u + 'd')
+        fb.op('Mov', dst=i, src=b.const('i32', 0))
+        b.loop_head(u)
+        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=u + 'd')
+        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
+        fb.op('Incr', dst=i)
+        fb.op('JNull', reg=m, offset=u)
+        mi = b.field(m, 'id')
+        fb.op('JNull', reg=mi, offset=u)
+        if k_ == 1:
+            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=u)
+        fb.op('Incr', dst=n)
+        _not_id(fb, b, mi, 'CellSearch', u + 'a')
+        fb.op('Mov', dst=cs_h if k_ else cs_s, src=b.const('i32', 1))
+        if k_:
+            fb.op('Mov', dst=cs_m, src=m)
+        fb.label(u + 'a')
+        _not_id(fb, b, mi, 'MSupplyDrop', u + 'b')
+        fb.op('Mov', dst=sd, src=b.const('i32', 1))
+        fb.label(u + 'b')
+        if k_:
+            fb.op('Mov', dst=low, src=m)  # the newest held op: cheapest to lose
+            for kid in KEEP_BK:
+                fb.op('JEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(kid))), b=b.const('i32', 0),
+                      offset=u + 'c')
+            fb.op('Mov', dst=lbk, src=m)
+            fb.label(u + 'c')
+        fb.op('JAlways', offset=u)
+        fb.label(u + 'd')
+    return n, cs_s, cs_h, cs_m, sd, low, lbk
+
+
+def _surv_row(fb, b, cx, helpers, fac, det, ndet, cs_s, cs_h, n, sl):
+    """Row `opsurv` when the faction's survival mask (see the module doc) differs from the one last logged."""
+    mask, prev = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=mask, src=b.const('i32', 0))
+    for reg, bit, u in ((ndet, 1, 'sv1'), (cs_s, 2, 'sv2'), (cs_h, 4, 'sv3')):
+        fb.op('JSLte', a=reg, b=b.const('i32', 0), offset=u)
+        fb.op('Add', dst=mask, a=mask, b=b.const('i32', bit))
+        fb.label(u)
+    mp = _global_map(fb, b, cx, 'opsurv')
+    pv = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(fac))
+    fb.op('Mov', dst=prev, src=b.const('i32', 0))
+    fb.op('JNull', reg=pv, offset='sv4')
+    fb.op('SafeCast', dst=prev, src=pv)
+    fb.label('sv4')
+    fb.op('JEq', a=prev, b=mask, offset='sv_end')
+    b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(fac), fb.dyn(mask))
+    att, pcr = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('f64'))
+    fb.op('Null', dst=att)
+    fb.op('Mov', dst=pcr, src=b.const('f64', 0))
+    fb.op('JSLte', a=ndet, b=b.const('i32', 0), offset='sv5')
+    fb.op('SafeCast', dst=att, src=b.call('hl.types.ArrayObj.getDyn', det, b.const('i32', 0)))
+    fb.op('JNull', reg=att, offset='sv5')
+    spm = b.call('ent.Faction.get_spyManager', att)
+    fb.op('JNull', reg=spm, offset='sv5')
+    fb.op('Mov', dst=pcr, src=b.call('logic.faction.SpyManager.getAssassinationPercent', spm, fac))
+    fb.label('sv5')
+    _log_ev(fb, b, cx, helpers, 'opsurv', [
+        ('f', fb.get(fac, 'kind')), ('p', fb.dyn(prev)), ('m', fb.dyn(mask)), ('det', fb.dyn(ndet)),
+        ('by', fb.get(att, 'kind')), ('pc%', pcr), ('n', fb.dyn(n)), ('sl', fb.dyn(sl)),
+        ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))])
+    fb.label('sv_end')
+
+
+def _cancel(fb, b, cx, helpers, fac, mm, lst, m, why, n, sl, ndet, done):
+    """Cancel held mission m for request `why`, verify it is gone (module doc), `lst` = the engine's list afterwards;
+    n is one lower when verified. Falls through to `done`."""
+    u = _uid('sac')
     cm = cx.fn('logic.faction.MissionManager.cancelMission')
     ca = [a.value for a in cx.code.types[cm.type.value].definition.args]
     tf = fb.reg(ca[2])
-    fb.op('Mov', dst=tf, src=b.field(mission, 'targetFaction'))
+    fb.op('Mov', dst=tf, src=b.field(m, 'targetFaction'))
     wa = fb.reg(ca[3])
     fb.op('Bool', dst=wa, value=False)
+    mid = b.field(m, 'id')
     r = fb.reg(cx.code.types[cm.type.value].definition.ret.value)
     fb.op('Call4', dst=r, fun=cm.findex.value, arg0=mm, arg1=mid, arg2=tf, arg3=wa)
-    getter = cx.fn('logic.faction.MissionManager.getCompleteMissions')
-    any_target = fb.reg(cx.code.types[getter.type.value].definition.args[1].value)
-    fb.op('Null', dst=any_target)
-    live = b.call('logic.faction.MissionManager.getCompleteMissions', mm, any_target)
-    fb.op('JNull', reg=live, offset=unchanged)
-    # MissionManager reuses its result array on the very next query.
-    fb.op('Mov', dst=lst, src=b.call('hl.types.ArrayObj.copy', live))
-    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', lst, fb.dyn(mission)), offset=unchanged)
-    return mid
+    er = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=er, value=r)
+    gcm = cx.fn('logic.faction.MissionManager.getCompleteMissions')
+    fnull = fb.reg(cx.code.types[gcm.type.value].definition.args[1].value)
+    fb.op('Null', dst=fnull)
+    raw = b.call('logic.faction.MissionManager.getCompleteMissions', mm, fnull)  # one shared static array: copied at once
+    fb.op('JNull', reg=raw, offset=u + 'f')
+    fresh = b.call('hl.types.ArrayObj.copy', raw)
+    fb.op('Mov', dst=lst, src=fresh)
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', fresh, fb.dyn(m)), offset=u + 'f')
+    fb.op('Sub', dst=n, a=n, b=b.const('i32', 1))
+    _log_ev(fb, b, cx, helpers, 'opcell', [('f', fb.get(fac, 'kind')), ('why', why), ('drop', mid),
+                                           ('n', fb.dyn(n)), ('sl', fb.dyn(sl)), ('det', fb.dyn(ndet))])
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'f')
+    _log_ev(fb, b, cx, helpers, 'opcfail', [('f', fb.get(fac, 'kind')), ('why', why), ('drop', mid), ('er', fb.dyn(er)),
+                                            ('n', fb.dyn(n)), ('sl', fb.dyn(sl)), ('det', fb.dyn(ndet))])
 
 
-def _cell_drop(fb, b, cx, helpers, fac, mm, lst):
-    """No assassination detected against us: cancel a held (complete, unused) Cell Search. Log `opcell` drop why end."""
+def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
+    """The arbiter (module doc). `lst` is the casting pass's copy of the held missions: replaced after a cancellation."""
+    g = fb.try_()
+    fb.label('sa_start')
     det = b.cast(fb.get(fac, 'stateData', 'assassinationDetected', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=det, offset='cd_go')
-    fb.op('JSGt', a=b.field(det, 'length'), b=b.const('i32', 0), offset='cd_end')
-    fb.label('cd_go')
-    fb.op('JNull', reg=lst, offset='cd_end')
-    i = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=i, src=b.const('i32', 0))
-    b.loop_head('cd')
-    fb.op('JSGte', a=i, b=b.field(lst, 'length'), offset='cd_end')
-    m = b.cast(b.call('hl.types.ArrayObj.getDyn', lst, i), 'logic.faction.Mission')
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=m, offset='cd')
-    mi = b.field(m, 'id')
-    fb.op('JNull', reg=mi, offset='cd')
-    fb.op('JNotEq', a=b.call('String.__compare', mi, fb.dyn(fb.string('CellSearch'))), b=b.const('i32', 0), offset='cd')
-    fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset='cd')
-    _cancel_held(fb, b, cx, mm, lst, m, 'cd_end')
-    _log_ev(fb, b, cx, helpers, 'opcell', [('f', fb.get(fac, 'kind')), ('drop', mi), ('why', 'end')])
-    fb.label('cd_end')
-
-
-def _bk_drop_slot(fb, b, cx, helpers, fac, mm, lst):
-    """A base-kill member (level >= 2) without a Supply Drop started or held and every op slot full cancels its
-    newest held op (not a Supply Drop, base-kill op, Cell Search or Cease Fire): vanilla then buys the drop (scored
-    first for a member, ops_scores). The members' slots were full of other ops and Supply Drop was never offered after
-    the plan began (match 2026-10-24 23:3x: no campaign drop in 5 matches). Log `opcell` why bkdrop."""
-    bks.plan_level_below(fb, b, cx, fac, 2, 'bds_end')
-    sdid = fb.dyn(fb.string('MSupplyDrop'))
-    gsm = cx.fn('logic.faction.MissionManager.getStartedMissions')
-    snull = fb.reg(cx.code.types[gsm.type.value].definition.args[1].value)
-    fb.op('Null', dst=snull)
-    started = b.call('hl.types.ArrayObj.copy', b.call('logic.faction.MissionManager.getStartedMissions', mm, snull))
-    n = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=n, src=b.const('i32', 0))
-    i = fb.reg(cx.t('i32'))
-    low = fb.reg(cx.t('logic.faction.Mission'))
-    fb.op('Null', dst=low)
-    keep = ('MCeaseFire',) + BK_OPS
-    for k_, arr in enumerate((started, lst)):
-        u = f'bds{k_}'
-        fb.op('JNull', reg=arr, offset=u + 'd')
-        fb.op('Mov', dst=i, src=b.const('i32', 0))
-        b.loop_head(u)
-        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=u + 'd')
-        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
-        fb.op('Incr', dst=i)
-        fb.op('JNull', reg=m, offset=u)
-        mi = b.field(m, 'id')
-        fb.op('JNull', reg=mi, offset=u)
-        if k_ == 1:
-            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=u)
-        fb.op('JEq', a=b.call('String.__compare', mi, sdid), b=b.const('i32', 0), offset='bds_end')  # have one
-        fb.op('Incr', dst=n)
-        if k_ == 1:
-            # With no remaining threat, _cell_drop frees this slot later in the same pass.
-            # Don't sacrifice another held operation or consume the Supply Drop retry timer.
-            fb.op('JNotEq', a=b.call('String.__compare', mi, fb.dyn(fb.string('CellSearch'))),
-                  b=b.const('i32', 0), offset='bds_other')
-            _assassination(fb, b, fac, 'bds_end')
-            fb.op('JAlways', offset=u)  # still needed: count and protect the search
-            fb.label('bds_other')
-            for kid in keep:
-                fb.op('JEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(kid))), b=b.const('i32', 0), offset=u)
-            fb.op('Mov', dst=low, src=m)  # the newest other held op: cheapest to lose
-        fb.op('JAlways', offset=u)
-        fb.label(u + 'd')
-    fb.op('JSLt', a=n, b=b.call('logic.faction.MissionManager.getOperationNbSlots', mm), offset='bds_end')
-    fb.op('JNull', reg=low, offset='bds_end')
-    _throttle(fb, b, cx, 'opbkd', fac, 60, 'bds_end')
-    dropped = _cancel_held(fb, b, cx, mm, lst, low, 'bds_end')
-    _log_ev(fb, b, cx, helpers, 'opcell', [('f', fb.get(fac, 'kind')), ('why', 'bkdrop'), ('drop', dropped)])
-    fb.label('bds_end')
-
-
-def _cell_slot(fb, b, cx, helpers, fac, mm, lst):
-    """Free an operation slot for Cell Search during an assassination against us (see module doc)."""
-    _assassination(fb, b, fac, 'cs_end')
-    csid = fb.dyn(fb.string('CellSearch'))
-    gsm = cx.fn('logic.faction.MissionManager.getStartedMissions')
-    snull = fb.reg(cx.code.types[gsm.type.value].definition.args[1].value)
-    fb.op('Null', dst=snull)
-    started = b.call('hl.types.ArrayObj.copy', b.call('logic.faction.MissionManager.getStartedMissions', mm, snull))
-    n = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=n, src=b.const('i32', 0))
-    i = fb.reg(cx.t('i32'))
-    low = fb.reg(cx.t('logic.faction.Mission'))
-    fb.op('Null', dst=low)
-    for k_, arr in enumerate((started, lst)):
-        u = f'cs{k_}'
-        fb.op('JNull', reg=arr, offset=u + 'd')
-        fb.op('Mov', dst=i, src=b.const('i32', 0))
-        b.loop_head(u)
-        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=u + 'd')
-        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
-        fb.op('Incr', dst=i)
-        fb.op('JNull', reg=m, offset=u)
-        mi = b.field(m, 'id')
-        fb.op('JNull', reg=mi, offset=u)
-        fb.op('JEq', a=b.call('String.__compare', mi, csid), b=b.const('i32', 0), offset='cs_end')  # have one
-        if k_ == 1:
-            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=u)
-            fb.op('Mov', dst=low, src=m)  # the last held one (newest): cheapest to lose
-        fb.op('Incr', dst=n)
-        fb.op('JAlways', offset=u)
-        fb.label(u + 'd')
-    fb.op('JSLt', a=n, b=b.call('logic.faction.MissionManager.getOperationNbSlots', mm), offset='cs_end')
-    fb.op('JNull', reg=low, offset='cs_end')
-    _throttle(fb, b, cx, 'opcell', fac, 30, 'cs_end')
-    dropped = _cancel_held(fb, b, cx, mm, lst, low, 'cs_end')
-    _log_ev(fb, b, cx, helpers, 'opcell', [('f', fb.get(fac, 'kind')), ('drop', dropped)])
-    fb.label('cs_end')
+    ndet = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ndet, src=b.const('i32', 0))
+    fb.op('JNull', reg=det, offset='sa_nd')
+    fb.op('Mov', dst=ndet, src=b.field(det, 'length'))
+    fb.label('sa_nd')
+    sl = b.call('logic.faction.MissionManager.getOperationNbSlots', mm)
+    n, cs_s, cs_h, cs_m, sd, low, lbk = _scan(fb, b, cx, mm, lst)
+    _surv_row(fb, b, cx, helpers, fac, det, ndet, cs_s, cs_h, n, sl)
+    # 1 release: no assassination detected, a Cell Search held
+    fb.op('JSGt', a=ndet, b=b.const('i32', 0), offset='sa_det')
+    fb.op('JSLte', a=cs_h, b=b.const('i32', 0), offset='sa_det')
+    _throttle(fb, b, cx, 'opcell', fac, SURV_T, 'sa_det')
+    _cancel(fb, b, cx, helpers, fac, mm, lst, cs_m, 'end', n, sl, ndet, 'sa_det')
+    # 2 assassination response; while it is pending (no Cell Search yet) nothing else takes a slot
+    fb.label('sa_det')
+    fb.op('JSLte', a=ndet, b=b.const('i32', 0), offset='sa_bk')
+    fb.op('JSGt', a=cs_s, b=b.const('i32', 0), offset='sa_bk')
+    fb.op('JSGt', a=cs_h, b=b.const('i32', 0), offset='sa_bk')
+    fb.op('JSLt', a=n, b=sl, offset='sa_end')  # a slot is free: vanilla buys the search into it
+    victim = fb.reg(cx.t('logic.faction.Mission'))
+    fb.op('Mov', dst=victim, src=lbk)
+    fb.op('JNotNull', reg=victim, offset='sa_v')
+    fb.op('Mov', dst=victim, src=low)
+    fb.label('sa_v')
+    fb.op('JNull', reg=victim, offset='sa_end')
+    _throttle(fb, b, cx, 'opcell', fac, SURV_T, 'sa_end')
+    _cancel(fb, b, cx, helpers, fac, mm, lst, victim, 'det', n, sl, ndet, 'sa_end')
+    fb.op('JAlways', offset='sa_end')
+    # 3 campaign: a base-kill member without a Supply Drop
+    fb.label('sa_bk')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'sa_end')
+    fb.op('JSGt', a=sd, b=b.const('i32', 0), offset='sa_end')
+    fb.op('JSLt', a=n, b=sl, offset='sa_end')
+    fb.op('JNull', reg=lbk, offset='sa_end')
+    _throttle(fb, b, cx, 'opbkd', fac, BKD_T, 'sa_end')
+    _cancel(fb, b, cx, helpers, fac, mm, lst, lbk, 'bkdrop', n, sl, ndet, 'sa_end')
+    fb.label('sa_end')
+    fb.end_try(g)

@@ -80,7 +80,21 @@ A recommendation, forecast or log row has no authority unless an identified cons
 Use live relationships and the action's legality checks. Revalidate on war, truce, defeat,
 ownership change or coalition change. Protect coalition partners from incidental border wars.
 Consider the cost of abandoning a nearly completed occupation, peace grace periods, Influence
-and the actual threat to the faction. See `peace.py`, `dmz.py`, `tension.py` and `bkill.py`.
+and the actual threat to the faction. See `peace.py`, `dmz.py`, `tension.py`, `bkill.py` and `pairs.py`.
+
+Producers propose, one local decision acts (`pairs.py`). `dmz` (truce break over border villages or an enclave),
+`pguard` (truce break over our next Annex), `bkprop` (war on the leader, the coalition pact) and `fpeace` (force
+peace over a conceded structure) only write proposals per directed pair, with their own ability, strength and
+protection checks unchanged. `aimod_pdec` runs after all of them, takes each other living faction once per pass and
+makes at most one engine call per pair, in priority bk war > coalition pact > force peace > pguard war > dmz war. The
+stance (`aimod_pstance`: the leader our response targets, a coalition member, a siege we hold on the pair) is the one
+reading the peace gate also uses for an incoming offer: a partner is never a war target, the leader gets no truce or
+force offer, a war is not declared within `PD_HOLD` s of our own offer to the pair, and the gate confirms a member's
+pact only when it is exactly one `ImproveRelations` on each side and nothing else (anything else gets vanilla's value
+judgement and its upkeep-trait refusal). A refusal is not retried: it is recorded with its reason and the pair waits
+for it to change (grace periods: the remaining legal window from `HDiplomacy.getRemaining*GracePeriod`; missing
+Influence: growth by `PD_FUNDS`; a sent offer: its answer window). A faction reads only public state and its own maps,
+never another faction's proposals or wake records.
 
 ## 4. Plans, ratios and triggers
 
@@ -145,6 +159,8 @@ en-route strike, base-kill campaign) is never moved by it: that owner decides. E
 hold record (`common._emerg_set` / `_emerg_held`, maps `emu` / `emb`): micro, `aimod_striking`, strike's march and every
 claim / pick (`_claimed`) read it, so a new emergency owner writes the record and touches no reader. Judge by `opz` rows (TESTBED).
 
+**Cease Fire on a siege target.** `cfire.py`: when Cease Fire (`TCeaseFire`, Atreides, 90 s) makes the target of a running siege order unattackable, the order waits (the closure's cancel is skipped, the capture gauge pauses and keeps its progress) if the block ends within `CF_WAIT_T` s; a longer block lets vanilla's cancel release the armies and the planner picks the best other target (annex scoring drops untargetable structures). The order stays the only owner while it waits; no army is moved by this rule. Row `cfire`.
+
 **Hunts and raids.** In `hunt/`, `leash.py`, `strike.py` and `raid.py`, preserve sight, home
 exposure and return supply checks. Compare chasing a wounded enemy with completing an occupation.
 Neutral raiders may be fighting a rival. For raids, account for loot and refill, devastation,
@@ -186,6 +202,17 @@ contain build inputs. Editing parsed tables changes gameplay.
 purchase, readiness, targeting, cast and effect. Check faction availability and named game data.
 An operation that would help after arrival can waste a slot if held throughout a remote campaign.
 Compare actual overlap with the objective and alternative uses before changing a trigger.
+Slot requests: one arbiter (`opsbrain/slots.py` `_slot_arbiter`, run first in the casting pass) answers release of an expired
+held Cell Search, the assassination response and the campaign Supply Drop (member at plan level 2). While an assassination is
+detected and no Cell Search is started or held, nobody else takes a slot, and `ops_scores` ranks Cell Search above every want and
+the drop. The victim is the newest held op outside Supply Drop / Cell Search / Cease Fire / base-kill ops (the response falls
+back to any held op). A cancellation counts only when the re-read complete list lacks the mission (`opcell`; else `opcfail`).
+Vanilla owns the Cell Search purchase and launch (200 Solari per search, one village per launch, `opvan`). Survival rows:
+`opsurv` per change of detected / searching / held (detected by, progress, slots, Solari).
+Harkonnen Toxic Vapors (`opsbrain/vapors.py`, bought last of its loadout): cast on a zone only when the expected life removed from visible
+non-mechanical enemy armies (power x min(life, 0.9), a moving army 0.3 of it) is at least `VAP_MIN_L` and `VAP_FRIEND_K` x what
+our, allied and neutral armies there lose; a besieged village of ours, or a Military order's target zone while its nearest army is still
+90-150 s away; never on a zone already carrying the trait.
 Do not reuse a mission cancelled earlier in the pass.
 
 ### 5b. Strategic director
@@ -220,7 +247,8 @@ again in the threat, value and faction modifiers.
 
 `dmz.py` distinguishes border villages, enclaves and targets inside our side. Preserve the
 preference for a neutral buffer outside and Annex inside, the distant unaffordable exception,
-coalition protection and checks on truce breaks. Consult the current action and border tests
+coalition protection and checks on truce breaks (`dmz` observes and proposes; the declaration is the pair
+decision's, `pairs.py`). Consult the current action and border tests
 before generalizing an incident to all factions.
 
 ### Objective selection
@@ -238,17 +266,31 @@ score alone is insufficient evidence to block a launch.
 
 ### Victory planner
 
-`bkill.py` estimates Hegemony, CHOAM and Governor ETAs and selects a leader and coalition level.
-`victory.py` (`emit_vplan`, in the same pass) owns the kill deadline and level 2. **Intervene**
-(the kill fits before the leader's win) sets assault, why `intervene`. **Disrupt and deny** leave
-level 1 (check: war on the leader, its villages are the targets) and never assault. **Lead and
-accelerate** keep the race level. Kill time needed: fresh `VP_KILL_D` x `VP_SAFE`; finish a damaged
-base `VP_KILL_D` x life ratio x `VP_SAFE`; run (our campaign already on that leader) `VP_KILL_D` x
-life ratio x `VP_KEEP`, lower than the start edge so ETA jitter does not drop and relaunch it.
+Three chain functions share maps, every 10 s per faction, in this order. `bkill.py` `build_bkill_tick`
+**observes**: for each enabled route (`Game.isVictoryAvailable`; none enabled, as in the testbed, reads as all
+on) it keeps every faction's real days to finish (Hegemony, CHOAM from 30% of the shares, Governor
+countdown), the nearest enabled one (`bkd`, a deadline) and a padded ETA for ratios (`bke`, one day
+more, kept only for ratios). It detects the coalition leader (clear holder, ratio and confirmation
+gates). An imminent real finish (`IMMINENT_D` days, strictly the nearest) is examined there: it
+needs neither the clear-holder gate nor the ratio gate and confirms on the next pass. `victory.py`
+`build_victory_tick` **decides** and is the only writer of the response, target, reason, needs and
+level. One race edge: **accelerate** when our padded ETA is within `SELF_RACE` x the leader's
+(`LVL_HYST` wider while it is the incumbent), level 0. **Intervene** (the kill fits before the
+leader's real finish) is level 2. **Disrupt** (a kill cannot finish, hegemony leader) is level 1: war
+on the leader, its villages are the targets. **Deny** (CHOAM / governor leader, kill cannot finish)
+is level 0: the counters (market purchase, charter vote) are not implemented, so the row says
+`gap market|vote` and no war follows from the label. **Lead** and **none** are level 0. The level in
+map `bkv` is the projection of the response; nothing else sets it. Kill time needed: fresh
+`VP_KILL_D` x `VP_SAFE`; finish a damaged base `VP_KILL_D` x life ratio x `VP_SAFE`; run (our
+response already is intervene on that leader) `VP_KILL_D` x life ratio x `VP_KEEP`, lower than the
+start edge so ETA jitter does not drop and relaunch it. Each faction keeps its incumbent response,
+target, fallback, next review time and the need (`route`, `kit`, `villages`, `market`, `vote`).
 `vplan` is logged after the level is applied, so its `lvl`/`why` match; `kd`, `hp%`, `mode` show
-the days needed and the case. bkill's stage-2 war goes through `DiplomacyManager.checkDeclareWar`
-first (as dmz/pguard do). Read `vplan` alongside `bkill` and actual commitments. The log interval
-differs from the decision interval.
+the days needed and the case; `elr` is the leader's real finish, `imm` 1 within `IMMINENT_D`, `en`
+the enabled-route mask, `soon`/`sd` the nearest finish with or without a leader. `build_bkill_propose`
+**proposes** (level >= 1 only): war on the leader and the coalition truce offers, as proposals the pair
+decision (`pairs.py`) checks through `DiplomacyManager.checkDeclareWar` / `checkStartTrade` and acts on. Read `vplan` alongside `bkill` and actual commitments.
+The log interval differs from the decision interval.
 
 Compare the next credible scoring event, including tax and captures, against the time until a
 counter takes effect. The fixed `VP_KILL_D` extrapolates one strong damage window. Include
@@ -256,16 +298,44 @@ assembly, travel, downtime, healing and available replacements before treating i
 estimate. For a claimed denial, identify the specific action that delays the opponent's route
 and check whether racing our own route would finish sooner.
 
-Research steering: at plan level 2, rules/research.py raises Siege Incentives in vanilla's development pick only if
-its whole unresearched chain finishes at least VP_KILL_D / 1.5 days before the leader's win ETA and the faction's
-tree has it (Atreides does not); otherwise vanilla picks. `rsteer` logs the inputs and why.
+Research requests: any rule asks for a development through one API in rules/research.py
+(`post_research_request(owner, key, priority, deadline)`, `withdraw_research_request`); the next vanilla development
+pick serves every live request one chain can satisfy. A key is an effect (any development on the faction's own tree that
+grants the attribute; a replacement without it, Atreides' Proud Liberator, is no source) or a tree slot. Rule: a request
+is feasible only if the faction's unresearched chain (its actual Knowledge speed, minus progress already made) fits before
+its deadline; the highest priority feasible request gets +RR_W on its target's score, requests whose target lies in the
+same chain are served with it, the rest stay live. An effect any researched development already grants counts as had
+(bonuses are not stacked). Withdrawing or lapsing (RR_TTL) one request changes nothing for the others. Vanilla's queued
+chain is never touched and with no feasible request vanilla picks alone. The first owner is the base-kill campaign: at
+plan level 2 it requests Siege Incentives due VP_KILL_D / 1.5 days before the leader's real finish (`bkd`), priority
+RR_P_CAMPAIGN. Research costs Knowledge speed only, so a capture waiting for Authority never holds it. `rsteer` logs one
+row per pick change (f, why none/tree/have/nospeed/late/pick, pick, req owners mask, n chain left, eta%, dl%).
+
+### Campaign target
+
+Each faction has its own campaign target; no State-wide leader feeds a campaign. The enemy faction is the faction's
+victory decision (`vtgt`, written only by `victory.py`), read through `common._bk_target` (level >= 1, else none). The
+exact base is `bkstate.camp_base` (map `bcb`, bound by the campaign pass; generation in `bcgn`, logged as `cg` on the
+`bcamp state` row): the base holds while it is still one of the target's active main bases, otherwise the target's main base.
+A Corrino base that falls therefore starts a new generation on the next base and the target faction stays alive; the
+faction's own wave state of the old base (`bcdep bcdepw bcpw bcl bcdr bcgt bcsw bcswt`) is dropped at the rebind and no other
+member's state is touched. Readers: rotation (`rotate.py`) and the strike's campaign group (`strike.py`) take the bound base;
+`_bk_partner` and `_bk_split` count only factions aimed at the same target. A shared estimate counts another member only
+when it targets the same faction (`bkstate.member_of`: P, M) and is bound to the same base (`bkstate.same_base`: the ring's
+`bcgpr`/`bcgpa` sums, kit posts, wave counts, the staging-bearing check, the live-raze hold). D and M readings already carry
+their base (`bcdb`, `bcmmb`). One major assault per faction: a faction binds one base at a time. Still reading the leader's
+main base on its own: `opsbrain/casting.py`, `heal/retreat.py` and `annex/scoring.py` (village targeting) and `peace.py`/`dmz.py`
+partner tests (they already go through `_bk_target`, so the target is per faction; only the base is not yet the bound one).
 
 ### Base-kill campaign
 
 The campaign uses direct commands and a shared strike against the main base. The old lead and
 supporter Raze orders, field-target selection and turret-village latch have been retired.
 
-- `bkcamp/numbers.py` combines fresh readings for the same base. Separate total defense D,
+- `bkcamp/numbers.py` combines fresh readings for the same base. Before the go, mustered power M
+  leaves out armies the dispatch would refill first (below `BC_DEP_LIFE` / `BC_DEP_SUP`), the same refill test the
+  ring march uses (match 20261216-202515: M = P = 1.2M at the go, 34 armies skipped `refill`, ring 0, `kabort`);
+  from the go on the raze's own gate decides. Separate total defense D,
   gun cover Dg, estimated field defense Da (floored), potential P, mustered M, nearby Mn and
   power actually on the ring. A partner's report can already include our armies.
 - `phase.py` moves through attrition, muster, go and regroup. Normal potential and muster

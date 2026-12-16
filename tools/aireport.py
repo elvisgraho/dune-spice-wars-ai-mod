@@ -46,7 +46,9 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   opgate: f, s, k, n (siege order: its n operations dropped, vanilla launches no military op; rules/ops.py)
   opcast / opfail: f, op, why, s / zs (zone village), zid, B (x100), M, H, r (opfail: checkUseAbilityOn EReason index, named via tools/ereason.json; -1 = refused on use) (our cast / refused; rules/opsbrain/casting.py)
   opveto / opvan: f, op (vanilla launch blocked / a vanilla-kept op launched: Cell Search, ...)
-  opcell: f, drop (held op cancelled for a Cell Search slot)
+  opcell: f, why (det / end / bkdrop), drop, n, sl, det (held op cancelled for a Cell Search slot, verified gone; rules/opsbrain/slots.py)
+  opcfail: f, why, drop, er (EReason of the refusal), n, sl, det (the cancel was not verified; should never occur)
+  opsurv: f, p, m (survival mask before / after: 1 assassination detected, 2 Cell Search started, 4 held), det, by, pc% (x100), n, sl, sol (one row per mask change)
   ophold: f, intel, ag, slots, held, started (every 60 s per faction)
   opfz: f, opp, M, H, n, nl (a fight of ours with >= OPS_FIGHT_H visible enemy power, 20 s per faction)
   opcf: f, s, pr%, M, H (Atreides: our village under capture the Cease Fire trigger judged, 20 s per village)
@@ -556,7 +558,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
             rallies.append(e)
         elif k in ('gather', 'stage'):
             gathers.append(e)
-        elif k in ('opcast', 'opfail', 'opveto', 'opvan', 'opcell', 'ophold', 'opgate', 'opbuy', 'opfz', 'drain', 'opcf'):
+        elif k in ('opcast', 'opfail', 'opveto', 'opvan', 'opcell', 'opcfail', 'opsurv', 'ophold', 'opgate', 'opbuy', 'opfz', 'drain', 'opcf'):
             opsev.append(e)
         elif k in ('wplan', 'wreq', 'wride', 'wstall', 'tstk'):
             rides.append(e)
@@ -781,7 +783,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                    'launch a military op (blocked), fail = our cast refused, cell = held op dropped for a Cell Search slot, '
                    'gate = siege order op lists emptied, hold = held / started ops + Intel / agents (last per faction)')
         c = Counter((e.get('f'), e['e'][2:], e.get('op') or '') for e in opsev
-                    if e['e'] in ('opcast', 'opfail', 'opveto', 'opvan', 'opcell', 'opgate'))
+                    if e['e'] in ('opcast', 'opfail', 'opveto', 'opvan', 'opcell', 'opcfail', 'opsurv', 'opgate'))
         out.append('  ' + ', '.join(f'{f}:{k}:{o} x{n}' if o else f'{f}:{k} x{n}'
                                     for (f, k, o), n in sorted(c.items(), key=str)))
         last = {}
@@ -810,6 +812,11 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
         for e in [e for e in opsev if e['e'] == 'drain']:
             out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} DRAIN {ent(e.get('s'))[:22]:<22} hp{e.get('hp')} "
                        f"from{e.get('hp0')} pr{e.get('pr')} n{e.get('n')}")
+        for e in [e for e in opsev if e['e'] == 'opsurv']:
+            out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} surv  mask {e.get('p')}->{e.get('m')} det{e.get('det')} by {e.get('by')} "
+                       f"pc{e.get('pc%')} slots{e.get('n')}/{e.get('sl')}")
+        for e in [e for e in opsev if e['e'] == 'opcfail']:
+            out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} cfail {e.get('why')} drop {e.get('drop')} er {_ereason(e.get('er'))}")
         for e in [e for e in opsev if e['e'] in ('opcast', 'opfail', 'opvan', 'opcell')][-30:]:
             out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} {e['e'][2:]:<4} {str(e.get('op') or e.get('drop')):<22} "
                        f"{(str(e.get('why') or '') + ('/' + _ereason(e.get('r')) if e.get('r') is not None else '')):<9} {ent(e.get('s') or e.get('zs'))[:22]:<22} "

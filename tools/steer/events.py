@@ -15,11 +15,6 @@ NO_ETA = 999.0        # bthreat's eta when no faction is near a win
 IDLE_S = 300.0        # spare force and no Military order this long
 
 
-def _vid(ent):
-    v = ent.get('id') if isinstance(ent, dict) else None
-    return int(v) if isinstance(v, (int, float)) else None
-
-
 class EventDetector:
     def __init__(self, faction, limits, goal_target):
         """goal_target: callable -> the active capture goal's village id, or None."""
@@ -59,27 +54,24 @@ class EventDetector:
 
     def _villages(self, seen, g):
         """Owner changes (from the shared Ownership, one entry per village a row names): a village it held is gone
-        (P1), the goal's target went to another faction (P1: an enemy-owned village is still a legal Annex target)."""
+        (P1), the goal's target went to another faction (P1: an enemy-owned village is still a legal Annex target), the
+        goal's target is ours (P0 goal_done: ownership read from the row's entity, however it came: siege, treaty, trade).
+        An order's Success is not read as the goal's end; losing the village later is `lost`, never a revived goal."""
         out, goal = [], self.goal_target()
         for vid, known, prev, now in seen:
             if known and prev != self.f and now == self.f:
                 out.append(Event('taken', str(vid), P1, g))
             if prev == self.f and now != self.f:
                 out.append(Event('lost', str(vid), P1, g, {'by': now}))
-            if vid == goal and now not in (None, self.f) and prev != now:
+            if vid == goal and now == self.f:
+                out.append(Event('goal_done', str(vid), P0, g))  # the game's verdict: we own it (an order's Success, a peaceful buy, a handover)
+            elif vid == goal and now not in (None, self.f) and prev != now:
                 out.append(Event('target_lost', str(vid), P1, g, {'owner': now}))
         return out
 
     def _on_end(self, r, g):
-        out = []
         if r.get('oid') is not None:
             self.mil.discard(r['oid'])
-        vid = _vid(r.get('tgt'))
-        if vid is None:
-            return out
-        if vid == self.goal_target() and r.get('why') == 'Success' and isinstance(r.get('tgt'), dict)                 and r['tgt'].get('o') == self.f:
-            out.append(Event('goal_done', str(vid), P0, g))
-        return out
 
     def _on_stop(self, r, g):
         if r.get('oid') is not None:
@@ -96,6 +88,8 @@ class EventDetector:
             return [Event('target_invalid', str(tgt), P0, g)]
         if r.get('st') == 'expired':
             return [Event('goal_expired', str(tgt), P0, g)]
+        if r.get('st') == 'done':  # rules/goals.py _sweep: the game's own ownership check
+            return [Event('goal_done', str(tgt), P0, g)]
         if r.get('st') == 'holdend':
             return [Event('hold_cap', str(tgt), P0, g)]
         if r.get('st') == 'nocand' and tgt == self.goal_target():

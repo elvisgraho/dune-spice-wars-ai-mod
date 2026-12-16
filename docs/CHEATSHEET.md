@@ -8,7 +8,7 @@ Close the game before `testbed on/off`, `install` and `uninstall`.
 |---|---|
 | `testbed on [scenario]` | Install the test harness: console + hotkeys, AI logging, scenario pack. Re-run after editing `testbed/scenario.json` or `patches/data.json` |
 | `testbed on raze` (same as `--scenario raze`) | A scenario from `testbed/scenarios/` (`fast`: the live-check default; `raze`: base kill; `late`: late-game start); kept by later `match` / builds until the next `testbed on` |
-| `testbed off` | Restore vanilla (same as `uninstall`) |
+| `testbed off` | Restore vanilla (same as `uninstall`); your prefs macros come back, testbed macros never do (slots empty if no clean snapshot; `testbed status` warns) |
 | `testbed status` | Show what is installed |
 | `log` | Concise health / findings / outcomes / campaign damage. Archives the full game log and source map to `work/logs/` |
 | `log <work\logs\file.log>` | Summarize an older archived match |

@@ -15,6 +15,8 @@ class Fixture(Wrapper):
         kw.setdefault('raw', 0.9)
         kw.setdefault('wave_x', 60)
         super().__init__(p, **kw)
+        if kw.get('plan', True):  # the faction's own campaign target (rules/victory.py `vtgt`), what `_bk_target` reads
+            p.maps[p.map_ids['vtgt']][self.fac] = self.state['factions'][1]
         self.moves = []
         fid = self.fid
         da = p.frames['build_retreat']['cx'].fn('ent.Entity.doAction')

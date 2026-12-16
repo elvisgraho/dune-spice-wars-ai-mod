@@ -27,6 +27,7 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
 - [AI-POLICY.md](docs/AI-POLICY.md) explains decision ownership, current behavior and known limits.
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
+- [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md): the roadmap for autonomous strategy and diplomacy (unbuilt steps only).
 - [strategy/GENERAL.md](docs/strategy/GENERAL.md) and the faction files: game knowledge;
   [DOCTRINE.md](docs/strategy/DOCTRINE.md) and [ARMORY-OPS.md](docs/strategy/ARMORY-OPS.md): unit and gear tables read
   by `rules/doctrine.py`; [CANDIDATES.md](docs/strategy/CANDIDATES.md): ideas that need log evidence first.

@@ -51,3 +51,43 @@ leave every archive unreadable for no measured gain.
   config, leaves 1 invalid row. It is the old `pguard` row (kind `60835`). The first try flagged 13,768 rows, all
   integral floats under an `int` tag. That is why `int` accepts them (rule 4). The build must use the match's
   scenario. Without `wormTest`, the 36 `wtest` rows are unknown kinds.
+
+## Diplomacy rows (rules/dipobs.py; observer only, nothing reads them)
+
+One row per transition, from the engine's own transaction methods, so the vanilla AI, our rules and a player are all seen. The declarations are made by `_log_ev` as for every rule row (no `logschema.py` change: all rows exact, every field present, null when its fact could not be read). Order of rows at one game second is the order of the calls: a ForcePeace send logs its `dans` (the receiver's auto-confirm) before its `dsend`.
+
+| kind | when | state it says |
+|---|---|---|
+| `dsend` | `sendTrade` returned | r = EReason (tools/ereason.json): 1 Success = **sent**; else the draft was refused locally (MissingResources, WarGracePeriod, AlreadyPendingTrade, ...) and nothing left. `cost` = the propose cost. |
+| `dans` act `confirm` | `confirmTrade` returned | r 1 = **accepted and settled** by the engine; TradeExpired = no request was pending. |
+| `dans` act `refuse` | `refuseTrade` returned | **refused**; `exp` 1 = **expired** (age >= the trade duration, the engine's own `regularUpdate` refusal). |
+| `dwar` | `declareWar` returned | r 1 = war declared; else the engine's refusal (PeaceGracePeriod, MissingResources, ...). |
+| `dtrt` | `startTreaty` returned | the **observed effect**: the treaty `k` exists between `f` and `to` (`re` 1 = already active, only renewed). |
+| `dtend` | `endTreaty` | treaty `k` of `f` and `to` removed, `age%` = its age. |
+
+Fields (`f` / `to` or `from` = the directed pair, acting side first): `r` EReason index; `stl` Normal | ForcePeace; `ot` offer id = trade.time (game s at proposal; equal on the `dsend` and the `dans` of one offer); `age%` x100 game s the request waited (dans) / the treaty lived (dtend); `exp` bool; terms `sres` / `rres` (Std.string of the sender's gift / ask, `[{qty, res}]`, cut at 240), `sag` / `rag` agent counts, `stre` / `rtre` treaty ids per side (a bilateral treaty sits on both); `st0` / `st1` the acting faction's diplomatic status with the other (String, "War" ...) before / after the call; `gr` / `gt` the acting faction's capture goal revision and target id, `bk` its base-kill level (null: none). The offered side is the sender's `sendRes`; "both directions" are `sres` vs `rres`.
+
+Reading rules (the reader derives these, no row says them): **draft** = the `dsend` arguments (a draft that never reaches `sendTrade` is invisible); **sent** = `dsend` r 1; **accepted** = `dans confirm` r 1 (settled by the same call: the engine moves the resources and starts the treaty inside it; `dtrt` is the separate observation of the pact); **refused** = `dans refuse` with exp 0; **expired** = `dans refuse` with exp 1; **uncertain** = a `dsend` r 1 with no `dans` for the same `ot` once `HTrade.getTradeDuration` (days) has passed, or `dans` r other than 1 / TradeExpired. Match offer ids on (`f`/`to` pair, `ot`).
+
+Not observed: the resources that moved (read the `snap` rows of both factions at the next day), the Influence a forced treaty cost beyond `cost`, the orders a new treaty cancels (the `stop` rows with `src AIOrders.onEvent` at the same game second, treaty-scope), human offers' UI draft, `breakTreaty` (no wrapper yet), and an offer cancelled by `cancelTrade`.
+
+## Pair decision rows (rules/pairs.py)
+
+`pdec` is the one decision per directed pair (`f` = us, `to` = the other faction) from `aimod_pdec`, every 5 s while a producer's proposal for the pair is live. It is a decision log: no rule reads it. `act`: `war` / `truce` / `force` = the engine mutation was made (`r` = its EReason, 1 Success; the row of the producer's old shape follows it: `dmz` / `pguard` act war, `bkill` act war / truce, `fpeace`), `blocked` = the engine's predicate (`checkDeclareWar`, `checkStartTrade`) refused before any mutation (`r` = the reason, recorded as the pair's wake condition), `wait` = proposals were live and none could run (once per 60 s per pair, `r` the last refusal of the pass or -1 when only wake records held). `why`: the proposal that won or was refused (`dmz`, `pguard`, `bk`, `coalition`, `force`), `none` for a wait. `st` the stance (0 none, 1 leader, 2 coalition member). `live` / `lost`: bit masks over the proposals (bit k-1 of kind 1 dmz, 2 pguard, 3 bk, 4 coalition, 5 force): live at the pass, and forgone (live minus the executed one). `n` / `cap` / `oa` the dmz observation of the pair (border villages, neutral villages it captures, age of the read in s; -1 when none), `s` the proposal's structure, `hold` the structure we hold a siege on (the occupation the action may cost), `M` / `E` army powers, `inf` our Influence. Not logged: the wake condition values (the `dwar` / `dsend` rows show the next attempt).
+
+Changes to older rows: `dmz` act `on` also carries `cap`; `pguard` act war no longer carries `m` / `el`; `peace` act refuse for a held siege carries `tgt` and `nt` (no `sa` / `ph`).
+
+`goalfx` rows: `gfx` `st` `done` (f, rev, tgt, age) = the held capture goal's village is owned by the faction (any way); it ends the goal for good.
+
+## Council rows (rules/council.py; observer only, nothing reads them except the maps below)
+
+All rows exact (every field present, null when it could not be read); `f` is a faction kind, `n` the number of the council that closes (1 = the first).
+
+| kind | when | fields |
+|---|---|---|
+| `cnf` | `LandsraadManager.closeVotes` is entered (before the Influence is paid and the ballots counted), one per living faction | `inf` Influence stock, `cv%` net rate of resource CouncilVote x100 (the vote income), `us` `getFactionSpendableVotes` (the engine's usable votes = floor(cv + inf)), `pl` votes cast over all resolutions (free ones included), `pi` Influence `closeVotes` will pay (`getFactionPlacedInfluence`), `cm` confirmed, `acc` has a Landsraad seat, `sd` Standing |
+| `cnr` | after the count, one per resolution of the council | `r` kind, `nc` choices with a vote entry, `v0` / `v1` total votes of the first / second choice (`v0` > 0: applied), `wi` winning choice (0 faction, 1 yes / no, -1 unread) and `wk` its faction kind / yes / no, `own` the faction holding that resolution's application now (a charter's owner), `gov` the Governor charter holder and `grem%` its remaining days x100 (-100: none) |
+| `cnv` | after the count, per resolution and faction with cast votes | `r`, `v` votes cast, `fr` free votes on it, `w` voted for the winning choice |
+| `cnest` | the per-faction Governor estimate changed its limit, first seen, or 300 s passed | `why` seed / chg / beat, `lim` hold / next / charter / inel / off, `d%` days x100 to its earliest Governor win (0: none), `el` eligible now, `hold` sitting governor, `sc` Governor charter score, `ch` charter chosen for the next council, `nx%` days x100 to the next council (0 inside one), `gov`, `grem%`, `n` councils held |
+
+Maps (ObjectMap, not saved): `cnfin` faction -> f64 days (`hold`: the engine's remaining governor time; eligible: days to the next council + the tenure 30 / 25: a lower bound that assumes the Governor charter is on that council's agenda and the faction wins it; absent when `inel` / `off` / no main base) and `cnlim` faction -> String. `rules.council.gov_finish(fb, b, cx, fac, dst, missing)` loads `cnfin`.

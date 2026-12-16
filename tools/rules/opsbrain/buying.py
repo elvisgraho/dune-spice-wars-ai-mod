@@ -6,19 +6,13 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import gate_site
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
+from rules.opsbrain.slots import _assassination
 
 
 OPB_LOG = 120  # s: `opbuy` (buy candidates after the loadout filter) log period per faction
 
 
 OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage')  # wanted ops vanilla's candidate filter drops wrongly: added back
-
-
-def _assassination(fb, b, fac, none):
-    """Jump to `none` unless an assassination against fac is detected (stateData.assassinationDetected non-empty)."""
-    det = b.cast(fb.get(fac, 'stateData', 'assassinationDetected', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=det, offset=none)
-    fb.op('JSLte', a=b.field(det, 'length'), b=b.const('i32', 0), offset=none)
 
 
 def build_ops_buy(cx, helpers, new_ids):

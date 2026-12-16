@@ -57,10 +57,10 @@ def _kit_held(fb, b, cx, fac, mid, yes):
     fb.label(no)
 
 
-def _emit_kit_posts(fb, b, cx, fac, st, t):
+def _emit_kit_posts(fb, b, cx, fac, be, st, t):
     """Kit strike: this member posts each pass whether it holds Defense Breaches / Defense Sabotage (maps `bckb` /
-    `bckg` faction -> pass time, removed when not held); returns bool registers (kit, sab): some member's post is
-    fresh (BC_KS_FRESH)."""
+    `bckg` faction -> pass time, removed when not held); returns bool registers (kit, sab): some member's post (bound to
+    base `be`: bkstate.same_base) is fresh (BC_KS_FRESH)."""
     for mid, name in (('MDefenseSabotage', bks.KIT_BREACH), ('MGearSabotage', bks.KIT_SAB)):
         mp = _global_map(fb, b, cx, name)
         yes, done = _uid('ksy'), _uid('ksd')
@@ -83,6 +83,7 @@ def _emit_kit_posts(fb, b, cx, fac, st, t):
     fb.op('Incr', dst=k)
     for name, reg in ((bks.KIT_BREACH, kit), (bks.KIT_SAB, sab)):
         nx = _uid('ksn')
+        bks.same_base(fb, b, cx, fx, be, nx)  # a kit held for another base's campaign is not this go's
         pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name), fx)
         fb.op('JNull', reg=pv, offset=nx)
         fb.op('SafeCast', dst=q, src=pv)
@@ -115,6 +116,7 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph):
     fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset='ks_td')
     fx = b.call('hl.types.ArrayObj.getDyn', fs, k)
     fb.op('Incr', dst=k)
+    bks.same_base(fb, b, cx, fx, be, 'ks_tl')  # wave armies of this base's campaign only
     tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_WAVE_T), fx)
     fb.op('JNull', reg=tv, offset='ks_tl')
     fb.op('SafeCast', dst=q, src=tv)
@@ -170,7 +172,7 @@ def _emit_phase(c):
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
     shift = BC_KS_GATHER_MAX - BC_GATHER_MAX  # kit strike: the go's time caps start after the longer gather
-    kit, ksab = _emit_kit_posts(fb, b, cx, fac, st, t)
+    kit, ksab = _emit_kit_posts(fb, b, cx, fac, be, st, t)
     # the change's hold timer is per member (map `bccs` faction -> base -> since): one member's view held BC_HOLD s
     # moves the shared phase (a shared timer was reset by members seeing other numbers: Smugglers / Harkonnen read
     # P = 2 D for 3 min while Fremen's pass reset it every 10 s, match 2026-10-24 14:20)
@@ -318,6 +320,7 @@ def _emit_phase(c):
     fb.op('JSGte', a=rk_, b=b.field(rfs, 'length'), offset='p_set')  # no live direct raze: regroup now
     rfx = b.call('hl.types.ArrayObj.getDyn', rfs, rk_)
     fb.op('Incr', dst=rk_)
+    bks.same_base(fb, b, cx, rfx, be, 'p2r')  # a live raze of another base's campaign does not hold this go
     rbv = b.call('haxe.ds.ObjectMap.get', rbcl, rfx)
     fb.op('JNull', reg=rbv, offset='p2r')
     fb.op('SafeCast', dst=rlq, src=rbv)

@@ -18,10 +18,10 @@ ai-mod\mod.cmd launch          # or start normally
 
 `ai-mod\mod.cmd match [minutes]` (default 17; `tools/match.ps1`): launches through Steam (or uses the running game), waits 30 s for the menu, then O → 45 s load → P → Tab → F10 (x4), runs the given real minutes, closes the game normally (`CloseMainWindow`, killed after 30 s; prefs.sav is rewritten on exit). At x4, 17 min real ≈ 60-70 min game time. Exit 2 = the game vanished mid-run (crash). Run it in the background and read `mod log` afterwards.
 - Keys (default since 2026-12-16): `WM_KEYDOWN`/`WM_KEYUP` posted to the game window's own handle (`PostMessage`, F10 as the SYS pair), no foreground change, no `keybd_event`, no mouse. `mod match N --fg` (`match.ps1 -InputMode fg`) is the old path below. If `game.log` is not being written 40 s after P/Tab/F10, the script says so and presses P/Tab/F10 again the old way. `-ProcId`/`-GameDir` pick an instance and its folder.
-- Driver checks (2026-12-16; the 19:50 match ran 20 min on a frozen game): `match.ps1` waits for game time `g > 0` in `game.log` before P (a P pressed while the match still loaded was lost: Harkonnen stayed human, and the game froze at g 600.18 = the first council vote, which waited for the human seat; no other seat logged a `set_isAI` true row either). P is then confirmed: every seat of the `Player.__constructor__` rows needs a `Faction.set_isAI ... a1 : true` row with another src (`<none>`); up to 3 presses, then `FAIL` and exit 3. The late boost is judged by the delta of the maximum `bthreat` hegemony over the maximum before the L press (>= 90% of the scenario's `resAll Hegemony` sum, read from `work/state.json` + `testbed/scenarios/<name>.json`), not by a fixed total. Game time `g` not advancing for 75 s ends the match (exit 4) with the last council `placeVotes` rows saying which seat did not vote. Exit 3 = never started / P never took, 4 = frozen, 2 = crash.
+- Driver checks (2026-12-16; the 19:50 match ran 20 min on a frozen game): `match.ps1` waits for game time `g > 0` in `game.log` before P (a P pressed while the match still loaded was lost: Harkonnen stayed human, and the game froze at g 600.18 = the first council vote, which waited for the human seat; no other seat logged a `set_isAI` true row either). P is then confirmed: every seat of the `Player.__constructor__` rows needs a `Faction.set_isAI ... a1 : true` row with another src (`<none>`); up to 3 presses, then `FAIL` and exit 3. The late boost is judged by the delta of the maximum `bthreat` hegemony over the maximum before the L press (>= 90% of the scenario's `resAll Hegemony` sum, read from the installed `prefs.sav` L macro through `hxser`; `mod.py` runs the driver with Windows PowerShell 5.1, whose `ConvertFrom-Json` cannot read `scenario.json` (keys `M`/`m` collide), which made the first version read +0), not by a fixed total. Game time `g` not advancing for 75 s ends the match (exit 4) with the last council `placeVotes` rows saying which seat did not vote. Exit 3 = never started / P never took, 4 = frozen, 2 = crash.
 - Old path: `keybd_event` with scan codes after an Alt tap + `SetForegroundWindow` on the game window, per key. Computer-use tools don't work for this: each screenshot / key call left the desktop in front and minimized the fullscreen game, so keys landed nowhere. No screen capture is needed; `mod log` (HEALTH, game time, AI OFF windows) is the check.
 
-`ai-mod\mod.cmd testbed off` restores vanilla (boot files from `backup/`, pack removed, prefs macros restored).
+`ai-mod\mod.cmd testbed off` restores vanilla (boot files from `backup/`, pack removed, prefs macros restored). The prefs snapshot (`work/state.json` `prefs`) is taken once, before the first `testbed on` changes `prefs.sav`, saved to disk before `prefs.sav` is written, and never re-taken while it exists. It never keeps testbed macros: a slot whose commands are all ones a scenario macro emits (`mod.clean_macros`) is stored and restored empty (the game default). If a snapshot was lost and `prefs.sav` still holds testbed macros, `on` warns and snapshots those slots empty; `testbed status` warns when the recorded snapshot holds testbed macros (the 2026-12-16 one did, and no clean prefs.sav backup exists), and `testbed off` then restores those slots empty and warns; re-enter your own macros in the game.
 
 ## What `testbed on` changes
 
@@ -39,7 +39,7 @@ ai-mod\mod.cmd launch          # or start normally
 `noFog` is game-wide: `Faction.applyVisibility` marks every cell visible for every faction, AI included. The testbed runs with fog on (`noFog: false`, our AI respects fog); pressing K blinds-off every AI too. Factions start with 1000 Intel and 10 agents (`startResources` Intel / Agent) for operation tests.
 
 The map seed is whatever `PREFS.seed` holds: random only while it is 0. A scenario's `seed N` macro line stores N in `prefs.sav` for good
-(`testbed off` restores the macros and fog, not the seed): since `altar` / `lardah` set 5705907 every archive from 2026-10-27 on, scenarios
+(`testbed off` restores the macros, fog and seed from the snapshot): since `altar` / `lardah` set 5705907 every archive from 2026-10-27 on, scenarios
 without a seed line included, was played on that one map (same Atreides, Fremen and Smugglers base positions in every archive checked from
 2026-10-27 on; `prefs.sav` seed 5705907 on 2026-12-16). Put `seed N` in the O macro of any scenario whose map matters; `seed 0` hands the choice back (see Benchmark). AI difficulty is **Insane** (hard-coded in `allFactionsNewGame`). Hegemony, political and economy victories are blocked, so matches run until military supremacy.
 
@@ -177,6 +177,7 @@ target structure's `siege.besiegers`, `-` when not (always `-` for a target that
 - `sact` also carries `fo` / `ft`: the ours / theirs sides of the last launch forecast of that target (`sfc` gate), to read against `M` / `H` (what stood there at first contact); 0 when no forecast was judged. Map `fco_t` (rules/forecast.py) holds the timely part of `ours` (armies within T) next to `fco` (committed: the given units in full).
 - `sfc` also carries `pc`: 1 when we are at Peace / Tribute with the target's owner (the engine cancels a siege there in Waiting). A Waiting-cancelled Liberate whose `sfc` has `pc 1` settles the cause.
 - `tcan` (rules/orders.py `build_term_cancel`, diagnostic): one row before each cancel of checkOrderTerminations' closure on a Military siege order: `f`, `oid`, `sa`, `ph`, `tgt`, `w` (cancel site in closure order: 0-1 Shuttle refusals, 2 no units, 3 owner at Peace, 4 target can't be attacked, 5 besieged by another), `cba` (canBeAttacked), `usg` (isUnderSiege), `pc` (areAtPeace). A Waiting `end` with no `wfail` and no `tcan` of its `oid` was cancelled elsewhere.
+- `cfire` (rules/cfire.py): the cancel of site 4 of the same closure met a siege order whose target is blocked by `TCeaseFire` (zone or structure application): `f`, `oid`, `sa`, `tgt`, `op`, `left` (s until the longest application ends; 90 = no end known), `ph`, `choice` (`wait` = cancel skipped, `drop` = vanilla cancel), `why` (`short` left <= CF_WAIT_T, `long`). One row per order per CF_LOG_T s. Live check: an Atreides `opcast` MCeaseFire on a village a rival sieges; a `wait` row should be followed by the order's `end` only after the block, not `Cancel` at the cast. If a `wait` order ends `Fail` in Action, the Action itself rejects a blocked target: the wait is useless, raise nothing, set CF_WAIT_T 0.
 - `sact` carries the launch forecast of its target (record written by rules/forecast.py for the first attack judgement of a structure within FC_KEEP 120 s): `fo` ours (timely armies + turrets + militia, x terrain), `ft` theirs = `fta` armies (threat in reach, at least the owner's known armies) + `ftc` turret cover + `ftm` militia as judged; 0 when none was judged. Compare `H` (militia at contact) with `ftm`, and `M` (order armies' power) with `fo`; `ft` / `H` is not like for like.
 - No periodic row: the order's armies' distances are logged at every phase change, stop and end; a timer row needs per-order state and a hook point that only the rules own.
 Our takes (`_take_army`) log `dstop k removeUnit` (a, oid, ph, n), not `uleave`.
@@ -199,6 +200,8 @@ no member holds Defense Breaches; every 30 s, `el` s into the muster, `M`, `D`, 
 commit into the base) and `kitend` (the trade ended the go: `lost` wave armies gone, `peak`, `hp%`).
 `kstrike` also logs `ring` (the ring's present power, summed before the commit tests, so a timeout commit carries it too) and `nm` (members with armies on the ring); its `M` and the gather row's `M` are the strongest fresh member's M that the ring tests read. `hdead` logs `d` (the mark's length in s: the doubling is readable), `ot` (order type: Resupply / Patrol) and `ph` (the cancelled order's phase). The ring-share bar and the phase bars' Da add no row (the feed rule is removed); read them as fewer `kstrike why bar` rows with `ring` >= 0.4 x M, `phase` rows from g5000 on, and `direct` n > 0 / `n80` rows after the first wave.
 Gather rows (every 30 s per member while the ring gate waits): `ring` (the coalition's present power), `D`, `Da` (D - Dg, floored at 0.4 x D), `Dg` (the shared one: the largest fresh gun-cover reading any member posted for the base, `bcdg`), `M`, `Mn`, `n` (this member's armies counted at / near the ring, within 310 of the base) and `n80` (of them inside the guns, 80). The bar is ring >= 1.0 x D, or 0.7 x M, or BC_KS_DA_K 0.6 x Da. `kring` also carries `pen` (10 per member whose staging direction is more than 90 degrees from the ring's bearing: 0 = every member's march clears the guns; the ring used to be picked only away from the turret villages, 180 degrees from Fremen's staging, and its armies walked past the base). `bcamp` act `in80` (before the commit, once per army per 20 s): `a` the army standing inside 80 of the base, `d` its distance.
+
+`bcamp` `state` rows carry `tgt` (the exact base: `id`, owner) and `cg` (the faction's campaign generation: +1 each time it binds a different base, e.g. after a Corrino base fell). Two factions on different `tgt` ids must show separate `D`/`M`/`gather` numbers and no `bcamp phase` change of one caused by the other; a lone `tgt` id for all members is the single-leader case. `ai-mod\mod.cmd log` prints `campaign target by faction` and the `kring` count. Before the go `M` leaves out armies under `BC_DEP_LIFE` / `BC_DEP_SUP` (the ring march's refill test), so M can read lower than P by the refilling armies.
 
 `bcamp` `state` (every 60 s per faction) and `phase` rows carry `M` (mustered power, staging side included) and `Mn` (the part of M within BC_M_R 450 of the base), always. Comparing them shows how much of M stands at the base; no bar reads `Mn` (the go ends on the trade, `kitend`).
 
@@ -399,6 +402,14 @@ capture completes first), `wait` (first sample of an occupying army), `nodest`, 
 Vapors or a Corrino Orbital Strike on a zone holding armies of an AI faction; the `go` rows' `hp` against the same army's later
 rows (`hp` after the walk), `left` against the cast time + 90 s, `rpm` against the data rate (`OPZ_ORB_RATE` is a guess).
 
+### Natural Toxic Vapors casts (`opsbrain/vapors.py`)
+
+`AIMOD {e : opcast, op: MToxicVapors, f, why, zs, zid, s, L, Lo, n[, d]}`: `why` defend (a village of ours under siege / capture, `s` it) or
+siege (a Military order's target `s`, `d` = its nearest army's distance), `L` expected life removed from visible enemy armies in power,
+`Lo` the same for our / allied / neutral armies there, `n` enemy armies counted. A refused cast is the usual `opfail`. Live check: a
+Harkonnen match with ISpaceGuild level 2 (`ophold` `inf`) holding `MToxicVapors`; each cast should show `L >= VAP_MIN_L`, an `opz` row
+of an enemy army within a few seconds (`left` ~ 90) and its life falling ~1% / s while it stands.
+
 ### Forcing a cast (`opTest`, scenario `opzone`)
 
 Natural matches rarely put a vapors zone on an AI army. `"opTest": {"every": s, "max": n, "op": "TToxicVapors"}` builds
@@ -436,11 +447,66 @@ match cannot establish that rotation helps.
 `efc.py` logs faction, free CP and stock, net rate per game day and days of cover every 30 game
 seconds. Resource keys are `sol`, `mp`, `pc`, `fc`, `au` and `inf`. For example, `soln` is the net
 rate and `dsol` the cover. **99 is a cap.** It can mean nonnegative flow or at least 99 days of stock
-at a negative rate. Read the net field too. The calculation does not reserve future spending.
+at a negative rate. Read the net field too. Solari also carries `sres` (what the vanilla AI has reserved
+for buildings, units, abilities and orders; 0 for a human), `sfr` (`sol` - `sres`, negative = overcommitted) and `dsolf`
+(cover of `sfr`). Spends with no earlier commitment (CHOAM shares, gear, operation casts, trades) are not
+forecast: REVERSING "Solari spenders".
+
+### CHOAM market row `choam`
+
+`rules/choam.py` reads the market every 5 game seconds once it is open (game day 30) and writes one row per living
+faction when its shares change (`why` buy / sell), the total changes (`gen`: a spice report adds shares, or a
+defeat), the refusal for a 20-share buy changes (`chk`), the faction is first seen (`seed`) or 90 s passed
+(`beat`). Fields: `sh` shares, `bp` ratio in basis points (shares / `tot`), `tot` total, `open` pool, `mh` Minor Houses,
+`qb` / `qs` buy / sell quote per share x 100, `cd` buy cooldown left (game s), `can` refusal reason of a 20-share buy
+now (`EReason` index in `tools/ereason.json`; 1 = Success), `sol` / `sres` / `soln` Solari stock, reserved, net per day,
+`need` shares still to buy for more than half of the diluted total, `eta` days to that (99 = none in sight), `lim`
+what bounds it (`money`, `cd`, `pool`, `win`, `now`). The estimate is capability, not intent (vanilla buys only
+from a Solari surplus and never aims at 50%): compare `eta` with the shares actually bought. Maps for rules:
+`chfin` (faction -> days), `chlim` (faction -> limiter). Live check: no `choam` row before game day 30; a `seed`
+row per faction at the opening; `buy` rows when an AI buys (20 shares each, `sh` +20, `qb` up ~3% after,
+`cd` ~15 s right after); a `gen` row at each spice report (`tot` +2-8%, every 25 days); `can` 1 for an AI with
+Solari and no cooldown, `CHOAMCooldown` / `MissingResource` / `NotEnoughSharesToBuy` indexes otherwise; `eta` of
+the share leader falling over a match while `lim` names the real bottleneck. Zero `trap` rows from `rules/choam.py`.
+Live check line (`_live_choam`): `choam:` last share ratio, `eta` and `lim` per faction with `sfr` / `dsolf` from the last `econ` row; `choam: NO row` when the match passed game day 30 without one.
 
 For Harkonnen compare village count `nv`, active Oppression `vo`, aftermath `ve`, `opick` eligibility
 and actual successful casts. Measure net income over the full effect and aftermath, rebellions per
 cast and missed production. Use matched game-time horizons and verify the actual starting stocks.
+
+### Council rows `cnf` `cnr` `cnv` `cnest` (rules/council.py, always on; observer only)
+
+`cnf` (one per living faction), `cnr` (one per resolution) and `cnv` (one per faction and resolution that cast votes) are
+written when a council's votes close (the wrapper of `LandsraadManager.closeVotes`: `cnf` before the Influence is paid,
+`cnr` / `cnv` after the count); `cnest` is the per-faction Governor finish estimate, written on a change of its limit,
+at the first sighting and every 300 s. Fields: docs/LOG-CONTRACT.md "Council rows". The first council opens at g 600
+and then every 600 game s; the game clock is paused inside it, so its rows share one `g`. Live check, in a match of
+at least 25 game minutes (2 councils): `cnf` shows `us` = floor(`cv` + `inf`) for each faction (the engine's own usable
+votes; no row may show `us` below `cv`), `pl` <= `us`, a Fremen `acc` false and `cv` 0, a Smugglers `cv` 0 until 5k
+hegemony then 50, an Ecaz-free-vote case `cnv` `fr` 30 on every resolution for Ecaz after its 10k; `pi` > 0 only for
+a faction whose `pl` exceeds its `cv`, and its Influence the next day falls by about `pi` (compare `snap` rows). `cnr`
+`v0` >= `v1`, `wi` 0 with a faction kind in `wk` for the Governor proposal, `own` equal to that kind after it passes
+and `grem%` about 3000 (30 days x 100) right after a fresh election, unchanged `grem%` countdown when the sitting
+governor is re-elected, a new count after another faction wins. `cnest` `lim` `hold` for the sitting governor with
+`d%` equal to `grem%`, `inel` for a faction below Standing 450 or owning no other charter (a Fremen: the region and
+sietch conditions), `charter` / `next` for an eligible one with `sc` the Governor charter's score (50 = chosen at the
+next council: `ch` = DuneGovernor). Maps for rules: `cnfin` (faction -> days to its earliest Governor win), `cnlim`
+(faction -> limiter); `rules.council.gov_finish` loads one. Zero `trap` rows from `rules/council.py`. Unverified until
+run: that `EnumField` of the winning choice reads (`wi` / `wk` null means the cast of the Dyn to `EResolutionChoice`
+failed), and that the `closeVotes` call site was found (the build refuses to build otherwise).
+Live check lines (`_live_council`): `council:` councils seen, per resolution the winner and the votes, the Governor holder and `grem%`, `cnest` `lim` per faction, and the `us` = floor(`cv` + `inf`) mismatch count.
+
+### Research request row `rsteer` (rules/research.py, always on)
+
+One row per change of a faction's research pick, requests or reason, not per pick call: `f`, `why` (`none`, `tree` no
+source in the faction's tree, `have` the effect is already researched, `nospeed` Knowledge speed 0, `late` the chain
+misses every deadline, `pick` the score was raised), `pick` (development id, `-` none), `req` (mask of the owners the
+pick serves: 1 campaign), `n` unresearched chain items left, `eta` the chain time in days, `dl` days to the deadline (0:
+none). Scenario: force a level-2 campaign (the two-boost leader scenario of "Measuring") and read the first `rsteer` of
+the faction: `pick SupportStructures req 1 n 4` for a faction with no progress, then the chain researched in `n` steps
+with no second row. A deadline that the chain misses reads `late` and vanilla picks. Atreides read `tree`. Check that a
+capture waiting on Authority (`gfx st wait`) does not delay the chain (research starts the same alert pass).
+Live check line (`_live_misc_rows`): `research steering:` rsteer count by `why` and `pick`; the same function prints `cease fire:` (`cfire` by choice / why) and `toxic vapors:` (`opcast` op MToxicVapors per faction).
 
 ## Benchmark (normal-resource and late-game, several seeds, rotated seating, baseline vs experimental)
 
@@ -556,7 +622,51 @@ Before comparing runs, choose the outcome, time horizon and cost to monitor. Rec
 coverage and any configuration mismatch. Keep session boundaries and deduplicate repeated terminal
 events. Trace individual failures on a fixed setup and assess improvements across matched seeds.
 
-`vplan` is throttled by `VPLAN_LOG`. It records the faction, optional leader, plan, leader and own
-routes (`rl`, `rs`), ETAs in days (`el`, `es`), assumed kill days (`kd`), rejection (`rej`) and resulting
-level (`lvl`). Compare against `bkill` level changes and actual actions. Only `intervene` can raise
-the level here. A logged `deny` or `disrupt` alone does not demonstrate a counter.
+`vplan` is throttled by `VPLAN_LOG`. It records the faction, optional leader, plan and `why` (both the
+response: none, lead, accelerate, intervene, disrupt, deny), leader and own routes (`rl`, `rs`), padded
+ETAs in days (`el`, `es`), the leader's real finish (`elr`), assumed kill days (`kd`), rejection (`rej`),
+resulting level (`lvl`, the projection of the response: intervene 2, disrupt 1, else 0), the need and
+fallback (`need`, `fb`), `gap` (a denial whose counter, `market` or `vote`, is not implemented), `imm`
+(leader finish within `IMMINENT_D` days), `en` (enabled-route mask 1 heg / 2 CHOAM / 4 governor), `rev`
+(next review) and `soon` / `sd` (the nearest finish, with or without a leader). `bthreat` adds `d` (real
+days) and `rt` (route). Compare against `bkill` level changes and actual actions. A logged `deny` or
+`disrupt` alone does not demonstrate a counter.
+
+Victory decision scenarios (judged live, offline tests check breakage only). `late` (L boost at
+`lateMinutes`) gives a hegemony leader. 12/10: read the `vplan` rows of a rival at es 12 against a leader
+at el 10 (`el`, `es` in the row): the response must be `accelerate`, level 0, and `bkill` must log no `war`.
+No existing scenario holds that ratio on purpose; scenario JSON to add: `late.json` with a second boost
+(`resAll` on the second faction at a hegemony within 20% of the leader's) so two factions race. A close race
+without a leader: the same two-boost scenario, rows `bkill act leader` absent while `vplan` has no `lead`
+and `soon`/`sd` name the nearest finish; with a gap above 30% of ETAs a leader forms at the usual gate.
+An imminent tax: a boost that puts the leader at `elr` under 5 (`imm 1`): `bkill act leader` must follow
+within two passes of the nearest finish becoming strictly unique. Testbed victories are blocked, so those
+rows come from the all-on fallback; a real skirmish with fewer routes enabled shows the narrower `en`.
+
+## Diplomacy rows (`dsend` `dans` `dwar` `dtrt` `dtend`, always on)
+
+Observer rows of every offer, answer, war declaration and treaty start / end (docs/LOG-CONTRACT.md "Diplomacy rows", docs/REVERSING.md "Diplomacy transactions"). Read them with a line filter on the log (`grep "^AIMOD {e : d\(send\|ans\|war\|trt\|tend\)"`), pairing `dsend` and `dans` on (`f`/`to`, `ot`). Scenarios: an ordinary resource exchange (`dsend` r 1, then `dans confirm` r 1 within one AI tick; `dtrt` absent when the offer had no treaty), a bilateral pact (the same plus `dtrt`, `treaty` rows and `peace nt 2`), a refused or expired offer (`dans refuse`, exp 1 once age >= the duration), a forced truce (`fpeace` / bkill truce: `dans confirm` first, then `dsend`, `dtrt` with st0 War, st1 changed, the siege's `stop src AIOrders.onEvent` rows the same second). The goal end is `gfx st done`. Without `dsend` rows in a log whose build is newer than 2026-12-16 the build report's `dip:*` counts say which original has no direct call site.
+
+Live check line (`mod.cmd log`, tools/scorecard.py `_live_diplomacy`): `diplomacy:` counts per kind, sent vs refused locally, accepted / refused / expired answers, wars declared by whom, treaties started and ended.
+
+## Pair decisions (`pdec`, with the old `dmz` / `pguard` / `bkill` / `fpeace` action rows)
+
+Producers propose, `aimod_pdec` acts once per pair (docs/AI-POLICY.md 3b, docs/LOG-CONTRACT.md "Pair decision rows"). Read `pdec` with a line filter; `act` war / truce / force is a mutation (the producer's old row follows with the same `r`), `blocked` an engine refusal that is now waited out, `wait` live proposals with nothing runnable. Check in a live match:
+
+- No repeated known refusal: for one pair and `why`, consecutive `blocked` rows with `r` PeaceGracePeriod (28) / WarGracePeriod (29) are at least the remaining window apart (the `dwar` / `dsend` rows show no repeat at all); MissingResources (16) is followed by a retry only after Influence grew by 10 (`inf`).
+- One decision per pair: at one game second at most one `dwar` or `dsend` per directed pair from our side; no `dwar` on a faction with a coalition `peace` accept (st 2) or within 120 s of our own `dsend`.
+- Enclave, coalition pact and a nearly completed occupation compete (exit check of step 3): a scenario with a Harkonnen-style enclave village between two of our regions, a coalition member at war with us (our `bkv` level 1 and its own) and a siege of ours on one of that member's villages in Action. Rows: the `pdec` for the pair (`why` coalition, `hold` = the siege target, `lost` mask of the enclave war proposal if it was live), then `peace` act accept why coalition on the member's side or the `treaty` / `dtrt` row; the forgone gain is `hold` (the occupation) and, in `lost`, the enclave war. Unverified until a match shows it.
+
+## Assassination survival rows (`opsurv`, `opcell`, `opcfail`, `opvan`)
+
+Scenario: a match where an AI faction is assassinated (an enemy with Assassination bought, Infiltration Cells and a level 3
+Faction agent; `opbuy` cand shows `Assassination`). Per faction read: `opsurv` m 1 (detected: by, pc, det) -> `opcell` why det
+(drop, n = sl while full) within `SURV_T` -> `opsurv` m 3 (search started) -> `opvan` op CellSearch per launch -> `opsurv` m
+5 / 4 (held) -> `opsurv` m 0 and `opcell` why end (cleared, slot released). Check: the first launch comes seconds after the
+drop (`opcell` t to `opvan` t), no `opcell` why bkdrop for a member while m has bit 1 and no search yet, `opcfail` absent (`er`
+is the refusal), `sol` stays >= 200 at the drop. Full operation bar with a campaign member (plan level 2, no Supply Drop) and a
+detection together: exactly one `opcell` why det first, `bkdrop` only after m has bit 2 or 4. Archives before 2026-12-16 have
+`opcell` (drop only, no why = the assassination response) and `opvan`; they carry no detection time (read `ophold` held / started).
+
+Live check line (`_live_survival`): `survival ops:` detection episodes per faction, seconds from the first m 1 to a started search, `opcell` by `why`, `opcfail` count (must be 0), and a held search not released after the detection cleared.
+

@@ -6,13 +6,14 @@ added by other mods stay under vanilla control. Shared by buying and Supply Drop
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.opsbrain.kinds import GENERIC_WANTS
+from rules.opsbrain.slots import _assassination
 
 
 WANTS = {
     'Atreides': [('MCeaseFire', None), ('MSupplyDrop', None), ('MScavengerTeam', None), ('MDecoyThumper', None),
                  ('MGearSabotage', None)],
     'Harkonnen': [('MSleeperAgents', None), ('MCombatDrugs', None), ('MScavengerTeam', None), ('MDecoyThumper', None),
-                  ('MSupplyDrop', None), ('MGearSabotage', None)],
+                  ('MSupplyDrop', None), ('MGearSabotage', None), ('MToxicVapors', None)],
     'Smugglers': [('MSmugglingOperation', None), ('MSupplyDrop', None), ('MCommunicationJamming', None),
                   ('MScavengerTeam', None), ('MPoisonReserves', None), ('MGearSabotage', None)],
     'Fremen': [('MDecoyThumper', None), ('MSandCloak', None), ('MSupplyDrop', None), ('MAwakePeople', None),
@@ -96,6 +97,14 @@ def ops_scores(fb, b, cx, res, fac):
         b.call('haxe.ds.StringMap.set', res, fb.string(mid), fb.dyn(b.const('f64', OPS_W - rank * OPS_W_STEP)))
         fb.label(sk)
     _wants_for(fb, b, cx, fac, state, emit)
+    # an assassination against us is detected and no Cell Search is started or held (it is a candidate only then): the
+    # slot the arbiter (slots.py) frees goes to it, above every want and the campaign's Supply Drop (observed: data
+    # weight 40, below every want of rank <= 3)
+    csk = _uid('scs')
+    _assassination(fb, b, fac, csk)
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('CellSearch')), offset=csk)
+    b.call('haxe.ds.StringMap.set', res, fb.string('CellSearch'), fb.dyn(b.const('f64', OPS_W + 3 * OPS_W_STEP)))
+    fb.label(csk)
     # offered only in a base-kill plan (opsbuy): Defense Breaches above every want, Administrative Burden below them
     # (user: used rarely, once the enemy army is wiped)
     # a plan member at level >= 2 buys a Supply Drop before anything (the campaign drop at the strike point: no

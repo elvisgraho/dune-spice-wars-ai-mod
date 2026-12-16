@@ -1,18 +1,30 @@
-"""Research steering data (rules/research.py): the chain tables read from the data resolve and end in Siege
-Incentives. The wrapper itself is built by bcheck / every boot build; no AI choice is tested here."""
+"""Research requests (rules/research.py): the effective-tree tables read from the data resolve. The wrapper itself is
+built by bcheck / every boot build and smoke-run in test_emitted_sections_run.py; no AI choice is tested here."""
 import unittest
 
-from rules.research import GOAL, chains
+from rules.research import BONUS, KEYS, Key, candidates, effect_gain, factions, plan
 
 
-class ResearchChains(unittest.TestCase):
-    def test_chains_resolve(self):
-        table, gain = chains()
-        self.assertGreater(gain, 1.0)
-        self.assertTrue(table)
-        for fac, chain in table.items():
-            self.assertEqual(chain[-1][0], GOAL, fac)
-            self.assertTrue(all(g > 1.0 for _, g in chain), fac)
+class ResearchTree(unittest.TestCase):
+    def test_effect_resolves_per_faction(self):
+        self.assertGreater(effect_gain(BONUS), 1.0)
+        for fac in factions():
+            for target, chain in candidates(fac, KEYS[0]):
+                self.assertEqual(chain[-1][0], target, fac)
+                self.assertTrue(all(g > 1.0 for _, g in chain), fac)
+
+    def test_replaced_source_is_no_source(self):
+        """Atreides replace Siege Incentives with a development without the effect: no candidate, not an id match."""
+        self.assertEqual(candidates('Atreides', KEYS[0]), [])
+        self.assertTrue(plan('Fremen'))
+        self.assertFalse(plan('Atreides'))
+
+    def test_dev_key_maps_the_slot_to_the_faction_row(self):
+        (target, chain), = candidates('Vernius', Key('dev', 'HighCommand'))
+        self.assertEqual(target, 'AutomatedManufacture')
+        self.assertEqual(chain[-1][0], target)
+        (target, _), = candidates('Fremen', Key('dev', 'HighCommand'))
+        self.assertEqual(target, 'HighCommand')
 
 
 if __name__ == '__main__':

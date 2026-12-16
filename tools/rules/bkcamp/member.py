@@ -132,7 +132,7 @@ def _emit_member(c):
     _throttle(fb, b, cx, 'bcst', fac, 60, 'act2')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'state'), ('tgt', be), ('ph', fb.dyn(ph)),
                                           ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp),
-                                          ('Da', da), ('Larm', nlead),
+                                          ('Da', da), ('Larm', nlead), ('cg', bks.camp_gen(fb, b, cx, fac)),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.label('act2')
     _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, hpv, hpm)

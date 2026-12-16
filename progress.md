@@ -11,12 +11,76 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
   0 units eaten by worms, 68 oppression casts. But no base-kill campaign ran: the L macro's 14000 Hegemony put
   Atreides past `H_WIN` (el 1 day) within 2 game minutes, so every rival logged disrupt rej=kill (grant now 8000); the
   campaign, rotation and gate changes are still unexercised. Construction regressed (r=157 x4098, max 609 per pair).
-- [ ] Match `20261216-195030` (build 7f52b93) is void: P was pressed while loading, Harkonnen stayed human, and the
-  first council vote (g 600) waited for it. `match.ps1` now presses P after g > 0 and confirms `set_isAI` true for
-  every seat (else exit 3), judges the boost by the scenario's `resAll` delta, and ends a match frozen 75 s (exit 4).
-  Next match: driver log "P confirmed ..." and "late boost seen" with one L press; Harkonnen votes at g 600.
-  Batch 2 and 3 are unjudged live.
+- Match `20261216-202515` (fast, 77 game min, build 234400e): P confirmed for all seats, no freeze, no game
+  exceptions, 0 `trap`. vplan/bkill level mismatch 0; intervene (kd 43) started a campaign on Tabr, but 0 `kstrike`
+  and `kring` (skip refill 34, busy 14, claim 12, worm 7): base HP 100 -> 99%. Liberate Waiting cancels 2 (was 11),
+  wfail 8 (sa None 6). Construction r=157 355 rows over 43 pairs, max 23 per pair (was 4098, max 609). Oppression
+  103 picks, 55 Success. `claimx` 1322 rows. Move+ArmyFight still flagged on Atreides armies (x5-x13) and a Fremen
+  Patrol cancel/reissue x14. The game ran L = +8000 (bthreat 0 -> 22300); the driver now reads the
+  grant from prefs.sav (PowerShell 5.1 `ConvertFrom-Json` fails on scenario.json's `M`/`m` keys). Minor behavior items
+  wait for the roadmap (user, 2026-12-16).
+- state.json `prefs` (restored by `testbed off`) held only testbed macros and no clean original exists: `testbed off`
+  now restores empty macro slots (warning), so the user re-enters their own. Snapshot rule: `mod.clean_macros`.
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+
+## Roadmap: autonomous strategy and diplomacy
+
+[STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md) is the design (user, 2026-12-16: build it from the ground up before
+minor behavior bugs). Its sequence steps are deleted from it as they ship; shipped rules move to AI-POLICY.
+- [ ] Step 3 coded, unchecked: `rules/pairs.py` (`aimod_pstance`, `aimod_pwake`, `aimod_pdec`); `dmz`, `pguard`,
+  `bkprop`, `fpeace` only propose (pair maps `pp<kind>`); `pdec` makes one engine call per pair per pass (bk war >
+  coalition pact > force peace > pguard war > dmz war). Wake records replace retries (grace windows from
+  `HDiplomacy.getRemaining*GracePeriod`, MissingResources on Influence growth, sent offer = answer window). The peace
+  gate shares the stance and confirms a coalition pact only when it is exactly one `ImproveRelations` each side.
+  Live: `pdec` rows (act blocked/wait, `lost`, `hold`), no repeated grace refusal, no `dwar` on a partner or within
+  120 s of our offer. Open: reuse an incoming equivalent offer; scan vanilla's direct `declareWar`/`sendTrade`
+  writers; the gate marks a response consumed only after the call; `peace` refuse row lost `sa`/`ph`.
+- [ ] Live-check lines coded, unchecked: scorecard `_live_diplomacy`, `_live_choam` (flags no row after day 30),
+  `_live_council` (`us` = floor(cv+inf) mismatches), `_live_survival` (detect -> search delay, held with no release),
+  `_live_misc_rows` (rsteer, cfire, Toxic Vapors casts); aireport lists `opsurv`/`opcfail`. Open: `opvan` has no
+  target (Mission shows only `targetFaction`; decompile `tryLaunchOperation` for where vanilla stores the target).
+- [ ] Agent running: step 5 trade research (docs only).
+- [ ] Next code wave (during the match): victory reads `chfin`/`cnfin` and fills the deny `gap market|vote`;
+  migrate the remaining `get_mainBase` callers to `bks.camp_base` (annex/scoring.py, opsbrain/casting.py,
+  heal/retreat.py, doctrine.py, then dmz/peace after step 3); step 4 Annex focus after that migration; step 6
+  Hegemony tax-plus-capture in the victory pass after the chfin/cnfin read.
+- [ ] Step 8 coded, unchecked: `_bk_target` reads the faction's own `vtgt` (no State-wide `bkl` reader left outside
+  bkill/victory); `bkstate.camp_base` binds the exact base (`bcb`) and generation (`bcgn`, logged `cg`); P, M, ring
+  sums, kit and wave posts count only members bound to the same base; a rebind clears only the faction's own wave
+  keys; a fallen Corrino base rebinds with cg+1. Tabr (20261216-202515: go at g 1960, `kabort` at 2120, arr 96% of
+  need): pre-go M counted refilling armies the ring march refuses; M now leaves them out. Still on `get_mainBase` of
+  the target: annex/scoring:187, opsbrain/casting:558, heal/retreat, doctrine, dmz/peace (-> `camp_base`). Live:
+  `bcamp state` tgt/cg, M < P while refilling, `kring` then `kstrike` (they are `bcamp act` values, not `e` kinds).
+- [ ] Step 6 survival coded, unchecked: `opsbrain/slots.py` `_slot_arbiter` answers release (`why end`), assassination
+  response (`det`, locks out other requests until a search is started/held) and campaign Supply Drop (`bkdrop`), one
+  verified cancel each (`opcell`, refusal `opcfail`); victim = newest held op outside Supply Drop / Cell Search / Cease
+  Fire / kit ops; Cell Search scores 145 while wanted. Row `opsurv` (mask det/started/held, attacker, pc%, slots, sol).
+  Archive 20261004-2314: Harkonnen held a search 400+ s after 7 launches (~1400 Solari), no release: read `opsurv`.
+  Open: `opvan` has no target (rules/ops.py); aireport lacks `opsurv`/`opcfail`; the Hegemony half of step 6.
+- [ ] Step 7 CHOAM coded, unchecked: `rules/choam.py` row `choam` (bp, tot, quote, cd, `can` = checkBuyShares
+  EReason, eta, lim money/cd/pool) and maps `chfin`/`chlim` (helper `choam_finish`); `econ` gains `sres` (vanilla's
+  reserved Solari), `sfr`, `dsolf`. Vanilla buys only from surplus, 20-share lots, never reads the ratio. Next:
+  victory/bkill read `chfin` instead of the `CHOAM_DPD` formula, then one legal purchase verb. Live: TESTBED "CHOAM
+  market row" (no rows before day 30, `gen` every 25 days +2-8%).
+- [ ] Step 7 council coded, unchecked: `rules/council.py` wraps `LandsraadManager.closeVotes` (rows `cnf` per faction,
+  `cnr` per resolution, `cnv` per faction x resolution) and estimates each faction's Governor finish (`cnest`, maps
+  `cnfin`/`cnlim` hold/next/charter/inel/off, helper `gov_finish`). Usable votes = floor(vote income + Influence);
+  eligibility Standing >= 450 + another charter (Fremen: regions/sietches); the Governor charter reaches the agenda
+  only by invested score >= 50 (`investOnCharter`, vanilla never invests). Next: victory reads `chfin`/`cnfin`, an
+  Influence budget, then charter investment / LossOfRights votes. Live: TESTBED "Council rows" (25+ game min).
+- [ ] Step 1 coded, unchecked: `rules/dipobs.py` wraps sendTrade/confirmTrade/refuseTrade/declareWar/startTreaty/
+  endTreaty, rows `dsend dans dwar dtrt dtend` (LOG-CONTRACT "Diplomacy rows"); `nt=2` is one bilateral pact counted on
+  both sides; capture goals end on ownership (`gfx st done`), the sidecar reads ownership, not an order's Success.
+  Live: `dsend r 1` then `dans confirm` with the same `ot`; `dans refuse exp 1`; build report `dip:*` counts.
+- [ ] Step 2 coded, unchecked: `bkill.py` observes (enabled routes via `Game.isVictoryAvailable`; none enabled, as in
+  the testbed, reads as all on), real vs padded ETAs, per-route finishes (`bkdh/bkdc/bkdg`, CHOAM from 30%
+  `CHOAM_SEEN`), an imminent finish (< `IMMINENT_D` 5 days) confirms a leader at once; `victory.build_victory_tick`
+  owns response/target/fallback/review/need (`vobj vtgt vfb vrev vneed`), `bkv` is its only projection (intervene 2,
+  disrupt 1, else 0); `build_bkill_propose` sends war and truces. CHOAM/Governor leaders no longer drive level 1:
+  `deny` is level 0 with `gap market|vote`. Live: 12/10 (accelerate, lvl 0, no war row), close race without a
+  leader and imminent finish need a `late` variant with a second `resAll` boost; vplan/bkill mismatch 0.
+- [ ] Next: step 3 (peace/conflict through one pair decision) after steps 1-2; step 4 Annex focus; step 6 survival
+  slots and tax-plus-capture; step 8 per-faction campaign target; step 5 trades after step 1's trace; step 9 last.
 
 ## Next live checks
 
@@ -58,9 +122,11 @@ Where death or survival cannot be established, report unknowns.
   `back`; a worm flee still gets its Move. Repeat across seeds before deciding whether rotation helps.
 - [ ] Kit ops: Defense Sabotage on the base zone under the Breaches arrival condition, and base Supply Drop without
   the `BC_SD_LOW` gate. Live: `opcast` / `opfail` MGearSabotage why basekill; the zone target is unverified.
-- [ ] Siege Incentives steering (`rules/research.py`): at plan level 2 vanilla's development scores get +1000 on
-  SupportStructures if its unresearched chain (cost / Knowledge speed, each later item x1.036^steps) fits `el - VP_KILL_D / 1.5`
-  days; Atreides has no such dev. Live: `rsteer` rows (why pick/late/nospeed/have/tree, rt% vs win%), 0 traps, chain researched after `pick`.
+- [ ] Research requests (`rules/research.py`, coded, unchecked): `post_research_request` / `withdraw_research_request`
+  (typed effect or slot key, owner, priority, deadline), resolved on the faction's effective tree (vanilla reads the
+  original row's `requires`); the campaign (level 2, deadline from the real `bkd`) is the first owner. Live: first
+  `rsteer` at level 2 `why pick, pick SupportStructures, req 1`; Atreides `tree`; chain researched after the pick; no
+  research stall during `gfx st wait` (research reads no Authority). Next owner: an opportunity request.
 - [ ] Attribute damage to time on the base. `sfire` mb rows give hit time, target life tl/tm and armies inside 80 (ni);
   read target life lost per army-second in the same section. Direct raze targets the base. Check whether village defenders still intercept the approach.
 - [ ] Not built from the kill plan: a kill ETA from measured base damage, the switching rule's "kill close" test, and
@@ -144,8 +210,17 @@ Where death or survival cannot be established, report unknowns.
   and no return (ping-pong = repeated `go`); `rot` rows unchanged. Forced by `.\mod.cmd check-opzone` (scenario
   `opzone`, lever `opTest` in rules/optest.py applies TToxicVapors to an AI army's zone every 30 s, row `optest`);
   exit 0 = every cast `ok` 1 with an `opz` row. Unverified: the Ability id = sheet row index, null caster accepted.
-- [ ] Operation reactions (unbuilt): wait / jam / pivot when a
-  Cease Fire hits our siege target, retreat bias vs Sleeper Agent
+- [ ] Toxic Vapors (Harkonnen, `rules/opsbrain/vapors.py`, bought last in WANTS, needs ISpaceGuild 2, 500 Intel +
+  500 Solari): cast on our besieged village, or on a Military order's target zone 90-150 s before arrival, when life
+  removed from standing non-mech enemy armies >= `VAP_MIN_L` 60000 and >= `VAP_FRIEND_K` 3 x ours/allied/neutral
+  there (`VAP_*` guesses). Live: `opcast` MToxicVapors with `L`/`Lo`/`n`, then `opz` rows (enemy AIs leave by our own
+  opzone rule, so the effect may be a lifted siege rather than kills); `opfail` reasons; is it ever held (`ophold`).
+  casting.py is at 1299 of 1300 lines.
+- [ ] Cease Fire (Atreides, zone trait `TCeaseFire` 90 s): vanilla cancelled all 7 rival sieges it hit (5 logs) and
+  the planner re-targeted within 1 s. `rules/cfire.py` wraps the closure's can't-attack cancel (site 4) and keeps the
+  order when the block ends within `CF_WAIT_T` 40 s. Live: `cfire` choice wait/drop with `left`; a `wait` order
+  survives the block and its gauge keeps progress (assumed); if it ends `Fail` in Action, set `CF_WAIT_T` 0.
+- [ ] Operation reactions (unbuilt): retreat bias vs Sleeper Agent
   (OPS_SLEEPER_K 0.1), Probe Setup vs Fremen, a launch that waits for an op about to finish. Verify base-kill op
   timing and loadout purchase failures first.
 - [ ] Task board is observational. Earlier would-yield sieges often succeeded and both targets were

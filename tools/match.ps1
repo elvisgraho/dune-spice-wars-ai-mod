@@ -130,23 +130,28 @@ Press 'F10' 0x79 0x44
 $start = Get-Date
 Log "running $Minutes min"
 # the L macro's effect, read from the live game.log (testbed ai-log): the largest hegemony in the bthreat rows. The
-# expected jump comes from the installed scenario's L macro (every `resAll Hegemony N` raises every faction by N, so the
+# expected jump comes from the installed L macro (prefs.sav) (every `resAll Hegemony N` raises every faction by N, so the
 # maximum rises by at least the resAll sum), not from a fixed total.
 function LateGrant {
+  # the macros the game runs are in prefs.sav (mod.py wrote them from the scenario, speed placeholder included); read them
+  # with the mod's own save reader. PowerShell 5.1's ConvertFrom-Json cannot read scenario.json (keys 'M' and 'm' collide).
+  # (the code goes in on stdin: 5.1 drops double quotes from native arguments)
+  $py = @'
+import sys, re
+sys.path.insert(0, sys.argv[1])
+import hxser
+from pathlib import Path
+p = hxser.load_save(Path(sys.argv[2]).read_text(encoding='utf-8'))
+print(sum(float(m.group(1)) for c in p['shortcutCommands'][3] for m in [re.match(r'\s*resAll\s+Hegemony\s+(-?[0-9.]+)', c)] if m))
+'@
   try {
-    $st = Get-Content (Join-Path $PSScriptRoot '..\work\state.json') -Raw | ConvertFrom-Json
-    $sc = Get-Content (Join-Path $PSScriptRoot '..\testbed\scenario.json') -Raw | ConvertFrom-Json
-    if ($st.scenario) {
-      $o = Get-Content (Join-Path $PSScriptRoot "..\testbed\scenarios\$($st.scenario).json") -Raw | ConvertFrom-Json
-      if ($o.macros) { $sc.macros = $o.macros }
-    }
-    $sum = 0.0
-    foreach ($l in @($sc.macros.L)) { if ($l -match '^\s*resAll\s+Hegemony\s+(-?[0-9.]+)') { $sum += [double]$Matches[1] } }
-    return $sum
-  } catch { return 0.0 }
+    $out = $py | & python -I - $PSScriptRoot (Join-Path $GameDir 'prefs.sav') 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "python exit ${LASTEXITCODE}: $out" }
+    return [double]("$out".Trim())
+  } catch { Log "WARN: cannot read the L macro from prefs.sav: $_"; return 0.0 }
 }
 $lateGrant = LateGrant
-if ($LateMin -gt 0) { Log "late boost expected: max hegemony +$lateGrant (resAll Hegemony sum of the scenario's L macro)" }
+if ($LateMin -gt 0) { Log "late boost expected: max hegemony +$lateGrant (resAll Hegemony sum of prefs.sav's L macro)" }
 # largest hegemony in bthreat rows with gLo < g <= gHi; -1 = none
 function HegMax($gLo, $gHi) {
   $best = -1

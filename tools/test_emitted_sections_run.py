@@ -2,10 +2,13 @@
 opcode, or a runaway loop, and reaches its end. These tests assert no AI decision, radius or bar: the live matches
 judge those. Two state-integrity checks sit at the bottom (a refused claim marks nothing, a failed engine command
 records nothing). AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
+import json
 import unittest
+from pathlib import Path
 
 from campaign_probe import Obj, Probe
-from rules.thresholds import REGROUP
+from rules.bkstate import V_TGT
+from rules.thresholds import ACTION, REGROUP, T_STRUCT
 
 RESUPPLY, MILITARY = 4, 1
 
@@ -94,8 +97,28 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.handlers[ai] = lambda e: e.get('ai', True)
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=Obj(posx=0, posy=0),
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, bcpm={})
+                         mn=0.0, pp=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, bcpm={}, gph=1, gq=0.0)
         self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
+
+    def test_numbers_count_only_members_of_the_same_campaign_base(self):
+        """State integrity (docs/AI-POLICY.md "Campaign target"): a faction at level 2 against the same leader counts in P only
+        when it is bound to this base; one bound to another base or aimed at another leader does not."""
+        fac, ld, same, other, away = (Obj(kind='F'), Obj(kind='L'), Obj(kind='S'), Obj(kind='O'), Obj(kind='A'))
+        base, elsewhere = Obj(posx=0, posy=0), Obj(posx=999, posy=0)
+        self.p.wars = {frozenset({f, ld}) for f in (same, other, away)}
+        ai = next(i for i, n in self.p.names.items() if n.endswith('get_isAIPlayer'))
+        self.p.handlers[ai] = lambda e: e.get('ai', True)
+        armies = [Obj(posx=300, posy=0, power=p_, owner=o) for p_, o in ((100, fac), (70, same), (30, other), (20, away))]
+        p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
+                         st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
+                         mn=0.0, pp=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, bcpm={}, gph=1, gq=0.0)
+        m = lambda n: p.maps[p.map_ids[n]]
+        for f in (same, other, away):
+            m('bkv')[f] = 2
+        m('vtgt').update({same: ld, other: ld, away: Obj(kind='X')})
+        m('bcb').update({same: base, other: elsewhere, away: base})
+        self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
+        self.assertEqual(p.regs[p.frame['pp']], 170)  # fac 100 + the member bound to this base 70
 
     def test_member_state_row_runs(self):
         p = self.p.setup('_emit_member', fac=Obj(kind='Fremen'), ld=Obj(kind='Atreides'), be=Obj(life=1.0, posx=0, posy=0),
@@ -269,6 +292,254 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         self.reaches(p, 0, {'oz_go', 'oz_log', 'end'})  # the send itself needs the engine's path grid
 
+    # victory observation, decision, proposals (rules/bkill.py, rules/victory.py): they run, they choose nothing here
+    def _victory_world(self, section, level=None):
+        """Two living factions (us and a leader) in a State at t=100 and the maps the observation writes."""
+        p = self.p
+        frame = p.frames[section]
+        us = Obj(kind='Smugglers', mainBase=Obj(), h=18000.0, prod=100.0)
+        lead = Obj(kind='Atreides', mainBase=Obj(), h=24000.0, prod=200.0)
+        state = Obj(time=100.0, factions=Arr([us, lead]))
+        p.setup(section)
+        p.regs.update({0: Obj(controller=Obj(owner=us)), 1: 1.0})
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        by_name = {'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
+                   'ent.Faction.getResource': lambda f, i: f['h'],
+                   'ent.Faction.getCachedResNetProd': lambda f, i: f['prod'],
+                   'Game.isVictoryAvailable': lambda g, v: True}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        ids = p.map_ids
+        if level is not None:
+            p.maps[ids['bkv']][us] = level
+            p.maps[ids['bkl']][state] = lead
+        return p, us, lead, state, ids
+
+    def test_victory_observation_runs(self):
+        p, us, lead, state, ids = self._victory_world('build_bkill_tick')
+        self.reaches(p, 0, {'end'})
+        for name in ('bke', 'bkd', 'bkrt', 'bkdh'):
+            self.assertIn(lead, p.maps[ids[name]], name)  # every enabled route's finish and the real / padded ETA
+        self.assertEqual(p.maps[ids['bken']][state], 7)
+
+    def test_victory_decision_runs(self):
+        p, us, lead, state, ids = self._victory_world('build_victory_tick')
+        p.maps[ids['bkl']][state] = lead
+        for m, v in (('bke', 10.0), ('bkd', 9.0), ('bkrt', 'heg')):
+            p.maps[ids[m]][lead] = v
+        p.maps[ids['bke']][us], p.maps[ids['bkrt']][us] = 40.0, 'heg'
+        self.reaches(p, 0, {'end'})
+        self.assertIn(us, p.maps[ids['bkv']])  # the level is written here and only here
+        self.assertIn(us, p.maps[ids['vobj']])
+        self.assertTrue([r for r in p.logs if r.get('e') == 'vplan'])
+
+    def test_victory_decision_without_a_leader_runs(self):
+        p, us, lead, state, ids = self._victory_world('build_victory_tick')
+        self.reaches(p, 0, {'end'})
+        self.assertEqual(p.maps[ids['vobj']][us], 'none')
+        self.assertEqual(p.maps[ids['bkv']][us], 0)
+
+    def test_bkill_proposals_run(self):
+        p, us, lead, state, ids = self._victory_world('build_bkill_propose', level=1)
+        self.reaches(p, 0, {'end'})
+
+    # pair decisions (rules/pairs.py, rules/peace.py): they run and act on what the proposals and the stance say, once
+    # per pair; no assertion on a tuning number
+    EREASON = json.loads((Path(__file__).parent / 'ereason.json').read_text(encoding='utf-8'))
+
+    def _pair_world(self, section, **extra):
+        """Us and one other faction in a State at t=100 (both with a main base and a trade manager), the engine handlers
+        the pair sections call, and the maps they read."""
+        p = self.p
+        frame = p.frames[section]
+        us = Obj(kind='Smugglers', mainBase=Obj(), tradeManager=Obj(activeTrade=None),
+                  aiController=Obj(aiOrders=Obj(orders=[])))
+        them = Obj(kind='Atreides', mainBase=Obj())
+        state = Obj(time=100.0, factions=Arr([us, them]), diplomacy=Obj())
+        p.setup(section)
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        calls = {'war': [], 'send': [], 'wake': [], 'reset': []}
+        reason = {'check': 1}
+        by_name = {'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
+                   'ent.Faction.getResource': lambda f, i: 80.0,
+                   'logic.state.DiplomacyManager.checkDeclareWar': lambda dm, f, e: reason['check'],
+                   'logic.state.DiplomacyManager.declareWar': lambda dm, f, e: calls['war'].append((f, e)) or 1,
+                   'logic.TradeManager.checkStartTrade': lambda tm, o: reason['check'],
+                   'logic.TradeManager.startTrade': lambda tm, o: tm.update(activeTrade=Obj()),
+                   'logic.TradeManager.addTreaty': lambda tm, k, f: None,
+                   'logic.TradeManager.sendTrade': lambda tm, t, style: calls['send'].append(style) or 1,
+                   'logic.TradeManager.resetTrade': lambda tm, t: calls['reset'].append(t),
+                   '$HDiplomacy.getRemainingPeaceOfferingGracePeriod': lambda f, e: 2.0,
+                   '$HDiplomacy.getRemainingWarGracePeriod': lambda f, e: 1.0, **extra}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        # rules/dipobs.py points every direct call site of declareWar / sendTrade at an emitted wrapper (same
+        # signature): our sections call those, so the wrappers get the engine handlers
+        for kind, name in (('build_dip_war', 'logic.state.DiplomacyManager.declareWar'),
+                           ('build_dip_send', 'logic.TradeManager.sendTrade')):
+            p.handlers.update({f: by_name[name] for f in self._wrappers(p, kind)})
+        return p, frame, us, them, state, calls, reason
+
+    @staticmethod
+    def _wrappers(p, builder):
+        """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: confirm, then refuse)."""
+        return sorted(f for f, v in p.built.items() if v[0].endswith(builder))
+
+    def _decide(self, proposals, stance=0, at_war=False, check=1):
+        p, frame, us, them, state, calls, reason = self._pair_world('build_pair_decide')
+        reason['check'] = check
+        p.handlers[frame['fpow']] = lambda a, b: 100.0
+        p.handlers[frame['stance']] = lambda f, e: stance
+        p.handlers[frame['wake']] = lambda f, e, c, r: calls['wake'].append((c, r))
+        ids = p.map_ids
+        for kind in proposals:
+            p.maps[ids[f'pp{kind}']][us] = Obj({them: 99.0})
+        if at_war:
+            p.wars = {frozenset({us, them})}
+        p.regs.update({0: Obj(controller=Obj(owner=us)), 1: 1.0})
+        self.reaches(p, 0, {'end'})
+        return p, us, them, calls, [r for r in p.logs if r.get('e') == 'pdec']
+
+    def test_pair_decision_declares_one_war_and_reports_the_forgone(self):
+        p, us, them, calls, rows = self._decide([1, 3], stance=1)  # a border proposal and the plan's war on the leader
+        self.assertEqual(calls['war'], [(us, them)])
+        self.assertEqual([(r['act'], r['why'], r['lost']) for r in rows], [('war', 'bk', 1)])
+        self.assertNotIn(them, p.maps[p.map_ids['pp1']].get(us, {}))  # consumed
+        self.assertNotIn(them, p.maps[p.map_ids['pp3']].get(us, {}))
+
+    def test_pair_decision_never_declares_on_a_partner(self):
+        p, us, them, calls, rows = self._decide([1, 2], stance=2)
+        self.assertEqual(calls['war'], [])
+
+    def test_pair_decision_waits_out_a_known_refusal(self):
+        grace = self.EREASON.index('PeaceGracePeriod')
+        p, us, them, calls, rows = self._decide([1], check=grace)
+        self.assertEqual(calls['war'], [])
+        self.assertEqual(calls['wake'], [(0, grace)])  # recorded, not retried
+        self.assertEqual([(r['act'], r['r']) for r in rows], [('blocked', grace)])
+
+    def test_pair_decision_offers_the_coalition_pact_once(self):
+        p, us, them, calls, rows = self._decide([4], stance=2, at_war=True)
+        self.assertEqual(len(calls['send']), 1)
+        self.assertEqual(calls['send'][0][0], 0)  # ProposeStyle Normal
+        ids = p.map_ids
+        self.assertEqual(p.maps[ids['pto']][us][them], 100.0)
+        self.assertEqual(p.maps[ids['pw1']][us][them], 100.0 + 120)  # the answer's window, not a retry
+        self.assertEqual([(r['act'], r['why']) for r in rows], [('truce', 'coalition')])
+
+    def test_pair_decision_never_offers_peace_to_the_leader(self):
+        p, us, them, calls, rows = self._decide([4, 5], stance=1, at_war=True)
+        self.assertEqual(calls['send'], [])
+
+    def test_pair_wake_records_what_the_refusal_needs(self):
+        for reason, wake, funds in (('PeaceGracePeriod', 100.0 + 2 * 30 + 1, None), ('WarGracePeriod', 100.0 + 30 + 1, None),
+                                    ('MissingResources', 100.0, 90.0), ('UnitsInEnemyTerritory', 160.0, None)):
+            p, frame, us, them, state, calls, _ = self._pair_world('build_pair_wake')
+            p.regs.update({0: us, 1: them, 2: 0, 3: self.EREASON.index(reason)})
+            self.reaches(p, 0, {'end'})
+            ids = p.map_ids
+            self.assertEqual(p.maps[ids['pw0']][us][them], wake, reason)
+            self.assertEqual(p.maps[ids['pf0']].get(us, {}).get(them), funds, reason)
+
+    def test_pair_stance_reads_the_plan_and_the_held_siege(self):
+        p, frame, us, them, state, calls, _ = self._pair_world('build_pair_stance')
+        p.handlers[frame['defend']] = lambda f: None
+        ids = p.map_ids
+        lead, mate = them, Obj(kind='Fremen')
+        p.maps[ids['bkv']].update({us: 1, mate: 1})
+        p.maps[ids[V_TGT]][us] = lead  # the leader our own response names (map vtgt), not a State-wide reading
+        village = Obj(owner=mate)
+        us['aiController']['aiOrders']['orders'] = [Obj({'type': 1, 'targetType': T_STRUCT, 'phase': ACTION, 'target': village})]
+        for other, want in ((lead, 1), (mate, 2)):
+            p.setup('build_pair_stance')
+            p.regs.update({0: us, 1: other})
+            self.reaches(p, 0, {'end'})
+            self.assertEqual(p.regs[p.frame['res']], want)
+        self.assertIs(p.maps[ids['psh']][us][mate], village)  # the siege we hold on the member
+        self.assertNotIn(lead, p.maps[ids['psh']][us])
+
+    def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False):
+        """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
+        whether it goes on to vanilla (tid)."""
+        p, frame, us, them, state, calls, _ = self._pair_world('build_peace_gate')
+        answers = []
+        confirm, refuse = self._wrappers(p, 'build_dip_answer')  # dipobs wrappers of confirmTrade / refuseTrade
+        p.handlers.update({frame['stance']: lambda f, e: stance, frame['tid']: lambda *a: answers.append('vanilla'),
+                           confirm: lambda tm, o: answers.append('confirm'),
+                           refuse: lambda tm, o: answers.append('refuse')})
+        names = {'$Type.enumParameters': lambda e: e, 'hl.types.ArrayDyn.get_length': len,
+                 'hl.types.ArrayDyn.getDyn': lambda a, i: a[i], 'hl.BaseType.check': lambda c, o: True,
+                 '$Std.string': lambda x: x['text'] if isinstance(x, dict) and 'text' in x else str(x)}
+        p.handlers.update({fid: names[n] for fid, n in p.names.items() if n in names})
+        side = lambda f: Obj(object=f, list=Obj(length=resources), agents=Obj(length=0),
+                             treaties=Obj(length=1, text=treaties))
+        alert = Obj(fkind=[Obj(sendRes=side(them), receiveRes=side(us))])
+        p.wars = {frozenset({us, them})}
+        if hold:
+            p.maps[p.map_ids['psh']][us] = Obj({them: Obj(owner=them)})
+        p.regs.update({0: Obj(owner=us), 1: alert})
+        self.reaches(p, 0, {'ret'})
+        return answers
+
+    def test_peace_gate_accepts_only_the_exact_coalition_pact(self):
+        self.assertEqual(self._gate(2), ['confirm'])
+        self.assertEqual(self._gate(2, treaties='[ImproveRelations,Research]'), ['vanilla'])  # a third-party bundle
+        self.assertEqual(self._gate(2, resources=1), ['vanilla'])  # a demand bundled with the truce
+        self.assertEqual(self._gate(2, resources=1, hold=True), ['refuse'])  # siege protection still applies
+        self.assertEqual(self._gate(1), ['refuse'])  # the leader
+        self.assertEqual(self._gate(0), ['vanilla'])
+
+    def test_choam_market_pass_runs(self):
+        """rules/choam.py: an open market is read for every living faction, the finish map is published, a first sight
+        logs a seed row and a later change of shares logs a buy row. No assertion on a number."""
+        p = self.p
+        frame = p.frames['build_choam_tick']
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=300.0, sol=900.0, net=40.0)
+        rival = Obj(kind='Harkonnen', mainBase=Obj(), shares=120.0, sol=50.0, net=-5.0)
+        state = Obj(time=100.0, factions=Arr([us, rival]),
+                    choamMarket=Obj(totalShares=1000, openShares=100, minorHousesShares=500))
+        by_name = {'logic.state.ChoamMarket.isMarketOpen': lambda m: True,
+                   'logic.state.ChoamMarket.getHolder': lambda m, f: f,
+                   'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: f['shares'] / 1000,
+                   'logic.state.ChoamMarket.getShareBuyPrice': lambda m, f: 40.0,
+                   'logic.state.ChoamMarket.getShareSellPrice': lambda m, f: 25.0,
+                   'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 3.0,
+                   'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+                   'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
+                   'ent.Faction.getCachedResNetProd': lambda f, i: f['net']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        for t in (100.0, 110.0):
+            if t > 100.0:
+                state['time'], rival['shares'] = t, 140.0
+            p.setup('build_choam_tick')
+            p.regs.update({0: Obj(), 1: 1.0})
+            self.reaches(p, 0, {'end'})
+        fin, lim = p.maps[p.map_ids['chfin']], p.maps[p.map_ids['chlim']]
+        self.assertIn(us, fin)
+        self.assertIn(rival, lim)
+        rows = [r for r in p.logs if r.get('e') == 'choam']
+        self.assertEqual([r['why'] for r in rows], ['seed', 'seed', 'buy'])
+
+    def test_cfire_cancel_wrapper_runs(self):
+        p = self.p
+        frame = p.frames['build_cfire']
+        fac = Obj(kind='Atreides')
+        village = Obj(owner=Obj(kind='Harkonnen'))
+        zone = Obj(traits=Obj({'TCeaseFire': 1, 'applications': Obj(array=Arr([Obj(id='TCeaseFire', style=(2, 90.0))]))}))
+        village['zone'] = zone
+        for end, cancelled in ((120.0, False), (190.0, True)):  # left 20 s: waits; left 90 s: vanilla's cancel
+            called = []
+            by_name = {'logic.ai.AIOrder.get_faction': lambda o: fac, 'ent.Entity.canBeAttacked': lambda e, f: False,
+                       'logic.state.State.areAtPeace': lambda *a: False,
+                       'logic.TraitsManager.getAppEndTime': lambda tm, app, end=end: end}
+            p.setup('build_cfire')
+            p.regs.update({0: Obj({'siegeAction': 'Annex', 'target': village, 'phase': 5, '__uid': 7}), 1: 2})
+            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+            p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+            p.handlers[frame['fid']] = lambda *a: called.append(a)
+            self.reaches(p, 0, {'ret'})
+            self.assertEqual(bool(called), cancelled)
+
     def test_ops_breach_block_runs(self):
         p = self.p
         fac, leader, blbe = Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(posx=0, posy=0)
@@ -276,10 +547,162 @@ class EmittedSectionsRun(unittest.TestCase):
         army = Obj(owner=fac, posx=100, posy=0, isMilitia=False)
         m = lambda n: p.maps[p.map_ids[n]]
         m('bcp')[blbe], m('bcseen')[blbe], m('bkv')[fac], m('bcgt')[fac], m('bcdpa')[army] = 2, 395.0, 1, 300.0, 305.0
+        m('vtgt')[fac] = leader  # the faction's own campaign target (rules/victory.py), the one `_bk_target` reads
         p.setup('build_ops', lst=[Obj(id='MDefenseSabotage', hasBeenUsed=False)], t=400.0, fac=fac, bkl=leader,
                 blbe=blbe, blb=blbe, bct=0.0, state=Obj(time=400.0, armies=[army]))
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
         self.reaches(p, 'bk_ph', {'bk_end'}, before_op='MakeEnum')
+
+    # diplomacy observer (rules/dipobs.py): every wrapper reaches its end, calls the original once with its own
+    # arguments and logs one row; no assertion on what a decision should be
+    def _dip_fixture(self, section, orig_result):
+        p = self.p
+        frame = p.frames[section]
+        by_name = {'ent.Faction.getSelfDiplomaticStatus': lambda f1, f2, ref: 'War' if frozenset({f1, f2}) in p.wars else 'Peace',
+                   'logic.TradeManager.getProposeCost': lambda tm, t, style: [],
+                   'logic.state.DiplomacyManager.hasTreatyWith': lambda *a: False,
+                   '$HTrade.getTradeDuration': lambda t: 1.0, '_Time.$Time_Impl_.fromDays': lambda d: d * 50}
+        p.setup(section)
+        p.logs = []  # one fixture per wrapper: the rows of an earlier one are not this one's
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.handlers[frame['helpers']['str']] = lambda x: None if x is None else str(x)
+        called = []
+        p.handlers[frame['tid']] = lambda *a: called.append(a) or orig_result
+        return p, called
+
+    def _trade(self, sender, receiver, time=40.0):
+        side = lambda f: Obj(object=f, list=[{'res': 'Solari', 'qty': 10}], agents=Obj(length=0), treaties=Obj(length=1))
+        return Obj(sendRes=side(sender), receiveRes=side(receiver), time=time, style=0)
+
+    def test_dip_send_wrapper_runs(self):
+        us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
+        p, called = self._dip_fixture('build_dip_send', 1)
+        trade = self._trade(us, them)
+        p.regs.update({0: Obj(), 1: trade, 2: 0})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(called, [(p.regs[0], trade, 0)])
+        self.assertEqual([r['e'] for r in p.logs], ['dsend'])
+
+    def test_dip_answer_wrappers_run(self):
+        for section in ('build_dip_answer',):
+            us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
+            p, called = self._dip_fixture(section, 1)
+            trade = self._trade(them, us, time=40.0)
+            p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: them})
+            self.reaches(p, 0, {'ret'})
+            self.assertEqual(len(called), 1)
+            self.assertEqual([r['e'] for r in p.logs], ['dans'])
+            self.assertTrue(p.logs[0]['exp'])  # waited 60 s of a 50 s duration
+
+    def test_dip_war_wrapper_runs(self):
+        us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
+        p, called = self._dip_fixture('build_dip_war', 1)
+        p.regs.update({0: Obj(), 1: us, 2: them})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 1)
+        self.assertEqual([r['e'] for r in p.logs], ['dwar'])
+
+    def test_dip_treaty_wrappers_run(self):
+        us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
+        p, called = self._dip_fixture('build_dip_treaty', None)
+        p.regs.update({0: Obj(), 1: 'ImproveRelations', 2: us, 3: them})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual([r['e'] for r in p.logs], ['dtrt'])
+        p, called = self._dip_fixture('build_dip_end', None)
+        p.regs.update({0: Obj(), 1: Obj(kind='ImproveRelations', faction1=us, faction2=them, startTime=40.0), 2: None, 3: None})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual([r['e'] for r in p.logs], ['dtend'])
+
+    # council observer (rules/council.py): the estimate pass publishes its maps and logs a seed row, then a change row;
+    # the closeVotes wrapper calls the original once and logs its rows. No assertion on what a council should decide.
+    def test_council_estimate_pass_runs(self):
+        p = self.p
+        frame = p.frames['build_council_tick']
+        us = Obj(kind='Atreides', mainBase=Obj())
+        rival = Obj(kind='Harkonnen', mainBase=Obj(), eligible=True)
+        state = Obj(time=100.0, factions=Arr([us, rival]), resolutions=Obj(),
+                    landsraad=Obj(data=Obj(choosenCharter=None)))
+        by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor', 'Game.get_gameType': lambda g: 'Default',
+                   'logic.state.ResolutionManager.getAvailableCharters': lambda rm: Arr([Obj(id='DuneGovernor')]),
+                   'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: us,
+                   'logic.state.ResolutionManager.getGovernorRemainingTime': lambda rm: 600.0,
+                   'logic.state.ResolutionManager.isEligible': lambda rm, f, row: f['eligible'] if 'eligible' in f else False,
+                   'logic.state.LandsraadManager.isInCouncil': lambda lm: False,
+                   'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0,
+                   'logic.state.LandsraadManager.getCharterPriority': lambda lm, k: 20,
+                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        for t in (100.0, 130.0):
+            if t > 100.0:
+                state['time'], rival['eligible'] = t, False
+            p.setup('build_council_tick')
+            p.regs.update({0: Obj(), 1: 1.0})
+            self.reaches(p, 0, {'end'})
+        fin, lim = p.maps[p.map_ids['cnfin']], p.maps[p.map_ids['cnlim']]
+        self.assertIn(us, fin)
+        self.assertNotIn(rival, fin)
+        self.assertEqual(lim[us], 'hold')
+        self.assertEqual(lim[rival], 'inel')
+        rows = [r for r in p.logs if r.get('e') == 'cnest']
+        self.assertEqual([r['why'] for r in rows], ['seed', 'seed', 'chg'])
+
+    def test_council_close_wrapper_runs(self):
+        p = self.p
+        frame = p.frames['build_council_close']
+        us, rival = Obj(kind='Atreides', mainBase=Obj(), votes=30), Obj(kind='Harkonnen', mainBase=Obj(), votes=0)
+        state = Obj(time=100.0, factions=Arr([us, rival]), resolutions=Obj())
+        res = Obj(kind='DuneGovernor', compiledVotes=Obj(array=Arr([Obj(choice=(0, us), n=200), Obj(choice=(1, False), n=80)])))
+        by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor',
+                   'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: us,
+                   'logic.state.ResolutionManager.getGovernorRemainingTime': lambda rm: 450.0,
+                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 2,
+                   'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: 150,
+                   'logic.state.LandsraadManager.getFactionTotalPlacedVotes': lambda lm, f: 120,
+                   'logic.state.LandsraadManager.getFactionPlacedInfluence': lambda lm, f, t: 70,
+                   'logic.state.LandsraadManager.hasCommited': lambda lm, f: True,
+                   'logic.state.LandsraadManager.getLastCouncilResolutions': lambda lm: Arr([res]),
+                   'logic.state.CouncilResolution.getPlayerVotes': lambda r, f: f['votes'],
+                   'logic.state.CouncilResolution.getFreeVotes': lambda r, f: 10,
+                   '$HResolutions.getVoteTotal': lambda e: e['n'],
+                   '$HResolutions.isResolutionWinner': lambda r, f: True,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+                   'ent.Faction.getResource': lambda f, i: 100.0,
+                   'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.hasAccessToLandsraad': lambda f: True}
+        p.setup('build_council_close')
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        called = []
+        p.handlers[frame['tid']] = lambda *a: called.append(a)
+        p.regs.update({0: Obj()})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 1)
+        kinds = [r['e'] for r in p.logs]
+        self.assertEqual(kinds.count('cnf'), 2)
+        self.assertEqual(kinds.count('cnr'), 1)
+        self.assertEqual(kinds.count('cnv'), 1)
+
+    def _vapors_run(self, own_army):
+        """Toxic Vapors value / cost decision (rules/opsbrain/vapors.py `_vapors`) on a zone with one standing enemy army
+        (and optionally one of ours): which label the zone try reaches, the cast's first op (`MakeEnum`) or its skip."""
+        p = self.p
+        fac, enemy, zone = Obj(kind='Harkonnen'), Obj(kind='Fremen'), Obj()
+        p.wars = {frozenset({fac, enemy})}
+        armies = [Obj(owner=enemy, zone=zone, isMilitia=False)]
+        if own_army:
+            armies.append(Obj(owner=fac, zone=zone, isMilitia=False))
+        p.setup('_vapors', fac=fac, z=zone, sarr=armies, state=Obj(armies=armies), mvp=Obj(id='MToxicVapors'))
+        p.handlers = {fid: (lambda z, f: True) for fid, n in p.names.items() if n == 'ent.Zone.isDiscovered'}
+        return p.run('tvbev', {'tvbx'}, before_op='MakeEnum')
+
+    def test_vapors_cast_on_a_standing_enemy_army(self):
+        self.assertEqual(self._vapors_run(False), 'MakeEnum')
+
+    def test_vapors_skip_when_our_army_stands_in_the_zone_too(self):
+        self.assertEqual(self._vapors_run(True), 'tvbx')
 
     # state integrity
     def test_a_refused_muster_claim_marks_nothing(self):
@@ -307,6 +730,57 @@ class EmittedSectionsRun(unittest.TestCase):
                              if fb.ops[i].op == 'JNull' and fb.ops[i].df['reg'].value == res)
                 self.reaches(p, start, {'nohv'})
                 self.assertEqual((a in fled, a in pending), (recorded, recorded))
+
+    # research requests (rules/research.py `build_research_steer`): plumbing only, no pick is judged
+    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None):
+        """One run of the rsteer wrapper after vanilla's score call, for Fremen at plan `level` against a leader with a
+        real finish in 40 days. Returns (probe, faction, score map)."""
+        fac, ld, st = fac or Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(time=now)
+        scores = Obj({'SurvivalTraining': 0.0, 'CalltoArms': 0.0, 'GroundCommand': 0.0, 'SupportStructures': 0.0}) \
+            if scores is None else scores
+        p = (p or self.p).setup('build_research_steer')
+        ids = {}
+        for i, n in p.names.items():
+            ids.setdefault(n, i)
+        p.handlers = {
+            p.frame['hs'].findex.value: lambda *a: scores,
+            ids['haxe.ds.StringMap.get']: lambda m, k: m.get(k),
+            ids['haxe.ds.StringMap.set']: lambda m, k, v: m.__setitem__(k, v),
+            ids['ent.Faction.get_developments']: lambda f: Obj(),
+            ids['logic.faction.Developments.getDevelopmentDuration']: lambda d, k: 8.0,
+            ids['logic.faction.Developments.getDevProgress']: lambda d, k: 0.0,
+        }
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=st))
+        p.maps[p.map_ids['bkv']] = {fac: level}
+        p.maps[p.map_ids[V_TGT]] = {fac: ld}   # the faction's own campaign target (common._bk_target reads `vtgt`)
+        p.maps[p.map_ids['vtgt']] = {fac: ld}  # `_bk_target` reads the faction's own target
+        p.maps[p.map_ids['bkd']] = {ld: 40.0}
+        p.regs.update({0: [], 1: fac, 2: None, 3: None})
+        self.assertEqual(p.run(0, {'end'}), 'end')
+        return p, fac, scores
+
+    def test_research_request_is_posted_and_withdrawn_with_the_campaign_level(self):
+        p, fac, _ = self._rsteer(2)
+        posted = p.maps[p.map_ids['rrt_campaign']]
+        self.assertEqual(posted[fac], 100.0)
+        self.assertIn(fac, p.maps[p.map_ids['rrk_campaign']])
+        self.assertIn(fac, p.maps[p.map_ids['rrd_campaign']])
+        self._rsteer(0, p=p, fac=fac)
+        self.assertNotIn(fac, p.maps[p.map_ids['rrt_campaign']])
+
+    def test_research_pick_logs_one_row_per_change(self):
+        p, fac, _ = self._rsteer(2)
+        rows = [r for r in p.logs if r.get('e') == 'rsteer']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['f'], 'Fremen')
+        before = len(p.logs)
+        self._rsteer(2, now=110.0, p=p, fac=fac)
+        self.assertEqual(len(p.logs), before)   # the same pick and why: no second row
+
+    def test_research_steer_leaves_a_faction_without_a_source_alone(self):
+        scores = Obj({'AtreidesOfficers': 0.0})
+        p, fac, scores = self._rsteer(2, fac=Obj(kind='Atreides'), scores=scores)
+        self.assertEqual(dict(scores), {'AtreidesOfficers': 0.0})
 
 
 if __name__ == '__main__':

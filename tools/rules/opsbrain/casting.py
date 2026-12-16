@@ -7,7 +7,8 @@ from rules import bkstate as bks
 from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403
 from rules.opsbrain.kinds import KNOWN_KINDS
-from rules.opsbrain.slots import _bk_drop_slot, _cell_drop, _cell_slot
+from rules.opsbrain.slots import _slot_arbiter
+from rules.opsbrain.vapors import _vapors
 from rules.tasks import _release_owner
 
 RULE_LOG_GROUP = 'opsbrain'  # stable dact source; independent of this module's physical filename
@@ -30,7 +31,7 @@ OPS_ABILITY = {
     'MCeaseFire': 'CeaseFire', 'MCombatDrugs': 'CombatDrugs', 'MSleeperAgents': 'SleeperAgent',
     'MCommunicationJamming': 'CommunicationJamming', 'MPoisonReserves': 'PoisonReserves',
     'MSmugglingOperation': 'ExtractionNetwork', 'MSandCloak': 'SandCloak', 'MAwakePeople': 'CrowdManipulation',
-    'MDefenseSabotage': 'DefenseSabotage', 'MAdministrativeBurden': 'AdministrativeBurden',
+    'MDefenseSabotage': 'DefenseSabotage', 'MAdministrativeBurden': 'AdministrativeBurden', 'MToxicVapors': 'ToxicVapors',
 }
 
 
@@ -307,18 +308,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JNull', reg=lst0, offset='end')
     lst = b.call('hl.types.ArrayObj.copy', lst0)
 
-    # Cell Search slot: an assassination detected against us, no Cell Search started / held, slots full -> cancel
-    # the held op ranked lowest of our wants (vanilla's checkMissions then buys Cell Search)
-    gc = fb.try_()
-    _cell_slot(fb, b, cx, helpers, fac, mm, lst)
-    fb.end_try(gc)
-    gbd = fb.try_()
-    _bk_drop_slot(fb, b, cx, helpers, fac, mm, lst)  # a Supply Drop slot for a base-kill member
-    fb.end_try(gbd)
-    # ... and once no assassination is detected, a held unused Cell Search is cancelled (user: it frees the slot)
-    gd = fb.try_()
-    _cell_drop(fb, b, cx, helpers, fac, mm, lst)
-    fb.end_try(gd)
+    # every request for a free operation slot (assassination response, campaign Supply Drop, release): rules/opsbrain/slots.py
+    _slot_arbiter(fb, b, cx, helpers, fac, mm, lst)
 
     # `ophold` every OPH_T per faction: held / started ops, Intel, agents
     gh = fb.try_()
@@ -1287,6 +1278,10 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('Bool', dst=casted, value=True)
     fb.label('s_end')
     fb.end_try(g)
+    fb.op('JTrue', cond=casted, offset='end')
+
+    # ---- 6 Toxic Vapors (Harkonnen): enemy armies pinned in a zone for its 90 s (rules/opsbrain/vapors.py)
+    _vapors(fb, b, cx, o_, lst, fac, t, state, pw, orders, casted, ATTR_OPBLOCK)
 
     fb.label('end')
     fb.end_try(guard)

@@ -5,7 +5,20 @@ Influence the stock, the net rate per game day and the cover in game days (stock
 EF_COVER_MAX otherwise). Also where Harkonnen's Oppression stands: `nv` villages, `vo` under the +100% effect
 (TOppression), `ve` carrying the aftermath (TOppression_Ended: -20% local production, a daily rebellion chance), so a
 match shows how much of the faction sits in burst or aftermath next to its Solari / Manpower rate (the other factions
-log 0). Expansion and operation costs are not forecast here (the Annex reserve is the `ares` row)."""
+log 0).
+
+Solari expenses (audit 2026-12-16, docs/REVERSING.md "Solari spenders"). The net rate already holds upkeep (it is the
+game's cached production minus consumption). The one-off spends are of two kinds. PLANNED: the vanilla AI reserves
+what it intends to pay (buildings, units, abilities such as DeployMainBase, orders: `AIController.reserveResources`),
+and `ResourceManager.getReservedResources("Solari", -1)` reads their sum (a reservation with a timer counts in
+proportion to its age). That is `sres`; `sfr` = stock - sres is the Solari the AI has not spoken for (negative:
+overcommitted) and `dsolf` the cover of `sfr` at the net rate. `sres` is 0 for a human. UNPLANNED, so no forecast
+exists: CHOAM share buys (`AIController.checkCHOAMShares` pays 20 x quote whenever its goals show a surplus; the
+`choam` row reports the quote), gear changes (500 each, rules/doctrine.py), operation casts (200 / 500 each, rules/opsbrain),
+Cell Search / Assassination purchases (rules/opsbrain/buying.py only drops other candidates: nothing is reserved),
+trades and treaty gifts (500 / 100), nukes (5000) and sietch restores: each is decided from the stock at the moment
+it is paid, with no commitment earlier to read. Expansion and Annex costs are Authority / Influence (the Annex
+reserve is the `ares` row), not Solari."""
 from rules.common import *  # noqa: F401,F403
 
 EF_T = 30            # s: row pace per faction
@@ -24,6 +37,19 @@ def _cover(fb, b, cx, stock, net, dst):
     fb.op('JSLte', a=dst, b=b.const('f64', EF_COVER_MAX), offset=u)
     fb.op('Mov', dst=dst, src=b.const('f64', EF_COVER_MAX))
     fb.label(u)
+
+
+def _reserved(fb, b, cx, fac, dst):
+    """f64 register `dst` = the Solari the vanilla AI of faction `fac` has reserved (0 for a human or no reservation)."""
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    skip = _uid('efr')
+    ctl = b.field(fac, 'aiController')
+    fb.op('JNull', reg=ctl, offset=skip)
+    rm = b.field(ctl, 'resourceManager')
+    fb.op('JNull', reg=rm, offset=skip)
+    fb.op('Mov', dst=dst, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, fb.string('Solari'),
+                                     b.const('i32', -1)))
+    fb.label(skip)
 
 
 def _oppression(fb, b, cx, fac, nv, vo, ve):
@@ -61,6 +87,7 @@ def econ_row(fb, b, cx, helpers, fac):
     cpf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=cpf, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', 13)))
     kv = [('f', fb.get(fac, 'kind')), ('cpf', cpf)]
+    sol_stock = sol_net = None
     for key, ri in EF_RES:
         stock, net, cov = (fb.reg(cx.t('f64')) for _ in range(3))
         fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', ri)))
@@ -68,6 +95,13 @@ def econ_row(fb, b, cx, helpers, fac):
         kv += [(key, stock), (key + 'n', net)]
         _cover(fb, b, cx, stock, net, cov)
         kv.append(('d' + key, cov))
+        if ri == RES_SOLARI:
+            sol_stock, sol_net = stock, net
+    sres, sfr, dsf = (fb.reg(cx.t('f64')) for _ in range(3))
+    _reserved(fb, b, cx, fac, sres)
+    fb.op('Sub', dst=sfr, a=sol_stock, b=sres)
+    _cover(fb, b, cx, sfr, sol_net, dsf)
+    kv += [('sres', sres), ('sfr', sfr), ('dsolf', dsf)]
     nv, vo, ve = (fb.reg(cx.t('i32')) for _ in range(3))
     _oppression(fb, b, cx, fac, nv, vo, ve)
     kv += [('nv', nv), ('vo', vo), ('ve', ve)]

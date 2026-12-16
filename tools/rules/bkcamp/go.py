@@ -190,6 +190,7 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st):
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, fx), offset='ks_f')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fx, ld), offset='ks_f')
     fb.label('ks_fm')
+    bks.same_base(fb, b, cx, fb.dyn(fx), be, 'ks_f')  # a staging point of another base's campaign is no ring constraint
     fsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(fx))
     fb.op('JNull', reg=fsv, offset='ks_f')
     fss = b.cast(fsv, 'ent.Structure')
@@ -673,6 +674,7 @@ def _emit_go(c):
     fb.op('JSGte', a=rk2, b=b.field(rfs2, 'length'), offset='rsd')
     rfx2 = b.call('hl.types.ArrayObj.getDyn', rfs2, rk2)
     fb.op('Incr', dst=rk2)
+    bks.same_base(fb, b, cx, rfx2, be, 'rsl')  # only the members of this base's campaign are on its ring
     rpt2 = b.call('haxe.ds.ObjectMap.get', bcgpt, rfx2)
     fb.op('JNull', reg=rpt2, offset='rsl')
     fb.op('SafeCast', dst=rq2, src=rpt2)

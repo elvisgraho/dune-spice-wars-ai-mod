@@ -17,34 +17,20 @@ annexable by us after. aimod_dmzv(fac, v) = v is such a village. Readers:
 - strat (press): they rank first (distance x DMZ_PREF); pillage mode becomes a raid Liberate.
 
 Peace / truce with E (not allied): two border villages are tolerable (user). E holding >= DMZ_PEACE 3, or 2 while
-capturing a third (an at-war-less siege by E on a neutral village in a region next to ours), breaks the truce:
-DiplomacyManager.declareWar(us, E) (vanilla's own declaration: Influence cost, refused in the peace-offer grace
-period, with our units in E's land, ...; no treason), then the contest hunt and the press act as at war. Not while we
-defend (aimod_defend), not against a stronger side (our army power >= DMZ_B x E's; Fremen DMZ_B_FREMEN: no Standing
-to lose, treason is nearly free for them, so they also accept a slightly stronger E), at most once per DMZ_COOL s
-per pair. Logs `dmz` act=war (r = EReason index, 1 Success) and act=on (DMZ active, once per DMZ_LOG s per pair).
+capturing a third (an at-war-less siege by E on a neutral village in a region next to ours), PROPOSES breaking the truce
+(rules/pairs.py PK_DMZ; not while we defend (aimod_defend), not against a base-kill partner, not against a stronger side:
+our army power >= DMZ_B x E's; Fremen DMZ_B_FREMEN: no Standing to lose, treason is nearly free for them, so they also
+accept a slightly stronger E). This pass only observes and proposes: `aimod_pdec` makes the declaration (vanilla's own
+declareWar: Influence cost, refused in the peace-offer grace period, with our units in E's land, ...; no treason) after
+checkDeclareWar, its wake records and every other proposal for the pair, and logs `pdec`. Then the contest hunt and the
+press act as at war. Observation per pair (maps `dmzn` border villages, `dmzc` neutral ones E is capturing, `dmze`
+enclave villages, `dmzo` read at) is what the decision row reads. Logs `dmz` act=on (DMZ active, once per DMZ_LOG s
+per pair).
 Enclave (aimod_encl, user): E's village (not E's home) whose region borders >= ENCL_N of ours: a DMZ village at war
 whatever E's border count, pressable against a stronger E (strat), and one breaks a truce like DMZ_PEACE.
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-
-
-def _pair_map(fb, b, cx, name, fac):
-    """ObjectMap key -> value for faction `fac` under global map `name` (created when missing)."""
-    outer = _global_map(fb, b, cx, name)
-    got = b.call('haxe.ds.ObjectMap.get', outer, fb.dyn(fac))
-    inner = fb.reg(cx.t('haxe.ds.ObjectMap'))
-    have, done = _uid('pmh'), _uid('pmd')
-    fb.op('JNotNull', reg=got, offset=have)
-    fb.op('New', dst=inner)
-    v = fb.reg(cx.t('void'))
-    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=inner)
-    b.call('haxe.ds.ObjectMap.set', outer, fb.dyn(fac), fb.dyn(inner))
-    fb.op('JAlways', offset=done)
-    fb.label(have)
-    fb.op('Mov', dst=inner, src=b.cast(got, 'haxe.ds.ObjectMap'))
-    fb.label(done)
-    return inner
+from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD  # noqa: F401  (strat reads _pair_map from here)
 
 
 def _borders(fb, b, cx, z, fac, yes):
@@ -248,7 +234,7 @@ def build_dmz(cx, helpers, fpow, defend):
     fb.op('Mov', dst=t, src=b.field(state, 'time'))
     _tick(fb, b, cx, t, DMZ_T, 'end')
     cache = _pair_map(fb, b, cx, 'dmz', fac)
-    cool = _pair_map(fb, b, cx, 'dmzt', fac)
+    obs_n, obs_c, obs_e, obs_t = (_pair_map(fb, b, cx, nm, fac) for nm in ('dmzn', 'dmzc', 'dmze', 'dmzo'))
     logm = _pair_map(fb, b, cx, 'dmzl', fac)
     facs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset='end')
@@ -326,9 +312,16 @@ def build_dmz(cx, helpers, fpow, defend):
     fb.op('JAlways', offset='z')
     fb.label('zdone')
     b.call('haxe.ds.ObjectMap.set', cache, fb.dyn(e), fb.dyn(nz))
+    # the observation record of the pair (read by the pair decision's row, rules/pairs.py): E's border villages, the
+    # neutral ones it is capturing, its enclave villages, when this was read
+    b.call('haxe.ds.ObjectMap.set', obs_n, fb.dyn(e), fb.dyn(n))
+    b.call('haxe.ds.ObjectMap.set', obs_c, fb.dyn(e), fb.dyn(cap))
+    b.call('haxe.ds.ObjectMap.set', obs_e, fb.dyn(e), fb.dyn(enc))
+    b.call('haxe.ds.ObjectMap.set', obs_t, fb.dyn(e), fb.dyn(t))
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, fac, e), offset='war')
-    # peace / truce: two border villages are tolerable; a third (held or being captured) breaks it
-    # (an ally: declareWar refuses with IsAlly; DMZ_COOL keeps that to one try per pair)
+    # peace / truce: two border villages are tolerable; a third (held or being captured) breaks it. Only a PROPOSAL
+    # (rules/pairs.py PK_DMZ): the pair decision checks the engine's legality, the wake records and every other
+    # proposal for the pair, and declares (an ally: declareWar refuses with IsAlly, which it then waits out)
     fb.op('JSGte', a=n, b=b.const('i32', DMZ_PEACE), offset='trig')
     fb.op('JSGt', a=enc, b=b.const('i32', 0), offset='trig')  # an enclave of E between our regions (user)
     fb.op('JSLt', a=n, b=b.const('i32', DMZ_PEACE - 1), offset='f')
@@ -347,33 +340,7 @@ def build_dmz(cx, helpers, fpow, defend):
     fb.label('bq')
     fb.op('Mul', dst=q, a=q, b=ep)
     fb.op('JSLt', a=mp, b=q, offset='f')
-    # only when the engine would accept it (checkDeclareWar = the declareWar predicate without the cost: peace
-    # grace, tribute, resources, units in E's land, shuttle): a refused ask is skipped, no cooldown spent, retried
-    # next tick until it can succeed
-    dmc = b.field(state, 'diplomacy')
-    fb.op('JNull', reg=dmc, offset='f')
-    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dmc, fac, e)
-    cki = fb.reg(cx.t('i32'))
-    fb.op('JNull', reg=ck, offset='f')
-    fb.op('EnumIndex', dst=cki, value=ck)
-    fb.op('JNotEq', a=cki, b=b.const('i32', 1), offset='f')
-    cv = b.call('haxe.ds.ObjectMap.get', cool, fb.dyn(e))
-    fb.op('JNull', reg=cv, offset='go')
-    fb.op('SafeCast', dst=q, src=cv)
-    fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSLt', a=q, b=b.const('f64', DMZ_COOL), offset='f')
-    fb.label('go')
-    b.call('haxe.ds.ObjectMap.set', cool, fb.dyn(e), fb.dyn(t))
-    dm = b.field(state, 'diplomacy')
-    fb.op('JNull', reg=dm, offset='f')
-    rr = b.call('logic.state.DiplomacyManager.declareWar', dm, fac, e)
-    ri = fb.reg(cx.t('i32'))
-    fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
-    fb.op('JNull', reg=rr, offset='rlog')
-    fb.op('EnumIndex', dst=ri, value=rr)
-    fb.label('rlog')
-    _log_ev(fb, b, cx, helpers, 'dmz', [('f', fb.get(fac, 'kind')), ('act', 'war'), ('vs', fb.get(e, 'kind')),
-                                        ('n', n), ('cap', cap), ('r', ri), ('M', mp), ('E', ep)])
+    propose(fb, b, cx, fac, e, PK_DMZ, t)
     fb.op('JAlways', offset='f')
     # war: DMZ on (logged once per DMZ_LOG s per pair)
     fb.label('war')
@@ -386,7 +353,7 @@ def build_dmz(cx, helpers, fpow, defend):
     fb.label('lg')
     b.call('haxe.ds.ObjectMap.set', logm, fb.dyn(e), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'dmz', [('f', fb.get(fac, 'kind')), ('act', 'on'), ('vs', fb.get(e, 'kind')),
-                                        ('n', nz), ('nv', n)])
+                                        ('n', nz), ('nv', n), ('cap', cap)])
     fb.op('JAlways', offset='f')
     fb.label('end')
     fb.end_try(guard)
@@ -402,11 +369,10 @@ def build_pguard(cx, helpers, fpow, defend, pw):
     """aimod_pguard(mil, dt), tick chain every DMZ_T s per faction (user: Harkonnen pillaged Hulsan, Fremen's next
     Annex, three times in 25 min under a truce; a pillage leaves it Devastated, untargetable for 20 days): one of our
     next Annex choices (map `akeep`, rules/raid.py annex-keep, within AKEEP_T) besieged / occupied by E we are not at
-    war with breaks the truce (declareWar, as the DMZ break) when we are stronger: our army power >= DMZ_B x E's
-    (Fremen DMZ_B_FREMEN) and our armies within PG_R of the village >= PG_LOCAL x E's armies we see within LOCAL of it
-    (none seen: no break). Not while we defend; one try per pair per DMZ_COOL (shared with the DMZ break). The contest
-    hunt then stops the siege (it contests an Annex choice however far: rules/hunt.py). Logs `pguard` act war (r =
-    EReason index, 1 Success; 16 MissingResources = Influence), M / E global, m / e local. Fails safe: in a trap."""
+    war with PROPOSES breaking the truce (rules/pairs.py PK_GUARD, with the village; `aimod_pdec` declares and logs `pdec`)
+    when we are stronger: our army power >= DMZ_B x E's (Fremen DMZ_B_FREMEN) and our armies within PG_R of the village
+    >= PG_LOCAL x E's armies we see within LOCAL of it (none seen: no proposal). Not while we defend. The contest hunt
+    then stops the siege (it contests an Annex choice however far: rules/hunt.py). Fails safe: in a trap."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -421,7 +387,6 @@ def build_pguard(cx, helpers, fpow, defend, pw):
     fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
     fb.op('JNotNull', reg=dfs, offset='end')
     keep = _fac_map(fb, b, cx, 'akeep', fac)
-    cool = _pair_map(fb, b, cx, 'dmzt', fac)
     villages = b.field(state, 'villages')
     fb.op('JNull', reg=villages, offset='end')
     fremen = fb.reg(cx.t('bool'))
@@ -488,34 +453,10 @@ def build_pguard(cx, helpers, fpow, defend, pw):
     fb.op('Mul', dst=q, a=el, b=_ratio(fb, b, PG_LOCAL))
     fb.op('JSLt', a=ml, b=q, offset='v')
     _bk_partner(fb, b, cx, fac, e, 'v')  # never against a base-kill partner
-    # only when the engine would accept it (checkDeclareWar = the declareWar predicate without the cost: peace
-    # grace, tribute, resources, units in E's land, shuttle): a refused ask is skipped, no cooldown spent, retried
-    # next tick until it can succeed
-    dmc = b.field(state, 'diplomacy')
-    fb.op('JNull', reg=dmc, offset='v')
-    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dmc, fac, e)
-    cki = fb.reg(cx.t('i32'))
-    fb.op('JNull', reg=ck, offset='v')
-    fb.op('EnumIndex', dst=cki, value=ck)
-    fb.op('JNotEq', a=cki, b=b.const('i32', 1), offset='v')
-    # one try per pair per DMZ_COOL
-    cv = b.call('haxe.ds.ObjectMap.get', cool, fb.dyn(e))
-    fb.op('JNull', reg=cv, offset='go')
-    fb.op('SafeCast', dst=q, src=cv)
-    fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSLt', a=q, b=b.const('f64', DMZ_COOL), offset='v')
-    fb.label('go')
-    b.call('haxe.ds.ObjectMap.set', cool, fb.dyn(e), fb.dyn(t))
-    dm = b.field(state, 'diplomacy')
-    fb.op('JNull', reg=dm, offset='end')
-    rr = b.call('logic.state.DiplomacyManager.declareWar', dm, fac, e)
-    ri = fb.reg(cx.t('i32'))
-    fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
-    fb.op('JNull', reg=rr, offset='rlog')
-    fb.op('EnumIndex', dst=ri, value=rr)
-    fb.label('rlog')
-    _log_ev(fb, b, cx, helpers, 'pguard', [('f', fb.get(fac, 'kind')), ('act', 'war'), ('vs', fb.get(e, 'kind')),
-                                           ('s', ve), ('r', ri), ('M', mp), ('E', ep), ('m', ml), ('el', el)])
+    # a PROPOSAL (rules/pairs.py PK_GUARD, with the village): the pair decision checks the engine's legality (peace
+    # grace, tribute, resources, units in E's land, shuttle), the wake records and the other proposals for the pair
+    propose(fb, b, cx, fac, e, PK_GUARD, t, village=ve)
+    fb.op('JAlways', offset='v')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

@@ -8,20 +8,27 @@ the victim is exactly the faction that offers.
 
 Gate (wraps the single call site of tradeRequestReceived: the ai-log tracer when it traces it, else
 AIController.callActionFunction): an offer whose sender is at war with us and that carries at least one treaty
-(a pure resource trade creates none and cancels nothing) is refused (TradeManager.refuseTrade(sender), the vanilla
-refusal) while one of our Military orders targets a structure of the sender in Engage or Action. Vanilla's fight
-retreat cancels a siege that is losing (balance <= RETREAT), so an order still in Engage / Action is one we hold:
-that stands for the policy's "local ratio >= keep" without another power query. Everything else, and any error,
-goes to vanilla unchanged, and so does every offer while one of our structures is besieged (aimod_defend: the
-DEFEND posture; peace may be what saves it, policy §3b "accept when losing"). Treaties are counted on both sides
-of the deal (sendRes and receiveRes). Logs `peace` act=refuse with the sender and the protected target."""
+(a pure resource trade creates none and cancels nothing) gets the pair's stance (rules/pairs.py `aimod_pstance`, the
+reading the pair decision acts on too): the leader our victory response targets is refused; a coalition member's offer
+is confirmed (confirmTrade, vanilla's value judgement skipped) only when it is exactly the intended pact: one
+ImproveRelations on each side (a bilateral treaty is on both sides: TradeManager.addTreaty pushes it onto the other
+side unless HDiplomacy.isTreatyOneWay, so the one pact counts `nt` 2) and no resources or agents either way; any other
+bundle, third treaty or kind takes the path below, so vanilla's value judgement and its upkeep-trait refusal apply.
+Otherwise the offer is refused (TradeManager.refuseTrade(sender), the vanilla refusal) while the stance holds a siege
+record: one of our Military orders targets a structure of the sender in Engage or Action and none of our structures is
+besieged (vanilla's fight retreat cancels a siege that is losing, so an order still there is one we hold: the policy's
+"local ratio >= keep" without another power query). Everything else, and any error, goes to vanilla unchanged, and so
+does every offer while one of our structures is besieged (peace may be what saves it, policy §3b "accept when
+losing"). Treaties are counted on both sides of the deal (sendRes and receiveRes; rows dsend / dans / dtrt,
+rules/dipobs.py, give the terms). Logs `peace` act=refuse with the sender and the protected target (`tgt`), or why
+leader, and act=accept why coalition.
+"""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import vanilla_gate
+from rules.pairs import _pair_map, propose, ST_LEADER, ST_PARTNER, PK_FORCE
 
-ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
 
-
-def build_peace_gate(cx, helpers, defend, new_ids):
+def build_peace_gate(cx, helpers, stance, new_ids):
     """Redirect the call site of AIController.tradeRequestReceived to the gate (see module doc)."""
     orig = cx.fn('logic.ai.AIController.tradeRequestReceived')
     tid = orig.findex.value
@@ -62,10 +69,12 @@ def build_peace_gate(cx, helpers, defend, new_ids):
     fb.op('JEq', a=sender, b=fac, offset='end')
     state = _state(fb, b, cx)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, sender), offset='end')
-    # base-kill plan (rules/bkill.py, level >= 1): the leader's offers are refused, a coalition member's truce is
-    # accepted (partner up); any other at-war sender gets the normal check below (siege protection)
-    bkt = _bk_target(fb, b, cx, fac, 'bk_no')
-    fb.op('JNotEq', a=sender, b=bkt, offset='bk_mate')
+    # the pair's stance (rules/pairs.py `aimod_pstance`, the same reading the pair decision acts on): the leader our
+    # victory response targets gets its offers refused, a coalition member's pact is accepted (partner up means truce)
+    # when it is exactly that pact, anything else gets the siege protection below and vanilla's value judgement
+    stc = fb.reg(cx.t('i32'))
+    fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=sender)
+    fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset='not_leader')
     tm0 = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm0, offset='end')
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm0, sender))
@@ -73,24 +82,25 @@ def build_peace_gate(cx, helpers, defend, new_ids):
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
                                           ('why', 'leader'), ('nt', n)])
     fb.op('JAlways', offset='end')
-    # a coalition member (its own level >= 1 against the same leader): partner up, the truce is accepted (user: partner
-    # up means truce); vanilla's value judgement is skipped
-    fb.label('bk_mate')
-    bsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(sender))
-    fb.op('JNull', reg=bsv, offset='bk_no')  # not in the plan: the normal check (review: it went to vanilla unchecked)
-    bsl = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=bsl, src=bsv)
-    fb.op('JSLt', a=bsl, b=b.const('i32', 1), offset='bk_no')
-    # the truce alone: an offer that also asks resources / agents of us (receiveRes.list / .agents) gets the normal
-    # check and vanilla's value judgement (review: confirmTrade paid any demand bundled with the truce)
-    for fld in ('list', 'agents'):
-        nx = _uid('rq')
-        rl = fb.get(trade, 'receiveRes', fld, 'length')
-        fb.op('JNull', reg=rl, offset=nx)
-        rk = fb.reg(cx.t('i32'))
-        fb.op('SafeCast', dst=rk, src=rl)
-        fb.op('JSGt', a=rk, b=b.const('i32', 0), offset='bk_no')  # the normal check, then vanilla
-        fb.label(nx)
+    fb.label('not_leader')
+    fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset='siege')
+    # exactly the intended pact on both sides: one ImproveRelations per side (a bilateral pact sits on both) and
+    # nothing else (no resources, no agents either way). A bundle, a third treaty or another kind gets the general
+    # evaluation: vanilla's value judgement and its upkeep-trait refusal (review: confirmTrade paid any demand bundled
+    # with the truce, and the shortcut skipped the upkeep refusal)
+    for side in ('sendRes', 'receiveRes'):
+        tx = b.call('$Std.string', fb.get(trade, side, 'treaties'))
+        fb.op('JNull', reg=tx, offset='siege')
+        fb.op('JNotEq', a=b.call('String.__compare', tx, fb.dyn(fb.string('[ImproveRelations]'))),
+              b=b.const('i32', 0), offset='siege')
+        for fld in ('list', 'agents'):
+            nx = _uid('rq')
+            rl = fb.get(trade, side, fld, 'length')
+            fb.op('JNull', reg=rl, offset=nx)
+            rk = fb.reg(cx.t('i32'))
+            fb.op('SafeCast', dst=rk, src=rl)
+            fb.op('JSGt', a=rk, b=b.const('i32', 0), offset='siege')
+            fb.label(nx)
     tm1 = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm1, offset='end')
     so1 = fb.reg(cx.t('ent.Object'))
@@ -100,41 +110,19 @@ def build_peace_gate(cx, helpers, defend, new_ids):
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'accept'), ('from', fb.get(sender, 'kind')),
                                           ('why', 'coalition'), ('nt', n)])
     fb.op('JAlways', offset='end')
-    fb.label('bk_no')
-    # defending (one of our structures besieged): peace may save it, vanilla decides (policy §3b: accept when losing)
-    dfs = fb.reg(cx.t('ent.Structure'))
-    fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
-    fb.op('JNotNull', reg=dfs, offset='end')
-    # one of our Military orders on a structure of the sender, in Engage or Action
-    orders = b.field(b.field(0, 'aiOrders'), 'orders')
-    fb.op('JNull', reg=orders, offset='end')
-    on = b.field(orders, 'length')
-    i, idx, ph = (fb.reg(cx.t('i32')) for _ in range(3))
-    fb.op('Int', dst=i, ptr=cx.code.add_i32(0).value)
-    b.loop_head('ord')
-    fb.op('JSGte', a=i, b=on, offset='end')
-    o = b.cast(b.call('hl.types.ArrayObj.getDyn', orders, i), 'logic.ai.AIOrder')
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=o, offset='ord')
-    fb.op('EnumIndex', dst=idx, value=b.field(o, 'type'))
-    fb.op('JNotEq', a=idx, b=b.const('i32', MILITARY), offset='ord')
-    tt = b.field(o, 'targetType')
-    fb.op('JNull', reg=tt, offset='ord')
-    fb.op('EnumIndex', dst=idx, value=tt)
-    fb.op('JNotEq', a=idx, b=b.const('i32', T_STRUCT), offset='ord')
-    fb.op('Mov', dst=ph, src=b.field(o, 'phase'))
-    fb.op('JSLt', a=ph, b=b.const('i32', ENGAGE), offset='ord')
-    fb.op('JSGt', a=ph, b=b.const('i32', ACTION), offset='ord')
-    s = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', 'ord')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', s), b=sender, offset='ord')
+    fb.label('siege')
+    # siege protection: the stance holds a record (map `psh`) when one of our Military orders on a structure of the
+    # sender is in Engage or Action and none of our structures is besieged (peace may save it, policy §3b: accept when
+    # losing). Vanilla's fight retreat cancels a siege that is losing, so an order still there is one we hold.
+    hv = b.cast(b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), 'ent.Structure')
+    fb.op('JNull', reg=hv, offset='end')
     # refuse the way vanilla does
     tm = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm, offset='end')
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm, sender))
     fb.op('Bool', dst=done, value=True)
-    sa = fb.get(o, 'siegeAction')
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
-                                          ('tgt', s), ('sa', sa), ('ph', ph), ('nt', n)])
+                                          ('tgt', hv), ('nt', n)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('JTrue', cond=done, offset='ret')
@@ -228,16 +216,17 @@ def _faction_class(fb, cx):
 
 
 def build_force_peace(cx, helpers):
-    """aimod_fpeace(mil, dt): a faction that can impose a Non-aggression Pact (attribute Allow_PeaceForce: Atreides,
-    Lady Jessica) uses it as a last-resort defense. Every START s: one of our structures on our land is besieged by
-    an at-war faction F and we gave its defense up (map `dhl`: aimod_defend judged it hopeless < 30 s ago, or `rlygu`:
-    the rally conceded it < RALLY_COOL ago), F isn't in FP_SKIP (Fremen break treaties at no cost) -> a trade with
-    treaty ImproveRelations is sent with ProposeStyle ForcePeace (TradeManager: checkStartTrade, startTrade,
-    addTreaty, sendTrade). Vanilla charges the Influence force cost, checks the attribute and the war grace period,
-    and confirms it at once (`proposeTrade`); the treaty is Breakable, so both sides' orders on each other end
-    (treaty-scope). Never without an attack on us. At most one try per FP_RETRY s per faction; a refused send is
-    reset (resetTrade). The vanilla AI never forces treaties (its `nextPossibleForceTreaty` is never read).
-    Logs `fpeace` (f, to, s, r = EReason index, 1 Success). Fails safe: in a trap."""
+    """aimod_fpeace(mil, dt): the PROPOSER of the last-resort defense by force peace. A faction that can impose a
+    Non-aggression Pact (attribute Allow_PeaceForce: Atreides, Lady Jessica) proposes it (rules/pairs.py PK_FORCE, with
+    the structure) every START s for each at-war faction F that besieges one of our structures on our land when we gave
+    its defense up (map `dhl`: aimod_defend judged it hopeless < 30 s ago, or `rlygu`: the rally conceded it <
+    RALLY_COOL ago) and F isn't in FP_SKIP (Fremen break treaties at no Influence cost, the Influence is wasted).
+    Never without an attack on us. It sends nothing: `aimod_pdec` does (checkStartTrade, startTrade, addTreaty,
+    sendTrade with ProposeStyle ForcePeace: vanilla charges the Influence force cost, checks the attribute and the war
+    grace period, and confirms it at once (`proposeTrade`); the treaty is Breakable, so both sides' orders on each
+    other end (treaty-scope)), one forced send per FP_RETRY s per faction, a refused one reset and waited out by its
+    reason (WarGracePeriod: the remaining window). The vanilla AI never forces treaties (its `nextPossibleForceTreaty`
+    is never read). Fails safe: in a trap."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -292,32 +281,8 @@ def build_force_peace(cx, helpers):
         fb.label(nx)
     fb.op('JAlways', offset='sl')
     fb.label('lost')
-    _throttle(fb, b, cx, 'fpeace', fac, FP_RETRY, 'end')
-    tm = b.field(fac, 'tradeManager')
-    fb.op('JNull', reg=tm, offset='end')
-    bo = fb.reg(cx.t('ent.Object'))
-    fb.op('Mov', dst=bo, src=bf)
-    r = b.call('logic.TradeManager.checkStartTrade', tm, bo)
-    ri = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ri, value=r)
-    succ = _enum_index(cx, cx.code.types[cx.fn('logic.TradeManager.sendTrade').type.value].definition.ret.value,
-                       'Success')
-    fb.op('JNotEq', a=ri, b=b.const('i32', succ), offset='log')
-    b.call('logic.TradeManager.startTrade', tm, bo)
-    trade = b.field(tm, 'activeTrade')
-    fb.op('JNull', reg=trade, offset='end')
-    b.call('logic.TradeManager.addTreaty', tm, fb.string('ImproveRelations'), fac)
-    st = cx.fn('logic.TradeManager.sendTrade')
-    style_t = cx.code.types[st.type.value].definition.args[2].value
-    style = fb.reg(style_t)
-    fb.op('MakeEnum', dst=style, construct=_enum_index(cx, style_t, 'ForcePeace'), args=[])
-    r2 = b.call('logic.TradeManager.sendTrade', tm, trade, style)
-    fb.op('EnumIndex', dst=ri, value=r2)
-    fb.op('JEq', a=ri, b=b.const('i32', succ), offset='log')
-    b.call('logic.TradeManager.resetTrade', tm, trade)
-    fb.label('log')
-    _log_ev(fb, b, cx, helpers, 'fpeace', [('f', fb.get(fac, 'kind')), ('to', fb.get(bf, 'kind')), ('s', s),
-                                           ('r', ri)])
+    propose(fb, b, cx, fac, bf, PK_FORCE, t, village=s)
+    fb.op('JAlways', offset='sl')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

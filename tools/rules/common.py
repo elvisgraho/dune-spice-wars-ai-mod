@@ -624,22 +624,20 @@ def _has_op(fb, b, cx, fac, mid, yes):
 
 
 def _bk_partner(fb, b, cx, fac, e, yes):
-    """Jump to `yes` when fac and e are both in a base-kill plan (rules/bkill.py, level >= 1) and e isn't the leader:
-    partners (no war between them; user: the coalition broke its own truces over border villages)."""
+    """Jump to `yes` when fac and e are both in a base-kill plan (rules/victory.py, level >= 1) against the same target and e
+    isn't that target: partners (no war between them; user: the coalition broke its own truces over border villages). Two
+    factions aimed at different enemies are not partners."""
     no = _uid('bkpn')
     bkt = _bk_target(fb, b, cx, fac, no)
     fb.op('JEq', a=bkt, b=e, offset=no)
-    ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(e))
-    fb.op('JNull', reg=ev, offset=no)
-    ei = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=ei, src=ev)
-    fb.op('JSGte', a=ei, b=b.const('i32', 1), offset=yes)
+    et = _bk_target(fb, b, cx, e, no)
+    fb.op('JEq', a=et, b=bkt, offset=yes)
     fb.label(no)
 
 
 def _bk_split(fb, b, cx, fac, owner, yes, no):
-    """Jump to `yes` when `owner` (a Faction register) is fac's base-kill leader (rules/bkill.py, fac's level >= 1)
-    and another faction in the plan (level >= 1, not fac, not the leader) is at war with it: the leader's army is
+    """Jump to `yes` when `owner` (a Faction register) is fac's base-kill target (rules/victory.py, fac's level >= 1)
+    and another faction in the plan against the same target (level >= 1, not fac, not the target) is at war with it: the army is
     pulled several ways (BK_SPLIT); else to `no`. Used by the siege sizing (siege.py), the forecast's their side
     (forecast.py) and the home need (world.aimod_home)."""
     bkt = _bk_target(fb, b, cx, fac, no)
@@ -658,11 +656,8 @@ def _bk_split(fb, b, cx, fac, owner, yes, no):
     fb.op('JNull', reg=pfx, offset=lp)
     fb.op('JEq', a=pfx, b=fac, offset=lp)
     fb.op('JEq', a=pfx, b=owner, offset=lp)
-    pvl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(pfx))
-    fb.op('JNull', reg=pvl, offset=lp)
-    pli = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=pli, src=pvl)
-    fb.op('JSLt', a=pli, b=b.const('i32', 1), offset=lp)
+    ptg = _bk_target(fb, b, cx, pfx, lp)  # in a plan (level >= 1) against the same leader as fac
+    fb.op('JNotEq', a=ptg, b=bkt, offset=lp)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', pst, pfx, owner), offset=lp)
     fb.op('JAlways', offset=yes)
 
@@ -749,16 +744,21 @@ def _claimed(fb, b, cx, a, prio, t, held, free):
 
 
 def _bk_target(fb, b, cx, fac, no):
-    """Base-kill plan (rules/bkill.py): the leader register when fac's level is >= 1 (check / assault), else jump to
-    `no`. Maps `bkv` faction -> level, `bkl` State -> leader."""
+    """The faction's own campaign target (docs/AI-POLICY.md "Campaign target"): the enemy faction register when fac's level is
+    >= 1 (disrupt / intervene), else jump to `no`. The target is fac's victory decision (rules/victory.py: map `vtgt`
+    faction -> the leader its response is about), never a State-wide reading, so another faction's decision cannot move
+    it. A deny, accelerate or lead response is level 0, so a label alone never makes the leader a target. Map `bkv`
+    faction -> level (the projection of the response). The exact base is bkstate.camp_base (map `bcb`)."""
+    from rules import bkstate as bks  # bkstate imports this module
     lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
     fb.op('JNull', reg=lv, offset=no)
     li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=li, src=lv)
     fb.op('JSLt', a=li, b=b.const('i32', 1), offset=no)
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=tv, offset=no)
     ld = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=ld, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'),
-                                           fb.dyn(_state(fb, b, cx))), 'ent.Faction'))
+    fb.op('Mov', dst=ld, src=b.cast(tv, 'ent.Faction'))
     fb.op('JNull', reg=ld, offset=no)
     fb.op('JEq', a=ld, b=fac, offset=no)
     return ld

@@ -400,12 +400,21 @@ def _live_basekill(ev):
     by = collections.defaultdict(list)
     for e in bc:
         by[e.get('act')].append(e)
-    if not any(by.get(a) for a in ('skip', 'kabort', 'kstrike', 'wave', 'direct', 'gather')):
+    if not any(by.get(a) for a in ('skip', 'kabort', 'kstrike', 'kring', 'wave', 'direct', 'gather')):
         return []
     out = ['base kill: skip why ' + _cnt(e.get('why') for e in by['skip']) + ' | kstrike why '
            + _cnt(e.get('why') for e in by['kstrike']) + f' | kabort {len(by["kabort"])}'
            + (' (ring/need ' + _rng([r / n for r, n in ((_n(e.get('ring')), _n(e.get('need'))) for e in by['kabort'])
                                       if r is not None and n], 2) + ')' if by['kabort'] else '')]
+    # each faction's own campaign target (`state` rows: the exact base and its generation `cg`): two factions on different
+    # bases must not share strength; a fast match that shows one base for all is the single-leader case
+    tg = collections.defaultdict(set)
+    for e in by['state']:
+        t_ = e.get('tgt') if isinstance(e.get('tgt'), dict) else {}
+        tg[e.get('f')].add(f"{t_.get('o')}#{t_.get('id')}" + (f" g{int(_n(e.get('cg')))}" if _n(e.get('cg')) is not None else ''))
+    if tg:
+        out.append(f'  kring {len(by["kring"])} | campaign target by faction: '
+                   + '; '.join(f'{f} {",".join(sorted(v))}' for f, v in sorted(tg.items(), key=lambda kv: str(kv[0]))))
     for a in ('gather', 'kstrike'):
         rows = by[a]
         if rows:
@@ -449,7 +458,12 @@ def _live_victory(ev):
     wl = _cnt(str(e.get('why')) + ':' + _cnt([e.get('lvl')]).split(' ')[0] for e in vp)
     return [f'victory: vplan rows {len(vp)}, why:lvl {wl}'
             f' | vs the bkill level in force compared {pairs}, mismatch {bad}' + (' [' + '; '.join(ex) + ']' if ex else '')
-            + f' | kd {_rng(_vals(vp, "kd"), 1)} target hp% {_rng(_vals(vp, "hp%"))} mode {_cnt(e.get("mode") for e in vp)}']
+            + f' | kd {_rng(_vals(vp, "kd"), 1)} target hp% {_rng(_vals(vp, "hp%"))} mode {_cnt(e.get("mode") for e in vp)}'
+            # the one decision (rules/victory.py): a denial with no counter implemented (gap), a leader's finish within
+            # IMMINENT_D days (imm), the routes the game enables, the nearest finish with no leader needed
+            + f' | gap {_cnt(e.get("gap") for e in vp if e.get("gap") not in (None, "-"))} imm {sum(1 for e in vp if _n(e.get("imm")))}'
+              f' routes {_cnt(e.get("en") for e in vp)} no-leader rows {sum(1 for e in vp if not e.get("lead"))}'
+              f' soonest finish {_rng(_vals(vp, "sd"), 1)} d']
 
 
 def _live_oppress(ev):
@@ -502,6 +516,7 @@ def _live_war(ev):
     rows = {'dmz war': [e for e in ev['dmz'] if e.get('act') == 'war'],
             'pguard war': [e for e in ev['pguard'] if e.get('act') == 'war'],
             'bkill war': [e for e in ev['bkill'] if e.get('act') == 'war'],
+            'pdec blocked': [e for e in ev['pdec'] if e.get('act') == 'blocked'],  # engine predicate refused, waited out
             'opfail': ev['opfail']}
     if not any(rows.values()):
         return []
@@ -511,8 +526,137 @@ def _live_war(ev):
     return out
 
 
+def _g(e):
+    return _n(e.get('g')) or 0
+
+
+def _live_diplomacy(ev):
+    ds, da, dw, dt, de = ev['dsend'], ev['dans'], ev['dwar'], ev['dtrt'], ev['dtend']
+    if not (ds or da or dw or dt or de):
+        return []
+    sent = [e for e in ds if _n(e.get('r')) == 1]
+    conf = [e for e in da if e.get('act') == 'confirm']
+    acc = [e for e in conf if _n(e.get('r')) == 1]
+    ref = [e for e in da if e.get('act') == 'refuse']
+    exp = [e for e in ref if _true(e.get('exp'))]
+    wars = [e for e in dw if _n(e.get('r')) == 1]
+    return [f'diplomacy: dsend {len(ds)} (sent {len(sent)}, refused locally {_cnt(_er(e.get("r")) for e in ds if _n(e.get("r")) != 1)}) '
+            f'| dans {len(da)}: accepted {len(acc)}, confirm failed {len(conf) - len(acc)}, refused {len(ref) - len(exp)}, expired {len(exp)} '
+            f'| dwar {len(dw)} (declared {len(wars)} by {_cnt(e.get("f") for e in wars)}; refused {_cnt(_er(e.get("r")) for e in dw if _n(e.get("r")) != 1)}) '
+            f'| treaties started {len(dt)} (kinds {_cnt(e.get("k") for e in dt)}, renewed {sum(1 for e in dt if _n(e.get("re")) == 1)}) '
+            f'ended {len(de)} (age% {_rng(_vals(de, "age%"))})']
+
+
+def _live_choam(ev):
+    ch = ev['choam']
+    late = max(ev.get('gmax') or [0]) > 31 * 30  # market opens at game day 30 (CH_DAY_S 30 s)
+    if not ch:
+        return ['choam: NO row although the match passed game day 30'] if late else []
+    last, econ = {}, {}
+    for e in sorted(ch, key=_g):
+        last[e.get('f')] = e
+    for e in sorted(ev['econ'], key=_g):
+        econ[e.get('f')] = e
+    parts = []
+    for f, e in sorted(last.items(), key=lambda kv: str(kv[0])):
+        bp = _n(e.get('bp'))
+        s = f"{f} share {'-' if bp is None else f'{bp / 100:.1f}%'} sh {e.get('sh')}/{e.get('tot')} eta {e.get('eta')} d lim {e.get('lim')}"
+        x = econ.get(f)
+        if x and (x.get('sfr') is not None or x.get('dsolf') is not None):
+            s += f" (sfr {_r0(x.get('sfr'))} dsolf {_r0(x.get('dsolf'))})"
+        parts.append(s)
+    return [f'choam: rows {len(ch)} (why {_cnt(e.get("why") for e in ch)}) | last per faction: ' + '; '.join(parts)]
+
+
+def _r0(v):
+    v = _n(v)
+    return '-' if v is None else f'{v:.0f}'
+
+
+def _live_council(ev):
+    cf, cr, cv, ce = ev['cnf'], ev['cnr'], ev['cnv'], ev['cnest']
+    if not (cf or cr or cv or ce):
+        return []
+    import math
+    bad = under = 0
+    for e in cf:
+        us, inf, c = _n(e.get('us')), _n(e.get('inf')), _n(e.get('cv%'))
+        if us is None or inf is None or c is None:
+            continue
+        if us != math.floor(c / 100 + inf + 1e-6):
+            bad += 1
+        if us < c / 100 - 1e-6:
+            under += 1
+    votes = collections.defaultdict(list)
+    for e in cv:
+        votes[(e.get('n'), e.get('r'))].append(f"{e.get('f')} {e.get('v')}{'*' if _true(e.get('w')) else ''}")
+    res = []
+    for e in sorted(cr, key=_g):
+        k = (e.get('n'), e.get('r'))
+        res.append(f"c{e.get('n')} {e.get('r')} -> {e.get('wk')} v0/v1 {e.get('v0')}/{e.get('v1')} ["
+                   + ', '.join(votes.get(k, [])) + ']')
+    out = [f'council: councils seen {len(set(e.get("n") for e in cr))} (cnf rows {len(cf)}) | cnf us != floor(cv + inf): mismatch {bad} '
+           f'of {len(cf)}, us < cv {under}']
+    out.extend('  ' + r for r in res[:12])
+    lastr = max(cr, key=_g, default=None)
+    if lastr:
+        out.append(f"  governor {lastr.get('gov')} grem% {lastr.get('grem%')} (last cnr)")
+    est = {}
+    for e in sorted(ce, key=_g):
+        est[e.get('f')] = e
+    if est:
+        out.append('  cnest lim: ' + '; '.join(f"{f} {e.get('lim')} d% {e.get('d%')}" for f, e in sorted(est.items(), key=lambda kv: str(kv[0]))))
+    return out
+
+
+def _live_survival(ev):
+    sv, oc, cf = ev['opsurv'], ev['opcell'], ev['opcfail']
+    if not (sv or oc or cf):
+        return []
+    by = collections.defaultdict(list)
+    for e in sorted(sv, key=_g):
+        by[e.get('f')].append(e)
+    eps, lat, nosrch, held = collections.Counter(), [], 0, []
+    for f, rows in by.items():
+        t0 = None
+        for e in rows:
+            m = int(_n(e.get('m')) or 0)
+            if m & 1 and t0 is None:
+                t0 = _g(e)
+                eps[f] += 1
+                started = False
+            if t0 is not None and not started and m & 2:
+                lat.append(_g(e) - t0)
+                started = True
+            if t0 is not None and not m & 1:
+                nosrch += 0 if started else 1
+                t0 = None
+        last = rows[-1]
+        lm = int(_n(last.get('m')) or 0)
+        if lm & 4 and not lm & 1 and not any(c.get('f') == f and c.get('why') == 'end' and _g(c) >= _g(last) for c in oc):
+            held.append(f)
+    return [f'survival ops: detection episodes {_cnt(eps.elements()) if eps else "-"} | first m=1 to started search s {_rng(lat)}, '
+            f'cleared with no search {nosrch} | opcell why {_cnt(e.get("why") for e in oc)} | opcfail {len(cf)}'
+            + (f' (er {_cnt(_er(e.get("er")) for e in cf)})' if cf else '')
+            + (f' | HELD SEARCH NOT RELEASED after detection cleared: {", ".join(map(str, held))}' if held else '')]
+
+
+def _live_misc_rows(ev):
+    out = []
+    rs, cfr = ev['rsteer'], ev['cfire']
+    vap = [e for e in ev['opcast'] if e.get('op') == 'MToxicVapors']
+    if rs:
+        out.append(f'research steering: rsteer {len(rs)} why {_cnt(e.get("why") for e in rs)} pick {_cnt(e.get("pick") for e in rs)}')
+    if cfr:
+        out.append(f'cease fire: cfire {len(cfr)} choice {_cnt(e.get("choice") for e in cfr)} why {_cnt(e.get("why") for e in cfr)}')
+    if vap:
+        out.append(f'toxic vapors: casts {len(vap)} by {_cnt(e.get("f") for e in vap)}')
+    return out
+
+
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
-              'sact', 'wfail', 'dmz', 'pguard', 'opfail', 'end')
+              'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'econ',
+              'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast')
 
 
 def livecheck(events):
@@ -521,9 +665,10 @@ def livecheck(events):
     for e in events:
         if e.get('e') in ev:
             ev[e['e']].append(e)
+    ev['gmax'] = [max((_g(e) for e in events), default=0)]
     out = []
     for fn in (_live_worm, _live_rot, _live_basekill, _live_victory, _live_oppress, _live_construction, _live_liberate,
-               _live_war):
+               _live_war, _live_diplomacy, _live_choam, _live_council, _live_survival, _live_misc_rows):
         try:
             out.extend(fn(ev))
         except Exception as exc:  # noqa: BLE001 - one malformed row must not hide the other areas

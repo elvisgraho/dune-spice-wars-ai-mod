@@ -1,57 +1,89 @@
-"""Base-kill plan, stage 1: the threat picture (user: players partner up against whoever
-approaches a win condition, crabs in a bucket, no flip-flop). Logs only; no army moves yet.
+"""Base-kill plan: the threat picture and the diplomatic proposals. Three emitted functions run in the tick chain in this
+order, every BK_T s per faction, and share their state through global maps (rules/bkstate.py):
 
-`aimod_bkill(mil, dt)` (tick chain, every BK_T s per faction):
-- Threat table, the same for every AI (public numbers): per alive faction X its win ETA in game days (DAY s each):
-  hegemony (H_WIN - h) / rate, rate = hegemony gained per day over RATE_WIN (map `bkh0` / `bkt0` / `bkr`; the cached
-  net production until a window closes, at least that: spice taxes are steps); CHOAM (0.5 - ratio) x CHOAM_DPD while
-  X holds >= CHOAM_MIN and nobody else >= CHOAM_RIVAL (several big holders: no threat); Governor: X holds the charter
-  and its countdown runs: remaining s / DAY. ETA = min, capped ETA_MAX, at least 0, + 1 day (several factions past
-  the win line, possible in a testbed match that never ends, read as a tie, not one leader); map `bke` X -> ETA. Late gate: anyone at
-  >= LATE_HEG hegemony, a governor, or a CHOAM threat. Log `bthreat` (f, h, r, c%, gov days or -1, eta) per X per
-  THREAT_LOG s (gov: days left on its governor countdown, -1 when it holds none).
-- Leader (shared, keyed by the State: maps `bkl` leader, `bkcand` / `bkct` candidate since): with none, the best ETA
-  qualifies when late, <= ETA_Q and <= LEAD_RATIO x the next best; a sitting leader stays while late and <= ETA_Q x KEEP_K,
-  unless another's ETA <= SWITCH_RATIO x its own (switching needs a clear new threat). A changed candidate must hold
-  LEAD_CONFIRM s before it becomes the leader (log `bkill` act leader).
-- Level of this faction (map `bkv`: 0 none, 1 check, 2 assault): no leader 0; we are the leader 0 (why lead); our own
-  ETA <= SELF_RACE x the leader's: 0 (why race: we race instead of joining; the edge holds by LVL_HYST once reached);
-  else 1 (check). Level 2 (assault, why intervene) is decided only by rules/victory.py `emit_vplan`, which owns the
-  deadline (kill days against the leader's ETA, fresh start vs finishing a damaged base, hysteresis on a running
-  campaign) and is called from here before the level is stored, so the stored level, the `bkill` level row and the
-  `vplan` row always agree. Log `bkill` act level (f, lvl, tgt, why, eta_l, eta_s) on a change.
-Stage 2 (check, level >= 1): war on the leader (declareWar every BK_WAR_COOL s while not at war; log `bkill` act
-war; a truce with a new leader breaks that way); a Normal Non-aggression Pact offer to each coalition member (or human)
-we are at war with every TRUCE_RETRY s (both sides of an AI pair send; the peace gate accepts a member's offer: `peace`
-act accept why coalition; log `bkill` act truce); readers of the level (common._bk_target): strat_levers lists the leader's villages in vanilla's siege scans,
-the target scores drop other at-war owners' villages (partner up), the press picks only the leader's villages (also
-when it is stronger), the peace gate refuses the leader's offers and leaves coalition members' to vanilla.
-Fails safe: in a trap."""
+1. `build_bkill_tick` (`aimod_bkill`) OBSERVES. It decides nothing about the faction. Threat table, the same for every
+   AI (public numbers): per alive faction X its win ETA in game days (DAY s each) on each ENABLED route
+   (`Game.isVictoryAvailable`; with none enabled, as in the testbed where victories are blocked so a match never ends,
+   all three read as on, or no leader would ever form there; mask in map `bken`):
+   - hegemony (H_WIN - h) / rate, rate = hegemony gained per day over RATE_WIN (map `bkh0` / `bkt0` / `bkr`; the cached
+     net production until a window closes, at least that: spice taxes are steps), map `bkdh`;
+   - CHOAM (0.5 - ratio) x CHOAM_DPD for every holder from CHOAM_SEEN, map `bkdc`;
+   - Governor: X holds the charter and its countdown runs: remaining s / DAY, map `bkdg`.
+   Each faction keeps its real days to the nearest enabled finish (`bkd`, clamped at 0, the deadline) and its route
+   (`bkrt`); the padded ETA for ratios `bke` is the minimum of the old leader inputs (CHOAM only from a clear top holder:
+   CHOAM_MIN while nobody else is at CHOAM_RIVAL) + 1 day (several factions past the win line, possible in a testbed match
+   that never ends, read as a tie, not one leader). The two never mix: ratios use `bke`, deadlines `bkd`. Late gate: anyone
+   at >= LATE_HEG hegemony, a governor, a CHOAM threat or a real finish within IMMINENT_D days. Log `bthreat` (f, h, r,
+   c%, gov days or -1, eta; d real days, rt route) per X per THREAT_LOG s. The nearest real finish with or without a
+   consensus leader (maps `bkn` / `bkns`) is what a close race with no leader shows.
+   Leader (shared, keyed by the State: maps `bkl` leader, `bkcand` / `bkct` candidate since; leader detection is the
+   coalition's and does not choose a response): with none, the best ETA qualifies when late, <= ETA_Q and <= LEAD_RATIO x
+   the next best; a sitting leader stays while late and <= ETA_Q x KEEP_K, unless another's ETA <= SWITCH_RATIO x its own.
+   A changed candidate must hold LEAD_CONFIRM s before it becomes the leader (log `bkill` act leader). An IMMINENT finish
+   (real days <= IMMINENT_D, the strictly nearest) is examined here: it qualifies without the clear-holder / ratio gate
+   and confirms on the next pass. A tie of imminent finishes crowns nobody.
+2. `rules/victory.py` `build_victory_tick` DECIDES: the one owner of the response, target, reason, needs and the level
+   (map `bkv`: 0 none, 1 disrupt, 2 intervene, a projection of the response). Rows `bkill` act level and `vplan`.
+3. `build_bkill_propose` (`aimod_bkprop`) PROPOSES (stage 2, level >= 1, so disrupt or intervene; a `deny` label alone
+   never gets here): war on the leader and a Normal Non-aggression Pact to each coalition member (or human) we are at
+   war with, as proposals only; `aimod_pdec` (rules/pairs.py) decides per pair, checks legality, waits out refusals and
+   acts (`pdec` rows; the `peace` gate accepts a member's offer: `peace` act accept why coalition). Readers of the level
+   (common._bk_target): strat_levers lists the leader's villages in vanilla's siege scans, the target scores drop other
+   at-war owners' villages (partner up), the press picks only the leader's villages (also when it is stronger), the
+   peace gate refuses the leader's offers and leaves coalition members' to its exact-pact check.
+Fails safe: each in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.victory import emit_vplan
-from rules.commands import _do_on, _move_to
+from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
+from rules.pairs import propose, PK_BKWAR, PK_TRUCE
 
-BK_T = 10          # s between passes per faction
-DAY = 30           # s per game day
 H_WIN = 30000      # const Game_Victory_HegemonyScore
 LATE_HEG = 20000   # const 9 (near victory): nobody is a threat before someone reaches it (or a governor / CHOAM threat)
 RATE_WIN = 600     # s: hegemony rate window (20 days: spans spice taxes)
-CHOAM_MIN = 0.38   # user: one faction above ~38% CHOAM ...
+CHOAM_SEEN = 0.30  # a holder from this share has a plausible CHOAM finish of its own (the win is strictly over 0.5)
+CHOAM_MIN = 0.38   # user: one faction above ~38% CHOAM ... (the coalition's clear top holder)
 CHOAM_RIVAL = 0.30  # ... while nobody else is close
 CHOAM_DPD = 200    # days per share ratio point left to 0.5 (~1% per 2 days; Solari banked not read yet)
-ETA_MAX = 999      # days
 ETA_Q = 80         # days: a leader's ETA at most this
 LEAD_RATIO = 0.7   # a new leader's ETA <= this x the next best (crabs: a close race forms no coalition)
 SWITCH_RATIO = 0.6  # another faction replaces the sitting leader only at <= this x its ETA
 LEAD_CONFIRM = 90  # s a new candidate must hold
-SELF_RACE = 1.25   # our own ETA within this x the leader's: we race, we don't join
 KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= ETA_Q; review: the rate steps every
                    # RATE_WIN, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
-LVL_HYST = 1.3     # the race edge holds: a race stays a race up to SELF_RACE x this
 THREAT_LOG = 60    # s
-BK_WAR_COOL = 60   # s between war declarations on the leader per faction (stage 2)
-TRUCE_RETRY = 120  # s between Non-aggression Pact offers to one coalition member
+
+
+def _routes_enabled(fb, b, cx):
+    """(heg, choam, gov) bool registers and the i32 bit mask (1 / 2 / 4) of the routes the game enables
+    (`Game.isVictoryAvailable(EndReason)`: config.gameplay blockedVictories / victories; no config = all on). None
+    enabled reads as all on (testbed: victories blocked, the boosted late / raze scenarios still need a leader)."""
+    eh, ec, eg = (fb.reg(cx.t('bool')) for _ in range(3))
+    for r_ in (eh, ec, eg):
+        fb.op('Bool', dst=r_, value=True)
+    gm = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gm, **{'global': cx.global_of('$Game')})
+    gi = b.field(gm, 'inst')
+    ok = _uid('rtok')
+    fb.op('JNull', reg=gi, offset=ok)
+    et = cx.code.types[cx.fn('Game.isVictoryAvailable').type.value].definition.args[1].value
+    names = [c_.name.resolve(cx.code) for c_ in cx.code.types[et].definition.constructs]
+    er = fb.reg(et)
+    for r_, nm in ((eh, 'Hegemony'), (ec, 'Economy'), (eg, 'Political')):
+        fb.op('MakeEnum', dst=er, construct=names.index(nm), args=[])
+        fb.op('Mov', dst=r_, src=b.call('Game.isVictoryAvailable', gi, er))
+    for r_ in (eh, ec, eg):
+        fb.op('JTrue', cond=r_, offset=ok)
+    for r_ in (eh, ec, eg):
+        fb.op('Bool', dst=r_, value=True)
+    fb.label(ok)
+    mask = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=mask, src=b.const('i32', 0))
+    for r_, bit in ((eh, 1), (ec, 2), (eg, 4)):
+        skip = _uid('rtm')
+        fb.op('JFalse', cond=r_, offset=skip)
+        fb.op('Add', dst=mask, a=mask, b=b.const('i32', bit))
+        fb.label(skip)
+    return eh, ec, eg, mask
 
 
 def build_bkill_tick(cx, helpers):
@@ -112,20 +144,28 @@ def build_bkill_tick(cx, helpers):
     fb.op('JNull', reg=gr, offset='nogov')
     fb.op('SafeCast', dst=grem, src=fb.dyn(gr))
     fb.label('nogov')
-    # pass 2: ETA per faction, the best two
+    eh, ec, eg, rmask = _routes_enabled(fb, b, cx)
+    # pass 2: ETA per faction on each enabled route, the best two (padded, for ratios) and the best two real finishes
     late = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=late, value=False)
     fb.op('JNull', reg=gov, offset='ng')
+    fb.op('JFalse', cond=eg, offset='ng')
     fb.op('Bool', dst=late, value=True)
     fb.label('ng')
-    h, r, prod, eta, e2, q, d = (fb.reg(cx.t('f64')) for _ in range(7))
-    rt = fb.reg(cx.t('String'))  # the route that set eta (map bkrt, read by rules/victory.py)
+    h, r, prod, eta, rd, q, d = (fb.reg(cx.t('f64')) for _ in range(7))
+    rr = fb.reg(cx.t('String'))  # the route of rd (map bkrt, read by rules/victory.py)
     best, best2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    lead1 = fb.reg(cx.t('ent.Faction'))
+    bi1, bi2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the two nearest REAL finishes, a consensus leader or not
+    lead1, leadi = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=lead1)
+    fb.op('Null', dst=leadi)
     fb.op('Mov', dst=best, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=best2, src=b.const('f64', ETA_MAX))
-    bkh0, bkt0, bkr, bke = (_global_map(fb, b, cx, n) for n in ('bkh0', 'bkt0', 'bkr', 'bke'))
+    fb.op('Mov', dst=bi1, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=bi2, src=b.const('f64', ETA_MAX))
+    bkh0, bkt0, bkr, bke = (_global_map(fb, b, cx, n) for n in ('bkh0', 'bkt0', 'bkr', bks.PLAN_ETA))
+    bkd, bkrt = (_global_map(fb, b, cx, n) for n in (bks.REAL_ETA, bks.ROUTE_NAME))
+    bkdh, bkdc, bkdg = (_global_map(fb, b, cx, n) for n in (bks.ROUTE_HEG, bks.ROUTE_CHOAM, bks.ROUTE_GOV))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('p2')
     fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='p2d')
@@ -154,21 +194,45 @@ def build_bkill_tick(cx, helpers):
     fb.op('JSLte', a=q, b=r, offset='rw_d')
     fb.op('Mov', dst=r, src=q)
     fb.label('rw_d')
-    # hegemony ETA
+    fb.op('Mov', dst=eta, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=rd, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=rr, src=fb.string('none'))
+    for m_ in (bkdh, bkdc, bkdg):  # a route that stops being plausible leaves no stale finish
+        b.call('haxe.ds.ObjectMap.remove', m_, fb.dyn(x))
+    # hegemony: the real days, then the padded ETA
+    fb.op('JFalse', cond=eh, offset='he_d')
     fb.op('JSLt', a=h, b=b.const('f64', LATE_HEG), offset='nlate')
     fb.op('Bool', dst=late, value=True)
     fb.label('nlate')
-    fb.op('Mov', dst=eta, src=b.const('f64', ETA_MAX))
-    fb.op('Mov', dst=rt, src=fb.string('none'))
     fb.op('JSLte', a=r, b=b.const('f64', 1), offset='he_d')
     fb.op('Sub', dst=q, a=b.const('f64', H_WIN), b=h)
     fb.op('SDiv', dst=q, a=q, b=r)
+    fb.op('Mov', dst=d, src=q)
+    fb.op('JSGte', a=d, b=zero, offset='he_pos')
+    fb.op('Mov', dst=d, src=zero)
+    fb.label('he_pos')
+    b.call('haxe.ds.ObjectMap.set', bkdh, fb.dyn(x), fb.dyn(d))
+    fb.op('JSGte', a=d, b=rd, offset='he_r')
+    fb.op('Mov', dst=rd, src=d)
+    fb.op('Mov', dst=rr, src=fb.string('heg'))
+    fb.label('he_r')
     fb.op('JSGte', a=q, b=eta, offset='he_d')
     fb.op('Mov', dst=eta, src=q)
-    fb.op('Mov', dst=rt, src=fb.string('heg'))
     fb.label('he_d')
-    # CHOAM ETA: the clear top holder only
+    # CHOAM: the real days of every plausible holder, the padded ETA only for the clear top holder
     fb.op('SafeCast', dst=c, src=b.call('haxe.ds.ObjectMap.get', bkc, fb.dyn(x)))
+    fb.op('JFalse', cond=ec, offset='ce_d')
+    fb.op('JSLt', a=c, b=_ratio(fb, b, CHOAM_SEEN), offset='ce_d')
+    fb.op('Sub', dst=d, a=_ratio(fb, b, 0.5), b=c)
+    fb.op('Mul', dst=d, a=d, b=b.const('f64', CHOAM_DPD))
+    fb.op('JSGte', a=d, b=zero, offset='ce_pos')
+    fb.op('Mov', dst=d, src=zero)
+    fb.label('ce_pos')
+    b.call('haxe.ds.ObjectMap.set', bkdc, fb.dyn(x), fb.dyn(d))
+    fb.op('JSGte', a=d, b=rd, offset='ce_r')
+    fb.op('Mov', dst=rd, src=d)
+    fb.op('Mov', dst=rr, src=fb.string('choam'))
+    fb.label('ce_r')
     fb.op('JSLt', a=c, b=_ratio(fb, b, CHOAM_MIN), offset='ce_d')
     fb.op('JSLt', a=c, b=cm1, offset='ce_d')
     fb.op('JSGte', a=cm2, b=_ratio(fb, b, CHOAM_RIVAL), offset='ce_d')
@@ -177,16 +241,25 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mul', dst=q, a=q, b=b.const('f64', CHOAM_DPD))
     fb.op('JSGte', a=q, b=eta, offset='ce_d')
     fb.op('Mov', dst=eta, src=q)
-    fb.op('Mov', dst=rt, src=fb.string('choam'))
     fb.label('ce_d')
-    # Governor ETA
+    # Governor
+    fb.op('JFalse', cond=eg, offset='ge_d')
     fb.op('JNotEq', a=x, b=gov, offset='ge_d')
     fb.op('JSLt', a=grem, b=zero, offset='ge_d')
     fb.op('SDiv', dst=q, a=grem, b=b.const('f64', DAY))
+    b.call('haxe.ds.ObjectMap.set', bkdg, fb.dyn(x), fb.dyn(q))
+    fb.op('JSGte', a=q, b=rd, offset='ge_r')
+    fb.op('Mov', dst=rd, src=q)
+    fb.op('Mov', dst=rr, src=fb.string('gov'))
+    fb.label('ge_r')
     fb.op('JSGte', a=q, b=eta, offset='ge_d')
     fb.op('Mov', dst=eta, src=q)
-    fb.op('Mov', dst=rt, src=fb.string('gov'))
     fb.label('ge_d')
+    b.call('haxe.ds.ObjectMap.set', bkd, fb.dyn(x), fb.dyn(rd))
+    b.call('haxe.ds.ObjectMap.set', bkrt, fb.dyn(x), fb.dyn(rr))
+    fb.op('JSGt', a=rd, b=b.const('f64', IMMINENT_D), offset='ni_d')
+    fb.op('Bool', dst=late, value=True)  # a finish this near is late whatever the clear-holder gate says
+    fb.label('ni_d')
     # past the win line (a testbed match doesn't end at 30k: everyone reached 40k) the ETA would go negative and the
     # LEAD_RATIO test would crown one of several tied factions: clamp at 0, + 1 day, so a tie stays a tie (no leader)
     fb.op('JSGte', a=eta, b=zero, offset='eta_pos')
@@ -194,8 +267,7 @@ def build_bkill_tick(cx, helpers):
     fb.label('eta_pos')
     fb.op('Add', dst=eta, a=eta, b=b.const('f64', 1))
     b.call('haxe.ds.ObjectMap.set', bke, fb.dyn(x), fb.dyn(eta))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bkrt'), fb.dyn(x), fb.dyn(rt))
-    # best two
+    # best two (padded)
     fb.op('JSGte', a=eta, b=best2, offset='bt_d')
     fb.op('JSGte', a=eta, b=best, offset='bt_2')
     fb.op('Mov', dst=best2, src=best)
@@ -205,6 +277,16 @@ def build_bkill_tick(cx, helpers):
     fb.label('bt_2')
     fb.op('Mov', dst=best2, src=eta)
     fb.label('bt_d')
+    # best two (real finishes: the nearest contender on any enabled route)
+    fb.op('JSGte', a=rd, b=bi2, offset='bi_d')
+    fb.op('JSGte', a=rd, b=bi1, offset='bi_2')
+    fb.op('Mov', dst=bi2, src=bi1)
+    fb.op('Mov', dst=bi1, src=rd)
+    fb.op('Mov', dst=leadi, src=x)
+    fb.op('JAlways', offset='bi_d')
+    fb.label('bi_2')
+    fb.op('Mov', dst=bi2, src=rd)
+    fb.label('bi_d')
     # threat row
     _throttle(fb, b, cx, 'bthreatl', x, THREAT_LOG, 'p2')
     gd = fb.reg(cx.t('f64'))
@@ -213,12 +295,21 @@ def build_bkill_tick(cx, helpers):
     fb.op('SDiv', dst=gd, a=grem, b=b.const('f64', DAY))
     fb.label('tl_g')
     _log_ev(fb, b, cx, helpers, 'bthreat', [('f', fb.get(x, 'kind')), ('h', h), ('r', r), ('c%', c), ('gov', gd),
-                                            ('eta', eta)])
+                                            ('eta', eta), ('d', rd), ('rt', fb.dyn(rr))])
     fb.op('JAlways', offset='p2')
     fb.label('p2d')
     # leader, shared (keyed by the State)
     sk = fb.dyn(st)
     bkl, bkcand, bkct = (_global_map(fb, b, cx, n) for n in ('bkl', 'bkcand', 'bkct'))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.ROUTES_ON), sk, fb.dyn(rmask))
+    fb.op('JNull', reg=leadi, offset='sn_clr')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SOON), sk, fb.dyn(leadi))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SOON_D), sk, fb.dyn(bi1))
+    fb.op('JAlways', offset='sn_d')
+    fb.label('sn_clr')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.SOON), sk)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.SOON_D), sk)
+    fb.label('sn_d')
     cur, cand = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=cand)
     fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', bkl, sk), 'ent.Faction'))
@@ -229,8 +320,14 @@ def build_bkill_tick(cx, helpers):
     ecur = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=ecur, src=ecv)
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cur), offset='c_new')
+    # an imminent finish that is not the sitting leader's is examined first
+    fb.op('JEq', a=leadi, b=cur, offset='s_keep')
+    fb.op('JSGte', a=bi1, b=bi2, offset='s_keep')
+    fb.op('JSGt', a=bi1, b=b.const('f64', IMMINENT_D), offset='s_keep')
+    fb.op('JAlways', offset='c_imm')
+    fb.label('s_keep')
     # a sitting leader: kept while <= ETA_Q, unless another faction is clearly ahead
-    fb.op('JSGt', a=ecur, b=b.const('f64', int(ETA_Q * KEEP_K)), offset='cand_d')
+    fb.op('JSGt', a=ecur, b=b.const('f64', int(ETA_Q * KEEP_K)), offset='c_imm')
     fb.op('Mov', dst=cand, src=cur)
     fb.op('JEq', a=lead1, b=cur, offset='cand_d')
     fb.op('Mul', dst=q, a=ecur, b=_ratio(fb, b, SWITCH_RATIO))
@@ -238,13 +335,19 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=cand, src=lead1)
     fb.op('JAlways', offset='cand_d')
     fb.label('c_new')
-    fb.op('JNull', reg=lead1, offset='cand_d')
-    fb.op('JSGt', a=best, b=b.const('f64', ETA_Q), offset='cand_d')
+    fb.op('JNull', reg=lead1, offset='c_imm')
+    fb.op('JSGt', a=best, b=b.const('f64', ETA_Q), offset='c_imm')
     fb.op('Mul', dst=q, a=best2, b=_ratio(fb, b, LEAD_RATIO))
-    fb.op('JSGt', a=best, b=q, offset='cand_d')
+    fb.op('JSGt', a=best, b=q, offset='c_imm')
     fb.op('Mov', dst=cand, src=lead1)
+    fb.op('JAlways', offset='cand_d')
+    fb.label('c_imm')
+    fb.op('JNull', reg=leadi, offset='cand_d')
+    fb.op('JSGte', a=bi1, b=bi2, offset='cand_d')  # a tie crowns nobody
+    fb.op('JSGt', a=bi1, b=b.const('f64', IMMINENT_D), offset='cand_d')
+    fb.op('Mov', dst=cand, src=leadi)
     fb.label('cand_d')
-    # confirmation: a changed candidate holds LEAD_CONFIRM s before it replaces the leader
+    # confirmation: a changed candidate holds LEAD_CONFIRM s before it replaces the leader (an imminent one: the next pass)
     pcv = b.call('haxe.ds.ObjectMap.get', bkcand, sk)
     pc = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=pc, src=b.cast(pcv, 'ent.Faction'))
@@ -265,7 +368,14 @@ def build_bkill_tick(cx, helpers):
     fb.op('JNull', reg=ctv, offset='lv')
     fb.op('SafeCast', dst=q, src=ctv)
     fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSLt', a=q, b=b.const('f64', LEAD_CONFIRM), offset='lv')
+    wcf = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=wcf, src=b.const('f64', LEAD_CONFIRM))
+    fb.op('JNotEq', a=cand, b=leadi, offset='cf_w')
+    fb.op('JSGte', a=bi1, b=bi2, offset='cf_w')
+    fb.op('JSGt', a=bi1, b=b.const('f64', IMMINENT_D), offset='cf_w')
+    fb.op('Mov', dst=wcf, src=zero)
+    fb.label('cf_w')
+    fb.op('JSLt', a=q, b=wcf, offset='lv')
     fb.op('JNull', reg=cand, offset='ld_clr')
     b.call('haxe.ds.ObjectMap.set', bkl, sk, fb.dyn(cand))
     fb.op('JAlways', offset='ld_log')
@@ -274,95 +384,52 @@ def build_bkill_tick(cx, helpers):
     fb.label('ld_log')
     fb.op('Mov', dst=cur, src=cand)
     _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'leader'), ('tgt', fb.get(cand, 'kind')),
-                                          ('eta_l', best), ('eta_2', best2)])
-    # this faction's level
+                                          ('eta_l', best), ('eta_2', best2), ('real', bi1), ('real_2', bi2)])
     fb.label('lv')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def build_bkill_propose(cx, helpers):
+    """Stage 2, the diplomatic PROPOSALS of a faction whose level is >= 1 (map `bkv`, set by rules/victory.py only). It
+    makes no engine call: it writes `PK_BKWAR` (war on the leader, while not at war with it: a truce with a new leader
+    breaks that way) and `PK_TRUCE` (to every other alive faction at war with us that isn't the leader and is in the plan
+    too (level >= 1) or human: a coalition member, partner up means truce; between two AIs both propose and both may
+    send, the one with the Influence gets it through) into the pair maps of rules/pairs.py. `aimod_pdec` reads them,
+    checks the engine's legality (checkDeclareWar, checkStartTrade, the wake records), re-reads the stance and acts."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    st = _state(fb, b, cx)
+    t = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    _tick(fb, b, cx, t, BK_T, 'end')
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset='end')
+    x = fb.reg(cx.t('ent.Faction'))
+    bkv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
+    lvv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(fac))
+    fb.op('JNull', reg=lvv, offset='end')
     lvl = fb.reg(cx.t('i32'))
-    why = fb.reg(cx.t('String'))
-    el, es = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=lvl, src=b.const('i32', 0))
-    fb.op('Mov', dst=why, src=fb.string('none'))
-    fb.op('Mov', dst=el, src=b.const('f64', ETA_MAX))
-    fb.op('Mov', dst=es, src=b.const('f64', ETA_MAX))
-    fb.op('JNull', reg=cur, offset='lv_set')
-    elv = b.call('haxe.ds.ObjectMap.get', bke, fb.dyn(cur))
-    fb.op('JNull', reg=elv, offset='lv_set')
-    fb.op('SafeCast', dst=el, src=elv)
-    esv = b.call('haxe.ds.ObjectMap.get', bke, fb.dyn(fac))
-    fb.op('JNull', reg=esv, offset='lv_es')
-    fb.op('SafeCast', dst=es, src=esv)
-    fb.label('lv_es')
-    fb.op('Mov', dst=why, src=fb.string('lead'))
-    fb.op('JEq', a=cur, b=fac, offset='lv_set')
-    # race edge with hysteresis on our last why (map `bkw`); assault is not decided here: rules/victory.py owns the
-    # deadline and raises the level to 2 for a kill that can finish (`intervene`), so no ETA edge lives in this file
-    rq = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE))
-    pwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkw'), fb.dyn(fac))
-    fb.op('JNull', reg=pwv, offset='hy_d')
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(pwv, 'String'), fb.dyn(fb.string('race'))),
-          b=b.const('i32', 0), offset='hy_d')
-    fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE * LVL_HYST))
-    fb.label('hy_d')
-    fb.op('Mov', dst=why, src=fb.string('race'))
-    fb.op('Mul', dst=q, a=el, b=rq)
-    fb.op('JSLte', a=es, b=q, offset='lv_set')
-    fb.op('Mov', dst=why, src=fb.string('check'))
-    fb.op('Mov', dst=lvl, src=b.const('i32', 1))
-    fb.label('lv_set')
-    emit_vplan(fb, b, cx, helpers, fac, cur, el, es, lvl, why)  # rules/victory.py: the plan row (and its level)
-    bkv, bkw = _global_map(fb, b, cx, 'bkv'), _global_map(fb, b, cx, 'bkw')
-    ov = b.call('haxe.ds.ObjectMap.get', bkw, fb.dyn(fac))
-    fb.op('JNull', reg=ov, offset='lv_chg')
-    fb.op('JEq', a=b.call('String.__compare', b.cast(ov, 'String'), fb.dyn(why)), b=b.const('i32', 0), offset='war')
-    fb.label('lv_chg')
-    b.call('haxe.ds.ObjectMap.set', bkw, fb.dyn(fac), fb.dyn(why))
-    b.call('haxe.ds.ObjectMap.set', bkv, fb.dyn(fac), fb.dyn(lvl))
-    _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'level'), ('lvl', fb.dyn(lvl)),
-                                          ('why', fb.dyn(why)), ('tgt', fb.get(cur, 'kind')), ('eta_l', el),
-                                          ('eta_s', es)])
-    # stage 2: at war with the leader (check / assault): declare it (vanilla's declareWar: Influence cost, refused
-    # within the status grace period), at most every BK_WAR_COOL s; log `bkill` act war r = EReason index
-    fb.label('war')
+    fb.op('SafeCast', dst=lvl, src=lvv)
+    cur = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)),
+                                     'ent.Faction'))
+    # disrupt / intervene: not at war with the leader yet
     fb.op('JSLt', a=lvl, b=b.const('i32', 1), offset='end')
     fb.op('JNull', reg=cur, offset='end')
     fb.op('JEq', a=cur, b=fac, offset='end')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, cur), offset='truce')
-    dm = b.field(st, 'diplomacy')
-    fb.op('JNull', reg=dm, offset='truce')
-    # the engine's own predicate (declareWar's checks, no cost): a refused check neither declares nor spends the cooldown
-    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, cur)
-    cki = fb.reg(cx.t('i32'))
-    fb.op('JNull', reg=ck, offset='truce')
-    fb.op('EnumIndex', dst=cki, value=ck)
-    fb.op('JNotEq', a=cki, b=b.const('i32', 1), offset='truce')
-    _throttle(fb, b, cx, 'bkwar', fac, BK_WAR_COOL, 'truce')
-    rr = b.call('logic.state.DiplomacyManager.declareWar', dm, fac, cur)
-    ri = fb.reg(cx.t('i32'))
-    fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
-    fb.op('JNull', reg=rr, offset='wlog')
-    fb.op('EnumIndex', dst=ri, value=rr)
-    fb.label('wlog')
-    _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'war'), ('tgt', fb.get(cur, 'kind')),
-                                          ('r', fb.dyn(ri))])
-    # coalition truce (user: partner up means truce, broken when the plan turns on them: the war step above declares
-    # war on a new leader): to every other alive faction at war with us that isn't the leader and is in the plan too
-    # (level >= 1) or human, a Normal Non-aggression Pact offer (ImproveRelations) every TRUCE_RETRY s per pair; between
-    # two AIs both send (the receiver's peace gate accepts it; was: only the kind sorting first). Vanilla checks the
-    # grace period / cost (checkStartTrade, sendTrade; a refused send is reset). Log `bkill` act truce (to, r)
+    propose(fb, b, cx, fac, cur, PK_BKWAR, t)
+    # coalition truce (user: partner up means truce, broken when the plan turns on them: the war proposal above
+    # declares war on a new leader): every other alive faction at war with us that isn't the leader and is in the plan
+    # too (level >= 1) or human
     fb.label('truce')
-    from rules.dmz import _pair_map
-    tm = b.field(fac, 'tradeManager')
-    fb.op('JNull', reg=tm, offset='end')
-    trm = _pair_map(fb, b, cx, 'bktr', fac)
-    sendt = cx.fn('logic.TradeManager.sendTrade')
-    style_t = cx.code.types[sendt.type.value].definition.args[2].value
-    snames = [c_.name.resolve(cx.code) for c_ in cx.code.types[style_t].definition.constructs]
-    rnames = [c_.name.resolve(cx.code) for c_ in
-              cx.code.types[cx.code.types[sendt.type.value].definition.ret.value].definition.constructs]
-    succ = rnames.index('Success')
-    style = fb.reg(style_t)
-    fb.op('MakeEnum', dst=style, construct=snames.index('Normal'), args=[])
     ti = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ti, src=b.const('i32', 0))
     b.loop_head('tr')
@@ -380,28 +447,8 @@ def build_bkill_tick(cx, helpers):
     xli = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=xli, src=xl)
     fb.op('JSLt', a=xli, b=b.const('i32', 1), offset='tr')
-    # both sides of a pair send (each every TRUCE_RETRY s): the one with the Influence for it gets it through (user:
-    # the coalition stayed at war with itself; the side the kind order picked had none, MissingResources 14 of 18)
     fb.label('tr_go')
-    _age(fb, b, cx, trm, x, t, 'tr_send', dst=q)
-    fb.op('JSLt', a=q, b=b.const('f64', TRUCE_RETRY), offset='tr')
-    fb.label('tr_send')
-    b.call('haxe.ds.ObjectMap.set', trm, fb.dyn(x), fb.dyn(t))
-    xo = fb.reg(cx.t('ent.Object'))
-    fb.op('Mov', dst=xo, src=x)
-    tri = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=tri, value=b.call('logic.TradeManager.checkStartTrade', tm, xo))
-    fb.op('JNotEq', a=tri, b=b.const('i32', succ), offset='tr_log')
-    b.call('logic.TradeManager.startTrade', tm, xo)
-    trade = b.field(tm, 'activeTrade')
-    fb.op('JNull', reg=trade, offset='tr')
-    b.call('logic.TradeManager.addTreaty', tm, fb.string('ImproveRelations'), fac)
-    fb.op('EnumIndex', dst=tri, value=b.call('logic.TradeManager.sendTrade', tm, trade, style))
-    fb.op('JEq', a=tri, b=b.const('i32', succ), offset='tr_log')
-    b.call('logic.TradeManager.resetTrade', tm, trade)
-    fb.label('tr_log')
-    _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'truce'), ('to', fb.get(x, 'kind')),
-                                          ('r', fb.dyn(tri))])
+    propose(fb, b, cx, fac, x, PK_TRUCE, t)
     fb.op('JAlways', offset='tr')
     fb.label('end')
     fb.end_try(guard)

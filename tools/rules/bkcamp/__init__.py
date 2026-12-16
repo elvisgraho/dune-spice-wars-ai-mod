@@ -26,11 +26,11 @@ BC_PASS_T = 10       # s: one `bcpass` row per faction this often
 
 def build_bk_campaign(cx, helpers, pw, free):
     """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3, first slice). Every BC_T s per
-    faction at level 2 (assault) against the leader L with a main base B:
+    faction at level 2 (assault) against its target L (its own victory decision) with the base B it is bound to (map `bcb`):
     - the numbers (every member computes the same ones, so all reach the same phase without messaging): D = the
       battle forecast's their side at B (BC_FC_T: its guns, L's armies that can be there; common._fc_theirs; shared:
-      the trimmed mean of the members' fresh readings), P = the power of every member's armies (members: level >= 2,
-      at war with L, not with us), M = the part within BC_MUSTER_R of B or no farther from B than the member's
+      the trimmed mean of the members' fresh readings), P = the power of every member's armies (members: level >= 2 against
+      the same L, bound to the same B, at war with L, not with us), M = the part within BC_MUSTER_R of B or no farther from B than the member's
       staging structure (map `bcsg`, posted by each member) + BC_STAGE_AT + 50;
     - the phase, one per base (maps `bcp` phase, `bcpt` since, `bccs` since when the change's condition holds,
       `bcgo` go time): 0 attrition (level-1 tools bleed L: presses, joint attacks) -> 1 muster at P >= BC_POT x D;
@@ -81,13 +81,12 @@ def build_bk_campaign(cx, helpers, pw, free):
     li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=li, src=lv)
     fb.op('JSLt', a=li, b=b.const('i32', 2), offset='end')
-    ld = _bk_target(fb, b, cx, fac, 'end')
+    ld = _bk_target(fb, b, cx, fac, 'end')  # this faction's own target (its victory decision), never a State-wide leader
     # Plan membership can precede a successful declaration. Never take armies for a peaceful target.
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, ld), offset='end')
-    lb = b.call('ent.Faction.get_mainBase', ld)
-    fb.op('JNull', reg=lb, offset='end')
-    be = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=be, src=lb)
+    # the exact base this campaign is about (map `bcb`, kept while it is one of ld's active main bases; a Corrino base that
+    # fell moves the campaign to the next one under a new generation `cg`), bound before any member reads it
+    be = bks.camp_base(fb, b, cx, fac, ld, 'end', bind=True)
     zero = b.const('f64', 0)
     # our staging structure (ours, nearest the base, BC_STAGE_MIN..BC_STAGE_MAX from it), posted for every member's
     # muster count (map `bcsg` faction -> structure: armies at a member's staging point are mustered)

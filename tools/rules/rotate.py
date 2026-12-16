@@ -218,10 +218,7 @@ def rotate_block(fb, b, cx, helpers, bal, zforce):
     fb.op('JNull', reg=1, offset=end)
     ld = _bk_target(fb, b, cx, 1, end)
     gt = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.GO_TIME), 1, end)
-    mb = b.call('ent.Faction.get_mainBase', ld)
-    fb.op('JNull', reg=mb, offset=end)
-    be = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=be, src=mb)
+    be = bks.camp_base(fb, b, cx, 1, ld, end)  # the exact base this faction's campaign is bound to
     now = b.field(_state(fb, b, cx), 'time')
     arr = _rot_list(fb, b, cx, 1)
     _scan(fb, b, cx, helpers, arr, be, now, nxt)

@@ -186,13 +186,12 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     jr = b.const('f64', STRIKE_JOIN_R)
     # base-kill campaign marchers (rules/bkill.py, user 2026-10-24: armies can't walk and shoot; the march has no order,
     # so passing enemies were ignored): our armies the campaign claimed within STRIKE_BC_T (`bcmc`) form one group whose
-    # target is the leader's main base (`camp`, `cbase`); a strike of theirs is marked in `strc`
+    # target is the faction's campaign base (`camp`, `cbase`; bkstate.camp_base); a strike of theirs is marked in `strc`
     camp = _new_array(fb, b, cx)
     cbase = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=cbase)
     cbl = _bk_target(fb, b, cx, fac, 'camp_d')
-    cbb = b.call('ent.Faction.get_mainBase', cbl)
-    fb.op('JNull', reg=cbb, offset='camp_d')
+    cbb = bks.camp_base(fb, b, cx, fac, cbl, 'camp_d')  # the exact base this faction's campaign is bound to
     fb.op('Mov', dst=cbase, src=cbb)
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     ck = fb.reg(cx.t('i32'))

@@ -12,7 +12,7 @@ def _emit_numbers(c):
     """The numbers: the shared defense reading D, member power P and mustered M, the strongest member's M."""
     (b, bcsg, be, cx, fac, fb, helpers, ld, pw, st, t, zero,) = _take(c, 'b bcsg be cx fac fb helpers ld pw st t zero')
     # the numbers
-    dd, mm_, pp, q = (fb.reg(cx.t('f64')) for _ in range(4))
+    dd, mm_, pp, q, gq = (fb.reg(cx.t('f64')) for _ in range(5))
     _fc_theirs(fb, b, cx, helpers, fac, be, dd, T=BC_FC_T, partner_credit=False)
     # one shared D: every member posts its own reading (fog: Smugglers read 70k while Fremen read 1.5M at the same
     # base, match 2026-10-24 15:00); the phase uses the trimmed mean of the fresh ones (<= BC_D_FRESH s; highest and
@@ -101,6 +101,12 @@ def _emit_numbers(c):
     # per member: its power near the base this pass (map `bcpm`, reset each pass): the lead besieges, the rest fight
     bcpm = _global_map(fb, b, cx, bks.NEAR_PW)
     b.call('haxe.ds.ObjectMap.clear', bcpm)
+    gph = fb.reg(cx.t('i32'))  # this base's shared phase (0 attrition, 1 muster, 2 go, 3 regroup)
+    fb.op('Mov', dst=gph, src=b.const('i32', 0))
+    gpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
+    fb.op('JNull', reg=gpv, offset='gph_n')
+    fb.op('SafeCast', dst=gph, src=gpv)
+    fb.label('gph_n')
     sarr = b.field(st, 'armies')
     fb.op('JNull', reg=sarr, offset='end')
     k = fb.reg(cx.t('i32'))
@@ -117,6 +123,7 @@ def _emit_numbers(c):
     ai = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=ai, src=av)
     fb.op('JSLt', a=ai, b=b.const('i32', 2), offset='ma')
+    bks.member_of(fb, b, cx, ao, ld, be, 'ma')  # the same target and the same base (a campaign on another base is no member)
     fb.op('JAlways', offset='mcount')
     # a human at truce with us and at war with the leader (no campaign of its own: no `bkv`) helps only where its
     # armies are: within BC_MUSTER_R of B they count in M, never in P (user 2026-10-24: one AI against 3 humans must
@@ -148,6 +155,13 @@ def _emit_numbers(c):
     fb.op('Sub', dst=msd, a=msd, b=b.const('f64', 50))
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, mse), b=msd, offset='ma')
     fb.label('m_in')
+    # mustered = can launch: before the go an army the dispatch refills first (BC_DEP_LIFE / BC_DEP_SUP, the muster's and the
+    # ring march's `_ready_gate`) is power, not mustered power (match 20261216-202515: M = P = 1.2M at the go while 34
+    # armies were skipped `refill`, the ring read 0 and the go aborted at 160 s). From the go on the raze's own gate decides
+    # (a hurt wave must not end its go by shrinking M). The near-power sum below still takes it.
+    fb.op('JSGte', a=gph, b=b.const('i32', 2), offset='m_ng')
+    _refill_gate(fb, b, cx, a, 'm_nn', 'm_rok', q=gq)
+    fb.label('m_ng')
     fb.op('Add', dst=mm_, a=mm_, b=q)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_M_R), offset='m_nn')
     fb.op('Add', dst=mn, a=mn, b=q)
