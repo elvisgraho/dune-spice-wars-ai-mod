@@ -81,6 +81,7 @@ from rules.strike import *  # noqa: F401,F403
 from rules.sweep import *  # noqa: F401,F403
 from rules.army import *  # noqa: F401,F403
 from rules.doctrine import build_doctrine  # noqa: E402
+from rules.research import build_research_steer  # noqa: E402
 from rules.oppress import build_oppress
 from rules.orders import *  # noqa: F401,F403
 
@@ -95,7 +96,7 @@ def install(cx, helpers, new_ids):
         FB.trap_hook = make_trap_hook(traplog)
     CRUMBS.clear()
     import rules.commands as _commands
-    _commands.DACT = helpers  # our doAction sends log `dact` (docs/INPUT-SPAM-TODO.md 1)
+    _commands.DACT = helpers  # our doAction sends log `dact`
     try:
         return _install(cx, helpers, new_ids)
     finally:
@@ -268,6 +269,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_cp_defense(cx, helpers, new_ids))  # ... no all-in defense because CP is full
     report.update(build_buy_log(cx, helpers, new_ids))  # ... `buyx`: why a unit buy failed (diagnostic)
     report.update(build_doctrine(cx, helpers, new_ids))  # rules/doctrine.py: unit mixes + gear sets from docs/strategy
+    report.update(build_research_steer(cx, helpers, new_ids))  # rules/research.py: Siege Incentives while a leader must be killed
     report.update(build_oppress(cx, helpers, new_ids))  # Harkonnen oppress when Manpower >= OPP_MP
     report.update(build_term_probe(cx, helpers, new_ids))  # rules/orders.py (before order-keep, which redirects the closure's removeUnits): logs why an order dies at once (refused Shuttle step)
     report.update(build_siege_keep(cx, helpers, new_ids))  # rules/orders.py: a dead lone besieger doesn't scrap the siege (before order-keep: it finds the closure by its removeUnits call)
@@ -315,6 +317,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_keep_capture(cx, helpers, new_ids))
     report.update(gather_busy(cx, new_ids))
     sact = build_sact(cx, helpers, pw, militia)  # diagnostics only (rules/sdiag.py)
+    sfire = build_sfire(cx, helpers, cover)  # diagnostics only (rules/sdiag.py): siege fire samples
     release = build_release(cx, helpers, relunits, threat, neutral, cover)  # rules/release.py
     bunker = build_bunker(cx, helpers, pw, militia)  # rules/bunker.py: silence a capture's bunker partner
     sweep = sweep_stub(cx)  # the map sweep: swapped for the real one at the end (every map exists by then)
@@ -334,9 +337,9 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, free)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.add(bkill)
-    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, bkill, bkcamp, strat, hunt, leash, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, fpeace, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sweep])
+    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, bkill, bkcamp, strat, hunt, leash, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, fpeace, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
-    new_ids.update({bunker, drain, rsguard, leash, pcdump, ride, sdrop, dmz, pguard, sact, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spos,
+    new_ids.update({bunker, drain, rsguard, leash, pcdump, ride, sdrop, dmz, pguard, sact, sfire, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spos,
                     memory, intel, ops, tick})
     report['strand'] = 1
     report['worm-flee'] = 1

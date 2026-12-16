@@ -8,11 +8,24 @@ at what health and supply, so no fix can be chosen yet (AI-POLICY §1.1).
 aimod_sact(mil, dt), in the tick chain every SACT_CHECK s: each of our Military orders on a structure in Action logs
 `sact` once per target per SACT_T s: tgt, sa (siege action), H = aimod_militia(target), M = sum aimod_pw, hn =
 militia squads, so / sh = their summed offensivePotential / health, ao / ah = ours (square-law check), and
-armies = [{k kind, hp %, sup / ms supply, regen (hasSafeRegen)}]. Fails safe: in a trap."""
+armies = [{k kind, hp %, sup / ms supply, regen (hasSafeRegen)}]. Fails safe: in a trap.
+
+aimod_sfire(mil, dt), every SFIRE_CHECK s: for each of our Military orders in Action on a structure of a faction at war
+with us, one `sfire` row per target per SFIRE_T s while at least one attacker stands within COVER_R of it. Attackers =
+every non-harvester army within COVER_R of the target whose owner is at war with the target's owner (the coalition: the
+guns shoot all of them, and a main base is razed by a lead order plus direct-command members); dn = the owner's own
+armies within COVER_R (a clean turret sample has dn 0). Row: tgt, mb (main base), cv (aimod_cover at the target with
+the forecast's arguments: our faction asking, nothing excluded, enemy side: the cover term the launch priced), n / ni / ah /
+ao% (attackers: count, count within SFIRE_IN 80 = inside a base's guns, summed current life = unitCombatStats health, summed offensivePotential x100), tl / tm (the
+target's life and max life, whole numbers). A reader pairs consecutive rows of a target: attackers' life lost per s
+against cv, target life lost per attacker-s (tools/scorecard.py siege_fire). Logging only."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
 SACT_CHECK = 3   # s: scan period (Action lasts ~60-200 s)
 SACT_T = 300     # s: one row per target per this (a siege of the same village again later logs again)
+SFIRE_CHECK = 5  # s: `sfire` scan period
+SFIRE_T = 4      # s: one `sfire` row per target per this (so one per scan)
+SFIRE_IN = 80    # `ni`: attackers this close to the target are inside a main base's guns (bkcamp BC_GUN_R)
 
 
 def build_sact(cx, helpers, pw, militia):
@@ -108,6 +121,96 @@ def build_sact(cx, helpers, pw, militia):
     _log_ev(fb, b, cx, helpers, 'sact', [('f', fb.get(fac, 'kind')), ('tgt', tgt),
                                          ('sa', b.cast(fb.get(o, 'siegeAction'), 'String')), ('H', h), ('M', m),
                                          ('hn', hn), ('so', so), ('sh', sh), ('ao', ao), ('ah', ah), ('armies', arr)])
+    fb.op('JAlways', offset='o')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def build_sfire(cx, helpers, cover):
+    """aimod_sfire(mil, dt) (see module doc)."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    ctrl = b.field(0, 'controller')
+    fac = b.field(ctrl, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    t = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    _tick(fb, b, cx, t, SFIRE_CHECK, 'end')
+    orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
+    fb.op('JNull', reg=orders, offset='end')
+    state = _state(fb, b, cx)
+    sarm = b.field(state, 'armies')
+    fb.op('JNull', reg=sarm, offset='end')
+    k, ix, j, n, dn, ni = (fb.reg(cx.t('i32')) for _ in range(6))
+    ah, ao, q, cv, tl, tm, lr, d = (fb.reg(cx.t('f64')) for _ in range(8))
+    tgt, no_e = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    f_false, no_arr = fb.reg(cx.t('bool')), fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Bool', dst=f_false, value=False)
+    fb.op('Null', dst=no_arr)
+    fb.op('Null', dst=no_e)
+    zero = b.const('f64', 0)
+    fb.op('Mov', dst=k, src=b.field(orders, 'length'))
+    b.loop_head('o')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='end')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, k), 'logic.ai.AIOrder', 'o')
+    fb.op('EnumIndex', dst=ix, value=b.field(o, 'type'))
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='o')
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='o')
+    tt = b.field(o, 'targetType')
+    fb.op('JNull', reg=tt, offset='o')
+    fb.op('EnumIndex', dst=ix, value=tt)
+    fb.op('JNotEq', a=ix, b=b.const('i32', T_STRUCT), offset='o')
+    fb.op('Mov', dst=tgt, src=b.call('logic.ai.AIOrder.getTarget', o))
+    fb.op('JNull', reg=tgt, offset='o')
+    st = b.as_a(tgt, 'ent.Structure', 'o')
+    to = b.call('ent.Entity.get_owner', tgt)
+    fb.op('JNull', reg=to, offset='o')
+    fb.op('JEq', a=to, b=fac, offset='o')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, to), offset='o')
+    fb.op('Mov', dst=n, src=b.const('i32', 0))
+    fb.op('Mov', dst=dn, src=b.const('i32', 0))
+    fb.op('Mov', dst=ni, src=b.const('i32', 0))
+    fb.op('Mov', dst=ah, src=zero)
+    fb.op('Mov', dst=ao, src=zero)
+    a = _army_loop(fb, b, sarm, b.field(sarm, 'length'), j, 'a', 'ad')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='a')
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, tgt))
+    fb.op('JSGt', a=d, b=b.const('f64', COVER_R), offset='a')
+    xo = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=xo, offset='a')
+    fb.op('JEq', a=xo, b=to, offset='dfn')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, to, xo), offset='a')
+    fb.op('Incr', dst=n)
+    fb.op('JSGt', a=d, b=b.const('f64', SFIRE_IN), offset='nin')
+    fb.op('Incr', dst=ni)
+    fb.label('nin')
+    ust = b.call('$HCombatStats.unitCombatStats', a)
+    fb.op('JNull', reg=ust, offset='a')
+    fb.op('SafeCast', dst=q, src=fb.get(ust, 'health'))
+    fb.op('Add', dst=ah, a=ah, b=q)
+    fb.op('Add', dst=ao, a=ao, b=b.call('$HPowerScore.offensivePotential', fb.dyn(ust), zero))
+    fb.op('JAlways', offset='a')
+    fb.label('dfn')
+    fb.op('Incr', dst=dn)
+    fb.op('JAlways', offset='a')
+    fb.label('ad')
+    fb.op('JSLte', a=n, b=b.const('i32', 0), offset='o')
+    _throttle(fb, b, cx, 'sfire', tgt, SFIRE_T, 'o')
+    fb.op('CallN', dst=cv, fun=cover, args=[fac, tgt, no_e, f_false, no_arr])
+    fb.op('Mov', dst=tl, src=b.field(tgt, 'life'))
+    fb.op('Mov', dst=tm, src=zero)
+    fb.op('Mov', dst=lr, src=b.call('ent.Entity.get_lifeRatio', tgt))
+    fb.op('JSLte', a=lr, b=zero, offset='lrz')
+    fb.op('SDiv', dst=tm, a=tl, b=lr)
+    fb.label('lrz')
+    _log_ev(fb, b, cx, helpers, 'sfire', [('f', fb.get(fac, 'kind')), ('tgt', tgt),
+                                          ('mb', b.call('ent.Structure.get_isMainBase', st)), ('cv', cv), ('n', n),
+                                          ('ni', ni), ('dn', dn), ('ah', ah), ('ao%', ao), ('tl', tl), ('tm', tm)])
     fb.op('JAlways', offset='o')
     fb.label('end')
     fb.end_try(guard)
