@@ -147,8 +147,10 @@ before online play.
   name and `step` the stepping-stone flag. Harkonnen's Authority starts at 500 (`snap` g 0) although lardah.json sets
   1500, drains to 148-203 by g 1650-1905, and the pin then fails FF_AUTH 150 (g 1635-1745) and the Annex-cost gate
   (Lardah ~195 vs 168-203, g 1750-1905), so the stepping stone Sablat wins. The mustered pack dissolved at g 859-878
-  (vanilla Resupply orders). g 855-1590 has no `footcap` row and the log can't say which gate fired. In progress:
-  the startResources fix and a `pinx` row naming the gate that rejects the pin.
+  (vanilla Resupply orders). g 855-1590 has no `footcap` row and the log can't say which gate fired. Built offline,
+  not yet live (commit 20c903f): `"resourceCaps": {"Authority": 1500}` in lardah.json raises the cap the start
+  stock is clamped to, and `bcamp act pinx` names the gate that rejects a live pin. Check `snap` g 0 Authority 1500
+  and the `pinx` rows. The other scenarios' Authority / Influence / Manpower / Plascrete starts are still clamped.
 
 For separate steps and event inspection, run these from ai-mod instead.
 
@@ -227,16 +229,23 @@ evidence-linked issue.
   Logged M overstates the wave 2-3x (g 1900: M 1.55M vs 0.59M within 250; Smugglers 500-750 out, Harkonnen 750+), so
   the real arrival is ~0.4-0.7 x D. A higher entry bar can't help: M/D never reached 1.5 in muster nor 2.0 at all.
   Damage is 1.2-3.3 hp per army-s inside 80; the base (40000 hp, no regen) needs ~13,000 army-s. Breaches timing was
-  already fine in 074636 (cast 8 s before arrival) but nothing stood inside 80. In progress: latch at the approach
-  ring for base-bound armies (skips turret-village sieges); M counting only armies near B (behind a switch).
+  already fine in 074636 (cast 8 s before arrival) but nothing stood inside 80. Built offline 2026-12-16, not yet
+  live: the latch fires at BC_APPROACH 250 for an army not bound to a village and then skips turret villages for
+  the go (latch row `ot`); Breaches waits for a wave army of the go within BC_BREACH_R 250 (opcast `d`); `Mn` (power
+  within BC_M_R 450) is logged on `state` / `phase` rows, and BC_M_NEAR (default off) ends the go on it. Next raze
+  match: razecheck Base latch and Defense Breaches, latch `ot`, opcast `d`, `Mn` vs `M`.
   Not measurable yet: per-army hit time on the base, base life below 1%, units per army.
 - [ ] Fight retreat pulls raze wave armies off the base (not starvation; checked 2026-12-16 over the four raze
   archives, scans `C:\ct\w\diag\`): 74 Resupply leaves of 56 in-go armies, 61 right after our own `retreat` row
   (`adj` 0-55 against 16k-740k enemy power), 79% of those with a known supply at 0.5 or more (3 below 0.15), 40 of
   74 within 150 of B, about 25 died within 90 s (034822 g 2980: 4 of 4 gone). Vanilla idle Resupply is held as
-  designed (`stay` why raze 87-243 per match). Next: log `wave` and distance to B on `retreat` rows, then try
-  exempting wave armies within BC_DR_AT of B at `adj` >= 40. Fix AI-POLICY: the hold's bar is DR_HOLD_SUP 0.15 (and
-  DR_WAVE_T), not 0.3.
+  designed (`stay` why raze 87-243 per match). Built offline, not yet live: `retreat` rows carry `wave` and `dB`;
+  DR_RETREAT_HOLD (default off) holds a wave army within BC_DR_AT of B at a final balance in [0.40, 0.65] (`stay`
+  why wraze). Next raze match: count retreats with `wave` true near B, then decide on the switch.
+- [ ] Siege order trace (`arm` on order / phase / stop / end, new `uleave` row, both gated) is built, not yet read
+  live. `bcheck --commands` no longer lists the removeUnit call sites the trace wraps.
+- [ ] Offline tests are being cut to safety checks only (2026-12-16, user: tests pinning AI decisions push the
+  code toward old numbers, not better play). Before the cut the suite was 302 tests, 443 s per boot.
 - [ ] Command conflicts, militia target changes and distant melee targets:
   [INPUT-SPAM-TODO.md](docs/INPUT-SPAM-TODO.md). Stable-ID evidence identifies hero #7729 receiving Move and
   ArmyFight within 0.5 s six times; competing ownership is still a hypothesis.
