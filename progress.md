@@ -244,8 +244,8 @@ evidence-linked issue.
   why wraze). Next raze match: count retreats with `wave` true near B, then decide on the switch.
 - [ ] Siege order trace (`arm` on order / phase / stop / end, new `uleave` row, both gated) is built, not yet read
   live. `bcheck --commands` no longer lists the removeUnit call sites the trace wraps.
-- [ ] Switch-on code has no smoke since the test cut: BC_M_NEAR on, DR_RETREAT_HOLD is smoked, the Lardah pin scan
-  only builds with `--scenario lardah` (bcheck covers it statically). A trap there shows only live; read `trap` rows
+- [ ] Since the test cut, two switch-on paths have no smoke: BC_M_NEAR on, and the Lardah pin scan (it builds only
+  with `--scenario lardah`; bcheck covers it statically). DR_RETREAT_HOLD on is smoked. A trap there shows only live; read `trap` rows
   after the first match with a switch on. Offline tests now check breakage only (README "What offline tests may
   check"): 302 tests / 443 s -> 110 tests / 139 s per boot, 2026-12-16.
 - [ ] Command conflicts, militia target changes and distant melee targets:
