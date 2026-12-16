@@ -368,7 +368,9 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # a Raze of ours just died in Waiting (vanilla's supply check: `bccut` set): drop now, any supply, any count
     fb.op('JTrue', cond=cdc, offset='cb_go')
     fb.op('JSLt', a=cn, b=b.const('i32', BC_SD_N), offset='emerg2')
-    fb.op('JSGt', a=csum, b=_ratio(fb, b, BC_SD_LOW), offset='emerg2')
+    if not BK_KIT_OPS:  # kit: the wave at the base gets the drop at any supply (matches 20261216-102437: 9-13 armies stood there at 61-98%, so the
+        # BC_SD_LOW gate held every drop: a design gate, not a bug)
+        fb.op('JSGt', a=csum, b=_ratio(fb, b, BC_SD_LOW), offset='emerg2')
     fb.label('cb_go')
     # on the base's own zone, where the attack fights (user 2026-10-25: Smugglers dropped on its strongest army's zone
     # mid-walk and ran past it)

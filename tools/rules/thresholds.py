@@ -735,6 +735,10 @@ BK_RAID_LEADER = 0.5   # urgent plan: a raid candidate of the leader's counts th
 BK_RAID_NEUTRAL = 3.0  # ... a neutral one this x farther (bleed the leader, not the map)
 BK_LIVE_T = 30  # s: base-kill ops are cast only while a member ran the campaign this recently (rules/bkill.py `bcseen`)
 BC_BREACH_R = 250   # Defense Breaches: cast once a wave army of the member's current go is this close to the leader's base (main base range 80)
+BK_KIT_OPS = False  # base-kill kit ops (rules/opsbrain/casting.py `_bk_kit_sabotage`, rules/sdrop.py): Defense Sabotage (MGearSabotage) on
+                    # the leader's base zone once a wave army of the go is within BC_BREACH_R (like Breaches, no order phase), and the
+                    # base-zone Supply Drop without the BC_SD_LOW supply gate (BC_SD_N armies near the base suffice).
+                    # False: neither is emitted (the build is unchanged)
 BC_M_NEAR = False   # the go ends on the NEAR M (rules/bkcamp/numbers.py: only armies within BC_M_R of the base) from BC_M_GRACE s into
                     # the go; muster -> go bars keep the staging-side M. False: the go ends on M as before (`Mn` is logged either way)
 BC_M_R = 450        # a member's armies this close to the base count in the near M (the muster ring BC_MUSTER_R; match 074636: of

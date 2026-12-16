@@ -210,6 +210,75 @@ class Ops:
         fb.label(u + 'ok')
 
 
+def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end):
+    """Base-kill ops: loop the armies and fall through with (army, distance) of one at war with leader `bkl`, within
+    BC_BREACH_R of its base `blbe`, of its owner's current go's wave (`bcdpa` >= `bcgt`, an army idling near B does not
+    time the cast) and with the owner's plan level >= 1. Jumps to `miss` when none, `end` when state has no armies."""
+    bkv0 = _global_map(fb, b, cx, 'bkv')
+    bsa = b.field(state, 'armies')
+    fb.op('JNull', reg=bsa, offset=end)
+    bak = fb.reg(cx.t('i32'))
+    bax = _army_loop(fb, b, bsa, b.field(bsa, 'length'), bak, loop, miss)
+    bao = b.call('ent.Entity.get_owner', bax)
+    fb.op('JNull', reg=bao, offset=loop)
+    fb.op('JEq', a=bao, b=bkl, offset=loop)
+    bdd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bdd, src=b.call('ent.Entity.getDistTo', bax, blbe))
+    fb.op('JSGt', a=bdd, b=b.const('f64', BC_BREACH_R), offset=loop)
+    bwl = bks.wave_left(fb, b, cx, bax, loop)
+    bgt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(bao))
+    fb.op('JNull', reg=bgt, offset=loop)
+    bgq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=bgq, src=bgt)
+    fb.op('JSLt', a=bwl, b=bgq, offset=loop)
+    bav = b.call('haxe.ds.ObjectMap.get', bkv0, fb.dyn(bao))
+    fb.op('JNull', reg=bav, offset=loop)
+    bai = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=bai, src=bav)
+    fb.op('JSLt', a=bai, b=b.const('i32', 1), offset=loop)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, bao, bkl), offset=loop)
+    return bax, bdd
+
+
+def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
+    """BK_KIT_OPS: Defense Sabotage (MGearSabotage, -30% gun power, 90 s) on the leader's base zone under the Breaches'
+    arrival condition (a wave army of the current go within BC_BREACH_R of the base), so both 90 s effects overlap the
+    wave's arrival. It sits behind no order phase (the direct raze has no order; match 20261216-102437 held it 127 times
+    and never cast it). One cast per base per OPS_DUR across the coalition (map `bcgs` B -> cast time)."""
+    g = fb.try_()
+    kl = _bk_target(fb, b, cx, fac, 'kg_end')
+    kb = b.call('ent.Faction.get_mainBase', kl)
+    fb.op('JNull', reg=kb, offset='kg_end')
+    kbe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=kbe, src=kb)
+    mgs = o_.held(lst, 'MGearSabotage', 'kg_end')
+    ct = fb.reg(cx.t('f64'))
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kbe))
+    fb.op('JNull', reg=pv, offset='kg_end')
+    pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pi, src=pv)
+    fb.op('JNotEq', a=pi, b=b.const('i32', 2), offset='kg_end')
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(kbe))
+    fb.op('JNull', reg=sv, offset='kg_end')
+    fb.op('SafeCast', dst=ct, src=sv)
+    fb.op('Sub', dst=ct, a=t, b=ct)
+    fb.op('JSGt', a=ct, b=b.const('f64', BK_LIVE_T), offset='kg_end')
+    bcgs = _global_map(fb, b, cx, 'bcgs')
+    cv = b.call('haxe.ds.ObjectMap.get', bcgs, fb.dyn(kbe))
+    fb.op('JNull', reg=cv, offset='kg_go')
+    fb.op('SafeCast', dst=ct, src=cv)
+    fb.op('Sub', dst=ct, a=t, b=ct)
+    fb.op('JSLt', a=ct, b=b.const('f64', OPS_DUR), offset='kg_end')
+    fb.label('kg_go')
+    kz = b.call('ent.Entity.get_zone', kbe)
+    fb.op('JNull', reg=kz, offset='kg_end')
+    kax, kd = _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'kg_a', 'kg_end', 'kg_end')
+    o_.cast('MGearSabotage', mgs, 'basekill', 'kg_end', zone=kz, extra=[('a', kax), ('d', kd)])
+    b.call('haxe.ds.ObjectMap.set', bcgs, fb.dyn(kbe), fb.dyn(t))
+    fb.label('kg_end')
+    fb.end_try(g)
+
+
 def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
@@ -538,30 +607,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     # map only knows our coalition's casts)
     o_.ztrait(blb, 'TDefenseSabotage_MainBase', 'bk_ox')
     fb.op('Mov', dst=bkowhy, src=fb.string('noarmy'))
-    bkv0 = _global_map(fb, b, cx, 'bkv')
-    bsa = b.field(state, 'armies')
-    fb.op('JNull', reg=bsa, offset='bk_end')
-    bak = fb.reg(cx.t('i32'))
-    bax = _army_loop(fb, b, bsa, b.field(bsa, 'length'), bak, 'bk_a', 'bk_ox')
-    bao = b.call('ent.Entity.get_owner', bax)
-    fb.op('JNull', reg=bao, offset='bk_a')
-    fb.op('JEq', a=bao, b=bkl, offset='bk_a')
-    bdd = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=bdd, src=b.call('ent.Entity.getDistTo', bax, blbe))
-    fb.op('JSGt', a=bdd, b=b.const('f64', BC_BREACH_R), offset='bk_a')
-    # a wave army of its owner's current go (`bcdpa` >= `bcgt`): an army idling near B does not time the cast
-    bwl = bks.wave_left(fb, b, cx, bax, 'bk_a')
-    bgt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(bao))
-    fb.op('JNull', reg=bgt, offset='bk_a')
-    bgq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=bgq, src=bgt)
-    fb.op('JSLt', a=bwl, b=bgq, offset='bk_a')
-    bav = b.call('haxe.ds.ObjectMap.get', bkv0, fb.dyn(bao))
-    fb.op('JNull', reg=bav, offset='bk_a')
-    bai = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=bai, src=bav)
-    fb.op('JSLt', a=bai, b=b.const('i32', 1), offset='bk_a')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, bao, bkl), offset='bk_a')
+    bax, bdd = _bk_wave_arrival(fb, b, cx, state, bkl, blbe, 'bk_a', 'bk_ox', 'bk_end')
     o_.cast('MDefenseSabotage', mds, 'basekill', 'bk_end', struct=blb, extra=[('a', bax), ('d', bdd)])
     b.call('haxe.ds.ObjectMap.set', bcds, fb.dyn(blbe), fb.dyn(t))
     fb.op('JAlways', offset='bk_end')
@@ -570,6 +616,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     _log_ev(fb, b, cx, helpers, 'bkopx', [('f', fb.get(fac, 'kind')), ('why', bkowhy)])
     fb.label('bk_end')
     fb.end_try(g0)
+    if BK_KIT_OPS:
+        _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state)
 
     # ---- 1 extract (Smugglers): a siege going badly far from home
     g = fb.try_()
