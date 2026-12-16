@@ -473,6 +473,9 @@ BSPLIT_R = 200     # ... only order armies within this of B (at the fight, not s
 DR_HOLD_T = 20     # s: an army the base-kill direct raze sent this recently (bkill `bcdk`) gets no vanilla Resupply ...
 DR_WAVE_T = 600     # s: ... only one that left with a wave this recently (bkill `bcdpa`)
 DR_HOLD_SUP = 0.15  # ... unless below this supply share (= bkill.BC_DR_SUP) or LIFE_CRIT life
+DR_RETREAT_HOLD = False  # fight retreat (heal/retreat.py): a fight with a wave army of the current go within BC_DR_AT of B, while our raze
+                         # runs, is held (balance just above RETREAT, `stay` why wraze) when its final balance is >= DR_RETREAT_ADJ
+DR_RETREAT_ADJ = 0.40    # ... the bar: the balance the retreat compares (adj%, after the coalition raise of `bkdr`) must be at least this
 LIFE_CRIT = 0.25   # an army in a fight with others of ours leaves alone to heal only below this life (heal.py `stay`)
 RS_GAP = 15        # s: vanilla's checkUnits Resupply for an army in a fight at most once per this (no 2 s re-issue loop)
 HDEAD_N = 5        # heal-dead (rules/orders.py): this many Resupply / Patrol orders to one structure cancelled in Waiting ...

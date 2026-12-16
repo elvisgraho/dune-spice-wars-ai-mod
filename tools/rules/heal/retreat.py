@@ -1,9 +1,78 @@
 """Fight-retreat eligibility and terrain, supply and mission balance adjustments."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.bkcamp.shared import BC_FF_GO_T
+from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T
 
 MISSION_BC_T = 20  # s: an army the base-kill campaign claimed this recently is on a mission
+
+
+def _wave_near(fb, b, cx, wx, wy, wave, dist):
+    """The fight at centroid (wx, wy) as the base campaign sees it. wave (f64 register) = 1 when one of our armies within
+    FLEE_R of it left with a wave of our faction's current go (map WAVE_LEFT >= GO_TIME, within DR_WAVE_T s: the
+    resupply hold's test, heal/picks.py), else 0; dist (f64) = the nearest such army's distance to the campaign base B
+    (the leader's main base, as `bkdr` reads it), -1 when there is none or no go / base."""
+    zero = b.const('f64', 0)
+    fb.op('Mov', dst=wave, src=zero)
+    fb.op('Mov', dst=dist, src=b.const('f64', -1))
+    done, head, upd = _uid('wnd'), _uid('wnl'), _uid('wnu')
+    ld = _bk_target(fb, b, cx, 1, done)
+    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(1))
+    fb.op('JNull', reg=gv, offset=done)
+    gt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gt, src=gv)
+    mb = b.call('ent.Faction.get_mainBase', ld)
+    fb.op('JNull', reg=mb, offset=done)
+    be = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=be, src=mb)
+    now = b.field(_state(fb, b, cx), 'time')
+    arr, alen = _my_armies(fb, b, 1, done)
+    i = fb.reg(cx.t('i32'))
+    a = _army_loop(fb, b, arr, alen, i, head, done)
+    dx, dy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _dist2(fb, b, a, wx, wy, dx, dy)
+    fb.op('JSGt', a=dx, b=b.const('f64', FLEE_R * FLEE_R), offset=head)
+    wl = bks.wave_left(fb, b, cx, a, head)
+    fb.op('JSLt', a=wl, b=gt, offset=head)
+    fb.op('Sub', dst=wl, a=now, b=wl)
+    fb.op('JSGt', a=wl, b=b.const('f64', DR_WAVE_T), offset=head)
+    fb.op('Mov', dst=wave, src=b.const('f64', 1))
+    d = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, be))
+    fb.op('JSLt', a=dist, b=zero, offset=upd)
+    fb.op('JSGte', a=d, b=dist, offset=head)
+    fb.label(upd)
+    fb.op('Mov', dst=dist, src=d)
+    fb.op('JAlways', offset=head)
+    fb.label(done)
+
+
+def _wave_hold(fb, b, cx, helpers, bal, zforce):
+    """Switch DR_RETREAT_HOLD, after the balance is final (terrain, supply, bkbal, bkdr): a fight with a wave army of
+    the current go within BC_DR_AT of B (`_wave_near`), while our direct raze runs (RAZE_ACT within BK_DR_LIVE s), whose
+    balance is in [DR_RETREAT_ADJ, RETREAT] is held: balance RETREAT + 0.01, so neither vanilla nor our latch retreats
+    it. Not over a deliberate 0 (`zforce`). Logs `stay` (f, why wraze, adj%, dB) once per warzone per 5 s."""
+    g = fb.try_()
+    end = _uid('whe')
+    fb.op('JTrue', cond=zforce, offset=end)
+    fb.op('JSGt', a=bal, b=_ratio(fb, b, RETREAT), offset=end)
+    fb.op('JSLt', a=bal, b=_ratio(fb, b, DR_RETREAT_ADJ), offset=end)
+    fb.op('JNull', reg=0, offset=end)
+    t = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.RAZE_ACT), 1, b.field(_state(fb, b, cx), 'time'), end, dst=t)
+    fb.op('JSGt', a=t, b=b.const('f64', BK_DR_LIVE), offset=end)
+    c = b.call('logic.state.Warzone.get_centroid', 0)
+    fb.op('JNull', reg=c, offset=end)
+    wv, wd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _wave_near(fb, b, cx, b.field(c, 'x'), b.field(c, 'y'), wv, wd)
+    fb.op('JSLte', a=wv, b=b.const('f64', 0), offset=end)
+    fb.op('JSGt', a=wd, b=b.const('f64', BC_DR_AT), offset=end)
+    adj = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=adj, src=bal)
+    fb.op('Add', dst=bal, a=_ratio(fb, b, RETREAT), b=_ratio(fb, b, 0.01))
+    _throttle(fb, b, cx, 'wraze', 0, 5, end)
+    _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(1, 'kind')), ('why', 'wraze'), ('adj%', adj), ('dB', wd)])
+    fb.label(end)
+    fb.end_try(g)
 
 
 def build_mission(cx):
@@ -462,9 +531,11 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('JNotEq', a=sf, b=zero, offset='act')
     fb.op('Mov', dst=act, src=fb.string('recall'))  # all short, none on a mission
     fb.label('act')
+    wv, wd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _wave_near(fb, b, cx, cxp, cyp, wv, wd)
     _log_ev(fb, b, cx, helpers, 'retreat', [('f', fb.get(1, 'kind')), ('act', act), ('raw%', raw), ('tf%', t),
                                             ('sf%', sf), ('adj%', bal), ('dm', dm), ('en', en), ('x', cxp),
-                                            ('y', cyp)])
+                                            ('y', cyp), ('wave', wv), ('dB', wd)])
     fb.op('JAlways', offset='end')
     # disengage: nothing with power left to fight (a harvester, an empty structure) and one of our armies there has
     # a Resupply order, none a Military one: balance 0 so vanilla pulls them out. Else micro keeps them shooting the
@@ -619,8 +690,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'rlatch', 1), fb.dyn(0),
            fb.dyn(b.field(_state(fb, b, cx), 'time')))  # the latch above
     _throttle(fb, b, cx, 'retreat', 0, 5, 'end')
+    wv2, wd2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _wave_near(fb, b, cx, ncx, ncy, wv2, wd2)
     _log_ev(fb, b, cx, helpers, 'retreat', [('f', fb.get(1, 'kind')), ('act', dact), ('raw%', raw),
-                                            ('adj%', bal), ('x', ncx), ('y', ncy)])
+                                            ('adj%', bal), ('x', ncx), ('y', ncy), ('wave', wv2), ('dB', wd2)])
     fb.label('end')
     fb.end_try(guard)
     # strike: the warzone balance doesn't see a sietch / renegade garrison (Harkonnen at Tabmah: raw 1.0 "no enemy"
@@ -834,6 +907,8 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
                                          ('D', dzd)])
     fb.label('dz_end')
     fb.end_try(g4)
+    if DR_RETREAT_HOLD:
+        _wave_hold(fb, b, cx, helpers, bal, zforce)
     # vanilla's own retreat (the balance we return is <= RETREAT) is held RETREAT_LATCH_T s like ours (map `rlatch`):
     # a balance hovering at the bar flipped armies Attack / Flee every 0.5 s (user 2026-10-25, match 74: Fremen's
     # armies ran around clicking; F_Hero_1 flipped 43 times in 160 s, F_Sneak 28). Not over a deliberate 0 (already

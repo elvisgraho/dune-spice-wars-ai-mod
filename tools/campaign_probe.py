@@ -63,7 +63,8 @@ _SHARED = {}  # AIMOD_TEST_BOOT -> the default build
 class Probe:
     WANTED = frozenset({'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
-                        '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold'})
+                        '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold',
+                        'build_retreat'})
 
     def __init__(self, wormtest=None, wanted=WANTED, build=contextlib.nullcontext, campaign_target=None):
         """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py. wanted: the builders
