@@ -64,17 +64,16 @@ class Probe:
     WANTED = frozenset({'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold',
-                        'build_retreat'})
+                        'build_retreat', 'build_ops'})
 
-    def __init__(self, wormtest=None, wanted=WANTED, build=contextlib.nullcontext, campaign_target=None):
+    def __init__(self, wormtest=None, wanted=WANTED, build=contextlib.nullcontext):
         """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py. wanted: the builders
-        whose locals `frames` keeps. build: a context manager factory the rule build runs in (a patched switch).
-        campaign_target: a scenario `campaignTarget`, so muster.py emits its village pin."""
+        whose locals `frames` keeps. build: a context manager factory the rule build runs in (a patched switch)."""
         self.frames = {}
         self.code = boot.load(Path(__file__).resolve().parents[1] / 'backup' /
                               os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat'))
         with _capture(wanted, self.frames), build():
-            boot._ai_log(self.code, wormtest, campaign_target)
+            boot._ai_log(self.code, wormtest)
         self.built = dict(FB.BUILT)  # findex -> emitter source and labels as of this build (a later build rewrites it)
         self.log_schema, self.log_declared = logschema.snapshot(), list(logschema.DECLARED)  # this build's log contract
         self.names = {f.findex.value: boot._name(self.code, f) for f in self.code.functions}
@@ -132,6 +131,8 @@ class Probe:
             return []
         if fid == self.array_alloc:
             return args[0]
+        if name.endswith('ObjectMap.__constructor__'):
+            return None
         if name.endswith('ObjectMap.get'):
             return args[0].get(args[1])
         if name.endswith('ObjectMap.set'):
@@ -202,12 +203,14 @@ class Probe:
             return args[0].get('claim_ok', True)
         if self.built.get(fid, ('',))[0].endswith('build_traplog'):  # a rule trap's handler (common.make_trap_hook)
             return self.logs.append({'e': 'trap', 'src': args[0], 'err': args[2]})
+        if self.built.get(fid, ('',))[0].endswith(('build_striking', 'build_wormheld')):  # aimod_striking / aimod_wormheld(army): no
+            return False
         if name == '$Std.isOfType':
             v, cls = args
             return v is not None and (v.get('_cls', cls) if isinstance(v, dict) else cls) == cls
         if name.endswith('sqrt'):
             return math.sqrt(args[0])
-        raise AssertionError(f'unsupported call {name} {args}')
+        raise AssertionError(f'unsupported call {name} (function {fid}, emitted by {self.built.get(fid, (None,))[0]}) {args}')
 
     def run(self, start, stops, limit=10000, before_op=None):
         pc = self.fb.labels[start] if isinstance(start, str) else start

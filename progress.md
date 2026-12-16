@@ -201,7 +201,7 @@ evidence-linked issue.
 - [ ] Lardah follow-up requires a live match with the new boots. Check capture completion, rejected moves,
   order overlaps and recovery after a synchronized step. [Evidence and seed](validation/lardah-capture.json).
   The 2026-12-16 run never reached Lardah (see `check-lardah` above); the `campaignTarget` pin was added the same
-  day (`tools/test_campaign_pin.py`, 15 tests on both boots, bcheck 0 issues). A live `check-lardah` run is next.
+  day (config checks in `tools/test_scenario_config.py`, bcheck 0 issues). A live `check-lardah` run is next.
 - [ ] O-waz: the director canceled Harkonnen's liberation at 48:20 after counting about 230k nearby renegade
   raiders that were not targeting Harkonnen (179k reach vs 324k opposition). Check whether neutral-raid threat is
   too conservative before changing shared queries; the follow-up archive is in the capture-ownership record.
@@ -244,8 +244,10 @@ evidence-linked issue.
   why wraze). Next raze match: count retreats with `wave` true near B, then decide on the switch.
 - [ ] Siege order trace (`arm` on order / phase / stop / end, new `uleave` row, both gated) is built, not yet read
   live. `bcheck --commands` no longer lists the removeUnit call sites the trace wraps.
-- [ ] Offline tests are being cut to safety checks only (2026-12-16, user: tests pinning AI decisions push the
-  code toward old numbers, not better play). Before the cut the suite was 302 tests, 443 s per boot.
+- [ ] Switch-on code has no smoke since the test cut: BC_M_NEAR on, DR_RETREAT_HOLD is smoked, the Lardah pin scan
+  only builds with `--scenario lardah` (bcheck covers it statically). A trap there shows only live; read `trap` rows
+  after the first match with a switch on. Offline tests now check breakage only (README "What offline tests may
+  check"): 302 tests / 443 s -> 110 tests / 139 s per boot, 2026-12-16.
 - [ ] Command conflicts, militia target changes and distant melee targets:
   [INPUT-SPAM-TODO.md](docs/INPUT-SPAM-TODO.md). Stable-ID evidence identifies hero #7729 receiving Move and
   ArmyFight within 0.5 s six times; competing ownership is still a hypothesis.

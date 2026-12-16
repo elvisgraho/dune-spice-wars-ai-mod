@@ -112,8 +112,8 @@ A pure refactor must produce byte-identical boot files. From `ai-mod/`, save a f
 
 `bhash` fixes `PYTHONHASHSEED=0`, refuses to overwrite a baseline, and fails if either boot's hash or size changes.
 Tool regression tests run with `.venv\Scripts\python.exe -m unittest discover -s tools -p 'test_*.py'`.
-Campaign regressions execute bounded sections of the emitted bytecode with explicit engine fixtures
-(`tools/campaign_probe.py`, `tools/test_campaign_review.py`). `$env:AIMOD_TEST_BOOT='hlbootdx.dat'` selects the
+Smoke tests run each emitted rule section over plain engine fixtures and check only that it reaches its end
+(`tools/campaign_probe.py`, `tools/test_emitted_sections_run.py`). `$env:AIMOD_TEST_BOOT='hlbootdx.dat'` selects the
 DirectX boot for that targeted test module; the default is `hlboot.dat`.
 Each probe build of a boot file holds about 1.1 GB. Every test class that builds in `setUpClass` drops the build in
 `tearDownClass` (`tools/test_suite_memory.py` fails without that), `common.GLOBALS` holds the code weakly,

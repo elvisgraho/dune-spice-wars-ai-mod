@@ -154,7 +154,7 @@ Run the regression checks from the repository root. The two original tests faile
 ```powershell
 foreach ($boot in 'hlboot.dat', 'hlbootdx.dat') {
     $env:AIMOD_TEST_BOOT = $boot
-    .\.venv\Scripts\python.exe -m unittest discover -s tools -p 'test_lardah_capture.py'
+    .\.venv\Scripts\python.exe -m unittest discover -s tools -p 'test_emitted_sections_run.py'
 }
 Remove-Item Env:AIMOD_TEST_BOOT
 ```
