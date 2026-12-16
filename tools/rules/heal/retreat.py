@@ -50,13 +50,15 @@ def _wave_near(fb, b, cx, wx, wy, wave, dist):
 def _wave_hold(fb, b, cx, helpers, bal, zforce):
     """Wave hold, after the balance is final (terrain, supply, bkbal, bkdr): a fight with a wave army of
     the current go within BC_DR_AT of B (`_wave_near`), while our direct raze runs (RAZE_ACT within BK_DR_LIVE s), whose
-    balance is in [DR_RETREAT_ADJ, RETREAT] is held: balance RETREAT + 0.01, so neither vanilla nor our latch retreats
-    it. Not over a deliberate 0 (`zforce`). Logs `stay` (f, why wraze, adj%, dB) once per warzone per 5 s."""
+    balance is at or under RETREAT is held: balance RETREAT + 0.01, so neither vanilla nor our latch retreats it. While
+    the go runs the campaign owns the wave: it ends on the trade (`kitend`, phase.py) or its time caps, one army leaves
+    on its life bar (rotate.py), a starving or dying one goes through the Resupply rules; the balance is no judge of
+    the go (the M / D keep bar was deleted for the same reason). Not over a deliberate 0 (`zforce`). Logs `stay`
+    (f, why wraze, adj%, dB) once per warzone per 5 s."""
     g = fb.try_()
     end = _uid('whe')
     fb.op('JTrue', cond=zforce, offset=end)
     fb.op('JSGt', a=bal, b=_ratio(fb, b, RETREAT), offset=end)
-    fb.op('JSLt', a=bal, b=_ratio(fb, b, DR_RETREAT_ADJ), offset=end)
     fb.op('JNull', reg=0, offset=end)
     t = fb.reg(cx.t('f64'))
     _age(fb, b, cx, _global_map(fb, b, cx, bks.RAZE_ACT), 1, b.field(_state(fb, b, cx), 'time'), end, dst=t)
@@ -197,7 +199,7 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     zforce = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=zforce, value=False)
     guard = fb.try_()
-    # latch (docs/INPUT-SPAM-TODO.md 5): a forced retreat of ours (disengage / trespass: balance 0) holds this fight at 0
+    # latch: a forced retreat of ours (disengage / trespass: balance 0) holds this fight at 0
     # for RETREAT_LATCH_T s for this faction (map `rlatch` per faction: warzone -> time), not flipping back to 1.0 while
     # its armies walk out (the Flee / Attack alternation in two fights followed trespass rows)
     fb.op('JNull', reg=0, offset='lt_d')

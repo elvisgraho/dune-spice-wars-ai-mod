@@ -1,4 +1,4 @@
-"""Task claims (docs/ARCHITECTURE-PLAN.md step 2 stage 1): every army belongs to at most one task, by priority.
+"""Task claims (docs/AI-POLICY.md): every army belongs to at most one task, by priority.
 
 Before this, each rule that took armies had its own lock map (`rallied`, `rlock`, `keepord`, `take-keep`, worm
 hold) to keep the others off, and what one lock didn't name, another rule took (vanilla's siege pick taking a
@@ -19,7 +19,7 @@ their own priority. Logs `claimx` (a, held prio, asked prio, src) when a pick dr
 Replaced: `keepord`, `rallied` (common._rallying). Kept by design: `rlock` (post-retreat cooldown), `take-keep` (share limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _order_change
+from rules.commands import _take_army
 from rules.value import _task_record
 
 def build_held(cx):
@@ -42,7 +42,7 @@ def build_held(cx):
 
 
 def _release_owner(fb, b, cx, helpers, a, why, prio):
-    """End army a's mission ownership explicitly (docs/AI-REDESIGN.md step 4: a preemption or a reassignment releases
+    """End army a's mission ownership explicitly (a preemption or a reassignment releases
     the previous owner): remove map `bccap` a, log `ownrel` (f, a, mission, why, prio = the claim replacing it).
     Nothing when a has no owner. The log has its own trap: the claim that called this already stands."""
     u = _uid('own')
@@ -191,7 +191,7 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
     fb.op('JEq', a=kind, b=b.const('i32', DISCOVERY), offset=yu + 'y')
     fb.op('JNotEq', a=kind, b=b.const('i32', PATROL), offset=yu + 'n')
     fb.label(yu + 'y')
-    _order_change(fb, b, cx, o, 'removeUnit', a)
+    _take_army(fb, b, cx, o, a)
     fb.op('Bool', dst=yielded, value=True)
     # one `capyield` row per army per 30 s: the Patrol / Discovery order (ot) it was taken out of, for the mission
     _throttle(fb, b, cx, 'capyield', a, 30, yu + 'n')

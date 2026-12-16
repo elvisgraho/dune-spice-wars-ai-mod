@@ -43,7 +43,7 @@ Before any of this: when the defenders already within RALLY_HERE of D (+ turrets
 DEF_HOPE_IN x H, the rally commits at once (log act here, M = that force, Mall = all within RALLY_R): gathering
 elsewhere would walk an army that stands together at D away and back (Harkonnen at Qafiel).
 Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
-from rules.commands import _move_to, _order_change
+from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 
@@ -395,7 +395,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # the battle forecast at D (defend, RALLY_FC_T: their side as the pick read it) with only these armies (the
     # forecast adds our turrets at D, D's own included: aimod_cover silences a village under a faction's siege by
     # itself, and excluding D dropped a main base's guns, whose defenders the rally then walked away; D's militia;
-    # x terrain) >= DEF_HOPE_IN (ARCHITECTURE-PLAN step 1; was the same sum against the pick's side)
+    # x terrain) >= DEF_HOPE_IN (rules/forecast.py; was the same sum against the pick's side)
     harr = _new_array(fb, b, cx)
     our_power(dz, m, 'hp', b.const('f64', RALLY_HERE), hrp, into=harr)
     hfc = fb.reg(cx.t('f64'))
@@ -441,6 +441,19 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Mov', dst=cwhy, src=fb.string('cap'))
     fb.op('JAlways', offset='gcommit')
     fb.label('gtime')
+    # the clock is for D's neighbourhood (the commit / concession covers D and its neighbours within LOCAL): a D more
+    # than LOCAL from the one the running rally had last pass starts its own RALLY_GIVEUP (113 timeout decisions in 5
+    # archives, 2026-12-16: 20 fell on a D whose neighbourhood had been on the clock under 45 s, 7 of them commits
+    # with the force still gathering at, or walking to, the other D's point; Atreides' Ulval was conceded at 0.80
+    # one second after becoming D)
+    rdv = b.call('haxe.ds.ObjectMap.get', rly, fb.dyn(fac))
+    fb.op('JNull', reg=rdv, offset='gclk')
+    pde = fb.reg(cx.t('ent.Entity'))
+    fb.op('SafeCast', dst=pde, src=rdv)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', pde, dz), b=local, offset='gclk')
+    b.call('haxe.ds.ObjectMap.set', rly0, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset='gkeep')
+    fb.label('gclk')
     fb.op('SafeCast', dst=gq, src=g0)
     fb.op('Sub', dst=gq, a=t, b=gq)
     fb.op('JSLte', a=gq, b=b.const('f64', RALLY_GIVEUP), offset='gkeep')
@@ -609,9 +622,6 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # 3. bring the defenders to it
     n = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n, src=zi)
-    reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
-    cancel = fb.reg(reason)
-    fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
     a = _army_loop(fb, b, my_armies, mlen, j, 'a', 'adone')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='a')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, dz), b=rr, offset='a')
@@ -633,7 +643,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Bool', dst=rarr, value=False)
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', a, rp), b=rat, offset='rpt_in')
     # ... or within RALLY_AT_HYST more, once we sent it there (map `rallymv`, within RALLY_HYST_T s): armies at the
-    # edge were re-sent forever (docs/INPUT-SPAM-TODO.md 7: Atreides -> Ya-no, 144 Patrol orders, armies 66-76 out,
+    # edge were re-sent forever (Atreides -> Ya-no, 144 Patrol orders, armies 66-76 out,
     # each Patrol ended Success at once and the next went out 9 s later)
     rhq = fb.reg(cx.t('f64'))
     fb.op('Add', dst=rhq, a=rat, b=b.const('f64', RALLY_AT_HYST))
@@ -665,9 +675,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JNull', reg=rao, offset='a')
     fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
     fb.op('JNotEq', a=rix, b=b.const('i32', DEFENSE), offset='a')
-    # a Defense of several armies keeps running: stopping it ended it for all of them
-    fb.op('JSGt', a=b.field(b.field(rao, 'units'), 'length'), b=b.const('i32', 1), offset='a')
-    _order_change(fb, b, cx, rao, 'stop', cancel)
+    _take_army(fb, b, cx, rao, a)  # the rest of a Defense of several armies keeps running
     fb.op('JAlways', offset='a')
     fb.label('rwalk')
     # the walk must be payable: an army on hostile land (it drains) with less supply than SUP_WALK x the walk to the point
@@ -679,14 +687,6 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Add', dst=rsq, a=rsq, b=b.const('f64', int(round(SUP_RESERVE))))
     fb.op('JSLt', a=b.call('ent.Army.get_supply', a), b=rsq, offset='a')
     fb.label('rpay')
-    # an army in a Resupply / Defense of several armies stays there: the one stop below (removeUnit does the same
-    # before phase Action) cancelled the order of every army in it (match 2026-12-16 14:15: 52 rally stops, 121 armies)
-    fb.op('JNull', reg=rao, offset='rkg')
-    fb.op('JSLte', a=b.field(b.field(rao, 'units'), 'length'), b=b.const('i32', 1), offset='rkg')
-    fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
-    fb.op('JEq', a=rix, b=b.const('i32', PATROL), offset='rkg')
-    fb.op('JAlways', offset='a')
-    fb.label('rkg')
     # task claim (rules/tasks.py): every pass while it walks to the point, P_RALLY (its Patrol order alone reads P_IDLE);
     # the live claim keeps it out of vanilla's Resupply / mission picks (common._rallying; was the `rallied` map)
     rcl = fb.reg(cx.t('bool'))
@@ -700,7 +700,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.label('rthr')
     _throttle(fb, b, cx, 'rallymv', a, RALLY_MOVE_T, 'a')
     fb.op('JNull', reg=rao, offset='nord')
-    _order_change(fb, b, cx, rao, 'stop', cancel)
+    _take_army(fb, b, cx, rao, a)  # its order goes on without it (a Resupply / Defense / Patrol of several armies)
     fb.label('nord')
     # a Patrol order to the point (vanilla checkPatrols' shape, as strand's): vanilla plans the path, shuttles
     # included (user: armies walked across the map where they'd fly from the main base); a plain Move never shuttles
@@ -835,7 +835,7 @@ def build_rpoint(cx, helpers, threat, new_ids):
     loc = b.const('f64', LOCAL)
     fb.op('Call3', dst=h, fun=threat, arg0=0, arg1=se, arg2=loc)
     fb.op('JSLt', a=h, b=b.const('f64', RALLY_MIN_H), offset='end')
-    # our side holds there (the battle forecast, defend, over RP_FC_T: ARCHITECTURE-PLAN step 1; was aimod_own
+    # our side holds there (the battle forecast, defend, over RP_FC_T: rules/forecast.py; was aimod_own
     # within LOCAL x OWN_T vs the threat): recruits join a fight we win
     rfa = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rfa, value=False)

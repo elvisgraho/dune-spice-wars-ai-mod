@@ -218,7 +218,7 @@ WESC_WORM_CAP = 60 # ... counted up to this (a strike lands <= 40 from the marke
 WESC_W_PROG = 1    # ... + per unit the point is nearer the army's destination than the army (the flee weighs it 1 too)
 WESC_W_WALK = 1    # ... - per unit of walk to the point (time still on the sand)
 WESC_SEP = 25      # ... a point nearer than this to one chosen this pass for any army of the faction collides
-                   # (bite < 15 + path-grid snap and arrival spread: AI-REDESIGN "snapped points colliding")
+                   # (bite < 15 + path-grid snap and arrival spread)
 WESC_COLLIDE = 40  # ... - per collision: two extra rings of walk beat two armies on one landing point
 WESC_DIFF = 20     # `wesc` diff: best and current choice farther apart than one ring step (WORM_STEP)
 WESC_GAIN = 20     # ... one ring step (WORM_STEP) of walk: a smaller edge is no better than the next ring point's jitter.
@@ -467,7 +467,6 @@ BSPLIT_R = 200     # ... only order armies within this of B (at the fight, not s
 DR_HOLD_T = 20     # s: an army the base-kill direct raze sent this recently (bkill `bcdk`) gets no vanilla Resupply ...
 DR_WAVE_T = 600     # s: ... only one that left with a wave this recently (bkill `bcdpa`)
 DR_HOLD_SUP = 0.15  # ... unless below this supply share (= bkill.BC_DR_SUP) or LIFE_CRIT life
-DR_RETREAT_ADJ = 0.40    # ... the bar: the balance the retreat compares (adj%, after the coalition raise of `bkdr`) must be at least this
 ROT_LIFE = 0.40    # ... the exit bar: life below this (the measured gun kill takes 10-13 s from full)
 ROT_R = 100        # ... only an army this close to B leaves; back `in` once it is this close again
 ROT_OUT_R = 130    # ... the exit point: this far from B on the ray B -> the army (gun range 80)
@@ -527,7 +526,7 @@ OUT_W = 0.5        # ... a query point on our land: an idle at-war army standing
                    # must walk in first; movers heading in count fully)
 OUT_R = 100        # ... only beyond this from the query point (an idle army at the border is a threat as is)
 RIDE_MAX = 60      # s: hunt / raid judgement is held at most this long while an army is in transit / hidden
-# worm rides (rules/ride.py, docs/WORMRIDE-PLAN.md; user: Fremen ride offensively and reach farther)
+# worm rides (rules/ride.py; user: Fremen ride offensively and reach farther)
 RIDE_RES = 15      # resource sheet index of Thumper (vanilla addOrder's hasAccessToRes(15) / getResource(15))
 RIDE_MIN = 200     # a trip at least this long rides (cdb AI_WormRiding_MinDist, read by no vanilla code); shorter walks
 RIDE_FAR = 350     # ... a trip this long (reach), a contest or a Defense may take the last free thumper; shorter ones ride
@@ -742,7 +741,7 @@ BC_M_R = 450        # a member's armies this close to the base count in the near
                     # Fremen's M 1.55M only 0.59M stood within 250)
 
 
-# ---- task claims (rules/tasks.py, docs/ARCHITECTURE-PLAN.md step 2 stage 1)
+# ---- task claims (rules/tasks.py, AI-POLICY Task claims)
 CLAIM_TTL = 8     # s: a claim not refreshed this long has lapsed (refresher every TASK_T 2 s, rally every RALLY_T)
 TASK_T = 2        # s between refresher passes per faction
 P_MAINBASE, P_CONTEST, P_CAPTURE, P_DEFENSE, P_SIEGE, P_CHASE, P_HEAL, P_IDLE = 100, 80, 70, 60, 50, 40, 30, 10
@@ -762,7 +761,7 @@ SX_FC = 1.0         # ... and the order's survivors read a battle forecast below
 SX_FC_T = 60
 
 
-# ---- external goal transport, read-only (rules/goals.py, docs/AI-REDESIGN.md step 9, docs/TESTBED.md)
+# ---- external goal transport, read-only (rules/goals.py, docs/TESTBED.md)
 GOAL_POLL_T = 5     # game s between polls, once over all factions
 GOAL_MAX_BYTES = 4096  # a bigger goal file is skipped unread (logged once per file version)
 GOAL_W = {'normal': 3, 'high': 10}  # Annex score x this for the goal's target (high = PRESS_W: it leads the scan)
@@ -787,7 +786,7 @@ GOAL_STALE_MAX = 120   # game s: how old a view an edit may act on (about 40 rea
 
 
 
-# ---- mixed play (docs/strategy/MIXED-PLAY.md section 2; rules/vgate.py)
+# ---- mixed play (rules/vgate.py)
 VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: the tick chain returns at once for them and every
                        # wrapper that calls vanilla_gate passes through to vanilla. Crash / null fixes and the ai-log rows stay on.
                        # Set by a scenario's `"switches": {"VANILLA_FACTIONS": ["Atreides"]}` (a list of strings, no bool).

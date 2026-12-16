@@ -4,8 +4,9 @@ DisbandOnTimerEnd in its data traits). Harkonnen's 12-army Liberate of Marrekh (
 Regroup at 12:49 with no visible death (CP and army count don't show one either): one unit read dead and the attack
 was scrapped.
 
-Wrapper around that removeUnits call: every removed unit logs `odead` (f, a, tgt = the order's target, hp, ph, n =
-order armies before; `mod log` counts them per order as deaths). For
+Wrapper around that removeUnits call: every removed unit with life 0 logs `odead` (f, a, tgt = the order's target,
+hp, ph, n = order armies before; `mod log` counts them per order as deaths; a unit removed alive, an expiring
+Discovery / Landsraad / Assassin temporary, is no death: in the 31 logs of 2026-12-15/16, 61 of 177 temporary and 111 of 1447 other `odead` rows had hp > 0). For
 our Military order before Action of at least KEEP_MIN armies losing at most 1 / KEEP_SHARE of them, the units are taken out the way removeUnits
 does it (units.remove, unitPaths.remove, removeAbilitiesOfUnit) without the cancel; logs `okeep` (f, n left, ph).
 The rest of the plan re-judges the smaller force (siege-engage needs ENTER at the target, stage gathers first).
@@ -27,6 +28,7 @@ another faction, and the order still has a live unit -> no cancel (vanilla's Act
 its idle armies and a new besieger starts), for at most BKEEP_T s per episode (map `bkeep`: first skip; `bkeepz`: last skip, a gap > BKEEP_GAP starts a new
 episode), then vanilla's cancel. Logs `bkeep` (f, tgt, n units, ph) once per order per 10 s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.commands import _unlink_army
 from rules.vgate import gate_site, vanilla_gate
 from rules.tasks import _release_owner
 
@@ -208,6 +210,7 @@ def build_order_keep(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(u)), offset='lg')
     fb.op('Incr', dst=inn)
     fb.op('Mov', dst=ue, src=u)
+    fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', ue), b=b.const('f64', 0), offset='lg')  # expired temporary: alive, no `odead`
     _log_ev(fb, b, cx, helpers, 'odead', [('f', fb.get(b.call('ent.Entity.get_owner', ue), 'kind')), ('a', ue),
                                           ('tgt', b.cast(fb.dyn(b.call('logic.ai.AIOrder.getTarget', 0)), 'ent.Entity')),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', ue)), ('ph', fb.dyn(ph)),
@@ -227,18 +230,13 @@ def build_order_keep(cx, helpers, new_ids):
     q = fb.reg(cx.t('i32'))
     fb.op('Mul', dst=q, a=inn, b=b.const('i32', KEEP_SHARE))
     fb.op('JSGt', a=q, b=n0, offset='orig')
-    paths = b.field(0, 'unitPaths')
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('rm')
     fb.op('JSGte', a=i, b=rn, offset='rmd')
     u2 = b.cast(b.call('hl.types.ArrayObj.getDyn', 1, i), 'ent.Unit')
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=u2, offset='rm')
-    b.call('hl.types.ArrayObj.remove', ou, fb.dyn(u2))
-    fb.op('JNull', reg=paths, offset='rmp')
-    b.call('haxe.ds.ObjectMap.remove', paths, fb.dyn(u2))
-    fb.label('rmp')
-    b.call('logic.ai.AIOrder.removeAbilitiesOfUnit', 0, u2)
+    _unlink_army(fb, b, cx, 0, u2)
     fb.op('JAlways', offset='rm')
     fb.label('rmd')
     fb.op('Bool', dst=kept, value=True)
@@ -315,12 +313,7 @@ def build_take_keep(cx, helpers, new_ids):
     fb.op('Mul', dst=q, a=left, b=b.const('i32', KEEP_SHARE))  # left / base >= (KEEP_SHARE - 1) / KEEP_SHARE
     fb.op('Mul', dst=r, a=base, b=b.const('i32', KEEP_SHARE - 1))
     fb.op('JSLt', a=q, b=r, offset='orig')
-    b.call('hl.types.ArrayObj.remove', ou, fb.dyn(1))
-    paths = b.field(0, 'unitPaths')
-    fb.op('JNull', reg=paths, offset='np')
-    b.call('haxe.ds.ObjectMap.remove', paths, fb.dyn(1))
-    fb.label('np')
-    b.call('logic.ai.AIOrder.removeAbilitiesOfUnit', 0, 1)
+    _unlink_army(fb, b, cx, 0, 1)
     fb.op('Bool', dst=kept, value=True)
     ue = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ue, src=1)
@@ -550,8 +543,8 @@ def build_empty_resupply(cx, helpers, new_ids):
     fb.op('JSLte', a=mode, b=zi, offset='end')
     fb.op('JSGt', a=mode, b=one, offset='rd_rel2')
     fb.op('CallN', dst=res, fun=sites[0].df['fun'].value, args=list(range(len(at.args))))
-    # the retreat is a safety decision: a capture member in it leaves its capture explicitly (docs/AI-REDESIGN.md step
-    # 4: `ownrel` why retreat), so the muster stops sending it back into the lost fight
+    # the retreat is a safety decision: a capture member in it leaves its capture explicitly (`ownrel` why retreat),
+    # so the muster stops sending it back into the lost fight
     fb.op('JNull', reg=res, offset='end')
     fb.label('rd_rel2')  # a dead target's retreat (no order) still leaves its capture
     rg = fb.try_()

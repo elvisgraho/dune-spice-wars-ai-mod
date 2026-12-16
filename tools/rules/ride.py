@@ -1,4 +1,4 @@
-"""Worm rides (Fremen thumpers), offensive use (docs/WORMRIDE-PLAN.md; user: Fremen ride to reach farther and to stop
+"""Worm rides (Fremen thumpers), offensive use (user: Fremen ride to reach farther and to stop
 enemy captures in time, thumpers reserved as soon as a ride is planned).
 
 Vanilla (REVERSING "Worm riding"): `addOrder` picks the worm plan (`fillWormAttackSteps`) only for ArmyFight /
@@ -288,6 +288,8 @@ def build_wplan(cx, helpers, new_ids):
     wn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=wn, src=b.const('i32', 0))
     wmin, wfar, wq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    wsup = fb.reg(cx.t('f64'))  # the lowest absolute supply (what vanilla's check prices: cost > SD_VAN_K x it)
+    fb.op('Mov', dst=wsup, src=b.const('f64', 99999))
     fb.op('Mov', dst=wmin, src=b.const('f64', 9))
     fb.op('Mov', dst=wfar, src=b.const('f64', 0))
     wtg = b.cast(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Entity')
@@ -302,6 +304,10 @@ def build_wplan(cx, helpers, new_ids):
     fb.op('JNull', reg=wa, offset='wu')
     fb.op('Incr', dst=wn)
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', wa), b=b.const('f64', 0), offset='wu_s')
+    fb.op('Mov', dst=wq, src=b.call('ent.Army.get_supply', wa))
+    fb.op('JSGte', a=wq, b=wsup, offset='wu_sp')
+    fb.op('Mov', dst=wsup, src=wq)
+    fb.label('wu_sp')
     fb.op('SDiv', dst=wq, a=b.call('ent.Army.get_supply', wa), b=b.call('ent.Army.get_maxSupply', wa))
     fb.op('JSGte', a=wq, b=wmin, offset='wu_s')
     fb.op('Mov', dst=wmin, src=wq)
@@ -314,8 +320,14 @@ def build_wplan(cx, helpers, new_ids):
     fb.op('Mov', dst=wfar, src=wq)
     fb.op('JAlways', offset='wu')
     fb.label('wu_d')
+    wld = fb.reg(cx.t('f64'))  # the target's distance to our land: the part of the trip vanilla prices as hostile
+    fb.op('Mov', dst=wld, src=b.const('f64', 0))
+    fb.op('JNull', reg=wtg, offset='wld_n')
+    fb.op('Call2', dst=wld, fun=helpers['land'], arg0=fac, arg1=wtg)
+    fb.label('wld_n')
     _log_ev(fb, b, cx, helpers, 'wfail', [('f', fb.get(fac, 'kind')), ('tgt', _otgt(fb, b, cx, o)), ('r', 1),
-                                          ('n', fb.dyn(wn)), ('min%', wmin), ('far', wfar)])
+                                          ('n', fb.dyn(wn)), ('min%', wmin), ('far', wfar), ('sup', wsup),
+                                          ('ld', wld)])
     fb.label('wl_no')
     fb.end_try(g)
     fb.op('JNull', reg=d, offset='out')

@@ -16,8 +16,8 @@ STRIKE_JOIN_R of it join nearest first until their power >= STRIKE_TO x that sid
 EEntity(it)) (vanilla micro's attack call) without leaving the order (maps `strk`
 army -> last refresh, `strt` -> target, `strs` -> start time, `strx` / `stry` -> start position).
 Pass 1 re-judges every striking army of ours (map `stro` army -> its order), also one whose order ended: it ends
-(log `strike` act end, why) when it left its order or the order ended / went past Action (`order`: no endless
-chase), the target is dead or no longer at war (`done`), STRIKE_MAX s passed while not fighting (`time`: a fight under way is vanilla micro's), the army is
+(log `strike` act end, why) when it left its order or the order ended / reached Action (`order`: no endless
+chase; an occupier is spos's capture leash's), the target is dead or no longer at war (`done`), STRIKE_MAX s passed while not fighting (`time`: a fight under way is vanilla micro's), the army is
 STRIKE_LEASH from where it started or the target 2 x STRIKE_R from it (`ran`: no chase across the map), or the
 balance there fell below STRIKE_END_K x STRIKE_RATIO (`weak`; start at STRIKE_RATIO: hysteresis). Ending stops the army (Move to its own position: idle, so vanilla
 re-sends the march at once), except a `done` / `time` / `weak` end of an army still fighting: that fight stays
@@ -42,7 +42,7 @@ STRIKE_REST_T = 6  # s: an army whose strike ended isn't picked for another one 
 
 def _strike_free(fb, b, cx, e, t, skip):
     """Jump to `skip` for an army micro already has (fighting: its fight's target choice runs it) or whose strike
-    ended within STRIKE_REST_T s (docs/INPUT-SPAM-TODO.md 9: strikes started in fights micro ran, and `done` ended
+    ended within STRIKE_REST_T s (strikes started in fights micro ran, and `done` ended
     every striker at once before the next pass restarted them on a new target)."""
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', e), offset=skip)
     v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strend'), fb.dyn(e))
@@ -87,12 +87,21 @@ def strike_skip(cx, new_ids, striking, wormheld):
     Action, and vanilla's march would walk it straight back onto the sand while the worm is near); the original call
     otherwise. Safe in Regroup: its stall cancel (no path progress for AI_Army_StuckTime 5 s, more than
     AI_Army_StuckCancelDistance 20 left) only applies while `u.movementMode != null` (a unit trying to move); a held
-    army stands idle. The `worm` flag per site stays for tuning."""
+    army stands idle. The `worm` flag per site stays for tuning.
+
+    Regroup site (`rearm`): the march it (re)starts restarts the stall clock. Vanilla writes
+    `lastSufficientPathMovementTime` only in MobileEntity.regUpdateMovement when the unit has moved, never when a
+    march starts, so an army that stood or fought mid-step for more than StuckTime (a micro fight, a strike, a held
+    army released) and is sent on again looks stalled to the next test and cancels the whole order (Liberate through
+    enemy land: 14 of 115 Regroups jammed, Annex 15 of 1374, 213 logs; Atreides' 10-army Liberate of Alifras
+    cancelled 0.12 s after Regroup began, its hero still chasing a Fremen sneak). The clock is set to now after the
+    original call: a march that really makes no progress still cancels, StuckTime later."""
     da = cx.fn('ent.Entity.doAction')
     ft = cx.code.types[da.type.value].definition
 
-    def wrapper(worm):
+    def wrapper(worm, rearm):
         fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=da.type.value)
+        b = B(fb)
         res = fb.reg(ft.ret.value)
         st = fb.reg(cx.t('bool'))
         e = fb.reg(cx.t('ent.Entity'))
@@ -111,18 +120,26 @@ def strike_skip(cx, new_ids, striking, wormheld):
         fb.op('Ret', ret=res)
         fb.label('go')
         fb.op('Call4', dst=res, fun=da.findex.value, arg0=0, arg1=1, arg2=2, arg3=3)
+        if rearm:
+            g2 = fb.try_()
+            mob = b.as_a(0, 'ent.MobileEntity', 'rearm_end')
+            fb.op('SetField', obj=mob, field=cx.field(fb.regs[mob], 'lastSufficientPathMovementTime'),
+                  src=b.field(_state(fb, b, cx), 'time'))
+            fb.label('rearm_end')
+            fb.end_try(g2)
         fb.op('Ret', ret=res)
         w = fb.build()
         new_ids.add(w)
         return w
 
-    for name, worm in (('logic.ai.AIOrders.checkRegroupOrder', True), ('logic.ai.AIOrders.checkEngageOrder', True)):
+    for name, worm, rearm in (('logic.ai.AIOrders.checkRegroupOrder', True, True),
+                              ('logic.ai.AIOrders.checkEngageOrder', True, False)):
         fn = cx.fn(name)
         sites = [op for op in fn.ops if op.op.startswith('Call') and op.df.get('fun') is not None
                  and op.df['fun'].value == da.findex.value]
         if len(sites) != 1:
             raise ValueError(f'strike: expected 1 doAction call in {name}, found {len(sites)}')
-        gate_site(cx, sites[0], wrapper(worm), new_ids, 0, ('@owner',))  # rules/vgate.py
+        gate_site(cx, sites[0], wrapper(worm, rearm), new_ids, 0, ('@owner',))  # rules/vgate.py
     return {'strike-skip': 1}
 
 
@@ -229,14 +246,16 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=un, src=b.field(camp, 'length'))
     fb.op('JAlways', offset='r_chk')
     fb.label('r_ord')
-    # its order: still ours, still has it, and still marching or capturing (a strike that ran into Action stays)
+    # its order: still ours, still has it, and still marching: in Action the occupier belongs to spos's capture leash
+    # (Atreides 55119 at Ur-Al'gah: strike's ArmyFight at a running trooper and the leash's Move back alternated every
+    # 5 s for 14 s, ended by `time`, match 2026-12-16 15:26)
     fb.op('Mov', dst=o, src=b.cast(b.call('haxe.ds.ObjectMap.get', stro, fb.dyn(a)), 'logic.ai.AIOrder'))
     fb.op('JNull', reg=o, offset='stop')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', orders, fb.dyn(o)), offset='stop')
     fb.op('Mov', dst=units, src=b.field(o, 'units'))
     fb.op('JNull', reg=units, offset='stop')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', units, fb.dyn(a)), offset='stop')
-    fb.op('JSGt', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='stop')
+    fb.op('JSGte', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='stop')
     fb.op('Mov', dst=un, src=b.field(units, 'length'))
     fb.label('r_chk')
     fb.op('Mov', dst=why, src=fb.string('done'))

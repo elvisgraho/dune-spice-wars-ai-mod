@@ -7,8 +7,8 @@ DACT = None  # behave.install sets the helpers while rules build: our doAction s
 
 
 def _dact_log(fb, b, cx, who, kind, fac, result, tgt=None, point=None, order=None):
-    """Log `dact` (a, k, tgt / tx ty, f, src = the building rule) for a command one of our rules sends
-    (docs/INPUT-SPAM-TODO.md 1); in its own trap, never throws into the caller."""
+    """Log `dact` (a, k, tgt / tx ty, f, src = the building rule) for a command one of our rules sends;
+    in its own trap, never throws into the caller."""
     if DACT is None:
         return
     from inject import _trap_src
@@ -121,23 +121,60 @@ def _do_on(fb, b, cx, unit, action, target, fac):
     return res
 
 
+def _dstop_log(fb, b, cx, order, kind, army=None):
+    """Log `dstop` (k, src = the building rule, oid, ph, ot, n, a for a taken army, f): the
+    engine's own `stop` row names no caller for our rules (277 of 414 in match 2026-12-15 were `<none>`). Own trap."""
+    if DACT is None:
+        return
+    from inject import _trap_src
+    g = fb.try_()
+    ot = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ot, value=b.field(order, 'type'))
+    fields = [('k', kind), ('src', _trap_src()), ('oid', fb.get(order, '__uid')), ('ph', fb.get(order, 'phase')),
+              ('ot', ot), ('n', b.field(b.field(order, 'units'), 'length'))]
+    if army is not None:
+        who = fb.reg(cx.t('dyn'))
+        fb.op('Call1', dst=who, fun=DACT['ent'], arg0=fb.dyn(army))
+        fields.append(('a', who))
+    fields.append(('f', fb.get(order, 'orders', 'controller', 'owner', 'kind')))
+    _log_ev(fb, b, cx, DACT, 'dstop', fields)
+    fb.end_try(g)
+
+
 def _order_change(fb, b, cx, order, kind, *args):
-    """Stop an AI order (`kind` 'stop', args = the reason enum register) or take one army out of it ('removeUnit',
-    args = the army), logging `dstop` first (src = the building rule, oid, ph, ot, n, a; docs/INPUT-SPAM-TODO.md):
-    the engine's own `stop` row names no caller for our rules (277 of 414 in match 2026-12-15 were `<none>`).
-    The log has its own trap; the engine call is the caller's, as before."""
-    if DACT is not None:
-        from inject import _trap_src
-        g = fb.try_()
-        ot = fb.reg(cx.t('i32'))
-        fb.op('EnumIndex', dst=ot, value=b.field(order, 'type'))
-        fields = [('k', kind), ('src', _trap_src()), ('oid', fb.get(order, '__uid')), ('ph', fb.get(order, 'phase')),
-                  ('ot', ot), ('n', b.field(b.field(order, 'units'), 'length'))]
-        if kind == 'removeUnit':
-            who = fb.reg(cx.t('dyn'))
-            fb.op('Call1', dst=who, fun=DACT['ent'], arg0=fb.dyn(args[0]))
-            fields.append(('a', who))
-        fields.append(('f', fb.get(order, 'orders', 'controller', 'owner', 'kind')))
-        _log_ev(fb, b, cx, DACT, 'dstop', fields)
-        fb.end_try(g)
+    """Stop an AI order (`kind` 'stop', args = the reason enum register), logging `dstop` first. Taking one army out
+    of an order is `_take_army`."""
+    _dstop_log(fb, b, cx, order, kind)
     return b.call(f'logic.ai.AIOrder.{kind}', order, *args)
+
+
+def _unlink_army(fb, b, cx, order, army):
+    """AIOrder.removeUnit without its cancel (REVERSING "AIOrder.removeUnit"): the army leaves `units`, `unitPaths`
+    and the order's abilities together. Both containers must shrink as one: checkRegroupOrder counts arrivals over
+    the paths and compares with `units.length`, and the termination closure walks `units[i]` for every `unitPaths`
+    key; a path left behind never arrives, an army left without one reads a null path. Cooldowns and noMoveAbilities
+    keep their entries, as in vanilla (refreshAbilities rebuilds the ability list from `units`)."""
+    b.call('hl.types.ArrayObj.remove', b.field(order, 'units'), fb.dyn(army))
+    paths, skip = b.field(order, 'unitPaths'), _uid('ulp')
+    fb.op('JNull', reg=paths, offset=skip)
+    b.call('haxe.ds.ObjectMap.remove', paths, fb.dyn(army))
+    fb.label(skip)
+    b.call('logic.ai.AIOrder.removeAbilitiesOfUnit', order, army)
+
+
+def _take_army(fb, b, cx, order, army):
+    """Take one army out of `order` in any phase; the others keep it. vanilla removeUnit cancels the whole order
+    before Action (phase < 5), so every one-army extraction goes through here. The order's last army ends it
+    (stop, Cancel), as every caller did by hand; an army not in the order is left alone. Logs `dstop` k removeUnit."""
+    _dstop_log(fb, b, cx, order, 'removeUnit', army)
+    last, done = _uid('tk_last'), _uid('tk_done')
+    fb.op('JSLte', a=b.field(b.field(order, 'units'), 'length'), b=b.const('i32', 1), offset=last)
+    _unlink_army(fb, b, cx, order, army)
+    fb.op('JAlways', offset=done)
+    fb.label(last)
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', b.field(order, 'units'), fb.dyn(army)), offset=done)
+    reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
+    cancel = fb.reg(reason)
+    fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
+    b.call('logic.ai.AIOrder.stop', order, cancel)
+    fb.label(done)

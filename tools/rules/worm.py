@@ -32,7 +32,7 @@ runs before the Move and its best point is sent when it beats the flee's own by 
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to, _order_change
+from rules.commands import _move_to, _order_change, _take_army
 
 WFREE_T = 5  # game s: one `wfree` row per army this often
 
@@ -83,7 +83,7 @@ def _edge_margin(fb, b, world, rock, deep, home, point):
 
 
 def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur, rock, dest, ring, chosen, move):
-    """Escape evaluator (docs/AI-REDESIGN.md step 6): for army mv fleeing from home = (x, y) to cur = (x, y)
+    """Escape evaluator: for army mv fleeing from home = (x, y) to cur = (x, y)
     (requested, before the path-grid snap), score the points it could have chosen and log the best beside cur.
 
     It runs before the Move, with move = (px, py) the registers the Move reads, and when the best
@@ -110,7 +110,7 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
 
     Cost per moved army, K <= 2 x WORM_DIRS = 32 candidates, M armies already moved this pass: K isSandAt calls,
     K + 1 scores of 3 sqrt each, one list step per entry of `chosen` per score: O(K x M) per army, O(K x M^2) per
-    pass (AI-REDESIGN "Cost"). The flee's own scan makes up to WORM_R / WORM_STEP x WORM_DIRS = 160 isSandAt calls
+    pass. The flee's own scan makes up to WORM_R / WORM_STEP x WORM_DIRS = 160 isSandAt calls
     per army. In its own trap: a failure loses this army's log, never its move."""
     f64 = cx.t('f64')
     ax, ay = home
@@ -430,9 +430,9 @@ def build_worm_flee(cx, helpers):
     fb.label('nostg')
     fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='odone')
     fb.op('JSLte', a=b.field(units, 'length'), b=one, offset='army')
-    _order_change(fb, b, cx, o, 'removeUnit', a)
+    _take_army(fb, b, cx, o, a)
     fb.op('JAlways', offset='odone')
-    # a Resupply keeps its order (docs/AI-REDESIGN.md step 5): vanilla's fight retreat re-issues it every AIUnits
+    # a Resupply keeps its order: vanilla's fight retreat re-issues it every AIUnits
     # tick, so a Cancel only churned (a Fremen pair to Damnun: 14 cancels in 26 s, match 2026-12-15). Its armies
     # on sand step onto rock, the march skip holds them (strike.py, aimod_wormonly), the release resumes Regroup
     fb.label('wrsp')

@@ -18,7 +18,7 @@ power since then is making progress (a kill is coming): nobody leaves. Otherwise
 It is removed from the order (the last army: the order is stopped, Cancel) and Moves to our nearest structure not
 marked dead (as `rsguard`; vanilla's checkUnits then gives it a Resupply: life < 0.9). One per order per pass. Logs
 `leash` (f, a, hp%, ttl s, prey% progress, hero, why zone / gun, s = where it walks, ds, last). Fails safe: in a trap."""
-from rules.commands import _move_to, _order_change
+from rules.commands import _move_to, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.strand import _nearest_home
 
@@ -48,9 +48,6 @@ def build_leash(cx, helpers, cover, pw):
     mpp = _global_map(fb, b, cx, 'lshp')  # order -> prey power at the last pass
     mpa = _global_map(fb, b, cx, 'lsha')  # army -> life at the last pass
     mpt = _global_map(fb, b, cx, 'lsht')  # army -> when
-    reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
-    cancel = fb.reg(reason)
-    fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
     no_ent = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=no_ent)
     no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
@@ -153,13 +150,10 @@ def build_leash(cx, helpers, cover, pw):
     _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, 'u', 'lh')
     last = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=last, src=zero)
-    fb.op('JSGt', a=b.field(units, 'length'), b=b.const('i32', 1), offset='rm')
-    fb.op('Mov', dst=last, src=b.const('f64', 1))
-    _order_change(fb, b, cx, o, 'stop', cancel)  # its last army: the chase ends
-    fb.op('JAlways', offset='mv')
-    fb.label('rm')
-    _order_change(fb, b, cx, o, 'removeUnit', a)
-    fb.label('mv')
+    fb.op('JSGt', a=b.field(units, 'length'), b=b.const('i32', 1), offset='lk')
+    fb.op('Mov', dst=last, src=b.const('f64', 1))  # its last army: the chase ends
+    fb.label('lk')
+    _take_army(fb, b, cx, o, a)
     _move_to(fb, b, cx, ae, b.field(near, 'posx'), b.field(near, 'posy'), fac)
     hf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hf, src=zero)

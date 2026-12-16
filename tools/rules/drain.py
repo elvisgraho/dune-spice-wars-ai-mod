@@ -15,7 +15,7 @@ ones hold the target alone (battle forecast over DRAIN_FC_T with them >= DRAIN_K
 the worn ones stay). Every army left worn: the order
 is cancelled and the target goes into lost-siege memory (`slost`, no second assault the same way for LOST_T; a neutral
 village gets `nbump` instead). Logs `drain` act cancel (f, s, hp% mean now, hp0% mean start, pr% progress, n armies)."""
-from rules.commands import _order_change
+from rules.commands import _order_change, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
 DRAIN_CHECK = 2
@@ -179,7 +179,7 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('SafeCast', dst=st, src=sv2)
     fb.op('Sub', dst=q, a=st, b=lr)
     fb.op('JSLt', a=q, b=_ratio(fb, b, DRAIN_DROP), offset='sp')
-    _order_change(fb, b, cx, o, 'removeUnit', x)
+    _take_army(fb, b, cx, o, x)
     b.call('haxe.ds.ObjectMap.remove', m0o, fb.dyn(x))
     b.call('haxe.ds.ObjectMap.remove', m0a, fb.dyn(x))
     fb.op('Incr', dst=ns)

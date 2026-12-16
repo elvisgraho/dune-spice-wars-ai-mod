@@ -160,9 +160,9 @@ def analyse(events, lo=None, hi=None):
     # their armies, so the collateral is n minus the distinct armies the same rule also wrote within WHOLE_S s (its
     # redirected ones; at least one: the redirect that caused the stop)
     for e in events:
-        # removeUnit before phase Action cancels the whole order too (REVERSING AIOrder.removeUnit): same as a stop
-        if (e['e'] != 'dstop' or e.get('n', 0) < 2 or e.get('g') is None
-                or not (e.get('k') == 'stop' or (e.get('k') == 'removeUnit' and e.get('ph', ACTION) < ACTION))):
+        # k removeUnit (commands._take_army) leaves the order running, so only stops count (logs from before it did
+        # cancel a pre-Action order read lower here)
+        if e['e'] != 'dstop' or e.get('n', 0) < 2 or e.get('g') is None or e.get('k') != 'stop':
             continue
         s, g, f, src = e['_session'], e['g'], e.get('f'), writer(e)
         o = orders.get((s, e.get('oid')))

@@ -4,7 +4,7 @@ The trigger order is unchanged: slot maintenance, extraction, defense, worm
 responses, combat and siege support. Detailed conditions: docs/AI-POLICY.md.
 """
 from rules import bkstate as bks
-from rules.commands import _move_to, _order_change
+from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403
 from rules.opsbrain.kinds import KNOWN_KINDS
 from rules.opsbrain.slots import _bk_drop_slot, _cell_drop, _cell_slot
@@ -426,7 +426,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('EnumIndex', dst=exti, value=b.field(exoo, 'type'))
     fb.op('JNotEq', a=exti, b=b.const('i32', RESUPPLY), offset='exa')
     _throttle(fb, b, cx, 'exnm', exa, EXN_MOVE_T, 'exa')
-    _order_change(fb, b, cx, exoo, 'removeUnit', exa)
+    _take_army(fb, b, cx, exoo, exa)
     fb.op('JAlways', offset='ex_mv')
     fb.label('ex_none')
     fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', exa), offset='exa')
@@ -744,7 +744,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     o_.attr(z, ATTR_NOFIGHT, 'c_s')
     o_.attr(z, ATTR_OPBLOCK, 'c_s')
     fb.op('Call3', dst=hpow, fun=threat, arg0=fac, arg1=se, arg2=local)
-    # can we hold it: the battle forecast (the shared measure, ARCHITECTURE-PLAN step 1; was aimod_own within RALLY_R +
+    # can we hold it: the battle forecast (the shared measure, rules/forecast.py; was aimod_own within RALLY_R +
     # our cover vs aimod_threat within LOCAL)
     ofc = fb.reg(cx.t('f64'))
     ofa = fb.reg(cx.t('bool'))

@@ -9,12 +9,11 @@ aimod_rsguard(mil, dt), tick chain every RSG_CHECK s per faction: for each army 
 with a target: map `rsgd` army -> best (smallest) distance to the target seen, `rsgt` army -> when. A new best
 updates both (map `rsgo` army -> that target, `rsgq` army -> that order: a re-targeted Resupply or a new Resupply order
 starts a new best). When the army is in a hostile zone (Army.isInHostileZone: it loses supply), its best is RSG_T s old
-and it now stands >= RSG_GROW farther than that best: the order is stopped (Cancel) and the army walks (Move) to
-our nearest structure not marked dead (common._heal_dead; also not an unsafe one). A Resupply order is in a phase before
-Action, so AIOrder.removeUnit and stop both cancel the whole order: its other armies lose their Resupply too and
-vanilla's checkUnits re-issues it (REVERSING.md AIOrder.removeUnit); both maps forget it. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
+and it now stands >= RSG_GROW farther than that best: the army leaves its order and walks (Move) to
+our nearest structure not marked dead (common._heal_dead; also not an unsafe one). The army is taken out of its
+Resupply (commands._take_army: the other armies keep their order; the last one stops it); the maps forget it. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
 Fails safe: in a trap."""
-from rules.commands import _move_to, _order_change
+from rules.commands import _move_to, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.strand import _nearest_home
 
@@ -95,16 +94,7 @@ def build_rsguard(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', mpt, fb.dyn(a))
     b.call('haxe.ds.ObjectMap.remove', mpo, fb.dyn(a))
     b.call('haxe.ds.ObjectMap.remove', mpq, fb.dyn(a))
-    reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
-    cancel = fb.reg(reason)
-    fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
-    # before Action removeUnit cancels the whole order (the same as stop): the other armies lose their Resupply too, vanilla re-issues it
-    fb.op('JSGt', a=b.field(units, 'length'), b=b.const('i32', 1), offset='rm')
-    _order_change(fb, b, cx, o, 'stop', cancel)
-    fb.op('JAlways', offset='mv')
-    fb.label('rm')
-    _order_change(fb, b, cx, o, 'removeUnit', a)
-    fb.label('mv')
+    _take_army(fb, b, cx, o, a)
     _move_to(fb, b, cx, ae, b.field(near, 'posx'), b.field(near, 'posy'), fac)
     fb.op('JAlways', offset='end')  # one per tick: the order list changed
     fb.label('best')

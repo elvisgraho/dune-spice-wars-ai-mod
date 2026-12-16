@@ -31,7 +31,7 @@ and none fights: the nearest ground order army gets doAction("ArmySiege", EEntit
 call; vanilla re-sends it only while the village isn't under our siege, so a capture whose occupier walked off
 froze), at most once per order per REJOIN_T s; logs `rejoin` (tgt, a, d, pr, n). The keeper is protected from
 vanilla picks (heal.py pick-life: the last army of an order in Action). Fails safe: in a trap."""
-from rules.commands import _do_on, _order_change
+from rules.commands import _do_on, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
 RELEASE_CHECK = 5   # s: scan period
@@ -126,7 +126,7 @@ def build_relunits(cx, pw):
     fb.op('Sub', dst=q, a=tp, b=px)
     fb.op('JSLt', a=q, b=2, offset='p2')  # the rest would fall below `keep`: it stays
     fb.op('Mov', dst=tp, src=q)
-    _order_change(fb, b, cx, 0, 'removeUnit', x)
+    _take_army(fb, b, cx, 0, x)
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='p2')
     fb.label('end')
