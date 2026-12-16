@@ -1,5 +1,5 @@
 {
-  "_doc": "Lardah capture and worm-recovery reproduction. Raze forces on map seed 5705907. Run mod testbed on --scenario lardah, then mod match 10. Inspect Harkonnen capture of Lardah, fighting capture claims, and worm-release Move commands during Engage. Identical geography does not guarantee identical combat timing. campaignTarget pins the Harkonnen campaign foothold capture to Lardah while it exists and is eligible (rules/bkcamp/muster.py); the log row bcamp act pin shows it was used.",
+  "_doc": "Lardah capture and worm-recovery reproduction. Raze forces on map seed 5705907. Run mod testbed on --scenario lardah, then mod match 10. Inspect Harkonnen capture of Lardah, fighting capture claims, and worm-release Move commands during Engage. Identical geography does not guarantee identical combat timing. campaignTarget pins the Harkonnen campaign foothold capture to Lardah while it exists and is eligible (rules/bkcamp/muster.py); the log row bcamp act pin shows it was used, and act pinx says why the pin lost a pass. resourceCaps raises the Authority storage cap (500 in vanilla) so startResources.Authority 1500 is not clamped.",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,
@@ -9,6 +9,9 @@
     "Intel": 1500,
     "Agent": 12,
     "GuildFavor": 300
+  },
+  "resourceCaps": {
+    "Authority": 1500
   },
   "armies": {
     "Atreides": [

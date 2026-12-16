@@ -17,6 +17,7 @@ BC_ATT_K = 2.0       # ... until their power reaches this x the capture's H (thr
 BC_FF_R = 250        # ... our free muster power >= BC_FF_K x (at-war armies within BC_FF_R of it + BC_FF_MIL)
 BC_FF_K = 1.5
 BC_FF_MIL = 150000
+BC_PINX_T = 30       # the pinx row (why the pin lost) at most this often per faction
 
 
 def parse_campaign_target(raw):
@@ -42,6 +43,24 @@ def _emit_pin_name(fb, b, cx, fac, pinned):
         fb.op('Mov', dst=pn, src=fb.string(village))
         fb.label(f'ffpn{i}')
     return pn
+
+
+def _emit_pinx(fb, b, cx, helpers, fac, ffv, ffpa, ffpk, ffpw, pxa, pxb):
+    """Diagnostic `bcamp` act pinx (no behavior): the pin exists but the foothold pick ended without it; `why` names the
+    gate that rejected it (auth: FF_AUTH, cost: Annex cost > Authority, claim: another member's, power: the muster
+    power test, other: neutral / deep desert / siege / occupier / Devastated / no candidate list). The pin skips the
+    distance gates, so there is no dist reason. Once per BC_PINX_T per faction."""
+    fb.op('JFalse', cond=ffpa, offset='ff_px')
+    fb.op('JTrue', cond=ffpk, offset='ff_px')
+    _throttle(fb, b, cx, 'bcffx', fac, BC_PINX_T, 'ff_px')
+    head = [('f', fb.get(fac, 'kind')), ('act', 'pinx')]
+    for code, why, extra in ((1, 'auth', [('au', pxa)]), (2, 'cost', [('au', pxa), ('cost', pxb)]),
+                             (3, 'claim', []), (4, 'power', [('P', pxa), ('need', pxb)]), (0, 'other', [])):
+        fb.op('JNotEq', a=ffpw, b=b.const('i32', code), offset=f'ff_px{code}')
+        _log_ev(fb, b, cx, helpers, 'bcamp', head + [('why', why)] + extra + [('tgt', ffv)])
+        fb.op('JAlways', offset='ff_px')
+        fb.label(f'ff_px{code}')
+    fb.label('ff_px')
 
 
 def _emit_pin_alive(fb, b, cx, st, fac, pn, alive):
@@ -158,6 +177,12 @@ def _emit_muster(c):
         ffpk, ffpin, ffpa = (fb.reg(cx.t('bool')) for _ in range(3))  # chosen is the pin / this candidate is / exists
         fb.op('Bool', dst=ffpk, value=False)
         fb.op('Bool', dst=ffpin, value=False)
+        # why the pin was rejected (pinx row): 0 other, 1 auth, 2 cost, 3 claim, 4 power; pxa / pxb its two numbers
+        ffpw = fb.reg(cx.t('i32'))
+        pxa, pxb = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=ffpw, src=b.const('i32', 0))
+        fb.op('Mov', dst=pxa, src=b.const('f64', 0))
+        fb.op('Mov', dst=pxb, src=b.const('f64', 0))
         pn = _emit_pin_name(fb, b, cx, fac, pinned)
         _emit_pin_alive(fb, b, cx, st, fac, pn, ffpa)
     ffse = fb.reg(cx.t('ent.Entity'))
@@ -169,8 +194,15 @@ def _emit_muster(c):
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffse, be), b=b.const('f64', BC_FOOT_NEAR), offset='ff_d')
     fb.label('ff_srch')
     fb.op('JTrue', cond=ocap, offset='ff_au')  # a capture under way isn't dropped when the Annex cost dips Authority
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)),
-          b=b.const('f64', FF_AUTH), offset='ff_d')
+    if pinned:
+        fb.op('Mov', dst=pxa, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+        fb.op('JSGte', a=pxa, b=b.const('f64', FF_AUTH), offset='ff_au')
+        fb.op('Mov', dst=pxb, src=b.const('f64', FF_AUTH))
+        fb.op('Mov', dst=ffpw, src=b.const('i32', 1))
+        fb.op('JAlways', offset='ff_d')
+    else:
+        fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)),
+              b=b.const('f64', FF_AUTH), offset='ff_d')
     fb.label('ff_au')
     ffvl = b.field(st, 'villages')
     fb.op('JNull', reg=ffvl, offset='ff_d')
@@ -246,14 +278,31 @@ def _emit_muster(c):
     fb.op('JEq', a=ffbf, b=fac, offset='ffl_pay')
     fb.op('JEq', a=ffof, b=fac, offset='ffl_pay')
     _has_trait(fb, b, cx, ffs, 'Devastated', 'ffl')
-    fb.op('JSGt', a=_annex_cost(fb, b, cx, ffs, fac),
-          b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset='ffl')
+    if pinned:
+        ffcs, ffau = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=ffcs, src=_annex_cost(fb, b, cx, ffs, fac))
+        fb.op('Mov', dst=ffau, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+        fb.op('JSLte', a=ffcs, b=ffau, offset='ffl_pay')
+        fb.op('JFalse', cond=ffpin, offset='ffl')
+        fb.op('Mov', dst=pxa, src=ffau)
+        fb.op('Mov', dst=pxb, src=ffcs)
+        fb.op('Mov', dst=ffpw, src=b.const('i32', 2))
+        fb.op('JAlways', offset='ffl')
+    else:
+        fb.op('JSGt', a=_annex_cost(fb, b, cx, ffs, fac),
+              b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset='ffl')
     fb.label('ffl_pay')
     ffcv = b.call('haxe.ds.ObjectMap.get', ffbv, fb.dyn(ffc))  # another member's claim, fresh
     fb.op('JNull', reg=ffcv, offset='ffl_cl')
     fb.op('JEq', a=b.cast(ffcv, 'ent.Faction'), b=fac, offset='ffl_cl')
     ffcq = _age(fb, b, cx, ffbt, ffc, t, 'ffl_cl')
-    fb.op('JSLt', a=ffcq, b=b.const('f64', FF_CLAIM_T), offset='ffl')
+    if pinned:
+        fb.op('JSGte', a=ffcq, b=b.const('f64', FF_CLAIM_T), offset='ffl_cl')
+        fb.op('JFalse', cond=ffpin, offset='ffl')
+        fb.op('Mov', dst=ffpw, src=b.const('i32', 3))
+        fb.op('JAlways', offset='ffl')
+    else:
+        fb.op('JSLt', a=ffcq, b=b.const('f64', FF_CLAIM_T), offset='ffl')
     fb.label('ffl_cl')
     # a foothold: nearest to our staging (our side), else to the base; a step: BC_STEP_KEY + its distance to B (any
     # foothold first, then the step that gains most)
@@ -310,6 +359,13 @@ def _emit_muster(c):
     fb.op('Add', dst=ffh, a=ffh, b=b.const('f64', BC_FF_MIL))
     fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K))
     fb.op('JSGte', a=ffp, b=ffq, offset='ff_ok')
+    if pinned:
+        fb.op('JFalse', cond=ffpk, offset='ff_pwn')  # the pin was the pick: the power test drops it
+        fb.op('Mov', dst=pxa, src=ffp)
+        fb.op('Mov', dst=pxb, src=ffq)
+        fb.op('Mov', dst=ffpw, src=b.const('i32', 4))
+        fb.op('Bool', dst=ffpk, value=False)
+        fb.label('ff_pwn')
     fb.op('Null', dst=ffv)  # too strong there: stage as before
     fb.op('JAlways', offset='ff_d')
     fb.label('ff_ok')
@@ -354,6 +410,8 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footcap'), ('tgt', ffv), ('P', ffp),
                                           ('H', ffh), ('step', ffbs)])
     fb.label('ff_d')
+    if pinned:
+        _emit_pinx(fb, b, cx, helpers, fac, ffv, ffpa, ffpk, ffpw, pxa, pxb)
     fb.op('JNotNull', reg=ffv, offset='fs_go')
     fb.op('JTrue', cond=att, offset='end')  # attrition without a capture: nothing of ours to do
     fb.op('JNotNull', reg=fsv, offset='fs_go')

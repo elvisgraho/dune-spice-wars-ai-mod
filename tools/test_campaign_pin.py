@@ -148,5 +148,101 @@ class PinTests(unittest.TestCase):
         self.assertEqual(p.logs, [])
 
 
+class PinxTests(unittest.TestCase):
+    """`bcamp` act pinx: which gate dropped a live pin (diagnostic only)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.p = Probe(campaign_target=PIN)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p = None
+
+    def setUp(self):
+        self.p.maps = {i: {} for i in self.p.map_ids.values()}
+        self.p.handlers = {}
+        self.p.logs = []
+
+    def rows(self, *, alive=True, pick=False, why=0, a=7.0, b=9.0, ffv=None, now=100):
+        p = self.p.setup('_emit_muster', ffpa=alive, ffpk=pick, ffpw=why, pxa=a, pxb=b, ffv=ffv,
+                         fac=Obj(kind='Harkonnen'))
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
+        p.run('ff_d', {'ff_px'})
+        return p, p.logs
+
+    def test_each_gate_names_itself_with_its_numbers(self):
+        want = {1: ('auth', {'au': 7}), 2: ('cost', {'au': 7, 'cost': 9}), 3: ('claim', {}),
+                4: ('power', {'P': 7, 'need': 9}), 0: ('other', {})}
+        for code, (why, extra) in want.items():
+            self.setUp()
+            _, logs = self.rows(why=code)
+            self.assertEqual(len(logs), 1, why)
+            row = logs[0]
+            self.assertEqual((row['act'], row['why'], row['f']), ('pinx', why, 'Harkonnen'))
+            for k, v in extra.items():
+                self.assertEqual(row[k], v, (why, k))
+            self.assertEqual(set(row) - {'e', 'f', 'act', 'why', 'tgt'}, set(extra), why)
+
+    def test_the_other_pick_is_logged_as_tgt(self):
+        _, logs = self.rows(why=2, ffv=village('Sablat'))
+        self.assertEqual(logs[0]['tgt'].get('placeName'), 'Sablat')
+
+    def test_no_row_when_the_pin_won_or_is_gone(self):
+        self.assertEqual(self.rows(pick=True, why=0, ffv=village())[1], [])
+        self.assertEqual(self.rows(alive=False, why=2)[1], [])
+
+    def test_one_row_per_throttle_window(self):
+        p, _ = self.rows(why=2, now=100)
+        game = p.frame['cx'].global_of('$Game')
+        for now, rows in ((110, 1), (140, 2)):
+            p.maps[game] = Obj(inst=Obj(state=Obj(time=now)))
+            p.run('ff_d', {'ff_px'})
+            self.assertEqual(len(p.logs), rows, now)
+
+    def test_without_the_option_nothing_is_emitted(self):
+        labels = Probe.shared().frames['_emit_muster']['fb'].labels
+        self.assertFalse([name for name in labels if name.startswith('ff_px')])
+
+
+class StartResourcesTests(unittest.TestCase):
+    """The game clamps a start stock to the resource's cap; `resourceCaps` lifts it for a scenario."""
+
+    @classmethod
+    def setUpClass(cls):
+        import mod
+        cls.mod = mod
+        cls.raw = (Path(__file__).resolve().parents[1] / 'work' / 'data.original.cdb').read_bytes()
+
+    def built(self, name):
+        db = self.mod.Db(self.raw)
+        self.mod.apply_scenario(db, self.mod.load_scenario(name))
+        return db
+
+    @staticmethod
+    def cap(db, res):
+        return db.row('resource', res)['stats'][0]['baseStock']
+
+    @staticmethod
+    def start(db, faction, res):
+        return next(e['qty'] for e in db.row('faction', faction)['startResources']
+                    if e['res'] == res and not e.get('gameMode'))
+
+    def test_lardah_lifts_the_authority_cap_to_its_start_stock(self):
+        db = self.built('lardah')
+        self.assertEqual(self.start(db, 'Harkonnen', 'Authority'), 1500)
+        self.assertGreaterEqual(self.cap(db, 'Authority'), self.start(db, 'Harkonnen', 'Authority'))
+
+    def test_a_scenario_without_resource_caps_keeps_the_game_caps(self):
+        self.assertEqual(self.cap(self.built('raze'), 'Authority'), 500)
+
+    def test_an_unknown_cap_resource_is_refused(self):
+        db = self.mod.Db(self.raw)
+        sc = self.mod.load_scenario('lardah')
+        sc['resourceCaps'] = {'Nope': 5}
+        with self.assertRaises(SystemExit):
+            self.mod.apply_scenario(db, sc)
+
+
 if __name__ == '__main__':
     unittest.main()

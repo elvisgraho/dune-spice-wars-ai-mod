@@ -184,6 +184,16 @@ def apply_scenario(db, sc):
             else:
                 start.append({'qty': qty, 'res': res})
 
+    # the game clamps a start stock to the resource's storage cap (`stats[0].baseStock`: Authority 500, Influence 200,
+    # Manpower 300, Plascrete 5000), so `startResources` above those never arrives (lardah, snap g 0: Authority 500)
+    for res, cap in sc.get('resourceCaps', {}).items():
+        if res not in resources:
+            raise SystemExit(f'ERROR: resourceCaps: unknown resource {res}')
+        stats = db.row('resource', res).get('stats')
+        if not stats:
+            raise SystemExit(f'ERROR: resourceCaps: {res} has no stats entry to cap')
+        stats[0]['baseStock'] = cap
+
     for cid, value in sc.get('constants', {}).items():
         row = db.row('constant', cid)
         if isinstance(value, list):

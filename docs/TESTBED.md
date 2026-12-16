@@ -77,6 +77,17 @@ records it, so switching scenarios re-patches). Without the key, both boots stay
   village that fails one of them, or is gone, leaves the normal choice for that pass.
 - The log row `bcamp` with `act: pin` (`f`, `tgt`) appears once per faction and match, when the capture picked the pin.
   No row means the pin never applied (missing village or never eligible).
+- The log row `bcamp` with `act: pinx` says why a live pin lost a pass (diagnostic only, once per 30 s per faction,
+  only while the pin exists and the pick ended with no village or another one). `why` is `auth` (Authority below
+  FF_AUTH 150; `au`), `cost` (Annex cost above Authority; `au`, `cost`), `claim` (another member's claim),
+  `power` (muster power `P` below the `need`, BC_FF_K x defenders), or `other` (owner, deep desert, siege, occupier,
+  Devastated). `tgt` is the village picked instead, null if none. There is no `dist` reason: the pin skips the
+  distance gates.
+- `startResources` above a resource's storage cap never arrives: the game clamps the start stock to
+  `resource.stats[0].baseStock` (Authority 500, Influence 200, Manpower 300, Plascrete 5000; lardah `snap` g 0 showed
+  Authority 500 for 1500). A scenario key `"resourceCaps": {"Authority": 1500}` raises that cap (data patch, all
+  factions, whole match). Only `lardah.json` sets it. The other scenarios' Authority / Influence / Manpower /
+  Plascrete starts are still clamped.
 - This is a testbed lever, not AI behavior. The base raze target (the leader's main base) is not pinned.
 
 ### Worm-test episodes (`wormTest`)
