@@ -125,6 +125,28 @@ class EmittedSectionsRun(unittest.TestCase):
             p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
             self.reaches(p, label, {loop})
 
+    def test_ready_gate_runs(self):
+        """`_ready_gate` (the go's approach loop, refill=True): each skip reason it emits lands on the skip label with its
+        reason string, and an available army falls through to the campaign's own claim and the next label."""
+        from rules.thresholds import P_RAZE
+        for why, state in (('busy', {}), ('dying', {'life': 0.0}), ('refill', {'supply': 0}), ('hold', {}),
+                           ('worm', {}), ('claim', {}), (None, {})):
+            with self.subTest(why=why):
+                a = Obj(isMilitia=False, **state)
+                p = self.p.setup('_emit_go', t=100, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
+                                 bcmc={})
+                helpers = p.frame['helpers']
+                p.handlers = {helpers['striking']: lambda army: why == 'hold',
+                              helpers['wormonly']: lambda army: why == 'worm'}
+                if why == 'claim':
+                    p.maps[p.map_ids['tkp']][a] = P_RAZE + 1
+                    p.maps[p.map_ids['tkt']][a] = 100
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                stop = 'gz_el' if why is None else 'gz_sk'
+                self.reaches(p, 'gap', {stop})
+                if why:
+                    self.assertEqual(p.regs[p.frame['gwhy']], why)
+
     def test_claim_runs(self):
         a = Obj(owner=Obj(kind=1))
         self.p.claim(a, 65, 100)

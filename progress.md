@@ -10,11 +10,8 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 - [ ] The next `fast` match judges the 16 Dec audit batch. `bkcamp.build_bk_campaign` trapped (Access violation) x63 in
   `20261216-175800`; the suspected cause, backward jumps onto non-Label ops, is now impossible by construction
   (`FB.label` emits `Label`, bcheck `backward_non_label`). If `trap` rows persist, that was not the cause.
-- [ ] `B.loop_head` is now an alias of `fb.label`: rename its ~60 callers (annex/, inject.py) and delete it.
 - [ ] Stricter bcheck untrapped rule and dead-trap report parked in `C:\ct\w\bcheck-strict.patch`: it flags about
   40 sites per boot, mostly vanilla pass-through calls (vgate:137/139). Decide if those are safe before applying.
-- [ ] Agents' ruff runs ignore F405, so an undefined name in a star-importing rule file passes (strike.py `b`,
-  caught only by the build). Use explicit imports or stop ignoring F405.
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 
 ## Next live checks
@@ -28,7 +25,7 @@ rule pass aborted by an exception.
   held. New: a standing army is re-sent, never `wlet` (`wflee` still); `wsafe` closes each surviving episode
   (dt, n, pl, oid = oid2 when the order continued); a Patrol with other armies shows `dstop` removeUnit, not a whole
   stop; every `weaten` has `moves`. Watch `pl` far above `d` (detour). Was: 13 of 407 warned episodes eaten.
-  `aireport.py` / `logfeedback.py` don't read `wsafe` or the new `wflee` fields yet.
+  `mod log` "Live checks" summarizes these. `weaten` logs `a` as 0, so the eaten army can't be joined: log its id.
 - `.\mod.cmd check-lardah`: still inconclusive (the pin fires but the footcap picked Sablat: Authority starts at 500
   although lardah.json says 1500, so the pin fails FF_AUTH). `"resourceCaps": {"Authority": 1500}` is built, not live.
   Rerun on a clean tree; check `snap` g 0 Authority 1500, `bcamp act pinx` rows, then `footcap` at Lardah, then `wesc`.

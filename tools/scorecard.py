@@ -295,4 +295,231 @@ def scorecard(events):
         out.append('== siege fire (`sfire` rows, rules/sdiag.py): per target, our life lost per second against the forecast cover, '
                    'target life lost per army-second')
         out.extend(fire)
+    live = livecheck(events)
+    if live:
+        out.append('== live checks (progress.md; descriptive counts, no thresholds)')
+        out.extend('  ' + x for x in live)
     return '\n'.join(out)
+
+
+# ---- live-check summaries for the rows of commit 19805a6 (progress.md live checks). Descriptive counts only; every
+# helper tolerates a missing row kind or field (older logs) and prints nothing for an area with no rows.
+def _n(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else None
+
+
+def _vals(rows, key):
+    return [x for x in (_n(e.get(key)) for e in rows) if x is not None]
+
+
+def _med(xs):
+    xs = sorted(xs)
+    return None if not xs else (xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2)
+
+
+def _rng(xs, nd=0):
+    """`min/med/max (n)` of a number list, '-' when empty."""
+    if not xs:
+        return '-'
+    return f'{min(xs):.{nd}f}/{_med(xs):.{nd}f}/{max(xs):.{nd}f} (n{len(xs)})'
+
+
+def _cnt(items, top=8):
+    c = collections.Counter(int(k) if isinstance(k, float) and k.is_integer() else k for k in items)
+    return ', '.join(f'{k} {n}' for k, n in c.most_common(top)) or '-'
+
+
+def _true(v):
+    return v in (True, 'true', 1, 1.0)
+
+
+def _ek(v):
+    return ('id', v['id']) if isinstance(v, dict) and 'id' in v else (str(v) if v is not None else None)
+
+
+def _er(i):
+    try:
+        import aireport
+        return aireport._ereason(i)
+    except Exception:  # noqa: BLE001 - a name is a nicety, the index stays
+        return str(i)
+
+
+def _reasons(rows):
+    """Counts of `r` (EReason index; 1 = Success, -1 = refused on use) as `ok N, Name n, ...`."""
+    ok = sum(1 for e in rows if _n(e.get('r')) == 1)
+    bad = collections.Counter(_er(e.get('r')) for e in rows if _n(e.get('r')) != 1)
+    return f'ok {ok}' + ''.join(f', {k} {n}' for k, n in bad.most_common(6))
+
+
+def _live_worm(ev):
+    wf, ws, we = ev['wflee'], ev['wsafe'], ev['weaten']
+    if not (wf or ws or we):
+        return []
+    episodes = set()
+    last = {}
+    for e in sorted(wf, key=lambda e: _n(e.get('g')) or 0):  # an episode: one army's flee rows closer than 120 s
+        k, g = (e.get('f'), _ek(e.get('a'))), _n(e.get('g')) or 0
+        if k not in last or g - last[k] > 120:
+            episodes.add((k, g))
+        last[k] = g
+    ratio = [d and p / d for p, d in ((_n(e.get('pl')), _n(e.get('d'))) for e in wf) if p is not None and d]
+    fled = [e for e in we if (_n(e.get('fled')) or -1) >= 0]
+    return ['worm: wflee rows %d (warned episodes ~%d, standing %d, move refused %d, pl/d med %s max %s, pl>2d %d) | '
+            'wsafe survived %d (dt med %s, pl max %s, oid2 set %d) | weaten %d (after flee %d, never fled %d, moves 0: %d)'
+            % (len(wf), len(episodes), sum(_true(e.get('still')) for e in wf),
+               sum(1 for e in wf if e.get('ok') is not None and not _true(e.get('ok')) and e.get('ok') != 'Success'),
+               f'{_med(ratio):.2f}' if ratio else '-', f'{max(ratio):.2f}' if ratio else '-', sum(r > 2 for r in ratio),
+               len(ws), _fmt(_med(_vals(ws, 'dt'))), _fmt(max(_vals(ws, 'pl'), default=None)),
+               sum(1 for e in ws if _n(e.get('oid2')) not in (None, 0)), len(we), len(fled), len(we) - len(fled),
+               sum(1 for e in we if _n(e.get('moves')) == 0))]
+
+
+def _fmt(v):
+    return '-' if v is None else f'{v:.0f}'
+
+
+def _live_rot(ev):
+    rows = ev['rot']
+    if not rows:
+        return []
+    acts = collections.Counter(e.get('act') for e in rows)
+    back = [e for e in rows if e.get('act') == 'back']
+    regained = [h - h0 for h, h0 in ((_n(e.get('hp%')), _n(e.get('hp0'))) for e in back) if h is not None and h0 is not None]
+    dead = [e for e in rows if e.get('act') == 'dead']
+    out = acts.get('out', 0)
+    return ['rotation: ' + ', '.join(f'{k} {n}' for k, n in sorted(acts.items(), key=lambda kv: str(kv[0])))
+            + f' | exits {out}, dead {len(dead)}, survived ~{max(out - len(dead), 0)}'
+            + f' | hp regained at back min/med/max {_rng(regained)} | hp0 at dead {_rng(_vals(dead, "hp0"))}'
+            + f' | end why {_cnt(e.get("why") for e in rows if e.get("act") == "end")}']
+
+
+def _live_basekill(ev):
+    bc = ev['bcamp']
+    by = collections.defaultdict(list)
+    for e in bc:
+        by[e.get('act')].append(e)
+    if not any(by.get(a) for a in ('skip', 'kabort', 'kstrike', 'wave', 'direct', 'gather')):
+        return []
+    out = ['base kill: skip why ' + _cnt(e.get('why') for e in by['skip']) + ' | kstrike why '
+           + _cnt(e.get('why') for e in by['kstrike']) + f' | kabort {len(by["kabort"])}'
+           + (' (ring/need ' + _rng([r / n for r, n in ((_n(e.get('ring')), _n(e.get('need'))) for e in by['kabort'])
+                                      if r is not None and n], 2) + ')' if by['kabort'] else '')]
+    for a in ('gather', 'kstrike'):
+        rows = by[a]
+        if rows:
+            out.append(f'  {a}: arr {_rng(_vals(rows, "arr"))} sup {_rng(_vals(rows, "sup"))} hold {_rng(_vals(rows, "hold"))}'
+                       + (f' need {_rng(_vals(rows, "need"))}' if a == 'gather' else '') + f' ring {_rng(_vals(rows, "ring"))}')
+    if by['wave']:
+        w = by['wave']
+        out.append(f'  wave (arrivals {len(w)}): target hp% {_rng(_vals(w, "hp%"))} since {_rng(_vals(w, "since"))} '
+                   f'nw {_rng(_vals(w, "nw"))} K {_rng(_vals(w, "K"))} A {_rng(_vals(w, "A"))}')
+    if by['direct']:
+        d = by['direct']
+        surv = [s / n for s, n in ((_n(e.get('ns')), _n(e.get('n'))) for e in d) if s is not None and n]
+        out.append(f'  direct (rows {len(d)}): age {_rng(_vals(d, "age"))} dmin {_rng(_vals(d, "dmin"))} survivors ns/n {_rng(surv, 2)}')
+    return out
+
+
+def _live_victory(ev):
+    vp = ev['vplan']
+    if not vp:
+        return []
+    lv = collections.defaultdict(list)
+    for e in ev['bkill']:
+        if e.get('act') == 'level':
+            lv[e.get('f')].append(e)
+    pairs = bad = 0
+    ex = []
+    for e in vp:
+        near = min(lv.get(e.get('f'), []), key=lambda b: abs((_n(b.get('g')) or 0) - (_n(e.get('g')) or 0)), default=None)
+        if near is None or abs((_n(near.get('g')) or 0) - (_n(e.get('g')) or 0)) > 60:
+            continue
+        pairs += 1
+        if _n(e.get('lvl')) != _n(near.get('lvl')) or e.get('why') != near.get('why'):
+            bad += 1
+            if len(ex) < 3:
+                ex.append(f"{e.get('f')} {int((_n(e.get('g')) or 0)) // 60}m vplan {e.get('lvl')}/{e.get('why')} vs bkill "
+                          f"{near.get('lvl')}/{near.get('why')}")
+    wl = _cnt(str(e.get('why')) + ':' + _cnt([e.get('lvl')]).split(' ')[0] for e in vp)
+    return [f'victory: vplan rows {len(vp)}, why:lvl {wl}'
+            f' | vs bkill level (<=60 s apart) compared {pairs}, mismatch {bad}' + (' [' + '; '.join(ex) + ']' if ex else '')
+            + f' | kd {_rng(_vals(vp, "kd"), 1)} target hp% {_rng(_vals(vp, "hp%"))} mode {_cnt(e.get("mode") for e in vp)}']
+
+
+def _live_oppress(ev):
+    op, oc = ev['opick'], ev['oppress']
+    if not (op or oc):
+        return []
+    pay = _vals(op, 'pay')
+    return [f'oppression: opick {len(op)} (pay>0 {sum(p > 0 for p in pay)}/{len(pay)}, p {_rng(_vals(op, "p"))}, '
+            f'bn {_rng(_vals(op, "bn"))}, mv% {_rng(_vals(op, "mv%"))}) | casts {_reasons(oc)}']
+
+
+def _live_construction(ev):
+    bs, es = ev['bstall'], ev['esteer']
+    if not (bs or es):
+        return []
+    per = collections.Counter((e.get('f'), _ek(e.get('s'))) for e in bs if _n(e.get('r')) == 157)
+    top = per.most_common(1)
+    return [f'construction: bstall {len(bs)} rows, r=157 {sum(per.values())} over {len(per)} pairs, max per pair '
+            f'{top[0][1] if top else 0}, other r {_cnt(_er(e.get("r")) for e in bs if _n(e.get("r")) != 157)} | esteer why {_cnt(e.get("why") for e in es)}']
+
+
+def _live_liberate(ev):
+    sfc, sact, wf = ev['sfc'], ev['sact'], ev['wfail']
+    ends = [e for e in ev['end'] if e.get('sa') == 'Liberate' and e.get('why') == 'Cancel']
+    if not (sfc or sact or wf):
+        return []
+    by = collections.defaultdict(list)
+    for e in sfc:
+        by[(e.get('f'), _ek(e.get('tgt')))].append(e)
+    wait = collections.Counter()
+    for e in ends:
+        if _n(e.get('ph')) != 1:  # PH[1] = Waiting
+            continue
+        prev = [s for s in by.get((e.get('f'), _ek(e.get('tgt'))), []) if (_n(s.get('g')) or 0) <= (_n(e.get('g')) or 0)]
+        wait['no sfc' if not prev else f"pc {prev[-1].get('pc')}"] += 1
+    out = [f'liberation: sfc {len(sfc)} (pc {_cnt(e.get("pc") for e in sfc)}) | Liberate Waiting cancels {sum(wait.values())} '
+           f'({_cnt(wait.elements())}) | Action cancels {sum(1 for e in ends if _n(e.get("ph")) == 5)} | wfail {len(wf)} '
+           f'(with oid {sum(1 for e in wf if e.get("oid") is not None)}, sa {_cnt(e.get("sa") for e in wf)})']
+    for sa in ('Liberate', 'Pillage'):
+        rows = [e for e in sact if e.get('sa') == sa]
+        if rows:
+            fm = [a / m for a, m in ((_n(e.get('fo')), _n(e.get('M'))) for e in rows) if a is not None and m]
+            fh = [a / h for a, h in ((_n(e.get('ft')), _n(e.get('H'))) for e in rows) if a is not None and h]
+            out.append(f'  sact {sa} {len(rows)}: fo/M {_rng(fm, 2)} ft/H {_rng(fh, 2)}')
+    return out
+
+
+def _live_war(ev):
+    rows = {'dmz war': [e for e in ev['dmz'] if e.get('act') == 'war'],
+            'pguard war': [e for e in ev['pguard'] if e.get('act') == 'war'],
+            'bkill war': [e for e in ev['bkill'] if e.get('act') == 'war'],
+            'opfail': ev['opfail']}
+    if not any(rows.values()):
+        return []
+    out = ['war/ops refusals: ' + ' | '.join(f'{k} {len(v)}: {_reasons(v)}' for k, v in rows.items() if v)]
+    if ev['opfail']:
+        out.append('  opfail why ' + _cnt(e.get('why') for e in ev['opfail']))
+    return out
+
+
+LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
+              'sact', 'wfail', 'dmz', 'pguard', 'opfail', 'end')
+
+
+def livecheck(events):
+    """Compact per-area summaries of the rows the live checks of progress.md ask for (`mod log`, `mod log --score`)."""
+    ev = {k: [] for k in LIVE_KINDS}
+    for e in events:
+        if e.get('e') in ev:
+            ev[e['e']].append(e)
+    out = []
+    for fn in (_live_worm, _live_rot, _live_basekill, _live_victory, _live_oppress, _live_construction, _live_liberate,
+               _live_war):
+        try:
+            out.extend(fn(ev))
+        except Exception as exc:  # noqa: BLE001 - one malformed row must not hide the other areas
+            out.append(f'{fn.__name__[6:]}: summary failed ({type(exc).__name__}: {exc})')
+    return out

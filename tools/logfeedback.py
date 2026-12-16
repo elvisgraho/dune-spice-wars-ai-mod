@@ -7,6 +7,7 @@ identified, and moving armies are never correlated by their coordinates.
 from collections import Counter, defaultdict, deque
 import math
 import logdata
+import scorecard
 
 LOW_DAMAGE_MIN_S = 60  # only judge completed, sustained attack windows
 LOW_DAMAGE_MAX_PP = 1  # observed base HP loss, in percentage points
@@ -476,7 +477,7 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
                          'actor_ids': {'available': actor_ids, 'total': len(actors)},
                          'order_correlation': correlation, 'order_ids': {'available': order_ids, 'total': len(order_rows)},
                          'validation': logdata.audit(events), 'missing_game_clocks': len(missing_game_clock)},
-            'goals': goal_outcomes(valid_selected),
+            'goals': goal_outcomes(valid_selected), 'livecheck': scorecard.livecheck(valid_selected),
             'event_counts': dict(counts), 'event_bytes': dict(byte_counts),
             'factions': [{'name': f, **dict(c), 'end_reasons': {k[4:]: n for k, n in c.items() if k.startswith('end_')}}
                          for f, c in sorted(per_faction.items(), key=lambda pair: str(pair[0]))],
@@ -544,6 +545,9 @@ def format_feedback(report, limit=8):
     for g in report.get('goals', []):
         out.append(f'  goal {g["faction"]} rev {g["rev"]} {g["kind"]} {g["target"]}: {g["ack"]}, {g["outcome"]}'
                    f' {g["progress"]} {clock(g["first_game_s"])}-{clock(g["last_game_s"])}')
+    if report.get('livecheck'):
+        out.append('\nLive checks (progress.md; counts only, `--score` repeats them):')
+        out.extend('  ' + x for x in report['livecheck'])
     out.append('\nCommand attempts by source:')
     for row in report['command_sources'][:6]:
         out.append(f'  {row["faction"]}: {row["source"]} {row["attempts"]}')
