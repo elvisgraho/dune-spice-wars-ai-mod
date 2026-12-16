@@ -354,10 +354,18 @@ trigger a case before changing it; the historical pass criteria are in the archi
   s per real s, slowing to 2.65-3.0 late; the main thread sits at one core, GPU 19-37%, so more speed alone gains
   little. The console `speed v` has no clamp. Next: a `speed 8` probe and a minimized-window run, then a savestate
   probe at game 10 min, then a 3D-render skip patch (`AppBase.render`) if render cost shows.
+  Built 2026-12-16, not yet live: scenario `speed` and `noRender3d` keys (`fast8`, `fastnr`); `mod match` posts keys
+  to the game window (no focus steal, no keybd_event; `--fg` is the old path). Designs only: savestate start, in-game
+  autopilot. Next: a raze match while typing elsewhere (log reads `pressed X (post)`, no WARN), then fast8 (pass:
+  over 5 game s per real s in the first 300 s), then fastnr (boots, same `bcamp` order as a plain raze).
 - [ ] LLM steering: [LLM-STEERING](docs/strategy/LLM-STEERING.md) (2026-12-16, research only). Step 1: an
   out-of-game sidecar (digest, event queue, ledger, guards) writing capture goals through goalfeed, one steered
   faction, plus a random-edit provider as the noise control; no bytecode change. Gaps found: no hold limit on a
   goal (Smugglers held Eygah 15 game min) and `observedGameS` is never checked. Open: 8 user decisions at its end.
+  Built 2026-12-16 (`mod.cmd steer`, TESTBED "Steered match"): providers none / random / claude; dry run over
+  `20261216-122625`: 27-44 events and 28-39 would-be calls per faction per game hour, digest ~650 B (max 1.4 KB).
+  In game, both default off: GOAL_HOLD_CAP (300 s, `gfx holdend`), GOAL_STALE_CHECK (120 s, `gack` why observed);
+  bcheck all-on builds them. Next: a live steered match, `random` arm first, then `claude`.
 - [ ] [AI redesign](docs/AI-REDESIGN.md) step 4. Releases verified live 2026-12-16 (Status). Open: a match where
   a vanilla Defense or Patrol pick ties an owned member (claimx held == ask) to see the tie kept, and the remaining
   competing writers (vanilla order-phase commands are untraced). Coordinated escapes and live goal
