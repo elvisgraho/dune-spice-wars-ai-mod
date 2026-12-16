@@ -227,8 +227,11 @@ class Probe:
                 # crashlink exposes raw bits. HashLink signed comparisons use -1 for no order.
                 value = self.code.ints[d['ptr']].value
                 r[d['dst']] = value - (1 << 32) if value >= 1 << 31 else value
-            elif name == 'EnumIndex':
-                r[d['dst']] = r[d['value']]
+            elif name == 'EnumIndex':  # an enum is its index, or (index, *params) when its constructor has params
+                v = r[d['value']]
+                r[d['dst']] = v[0] if isinstance(v, tuple) else v
+            elif name == 'EnumField':
+                r[d['dst']] = r[d['value']][1 + d['field']]
             elif name == 'String':
                 r[d['dst']] = self.code.strings.value[d['ptr']]
             elif name == 'Type':

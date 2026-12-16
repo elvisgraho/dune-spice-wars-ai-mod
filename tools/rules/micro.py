@@ -8,7 +8,7 @@ ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition
 to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not every 0.5 s tick); otherwise the call it had (the ai-log `dact` tracer
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.worm import worm_free_log
+from rules.worm import worm_dest_open, worm_free_log
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
@@ -301,6 +301,7 @@ def _our_hold(cx, helpers, new_ids, site):
     the micro command at this site is skipped (docs/INPUT-SPAM-TODO.md 6: worm flee, spos, dstep, leash, rsguard and
     the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). With
     MICRO_WORM_HOLD, also while a worm flee holds it (aimod_wormonly: WORM_HOLD s at most, a worm within WORM_NEAR).
+    In a zone the worm can't strike, only a command whose target lies in one it can (aimod_wormnear, worm_dest_open).
     Wraps the site's current callee (it chains with flee-move / attack-resend). Logs `ohold` (f, a, n: both holds)
     per army per FSKIP_T s; a command let through within WORM_HOLD s of a worm flee logs `wfree` (rules/worm.py)."""
     da = cx.fn('ent.Entity.doAction')
@@ -319,6 +320,10 @@ def _our_hold(cx, helpers, new_ids, site):
         wh = fb.reg(cx.t('bool'))
         fb.op('Call1', dst=wh, fun=helpers['wormonly'], arg0=0)
         fb.op('JTrue', cond=wh, offset='held')
+        fb.op('Call1', dst=wh, fun=helpers['wormnear'], arg0=0)  # waiting in a protected zone: no walk back out
+        fb.op('JFalse', cond=wh, offset='wnd')
+        worm_dest_open(fb, b, cx, 2, 'held')
+        fb.label('wnd')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(0))
     fb.op('JNull', reg=mv, offset='chk_d')
     q = fb.reg(cx.t('f64'))

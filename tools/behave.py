@@ -122,6 +122,8 @@ def _install(cx, helpers, new_ids):
     busy.update(fix_shuttle_null(cx))  # rules/orders.py: vanilla null fix in the order-termination Shuttle loop
     if MICRO_WORM_HOLD:  # aimod_wormonly before the micro fixes: our-hold asks it (rules/micro.py)
         helpers['wormonly'] = build_wormheld(cx, rally=False)
+        helpers['wormnear'] = build_wormheld(cx, rally=False, zone=False)
+        new_ids.add(helpers['wormnear'])
     busy.update(fix_micro_inputs(cx, helpers, new_ids))  # rules/micro.py: vanilla micro re-sends every tick
     pw = build_pw(cx)
     threat = build_threat(cx, pw)

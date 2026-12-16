@@ -6,6 +6,11 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 
 ## Status
 
+- Worm hold gap closed 2026-12-16: an army waiting out a worm inside a protected zone no longer gets a fight-micro
+  command whose target lies in a zone the worm can strike (`aimod_wormnear` + `worm.worm_dest_open`). Before, Fremen
+  2817 was walked across the zone border and re-fled 4 times in 25 s (00:40 wormtest, 4 of 9 let-through commands
+  went to an army that fled again). `check-worm` 01:04 archive: COVERED, 36 episodes, 0 eaten, 0 of 14 let-through
+  commands re-fled, 65,292 rows with 0 invalid, 0 trap rows.
 - [AI redesign](docs/AI-REDESIGN.md) on Steam build 26892463. Steps 1-3 (recovery, campaign renewal, shared
   command handling) ran live on 2026-12-15. `check-lardah` exit 3 (inconclusive): Harkonnen took Lardah at 608.6
   through the campaign with no vanilla siege order, so the Engage-escape check cannot fire. That match exposed a
@@ -214,11 +219,6 @@ trigger a case before changing it; the historical pass criteria are in the archi
 - [ ] Goal transport, the rest of the live check (TESTBED "Goal transport"; set, replace, clear, `duplicate`,
   `expires`, an oversized file and the write-to-ack delay passed on 2026-12-15): pause (no polls); save/load (a new
   `gsess`; old revisions accepted again). Then let the director consume accepted goals (AI-REDESIGN step 9).
-- [ ] `MICRO_WORM_HOLD` gap (`check-worm`): read the `wfree` rows. Each says, for a micro command let through within
-  WORM_HOLD s of a worm flee, whether the army's zone counts as worm-free (`nz`), the nearest worm (`wd`) and the
-  worm count (`wn`). At 22:26 every row was a designed release (11 in a zone the worm can't target, 3 with the
-  worm gone) and 1 of 21 commands went to an army that fled again. Smugglers 2430's 22:00 pattern (micro's Flee
-  Move 4 s after each of 4 flees) did not recur. Read `wfree` in each `check-worm` match until it does.
 - [ ] Reduce the remaining `any` log tags: 202 of 1828 fields. `FB.get` paths take their declared type since
   2026-12-16 (277 before; a 6-minute match read 38,349 rows with 0 invalid). Most left are counts and ratios the
   rules build as Dyn (`n` 40, `r` 23, `zid` 16; casting.py 33, the hooks 62).

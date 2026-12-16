@@ -727,13 +727,61 @@ def worm_free_log(fb, b, cx, helpers, a):
     fb.label(done)
 
 
-def build_wormheld(cx, rally=True):
+def worm_dest_open(fb, b, cx, opts, held):
+    """Jump to `held` when the target of doAction's options (register opts: an EEntity's zone, an EZone, an
+    EWorldPosition's zone) is a zone a sandworm can strike. For an army waiting out a worm inside a protected zone
+    (aimod_wormnear true, aimod_wormonly false): micro's Flee Move walked Fremen 2817 from its flee point across the
+    zone border, and the worm turned on it again 2 s later, 4 times in 25 s (2026-12-16 00:40). A target with no zone,
+    or another kind of target, falls through."""
+    from rules.stage import _vidx
+    et_t = cx.code.types[fb.regs[opts]].definition.fields[0].type.value  # options {actionTarget: EActionTarget}
+    et = cx.code.types[et_t].definition
+    names = [k.name.resolve(cx.code) for k in et.constructs]
+    out, test = _uid('wdo'), _uid('wdz')
+    tg, ix, z = fb.reg(et_t), fb.reg(cx.t('i32')), fb.reg(cx.t('ent.Zone'))
+    fb.op('JNull', reg=opts, offset=out)
+    fb.op('Field', dst=tg, obj=opts, field=0)
+    fb.op('JNull', reg=tg, offset=out)
+    fb.op('EnumIndex', dst=ix, value=tg)
+    for nm in ('EEntity', 'EZone', 'EWorldPosition'):
+        ci, nx = names.index(nm), _uid('wdn')
+        fb.op('JNotEq', a=ix, b=b.const('i32', ci), offset=nx)
+        pt = et.constructs[ci].params[0].value
+        pv = fb.reg(pt)
+        fb.op('EnumField', dst=pv, value=tg, construct=ci, field=0)
+        fb.op('JNull', reg=pv, offset=out)
+        if nm == 'EEntity':
+            fb.op('Mov', dst=z, src=b.call('ent.Entity.get_zone', pv))
+        elif nm == 'EZone':
+            fb.op('Mov', dst=z, src=pv)
+        else:
+            (x_i, x_t), (y_i, y_t) = _vidx(cx, pt, 'x'), _vidx(cx, pt, 'y')
+            px, py = fb.reg(x_t), fb.reg(y_t)
+            fb.op('Field', dst=px, obj=pv, field=x_i)
+            fb.op('Field', dst=py, obj=pv, field=y_i)
+            gs = fb.reg(cx.t('$Game'))
+            fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})
+            world = b.field(b.field(gs, 'inst'), 'world')
+            fb.op('JNull', reg=world, offset=out)
+            fb.op('Mov', dst=z, src=b.call('world.World.getZoneAt', world, px, py))
+        fb.op('JAlways', offset=test)
+        fb.label(nx)
+    fb.op('JAlways', offset=out)
+    fb.label(test)
+    fb.op('JNull', reg=z, offset=out)
+    _no_worm_zone(fb, b, cx, z, out)
+    fb.op('JAlways', offset=held)
+    fb.label(out)
+
+
+def build_wormheld(cx, rally=True, zone=True):
     """aimod_wormheld(army) -> true while worm-flee moved it less than WORM_HOLD s ago (map `wfled`) and a sandworm
     (State.worms) is within WORM_NEAR of it: it waits on the rock instead of being re-ordered over the sand; also
     while it walks to a rally point (a live P_RALLY claim, rules/rally.py / common._rallying). Never in a zone the worm can't
     strike (_no_worm_zone). rally=False (aimod_wormonly): the worm part only, for the march skips (strike.py
     strike_skip, common._skip_striking): a rally's armies join a contest hunt right at its commit, and skipping their
-    march there could leave them standing in Regroup."""
+    march there could leave them standing in Regroup. zone=False (aimod_wormnear): in a protected zone too, for micro's
+    our-hold, which then holds only a command whose target lies in a zone the worm can strike (worm_dest_open)."""
     fb = FB(cx, [cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     ok = fb.reg(cx.t('bool'))
@@ -754,7 +802,8 @@ def build_wormheld(cx, rally=True):
     fb.label('norly')
     # in a zone the worm can't strike (thumper-protected neighbour, main-base zone): nothing to wait for (Fremen
     # stood 60+ s at the edge of Aeg-wahad's Decoy Thumper region, out of Resupply / Defense)
-    _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', 0), 'end')
+    if zone:
+        _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', 0), 'end')
     wv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfled'), fb.dyn(0))
     fb.op('JNull', reg=wv, offset='end')
     fb.op('SafeCast', dst=q, src=wv)
