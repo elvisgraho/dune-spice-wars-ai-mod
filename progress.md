@@ -230,8 +230,11 @@ trigger a case before changing it; the historical pass criteria are in the archi
   records for the campaign state.
 - [ ] Read `trap` rows after every match (`grep "e : trap" game.log`): each is a rule pass aborted by an
   exception. The 01:07 `wormtest` match (6 min, after the as_a fixes) had none.
-- [ ] Activate task-board ranking for raids/sieges after a shadow comparison match
-  ([ARCHITECTURE-PLAN.md](docs/ARCHITECTURE-PLAN.md), `BOARD_LIVE = ('raid', 'siege')`). Task values are already built.
+- [ ] Task-board activation is on hold (`BOARD_LIVE = ()`). Shadow data from 14 matches (2026-10-27 to 2026-12-16)
+  says the gate would cost captures: of 63 would-yield launches, the yielding siege ended Success in 40 (86%, against
+  77% for all 686 sieges) and was cancelled in only 6, and in 31 the faction took the winner's target too. The yield
+  picks no losers and frees no armies a winner lacked. Before any switch: a value term the yield can win on (an army
+  shortage, a deadline) and a shadow match where yields precede failed launches.
 - [ ] Operation reactions and DLC coverage ([docs/OPERATIONS-IMPL.md](docs/OPERATIONS-IMPL.md)); verify remaining
   base-kill operation timing and loadout purchase failures before changing agent assignment.
 - [ ] Veteran Militia / Border Defense research under pressure; Supply Drop weight for Vernius; force peace for a

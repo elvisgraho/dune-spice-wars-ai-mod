@@ -114,6 +114,8 @@ for Y's own rule (its next pass, <= START s). Log `tyield` (f, k, tgt, sc, by k 
 
 **Implemented in shadow mode:** `rules/board.py` `aimod_board` (`BOARD_LIVE=()`); producers: hunt start (after its forecast gate; kind contest / guard / chase, target the village / guarded capture / prey), raid (after `fc`), siege-join (vanilla's final siege pick, forecast JOIN_FC_T), heal/picks.py `dgate` (a Defense that goes), rally (its danger D, post only). Logs `tpost`, `tyield` (live false), `tstale`; scorecard section 'task board (shadow)'. Also built: YIELD_WIN 120 s (a stale count starts over), the per-kind live switch BOARD_LIVE (a tuple of kinds; empty = all shadow), the yield branches at every launch point (hunt: no start; raid: refuse why board; siege-join: empty pick; dgate: no Defense this pass), base-kill leader tasks never yield. Strat press needs no producer of its own: its targets launch through raid / vanilla sieges. Step 2 is then `BOARD_LIVE = ('raid', 'siege')`.
 
+**Shadow result 2026-12-16 (14 matches): step 2 is on hold.** 63 would-yield launches. The yielding siege ended Success 40 times and Cancel 6 times (86% against 77% for all 686 Military sieges), and in 31 cases the same faction also took the winner's target. A live gate would stop winning launches without freeing armies the winner needed. Read with the scorecard section and a check of each yield's `by` target's `end`.
+
 **Build order (each a match, shadow first):**
 1. board + producers + gate in *shadow* mode: the gate logs `tyield` would-yield rows but returns true. Scorecard:
    would-yields per kind pair, and the outcomes of launches that would have yielded (task records `tval`) vs the rest;
