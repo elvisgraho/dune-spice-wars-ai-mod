@@ -1,5 +1,5 @@
 {
-  "_doc": "Mixed play, first arm (docs/strategy/MIXED-PLAY.md section 2): fast.json's setup with Atreides on vanilla AI (config VANILLA_FACTIONS: no tick chain of ours, peace / ops wrappers pass through once they call vanilla_gate) against three factions with our AI. Atreides is not the humanSlot faction (slot 1 reads Medium after `ai true`, MIXED-PLAY section 4), so the vanilla faction plays at Insane. Rotate the arm by changing the one name. Not yet a pure vanilla baseline: layer D and the data pack remain.",
+  "_doc": "Mixed play, first arm (`rules/vgate.py`): fast.json's setup with Atreides on vanilla AI (config VANILLA_FACTIONS: no tick chain of ours, peace / ops wrappers pass through once they call vanilla_gate) against three factions with our AI. Atreides is not the humanSlot faction (slot 1 reads Medium after `ai true`), so the vanilla faction plays at Insane. Rotate the arm by changing the one name. Not yet a pure vanilla baseline: layer D and the data pack remain.",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,

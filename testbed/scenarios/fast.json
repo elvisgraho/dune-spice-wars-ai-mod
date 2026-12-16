@@ -1,5 +1,5 @@
 {
-  "_doc": "The fast full test: raze (Siege Incentives granted) at speed 8 without the 3D world render (FAST-TESTING.md options 1 and 2 stacked). Same AI as raze, so a match compares against a raze archive for both the rate and the play. Give `mod match` about 13 min for raze's 20.",
+  "_doc": "The fast full test: raze (Siege Incentives granted) at speed 8 without the 3D world render (`speed` 8 and `noRender3d` stacked, TESTBED). Same AI as raze, so a match compares against a raze archive for both the rate and the play. Give `mod match` about 13 min for raze's 20.",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,

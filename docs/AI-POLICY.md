@@ -243,6 +243,10 @@ assembly, travel, downtime, healing and available replacements before treating i
 estimate. For a claimed denial, identify the specific action that delays the opponent's route
 and check whether racing our own route would finish sooner.
 
+Research steering: at plan level 2, rules/research.py raises Siege Incentives in vanilla's development pick only if
+its whole unresearched chain finishes at least VP_KILL_D / 1.5 days before the leader's win ETA and the faction's
+tree has it (Atreides does not); otherwise vanilla picks. `rsteer` logs the inputs and why.
+
 ### Base-kill campaign
 
 The campaign uses direct commands and a shared strike against the main base. The old lead and

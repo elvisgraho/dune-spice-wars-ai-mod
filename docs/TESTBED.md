@@ -171,7 +171,9 @@ target structure's `siege.besiegers`, `-` when not (always `-` for a target that
   another order (`addOrder`, `removeUnitFromOrders`), the rules' fallthrough to vanilla, and the rules' own `_order_change` removals (these also write `dstop`).
   Vanilla cancels the order in the same call before Action (phase < 5) or when it empties, so a `stop` row follows with the cancel reason. The rules `okeep` / `tkeep`
   paths take armies out without calling the engine and write no `uleave` (they have their own rows, no `oid`).
+- `wfail` (siege walk-plan failure, `rules/ride.py`): `f`, `tgt`, `r`, `n`, `min%`, `far`, `sup` (lowest absolute order-army supply), `ld` (target distance to our land).
 - No periodic row: the order's armies' distances are logged at every phase change, stop and end; a timer row needs per-order state and a hook point that only the rules own.
+Our takes (`_take_army`) log `dstop k removeUnit` (a, oid, ph, n), not `uleave`.
 Read a siege with `grep "oid : N"` over `order`, `phase`, `uleave`, `stop`, `end`. Test: `tools/test_order_trace.py`.
 
 `--details` reports military order timelines, targets, force sizing, phase changes, outcomes, marks, rejected picks,
@@ -199,6 +201,7 @@ Base-kill instrumentation (logging only, always on; `rules/bkcamp/member.py`, `n
 - `bcamp` `state` rows (every 60 s) also carry `Da` and `Larm` (the leader's armies within 450 of its base).
 - `window` rows (Plan B shadow): per faction, `Da` under half its running median for 60 s. `w: open` when the 60 s are met (`t0` = when it started, `dur` = 60), `w: close` when `Da` is back over half (`t0`, `dur` = the whole window, `g` = its end). Also `Da`, `med` (the median), `tgt`, `f`. The median is a frugal tracker (x1.03 / x0.97 a pass, frozen while `Da` is under half of it), seeded by the first `Da`. A window still open at the match end has no close row. Every member logs its own; `razecheck` merges them.
 - `mudead` row: the campaign muster walks an army to a staging structure marked dead (`hbad`) by a plain move instead of a Patrol order. Fields `f`, `s` (the staging structure), `a` (the army). At most one per structure per 30 s. No row = no army hit a dead staging structure; the Patrol-cancelled-in-Waiting strict finding should stay at 0.
+- `sfire` (rules/sdiag.py, every 5 s per target in Action on an enemy structure while an at-war army stands within 130): tgt, mb, cv (forecast cover at tgt), n / ni (attackers within 130 / 80), dn (owner's armies within 130), ah (attackers' summed life), `ao%` (summed offensivePotential x100), tl / tm (target life / max). Reader: `mod log --score` 'siege fire'.
 - `capyield` row: a campaign capture took an army out of its Patrol / Discovery order (`removeUnit`, also logged as `dstop`). Fields `f`, `a`, `mission` (the capture target), `ot` (order type: Patrol or Discovery), `oid`. At most one per army per 30 s. Count them against the strict finding "Military order overlaps a recent campaign capture assignment".
 - `razecheck`: Defense Breaches reads raw `life` of the `bcp` rows (hp/min; the percent fallback for old logs prints `%/min`).
 - `tools/razecheck.py` prints `metric` lines after the grades (not graded): siege rate (base %/min while a coalition army stands inside 80, mean / peak armies inside), armies lost per 1% of base (`odead` of coalition armies within 250 of the base), strike-window seconds and base % lost per minute inside against outside windows. An archive without the new rows prints `no-data`.

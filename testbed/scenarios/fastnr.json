@@ -1,5 +1,5 @@
 {
-  "_doc": "raze with the testbed-only no-render3d boot patch (FAST-TESTING.md option 2), speed x4: compare its game s per real s and its bcamp rows with a plain raze match.",
+  "_doc": "raze with the testbed-only no-render3d boot patch (TESTBED, key `noRender3d`), speed x4: compare its game s per real s and its bcamp rows with a plain raze match.",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,

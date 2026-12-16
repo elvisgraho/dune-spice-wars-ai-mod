@@ -1,5 +1,5 @@
 {
-  "_doc": "raze at speed x8 (FAST-TESTING.md option 1): same scenario, `speed` 8; lateMinutes keeps its game minute (mod match converts it). Give `mod match` half the minutes for the same game time.",
+  "_doc": "raze at speed x8 (TESTBED, key `speed`): same scenario, `speed` 8; lateMinutes keeps its game minute (mod match converts it). Give `mod match` half the minutes for the same game time.",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,

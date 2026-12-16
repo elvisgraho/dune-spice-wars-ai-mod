@@ -276,7 +276,7 @@
  "limits": [
   "the lever's debug worms keep roaming after their episode, so later natural-looking deaths may come from them",
   "the shadow cannot show outcomes of the point it did not choose; step 6 enforcement needs its own comparison match",
-  "command_conflict warnings (Move and ArmyFight within 0.5 s, vanilla micro, Atreides and Fremen) are the open INPUT-SPAM-TODO item, not a worm or campaign effect",
+  "command_conflict warnings (Move and ArmyFight within 0.5 s, vanilla micro, Atreides and Fremen) are vanilla micro input, not a worm or campaign effect",
   "three wormtest matches with 17 worm deaths cannot separate step 6 from match-to-match worm variance (p 0.08); the worm count and exposure differ per match",
   "goals.json survives matches: a scripted match reads the previous match's goals at its first poll unless the file is removed or the updates are pinned with --match"
  ]

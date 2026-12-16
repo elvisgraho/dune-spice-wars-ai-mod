@@ -45,11 +45,11 @@ Where death or survival cannot be established, report unknowns.
   and repeat across seeds before deciding whether rotation helps.
 - [ ] Kit ops: Defense Sabotage on the base zone under the Breaches arrival condition, and base Supply Drop without
   the `BC_SD_LOW` gate. Live: `opcast` / `opfail` MGearSabotage why basekill; the zone target is unverified.
-- [ ] Siege Incentives multiplies after armor (Trooper 5 -> 7.5), so it is worth only its face value; vanilla weights it
-  only for Statecraft AIs. Proposed, needs a user call (always on, every AI): `development.SupportStructures.aiWeights`
-  `+{value: 40}`. Scenario key `grantDevelopments` pre-grants it (unverified live).
-- [ ] Attribute damage to time on the base. Link stable wave IDs to actual hits or mark the attribution
-  unknown. Direct raze targets the base. Check whether village defenders still intercept the approach.
+- [ ] Siege Incentives steering (`rules/research.py`): at plan level 2 vanilla's development scores get +1000 on
+  SupportStructures if its unresearched chain (cost / Knowledge speed, each later item x1.036^steps) fits `el - VP_KILL_D / 1.5`
+  days; Atreides has no such dev. Live: `rsteer` rows (why pick/late/nospeed/have/tree, t% vs win%), 0 traps, chain researched after `pick`.
+- [ ] Attribute damage to time on the base. `sfire` mb rows give hit time, target life tl/tm and armies inside 80 (ni);
+  read target life lost per army-second in the same section. Direct raze targets the base. Check whether village defenders still intercept the approach.
 - [ ] Not built from the kill plan: a kill ETA from measured base damage, the switching rule's "kill close" test, and
   the anvil (Plan B: strike when the defender's army `Da` stays under half its median for 60 s; `window` rows are the
   shadow).
@@ -60,9 +60,9 @@ Where death or survival cannot be established, report unknowns.
 - [ ] Command conflicts: a strike now ends when its order reaches Action (the capture leash owns occupiers; was 14 strike->spos pairs in 152618).
   Open, no harm shown: `_do_on` stamp needs an Attack-site-only hold map (`ourmv` would block Flee); militia target
   switching; distant melee targets. Tool: `tools\ownership_report.py LOG`.
-- [ ] Rally avoids stopping grouped orders. For any proposed extraction before Action, check the engine's
-  cancellation path, membership, paths and abilities. Verify surviving members continue and measure
-  successful relief alongside `whole.rally` in `ownership_report`.
+- [ ] `_take_army` (commands.py, the one owner of an army leaving an order: removeUnit minus the cancel; the last army
+  stops the order). Live: whole.rally 0, rally rows >= half of baseline and n moved up, Regroup orders that lost an
+  army still reach Engage (no stalled order, no trap rows). Vanilla addOrder steals from Defense / Resupply / Patrol still cancel them.
 - [ ] Rally timeout (2026-12-16): the give-up clock is per D neighbourhood (a D > LOCAL from the running one starts its own).
   Live: no giveup/commit(time) within 55 s of a D's first rally row (was 20 of 113); watch rally runs > 180 s (far-D
   flicker). Near-even concessions left: 1 of ~10 lost the village in 152618; `aimod_defend`'s dhl also gates at 1.0.
@@ -79,9 +79,9 @@ Where death or survival cannot be established, report unknowns.
 - [ ] Liberates win rarely (8 of 41 over 10 archives). Regroup jams (14 of 115) were the stall clock; strike.py's Regroup
   wrapper now sets it to now. Verify: Liberate Regroup cancels with src checkRegroupOrder under 2%, none within 5 s of
   phase 3. Waiting refusals cost ~1.5 s each (`wfail` logs `sup` / `ld` to calibrate `trippick`). Engage 5, fight retreat 7, siege lost 5 are fight balance.
-- [ ] Turreted enemy villages kill far more than measured (TURRET_H 1500 prices a battery as one army's HP; Adron
-  2026-10-04 implies ~10000): log our life lost per second in Action plus the target's cover, then reprice. No
-  reinforcement of a running siege; raid relief underestimated.
+- [ ] Turreted enemy villages kill far more than measured: built `sfire` rows (rules/sdiag.py) and `scorecard.siege_fire`.
+  Next match: `mod log --score` 'siege fire' pooled life/s per 1k cv on clean pairs (Adron 2026-10-04 implies ~24);
+  reprice TURRET_H from it, then delete the item. No reinforcement of a running siege; raid relief underestimated.
 - [ ] Oppression (`oppress.py`): a pick is kept only at village production >= `opp_floor` 400 and never on an Office
   of Order village. Live: `opick` p / pay, `econ` vo / ve, rebel armies per match, Harkonnen `soln`. The floor may stop
   nearly all casts; Cron Vatia / Feyd bonuses not valued.
@@ -89,7 +89,7 @@ Where death or survival cannot be established, report unknowns.
   `oid` on `odead` (28 of 52 had no army in view). Live: no `odead` row with `hp%` > 0.
 - [ ] O-waz: the director canceled a liberation after counting ~230k nearby renegade raiders not targeting Harkonnen.
   Check whether neutral-raid threat is too conservative before changing shared queries.
-- [ ] Operation reactions (unbuilt, spec in git history of `docs/OPERATIONS-PLAN.md`): wait / jam / pivot when a
+- [ ] Operation reactions (unbuilt): wait / jam / pivot when a
   Cease Fire hits our siege target, leave Orbital Strike / Toxic Vapors zones, retreat bias vs Sleeper Agent
   (OPS_SLEEPER_K 0.1), Probe Setup vs Fremen, a launch that waits for an op about to finish. Verify base-kill op
   timing and loadout purchase failures first.

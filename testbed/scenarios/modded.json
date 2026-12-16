@@ -1,5 +1,5 @@
 {
-  "_doc": "Unknown faction kind and content live check (policy: an unknown faction keeps our generic AI) (docs/strategy/MOD-COMPAT.md section 6). Adds rows no AI rule has seen, as a data-only content mod would: a playable faction ModCorrino (clone of Corrino with its own main base region, structure and starting unit), a new Atreides unit A_TrooperMod (clone of A_Trooper, own display name) and a new mission MModSupplyDrop (clone of MSupplyDrop). ModCorrino plays as a fifth faction. Run: mod testbed on --scenario modded, then mod match 12. Expect no trap/rfail rows and ModCorrino to act (orders, build rows). mapCells 160 for five factions is a guess.",
+  "_doc": "Unknown faction kind and content live check (policy: an unknown faction keeps our generic AI) (`rules/opsbrain/kinds.py`). Adds rows no AI rule has seen, as a data-only content mod would: a playable faction ModCorrino (clone of Corrino with its own main base region, structure and starting unit), a new Atreides unit A_TrooperMod (clone of A_Trooper, own display name) and a new mission MModSupplyDrop (clone of MSupplyDrop). ModCorrino plays as a fifth faction. Run: mod testbed on --scenario modded, then mod match 12. Expect no trap/rfail rows and ModCorrino to act (orders, build rows). mapCells 160 for five factions is a guess.",
   "factions": [
     "Atreides",
     "Harkonnen",
