@@ -180,8 +180,17 @@ Events:
 The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
 later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per
 real s of a `wormtest` match). Live (2026-12-15): the path resolves from the game, and each ack came 0.0-0.7 real s
-after its write, measured to +-1 s (`gsess`'s token pins the log clock to whole wall seconds). Unverified: polling
-across pause and load.
+after its write, measured to +-1 s (`gsess`'s token pins the log clock to whole wall seconds).
+
+Pause and save/load (2026-12-16, `tools/goalcheck.ps1`): while paused (Space) the game makes no poll: a goal
+written then got no `gack` in 20 real s at a frozen game time, and was accepted 1.4 game s after resume. The console
+command `save` (`Save.quickSave`) and then `reload` (`Game.restart`: loads `PREFS.lastSave`) load the match in about
+9 s. The loaded game starts paused and logs nothing until Space. Then it logs a new `gsess` with a new token, and
+the file's last update, an already accepted revision, is accepted again at the first poll. To rerun, from `ai-mod`,
+with the game closed and `testbed on --scenario wormtest` installed, start these two together:
+`mod.cmd match 7 *> C:\ct\w\gm.txt` and `pwsh -File tools\goalcheck.ps1 -MatchOut C:\ct\w\gm.txt`. The
+script sends keys with match.ps1's method (US layout scan codes, `/` opens the console) and prints each step's rows.
+It reads game.log with ReadWrite sharing: the running game holds the file open for writing.
 
 ## Measuring
 

@@ -72,7 +72,7 @@ Do not play online with the testbed installed.
 | `rules/world.py`, `forecast.py`, `tasks.py`, `value.py`, `board.py` | Shared queries, forecasts, claims, values and task ranking |
 | `rules/commands.py` | Shared movement, entity actions, accepted move holds and command diagnostics |
 | `rules/heal/`, `hunt/`, `annex/`, `opsbrain/`, `bkcamp/` | Rule packages split by responsibility |
-| `tools/goalspec.py`, `goalfeed.py`, `rules/goals.py` | Goal file contract, its writer and the read-only game hook |
+| `tools/goalspec.py`, `goalfeed.py`, `rules/goals.py`, `goalcheck.ps1` | Goal file contract, its writer, the read-only game hook and its pause / save-load live check |
 | `tools/aireport.py`, `logfeedback.py`, `logdata.py`, `logarchive.py`, `scorecard.py` | Reports, validation, export and archives |
 | `tools/logschema.py` | The log contract: every AIMOD row declared at build time ([docs/LOG-CONTRACT.md](docs/LOG-CONTRACT.md)) |
 | `patches/`, `testbed/`, `validation/` | Patch definitions, scenarios and evidence records |

@@ -216,9 +216,8 @@ trigger a case before changing it; the historical pass criteria are in the archi
   a vanilla Defense or Patrol pick ties an owned member (claimx held == ask) to see the tie kept, and the remaining
   competing writers (vanilla order-phase commands are untraced). Coordinated escapes and live goal
   steering remain pending.
-- [ ] Goal transport, the rest of the live check (TESTBED "Goal transport"; set, replace, clear, `duplicate`,
-  `expires`, an oversized file and the write-to-ack delay passed on 2026-12-15): pause (no polls); save/load (a new
-  `gsess`; old revisions accepted again). Then let the director consume accepted goals (AI-REDESIGN step 9).
+- [ ] Let the director consume accepted goals (AI-REDESIGN step 9). Goal transport is fully verified live
+  (2026-12-16: pause and save/load added with `tools/goalcheck.ps1`; TESTBED "Goal transport").
 - [ ] The last 44 `any` log tags (of 1818 fields; 277 before 2026-12-16): entity lists (`armies`, `ents`, `cand`),
   the `dact` hook's `a0`-`a3` arguments and a few Dyn values with no static type. Tag them only where a reader needs it.
 - [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a
