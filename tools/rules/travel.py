@@ -10,6 +10,7 @@ aimod_eta(fac, from, to) -> s: min(walk, shuttle). walk = d / CONTEST_SPD; shutt
 (Faction.getAirfields: structures and buildings with an airfield range, main bases included; max(0, d - range)), none
 within SHUTTLE_MAXD: no shuttle. Fails safe: the walking time on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.thresholds import _attr_index
 
 SHUTTLE_MIN = 250   # AI_Army_Shuttle_MinDist: vanilla shuttles only hops at least this long
 SHUTTLE_MAXD = 2000  # AI_Army_MaxWalkDist: an airfield farther than this from either end isn't used
@@ -72,7 +73,7 @@ def build_eta(cx):
 
 TRIP_SEG = 40     # trip sampling step along the straight path
 TRIP_MAX = 40     # at most this many samples (a longer path: coarser steps)
-DD_DRAIN_ATB = 455  # attribute Army_DeepDesertDailySupplyDrain_MRatio: Army.getSupplyChanges x this in a DeepDesert zone
+DD_DRAIN_ATB = _attr_index('Army_DeepDesertDailySupplyDrain_MRatio')  # attribute Army_DeepDesertDailySupplyDrain_MRatio: Army.getSupplyChanges x this in a DeepDesert zone
 
 
 def build_trip(cx):

@@ -54,6 +54,20 @@ ALIASES = {('Atreides', 'HWS'): 'Heavy Weapon Squad', ('Corrino', 'Swordsman'): 
            ('Corrino', 'Conscript Swordsman'): 'Conscript Swordman'}
 
 
+def _modded():
+    """True when the data the game runs with (work/data.effective.cdb) differs from vanilla in unit or gear names, so
+    another mod's content is in play: unknown names then warn and are skipped; on vanilla they still raise (a game
+    update must fail the build loud)."""
+    def sig(vanilla):
+        return ([(u['id'], u.get('faction'), (u.get('texts') or {}).get('name')) for u in game_rows('unit', vanilla)],
+                [(g['id'], g.get('name')) for g in game_rows('equipment', vanilla)])
+    return sig(False) != sig(True)
+
+
+def _skip(msg):
+    print(f'WARNING doctrine: {msg} (data of another mod: skipped)')
+
+
 def _unit_names():
     """(faction, display name) -> unit id, from the data in effect."""
     out = {}
@@ -70,6 +84,9 @@ def _uid_of(names, fac, name):
         return names[(fac, name)]
     hit = {v for (f, n), v in names.items() if f == fac and name.lower() in n.lower()}  # a short name (Rifleman)
     if len(hit) != 1:
+        if _modded():
+            _skip(f'unknown unit {name!r} for {fac}')
+            return None
         raise ValueError(f'doctrine: unknown unit {name!r} for {fac}')
     return hit.pop()
 
@@ -90,21 +107,31 @@ def parse_doctrine(path=DOCS / 'DOCTRINE.md'):
             continue
         if style and line.startswith('|') and not line.startswith(('| Unit', '|---')):
             cells = [c.strip() for c in line.strip().strip('|').split('|')]
-            style[2][_uid_of(names, fac, cells[0])] = [int(c) for c in cells[1:5]]
+            uid = _uid_of(names, fac, cells[0])
+            if uid is not None:
+                style[2][uid] = [int(c) for c in cells[1:5]]
     vanilla = {}  # faction -> its vanilla unit ids: one missing from a table is weight 0 (Fremen bought Spires at
     for u in game_rows('unit', True):  # 0.2 x vanilla once the table's units met their shares)
         if u.get('faction'):
             vanilla.setdefault(u['faction'], set()).add(u['id'])
-    for fac, styles in out.items():
-        for st, w, tab in styles:
+    for fac, styles in list(out.items()):
+        for style in list(styles):
+            st, w, tab = style
+            bad = next((c for c in range(4) if sum(v[c] for v in tab.values()) <= 0), None)
+            if bad is not None:
+                if not _modded():
+                    raise ValueError(f'doctrine: {fac} {st} column {COLS[bad]} sums to 0')
+                _skip(f'{fac} {st} column {COLS[bad]} sums to 0: style dropped')
+                styles.remove(style)
+                continue
             for c in range(4):
                 tot = sum(v[c] for v in tab.values())
-                if tot <= 0:
-                    raise ValueError(f'doctrine: {fac} {st} column {COLS[c]} sums to 0')
                 for v in tab.values():
                     v[c] = round(100 * v[c] / tot)
             for uid in vanilla.get(fac, ()):
                 tab.setdefault(uid, [0, 0, 0, 0])
+        if not styles:
+            del out[fac]
     return out
 
 
@@ -160,17 +187,27 @@ def parse_armory(path=DOCS / 'ARMORY-OPS.md'):
             continue
         cells = [c.strip() for c in line.strip().strip('|').split('|')]
         uid = _uid_of(names, fac, cells[0])
+        if uid is None:
+            continue
         opts = {gear.get(r['ref'], ''): r['ref'] for r in units[uid].get('equipment') or []}
-        row = {}
+        row, bad = {}, False
         for s, cell in zip(SETS, cells[1:4]):
             ids = []
             for g in re.sub(r'\(.*?\)', '', cell).replace('*', '').split('+'):
                 g = g.strip().lower()
                 hit = [v for k, v in opts.items() if k == g] or [v for k, v in opts.items() if g and (g in k or k in g)]
                 if not hit:
-                    raise ValueError(f'doctrine: unknown gear {g!r} for {fac} {cells[0]}')
+                    if not _modded():
+                        raise ValueError(f'doctrine: unknown gear {g!r} for {fac} {cells[0]}')
+                    _skip(f'unknown gear {g!r} for {fac} {cells[0]}: unit row dropped')
+                    bad = True
+                    break
                 ids.append(hit[0])
+            if bad:
+                break
             row[s] = ids
+        if bad:
+            continue
         out.setdefault(fac, {})[uid] = row
     return out
 
