@@ -281,6 +281,19 @@ def _emit_phase(c):
     fb.op('JAlways', offset='p_cond')
     fb.label('p2')  # go -> regroup: the try's time is up, or too weak to go on
     fb.op('Mov', dst=nph, src=b.const('i32', 3))
+    # a member found, in this go, that the ring plus the armies still arriving cannot reach the strike's floor (go.py
+    # `kabort`; map `bcsgu`): regroup now, the muster reinforces and a new go restages the ring
+    gug = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be))
+    fb.op('JNull', reg=gug, offset='p2_ng')
+    gugt, gugo = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gugt, src=gug)
+    gugv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
+    fb.op('JNull', reg=gugv, offset='p2_ng')
+    fb.op('SafeCast', dst=gugo, src=gugv)
+    fb.op('JSLt', a=gugt, b=gugo, offset='p2_ng')  # an older go's
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='p2_ng')
+    fb.op('JAlways', offset='p_set')
+    fb.label('p2_ng')
     fb.op('JSLt', a=el, b=b.const('f64', BC_GO_MAX + shift), offset='p2k')
     gcap = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP + shift))

@@ -327,7 +327,8 @@ def build_wplan(cx, helpers, new_ids):
     fb.label('wld_n')
     _log_ev(fb, b, cx, helpers, 'wfail', [('f', fb.get(fac, 'kind')), ('tgt', _otgt(fb, b, cx, o)), ('r', 1),
                                           ('n', fb.dyn(wn)), ('min%', wmin), ('far', wfar), ('sup', wsup),
-                                          ('ld', wld)])
+                                          ('ld', wld), ('oid', fb.get(o, '__uid')),
+                                          ('sa', b.cast(fb.get(o, 'siegeAction'), 'String'))])
     fb.label('wl_no')
     fb.end_try(g)
     fb.op('JNull', reg=d, offset='out')

@@ -81,6 +81,16 @@ class Guards:
             self.accepted.append((now, edit.domain))
             self.last_set[edit.domain] = now
 
+    def release(self, domain, g):
+        """Undo `commit`'s budget and dwell for an edit the game then refused."""
+        if (g, domain) in self.accepted:
+            self.accepted.remove((g, domain))
+        times = [t for t, d in self.accepted if d == domain]
+        if times:
+            self.last_set[domain] = max(times)
+        else:
+            self.last_set.pop(domain, None)
+
     def note_outcome(self, domain, outcome, now):
         """A reviewed Expect: two misses in a row lock the domain for lock_s."""
         if outcome == 'hit':

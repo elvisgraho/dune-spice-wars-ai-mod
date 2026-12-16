@@ -32,7 +32,8 @@ M_POST_B = 'bcmmb'     # faction -> the base B its M_POST is for
 NEAR_PW = 'bcpm'       # faction -> its power near B this pass (cleared each pass)
 GO_PW = 'bcgp'         # faction -> its go power (armies that can launch: supply-filtered)
 GO_PW_T = 'bcgpt'      # faction -> when GO_PW was posted
-GO_PW_NOW = 'bcgpr'    # faction -> its present power at B
+GO_PW_NOW = 'bcgpr'    # faction -> its ready power on the ring point (the gate's armies, not the support near the base)
+GO_PW_ARR = 'bcgpa'    # faction -> its power through the gate still on its way to the ring point
 STAGING = 'bcsg'       # faction -> its staging structure
 GO_TIME = 'bcgt'       # faction -> the go time of its current go (heal.py's wave test)
 
@@ -67,6 +68,7 @@ KS_WAVE_T = 'bcswt'    # faction -> when KS_WAVE was posted
 KS_PEAK = 'bcspk'      # B -> the most wave armies the coalition had at once in this go
 KS_HP0 = 'bcsh0'       # B -> B's life ratio at the strike commit
 KS_BAD = 'bcsbd'       # B -> since when the trade (base life lost per wave army lost) has read bad
+KS_GIVEUP = 'bcsgu'    # B -> time a member found the ring plus the arriving power under the floor: the phase regroups the go (read at p2)
 
 # ---- maps of other rules the campaign, sdrop and the ops brain read (the strings stay as stored: logs and docs name them)
 PLAN_LEVEL = 'bkv'     # faction -> its base-kill plan level (0 none, 1 check, 2 assault; rules/bkill.py)

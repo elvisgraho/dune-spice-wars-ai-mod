@@ -7,7 +7,7 @@ with `HScoring.developments` and picks among the best few by weight; it queues t
 Incentives scores for Statecraft AIs only. `rsteer` wraps that one call (the doctrine gear-pick pattern: vanilla runs
 first, the wrapper edits its score map) and, when all of these hold, adds RS_W to the Siege Incentives score so the
 pick is it and vanilla's own loop queues the prerequisites:
-- our base-kill plan level is 2 (assault: `victory.py` intervene or the leader inside ASSAULT_ETA; `bkv`), the leader
+- our base-kill plan level is 2 (assault: `victory.py` intervene; `bkv`), the leader
   is another faction, and its win ETA `bke` is known (days);
 - the faction's tree reaches it: `chains()` walks the original tree's `requires` from Siege Incentives and maps each
   node to the faction's replacement (data `development.faction` / `replaces`). A faction whose Siege Incentives is

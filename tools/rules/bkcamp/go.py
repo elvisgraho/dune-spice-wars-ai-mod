@@ -28,6 +28,10 @@ BC_KS_DA_K = 0.6     # ... or the ring's power >= this x Da = D - Dg (the defend
 BC_KS_DA_MIN = 0.4   # ... Da never reads below this share of D
 BC_KS_GATHER_MAX = 300  # ... s into the go the wave enters whatever the ring holds (the march from a far staging takes ~130 s)
 BC_KS_RING_M = 0.4   # ... and the ring holds this x M (the strongest fresh member's) too (go 1 of match 152618 passed at 0.17 x M)
+BC_KS_ARR_R = 600    # ... an army that passes the gate within this of the ring point is still arriving (`arr`)
+BC_KS_TO_K = 0.5     # ... the ring commits at the timeout only with this x the Da bar (BC_KS_DA_K x Da): below it no strike
+                     # (6 of 8 strikes of 20261216 went at the timeout, three with zero ring power) and the go restages
+BC_KS_DECIDE_T = 150  # ... from this many s into the go, ring + arriving power under that floor ends the go at once (`kabort`)
 KS_BEARINGS = 16
 KS_COS, KS_SIN = math.cos(2 * math.pi / KS_BEARINGS), math.sin(2 * math.pi / KS_BEARINGS)
 KS_SCALE = 1000000  # the bearing step's cos / sin enter as int / KS_SCALE (constants are i32)
@@ -363,6 +367,14 @@ def _emit_go(c):
     fb.op('Mov', dst=ndd, src=b.const('i32', 0))
     gbl = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=gbl, fun=helpers['land'], arg0=fac, arg1=be)
+    # the ready attackers (`grdy`: on the ring point, through the shared gate: the commit's power, the wave's members), the
+    # nearby support (`gsup`: any campaign army near the base, fighting or not: logged, never ready), the ones still
+    # arriving (`gparr`: through the gate, not yet on the point) and the worm-held ones on it (`ghold`: they hold the wave)
+    gsup, gparr, ghold, gwhy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('String'))
+    fb.op('Mov', dst=gsup, src=zero)
+    fb.op('Mov', dst=gparr, src=zero)
+    fb.op('Mov', dst=ghold, src=zero)
+    grdy = _new_array(fb, b, cx)
     y = _army_loop(fb, b, my, mlen, j, 'ga', 'gad')
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='ga')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', y, be), b=b.const('f64', BC_MUSTER_R), offset='ga_in')
@@ -378,31 +390,6 @@ def _emit_go(c):
     fb.op('JNull', reg=stg, offset='ga')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, stg), b=b.const('f64', BC_STAGE_AT + 50), offset='ga')
     fb.label('ga_in')
-    # present at the strike point (or near the base), busy or not (our campaign fights included): the gather test
-    # counts them (map `bcgpr`; Fremen's fighting armies didn't count and the ring read 0.33 x M, match 00:00)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', y, be), b=b.const('f64', BC_APPROACH + 60), offset='gpr_in')
-    fb.op('JFalse', cond=apok, offset='gpr_d')
-    gpx, gpy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    gpe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=gpe, src=y)
-    _dist2(fb, b, gpe, apx, apy, gpx, gpy)
-    fb.op('JSGt', a=gpx, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gpr_d')
-    fb.label('gpr_in')
-    gprq = fb.reg(cx.t('f64'))
-    fb.op('Call1', dst=gprq, fun=pw, arg0=y)
-    fb.op('Add', dst=gprs, a=gprs, b=gprq)
-    fb.op('Incr', dst=gpn)
-    i8d = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=i8d, src=b.call('ent.Entity.getDistTo', y, be))
-    fb.op('JSGt', a=i8d, b=b.const('f64', BC_GUN_R), offset='gpr_d')
-    fb.op('Incr', dst=gp80)
-    # which army stands inside the guns before the commit (`bcamp` act in80, once per army per 20 s)
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='gpr_d')
-    _throttle(fb, b, cx, 'bcin8', y, 20, 'gpr_d')
-    i8e = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=i8e, src=y)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'in80'), ('tgt', be), ('a', i8e), ('d', i8d)])
-    fb.label('gpr_d')
     # an army in another order of priority >= BC_PRIO stays out: vanilla addOrder returns null for the whole order
     # when any of its armies is (AIOrders.addOrder busyUnits; match 2026-10-24 20:02: 5 Smugglers fights and a 4-army
     # Raze refused)
@@ -420,6 +407,58 @@ def _emit_go(c):
     fb.op('JAlways', offset='ga')
     fb.label('gab_d')
     b.call('hl.types.ArrayObj.push', garr, fb.dyn(y))
+    # support: near the base or on the ring point, busy fighting or not (the base's fight is theirs). Never ready.
+    gsq, gsq2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', y, be), b=b.const('f64', BC_APPROACH + 60), offset='gs_in')
+    fb.op('JFalse', cond=apok, offset='gs_d')
+    _dist2(fb, b, y, apx, apy, gsq, gsq2)
+    fb.op('JSGt', a=gsq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gs_d')
+    fb.label('gs_in')
+    fb.op('Call1', dst=gsq, fun=pw, arg0=y)
+    fb.op('Add', dst=gsup, a=gsup, b=gsq)
+    fb.label('gs_d')
+    # ready attackers: the same gate and the same point the dispatch uses (`_ready_gate`; a wave member of this go already
+    # left: not waiting). On the point they count (`gprs`); on their way (within BC_KS_ARR_R) they are arriving
+    gdq = bks.wave_left(fb, b, cx, y, 'gr_nw')
+    fb.op('JSGte', a=gdq, b=gt, offset='gr_d')
+    fb.label('gr_nw')
+    _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=True, worm='gr_wm')
+    gqx = fb.reg(cx.t('f64'))
+    fb.op('Call1', dst=gqx, fun=pw, arg0=y)
+    fb.op('JFalse', cond=apok, offset='gr_np')
+    _dist2(fb, b, y, apx, apy, gdq, gsq2)
+    fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gr_ar')
+    fb.op('JAlways', offset='gr_ry')
+    fb.label('gr_np')  # no strike point: the ring is the base's surroundings
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, be), b=b.const('f64', BC_APPROACH + 60), offset='gr_d')
+    fb.label('gr_ry')
+    fb.op('Add', dst=gprs, a=gprs, b=gqx)
+    fb.op('Incr', dst=gpn)
+    b.call('hl.types.ArrayObj.push', grdy, fb.dyn(y))
+    i8d = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=i8d, src=b.call('ent.Entity.getDistTo', y, be))
+    fb.op('JSGt', a=i8d, b=b.const('f64', BC_GUN_R), offset='gr_d')
+    fb.op('Incr', dst=gp80)
+    # which army stands inside the guns before the commit (`bcamp` act in80, once per army per 20 s)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='gr_d')
+    _throttle(fb, b, cx, 'bcin8', y, 20, 'gr_d')
+    i8e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=i8e, src=y)
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'in80'), ('tgt', be), ('a', i8e), ('d', i8d)])
+    fb.op('JAlways', offset='gr_d')
+    fb.label('gr_ar')  # on its way to the point
+    fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_ARR_R * BC_KS_ARR_R), offset='gr_d')
+    fb.op('Add', dst=gparr, a=gparr, b=gqx)
+    fb.op('JAlways', offset='gr_d')
+    fb.label('gr_wm')  # worm-held on the point: not ready, but it holds the wave (raze.py's BC_PACK_WORM_T)
+    fb.op('JFalse', cond=apok, offset='gr_d')
+    _dist2(fb, b, y, apx, apy, gdq, gqx)
+    fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gr_d')
+    fb.op('Call1', dst=gqx, fun=pw, arg0=y)
+    fb.op('Add', dst=ghold, a=ghold, b=gqx)
+    fb.op('JAlways', offset='gr_d')
+    fb.label('gr_sk')  # not ready: the dispatch loops log the reason per army (`skip`)
+    fb.label('gr_d')
     # march, then strike (user 2026-10-24: gating our launches on an estimate of vanilla's supply check shrank every
     # Raze to 1-4 armies): an army at the strike point (within BC_KS_AT of the ring point) or within BC_APPROACH + 60 of the base is
     # ready (a short path passes vanilla's check); the rest march there first (`gap`).
@@ -477,7 +516,8 @@ def _emit_go(c):
     bcgp, bcgpt = _global_map(fb, b, cx, bks.GO_PW), _global_map(fb, b, cx, bks.GO_PW_T)
     b.call('haxe.ds.ObjectMap.set', bcgp, fb.dyn(fac), fb.dyn(gpw))
     b.call('haxe.ds.ObjectMap.set', bcgpt, fb.dyn(fac), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_NOW), fb.dyn(fac), fb.dyn(gprs))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_NOW), fb.dyn(fac), fb.dyn(gprs))  # ready power only
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_ARR), fb.dyn(fac), fb.dyn(gparr))
     # wave armies of this go still in the campaign area (`bcsw`): the trade's armies-gone count (phase.py `kitend`)
     kwn, kwq, kwk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kwn, src=zero)
@@ -503,25 +543,15 @@ def _emit_go(c):
     fb.label('gap')
     zk = fb.reg(cx.t('i32'))
     z = _army_loop(fb, b, garr, b.field(garr, 'length'), zk, 'gz', 'gzd')
-    # never an army in an order of priority >= BC_PRIO (the Raze just launched holds ours; our muster claim may
-    # still be live on them)
-    zbk = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=zbk, src=b.field(orders, 'length'))
-    b.loop_head('gzb')
-    fb.op('JSLte', a=zbk, b=b.const('i32', 0), offset='gzb_d')
-    fb.op('Sub', dst=zbk, a=zbk, b=b.const('i32', 1))
-    zbo = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, zbk), 'logic.ai.AIOrder', 'gzb')
-    zbu = b.field(zbo, 'units')
-    fb.op('JNull', reg=zbu, offset='gzb')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', zbu, fb.dyn(z)), offset='gzb')
-    fb.op('JSGte', a=b.field(zbo, 'priority'), b=b.const('i32', BC_PRIO), offset='gz')
-    fb.label('gzb_d')
-    fb.op('Call2', dst=ok, fun=free, arg0=z, arg1=orders)
-    fb.op('JTrue', cond=ok, offset='gz_ok')
-    _ours_claimed(z, 'gz_ok', 'gz')
-    fb.label('gz_ok')
-    _claim_member(fb, b, cx, helpers, bcmc, z, t, 'gz')
-    _skip_striking(fb, b, cx, helpers, z, 'gz')  # in an en-route strike (rules/strike.py) or waiting out a worm
+    # the dispatch's eligibility is the commit's (`_ready_gate`: orders, life / supply, hold, claim at the raze's priority),
+    # then the campaign's own claim; one skip reason per army is logged at `gz_sk`
+    _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=True)
+    _claim_member(fb, b, cx, helpers, bcmc, z, t, 'gz_cl')
+    fb.op('JAlways', offset='gz_el')
+    fb.label('gz_cl')
+    fb.op('Mov', dst=gwhy, src=fb.string('claim'))
+    fb.op('JAlways', offset='gz_sk')
+    fb.label('gz_el')
     zx, zy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     # the kit strike's ring lies inside B's zone and nearer than BC_RZ_MIN: an army is never backed out of it
     fb.label('gz_out')
@@ -554,19 +584,19 @@ def _emit_go(c):
     gwm = fb.reg(cx.t('$Game'))
     fb.op('GetGlobal', dst=gwm, **{'global': cx.global_of('$Game')})
     gwd = b.field(b.field(gwm, 'inst'), 'world')
-    fb.op('JNull', reg=gwd, offset='gz_dir')
+    fb.op('JNull', reg=gwd, offset='gz_rf')
     gtz = b.call('world.World.getZoneAt', gwd, zx, zy)
-    fb.op('JNull', reg=gtz, offset='gz_dir')
+    fb.op('JNull', reg=gtz, offset='gz_rf')
     gze = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=gze, src=z)
     gaz = b.call('ent.Entity.get_zone', gze)
-    fb.op('JNull', reg=gaz, offset='gz_dir')
+    fb.op('JNull', reg=gaz, offset='gz_rf')
     ghop = fb.reg(cx.t('ent.Zone'))
     fb.op('Call2', dst=ghop, fun=helpers['route'], arg0=gaz, arg1=gtz)
-    fb.op('JNull', reg=ghop, offset='gz_dir')
+    fb.op('JNull', reg=ghop, offset='gz_rf')
     fb.op('JEq', a=ghop, b=gtz, offset='gz_dir')
     ghc = b.call('ent.Zone.getCenter', ghop)
-    fb.op('JNull', reg=ghc, offset='gz_dir')
+    fb.op('JNull', reg=ghc, offset='gz_rf')
     # a hop whose centre lies near B (B's own zone: 27 from it in match 141526) is no waypoint, it is the guns: straight to the ring
     ghx, ghy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Sub', dst=ghx, a=b.field(ghc, 'x'), b=b.field(be, 'posx'))
@@ -580,6 +610,13 @@ def _emit_go(c):
     fb.label('gz_dir')
     _move_to(fb, b, cx, z, zx, zy, fac)
     fb.op('Incr', dst=n)
+    fb.op('JAlways', offset='gz')
+    fb.label('gz_rf')  # no zone / no desert-free path: the army still moves straight, the reason is logged
+    fb.op('Mov', dst=gwhy, src=fb.string('route'))
+    _log_skip(fb, b, cx, helpers, fac, be, z, gwhy, 'gz_dir')
+    fb.op('JAlways', offset='gz_dir')
+    fb.label('gz_sk')
+    _log_skip(fb, b, cx, helpers, fac, be, z, gwhy, 'gz')
     fb.op('JAlways', offset='gz')
     fb.label('gzd')
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
@@ -625,8 +662,9 @@ def _emit_go(c):
     # logs the real ring: the members' fresh present power (`bcgpr`, posted at `bcgp` fresh) and those with armies on it
     rsum, rq2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rsum, src=zero)
-    ksring, ksnm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    ksring, ksnm, rsarr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ksnm, src=zero)
+    fb.op('Mov', dst=rsarr, src=zero)
     rfs2 = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=rfs2, offset='rsd')
     rk2 = fb.reg(cx.t('i32'))
@@ -644,15 +682,29 @@ def _emit_go(c):
     fb.op('JNull', reg=rpv2, offset='rsl')
     fb.op('SafeCast', dst=rq2, src=rpv2)
     fb.op('Add', dst=rsum, a=rsum, b=rq2)
+    rav2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_ARR), rfx2)  # ... and arriving power
+    fb.op('JNull', reg=rav2, offset='rsl_na')
+    rq3 = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rq3, src=rav2)
+    fb.op('Add', dst=rsarr, a=rsarr, b=rq3)
+    fb.label('rsl_na')
     fb.op('JSLte', a=rq2, b=zero, offset='rsl')  # members with armies on the ring (present power > 0)
     fb.op('Add', dst=ksnm, a=ksnm, b=b.const('f64', 1))
     fb.op('JAlways', offset='rsl')
     fb.label('rsd')
     fb.op('Mov', dst=ksring, src=rsum)
-    # BC_KS_GATHER_MAX s into the go the wave enters, ready armies or not (review: the gate needed a member with a
-    # non-empty rarr, whose filters are the Raze order's)
+    # the strike's time: BC_KS_GATHER_MAX s into the go the strike is decided whatever the ring holds (`ks_to`: it commits
+    # only a ring that can still fight, else the go restages); from BC_KS_DECIDE_T s on, a go whose ring plus the armies
+    # still arriving can never reach the bar's floor restages at once (map `bcsgu`, read by the phase) instead of
+    # waiting out the timer
+    kda = _emit_da(fb, b, cx, dd, dg, 'ks_da')  # Da = D - Dg, floored at BC_KS_DA_MIN x D
+    kneed = fb.reg(cx.t('f64'))  # the floor: BC_KS_TO_K x the Da bar
+    fb.op('Mul', dst=kneed, a=kda, b=_ratio(fb, b, BC_KS_DA_K * BC_KS_TO_K))
     fb.op('Sub', dst=q, a=t, b=gt)
     fb.op('JSGte', a=q, b=b.const('f64', BC_KS_GATHER_MAX), offset='ks_to')
+    fb.op('JSLt', a=q, b=b.const('f64', BC_KS_DECIDE_T), offset='go_ef')
+    fb.op('Add', dst=rq2, a=rsum, b=rsarr)
+    fb.op('JSLt', a=rq2, b=kneed, offset='ks_ab')
     fb.label('go_ef')
     # kit strike: the ring lies inside B's zone and nearer than BC_RZ_MIN, so every army on it is `gin` (kept out of rarr,
     # the Raze order's list): rarr stayed empty, this gate always read nogo and the bar was never read (matches
@@ -666,7 +718,6 @@ def _emit_go(c):
     # ring at 0.45 x D while Fremen's 12 and Harkonnen's 5 armies were still marching; the supporters never fought)
     fb.op('Mul', dst=rq2, a=gm, b=_ratio(fb, b, BC_RING_M))
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bar')
-    kda = _emit_da(fb, b, cx, dd, dg, 'ks_da')  # Da = D - Dg, floored at BC_KS_DA_MIN x D
     fb.op('Mul', dst=rq2, a=kda, b=_ratio(fb, b, BC_KS_DA_K))
     # ... and the ring holds BC_KS_RING_M x M too (the commit is the coalition's, not one near member's)
     fb.op('JSLt', a=rsum, b=rq2, offset='ks_rs')
@@ -676,7 +727,8 @@ def _emit_go(c):
     _throttle(fb, b, cx, 'bcgat', fac, 30, 'gap')
     # what the bar needs judged: Da / Dg, M / Mn, this member's armies on the ring and inside 80
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'gather'), ('tgt', be), ('ring', rsum), ('D', dd),
-                                          ('Da', kda), ('Dg', dg), ('M', gm), ('Mn', mn), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80))])
+                                          ('Da', kda), ('Dg', dg), ('M', gm), ('Mn', mn), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80)),
+                                          ('arr', rsarr), ('sup', gsup), ('hold', ghold), ('need', kneed)])
     fb.op('JAlways', offset='gap')
     fb.label('go_nr')
     _throttle(fb, b, cx, 'bcng', fac, 30, 'gap')  # the log only: the march still runs (review 2026-10-25)
@@ -688,17 +740,29 @@ def _emit_go(c):
     # the trade's baseline (`bcsh0`)
     ksw = fb.reg(cx.t('String'))
     fb.label('ks_to')
+    fb.op('JSLt', a=rsum, b=kneed, offset='ks_ab')  # a ring under the floor does not strike: the go restages
     fb.op('Mov', dst=ksw, src=fb.string('timeout'))
     fb.op('JAlways', offset='ks_go')
+    fb.label('ks_ab')
+    # the go cannot bring the force together in time (the ring plus the armies still arriving under the floor, or the
+    # timeout with a ring under it): the phase regroups now (reinforce at the muster, a new go restages the ring)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be), fb.dyn(t))
+    _throttle(fb, b, cx, 'bcgu', fac, 30, 'gap')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kabort'), ('tgt', be), ('s', q), ('ring', rsum),
+                                          ('arr', rsarr), ('need', kneed), ('D', dd), ('Da', kda), ('nm', ksnm), ('sup', gsup),
+                                          ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
+    fb.op('JAlways', offset='gap')
     fb.label('ks_bar')
     fb.op('Mov', dst=ksw, src=fb.string('bar'))
     fb.label('ks_go')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_HP0), fb.dyn(be), fb.dyn(b.call('ent.Entity.get_lifeRatio', be)))
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kstrike'), ('tgt', be), ('why', ksw),
-                                          ('s', q), ('D', dd), ('M', gm), ('ring', ksring), ('nm', ksnm)])
+                                          ('s', q), ('D', dd), ('M', gm), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),
+                                          ('sup', gsup), ('hold', ghold), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be))
     fb.label('go_r')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'strike'), ('tgt', be),
                                           ('D', dd), ('M', gm), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='go_dr')
-    _give(c, apok=apok, apx=apx, apy=apy, apz=apz, bcl=bcl, garr=garr, gt=gt)
+    _give(c, apok=apok, apx=apx, apy=apy, apz=apz, bcl=bcl, garr=garr, gt=gt, gprs=gprs, gsup=gsup, ghold=ghold)

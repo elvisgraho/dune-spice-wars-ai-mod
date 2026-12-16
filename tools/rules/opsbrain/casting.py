@@ -144,7 +144,11 @@ class Ops:
         u = _uid('oc')
         abm = b.call('ent.Faction.get_abilities', self.fac)
         fb.op('JNull', reg=abm, offset=fail)
-        pdt = fb.reg(self.dt_t)
+        if zone is not None:
+            # the casting faction's own discovery of the zone (Zone.isDiscovered, the engine's ZoneNotDiscovered
+            # predicate), never an ally's presence: skip the cast (no opfail row) until its fog lifts, no retry ban
+            fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', zone, fb.dyn(self.fac)), offset=fail)
+        pdt =fb.reg(self.dt_t)
         fb.op('MakeEnum', dst=pdt, construct=self.dt_names.index('Spying'), args=[self.fac])
         pdo = fb.reg(cx.t('dynobj'))
         fb.op('New', dst=pdo)

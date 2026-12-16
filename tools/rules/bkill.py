@@ -15,9 +15,11 @@ approaches a win condition, crabs in a bucket, no flip-flop). Logs only; no army
   unless another's ETA <= SWITCH_RATIO x its own (switching needs a clear new threat). A changed candidate must hold
   LEAD_CONFIRM s before it becomes the leader (log `bkill` act leader).
 - Level of this faction (map `bkv`: 0 none, 1 check, 2 assault): no leader 0; we are the leader 0 (why lead); our own
-  ETA <= SELF_RACE x the leader's: 0 (why race: we race instead of joining); else 1, 2 when the leader's ETA <=
-  ASSAULT_ETA; both edges hold by LVL_HYST once reached (a race stays a race up to SELF_RACE x LVL_HYST, an assault up
-  to ASSAULT_ETA x LVL_HYST). Log `bkill` act level (f, lvl, tgt, why, eta_l, eta_s) on a change.
+  ETA <= SELF_RACE x the leader's: 0 (why race: we race instead of joining; the edge holds by LVL_HYST once reached);
+  else 1 (check). Level 2 (assault, why intervene) is decided only by rules/victory.py `emit_vplan`, which owns the
+  deadline (kill days against the leader's ETA, fresh start vs finishing a damaged base, hysteresis on a running
+  campaign) and is called from here before the level is stored, so the stored level, the `bkill` level row and the
+  `vplan` row always agree. Log `bkill` act level (f, lvl, tgt, why, eta_l, eta_s) on a change.
 Stage 2 (check, level >= 1): war on the leader (declareWar every BK_WAR_COOL s while not at war; log `bkill` act
 war; a truce with a new leader breaks that way); a Normal Non-aggression Pact offer to each coalition member (or human)
 we are at war with every TRUCE_RETRY s (both sides of an AI pair send; the peace gate accepts a member's offer: `peace`
@@ -44,10 +46,9 @@ LEAD_RATIO = 0.7   # a new leader's ETA <= this x the next best (crabs: a close 
 SWITCH_RATIO = 0.6  # another faction replaces the sitting leader only at <= this x its ETA
 LEAD_CONFIRM = 90  # s a new candidate must hold
 SELF_RACE = 1.25   # our own ETA within this x the leader's: we race, we don't join
-ASSAULT_ETA = 30   # days: the leader this close -> level 2 (stage 3 adds kill feasibility)
 KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= ETA_Q; review: the rate steps every
                    # RATE_WIN, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
-LVL_HYST = 1.3     # the level edges hold: a race stays a race up to SELF_RACE x this, an assault up to ASSAULT_ETA x this
+LVL_HYST = 1.3     # the race edge holds: a race stays a race up to SELF_RACE x this
 THREAT_LOG = 60    # s
 BK_WAR_COOL = 60   # s between war declarations on the leader per faction (stage 2)
 TRUCE_RETRY = 120  # s between Non-aggression Pact offers to one coalition member
@@ -293,28 +294,21 @@ def build_bkill_tick(cx, helpers):
     fb.label('lv_es')
     fb.op('Mov', dst=why, src=fb.string('lead'))
     fb.op('JEq', a=cur, b=fac, offset='lv_set')
-    # thresholds with hysteresis on our current level (map `bkw` = the last why, `bkv` = the last level)
-    rq, aq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    # race edge with hysteresis on our last why (map `bkw`); assault is not decided here: rules/victory.py owns the
+    # deadline and raises the level to 2 for a kill that can finish (`intervene`), so no ETA edge lives in this file
+    rq = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE))
-    fb.op('Mov', dst=aq, src=b.const('f64', ASSAULT_ETA))
     pwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkw'), fb.dyn(fac))
     fb.op('JNull', reg=pwv, offset='hy_d')
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(pwv, 'String'), fb.dyn(fb.string('race'))),
-          b=b.const('i32', 0), offset='hy_a')
-    fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE * LVL_HYST))
-    fb.label('hy_a')
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(pwv, 'String'), fb.dyn(fb.string('assault'))),
           b=b.const('i32', 0), offset='hy_d')
-    fb.op('Mov', dst=aq, src=b.const('f64', int(ASSAULT_ETA * LVL_HYST)))
+    fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE * LVL_HYST))
     fb.label('hy_d')
     fb.op('Mov', dst=why, src=fb.string('race'))
     fb.op('Mul', dst=q, a=el, b=rq)
     fb.op('JSLte', a=es, b=q, offset='lv_set')
     fb.op('Mov', dst=why, src=fb.string('check'))
     fb.op('Mov', dst=lvl, src=b.const('i32', 1))
-    fb.op('JSGt', a=el, b=aq, offset='lv_set')
-    fb.op('Mov', dst=why, src=fb.string('assault'))
-    fb.op('Mov', dst=lvl, src=b.const('i32', 2))
     fb.label('lv_set')
     emit_vplan(fb, b, cx, helpers, fac, cur, el, es, lvl, why)  # rules/victory.py: the plan row (and its level)
     bkv, bkw = _global_map(fb, b, cx, 'bkv'), _global_map(fb, b, cx, 'bkw')
@@ -334,9 +328,15 @@ def build_bkill_tick(cx, helpers):
     fb.op('JNull', reg=cur, offset='end')
     fb.op('JEq', a=cur, b=fac, offset='end')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, cur), offset='truce')
-    _throttle(fb, b, cx, 'bkwar', fac, BK_WAR_COOL, 'truce')
     dm = b.field(st, 'diplomacy')
     fb.op('JNull', reg=dm, offset='truce')
+    # the engine's own predicate (declareWar's checks, no cost): a refused check neither declares nor spends the cooldown
+    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, cur)
+    cki = fb.reg(cx.t('i32'))
+    fb.op('JNull', reg=ck, offset='truce')
+    fb.op('EnumIndex', dst=cki, value=ck)
+    fb.op('JNotEq', a=cki, b=b.const('i32', 1), offset='truce')
+    _throttle(fb, b, cx, 'bkwar', fac, BK_WAR_COOL, 'truce')
     rr = b.call('logic.state.DiplomacyManager.declareWar', dm, fac, cur)
     ri = fb.reg(cx.t('i32'))
     fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)

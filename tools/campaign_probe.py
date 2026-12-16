@@ -194,6 +194,8 @@ class Probe:
                               args[0].get('posy', 0)-args[1].get('posy', 0))
         if name.endswith(('isDead', 'isTransported', 'isFighting', 'isMoving', 'isWormTarget', 'canBeWormTarget')):
             return args[0].get(name.split('.')[-1], False)
+        if name.endswith('getCurrentPathLength'):
+            return args[0].get('pathLength')
         if name.endswith('getCurrentWormActivity'):
             return args[0].get('wormActivity', 1)
         if name.endswith('hasAttribute'):

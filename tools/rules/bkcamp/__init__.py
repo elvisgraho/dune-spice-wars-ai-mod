@@ -63,7 +63,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     _label = fb.label
 
     def _traced(name):
-        _label(name)
+        _label(name)  # the Label op first (a backward jump must land on it), then the marker
         if name in BC_TRACE:
             fb.op('Mov', dst=step, src=b.const('i32', BC_TRACE.index(name) + 1))
     fb.label = _traced

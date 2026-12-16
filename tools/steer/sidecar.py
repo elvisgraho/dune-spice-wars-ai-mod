@@ -13,6 +13,7 @@ from pathlib import Path
 
 from steer import guards as G
 from steer.digest import DigestBuilder, content_hash, size
+from steer.world import Ownership
 from steer.events import EventDetector, EventQueue
 from steer.model import OP_NOOP, OP_SET, P0, P1, Event, Limits
 
@@ -20,6 +21,9 @@ TOOLS = Path(__file__).resolve().parents[1]
 GAME = TOOLS.parents[1]
 GAME_LOG = GAME / 'game.log'
 WORK = TOOLS.parent / 'work'
+
+
+TERMINAL = ('goal_done', 'goal_expired', 'target_invalid')   # one per goal revision
 
 
 class Stats:
@@ -71,7 +75,8 @@ class Sidecar:
         """Everything keyed to one match's game clock. A new match restarts that clock at 0, so keeping any of it
         (last_call_g above all: `ready` needs g - last_call_g >= gap) leaves the sidecar silent until the new clock
         passes the old one."""
-        self.builder = DigestBuilder(self.f, self.lim)
+        self.world = Ownership()
+        self.builder = DigestBuilder(self.f, self.lim, self.world)
         self.detector = EventDetector(self.f, self.lim, self._goal_target)
         self.queue = EventQueue(self.lim)
         rejects = getattr(getattr(self, 'guards', None), 'rejects', {})
@@ -79,6 +84,7 @@ class Sidecar:
         self.guards.rejects = rejects  # a cumulative metric, not game state
         self.last_call_g, self.last_hash = None, None
         self.pending = {}    # revision -> (LedgerEntry, game s of the write)
+        self.ended = set()   # goal revisions that already produced their one terminal event
 
     def reset(self):
         """A new match began (new gsess token, or the log shrank): drop the old match's state. Goal edits still
@@ -113,22 +119,38 @@ class Sidecar:
             self._ack(row)
         if row.get('f') == self.f:
             st.faction_rows += 1
+        before = self._goal_state()          # sampled before the row: a row that advances the clock past `exp` ends it
+        villages = self.world.observe(row) if row.get('f') == self.f else ()
         self.builder.observe(row)
-        goal_before = self.builder.goal_active()
-        for ev in self.detector.observe(row):
+        for ev in self.detector.observe(row, villages):
+            if ev.kind in TERMINAL and not self._first_end(row.get('rev') if row.get('e') == 'gfx' else None):
+                continue
             st.events[ev.kind] += 1
             self.queue.push(ev)
             if ev.kind == 'goal_done':
                 self.builder.goal['done'] = True
         now = self.builder.g
-        if (goal_before and not self.builder.goal_active() and self.builder.goal.get('tgt')
-                and not self.builder.goal.get('done')):
-            ev = Event('goal_expired', str(self.builder.goal.get('tgt')), P0, now)  # lapsed without the village
+        gl = self.builder.goal
+        if before[0] and gl.get('rev') == before[1] and not self.builder.goal_active() and gl.get('tgt') \
+                and not gl.get('done') and self._first_end():
+            ev = Event('goal_expired', str(gl.get('tgt')), P0, now)  # lapsed without the village
             st.events[ev.kind] += 1
             self.queue.push(ev)
         self._review(now)
         if not self.in_call and self.queue.ready(now, self.last_call_g):
             self._call(now)
+
+    def _goal_state(self):
+        return self.builder.goal_active(), self.builder.goal.get('rev')
+
+    def _first_end(self, rev=None):
+        """True once per goal revision: the terminal event (done, expired, invalid) is reported by whichever source
+        sees it first."""
+        rev = rev if rev is not None else self.builder.goal.get('rev')
+        if rev in self.ended:
+            return False
+        self.ended.add(rev)
+        return True
 
     def _ack(self, row):
         hit = self.pending.pop(row.get('rev'), None)
@@ -138,6 +160,7 @@ class Sidecar:
         self.stats.ack_latency_g.append(round(row['g'] - wrote_g, 1))
         if row.get('status') == 'rejected':
             entry.status, entry.reason = 'rejected', f"game:{row.get('why')}"
+            self.guards.release(entry.domain, wrote_g)  # the game refused it: no budget or dwell was used
             self.ledger._write(entry)
 
     def _review(self, now):
@@ -176,12 +199,13 @@ class Sidecar:
         if session != self.session_n:
             return  # a new match began while the provider was thinking: its answer is about the old one
         self.stats.proposals[edit.op] += 1
-        verdict = self.guards.check(edit, decided, digest, events,
-                                    {t['id'] for t in self.builder.targets()})
+        # the digest is as old as the call: judge the reply against the goal and the owners as they are now
+        now_digest = dict(digest, goal=self.builder.goal_view())
+        verdict = self.guards.check(edit, decided, now_digest, events, {t['id'] for t in self.builder.targets()})
         base = self.builder.metrics().get(edit.expect.metric) if edit.expect else None
         entry = self.ledger.record(edit, verdict, decided, base)
         if verdict.ok and edit.op != OP_NOOP:
-            self.guards.commit(edit, decided, digest)
+            self.guards.commit(edit, decided, now_digest)
             self.stats.accepted += 1
             self._write(edit, entry, decided, digest)
 

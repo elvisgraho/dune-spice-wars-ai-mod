@@ -6,7 +6,7 @@ import copy
 import unittest
 
 from campaign_probe import Obj, Probe
-from test_retreat_wave import Wrapper, NOW
+from test_retreat_wave import Wrapper, NOW, Arr
 
 class Fixture(Wrapper):
     """The fight retreat wrapper of test_retreat_wave with the handlers the rotation Move needs; `moves` collects them."""
@@ -25,7 +25,8 @@ class Fixture(Wrapper):
         h[fid['ent.Entity.doAction']] = lambda a, kind, opt, fac: (self.moves.append((a, kind)), names.index('Success'))[1]
         h[fid['hl.types.ArrayObj.remove']] = lambda arr, x: arr.remove(x) is None
         self.wave['life'] = 0.1
-        self.maps = {n: p.maps[p.map_ids[n]] for n in ('rotm', 'rotp', 'rotl') if n in p.map_ids}
+        self.maps = {n: p.maps[p.map_ids[n]] for n in ('rotm', 'rotp', 'rotl', 'rotv') if n in p.map_ids}
+        self.fac.update(structures=Arr())  # no home structure: the Move (and its worm check) is never reached
 
     def track(self, army, phase, out_ago, x, life=0.2, dead=False):
         """A rotating army of ours: in the faction's list, `phase`, out `out_ago` s ago, at distance x from B."""

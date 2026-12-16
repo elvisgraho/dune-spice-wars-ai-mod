@@ -3,15 +3,17 @@ choices are not pinned here; what is: a throw inside the evaluator still sends e
 import math
 import unittest
 from campaign_probe import Obj, Probe, Throw
-from rules.common import REGROUP, RESUPPLY
+from rules.common import PATROL, REGROUP, RESUPPLY
 
 WORM = Obj(posx=0, posy=-40)
 ROCKS = ((20, 0, 7), (-20, 0, 7), (0, 46, 3))  # (x, y, radius): east, west and a small rock north, away from the worm
 
 
-def army(x, y, dest=None, worm=WORM, target=False):
-    """An army on sand; with a destination it is also the worm's target walking there (target: without one)."""
+def army(x, y, dest=None, worm=WORM, target=False, moving=None):
+    """An army on sand; with a destination it is also the worm's target walking there (target: without one;
+    moving: walking or standing, by default walking when it has a destination)."""
     return Obj(posx=x, posy=y, sand=True, isWormTarget=target or dest is not None, targettedByWorm=worm,
+               isMoving=moving if moving is not None else dest is not None,
                pathEnd=None if dest is None else Obj(x=dest[0], y=dest[1]))
 
 
@@ -30,11 +32,13 @@ class FleeRun:
     def tearDownClass(cls):
         cls.p = None
 
-    def flee(self, armies, orders, rocks=ROCKS, sand=None):
-        """One worm-flee pass from the function start over `rocks` (sand: World.isSandAt in their place). Returns
+    def flee(self, armies, orders, rocks=ROCKS, sand=None, keep_episodes=False):
+        """One worm-flee pass from the function start over `rocks` (sand: World.isSandAt in their place; keep_episodes: the last pass's open episodes stay). Returns
         ({army: its wesc log}, [(army, x, y) of each Move], [every other log])."""
         p = self.p.setup('build_worm_flee')
+        episodes = self.maps[self.map_ids['wepi']] if keep_episodes else {}  # the open episodes of the last pass
         p.maps = {i: {} for i in p.map_ids.values()}
+        p.maps[p.map_ids['wepi']] = episodes
         p.logs.clear()
         moves = []
         fb, res = p.fb, p.frame['res']
@@ -54,6 +58,10 @@ class FleeRun:
                     'ent.Entity.isOnSand': lambda e: e['sand'],
                     'ent.MobileEntity.getCurrentPathEnd': lambda e: e['pathEnd'],
                     'ent.MobileEntity.get_pathGrid': lambda e: None,
+                    'ent.MobileEntity.getCurrentPathLength': lambda e: e.get('pathLength'),
+                    'hl.types.ArrayObj.remove': lambda arr, x: arr.remove(x) is None,
+                    'logic.ai.AIOrder.removeAbilitiesOfUnit': lambda o, x: None,
+                    'logic.ai.AIOrder.stop': lambda o, why: o.update(stopped=True),
                     'ent.Entity.doAction': move,
                     'hl.types.ArrayObj.copy': list}
         p.handlers = {fid: handlers[name] for fid, name in p.names.items() if name in handlers}
@@ -95,6 +103,55 @@ class WormEscapeTests(FleeRun, unittest.TestCase):
         shadow, moves, other = self.flee([a, b2], orders, sand=sand)
         self.assertEqual([m[0] for m in moves], [a, b2])
         self.assertEqual([e['src'] for e in other if e['e'] == 'trap'], ['worm.build_worm_flee'] * 2)
+
+
+class WormLetRunTests(FleeRun, unittest.TestCase):
+    """An army walking to rock is left alone; one that stands on its spot is sent again, whatever its path end."""
+
+    def test_a_walking_army_is_left_to_run(self):
+        walker = army(0, 0, dest=(20, 0))
+        _, moves, other = self.flee([walker], [resupply(7, walker)])
+        self.assertEqual(moves, [])
+        self.assertEqual([e['e'] for e in other], ['wlet'])
+
+    def test_a_standing_army_with_a_path_end_is_sent(self):
+        stuck = army(0, 0, dest=(20, 0), moving=False)
+        _, moves, other = self.flee([stuck], [resupply(7, stuck)])
+        self.assertEqual([m[0] for m in moves], [stuck])
+        self.assertIn('wflee', [e['e'] for e in other])
+
+
+class WormPatrolTests(FleeRun, unittest.TestCase):
+    """A Patrol with other armies loses only the threatened ones; its last army ends it."""
+
+    def test_the_patrol_keeps_its_far_armies(self):
+        near, far = army(0, 0, target=True), army(0, 400, target=True)
+        far['sand'] = True
+        patrol = Obj(__uid=9, type=PATROL, phase=REGROUP, priority=1, units=[near, far])
+        _, moves, _ = self.flee([near], [patrol])
+        self.assertEqual([m[0] for m in moves], [near])
+        self.assertEqual(patrol['units'], [far])
+        self.assertFalse(patrol.get('stopped'))
+
+    def test_a_patrol_of_one_is_stopped(self):
+        lone = army(0, 0, target=True)
+        patrol = Obj(__uid=9, type=PATROL, phase=REGROUP, priority=1, units=[lone])
+        self.flee([lone], [patrol])
+        self.assertTrue(patrol.get('stopped'))
+
+
+class WormEpisodeTests(FleeRun, unittest.TestCase):
+    """`wsafe` closes an episode once its army is off the sand; `wflee` carries the path length and standing."""
+
+    def test_an_army_off_the_sand_closes_its_episode(self):
+        a = army(0, 0, target=True)
+        a['pathLength'] = 30
+        self.flee([a], [resupply(7, a)])
+        episode = self.maps[self.map_ids['wepi']][a]
+        self.assertEqual(episode['n'], 1)
+        a.update(sand=False, isWormTarget=False)
+        self.flee([a], [resupply(7, a)], keep_episodes=True)
+        self.assertNotIn(a, self.maps[self.map_ids['wepi']])
 
 
 if __name__ == '__main__':

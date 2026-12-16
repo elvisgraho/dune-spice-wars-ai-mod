@@ -1,5 +1,5 @@
-"""Base-kill rotation, first experiment: does a wave army
-that leaves the base's gun on a life bar get out alive?
+"""Base-kill rotation: a wave army that leaves the base's gun on a life bar walks to our nearest safe structure,
+owned by the rotation until it is released, and heals there.
 
 Hook: the fight retreat wrapper (heal/retreat.py build_retreat) runs from vanilla's unitMicroManagement for every fight
 of ours on every micro tick (0.5 s), the cadence that catches a gun kill of 10-13 s; the campaign pass (5 s) and the
@@ -9,26 +9,38 @@ wave hold) keeps its fight and the rotation does not touch its armies.
 
 Start: a wave army of this faction's current go (`bcdpa` >= `bcgt`, left within DR_WAVE_T s) in this fight (within FLEE_R
 of the warzone centroid), within ROT_R of the campaign base B, with life under ROT_LIFE, while our direct raze runs
-(`bcdr` within BK_DR_LIVE s), gets a Move to the point ROT_OUT_R from B on the ray B -> the army (`_move_to`: micro waits
-OUR_HOLD_T s). The rows are keyed by army: map `rotm` army -> out time, `rotp` army -> phase (0 walking out, 1 seen alive
-beyond ROT_SAFE_D, 2 released), and `rotl` faction -> the armies it tracks (the scan walks this list: a dead army still
-shows up in it).
+(`bcdr` within BK_DR_LIVE s), gets a Move to our nearest safe structure (strand._nearest_home: aimod_unsafe level 2 skipped,
+level 1 a detour farther; none, or already within ROT_HOME_R of it: no rotation). The rows are keyed by army: map `rotm`
+army -> out time, `rotp` army -> phase (0 walking out, 1 seen alive beyond ROT_SAFE_D, 2 released), `rotv` army -> life
+at exit, and `rotl` faction -> the armies it tracks (the scan walks this list: a dead army still shows up in it).
 
-Hold: while the phase is under 2 and ROT_CAP s have not passed, `aimod_striking` (heal strike.py build_striking) reads
-true for the army, so the direct raze, vanilla's march and our gather / stage / desert-step / spos moves leave it alone
-(`held`). The wrapper scan (every ROT_T s per faction, while any fight of the faction runs) re-sends the Move every
-ROT_RESEND_T s while it walks out, releases the army at ROT_BACK life or ROT_CAP s (phase 2: the raze sends it back in
-on its next pass), and follows it ROT_TRACK_T s. Rows `rot` (f, act, a, hp%, d, age, why, ph): `out` (life and distance
-when it left), `safe` (alive beyond ROT_SAFE_D), `back` (released; why life | cap), `in` (within ROT_R of B again),
-`dead` (isDead; ph says where). Proven if 60% of exits are `safe` and `in` within 120 s; dead under 40%."""
+Owner: while the phase is under 2 and ROT_CAP s have not passed, the rotation is the army's only commander. Every micro
+site of unitMicroManagement (Attack = ArmyFight / ArmySiege, Reposition, Flee; micro.py `_our_hold`, `rot_held`) skips its
+command, and `aimod_striking` (heal strike.py build_striking) reads true so the direct raze, vanilla's march, the
+strike and our gather / stage / desert-step / spos moves leave it alone. Before this the micro sites only waited
+OUR_HOLD_T s after a Move and the rotation stopped sending Moves at a radius: vanilla's Attack site then sent the army
+back at the gun (Smuggler 2493: 4 ArmyFight and 5 ArmySiege after crossing 100, dead 1.5 s after its release timer).
+The emergency escape stays: a worm flee (worm.py) sends its Move from its own rule, not through the micro sites, and
+the scan sends no Move while the army waits out a worm flee (aimod_wormonly). The scan (every ROT_T s per faction, while
+any fight of the faction runs) re-sends the Move every ROT_RESEND_T s until the army is within ROT_HOME_R of the
+structure, releases the army at ROT_BACK life or ROT_CAP s (phase 2: the raze sends it back in on its next pass), and
+follows it ROT_TRACK_T s.
+
+Rows `rot` (f, act, a, hp%, hp0, d, age, why, ph; hp0 = life at exit, hp% - hp0 = health regained): `out`, `safe`
+(alive beyond ROT_SAFE_D), `back` (released; why life | cap), `in` (within ROT_R of B again), `end` (still alive and
+outside when the ROT_TRACK_T tracking ended), `dead` (isDead; ph says where). `hold` (micro.py, a micro command
+skipped for a rotating army: n per army per 10 s) names the owner of the commands that used to go out untagged.
+Survival, health regained and a useful return (`in` / `end` hp at or above ROT_BACK) read from these rows whatever
+radius the army crossed. Proven if the armies seen alive at `end` or `in` with hp above ROT_BACK are most of the exits."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.commands import _move_to
+from rules.strand import _nearest_home
 
 ROT_MOVED = 'rotm'  # army -> game time it left
 ROT_PHASE = 'rotp'  # army -> 0 walking out, 1 seen alive beyond ROT_SAFE_D, 2 released
 ROT_LIST = 'rotl'   # faction -> ArrayObj of the armies it tracks
-ROT_FAR = 15        # an army this close to the exit point (ROT_OUT_R - ROT_FAR from B) needs no more Moves
+ROT_LIFE0 = 'rotv'  # army -> its life when it left (rows `hp0`: health regained = hp - hp0)
 
 
 def held(fb, b, cx, army, ok, end):
@@ -57,27 +69,30 @@ def _rot_list(fb, b, cx, fac):
     return arr
 
 
-def _row(fb, b, cx, helpers, act, ae, hp, d, age, ph, why=''):
-    _log_ev(fb, b, cx, helpers, 'rot', [('f', fb.get(1, 'kind')), ('act', act), ('a', ae), ('hp%', hp), ('d', d),
-                                        ('age', age), ('why', why), ('ph', ph)])
+def _row(fb, b, cx, helpers, act, ae, hp, d, age, ph, h0, why=''):
+    _log_ev(fb, b, cx, helpers, 'rot', [('f', fb.get(1, 'kind')), ('act', act), ('a', ae), ('hp%', hp), ('hp0', h0),
+                                        ('d', d), ('age', age), ('why', why), ('ph', ph)])
 
 
-def _exit_move(fb, b, cx, a, bx, by, d, rejected):
-    """Move army `a` (register; d = its distance to B, f64) to the point ROT_OUT_R from B on the ray B -> a; jump to
-    `rejected` when it stands on B or the Move fails."""
-    fb.op('JSLt', a=d, b=b.const('f64', 1), offset=rejected)
-    f, px, py = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SDiv', dst=f, a=b.const('f64', ROT_OUT_R), b=d)
-    fb.op('Sub', dst=px, a=b.field(a, 'posx'), b=bx)
-    fb.op('Mul', dst=px, a=px, b=f)
-    fb.op('Add', dst=px, a=px, b=bx)
-    fb.op('Sub', dst=py, a=b.field(a, 'posy'), b=by)
-    fb.op('Mul', dst=py, a=py, b=f)
-    fb.op('Add', dst=py, a=py, b=by)
-    _move_to(fb, b, cx, a, px, py, 1, rejected=rejected)
+def _home_move(fb, b, cx, helpers, a, ae, rejected):
+    """Move army `a` (register; ae = the same army as an ent.Entity) to our nearest safe structure (strand._nearest_home:
+    aimod_unsafe level 2 skipped, level 1 a detour farther, a dead heal target skipped); jump to `rejected` when we own
+    none, the army is within ROT_HOME_R of it (nothing to send), or the Move fails."""
+    near, nd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
+    _nearest_home(fb, b, cx, helpers, 1, a, ae, near, nd, rejected, _uid('rth'))
+    fb.op('JSLte', a=nd, b=b.const('f64', ROT_HOME_R), offset=rejected)
+    _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), 1, rejected=rejected)
 
 
-def _scan(fb, b, cx, helpers, arr, be, bx, by, now, nxt):
+def _life0(fb, b, cx, e, dst):
+    """dst = army e's life at exit (map `rotv`), -1 when unknown."""
+    d_ = _uid('rtv')
+    fb.op('Mov', dst=dst, src=b.const('f64', -1))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, ROT_LIFE0), e, d_, dst=dst)
+    fb.label(d_)
+
+
+def _scan(fb, b, cx, helpers, arr, be, now, nxt):
     """Walk the faction's rotation list (newest first): rows `safe` / `back` / `in` / `dead`, the Move re-send, and the
     removal of an army that is done (`in`, dead, tracked ROT_TRACK_T s, or no state). Throttled to ROT_T s per faction:
     a throttled call jumps to `nxt`."""
@@ -91,7 +106,9 @@ def _scan(fb, b, cx, helpers, arr, be, bx, by, now, nxt):
     fb.op('Mov', dst=k, src=b.field(arr, 'length'))
     e = fb.reg(cx.t('ent.Army'))
     ae = fb.reg(cx.t('ent.Entity'))
-    ph, age, life, d, q = (fb.reg(cx.t('f64')) for _ in range(5))
+    ph, age, life, d, q, h0 = (fb.reg(cx.t('f64')) for _ in range(6))
+    wo = fb.reg(cx.t('bool'))
+    mv = _global_map(fb, b, cx, ROT_LIFE0)
     head, drop, dead, dd1, dd2, chk, rl, rc, rs, rel, trk, rs_go = (_uid(n) for n in (
         'rsh', 'rsd', 'rsx', 'rsa', 'rsb', 'rsc', 'rsl', 'rsk', 'rss', 'rsr', 'rst', 'rsg'))
     b.loop_head(head)
@@ -105,39 +122,43 @@ def _scan(fb, b, cx, helpers, arr, be, bx, by, now, nxt):
     _age(fb, b, cx, mt, e, now, drop, dst=age)
     fb.op('Mov', dst=life, src=b.call('ent.Entity.get_lifeRatio', e))
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', e, be))
+    _life0(fb, b, cx, e, h0)
     fb.op('JSGte', a=ph, b=two_f, offset=rel)
     fb.op('JSGte', a=ph, b=half, offset=chk)
     fb.op('JSLt', a=d, b=b.const('f64', ROT_SAFE_D), offset=chk)
     fb.op('Mov', dst=ph, src=one_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
-    _row(fb, b, cx, helpers, 'safe', ae, life, d, age, ph)
+    _row(fb, b, cx, helpers, 'safe', ae, life, d, age, ph, h0)
     fb.label(chk)
     fb.op('JSGte', a=life, b=r_back, offset=rl)
     fb.op('JSGte', a=age, b=b.const('f64', ROT_CAP), offset=rc)
     _age(fb, b, cx, mo, e, now, rs_go, dst=q)
     fb.op('JSLt', a=q, b=b.const('f64', ROT_RESEND_T), offset=head)
     fb.label(rs_go)
-    fb.op('JSGte', a=d, b=b.const('f64', ROT_OUT_R - ROT_FAR), offset=head)
-    _exit_move(fb, b, cx, e, bx, by, d, head)
+    fb.op('Call1', dst=wo, fun=helpers['wormonly'], arg0=ae)  # a worm flee holds it: its Move stands, no resend
+    fb.op('JTrue', cond=wo, offset=head)
+    _home_move(fb, b, cx, helpers, e, ae, head)
     fb.op('JAlways', offset=head)
     fb.label(rl)
     fb.op('Mov', dst=ph, src=two_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
-    _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, 'life')
+    _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'life')
     fb.op('JAlways', offset=head)
     fb.label(rc)
     fb.op('Mov', dst=ph, src=two_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
-    _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, 'cap')
+    _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'cap')
     fb.op('JAlways', offset=head)
     fb.label(rel)  # released: followed until it is inside ROT_R again, or ROT_TRACK_T s
     fb.op('JSGt', a=d, b=b.const('f64', ROT_R), offset=trk)
-    _row(fb, b, cx, helpers, 'in', ae, life, d, age, ph)
+    _row(fb, b, cx, helpers, 'in', ae, life, d, age, ph, h0)
     fb.op('JAlways', offset=drop)
     fb.label(trk)
     fb.op('JSLt', a=age, b=b.const('f64', ROT_TRACK_T), offset=head)
+    _row(fb, b, cx, helpers, 'end', ae, life, d, age, ph, h0)  # alive when the tracking ended, never back inside
     fb.label(drop)
     b.call('hl.types.ArrayObj.remove', arr, fb.dyn(e))
+    b.call('haxe.ds.ObjectMap.remove', mv, fb.dyn(e))
     b.call('haxe.ds.ObjectMap.remove', mt, fb.dyn(e))
     b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(e))
     fb.op('JAlways', offset=head)
@@ -148,11 +169,12 @@ def _scan(fb, b, cx, helpers, arr, be, bx, by, now, nxt):
     fb.label(dd1)
     _age(fb, b, cx, mt, e, now, dd2, dst=age)
     fb.label(dd2)
-    _row(fb, b, cx, helpers, 'dead', ae, zero, neg, age, ph)
+    _life0(fb, b, cx, e, h0)
+    _row(fb, b, cx, helpers, 'dead', ae, zero, neg, age, ph, h0)
     fb.op('JAlways', offset=drop)
 
 
-def _start(fb, b, cx, helpers, arr, be, bx, by, now, gt, bal, end):
+def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     """Start a rotation for each wave army of this fight (warzone reg 0) that qualifies (module doc)."""
     fb.op('JSLte', a=bal, b=_ratio(fb, b, RETREAT), offset=end)
     t = _age(fb, b, cx, _global_map(fb, b, cx, bks.RAZE_ACT), 1, now, end)
@@ -180,12 +202,14 @@ def _start(fb, b, cx, helpers, arr, be, bx, by, now, gt, bal, end):
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, be))
     fb.op('JSGt', a=d, b=b.const('f64', ROT_R), offset=head)
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mt, fb.dyn(a)), offset=head)
-    _exit_move(fb, b, cx, a, bx, by, d, head)
+    fb.op('Mov', dst=ae, src=a)
+    _home_move(fb, b, cx, helpers, a, ae, head)
+    life = b.call('ent.Entity.get_lifeRatio', a)
     b.call('haxe.ds.ObjectMap.set', mt, fb.dyn(a), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(a), fb.dyn(zero))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, ROT_LIFE0), fb.dyn(a), fb.dyn(life))
     b.call('hl.types.ArrayObj.push', arr, fb.dyn(a))
-    fb.op('Mov', dst=ae, src=a)
-    _row(fb, b, cx, helpers, 'out', ae, b.call('ent.Entity.get_lifeRatio', a), d, zero, zero)
+    _row(fb, b, cx, helpers, 'out', ae, life, d, zero, zero, life)
     fb.op('JAlways', offset=head)
     fb.label(done)
 
@@ -203,11 +227,10 @@ def rotate_block(fb, b, cx, helpers, bal, zforce):
     fb.op('JNull', reg=mb, offset=end)
     be = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=be, src=mb)
-    bx, by = b.field(be, 'posx'), b.field(be, 'posy')
     now = b.field(_state(fb, b, cx), 'time')
     arr = _rot_list(fb, b, cx, 1)
-    _scan(fb, b, cx, helpers, arr, be, bx, by, now, nxt)
+    _scan(fb, b, cx, helpers, arr, be, now, nxt)
     fb.label(nxt)
-    _start(fb, b, cx, helpers, arr, be, bx, by, now, gt, bal, end)
+    _start(fb, b, cx, helpers, arr, be, now, gt, bal, end)
     fb.label(end)
     fb.end_try(g)

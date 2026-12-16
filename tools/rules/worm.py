@@ -28,7 +28,15 @@ strike.py strike_skip / common._skip_striking); in Action it leaves the order by
 sand moved. Logs `wflee` per moved army (a, rock found, d to the point, w worm distance, ok). In a trap.
 Each moved army's escape is scored against its ring's other land points, logged `wesc` (_esc_shadow): that evaluator
 runs before the Move and its best point is sent when it beats the flee's own by WESC_GAIN. WORM_EDGE_M: a rock point then goes that much deeper along the escape ray when that is rock too
-(`wflee` deep, _edge_margin)."""
+(`wflee` deep, _edge_margin). Time: with the worm inside WORM_LET_D a point whose walk passes WESC_LATE_D (5.5 units / s:
+the pre-attack's 5 s) is scored WESC_W_LATE per unit beyond it, so the nearest ring's rock wins over a farther one with
+more distance from the worm. An army that stands (`Unit.isMoving` false) is never left to run: its path end proves
+nothing (three of the 13 eaten stood 10-14 s after a Success Move). An order with other armies (Patrol, Defense,
+Discovery) is not stopped: the threatened armies leave it one by one (`_take_army`), its last army ends it.
+Episodes (map `wepi`, army -> first Move's time / place / path length / order uid, Moves n): `wflee` also logs pl (the
+path its Move got, 0 unknown) and still (it stood when sent); `wsafe` (f, a, dt, n, pl, sd straight distance moved,
+oid the order at the start, oid2 the order now, 0 none) closes the episode when the army is off the sand or no
+longer a target; `weaten` carries moves (-1: no episode)."""
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -128,6 +136,8 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     zero, step, rmax = b.const('f64', 0), b.const('f64', WORM_STEP), b.const('f64', WORM_R)
     w_worm, cap, w_prog, w_walk = (b.const('f64', v) for v in (WESC_W_WORM, WESC_WORM_CAP, WESC_W_PROG, WESC_W_WALK))
     sep2, pen = b.const('f64', WESC_SEP * WESC_SEP), b.const('f64', WESC_COLLIDE)
+    late_d, w_late = b.const('f64', WESC_LATE_D), b.const('f64', WESC_W_LATE)
+    late = fb.reg(cx.t('bool'))  # the worm is inside WORM_LET_D: a walk past WESC_LATE_D arrives after the strike
 
     def dist(dst, x1, y1, x2, y2, root=True):
         fb.op('Sub', dst=e1, a=x1, b=x2)
@@ -139,10 +149,16 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
             fb.op('Mov', dst=dst, src=b.call('hxd.$Math.sqrt', dst))
 
     def score(dst, x, y):
-        nw, capped, nd, nc, lp = (_uid(p) for p in ('wsw', 'wsk', 'wsd', 'wsc', 'wsl'))
+        nw, capped, nd, nc, lp, nl = (_uid(p) for p in ('wsw', 'wsk', 'wsd', 'wsc', 'wsl', 'wsn'))
         dist(walk, x, y, ax, ay)
         fb.op('Mul', dst=dst, a=walk, b=w_walk)
         fb.op('Sub', dst=dst, a=zero, b=dst)
+        fb.op('JFalse', cond=late, offset=nl)
+        fb.op('JSLte', a=walk, b=late_d, offset=nl)
+        fb.op('Sub', dst=e3, a=walk, b=late_d)
+        fb.op('Mul', dst=e3, a=e3, b=w_late)
+        fb.op('Sub', dst=dst, a=dst, b=e3)
+        fb.label(nl)
         fb.op('JFalse', cond=hasw, offset=nw)
         dist(e3, x, y, wx, wy)
         fb.op('JSLte', a=e3, b=cap, offset=capped)
@@ -182,6 +198,12 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     fb.op('JFalse', cond=hasd, offset='wesc_nd')
     dist(dat, ax, ay, tx, ty)
     fb.label('wesc_nd')
+    fb.op('Bool', dst=late, value=False)
+    fb.op('JFalse', cond=hasw, offset='wesc_nl')
+    dist(e3, ax, ay, wx, wy)
+    fb.op('JSGte', a=e3, b=b.const('f64', WORM_LET_D), offset='wesc_nl')
+    fb.op('Bool', dst=late, value=True)
+    fb.label('wesc_nl')
     score(cs, curx, cury)
     fb.op('Mov', dst=bs, src=cs)
     fb.op('Mov', dst=bx, src=curx)
@@ -257,6 +279,66 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     fb.label('wesc_done')
 
 
+def _episode_note(fb, b, cx, wepi, mv, o, t, home, pl):
+    """One flee Move of army mv from home = (x, y) joins its warning episode (map `wepi`, army -> {t, x, y, pl, n, oid}):
+    a new record holds the start time and place, the first path length `pl` and the order's uid (0: none); every Move
+    counts in n (an episode has several, an army re-fled 3-18 times before it was eaten or got off the sand)."""
+    ax, ay = home
+    t0, x0, y0, pl0, n, oid = (fb.reg(cx.t('f64')) for _ in range(6))
+    rec = fb.reg(cx.t('dyn'))
+    haso, fresh = _uid('epo'), _uid('epf')
+    for r, src in ((t0, t), (x0, ax), (y0, ay), (pl0, pl), (n, b.const('f64', 0)), (oid, b.const('f64', 0))):
+        fb.op('Mov', dst=r, src=src)
+    fb.op('JNull', reg=o, offset=haso)
+    fb.op('SafeCast', dst=oid, src=fb.get(o, '__uid'))
+    fb.label(haso)
+    fb.op('Mov', dst=rec, src=b.call('haxe.ds.ObjectMap.get', wepi, fb.dyn(mv)))
+    fb.op('JNull', reg=rec, offset=fresh)
+    for r, key in ((t0, 't'), (x0, 'x'), (y0, 'y'), (pl0, 'pl'), (n, 'n'), (oid, 'oid')):
+        fb.op('DynGet', dst=r, obj=rec, field=cx.s(key))
+    fb.label(fresh)
+    fb.op('Add', dst=n, a=n, b=b.const('f64', 1))
+    ob = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=ob)
+    for key, r in (('t', t0), ('x', x0), ('y', y0), ('pl', pl0), ('n', n), ('oid', oid)):
+        b.put(ob, key, r)
+    b.call('haxe.ds.ObjectMap.set', wepi, fb.dyn(mv), fb.dyn(ob))
+
+
+def _episode_close(fb, b, cx, helpers, fac, a, wepi, t):
+    """An army with an open episode that is no longer a worm target on sand has made it: log `wsafe` (f, a, dt game s
+    since the first Move, n Moves, pl the first path length, sd the straight distance from its start, oid the order
+    when the episode began, oid2 the order now (0: none; equal: the mission continued)) and drop the record. An army
+    eaten mid-episode never closes it: `weaten` carries that loss."""
+    rec = fb.reg(cx.t('dyn'))
+    none, close = _uid('epn'), _uid('epc')
+    fb.op('Mov', dst=rec, src=b.call('haxe.ds.ObjectMap.get', wepi, fb.dyn(a)))
+    fb.op('JNull', reg=rec, offset=none)
+    fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', a), offset=close)
+    fb.op('JTrue', cond=b.call('ent.Entity.isOnSand', a), offset=none)
+    fb.label(close)
+    t0, x0, y0, pl0, n, oid, oid2, dt, sd, q = (fb.reg(cx.t('f64')) for _ in range(10))
+    for r, key in ((t0, 't'), (x0, 'x'), (y0, 'y'), (pl0, 'pl'), (n, 'n'), (oid, 'oid')):
+        fb.op('DynGet', dst=r, obj=rec, field=cx.s(key))
+    fb.op('Sub', dst=dt, a=t, b=t0)
+    fb.op('Sub', dst=sd, a=b.field(a, 'posx'), b=x0)
+    fb.op('Mul', dst=sd, a=sd, b=sd)
+    fb.op('Sub', dst=q, a=b.field(a, 'posy'), b=y0)
+    fb.op('Mul', dst=q, a=q, b=q)
+    fb.op('Add', dst=sd, a=sd, b=q)
+    fb.op('Mov', dst=sd, src=b.call('hxd.$Math.sqrt', sd))
+    fb.op('Mov', dst=oid2, src=b.const('f64', 0))
+    o2 = fb.reg(cx.t('logic.ai.AIOrder'))
+    nord = _uid('epq')
+    _order_of(fb, b, cx, fac, a, o2, nord)
+    fb.op('SafeCast', dst=oid2, src=fb.get(o2, '__uid'))
+    fb.label(nord)
+    b.call('haxe.ds.ObjectMap.remove', wepi, fb.dyn(a))
+    _log_ev(fb, b, cx, helpers, 'wsafe', [('f', fb.get(fac, 'kind')), ('a', a), ('dt', dt), ('n', n), ('pl', pl0),
+                                          ('sd', sd), ('oid', oid), ('oid2', oid2)])
+    fb.label(none)
+
+
 def build_worm_flee(cx, helpers):
     """aimod_wormflee(mil, dt) (see module doc)."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
@@ -290,9 +372,12 @@ def build_worm_flee(cx, helpers):
     step, rmax = b.const('f64', WORM_STEP), b.const('f64', WORM_R)
     rock, ok = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     mv = fb.reg(cx.t('ent.Army'))  # the army being moved
+    still, pl = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))  # `wflee`: it stood when sent; the path length its Move got
+    wepi = _global_map(fb, b, cx, 'wepi')  # warning episodes: army -> {t, x, y, pl, n, oid} (`wsafe` closes one)
     # siege army: on the nearest ring with land, the land point nearest its target (the village is land: it steps
     # towards its group, not to the far side); others take the first land point found
     hast, fnd = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    keepo = fb.reg(cx.t('bool'))  # the order stays and its armies near the worm leave it one by one (see wstop)
     tx, ty, bx, by, bd = (fb.reg(cx.t('f64')) for _ in range(5))
     big = b.const('f64', 1 << 30)
     grp = fb.reg(cx.t('hl.types.ArrayObj'))  # the stopped order's armies (null: none)
@@ -312,6 +397,7 @@ def build_worm_flee(cx, helpers):
     fb.op('Mov', dst=tx, src=b.const('f64', 0))
     fb.op('Mov', dst=ty, src=b.const('f64', 0))
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
+    _episode_close(fb, b, cx, helpers, fac, a, wepi, t)
     fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', a), offset='army')
     fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', a), offset='army')
     _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', a), 'army')  # protected: vanilla drops the target
@@ -321,6 +407,9 @@ def build_worm_flee(cx, helpers):
     wv = b.field(a, 'targettedByWorm')
     fb.op('JNull', reg=wv, offset='flee')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='flee')
+    # a standing army keeps its path end: three of the 13 eaten after a flee (match 2026-12-16) stood on their spot for
+    # 10-14 s while `wlet` read the path end and let them "run"
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', a), offset='flee')
     pe = b.call('ent.MobileEntity.getCurrentPathEnd', a)
     fb.op('JNull', reg=pe, offset='flee')
     pex, pey, lq, lr = (fb.reg(cx.t('f64')) for _ in range(4))
@@ -396,6 +485,7 @@ def build_worm_flee(cx, helpers):
     # Resolve the same order as recovery, even when several orders list this army.
     fb.op('Null', dst=grp)
     fb.op('Bool', dst=hast, value=False)
+    fb.op('Bool', dst=keepo, value=False)
     o = fb.reg(cx.t('logic.ai.AIOrder'))
     resume = fb.reg(cx.t('logic.ai.AIOrder'))
     fb.op('Null', dst=resume)
@@ -442,6 +532,12 @@ def build_worm_flee(cx, helpers):
     fb.op('JAlways', offset='odone')
     fb.label('wstop')
     fb.op('Mov', dst=grp, src=b.call('hl.types.ArrayObj.copy', units))
+    # an order with other armies (Patrol, Defense, Discovery ...) keeps going without the threatened ones: they leave it
+    # one by one at their Move (keepo, `_take_army`); 83 of 87 whole-order stops in match 2026-12-16 were Patrols
+    fb.op('JSLte', a=b.field(units, 'length'), b=one, offset='wstop1')
+    fb.op('Bool', dst=keepo, value=True)
+    fb.op('JAlways', offset='odone')
+    fb.label('wstop1')
     _order_change(fb, b, cx, o, 'stop', cancel)
     fb.label('odone')
     fb.op('JFalse', cond=hast, offset='hd_k')
@@ -460,6 +556,9 @@ def build_worm_flee(cx, helpers):
     fb.op('Mov', dst=k, src=zi)
     fb.op('Mov', dst=mv, src=a)
     b.loop_head('mv')
+    fb.op('JFalse', cond=keepo, offset='mvk')
+    _take_army(fb, b, cx, o, mv)
+    fb.label('mvk')
     fb.op('Mov', dst=ax, src=b.field(mv, 'posx'))
     fb.op('Mov', dst=ay, src=b.field(mv, 'posy'))
     fb.op('Bool', dst=rock, value=True)
@@ -533,7 +632,18 @@ def build_worm_flee(cx, helpers):
     fb.op('Bool', dst=deep, value=False)
     if WORM_EDGE_M:
         _edge_margin(fb, b, world, rock, deep, (ax, ay), (px, py))
+    fb.op('Bool', dst=still, value=False)
+    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', mv), offset='mvg')
+    fb.op('Bool', dst=still, value=True)
+    fb.label('mvg')
+    fb.op('Mov', dst=pl, src=b.const('f64', 0))  # a rejected Move jumps to the log with no path
     res = _move_to(fb, b, cx, mv, px, py, fac, order=o, rejected='nohv')
+    # the path the Move got (0: not computed yet) beside the straight walk `d`; the episode record (`wsafe`)
+    plr = b.call('ent.MobileEntity.getCurrentPathLength', mv)
+    fb.op('JNull', reg=plr, offset='nopl')
+    fb.op('SafeCast', dst=pl, src=plr)
+    fb.label('nopl')
+    _episode_note(fb, b, cx, wepi, mv, o, t, (ax, ay), pl)
     b.call('haxe.ds.ObjectMap.set', wfled, fb.dyn(mv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(mv))
     fb.op('JNull', reg=resume, offset='harvest')
@@ -551,7 +661,7 @@ def build_worm_flee(cx, helpers):
     fb.op('Add', dst=d, a=px, b=py)
     fb.op('Mov', dst=d, src=b.call('hxd.$Math.sqrt', d))
     _log_ev(fb, b, cx, helpers, 'wflee', [('f', fb.get(fac, 'kind')), ('a', mv), ('rock', rock), ('deep', deep),
-                                          ('d', d), ('w', wd), ('ok', res)])
+                                          ('d', d), ('pl', pl), ('still', still), ('w', wd), ('ok', res)])
     # next army of the stopped order still on sand (not a itself)
     fb.label('next')
     fb.op('JNull', reg=grp, offset='army')
@@ -834,8 +944,17 @@ def log_worm_kill(cx, helpers, new_ids):
     fb.op('SafeCast', dst=fl, src=wf)
     fb.op('Sub', dst=fl, a=b.field(_state(fb, b, cx), 'time'), b=fl)
     fb.label('nf')
+    # the episode it died in (map `wepi`): Moves so far, -1 none; the record ends with it
+    nm, wep = fb.reg(cx.t('f64')), fb.reg(cx.t('dyn'))
+    fb.op('Mov', dst=nm, src=b.const('f64', -1))
+    epi = _global_map(fb, b, cx, 'wepi')
+    fb.op('Mov', dst=wep, src=b.call('haxe.ds.ObjectMap.get', epi, fb.dyn(0)))
+    fb.op('JNull', reg=wep, offset='ne')
+    fb.op('DynGet', dst=nm, obj=wep, field=cx.s('n'))
+    b.call('haxe.ds.ObjectMap.remove', epi, fb.dyn(0))
+    fb.label('ne')
     own = b.call('ent.Entity.get_owner', 0)
-    _log_ev(fb, b, cx, helpers, 'weaten', [('o', fb.get(own, 'kind')), ('a', 0), ('fled', fl)])
+    _log_ev(fb, b, cx, helpers, 'weaten', [('o', fb.get(own, 'kind')), ('a', 0), ('fled', fl), ('moves', nm)])
     fb.label('end')
     fb.end_try(guard)
     res = fb.reg(ft.ret.value)

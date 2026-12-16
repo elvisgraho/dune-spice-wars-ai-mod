@@ -7,11 +7,10 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 - No behavior switches (user, 2026-12-16). A change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
-- [Behavior audit, 16 December](docs/AI-BEHAVIOR-AUDIT-2026-12-16.md) covers the installed `fast` build
-  `6375ad89cfbbded4` through g=8100. Arrakeen reached 25,031/40,000 HP (62.6%) and healed to full.
-  At least 63 campaign passes aborted. Check the backward jumps to `gap` before tuning assembly.
-- Match `20261216-175800` (fast, 144 min, before the commits from bf0b58c on) took Arrakeen to 1.0% twice and it
-  healed to 100%. `bkcamp.build_bk_campaign` trapped (Access violation) x63, 13:10-122:05. Not judged further.
+- [ ] The next `fast` match judges the 16 Dec audit batch. `bkcamp.build_bk_campaign` trapped (Access violation) x63 in
+  `20261216-175800`; the suspected cause, backward jumps onto non-Label ops, is now impossible by construction
+  (`FB.label` emits `Label`, bcheck `backward_non_label`). If `trap` rows persist, that was not the cause.
+- [ ] `B.loop_head` is now an alias of `fb.label`: rename its ~60 callers (annex/, inject.py) and delete it.
 - [ ] Stricter bcheck untrapped rule and dead-trap report parked in `C:\ct\w\bcheck-strict.patch`: it flags about
   40 sites per boot, mostly vanilla pass-through calls (vgate:137/139). Decide if those are safe before applying.
 - [ ] Agents' ruff runs ignore F405, so an undefined name in a star-importing rule file passes (strike.py `b`,
@@ -26,7 +25,10 @@ rule pass aborted by an exception.
 
 - `.\mod.cmd check-worm` (scenario `wormtest`). Exit 0 confirms coverage of three warned episodes per
   order kind. Check that Resupply survives, release moves occur only in Regroup and nobody is eaten while
-  held. Trace repeated warnings, group losses and mission completion using `wfree`, `ownrel`, `stay` and `dstop`.
+  held. New: a standing army is re-sent, never `wlet` (`wflee` still); `wsafe` closes each surviving episode
+  (dt, n, pl, oid = oid2 when the order continued); a Patrol with other armies shows `dstop` removeUnit, not a whole
+  stop; every `weaten` has `moves`. Watch `pl` far above `d` (detour). Was: 13 of 407 warned episodes eaten.
+  `aireport.py` / `logfeedback.py` don't read `wsafe` or the new `wflee` fields yet.
 - `.\mod.cmd check-lardah`: still inconclusive (the pin fires but the footcap picked Sablat: Authority starts at 500
   although lardah.json says 1500, so the pin fails FF_AUTH). `"resourceCaps": {"Authority": 1500}` is built, not live.
   Rerun on a clean tree; check `snap` g 0 Authority 1500, `bcamp act pinx` rows, then `footcap` at Lardah, then `wesc`.
@@ -40,16 +42,19 @@ Report damage at the end of each wave and before the next, time to reassemble an
 Record zero-damage waves separately. `kitend.lost` counts missing wave presence, including possible exits.
 Where death or survival cannot be established, report unknowns.
 
-- [ ] In `20261216-152618` a member committed with partners 500–800 away. The base recovered from 89.5%
-  to full health. The current build shares gun cover and uses field defense for normal phase checks.
-  Separate a bad route, a weak gathering, a late ally and a blocked dispatch. Inspect which ring condition
-  could have fired before changing it. Compare the next wave's arrival with the healing window.
+- [ ] Commit gate (unverified): commit and dispatch share `bkcamp/shared._ready_gate` (ready = on the ring point,
+  not busy/dying/refill/held/claimed); at 300 s the strike commits only a ring >= 0.5 x the Da bar, else `kabort` and a
+  regroup (`bcsgu`). Live: `bcamp act skip` why per army, `gather` ring vs `sup`/`arr`, `kstrike` why, `kabort`;
+  `wave` hp%/since (damage left when the next wave arrives), `direct` age/ns/nw (time to contact, survivors). Check the
+  45-unit ready radius is not too strict.
 - [ ] Check the wave hold against losses and time on the base. `retreat.adj` is sampled before the hold.
   Trace a member between `kring` and `kstrike` and through its exit. A retreat can save a useful army.
   Check whether it was premature, necessary or caused by a conflicting command before adding a hold.
-- [ ] All three observed rotations in `20261216-122625` died within 13 seconds. Match exits to health,
-  path safety, time under fire, return and replacement cost. Compare against similar exposed members
-  and repeat across seeds before deciding whether rotation helps.
+- [ ] Rotation owns the army until release: vanilla `unitMicroManagement` used to send ArmyFight/ArmySiege after our
+  4 s hold; now `micro._our_hold` skips all three sites while `rotate.held`, and the exit walks to our nearest safe
+  structure (`strand._nearest_home`, `ROT_HOME_R` 40, `ROT_CAP` 150 a guess). Live: `rot` hold/out/back/in/end/dead
+  with `hp0` (survival, `hp - hp0` regained, return at >= 70%); no `dact` row without `src` on a rotating army before
+  `back`; a worm flee still gets its Move. Repeat across seeds before deciding whether rotation helps.
 - [ ] Kit ops: Defense Sabotage on the base zone under the Breaches arrival condition, and base Supply Drop without
   the `BC_SD_LOW` gate. Live: `opcast` / `opfail` MGearSabotage why basekill; the zone target is unverified.
 - [ ] Siege Incentives steering (`rules/research.py`): at plan level 2 vanilla's development scores get +1000 on
@@ -83,15 +88,28 @@ Where death or survival cannot be established, report unknowns.
 
 ## Open: other behavior
 
-- [ ] Liberates win rarely (8 of 41 over 10 archives). Regroup jams (14 of 115) were the stall clock; strike.py's Regroup
-  wrapper now sets it to now. Verify: Liberate Regroup cancels with src checkRegroupOrder under 2%, none within 5 s of
-  phase 3. Waiting refusals cost ~1.5 s each (`wfail` logs `sup` / `ld` to calibrate `trippick`). Engage 5, fight retreat 7, siege lost 5 are fight balance.
+- [ ] Liberates win rarely (12 of 89 resolved; Pillage 107/150, Annex 377/486). 7 of 19 died whole in Waiting
+  0.4-0.5 s after launch (`src <none>`, then the gauge relaunched the freed armies; not a take). Suspect peace with the
+  owner (12 of 14 came 300-330 s after a `treaty narrow` with that pair), unconfirmed. Scoring now drops structures of a
+  faction at Peace/Tribute (`untgt`); `sfc` logs `pc`, `wfail` logs `oid`/`sa`. Live: Waiting cancels near 0, each one
+  left joined to its `sfc` pc and `wfail`; if pc is 0, tag the `checkOrderTerminations` cancel in rules/orders.py with
+  `canBeAttacked`/`isUnderSiege`/`areAtPeace`. Action cancels (9 of 19): `sact` fo/ft against M/H at first contact.
+- [ ] Construction (econ.py): a building refused with VillageUpgradesLimitReached twice at the same village capacity
+  state is scored NaN there (`esteer` why `full`) until buildings or slots change; the timed `BSTALL_*` ban stays for
+  other refusals. Live: `bstall` r=157 at most ~1 per pair per state (was 270 rows, Rab-mur Research Hub x16); no
+  village loses two buildings to the replace path while one is pending; no village idle with free slots.
+- [ ] Known refusals: war asks (dmz, pguard, bkill stage 2) go through `DiplomacyManager.checkDeclareWar` first; zone
+  casts need the caster's own `Zone.isDiscovered`. Live: `dmz`/`pguard`/`bkill` war rows with no PeaceGracePeriod or
+  MissingResources; `opfail` ZoneNotDiscovered 0; MGearSabotage still casts once the zone is seen; a war that never
+  fires after grace ends would mean EReason Success is not index 1.
 - [ ] Turreted enemy villages kill far more than measured: built `sfire` rows (rules/sdiag.py) and `scorecard.siege_fire`.
   Next match: `mod log --score` 'siege fire' pooled life/s per 1k cv on clean pairs (Adron 2026-10-04 implies ~24);
   reprice TURRET_H from it, then delete the item. No reinforcement of a running siege; raid relief underestimated.
-- [ ] Oppression (`oppress.py`): a pick is kept only at village production >= `opp_floor` 400 and never on an Office
-  of Order village. Live: `opick` p / pay, `econ` vo / ve, rebel armies per match, Harkonnen `soln`. The floor may stop
-  nearly all casts; Cron Vatia / Feyd bonuses not valued.
+- [ ] Oppression (`oppress.py`): `opscore` picks the best-net village (Office of Order excluded). Net = P x 0.2
+  (3 burst - 2 aftermath - 0.8 rebellion production-days) + Feyd bonus - Manpower cost x 4 x mv, mv = 1 - stock/cap
+  (free at cap), Cron refunds 2 per empty slot. Nothing pays: skip scoring 30 s (`oppnone`). Live: `opick`
+  p/pay/bn/mv%, casts when Manpower is plentiful and none when scarce, `econ` vo/ve, rebels per match, Harkonnen `soln`.
+  Check the Cron/Feyd attributes read true and the Feyd Agent term's size (`bn`, tradeValue 2000 may dominate).
 - [ ] Harkonnen army losses: 2-13 `odead` per match, 44 of 52 on Resupply after a mission. Missing: the killer and an
   `oid` on `odead` (28 of 52 had no army in view). Live: no `odead` row with `hp%` > 0.
 - [ ] O-waz: the director canceled a liberation after counting ~230k nearby renegade raiders not targeting Harkonnen.
@@ -115,12 +133,14 @@ The [policy](docs/AI-POLICY.md) describes the current code. The following questi
   `bench.py new NAME --tier pilot --vanilla`. Inspect the plan before scheduling runs. Verify initial
   stocks, actual seats and slot difficulty. Two runs can check setup but may cover only one arm.
   Use comparable horizons and multiple seeds for play. See [benchmark limits](docs/TESTBED.md#measuring).
-- [ ] **Forecast.** Compare `sfc` estimates against selected units, arrival at first contact and relief
-  before occupation ends. Trace whether the full-array path credits late units or the ETA scan includes
-  unavailable reserves. Check whether the loss occurred before changing combat weights.
-- [ ] **Victory.** Compare the level entering and leaving `emit_vplan`. Only intervene raises the level.
-  Inspect `rej=kill` alongside an existing assault and whether the chosen action affected the threatened
-  route. Estimate setup time, sustained damage and healing before using a kill deadline.
+- [ ] **Forecast.** `fco` is committed (explicit units in full), `fco_t` timely (armies within T); callers still read
+  `fco`. Compare `sact` fo with M and ft with H on Liberate/Pillage. If late armies explain Action losses, switch
+  the explicit-units callers (tasks.py, hunt, strike, bkcamp) to `fco_t`. Committed stays full because of the
+  Fremen Ashmon case (447 away, read 0 vs 0 at 75 s, aborted `weak`).
+- [ ] **Victory.** Only `victory.py` sets level 2 (intervene); bkill has no assault edge. Kill days needed are fresh
+  (43.75), finish (`VP_KILL_D` x lr x `VP_SAFE`) or run (x `VP_KEEP`, map `vpt`). Live, on a normal start: `vplan`
+  lvl/why equal the `bkill` level rows, disrupt/deny never show lvl 2, a running campaign survives ETA jitter and
+  drops only when kd > el. `VP_KILL_D`, `VP_KEEP`, `VP_DAMAGED` are untuned: measure setup, damage and healing.
 - [ ] **Economy.** Compare `econ` cover with actual stock at upcoming obligations in normal starts.
   Separate one-off spending and temporary modifiers from persistent shortages. Include existing reserves
   before proposing a new one.
@@ -130,10 +150,10 @@ The [policy](docs/AI-POLICY.md) describes the current code. The following questi
 - [ ] **Capture only.** Use a valid target from the current match. Check `gfx` weight, lead, waiting,
   progress and release against the director and competing actions. Trace the same target to actual ownership.
   Keep new verbs out of the transport until a consumer, completion condition and cancellation path exist.
-- [ ] **Steering lifecycle.** Compare the digest candidate cache with observed owner changes. Check a provider
-  reply arriving after capture, a rejected or superseded revision and a reload. The game emits `gfx expired`.
-  Verify exactly one terminal event per revision, including when a digest crosses expiry before that row.
-  Compare guard acceptance, publication and `gack` before attributing an outcome or applying a lockout.
+- [ ] **Steering lifecycle** (offline replay tests pass: `test_goal_stale.SteerLifecycle`). Live, steered match with
+  real latency: a village we just took is absent from digest `targets`; a phase event `to=N` shows `ph=N`; one
+  `goal_done`/`goal_expired`/`target_invalid` per revision; `budget.left` rises after a rejected `gack`. Reload and
+  superseded revisions are untested.
 - [ ] **Steering impact.** Compare autonomous, random and provider runs on matched seeds and factions.
   Report digest size and delivery faults separately from target retention, cost and overall progress.
   A total structure increase can come from an unrelated capture. Open choices include audience, model,

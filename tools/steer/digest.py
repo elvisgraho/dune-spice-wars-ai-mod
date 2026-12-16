@@ -30,14 +30,14 @@ def _sign(v):
 
 
 class DigestBuilder:
-    def __init__(self, faction, limits):
-        self.f, self.lim = faction, limits
+    def __init__(self, faction, limits, ownership):
+        self.f, self.lim, self.world = faction, limits, ownership
         self.g = 0.0
         self.snap, self.snaps = {}, deque(maxlen=TREND_SNAPS)
         self.strat, self.camp, self.dmode = {}, {}, None
         self.eta = {}                # faction -> win ETA (bthreat, public)
         self.orders = {}             # oid -> {act, tgt, ph, n}
-        self.cands = {}              # village id -> {name, s, o, g}
+        self.cands = {}              # village id -> {name, s, g}; the owner is read live from `world`
         self.deaths = deque()        # game s of own odead rows
         self.goal = {}               # rev, tgt, exp, st, need, qty, prev_qty
         self.rows_seen = 0
@@ -81,7 +81,7 @@ class DigestBuilder:
     def _on_phase(self, r):
         o = self.orders.get(int(r['oid'])) if isinstance(r.get('oid'), (int, float)) else None
         if o is not None:
-            o['ph'] = r.get('ph')
+            o['ph'] = r.get('to', r.get('ph'))  # `ph` is the phase left, `to` the one entered
 
     def _on_end(self, r):
         if isinstance(r.get('oid'), (int, float)):
@@ -92,7 +92,7 @@ class DigestBuilder:
     def _on_ascore(self, r):
         vid = _id(r.get('tgt'))
         if vid is not None and isinstance(r.get('s'), (int, float)):
-            self.cands[vid] = {'name': _name(r['tgt']), 's': r['s'], 'o': r['tgt'].get('o'), 'g': r.get('g', self.g)}
+            self.cands[vid] = {'name': _name(r['tgt']), 's': r['s'], 'g': r.get('g', self.g)}
 
     def _on_odead(self, r):
         self.deaths.append(r.get('g', self.g))
@@ -128,6 +128,12 @@ class DigestBuilder:
             return isinstance(prev, (int, float)) and isinstance(qty, (int, float)) and qty < prev
         return True
 
+    def goal_view(self):
+        gl = self.goal
+        return {'tgt': gl.get('tgt'), 'st': gl.get('st'), 'need': gl.get('need'),
+                'qty': round(gl['qty']) if isinstance(gl.get('qty'), (int, float)) else None,
+                'exp': gl.get('exp'), 'over': gl.get('over'), 'active': self.goal_active(), 'progressing': self.goal_progressing()}
+
     def metrics(self):
         s = self.snap
         return {'structs': s.get('structs'), 'armies': s.get('armies'), 'sol': s.get('sol'), 'wat': s.get('wat'),
@@ -137,9 +143,9 @@ class DigestBuilder:
         """Candidate villages seen in the last TARGET_AGE s with a score above 0 (the goal lead and hold treat a score <= 0
         as vanilla's invalid target): the only ids a goal may name. Best score first."""
         live = [(v['s'], vid, v) for vid, v in self.cands.items()
-                if self.g - v['g'] <= TARGET_AGE and v['o'] != self.f and v['s'] > 0]
+                if self.g - v['g'] <= TARGET_AGE and self.world.get(vid) != self.f and v['s'] > 0]
         live.sort(key=lambda t: (-t[0], t[1]))
-        return [{'id': vid, 'name': v['name'], 's': round(v['s']), 'o': v['o']}
+        return [{'id': vid, 'name': v['name'], 's': round(v['s']), 'o': self.world.get(vid)}
                 for _, vid, v in live[:self.lim.targets_max]]
 
     def losses(self):
@@ -169,9 +175,7 @@ class DigestBuilder:
                           if o.get('type') == 'Military'][:self.lim.missions_max],
              'targets': self.targets(),
              'losses': self.losses(),
-             'goal': {'tgt': self.goal.get('tgt'), 'st': self.goal.get('st'), 'need': self.goal.get('need'),
-                      'qty': round(self.goal['qty']) if isinstance(self.goal.get('qty'), (int, float)) else None,
-                      'exp': self.goal.get('exp'), 'over': self.goal.get('over'), 'active': self.goal_active(), 'progressing': self.goal_progressing()},
+             'goal': self.goal_view(),
              'budget': budget,
              'ledger': ledger_tail}
         return self.fit(d)

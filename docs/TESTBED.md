@@ -171,7 +171,9 @@ target structure's `siege.besiegers`, `-` when not (always `-` for a target that
   another order (`addOrder`, `removeUnitFromOrders`), the rules' fallthrough to vanilla, and the rules' own `_order_change` removals (these also write `dstop`).
   Vanilla cancels the order in the same call before Action (phase < 5) or when it empties, so a `stop` row follows with the cancel reason. The rules `okeep` / `tkeep`
   paths take armies out without calling the engine and write no `uleave` (they have their own rows, no `oid`).
-- `wfail` (siege walk-plan failure, `rules/ride.py`): `f`, `tgt`, `r`, `n`, `min%`, `far`, `sup` (lowest absolute order-army supply), `ld` (target distance to our land).
+- `wfail` (siege walk-plan failure, `rules/ride.py`): `f`, `tgt`, `r`, `n`, `min%`, `far`, `sup` (lowest absolute order-army supply), `ld` (target distance to our land), `oid`, `sa` (join to the order's `end`; a Waiting `end` with no `wfail` of that `oid` was cancelled elsewhere: the termination closure or a take).
+- `sact` also carries `fo` / `ft`: the ours / theirs sides of the last launch forecast of that target (`sfc` gate), to read against `M` / `H` (what stood there at first contact); 0 when no forecast was judged. Map `fco_t` (rules/forecast.py) holds the timely part of `ours` (armies within T) next to `fco` (committed: the given units in full).
+- `sfc` also carries `pc`: 1 when we are at Peace / Tribute with the target's owner (the engine cancels a siege there in Waiting). A Waiting-cancelled Liberate whose `sfc` has `pc 1` settles the cause.
 - No periodic row: the order's armies' distances are logged at every phase change, stop and end; a timer row needs per-order state and a hook point that only the rules own.
 Our takes (`_take_army`) log `dstop k removeUnit` (a, oid, ph, n), not `uleave`.
 Read a siege with `grep "oid : N"` over `order`, `phase`, `uleave`, `stop`, `end`. Test: `tools/test_order_trace.py`.
@@ -381,12 +383,16 @@ A quiet log cannot establish whether a candidate passed.
 
 ## Base-kill rotation row (`rot`, rotation always on)
 
-`AIMOD {e : rot, f, act, a, hp, d, age, why, ph}`, written by `rules/rotate.py` from the fight retreat wrapper. `act`:
-`out` (a wave army of the current go inside `ROT_R` 100 of the base, life under `ROT_LIFE` 40%, walks to the point
-`ROT_OUT_R` 130 out on the ray base -> army; `hp` life and `d` distance when it left), `safe` (alive beyond `ROT_SAFE_D`
-100: it survived the walk out), `back` (released at `ROT_BACK` 70% life, `why life`, or after `ROT_CAP` 90 s, `why
-cap`), `in` (inside 100 again), `dead` (`ph` the phase it died in: 0 walking out, 1 out, 2 after release). `age` is
-the seconds since `out`. Match each exit to the same army and campaign attempt. Report the numbers
+`AIMOD {e : rot, f, act, a, hp, hp0, d, age, why, ph, k}`, written by `rules/rotate.py` from the fight retreat wrapper and
+`rules/micro.py`. A rotating army walks to our nearest safe structure (`strand._nearest_home`) and the rotation is its only
+commander until release: every micro site (Attack, Reposition, Flee) skips its command. `act`: `out` (a wave army of the
+current go inside `ROT_R` 100 of the base, life under `ROT_LIFE` 40%, leaves; `hp`/`hp0` life when it left, `d` distance),
+`safe` (alive beyond `ROT_SAFE_D` 100), `back` (released at `ROT_BACK` 70% life, `why life`, or after `ROT_CAP` 150 s,
+`why cap`), `in` (inside 100 of the base again), `end` (still alive, outside, when the `ROT_TRACK_T` tracking ended), `dead`
+(`ph` the phase it died in: 0 walking out, 1 out, 2 after release), `hold` (`k` attack / reposition / flee: a micro command
+skipped for a rotating army, per army per 10 s). `age` is the seconds since `out`; `hp - hp0` is the health regained.
+Judge survival (`end` / `in` instead of `dead`), health regained and useful return (`in` / `end` with `hp` at or above 70%)
+per exit, whatever radius it crossed. Match each exit to the same army and campaign attempt. Report the numbers
 reaching safety, returning, dying and remaining unobserved, with the available follow-up time.
 Compare damage retained and replacement losses across similar waves. A single exit rate from one
 match cannot establish that rotation helps.

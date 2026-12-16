@@ -226,6 +226,10 @@ WESC_GAIN = 20     # ... one ring step (WORM_STEP) of walk: a smaller edge is no
                    # to gain, equal points), 10-19 on 35, >= 20 on 119 (114 of the 163 `diff` rows). The two eaten loops
                    # (Harkonnen 1934 / 2061, nearest rock with the worm 5-30 away) gained 31-79; one collision (WESC_COLLIDE
                    # 40) minus a ring of extra walk (20) still clears it
+WESC_LATE_D = 30   # worm escape in time: with the worm inside WORM_LET_D a point farther than this walk (5.5 units / game s
+                   # measured over 100 flee legs = 5.5 s, the pre-attack's low end is 5 s) is scored late ...
+WESC_W_LATE = 2    # ... - per unit of walk beyond it, on top of WESC_W_WALK. Match 2026-12-16: first flee walk >= 60
+                   # 5 eaten of 35 episodes, under 60 8 of 372; the nearest ring's point is the one that makes it
 HFLEE_T = 20       # s: an attacked team harvester is released to vanilla's re-route at most this often (it packs up)
 RALLY_T = 2        # s: rally pass (rules/rally.py): gather strength when a structure faces more than we can beat
 RP_SNAP = 120      # rpoint: vanilla's recruit point belongs to our structure this close (its Airfield sits in the village)
@@ -469,13 +473,13 @@ DR_WAVE_T = 600     # s: ... only one that left with a wave this recently (bkill
 DR_HOLD_SUP = 0.15  # ... unless below this supply share (= bkill.BC_DR_SUP) or LIFE_CRIT life
 ROT_LIFE = 0.40    # ... the exit bar: life below this (the measured gun kill takes 10-13 s from full)
 ROT_R = 100        # ... only an army this close to B leaves; back `in` once it is this close again
-ROT_OUT_R = 130    # ... the exit point: this far from B on the ray B -> the army (gun range 80)
+ROT_HOME_R = 40    # ... the exit walks to our nearest safe structure (strand._nearest_home); no Move once this close to it
 ROT_SAFE_D = 100   # ... `safe`: alive this far from B (it survived the walk out)
 ROT_BACK = 0.70    # ... the re-entry bar: life at or above this releases the hold
-ROT_CAP = 90       # s: ... or this long out (the experiment's bar: back within 120 s)
+ROT_CAP = 150      # s: ... or this long out (the walk to a village and the healing there; the hold stays until then)
 ROT_TRACK_T = 240  # s: a released army is followed this long for `in` / `dead` rows
 ROT_T = 1          # s: the rotation scan (rows, release, Move re-send) runs this often per faction
-ROT_RESEND_T = 2   # s: an army still walking out gets its Move again this often (micro waits OUR_HOLD_T 4 s after one)
+ROT_RESEND_T = 2   # s: an army still walking home gets its Move again this often (micro waits OUR_HOLD_T 4 s after one)
 LIFE_CRIT = 0.25   # an army in a fight with others of ours leaves alone to heal only below this life (heal.py `stay`)
 RS_GAP = 15        # s: vanilla's checkUnits Resupply for an army in a fight at most once per this (no 2 s re-issue loop)
 HDEAD_N = 5        # heal-dead (rules/orders.py): this many Resupply / Patrol orders to one structure cancelled in Waiting ...

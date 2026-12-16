@@ -154,9 +154,12 @@ class FB:
             self.srcs.append(_op_src())
 
     def label(self, name):
+        """A jump target. Always a Label op: HL needs one at every backward-jump target, and a Label is a no-op at a
+        forward one, so no caller has to know which kind it is making. A label is the Label op's own index."""
         if name in self.labels:  # a reused name would silently retarget every jump to it
             raise ValueError(f'duplicate label {name!r}')
         self.labels[name] = len(self.ops)
+        self.op('Label')
 
     def string(self, text):
         b, n, r = self.reg(self.cx.t('bytes')), self.reg(self.cx.t('i32')), self.reg(self.cx.t('String'))

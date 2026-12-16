@@ -16,6 +16,7 @@ from steer.digest import DigestBuilder, size
 from steer.events import EventQueue
 from steer.model import Edit, Event, Expect, Limits, OP_CLEAR, OP_NOOP, OP_SET, P0, P1, P2
 from steer.sidecar import Sidecar
+from steer.world import Ownership
 
 LIM = Limits()
 
@@ -47,7 +48,7 @@ def set_edit(target=1000, trigger='taken', now=100.0, **kw):
 
 class DigestAndQueueTests(unittest.TestCase):
     def test_the_digest_stays_under_the_hard_cap_even_when_stuffed(self):
-        b = DigestBuilder('Atreides', LIM)
+        b = DigestBuilder('Atreides', LIM, Ownership())
         for r in rows(n_targets=40):
             b.observe(r)
         for oid in range(100, 140):
@@ -58,7 +59,7 @@ class DigestAndQueueTests(unittest.TestCase):
         self.assertLessEqual(size(d), LIM.digest_hard)
 
     def test_unknown_rows_and_other_factions_are_ignored(self):
-        b = DigestBuilder('Atreides', LIM)
+        b = DigestBuilder('Atreides', LIM, Ownership())
         b.observe({'e': 'somenewrow', 'f': 'Atreides', 'g': 1.0, 'x': {'y': 1}})
         b.observe({'e': 'snap', 'f': 'Fremen', 'g': 2.0, 'sol': 9.0})
         self.assertNotIn('sol', b.build({'left': 2, 'locked': []}, [])['econ'])

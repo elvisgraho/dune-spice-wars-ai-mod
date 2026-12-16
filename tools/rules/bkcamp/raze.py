@@ -20,9 +20,9 @@ BC_PACK_WORM_T = 40  # ... and no walker of ours waits out a worm (it holds the 
 def _emit_raze(c):
     """The direct raze: waves at the strike point, one column, the drop step-in,
     the siege of B, the go hold and the occupation Raze."""
-    (_route_move, apok, apx, apy, apz, b, bcl, bcmc, be, cx, dd, fac, fb, garr, gt, helpers,
-     ld, mm_, n, orders, pw, st, stg, t, zero,) = _take(c, '_route_move apok apx apy apz b bcl bcmc be cx dd fac fb garr gt helpers ld mm_ '
-        'n orders pw st stg t zero')
+    (_route_move, apok, apx, apy, apz, b, bcl, bcmc, be, cx, dd, fac, fb, garr, gprs, gsup, ghold, gt, helpers,
+     ld, mm_, n, orders, pw, st, stg, t, zero,) = _take(c, '_route_move apok apx apy apz b bcl bcmc be cx dd fac fb garr gprs gsup ghold gt '
+        'helpers ld mm_ n orders pw st stg t zero')
     fb.label('go_dr')
     b.call('haxe.ds.ObjectMap.set', bcl, fb.dyn(fac), fb.dyn(t))
     # no walk timers: the wave leaves the ring together
@@ -70,40 +70,15 @@ def _emit_raze(c):
     # goes there first; the armies at it leave together (the ring bar commits the strike; no pack bar; was BC_DR_PACK_K of all our walkers' power (dpk at the strike
     # point, dall all walkers beyond BC_DR_AT); after this go's wave left (map `bcdep` faction -> time), later
     # arrivals wait there for the next go
-    dpk, dall, dpp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=dpk, src=zero)
-    fb.op('Mov', dst=dall, src=zero)
+    # the wave's pack is go.py's ready set (one eligibility for the commit and the dispatch: `_ready_gate`, the ring point,
+    # not yet left with this go's wave): its power `dpk`, the support near the base `dall` (logged), the worm-held ones on
+    # the point `dwh` (they hold the wave up to BC_PACK_WORM_T s)
+    dpk, dall = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dpk, src=gprs)
+    fb.op('Mov', dst=dall, src=gsup)
+    dwh = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dwh, src=ghold)
     dpq = fb.reg(cx.t('f64'))
-    dwh = fb.reg(cx.t('f64'))  # ... of which waiting out a worm (aimod_wormonly)
-    fb.op('Mov', dst=dwh, src=zero)
-    dwhb = fb.reg(cx.t('bool'))
-    fb.op('JFalse', cond=apok, offset='drpd')
-    dpx_ = _army_loop(fb, b, garr, b.field(garr, 'length'), drk, 'drp', 'drpd')
-    fb.op('JNotNull', reg=b.field(dpx_, 'harvestComponent'), offset='drp')
-    # only an army the raze holds (`bcmc` within BC_CLAIM_KEEP: it passed the order / starving filters last pass;
-    # review 2026-10-25: armies on vanilla's Resupply / heal orders kept the pack from ever leaving)
-    _age(fb, b, cx, bcmc, dpx_, t, 'drp', dst=dpq)
-    fb.op('JSGt', a=dpq, b=b.const('f64', BC_CLAIM_KEEP), offset='drp')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', dpx_), b=_ratio(fb, b, LIFE_CRIT), offset='drp')
-    # (a ringed army the defender is hunting is part of the wave: it left nobody to count, `direct` n=0 for 2500 g)
-    _refill_gate(fb, b, cx, dpx_, 'drp', 'drp_s', q=dpq)  # refilling: not waited for
-    # only one that hasn't left with a wave of this go (map `bcdpa`), within BC_DR_AT too (the strike point may lie
-    # inside): a second wave is measured against the armies still here
-    bks.wave_left(fb, b, cx, dpx_, 'drp_far', dst=dpq)
-    fb.op('JSGte', a=dpq, b=gt, offset='drp')
-    fb.label('drp_far')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', dpx_, be), b=b.const('f64', BC_COH_FAR), offset='drp')  # far: no
-    fb.op('Call1', dst=dpp, fun=pw, arg0=dpx_)
-    fb.op('Add', dst=dall, a=dall, b=dpp)
-    fb.op('Call1', dst=dwhb, fun=helpers['wormonly'], arg0=dpx_)
-    fb.op('JFalse', cond=dwhb, offset='drp_nw')
-    fb.op('Add', dst=dwh, a=dwh, b=dpp)
-    fb.label('drp_nw')
-    _dist2(fb, b, dpx_, apx, apy, dpq, dwm)
-    fb.op('JSGt', a=dpq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='drp')
-    fb.op('Add', dst=dpk, a=dpk, b=dpp)
-    fb.op('JAlways', offset='drp')
-    fb.label('drpd')
     dgone = fb.reg(cx.t('bool'))  # this go's wave already left
     fb.op('Bool', dst=dgone, value=False)
     dgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WAVE_GONE), fb.dyn(fac))
@@ -129,37 +104,27 @@ def _emit_raze(c):
     fb.label('bdz_x')
     fb.op('Null', dst=bdz)
     fb.label('bdz_d')
+    dwhy = fb.reg(cx.t('String'))
     dx_ = _army_loop(fb, b, garr, b.field(garr, 'length'), dk, 'dr', 'drd')
     fb.op('JNotNull', reg=b.field(dx_, 'harvestComponent'), offset='dr')
-    dbk = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=dbk, src=b.field(orders, 'length'))
-    b.loop_head('drb')
-    fb.op('JSLte', a=dbk, b=b.const('i32', 0), offset='drb_d')
-    fb.op('Sub', dst=dbk, a=dbk, b=b.const('i32', 1))
-    dbo = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, dbk), 'logic.ai.AIOrder', 'drb')
-    dbu = b.field(dbo, 'units')
-    fb.op('JNull', reg=dbu, offset='drb')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', dbu, fb.dyn(dx_)), offset='drb')
-    # in any order (a strike, a Resupply after a flee, a heal trip): not ours to send (review 2026-10-25: fled /
-    # healing armies were pulled back to the base every pass)
-    fb.op('JAlways', offset='dr')
-    fb.label('drb_d')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', dx_), b=_ratio(fb, b, LIFE_CRIT), offset='dr')  # dying
-    _supply_share(fb, b, cx, dx_, 'dr_s', q=dq)
-    fb.op('JSLt', a=dq, b=_ratio(fb, b, BC_DR_SUP), offset='dr')  # starving: the drop / home first
-    fb.label('dr_s')
-    # not gone with this go's wave yet (`bcdpa`) and weak: not claimed or sent, it refills first (vanilla resupply)
+    # one eligibility for the commit and the dispatch (`_ready_gate`, as go.py counts the ready attackers): an army still at
+    # the ring waits only if refilled; a wave member keeps going unless starving. Every refusal logs its reason (`skip`)
     drdq = bks.wave_left(fb, b, cx, dx_, 'dr_wk')
     fb.op('JSGte', a=drdq, b=gt, offset='dr_wd')
     fb.label('dr_wk')
-    _refill_gate(fb, b, cx, dx_, 'dr', 'drw_ok')
+    _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=True)
+    fb.op('JAlways', offset='dr_g2')
     fb.label('dr_wd')
-    # still ours before the strike / worm skip below: a worm-held army (waiting on rock) kept its claim lapsing and
-    # dropped out of the campaign after BC_CLAIM_KEEP (match 54: Fremen's 10 walkers 10 -> 0 on its own sand, 118
-    # worm holds, none dead)
-    _claim_member(fb, b, cx, helpers, bcmc, dx_, t, 'dr', P_RAZE)
+    _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=False)
+    _supply_share(fb, b, cx, dx_, 'dr_g2', q=dq)
+    fb.op('JSGte', a=dq, b=_ratio(fb, b, BC_DR_SUP), offset='dr_g2')  # starving: the drop / home first
+    fb.op('Mov', dst=dwhy, src=fb.string('starved'))
+    fb.op('JAlways', offset='dr_sk')
+    fb.label('dr_g2')
+    # still ours before the strike / worm skip: a worm-held army (waiting on rock) kept its claim lapsing and dropped out
+    # of the campaign after BC_CLAIM_KEEP (match 54: Fremen's 10 walkers 10 -> 0 on its own sand, 118 worm holds, none dead)
+    _claim_member(fb, b, cx, helpers, bcmc, dx_, t, 'dr_cl', P_RAZE)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SENT), fb.dyn(dx_), fb.dyn(t))  # stays in garr
-    _skip_striking(fb, b, cx, helpers, dx_, 'dr')  # in an en-route strike, or waiting out a worm: not moved now
     fb.op('Mov', dst=dq, src=b.call('ent.Entity.getDistTo', dx_, be))
     fb.op('JSGte', a=dq, b=dmn, offset='dr_mn')
     fb.op('Mov', dst=dmn, src=dq)
@@ -242,6 +207,20 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr_late')
     fb.label('dr_pw_ok')
     b.call('haxe.ds.ObjectMap.remove', bcpw, fb.dyn(fac))
+    # one `wave` row per wave: the base's life now (what the earlier waves left it), the time since the previous wave of
+    # this go left, this wave's power `K`, and the wave armies the coalition still has (`nw`: the survivors of the earlier ones)
+    fb.op('JTrue', cond=dleft, offset='dr_wl')
+    dsn, dnw = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dsn, src=zero)
+    fb.op('Mov', dst=dnw, src=zero)
+    fb.op('JFalse', cond=dgone, offset='dr_wa')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.WAVE_GONE), fac, t, 'dr_wa', dst=dsn)
+    fb.label('dr_wa')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.KS_WAVE), fac, 'dr_wn', dst=dnw)
+    fb.label('dr_wn')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'wave'), ('tgt', be), ('K', dpk), ('A', dall),
+                                          ('since', dsn), ('nw', dnw), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
+    fb.label('dr_wl')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_GONE), fb.dyn(fac), fb.dyn(t))  # the wave leaves
     fb.op('JTrue', cond=dgone, offset='dr_w2')  # (a second wave keeps the first wave's power)
     fb.op('JTrue', cond=dleft, offset='dr_w2')
@@ -307,6 +286,11 @@ def _emit_raze(c):
     fb.label('dr_acts')
     fb.op('Incr', dst=dns)
     fb.op('JAlways', offset='dr')
+    fb.label('dr_cl')
+    fb.op('Mov', dst=dwhy, src=fb.string('claim'))
+    fb.label('dr_sk')
+    _log_skip(fb, b, cx, helpers, fac, be, dx_, dwhy, 'dr')
+    fb.op('JAlways', offset='dr')
     fb.label('drd')
     # the go holds only while this raze does something: armies walking in, sent to siege or fighting at the base
     # (review 2026-10-25: reaching the label held the go up to 1200 s with every army skipped)
@@ -331,7 +315,11 @@ def _emit_raze(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'raze'), ('tgt', be), ('r', der)])
     fb.label('dr_log')
     _throttle(fb, b, cx, 'bcdl', fac, 20, 'end')
+    dwa = fb.reg(cx.t('f64'))  # the time since this go's wave left: contact is the first row with ns > 0
+    fb.op('Mov', dst=dwa, src=zero)
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.WAVE_GONE), fac, t, 'dr_nwa', dst=dwa)
+    fb.label('dr_nwa')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'direct'), ('tgt', be),
-                                          ('n', fb.dyn(n)), ('ns', fb.dyn(dns)), ('dmin', dmn),
+                                          ('n', fb.dyn(n)), ('ns', fb.dyn(dns)), ('dmin', dmn), ('age', dwa),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='end')

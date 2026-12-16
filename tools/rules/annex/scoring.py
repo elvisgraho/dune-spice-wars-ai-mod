@@ -244,7 +244,15 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=use, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, ui), 'ent.Entity'))
     fb.op('Incr', dst=ui)
     fb.op('JNull', reg=use, offset='ut')
-    fb.op('JTrue', cond=b.call('ent.Entity.canBeAttacked', use, 1), offset='ut')
+    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', use, 1), offset='ut_rm')
+    # ... and a structure of a faction we are at Peace / Tribute with: checkOrderTerminations cancels any Military siege
+    # order on it (State.areAtPeace) in the first Waiting tick, 0.5 s after launch, whatever the army count (Liberates of
+    # Atreides' villages by Smugglers / Harkonnen ~320 s after a treaty, review 2026-12-16)
+    uow = b.call('ent.Entity.get_owner', use)
+    fb.op('JNull', reg=uow, offset='ut')
+    fb.op('JEq', a=uow, b=1, offset='ut')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), 1, uow), offset='ut')
+    fb.label('ut_rm')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(use))
     _throttle(fb, b, cx, 'untgt', use, 60, 'ut')
     _log_ev(fb, b, cx, helpers, 'untgt', [('f', fb.get(1, 'kind')), ('s', use), ('k', 2)])

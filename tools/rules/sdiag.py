@@ -118,9 +118,23 @@ def build_sact(cx, helpers, pw, militia):
     b.call('hl.types.ArrayObj.push', arr, fb.dyn(e))
     fb.op('JAlways', offset='u')
     fb.label('udone')
+    # the launch forecast of this target (maps `sfo` / `sft`, rules/siege.py gate 1d; 0 when none was judged: a village
+    # of ours or neutral): fo / ft = ours (timely armies + turrets + militia) / theirs, to read against M / H above
+    fo, ft = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fo, src=zero)
+    fb.op('Mov', dst=ft, src=zero)
+    sfv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfo'), fb.dyn(tgt))
+    fb.op('JNull', reg=sfv, offset='nofo')
+    fb.op('SafeCast', dst=fo, src=sfv)
+    fb.label('nofo')
+    sfv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sft'), fb.dyn(tgt))
+    fb.op('JNull', reg=sfv2, offset='noft')
+    fb.op('SafeCast', dst=ft, src=sfv2)
+    fb.label('noft')
     _log_ev(fb, b, cx, helpers, 'sact', [('f', fb.get(fac, 'kind')), ('tgt', tgt),
                                          ('sa', b.cast(fb.get(o, 'siegeAction'), 'String')), ('H', h), ('M', m),
-                                         ('hn', hn), ('so', so), ('sh', sh), ('ao', ao), ('ah', ah), ('armies', arr)])
+                                         ('hn', hn), ('so', so), ('sh', sh), ('ao', ao), ('ah', ah), ('fo', fo),
+                                         ('ft', ft), ('armies', arr)])
     fb.op('JAlways', offset='o')
     fb.label('end')
     fb.end_try(guard)

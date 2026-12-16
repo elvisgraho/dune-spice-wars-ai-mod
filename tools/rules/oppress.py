@@ -6,36 +6,44 @@ with <= AI_Ability_Oppression_MaxEndedStacks 2 TOppression_Ended stacks; running
 `ResourceManager.compareGoals(res, 0, false, 2, 0, -qty) >= 1`, i.e. Manpower left above the AI's goals after paying;
 then `$HScoring.scoreOppression` -> pickMapWeight -> `useAbilityOn("Oppression", {src: Structure(v)})`.
 The Manpower goals follow recruiting (our CP prodGoals keep the army at its cap and the mp-gate lifts the unit-pick
-test), so the goal test reads Manpower as needed while Harkonnen holds 60-120 of it mid-match. The burst does not pay for the aftermath
-and the rebellions of a village with little production (AI-POLICY "Harkonnen oppression"), so the pick is kept only
-above OPP_MIN_P (the Office of Order, Martial Economy, oppresses its village for free).
+test), so the goal test reads Manpower as needed while Harkonnen holds 60-120 of it mid-match.
+`scoreOppression` scores a village by its production P = sum over the 7 resources of getResourceProduction x trade value
+(Solari-equivalent per day; x2 on the Office of Order village) minus AI_Ability_Oppression_MinimumScore 60, drops
+scores <= 0, and pickMapWeight then draws one at random by weight. A cast pays only when its net is above 0 (below), and
+the draw ignores that, so the rule picks the village itself.
 
 - `oppgate`: the compareGoals call in checkOppression -> wrapper: vanilla's answer, or 1 when the stock
   (getResource Manpower) >= OPP_MP (cost 20 + a reinforcement's worth). Logs `oppgate` (f, van, mp) once per
-  faction per OPP_LOG_T s when ours differs from vanilla's.
-- `opick`: the pickMapWeight call -> the one decision "does this cast pay": vanilla's pick is kept only when the
-  village's production P (the score the pick came from, + AI_Ability_Oppression_MinimumScore) is at least OPP_MIN_P
-  and the village has no Office of Order (it oppresses its village for free, so a paid cast is wasted Manpower);
-  otherwise the pick is dropped (no cast this cycle). Logs (f, s, p = P, pay 1 / 0).
+  faction per OPP_LOG_T s when ours differs from vanilla's. While the last scoring found no village worth a cast (map
+  `oppnone`) the answer is 0 for OPP_RECHECK_T s: vanilla returns before scoring, so an unchanged set is not rescored.
+- `opscore`: the scoreOppression call -> wrapper: vanilla's map, reduced to the one candidate with the highest net
+  (Office of Order villages excluded: they oppress for free) when that net is above 0, else to nothing (pickMapWeight
+  then picks no village and the wrapper records `oppnone`). Net = P x OPP_NET + Feyd's bonus - Manpower cost x
+  Manpower's price now; the price is 4 x mv, mv = 1 - stock / cap (Faction.getMaxResStock), and Cron Vatia's refund of
+  2 per empty slot (getEmptyOutpostSlots) comes off the 20. Logs `opick` (f, s = best candidate, p = its P, pay 1 / 0,
+  bn = Feyd's bonus, mv% = mv) once per scoring.
 - `oppress`: the useAbilityOn call -> logs its result (f, r), except NoVillageSelected (vanilla casts with an
   empty pick every cycle: 1811 of 2013 calls in match 2026-10-04 19:36).
 Original answer / call on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
-from rules.vgate import vanilla_gate
 from rules.army import _one_site, MP_RES
 
 OPP_MP = 40       # Manpower stock at which Harkonnen oppresses (cost 20 + 20 kept for a reinforcement)
 OPP_LOG_T = 60    # s: `oppgate` log throttle per faction
+OPP_RECHECK_T = 30  # s (one game day): scoring again after a pass that found no village worth a cast
 CHECK = 'logic.ai.AIController.checkOppression'
+SCORE = 'logic.ai.$HScoring.scoreOppression'
 
 # What one cast is worth, in production-days of the village (one unit of its production per day), all from the data:
 #   + the ability's days x (Outpost_Prod_MRatio of TOppression - 1)                  burst
 #   - the TOppression_Ended days x (1 - Res_LocalProd_MRatio)                         aftermath of this stack
 #   - the Ended days x Outpost_RebellionChancePerDay_Flat x OPP_REBEL_DAYS            expected rebellion (-100% production)
-# against the Manpower cost at its trade value (the unit of the pick's score). Match 20261216-152618: 246 casts, 47
-# rebellions (all after a cast), rebels live 1.9 game days on average (Harkonnen soln: +37 per oppressed village, -10
-# per Ended stack, -52 per rebelling village).
+# against the Manpower cost: 20 at its trade value 4 (the unit of P), times the Manpower's marginal value v = 1 - stock /
+# cap (a stock at its cap is wasted, so a cast then costs nothing; a drained stock is needed for recruits). A cast at
+# v = 1 needs P >= 80 / 0.2 = 400 (none reaches it on a normal start: P 73-263 logged), at v = 0.25 P >= 100.
+# Day = 30 s (docs/strategy/GENERAL.md: D `Pillaged` 2700 s = 90 days; data Army_Supply_DailyDrain 50 per 30 s day). Match 20261216-152618: 246 casts, 47 rebellions (all after a cast), rebels live 1.9 game days on average
+# (Harkonnen soln: +37 per oppressed village, -10 per Ended stack, -52 per rebelling village).
 OPP_DAY_S = 30          # game s per day (Trait durations are seconds, ability durations days)
 OPP_REBEL_DAYS = 2.0    # game days a village's production is lost per rebellion (killed within 70 s)
 
@@ -48,23 +56,73 @@ def _val(trait, ref):
     return next(a['val'] for a in _row('trait', trait)['attributes'] if a['ref'] == ref)
 
 
-def opp_floor():
-    """(production P below which a cast loses, MinimumScore): net production-days of a cast, then the cost over it."""
+def _tv(res):
+    return _row('resource', res)['stats'][0]['tradeValue'][0]['val']
+
+
+def _res_ix(res):
+    return [r['id'] for r in game_rows('resource')].index(res)
+
+
+def _atb_ix(atb):
+    return [r['id'] for r in game_rows('attribute')].index(atb)
+
+
+def opp_model():
+    """(OPP_NET production-days a cast nets per unit of P, its Manpower cost, Manpower's trade value, Cron Vatia's
+    Manpower per empty slot, Feyd-Rautha's value per unit of Influence production, per unit of Agent production; values
+    in the trade value unit of P)."""
     ab, ended = _row('ability', 'Oppression'), _row('trait', 'TOppression_Ended')
     days = ended['props']['duration'] / OPP_DAY_S
     net = (ab['duration'] * (_val('TOppression', 'Outpost_Prod_MRatio') - 1)
            - days * (1 - _val('TOppression_Ended', 'Res_LocalProd_MRatio'))
            - days * _val('TOppression_Ended', 'Outpost_RebellionChancePerDay_Flat') * OPP_REBEL_DAYS)
-    cost = sum(c['qty'] * _row('resource', c['res'])['stats'][0]['tradeValue'][0]['val'] for c in ab['props']['cost'])
-    return (cost / net if net > 0 else 1e9), _row('constant', 'AI_Ability_Oppression_MinimumScore')['value']
+    assert [c['res'] for c in ab['props']['cost']] == ['Manpower']  # the cost is priced as Manpower below
+    cost = ab['props']['cost'][0]['qty']
+    cron = _val('SlavemasterPassive', 'Outpost_OnTAbilityStart_TRes2Gain_PerEmptySlot_Flat')
+    # Feyd (FeydPassive -> Harkonnen_Oppressing, while >= 1 village is under TOppression): the ability's days of
+    # +20% Influence and +100% Agent production
+    fe = {a['target']['resource']: a['val'] for a in _row('trait', 'Harkonnen_Oppressing')['attributes']
+          if a['ref'] == 'TRes_Prod_ARatio'}
+    return (net, cost, _tv('Manpower'), cron, ab['duration'] * fe['Influence'] * _tv('Influence'), ab['duration'] * fe['Agent'] * _tv('Agent'))
 
 
-OPP_MIN_P, OPP_MIN_SCORE = opp_floor()
-OFFICE_ATB = [r['id'] for r in game_rows('attribute')].index('Outpost_OnRebellion_MilitiaSpawn')
+OPP_NET, OPP_MP_COST, OPP_MP_TV, OPP_CRON_SLOT, OPP_FEYD_INF, OPP_FEYD_AGENT = opp_model()
+OPP_MIN_SCORE = _row('constant', 'AI_Ability_Oppression_MinimumScore')['value']
+OFFICE_ATB = _atb_ix('Outpost_OnRebellion_MilitiaSpawn')
+CRON_ATB = _atb_ix('Outpost_OnTAbilityStart_TRes2Gain_PerEmptySlot_Flat')
+FEYD_ATB = _atb_ix('Faction_WhileOneOutpostTTraitActive_GainTTrait2')
+INF_RES, AGENT_RES = _res_ix('Influence'), _res_ix('Agent')
+
+
+def _has_atb(fb, b, cx, obj, atb, dst):
+    """dst (bool register) = game object `obj` has attribute index `atb`."""
+    ha = cx.fn('ent.Object.hasAttribute')
+    hat = [a.value for a in cx.code.types[ha.type.value].definition.args]
+    ho, hr, hf = fb.reg(hat[0]), fb.reg(hat[2]), fb.reg(hat[3])
+    fb.op('Mov', dst=ho, src=obj)
+    fb.op('Null', dst=hr)
+    fb.op('Null', dst=hf)
+    fb.op('Call4', dst=dst, fun=ha.findex.value, arg0=ho, arg1=b.const('i32', atb), arg2=hr, arg3=hf)
+
+
+def _fac_prod(fb, b, cx, fac, res, out):
+    """out (f64) = faction `fac`'s production of resource index `res`, 0 when not positive."""
+    gp = cx.fn('ent.Faction.getResourceProduction')
+    nul = []
+    for t_ in [a.value for a in cx.code.types[gp.type.value].definition.args][2:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        nul.append(r_)
+    fb.op('CallN', dst=out, fun=gp.findex.value, args=[fac, b.const('i32', res)] + nul)
+    ok = _uid('fpr')
+    fb.op('JSGt', a=out, b=b.const('f64', 0), offset=ok)  # NaN fails too
+    fb.op('Mov', dst=out, src=b.const('f64', 0))
+    fb.label(ok)
 
 
 def build_oppress(cx, helpers, new_ids):
-    # 1. Manpower gate
+    # 1. Manpower gate, and no scoring pass again while the last one found no village worth a cast
     cg = cx.fn('logic.ai.ResourceManager.compareGoals')
     site = _one_site(cx, CHECK, 'logic.ai.ResourceManager.compareGoals')
     ct = cx.code.types[cg.type.value].definition
@@ -73,10 +131,23 @@ def build_oppress(cx, helpers, new_ids):
     r = fb.reg(ct.ret.value)
     fb.op('CallN', dst=r, fun=site.df['fun'].value, args=list(range(len(ct.args))))
     guard = fb.try_()
-    one = b.const('i32', 1)
-    fb.op('JSGte', a=r, b=one, offset='end')
     fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
     fb.op('JNull', reg=fac, offset='end')
+    t = b.field(_state(fb, b, cx), 'time')
+    last = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'oppnone'), fb.dyn(fac))
+    go, hold = _uid('opg'), _uid('oph')
+    fb.op('JNull', reg=last, offset=go)
+    lf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=lf, src=last)
+    fb.op('Sub', dst=lf, a=t, b=lf)
+    fb.op('JSLt', a=lf, b=b.const('f64', OPP_RECHECK_T), offset=hold)
+    fb.op('JAlways', offset=go)
+    fb.label(hold)
+    fb.op('Mov', dst=r, src=b.const('i32', 0))
+    fb.op('JAlways', offset='end')
+    fb.label(go)
+    one = b.const('i32', 1)
+    fb.op('JSGte', a=r, b=one, offset='end')
     mp = b.call('ent.Faction.getResource', fac, b.const('i32', MP_RES))
     fb.op('JSLt', a=mp, b=b.const('f64', OPP_MP), offset='end')
     van = fb.reg(cx.t('f64'))
@@ -91,47 +162,136 @@ def build_oppress(cx, helpers, new_ids):
     gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
 
-    # 2. chosen village: kept only where the cast pays (module docstring)
-    pk_site = _one_site(cx, CHECK, 'lib.$Extensions_pickMapWeight_ent_Structure.pickMapWeight')
-    pk = cx.fn('lib.$Extensions_pickMapWeight_ent_Structure.pickMapWeight')
-    pt = cx.code.types[pk.type.value].definition
-    fb = FB(cx, [x.value for x in pt.args], pt.ret.value, fun_type=pk.type.value)
+    # 2. scored villages: the one best candidate when its cast pays, else none (module docstring)
+    sc_site = _one_site(cx, CHECK, SCORE)
+    sc = cx.fn(SCORE)
+    st = cx.code.types[sc.type.value].definition
+    fb = FB(cx, [x.value for x in st.args], st.ret.value, fun_type=sc.type.value)
     b = B(fb)
-    s = fb.reg(pt.ret.value)
-    fb.op('CallN', dst=s, fun=pk_site.df['fun'].value, args=list(range(len(pt.args))))
+    res = fb.reg(st.ret.value)
+    fb.op('CallN', dst=res, fun=sc_site.df['fun'].value, args=list(range(len(st.args))))
     guard = fb.try_()
-    fb.op('JNull', reg=s, offset='end')
-    se = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=se, src=s)
-    ow = b.call('ent.Entity.get_owner', se)
-    fb.op('JNull', reg=ow, offset='end')
-    vanilla_gate(fb, b, ow, 'end')
-    sc = fb.reg(cx.t('f64'))
-    _map_val(fb, b, cx, 0, s, 'end', dst=sc)  # the score the pick came from (arg 0: village -> P - MinimumScore)
+    fb.op('JNull', reg=res, offset='end')
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    # Feyd-Rautha pays Influence / Agent production while no village is oppressed yet; Cron Vatia pays Manpower back
+    # per empty slot (per village, below)
+    bonus = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bonus, src=b.const('f64', 0))
+    has = fb.reg(cx.t('bool'))
+    cron = fb.reg(cx.t('bool'))
+    _has_atb(fb, b, cx, 1, CRON_ATB, cron)
+    _has_atb(fb, b, cx, 1, FEYD_ATB, has)
+    nofeyd = _uid('opf')
+    fb.op('JFalse', cond=has, offset=nofeyd)
+    fo = fb.reg(cx.t('ent.Object'))
+    fb.op('Mov', dst=fo, src=1)
+    _has_trait(fb, b, cx, fo, 'Harkonnen_Oppressing', nofeyd)  # one village already oppressed: nothing new
+    pr = fb.reg(cx.t('f64'))
+    _fac_prod(fb, b, cx, 1, INF_RES, pr)
+    fb.op('Mul', dst=pr, a=pr, b=_ratio(fb, b, OPP_FEYD_INF))
+    fb.op('Add', dst=bonus, a=bonus, b=pr)
+    _fac_prod(fb, b, cx, 1, AGENT_RES, pr)
+    fb.op('Mul', dst=pr, a=pr, b=_ratio(fb, b, OPP_FEYD_AGENT))
+    fb.op('Add', dst=bonus, a=bonus, b=pr)
+    fb.label(nofeyd)
+    # Manpower's marginal value mv = 1 - stock / cap (1 when the cap is unknown): wasted at the cap, needed when drained
+    mv = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=mv, src=b.const('f64', 1))
+    rmx = b.call('ent.Faction.getMaxResStock', 1, fb.string('Manpower'))
+    nocap = _uid('opx')
+    fb.op('JNull', reg=rmx, offset=nocap)
+    rmf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rmf, src=rmx)
+    fb.op('JSLte', a=rmf, b=b.const('f64', 0), offset=nocap)
+    fb.op('SDiv', dst=mv, a=b.call('ent.Faction.getResource', 1, b.const('i32', MP_RES)), b=rmf)
+    fb.op('Sub', dst=mv, a=b.const('f64', 1), b=mv)
+    fb.op('JSGte', a=mv, b=b.const('f64', 0), offset=nocap)
+    fb.op('Mov', dst=mv, src=b.const('f64', 0))
+    fb.label(nocap)
+    mvt = fb.reg(cx.t('f64'))  # one Manpower's price now
+    fb.op('Mul', dst=mvt, a=mv, b=b.const('f64', int(OPP_MP_TV)))
+    # the candidate with the highest net (the map holds P - MinimumScore; Office of Order villages oppress for free)
+    best_p = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=best_p, src=b.const('f64', 0))
+    best_n = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=best_n, a=b.const('f64', 0), b=b.const('f64', 1000000000))
+    best = fb.reg(cx.t('ent.Structure'))
+    fb.op('Null', dst=best)
+    n = b.field(0, 'length')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    head, done = _uid('oph'), _uid('opd')
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=n, offset=done)
+    el = b.call('hl.types.ArrayObj.getDyn', 0, k)
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=el, offset=head)
+    v = b.cast(el, 'ent.Structure')
     p = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=p, a=sc, b=b.const('f64', OPP_MIN_SCORE))
+    _map_val(fb, b, cx, res, v, head, dst=p)
+    fb.op('Add', dst=p, a=p, b=b.const('f64', OPP_MIN_SCORE))
+    _has_atb(fb, b, cx, v, OFFICE_ATB, has)
+    fb.op('JTrue', cond=has, offset=head)
+    mpq = fb.reg(cx.t('f64'))  # Manpower this cast costs: the price less Cron's refund for the village's empty slots
+    fb.op('Mov', dst=mpq, src=b.const('f64', int(OPP_MP_COST)))
+    nocr = _uid('opc')
+    fb.op('JFalse', cond=cron, offset=nocr)
+    es = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=es, src=b.call('ent.Structure.getEmptyOutpostSlots', v))
+    fb.op('Mul', dst=es, a=es, b=b.const('f64', int(OPP_CRON_SLOT)))
+    fb.op('Sub', dst=mpq, a=mpq, b=es)
+    fb.label(nocr)
+    nt = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=nt, a=mpq, b=mvt)
+    fb.op('Sub', dst=nt, a=bonus, b=nt)
+    pn = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=pn, a=p, b=_ratio(fb, b, OPP_NET))
+    fb.op('Add', dst=nt, a=nt, b=pn)
+    fb.op('JSLte', a=nt, b=best_n, offset=head)
+    fb.op('Mov', dst=best_n, src=nt)
+    fb.op('Mov', dst=best_p, src=p)
+    fb.op('Mov', dst=best, src=v)
+    fb.op('JAlways', offset=head)
+    fb.label(done)
+    net = best_n
     pay = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=pay, src=b.const('i32', 0))
-    fb.op('JSLt', a=p, b=_ratio(fb, b, OPP_MIN_P), offset='log')
-    ha = cx.fn('ent.Object.hasAttribute')
-    hat = [a.value for a in cx.code.types[ha.type.value].definition.args]
-    ho, hr, hf = fb.reg(hat[0]), fb.reg(hat[2]), fb.reg(hat[3])
-    fb.op('Mov', dst=ho, src=s)
-    fb.op('Null', dst=hr)
-    fb.op('Null', dst=hf)
-    office = fb.reg(cx.t('bool'))
-    fb.op('Call4', dst=office, fun=ha.findex.value, arg0=ho, arg1=b.const('i32', OFFICE_ATB), arg2=hr, arg3=hf)
-    fb.op('JTrue', cond=office, offset='log')
+    nopay = _uid('opn')
+    fb.op('JNull', reg=best, offset=nopay)
+    fb.op('JSLte', a=net, b=b.const('f64', 0), offset=nopay)
     fb.op('Mov', dst=pay, src=b.const('i32', 1))
-    fb.label('log')
-    _log_ev(fb, b, cx, helpers, 'opick', [('f', fb.get(ow, 'kind')), ('s', se), ('p', p), ('pay', pay)])
+    fb.label(nopay)
+    # log, then drop every village but the paying best from the map
+    nolog = _uid('opl')
+    fb.op('JNull', reg=best, offset=nolog)
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=se, src=best)
+    _log_ev(fb, b, cx, helpers, 'opick', [('f', fb.get(1, 'kind')), ('s', se), ('p', best_p), ('pay', pay), ('bn', bonus), ('mv%', mv)])
+    fb.label(nolog)
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    head2 = _uid('opr')
+    b.loop_head(head2)
+    fb.op('JSGte', a=k, b=n, offset='rest')
+    el2 = b.call('hl.types.ArrayObj.getDyn', 0, k)
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=el2, offset=head2)
+    v2 = b.cast(el2, 'ent.Structure')
+    stay = _uid('ops')
+    fb.op('JEq', a=pay, b=b.const('i32', 0), offset=stay)  # nothing pays: every village goes
+    fb.op('JEq', a=v2, b=best, offset=head2)
+    fb.label(stay)
+    b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(v2))
+    fb.op('JAlways', offset=head2)
+    fb.label('rest')
     fb.op('JNotEq', a=pay, b=b.const('i32', 0), offset='end')
-    fb.op('Null', dst=s)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'oppnone'), fb.dyn(1),
+           fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.label('end')
     fb.end_try(guard)
-    fb.op('Ret', ret=s)
+    fb.op('Ret', ret=res)
     w2 = fb.build()
-    pk_site.df['fun'].value = w2
+    gate_site(cx, sc_site, w2, new_ids, 1, ())  # rules/vgate.py
     new_ids.add(w2)
 
     # 3. cast result

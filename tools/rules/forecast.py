@@ -36,7 +36,7 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     zero = b.const('f64', 0)
-    for mn in ('fco', 'fct', 'fct_raw'):
+    for mn in ('fco', 'fco_t', 'fct', 'fct_raw'):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mn), fb.dyn(0), fb.dyn(zero))
     fb.op('JNull', reg=1, offset='end')
     ours, theirs, q, r, d = (fb.reg(cx.t('f64')) for _ in range(5))
@@ -106,6 +106,10 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.label('milo')
     fb.op('Add', dst=ours, a=ours, b=q)
     fb.label('nomil')
+    # committed vs timely: `ours` counts the given units in full (committed), `ours_t` (map `fco_t`) only the armies
+    # that reach the place within T, like the units-less call (a Liberate's late armies joined a fight already lost)
+    ours_t = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ours_t, src=ours)
     # our armies that arrive in time: the given units, else all ours
     j = fb.reg(cx.t('i32'))
     ok = fb.reg(cx.t('bool'))
@@ -128,6 +132,8 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     # `weak` 2 s after launch, match 2026-10-23 21:3x)
     a2 = _army_loop(fb, b, arr, b.field(arr, 'length'), j, 'g', 'adone')
     fb.op('Mov', dst=ae, src=a2)
+    fb.op('Call3', dst=d, fun=eta, arg0=0, arg1=ae, arg2=1)
+    fb.op('JSGt', a=d, b=2, offset='late')  # committed, not timely
     fb.op('JAlways', offset='add')
     fb.label('tm')
     fb.op('Call3', dst=d, fun=eta, arg0=0, arg1=ae, arg2=1)
@@ -135,6 +141,12 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.label('add')
     aa = b.cast(fb.dyn(ae), 'ent.Army')
     fb.op('Call1', dst=q, fun=pw, arg0=aa)
+    fb.op('Add', dst=ours, a=ours, b=q)
+    fb.op('Add', dst=ours_t, a=ours_t, b=q)
+    fb.op('JAlways', offset='next')
+    fb.label('late')
+    aa2 = b.cast(fb.dyn(ae), 'ent.Army')
+    fb.op('Call1', dst=q, fun=pw, arg0=aa2)
     fb.op('Add', dst=ours, a=ours, b=q)
     fb.label('next')
     fb.op('JNotNull', reg=4, offset='g')
@@ -186,8 +198,10 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('JNull', reg=z, offset='noterr')
     fb.op('Call2', dst=q, fun=terrain, arg0=0, arg1=z)
     fb.op('Mul', dst=ours, a=ours, b=q)
+    fb.op('Mul', dst=ours_t, a=ours_t, b=q)
     fb.label('noterr')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fco'), fb.dyn(0), fb.dyn(ours))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fco_t'), fb.dyn(0), fb.dyn(ours_t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fct'), fb.dyn(0), fb.dyn(theirs))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fct_raw'), fb.dyn(0), fb.dyn(raw_theirs))
     fb.op('JSLte', a=theirs, b=zero, offset='end')

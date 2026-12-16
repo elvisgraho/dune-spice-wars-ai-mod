@@ -24,7 +24,6 @@ class EventDetector:
     def __init__(self, faction, limits, goal_target):
         """goal_target: callable -> the active capture goal's village id, or None."""
         self.f, self.lim, self.goal_target = faction, limits, goal_target
-        self.owner = {}                 # village id -> owner, from the faction's own rows
         self.post, self.cand, self.cand_g = None, None, 0.0
         self.mil = set()                # open Military order ids
         self.idle_since, self.idle_fired = None, False
@@ -36,7 +35,8 @@ class EventDetector:
         self.eta, self.leader = {}, None
         self.last_hb = 0.0
 
-    def observe(self, row):
+    def observe(self, row, villages=()):
+        """villages: what Ownership.observe returned for this row."""
         g, kind, f = row.get('g'), row.get('e'), row.get('f')
         if not isinstance(g, (int, float)):
             return []
@@ -51,23 +51,17 @@ class EventDetector:
             handler = getattr(self, f'_on_{kind}', None)
             if handler:
                 out += handler(row, g) or []
-            out += self._villages(row, g)
+            out += self._villages(villages, g)
         if g - self.last_hb >= self.lim.heartbeat:
             self.last_hb = g
             out.append(Event('heartbeat', '', P2, g))
         return out
 
-    def _villages(self, r, g):
-        """Owner changes seen in the faction's own rows: a village it held is gone (P1), the goal's target went to
-        another faction (P1: an enemy-owned village is still a legal Annex target)."""
+    def _villages(self, seen, g):
+        """Owner changes (from the shared Ownership, one entry per village a row names): a village it held is gone
+        (P1), the goal's target went to another faction (P1: an enemy-owned village is still a legal Annex target)."""
         out, goal = [], self.goal_target()
-        for key in ('tgt', 'mission', 's'):
-            ent = r.get(key)
-            vid = _vid(ent)
-            if vid is None or ent.get('k') != 'Village':
-                continue
-            known, prev, now = vid in self.owner, self.owner.get(vid), ent.get('o')
-            self.owner[vid] = now
+        for vid, known, prev, now in seen:
             if known and prev != self.f and now == self.f:
                 out.append(Event('taken', str(vid), P1, g))
             if prev == self.f and now != self.f:

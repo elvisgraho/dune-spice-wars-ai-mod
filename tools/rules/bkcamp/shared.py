@@ -21,6 +21,7 @@ BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
 BC_AT_RING = 120      # an army this close to the strike point is ready to strike
 BC_FOOT_NEAR = 350   # our staging structure this close to the base is the strike point (a foothold: our land)
 BC_FF_GO_T = 180     # ... and the siege, once out (they hold BC_FF_K x H there), stays out this many s
+BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
 BC_PRIO = 4          # the assault's order priority (vanilla's Raze)
 
 
@@ -69,6 +70,55 @@ def _refill_gate(fb, b, cx, a, refill, ok, q=None):
     fb.op('SDiv', dst=q, a=b.call('ent.Army.get_supply', a), b=b.call('ent.Army.get_maxSupply', a))
     fb.op('JSLt', a=q, b=_ratio(fb, b, BC_DEP_SUP), offset=refill)
     fb.label(ok)
+
+
+def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=None):
+    """The one eligibility of the base-kill strike, for the commit (go.py counts the ready attackers) and the dispatch
+    (go.py's march to the ring point, raze.py's waves): the same army ids, the same checks. Jump to `skip` with the reason
+    in String register `why` when the army (any order holds it: busy; dying; refilling when `refill`; waiting out a strike
+    or a worm: hold / worm, to `worm` when given; a claim above the raze's P_RAZE: claim) is not available; fall through
+    when it is. A non-mutating test: the claims themselves stay with `_claim_member`."""
+    u = _uid('rg')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.field(orders, 'length'))
+    b.loop_head(u + 'o')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset=u + 'od')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, k), 'logic.ai.AIOrder', u + 'o')
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset=u + 'o')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(army)), offset=u + 'o')
+    fb.op('Mov', dst=why, src=fb.string('busy'))  # in a strike, a Resupply after a flee, a heal trip: not ours to send
+    fb.op('JAlways', offset=skip)
+    fb.label(u + 'od')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, LIFE_CRIT), offset=u + 'dy')
+    if refill:
+        _refill_gate(fb, b, cx, army, u + 'rf', u + 'rk')
+    e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=e, src=army)
+    r = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=r, fun=helpers['striking'], arg0=e)
+    fb.op('JTrue', cond=r, offset=u + 'ho')
+    fb.op('Call1', dst=r, fun=helpers['wormonly'], arg0=e)
+    fb.op('JTrue', cond=r, offset=u + 'wm')
+    _claimed(fb, b, cx, army, _ratio(fb, b, P_RAZE), t, u + 'cl', u + 'ok')
+    for lab, name in ((u + 'dy', 'dying'), (u + 'rf', 'refill'), (u + 'ho', 'hold'), (u + 'wm', 'worm'), (u + 'cl', 'claim')):
+        if lab == u + 'rf' and not refill:
+            continue
+        fb.label(lab)
+        fb.op('Mov', dst=why, src=fb.string(name))
+        fb.op('JAlways', offset=worm if (name == 'worm' and worm) else skip)
+    fb.label(u + 'ok')
+
+
+def _log_skip(fb, b, cx, helpers, fac, be, army, why, done):
+    """`bcamp` act skip: this army is not sent / counted, and why (one row per army and 20 s; `done` when throttled)."""
+    _throttle(fb, b, cx, 'bcskp', army, BC_SKIP_T, done)
+    e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=e, src=army)
+    d = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', e, be))
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'skip'), ('tgt', be), ('a', e), ('why', why), ('d', d)])
 
 
 __all__ = [n for n in dir() if not n.startswith('__')]  # the underscore helpers too (like rules.common)

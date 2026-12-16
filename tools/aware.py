@@ -97,8 +97,7 @@ class B:
         self.fb.op('DynSet', obj=d, field=self.cx.s(key), src=self.fb.dyn(reg))
 
     def loop_head(self, name):
-        self.fb.label(name)
-        self.fb.op('Label')  # HL requires a Label op at backward-jump targets
+        self.fb.label(name)  # label() emits the Label op HL needs at a backward-jump target
 
     def name_of(self, ent):
         """Dyn: placeName, else kind (null-safe)."""

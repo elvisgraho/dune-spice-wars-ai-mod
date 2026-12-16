@@ -106,7 +106,7 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_forecast_runs(self):
         fac = Obj()
-        p = self.p.setup('build_forecast', theirs=1000000, ours=700000, jh=350000, zero=0)
+        p = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0)
         p.regs.update({0: fac, 1: Obj(zone=None)})
         self.reaches(p, 'nojoint', {'end'})
 
@@ -121,8 +121,8 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 'cap_check', {'cap_done', 'cap_other'})
 
     def test_go_approach_runs(self):
-        for label, loop, actor in (('gc_ok', 'gcl', 'gca'), ('gz_ok', 'gz', 'z')):
-            p = self.p.setup('_emit_go', t=100, bcmc={}, **{actor: Obj(claim_ok=False)})
+        for label, loop, actor in (('gc_ok', 'gcl', 'gca'), ('gz_el', 'gz', 'z')):
+            p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
             self.reaches(p, label, {loop})
 
     def test_claim_runs(self):
@@ -225,7 +225,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for result, recorded in (('Success', True), ('UnitIsBusy', False), (None, False)):
             with self.subTest(result=result):
                 a, order, fled, pending = Obj(), Obj(), {}, {}
-                p = self.p.setup('build_worm_flee', mv=a, resume=order, wfled=fled, pending=pending, t=100)
+                p = self.p.setup('build_worm_flee', mv=a, resume=order, wfled=fled, pending=pending, t=100, ax=0.0, ay=0.0, pl=0.0, o=None, wepi={})
                 p.maps[p.map_ids['ourmv']] = {}
                 fb, res = p.fb, p.frame['res']
                 names = [c.name.resolve(p.code) for c in p.code.types[fb.regs[res]].definition.constructs]

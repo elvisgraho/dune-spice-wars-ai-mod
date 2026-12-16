@@ -136,6 +136,7 @@ def _install(cx, helpers, new_ids):
     hsafe = build_threat(cx, pw, discount=False)
     threat_now = build_threat(cx, pw, FLEE_ETA, discount=False)
     unsafe = build_unsafe(cx, hsafe, own, pw, terrain)
+    helpers['unsafe'] = unsafe  # _nearest_home (rotation, built in build_retreat; rsguard, leash) rates structures with it
     land = build_land(cx)
     supok = build_supok(cx)
     short = build_short(cx, land, supok)

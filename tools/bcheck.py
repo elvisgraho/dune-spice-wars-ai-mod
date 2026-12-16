@@ -47,6 +47,24 @@ JUMPS = {'JTrue', 'JFalse', 'JNull', 'JNotNull', 'JSLt', 'JSGte', 'JSGt', 'JSLte
          'JNotGte', 'JEq', 'JNotEq', 'JAlways'}
 
 
+def backward_non_label(f):
+    """[(jump op index, target index, target op name)] for backward jumps (target = i + 1 + offset <= i) that land
+    on anything but a Label: HL needs a Label at every backward-jump target (the original boot has no exception)."""
+    out = []
+    for i, op in enumerate(f.ops):
+        if op.op in JUMPS:
+            offs = [op.df['offset'].value]
+        elif op.op == 'Switch':
+            offs = [v.value for v in op.df['offsets'].value]
+        else:
+            continue
+        for off in offs:
+            t = i + 1 + off
+            if t <= i and f.ops[t].op != 'Label':
+                out.append((i, t, f.ops[t].op))
+    return out
+
+
 def _flow(f, nargs, T, cls):
     """Definite-assignment check of one function: [(op index, op name, reg, kind)] for reads of registers that
     some path reaches unwritten."""
@@ -339,6 +357,8 @@ def lint(code, n0, n1, built):
                             issues.append(f'f@{f.findex.value} op{j} {q.op} leaves trap@{i}')
             if msg:
                 issues.append(f'f@{f.findex.value} op{i} {o} {msg}')
+        for i, t, name in backward_non_label(f):
+            issues.append(f'f@{f.findex.value} op{i} backward jump lands on {name} at op{t}, not a Label')
         nargs = len(T[f.type.value].definition.args)
         src, labels, srcs = built.get(f.findex.value, ('?', {}, []))
         if frame_bytes(f) > FRAME_BUDGET:

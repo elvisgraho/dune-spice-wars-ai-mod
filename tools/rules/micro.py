@@ -9,6 +9,7 @@ to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not eve
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
+from rules.rotate import held as rot_held
 from rules.worm import worm_dest_open, worm_free_log
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
@@ -36,7 +37,7 @@ def fix_micro_inputs(cx, helpers, new_ids):
     _attack_resend(cx, helpers, new_ids, sites[0])  # AIUnits.hx:1081 Attack
     _flee_move(cx, helpers, new_ids, sites[2])  # AIUnits.hx:1114 Flee
     for i, s_ in enumerate(sites):  # all three (Reposition included), around what they call now
-        _our_hold(cx, helpers, new_ids, s_, strike_hold=i == 1)
+        _our_hold(cx, helpers, new_ids, s_, strike_hold=i == 1, name=('attack', 'reposition', 'flee')[i])
     return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3}
 
 
@@ -297,7 +298,7 @@ def _attack_resend(cx, helpers, new_ids, site):
     gate_site(cx, site, w, new_ids, 0, ('@owner',))  # rules/vgate.py
 
 
-def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
+def _our_hold(cx, helpers, new_ids, site, strike_hold=False, name=''):
     """our-hold: one of our rules moved this army (commands._move_to stamps map `ourmv` army -> time) within OUR_HOLD_T s:
     the micro command at this site is skipped (worm flee, spos, dstep, leash, rsguard and
     the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). With
@@ -308,7 +309,10 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
     strike_hold (the Reposition site): also while the army's strike is fresh (map `strk` refreshed within
     2 x STRIKE_T, as aimod_striking; rules/strike.py): strike's ArmyFight and this Move alternated every ~0.5 s; and
     while the base-kill campaign owns the army (common._campaign_owned: a ring / raze army is not repositioned by
-    vanilla micro until its go ends)."""
+    vanilla micro until its go ends).
+    Every site: also while the base-kill rotation owns the army (rotate.held: phase under 2, under ROT_CAP s): no
+    ArmyFight / ArmySiege / Move from micro until the rotation releases it. Logs `rot` act `hold` (k = the site) per
+    army per 10 s. A worm flee is not a micro command (worm.py sends its own Move) and is not held by this."""
     da = cx.fn('ent.Entity.doAction')
     orig = site.df['fun'].value
     ft = cx.code.types[da.type.value].definition
@@ -329,6 +333,14 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
     fb.op('JFalse', cond=wh, offset='wnd')
     worm_dest_open(fb, b, cx, 2, 'held')
     fb.label('wnd')
+    ro = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ro, value=False)
+    rot_held(fb, b, cx, 0, ro, 'ro_no')
+    _throttle(fb, b, cx, 'rothold', 0, 10, 'held')
+    _log_ev(fb, b, cx, helpers, 'rot', [('f', fb.get(b.call('ent.Entity.get_owner', 0), 'kind')), ('act', 'hold'),
+                                        ('a', 0), ('k', name)])
+    fb.op('JAlways', offset='held')
+    fb.label('ro_no')
     if strike_hold:
         sk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(0))
         fb.op('JNull', reg=sk, offset='sh_no')

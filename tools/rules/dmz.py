@@ -347,6 +347,16 @@ def build_dmz(cx, helpers, fpow, defend):
     fb.label('bq')
     fb.op('Mul', dst=q, a=q, b=ep)
     fb.op('JSLt', a=mp, b=q, offset='f')
+    # only when the engine would accept it (checkDeclareWar = the declareWar predicate without the cost: peace
+    # grace, tribute, resources, units in E's land, shuttle): a refused ask is skipped, no cooldown spent, retried
+    # next tick until it can succeed
+    dmc = b.field(state, 'diplomacy')
+    fb.op('JNull', reg=dmc, offset='f')
+    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dmc, fac, e)
+    cki = fb.reg(cx.t('i32'))
+    fb.op('JNull', reg=ck, offset='f')
+    fb.op('EnumIndex', dst=cki, value=ck)
+    fb.op('JNotEq', a=cki, b=b.const('i32', 1), offset='f')
     cv = b.call('haxe.ds.ObjectMap.get', cool, fb.dyn(e))
     fb.op('JNull', reg=cv, offset='go')
     fb.op('SafeCast', dst=q, src=cv)
@@ -478,6 +488,16 @@ def build_pguard(cx, helpers, fpow, defend, pw):
     fb.op('Mul', dst=q, a=el, b=_ratio(fb, b, PG_LOCAL))
     fb.op('JSLt', a=ml, b=q, offset='v')
     _bk_partner(fb, b, cx, fac, e, 'v')  # never against a base-kill partner
+    # only when the engine would accept it (checkDeclareWar = the declareWar predicate without the cost: peace
+    # grace, tribute, resources, units in E's land, shuttle): a refused ask is skipped, no cooldown spent, retried
+    # next tick until it can succeed
+    dmc = b.field(state, 'diplomacy')
+    fb.op('JNull', reg=dmc, offset='v')
+    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dmc, fac, e)
+    cki = fb.reg(cx.t('i32'))
+    fb.op('JNull', reg=ck, offset='v')
+    fb.op('EnumIndex', dst=cki, value=ck)
+    fb.op('JNotEq', a=cki, b=b.const('i32', 1), offset='v')
     # one try per pair per DMZ_COOL
     cv = b.call('haxe.ds.ObjectMap.get', cool, fb.dyn(e))
     fb.op('JNull', reg=cv, offset='go')

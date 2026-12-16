@@ -232,10 +232,16 @@ score alone is insufficient evidence to block a launch.
 ### Victory planner
 
 `bkill.py` estimates Hegemony, CHOAM and Governor ETAs and selects a leader and coalition level.
-`victory.py` (`emit_vplan`) runs in that pass. Only **intervene** can raise the level to assault.
-**Lead, accelerate, disrupt and deny** currently describe recommendations. A rejected kill
-estimate does not lower a level already selected by `bkill.py`. Read `vplan` alongside `bkill`
-and actual commitments. The log interval differs from the decision interval.
+`victory.py` (`emit_vplan`, in the same pass) owns the kill deadline and level 2. **Intervene**
+(the kill fits before the leader's win) sets assault, why `intervene`. **Disrupt and deny** leave
+level 1 (check: war on the leader, its villages are the targets) and never assault. **Lead and
+accelerate** keep the race level. Kill time needed: fresh `VP_KILL_D` x `VP_SAFE`; finish a damaged
+base `VP_KILL_D` x life ratio x `VP_SAFE`; run (our campaign already on that leader) `VP_KILL_D` x
+life ratio x `VP_KEEP`, lower than the start edge so ETA jitter does not drop and relaunch it.
+`vplan` is logged after the level is applied, so its `lvl`/`why` match; `kd`, `hp%`, `mode` show
+the days needed and the case. bkill's stage-2 war goes through `DiplomacyManager.checkDeclareWar`
+first (as dmz/pguard do). Read `vplan` alongside `bkill` and actual commitments. The log interval
+differs from the decision interval.
 
 Compare the next credible scoring event, including tax and captures, against the time until a
 counter takes effect. The fixed `VP_KILL_D` extrapolates one strong damage window. Include
@@ -259,10 +265,19 @@ supporter Raze orders, field-target selection and turret-village latch have been
   comparisons use Da. The late parity check uses full D. Check urgency, kit availability,
   the commitment period and timed exits before attributing a transition to a ratio.
 - `muster.py` stages on friendly land and can seek a foothold. In `go.py` the ring can commit
-  against D, against the strongest fresh M, or against both Da and a share of M. The timeout
-  also commits. Inspect `kring`, `gather`, `kstrike` reason, ring strength and participating
-  members. A timeout can precede sufficient arrivals. Trace routes and missing partners before
-  relaxing the bar.
+  against D, against the strongest fresh M, or against both Da and a share of M. The ring
+  counts only ready attackers: armies on the ring point that pass `shared._ready_gate` (no
+  order, alive, refilled, not on a strike or worm hold, no claim above P_RAZE). That one gate
+  also decides the march to the point and the wave's dispatch in `raze.py`, so the power the
+  commit reads is the power that is sent. Support near the base (fighting armies, `sup`) and
+  armies still arriving (`arr`) are logged apart. The timeout (`BC_KS_GATHER_MAX`) commits
+  only a ring of at least `BC_KS_TO_K` x the Da bar; from `BC_KS_DECIDE_T` s on, a ring plus
+  arriving power under that floor logs `kabort`, sets `bcsgu` and the phase regroups at
+  once (reinforce at the muster, restage in a new go). Each army the gate or the claim
+  refuses logs `bcamp skip` (why busy / dying / refill / hold / worm / claim / starved /
+  route); each wave logs `wave` (base life `hp%`, `since` the previous wave, `nw` surviving
+  wave armies); `direct` carries `age`, the time since the wave left. Inspect `kring`,
+  `gather`, `kstrike` reason, ring strength and participating members before relaxing the bar.
 - `raze.py` sends waves at the base. Check `direct`, `in80`, `bcp`, operation timing and
   reinforcements. The wave retreat hold and rotation can change which armies stay exposed.
   In `phase._emit_trade`, `kitend.lost` measures the fall from peak wave presence in the

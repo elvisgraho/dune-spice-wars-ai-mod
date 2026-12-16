@@ -2,7 +2,7 @@
 Landsraad resolutions, revolts) and it must not panic over it).
 
 - `econ-score` (score wrapper on the scoring closure's getBuildingStructureScore chain, between wonder-steer and
-  spice-first): a pair whose build stalled at that village (`bstall` below) scores NaN until its ban ends; a producer
+  spice-first): a pair whose build stalled at that village (`bstall` below) scores NaN until its ban ends (full village: until its capacity changes); a producer
   of a valued resource (value_table: flat / per-wind production from the data in effect) scores + ECON_K x (output x
   quirk factor x value - upkeep x value), value from RES_VALUE (a resource in
   surplus is worth ~0, a short one ~2 x its base; RES_SOFT: Water's need above a net 18 / day counts x 0.3);
@@ -16,12 +16,19 @@ Landsraad resolutions, revolts) and it must not panic over it).
   weakwater while net water < 25. Logs `wrank` (s, k, w wind, best, mb, wat net, sc vanilla, b bonus, new) once per
   village per 60 s.
 - `bres` / `bstall`: the checkAddUpgrade call in BuildingManager.checkBuildings (the picked pair) -> wrapper: per
-  village (Upgrades) the picked k and since when it has been refused (maps `bstk` / `bsts`; Success clears them); the
-  same k refused for BSTALL_T s (BSTALL_RES_T while only resources are missing: saving is fine for a while) is banned
-  there for BSTALL_BAN s (maps `bstb` until, `bstbk` k): vanilla re-picked one pair every ~30 s for 30-60 min while
-  nothing else went up there (Atreides' Listening Post at Al-mur 52x 24:02-61:54, Fremen's Plascrete Factory at
-  Tuo-Al'nit 50x, match 2026-10-23 18:17). Logs `bres` (s, k, r result name index) per village per 60 s, `bstall`
-  (s, k, r, for s).
+  village (Upgrades) the picked k and since when it has been refused (maps `bstk` / `bsts`; Success clears them).
+  Full village (VillageUpgradesLimitReached: the village's buildings incl. pending >= its district slot count, k not
+  built yet; vanilla then demolishes the lowest-scored building if it scores below the pick, else nothing happens):
+  the same k refused twice at the same capacity state (`_village_sig`: buildings + slots; map `bstg`) is banned there
+  (`econ-score` NaN, why `full`; maps `bstc` state, `bstck` k) until that state changes: a slot from development /
+  upgrade, a finished or demolished building. No timer: the pick moves on to the next feasible pair at once and the
+  pair returns the moment capacity changes (a refusal that started the replace path changes the state itself). Any
+  other refusal (resources, combat, ...): the same k refused for BSTALL_T s (BSTALL_RES_T while only resources are
+  missing: saving is fine for a while) is banned there for BSTALL_BAN s (maps `bstb` until, `bstbk` k). Vanilla
+  re-picked one pair every ~30 s for 30-60 min while nothing else went up there (Atreides' Listening Post at Al-mur
+  52x 24:02-61:54, Fremen's Plascrete Factory at Tuo-Al'nit 50x, match 2026-10-23 18:17; later logs: 270 of 305
+  stalls were full villages, 91 village / building pairs, Research Hub at Rab-mur 16x). Logs `bres` (s, k, r result
+  name index) per village per 60 s, `bstall` (s, k, r, for s since the first refusal).
 - `demo-gate`: the compareGoals call in BuildingManager.regularUpdate (vanilla demolishes the first aiRelatedBuildings
   building of a resource at a random village every 15 s while its net rate AND stock are above goal (= 2)) ->
   wrapper: 2 only once that has held for DEMO_HOLD s (maps `dsur` ResourceManager -> StringMap res -> since; one
@@ -49,7 +56,7 @@ from rules.vgate import gate_site
 from rules.build import _nan_f, _write_names
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
-BSTALL_T = 120      # s: the same picked building refused at a village this long is banned there ...
+BSTALL_T = 120      # s: the same picked building refused at a village this long (not a full village) is banned there ...
 BSTALL_RES_T = 300  # ... this long while only resources are missing (saving for it)
 BSTALL_BAN = 300    # s: ban length
 DEMO_HOLD = 300     # s: vanilla's surplus demolition only after the surplus held this long, then one per this
@@ -125,6 +132,34 @@ def _can_add(fb, b, cx, up, ks, extra=()):
     fb.op('Bool', dst=ok, value=False)
     fb.label(u)
     return ok
+
+
+def _village_sig(fb, b, cx, up, dst):
+    """dst (f64) = the village's capacity state: its buildings (built + pending) + 4096 x the sum of its district slot
+    counts (Upgrades.getAllDistrictSlotTypes). Any new slot, finished construction or removed building changes it."""
+    u = _uid('vs')
+    ac = cx.fn('logic.Upgrades.allContainedUpgrades')
+    rt = cx.code.types[ac.type.value].definition.args[1].value
+    nr = fb.reg(rt)
+    fb.op('Null', dst=nr)
+    cnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cnt, src=b.field(b.call('logic.Upgrades.allContainedUpgrades', up, nr), 'length'))
+    slots = b.call('logic.Upgrades.getAllDistrictSlotTypes', up)
+    tot, i, n, v = (fb.reg(cx.t('i32')) for _ in range(4))
+    fb.op('Mov', dst=tot, src=b.const('i32', 0))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    fb.op('JNull', reg=slots, offset=u + 'd')
+    fb.op('Mov', dst=n, src=b.field(slots, 'length'))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=i, b=n, offset=u + 'd')
+    fb.op('SafeCast', dst=v, src=b.call('hl.types.ArrayBytes_Int.getDyn', slots, i))
+    fb.op('Add', dst=tot, a=tot, b=v)
+    fb.op('Incr', dst=i)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
+    fb.op('Mul', dst=tot, a=tot, b=b.const('i32', 4096))
+    fb.op('Add', dst=tot, a=tot, b=cnt)
+    fb.op('ToSFloat', dst=dst, src=tot)
 
 
 def _wind(fb, b, cx, z, dst):
@@ -338,6 +373,21 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('stall'))
     fb.op('JAlways', offset='nan')
     fb.label('noban')
+    # a pair refused for a full village, while the village's capacity state is the one it was refused at
+    fb.op('JNull', reg=up, offset='nocap')
+    ck = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bstck'), fb.dyn(up))
+    fb.op('JNull', reg=ck, offset='nocap')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, ck), b=b.const('i32', 0), offset='nocap')
+    cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bstc'), fb.dyn(up))
+    fb.op('JNull', reg=cv, offset='nocap')
+    csig, nsig = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=csig, src=cv)
+    _village_sig(fb, b, cx, up, nsig)
+    fb.op('JSLt', a=nsig, b=csig, offset='nocap')
+    fb.op('JSLt', a=csig, b=nsig, offset='nocap')
+    fb.op('Mov', dst=why, src=fb.string('full'))
+    fb.op('JAlways', offset='nan')
+    fb.label('nocap')
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
     vt = value_table()
@@ -551,7 +601,40 @@ def build_bres(cx, helpers, new_ids):
     _throttle(fb, b, cx, 'bres', se, 60, 'blog')
     _log_ev(fb, b, cx, helpers, 'bres', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf)])
     fb.label('blog')
-    # same k as the record: how long refused; else a new record
+    fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='tstall')
+    # a full village: the same k refused twice at the same capacity state (buildings + slots) is banned there until
+    # that state changes (a slot opens, a building finishes or is removed). A refusal that started the replace path
+    # (vanilla demolishes a lower-scored building) changes the state itself, so it is not banned
+    sig, gsig = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _village_sig(fb, b, cx, 0, sig)
+    mg = _global_map(fb, b, cx, 'bstg')
+    ok_ = b.call('haxe.ds.ObjectMap.get', mk, up)
+    fb.op('JNull', reg=ok_, offset='cnew')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, ok_), b=b.const('i32', 0), offset='cnew')
+    gv = b.call('haxe.ds.ObjectMap.get', mg, up)
+    fb.op('JNull', reg=gv, offset='cnew')
+    fb.op('SafeCast', dst=gsig, src=gv)
+    fb.op('JSLt', a=sig, b=gsig, offset='cnew')
+    fb.op('JSLt', a=gsig, b=sig, offset='cnew')
+    sv = b.call('haxe.ds.ObjectMap.get', ms, up)
+    fb.op('JNull', reg=sv, offset='cnew')
+    since, el = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=since, src=sv)
+    fb.op('Sub', dst=el, a=t, b=since)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bstc'), up, fb.dyn(sig))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bstck'), up, fb.dyn(1))
+    b.call('haxe.ds.ObjectMap.remove', mk, up)
+    b.call('haxe.ds.ObjectMap.remove', ms, up)
+    b.call('haxe.ds.ObjectMap.remove', mg, up)
+    _log_ev(fb, b, cx, helpers, 'bstall', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf), ('for', el)])
+    fb.op('JAlways', offset='end')
+    fb.label('cnew')
+    b.call('haxe.ds.ObjectMap.set', mk, up, fb.dyn(1))
+    b.call('haxe.ds.ObjectMap.set', ms, up, fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', mg, up, fb.dyn(sig))
+    fb.op('JAlways', offset='end')
+    fb.label('tstall')
+    # any other refusal: same k as the record: how long refused; else a new record
     ok_ = b.call('haxe.ds.ObjectMap.get', mk, up)
     fb.op('JNull', reg=ok_, offset='new')
     fb.op('JNotEq', a=b.call('String.__compare', 1, ok_), b=b.const('i32', 0), offset='new')
