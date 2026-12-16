@@ -60,8 +60,32 @@ class B:
         return dst
 
     def cast(self, src, t):
+        """SafeCast: throws "Can't cast X to t" when src holds another class; is_a tests first."""
         dst = self.fb.reg(self.cx.t(t))
         self.fb.op('SafeCast', dst=dst, src=src)
+        return dst
+
+    def class_of(self, t):
+        """Dyn register holding class t's object (`ent.Army` -> global `ent.$Army`), for $Std.isOfType."""
+        pkg, _, name = t.rpartition('.')
+        cls_name = f'{pkg}.${name}' if pkg else f'${name}'
+        cls = self.fb.reg(self.cx.t(cls_name))
+        self.fb.op('GetGlobal', dst=cls, **{'global': self.cx.global_of(cls_name)})
+        return self.fb.dyn(cls)
+
+    def is_a(self, src, t):
+        """Bool: src holds an instance of class t (`ent.Army`). $Std.isOfType never throws; a SafeCast on a guessed
+        class did, in three rules, until the trap log showed it (2026-12-16). t may be a class_of register."""
+        return self.call('$Std.isOfType', self.fb.dyn(src), t if isinstance(t, int) else self.class_of(t))
+
+    def as_a(self, src, t, no):
+        """src as class t; null and a jump to label `no` when src is null or holds another class (a cast would throw).
+        The result is null on the jump path, as a cast followed by JNull left it: code past `no` may read it."""
+        dst = self.fb.reg(self.cx.t(t))
+        self.fb.op('Null', dst=dst)
+        self.fb.op('JNull', reg=src, offset=no)
+        self.fb.op('JFalse', cond=self.is_a(src, t), offset=no)
+        self.fb.op('SafeCast', dst=dst, src=self.fb.dyn(src))
         return dst
 
     def to_int(self, f):

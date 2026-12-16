@@ -88,8 +88,7 @@ def _defends(fb, b, cx, fac, a, ds, none):
     b.loop_head(lo)
     fb.op('JSLte', a=k, b=b.const('i32', 0), offset=none)
     fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
-    o = b.cast(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder')
-    fb.op('JNull', reg=o, offset=lo)
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', lo)
     ou = b.field(o, 'units')
     fb.op('JNull', reg=ou, offset=lo)
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(a)), offset=lo)
@@ -121,8 +120,7 @@ def _order_of(fb, b, cx, fac, a, dst, none):
     b.loop_head(lo)
     fb.op('JSLte', a=k, b=b.const('i32', 0), offset=dn)
     fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
-    o = b.cast(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder')
-    fb.op('JNull', reg=o, offset=lo)
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', lo)
     ou = b.field(o, 'units')
     fb.op('JNull', reg=ou, offset=lo)
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(a)), offset=lo)
@@ -728,8 +726,7 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
     b.loop_head(u)
     fb.op('JSLte', a=i, b=b.const('i32', 0), offset=keep_lbl)
     fb.op('Sub', dst=i, a=i, b=b.const('i32', 1))
-    a = b.cast(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army')
-    fb.op('JNull', reg=a, offset=u)
+    a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', u)
     cp = _claimed(fb, b, cx, a, ask, t, u + 'h', u)
     fb.label(u + 'h')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
@@ -1147,8 +1144,7 @@ def _neutral_village(fb, b, cx, s_e, no):
     """Jump to `no` unless s_e is a neutral village (no owner; not a sietch / renegade base, which keep the lost-siege
     memory and SITE_REQ: their garrison spawns harass units mid-strike)."""
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', s_e), offset=no)
-    ss = b.cast(fb.dyn(s_e), 'ent.Structure')
-    fb.op('JNull', reg=ss, offset=no)
+    ss = b.as_a(s_e, 'ent.Structure', no)
     _strong_site(fb, b, ss, no)
 
 
@@ -1184,8 +1180,7 @@ def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
     armies under Mar-iel / Qartnin's batteries at Atreides' Yawan (28:16) and sent 14 more the same way at 43:47."""
     old = _uid('old')
     if fac is not None:
-        ao = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aord'), fb.dyn(s_e)), 'logic.ai.AIOrder')
-        fb.op('JNull', reg=ao, offset=old + 'own')
+        ao = b.as_a(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aord'), fb.dyn(s_e)), 'logic.ai.AIOrder', old + 'own')
         aos = b.field(ao, 'orders')
         fb.op('JNull', reg=aos, offset=old + 'own')
         fb.op('JNotEq', a=b.field(b.field(aos, 'controller'), 'owner'), b=fac, offset=old)

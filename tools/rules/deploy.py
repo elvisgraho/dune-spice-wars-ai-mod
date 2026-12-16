@@ -205,8 +205,7 @@ def build_undeploy(cx, helpers, air):
     b.loop_head('blk')  # backwards: removal keeps the lower indices valid
     fb.op('JSLte', a=j, b=zi, offset='ord')
     fb.op('Sub', dst=j, a=j, b=one)
-    ab = b.cast(b.call('hl.types.ArrayObj.getDyn', blocks, j), 'logic.faction.Ability')
-    fb.op('JNull', reg=ab, offset='blk')
+    ab = b.as_a(b.call('hl.types.ArrayObj.getDyn', blocks, j), 'logic.faction.Ability', 'blk')
     fb.op('Call2', dst=same, fun=eq[0], arg0=b.field(ab, 'src'), arg1=tgt)
     fb.op('JFalse', cond=same, offset='blk')
     b.call('hl.types.ArrayObj.remove', blocks, fb.dyn(ab))

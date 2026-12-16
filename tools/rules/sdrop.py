@@ -153,8 +153,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
 
     def struct_target(order, skip):
         """s / ve / z = the order's structure target and its zone; jump to `skip` when it has none."""
-        fb.op('Mov', dst=s, src=b.cast(b.call('logic.ai.AIOrder.getTarget', order), 'ent.Structure'))
-        fb.op('JNull', reg=s, offset=skip)
+        fb.op('Mov', dst=s, src=b.as_a(b.call('logic.ai.AIOrder.getTarget', order), 'ent.Structure', skip))
         fb.op('Mov', dst=ve, src=s)
         fb.op('Mov', dst=z, src=b.call('ent.Entity.get_zone', ve))
         fb.op('JNull', reg=z, offset=skip)

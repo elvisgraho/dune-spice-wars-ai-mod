@@ -309,8 +309,7 @@ def build_buy_log(cx, helpers, new_ids):
         ri = fb.reg(cx.t('i32'))
         fb.op('EnumIndex', dst=ri, value=r)
         fb.op('JEq', a=ri, b=b.const('i32', 1), offset='end')  # Success
-        fac = b.cast(fb.dyn(fac_of(fb, b)), 'ent.Faction')
-        fb.op('JNull', reg=fac, offset='end')
+        fac = b.as_a(fac_of(fb, b), 'ent.Faction', 'end')
         _throttle(fb, b, cx, 'buyx' + at, fac, BUY_LOG_T, 'end')
         rf = fb.reg(cx.t('f64'))
         fb.op('ToSFloat', dst=rf, src=ri)

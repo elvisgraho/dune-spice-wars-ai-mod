@@ -9,6 +9,9 @@ Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`
   for two values) runs but reads garbage. Known harmless: Bool / Mov between bool and Null<Bool> (far-annex,
   harvester run: in-game fine).
 - traps: a Ret or jump leaving a try_() block without its EndTrap leaves the trap installed (REVERSING "Traps").
+- downcast: a SafeCast of a class value (an `ent.Entity` register, or one Mov'd to Dyn just before) to another class,
+  followed by a JNull on the result. SafeCast throws on another class; the JNull catches only null. Use B.as_a. Three
+  rules threw on every structure target this way until the trap log showed it (2026-12-16).
 - frame: a function whose registers take more than FRAME_BUDGET bytes of stack (frame_bytes). The game quit at the
   first AI frame once the function with 1324 traps reached 209 KB (148 KB ran; TRAP_LOG bisect 2026-12-16).
 - unassigned: a register read on some path before any write (definite assignment over the control-flow graph; a
@@ -132,6 +135,41 @@ def command_sites(code, appended):
                 yield rule, pc, name, route, location
 
 
+def _is_sub(T, t, base):
+    """Class t is base or extends it (an upcast, which can't throw)."""
+    while t is not None and t >= 0:
+        if t == base:
+            return True
+        sup = getattr(T[t].definition, 'super_', None) or getattr(T[t].definition, 'super', None)
+        t = getattr(sup, 'value', None)
+    return False
+
+
+def _unguarded_downcast(code, f, i, R, T):
+    """SafeCast op i casts a class value (a class register, or one Mov'd to Dyn just before) to another class and a
+    JNull on the result follows, with no isOfType test (B.as_a: isOfType, JFalse, Mov, cast) before it: the two class
+    names, else None."""
+    d = {k: v.value for k, v in f.ops[i].df.items()}
+    dst = R[d['dst']]
+    if T[dst].kind.value != 11 or i + 1 >= len(f.ops):
+        return None
+    nxt = f.ops[i + 1]
+    if nxt.op != 'JNull' or nxt.df['reg'].value != d['dst']:
+        return None
+    have = R[d['src']]
+    prev = f.ops[i - 1] if i else None
+    if T[have].kind.value != 11 and prev is not None and prev.op == 'Mov' and prev.df['dst'].value == d['src']:
+        have = R[prev.df['src'].value]  # fb.dyn of a class register
+    if T[have].kind.value != 11 or _is_sub(T, have, dst):
+        return None
+    if any(q.op == 'JFalse' for q in f.ops[max(0, i - 3):i]):
+        return None
+    names = tuple(T[x].definition.name.resolve(code) for x in (have, dst))
+    if names == ('hl.types.ArrayDyn', 'hl.types.ArrayObj'):  # an array unwrap, not a class test
+        return None
+    return names
+
+
 def frame_bytes(f):
     """The stack a function's registers take, 8 bytes each: the JIT gives every register a stack slot."""
     return 8 * len(f.regs)
@@ -206,6 +244,9 @@ def main():
                     msg = ('args', [(j, rc(a), cls(w)) for j, (a, w) in enumerate(zip(args, want)) if rc(a) != cls(w)])
                 elif rc(d['dst']) not in ('void', cls(ft.ret.value)):
                     msg = ('ret', rc(d['dst']), cls(ft.ret.value))
+            elif o == 'SafeCast' and (dc := _unguarded_downcast(code, f, i, R, T)):
+                srcs = FB.BUILT.get(f.findex.value, ('?', {}, []))[2]
+                msg = ('downcast without is_a: use B.as_a', *dc, srcs[i] if i < len(srcs) else '?')
             elif o == 'Ret' and fret != 'void' and rc(d['ret']) != fret:
                 msg = (rc(d['ret']), fret)
             elif o == 'Trap':

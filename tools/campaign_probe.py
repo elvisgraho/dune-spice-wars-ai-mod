@@ -19,6 +19,11 @@ class Obj(dict):
     __ne__ = object.__ne__
 
 
+class ClassRef(str):
+    """A class object read with GetGlobal. $Std.isOfType(obj, it) is obj's `_cls` (default: it, so a fixture that
+    names no class passes as the class the code asks about)."""
+
+
 class Throw(Exception):
     """A handler raises it to throw `value` from the called function: the innermost open Trap catches it."""
 
@@ -189,6 +194,9 @@ class Probe:
             return args[0].get('claim_ok', True)
         if self.built.get(fid, ('',))[0].endswith('build_traplog'):  # a rule trap's handler (common.make_trap_hook)
             return self.logs.append({'e': 'trap', 'src': args[0], 'err': args[2]})
+        if name == '$Std.isOfType':
+            v, cls = args
+            return v is not None and (v.get('_cls', cls) if isinstance(v, dict) else cls) == cls
         if name.endswith('sqrt'):
             return math.sqrt(args[0])
         raise AssertionError(f'unsupported call {name} {args}')
@@ -230,7 +238,11 @@ class Probe:
             elif name == 'Null':
                 r[d['dst']] = None
             elif name == 'GetGlobal':
-                r[d['dst']] = self.maps[d['global']]
+                if d['global'] in self.maps:
+                    r[d['dst']] = self.maps[d['global']]
+                else:  # a class object (B.is_a): its name without the `$`, `ent.Army`
+                    r[d['dst']] = ClassRef(self.code.types[self.fb.regs[d['dst']]].definition.name.resolve(self.code)
+                                           .replace('$', ''))
             elif name == 'SetGlobal':
                 self.maps[d['global']] = r[d['src']]
             elif name == 'Field':

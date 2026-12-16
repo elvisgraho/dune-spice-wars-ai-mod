@@ -7,8 +7,9 @@ build, so maps created by rules built after the chain are swept too), the key sn
 ObjectMap.keys) is walked and a key is removed when it is a dead / removed entity (ent.Entity.isDead: army,
 structure, ...), an AIOrder with no units left (AIOrder.stop empties them; an order whose armies all died too), or
 a Warzone no longer in State.warzones.warzones (the fight ended). Other keys (factions, the State, live entities) stay.
-Each test runs in its own trap (a key of another type fails the cast and is skipped). Logs `sweep` (n removed,
-keys = keys seen, maps, m1 / k1 and m2 / k2 the two largest maps by name and key count)."""
+A key is tested for each class with $Std.isOfType (B.is_a) before its cast: the casts alone threw on every key of
+another class, hundreds of exceptions a pass (trap log, 2026-12-16). Each test still runs in its own trap. Logs
+`sweep` (n removed, keys = keys seen, maps, m1 / k1 and m2 / k2 the two largest maps by name and key count)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
 
@@ -51,6 +52,7 @@ def build_sweep(cx, helpers, names):
     fb.op('Null', dst=t1s)
     fb.op('Null', dst=t2s)
     ko = fb.reg(cx.t('logic.ai.AIOrder'))
+    c_ent, c_ord, c_wz = b.class_of('ent.Entity'), b.class_of('logic.ai.AIOrder'), b.class_of('logic.state.Warzone')
     for name in names:
         u = _uid('sw')
         mp = _global_map(fb, b, cx, name)
@@ -78,6 +80,7 @@ def build_sweep(cx, helpers, names):
         fb.op('JNull', reg=key, offset=u + 'l')
         # a dead / removed entity
         g1 = fb.try_()
+        fb.op('JFalse', cond=b.is_a(key, c_ent), offset=u + 'e')
         fb.op('SafeCast', dst=ke, src=key)
         fb.op('JNull', reg=ke, offset=u + 'e')
         fb.op('JFalse', cond=b.call('ent.Entity.isDead', ke), offset=u + 'e')
@@ -87,6 +90,7 @@ def build_sweep(cx, helpers, names):
         fb.end_try(g1)
         # an order with no units left (stopped, or all its armies dead)
         g2 = fb.try_()
+        fb.op('JFalse', cond=b.is_a(key, c_ord), offset=u + 'o')
         fb.op('SafeCast', dst=ko, src=key)
         fb.op('JNull', reg=ko, offset=u + 'o')
         un = b.field(ko, 'units')
@@ -100,6 +104,7 @@ def build_sweep(cx, helpers, names):
             # a fight that ended (no longer in State.warzones)
             g3 = fb.try_()
             kw = fb.reg(cx.t('logic.state.Warzone'))
+            fb.op('JFalse', cond=b.is_a(key, c_wz), offset=u + 'w')
             fb.op('SafeCast', dst=kw, src=key)
             fb.op('JNull', reg=kw, offset=u + 'w')
             fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', wz_arr, key), offset=u + 'w')

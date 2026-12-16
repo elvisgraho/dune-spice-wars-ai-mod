@@ -89,6 +89,11 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
   wrote it. A field named `e`, `t` or `g` fails the build (the 21:03 `check-worm` exit 2 was pguard's `e` field).
   Live in the 22:00 `wormtest` match: the archive carried the build's schema, and all 60,709 rows were checked
   with 0 invalid. Event loss is not measured.
+- Trap logging is on (2026-12-16). Every rule trap's handler calls `aimod_traplog`, which logs `trap` {src, err}
+  at most every 30 s per rule. The first version crashed the game by growing one function's stack frame to 528 KB.
+  bcheck and `test_frames` now cap frames at 128 KB. The first match with it found three rules throwing on every
+  structure target (`micro`, `sweep`, `opsbrain`): SafeCast throws on another class. 92 casts now go through
+  `B.as_a`, bcheck flags the old idiom, and a 6-minute match had 0 `trap` rows and 0 invalid of 37,370 rows.
 - Focus-fire `focus` events are observed. Their effect on combat, the one-objective wave policy and the turret
   occupation guard remain unverified and need targeted checks. Do not infer success from event presence.
 
@@ -219,10 +224,7 @@ trigger a case before changing it; the historical pass criteria are in the archi
   pickers as one scan (the field picker's double walk merged); the raze loop as classify-then-dispatch; micro.py one
   wrapper per site; `build_retreat` (heal/retreat.py) as stage emitters; strike / route / opsbrain cleanups; then per-go
   records for the campaign state.
-- [ ] Rule failures the trap log shows (first 4-minute `wormtest` match with TRAP_LOG, 2026-12-16): `micro._attack_resend`
-  "Can't cast ent.Structure to ent.Army" (19 rows), `sweep.build_sweep` "Can't cast ent.Army / ent.Structure to
-  logic.ai.AIOrder" (16), `opsbrain.build_ops` "Can't cast logic.ai.AIEntityGroup to ent.Structure" (9). Each aborts
-  its rule's pass silently. Fix each cast, then read `trap` rows after every match.
+- [ ] Read `trap` rows after every match (`grep "e : trap" game.log`): each is a rule pass aborted by an exception. The 01:07 `wormtest` match (6 min, after the as_a fixes) had none.
 - [ ] Activate task-board ranking for raids/sieges after a shadow comparison match
   ([ARCHITECTURE-PLAN.md](docs/ARCHITECTURE-PLAN.md), `BOARD_LIVE = ('raid', 'siege')`). Task values are already built.
 - [ ] Operation reactions and DLC coverage ([docs/OPERATIONS-IMPL.md](docs/OPERATIONS-IMPL.md)); verify remaining

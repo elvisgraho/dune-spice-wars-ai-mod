@@ -429,8 +429,7 @@ def build_worm_flee(cx, helpers):
     # ... nor before Action (user: a capture is never on sand, only a stray army on the way is): the targeted army
     # alone steps onto rock and stays in the order (grp null: nobody else moves). Stopping it cancelled Harkonnen's
     # 10-army Annex of Qalmara in Engage at 06:29 for one worm 30 away
-    stg = b.cast(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Entity')
-    fb.op('JNull', reg=stg, offset='nostg')
+    stg = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Entity', 'nostg')
     fb.op('Mov', dst=tx, src=b.field(stg, 'posx'))
     fb.op('Mov', dst=ty, src=b.field(stg, 'posy'))
     fb.op('Bool', dst=hast, value=True)
@@ -635,8 +634,7 @@ def build_worm_release(cx, helpers):
     if WORM_KEEP_RESUPPLY:  # a kept Resupply resumes too (no siege target: tgt null)
         fb.op('JEq', a=ix, b=b.const('i32', RESUPPLY), offset='rs_ok')
     fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='a')
-    tg = b.cast(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure')
-    fb.op('JNull', reg=tg, offset='a')
+    tg = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', 'a')
     fb.op('Mov', dst=tge, src=tg)
     fb.label('rs_ok')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='a')
@@ -748,9 +746,7 @@ def build_wormheld(cx, rally=True):
     if not rally:
         fb.op('JAlways', offset='norly')
     fb.op('Mov', dst=q, src=b.field(st, 'time'))
-    ra = fb.reg(cx.t('ent.Army'))
-    fb.op('SafeCast', dst=ra, src=fb.dyn(0))
-    fb.op('JNull', reg=ra, offset='norly')
+    ra = b.as_a(0, 'ent.Army', 'norly')
     _rallying(fb, b, cx, ra, q, 'rlyes', 'norly')
     fb.label('rlyes')
     fb.op('Bool', dst=ok, value=True)

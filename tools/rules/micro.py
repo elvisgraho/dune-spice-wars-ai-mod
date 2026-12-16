@@ -51,8 +51,7 @@ def _flee_move(cx, helpers, new_ids, flee):
     skip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=skip, value=False)
     g = fb.try_()
-    army = b.cast(fb.dyn(0), 'ent.Army')
-    fb.op('JNull', reg=army, offset='chk_d')
+    army = b.as_a(0, 'ent.Army', 'chk_d')
     et_t = cx.code.types[args[2]].definition.fields[0].type.value
     tg = fb.reg(et_t)
     fb.op('JNull', reg=2, offset='chk_d')
@@ -137,8 +136,7 @@ def _attack_resend(cx, helpers, new_ids, site):
     opt2 = fb.reg(args[2])  # the options vanilla sends (replaced by the focus retarget below)
     fb.op('Mov', dst=opt2, src=2)
     g = fb.try_()
-    army = b.cast(fb.dyn(0), 'ent.Army')
-    fb.op('JNull', reg=army, offset='chk_d')
+    army = b.as_a(0, 'ent.Army', 'chk_d')
     fb.op('JNull', reg=1, offset='chk_d')
     et_t = cx.code.types[args[2]].definition.fields[0].type.value
     tg = fb.reg(et_t)
@@ -161,7 +159,7 @@ def _attack_resend(cx, helpers, new_ids, site):
     # within FOCUS_R of the attacking army; otherwise micro's pick becomes the focus. Logs `focus` (a, fr, to)
     fb.op('JNull', reg=3, offset='fc_d')
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='fc_d')
-    fb.op('JNull', reg=b.cast(fb.dyn(te), 'ent.Army'), offset='fc_d')  # armies only (not a structure / turret)
+    b.as_a(te, 'ent.Army', 'fc_d')  # armies only (not a structure / turret)
     fcz = b.call('ent.Entity.get_zone', 0)
     fb.op('JNull', reg=fcz, offset='fc_d')
     fcm = _fac_map(fb, b, cx, 'ffoc', 3)
@@ -236,8 +234,7 @@ def _attack_resend(cx, helpers, new_ids, site):
     # between two militia every 1-2 s): another target while the last one we sent is alive, within STICK_R and was
     # first sent less than STICK_MAX s ago -> skip. Logs `astick` (f, a, n) per army per FSKIP_T s
     fb.label('stick')
-    lga = b.cast(lg, 'ent.Army')  # armies only: away from a structure (a turret) to an army is a real switch
-    fb.op('JNull', reg=lga, offset='send')
+    lga = b.as_a(lg, 'ent.Army', 'send')  # armies only: away from a structure (a turret) to an army is a real switch
     lge = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=lge, src=lga)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', lge), offset='send')

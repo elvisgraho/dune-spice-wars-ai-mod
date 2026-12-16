@@ -138,8 +138,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     b.loop_head('rk_cut')
     fb.op('JSLte', a=ci, b=b.const('i32', 0), offset='rk_cutd')
     fb.op('Sub', dst=ci, a=ci, b=b.const('i32', 1))
-    cu = b.cast(b.call('hl.types.ArrayObj.getDyn', cand, ci), 'ent.Entity')
-    fb.op('JNull', reg=cu, offset='rk_cut')
+    cu = b.as_a(b.call('hl.types.ArrayObj.getDyn', cand, ci), 'ent.Entity', 'rk_cut')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', cu, ale), b=b.const('f64', RALLY_R), offset='rk_cut')
     b.call('hl.types.ArrayObj.splice', cand, ci, b.const('i32', 1))
     fb.op('JAlways', offset='rk_cut')
@@ -215,8 +214,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     b.loop_head('rl')  # backwards: removal shifts the tail
     fb.op('JSLte', a=lk, b=b.const('i32', 0), offset='rl_end')
     fb.op('Sub', dst=lk, a=lk, b=b.const('i32', 1))
-    lu = b.cast(b.call('hl.types.ArrayObj.getDyn', lcand, lk), 'ent.Army')
-    fb.op('JNull', reg=lu, offset='rl')
+    lu = b.as_a(b.call('hl.types.ArrayObj.getDyn', lcand, lk), 'ent.Army', 'rl')
     # force-fled by a fight retreat (no order: flee-stamp map `fled`) within RLOCK_FLEE_T, or in a Defense vanilla
     # cancelled in Waiting (orders.py heal-dead map `dwf`) within DWF_T
     lfq = fb.reg(cx.t('f64'))
@@ -281,8 +279,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     b.loop_head('dk')
     fb.op('JSLte', a=kk, b=b.const('i32', 0), offset='dk_end')
     fb.op('Sub', dst=kk, a=kk, b=b.const('i32', 1))
-    ku = b.cast(b.call('hl.types.ArrayObj.getDyn', kcand, kk), 'ent.Army')
-    fb.op('JNull', reg=ku, offset='dk')
+    ku = b.as_a(b.call('hl.types.ArrayObj.getDyn', kcand, kk), 'ent.Army', 'dk')
     # Direct campaign attacks have claims but no Military order. Minor raids must not take those armies either
     # (Altar: a priority-10 rebel defense recalled the capture's 13 armies just after Annex began).
     kh = fb.reg(cx.t('bool'))
@@ -454,8 +451,7 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
     b.loop_head('l')  # backwards: removal shifts the tail
     fb.op('JSLte', a=i, b=zi, offset='end')
     fb.op('Sub', dst=i, a=i, b=one)
-    a = b.cast(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army')
-    fb.op('JNull', reg=a, offset='l')
+    a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'l')
     if tag == 'defense':
         # a rallying army is still a defender: the Defense pick drops it only for a structure next to the rally's
         # danger D (_defense_extras); Atreides' Tuo-tar Defense found 0 candidates while all were held for Tuonah
@@ -516,8 +512,7 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         b.loop_head('kp')
         fb.op('JSLte', a=kk, b=zi, offset='nkeep')
         fb.op('Sub', dst=kk, a=kk, b=one)
-        ko = b.cast(b.call('hl.types.ArrayObj.getDyn', kords, kk), 'logic.ai.AIOrder')
-        fb.op('JNull', reg=ko, offset='kp')
+        ko = b.as_a(b.call('hl.types.ArrayObj.getDyn', kords, kk), 'logic.ai.AIOrder', 'kp')
         kou = b.field(ko, 'units')
         fb.op('JNull', reg=kou, offset='kp')
         fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', kou, fb.dyn(a)), offset='kp')
@@ -615,8 +610,7 @@ def no_regen_heal(cx, helpers, new_ids):
     b.loop_head('l')
     fb.op('JSLte', a=i, b=zi, offset='end')
     fb.op('Sub', dst=i, a=i, b=one)
-    a = b.cast(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army')
-    fb.op('JNull', reg=a, offset='l')
+    a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'l')
     whr = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=whr, fun=helpers['wormheld'], arg0=a)
     fb.op('JFalse', cond=whr, offset='nwh')

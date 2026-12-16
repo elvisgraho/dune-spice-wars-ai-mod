@@ -78,8 +78,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     b.loop_head('ds')  # backwards: stop() removes the order from the list
     fb.op('JSLte', a=dk, b=b.const('i32', 0), offset='ds_done')
     fb.op('Sub', dst=dk, a=dk, b=b.const('i32', 1))
-    do_ = b.cast(b.call('hl.types.ArrayObj.getDyn', dords, dk), 'logic.ai.AIOrder')
-    fb.op('JNull', reg=do_, offset='ds')
+    do_ = b.as_a(b.call('hl.types.ArrayObj.getDyn', dords, dk), 'logic.ai.AIOrder', 'ds')
     dot = b.field(do_, 'type')
     fb.op('EnumIndex', dst=dix, value=dot)
     fb.op('JNotEq', a=dix, b=b.const('i32', DEFENSE), offset='ds')
@@ -335,8 +334,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # now and free the armies. Smugglers committed for Dalsud 67 s before Harkonnen's Liberate ended, from Tuek, and
     # gathered for Qalnin at Aeg-tar until it was lost (match 2026-10-23 19:32). Main bases can't be captured: skipped
     cwhy = fb.reg(cx.t('String'))  # the commit's reason (log)
-    rs = b.cast(fb.dyn(dz), 'ent.Structure')
-    fb.op('JNull', reg=rs, offset='norace')
+    rs = b.as_a(dz, 'ent.Structure', 'norace')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', rs), offset='norace')
     rrem, _rp = _cap_rem(fb, b, cx, rs, t, 'norace', 'norace')  # measured rate only
     # the battle forecast at D within the remaining time (rules/forecast.py: their armies that can be there, their
@@ -410,8 +408,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # village (Fremen held 443-468k vs 340-376k at Grimpo from 14:24 and committed at the 15:04 timeout, 30 s before
     # Smugglers' Liberate ended; user). Never on a D judged hopeless within 30 s (as `here`)
     fb.op('Mov', dst=cwhy, src=fb.string('time'))
-    dzs = b.cast(fb.dyn(dz), 'ent.Structure')
-    fb.op('JNull', reg=dzs, offset='gtime')
+    dzs = b.as_a(dz, 'ent.Structure', 'gtime')
     dsg = b.field(dzs, 'siege')
     fb.op('JNull', reg=dsg, offset='gtime')
     fb.op('JSLte', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', dsg), b=zero, offset='gtime')
@@ -642,8 +639,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     b.loop_head('rol')
     fb.op('JSLte', a=rk, b=zi, offset='rord')
     fb.op('Sub', dst=rk, a=rk, b=b.const('i32', 1))
-    ro = b.cast(b.call('hl.types.ArrayObj.getDyn', dords, rk), 'logic.ai.AIOrder')
-    fb.op('JNull', reg=ro, offset='rol')
+    ro = b.as_a(b.call('hl.types.ArrayObj.getDyn', dords, rk), 'logic.ai.AIOrder', 'rol')
     rou = b.field(ro, 'units')
     fb.op('JNull', reg=rou, offset='rol')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', rou, fb.dyn(a)), offset='rol')

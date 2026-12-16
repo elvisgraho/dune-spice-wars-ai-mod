@@ -123,8 +123,7 @@ def build_peace_gate(cx, helpers, defend, new_ids):
     fb.op('Mov', dst=ph, src=b.field(o, 'phase'))
     fb.op('JSLt', a=ph, b=b.const('i32', ENGAGE), offset='ord')
     fb.op('JSGt', a=ph, b=b.const('i32', ACTION), offset='ord')
-    s = b.cast(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure')
-    fb.op('JNull', reg=s, offset='ord')
+    s = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', 'ord')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', s), b=sender, offset='ord')
     # refuse the way vanilla does
     tm = b.field(fac, 'tradeManager')
