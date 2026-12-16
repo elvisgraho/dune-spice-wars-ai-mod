@@ -6,8 +6,8 @@ Close the game before `testbed on/off`, `install` and `uninstall`.
 
 | Command | What it does |
 |---|---|
-| `testbed on` | Install the test harness: console + hotkeys, AI logging, scenario pack. Re-run after editing `testbed/scenario.json` or `patches/data.json` |
-| `testbed on --scenario raze` | The short base-kill test (`late`: the late-game start); kept by later `match` / builds until the next `testbed on` |
+| `testbed on [scenario]` | Install the test harness: console + hotkeys, AI logging, scenario pack. Re-run after editing `testbed/scenario.json` or `patches/data.json` |
+| `testbed on raze` (same as `--scenario raze`) | A scenario from `testbed/scenarios/` (`fast`: the live-check default; `raze`: base kill; `late`: late-game start); kept by later `match` / builds until the next `testbed on` |
 | `testbed off` | Restore vanilla (same as `uninstall`) |
 | `testbed status` | Show what is installed |
 | `log` | Concise health / findings / outcomes / campaign damage. Archives the full game log and source map to `work/logs/` |
@@ -25,9 +25,11 @@ Close the game before `testbed on/off`, `install` and `uninstall`.
 | `log --around 12:30` | Timeline of every AI decision within ±60 s of game time 12:30 (`--window 30` to narrow, `--faction F` for one faction) |
 | `log <file> --worm-episodes` | Worm-test episodes (scenario `wormtest`): warning, order fate, release, cancels; exit 3 unless each kind is covered |
 | `launch` | Start the game via Steam |
-| `goal set Harkonnen 1304 --priority high` / `goal clear Harkonnen` / `goal play script.json` | Write a goal to `work/goals.json` for the goal hook (`GOALS_READ`); the game logs `gack`, and `gfx` when a capture goal weights an Annex scan or holds Authority (TESTBED "Goal transport") |
-| `check-worm` | `testbed on --scenario wormtest`, a 10-minute match, then the worm-test episode report (TESTBED "Worm-test episodes") |
-| `match [min]` | Unattended match: launch, O, P, Tab, F10, run N real minutes (default 17), close the game (TESTBED "Unattended match") |
+| `goal set Harkonnen 1304 --priority high` / `goal clear Harkonnen` / `goal play script.json` | Write a goal to `work/goals.json` for the goal hook; the game logs `gack`, and `gfx` when a capture goal weights an Annex scan or holds Authority (TESTBED "Goal transport") |
+| `check-worm` | `testbed on wormtest`, a 10-minute match, then the worm-test episode report (TESTBED "Worm-test episodes") |
+| `check-lardah` | `testbed on lardah`, a 10-minute match, then the Lardah capture / worm coverage check |
+| `steer --replay LOG` / `steer --live` | LLM steering sidecar for one faction (TESTBED "Steered match") |
+| `match [min]` | Unattended match: launch, O, P, Tab, F10, run N real minutes (default 17), close the game; `--fg` uses the old foreground-keys path (TESTBED "Unattended match") |
 | `verify` | Check game files match the pinned build (fails after a game update) |
 | `build` / `install` | Build / install the AI mod data pack only (release; testbed must be off) |
 | `uninstall` | Remove everything we installed |

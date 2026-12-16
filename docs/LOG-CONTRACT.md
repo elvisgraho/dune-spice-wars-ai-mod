@@ -4,21 +4,11 @@ The build declares every AIMOD row it can write, and the reader checks every row
 A log mistake now fails the build in seconds. Before, it failed a strict check after a 10-minute match.
 Code: `tools/logschema.py`; test: `tools/test_log_schema.py`.
 
-## Why (evidence, 2026-12-15)
+## Why
 
-- The 20 newest archived logs held 1,169,858 rows, and 617 of them did not parse fully.
-  - 616 were `snap` rows whose arrays the game cut off. All of them are in the 2026-10-25 and 10-26 logs. None
-    appeared after that.
-  - 1 was a `pguard` row whose field `('e', el)` overwrote the event kind `e` (the `check-worm` match at 21:03 exited
-    2 on it).
-- The same collision happened twice before: `spos` and `strike` logged an entity as `e`. Each time the fix was a
-  special case in `aireport.parse_lines`. Nothing stopped the next emitter from doing it again.
-- `build_log` stamps `t` and `g` on every row. A field named `t` or `g` would be overwritten silently, and no parser
-  would notice.
-- The reader checked 16 of the 206 kinds the build emits (`logdata.CONTRACTS`). It never checked the rest.
-- The wire format (`Std.string` of a dynamic object, with unquoted strings) broke 0 rows in the recent logs. A new
-  format would need a parser migration and would leave 188 archives unreadable, with no measured gain. The format
-  stays.
+A field named `e`, `t` or `g` overwrote the row's own keys silently (`build_log` stamps `t` and `g`; `e` is the kind), and
+the reader checked only a few kinds. The wire format (`Std.string` of a dynamic object) stays: changing it would
+leave every archive unreadable for no measured gain.
 
 ## Rules
 

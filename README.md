@@ -5,8 +5,8 @@ AI rules run through the testbed patch. The data pack can also be installed sepa
 Pinned game build: 26892463, game version 2.2.8.33028.
 
 Read [progress.md](progress.md) for current work. Before changing AI behavior, read
-[AI-POLICY.md](docs/AI-POLICY.md) and [ARCHITECTURE-PLAN.md](docs/ARCHITECTURE-PLAN.md).
-Both are binding: use the shared world model, battle forecast and task claims instead of private measures.
+[AI-POLICY.md](docs/AI-POLICY.md). It is binding: use the shared world model, battle forecast (`rules/forecast.py`),
+task claims (`rules/tasks.py`) and value model (`rules/value.py`) instead of private measures.
 
 ## Start and inspect a match
 
@@ -14,7 +14,7 @@ Run from the game directory:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File ai-mod\setup.ps1
-ai-mod\mod.cmd testbed on --scenario raze
+ai-mod\mod.cmd testbed on raze
 ai-mod\mod.cmd match 20
 ai-mod\mod.cmd log
 ```
@@ -26,9 +26,25 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [TESTBED.md](docs/TESTBED.md): scenarios, unattended matches and log/export formats.
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
 - [AI-POLICY.md](docs/AI-POLICY.md): rule behavior, priorities and thresholds.
-- [AI-REDESIGN.md](docs/AI-REDESIGN.md) covers the migration to mission ownership and live goal steering.
-- [strategy/GENERAL.md](docs/strategy/GENERAL.md): expert-play reference;
-  [CANDIDATES.md](docs/strategy/CANDIDATES.md): ideas to evaluate.
+- [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
+- [strategy/GENERAL.md](docs/strategy/GENERAL.md) and the faction files: game knowledge;
+  [DOCTRINE.md](docs/strategy/DOCTRINE.md) and [ARMORY-OPS.md](docs/strategy/ARMORY-OPS.md): unit and gear tables read
+  by `rules/doctrine.py`; [CANDIDATES.md](docs/strategy/CANDIDATES.md): ideas that need log evidence first.
+
+### Where built designs live (their plan docs are deleted; git history has them)
+
+- Forecast, claims, value model, task board (shadow, `BOARD_LIVE = ()`): `rules/forecast.py`, `tasks.py`, `value.py`,
+  `board.py`; policy in AI-POLICY "Task claims".
+- Base-kill threat table, coalition and campaign: `rules/bkill.py`, `rules/bkcamp/`, `rules/bkstate.py`; AI-POLICY
+  "Base-kill campaign". Kit strike and rotation: `bkcamp/`, `rotate.py`. Vanilla's base-attack path and the kill
+  arithmetic: REVERSING.
+- Operations takeover (fog of war `intel.py`, `ops.py`, `opsbrain/`): AI-POLICY "Operations"; facts in REVERSING.
+- Worm flee, escape evaluator, rides: `rules/worm.py`, `rules/ride.py`; AI-POLICY "Worms", "Worm rides".
+- Mission ownership, command funnel (`dstop`), goals transport and weights: `rules/commands.py`, `claim.py`,
+  `rules/goals.py`, `tools/goalfeed.py`; TESTBED "Goal transport".
+- LLM steering sidecar: `tools/steer/` (TESTBED "Steered match"). Fast testing keys `speed`, `noRender3d`: TESTBED.
+  Mixed play with vanilla AIs: `VANILLA_FACTIONS`, `rules/vgate.py`. Mod compatibility: `rules/opsbrain/kinds.py`,
+  `pack_check` in `tools/mod.py`.
 
 ## Change and verify AI behavior
 
@@ -140,5 +156,5 @@ Docs describe the current state. Keep match narratives and completed implementat
   issue. Remove passed checks; after three matches without coverage, trigger the case deliberately or drop the check.
 - Mark unverified behavior explicitly. Update findings in the same session. Keep ruled-out approaches terse so
   later work does not repeat them.
-- [Earlier match notes](docs/archive/progress-log-2026-10.md) are frozen history, not the default reading path.
-  Superseded prose is recoverable from Git; do not create another archive for routine edits.
+- Done items are deleted, not annotated. A plan doc whose design is built is deleted in the same change; one line in
+  the README "Where built designs live" list says where the code is. Git holds the history; no archive files.
