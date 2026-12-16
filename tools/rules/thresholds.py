@@ -871,8 +871,6 @@ PD_OTHER = 60      # s: wake delay after a refusal whose circumstance has no rea
 PD_STATUS = 300    # s: wake delay after IsAlly / tribute refusals (only a status change lifts them: 10 game days)
 PD_SLACK = 1       # s: added to a legal window so the retry lands after it, not on its last second
 PD_LOG = 60        # s: `pdec` act=wait log period per pair
-PD_WAR_COST = 50   # Influence: declareWar's base cost (REVERSING: 50 x attributes; the quote is not read); a war other than the
-#                    base-kill war waits while Influence - this < the council reserve (rules/council.py inf_reserve)
 
 # ---- Landsraad council observation and Governor finish estimate (rules/council.py; REVERSING "Landsraad council")
 CN_RES_STANDING = 8   # resource sheet row Standing (the Governor's non-Fremen prerequisite: >= 450)
@@ -901,8 +899,12 @@ VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: th
                        # wrapper that calls vanilla_gate passes through to vanilla. Crash / null fixes and the ai-log rows stay on.
                        # Set by a scenario's `"switches": {"VANILLA_FACTIONS": ["Atreides"]}` (a list of strings, no bool).
                        # (): the build is unchanged (the gate emits nothing)
+KILL_DAYS_DIV = 1      # test lever, not behavior: divides victory.py's VP_FULL_D (the damage days of a whole base). 1: the build is
+                       # unchanged. Set by a scenario's `"switches": {"KILL_DAYS_DIV": 40}` (a number >= 1) so a level-2 kill plan
+                       # starts in a short match (the real estimate, ~538 days, never passes a fresh intervene there)
 _FACTION_KINDS = ('Atreides', 'Harkonnen', 'Smugglers', 'Fremen', 'Corrino', 'Ecaz', 'Vernius')
 _LIST_SWITCHES = ('VANILLA_FACTIONS',)
+_NUM_SWITCHES = ('KILL_DAYS_DIV',)
 
 
 def _switch_override():
@@ -913,8 +915,13 @@ def _switch_override():
     import json
     import os
     for name, value in json.loads(os.environ.get('AIMOD_SWITCHES') or '{}').items():
+        if name in _NUM_SWITCHES:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 1:
+                raise ValueError(f'AIMOD_SWITCHES: {name}={value!r}: expected a number >= 1')
+            globals()[name] = value
+            continue
         if name not in _LIST_SWITCHES:
-            raise ValueError(f'AIMOD_SWITCHES: {name}: not a config value of rules/thresholds.py ({_LIST_SWITCHES})')
+            raise ValueError(f'AIMOD_SWITCHES: {name}: not a config value of rules/thresholds.py ({_LIST_SWITCHES + _NUM_SWITCHES})')
         if (not isinstance(value, list) or len(set(value)) != len(value)
                 or any(k not in _FACTION_KINDS for k in value)):
             raise ValueError(f'AIMOD_SWITCHES: {name}={value!r}: expected a list of distinct faction kinds {_FACTION_KINDS}')

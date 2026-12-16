@@ -31,6 +31,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.commands import _move_to, _do_on
+from rules.worm import worm_free_log
 
 
 STRIKE_BC_T = 20  # s: an army the base-kill campaign claimed this recently marches with the campaign (pass 3)
@@ -85,7 +86,7 @@ def build_striking(cx):
     return fb.build()
 
 
-def strike_skip(cx, new_ids, striking, wormheld):
+def strike_skip(cx, new_ids, striking, wormheld, helpers):
     """The doAction call of checkRegroupOrder and of checkEngageOrder (one each) -> wrapper: null (nothing done) for
     a striking army or one waiting on rock after a worm flee (aimod_wormonly: a siege army keeps its order before
     Action, and vanilla's march would walk it straight back onto the sand while the worm is near); the original call
@@ -103,7 +104,7 @@ def strike_skip(cx, new_ids, striking, wormheld):
     da = cx.fn('ent.Entity.doAction')
     ft = cx.code.types[da.type.value].definition
 
-    def wrapper(worm, rearm):
+    def wrapper(worm, rearm, site):
         fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=da.type.value)
         b = B(fb)
         res = fb.reg(ft.ret.value)
@@ -123,6 +124,10 @@ def strike_skip(cx, new_ids, striking, wormheld):
         fb.op('Null', dst=res)  # Null<Bool>: nothing done (both callers ignore the result)
         fb.op('Ret', ret=res)
         fb.label('go')
+        if worm:  # a march let through within WORM_HOLD s of a worm flee: `wfree` src regroup / engage says which one
+            g1 = fb.try_()
+            worm_free_log(fb, b, cx, helpers, 0, site, 'wfreem')
+            fb.end_try(g1)
         fb.op('Call4', dst=res, fun=da.findex.value, arg0=0, arg1=1, arg2=2, arg3=3)
         if rearm:
             g2 = fb.try_()
@@ -136,14 +141,14 @@ def strike_skip(cx, new_ids, striking, wormheld):
         new_ids.add(w)
         return w
 
-    for name, worm, rearm in (('logic.ai.AIOrders.checkRegroupOrder', True, True),
-                              ('logic.ai.AIOrders.checkEngageOrder', True, False)):
+    for name, worm, rearm, site in (('logic.ai.AIOrders.checkRegroupOrder', True, True, 'regroup'),
+                                    ('logic.ai.AIOrders.checkEngageOrder', True, False, 'engage')):
         fn = cx.fn(name)
         sites = [op for op in fn.ops if op.op.startswith('Call') and op.df.get('fun') is not None
                  and op.df['fun'].value == da.findex.value]
         if len(sites) != 1:
             raise ValueError(f'strike: expected 1 doAction call in {name}, found {len(sites)}')
-        gate_site(cx, sites[0], wrapper(worm, rearm), new_ids, 0, ('@owner',))  # rules/vgate.py
+        gate_site(cx, sites[0], wrapper(worm, rearm, site), new_ids, 0, ('@owner',))  # rules/vgate.py
     return {'strike-skip': 1}
 
 

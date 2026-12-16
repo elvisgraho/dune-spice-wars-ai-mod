@@ -68,6 +68,8 @@ KS_WAVE_T = 'bcswt'    # faction -> when KS_WAVE was posted
 KS_PEAK = 'bcspk'      # B -> the most wave armies the coalition had at once in this go
 KS_HP0 = 'bcsh0'       # B -> B's life ratio at the strike commit
 KS_BAD = 'bcsbd'       # B -> since when the trade (base life lost per wave army lost) has read bad
+KS_ARR_PK = 'bcsap'    # B -> the most ring + arriving power the coalition had in this go (the arrival plateau's baseline)
+KS_ARR_T = 'bcsat'     # B -> when that power last grew by BC_KS_GROW x the floor (the plateau timer; reset with the go)
 KS_GIVEUP = 'bcsgu'    # B -> time a member found the ring plus the arriving power under the floor: the phase regroups the go (read at p2)
 
 # ---- maps of other rules the campaign, sdrop and the ops brain read (the strings stay as stored: logs and docs name them)

@@ -39,7 +39,7 @@ refusal (act blocked, r = the reason) and `act` wait (throttled PD_LOG) when pro
 why = the winning proposal, st the stance, live / lost the bit masks of the live and the forgone proposals (bit k-1 of
 kind k), n / cap / oa the dmz observation and its age, s the proposal's village, hold the structure we hold a siege on
 (the occupation a truce or war would have cost), M / E the army powers, inf our Influence, res the council reserve (rules/council.py `inf_reserve`: a war other than
-the base-kill war waits, act wait why `reserve`, while inf - PD_WAR_COST < res; vanilla's order war is refused the same way)."""
+the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bkstate import DAY
 from rules.council import inf_reserve
@@ -49,6 +49,29 @@ PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coaliti
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
 ST_NONE, ST_LEADER, ST_PARTNER = 0, 1, 2
 ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
+
+
+def _war_cost(fb, b, cx, fac, victim):
+    """f64 register: the Influence `HDiplomacy.getWarDeclaringCosts(fac, victim)` quotes for a war declaration (the
+    engine's own price: base x (1 + attributes) x the truces we hold; empty = free, e.g. a tribute subject), the sum of
+    the quote's `qty` entries (REVERSING Diplomacy)."""
+    dst, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    done, head = _uid('wcd'), _uid('wcl')
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    arr = b.call('$HDiplomacy.getWarDeclaringCosts', fac, victim)
+    fb.op('JNull', reg=arr, offset=done)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=b.field(arr, 'length'), offset=done)
+    qd = fb.get(b.call('hl.types.ArrayObj.getDyn', arr, k), 'qty')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=qd, offset=head)
+    fb.op('SafeCast', dst=q, src=qd)
+    fb.op('Add', dst=dst, a=dst, b=q)
+    fb.op('JAlways', offset=head)
+    fb.label(done)
+    return dst
 
 
 def _pair_map(fb, b, cx, name, fac):
@@ -347,13 +370,13 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
 
     def reserve_wait(nxt):
         """The council reserve (rules/council.py `inf_reserve`, read once per pass) is Influence a war must not spend
-        (docs/AI-POLICY.md council): below reserve + PD_WAR_COST the war waits. The wake condition is the owner's live
+        (docs/AI-POLICY.md council): below reserve + the engine's quote for this war the war waits. The wake condition is the owner's live
         reserve, re-read every pass (a stale record would outlive the reserve): no engine call, one `pdec` act wait why
         `reserve` per PD_LOG s and pair. Not for the base-kill war: that war is the objective itself."""
         ok, go = _uid('wrk'), _uid('wrg')
         need = fb.reg(cx.t('f64'))
         fb.op('JSLte', a=rsv, b=b.const('f64', 0), offset=ok)
-        fb.op('Add', dst=need, a=rsv, b=b.const('f64', PD_WAR_COST))
+        fb.op('Add', dst=need, a=rsv, b=_war_cost(fb, b, cx, fac, x))
         fb.op('JSGte', a=inf, b=need, offset=ok)
         _age(fb, b, cx, lgm, x, t, go, dst=q)
         fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
@@ -589,7 +612,7 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     rok = _uid('orv')  # the council reserve (read above) is Influence this war must not spend
     fb.op('JSLte', a=rsv, b=b.const('f64', 0), offset=rok)
     need = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=need, a=rsv, b=b.const('f64', PD_WAR_COST))
+    fb.op('Add', dst=need, a=rsv, b=_war_cost(fb, b, cx, fac, victim))
     fb.op('JSLt', a=inf, b=need, offset='gated')
     fb.label(rok)
     a1, a2 = _uid('ow'), _uid('of')

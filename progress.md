@@ -7,17 +7,22 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 - No behavior switches (user, 2026-12-16). A change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
-- Match `20261216-222507` (fast, 91 game min, build 6137e0c): no exceptions, 0 `trap`. Offer cap: qty / stock at
-  the offer med 0.41, max 0.52, 1 over. pdec 23: PeaceGracePeriod refusals 2 (was 19), dwar 1, 0 on a partner or
-  after our offer. Annex focus: first `gfx done` (Atreides set 4, why heg 1 / score 3, holdend 0). CHOAM stake:
-  113 lots bought, 180 budget refusals (Harkonnen 16.7%, Smugglers 12.3% after a buy; target 30%); Atreides reached
-  49.4% eta 0 d through vanilla buying (a real match would end there). Council 9 sessions, 36/36 vote counts, every
-  objective `none`. vplan mismatch 0 (disrupt 187). Worm: 1 faction army eaten (after a flee; faction losses 0 / 5 /
-  1 over the last three matches, all after a flee); the other 9 `weaten` rows were neutral Renegades (`o` null), which
-  `_live_worm` counted as never fled (reader filter coded, batch 4). Open: the eaten Atreides trooper (Pillage siege,
-  Engage) fled to rock 3 times in 9 s and was back on sand each time with no mod row naming the mover (likely the
-  Engage march): log the re-entry command next. Fremen Patrol cancel/reissue x15 and Move+ArmyFight flags remain.
-  Construction r=157 354 rows, max 23.
+- Match `20261216-225407` (fast, 101 game min, build f268f14): no exceptions. Offer cap med 0.36 max 0.51, 0 over.
+  Worm: 0 faction armies eaten (2 neutral). CHOAM: price ceilings refused 23 buys; best stake Smugglers 22.1%; no
+  faction near 50% (eta 99 d, limited by money). vplan mismatch 0, kd 670-672 (no fresh intervene, as expected).
+  Council 10 sessions, 40/40 vote counts, no Governor route. Fixed in batch 5: Atreides Annex focus set 120 / drop
+  117 (a focus dropped as `late` was re-picked from a stale `best` every scan; every slot read late because Atreides
+  was past 30000 in the testbed: no verdict once the finish is reached), and `dans` confirm failed 43 rows = one
+  vanilla offer with a no-longer-captured agent re-confirmed each tick (Invalid; now refused at once, `dans refuse
+  why confirm`). Live: afocus set/drop single digits per faction; `confirm failed` a few offers, each refused.
+  Smugglers Discovery at BeneGesseritRelic x20: vanilla `fillMoveSteps` finds no slot on the army's side
+  (InvalidMoveSlots inside `addOrder`; the "reissue" is the same oid logged after return). Agent: slot pre-check in
+  the discovery gate, detector fix, and the Smugglers CrashedHarvester ph-3 cancels (cause unknown).
+- Match `20261216-222507` (build 6137e0c): Atreides reached 49.4% CHOAM eta 0 d through vanilla buying. Worm: the
+  eaten Atreides trooper (Pillage siege, Engage) fled to rock 3 times in 9 s and was back on sand each time with no
+  mod row naming the mover; the Engage / Regroup march is skipped inside the flee hold. Coded (batch 5): `wfree`
+  names the writer (`src` micro / regroup / engage); a walk-back with no `wfree` and no `dact` means hook the
+  engine's chase / auto-attack path next.
 - state.json `prefs` (restored by `testbed off`) held only testbed macros and no clean original exists: `testbed off`
   now restores empty macro slots (warning), so the user re-enters their own. Snapshot rule: `mod.clean_macros`.
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
@@ -43,9 +48,11 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   the saved Authority on another Annex, then a shrinking shortfall still read as a stall. Only lead/accelerate
   factions focus (the other three were disrupt/intervene). Live: `afocus` swap rows, `lt` <= `tx`, `w` 600/1600,
   `gfx done`, `holdend` only after 300 s of flat `wait` qty.
-- [ ] Reserve readers coded, unchecked (batch 4): `aimod_pdec` holds a dmz / guard war while Influence -
-  `PD_WAR_COST` 50 (guess, not the engine quote) < `cnres` (`pdec` act wait why reserve, `res` on every row); the bk
-  war is exempt; vanilla's order war is refused the same way. `_pannex_ok` needs PANNEX_INF + reserve. Live: TESTBED
+- [ ] Reserve readers coded, unchecked (batch 4; quote next batch): `aimod_pdec` holds a dmz / guard war while
+  Influence - the engine's quote (`HDiplomacy.getWarDeclaringCosts`, `pairs._war_cost`; rises with truces held) <
+  `cnres` (`pdec` act wait why reserve, `res` on every row); the bk war is exempt; vanilla's order war is refused the
+  same way. Council pursue targets max(50, best rival charter + 1); `cnobj` `pursue/wait` (reserve 0, no click) when
+  the stock doesn't pay the clicks; `rdy` = chosen charter is DuneGovernor (was score >= 50). `_pannex_ok` needs PANNEX_INF + reserve. Live: TESTBED
   "Reserve readers live check" (no `dwar` / peaceful Annex below the reserve before a council; `cnact` reaches want).
 - [ ] CHOAM victory bid coded, unchecked (batch 4): route choam and own `eta` < CH_BID_D 6 days latches a bid to
   > 50% (map `chbid`, released at 9 days); lots priced above the mode's ceiling (stake 200 / route 450 / bid 1000,
@@ -132,9 +139,14 @@ Where death or survival cannot be established, report unknowns.
   original row's `requires`); the campaign (level 2, deadline from the real `bkd`) is the first owner. Live: first
   `rsteer` at level 2 `why pick, pick SupportStructures, req 1`; Atreides `tree`; chain researched after the pick; no
   research stall during `gfx st wait` (research reads no Authority). Next owner: an opportunity request.
-- [ ] Attribute damage to time on the base. `sfire` mb rows give hit time, target life tl/tm and armies inside 80 (ni);
-  read target life lost per army-second in the same section. Direct raze targets the base. Check whether village defenders still intercept the approach.
-- [ ] Not built from the kill plan: a kill ETA from measured base damage, the switching rule's "kill close" test, and
+- [ ] Trade funding coded, unchecked (batch 5): dipobs `_leader_gate` refuses sending / accepting a deal that gives
+  the leader our response targets its route's resource (heg Spice + Influence, gov Influence, choam Solari), except
+  against our own Spice tax shortage. Evidence: the leader was party to 23/37 and 12/30 accepted deals, almost all with
+  a faction targeting it. Live: TESTBED "Trade funding check" (`dlead`, `leader funding:`; watch refused-send retries).
+- [ ] Campaign go (agent, next batch): arrival-based ring commit instead of the 10-day timeout, out-of-war members
+  kept home, no `kstrike` in the base regen window (`resregen`). Not yet: re-arm in place after a lost wave.
+  Exercise it with the `killplan` scenario (kill days / 40, `kr` ~24): `vplan` lvl 2, `bcamp` phases, `kstrike why`.
+- [ ] Not built from the kill plan: the switching rule's "kill close" test, and
   the anvil (Plan B: strike when the defender's army `Da` stays under half its median for 60 s; `window` rows are the
   shadow).
 - [ ] Siege order trace (`arm` rows, `uleave`): 33 real `removeUnit` leaves in `20261216-102437` remain to read.

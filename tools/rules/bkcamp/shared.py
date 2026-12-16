@@ -121,4 +121,24 @@ def _log_skip(fb, b, cx, helpers, fac, be, army, why, done):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'skip'), ('tgt', be), ('a', e), ('why', why), ('d', d)])
 
 
+BC_ATB_REGEN = 523   # attribute Entity_HealthRegenPerDay_Flat (base life share regained per day while not fighting)
+BC_ATB_ARMOR = 497   # attribute Entity_Armor_Flat
+
+
+def _base_atb(fb, b, cx, be, atb):
+    """f64 register: attribute `atb` of base `be` as Entity.getDailyLifeRegen reads it (ent.Object.getAtbVal(atb, null, owner)).
+    The Landsraad resolution SpacingGuildRessources gives every main base +0.05 regen per day and +10 armor (REVERSING "Base
+    death"): `BC_ATB_REGEN` > 0 reads that window (0 = none), whatever else grants regen."""
+    gav = cx.fn('ent.Object.getAtbVal')
+    gat = [a_.value for a_ in cx.code.types[gav.type.value].definition.args]
+    r = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=r, src=b.const('f64', 0))
+    gobj, gref, gfac = fb.reg(gat[0]), fb.reg(gat[2]), fb.reg(gat[3])
+    fb.op('Mov', dst=gobj, src=be)
+    fb.op('Null', dst=gref)
+    fb.op('Mov', dst=gfac, src=b.call('ent.Entity.get_owner', be))
+    fb.op('Call4', dst=r, fun=gav.findex.value, arg0=gobj, arg1=b.const('i32', atb), arg2=gref, arg3=gfac)
+    return r
+
+
 __all__ = [n for n in dir() if not n.startswith('__')]  # the underscore helpers too (like rules.common)

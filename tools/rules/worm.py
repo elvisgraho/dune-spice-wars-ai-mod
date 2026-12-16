@@ -783,10 +783,11 @@ def build_worm_release(cx, helpers):
     return fb.build()
 
 
-def worm_free_log(fb, b, cx, helpers, a):
+def worm_free_log(fb, b, cx, helpers, a, src='micro', thr='wfree'):
     """`wfree` (f, a, q s since the flee, nz no-worm zone, wd nearest worm or -1, wn worms): army a (an ent.Entity
     register) that worm-flee moved less than WORM_HOLD s ago was let through by aimod_wormonly; says which of its tests
-    failed. One row per army per WFREE_T s."""
+    failed. One row per army per WFREE_T s. src: which writer let it through (micro: unitMicroManagement's command;
+    regroup / engage: the march of checkRegroupOrder / checkEngageOrder, strike.strike_skip; thr: its throttle map)."""
     done = _uid('wfr')
     st = _state(fb, b, cx)
     wv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfled'), fb.dyn(a))
@@ -795,7 +796,7 @@ def worm_free_log(fb, b, cx, helpers, a):
     fb.op('SafeCast', dst=q, src=wv)
     fb.op('Sub', dst=q, a=b.field(st, 'time'), b=q)
     fb.op('JSGt', a=q, b=b.const('f64', WORM_HOLD), offset=done)
-    _throttle(fb, b, cx, 'wfree', a, WFREE_T, done)
+    _throttle(fb, b, cx, thr, a, WFREE_T, done)
     nz = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=nz, value=True)
     yes = _uid('wfz')
@@ -824,7 +825,7 @@ def worm_free_log(fb, b, cx, helpers, a):
     fb.op('JAlways', offset=head)
     fb.label(out)
     _log_ev(fb, b, cx, helpers, 'wfree', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
-                                          ('q', q, 'num'), ('nz', nz), ('wd', wd), ('wn', wn)])
+                                          ('q', q, 'num'), ('nz', nz), ('wd', wd), ('wn', wn), ('src', src)])
     fb.label(done)
 
 

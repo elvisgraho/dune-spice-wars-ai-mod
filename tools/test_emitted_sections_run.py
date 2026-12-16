@@ -84,6 +84,19 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p.setup('_emit_phase', fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, mn=0.0,
                          thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0)
         self.reaches(p, 'p1', {'p_none', 'p_cond'})
+        # a new go (phase -> 2) drops the last go's arrival plateau (peak + timer): it must not read a plateau at once
+        base2 = Obj()
+        p = self.p.setup('_emit_phase', fac=fac, be=base2, ph=1, nph=2, t=300.0, bcp={}, bcpt={}, bccs={}, bcgo={})
+        p.maps[p.map_ids['bcsap']][base2] = 500.0
+        p.maps[p.map_ids['bcsat']][base2] = 100.0
+        self.reaches(p, 'p_set', {'p_log'})
+        self.assertNotIn(base2, p.maps[p.map_ids['bcsap']])
+        self.assertNotIn(base2, p.maps[p.map_ids['bcsat']])
+        # the base's regen / armor window (resolution SpacingGuildRessources) holds the muster instead of sending the go
+        p = self.p.setup('_emit_phase', fac=Obj(kind='F'), be=Obj(atb={523: 0.05}), ph=1, nph=1, dd=1000.0, mm_=1300.0,
+                         mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, t=100.0)
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the log throttle reads the game clock
+        self.reaches(p, 'p1', {'p_none'})
 
     def test_numbers_defense_and_army_loops_run(self):
         fac, partner, base = Obj(), Obj(), Obj()
@@ -179,6 +192,26 @@ class EmittedSectionsRun(unittest.TestCase):
         for label, loop, actor in (('gc_ok', 'gcl', 'gca'), ('gz_el', 'gz', 'z')):
             p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
             self.reaches(p, label, {loop})
+
+    def test_go_arrival_plateau_runs(self):
+        """The kit strike's arrival plateau (go.py `ks_pl`): still arriving waits, a plateau under the floor ends the go
+        (`ks_ab`), a plateau at the floor commits (`ks_rs` falls to `ks_go`); a regen window defers the commit (`gap`)."""
+        base = Obj(posx=0, posy=0)
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, zero=0.0)
+        self.reaches(p, 'ks_pl', {'go_ef'})  # the first pass of a go sets the peak: the timer starts
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, zero=0.0)
+        p.maps[p.map_ids['bcsap']][base] = 0.0
+        p.maps[p.map_ids['bcsat']][base] = 100.0
+        self.reaches(p, 'ks_pl', {'ks_ab'})
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=0.0, kneed=100.0, zero=0.0, q=200.0, plq=100.0)
+        self.reaches(p, 'ks_rs', {'ks_go'})
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=0.0, kneed=100.0, zero=0.0, q=200.0, plq=10.0)
+        self.reaches(p, 'ks_rs', {'ks_gl'})
+        for atb, stop in (({523: 0.05}, 'gap'), ({}, 'ks_nw')):
+            p = self.p.setup('_emit_go', t=200.0, fac=Obj(kind='F'), be=Obj(posx=0, posy=0, atb=atb), zero=0.0, q=200.0,
+                             ksring=0.0)
+            p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
+            self.reaches(p, 'ks_go', {stop})
 
     def test_ready_gate_runs(self):
         """`_ready_gate` (the go's approach loop, refill=True): each skip reason it emits lands on the skip label with its
@@ -365,8 +398,10 @@ class EmittedSectionsRun(unittest.TestCase):
         p.setup(section)
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
         calls = {'war': [], 'send': [], 'wake': [], 'reset': []}
-        reason = {'check': 1}
+        reason = {'check': 1, 'quote': 50.0}  # quote: the Influence HDiplomacy.getWarDeclaringCosts answers (None: free)
         by_name = {'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
+                   '$HDiplomacy.getWarDeclaringCosts': lambda f, e: Arr(
+                       [] if reason['quote'] is None else [Obj(res='Influence', qty=reason['quote'])]),
                    'ent.Faction.getResource': lambda f, i: 80.0,
                    'logic.state.DiplomacyManager.checkDeclareWar': lambda dm, f, e: reason['check'],
                    'logic.state.DiplomacyManager.declareWar': lambda dm, f, e: calls['war'].append((f, e)) or 1,
@@ -387,11 +422,12 @@ class EmittedSectionsRun(unittest.TestCase):
 
     @staticmethod
     def _wrappers(p, builder):
-        """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: cancel, confirm, then refuse)."""
+        """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: cancel, refuse, then confirm)."""
         return sorted(f for f, v in p.built.items() if v[0].endswith(builder))
 
-    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None):
+    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0):
         p, frame, us, them, state, calls, reason = self._pair_world('build_pair_decide')
+        reason['quote'] = quote
         if reserve is not None:  # the council's Influence reserve (map cnres, rules/council.py inf_reserve)
             p.maps[p.map_ids['cnres']][us] = reserve
         if incoming:  # their offer to us is already waiting in our requests
@@ -425,6 +461,13 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(calls['war'], [(us, them)])
         p, us, them, calls, rows = self._decide([1], reserve=20.0)
         self.assertEqual(calls['war'], [(us, them)])
+        # the engine's quote is read, not assumed: a cheaper war (fewer truces held) fits the same reserve, a free one always
+        p, us, them, calls, rows = self._decide([1], reserve=60.0, quote=10.0)
+        self.assertEqual(calls['war'], [(us, them)])
+        p, us, them, calls, rows = self._decide([1], reserve=60.0, quote=None)
+        self.assertEqual(calls['war'], [(us, them)])
+        p, us, them, calls, rows = self._decide([1], reserve=60.0, quote=25.0)
+        self.assertEqual(calls['war'], [])
 
     def test_pair_decision_never_declares_on_a_partner(self):
         p, us, them, calls, rows = self._decide([1, 2], stance=2)
@@ -492,7 +535,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertIs(p.maps[ids['psh']][us][mate], village)  # the siege we hold on the member
         self.assertNotIn(lead, p.maps[ids['psh']][us])
 
-    def _order_war(self, stance=0, peace=True, check=1, reserve=None):
+    def _order_war(self, stance=0, peace=True, check=1, reserve=None, quote=50.0):
         """Vanilla's order-completion closure on Success for an order on a structure of `them`: (the reason the original
         closure is finally run with, the engine calls and wake records, the `pdec` rows). One probe serves every case of a
         test, so each case starts from empty maps and an empty log."""
@@ -501,6 +544,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p, frame, us, them, state, calls, reason = self._pair_world(
             'build_order_war', **{'logic.state.State.areAtPeace': lambda st, a, b: peace})
         reason['check'] = check
+        reason['quote'] = quote
         if reserve is not None:
             p.maps[p.map_ids['cnres']][us] = reserve
         ran = []
@@ -531,13 +575,15 @@ class EmittedSectionsRun(unittest.TestCase):
         ran, calls, rows, us, them = self._order_war(reserve=60.0)  # Influence 80 - 50 would spend the council reserve
         self.assertEqual((calls['war'], ran), ([], [invalid]))
         self.assertEqual([(r['act'], r['why'], r['res']) for r in rows], [('blocked', 'order', 60.0)])
+        ran, calls, rows, us, them = self._order_war(reserve=60.0, quote=10.0)  # the engine's quote fits the reserve
+        self.assertEqual(calls['war'], [(us, them)])
 
     def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False):
         """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
         whether it goes on to vanilla (tid)."""
         p, frame, us, them, state, calls, _ = self._pair_world('build_peace_gate')
         answers = []
-        _cancel, confirm, refuse = self._wrappers(p, 'build_dip_answer')  # dipobs wrappers of cancelTrade / confirmTrade / refuseTrade
+        _cancel, refuse, confirm = self._wrappers(p, 'build_dip_answer')  # dipobs wrappers of cancelTrade / refuseTrade / confirmTrade
         p.handlers.update({frame['stance']: lambda f, e: stance, frame['tid']: lambda *a: answers.append('vanilla'),
                            confirm: lambda tm, o: answers.append('confirm'),
                            refuse: lambda tm, o: answers.append('refuse')})
@@ -750,7 +796,12 @@ class EmittedSectionsRun(unittest.TestCase):
         by_name = {'ent.Faction.getSelfDiplomaticStatus': lambda f1, f2, ref: 'War' if frozenset({f1, f2}) in p.wars else 'Peace',
                    'logic.TradeManager.getProposeCost': lambda tm, t, style: [],
                    'logic.state.DiplomacyManager.hasTreatyWith': lambda *a: False,
-                   '$HTrade.getTradeDuration': lambda t: 1.0, '_Time.$Time_Impl_.fromDays': lambda d: d * 50}
+                   '$HTrade.getTradeDuration': lambda t: 1.0, '_Time.$Time_Impl_.fromDays': lambda d: d * 50,
+                   # funding-the-leader gate (`_leader_gate`): list text as Std.string prints it, our Spice and its tax date
+                   '$Std.string': lambda x: '[' + ','.join('{qty : %s, res : %s}' % (e['qty'], e['res']) for e in x) + ']',
+                   'String.indexOf': lambda s, sub, st: s.find(sub), 'logic.TradeManager.refuseTrade': lambda tm, f: 1,
+                   'ent.Faction.get_contractManager': lambda f: Obj(), 'logic.faction.Contracts.getNextContractDate': lambda cm: 150.0,
+                   'ent.Faction.getResource': lambda f, k: 10.0, 'ent.Faction.getCurrentContractCost': lambda f: 500.0}
         p.setup(section)
         p.logs = []  # one fixture per wrapper: the rows of an earlier one are not this one's
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
@@ -783,6 +834,60 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertEqual(len(called), 1)
             self.assertEqual([r['e'] for r in p.logs], ['dans'])
             self.assertTrue(p.logs[0]['exp'])  # waited 60 s of a 50 s duration
+
+    def test_dip_failed_confirm_is_refused(self):
+        """A confirmTrade the engine could not settle (Invalid) leaves the request pending: the wrapper refuses it once
+        and logs a refuse row (why confirm) after the confirm's own row; the caller still gets the confirm's result."""
+        us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
+        p, called = self._dip_fixture('build_dip_answer', 2)
+        refused = []
+        for fid, n in p.names.items():
+            if n == 'logic.TradeManager.refuseTrade':
+                p.handlers[fid] = lambda tm, f: refused.append(f) or 1
+        p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[self._trade(them, us)])), 1: them})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual((len(called), refused, [(r['e'], r['act'], r['why']) for r in p.logs]),
+                         (1, [them], [('dans', 'confirm', 'orig'), ('dans', 'refuse', 'confirm')]))
+
+    # funding the leader (rules/dipobs.py `_leader_gate`): a deal giving the leader the resource its route needs is not sent /
+    # is refused instead of confirmed; anything else reaches the original once. No assertion on which deals a game makes.
+    def _lead_deal(self, sender, receiver, give, get):
+        side = lambda f, lst: Obj(object=f, list=lst, agents=Obj(length=0), treaties=Obj(length=0))
+        return Obj(sendRes=side(sender, give), receiveRes=side(receiver, get), time=40.0, style=0)
+
+    def _lead_maps(self, p, us, them, resp='disrupt', route='heg'):
+        for name, key, val in (('vobj', us, resp), ('vtgt', us, them), ('bkrt', them, route)):
+            p.maps[p.map_ids[name]][key] = val
+
+    def test_dip_leader_gate_runs(self):
+        us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
+        spice, plas = [{'res': 'Spice', 'qty': 5}], [{'res': 'Plascrete', 'qty': 5}]
+        for give, get, refused in ((spice, plas, True), (plas, spice, False), (plas, plas, False)):
+            p, called = self._dip_fixture('build_dip_send', 1)
+            self._lead_maps(p, us, them)
+            p.regs.update({0: Obj(), 1: self._lead_deal(us, them, give, get), 2: 0})
+            self.reaches(p, 0, {'ret'})
+            self.assertEqual(len(called), 0 if refused else 1)
+            self.assertEqual([r['e'] for r in p.logs], ['dsend', 'dlead'] if refused else ['dsend'])
+        p, called = self._dip_fixture('build_dip_send', 1)  # Spice back while a tax is due and the stock is under its cost: allowed, logged
+        self._lead_maps(p, us, them)
+        p.regs.update({0: Obj(), 1: self._lead_deal(us, them, spice, spice), 2: 0})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual((len(called), [(r['e'], r.get('dfc')) for r in p.logs]), (1, [('dsend', None), ('dlead', True)]))
+        p, called = self._dip_fixture('build_dip_send', 1)  # a response that does not target the partner is not gated
+        self._lead_maps(p, us, them, resp='lead')
+        p.regs.update({0: Obj(), 1: self._lead_deal(us, them, spice, plas), 2: 0})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 1)
+        for give, get, refused in ((spice, plas, True), (plas, spice, False)):  # answer: we pay `spice` of the request
+            p, called = self._dip_fixture('build_dip_answer', 1)
+            self._lead_maps(p, us, them)
+            trade = self._lead_deal(them, us, get, give)
+            p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: them})
+            self.reaches(p, 0, {'ret'})
+            self.assertEqual(len(called), 0 if refused else 1)
+            self.assertEqual([(r['e'], r.get('act')) for r in p.logs],
+                             [('dans', 'refuse'), ('dlead', 'answer')] if refused else [('dans', 'confirm')])
 
     def test_dip_war_wrapper_runs(self):
         us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
@@ -921,6 +1026,60 @@ class EmittedSectionsRun(unittest.TestCase):
         acts = [r for r in p.logs if r.get('e') == 'cnact']
         self.assertEqual([(r['act'], r['res']) for r in acts], [('invest', 1)])
         self.assertEqual([r['obj'] for r in p.logs if r.get('e') == 'cnobj' and r['f'] == 'Atreides'], ['pursue'])
+
+    def _council_rival_charter(self, other, inf, chosen=None):
+        """The estimate pass for a faction pursuing the Governor charter (score 20, 10 days to the council) while another
+        available charter holds score `other` (eligible): (the clicks made, the maps, the log rows, us)."""
+        p = self.p
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.logs = []
+        frame = p.frames['build_council_tick']
+        us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
+        state = Obj(time=100.0, factions=Arr([us]), resolutions=Obj(), landsraad=Obj(data=Obj(choosenCharter=chosen)))
+        invested = []
+        scores = {'DuneGovernor': 20, 'Rival': other}
+        by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor', 'Game.get_gameType': lambda g: 'Default',
+                   'logic.state.ResolutionManager.getAvailableCharters':
+                       lambda rm: Arr([Obj(id='DuneGovernor'), Obj(id='Rival')]),
+                   'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: Obj(kind='Corrino'),
+                   'logic.state.ResolutionManager.getGovernorRemainingTime': lambda rm: 600.0,
+                   'logic.state.ResolutionManager.isEligible': lambda rm, f, row: True,
+                   'logic.state.LandsraadManager.isCharterEligible': lambda lm, row: True,
+                   'logic.state.LandsraadManager.isInCouncil': lambda lm: False,
+                   'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0,
+                   'logic.state.LandsraadManager.getCharterPriority': lambda lm, k: scores[k],
+                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
+                   'logic.state.LandsraadManager.canInvestOnCharter': lambda lm, f, k: True,
+                   'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
+                   'ent.Faction.getResource': lambda f, i: inf,
+                   'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.maps[p.map_ids['vobj']][us] = 'lead'
+        p.maps[p.map_ids['bkrt']][us] = 'gov'
+        p.setup('build_council_tick')
+        p.regs.update({0: Obj(), 1: 1.0})
+        self.reaches(p, 0, {'end'})
+        return invested, p.maps, p.logs, us
+
+    def test_council_pursue_beats_a_rival_charter_or_holds_the_influence(self):
+        # rival score 80: the target is 81 (61 more at 10 per click and 10 score per click at 10 days left = 7 clicks, 70
+        # Influence). Paid by 100: invest and reserve the votes (100) plus the clicks (70)
+        invested, maps, logs, us = self._council_rival_charter(80, 100.0, chosen='Rival')
+        self.assertEqual(invested, [(us, 'DuneGovernor')])
+        self.assertEqual(maps[self.p.map_ids['cnres']][us], 170.0)
+        row = [r for r in logs if r.get('e') == 'cnobj'][0]
+        self.assertEqual((row['obj'], row['cs'], row['tg']), ('pursue', 80, 81))
+        # 60 Influence does not pay 7 clicks: no click, nothing reserved, the row says so
+        invested, maps, logs, us = self._council_rival_charter(80, 60.0, chosen='Rival')
+        self.assertEqual(invested, [])
+        self.assertEqual(maps[self.p.map_ids['cnres']][us], 0.0)
+        self.assertEqual([r['obj'] for r in logs if r.get('e') == 'cnobj'], ['pursue/wait'])
+        # a rival below the minimum changes nothing: the target stays 50
+        invested, maps, logs, us = self._council_rival_charter(30, 100.0)
+        self.assertEqual(maps[self.p.map_ids['cnres']][us], 130.0)
+        self.assertEqual([r['tg'] for r in logs if r.get('e') == 'cnobj'], [50])
 
     def _council_ballot(self, obj, kinds, choices, pv=30):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
@@ -1173,6 +1332,18 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 7)
         p, fac, cands = self._afocus(verdict=two)
         self.assertEqual(p.maps[p.map_ids['goalfx']][fac]['tgt'], 7)
+
+    def test_annex_focus_does_not_pick_a_village_it_just_dropped_as_late(self):
+        p, fac, cands = self._afocus()   # focus on village 9 (best score)
+        fx = p.maps[p.map_ids['goalfx']]
+        self._afocus(p=p, fac=fac, cands=cands, now=130.0, verdict={1: (2, 9, 900.0)})
+        self.assertEqual(fx[fac]['tgt'], 7)   # another candidate, never the dropped village
+        # the dropped village is the only candidate: no record at all, and no second row
+        p, fac, cands = self._afocus()
+        only = cands[1:]
+        self._afocus(p=p, fac=fac, cands=only, scores={only[0]: 8.0}, now=130.0, verdict={1: (2, 9, 900.0)})
+        self.assertNotIn(fac, p.maps[p.map_ids['goalfx']])
+        self.assertEqual([r['why'] for r in p.logs if r.get('e') == 'afocus'][-1], 'late')
 
     def test_annex_focus_leaves_an_external_goal_and_a_missing_objective_alone(self):
         fac = Obj(kind='Fremen')

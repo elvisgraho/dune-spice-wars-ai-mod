@@ -118,8 +118,11 @@ def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, hpv, hpm):
     u = _uid('bkp')
     fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset=u)
     _throttle(fb, b, cx, 'bcpr', fac, BC_PASSROW_T, u)
+    rg = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
+    ar = _base_atb(fb, b, cx, be, BC_ATB_ARMOR)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'bcp'), ('tgt', be), ('life', hpv),
-                                          ('lifemax', hpm), ('n80', n80), ('D', dd), ('Dg', dg), ('Da', da)])
+                                          ('lifemax', hpm), ('n80', n80), ('D', dd), ('Dg', dg), ('Da', da),
+                                          ('resregen', rg), ('barm', ar)])
     fb.label(u)
 
 

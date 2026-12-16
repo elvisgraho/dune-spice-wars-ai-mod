@@ -207,6 +207,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('JAlways', offset='choose')
     fb.label('choose')
     route_objective(fb, b, cx, 1, 'end')
+    fb.op('Null', dst=best)   # nothing carries over from the `mine` scan: a village just dropped must not be picked again
     fb.op('Mov', dst=cnt, src=b.const('f64', 0))
     fb.op('Mov', dst=bs, src=b.const('f64', 0))
     _scan(fb, b, cx, 3, n, 'afc', 'afc_d', None, cnt, found, best, bs, late=[lu for _s, _u, lu in slots])

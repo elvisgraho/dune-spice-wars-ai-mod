@@ -83,7 +83,15 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('JSLt', a=li, b=b.const('i32', 2), offset='end')
     ld = _bk_target(fb, b, cx, fac, 'end')  # this faction's own target (its victory decision), never a State-wide leader
     # Plan membership can precede a successful declaration. Never take armies for a peaceful target.
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, ld), offset='end')
+    # (a member out of war after the target's peace or a grace period is no member: bkcamp/numbers.py leaves its armies out of
+    # P / M, no pass of it reaches the ring, and its `bcgp` post goes stale in 2 x BC_T s; log `nowar`, once per 30 s)
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ld), offset='nw_ok')
+    _throttle(fb, b, cx, 'bcnw', fac, 30, 'end')
+    nwb = b.call('ent.Faction.get_mainBase', ld)  # the row's `tgt` is a structure (log contract): the target's main base
+    fb.op('JNull', reg=nwb, offset='end')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'nowar'), ('tgt', nwb)])
+    fb.op('JAlways', offset='end')
+    fb.label('nw_ok')
     # the exact base this campaign is about (map `bcb`, kept while it is one of ld's active main bases; a Corrino base that
     # fell moves the campaign to the next one under a new generation `cg`), bound before any member reads it
     be = bks.camp_base(fb, b, cx, fac, ld, 'end', bind=True)

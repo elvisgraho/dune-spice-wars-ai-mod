@@ -22,7 +22,7 @@ Rows (docs/LOG-CONTRACT.md "Council rows"; nothing reads them):
   the winning choice). Votes beyond the free ones are what the Influence paid.
 - `cnest` (per living faction, on a change of its limit, the first sighting or every CN_BEAT s): f, why (seed / chg /
   beat), lim, d% (days x100 to its earliest Governor win; 0 when none), el (eligible now), hold, sc (the Governor charter's
-  investment score), ch (the charter chosen for the next council), nx% (days to the next council, 0 in one), gov, grem%,
+  investment score), ch (the charter chosen for the next council), cs (the best score among the other eligible charters), nx% (days to the next council, 0 in one), gov, grem%,
   n (councils held).
 
 The estimate (maps CN_FINISH / CN_LIMIT, one pass per CN_T s, one for all factions) is the faction's CAPABILITY, not
@@ -30,7 +30,7 @@ its intent. A sitting governor: the engine's own remaining time (`getGovernorRem
 eligible now (`ResolutionManager.isEligible`: the data row's conditions per faction; standing, owning a charter, and for
 the Fremen regions and sietches): days to the next council + the tenure (CN_GOV_DAYS, CN_GOV_DAYS_KANLY in Kanly). That
 is a lower bound: it assumes the Governor charter is the next council's and the faction wins its vote. lim says whether
-the charter is already set (`next`: chosen, or invested >= CN_CHARTER_MIN) or not (`charter`). Not eligible (`inel`) or
+the charter is already set (`next`: the engine chose it; another charter with a higher score takes the slot) or not (`charter`). Not eligible (`inel`) or
 the Political victory off / Conquest (`off`: the charter is not available): no entry. Not modelled: when an ineligible
 faction becomes eligible, the vote itself (read `cnf` / `cnv` of earlier councils), a LossOfRights proposal.
 
@@ -71,7 +71,7 @@ def _ne(fb, b, s, lit, skip):
     fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(lit))), b=b.const('i32', 0), offset=skip)
 
 
-def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk):
+def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     """Faction register `x`'s council objective, its Influence reserve and the charter investment (docs/AI-POLICY.md
     council paragraph), emitted in the estimate pass after the faction's `cnest` row. Only an AI of ours (a human buys by
     hand, a VANILLA_FACTIONS faction keeps vanilla) has one. From victory.py's response (`vobj`, `vtgt`) and the route
@@ -79,16 +79,30 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk):
     -> `hold` (we sit on the charter) or `pursue` (eligible, not yet governor). Publishes CN_OBJ / CN_RESERVE (absent when
     none), a `cnobj` row on a change, and while `pursue` and the charter is not the next council's one investment click per
     pass (`LandsraadManager.investOnCharter`, the call a human's click makes; the engine refuses it in a council, near the
-    opening, without Influence, ineligible: its EReason is the row's `res`)."""
+    opening, without Influence, ineligible: its EReason is the row's `res`). The slot goes to the highest eligible
+    score (`chooseNextCharter`), so the target is max(minimum, cs + 1), cs = the best score among the other charters
+    (`cs`, read by the estimate pass; it only grows at a council's end, so it is fixed for the wait). The clicks to
+    the target cost CN_INV_COST each: when the Influence stock does not pay them all, the charter cannot make the
+    agenda and the Influence is held (no click, no click or vote reserve; `cnobj` obj `pursue/wait`), re-read every
+    pass. A tie is not modelled (target cs + 1: one extra click at worst)."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     zero, onef = b.const('f64', 0), b.const('f64', 1)
     objm, resm, olast = (_global_map(fb, b, cx, n) for n in (CN_OBJ, CN_RESERVE, 'cnol'))
     vobj, vtgt, bkrt = (_global_map(fb, b, cx, n) for n in (bks.V_RESP, bks.V_TGT, bks.ROUTE_NAME))
-    clear, own, setd, okr, pch, noinv, perok, skipi, pubd, logit, norow, idone = (
-        _uid(p) for p in ('cnoc', 'cnow', 'cnos', 'cnok', 'cnop', 'cnoi', 'cnoe', 'cnoj', 'cnou', 'cnoa', 'cnob', 'cnod'))
-    obj, rs, xr = fb.reg(string), fb.reg(string), fb.reg(string)
-    rsv, rem, per, cv = (fb.reg(f64) for _ in range(4))
+    clear, own, setd, okr, pch, noinv, perok, skipi, pubd, logit, norow, idone, tgok, afok, tagd = (
+        _uid(p) for p in ('cnoc', 'cnow', 'cnos', 'cnok', 'cnop', 'cnoi', 'cnoe', 'cnoj', 'cnou', 'cnoa', 'cnob', 'cnod',
+                          'cnog', 'cnof', 'cnot'))
+    obj, rs, xr, tag = fb.reg(string), fb.reg(string), fb.reg(string), fb.reg(string)
+    rsv, rem, per, cv, tgt, inf0, inf1 = (fb.reg(f64) for _ in range(7))
+    afd = fb.reg(i32)
+    fb.op('Mov', dst=afd, src=one)
+    fb.op('Mov', dst=tag, src=fb.string('none'))
+    for r64 in (tgt, rem, per, cv, inf0, inf1):  # every register is written on every path before it is read
+        fb.op('Mov', dst=r64, src=zero)
+    er, sc2 = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=er, src=zi)
+    fb.op('Mov', dst=sc2, src=zi)
     fb.op('Mov', dst=obj, src=fb.string('none'))
     fb.op('Mov', dst=rs, src=fb.string('none'))
     fb.op('Mov', dst=rsv, src=zero)
@@ -127,8 +141,14 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk):
     fb.label(noinv)
     _ne(fb, b, obj, 'pursue', skipi)
     fb.op('JSGte', a=rdy, b=one, offset=skipi)
+    fb.op('Mov', dst=tgt, src=b.const('f64', CN_CHARTER_MIN))  # the score to reach: beat the best other charter
+    fb.op('ToSFloat', dst=rem, src=cs)
+    fb.op('Add', dst=rem, a=rem, b=onef)
+    fb.op('JSLte', a=rem, b=tgt, offset=tgok)
+    fb.op('Mov', dst=tgt, src=rem)
+    fb.label(tgok)
     fb.op('ToSFloat', dst=rem, src=sc)
-    fb.op('Sub', dst=rem, a=b.const('f64', CN_CHARTER_MIN), b=rem)
+    fb.op('Sub', dst=rem, a=tgt, b=rem)
     fb.op('JSLte', a=rem, b=zero, offset=skipi)
     fb.op('Mov', dst=per, src=nx)  # a click scores ceil(days left): clicks = ceil(rem / per), at least one day
     fb.op('JSGte', a=per, b=onef, offset=perok)
@@ -139,8 +159,18 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk):
     fb.op('SDiv', dst=rem, a=rem, b=per)
     fb.op('ToSFloat', dst=cv, src=b.to_int(rem))
     fb.op('Mul', dst=cv, a=cv, b=b.const('f64', CN_INV_COST))
+    fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('JSGte', a=inf0, b=cv, offset=afok)
+    fb.op('Mov', dst=afd, src=zi)  # the stock does not pay the clicks: the charter cannot make the agenda, hold the Influence
+    fb.op('Mov', dst=rsv, src=zero)
+    fb.op('JAlways', offset=skipi)
+    fb.label(afok)
     fb.op('Add', dst=rsv, a=rsv, b=cv)
     fb.label(skipi)
+    fb.op('Mov', dst=tag, src=obj)  # the row's objective: pursue without the Influence for it is `pursue/wait`
+    fb.op('JNotEq', a=afd, b=zi, offset=tagd)
+    fb.op('Mov', dst=tag, src=fb.string('pursue/wait'))
+    fb.label(tagd)
     b.call('haxe.ds.ObjectMap.set', objm, fb.dyn(x), fb.dyn(obj))
     b.call('haxe.ds.ObjectMap.set', resm, fb.dyn(x), fb.dyn(rsv))
     fb.op('JAlways', offset=pubd)
@@ -153,27 +183,26 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk):
     last = fb.reg(string)
     fb.op('JNull', reg=v, offset=logit)
     fb.op('Mov', dst=last, src=b.cast(v, 'String'))
-    fb.op('JEq', a=b.call('String.__compare', last, fb.dyn(obj)), b=zi, offset=norow)
+    fb.op('JEq', a=b.call('String.__compare', last, fb.dyn(tag)), b=zi, offset=norow)
     fb.label(logit)
-    b.call('haxe.ds.ObjectMap.set', olast, fb.dyn(x), fb.dyn(obj))
+    b.call('haxe.ds.ObjectMap.set', olast, fb.dyn(x), fb.dyn(tag))
     _log_ev(fb, b, cx, helpers, 'cnobj',
-            [('f', fb.get(x, 'kind')), ('obj', obj), ('rs', rs), ('rsv', rsv), ('sc', sc), ('rdy', rdy), ('el', el),
-             ('hold', hold)])
+            [('f', fb.get(x, 'kind')), ('obj', tag), ('rs', rs), ('rsv', rsv), ('sc', sc), ('cs', cs), ('tg', tgt),
+             ('rdy', rdy), ('el', el), ('hold', hold)])
     fb.label(norow)
     # ---- the investment click
     _ne(fb, b, obj, 'pursue', idone)
     fb.op('JSGte', a=rdy, b=one, offset=idone)
+    fb.op('JSLt', a=afd, b=one, offset=idone)  # the stock does not pay the clicks to the target: held
     fb.op('JTrue', cond=b.call(LM + 'isInCouncil', lm), offset=idone)
     fb.op('JFalse', cond=b.call(LM + 'canInvestOnCharter', lm, x, gk), offset=idone)
-    inf0, inf1 = fb.reg(f64), fb.reg(f64)
-    er, sc2 = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
     fb.op('EnumIndex', dst=er, value=b.call(LM + 'investOnCharter', lm, x, gk))
     fb.op('Mov', dst=inf1, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
     fb.op('Mov', dst=sc2, src=b.call(LM + 'getCharterPriority', lm, gk))
     _log_ev(fb, b, cx, helpers, 'cnact',
-            [('f', fb.get(x, 'kind')), ('act', 'invest'), ('r', gk), ('n', sc2), ('want', b.const('i32', CN_CHARTER_MIN)),
-             ('inf', inf0), ('inf2', inf1), ('obj', obj), ('res', er)])
+            [('f', fb.get(x, 'kind')), ('act', 'invest'), ('r', gk), ('n', sc2), ('want', b.to_int(tgt)),
+             ('inf', inf0), ('inf2', inf1), ('obj', obj), ('cs', cs), ('tg', tgt), ('res', er)])
     fb.label(idone)
 
 
@@ -235,7 +264,12 @@ def build_council_tick(cx, helpers):
     fb.op('Mov', dst=dur, src=b.const('f64', CN_GOV_DAYS_KANLY))
     fb.label('cn_dur')
     # the Governor charter's data row, among the charters the game offers (absent: the victory is off / Conquest)
+    # and cs, the best invested score among the OTHER available charters the engine could choose instead
+    # (`chooseNextCharter`: the highest score of the eligible ones; a charter below the minimum is not chosen, so cs
+    # below it only means "none")
     row = _nul(fb, dyn)
+    cs = fb.reg(i32)
+    fb.op('Mov', dst=cs, src=zi)
     av = b.call(RM + 'getAvailableCharters', res)
     fb.op('JNull', reg=av, offset='cn_nrow')
     i, n = fb.reg(i32), fb.reg(i32)
@@ -248,8 +282,15 @@ def build_council_tick(cx, helpers):
     fb.op('JNull', reg=e, offset='cn_av')
     eid = fb.get(e, 'id')
     fb.op('JNull', reg=eid, offset='cn_av')
-    fb.op('JNotEq', a=b.call('String.__compare', gk, eid), b=zi, offset='cn_av')
+    fb.op('JEq', a=b.call('String.__compare', gk, eid), b=zi, offset='cn_gv')
+    fb.op('JFalse', cond=b.call(LM + 'isCharterEligible', lm, e), offset='cn_av')
+    ps = b.call(LM + 'getCharterPriority', lm, b.cast(eid, 'String'))
+    fb.op('JSLte', a=ps, b=cs, offset='cn_av')
+    fb.op('Mov', dst=cs, src=ps)
+    fb.op('JAlways', offset='cn_av')
+    fb.label('cn_gv')
     fb.op('Mov', dst=row, src=e)
+    fb.op('JAlways', offset='cn_av')
     fb.label('cn_nrow')
     # days to the next council (0 while one is open: the clock is paused)
     nx = fb.reg(f64)
@@ -266,7 +307,9 @@ def build_council_tick(cx, helpers):
     fb.op('JNull', reg=gr, offset='cn_ngr')
     fb.op('SafeCast', dst=grem, src=fb.dyn(gr))
     fb.label('cn_ngr')
-    # is the Governor charter the next council's: chosen, or invested to the minimum
+    # is the Governor charter the next council's: the engine chose it (`chooseNextCharter` runs on every score change and
+    # takes the highest eligible score of at least the minimum; a score of 50 does not make it the one while another
+    # charter's is higher)
     sc = fb.reg(i32)
     fb.op('Mov', dst=sc, src=b.call(LM + 'getCharterPriority', lm, gk))
     chosen = fb.get(lm, 'data', 'choosenCharter')
@@ -276,10 +319,6 @@ def build_council_tick(cx, helpers):
     fb.op('JNotEq', a=b.call('String.__compare', gk, chosen), b=zi, offset='cn_nch')
     fb.op('Mov', dst=rdy, src=one)
     fb.label('cn_nch')
-    fb.op('JSGte', a=rdy, b=one, offset='cn_rdy')
-    fb.op('JSLt', a=sc, b=b.const('i32', CN_CHARTER_MIN), offset='cn_rdy')
-    fb.op('Mov', dst=rdy, src=one)
-    fb.label('cn_rdy')
     cn = b.call(LM + 'get_currentCouncilNumber', lm)
     gkind = fb.get(gov, 'kind')
     facs, nf = _faction_list(fb, b, st, 'end')
@@ -345,10 +384,10 @@ def build_council_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', cnlt, fb.dyn(x), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'cnest',
             [('f', fb.get(x, 'kind')), ('why', why), ('lim', lim), ('d%', d), ('el', el), ('hold', hold), ('sc', sc),
-             ('ch', chosen), ('nx%', nx), ('gov', gkind), ('grem%', grem), ('n', cn)])
+             ('ch', chosen), ('cs', cs), ('nx%', nx), ('gov', gkind), ('grem%', grem), ('n', cn)])
     fb.label('cn_nl')
     b.call('haxe.ds.ObjectMap.set', cnll, fb.dyn(x), fb.dyn(lim))
-    _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk)
+    _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs)
     fb.op('JAlways', offset='cn_l')
     fb.label('end')
     fb.end_try(guard)

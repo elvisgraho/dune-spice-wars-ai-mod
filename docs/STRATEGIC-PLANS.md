@@ -330,8 +330,9 @@ whole-stock offer is capped (AI-POLICY): a typical offer now gives half the give
 1. The Spice tax needs no guard: vanilla's contract guard covers sends and acceptances once the cap closed the
    whole-stock bypass (0 of 31 accepted offers left a giver short of a tax, AI-POLICY). Open: Influence given below
    the council reserve (`cnobj` `rsv` vs `dsend` Influence and the next `snap`); guard only if a log shows it.
-2. Decide who is funded: weigh a deal that feeds the leading rival or an earlier CHOAM finish. Leader identity is not
-   in the rows read so far.
+2. Who is funded: coded (AI-POLICY "Trade funding"): a faction responding to a leader neither sends nor accepts a
+   deal giving that leader its route's resource, except against its own Spice tax shortage (`dlead`). Open: accelerate
+   responses, Plascrete, a deficit exception beyond Spice.
 3. Extend offer generation only for a gap that remains after the cap and the guard.
 4. Continuing agreements last: vanilla values one at its trade value (300) and ignores the 10 % Authority upkeep per
    active treaty; no agreement kind appears in the logs. Compare research time saved, Solari or Influence gained
@@ -359,9 +360,10 @@ dilute a rival, so there is no deny purchase. Open: late quotes reach ~8x the op
 only on a stake built early; judge the ceilings and the 6-day bid horizon live.
 
 Governor pursuit and denial (ballot, charter investment) and the Influence reserve owner are coded (AI-POLICY
-"Council steering"); wars and the peaceful-Annex gate keep the reserve, resolution actions stay vanilla (bounded,
-REVERSING). Still open: Influence given in trades below the reserve (step 5), the real declareWar quote in place of
-`PD_WAR_COST`, and the case where another charter outscores the Governor charter.
+"Council steering"); wars (priced by the engine's own quote) and the peaceful-Annex gate keep the reserve,
+resolution actions stay vanilla (bounded, REVERSING); pursuit targets the best rival charter + 1 and holds the
+Influence when the clicks don't fit. Still open: Influence given in trades below the reserve (step 5); all of it is
+unexercised live (no faction has had a Governor route yet).
 
 **Exit check.** A diluted maintenance goal wakes while a completed one-shot
 goal stays closed. A blocked market cannot consume the operating budget. Check a missed ballot, a faction
@@ -373,8 +375,12 @@ Each faction has a campaign target with enemy faction, exact base ID and generat
 [bkcamp](../tools/rules/bkcamp/__init__.py), Annex footholds, base-kill casts and raze retreat holds read the
 bound base. Verify eligibility, war, home coverage, travel and recovery. The kill time is measured (AI-POLICY): no
 base died in 3 campaigns (best 15k of 40k hp); the base is hit 1-11% of a go period at 12-24 hp/s, so a fresh
-intervene no longer passes. Next: why the armies hit the base so rarely (assembly 6-41 days, downtime 15-20 days,
-retreats, travel); the last two matches (`211441`, `215326`) logged no `bcamp bcp` rows at all.
+intervene no longer passes. Measured on `175800`: a go is 44% ring wait (the 10-day timeout; the ring never fills,
+armies stand 310-450 out), 19% hit, the rest travel, gaps and tail; a go ends with the whole wave lost for 1-11% of
+base hp or at the 25-day cap; a member is out of war after the leader's peace 29% of the span; the base heals 5%/day
+with +10 armor only in the `SpacingGuildRessources` resolution window. Coded, judged with the `killplan` scenario:
+arrival-based commit, out-of-war members kept home, no strike in the regen window. Not yet: re-arm in place after a
+lost wave.
 
 **Exit check.** Two factions choose different bases without sharing strength or redirecting each other. Swap
 during muster and after dispatch. Confirm safe release and continued local defense.

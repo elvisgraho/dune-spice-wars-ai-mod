@@ -105,6 +105,20 @@ Spice shortfall needs no rule of its own: vanilla already guards the Spice tax o
 window above; an accepted Spice ask is refused when production until the next contract cannot cover it), and only the
 whole-stock bug let a give bypass the first; the cap closed it. Do not add a second tax estimate to trades.
 
+**Trade funding** (`rules/dipobs.py` `_leader_gate`, wrappers of `sendTrade` and `confirmTrade`; REVERSING "Trade valuation"):
+vanilla's acceptance reads weights only and its offers read the partner's shortage, never who the partner is in the race.
+A faction whose victory response (`vobj`) is intervene, disrupt or deny on a leader (`vtgt`) does not send an offer to
+that leader (the send returns `CannotProposeToFaction`, nothing leaves the stock) and answers an offer from it with the
+vanilla refusal when the deal gives the leader what its nearest finish (`bkrt`) needs: Spice and Influence on a Hegemony
+route (the tax pays +1000; Influence buys the peaceful Annex), Influence on the Governor route (votes and charter
+clicks), Solari on a CHOAM route (shares). Any quantity counts. The one exception is our own dated deficit: what we get
+includes Spice while our next Spice contract falls due within 10 days and our Spice stock is under its cost (the
+shortage vanilla's own contract guard reads); then the deal stands and the `dlead` row says so. Nothing else we receive
+is a deficit by a reading the mod has. A deal that carries a treaty (the peace bundles of `rules/peace.py`) is outside
+the rule, a faction whose response is lead, accelerate or none, a human and a `VANILLA_FACTIONS` faction too. The deal
+is not otherwise priced: Plascrete, Intel, Water and the leader's other resources flow as before. The offer cap and the
+peace bundles are untouched.
+
 ## 4. Plans, ratios and triggers
 
 A mission may span several engine orders. Direct campaign commands can also have no engine order.
@@ -295,7 +309,7 @@ level. One race edge: **accelerate** when our padded ETA is within `SELF_RACE` x
 leader's real finish) is level 2. **Disrupt** (a kill cannot finish, hegemony leader) is level 1: war
 on the leader, its villages are the targets. **Deny** (CHOAM / governor leader, kill cannot finish)
 is level 0: the counters (market purchase, charter vote) are not implemented, so the row says
-`gap market|vote` and no war follows from the label. **Council steering** (`rules/council.py`; REVERSING "Landsraad council"): the estimate pass derives one objective per AI of ours from victory.py's `vobj` / `vtgt` and the route map `bkrt` (map `cnobj`): `deny` = our response is deny on a leader whose route is `gov`; `hold` = lead / accelerate on our own `gov` route while we sit on the charter; `pursue` = the same, eligible, not yet governor. A `VANILLA_FACTIONS` faction and a human have none. `pursue` invests (`investOnCharter`, one click per estimate pass, about 3 for score 50, early in the 20-day wait scores most) until the Governor charter is the next council's. The ballot (wrapper of `Politics.placeVotes`, vanilla first): `deny` puts every usable vote on LossOfRights yes while another faction governs, else on the Governor charter's `no` choice or our candidacy; `hold` on LossOfRights no; `pursue` on our candidacy; the paid votes vanilla spread over the other resolutions are zeroed first. No objective, or the resolution is not on the agenda: vanilla's ballot. **Influence owner**: council.py is the one owner; map `cnres` holds what the objective needs by the next council (the paid votes: CN_VOTE_WANT less the vote income, plus the clicks the charter still needs) and `council.inf_reserve` is the reader. Readers add `inf_reserve` to their own floor: **wars** (`aimod_pdec` and vanilla's order war, rules/pairs.py) wait while Influence - `PD_WAR_COST` (50, declareWar's base cost) is under the reserve, re-read every pass (`pdec` act wait why `reserve`, order: act blocked; no stale wake record), except the base-kill war (bk proposal): that war is the objective of the plan, so the council steering does not hold it back; dmz only proposes; the **peaceful-Annex gate** `_pannex_ok` needs `PANNEX_INF` + reserve (pannex gate and the siege launch gate). **Resolution actions** (`checkResolutionDecisions` placeCost <= 20 Influence each, `checkActionsOnActiveResolutions` cancel 100) stay vanilla's: the drain is bounded, a skip would be a guard, and a cancel of a resolution aimed at us protects a governor (REVERSING Landsraad council). Still to read it: sendTrade Influence bundles and treaties (dipobs / offercap, another change). **Lead** and **none** are level 0. The level in
+`gap market|vote` and no war follows from the label. **Council steering** (`rules/council.py`; REVERSING "Landsraad council"): the estimate pass derives one objective per AI of ours from victory.py's `vobj` / `vtgt` and the route map `bkrt` (map `cnobj`): `deny` = our response is deny on a leader whose route is `gov`; `hold` = lead / accelerate on our own `gov` route while we sit on the charter; `pursue` = the same, eligible, not yet governor. A `VANILLA_FACTIONS` faction and a human have none. `pursue` invests (`investOnCharter`, one click per estimate pass, about 3 for score 50, early in the 20-day wait scores most) until the Governor charter is the next council's: the slot goes to the highest eligible score, so the target is max(50, the best other charter's score + 1) (`cnest` `cs`; it only grows at a council's end). When the Influence stock does not pay the clicks to that target the charter cannot make the agenda: no click, nothing reserved (not even the votes), objective row `pursue/wait`, re-read every pass. The ballot (wrapper of `Politics.placeVotes`, vanilla first): `deny` puts every usable vote on LossOfRights yes while another faction governs, else on the Governor charter's `no` choice or our candidacy; `hold` on LossOfRights no; `pursue` on our candidacy; the paid votes vanilla spread over the other resolutions are zeroed first. No objective, or the resolution is not on the agenda: vanilla's ballot. **Influence owner**: council.py is the one owner; map `cnres` holds what the objective needs by the next council (the paid votes: CN_VOTE_WANT less the vote income, plus the clicks the charter still needs) and `council.inf_reserve` is the reader. Readers add `inf_reserve` to their own floor: **wars** (`aimod_pdec` and vanilla's order war, rules/pairs.py) wait while Influence - the engine's own quote for that war (`HDiplomacy.getWarDeclaringCosts`, read per target) is under the reserve, re-read every pass (`pdec` act wait why `reserve`, order: act blocked; no stale wake record), except the base-kill war (bk proposal): that war is the objective of the plan, so the council steering does not hold it back; dmz only proposes; the **peaceful-Annex gate** `_pannex_ok` needs `PANNEX_INF` + reserve (pannex gate and the siege launch gate). **Resolution actions** (`checkResolutionDecisions` placeCost <= 20 Influence each, `checkActionsOnActiveResolutions` cancel 100) stay vanilla's: the drain is bounded, a skip would be a guard, and a cancel of a resolution aimed at us protects a governor (REVERSING Landsraad council). Still to read it: sendTrade Influence bundles and treaties (dipobs / offercap, another change). **Lead** and **none** are level 0. The level in
 map `bkv` is the projection of the response; nothing else sets it. Kill time needed = the raw kill days
 (`vplan` `kr`, map `vkdy`) x a factor: raw = damage days + assembly. Damage days = (the leader's main base life ratio + `VP_EXTRA`
 per further active main base, Corrino has up to 2) x `VP_FULL_D` (a whole base at the measured campaign pace: `VP_HPS` hp/s
@@ -367,7 +381,7 @@ on a neutral village, 6 on an enemy one, and a village in a special region (regi
 1000 Hegemony; a verdict is 1 when the finish without that capture alone is later. A new focus takes the first valid candidate
 of a verdict-1 slot over the best score, one landing before the faction's next payable spice tax first (why heg, sl slot,
 lt landing game time, tx the tax time); a kept focus chosen by score (sl 0) is replaced the same way as soon as such a village
-is a valid candidate (drop why swap, then set why heg). A verdict-2 village is skipped
+is a valid candidate (drop why swap, then set why heg). No capture gets a verdict once the finish is already reached without captures (every capture would read late): the focus then follows vanilla's best. A dropped village is never picked again in the same scan. A verdict-2 village is skipped
 by the scan and an own focus on it is dropped at once (why late), so the faction never waits Authority for a capture that
 misses the finish. No verdict: vanilla's best (why score). No Authority reservation was added: the only spenders besides
 Annex are one-off treaty fees (10 each) and the -10% income per economic treaty, Sietch pillage (40) and ops; none is an
@@ -395,10 +409,17 @@ supporter Raze orders, field-target selection and turret-village latch have been
   order, alive, refilled, not on a strike or worm hold, no claim above P_RAZE). That one gate
   also decides the march to the point and the wave's dispatch in `raze.py`, so the power the
   commit reads is the power that is sent. Support near the base (fighting armies, `sup`) and
-  armies still arriving (`arr`) are logged apart. The timeout (`BC_KS_GATHER_MAX`) commits
-  only a ring of at least `BC_KS_TO_K` x the Da bar; from `BC_KS_DECIDE_T` s on, a ring plus
-  arriving power under that floor logs `kabort`, sets `bcsgu` and the phase regroups at
-  once (reinforce at the muster, restage in a new go). Each army the gate or the claim
+  armies still arriving (`arr`) are logged apart. From `BC_KS_DECIDE_T` s on the arrival
+  plateau decides: ring plus arriving power (`bcsap` peak, `bcsat` last growth of
+  `BC_KS_GROW` x the floor) unchanged for `BC_KS_PLATEAU` s with the ring at the floor
+  (`BC_KS_TO_K` x the Da bar) commits (`kstrike why plateau`); under the floor it logs
+  `kabort`, sets `bcsgu` and the phase regroups at once (reinforce at the muster, restage
+  in a new go); growth keeps waiting. `BC_KS_GATHER_MAX` stays the one fixed max (armies idle
+  in enemy land drain supply, and the go cap must leave the wave time to fight): it commits
+  a ring at the floor, else aborts. A member not at war with the target (peace, grace after
+  its forced peace) is no member: its pass logs `nowar` and ends, its armies leave P / M and
+  the ring. While the base's regen / +10 armor window runs (`resregen` > 0 on `bcp`; REVERSING
+  "Base death") no go starts and no strike commits (`kwindow`; the go's cap ends a deferred wait). Each army the gate or the claim
   refuses logs `bcamp skip` (why busy / dying / refill / hold / worm / claim / starved /
   route); each wave logs `wave` (base life `hp%`, `since` the previous wave, `nw` surviving
   wave armies); `direct` carries `age`, the time since the wave left. Inspect `kring`,

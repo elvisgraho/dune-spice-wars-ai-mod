@@ -228,6 +228,15 @@ def _emit_phase(c):
         """Kit strike: a go starts only with Defense Breaches held by a member (or urgent, or BC_KS_KIT_WAIT s of muster);
         else the muster stays (log `kitwait` / `kittimeout`)."""
         ok_, to_ = f'kg_ok{tag}', f'kg_to{tag}'
+        # no go in the base's regen / +10 armor window (Landsraad SpacingGuildRessources, up to 20 days): the muster stays
+        # (or falls back to attrition on its own timer) instead of sending a wave at the 1-damage floor (log `kwindow`)
+        kwr = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
+        fb.op('JSLte', a=kwr, b=zero, offset=f'kg_nw{tag}')
+        _throttle(fb, b, cx, 'bckwm', fac, 30, 'p_none')
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kwindow'), ('tgt', be), ('el', el),
+                                              ('resregen', kwr), ('M', mm_), ('D', dd)])
+        fb.op('JAlways', offset='p_none')
+        fb.label(f'kg_nw{tag}')
         fb.op('JTrue', cond=kit, offset=ok_)
         fb.op('JTrue', cond=urg, offset=ok_)
         fb.op('JSGte', a=el, b=b.const('f64', BC_KS_KIT_WAIT), offset=to_)
@@ -374,7 +383,7 @@ def _emit_phase(c):
     fb.op('JNotEq', a=nph, b=b.const('i32', 2), offset='p_log')
     b.call('haxe.ds.ObjectMap.set', bcgo, fb.dyn(be), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))  # a new go: the strike starts over
-    for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD):  # ... the ring, the wave count's peak, the strike life and the trade timer
+    for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD, bks.KS_ARR_PK, bks.KS_ARR_T):  # ... the ring, the wave count's peak, the strike life, the trade timer and the arrival plateau (peak + timer)
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),

@@ -36,6 +36,9 @@ DIP_ETC = [
     {'e': 'dsend', 'f': 'Atreides', 'to': 'Fremen', 'r': 2, 'stl': 2, 'ot': 6.0, 'g': 1010.0},
     {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'confirm', 'r': 1, 'ot': 5.0, 'g': 1001.0},
     {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'refuse', 'exp': True, 'ot': 6.0, 'g': 1011.0},
+    {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'confirm', 'r': 2, 'ot': 7.0, 'g': 1020.0},
+    {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'confirm', 'r': 2, 'ot': 7.0, 'g': 1021.0},
+    {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'refuse', 'why': 'confirm', 'r': 1, 'fr': 2, 'ot': 7.0, 'g': 1021.0},
     {'e': 'dwar', 'f': 'Harkonnen', 'to': 'Atreides', 'r': 1, 'g': 1020.0},
     {'e': 'dtrt', 'f': 'Atreides', 'to': 'Fremen', 'k': 1, 're': 0, 'g': 1002.0},
     {'e': 'dtend', 'f': 'Atreides', 'to': 'Fremen', 'k': 1, 'age%': 3000.0, 'g': 1500.0},
@@ -70,7 +73,7 @@ class LiveCheck(unittest.TestCase):
 
     def test_new_rows_report(self):
         out = '\n'.join(scorecard.livecheck(DIP_ETC))
-        for word in ('diplomacy:', 'accepted 1', 'expired 1', 'choam:', 'share 14.0%', 'chbuy: rows 2', 'Atreides 51.0%', 'council:', 'mismatch 1 of 2', 'governor Atreides',
+        for word in ('diplomacy:', 'accepted 1', 'expired 1', 'confirm failed 1 offers (2 rows,', 'refused after a failed confirm 1', 'choam:', 'share 14.0%', 'chbuy: rows 2', 'Atreides 51.0%', 'council:', 'mismatch 1 of 2', 'governor Atreides',
                      'survival ops:', 'opcfail 1', 'HELD SEARCH NOT RELEASED', 'research steering:', 'cease fire:', 'toxic vapors:'):
             self.assertIn(word, out)
         self.assertNotIn('summary failed', out)
@@ -115,6 +118,13 @@ class LiveCheck(unittest.TestCase):
         self.assertIn('qty > ceil(0.5 x stock at offer) 0 (stl Normal 0; vs the snap before alone 1', out)
         out = '\n'.join(scorecard.livecheck([snap(0.0, 110.0), give(20.0, 150.0), snap(30.0, 3.0)]))
         self.assertIn('qty > ceil(0.5 x stock at offer) 1 (stl Normal 0; vs the snap before alone 1', out)
+
+    def test_leader_funding_line(self):
+        row = lambda g, **kw: {'e': 'dlead', 'f': 'Fremen', 'to': 'Atreides', 'act': 'send', 'dn': True, 'dfc': False, 'fed': 'Spice',
+                               'rt': 'heg', 'rsp': 'disrupt', 'g': g, **kw}
+        out = '\n'.join(scorecard.livecheck([row(10.0), row(20.0), row(30.0), row(40.0, act='answer', dn=False, dfc=True)]))
+        for word in ('dlead 4 act', 'refused 3', 'allowed (own deficit) 1', 'refused sends repeat: 3'):
+            self.assertIn(word, out)
 
     def test_default_report_carries_the_section(self):
         events = aireport.parse_lines(LINES.splitlines())

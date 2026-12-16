@@ -1,6 +1,16 @@
 """Diplomacy observer (docs/STRATEGIC-PLANS.md step 1, docs/LOG-CONTRACT.md "Diplomacy rows"): one bounded row per
 diplomatic transition, whoever causes it (the vanilla AI, our rules, a player). It reads and logs; no decision reads
-a row, a map or a register it writes, and every wrapper returns the original's result untouched.
+a row, a map or a register it writes, and every wrapper returns the original's result untouched, except the two that own
+the funding decision (below).
+
+Funding the leader (docs/AI-POLICY.md "Trade funding", `_leader_gate`): a faction whose victory response (`vobj`)
+is intervene, disrupt or deny on a leader (`vtgt`) does not send (`sendTrade` wrapper: the original is not called, the
+result is `CannotProposeToFaction`, vanilla's doTrade ignores it) and does not accept (`confirmTrade` wrapper: the
+vanilla refusal `refuseTrade` replaces the confirm) a resource deal with that leader that gives it what its nearest
+finish needs (`bkrt`: Spice and Influence for a Hegemony route, Influence for the Governor route, Solari for CHOAM),
+unless what we get is Spice while a tax is due within `LEAD_TAX_D` days and our stock is under its cost. A deal with
+a treaty (peace bundles, rules/peace.py) is never looked at. Row `dlead` (after the `dsend` / `dans` row of the same
+call) says what was fed, the route, our response, the verdict and whether the deficit exception applied.
 
 The engine's transaction methods are the only places every path goes through, so each is wrapped at all its direct
 call sites (vanilla's, ours, the UI's), the original called outside any trap:
@@ -12,6 +22,9 @@ call sites (vanilla's, ours, the UI's), the original called outside any trap:
   offer is `refuse` with exp = 1: `TradeManager.regularUpdate` calls refuseTrade itself once now - trade.time >=
   HTrade.getTradeDuration (a ForcePeace request is confirmed at once by proposeTrade instead). r TradeExpired: no
   request was pending.
+  A confirm that fails (r not Success: Invalid for an agent that is no longer the sender's capture, MissingResources) leaves
+  the request pending and vanilla would confirm it again every tick, so the wrapper calls refuseTrade(from) right after
+  its row and logs a second `dans` act refuse `why` confirm (`fr` the failed r); the caller still gets the confirm's result.
 - `TradeManager.cancelTrade(from)` -> `dans` act cancel: the request `from` sent was removed without an answer
   (callers: `SpyManager.stealAgent` through `cancelAgentTrade`, and the network rpc; the engine's implCancelTrade
   only removes the request and refunds nothing).
@@ -42,6 +55,8 @@ resolution, see the `cnr` rows) and the orders a treaty cancels (`stop` / `treat
 Every wrapper first reads its facts in one trap, calls the original, then logs in a second trap: a fact that throws
 leaves its field null, never the original's call changed."""
 from rules.common import *  # noqa: F401,F403
+from rules.vgate import vanilla_gate
+from rules.bkstate import V_RESP, V_TGT, ROUTE_NAME, DAY
 
 SEND, CONFIRM, REFUSE = 'logic.TradeManager.sendTrade', 'logic.TradeManager.confirmTrade', \
     'logic.TradeManager.refuseTrade'
@@ -49,6 +64,12 @@ CANCEL = 'logic.TradeManager.cancelTrade'
 BREAK = 'logic.state.DiplomacyManager.breakTreaty'
 WAR, START, END = 'logic.state.DiplomacyManager.declareWar', 'logic.state.DiplomacyManager.startTreaty', \
     'logic.state.DiplomacyManager.endTreaty'
+# Funding the leader (docs/AI-POLICY.md "Trade funding"): per resource, the leader routes (map `bkrt`) whose nearest finish
+# it feeds: Spice pays the Hegemony tax (+1000), Influence buys Annex (peaceful) and council votes, Solari buys CHOAM shares.
+FEED = (('Spice', ('heg',)), ('Influence', ('heg', 'gov')), ('Solari', ('choam',)))
+LEAD_RESP = ('intervene', 'disrupt', 'deny')  # our responses that target a leader (map `vobj`; lead / accelerate / none do not)
+LEAD_REFUSE = 'CannotProposeToFaction'        # the EReason a refused send returns (vanilla's doTrade ignores it)
+LEAD_TAX_D = 10                               # days before our Spice contract that count as a dated shortage
 TERMS = ('sres', 'rres', 'sag', 'rag', 'stre', 'rtre', 'sw', 'rw')  # the term fields of a trade, in row order
 
 
@@ -159,6 +180,115 @@ def _const_i32(fb, cx, v):
     return r
 
 
+def _reason(cx, fn, name):
+    """Index of EReason construct `name` (the enum `fn` returns)."""
+    f = cx.fn(fn)
+    et = cx.code.types[f.type.value].definition.ret.value
+    return [c.name.resolve(cx.code) for c in cx.code.types[et].definition.constructs].index(name)
+
+
+def _is(fb, b, cx, s, name):
+    """Bool register: String `s` equals `name`."""
+    r, skip = _false(fb, cx), _uid('dis')
+    fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(name))), b=b.const('i32', 0), offset=skip)
+    fb.op('Bool', dst=r, value=True)
+    fb.label(skip)
+    return r
+
+
+def _has_res(fb, b, cx, text, name, nd):
+    """i32 register: position of resource `name` in a trade list's Std.string text (`{qty : 5, res : Spice}`), -1 when
+    absent. A list holds only entries of qty > 0 (TradeManager.addResource)."""
+    return b.call('String.indexOf', text, fb.string(f'res : {name}}}'), nd)
+
+
+def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
+    """Decide whether the deal `trd` between faction `us` (the one deciding) and `they` funds the leader our victory
+    response targets (docs/AI-POLICY.md "Trade funding"). `give` / `get` name the trade side that leaves / reaches us
+    ('sendRes' / 'receiveRes' on a send, the reverse on an answer). Sets `fed` (Dyn: the resource, null = the deal does not
+    fund the leader), `rt` (the leader's route), `rsp` (our response), `dfc` (true: what we get closes our own Spice
+    shortage, the deal stands) and `deny` (true: refuse). Fail-open: any null or throw leaves `deny` false. Run it in
+    its own trap. A deal with a treaty (peace bundle: rules/peace.py) is not looked at; a vanilla faction, a human and
+    a faction whose response does not target `they` neither (no entry in `vobj` / `vtgt`)."""
+    end, hit, found, nod = _uid('ldx'), _uid('ldr'), _uid('ldf'), _uid('ldn')
+    nd = _nul(fb, cx.t('dyn'))
+    zero = b.const('i32', 0)
+    for r_ in (us, they):
+        fb.op('JNull', reg=r_, offset=end)
+    fb.op('JEq', a=us, b=they, offset=end)
+    vanilla_gate(fb, b, us, end)
+    k = fb.reg(cx.t('i32'))
+    for side in ('sendRes', 'receiveRes'):  # no treaty on either side
+        tl, skip = fb.get(trd, side, 'treaties', 'length'), _uid('ldt')
+        fb.op('JNull', reg=tl, offset=skip)
+        fb.op('SafeCast', dst=k, src=tl)
+        fb.op('JSGt', a=k, b=zero, offset=end)
+        fb.label(skip)
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(us))
+    fb.op('JNull', reg=tv, offset=end)
+    fb.op('JNotEq', a=b.cast(tv, 'ent.Faction'), b=they, offset=end)  # the leader is the one we deal with
+    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(us))
+    fb.op('JNull', reg=ov, offset=end)
+    resp = b.cast(ov, 'String')
+    for nm in LEAD_RESP:
+        fb.op('JEq', a=b.call('String.__compare', resp, fb.dyn(fb.string(nm))), b=zero, offset=hit)
+    fb.op('JAlways', offset=end)
+    fb.label(hit)
+    fb.op('Mov', dst=rsp, src=fb.dyn(resp))
+    rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ROUTE_NAME), fb.dyn(they))
+    fb.op('JNull', reg=rv, offset=end)
+    route = b.cast(rv, 'String')
+    fb.op('Mov', dst=rt, src=fb.dyn(route))
+    on = {nm: _is(fb, b, cx, route, nm) for nm in ('heg', 'choam', 'gov')}
+    gt = b.call('$Std.string', fb.get(trd, give, 'list'))
+    fb.op('JNull', reg=gt, offset=end)
+    for res, routes in FEED:  # what we give that the leader's nearest finish needs
+        nx, yes = _uid('ldq'), _uid('ldy')
+        fb.op('JSLt', a=_has_res(fb, b, cx, gt, res, nd), b=zero, offset=nx)
+        for rn in routes:
+            fb.op('JTrue', cond=on[rn], offset=yes)
+        fb.op('JAlways', offset=nx)
+        fb.label(yes)
+        fb.op('Mov', dst=fed, src=fb.dyn(fb.string(res)))
+        fb.op('JAlways', offset=found)
+        fb.label(nx)
+    fb.op('JAlways', offset=end)
+    fb.label(found)
+    # what we get closes our own deficit: Spice while a tax falls due within LEAD_TAX_D days and the stock is under its cost
+    # (the shortage vanilla's own contract guard reads; no other resource has a dated shortage in any row we read)
+    sx = b.call('$Std.string', fb.get(trd, get, 'list'))
+    fb.op('JNull', reg=sx, offset=nod)
+    fb.op('JSLt', a=_has_res(fb, b, cx, sx, 'Spice', nd), b=zero, offset=nod)
+    cm = b.call('ent.Faction.get_contractManager', us)
+    fb.op('JNull', reg=cm, offset=nod)
+    rem = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(_state(fb, b, cx), 'time'))
+    fb.op('JSGt', a=rem, b=b.const('f64', LEAD_TAX_D * DAY), offset=nod)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', us, b.const('i32', 0)),
+          b=b.call('ent.Faction.getCurrentContractCost', us), offset=nod)
+    fb.op('Bool', dst=dfc, value=True)
+    fb.op('JAlways', offset=end)
+    fb.label(nod)
+    fb.op('Bool', dst=deny, value=True)
+    fb.label(end)
+
+
+def _lead_state(fb, cx):
+    """(deny, dfc, fed, rt, rsp) registers for `_leader_gate`, all written."""
+    return (_false(fb, cx), _false(fb, cx), *(_nul(fb, cx.t('dyn')) for _ in range(3)))
+
+
+def _log_lead(fb, b, cx, helpers, act, us, they, st, ot):
+    """`dlead` row when the deal funded the leader (`fed` set): the verdict (dn 1 = refused), what it fed, the leader's
+    route, our response and dfc (1 = allowed: it closes our own Spice shortage)."""
+    deny, dfc, fed, rt, rsp = st
+    skip = _uid('dlx')
+    fb.op('JNull', reg=fed, offset=skip)
+    _log_ev(fb, b, cx, helpers, 'dlead', [('f', fb.get(us, 'kind')), ('to', fb.get(they, 'kind')), ('act', act), ('dn', deny),
+                                          ('fed', fed), ('rt', rt), ('rsp', rsp), ('dfc', dfc), ('ot', ot)])
+    fb.label(skip)
+
+
 def build_dip_send(cx, helpers, new_ids):
     """Wrapper of TradeManager.sendTrade(trade, style) -> `dsend` (module doc)."""
     tid, args, ret_t, fb, b = _shell(cx, SEND)
@@ -177,7 +307,16 @@ def build_dip_send(cx, helpers, new_ids):
     fb.op('Mov', dst=cost, src=_text(fb, helpers, b.call('logic.TradeManager.getProposeCost', 0, 1, 2)))
     fb.label('ds_nc')
     fb.end_try(g)
+    lead = _lead_state(fb, cx)  # the offer would fund the leader our response targets: not sent (module doc)
+    g3 = fb.try_()
+    _leader_gate(fb, b, cx, sf, rf, 1, 'sendRes', 'receiveRes', lead[0], lead[2], lead[3], lead[4], lead[1])
+    fb.end_try(g3)
+    fb.op('JFalse', cond=lead[0], offset='ds_orig')
+    fb.op('MakeEnum', dst=res, construct=_reason(cx, SEND, LEAD_REFUSE), args=[])
+    fb.op('JAlways', offset='ds_log')
+    fb.label('ds_orig')
     _call_orig(fb, res, tid, len(args))
+    fb.label('ds_log')
     g2 = fb.try_()
     _status(fb, b, cx, st1, sf, rf)
     ri = _result(fb, cx, res)
@@ -185,6 +324,7 @@ def build_dip_send(cx, helpers, new_ids):
                                           ('stl', 2), ('ot', fb.get(1, 'time')),
                                           *((k, hold[k]) for k in TERMS), ('cost', cost), ('st0', st0), ('st1', st1),
                                           ('gr', hold['gr']), ('gt', hold['gt']), ('bk', hold['bk'])])
+    _log_lead(fb, b, cx, helpers, 'send', sf, rf, lead, fb.get(1, 'time'))
     fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)
@@ -203,6 +343,8 @@ def build_dip_answer(cx, helpers, new_ids, act):
     trd, ot, stl = _nul(fb, cx.t('dyn')), _nul(fb, cx.t('dyn')), _nul(fb, cx.t('dyn'))
     age, exp = _zero(fb, b, cx), _false(fb, cx)
     res = fb.reg(ret_t)
+    res2 = _nul(fb, ret_t)  # the refusal of a failed confirm (below)
+    nofr, one = _const_i32(fb, cx, -1), _const_i32(fb, cx, 1)  # fr of an ordinary row; EReason Success
     g = fb.try_()
     own = b.cast(fb.get(0, 'owner'), 'ent.Object')
     fb.op('Mov', dst=af, src=_faction(fb, b, own))
@@ -237,15 +379,49 @@ def build_dip_answer(cx, helpers, new_ids, act):
         fb.op('Bool', dst=exp, value=True)
     fb.label('da_end')
     fb.end_try(g)
+
+    def log(row_act, why, rr, fr):  # the `dans` row (+ `dlead`) of the answer that was given (rr its result)
+        g2 = fb.try_()
+        _status(fb, b, cx, st1, af, sf)
+        ri = _result(fb, cx, rr)
+        _log_ev(fb, b, cx, helpers, 'dans', [('f', fb.get(af, 'kind')), ('from', fb.get(sf, 'kind')), ('act', row_act),
+                                             ('why', why), ('fr', fr),
+                                             ('r', ri), ('stl', stl), ('ot', ot), ('age%', age), ('exp', exp),
+                                             *((k, hold[k]) for k in TERMS), ('st0', st0), ('st1', st1),
+                                             ('gr', hold['gr']), ('gt', hold['gt']), ('bk', hold['bk'])])
+        if act == 'confirm' and why != 'confirm':
+            _log_lead(fb, b, cx, helpers, 'answer', af, sf, lead, ot)
+        fb.end_try(g2)
+
+    if act == 'confirm':  # an acceptance that would fund the leader our response targets is the vanilla refusal instead
+        lead = _lead_state(fb, cx)
+        g3 = fb.try_()
+        fb.op('JNull', reg=trd, offset='da_nolead')
+        _leader_gate(fb, b, cx, af, sf, trd, 'receiveRes', 'sendRes', lead[0], lead[2], lead[3], lead[4], lead[1])
+        fb.label('da_nolead')
+        fb.end_try(g3)
+        fb.op('JFalse', cond=lead[0], offset='da_orig')
+        fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', 0, 1))
+        log('refuse', 'lead', res, nofr)
+        fb.op('JAlways', offset='ret')
+        fb.label('da_orig')
     _call_orig(fb, res, tid, len(args))
-    g2 = fb.try_()
-    _status(fb, b, cx, st1, af, sf)
-    ri = _result(fb, cx, res)
-    _log_ev(fb, b, cx, helpers, 'dans', [('f', fb.get(af, 'kind')), ('from', fb.get(sf, 'kind')), ('act', act),
-                                         ('r', ri), ('stl', stl), ('ot', ot), ('age%', age), ('exp', exp),
-                                         *((k, hold[k]) for k in TERMS), ('st0', st0), ('st1', st1),
-                                         ('gr', hold['gr']), ('gt', hold['gt']), ('bk', hold['bk'])])
-    fb.end_try(g2)
+    log(act, 'orig', res, nofr)
+    if act == 'confirm':
+        # a confirm the engine could not settle (Invalid: an agent no longer captured; MissingResources) leaves the
+        # request pending, so vanilla confirms it again every tick until it expires and the sender's escrow stays
+        # held: refuse it now (vanilla's refusal, refund included). The confirm's own result stays the caller's.
+        fb.op('JNull', reg=trd, offset='ret')
+        rc = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=rc, src=one)  # a failed read leaves Success: no refusal
+        g4 = fb.try_()
+        fb.op('Mov', dst=rc, src=_result(fb, cx, res))
+        fb.op('JEq', a=rc, b=one, offset='dc_end')
+        fb.op('Mov', dst=res2, src=b.call('logic.TradeManager.refuseTrade', 0, 1))
+        fb.label('dc_end')
+        fb.end_try(g4)
+        fb.op('JEq', a=rc, b=one, offset='ret')
+        log('refuse', 'confirm', res2, rc)
     fb.label('ret')
     fb.op('Ret', ret=res)
     w = fb.build()
@@ -353,9 +529,9 @@ def build_dip_end(cx, helpers, new_ids):
 def build_dip_observer(cx, helpers, new_ids):
     """Build the eight wrappers and point every direct call site of each original at its wrapper (module doc). Built
     last (like wind-fallback), so our own rules' calls (peace gate, fpeace, dmz, pguard, bkill) are observed too."""
-    # cancel first: the campaign probe keeps the last build_dip_answer frame, which the tests read as refuse
+    # confirm last: the campaign probe keeps the last build_dip_answer frame, which the tests read as confirm (the gate)
     pairs = [build_dip_send(cx, helpers, new_ids), build_dip_answer(cx, helpers, new_ids, 'cancel'),
-             build_dip_answer(cx, helpers, new_ids, 'confirm'), build_dip_answer(cx, helpers, new_ids, 'refuse'),
+             build_dip_answer(cx, helpers, new_ids, 'refuse'), build_dip_answer(cx, helpers, new_ids, 'confirm'),
              build_dip_war(cx, helpers, new_ids), build_dip_break(cx, helpers, new_ids),
              build_dip_treaty(cx, helpers, new_ids), build_dip_end(cx, helpers, new_ids)]
     wrap = dict(pairs)

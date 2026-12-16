@@ -54,6 +54,7 @@ needs a leader finish far past the hegemony / CHOAM / governor finishes seen so 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
+from rules.thresholds import KILL_DAYS_DIV
 
 VPLAN_LOG = 60    # s between `vplan` rows per faction
 SELF_RACE = 1.25  # our own ETA within this x the leader's: we race, we don't join
@@ -70,7 +71,7 @@ VP_HPS = 23          # hp/s a go takes off while it hits (175800's go windows)
 VP_DUTY = 0.11       # the share of a go's days it hits (175800); a go pauses to regroup, refill and wait for the kit
 VP_ASM_D = 11        # days from the decision to the first strike: median of 11 / 6 / 10 / 40 / 41 (the five first strikes of the 3 matches)
 VP_OBS_D = 10        # days a running campaign must have run before its own measured rate may replace the prior
-VP_FULL_D = VP_BASE_HP / (VP_HPS * DAY * VP_DUTY)  # days of one whole base (527)
+VP_FULL_D = VP_BASE_HP / (VP_HPS * DAY * VP_DUTY) / KILL_DAYS_DIV  # days of one whole base (527; a scenario's test lever divides it)
 VK_RAW = 'vkdy'      # faction -> the kill days it needs now, without the safety / keep factors (rules/research.py reads it)
 VK_T0 = 'vkt0'       # faction -> game time its intervene started on this leader (the observed progress is measured from here)
 VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
@@ -683,11 +684,13 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     sv = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=sv, a=f0, b=f1)
     # the verdict per capture slot, every pass (annex/focus.py reads it): 1 saves days (the finish without this capture alone
-    # is later), 3 counted without a saving, 2 dropped (lands after the finish)
+    # is later), 3 counted without a saving, 2 dropped (lands after the finish); none at all once the finish is reached
+    # without any capture (f0 ~ 0: every capture would read late)
     for r_, stat, fk in zip(cd, VH_STAT, fm):
         absent, late, done_, fin_ = _uid('vva'), _uid('vvl'), _uid('vvd'), _uid('vvf')
         mp = _global_map(fb, b, cx, stat)
         fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=absent)
+        fb.op('JSLt', a=f0, b=_ratio(fb, b, 0.01), offset=absent)  # the finish is already reached (below the bisection step): no capture is late or saves
         fb.op('JSGt', a=r_, b=f1, offset=late)
         v = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=v, src=b.const('i32', 1))

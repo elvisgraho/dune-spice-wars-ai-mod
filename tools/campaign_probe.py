@@ -247,6 +247,8 @@ class Probe:
             return args[1] in args[0]
         if name.endswith('areAtWar'):
             return frozenset(args[1:]) in self.wars
+        if name.endswith('getAtbVal'):  # (obj, attribute id, ref, faction): the fixture's `atb` {id: value}
+            return args[0].get('atb', {}).get(args[1], 0.0)
         for key in ('pw', 'free'):
             if fid == self.frame.get(key):
                 return args[0].get('power', 100000) if key == 'pw' else args[0].get('free', True)

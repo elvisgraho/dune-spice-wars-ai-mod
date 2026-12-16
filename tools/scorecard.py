@@ -540,11 +540,14 @@ def _live_diplomacy(ev):
     sent = [e for e in ds if _n(e.get('r')) == 1]
     conf = [e for e in da if e.get('act') == 'confirm']
     acc = [e for e in conf if _n(e.get('r')) == 1]
-    ref = [e for e in da if e.get('act') == 'refuse']
+    bad = [e for e in conf if _n(e.get('r')) != 1]
+    offers = {(e.get('f'), e.get('from'), e.get('ot')) for e in bad}  # one offer is retried every tick until answered
+    ref = [e for e in da if e.get('act') == 'refuse' and e.get('why') != 'confirm']
     exp = [e for e in ref if _true(e.get('exp'))]
     wars = [e for e in dw if _n(e.get('r')) == 1]
     return [f'diplomacy: dsend {len(ds)} (sent {len(sent)}, refused locally {_cnt(_er(e.get("r")) for e in ds if _n(e.get("r")) != 1)}) '
-            f'| dans {len(da)}: accepted {len(acc)}, confirm failed {len(conf) - len(acc)}, refused {len(ref) - len(exp)}, expired {len(exp)} '
+            f'| dans {len(da)}: accepted {len(acc)}, confirm failed {len(offers)} offers ({len(bad)} rows, {_cnt(_er(e.get("r")) for e in bad)}), '
+            f'refused {len(ref) - len(exp)}, expired {len(exp)}, refused after a failed confirm {sum(1 for e in da if e.get("why") == "confirm")} '
             f'| dwar {len(dw)} (declared {len(wars)} by {_cnt(e.get("f") for e in wars)}; refused {_cnt(_er(e.get("r")) for e in dw if _n(e.get("r")) != 1)}) '
             f'| treaties started {len(dt)} (kinds {_cnt(e.get("k") for e in dt)}, renewed {sum(1 for e in dt if _n(e.get("re")) == 1)}) '
             f'ended {len(de)} (age% {_rng(_vals(de, "age%"))})']
@@ -756,6 +759,28 @@ def _live_afocus(ev):
               f'holdend {sum(e.get("st") == "holdend" for e in gf)}) | why {_cnt(e.get("why") for e in af)}']
 
 
+def _live_leadfund(ev):
+    """Funding the leader (rules/dipobs.py `_leader_gate`, `dlead` rows): offers we did not send / acceptances we refused
+    because the deal gave the leader our response targets the resource its route needs, and the ones allowed because what we
+    got closed our own Spice shortage (dfc). The same pair and resource refused more than twice within a game minute is a
+    retry loop (vanilla's doTrade offers again at once because the refused send set no timer)."""
+    rows = ev['dlead']
+    if not rows:
+        return []
+    ref = [e for e in rows if e.get('dn') in (True, 1)]
+    out = [f'leader funding: dlead {len(rows)} act {_cnt(e.get("act") for e in rows)} | refused {len(ref)} allowed (own deficit) '
+           f'{sum(1 for e in rows if e.get("dfc") in (True, 1))} | fed {_cnt(e.get("fed") for e in rows)} | '
+           f'route {_cnt(e.get("rt") for e in rows)} | response {_cnt(e.get("rsp") for e in rows)}']
+    worst = 0
+    for e in ref:
+        if e.get('act') == 'send':
+            worst = max(worst, sum(1 for d in ref if d.get('act') == 'send' and d.get('f') == e.get('f') and d.get('to') == e.get('to')
+                                   and d.get('fed') == e.get('fed') and 0 <= _g(d) - _g(e) <= 60))
+    if worst > 2:
+        out.append(f'  refused sends repeat: {worst} of one pair and resource within 60 s')
+    return out
+
+
 def _live_pdec(ev):
     pd, dw = ev['pdec'], ev['dwar']
     if not (pd or dw):
@@ -793,7 +818,7 @@ def _live_opvan(ev):
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
               'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
               'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
-              'opvan')
+              'opvan', 'dlead')
 
 
 def livecheck(events):
@@ -806,7 +831,7 @@ def livecheck(events):
     out = []
     for fn in (_live_worm, _live_rot, _live_basekill, _live_victory, _live_oppress, _live_construction, _live_liberate,
                _live_war, _live_diplomacy, _live_choam, _live_council, _live_survival, _live_misc_rows,
-               _live_offercap, _live_hegfinish, _live_afocus, _live_pdec, _live_opvan):
+               _live_offercap, _live_hegfinish, _live_afocus, _live_pdec, _live_opvan, _live_leadfund):
         try:
             out.extend(fn(ev))
         except Exception as exc:  # noqa: BLE001 - one malformed row must not hide the other areas

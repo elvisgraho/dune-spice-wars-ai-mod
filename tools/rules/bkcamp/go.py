@@ -26,7 +26,12 @@ BC_KS_DA_K = 0.6     # ... or the ring's power >= this x Da = D - Dg (the defend
                      # power that engaged our armies at the ring (`retreat` en) was 416k-600k = 0.55-0.75 x Da, and the coalition's ring power peaked at 0.81 / 0.60 / 0.82 x Da in goes 1-3
                      # (never above 0.49 x D, which carries 600k of gun cover): the bar sits at parity with what meets the ring
 BC_KS_DA_MIN = 0.4   # ... Da never reads below this share of D
-BC_KS_GATHER_MAX = 300  # ... s into the go the wave enters whatever the ring holds (the march from a far staging takes ~130 s)
+BC_KS_GATHER_MAX = 300  # ... s into the go the wave enters whatever the ring holds (the march from a far staging takes ~130 s). The one
+                     # fixed max left: armies idling in enemy land drain supply, and the phase's go cap (BC_GO_MAX + 150 s) must leave the wave time to fight
+BC_KS_PLATEAU = 60   # ... arrival plateau (`kstrike why plateau`): the ring + arriving power has not grown by BC_KS_GROW x the floor for this
+                     # many s from BC_KS_DECIDE_T on: a ring at the floor strikes now, one under it ends the go (`kabort`), neither waits out
+                     # the max (175800: 6 of 8 strikes went at the 10-day timeout, the ring formed in days 8-9 at best)
+BC_KS_GROW = 0.05    # ... a growth counts at this share of the floor (BC_KS_DA_K x BC_KS_TO_K x Da)
 BC_KS_RING_M = 0.4   # ... and the ring holds this x M (the strongest fresh member's) too (go 1 of match 152618 passed at 0.17 x M)
 BC_KS_ARR_R = 600    # ... an army that passes the gate within this of the ring point is still arriving (`arr`)
 BC_KS_TO_K = 0.5     # ... the ring commits at the timeout only with this x the Da bar (BC_KS_DA_K x Da): below it no strike
@@ -702,11 +707,36 @@ def _emit_go(c):
     kda = _emit_da(fb, b, cx, dd, dg, 'ks_da')  # Da = D - Dg, floored at BC_KS_DA_MIN x D
     kneed = fb.reg(cx.t('f64'))  # the floor: BC_KS_TO_K x the Da bar
     fb.op('Mul', dst=kneed, a=kda, b=_ratio(fb, b, BC_KS_DA_K * BC_KS_TO_K))
+    # the arrival plateau: ring + arriving power (`rtot`) against its peak this go (maps `bcsap` / `bcsat`, dropped with the go by
+    # phase.py): a growth of BC_KS_GROW x the floor restarts the timer, `plq` = s since. Armies still marching out of the
+    # BC_KS_ARR_R reach add nothing, so the decision waits for BC_KS_DECIDE_T (the far march) before the plateau is read
+    rtot, pkq, plq = (fb.reg(cx.t('f64')) for _ in range(3))
+    ksw = fb.reg(cx.t('String'))  # the commit's reason (plateau / timeout / bar)
+    fb.label('ks_pl')
+    fb.op('Add', dst=rtot, a=rsum, b=rsarr)
+    bcap, bcat = _global_map(fb, b, cx, bks.KS_ARR_PK), _global_map(fb, b, cx, bks.KS_ARR_T)
+    pkv = b.call('haxe.ds.ObjectMap.get', bcap, fb.dyn(be))
+    fb.op('JNull', reg=pkv, offset='pk_new')
+    fb.op('SafeCast', dst=pkq, src=pkv)
+    fb.op('Mul', dst=q, a=kneed, b=_ratio(fb, b, BC_KS_GROW))
+    fb.op('Add', dst=pkq, a=pkq, b=q)
+    fb.op('JSLte', a=rtot, b=pkq, offset='pk_hold')
+    fb.label('pk_new')
+    b.call('haxe.ds.ObjectMap.set', bcap, fb.dyn(be), fb.dyn(rtot))
+    b.call('haxe.ds.ObjectMap.set', bcat, fb.dyn(be), fb.dyn(t))
+    fb.label('pk_hold')
+    fb.op('Mov', dst=plq, src=zero)
+    ptv = b.call('haxe.ds.ObjectMap.get', bcat, fb.dyn(be))
+    fb.op('JNull', reg=ptv, offset='pl_d')
+    fb.op('SafeCast', dst=plq, src=ptv)
+    fb.op('Sub', dst=plq, a=t, b=plq)
+    fb.label('pl_d')
     fb.op('Sub', dst=q, a=t, b=gt)
     fb.op('JSGte', a=q, b=b.const('f64', BC_KS_GATHER_MAX), offset='ks_to')
     fb.op('JSLt', a=q, b=b.const('f64', BC_KS_DECIDE_T), offset='go_ef')
-    fb.op('Add', dst=rq2, a=rsum, b=rsarr)
-    fb.op('JSLt', a=rq2, b=kneed, offset='ks_ab')
+    fb.op('JSGte', a=rtot, b=kneed, offset='go_ef')
+    fb.op('JSLt', a=plq, b=b.const('f64', BC_KS_PLATEAU), offset='go_ef')  # still arriving: wait
+    fb.op('JAlways', offset='ks_ab')  # the plateau under the floor: the go restages (no wait-out of the max)
     fb.label('go_ef')
     # kit strike: the ring lies inside B's zone and nearer than BC_RZ_MIN, so every army on it is `gin` (kept out of rarr,
     # the Raze order's list): rarr stayed empty, this gate always read nogo and the bar was never read (matches
@@ -726,6 +756,13 @@ def _emit_go(c):
     fb.op('Mul', dst=rq2, a=gm, b=_ratio(fb, b, BC_KS_RING_M))
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bar')
     fb.label('ks_rs')
+    # ... or the arrivals stopped: the ring holds the floor and has not grown for BC_KS_PLATEAU s (from BC_KS_DECIDE_T on)
+    fb.op('JSLt', a=q, b=b.const('f64', BC_KS_DECIDE_T), offset='ks_gl')
+    fb.op('JSLt', a=rsum, b=kneed, offset='ks_gl')
+    fb.op('JSLt', a=plq, b=b.const('f64', BC_KS_PLATEAU), offset='ks_gl')
+    fb.op('Mov', dst=ksw, src=fb.string('plateau'))
+    fb.op('JAlways', offset='ks_go')
+    fb.label('ks_gl')
     _throttle(fb, b, cx, 'bcgat', fac, 30, 'gap')
     # what the bar needs judged: Da / Dg, M / Mn, this member's armies on the ring and inside 80
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'gather'), ('tgt', be), ('ring', rsum), ('D', dd),
@@ -740,7 +777,6 @@ def _emit_go(c):
     fb.op('JAlways', offset='gap')  # its armies approach meanwhile
     # the strike commit by the ring's bar or the timeout (log `kstrike` why, the ring's power, D, M); B's life now is
     # the trade's baseline (`bcsh0`)
-    ksw = fb.reg(cx.t('String'))
     fb.label('ks_to')
     fb.op('JSLt', a=rsum, b=kneed, offset='ks_ab')  # a ring under the floor does not strike: the go restages
     fb.op('Mov', dst=ksw, src=fb.string('timeout'))
@@ -757,6 +793,15 @@ def _emit_go(c):
     fb.label('ks_bar')
     fb.op('Mov', dst=ksw, src=fb.string('bar'))
     fb.label('ks_go')
+    # the Landsraad SpacingGuildRessources window (the base heals 5% a day outside combat and has +10 armor: a Trooper's
+    # hit sits at the 1-damage floor): no strike while it runs; the go's own cap ends the wait (log `kwindow`)
+    kwr = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
+    fb.op('JSLte', a=kwr, b=zero, offset='ks_nw')
+    _throttle(fb, b, cx, 'bckwn', fac, 30, 'gap')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kwindow'), ('tgt', be), ('s', q),
+                                          ('resregen', kwr), ('ring', ksring)])
+    fb.op('JAlways', offset='gap')
+    fb.label('ks_nw')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_HP0), fb.dyn(be), fb.dyn(b.call('ent.Entity.get_lifeRatio', be)))
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kstrike'), ('tgt', be), ('why', ksw),
                                           ('s', q), ('D', dd), ('M', gm), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),

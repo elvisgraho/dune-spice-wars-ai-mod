@@ -101,7 +101,8 @@ class SwitchesTests(unittest.TestCase):
         from rules import thresholds
         for path in SCENARIOS.glob('*.json'):
             for name in json.loads(path.read_text(encoding='utf-8')).get('switches', {}):
-                self.assertIsInstance(getattr(thresholds, name, None), tuple, f'{path.name}: {name}')  # faction kinds
+                kind = (int, float) if name in thresholds._NUM_SWITCHES else tuple  # a number, or a list of faction kinds
+                self.assertIsInstance(getattr(thresholds, name, None), kind, f'{path.name}: {name}')
 
     def test_the_override_applies_and_refuses_unknown_names(self):
         import os
@@ -114,6 +115,7 @@ class SwitchesTests(unittest.TestCase):
                                   env=dict(os.environ, AIMOD_SWITCHES=json.dumps(switches)), capture_output=True, text=True)
         self.assertEqual(run({'VANILLA_FACTIONS': ['Atreides']}).stdout.strip(), "('Atreides',)")
         self.assertNotEqual(run({'VANILLA_FACTION': ['Atreides']}).returncode, 0)
+        self.assertNotEqual(run({'KILL_DAYS_DIV': 0}).returncode, 0)   # a number >= 1 only
 
 
 if __name__ == '__main__':

@@ -324,7 +324,7 @@ def _install(cx, helpers, new_ids):
     wormrel = build_worm_release(cx, helpers)  # rules/worm.py: re-send a siege army whose worm hold ended
     striking = build_striking(cx)  # en-route strike state (rules/strike.py): read by dstep / stage / gather / spos
     helpers['striking'] = striking
-    report.update(strike_skip(cx, new_ids, striking, helpers['wormonly']))
+    report.update(strike_skip(cx, new_ids, striking, helpers['wormonly'], helpers))
     strike = build_strike(cx, helpers, pw, threat, cover, striking)
     new_ids.update({striking, strike})
     dstep = build_desert_step(cx, helpers)
