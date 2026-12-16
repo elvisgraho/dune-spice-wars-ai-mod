@@ -53,26 +53,16 @@ BC_SD_N = 3      # ... at least this many ...
 BC_SD_LOW = 0.5  # ... at this mean supply share or below (user: on the attack, when it's low)
 
 
-def build_sdrop(cx, helpers, pw, land, supok, threat):
-    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
-    b = B(fb)
-    void = fb.reg(cx.t('void'))
-    guard = fb.try_()
-    ctrl = b.field(0, 'controller')
-    fac = b.field(ctrl, 'owner')
-    fb.op('JNull', reg=fac, offset='end')
-    t = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
-    _tick(fb, b, cx, t, SD_CHECK, 'end')
-    zi, zero, one_f = b.const('i32', 0), b.const('f64', 0), b.const('f64', 1)
-    # a ready Supply Drop held?
+def _ready_drops(fb, b, cx, fac, none):
+    """Count complete, unused drops. Jump to none if availability cannot be confirmed."""
+    zi = b.const('i32', 0)
     mm = b.call('ent.Faction.get_missionManager', fac)
-    fb.op('JNull', reg=mm, offset='end')
+    fb.op('JNull', reg=mm, offset=none)
     gcm = cx.fn('logic.faction.MissionManager.getCompleteMissions')
     fnull = fb.reg(cx.code.types[gcm.type.value].definition.args[1].value)
     fb.op('Null', dst=fnull)
     ops = b.call('logic.faction.MissionManager.getCompleteMissions', mm, fnull)
-    fb.op('JNull', reg=ops, offset='end')
+    fb.op('JNull', reg=ops, offset=none)
     i, nd = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # nd = ready drops held (the buy gate allows a 2nd while locked)
     sdop = fb.dyn(fb.string(SD_OP))
     fb.op('Mov', dst=i, src=zi)
@@ -89,13 +79,33 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Incr', dst=nd)
     fb.op('JAlways', offset='op')
     fb.label('opdone')
-    fb.op('JSLte', a=nd, b=zi, offset='nodrop')  # none held
+    fb.op('JSLte', a=nd, b=zi, offset=none)
+    return nd
+
+
+def build_sdrop(cx, helpers, pw, land, supok, threat):
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    ctrl = b.field(0, 'controller')
+    fac = b.field(ctrl, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    t = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    _tick(fb, b, cx, t, SD_CHECK, 'end')
+    # A previous free reading must not survive a cast, lock or campaign reservation. Only 'free' renews it.
+    free = _global_map(fb, b, cx, bks.DROP_FREE)
+    b.call('haxe.ds.ObjectMap.remove', free, fb.dyn(fac))
+    lk = _global_map(fb, b, cx, bks.DROP_LOCK)
+    nd = _ready_drops(fb, b, cx, fac, 'nodrop')
+    zi, zero, one_f = b.const('i32', 0), b.const('f64', 0), b.const('f64', 1)
 
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='end')
     # `sdz` per faction (zone -> expiry of OUR drop there): a drop resupplies its owner's armies only (user
     # 2026-10-25); one map for all read a partner's drop as ours (no cast of our own there, hunt's supply waiver)
-    lk, sdz = _global_map(fb, b, cx, bks.DROP_LOCK), _fac_map(fb, b, cx, bks.DROP_ZONES, fac)
+    sdz = _fac_map(fb, b, cx, bks.DROP_ZONES, fac)
     ve = fb.reg(cx.t('ent.Entity'))
     s = fb.reg(cx.t('ent.Structure'))
     z = fb.reg(cx.t('ent.Zone'))
@@ -189,6 +199,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Sub', dst=rsq, a=t, b=rsq)
     fb.op('JSGt', a=rsq, b=b.const('f64', BK_LIVE_T), offset='rsv_d')
     fb.op('Bool', dst=rsv, value=True)
+    b.call('haxe.ds.ObjectMap.remove', lk, fb.dyn(fac))  # the previous trip can no longer spend this drop
     fb.op('JAlways', offset='emerg')
     fb.label('rsv_d')
     cur = b.call('haxe.ds.ObjectMap.get', lk, fb.dyn(fac))
@@ -463,10 +474,10 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # a free drop: raids may count on it (aimod_raidsup)
     fb.label('free')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', lk, fb.dyn(fac)), offset='end')  # a 2nd drop: emergencies only
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.DROP_FREE), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', free, fb.dyn(fac), fb.dyn(t))
     fb.op('JAlways', offset='end')
     fb.label('nodrop')  # used or never bought: no lock may outlive it (it would block the next drop's trip)
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.DROP_LOCK), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', lk, fb.dyn(fac))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)
@@ -518,7 +529,7 @@ def build_sdrop_trip(cx, helpers, new_ids):
     cur = b.call('haxe.ds.ObjectMap.get', lk, fb.dyn(own))
     fb.op('JNull', reg=cur, offset='chkfree')
     fb.op('JNull', reg=ordr, offset='end')
-    fb.op('JEq', a=b.cast(cur, 'logic.ai.AIOrder'), b=ordr, offset='bypass')  # another army of the locked trip
+    fb.op('JEq', a=b.cast(cur, 'logic.ai.AIOrder'), b=ordr, offset='verify')  # another army of the locked trip
     fb.op('JAlways', offset='end')  # the drop is locked to another task
     fb.label('chkfree')
     seen = b.call('haxe.ds.ObjectMap.get', free, fb.dyn(own))
@@ -541,6 +552,10 @@ def build_sdrop_trip(cx, helpers, new_ids):
     zd = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=zd, fun=gd.findex.value, arg0=tz, arg1=pf, arg2=tr)
     fb.op('JSLte', a=zd, b=b.field(mil, 'maxSupplyDistZones'), offset='end')
+    # Expiry or a slot cancellation can take the drop between passes, even from a locked trip.
+    fb.label('verify')
+    _ready_drops(fb, b, cx, own, 'gone')
+    fb.op('JNotNull', reg=cur, offset='bypass')
     b.call('haxe.ds.ObjectMap.remove', free, fb.dyn(own))  # one drop, one trip
     b.call('haxe.ds.ObjectMap.set', lk, fb.dyn(own), fb.dyn(ordr))
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(own, 'kind')), ('act', 'lock'), ('why', 'trip'), ('a', ae),
@@ -551,6 +566,10 @@ def build_sdrop_trip(cx, helpers, new_ids):
     fb.op('SDiv', dst=q, a=q, b=_ratio(fb, b, SD_VAN_K))
     fb.op('JSLte', a=q, b=res, offset='end')  # never less than vanilla's own read
     fb.op('Mov', dst=res, src=q)
+    fb.op('JAlways', offset='end')
+    fb.label('gone')
+    b.call('haxe.ds.ObjectMap.remove', free, fb.dyn(own))
+    b.call('haxe.ds.ObjectMap.remove', lk, fb.dyn(own))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
