@@ -1,0 +1,456 @@
+"""Grades the `raze` match table in progress.md ("Next match checks") from one match log.
+
+`grade(events)` returns one dict per table row: {check, verdict: pass|fail|no-data, evidence, ungraded}.
+- pass: every gradable part of the row met its threshold, and the row had data.
+- fail: a gradable part missed its threshold (the evidence names event times `g` and ids).
+- no-data: the log has no row the check could be judged on (for example no `farstage` row, no `turocc` row).
+- ungraded: the parts of the row that compare against an earlier match ("base damage improves", "enemy losses
+  improve"). No baseline is stored, so the tool prints the measured numbers and leaves the comparison to a human.
+  A `pass` with a non-empty `ungraded` list is not a full pass: keep the row until the comparison is done.
+
+Clocks are game seconds (`g`). Events come from `aireport.parse_lines` (one match; the CLI picks the session with
+the most `bcamp` rows). Constants are read from the rule source so they follow a retune.
+
+CLI: python tools/razecheck.py <archive.log>   (one line per check; exit 0 whatever the verdicts)
+"""
+import collections
+import math
+import re
+import sys
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))
+import aireport  # noqa: E402
+import logdata  # noqa: E402
+
+PASS, FAIL, NODATA = 'pass', 'fail', 'no-data'
+KINDS = ('bcamp', 'dact', 'opcast', 'trap', 'odead', 'end', 'focus')
+
+
+def _rule_const(rel, name, default):
+    """`NAME = number` from a rule source file, so the grader follows a retune; the default when it is missing."""
+    try:
+        text = (TOOLS / 'rules' / rel).read_text(encoding='utf-8')
+        return float(re.search(rf'^{name}\s*=\s*([\d.]+)', text, re.M).group(1))
+    except (OSError, AttributeError, ValueError):
+        return default
+
+
+GUARD_R = _rule_const('bkcamp/raze.py', 'BC_GUARD_R', 120)
+FAR_STAGE = _rule_const('bkcamp/go.py', 'BC_FAR_STAGE', 500)
+DR_AT = _rule_const('bkcamp/shared.py', 'BC_DR_AT', 300)
+BK_OP_R = _rule_const('thresholds.py', 'BK_OP_R', 150)
+
+PASS_GAP = 1.0        # s: bkcamp commands of one faction closer together than this are one campaign pass
+BASE_NEAR = 100       # a Move whose point lies this close to the base "walks at the base"
+OBJ_FAR = 150         # ... and this far from the wave's objective
+FIELD_MIN_GAP = 60    # s: one field take / drop per member per this long
+FIELD_RELOG = 45      # s: a `field` row is re-logged every 30 s while the target stays; a longer gap means a drop
+FOCUS_WINDOW = 10     # s
+FOCUS_MAX_TARGETS = 2
+FOCUS_MIN_ATTACKERS = 3   # a window with fewer attackers is no focus-fire situation
+FOCUS_SHARE = 0.8     # grader's choice for "concentrate": this share of windows must have <= 2 targets
+FOCUS_CELL = 250      # map units: the attacker's position cell stands in for its zone (`dact` carries no zone)
+OCC_WINDOW = 120      # s: a turret occupation must complete within this long
+FIELD_NEAR_T = 35     # s: the `field` row paired with a `turocc` row is at most this old
+OP_COINCIDE_T = 30    # s: Defense Breaches cast and base attack rows this close are coincident
+OP_EFFECT_W = 120     # s: damage window before / after the cast
+BREACH_OPS = ('MDefenseSabotage', 'MDefenseBreaches')   # the base-kill op (rules/thresholds.py BK_OPS)
+
+
+def _result(check, verdict, evidence, ungraded=()):
+    return {'check': check, 'verdict': verdict, 'evidence': evidence, 'ungraded': list(ungraded)}
+
+
+def _g(e):
+    return float(e.get('g') or 0)
+
+
+def _ent(e, key):
+    v = e.get(key)
+    return v if isinstance(v, dict) else {}
+
+
+def _d(ax, ay, bx, by):
+    return math.hypot(ax - bx, ay - by)
+
+
+def _pos(d):
+    x, y = d.get('x'), d.get('y')
+    return (x, y) if isinstance(x, (int, float)) and isinstance(y, (int, float)) else None
+
+
+def _dist(a, b):
+    pa, pb = _pos(a), _pos(b)
+    return _d(*pa, *pb) if pa and pb else None
+
+
+def _name(d):
+    return f"{d.get('p') or d.get('k') or '?'}#{int(d['id']) if d.get('id') is not None else '?'}"
+
+
+def _passes(events, faction_rows):
+    """Group a faction's rows (time ordered) into campaign passes: rows less than PASS_GAP apart."""
+    out, cur = [], []
+    for e in faction_rows:
+        if cur and _g(e) - _g(cur[-1]) > PASS_GAP:
+            out.append(cur)
+            cur = []
+        cur.append(e)
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _bcamp(events, act=None):
+    return [e for e in events if e.get('e') == 'bcamp' and (act is None or e.get('act') == act)]
+
+
+def _bk_dact(events):
+    return [e for e in events if e.get('e') == 'dact' and str(e.get('src', '')).startswith('bkcamp')]
+
+
+def _by_faction(rows):
+    d = collections.defaultdict(list)
+    for e in rows:
+        d[e.get('f')].append(e)
+    return d
+
+
+def _base_hp(events):
+    """First and last base hp (percent) per faction from `bcamp` rows that carry one."""
+    out = {}
+    for f, rows in _by_faction([e for e in _bcamp(events) if isinstance(e.get('hp'), (int, float))]).items():
+        out[f] = (rows[0]['hp'], rows[-1]['hp'], _g(rows[0]), _g(rows[-1]))
+    return out
+
+
+def check_one_wave_objective(events):
+    """`dob`: passes in which a member's wave attacked more than one target, and Moves toward the base while the
+    wave's objective was elsewhere.
+
+    A pass is the member's `dact` commands from `bkcamp` (src `bkcamp.*`) less than PASS_GAP s apart that also
+    contain a `bcamp direct` row (the raze wave logic ran). Pass when, over all such passes: (1) the ArmyFight /
+    ArmySiege commands name one target id each pass, and (2) no Move sends an army to a point within BASE_NEAR of
+    the base and farther than OBJ_FAR from the pass's non-base target. Fail on any pass that breaks (1) or (2).
+    No-data when no pass has both a `direct` row and an attack command.
+    Not graded: "base damage improves" (needs an earlier match); the base hp series is reported."""
+    name = 'One wave objective (dob)'
+    ungraded = ['base damage improves (no baseline)']
+    directs = _by_faction(_bcamp(events, 'direct'))
+    cmds = _by_faction(_bk_dact(events))
+    split, walk, passes = [], [], 0
+    for f, drows in directs.items():
+        for p in _passes(events, cmds.get(f, [])):
+            g0, g1 = _g(p[0]), _g(p[-1])
+            dr = next((d for d in drows if g0 - PASS_GAP <= _g(d) <= g1 + PASS_GAP), None)
+            attacks = [e for e in p if e.get('k') in ('ArmyFight', 'ArmySiege') and _ent(e, 'tgt').get('id') is not None]
+            if dr is None or not attacks:
+                continue
+            passes += 1
+            base = _ent(dr, 'tgt')
+            ids = {_ent(e, 'tgt')['id'] for e in attacks}
+            if len(ids) > 1:
+                split.append(f"{f} g={g0:.0f} {len(ids)} targets {sorted(int(i) for i in ids)}")
+            elsewhere = [_ent(e, 'tgt') for e in attacks if _ent(e, 'tgt').get('id') != base.get('id')]
+            if not elsewhere:
+                continue
+            obj = elsewhere[0]
+            for e in p:
+                if e.get('k') != 'Move' or not isinstance(e.get('requestedX'), (int, float)):
+                    continue
+                req = {'x': e['requestedX'], 'y': e['requestedY']}
+                db, do = _dist(req, base), _dist(req, obj)
+                if db is not None and do is not None and db <= BASE_NEAR and do > OBJ_FAR:
+                    walk.append(f"{f} g={_g(e):.0f} army {_name(_ent(e, 'a'))} to base while objective {_name(obj)}")
+    hp = _base_hp(events)
+    hps = ', '.join(f"{f} {a:.0f}->{b:.0f}% over g {g0:.0f}-{g1:.0f}" for f, (a, b, g0, g1) in sorted(hp.items()))
+    ev = f"{passes} raze passes; {len(split)} split, {len(walk)} walk-at-base; base hp: {hps or 'no hp rows'}"
+    if split or walk:
+        ev += ' | ' + '; '.join((split[:2] + walk[:2]))
+        return _result(name, FAIL, ev, ungraded)
+    if not passes:
+        return _result(name, NODATA, ev + ' | no pass with a `direct` row and an attack command', ungraded)
+    return _result(name, PASS, ev, ungraded)
+
+
+def _field_takes(events):
+    """Per faction: (g, target id) of each take (a first row, a new target id, or a row after a gap that implies a drop)."""
+    takes = {}
+    for f, rows in _by_faction(_bcamp(events, 'field')).items():
+        out, last = [], None
+        for e in rows:
+            tid = _ent(e, 'tgt').get('id')
+            if last is None or tid != last[1] or _g(e) - last[0] > FIELD_RELOG:
+                out.append((_g(e), tid))
+            last = (_g(e), tid)
+        takes[f] = out
+    return takes
+
+
+def check_field_hysteresis(events):
+    """A field target is taken or dropped at most once per minute per member.
+
+    A take is a `bcamp field` row whose target id differs from the member's previous `field` row, or that follows
+    one by more than FIELD_RELOG s (the row repeats every 30 s while the sticky target stays, so a longer gap is a
+    drop and a re-take). Drops are not logged, so they are read from these gaps and changes. Pass when no member has
+    two takes less than FIELD_MIN_GAP (60 s) apart. Fail otherwise. No-data when no member logged a `field` row.
+    The rows are 30 s samples: a flip between two samples is invisible, so a pass is an upper bound on calm."""
+    name = 'Field hysteresis'
+    takes = _field_takes(events)
+    if not takes:
+        return _result(name, NODATA, 'no `bcamp field` rows')
+    bad, total = [], 0
+    for f, ts in sorted(takes.items()):
+        total += len(ts)
+        for (g0, t0), (g1, t1) in zip(ts, ts[1:]):
+            if g1 - g0 < FIELD_MIN_GAP:
+                bad.append(f"{f} g={g0:.0f}->{g1:.0f} ({g1 - g0:.0f}s) target {t0:.0f}->{t1:.0f}")
+    per = ', '.join(f"{f} {len(ts)}" for f, ts in sorted(takes.items()))
+    ev = f"{total} takes ({per}); {len(bad)} pairs under {FIELD_MIN_GAP}s"
+    if bad:
+        return _result(name, FAIL, ev + ' | ' + '; '.join(bad[:4]))
+    return _result(name, PASS, ev)
+
+
+def check_focus_fire(events):
+    """Targets per faction and zone concentrate on 1-2 enemies per 10 s, and no trap fires.
+
+    Over every `dact` ArmyFight, per (faction, FOCUS_CELL map cell of the attacker, 10 s window) holding at least
+    FOCUS_MIN_ATTACKERS distinct attackers, count distinct target ids. The attacker's cell stands in for its zone
+    (`dact` has no zone). Pass when at least FOCUS_SHARE (80%, the grader's reading of "concentrate") of those
+    windows have <= 2 targets and the log has no `trap` row. Fail otherwise. No-data when no window qualifies.
+    Not graded: "enemy losses improve" (needs an earlier match); the `odead` army deaths per faction are reported."""
+    name = 'Focus fire'
+    ungraded = ['enemy losses improve (no baseline)']
+    wins = collections.defaultdict(lambda: ([], set()))   # key -> (attacker ids, target ids)
+    for e in events:
+        if e.get('e') != 'dact' or e.get('k') != 'ArmyFight':
+            continue
+        a, t = _ent(e, 'a'), _ent(e, 'tgt')
+        pa = _pos(a)
+        if pa is None or t.get('id') is None:
+            continue
+        key = (e.get('f'), int(pa[0] // FOCUS_CELL), int(pa[1] // FOCUS_CELL), int(_g(e) // FOCUS_WINDOW))
+        wins[key][0].append(a.get('id'))
+        wins[key][1].add(t['id'])
+    sel = [(k, len(v[1])) for k, v in wins.items() if len(set(v[0])) >= FOCUS_MIN_ATTACKERS]
+    traps = [e for e in events if e.get('e') == 'trap']
+    dead = collections.Counter(e.get('f') for e in events if e.get('e') == 'odead')
+    deads = ', '.join(f"{f} {n}" for f, n in sorted(dead.items(), key=lambda x: str(x[0]))) or 'none'
+    retargets = sum(1 for e in events if e.get('e') == 'focus')
+    if not sel:
+        return _result(name, NODATA, f"no 10 s window with {FOCUS_MIN_ATTACKERS}+ attackers; traps {len(traps)}; "
+                       f"odead {deads}", ungraded)
+    ok = sum(1 for _, n in sel if n <= FOCUS_MAX_TARGETS)
+    share = ok / len(sel)
+    worst = sorted(sel, key=lambda x: -x[1])[:2]
+    ev = (f"{ok}/{len(sel)} windows ({share:.0%}) have <= {FOCUS_MAX_TARGETS} targets (need {FOCUS_SHARE:.0%}); "
+          f"worst {', '.join(f'{k[0]} g~{k[3] * FOCUS_WINDOW} {n} targets' for k, n in worst)}; "
+          f"`focus` retargets {retargets}; traps {len(traps)}; odead {deads}")
+    if share < FOCUS_SHARE or traps:
+        if traps:
+            ev += f" | trap src {traps[0].get('src')} g={_g(traps[0]):.0f}"
+        return _result(name, FAIL, ev, ungraded)
+    return _result(name, PASS, ev, ungraded)
+
+
+def _owner_flips(events, wanted):
+    """First g at which any row shows village (id) owned by its taker: {(faction, id): g}."""
+    seen = {}
+    stack_rows = (e for e in events if e.get('e') in ('bcamp', 'dact', 'end'))
+    for e in stack_rows:
+        for v in e.values():
+            if isinstance(v, dict) and (v.get('o'), v.get('id')) in wanted and (v['o'], v['id']) not in seen:
+                seen[(v['o'], v['id'])] = _g(e)
+    return seen
+
+
+def check_turret_guard(events):
+    """Occupation completes while a field army stands beyond BC_GUARD_R, without abandoning the village.
+
+    An episode is a `bcamp turocc` row (the member started occupying the turret village T) with a `bcamp field` row
+    of the same member at most FIELD_NEAR_T s earlier (or 5 s later) whose target stands more than BC_GUARD_R
+    (120) from T. The episode completes when, within OCC_WINDOW (120 s), a row shows T owned by the member, or the
+    member's Military order on T ends Success. It is abandoned when that order ends Cancel first. Pass when every
+    episode completes; fail when any is abandoned, or not completed with the log running past the window.
+    No-data when there is no such episode (or the log ends inside the window). Pillage keeps the owner, so a
+    Pillage occupation reads as not completed."""
+    name = 'Turret guard'
+    eps = []
+    fields = _by_faction(_bcamp(events, 'field'))
+    for o in _bcamp(events, 'turocc'):
+        tv = _ent(o, 'tgt')
+        fr = [e for e in fields.get(o.get('f'), []) if _g(o) - FIELD_NEAR_T <= _g(e) <= _g(o) + 5]
+        if not fr or tv.get('id') is None:
+            continue
+        d = _dist(_ent(fr[-1], 'tgt'), tv)
+        if d is not None and d > GUARD_R:
+            eps.append((o, tv, fr[-1], d))
+    if not eps:
+        n_occ = len(_bcamp(events, 'turocc'))
+        return _result(name, NODATA, f"{n_occ} turocc rows, none with a field army beyond {GUARD_R:.0f} of the village")
+    flips = _owner_flips(events, {(o['f'], tv['id']) for o, tv, _, _ in eps})
+    last_g = max((_g(e) for e in events), default=0)
+    ends = [e for e in events if e.get('e') == 'end' and e.get('type', '').startswith('Military')]
+    done, bad, open_ = [], [], []
+    for o, tv, fr, d in eps:
+        g0, f, tid = _g(o), o['f'], tv['id']
+        tag = f"{f} {_name(tv)} g={g0:.0f} field army {d:.0f} away"
+        mine = [e for e in ends if e.get('f') == f and _ent(e, 'tgt').get('id') == tid and g0 <= _g(e) <= g0 + OCC_WINDOW]
+        flip = flips.get((f, tid))
+        won = (flip is not None and g0 <= flip <= g0 + OCC_WINDOW) or any(e.get('why') == 'Success' for e in mine)
+        if won:
+            done.append(tag)
+        elif any(e.get('why') == 'Cancel' for e in mine):
+            bad.append(tag + ' ABANDONED (order Cancel)')
+        elif last_g >= g0 + OCC_WINDOW:
+            bad.append(tag + f' not completed in {OCC_WINDOW}s')
+        else:
+            open_.append(tag + ' (log ends inside the window)')
+    ev = f"{len(eps)} episodes: {len(done)} completed, {len(bad)} failed, {len(open_)} open"
+    if bad:
+        return _result(name, FAIL, ev + ' | ' + '; '.join(bad[:3]))
+    if not done:
+        return _result(name, NODATA, ev + ' | ' + '; '.join(open_[:2]))
+    return _result(name, PASS, ev + ' | ' + '; '.join(done[:2]))
+
+
+def _slope(samples, g0, g1):
+    """Percent hp lost per second over [g0, g1] from (g, hp) samples; None with fewer than two samples."""
+    pts = [(g, h) for g, h in samples if g0 <= g <= g1]
+    if len(pts) < 2 or pts[-1][0] == pts[0][0]:
+        return None
+    return (pts[0][1] - pts[-1][1]) / (pts[-1][0] - pts[0][0])
+
+
+def check_defense_breaches(events):
+    """`opcast` of Defense Breaches (the base-kill op MDefenseSabotage) at the base coincides with the attack, and
+    the base loses hp faster during its effect.
+
+    Coincides: a `bcamp direct` / `raze` row on the cast's base, or a bkcamp ArmySiege / ArmyFight `dact` on it, at
+    most OP_COINCIDE_T s from the cast (the base is matched by id, else by position within 5). Damage per second:
+    base hp (percent, from `bcamp` rows of any member on that base) lost per second in the OP_EFFECT_W s after the
+    cast against the OP_EFFECT_W s before; it improves when the after rate is higher. Pass when every cast
+    coincides and its hp rates improve where measurable; fail when one does not coincide or the rate drops;
+    no-data when there is no such cast, or no cast has two hp samples on both sides (hp is logged in whole percent
+    about every minute, so this is often unmeasurable)."""
+    name = 'Defense Breaches'
+    casts = [e for e in events if e.get('e') == 'opcast' and e.get('op') in BREACH_OPS]
+    if not casts:
+        return _result(name, NODATA, 'no Defense Breaches opcast')
+    attacks = [e for e in events if (e.get('e') == 'bcamp' and e.get('act') in ('direct', 'raze'))
+               or (e.get('e') == 'dact' and str(e.get('src', '')).startswith('bkcamp')
+                   and e.get('k') in ('ArmySiege', 'ArmyFight'))]
+    hp_rows = [e for e in _bcamp(events) if isinstance(e.get('hp'), (int, float))]
+
+    def on_base(row, base):
+        t = _ent(row, 'tgt')
+        if base.get('id') is not None and t.get('id') is not None:
+            return t['id'] == base['id']
+        d = _dist(t, base)
+        return d is not None and d <= 5
+
+    bad, good, unmeasured = [], [], 0
+    for c in casts:
+        base = _ent(c, 's') or _ent(c, 'zs')
+        g = _g(c)
+        near = [e for e in attacks if abs(_g(e) - g) <= OP_COINCIDE_T and on_base(e, base)]
+        tag = f"{c.get('f')} g={g:.0f} {_name(base)}"
+        if not near:
+            bad.append(tag + f' no attack on the base within {OP_COINCIDE_T}s')
+            continue
+        samples = sorted({(_g(e), e['hp']) for e in hp_rows if on_base(e, base)})
+        before = _slope(samples, g - OP_EFFECT_W, g)
+        after = _slope(samples, g, g + OP_EFFECT_W)
+        if before is None or after is None:
+            unmeasured += 1
+            good.append(tag + ' coincides, hp rate not measurable')
+        elif after > before:
+            good.append(tag + f' coincides, hp loss {before * 60:.2f}->{after * 60:.2f} %/min')
+        else:
+            bad.append(tag + f' hp loss {before * 60:.2f}->{after * 60:.2f} %/min did not improve')
+    ev = f"{len(casts)} casts: {len(good)} ok, {len(bad)} bad, {unmeasured} without a measurable hp rate"
+    if bad:
+        return _result(name, FAIL, ev + ' | ' + '; '.join(bad[:3]))
+    if unmeasured == len(casts):
+        return _result(name, NODATA, ev + ' | ' + '; '.join(good[:2]))
+    return _result(name, PASS, ev + ' | ' + '; '.join(good[:2]))
+
+
+def check_far_members(events):
+    """`farstage` members capture or stage rather than walk alone from more than BC_FAR_STAGE (500) away.
+
+    A `bcamp farstage` row marks a member that sits out the go because its strike point lies beyond 500 of the base.
+    In that member's campaign pass (bkcamp `dact` rows within PASS_GAP of the row), an army that is farther than 500
+    from the base and receives a Move to a point within DR_AT (300) of the base, or an ArmySiege / ArmyFight on the
+    base, is walking alone at it. Pass when no farstage pass has one. Fail otherwise. No-data without a `farstage`
+    row. The members' staging is reported as the `muster`/`foot*` rows the member logged within 10 s of the row."""
+    name = 'Far members'
+    rows = _bcamp(events, 'farstage')
+    if not rows:
+        return _result(name, NODATA, 'no `bcamp farstage` rows')
+    cmds = _by_faction(_bk_dact(events))
+    staging = _by_faction([e for e in _bcamp(events) if str(e.get('act', '')).startswith(('muster', 'foot'))])
+    walkers, staged = [], 0
+    for r in rows:
+        f, g = r.get('f'), _g(r)
+        base = _ent(r, 'tgt')
+        if any(abs(_g(s) - g) <= 10 for s in staging.get(f, [])):
+            staged += 1
+        for e in cmds.get(f, []):
+            if abs(_g(e) - g) > PASS_GAP:
+                continue
+            a = _ent(e, 'a')
+            da = _dist(a, base)
+            if da is None or da <= FAR_STAGE:
+                continue
+            to = _ent(e, 'tgt') if e.get('k') in ('ArmySiege', 'ArmyFight') else (
+                {'x': e['requestedX'], 'y': e['requestedY']} if isinstance(e.get('requestedX'), (int, float)) else {})
+            dt = _dist(to, base)
+            toward = (e.get('k') in ('ArmySiege', 'ArmyFight') and _ent(e, 'tgt').get('id') == base.get('id')) \
+                or (e.get('k') == 'Move' and dt is not None and dt <= DR_AT)
+            if toward:
+                walkers.append(f"{f} g={_g(e):.0f} {e.get('k')} army {_name(a)} {da:.0f} from base")
+    ev = f"{len(rows)} farstage rows; {staged} with a muster/foot row within 10s; {len(walkers)} lone walks"
+    if walkers:
+        return _result(name, FAIL, ev + ' | ' + '; '.join(walkers[:3]))
+    return _result(name, PASS, ev)
+
+
+CHECKS = (check_one_wave_objective, check_field_hysteresis, check_focus_fire, check_turret_guard,
+          check_defense_breaches, check_far_members)
+
+
+def grade(events):
+    return [c(events) for c in CHECKS]
+
+
+def load(path):
+    """Events of the match in a log file: only the kinds the checks read are parsed, and the session with the most
+    `bcamp` rows is kept (a log can hold more than one match)."""
+    want = re.compile(r'AIMOD \{e : (?:' + '|'.join(KINDS) + '),')
+    with open(path, encoding='utf-8', errors='replace') as fh:
+        lines = [ln for ln in fh if want.search(ln)]
+    events = logdata.prepare(aireport.parse_lines(lines))
+    counts = collections.Counter(e['_session'] for e in events if e.get('e') == 'bcamp')
+    if not counts:
+        return events
+    best = counts.most_common(1)[0][0]
+    return [e for e in events if e['_session'] == best]
+
+
+def main(argv):
+    if len(argv) != 2:
+        print(__doc__.splitlines()[-1])
+        return 2
+    events = load(argv[1])
+    for r in grade(events):
+        extra = f" [not graded: {'; '.join(r['ungraded'])}]" if r['ungraded'] else ''
+        print(f"{r['verdict']:8} {r['check']}: {r['evidence']}{extra}")
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
