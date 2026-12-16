@@ -139,7 +139,11 @@ before online play.
   base, phases 3 -> 1 -> 2), never Lardah, and logged 0 `wesc` (archive `20261216-045720`; 0 traps, 59,136 rows,
   0 invalid). The `lardah` scenario now pins Harkonnen's foothold capture to Lardah (`campaignTarget`, `muster.py`;
   [TESTBED](docs/TESTBED.md)). Read the log for `bcamp` `act: pin`, then `footcap` at Lardah, then `wesc`; no `pin`
-  row means Lardah was missing or ineligible for Harkonnen.
+  row means Lardah was missing or ineligible for Harkonnen. Live 2026-12-16 (archive `20261216-080013`, inconclusive
+  again): the pin fired (g 790) and Harkonnen's footcap chose Lardah at g 790 / 825 / 1605 / 2110, but switched to
+  Sablat in between and Lardah stayed neutral, so no Engage there. Not a clean run: the testbed was built while
+  agents had uncommitted rule edits in the tree (strict log checked only 19125 of 67625 rows). Rerun on a clean tree;
+  then find why the footcap left Lardah (`footcap` p false vs Sablat's true).
 
 For separate steps and event inspection, run these from ai-mod instead.
 
@@ -221,8 +225,13 @@ evidence-linked issue.
   already fine in 074636 (cast 8 s before arrival) but nothing stood inside 80. In progress: latch at the approach
   ring for base-bound armies (skips turret-village sieges); M counting only armies near B (behind a switch).
   Not measurable yet: per-army hit time on the base, base life below 1%, units per army.
-- [ ] Starving wave armies leave for vanilla Resupply through hostile land. Verify whether the one-objective wave
-  fix resolves this before changing `doomed` or drop policy.
+- [ ] Fight retreat pulls raze wave armies off the base (not starvation; checked 2026-12-16 over the four raze
+  archives, scans `C:\ct\w\diag\`): 74 Resupply leaves of 56 in-go armies, 61 right after our own `retreat` row
+  (`adj` 0-55 against 16k-740k enemy power), 79% of those with a known supply at 0.5 or more (3 below 0.15), 40 of
+  74 within 150 of B, about 25 died within 90 s (034822 g 2980: 4 of 4 gone). Vanilla idle Resupply is held as
+  designed (`stay` why raze 87-243 per match). Next: log `wave` and distance to B on `retreat` rows, then try
+  exempting wave armies within BC_DR_AT of B at `adj` >= 40. Fix AI-POLICY: the hold's bar is DR_HOLD_SUP 0.15 (and
+  DR_WAVE_T), not 0.3.
 - [ ] Command conflicts, militia target changes and distant melee targets:
   [INPUT-SPAM-TODO.md](docs/INPUT-SPAM-TODO.md). Stable-ID evidence identifies hero #7729 receiving Move and
   ArmyFight within 0.5 s six times; competing ownership is still a hypothesis.
@@ -233,9 +242,14 @@ evidence-linked issue.
 
 ## Older unresolved issues
 
-- [ ] Siege supply starvation in militia fights (militia isn't in the warzone balance; no siege arrival budget).
 - [ ] Rally timeout commit sends a strung-out force; conceded village at a near-even 0.9-1.0.
-- [ ] Rebels never killed / Harkonnen rebellions (the cause, water / stability, is never fixed).
+- [ ] Harkonnen rebellions follow our own Oppression casts (rules/oppress.py; AI-POLICY: oppress whenever Manpower
+  allows, OPP_MP 40, a user decision). 8 normal matches 2026-12-15/16: 29-53 casts per match, 5-16 Harkonnen rebel
+  armies per match (r 0.77 over 21 matches); all 83 rebel armies came after a cast at their village (median 108 s,
+  about 3.6 days: 3-day effect then unrest). Rebels are killed within 70 s ("never killed" not seen). Oppression takes
+  38-68% of Harkonnen's Manpower income; its stock is under 40 in 21% of snaps (others 3-7%). Ask the user: cap casts
+  (OPP_MP ~120 or a per-village cooldown >= 4 days)? Its benefit (village production) is not logged; water,
+  stability and rebellion start/end aren't either.
 - [ ] Liberates win rarely: 8 of 41 over 10 archives (2026-12-15 x8, 2026-10-27 x2; scans `C:\ct\w\lib\`). 21
   never reach Action: Regroup cancel 11 (7 `checkRegroupOrder` jams, median 23 s after launch, all armies alive),
   Waiting refusal 5 (targets 600-890 away, beyond LIB_REACH 450), Engage 5. Of 20 in Action, 7 end in fight retreat
@@ -243,7 +257,11 @@ evidence-linked issue.
   winning: probably the only besieger died); wins need 209-302 s in Action. Failed targets are retried with no
   cooldown (Gur-nun 10 attempts, 1 win). Open: an army-id trace per Liberate (in progress), then the Regroup jams;
   then a per-target cooldown after a Cancel.
-- [ ] Harkonnen (Meat grinder) burns its army: 38-54 deaths on missions, Manpower 5 / day.
+- [ ] Harkonnen army losses: the old "38-54 deaths" doesn't reproduce. 8 normal matches 2026-12-15/16: 2-13
+  `odead` per match (52 total; Atreides 88, Fremen 126, Smugglers 42), 44 of 52 while on Resupply after a mission,
+  none on Annex / Pillage, launch balance medians 4.8-7.2. Meat grinder is a unit-mix style only. Manpower 5/day is
+  the early rate (29/day by min 28); the drain is Oppression (above). Missing: a killer cause and `oid` on `odead`
+  (28 of 52 deaths had no army in view).
 - [ ] Turreted enemy villages kill far more than measured (cover priced by turret power); warzone vs order balance
   disagree in captures; no reinforcement of a running siege; raid relief underestimated; lone army fights on after
   its hunt ends; harvester hunts inside enemy land.
