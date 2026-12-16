@@ -778,7 +778,14 @@ def _emit_go(c):
     fb.op('Add', dst=efx, a=efx, b=efy)
     fb.op('JSGt', a=efx, b=b.const('f64', BC_EDGE_FAR * BC_EDGE_FAR), offset='go_dr')
     fb.label('go_ef')
-    fb.op('JSLte', a=b.field(rarr, 'length'), b=b.const('i32', 0), offset='go_nr')
+    # kit strike: the ring lies inside B's zone and nearer than BC_RZ_MIN, so every army on it is `gin` (kept out of rarr,
+    # the Raze order's list): rarr stayed empty, this gate always read nogo and the bar was never read (matches
+    # 20261216-131648 / -122625: 0 `gather` rows, every strike on the timeout). The direct raze takes garr, no order, so
+    # the gate asks for present power (gprs: armies on the ring or within BC_APPROACH + 60 of B) instead
+    if BC_KIT_STRIKE:
+        fb.op('JSLte', a=gprs, b=zero, offset='go_nr')
+    else:
+        fb.op('JSLte', a=b.field(rarr, 'length'), b=b.const('i32', 0), offset='go_nr')
     # gathered: the members' fresh ring power (`bcgp`) >= BC_RING_K x D, or BC_GATHER_MAX s into the go (waiting in
     # enemy land drains supply): else our armies keep marching
     fb.op('Sub', dst=q, a=t, b=gt)
