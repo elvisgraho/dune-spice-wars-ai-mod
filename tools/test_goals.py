@@ -1,13 +1,12 @@
 """Goal transport (rules/goals.py) run as emitted bytecode against fixture files, JSON and clocks. Only what must
 hold whatever the tuning: a bad file or a wrong-typed field never traps or crashes the game, logs never echo the
-file's strings, an unread oversized file stays unread, the goal sections run, and the switches build nothing.
+file's strings, an unread oversized file stays unread, and the goal sections run.
 
 The fixture natives don't throw: a native that throws in the game (a failed read, bad JSON) returns null here, which
 takes the same path as the trap that catches the throw. A cast that throws can't be modelled: an `updates` that isn't
 a list is left to the game. AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
 import json
 import unittest
-from unittest.mock import patch
 
 from campaign_probe import Obj, Probe
 from goalspec import GAME_PATH as PATH
@@ -52,7 +51,7 @@ def update(rev, faction='Harkonnen', **fields):
 class GoalTransportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = Probe.all_on()
+        cls.p = Probe.shared()
         cls.game = cls.p.frames['build_goals']['cx'].global_of('$Game')
 
     @classmethod
@@ -110,16 +109,6 @@ class GoalTransportTests(unittest.TestCase):
 
     def events(self, kind):
         return [log for log in self.p.logs if log['e'] == kind]
-
-    def test_the_switches_off_build_nothing(self):
-        from rules import goals
-        with patch('rules.goals.GOALS_READ', False):
-            self.assertEqual(goals.build_goals(None, {}, []), [])
-            self.assertIsNone(goals.build_goal_lead(None, {}, []))
-        with patch('rules.goals.GOALS_USE', False):
-            self.assertIsNone(goals.build_goal_weight(None, {}, []))
-            self.assertIsNone(goals.build_goal_hold(None, {}, []))
-            self.assertIsNone(goals.build_goal_lead(None, {}, []))
 
     def traps(self):
         return self.events('trap')

@@ -1,5 +1,5 @@
-"""Breakage smokes for the steering sidecar (tools/steer/) and the two goal-hook switches it needs (rules/goals.py
-GOAL_HOLD_CAP, GOAL_STALE_CHECK). Per README "What offline tests may check": nothing here judges an AI choice or a
+"""Breakage smokes for the steering sidecar (tools/steer/) and the two goal hooks it needs (rules/goals.py: the
+Authority hold cap, the stale-view check). Per README "What offline tests may check": nothing here judges an AI choice or a
 tuning number. The sidecar tests check contracts (what reaches goals.json, the digest cap, no network import); the
 emitted-section tests check that the code reaches its end without a trap. AIMOD_TEST_BOOT picks the boot file."""
 import json
@@ -11,7 +11,6 @@ import goalfeed
 import test_goals as tg
 from campaign_probe import Obj, Probe
 from goalspec import GOAL, UPDATE
-from rules import thresholds
 from steer import guards, providers
 from steer.digest import DigestBuilder, size
 from steer.events import EventQueue
@@ -43,7 +42,7 @@ def goal_digest(active=False, progressing=False, tgt=None, g=100):
 
 
 def set_edit(target=1000, trigger='taken', now=100.0, **kw):
-    return Edit(OP_SET, target, 'normal', trigger, 'why', Expect('structs', 'up', 1.0, now + 600.0), **kw)
+    return Edit(OP_SET, target, 'normal', trigger=trigger, why='why', expect=Expect('structs', 'up', 1.0, now + 600.0), **kw)
 
 
 class DigestAndQueueTests(unittest.TestCase):
@@ -82,7 +81,7 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(g.check(Edit(OP_NOOP), 100.0, goal_digest(), ev).ok)
         self.assertFalse(g.check(Edit(OP_CLEAR), 100.0, goal_digest(), ev).ok)  # nothing to clear
         self.assertTrue(g.check(Edit(OP_CLEAR), 100.0, goal_digest(active=True, tgt=1000), ev).ok)
-        self.assertFalse(g.check(Edit(OP_SET, 1000, 'normal', 'taken'), 100.0, goal_digest(), ev).ok)  # no Expect
+        self.assertFalse(g.check(Edit(OP_SET, 1000, 'normal', trigger='taken'), 100.0, goal_digest(), ev).ok)  # no Expect
         self.assertTrue(g.check(set_edit(), 100.0, goal_digest(), ev).ok)
 
     def test_dwell_flip_budget_and_lock_reject_in_the_sidecar(self):
@@ -141,20 +140,16 @@ class ProviderAndSidecarTests(unittest.TestCase):
 
 
 class CappedGoalTests(tg.GoalTransportTests):
-    """The transport tests again with GOAL_HOLD_CAP and GOAL_STALE_CHECK on, plus a smoke per new section."""
+    """The transport tests again, plus a smoke per hook section."""
 
     @classmethod
     def setUpClass(cls):
-        cls.p = Probe.all_on()
+        cls.p = Probe.shared()
         cls.game = cls.p.frames['build_goals']['cx'].global_of('$Game')
 
     @classmethod
     def tearDownClass(cls):
         cls.p = cls.game = None
-
-    def test_the_new_switches_default_off(self):
-        self.assertIs(thresholds.GOAL_HOLD_CAP, False)
-        self.assertIs(thresholds.GOAL_STALE_CHECK, False)
 
     def test_the_hold_cap_section_runs_before_and_after_the_cap(self):
         self.write(tg.update(3))

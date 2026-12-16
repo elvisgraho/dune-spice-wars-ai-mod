@@ -108,13 +108,15 @@ class DigestBuilder:
         if not gl or r.get('rev') != gl.get('rev'):
             return
         gl['st'] = r.get('st')
+        if r.get('st') in ('expired', 'invalid'):
+            gl['over'] = r['st']  # the game ended the goal: its outcome, not an active goal
         if r.get('st') == 'wait':
             gl['prev_qty'], gl['qty'], gl['need'] = gl.get('qty'), r.get('qty'), r.get('need')
 
     # ---- reading
     def goal_active(self):
         gl = self.goal
-        return bool(gl.get('tgt')) and not gl.get('done') and isinstance(gl.get('exp'), (int, float)) and self.g < gl['exp']
+        return bool(gl.get('tgt')) and not gl.get('done') and not gl.get('over') and isinstance(gl.get('exp'), (int, float)) and self.g < gl['exp']
 
     def goal_progressing(self):
         """Active and not stuck: boosted or leading, or waiting with the missing quantity still shrinking."""
@@ -132,9 +134,10 @@ class DigestBuilder:
                 'win_eta': self.eta.get(self.f)}
 
     def targets(self):
-        """Candidate villages seen in the last TARGET_AGE s: the only ids a goal may name. Best score first."""
+        """Candidate villages seen in the last TARGET_AGE s with a score above 0 (the goal lead and hold treat a score <= 0
+        as vanilla's invalid target): the only ids a goal may name. Best score first."""
         live = [(v['s'], vid, v) for vid, v in self.cands.items()
-                if self.g - v['g'] <= TARGET_AGE and v['o'] != self.f]
+                if self.g - v['g'] <= TARGET_AGE and v['o'] != self.f and v['s'] > 0]
         live.sort(key=lambda t: (-t[0], t[1]))
         return [{'id': vid, 'name': v['name'], 's': round(v['s']), 'o': v['o']}
                 for _, vid, v in live[:self.lim.targets_max]]
@@ -168,7 +171,7 @@ class DigestBuilder:
              'losses': self.losses(),
              'goal': {'tgt': self.goal.get('tgt'), 'st': self.goal.get('st'), 'need': self.goal.get('need'),
                       'qty': round(self.goal['qty']) if isinstance(self.goal.get('qty'), (int, float)) else None,
-                      'exp': self.goal.get('exp'), 'active': self.goal_active(), 'progressing': self.goal_progressing()},
+                      'exp': self.goal.get('exp'), 'over': self.goal.get('over'), 'active': self.goal_active(), 'progressing': self.goal_progressing()},
              'budget': budget,
              'ledger': ledger_tail}
         return self.fit(d)

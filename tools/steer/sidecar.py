@@ -6,9 +6,7 @@
 
 One steered faction per run; every other faction is the control. Output goes through `publish`: tools/goalfeed.py in a
 live run, a list in a dry run. The sidecar never decides alone: the provider proposes, Guards dispose."""
-import contextlib
 import json
-import os
 import time
 from collections import Counter
 from pathlib import Path
@@ -178,7 +176,8 @@ class Sidecar:
         if session != self.session_n:
             return  # a new match began while the provider was thinking: its answer is about the old one
         self.stats.proposals[edit.op] += 1
-        verdict = self.guards.check(edit, decided, digest, events)
+        verdict = self.guards.check(edit, decided, digest, events,
+                                    {t['id'] for t in self.builder.targets()})
         base = self.builder.metrics().get(edit.expect.metric) if edit.expect else None
         entry = self.ledger.record(edit, verdict, decided, base)
         if verdict.ok and edit.op != OP_NOOP:
@@ -200,7 +199,7 @@ class Sidecar:
             update['match'] = self.match
         if edit.op == OP_SET:
             update['expiresGameS'] = int(edit.expect.review_g + self.lim.expiry_slack)
-            update['goal'] = {'kind': 'capture', 'targetId': edit.target_id, 'priority': edit.priority}
+            update['goal'] = {'kind': edit.kind, 'targetId': edit.target_id, 'priority': edit.priority}
         written = self.publish(update) if self.publish else None
         self.written.append(update)
         if written is not None:
@@ -217,38 +216,11 @@ class Sidecar:
 
 
 # ---- sources
-@contextlib.contextmanager
-def _publish_lock(work, wait_s=10.0):
-    """An OS byte lock on work/goals.lock (released if the process dies). It covers only writers that take it, so a
-    manual `mod.cmd goal` still races (tools/goalfeed.py would need the same lock)."""
-    import msvcrt
-    work.mkdir(parents=True, exist_ok=True)
-    fd = os.open(work / 'goals.lock', os.O_RDWR | os.O_CREAT | os.O_BINARY)
-    try:
-        deadline = time.monotonic() + wait_s
-        while True:
-            try:
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise TimeoutError('goals.lock held for more than %ss' % wait_s)
-                time.sleep(0.05)
-        try:
-            yield
-        finally:
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-    finally:
-        os.close(fd)
-
-
 def live_publish(work=WORK):
     import goalfeed
 
     def publish(update):
-        with _publish_lock(work):  # goalfeed.publish reads then rewrites goals.json: serialize the sidecars
-            return goalfeed.publish(dict(update), work)
+        return goalfeed.publish(dict(update), work)  # locks work/goals.lock itself
     return publish
 
 

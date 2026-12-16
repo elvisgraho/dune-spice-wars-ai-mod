@@ -1,25 +1,28 @@
 """Write AI goals to work/goals.json for the read-only goal hook (rules/goals.py; docs/TESTBED.md "Goal transport").
 
 Usage (from ai-mod; or .venv\\Scripts\\python.exe tools\\goalfeed.py ...):
-  mod.cmd goal set FACTION TARGET_ID [--priority normal|high] [--expires GAME_S] [--match TOKEN]
+  mod.cmd goal set FACTION TARGET_ID [--kind capture] [--priority normal|high] [--expires GAME_S] [--match TOKEN]
     --expires is the game time (State.time) the goal lapses at, not a duration: 300 mid-match is already past
   mod.cmd goal clear FACTION [--match TOKEN]
   mod.cmd goal play SCRIPT.json   a list of {"at_real_s": s, "update": {...}}, each written s real seconds after start
 
 The file is {"updates": [...]}: the latest update of each faction written so far, so a poll that misses a write still
-sees each faction's newest revision. Revisions count up per faction in work/goals.state.json and survive matches (any
+sees each faction's newest revision. It is rendered from work/goals.state.json (revisions and each faction's latest
+update, replaced atomically) and never read back, so a damaged goals.json cannot stop or change a write. Revisions count up per faction in work/goals.state.json and survive matches (any
 positive revision is new to a new match: pass --match with the match's `gsess` token to pin an update to it). A play
 update keeps a `revision` it carries (to replay a duplicate or a stale one) and is otherwise written as given, so a
 script can send what the hook must reject. Every write is atomic: a temp file in work/, then os.replace, with an mtime
 a whole second past the previous file's (the game compares whole-second mtimes)."""
 import argparse
+import contextlib
 import json
+import msvcrt
 import os
 import sys
 import time
 from pathlib import Path
 
-from goalspec import PRIORITIES, VERSION
+from goalspec import KINDS, PRIORITIES, VERSION
 
 WORK = Path(__file__).resolve().parents[1] / 'work'
 EXPIRES = 86400  # game s: a set without --expires outlasts any match
@@ -53,39 +56,69 @@ def _load(path, default):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+@contextlib.contextmanager
+def publish_lock(work=WORK, wait_s=10.0):
+    """An OS byte lock on work/goals.lock (msvcrt, as tools/heavy.py; released if the process dies). It serializes the
+    read-modify-write of goals.json and goals.state.json across processes, one sidecar per faction included."""
+    work.mkdir(parents=True, exist_ok=True)
+    fd = os.open(work / 'goals.lock', os.O_RDWR | os.O_CREAT | os.O_BINARY)
+    try:
+        deadline = time.monotonic() + wait_s
+        while True:
+            os.lseek(fd, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f'goals.lock held for more than {wait_s}s')
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
+
+
 def publish(update, work=WORK):
     """Write `update` (a contract update without `v` / `revision`: both are filled in) as its faction's entry of
-    goals.json. Returns the update as written."""
-    goals, state_path = work / 'goals.json', work / 'goals.state.json'
+    goals.json, under work/goals.lock; other factions' entries are kept. Returns the update as written."""
     faction = update.get('faction')
     if not isinstance(faction, str) or not faction:
         raise ValueError(f'an update needs a faction name, got {faction!r}')
-    try:
-        current = _load(goals, {}).get('updates', [])
-    except ValueError:
-        current = []  # replaced below; the revision counter lives in the state file
-    state = _load(state_path, {'revisions': {}})
-    revisions = state['revisions']
-    mine = [u for u in current if isinstance(u, dict) and u.get('faction') == faction]
-    old = max([revisions.get(faction, 0)] + [u['revision'] for u in mine if isinstance(u.get('revision'), int)])
+    with publish_lock(work):
+        return _publish_locked(update, faction, work)
+
+
+def _publish_locked(update, faction, work):
+    goals, state_path = work / 'goals.json', work / 'goals.state.json'
+    state = _load(state_path, {'revisions': {}})  # the only thing read: goals.json is output, rendered from it
+    revisions, latest = state['revisions'], state.setdefault('updates', {})
+    old = revisions.get(faction, 0)
     update = {'v': VERSION, **update}
     update.setdefault('revision', old + 1)
     if isinstance(update['revision'], int):
         revisions[faction] = max(old, update['revision'])
-    write_atomic(state_path, json.dumps(state, indent=1, sort_keys=True))
-    updates = [u for u in current if not any(u is m for m in mine)] + [update]
-    write_atomic(goals, json.dumps({'updates': updates}, sort_keys=True),
+    latest.pop(faction, None)  # newest last
+    latest[faction] = update
+    write_atomic(state_path, json.dumps(state, indent=1))
+    write_atomic(goals, json.dumps({'updates': list(latest.values())}, sort_keys=True),
                  after=goals.stat().st_mtime if goals.exists() else 0)
     return update
 
 
-def set_update(faction, target_id, priority='normal', expires=EXPIRES, match=None):
+def set_update(faction, target_id, priority='normal', expires=EXPIRES, match=None, kind='capture'):
+    """A goal of a kind in goalspec.KINDS (the kinds the hook has an executor for) on village id `target_id`."""
     if priority not in PRIORITIES:
         raise ValueError(f'priority must be one of {PRIORITIES}, got {priority!r}')
-    if target_id <= 0 or expires <= 0:
-        raise ValueError('target id and expiry must be positive')
-    update = {'faction': faction, 'op': 'set', 'expiresGameS': expires,
-              'goal': {'kind': 'capture', 'targetId': target_id, 'priority': priority}}
+    if kind not in KINDS:
+        raise ValueError(f'kind must be one of {KINDS}, got {kind!r}')
+    if expires <= 0 or target_id is None or target_id <= 0:
+        raise ValueError(f'expiry must be positive; {kind} needs a positive target id')
+    goal = {'kind': kind, 'priority': priority, 'targetId': target_id}
+    update = {'faction': faction, 'op': 'set', 'expiresGameS': expires, 'goal': goal}
     return {**update, 'match': match} if match else update
 
 
@@ -117,6 +150,7 @@ def main(argv=None, work=WORK):
     s = sub.add_parser('set', help='capture TARGET_ID (an entity id from the log) for FACTION')
     s.add_argument('faction')
     s.add_argument('target_id', type=int)
+    s.add_argument('--kind', choices=KINDS, default='capture')
     s.add_argument('--priority', choices=PRIORITIES, default='normal')
     s.add_argument('--expires', type=int, default=EXPIRES,
                    help=f'absolute game time in s, not a duration (default {EXPIRES}: never within a match)')
@@ -129,7 +163,7 @@ def main(argv=None, work=WORK):
     a = p.parse_args(argv)
     if a.cmd == 'play':
         return play(json.loads(a.script.read_text(encoding='utf-8')), work)
-    update = (set_update(a.faction, a.target_id, a.priority, a.expires, a.match) if a.cmd == 'set'
+    update = (set_update(a.faction, a.target_id, a.priority, a.expires, a.match, a.kind) if a.cmd == 'set'
               else clear_update(a.faction, a.match))
     print(json.dumps(publish(update, work), sort_keys=True))
 

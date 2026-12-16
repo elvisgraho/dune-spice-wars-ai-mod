@@ -8,5 +8,5 @@ VERSION = 1
 UPDATE = ('v', 'match', 'faction', 'revision', 'observedGameS', 'expiresGameS', 'op', 'goal')
 GOAL = ('kind', 'targetId', 'priority')
 OPS = ('set', 'clear')
-KINDS = ('capture',)
+KINDS = ('capture',)  # kinds with an executor (docs/strategy/LLM-STEERING.md "Kinds not offered" for what the others need)
 PRIORITIES = ('normal', 'high')

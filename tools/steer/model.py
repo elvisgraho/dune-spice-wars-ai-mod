@@ -81,13 +81,14 @@ class Edit:
     op: str
     target_id: int = 0
     priority: str = 'normal'
+    kind: str = 'capture'  # goalspec.KINDS; recover / victory carry no target
     trigger: str = ''
     why: str = ''
     expect: Expect = None
     domain: str = DOMAIN_GOAL
 
     def label(self):
-        return 'noop' if self.op == OP_NOOP else 'clear' if self.op == OP_CLEAR else f'capture {self.target_id} {self.priority}'
+        return 'noop' if self.op == OP_NOOP else 'clear' if self.op == OP_CLEAR else f'{self.kind} {self.target_id} {self.priority}'
 
 
 @dataclass(frozen=True)

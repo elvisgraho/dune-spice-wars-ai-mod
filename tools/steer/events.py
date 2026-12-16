@@ -59,7 +59,7 @@ class EventDetector:
 
     def _villages(self, r, g):
         """Owner changes seen in the faction's own rows: a village it held is gone (P1), the goal's target went to
-        another faction (P0)."""
+        another faction (P1: an enemy-owned village is still a legal Annex target)."""
         out, goal = [], self.goal_target()
         for key in ('tgt', 'mission', 's'):
             ent = r.get(key)
@@ -73,7 +73,7 @@ class EventDetector:
             if prev == self.f and now != self.f:
                 out.append(Event('lost', str(vid), P1, g, {'by': now}))
             if vid == goal and now not in (None, self.f) and prev != now:
-                out.append(Event('target_invalid', str(vid), P0, g, {'owner': now}))
+                out.append(Event('target_lost', str(vid), P1, g, {'owner': now}))
         return out
 
     def _on_end(self, r, g):
@@ -98,6 +98,10 @@ class EventDetector:
 
     def _on_gfx(self, r, g):
         tgt = r.get('tgt')
+        if r.get('st') == 'invalid':
+            return [Event('target_invalid', str(tgt), P0, g)]
+        if r.get('st') == 'expired':
+            return [Event('goal_expired', str(tgt), P0, g)]
         if r.get('st') == 'holdend':
             return [Event('hold_cap', str(tgt), P0, g)]
         if r.get('st') == 'nocand' and tgt == self.goal_target():

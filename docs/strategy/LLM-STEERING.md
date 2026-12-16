@@ -19,17 +19,17 @@ listed at the end. Every proposed number in this document is [H] unless it carri
   773 bytes (mean about 650), no call skipped as an unchanged digest. `random` on Atreides: 28 calls, 10 `noop`,
   6 accepted edits, guard rejections `bar` 9 and `budget` 3, 4 hits and 1 miss of 5 reviews, digest up to 1,428 bytes
   with the ledger tail. The reviews are of a goal the game never saw, so the hit rate means nothing yet.
-- **Gap: Authority hold** built as `GOAL_HOLD_CAP` / `GOAL_HOLD_MAX` 300 (`rules/goals.py` `_hold_open`, row `gfx`
-  st `holdend`), default off. Contained change: three fields on the goal's focus record. One difference from the
+- **Gap: Authority hold** built with `GOAL_HOLD_MAX` 300 (`rules/goals.py` `_hold_open`, row `gfx`
+  st `holdend`). Contained change: three fields on the goal's focus record. One difference from the
   proposal: the clock restarts only when the missing qty shrinks, and a hold that ended stays ended for that goal
   (a new revision starts a new hold).
-- **Gap: stale view** built as `GOAL_STALE_CHECK` / `GOAL_STALE_MAX` 120 (`rules/goals.py` `_observed_fresh`),
-  default off. The reject word is `observed`, not `stale`: `stale` is taken by the revision check. A missing
+- **Gap: stale view** built with `GOAL_STALE_MAX` 120 (`rules/goals.py` `_observed_fresh`).
+  The reject word is `observed`, not `stale`: `stale` is taken by the revision check. A missing
   `observedGameS` is accepted; a non-number is rejected.
 - **Not built:** guards in the game (Step 2), the per-domain queues (Steps 3-5), a local provider, `expect` metrics
   beyond `structs armies sol wat win_eta`, the game-written snapshot row (open decision 6).
 - **Sidecar limits found while building:** the digest is derived from rows (decision 6 stays open); a village's owner
-  is known only from the steered faction's own rows, so `lost` and `target_invalid` fire late or not at all for a
+  is known only from the steered faction's own rows, so `lost` and `target_lost` fire late or not at all for a
   village the faction never logs; `taken` is the owner changing to the faction in its own rows; `gfx` rows exist only in
   a live match, so a replay cannot show a goal running (the dry run fakes the ack).
 
@@ -80,9 +80,22 @@ latency in LLM reasoning" [S2].
 | Channel | Example | Status |
 |---|---|---|
 | Goal | `capture` village 1304, priority high | built [D], live [M] |
-| Goal verbs | `defend`, `pressure`, `recover` | planned in AI-REDESIGN:98 |
+| Goal verbs | `defend`, `pressure`, `recover`, `victory` | not offered: the hook rejects them until each has its own executor (below) |
 | Queue edit | research: put `SupportStructures` first | proposed, section 5 |
 | Stance | one word from a closed list that biases the director's posture choice | proposed |
+
+**Kinds not offered.** `goalspec.KINDS` lists only kinds with an executor, `capture` (AI-REDESIGN:98: advertise only
+implemented verbs). A kind comes back with its own executor, never as a rename of capture:
+
+- `pressure`: pillage / press costs no Authority and leaves a village Devastated 20 days, so it is not an Annex. Its
+  executor weights the `strat.py` press candidate choice for an at-war village with `canBeAttacked`, never the Annex
+  score or the Authority hold. (An earlier `pressure` weighted the Annex score: a renamed capture.)
+- `recover`: the `strat.py` `recover` posture. Untargeted, about the faction.
+- `defend`: the target must be our own village (capture rejects one the faction owns, so defend is a separate check).
+- `victory`: ambiguous over the three win conditions (military, hegemony, political, economy); it needs the route named.
+
+A capture target under a truce or one that cannot be attacked passes `rules/goals.py` validation and shows as `nocand`
+in the weight (it is not an Annex candidate); only a village the faction already owns is rejected (why `target`).
 
 A stance is a named preset, not a number. The director maps it to its own thresholds. Halo 2 reached the same rule
 for designers: they pick a style from a small approved library instead of editing parameters, because a free edit
@@ -424,7 +437,7 @@ match costs in calls.
 |---|---|---|
 | 2 | The guards move into the game: `gack` reasons `dwell`, `flip`, `budget`, `trigger`, `stale`, and `GOAL_HOLD_MAX`. A bad or hostile writer can no longer thrash the game. | bytecode behind a switch, probes on both boots |
 | 3 | The research domain: default list, queue fill, `insert` and `veto`. One record per faction and domain. | step 2; the cheapest real queue because vanilla has it |
-| 4 | Goal verbs `defend`, `pressure`, `recover` (AI-REDESIGN:98) and the stance channel | director feasibility reports per verb |
+| 4 | Goal verbs `defend`, `pressure`, `recover`, `victory` (each needs its own executor, see Kinds not offered) and the stance channel | director feasibility reports per verb |
 | 5 | Unit doctrine style, operation loadout preference, building preference | bounded score hooks at the existing wrappers |
 | 6 | Campaign pin at run time. A game-written snapshot row with eligible targets and verbs replaces the derived digest. | open decision 6 |
 

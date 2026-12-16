@@ -1,9 +1,9 @@
 """External goal transport, read-only (docs/AI-REDESIGN.md step 9 "Live steering contract", docs/TESTBED.md "Goal
-transport"). It acknowledges goals, and with GOALS_USE an accepted capture goal weights its target's Annex score
+transport"). It acknowledges goals, and an accepted capture goal weights its target's Annex score
 (`build_goal_weight`), a high one leads the Annex choice outright (`build_goal_lead`), and an unaffordable target
 holds Authority (`build_goal_hold`).
 
-Built only with GOALS_READ (thresholds.py); off, nothing is emitted and both boots stay byte-identical. One entry in the
+One entry in the
 tick chain, `aimod_goals(mil, dt)`, polls once over all factions:
 
 - Session (map `goalsess`: the State -> {tok, t, sz, mt}). A State seen first (a new match or a load) gets a token,
@@ -23,13 +23,20 @@ Checks of a new revision, in order (why): revision <= the last accepted one (sta
 v != VERSION (version), a match other than the session token (match; absent is fine), the faction isn't AI-controlled
 (faction), expiresGameS not a number above game time (expires; required for set), op outside OPS (op). clear: carries
 no goal (goal). set: goal is an object (goal) with fields from GOAL (field), kind in KINDS (kind), priority in
-PRIORITIES (priority), targetId the __uid of a live State.villages entry (target). observedGameS isn't checked, except
-with GOAL_STALE_CHECK: after the expiry check, one absent is fine, a non-number or one more than GOAL_STALE_MAX game s
+PRIORITIES (priority), targetId the __uid of a live State.villages entry the faction doesn't own (target). observedGameS isn't checked, except
+after the expiry check, one absent is fine, a non-number or one more than GOAL_STALE_MAX game s
 before game time is `rejected` why observed (every op; `stale` already names the revision check).
 Before a record exists: an update that isn't an object (shape), an unknown faction (faction, f absent) or a revision
 that isn't a positive integer (revision) is rejected on every read.
 
-Focus (GOALS_USE): an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> {k, tgt, w, hi, exp, rev},
+Kind: capture only (a village; GOAL's targetId, one the faction doesn't already own) weights / leads / holds the Annex
+scan. A target under a truce or not attackable passes here and shows as `nocand` in the weight. goalspec.KINDS lists
+the kinds with an executor; any other kind is rejected (kind).
+
+Held focus: at each poll every focus is revalidated, file change or not (`_sweep`): expired or its village gone ->
+removed, `gfx` st expired / invalid (f, rev, tgt, age).
+
+Focus: an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> {k, tgt, w, hi, exp, rev},
 w from GOAL_W by priority, hi 1 for a high one), an accepted `clear` removes it. A rejected update leaves it as it was."""
 from goalspec import GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, UPDATE, VERSION
 from rules.common import *  # noqa: F401,F403
@@ -40,9 +47,7 @@ if set(OPS) != {'set', 'clear'}:  # each op is its own branch of _validate
 
 
 def build_goals(cx, helpers, new_ids):
-    """[aimod_goals(mil, dt)] for the tick chain, or [] without GOALS_READ (see module doc)."""
-    if not GOALS_READ:
-        return []
+    """[aimod_goals(mil, dt)] for the tick chain (see module doc)."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -51,6 +56,7 @@ def build_goals(cx, helpers, new_ids):
     fb.op('JNull', reg=st, offset='end')
     t = b.field(st, 'time')
     sess = _session(fb, b, cx, helpers, st, t)
+    _sweep(fb, b, cx, helpers, st, t)
     text = _read(fb, b, cx, helpers, sess)
     ups = _parse(fb, b, cx, helpers, text)
     tok = fb.reg(cx.t('String'))
@@ -239,8 +245,7 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
     fb.op('Mov', dst=status, src=fb.string('accepted'))
     b.put(rec, 'acc', rev)
     b.put(rec, 'st', status)
-    if GOALS_USE:
-        _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp)
+    _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp)
     fb.op('JAlways', offset='gu_ack')
     fb.label('gu_rejected')
     b.put(rec, 'st', why)
@@ -277,9 +282,8 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     fb.op('JNull', reg=exp, offset='gv_no')
     fb.op('JSLte', a=b.cast(exp, 'f64'), b=t, offset='gv_no')
     fb.label('gv_op')
-    if GOAL_STALE_CHECK:
-        check('observed')
-        _observed_fresh(fb, b, cx, t, u)
+    check('observed')
+    _observed_fresh(fb, b, cx, t, u)
     check('op')
     op = fb.get(u, 'op')
     _one_of(fb, b, op, ('set',), 'gv_set')
@@ -304,14 +308,60 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     fb.label('gv_prio')
     check('target')
     fb.op('JNull', reg=tgt, offset='gv_no')
-    _live_village(fb, b, cx, st, b.cast(tgt, 'i32'), 'gv_ok', 'gv_no')
+    _live_village(fb, b, cx, st, b.cast(tgt, 'i32'), 'gv_ok', 'gv_no', own=fac)
     fb.label('gv_ok')
     fb.op('Null', dst=why)
     fb.label('gv_no')
 
 
+def _sweep(fb, b, cx, helpers, st, t):
+    """Revalidate every held focus at each poll, whether or not the file changed (module doc "Held focus"). A focus
+    whose expiry passed is removed and logged `gfx` st expired (f, rev, tgt, age = s past expiry). A targeted one
+    whose village is no longer a live State.villages entry is removed and logged st invalid (age 0). The score
+    weight, lead and hold already read expiry and the candidate list; this ends the record so a steerer reads the
+    outcome."""
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    done, head, nxt = _uid('gsd'), _uid('gsh'), _uid('gsn')
+    fb.op('JNull', reg=facs, offset=done)
+    fx = _global_map(fb, b, cx, 'goalfx')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fac = fb.reg(cx.t('ent.Faction'))
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=b.field(facs, 'length'), offset=done)
+    fb.op('Mov', dst=fac, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, k), 'ent.Faction'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=fac, offset=head)
+    rec = fb.reg(cx.t('dyn'))
+    fb.op('Mov', dst=rec, src=b.call('haxe.ds.ObjectMap.get', fx, fb.dyn(fac)))
+    fb.op('JNull', reg=rec, offset=head)
+    exp, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    tgt, rev = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=exp, obj=rec, field=cx.s('exp'))
+    fb.op('DynGet', dst=tgt, obj=rec, field=cx.s('tgt'))
+    fb.op('DynGet', dst=rev, obj=rec, field=cx.s('rev'))
+    live, gone = _uid('gsl'), _uid('gsg')
+    fb.op('JSGt', a=exp, b=t, offset=live)
+    fb.op('Sub', dst=age, a=t, b=exp)
+    fb.op('JAlways', offset=gone)
+    fb.label(live)
+    fb.op('Mov', dst=age, src=b.const('f64', 0))
+    _live_village(fb, b, cx, st, tgt, head, nxt, _uid('gsv'))
+    fb.label(nxt)
+    b.call('haxe.ds.ObjectMap.remove', fx, fb.dyn(fac))
+    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(fac, 'kind')), ('st', 'invalid'), ('rev', rev), ('tgt', tgt),
+                                        ('age', age)])
+    fb.op('JAlways', offset=head)
+    fb.label(gone)
+    b.call('haxe.ds.ObjectMap.remove', fx, fb.dyn(fac))
+    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(fac, 'kind')), ('st', 'expired'), ('rev', rev), ('tgt', tgt),
+                                        ('age', age)])
+    fb.op('JAlways', offset=head)
+    fb.label(done)
+
+
 def _observed_fresh(fb, b, cx, t, u):
-    """GOAL_STALE_CHECK: fall through when update `u` has no observedGameS or a number within GOAL_STALE_MAX game s
+    """Fall through when update `u` has no observedGameS or a number within GOAL_STALE_MAX game s
     of game time `t`; else jump to 'gv_no' (the caller set why). A non-number is as stale as an old one."""
     obs = fb.get(u, 'observedGameS')
     fresh, num = _uid('gsf'), _uid('gsn')
@@ -345,10 +395,9 @@ def _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp):
     fb.label('gx_w')
     b.put(rec, 'w', w)
     b.put(rec, 'hi', hi)
-    if GOAL_HOLD_CAP:  # the hold's progress clock (_hold_open)
-        b.put(rec, 'hs', b.const('f64', 0))
-        b.put(rec, 'hq', b.const('f64', 0))
-        b.put(rec, 'hx', b.const('i32', 0))
+    b.put(rec, 'hs', b.const('f64', 0))  # the hold's progress clock (_hold_open)
+    b.put(rec, 'hq', b.const('f64', 0))
+    b.put(rec, 'hx', b.const('i32', 0))
     b.call('haxe.ds.ObjectMap.set', fx, fb.dyn(fac), fb.dyn(rec))
     fb.op('JAlways', offset='gx_done')
     fb.label('gx_clear')
@@ -357,15 +406,12 @@ def _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp):
 
 
 def build_goal_weight(cx, helpers, new_ids):
-    """aimod_goalw(structures, faction, k, scores) for annex.scoring's target scores, or None without GOALS_USE.
-
+    """aimod_goalw(structures, faction, k, scores) for annex.scoring's target scores.
     In an Annex scan of a faction whose focus is an unexpired capture goal: its target's score x the focus's w when
     the target is still among the scored candidates (`gfx` st boost: f, rev, tgt, sc0, sc). A target that isn't a
     candidate (out of reach, not listed, dropped by an earlier filter) gets nothing (`gfx` st nocand: f, rev, tgt, n
     the candidates). Each status logs at most every GOAL_LOG_T per faction. The weight never adds a candidate, so a
     goal can't make an illegal or unaffordable launch admissible. Scores unchanged on any error."""
-    if not (GOALS_READ and GOALS_USE):
-        return None
     orig = cx.fn('logic.ai.$HScoring.structures')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -413,14 +459,12 @@ def build_goal_weight(cx, helpers, new_ids):
 
 def build_goal_lead(cx, helpers, new_ids):
     """aimod_goallead(structures, faction, scores) -> Entity for the Annex value (rules/annex/valuation.py, after its
-    rescore), or None without GOALS_USE. A high capture goal's target that is a valid candidate (scored above 0: 0 is
+    rescore). A high capture goal's target that is a valid candidate (scored above 0: 0 is
     vanilla's invalid target) leads whatever its base score: when another candidate scores as much, its score goes
     to GOAL_LEAD x the best of the others. Returns the target (null: no live high goal, not a candidate, not valid)
     so the valuation fixes `best` on it before the ring hold and the top 3. `gfx` st lead (f, rev, tgt, sc0 = its
     score before, sc = after) at most every GOAL_LOG_T per faction. A normal goal never leads: it only weighs
     (`build_goal_weight`). Null on any error."""
-    if not (GOALS_READ and GOALS_USE):
-        return None
     orig = cx.fn('logic.ai.$HScoring.structures')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -485,14 +529,12 @@ def build_goal_lead(cx, helpers, new_ids):
 
 def build_goal_hold(cx, helpers, new_ids):
     """aimod_goalhold(faction, best, missing) -> bool for the Annex value's swap (rules/annex/valuation.py `aswap`),
-    or None without GOALS_USE. Called when the faction's best Annex candidate is unaffordable (`missing`: what
+    Called when the faction's best Annex candidate is unaffordable (`missing`: what
     AIController.getMissingResources says it lacks, [{res, qty}] or null): true when it is the target of the
     faction's unexpired capture goal, so it stands like the pressed village and vanilla saves for it until the goal
     ends. `gfx` st wait (f, rev, tgt, need = the first missing resource, qty = how much of it) at most every
-    GOAL_LOG_T per faction tells the goal's setter what blocks it. With GOAL_HOLD_CAP the hold ends for good once the
+    GOAL_LOG_T per faction tells the goal's setter what blocks it. The hold ends for good once the
     missing qty has not shrunk for GOAL_HOLD_MAX game s (`_hold_open`, `gfx` st holdend). False on any error."""
-    if not (GOALS_READ and GOALS_USE):
-        return None
     gmr = cx.fn('logic.ai.AIController.getMissingResources')
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.code.types[gmr.type.value].definition.ret.value],
             cx.t('bool'))
@@ -503,8 +545,7 @@ def build_goal_hold(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='end')
     fx, tgt, rev = _capture_focus(fb, b, cx, 0, 'end')
     fb.op('JNotEq', a=b.cast(fb.get(1, '__uid'), 'i32'), b=tgt, offset='end')
-    if GOAL_HOLD_CAP:
-        _hold_open(fb, b, cx, helpers, fx, tgt, rev)
+    _hold_open(fb, b, cx, helpers, fx, tgt, rev)
     fb.op('Bool', dst=r, value=True)
     _throttle(fb, b, cx, 'gfxw', 0, GOAL_LOG_T, 'end')
     need, qty = fb.reg(cx.t('String')), fb.reg(cx.t('f64'))
@@ -527,7 +568,7 @@ def build_goal_hold(cx, helpers, new_ids):
 
 
 def _hold_open(fb, b, cx, helpers, fx, tgt, rev):
-    """GOAL_HOLD_CAP, inside build_goal_hold once the best candidate is the goal's target: fall through while the
+    """Inside build_goal_hold once the best candidate is the goal's target: fall through while the
     hold may stand, else jump to 'end' (no hold, so `aswap` resumes). The focus keeps hs (game time the missing qty
     last shrank, or the hold first stood), hq (that qty) and hx (1 once ended: for good, the goal stays a score weight).
     A hold whose qty has not shrunk for GOAL_HOLD_MAX s ends and logs `gfx` st holdend (f, rev, tgt, qty, age)."""
@@ -571,12 +612,6 @@ def _capture_focus(fb, b, cx, fac, none):
     `none`."""
     fx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'goalfx'), fb.dyn(fac))
     fb.op('JNull', reg=fx, offset=none)
-    kind = fb.reg(cx.t('dyn'))
-    fb.op('DynGet', dst=kind, obj=fx, field=cx.s('k'))
-    cap = _uid('gcap')
-    _one_of(fb, b, kind, ('capture',), cap)
-    fb.op('JAlways', offset=none)
-    fb.label(cap)
     exp = fb.reg(cx.t('f64'))
     tgt, rev = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('DynGet', dst=exp, obj=fx, field=cx.s('exp'))
@@ -618,19 +653,24 @@ def _faction(fb, b, cx, st, name, missing):
     return fac
 
 
-def _live_village(fb, b, cx, st, uid, yes, no):
-    """Jump to `yes` when a live State.villages entry has __uid `uid` (i32), else to `no`."""
+def _live_village(fb, b, cx, st, uid, yes, no, head='gv_v', own=None):
+    """Jump to `yes` when a live State.villages entry has __uid `uid` (i32), else to `no`. head: the loop label. own: a
+    Faction register whose own village (its zone's owner) is `no`."""
     vs = b.field(st, 'villages')
     fb.op('JNull', reg=vs, offset=no)
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
-    b.loop_head('gv_v')
+    b.loop_head(head)
     fb.op('JSGte', a=k, b=b.field(vs, 'length'), offset=no)
     e = b.cast(b.call('hl.types.ArrayObj.getDyn', vs, k), 'ent.Entity')
     fb.op('Incr', dst=k)
-    fb.op('JNull', reg=e, offset='gv_v')
-    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=uid, offset='gv_v')
+    fb.op('JNull', reg=e, offset=head)
+    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=uid, offset=head)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', e), offset=no)
+    if own is not None:
+        zone = b.call('ent.Entity.get_zone', e)
+        fb.op('JNull', reg=zone, offset=yes)
+        fb.op('JEq', a=b.field(zone, 'owner'), b=own, offset=no)
     fb.op('JAlways', offset=yes)
 
 

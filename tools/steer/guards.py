@@ -27,8 +27,13 @@ class Guards:
         left = min(self.lim.budget_goal - used.count(DOMAIN_GOAL), self.lim.budget_total - len(used))
         return {'left': max(left, 0), 'locked': [d for d, until in self.locked_until.items() if until > now]}
 
-    def check(self, edit, now, digest, events):
+    def check(self, edit, now, digest, events, fresh_targets=None):
+        """fresh_targets: the candidate ids at `now` (after the provider's latency). A set must still name one, else
+        `target`: the digest it chose from is as old as the call."""
         v = self._check(edit, now, digest, events)
+        if (v.ok and edit.op not in (OP_NOOP, OP_CLEAR) and fresh_targets is not None
+                and edit.target_id not in fresh_targets):
+            v = Verdict(False, 'target')
         if not v.ok:
             self.rejects[v.reason] = self.rejects.get(v.reason, 0) + 1
         return v

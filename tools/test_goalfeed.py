@@ -54,7 +54,7 @@ class GoalFeedTests(unittest.TestCase):
             stamps.append((self.work / 'goals.json').stat().st_mtime)
         self.assertEqual(stamps, sorted(set(stamps)))
         self.assertTrue(all(s == int(s) for s in stamps))
-        self.assertEqual(sorted(os.listdir(self.work)), ['goals.json', 'goals.state.json'])  # no temp file left
+        self.assertEqual(sorted(os.listdir(self.work)), ['goals.json', 'goals.lock', 'goals.state.json'])  # no temp file left
 
     def test_a_replace_refused_while_the_game_reads_is_retried(self):
         self.run_cli('set', 'Harkonnen', '1304')
@@ -80,7 +80,7 @@ class GoalFeedTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 goalfeed.publish(goalfeed.set_update('Harkonnen', 1305), self.work)
         self.assertEqual((self.work / 'goals.json').read_bytes(), before)
-        self.assertEqual(sorted(os.listdir(self.work)), ['goals.json', 'goals.state.json'])
+        self.assertEqual(sorted(os.listdir(self.work)), ['goals.json', 'goals.lock', 'goals.state.json'])
 
     def test_play_writes_each_update_at_its_real_time_offset(self):
         now, slept, written = [100.0], [], []

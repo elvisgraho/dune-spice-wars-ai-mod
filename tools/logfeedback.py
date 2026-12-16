@@ -192,6 +192,54 @@ def format_worm_episodes(report):
     return '\n'.join(out)
 
 
+GOAL_ENDS = ('expired', 'invalid', 'holdend')  # gfx statuses that end or stall a goal (rules/goals.py)
+
+
+def goal_outcomes(rows):
+    """What became of each external goal (docs/TESTBED.md `gack` / `gfx`), the steerer's read-back. One entry per
+    faction and revision: its ack (accepted or rejected and why), how long it was progressing (`gfx` boost / lead /
+    wait rows: first and last game s, count), and its outcome: `rejected`, `expired` (the game ended it past expiry),
+    `invalid` (its village went), `holdend` (the Authority hold gave up), `done` (a capture goal whose village was not
+    the faction's when the goal was accepted and is at the last row naming it) or `held` (none of those by the log
+    end). Villages are matched by id."""
+    goals, owner = {}, {}
+    for e in sorted((e for e in rows if time_of(e) is not None), key=time_of):
+        for key in ('tgt', 'mission', 's'):
+            ent = e.get(key)
+            if isinstance(ent, dict) and ent.get('k') == 'Village' and number(ent.get('id')):
+                owner[ent['id']] = ent.get('o')
+        kind = e.get('e')
+        if kind not in ('gack', 'gfx') or not number(e.get('rev')):
+            continue
+        entry = goals.setdefault((e.get('f'), e['rev']), {'faction': e.get('f'), 'rev': e['rev'], 'ack': None,
+                                                          'kind': None, 'target': None, 'expires': None,
+                                                          'progress': Counter(), 'first_game_s': None,
+                                                          'last_game_s': None, 'end': None})
+        if kind == 'gack':
+            if entry['ack'] is None:
+                entry['ack'] = e.get('status') if e.get('status') != 'rejected' else f"rejected:{e.get('why')}"
+                entry['kind'], entry['target'], entry['expires'] = e.get('kind'), e.get('tgt'), e.get('exp')
+                entry['owner_at_ack'] = owner.get(e.get('tgt'))
+            continue
+        status = e.get('st')
+        if status in GOAL_ENDS:
+            entry['end'] = entry['end'] or status
+        else:
+            entry['progress'][status] += 1
+        entry['first_game_s'] = time_of(e) if entry['first_game_s'] is None else entry['first_game_s']
+        entry['last_game_s'] = time_of(e)
+    out = []
+    for entry in sorted(goals.values(), key=lambda g: (str(g['faction']), g['rev'])):
+        accepted = entry['ack'] == 'accepted'
+        entry['outcome'] = (entry['end'] if entry['end'] else
+                            'done' if (accepted and entry['kind'] == 'capture' and entry['owner_at_ack'] != entry['faction']
+                                       and owner.get(entry['target']) == entry['faction']) else
+                            'held' if accepted else 'rejected')
+        entry['progress'] = dict(entry['progress'])
+        out.append(entry)
+    return out
+
+
 def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None, schema=None,
             prepared=None):
     """prepared: logdata.prepare(events, schema) when the caller already has it (it walks every row; pass it, don't redo)."""
@@ -428,6 +476,7 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
                          'actor_ids': {'available': actor_ids, 'total': len(actors)},
                          'order_correlation': correlation, 'order_ids': {'available': order_ids, 'total': len(order_rows)},
                          'validation': logdata.audit(events), 'missing_game_clocks': len(missing_game_clock)},
+            'goals': goal_outcomes(valid_selected),
             'event_counts': dict(counts), 'event_bytes': dict(byte_counts),
             'factions': [{'name': f, **dict(c), 'end_reasons': {k[4:]: n for k, n in c.items() if k.startswith('end_')}}
                          for f, c in sorted(per_faction.items(), key=lambda pair: str(pair[0]))],
@@ -492,6 +541,9 @@ def format_feedback(report, limit=8):
         for window in campaign['go_windows'][-4:]:
             end = clock(window['end_game_s']) if window['end_game_s'] is not None else 'open at log end'
             out.append(f'  {clock(window["start_game_s"])}-{end}: damage {window["damage_percentage_points"]} percentage points')
+    for g in report.get('goals', []):
+        out.append(f'  goal {g["faction"]} rev {g["rev"]} {g["kind"]} {g["target"]}: {g["ack"]}, {g["outcome"]}'
+                   f' {g["progress"]} {clock(g["first_game_s"])}-{clock(g["last_game_s"])}')
     out.append('\nCommand attempts by source:')
     for row in report['command_sources'][:6]:
         out.append(f'  {row["faction"]}: {row["source"]} {row["attempts"]}')
