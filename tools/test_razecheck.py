@@ -231,11 +231,79 @@ class FarMembers(unittest.TestCase):
         self.assertEqual(grade_one([], 'Far members')['verdict'], 'no-data')
 
 
+def latch(g, f='Fremen'):
+    return {'e': 'bcamp', 'f': f, 'act': 'latch', 'tgt': BASE, 'd': 90.0, 'army': army(1), 'g': g}
+
+
+def hp_row(g, hp, f='Fremen'):
+    return direct(g, f=f, hp=hp)
+
+
+def latched_match(on_base, off_base, hp_latched, f='Fremen'):
+    ev = [hp_row(0, 100.0, f), hp_row(60, 99.0, f), latch(100, f)]
+    ev += [cmd(110 + i, army(1), 'ArmySiege', BASE, f=f) for i in range(on_base)]
+    ev += [cmd(110 + on_base + i, army(1), 'ArmyFight', enemy(9), f=f) for i in range(off_base)]
+    ev += [hp_row(100, 99.0, f), hp_row(160, hp_latched, f), {'e': 'bcamp', 'f': f, 'act': 'state', 'ph': 3, 'tgt': BASE, 'g': 160}]
+    return ev
+
+
+class BaseLatch(unittest.TestCase):
+    def test_no_latch_row_is_no_data(self):
+        self.assertEqual(grade_one([direct(100)], 'Base latch')['verdict'], 'no-data')
+
+    def test_latched_on_base_and_damaging_passes(self):
+        r = grade_one(latched_match(9, 1, 90.0), 'Base latch')
+        self.assertEqual(r['verdict'], 'pass')
+        self.assertIn('9/10 on base', r['evidence'])
+        self.assertIn('latched 9.00%/min', r['evidence'])
+        self.assertIn('g=100-119', r['evidence'])
+        self.assertIn('unlatched 3.04%/min', r['evidence'])
+
+    def test_commands_drifting_off_the_base_fail(self):
+        r = grade_one(latched_match(5, 5, 90.0), 'Base latch')
+        self.assertEqual(r['verdict'], 'fail')
+        self.assertIn('5 of 10 commands off the base', r['evidence'])
+
+    def test_no_faster_damage_than_unlatched_fails(self):
+        r = grade_one(latched_match(10, 0, 99.0), 'Base latch')
+        self.assertEqual(r['verdict'], 'fail')
+        self.assertIn('no faster latched', r['evidence'])
+
+    def test_move_near_base_counts_as_on_base(self):
+        ev = latched_match(8, 0, 90.0) + [cmd(125, army(2), 'Move', requestedX=1000.0, requestedY=1020.0),
+                                          cmd(126, army(2), 'Move', requestedX=1000.0, requestedY=1600.0)]
+        self.assertIn('9/10 on base', grade_one(ev, 'Base latch')['evidence'])
+
+    def test_commands_after_the_go_ends_are_not_counted(self):
+        ev = latched_match(9, 1, 90.0) + [{'e': 'bcamp', 'f': 'Fremen', 'act': 'phase', 'from': 2, 'to': 3, 'tgt': BASE, 'g': 130}]
+        ev += [cmd(135, army(1), 'ArmyFight', enemy(9))] * 20
+        self.assertIn('9/10 on base', grade_one(ev, 'Base latch')['evidence'])
+
+    def test_no_hp_rows_leaves_damage_ungraded(self):
+        ev = [latch(100), cmd(110, army(1), 'ArmySiege', BASE)]
+        r = grade_one(ev, 'Base latch')
+        self.assertEqual(r['verdict'], 'pass')
+        self.assertIn('base damage while latched', r['ungraded'][0])
+
+
+class FieldRatio(unittest.TestCase):
+    def test_ratio_distribution_by_take_and_drop_reason(self):
+        f1 = dict(field(100, 7), ratio=20.0)
+        f2 = dict(field(200, 8), ratio=60.0)
+        drop = {'e': 'bcamp', 'f': 'Fremen', 'act': 'fdrop', 'tgt': enemy(7), 'why': 'bar', 'ratio': 25.0, 'g': 150}
+        ev = grade_one([f1, drop, f2], 'Field hysteresis')['evidence']
+        self.assertIn('take ratio n=2 20/60/60', ev)
+        self.assertIn('fdrop bar ratio n=1 25/25/25', ev)
+
+    def test_rows_without_ratio_add_nothing(self):
+        self.assertNotIn('ratio', grade_one([field(100, 7)], 'Field hysteresis')['evidence'])
+
+
 class Grade(unittest.TestCase):
-    def test_six_checks_in_table_order(self):
+    def test_seven_checks_in_table_order(self):
         names = [r['check'] for r in rc.grade([])]
-        self.assertEqual(len(names), 6)
-        self.assertTrue(names[0].startswith('One wave') and names[-1] == 'Far members')
+        self.assertEqual(len(names), 7)
+        self.assertTrue(names[0].startswith('One wave') and names[-1] == 'Base latch')
         self.assertTrue(all(r['verdict'] in ('pass', 'fail', 'no-data') for r in rc.grade([])))
 
 

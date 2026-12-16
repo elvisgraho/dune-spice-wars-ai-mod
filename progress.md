@@ -207,8 +207,11 @@ evidence-linked issue.
   army of the go (not below LIFE_CRIT) stands within 110 of B, `dob` is B for the rest of the go, above the field army
   and the turret village; one-way, a new go starts unlatched, off while M < BC_KEEP x D. Logs `bcamp latch` (tgt, d,
   army) once per go; `field` / `fdrop` rows carry `ratio` (owner power / ours near B x 100; 30 is the take bar).
-  Grade live: one `latch` row per go and member, ArmySiege on Arrakeen against 0 / 81 / 2 before, base hp slope,
-  razecheck One wave objective; retune BC_LATCH_R if latched waves die in the 80 gun range. Next: cast Breaches when
+  Live 2026-12-16 (raze, archive `20261216-074636`, 0 traps, 0 invalid): one latch (Fremen g 1930, army 102 from
+  B); within 20 s the wave's ArmySiege went to Arrakeen, razecheck Base latch passes (6/7 commands on B, 0.86 %/min
+  latched vs 0 unlatched), but Arrakeen still ended at 99%. The go ended 70 s after the latch: Fremen M fell 1.55M ->
+  1.16M -> 1.0M (D 1.4M) in g 1895-2025 while 6 of 10 armies fought Militia Heavy / Demo near the base. Next
+  limiter: the wave arrives at ~1.1 x D and is worn down by militia and guns before it hits. Next: cast Breaches when
   the first army is within 250, not at go start.
   Not measurable yet: per-army hit time on the base, base life below 1%, units per army.
 - [ ] Starving wave armies leave for vanilla Resupply through hostile land. Verify whether the one-objective wave

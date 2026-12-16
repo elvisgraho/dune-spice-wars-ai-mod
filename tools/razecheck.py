@@ -47,6 +47,8 @@ BASE_NEAR = 100       # a Move whose point lies this close to the base "walks at
 OBJ_FAR = 150         # ... and this far from the wave's objective
 FIELD_MIN_GAP = 60    # s: one field take / drop per member per this long
 FIELD_RELOG = 45      # s: a `field` row is re-logged every 30 s while the target stays; a longer gap means a drop
+LATCH_SHARE = 0.8     # a latched go keeps this share of its attack commands on the base
+GO_GAP = 120          # s: a member's bkcamp commands further apart than this end a go with no phase row after it
 FOCUS_WINDOW = 10     # s
 FOCUS_MAX_TARGETS = 2
 FOCUS_MIN_ATTACKERS = 3   # a window with fewer attackers is no focus-fire situation
@@ -189,6 +191,36 @@ def _field_takes(events):
     return takes
 
 
+def _ratio_evidence(events):
+    """`ratio` (owner power / ours x 100) of the `field` rows (takes: a first row, a new target or a row after a drop gap)
+    and of the `fdrop` rows by `why`, as n and min/median/max. Empty when no row carries a ratio."""
+    def stat(vals):
+        vals = sorted(vals)
+        return f"n={len(vals)} {vals[0]:.0f}/{vals[len(vals) // 2]:.0f}/{vals[-1]:.0f}"
+
+    def num(e):
+        return e['ratio'] if isinstance(e.get('ratio'), (int, float)) else None
+
+    take_rows = []
+    for rows in _by_faction(_bcamp(events, 'field')).values():
+        last = None
+        for e in rows:
+            tid = _ent(e, 'tgt').get('id')
+            if last is None or tid != last[1] or _g(e) - last[0] > FIELD_RELOG:
+                take_rows.append(e)
+            last = (_g(e), tid)
+    parts = []
+    takes = [num(e) for e in take_rows if num(e) is not None]
+    if takes:
+        parts.append(f"take ratio {stat(takes)}")
+    why = collections.defaultdict(list)
+    for e in _bcamp(events, 'fdrop'):
+        if num(e) is not None:
+            why[e.get('why')].append(num(e))
+    parts += [f"fdrop {w} ratio {stat(v)}" for w, v in sorted(why.items(), key=lambda kv: str(kv[0]))]
+    return 'ratio min/med/max x100: ' + '; '.join(parts) if parts else ''
+
+
 def check_field_hysteresis(events):
     """A field target is taken or dropped at most once per minute per member.
 
@@ -213,6 +245,9 @@ def check_field_hysteresis(events):
                 bad.append(f"{f} g={g0:.0f}->{g1:.0f} ({g1 - g0:.0f}s) target {t0:.0f}->{t1:.0f}")
     per = ', '.join(f"{f} {len(ts)}" for f, ts in sorted(takes.items()))
     ev = f"{total} takes ({per}); {len(bad)} pairs under {FIELD_MIN_GAP}s ({kills} more after a kill)"
+    ratios = _ratio_evidence(events)
+    if ratios:
+        ev += f"; {ratios}"
     if bad:
         return _result(name, FAIL, ev + ' | ' + '; '.join(bad[:4]))
     return _result(name, PASS, ev)
@@ -423,8 +458,102 @@ def check_far_members(events):
     return _result(name, PASS, ev)
 
 
+def _go_end(events, f, g0):
+    """End of the go a latch at g0 belongs to: the member's first later `bcamp` row that leaves phase 2 (go): a `phase`
+    row from 2 or a `state` row with another ph. Without one, the last of its bkcamp commands that follow g0 with no gap
+    over GO_GAP, else g0."""
+    later = [_g(e) for e in _bcamp(events, 'phase') if e.get('f') == f and _g(e) > g0 and e.get('from') == 2]
+    later += [_g(e) for e in _bcamp(events, 'state') if e.get('f') == f and _g(e) > g0 and e.get('ph') not in (2, None)]
+    cap = min(later) if later else math.inf
+    end = g0
+    for e in _bk_dact(events):
+        t = _g(e)
+        if e.get('f') == f and g0 <= t < cap and t - end <= GO_GAP:
+            end = t
+    return end
+
+
+def _names_base(e, base):
+    """True / False when the attack command `e` names the base / something else; None for a Move with no point."""
+    if e.get('k') in ('ArmySiege', 'ArmyFight'):
+        return _ent(e, 'tgt').get('id') == base.get('id')
+    x, y = (e.get('requestedX'), e.get('requestedY')) if isinstance(e.get('requestedX'), (int, float))         else (e.get('tx'), e.get('ty'))
+    d = _dist({'x': x, 'y': y}, base)
+    return None if d is None else d <= BASE_NEAR
+
+
+def _hp_rates(series, latched):
+    """Base hp loss in percent per minute over the `series` ([(g, hp)]) split by `latched` ([(g0, g1)]): returns
+    (latched, unlatched) as (percent lost, minutes). The rows are samples, so each step between two rows is spread
+    evenly over its time and split by how much of it lies inside a latched span."""
+    out = [[0.0, 0.0], [0.0, 0.0]]
+    for (ga, ha), (gb, hb) in zip(series, series[1:]):
+        if gb <= ga:
+            continue
+        inside = sum(max(0.0, min(gb, b) - max(ga, a)) for a, b in latched)
+        inside = min(inside, gb - ga)
+        for i, part in ((0, inside), (1, gb - ga - inside)):
+            out[i][0] += (ha - hb) * part / (gb - ga)
+            out[i][1] += part / 60
+    return tuple(tuple(b) for b in out)
+
+
+def check_base_latch(events):
+    """`latch`: once a go's wave stands within BC_LATCH_R of the base, its attack commands name the base and the base loses hp.
+
+    A go starts at a member's `bcamp latch` row (tgt = the base) and ends at that member's next `go` row, else at the
+    last of its bkcamp commands with no gap over GO_GAP (120 s). Over that span, the member's bkcamp `dact` ArmySiege /
+    ArmyFight (target id) and Move (requested point, or `tx`/`ty`, within BASE_NEAR of the base) commands count as on the
+    base or elsewhere; a Move with no point is skipped. Base hp is the member's `bcamp` rows with an `hp`; its loss per
+    minute is taken over the time inside latched spans against the time outside them (each step between two hp rows is
+    spread evenly), same match and member. The hp shown per go is the row at or before the latch and the one at or after the end.
+    Pass when every latched go with commands keeps at least LATCH_SHARE (80%) of them on the base, and the base lost hp
+    faster latched than unlatched (or lost any, when no unlatched time is on record). Fail otherwise, naming the goes.
+    No-data when no `latch` row. A damage rate with no hp time inside the latched spans is not graded."""
+    name = 'Base latch'
+    latches = _bcamp(events, 'latch')
+    if not latches:
+        return _result(name, NODATA, 'no `bcamp latch` rows')
+    cmds = _by_faction(e for e in _bk_dact(events) if e.get('k') in ('ArmySiege', 'ArmyFight', 'Move'))
+    hps = _by_faction(e for e in _bcamp(events) if isinstance(e.get('hp'), (int, float)))
+    goes, spans, bad = [], collections.defaultdict(list), []
+    for r in latches:
+        f, g0, base = r.get('f'), _g(r), _ent(r, 'tgt')
+        g1 = _go_end(events, f, g0)
+        spans[f].append((g0, g1))
+        marks = [_names_base(e, base) for e in cmds.get(f, []) if g0 <= _g(e) <= g1]
+        marks = [m for m in marks if m is not None]
+        on = sum(marks)
+        hp0 = next((e['hp'] for e in reversed(hps.get(f, [])) if _g(e) <= g0), None)
+        hp1 = next((e['hp'] for e in hps.get(f, []) if _g(e) >= g1), None)
+        goes.append(f"{f} g={g0:.0f}-{g1:.0f} {on}/{len(marks)} on base"
+                    + (f" ({100 * on / len(marks):.0f}%)" if marks else '') + (f", hp {hp0:.0f}->{hp1:.0f}%" if hp0 is not None and hp1 is not None else ''))
+        if marks and on / len(marks) < LATCH_SHARE:
+            bad.append(f"{f} g={g0:.0f}: {len(marks) - on} of {len(marks)} commands off the base")
+    lat = [0.0, 0.0]
+    unl = [0.0, 0.0]
+    for f, series in hps.items():
+        if f not in spans:
+            continue
+        (a, b) = _hp_rates([(_g(e), e['hp']) for e in series], spans[f])
+        lat[0] += a[0]; lat[1] += a[1]; unl[0] += b[0]; unl[1] += b[1]
+    rate = lambda t: t[0] / t[1] if t[1] > 0 else None
+    rl, ru = rate(lat), rate(unl)
+    ungraded = []
+    ev = f"{len(latches)} latches: " + '; '.join(goes[:4])
+    ev += f" | base hp loss latched {rl:.2f}%/min over {lat[1]:.1f} min" if rl is not None else ' | no hp rows inside latched spans'
+    ev += f", unlatched {ru:.2f}%/min over {unl[1]:.1f} min" if ru is not None else ', no unlatched hp time'
+    if rl is None:
+        ungraded.append('base damage while latched (no hp rows around the latched spans)')
+    elif rl <= 0 or (ru is not None and rl <= ru):
+        bad.append(f"base lost hp no faster latched ({rl:.2f}%/min) than unlatched ({'none' if ru is None else f'{ru:.2f}'}%/min)")
+    if bad:
+        return _result(name, FAIL, ev + ' | ' + '; '.join(bad[:4]), ungraded)
+    return _result(name, PASS, ev, ungraded)
+
+
 CHECKS = (check_one_wave_objective, check_field_hysteresis, check_focus_fire, check_turret_guard,
-          check_defense_breaches, check_far_members)
+          check_defense_breaches, check_far_members, check_base_latch)
 
 
 def grade(events):
