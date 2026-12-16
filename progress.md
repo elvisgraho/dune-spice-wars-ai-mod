@@ -210,9 +210,16 @@ evidence-linked issue.
   Live 2026-12-16 (raze, archive `20261216-074636`, 0 traps, 0 invalid): one latch (Fremen g 1930, army 102 from
   B); within 20 s the wave's ArmySiege went to Arrakeen, razecheck Base latch passes (6/7 commands on B, 0.86 %/min
   latched vs 0 unlatched), but Arrakeen still ended at 99%. The go ended 70 s after the latch: Fremen M fell 1.55M ->
-  1.16M -> 1.0M (D 1.4M) in g 1895-2025 while 6 of 10 armies fought Militia Heavy / Demo near the base. Next
-  limiter: the wave arrives at ~1.1 x D and is worn down by militia and guns before it hits. Next: cast Breaches when
-  the first army is within 250, not at go start.
+  1.16M -> 1.0M (D 1.4M) in g 1895-2025 while 6 of 10 armies fought Militia Heavy / Demo near the base.
+  Diagnosed over the four raze archives (11 goes; scans `C:\ct\w\wl\`): the wave spends most of a go besieging
+  turret villages (Eydalus 168 from B: 190-600 s at 157-166 out; Aegdalus 107; Damha 70), each siege spawns 3-4
+  militia squads that pin it at 90-108 from B, outside the 80 gun range. The 074636 latch fired for an army bound
+  to Aegdalus, not the base. Goes that went straight at the base did the most damage (3-4%; village goes 0-1%).
+  Logged M overstates the wave 2-3x (g 1900: M 1.55M vs 0.59M within 250; Smugglers 500-750 out, Harkonnen 750+), so
+  the real arrival is ~0.4-0.7 x D. A higher entry bar can't help: M/D never reached 1.5 in muster nor 2.0 at all.
+  Damage is 1.2-3.3 hp per army-s inside 80; the base (40000 hp, no regen) needs ~13,000 army-s. Breaches timing was
+  already fine in 074636 (cast 8 s before arrival) but nothing stood inside 80. In progress: latch at the approach
+  ring for base-bound armies (skips turret-village sieges); M counting only armies near B (behind a switch).
   Not measurable yet: per-army hit time on the base, base life below 1%, units per army.
 - [ ] Starving wave armies leave for vanilla Resupply through hostile land. Verify whether the one-objective wave
   fix resolves this before changing `doomed` or drop policy.
