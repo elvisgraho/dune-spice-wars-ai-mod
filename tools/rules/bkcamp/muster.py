@@ -595,6 +595,10 @@ def _emit_muster(c):
     # the deep desert, not running around it)
     _route_move(x, stg, 'mu_pat', 'mu')
     fb.label('mu_pat')
+    if MU_DEAD_STAGE:
+        # staging structure marked dead (`hbad`): vanilla cancels its Patrol in Waiting 0.5 s after each issue (Fremen
+        # -> Tuo-Al'mah x33, match 2026-12-16 13:16), so the army walks there by a plain move and no order is added
+        _heal_dead(fb, b, cx, stg, 'mu_mv')
     parr = _new_array(fb, b, cx)
     b.call('hl.types.ArrayObj.push', parr, fb.dyn(x))
     pk = fb.reg(cx.t('logic.ai.AIOrderType'))
@@ -610,6 +614,11 @@ def _emit_muster(c):
     fb.op('JNull', reg=pres, offset='mu')
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
+    if MU_DEAD_STAGE:
+        fb.label('mu_mv')
+        _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
+        fb.op('Incr', dst=n)
+        fb.op('JAlways', offset='mu')
     fb.label('mud')
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
     _throttle(fb, b, cx, 'bcmu', fac, 30, 'end')

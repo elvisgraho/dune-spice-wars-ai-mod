@@ -482,6 +482,25 @@ def build_empty_resupply(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'rsfull', [('a', a), ('n', b.field(3, 'length'))])
     fb.op('JAlways', offset='end')
     fb.label('go')
+    if RS_DEAD_RETREAT:
+        # dead target (hbad): the retreat's [0] ignores the dead mark when every structure is penalised, and its Resupply
+        # dies in Waiting at once, every ~0.5 s (Fremen -> neutral Sand-mara x24 in 12 s, 37:55-38:06, 5 of them re-marked
+        # it dead; match 2026-12-16 12:26). The army still flees by micro (forceFlee is set from the retreat's own
+        # structure list), so no order is the only change: it leaves its capture as the real retreat does
+        rte = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=rte, src=4)
+        fb.op('JNull', reg=rte, offset='rd_ok')
+        _heal_dead(fb, b, cx, rte, 'rd_dead')
+        fb.op('JAlways', offset='rd_ok')
+        fb.label('rd_dead')
+        rdn = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=rdn, src=b.field(3, 'length'))
+        _throttle(fb, b, cx, 'rsdead', rte, 30, 'rd_rel')
+        _log_ev(fb, b, cx, helpers, 'rsdead', [('s', rte), ('n', rdn)])
+        fb.label('rd_rel')
+        fb.op('Null', dst=res)
+        fb.op('JAlways', offset='rd_rel2')
+        fb.label('rd_ok')
     # busy: addOrder returns null when one of the units sits in an order of priority >= p (after taking units out
     # of lower ones): the retreat re-asks every tick and only the ai-log `order` row is written (Harkonnen -> Haltar
     # x90 in one minute, match 2026-10-05 05:22). Skipped when no unit is in a lower order, so nothing changes
@@ -521,6 +540,8 @@ def build_empty_resupply(cx, helpers, new_ids):
     # the retreat is a safety decision: a capture member in it leaves its capture explicitly (docs/AI-REDESIGN.md step
     # 4: `ownrel` why retreat), so the muster stops sending it back into the lost fight
     fb.op('JNull', reg=res, offset='end')
+    if RS_DEAD_RETREAT:
+        fb.label('rd_rel2')  # a dead target's retreat (no order) still leaves its capture
     rg = fb.try_()
     fb.op('Mov', dst=i, src=b.field(3, 'length'))
     b.loop_head('ro')

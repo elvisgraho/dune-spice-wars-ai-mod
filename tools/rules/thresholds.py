@@ -812,6 +812,18 @@ GOAL_STALE_MAX = 120   # game s: how old a view an edit may act on (about 40 rea
 BK_FIELD_HOLD = False  # base-kill field target commitment (rules/bkcamp/raze.py): a kept field target is held out to BC_FIELD_R_KEEP,
                        # BC_FIELD_FOG_HOLD s out of sight, and the threat bar no longer drops it (razecheck Field hysteresis)
 
+# ---- order thrash (rules/orders.py empty-resupply, rules/tasks.py capture observer; tools/test_order_thrash.py)
+RS_DEAD_RETREAT = False  # the fight retreat's Resupply to a structure marked dead (`hbad`) is not issued: it died in Waiting every
+                         # ~0.5 s (Fremen -> Sand-mara x24 in 12 s, match 2026-12-16 12:26); the army still flees by micro and
+                         # leaves its capture. False: the build is unchanged
+CAP_YIELD = False  # a campaign capture member (map `bccap`, live claim) sitting in a vanilla Patrol / Discovery order leaves that
+                   # order (removeUnit, logged `dstop`) instead of two commanders moving it for up to 3 min (capconflict x87, Patrol
+                   # created before the claim; match 2026-12-16 12:26). False: the build is unchanged
+
+MU_DEAD_STAGE = False  # the campaign muster (rules/bkcamp/muster.py) does not Patrol an army to a staging structure marked dead
+                       # (`hbad`): vanilla cancelled each in Waiting 0.5 s later and the muster re-issued (Fremen -> Tuo-Al'mah
+                       # x33, match 2026-12-16 13:16); the army walks there by a plain move instead. False: the build is unchanged
+
 
 def _switch_override():
     """A test build's switches: AIMOD_SWITCHES, JSON {name: bool} (mod.py `testbed on` sets it from a scenario's

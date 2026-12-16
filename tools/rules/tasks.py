@@ -18,6 +18,7 @@ their own priority. Logs `claimx` (a, held prio, asked prio, src) when a pick dr
 Replaced: `keepord`, `rallied` (common._rallying). Kept by design: `rlock` (post-retreat cooldown), `take-keep` (share limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.commands import _order_change
 from rules.value import _task_record
 
 def build_held(cx):
@@ -160,9 +161,12 @@ def _siege_memory(fb, b, cx, helpers, fac, o, t, units):
     fb.label(u + 'd')
 
 
-def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind):
+def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielded=None):
     """Compare the campaign's accepted objective to every live order holding its member (`kind` = the order type).
-    Only a Military Annex of the same village executes the capture. Never change a claim here."""
+    Only a Military Annex of the same village executes the capture. Never change a claim here. CAP_YIELD (`yielded`, a
+    bool register the caller reads): a member in a Patrol / Discovery order (the order predates the claim: the muster
+    claims every free army, a Patrol one too) is taken out of it, so only the campaign commands it (capconflict x87
+    in match 2026-12-16 12:26: the Patrol's Regroup Move and the campaign's Move for up to 3 min)."""
     guard = fb.try_()
     fb.label('cap_check')
     target = _map_val(fb, b, cx, targets, a, 'cap_done', typ='ent.Entity')
@@ -183,6 +187,14 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind):
     fb.op('JEq', a=b.call('String.__compare', action, fb.dyn(fb.string('Annex'))),
           b=b.const('i32', 0), offset='cap_done')
     fb.label('cap_other')
+    if yielded is not None:
+        yu = _uid('cy')
+        fb.op('JEq', a=kind, b=b.const('i32', DISCOVERY), offset=yu + 'y')
+        fb.op('JNotEq', a=kind, b=b.const('i32', PATROL), offset=yu + 'n')
+        fb.label(yu + 'y')
+        _order_change(fb, b, cx, o, 'removeUnit', a)
+        fb.op('Bool', dst=yielded, value=True)
+        fb.label(yu + 'n')
     _throttle(fb, b, cx, 'capwarn', a, CLAIM_TTL, 'cap_done')
     _log_ev(fb, b, cx, helpers, 'capconflict', [
         ('f', fb.get(fac, 'kind')), ('a', a), ('mission', target), ('tgt', order_target),
@@ -212,6 +224,7 @@ def build_tasks_tick(cx, helpers):
     k, ix, j = (fb.reg(cx.t('i32')) for _ in range(3))
     pr = fb.reg(cx.t('f64'))
     de = fb.reg(cx.t('ent.Entity'))
+    cyd = fb.reg(cx.t('bool')) if CAP_YIELD else None
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head('o')
     fb.op('JSGte', a=k, b=b.field(orders, 'length'), offset='end')
@@ -266,7 +279,11 @@ def build_tasks_tick(cx, helpers):
     fb.label('set')
     a = _army_loop(fb, b, units, b.field(units, 'length'), j, 'u', 'o', transported=True)
     fb.op('EnumIndex', dst=ix, value=ot)
-    _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, ix)
+    if CAP_YIELD:
+        fb.op('Bool', dst=cyd, value=False)
+    _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, ix, cyd if CAP_YIELD else None)
+    if CAP_YIELD:
+        fb.op('JTrue', cond=cyd, offset='o')  # the order lost an army (or ended): its list changed, next order
     # a live higher claim stays (its owner refreshes it, else it lapses): the rally's gather walk rides a Patrol order
     _claimed(fb, b, cx, a, pr, t, 'u', 'uset')
     fb.label('uset')
