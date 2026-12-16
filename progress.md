@@ -10,8 +10,12 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 - [Behavior audit, 16 December](docs/AI-BEHAVIOR-AUDIT-2026-12-16.md) covers the installed `fast` build
   `6375ad89cfbbded4` through g=8100. Arrakeen reached 25,031/40,000 HP (62.6%) and healed to full.
   At least 63 campaign passes aborted. Check the backward jumps to `gap` before tuning assembly.
-- The newer working tree (`21ebaba9f50c26bf`) failed offline at the reserved research log field and
-  the missing Regroup wrapper builder. Resolve both and review lint before the next install.
+- Match `20261216-175800` (fast, 144 min, before the commits from bf0b58c on) took Arrakeen to 1.0% twice and it
+  healed to 100%. `bkcamp.build_bk_campaign` trapped (Access violation) x63, 13:10-122:05. Not judged further.
+- [ ] Stricter bcheck untrapped rule and dead-trap report parked in `C:\ct\w\bcheck-strict.patch`: it flags about
+  40 sites per boot, mostly vanilla pass-through calls (vgate:137/139). Decide if those are safe before applying.
+- [ ] Agents' ruff runs ignore F405, so an undefined name in a star-importing rule file passes (strike.py `b`,
+  caught only by the build). Use explicit imports or stop ignoring F405.
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 
 ## Next live checks
