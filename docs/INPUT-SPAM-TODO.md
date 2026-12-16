@@ -46,6 +46,25 @@ changing behavior. Source identity and coverage are in [logging-robustness.json]
 | 6 | Verify our Move holds during worm flee, siege positioning, desert steps, leash and Resupply guard. | Per-army Move/ArmyFight alternation and hold expiry; extend ownership only for a reproduced conflict. Worm flee: reproduced in `wormtest` 19:56 (Fremen 2677: strike pass 1 re-sent the army at its target within 1 s of each of 4 flees; eaten) and gated by `STRIKE_WORM_HOLD`: no strike re-send after 262 flees in the 20:18 match. There, vanilla micro's Attack re-sent Harkonnen 1952 4-5 s after each of 6 flees (past OUR_HOLD_T 4 s; eaten), now gated by `MICRO_WORM_HOLD`, not yet seen live. Other commands with no `src` re-command fleeing armies too; their vanilla callers are not traced. |
 | 7 | Check repeated Siege Action sends and Waiting/Resupply cancel loops. | `dact` plus order IDs; prove a resend changes movement before adding suppression. |
 
+## Army ownership audit (2026-12-16, archive 20261216-141526-3da08637-6ef70dfd03, ~88 game min, 4 factions)
+
+Tool: `.venv\Scripts\python.exe tools\ownership_report.py LOG [--from MIN --to MIN] [--by-minute] [--json]` (read-only;
+conflicts, claim breaches, whole-order cancels, emergency-lost missions, `strat` press launches per faction and minute).
+Measured: conflicts 110 (ours/ours 28, ours/vanilla 82; top pairs strike vs vanilla ArmyFight 24, campaign Move vs vanilla Move 18,
+campaign vs strike 8, campaign vs worm flee 6); claim breaches 0 (writers asking more than a live Military claim; `claimx` 3550
+refusals worked); whole-order cancels 104 with up to ~320 collateral armies (rally 52, worm flee 23 = intended group flee,
+hunt 15 = its own order, rsguard 7); missions lost to an emergency 21 (worm flee 15 on one hunt target, vanilla fight retreat 6,
+none resumed); 20 presses, 0 got a Military order within 15 s, 4 (Harkonnen, campaign-owned armies held 65 / 90) had a
+vanilla siege pick refused by a claim in the next 60 s, 16 show no ownership evidence.
+Premise broken: `AIOrder.removeUnit` cancels the whole order before phase Action (REVERSING), and Patrol / Resupply / Defense
+orders sit at phase 3. So the rsguard turn-around's and the capture yield's removeUnit cannot keep the other armies' order; only a Military order
+in Action keeps them. A true one-army extraction (remove from `units` and `unitPaths` without the cancel) is unbuilt; the
+shuttle-null bug (REVERSING) says unitPaths and units must stay in step. Until then the rule is to leave a multi-army order's
+army alone (`RALLY_KEEP_GROUP`, rally.py).
+Live acceptance: `ownership_report` on the next two archives with RALLY_KEEP_GROUP on: whole.rally 0 outside Patrol and sole-army
+orders (was 52), `rally` rows per faction not below half of baseline (the gather still happens), no rise in conflict.ours/ours,
+no new `capconflict`, Resupply `end` Cancel count down.
+
 Historical Attack/Flee role flips persisted after the warzone retreat latch. Do not treat that observation as
 proof the latch failed: per-army roles and warzone retreat are different decisions.
 

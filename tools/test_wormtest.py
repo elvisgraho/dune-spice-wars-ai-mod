@@ -36,7 +36,7 @@ def order(oid, kind, *units):
 class WormTestRuleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.p = Probe.all_on()
+        cls.p = Probe.worm()
 
     @classmethod
     def tearDownClass(cls):

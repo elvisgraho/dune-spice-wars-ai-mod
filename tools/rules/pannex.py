@@ -9,6 +9,7 @@ step 4) already waited for PANNEX_MIN_VILLAGES; vanilla's path bypassed it.
 (vanilla first): id `PeacefullyAnnex` with `args.struct` failing `_pannex_ok` (villages, Influence, zone hops from our
 main base) -> false, so vanilla tries the next candidate or nothing. Logs `pagate` (throttled per village, 60 s)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 
 
 def build_pannex_gate(cx, helpers, new_ids):
@@ -49,5 +50,5 @@ def build_pannex_gate(cx, helpers, new_ids):
     if len(sites) != 1:
         raise ValueError(f'pannex-gate: expected 1 canUseAbilityOn call in checkPeacefulAnnexation, found {len(sites)}')
     for op in sites:
-        op.df['fun'].value = w
+        gate_site(cx, op, w, new_ids, 0, ('owner',))  # rules/vgate.py
     return {'pannex-gate': len(sites)}

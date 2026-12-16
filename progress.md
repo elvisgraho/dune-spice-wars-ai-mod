@@ -6,6 +6,38 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 
 ## Status
 
+- No behavior switches (user, 2026-12-16): all 38 bool switches are folded into the code (the judged-on behavior is
+  the code; dead paths deleted), with ALL_ON / `Probe.all_on`, the bcheck all-on pass, scenario bools and on/off tests.
+  A change is the behavior; a live match judges it; git reverts it. Only VANILLA_FACTIONS stays as config.
+- Game-docs re-verification (2026-12-16): every agent batch was re-checked against GENERAL.md and the faction files.
+  Wrong and fixed: econ upkeep pricing (the Harkonnen drop is Oppression: reverted; oppress.py keeps a cast only at
+  village production >= `opp_floor` 400 and never on an Office of Order village; `econ` row logs nv/vo/ve); forecast
+  scaled power by supply (supply is attrition: deleted); siege gate 1d window is walk 100 s + siege 180 s (Pillage 60,
+  Atreides Liberate x1.1), main bases skipped; campaign-owned armies leave heal/retreat below LIFE_CRIT or 0.15 supply;
+  board refusal removed (score has no siege time / owner pause / Authority cost); victory VP_KILL_D 35, `lost` plan
+  removed; goal kinds cut to `capture` (pressure was capture renamed); BC_KS_FEED deleted (trickle into the guns);
+  shared Dg and strongest-M ring bar; generic agents add IChoam / IField; Shuttle keep gated for vanilla factions.
+  Live acceptance per change is in AI-POLICY / TESTBED. All unjudged live.
+- Offline check (2026-12-16): 316 s -> 185 s by building once per unique piece (bcheck lints the suite's build, one
+  shared vanilla parse, suite on hlboot, bcheck dx and bcheck-v once each; TESTBED "Check cost"). Passing: bcheck 0
+  issues (dx, vanilla Atreides), suite 157 tests, lifecycle.
+- Test memory (2026-12-16): a suite process reached 23 GB. inject.py kept each parsed game (~1.1 GB) in module dicts
+  keyed by id(code) (`_SITE_INDEX`, `_FINDEX`), freed by `forget()` in a `finally` that `import behave` sat outside;
+  with `gate_tick` cut from vgate.py every Probe build failed there, every test module retried, and each retry stayed
+  alive. Fixed by design: the caches are attributes of the code object (they die with it), `forget()` is gone, and
+  `Probe._cached` keeps a failed build's error instead of rebuilding. Proven: three failing builds in one process stay
+  at 1.05 GB (C:\ct\w\leakproof.py).
+- Match `20261216-152618` (fast, 30 real min = 135.5 game min, 18 switches incl. the 141526 fixes; PRESS_* and
+  RALLY_KEEP_GROUP not in it; judged in `C:\ct\w\match-152618.md`). 0 traps / rfail / exceptions. Arrakeen lost
+  10.3% (lowest 89.5%, healed to 100% by the end): 10x 141526, no base died. Works: kit strike (3 of 4 commits on the
+  bar at s 15-50, was 4 timeouts; `kring pen 0`; `direct` n > 0 within 5 g of every commit; n80 before commit ~0),
+  HDEAD_REPEAT (Sand-mara Resupply cancels 0.38 -> 0.10/min), STRIKE_REPOS_HOLD (its pairs 22 -> 0, but spos Move
+  pairs now carry Move+ArmyFight: 0.47/min, was 0.31). Worse: siege completion fell for every faction, capture overlap
+  0.14 -> 0.49/min, Harkonnen income negative, `lost` 21 -> 114 (88 vanilla AIUnits, 26 worm flee). Blocking the
+  kill: (1) the Da bar commits on 0.22-0.30 x M, one near member (Fremen) passes it alone; partners stay 500-800 out
+  (worm flee, home fights); (2) no strike in the last 66 game min: phase bars compare against D with the 600k gun
+  cover while M falls (`urg` always True); (3) the damage is not held: 1-3 armies inside lose to base healing, the
+  ring is not refilled during a go.
 - Match `20261216-141526` (fast, 20 real min = 92 game min, every base-kill switch on; judged in
   `C:\ct\w\match-141526.md`). 0 traps. Arrakeen lost 1.0% (4.4 hp/min; baselines 2.3-11.7): no better.
   Working: BK_BREACH_KEEP (Breaches held 47 game min, was 5-7), BK_FIELD_HOLD (flip pairs under 60 s 7 -> 0 after
@@ -298,12 +330,12 @@ evidence-linked issue.
   - [ ] `BK_KIT_OPS` (off): Defense Sabotage on the base zone under the Breaches arrival condition; base Supply Drop
     without the `BC_SD_LOW` gate (the `sdrop` see rows: n 0 in 51 of 64, Fremen n 9-13 at 61-98% supply: a design
     gate, not a bug). Live: `opcast`/`opfail` MGearSabotage why basekill; the zone target is unverified.
-  - [ ] `BC_KIT_STRIKE` (off, changes user rules, see AI-POLICY "Kit strike"): kit gate on Breaches, shared ring 100
-    from B away from turret villages, B-only objective, no walk timers or pack bar, go ends on the trade. Not built:
+  - [ ] Kit strike (default; replaces the field-army and turret-village rungs, AI-POLICY "Kit strike"): kit gate on
+    Breaches, shared ring 100 from B away from turret villages, B-only objective, go ends on the trade. Not built:
     the striker / screen split. Live: `kring` `kstrike` `kitwait` `kitend` rows, siege rate.
-  - [ ] `BC_ROTATE` (off, Plan C first experiment): a wave army under 40% life inside 100 of B walks 130 out until
-    70% or 90 s (`rot` rows). Proven if 60% of exits are `safe` and back `in` within 120 s; under 40% kills Plan C.
-    130 out is usually enemy land: survival is measured, healing may not happen.
+  - [ ] Rotation (default since the fold; verifier doubts it): a wave army under 40% life inside 100 of B walks 130 out
+    until 70% or 90 s (`rot` rows). Proven if 60% of exits are `safe` and back `in` within 120 s; else delete
+    rotate.py. 130 out is usually enemy land: survival is measured, healing may not happen.
   - [ ] Siege Incentives: its +50% multiplies after armor (Trooper 5 -> 7.5, not 12.5; brainstorm table and kill
     rows corrected: 20 armies with the kit ~88%, not a kill). Vanilla weights it only for Statecraft AIs (rank 24-47
     for the rest). Proposed, not applied (user call: always on, every AI): `development.SupportStructures.aiWeights`
@@ -336,20 +368,19 @@ evidence-linked issue.
 - [x] Dormant order-Raze path removed 2026-12-16. BC_GO_WIN remains.
 - [ ] Ring armies pulled away mid-gather by `Resupply(1,1)` and `retreat` doomed/stranded orders (heal/*, orders.py),
   and the defender's hunts on single ring armies. Read the next match's `in80` rows first.
-- [ ] Only Fremen reached the ring in match 141526; the Da bar can commit on one member's force. Check `gather n`
-  per member.
-- [ ] casting.py writes lost sieges through `_slost_set`; drop the old `slostf` read once SLOST_PER_FAC is judged.
+- [ ] Kit strike commit quality (152618 problems 1-3), built 2026-12-16: ring bar 0.4 x the strongest member's M,
+  one shared Dg (`bcdg`), phase bars on Da (even-fight fallback on D), ring/nm logged on timeouts, no feed. Live:
+  `kstrike` s / why / ring / nm; if every commit is a timeout and damage falls, lower BC_KS_RING_M toward 0.3.
 
 ## Older unresolved issues
 
 - [ ] Rally timeout commit sends a strung-out force; conceded village at a near-even 0.9-1.0.
-- [ ] Harkonnen rebellions follow our own Oppression casts (rules/oppress.py; AI-POLICY: oppress whenever Manpower
-  allows, OPP_MP 40, a user decision). 8 normal matches 2026-12-15/16: 29-53 casts per match, 5-16 Harkonnen rebel
-  armies per match (r 0.77 over 21 matches); all 83 rebel armies came after a cast at their village (median 108 s,
-  about 3.6 days: 3-day effect then unrest). Rebels are killed within 70 s ("never killed" not seen). Oppression takes
-  38-68% of Harkonnen's Manpower income; its stock is under 40 in 21% of snaps (others 3-7%). Ask the user: cap casts
-  (OPP_MP ~120 or a per-village cooldown >= 4 days)? Its benefit (village production) is not logged; water,
-  stability and rebellion start/end aren't either.
+- [ ] Oppression revised (rules/oppress.py, 2026-12-16): 152618's Harkonnen `soln` -48/day follows the casts (246
+  casts, 47 rebellions; -10 per Ended stack, -52 per rebelling village, +37 per oppressed village). A cast nets about
+  +0.2 production-days against 20 Manpower (trade value 80), so a pick is kept only at production P >= 400
+  (`opp_floor`, cdb + OPP_REBEL_DAYS 2) and never on an Office of Order village. Live: `opick` p / pay, `econ` vo / ve,
+  rebel armies per match, Harkonnen `soln`. Unverified: production per day; the stack model; the floor may stop
+  nearly all casts. Cron Vatia / Feyd oppression bonuses not valued.
 - [ ] Liberates win rarely: 8 of 41 over 10 archives (2026-12-15 x8, 2026-10-27 x2; scans `C:\ct\w\lib\`). 21
   never reach Action: Regroup cancel 11 (7 `checkRegroupOrder` jams, median 23 s after launch, all armies alive),
   Waiting refusal 5 (targets 600-890 away, beyond LIB_REACH 450), Engage 5. Of 20 in Action, 7 end in fight retreat
@@ -385,6 +416,39 @@ trigger a case before changing it; the historical pass criteria are in the archi
 
 ## Next work
 
+- [ ] User's 8-agent program (2026-12-16). Running: 1 strategic commitment (strat.py / forecast.py: 170 pressure
+  objectives abandoned within 11 s, 154 with zero friendly power; Fremen Sha-dud g950-960 in 141526), 2 army
+  ownership (competing writers, refused claims, emergency interruptions, one redirect cancelling a group order),
+  8 benchmarks (normal-resource and late-game, seeds, rotated factions). Queued until 1, 2 and 8 land:
+  3 combat forecast (deliverable power: arrival, health, supply, commitments, interception; one shared forecast for
+  launch / continuation / retreat; enemy-village sieges complete 10/64), 4 victory planner (extend bkill.py: our
+  fastest route vs opponents' projected wins; accelerate, disrupt economy, deny, intervene; reject plans that miss
+  the deadline), 5 objective selection (board.py / value.py / director: gain, success chance, losses, opportunity
+  cost, time; simultaneous objectives; arbitration in shadow mode), 6 economic forecast (shortages, recruitment,
+  replacement, expansion and operation costs; normal starting resources), 7 LLM steering (goal expiry, stale capture
+  candidates, revalidate after latency, defend / pressure / recover / victory goals, progress and outcome feedback).
+  Landed (unbuilt until the next check batch; all switches default off, on in fast / raze):
+  - 1: the press keep counted only armies with eta <= 60 s and skipped armies on a Military mission > 250 out, the
+    pick counted every spare army within PRESS_R 450, so a press read 0 power on its first keep pass (168 of 170 drops
+    pre-launch; Sha-dud g950-960 post-launch). PRESS_FORCE (strat.py `_press_force`): the keep counts the order's
+    armies plus the pick's spare armies in full. AI-POLICY 5b.
+  - Press launch (follow-up of 1 and 2): 0 of 42 presses in 141526 became an order. strat.py only sets press maps;
+    raid.py launches pillage presses, with its own force test (RAID_R 400, raid-ready supply) and faction gates
+    (gap, Defense order, Annexation gauge, annexwait). PRESS_LAUNCH: one `_launch_ready` test and one `_press_reach`
+    for pick, keep and raid. New fields: `strat` drop `rw` (raid's verdict on the pressed village), `raid` start `pr`
+    / `pa` (press age = lag). Accept: launches within 30 s of a press; drops by `why` and `rw`. Annex-mode presses
+    (vanilla siege via PRESS_W) not traced.
+  - 2: tools/ownership_report.py (conflict / ignored / whole / lost / press per faction-minute). 141526: 28 ours/ours
+    conflicts, 0 claim breaches (3550 refusals), 104 whole-order cancels (rally 52), 21 emergency-lost missions.
+    RALLY_KEEP_GROUP (rally.py): rally leaves multi-army orders alone. Premise broken: `removeUnit` cancels the whole
+    order before Action, so RSG_ONE_ARMY and CAP_YIELD only help Military in Action; a one-army extraction is unbuilt
+    (INPUT-SPAM-TODO "Army ownership audit"). Accept: whole.rally 0.
+  - 8: tools/bench.py + tools/benchmetrics.py, scenarios bench-normal / bench-late / bench-late-adv, matrices pilot
+    (12 runs, 4.7 h) / normal (24, 9.4 h) / late (16, 9.8 h) in work/bench (TESTBED Benchmark). Found: a `seed N` macro
+    line persists in prefs.sav, so every archive since 2026-10-27 is map 5705907. Fixed: set_prefs / restore_prefs
+    keep the seed; fast / raze / vsvanilla now say `seed 5705907` (comparable with the baselines); the check batch
+    resets the leaked prefs seed to 0. Next: `bench.py plan pilot --limit 2 --run` (does rotation move bases, snap
+    g0 Solari 1000). No victory row exists in logs; elimination detection unverified.
 - [ ] Fast testing: [FAST-TESTING](docs/strategy/FAST-TESTING.md) (2026-12-16, research only). x4 gives 3.1-3.9 game
   s per real s, slowing to 2.65-3.0 late; the main thread sits at one core, GPU 19-37%, so more speed alone gains
   little. The console `speed v` has no clamp. Next: a `speed 8` probe and a minimized-window run, then a savestate

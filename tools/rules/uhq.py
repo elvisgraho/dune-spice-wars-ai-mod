@@ -212,7 +212,7 @@ def build_uhq_cap(cx, helpers, new_ids):
     fb.op('Ret', ret=void)
     w = fb.build()
     new_ids.add(w)
-    _redirect(cx, 'logic.ai.AIController.checkUWHeadquarters', ['logic.ai.AIController.regularUpdate'], w)
+    _redirect(cx, 'logic.ai.AIController.checkUWHeadquarters', ['logic.ai.AIController.regularUpdate'], w, new_ids, 0, ('owner',))
     return {'uhq-cap': 1}
 
 
@@ -333,7 +333,7 @@ def build_uhq_place(cx, helpers, gain, new_ids):
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    _redirect(cx, 'logic.ai.$HScoring.headquarterStructures', ['logic.ai.AIController.checkUWHeadquarters'], w)
+    _redirect(cx, 'logic.ai.$HScoring.headquarterStructures', ['logic.ai.AIController.checkUWHeadquarters'], w, new_ids, 1, ())
     return {'uhq-place': 1}
 
 

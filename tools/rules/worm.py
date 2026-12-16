@@ -24,11 +24,10 @@ Our sieges (Military order on a structure), and any other Military order (hunt) 
 stray army on the way is): before Action the targeted army alone steps onto rock and stays in the order, held there while the
 worm is near (aimod_wormonly: vanilla's Regroup / Engage march call and our gather / stage / desert-step / spos skip it,
 strike.py strike_skip / common._skip_striking); in Action it leaves the order by removeUnit
-(its last army stays). A Resupply keeps its order (WORM_KEEP_RESUPPLY, its armies on sand move, a Regroup walk resumes). Other orders (a lone-army Military order, raid walk, Discovery, ...) are stopped and their armies on
+(its last army stays). A Resupply keeps its order (its armies on sand move, a Regroup walk resumes). Other orders (a lone-army Military order, raid walk, Discovery, ...) are stopped and their armies on
 sand moved. Logs `wflee` per moved army (a, rock found, d to the point, w worm distance, ok). In a trap.
-WORM_ESC_SHADOW: each moved army's escape is also scored against its ring's other land points, logged `wesc` (shadow
-only, _esc_shadow). WORM_ESC_USE: that evaluator runs before the Move and its best point is sent when it beats the flee's
-own by WESC_GAIN. WORM_EDGE_M: a rock point then goes that much deeper along the escape ray when that is rock too
+Each moved army's escape is scored against its ring's other land points, logged `wesc` (_esc_shadow): that evaluator
+runs before the Move and its best point is sent when it beats the flee's own by WESC_GAIN. WORM_EDGE_M: a rock point then goes that much deeper along the escape ray when that is rock too
 (`wflee` deep, _edge_margin)."""
 import math
 
@@ -84,16 +83,14 @@ def _edge_margin(fb, b, world, rock, deep, home, point):
 
 
 def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur, rock, dest, ring, chosen, move):
-    """Shadow escape evaluator (WORM_ESC_SHADOW, docs/AI-REDESIGN.md step 6): after the flee sent army mv from
-    home = (x, y) to cur = (x, y) (requested, before the path-grid snap), score the points it could have chosen and log
-    the best beside cur. Observes only: it runs after the Move and writes no register the flee reads.
+    """Escape evaluator (docs/AI-REDESIGN.md step 6): for army mv fleeing from home = (x, y) to cur = (x, y)
+    (requested, before the path-grid snap), score the points it could have chosen and log the best beside cur.
 
-    WORM_ESC_USE: it runs before the Move instead, with move = (px, py) the registers the Move reads, and when the best
+    It runs before the Move, with move = (px, py) the registers the Move reads, and when the best
     scores at least WESC_GAIN above cur it writes the best into them (use = 1 in `wesc`): the Move (and its `dact`) and
     `wflee` d then use the point it actually goes to; `wfled` (army -> time), `wresume` (army -> order) and the zone
     mark (the army's own zone) hold no point. Candidates exist only when `rock`, so a taken point is always land and the
-    flee's rock flag stays true. `chosen` then holds the point sent (cur when the gain was short), else the best
-    (shadow); a Move that then fails still leaves its point there for this pass. The decision precedes the throttle: a
+    flee's rock flag stays true. `chosen` then holds the point sent (cur when the gain was short); a Move that then fails still leaves its point there for this pass. The decision precedes the throttle: a
     quiet log never changes a Move. A failure before it leaves move untouched: the flee's own point goes out. A failure
     after it (the `chosen` node, the throttle, the log) still sends the best but loses its `wesc` row.
 
@@ -125,7 +122,7 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     e1, e2, e3, walk, dat, wx, wy, cs, sc, bx, by, bs = (fb.reg(f64) for _ in range(12))
     er, elast, ec, es, qx, qy, nx, ny = (fb.reg(f64) for _ in range(8))
     hasw, diff = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    use = fb.reg(cx.t('bool')) if WORM_ESC_USE else None
+    use = fb.reg(cx.t('bool'))
     n, en = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     node, nxt = (fb.reg(cx.t('dyn')) for _ in range(2))
     zero, step, rmax = b.const('f64', 0), b.const('f64', WORM_STEP), b.const('f64', WORM_R)
@@ -231,17 +228,15 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     fb.op('Add', dst=er, a=er, b=step)
     fb.op('JAlways', offset='wesc_ring')
     fb.label('wesc_pick')
-    sx, sy = bx, by  # the point `chosen` records
-    if WORM_ESC_USE:
-        mx, my = move
-        sx, sy = mx, my
-        fb.op('Bool', dst=use, value=False)
-        fb.op('Sub', dst=e3, a=bs, b=cs)
-        fb.op('JSLt', a=e3, b=b.const('f64', WESC_GAIN), offset='wesc_keep')
-        fb.op('Bool', dst=use, value=True)
-        fb.op('Mov', dst=mx, src=bx)
-        fb.op('Mov', dst=my, src=by)
-        fb.label('wesc_keep')
+    mx, my = move
+    sx, sy = mx, my  # the point `chosen` records
+    fb.op('Bool', dst=use, value=False)
+    fb.op('Sub', dst=e3, a=bs, b=cs)
+    fb.op('JSLt', a=e3, b=b.const('f64', WESC_GAIN), offset='wesc_keep')
+    fb.op('Bool', dst=use, value=True)
+    fb.op('Mov', dst=mx, src=bx)
+    fb.op('Mov', dst=my, src=by)
+    fb.label('wesc_keep')
     fb.op('Bool', dst=diff, value=False)
     dist(e3, bx, by, curx, cury, root=False)
     fb.op('JSLte', a=e3, b=b.const('f64', WESC_DIFF * WESC_DIFF), offset='wesc_same')
@@ -256,7 +251,7 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     _throttle(fb, b, cx, 'wesc', mv, WFLEE_T, 'wesc_quiet')
     _log_ev(fb, b, cx, helpers, 'wesc', [('f', fb.get(fac, 'kind')), ('a', mv), ('oid', fb.get(o, '__uid')),
                                          ('cx', curx), ('cy', cury), ('cs', cs), ('bx', bx), ('by', by),
-                                         ('bs', bs), ('n', n), ('diff', diff)] + ([('use', use)] if WORM_ESC_USE else []))
+                                         ('bs', bs), ('n', n), ('diff', diff), ('use', use)])
     fb.label('wesc_quiet')
     fb.end_try(g)
     fb.label('wesc_done')
@@ -310,12 +305,12 @@ def build_worm_flee(cx, helpers):
         fb.op('JEq', a=q, b=t, offset=skip)
         fb.label(lbl)
 
-    if WORM_ESC_SHADOW:  # _esc_shadow: this pass's choices, the flee's own choice; tx / ty read only with a destination
-        chosen = fb.reg(cx.t('dyn'))
-        fb.op('Null', dst=chosen)
-        curx, cury = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-        fb.op('Mov', dst=tx, src=b.const('f64', 0))
-        fb.op('Mov', dst=ty, src=b.const('f64', 0))
+    # _esc_shadow: this pass's choices, the flee's own choice; tx / ty read only with a destination
+    chosen = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=chosen)
+    curx, cury = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tx, src=b.const('f64', 0))
+    fb.op('Mov', dst=ty, src=b.const('f64', 0))
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
     fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', a), offset='army')
     fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', a), offset='army')
@@ -410,8 +405,7 @@ def build_worm_flee(cx, helpers):
     # leaves it alone (removeUnit cancels nothing in Action while others stay), the last army stays and captures
     widx = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=widx, value=b.field(o, 'type'))
-    if WORM_KEEP_RESUPPLY:
-        fb.op('JEq', a=widx, b=b.const('i32', RESUPPLY), offset='wrsp')
+    fb.op('JEq', a=widx, b=b.const('i32', RESUPPLY), offset='wrsp')
     fb.op('JNotEq', a=widx, b=b.const('i32', MILITARY), offset='wstop')
     wtt = b.field(o, 'targetType')
     fb.op('JNull', reg=wtt, offset='wstop')
@@ -438,15 +432,14 @@ def build_worm_flee(cx, helpers):
     fb.op('JSLte', a=b.field(units, 'length'), b=one, offset='army')
     _order_change(fb, b, cx, o, 'removeUnit', a)
     fb.op('JAlways', offset='odone')
-    if WORM_KEEP_RESUPPLY:
-        # a Resupply keeps its order (docs/AI-REDESIGN.md step 5): vanilla's fight retreat re-issues it every AIUnits
-        # tick, so a Cancel only churned (a Fremen pair to Damnun: 14 cancels in 26 s, match 2026-12-15). Its armies
-        # on sand step onto rock, the march skip holds them (strike.py, aimod_wormonly), the release resumes Regroup
-        fb.label('wrsp')
-        fb.op('Mov', dst=grp, src=b.call('hl.types.ArrayObj.copy', units))
-        fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='odone')
-        fb.op('Mov', dst=resume, src=o)
-        fb.op('JAlways', offset='odone')
+    # a Resupply keeps its order (docs/AI-REDESIGN.md step 5): vanilla's fight retreat re-issues it every AIUnits
+    # tick, so a Cancel only churned (a Fremen pair to Damnun: 14 cancels in 26 s, match 2026-12-15). Its armies
+    # on sand step onto rock, the march skip holds them (strike.py, aimod_wormonly), the release resumes Regroup
+    fb.label('wrsp')
+    fb.op('Mov', dst=grp, src=b.call('hl.types.ArrayObj.copy', units))
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='odone')
+    fb.op('Mov', dst=resume, src=o)
+    fb.op('JAlways', offset='odone')
     fb.label('wstop')
     fb.op('Mov', dst=grp, src=b.call('hl.types.ArrayObj.copy', units))
     _order_change(fb, b, cx, o, 'stop', cancel)
@@ -531,15 +524,11 @@ def build_worm_flee(cx, helpers):
     fb.op('SDiv', dst=py, a=py, b=q)
     fb.op('Add', dst=py, a=ay, b=py)
     fb.label('go')
-    if WORM_ESC_USE and not WORM_ESC_SHADOW:
-        raise ValueError('WORM_ESC_USE needs WORM_ESC_SHADOW: the evaluator is the one that decides')
-    if WORM_ESC_SHADOW:
-        esc = dict(fac=fac, mv=mv, o=o, worm=worm, world=world, dirs=dirs, home=(ax, ay), cur=(curx, cury), rock=rock,
-                   dest=(hasd, tx, ty), ring=(r, r0, rlim), chosen=chosen, move=(px, py))
-        fb.op('Mov', dst=curx, src=px)
-        fb.op('Mov', dst=cury, src=py)
-    if WORM_ESC_USE:  # decides the point: before the Move
-        _esc_shadow(fb, b, cx, helpers, **esc)
+    esc = dict(fac=fac, mv=mv, o=o, worm=worm, world=world, dirs=dirs, home=(ax, ay), cur=(curx, cury), rock=rock,
+               dest=(hasd, tx, ty), ring=(r, r0, rlim), chosen=chosen, move=(px, py))
+    fb.op('Mov', dst=curx, src=px)
+    fb.op('Mov', dst=cury, src=py)
+    _esc_shadow(fb, b, cx, helpers, **esc)  # decides the point: before the Move
     deep = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=deep, value=False)
     if WORM_EDGE_M:
@@ -563,8 +552,6 @@ def build_worm_flee(cx, helpers):
     fb.op('Mov', dst=d, src=b.call('hxd.$Math.sqrt', d))
     _log_ev(fb, b, cx, helpers, 'wflee', [('f', fb.get(fac, 'kind')), ('a', mv), ('rock', rock), ('deep', deep),
                                           ('d', d), ('w', wd), ('ok', res)])
-    if WORM_ESC_SHADOW and not WORM_ESC_USE:  # observes the Move
-        _esc_shadow(fb, b, cx, helpers, **esc)
     # next army of the stopped order still on sand (not a itself)
     fb.label('next')
     fb.op('JNull', reg=grp, offset='army')
@@ -589,7 +576,7 @@ def build_worm_flee(cx, helpers):
 def build_worm_release(cx, helpers):
     """aimod_wormrel(mil, dt), every WORM_T s: an army worm-flee moved (map `wfled`) whose hold is over
     (aimod_wormonly false) can resume a walk in the original Regroup order (Military on a structure, or a kept
-    Resupply: WORM_KEEP_RESUPPLY) once. Consume the pending order
+    Resupply) once. Consume the pending order
     even if it ended or changed phase. Engage resumes order.action itself and its rally path is stale.
     Vanilla's Regroup re-commands an army only when it has no move target, a sync step only once
     every army syncs: after a Decoy Thumper's worm (2 min of flees) Fremen's 12 armies for Tuo-esek stood 160 from
@@ -631,8 +618,7 @@ def build_worm_release(cx, helpers):
     tge = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=tge)
     fb.op('EnumIndex', dst=ix, value=b.field(o, 'type'))
-    if WORM_KEEP_RESUPPLY:  # a kept Resupply resumes too (no siege target: tgt null)
-        fb.op('JEq', a=ix, b=b.const('i32', RESUPPLY), offset='rs_ok')
+    fb.op('JEq', a=ix, b=b.const('i32', RESUPPLY), offset='rs_ok')  # a kept Resupply resumes too (no siege target: tgt null)
     fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='a')
     tg = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', 'a')
     fb.op('Mov', dst=tge, src=tg)

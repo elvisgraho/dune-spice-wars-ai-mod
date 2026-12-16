@@ -122,13 +122,6 @@
     ]
   },
   "lateMinutes": 1,
-  "switches": {
-    "BK_KIT_OPS": true,
-    "BC_KIT_STRIKE": true,
-    "BC_ROTATE": true,
-    "DR_RETREAT_HOLD": true,
-    "BC_M_NEAR": true
-  },
   "grantDevelopments": {
     "Harkonnen": [
       "SupportStructures"

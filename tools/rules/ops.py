@@ -11,6 +11,7 @@
 Our casts: rules/opsbrain/casting.py (triggers), rules/sdrop.py (Supply Drop)."""
 from rules.common import *  # noqa: F401,F403
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission
+from rules.vgate import vanilla_gate_path
 
 OPG_LOG = 120  # s between `opgate` rows per target (a refused launch re-fires every 0.5 s)
 OPV_LOG = 120  # s between `opveto` rows per held mission
@@ -36,6 +37,7 @@ def build_ops_block(cx, helpers, new_ids):
     fb.op('Bool', dst=blk, value=False)
     guard = fb.try_()
     fb.op('JNull', reg=1, offset='g_end')
+    vanilla_gate_path(fb, b, 0, ('f',), 'g_end')  # rules/vgate.py: a vanilla faction launches what vanilla picks
     mid = b.field(1, 'id')
     fb.op('JNull', reg=mid, offset='g_end')
     _vanilla_op(fb, b, mid, 'g_end')
@@ -86,7 +88,10 @@ def build_ops_block(cx, helpers, new_ids):
     fb.op('Bool', dst=blk2, value=True)
     g3 = fb.try_()
     fb.op('JNull', reg=2, offset='o_end')
+    vanilla_gate_path(fb, b, 0, ('f',), 'o_van')
     _ops_mission(fb, b, 2, 'o_end')
+    if VANILLA_FACTIONS:
+        fb.label('o_van')  # a vanilla faction's launch goes to vanilla like a modded mission
     fb.op('Bool', dst=blk2, value=False)  # a modded mission
     fb.label('o_end')
     fb.end_try(g3)
@@ -106,8 +111,7 @@ def build_ops_block(cx, helpers, new_ids):
                 op.df['fun'].value = w2
                 n += 1
     report['ops-block:fromOrder'] = n
-    if BK_BREACH_KEEP:
-        report.update(build_ops_keep(cx, new_ids))
+    report.update(build_ops_keep(cx, new_ids))
     return report
 
 
@@ -174,6 +178,7 @@ def build_ops_gate(cx, helpers, new_ids):
         res = fb.reg(ft.ret.value)
         fb.op('Null', dst=res)
         guard = fb.try_()
+        vanilla_gate_path(fb, b, 0, ('controller', 'owner'), 'end')  # lists stay as vanilla built them
         n = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=n, src=b.const('i32', 0))
         for r in (7, 8):

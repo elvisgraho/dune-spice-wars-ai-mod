@@ -2,6 +2,7 @@
 abort of a running trip once hostiles reaching it outmatch it."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 
 
 def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
@@ -107,7 +108,7 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
              and op.df['fun'].value == orig]
     if len(sites) != 1:
         raise ValueError(f'discovery-gate: expected 1 addOrder call in checkWorldEvents, found {len(sites)}')
-    sites[0].df['fun'].value = w
+    gate_site(cx, sites[0], w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     return 1
 
 

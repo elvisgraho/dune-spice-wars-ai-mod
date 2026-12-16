@@ -40,6 +40,7 @@ vanilla's case. Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.opsbrain.loadouts import ops_scores
+from rules.vgate import vanilla_gate
 
 ENGAGE = 4  # AIOrder.phase Engage (common: REGROUP 3, ACTION 5)
 PREP = 2    # AIOrder.phase Preparation
@@ -172,24 +173,21 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JNull', reg=rbb, offset='rsv_d')
     rbe = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=rbe, src=rbb)
-    # from plan level 1 (check: the plan exists; at level 2 every drop was already spent in 3 matches: Smugglers 36 s
-    # before the muster, Fremen at g 291 / 1254 with level 2 at 1440). SD_RESERVE_PHASE: level 2 (the level the buy
-    # score and the drop slot start at, opsbrain loadouts / slots) and only while the campaign on the base is in phase
-    # 1 / 2 and live (`bcp`, `bcseen`)
-    bks.plan_level_below(fb, b, cx, fac, 2 if SD_RESERVE_PHASE else 1, 'rsv_d')
-    if SD_RESERVE_PHASE:
-        rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(rbe))
-        fb.op('JNull', reg=rpv, offset='rsv_d')
-        rpi = fb.reg(cx.t('i32'))
-        fb.op('SafeCast', dst=rpi, src=rpv)
-        fb.op('JSLt', a=rpi, b=b.const('i32', 1), offset='rsv_d')
-        fb.op('JSGt', a=rpi, b=b.const('i32', 2), offset='rsv_d')
-        rsn = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(rbe))
-        fb.op('JNull', reg=rsn, offset='rsv_d')
-        rsq = fb.reg(cx.t('f64'))
-        fb.op('SafeCast', dst=rsq, src=rsn)
-        fb.op('Sub', dst=rsq, a=t, b=rsq)
-        fb.op('JSGt', a=rsq, b=b.const('f64', BK_LIVE_T), offset='rsv_d')
+    # plan level 2 (the level the buy score and the drop slot start at, opsbrain loadouts / slots) and only while the
+    # campaign on the base is in phase 1 / 2 and live (`bcp`, `bcseen`)
+    bks.plan_level_below(fb, b, cx, fac, 2, 'rsv_d')
+    rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(rbe))
+    fb.op('JNull', reg=rpv, offset='rsv_d')
+    rpi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=rpi, src=rpv)
+    fb.op('JSLt', a=rpi, b=b.const('i32', 1), offset='rsv_d')
+    fb.op('JSGt', a=rpi, b=b.const('i32', 2), offset='rsv_d')
+    rsn = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(rbe))
+    fb.op('JNull', reg=rsn, offset='rsv_d')
+    rsq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rsq, src=rsn)
+    fb.op('Sub', dst=rsq, a=t, b=rsq)
+    fb.op('JSGt', a=rsq, b=b.const('f64', BK_LIVE_T), offset='rsv_d')
     fb.op('Bool', dst=rsv, value=True)
     fb.op('JAlways', offset='emerg')
     fb.label('rsv_d')
@@ -371,9 +369,8 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.label('cb_lg')
     fb.op('JNull', reg=cbz, offset='emerg2')
     fb.op('JSLt', a=cn, b=b.const('i32', BC_SD_N), offset='emerg2')
-    if not BK_KIT_OPS:  # kit: the wave at the base gets the drop at any supply (matches 20261216-102437: 9-13 armies stood there at 61-98%, so the
-        # BC_SD_LOW gate held every drop: a design gate, not a bug)
-        fb.op('JSGt', a=csum, b=_ratio(fb, b, BC_SD_LOW), offset='emerg2')
+    # the wave at the base gets the drop at any supply (matches 20261216-102437: 9-13 armies stood there at 61-98%, so
+    # a BC_SD_LOW supply gate held every drop)
     fb.label('cb_go')
     # on the base's own zone, where the attack fights (user 2026-10-25: Smugglers dropped on its strongest army's zone
     # mid-walk and ran past it)
@@ -514,6 +511,7 @@ def build_sdrop_trip(cx, helpers, new_ids):
     fb.op('Mov', dst=ae, src=0)
     own = b.call('ent.Entity.get_owner', ae)
     fb.op('JNull', reg=own, offset='end')
+    vanilla_gate(fb, b, own, 'end')  # rules/vgate.py: a vanilla faction keeps vanilla's supply read
     lk, free = _global_map(fb, b, cx, bks.DROP_LOCK), _global_map(fb, b, cx, bks.DROP_FREE)
     ordr = fb.reg(cx.t('logic.ai.AIOrder'))
     _order_of(fb, b, cx, own, ae, ordr, 'end')  # the order being checked (Unit.aiOrder is never maintained)
@@ -580,6 +578,7 @@ def build_sdrop_buy(cx, helpers, new_ids):
     guard = fb.try_()
     fb.op('JNull', reg=res, offset='end')
     fb.op('JNull', reg=1, offset='end')
+    vanilla_gate(fb, b, 1, 'end')  # rules/vgate.py: a vanilla faction buys what vanilla scored
     ops_scores(fb, b, cx, res, 1)  # rules/opsbrain/loadouts.py: loadout rank scores
     mm = b.call('ent.Faction.get_missionManager', 1)
     fb.op('JNull', reg=mm, offset='end')

@@ -11,6 +11,7 @@ Storage: added global 'mem' ObjectMap faction -> ObjectMap(zone -> last event ti
 load the faction has forgotten, never misremembers). Extend with new event kinds (own maps or weights, own decay) and
 new consumers reading aimod_danger; keep one query so every rule sees the same memory."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 from rules.commands import _move_to, _do_on
 
 
@@ -204,7 +205,7 @@ def harvest_flee(cx, danger, threat, helpers, new_ids):
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     wr = fb.build()
-    sites[0].df['fun'].value = wr
+    gate_site(cx, sites[0], wr, new_ids, 0, ('@owner',))  # rules/vgate.py
     new_ids.add(wr)
     return {'memory:harvest-flee': 1}
 
@@ -255,7 +256,7 @@ def harvest_fields(cx, danger, helpers, new_ids):
     fb.end_try(guard)
     fb.op('Ret', ret=d)
     wr = fb.build()
-    op.df['fun'].value = wr
+    gate_site(cx, op, wr, new_ids, 0, ('@owner',))  # rules/vgate.py
     new_ids.add(wr)
     # the pick itself (hfield rows are per evaluated field): `hpick` (a, s chosen field, dg% its danger, d) when the
     # chosen field is still dangerous, once per unit per 10 s: did the team re-route avoid the danger zone?
@@ -282,6 +283,6 @@ def harvest_fields(cx, danger, helpers, new_ids):
     fb.end_try(guard)
     fb.op('Ret', ret=r)
     wp = fb.build()
-    fop.df['fun'].value = wp
+    gate_site(cx, fop, wp, new_ids, 1, ('@owner',))  # rules/vgate.py
     new_ids.add(wp)
     return {'memory:harvest-fields': 1}

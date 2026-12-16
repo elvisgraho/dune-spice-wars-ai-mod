@@ -39,6 +39,7 @@ restarts (map `stnl` last seen). Unaffordable: vanilla's
 reserve logic saves for it. Logs `turret` (s, h, sc vanilla score) once per village per 30 s. Fails safe: in a
 trap, the vanilla score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 
 
 def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None):
@@ -407,7 +408,7 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None):
              if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == oid]
     if len(sites) != 1:
         raise ValueError(f'turret-steer: expected 1 scoring-closure call of getBuildingStructureScore, found {len(sites)}')
-    sites[0].df['fun'].value = w
+    gate_site(cx, sites[0], w, new_ids, 1, ())  # rules/vgate.py
     return {'turret-steer': 1}
 
 

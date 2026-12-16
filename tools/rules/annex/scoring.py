@@ -4,6 +4,7 @@ Builds the vanilla scoring wrapper and its action-end hook. Annex-specific value
 adjustments are emitted by valuation.py after the shared candidate filters.
 """
 from rules.common import *  # noqa: F401,F403
+from rules.vgate import gate_site
 from rules.annex.valuation import _annex_value
 
 
@@ -54,7 +55,7 @@ def build_supply_block(cx, helpers, new_ids):
             continue
         for op in f.ops:
             if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == oe.findex.value:
-                op.df['fun'].value = w
+                gate_site(cx, op, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
                 n += 1
     if not n:
         raise ValueError('supblk: no onActionEnd call site')
@@ -656,4 +657,4 @@ def build_scoring(cx, new_ids, helpers):
     wr = fb.build()
     new_ids.add(wr)
     helpers['scores'] = wr  # raid ranks vanilla's Annex choices with the same scores
-    return {'bunker-score': _redirect(cx, 'logic.ai.$HScoring.structures', ['logic.ai.AIMilitary.tryAction'], wr)}
+    return {'bunker-score': _redirect(cx, 'logic.ai.$HScoring.structures', ['logic.ai.AIMilitary.tryAction'], wr, new_ids, 1, ())}

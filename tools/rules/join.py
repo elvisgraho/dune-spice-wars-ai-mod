@@ -2,6 +2,7 @@
 sietch / renegade floors, ground pick) and `siege-engage` (our siege orders leave Regroup once the armies near the
 target pass enter)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 
 
 JOIN_FC_T = 90  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture)
@@ -527,7 +528,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     w = fb.build()
     new_ids.add(w)
     for op in sites:
-        op.df['fun'].value = w
+        gate_site(cx, op, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     return {'siege-join': len(sites)}
 
 

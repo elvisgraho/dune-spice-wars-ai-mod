@@ -32,9 +32,8 @@ def _order_key(e):
     return (_f(e), _tgt_name(e), e.get('sa'))
 
 
-def scorecard(events):
-    out = []
-    facs = sorted({_f(e) for e in events if e.get('e') == 'snap'})
+def siege_outcomes(events):
+    """({faction: Counter{(action, 'launch' | 'fast' | end reason): n}}, Counter{faction: armies dead on missions})."""
     sieges = collections.defaultdict(lambda: collections.Counter())
     started = {}  # (f, target, sa) -> launch g
     seen_end = set()  # an order's end is logged by more than one hook
@@ -55,7 +54,13 @@ def scorecard(events):
             g0 = started.pop(_order_key(e), None)
             if why == 'Cancel' and g0 is not None and (e.get('g') or 0) - g0 <= FAST_S:
                 sieges[f][(e['sa'], 'fast')] += 1
-    dead = collections.Counter(_f(e) for e in events if e.get('e') == 'odead')
+    return sieges, collections.Counter(_f(e) for e in events if e.get('e') == 'odead')
+
+
+def scorecard(events):
+    out = []
+    facs = sorted({_f(e) for e in events if e.get('e') == 'snap'})
+    sieges, dead = siege_outcomes(events)
     hunts = collections.defaultdict(collections.Counter)
     raids = collections.defaultdict(collections.Counter)
     rally = collections.defaultdict(collections.Counter)

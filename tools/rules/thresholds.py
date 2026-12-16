@@ -199,8 +199,6 @@ WFLEE_T = 3        # s: a worm-targeted army on sand is re-sent to rock at most 
 WORM_HOLD = 20     # s: an army sent off the sand isn't free for hunts / raids / strand (no relaunch onto the same sand)
 WORM_NEAR = 150    # an army moved off the sand waits there (out of vanilla's Resupply / mission picks) while a worm is
                    # this close, at most WORM_HOLD s; worm-flee moves the order's other armies on sand this close to it
-WORM_KEEP_RESUPPLY = True  # worm-flee keeps a Resupply order instead of cancelling it (docs/AI-REDESIGN.md step 5;
-                   # vanilla's fight retreat re-issued each cancelled one 0.2 s later). False: legacy cancel
 WORM_STEP = 20     # rock search: ring step ...
 WORM_R = 200       # ... up to this radius (none found: this far straight away from the worm)
 WORM_DETOUR = 30   # ... rings up to this much beyond the nearest land ring count when the army has a destination and
@@ -215,8 +213,6 @@ WORM_EDGE_M = 10   # a rock point goes this much farther along the escape ray wh
                    # 20 s and was eaten). 0: the ring point as found
 ZONE_NO_WORM = 1641  # attribute Zone_NoSandworm (trait WormCalling_Neighbors: regions next to a Decoy Thumper; vanilla
                      # canBeWormTarget: no worm target there)
-WORM_ESC_SHADOW = True  # worm flee scores its ring's land points and logs the best next to its own choice (`wesc`,
-                   # docs/AI-REDESIGN.md step 6 shadow); the flee still decides. False: nothing emitted
 WESC_W_WORM = 1    # shadow escape score: + per unit of the point's distance from the worm ...
 WESC_WORM_CAP = 60 # ... counted up to this (a strike lands <= 40 from the marked unit, its bite < 15 around it)
 WESC_W_PROG = 1    # ... + per unit the point is nearer the army's destination than the army (the flee weighs it 1 too)
@@ -225,8 +221,6 @@ WESC_SEP = 25      # ... a point nearer than this to one chosen this pass for an
                    # (bite < 15 + path-grid snap and arrival spread: AI-REDESIGN "snapped points colliding")
 WESC_COLLIDE = 40  # ... - per collision: two extra rings of walk beat two armies on one landing point
 WESC_DIFF = 20     # `wesc` diff: best and current choice farther apart than one ring step (WORM_STEP)
-WORM_ESC_USE = True   # the flee Moves to the evaluator's best point when it outscores the flee's own by WESC_GAIN (step 6
-                   # enforcement; needs WORM_ESC_SHADOW). False: the flee's own point goes out, the evaluator only logs
 WESC_GAIN = 20     # ... one ring step (WORM_STEP) of walk: a smaller edge is no better than the next ring point's jitter.
                    # Match 2026-12-15 (259 `wesc`, validation/worm-test.json): best - own score < 10 on 105 rows (nothing
                    # to gain, equal points), 10-19 on 35, >= 20 on 119 (114 of the 163 `diff` rows). The two eaten loops
@@ -249,13 +243,6 @@ STRIKE_END_K = 0.75  # ... a running strike ends `weak` only below this x the st
 STRIKE_MAX = 30     # s: ... a strike ends after this, then the march goes on
 STRIKE_LEASH = 120  # ... or once the army is this far from where it started (a running enemy isn't chased; user)
 STRIKE_TO = 1.5     # ... joined nearest first until this x the target's side (not every order army in reach: the rest marches on)
-STRIKE_WORM_HOLD = True  # a striking army a worm flee holds (aimod_wormonly) is not sent at its target again or stopped
-                         # (Fremen 2677: 4 flees, each undone by the strike's re-send within 1 s, eaten; wormtest match
-                         # 2026-12-15 19:56). False: re-sent (rollback)
-MICRO_WORM_HOLD = True   # vanilla fight micro (Attack / Reposition / Flee: rules/micro.py our-hold) leaves an army a worm
-                         # flee holds (aimod_wormonly) alone for as long as it holds, not only OUR_HOLD_T s after our
-                         # Move (Harkonnen 1952: micro's Attack on a drone 4-5 s after each of 6 flees, eaten; wormtest
-                         # match 2026-12-15 20:18). False: OUR_HOLD_T s only (rollback)
 AA_R = 120          # Fremen F_Special_2 is an anti-air turret (trait: can only attack flying units, attack plane 2,
                     # range 80): installed only with an at-war flying army within this (80 + 40), and undeployed
                     # when none is (rules/deploy.py; 3 installed at Arkwaz held an Annex at balance 0 for 15 min)
@@ -480,13 +467,7 @@ BSPLIT_R = 200     # ... only order armies within this of B (at the fight, not s
 DR_HOLD_T = 20     # s: an army the base-kill direct raze sent this recently (bkill `bcdk`) gets no vanilla Resupply ...
 DR_WAVE_T = 600     # s: ... only one that left with a wave this recently (bkill `bcdpa`)
 DR_HOLD_SUP = 0.15  # ... unless below this supply share (= bkill.BC_DR_SUP) or LIFE_CRIT life
-DR_RETREAT_HOLD = False  # fight retreat (heal/retreat.py): a fight with a wave army of the current go within BC_DR_AT of B, while our raze
-                         # runs, is held (balance just above RETREAT, `stay` why wraze) when its final balance is >= DR_RETREAT_ADJ
 DR_RETREAT_ADJ = 0.40    # ... the bar: the balance the retreat compares (adj%, after the coalition raise of `bkdr`) must be at least this
-BC_ROTATE = False  # rules/rotate.py (BASE-KILL-BRAINSTORM Plan C, first experiment): a wave army of the current go within ROT_R of B
-                   # whose life falls below ROT_LIFE walks ROT_OUT_R out on the ray from B (fight retreat wrapper, every micro tick), is
-                   # held out of every mover (`aimod_striking`) until ROT_BACK life or ROT_CAP s, then the raze sends it back in.
-                   # Logs `rot` (act out / safe / back / in / dead). Off: the build is unchanged
 ROT_LIFE = 0.40    # ... the exit bar: life below this (the measured gun kill takes 10-13 s from full)
 ROT_R = 100        # ... only an army this close to B leaves; back `in` once it is this close again
 ROT_OUT_R = 130    # ... the exit point: this far from B on the ray B -> the army (gun range 80)
@@ -502,15 +483,8 @@ HDEAD_N = 5        # heal-dead (rules/orders.py): this many Resupply / Patrol or
 HDEAD_W = 60       # ... within this many s mark it dead (was 30: a jammed army re-ordered every 5-7 s
                    # made 4-5 per 30 s, Atreides x14-21 regroup loops, matches 2026-10-05 01:24 / 01:45) ...
 HDEAD_T = 300      # ... for this long: heal keys and strand skip it (Fremen's Sha-dad: 745 cancels, armies stuck at Wallon)
-HDEAD_REPEAT = False  # heal-dead (rules/orders.py): a structure marked dead again within HDEAD_REPEAT_W s after its last mark ran out
-                      # is marked by its FIRST cancel (not HDEAD_N) and for twice the previous time (HDEAD_T_MAX at most): each expiry
-                      # let the retreat spend 5 more cancelled orders (Fremen -> Sand-mara: 6 bursts of 5, g2200-5361, match 2026-12-16 14:15).
-                      # False: the build is unchanged
 HDEAD_REPEAT_W = 1800  # s: ... within this long after the previous mark ran out (an older mark is a fresh start)
 HDEAD_T_MAX = 2400     # s: the repeat marks double (300, 600, 1200, 2400) up to this
-STRIKE_REPOS_HOLD = False  # vanilla micro's Reposition Move (unitMicroManagement) is skipped for an army in a fresh strike (map `strk`,
-                      # rules/strike.py): strike's ArmyFight and micro's Reposition Move alternated every ~0.5 s on Fremen F_Special 67749 / 78167
-                      # (match 2026-12-16 14:15, g4854-4864 / 4911-4948, `strike` why camp). False: the build is unchanged
 BSPLIT_PRIO = 4    # ... split order priority: above the capture's (Annex 3), so addOrder moves the armies itself
 BSPLIT_KEEP_MIN = 4   # = orders.KEEP_MIN: before Action a split needs an order this big ...
 BSPLIT_KEEP_SHARE = 4 # = orders.KEEP_SHARE: ... and takes at most 1 / this of it (take-keep; more cancels the capture)
@@ -764,21 +738,8 @@ BK_RAID_LEADER = 0.5   # urgent plan: a raid candidate of the leader's counts th
 BK_RAID_NEUTRAL = 3.0  # ... a neutral one this x farther (bleed the leader, not the map)
 BK_LIVE_T = 30  # s: base-kill ops are cast only while a member ran the campaign this recently (rules/bkill.py `bcseen`)
 BC_BREACH_R = 250   # Defense Breaches: cast once a wave army of the member's current go is this close to the leader's base (main base range 80)
-BK_KIT_OPS = False  # base-kill kit ops (rules/opsbrain/casting.py `_bk_kit_sabotage`, rules/sdrop.py): Defense Sabotage (MGearSabotage) on
-                    # the leader's base zone once a wave army of the go is within BC_BREACH_R (like Breaches, no order phase), and the
-                    # base-zone Supply Drop without the BC_SD_LOW supply gate (BC_SD_N armies near the base suffice).
-                    # False: neither is emitted (the build is unchanged)
-BC_M_NEAR = False   # the go ends on the NEAR M (rules/bkcamp/numbers.py: only armies within BC_M_R of the base) from BC_M_GRACE s into
-                    # the go; muster -> go bars keep the staging-side M. False: the go ends on M as before (`Mn` is logged either way)
 BC_M_R = 450        # a member's armies this close to the base count in the near M (the muster ring BC_MUSTER_R; match 074636: of
                     # Fremen's M 1.55M only 0.59M stood within 250)
-BC_M_GRACE = 120    # s: the near bar waits this long into a go (the first army inside 100 arrives 40-235 s in: from a far staging the
-                    # near M starts near 0 and an immediate BC_KEEP check would end every go)
-BC_KIT_STRIKE = False  # kit strike (docs/strategy/BASE-KILL-BRAINSTORM.md Plan A; rules/bkcamp go / raze / phase): an experiment lever
-                    # that changes user rules. On: a go starts only with Defense Breaches held by a member (BC_KS_KIT_WAIT s cap); from the
-                    # strike commit the objective is B only (no field-army / turret-village rungs); the wave gathers on a ring
-                    # BC_KS_RING from B on the bearing away from the turret villages and enters together (no walk timers, no pack bar,
-                    # no 250 strike point); the go ends on the measured trade, not on M / D. False: the build is unchanged
 
 
 # ---- task claims (rules/tasks.py, docs/ARCHITECTURE-PLAN.md step 2 stage 1)
@@ -795,14 +756,6 @@ SIEGE_P, DEFENSE_P, MAINBASE_P, DISC_P = P_HEAL, P_RALLY, P_MAINBASE, P_IDLE  # 
 P_RAZE = 90       # the base-kill direct raze (rules/bkill.py): above contests, below our own main base (match 55: a
                   # contest hunt on Rebels at Harkonnen's Gurlat took its 11 campaign armies off the walk to Arrakeen)
 FREE_P = P_CHASE  # what aimod_free asks: an army held above a chase isn't free
-OWNER_TIE = True  # mission ownership (docs/AI-REDESIGN.md step 4): a live claim with an owning mission (map `bccap`,
-                  # a campaign capture's member) holds against an equal ask too (a tie keeps the incumbent): a Defense
-                  # pick (DEFENSE_P = P_RALLY) took Harkonnen capture member 2080 at Lardah while the campaign kept
-                  # sieging with it (match 2026-12-15 15:58, 8 ArmySiege sends in 20 s). False: plain priority (rollback)
-MU_REFILL_KEEP = True  # step 4: the campaign muster doesn't renew a member that sits in a live Resupply order (it
-                       # refills first; its claim lapses). False: renewed, walked off its heal point (rollback)
-RSG_PER_ORDER = True  # rsguard: a new Resupply order starts its army's best distance over, even to the same target.
-                      # False: the best carries across orders to one target (a fresh walk read as walking away)
 SX_MIN = 3      # siege memory (rules/tasks.py): an Action this big at least ...
 SX_MEM = 600      # s: ... that lost half its armies marks its target lost for its faction this long (annex scoring drops it)
 SX_FC = 1.0         # ... and the order's survivors read a battle forecast below this at the target (over SX_FC_T)
@@ -810,78 +763,53 @@ SX_FC_T = 60
 
 
 # ---- external goal transport, read-only (rules/goals.py, docs/AI-REDESIGN.md step 9, docs/TESTBED.md)
-GOALS_READ = True   # poll ai-mod/work/goals.json and log `gack`; False: nothing is emitted (both boots byte-identical).
-                    # On for the live check (progress.md step 9)
 GOAL_POLL_T = 5     # game s between polls, once over all factions
 GOAL_MAX_BYTES = 4096  # a bigger goal file is skipped unread (logged once per file version)
-GOALS_USE = True    # an accepted capture goal weights its target in the faction's Annex scores (goals.build_goal_weight);
-                    # False: the focus is neither stored nor read (needs GOALS_READ)
 GOAL_W = {'normal': 3, 'high': 10}  # Annex score x this for the goal's target (high = PRESS_W: it leads the scan)
 GOAL_LEAD = 1.01  # a leading high goal's target scores this x the best of the other candidates (rules/goals.py)
 GOAL_LOG_T = 30     # game s between `gfx` rows per faction and status
-GOAL_HOLD_CAP = False  # a capture goal's Authority hold ends after GOAL_HOLD_MAX game s without the missing qty shrinking
-                       # (docs/strategy/LLM-STEERING.md section 1: Smugglers held Eygah 15 min and never afforded it)
 GOAL_HOLD_MAX = 300    # game s; the goal then stays a plain score weight and `aswap` resumes (`gfx` st holdend)
-GOAL_STALE_CHECK = False  # reject an update whose observedGameS is older than GOAL_STALE_MAX at the read (`gack` why observed)
 GOAL_STALE_MAX = 120   # game s: how old a view an edit may act on (about 40 real s at 3 game s per real s)
 
-BK_FIELD_HOLD = False  # base-kill field target commitment (rules/bkcamp/raze.py): a kept field target is held out to BC_FIELD_R_KEEP,
-                       # BC_FIELD_FOG_HOLD s out of sight, and the threat bar no longer drops it (razecheck Field hysteresis)
 
 # ---- order thrash (rules/orders.py empty-resupply, rules/tasks.py capture observer; tools/test_order_thrash.py)
-RS_DEAD_RETREAT = False  # the fight retreat's Resupply to a structure marked dead (`hbad`) is not issued: it died in Waiting every
-                         # ~0.5 s (Fremen -> Sand-mara x24 in 12 s, match 2026-12-16 12:26); the army still flees by micro and
-                         # leaves its capture. False: the build is unchanged
-CAP_YIELD = False  # a campaign capture member (map `bccap`, live claim) sitting in a vanilla Patrol / Discovery order leaves that
-                   # order (removeUnit, logged `dstop`) instead of two commanders moving it for up to 3 min (capconflict x87, Patrol
-                   # created before the claim; match 2026-12-16 12:26). False: the build is unchanged
 
-# ---- held Defense Breaches (rules/ops.py ops-keep; tools/test_bk_breach_keep.py)
-BK_BREACH_KEEP = False  # vanilla's Spying.regularUpdate cancels (and refunds) every held complete non-victory op after
-                        # AI_Spying_MaximumOperationTime 15 days (~430-490 log g): 5 held Defense Breaches vanished uncast in 2
-                        # matches 2026-12-16 (the go came ~70 g before the expiry or later). True: that sweep skips
-                        # MDefenseSabotage, so it is held until cast. False: the build is unchanged
+# ---- held Defense Breaches (rules/ops.py ops-keep; tools/test_bk_breach_keep.py): vanilla's Spying.regularUpdate cancels (and
+# refunds) every held complete non-victory op after AI_Spying_MaximumOperationTime 15 days; the sweep skips MDefenseSabotage
 
-MU_DEAD_STAGE = False  # the campaign muster (rules/bkcamp/muster.py) does not Patrol an army to a staging structure marked dead
-                       # (`hbad`): vanilla cancelled each in Waiting 0.5 s later and the muster re-issued (Fremen -> Tuo-Al'mah
-                       # x33, match 2026-12-16 13:16); the army walks there by a plain move instead. False: the build is unchanged
 
-# ---- base-kill audit fixes 2026-12-16 (docs/AI-POLICY.md base-kill campaign / Supply Drop; each False = the build is unchanged)
-BC_TIMED_EXITS_NO_D = False  # the campaign phase machine (rules/bkcamp/phase.py) skipped every exit while the shared defense D read 0
-                             # (forecast failed, a wiped base): phase 2 never ended and phase 3 never returned to muster. True: only
-                             # the bar tests need D (they read 0 without it); the time exits run (muster -> attrition after
-                             # BC_MUSTER_MAX, go -> regroup at BC_GO_MAX / BC_GO_CAP, regroup -> muster)
-SD_RESERVE_PHASE = False  # the Supply Drop (rules/sdrop.py) was reserved from plan level 1 for the whole plan, though its comment says
-                          # while the campaign musters or goes and the drop's buy priority / slot (opsbrain loadouts, slots) start at
-                          # level 2. True: reserved only at level >= 2 while the campaign on the leader's base is in phase 1 / 2 and live
-OPS_CAST_SKIP_CANCELLED = False  # opsbrain casting: a held mission that the Cell Search / base-kill drop slot just cancelled (refunded) stays
-                                 # in the pass's copied list and a trigger of the same pass could still cast it. True: its entry is nulled
+# ---- base-kill audit fixes 2026-12-16 (docs/AI-POLICY.md base-kill campaign / Supply Drop)
 
 
 # ---- core rules audit 2026-12-16 (C:/ct/w/audit-core.md)
-SLOST_PER_FAC = False  # lost-siege memory (rules/common._slost_set / _recent_launch) per faction (`_fac_map` `slostp`): the global
-                       # `slost` / `slostf` pair held one faction tag per target, so a second faction's loss at the same village
-                       # erased the first one's LOST_T block. opsbrain/casting.py still writes the old pair (read as well). False:
-                       # the build is unchanged
-RALLY_CLAIM_GATE = False  # rally walk (rules/rally.py): an army whose P_RALLY claim is refused (a live capture / contest / raze /
-                          # main-base Defense claim) is skipped, not stopped and walked to the rally point. False: unchanged
-RSG_ONE_ARMY = False  # rsguard turns around one army: removeUnit (the order is stopped only for its last army, as leash does) and
-                      # its walk target skips a structure aimod_unsafe rates overwhelming (a contested one counts DETOUR farther,
-                      # as strand), for rsguard and leash (strand._nearest_home). False: the build is unchanged
-DEFENDS_SCAN = False  # common._defends (rally.py): an army listed in a non-Defense order and a Defense is found in the Defense; the
-                      # scan stopped at the first order holding it, whatever its type. False: the build is unchanged
+
+# ---- kit strike: base-kill follow-ups from match 20261216-152618 (docs/AI-POLICY.md base-kill campaign, "Kit strike: ring share / phase Da / feed")
+
+
+
+# ---- mixed play (docs/strategy/MIXED-PLAY.md section 2; rules/vgate.py)
+VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: the tick chain returns at once for them and every
+                       # wrapper that calls vanilla_gate passes through to vanilla. Crash / null fixes and the ai-log rows stay on.
+                       # Set by a scenario's `"switches": {"VANILLA_FACTIONS": ["Atreides"]}` (a list of strings, no bool).
+                       # (): the build is unchanged (the gate emits nothing)
+_FACTION_KINDS = ('Atreides', 'Harkonnen', 'Smugglers', 'Fremen', 'Corrino', 'Ecaz', 'Vernius')
+_LIST_SWITCHES = ('VANILLA_FACTIONS',)
 
 
 def _switch_override():
-    """A test build's switches: AIMOD_SWITCHES, JSON {name: bool} (mod.py `testbed on` sets it from a scenario's
-    `switches`; bcheck's all-on pass from every off switch). Applied here, at import, because every rule module copies
-    these values when it imports them. Only existing bool switches: a typo fails the build instead of testing nothing."""
+    """A test build's config values: AIMOD_SWITCHES, JSON {name: list of faction kinds} (mod.py `testbed on` sets it from a
+    scenario's `switches`). Applied here, at import, because every rule module copies these values when it imports them.
+    Only the names in _LIST_SWITCHES are accepted (stored as a tuple; an unknown name or kind fails the build instead of
+    testing nothing)."""
     import json
     import os
     for name, value in json.loads(os.environ.get('AIMOD_SWITCHES') or '{}').items():
-        if not isinstance(globals().get(name), bool) or not isinstance(value, bool):
-            raise ValueError(f'AIMOD_SWITCHES: {name}={value!r}: not a bool switch of rules/thresholds.py')
-        globals()[name] = value
+        if name not in _LIST_SWITCHES:
+            raise ValueError(f'AIMOD_SWITCHES: {name}: not a config value of rules/thresholds.py ({_LIST_SWITCHES})')
+        if (not isinstance(value, list) or len(set(value)) != len(value)
+                or any(k not in _FACTION_KINDS for k in value)):
+            raise ValueError(f'AIMOD_SWITCHES: {name}={value!r}: expected a list of distinct faction kinds {_FACTION_KINDS}')
+        globals()[name] = tuple(value)
 
 
 _switch_override()

@@ -1,13 +1,8 @@
 """Worm flee (rules/worm.py) with the escape evaluator, run as emitted bytecode over a fixture map. The evaluator's
-choices are not pinned here; what is: the shadow never changes what the flee sends, a throw inside the evaluator
-still sends every army, and the enforcing build runs to its end."""
+choices are not pinned here; what is: a throw inside the evaluator still sends every army, and the flee runs to its end."""
 import math
 import unittest
-from contextlib import ExitStack
-from unittest.mock import patch
-
 from campaign_probe import Obj, Probe, Throw
-from rules import worm
 from rules.common import REGROUP, RESUPPLY
 
 WORM = Obj(posx=0, posy=-40)
@@ -25,24 +20,17 @@ def resupply(oid, *units):
 
 
 class FleeRun:
-    """Emits build_worm_flee once with `switches` patched and runs it over a fixture map."""
-    switches = {'WORM_ESC_SHADOW': True}
+    """Runs the default build's build_worm_flee over a fixture map."""
 
     @classmethod
     def setUpClass(cls):
-        if all(getattr(worm, name) == value for name, value in cls.switches.items()):
-            cls.p = Probe.shared()  # the switches are as shipped: the default build
-            return
-        with ExitStack() as stack:
-            for name, value in cls.switches.items():
-                stack.enter_context(patch.object(worm, name, value))
-            cls.p = Probe()
+        cls.p = Probe.shared()
 
     @classmethod
     def tearDownClass(cls):
         cls.p = None
 
-    def flee(self, armies, orders, skip_shadow=False, rocks=ROCKS, sand=None):
+    def flee(self, armies, orders, rocks=ROCKS, sand=None):
         """One worm-flee pass from the function start over `rocks` (sand: World.isSandAt in their place). Returns
         ({army: its wesc log}, [(army, x, y) of each Move], [every other log])."""
         p = self.p.setup('build_worm_flee')
@@ -74,13 +62,8 @@ class FleeRun:
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.5), world=Obj()))
         p.maps[p.map_ids['mem']] = {fac: {}}  # the faction memory exists: its constructor isn't emulated
         stops = {i for i, op in enumerate(fb.ops) if op.op == 'MakeEnum'} | {'end'}
-        if skip_shadow:
-            stops.add('wesc')
         pc = 0
         while (at := p.run(pc, stops)) != 'end':
-            if at == 'wesc':
-                pc = fb.labels['wesc_done']
-                continue
             df = fb.ops[at].df  # MakeEnum (the Cancel reason, a Move target): an Obj holding its arguments
             p.regs[df['dst'].value] = Obj(args=[p.regs[x.value] for x in df['args'].value])
             pc = at + 1
@@ -89,21 +72,8 @@ class FleeRun:
         return shadow, moves, [dict(log) for log in p.logs if log['e'] != 'wesc']
 
 
-class WormEscapeShadowTests(FleeRun, unittest.TestCase):
-    def test_the_shadow_never_changes_what_the_flee_sends(self):
-        a, b2 = army(0, 0, dest=(300, 0)), army(0, 6)
-        orders = [resupply(7, a, b2)]
-        shadow, moves, other = self.flee([a, b2], orders)
-        quiet, moves_without, other_without = self.flee([a, b2], orders, skip_shadow=True)
-        self.assertTrue(shadow, 'the evaluator ran')
-        self.assertEqual(moves, moves_without)
-        self.assertEqual(other, other_without)
-        self.assertEqual(quiet, {})
-
-
-class WormEscapeEnforceTests(FleeRun, unittest.TestCase):
-    """WORM_ESC_USE: the evaluator decides the Move's point."""
-    switches = {'WORM_ESC_SHADOW': True, 'WORM_ESC_USE': True}
+class WormEscapeTests(FleeRun, unittest.TestCase):
+    """The evaluator decides the Move's point."""
 
     def pair(self):
         a, b2 = army(0, 0, target=True), army(0, 6, target=True)
@@ -111,7 +81,8 @@ class WormEscapeEnforceTests(FleeRun, unittest.TestCase):
 
     def test_every_army_gets_a_move(self):
         a, b2, orders = self.pair()
-        _, moves, _ = self.flee([a, b2], orders)
+        shadow, moves, _ = self.flee([a, b2], orders)
+        self.assertTrue(shadow, 'the evaluator ran')
         self.assertEqual([m[0] for m in moves], [a, b2])
 
     def test_a_throw_inside_the_evaluator_still_sends_every_army_and_is_reported(self):

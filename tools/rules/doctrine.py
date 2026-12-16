@@ -30,6 +30,7 @@ import re
 from pathlib import Path
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 
 EARLY_T = 1200     # s: Early column before this game time (~day 40), Late after
 SET_HOLD = 600     # s: a mode is kept at least this long (gear changes cost 500 Solari each: Fremen re-geared 20 x
@@ -506,7 +507,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.end_try(g1)
     fb.op('Ret', ret=res)
     wf = fb.build()
-    sites[0].df['fun'].value = wf
+    gate_site(cx, sites[0], wf, new_ids, 1, ())  # rules/vgate.py
     new_ids.add(wf)
     return {'dpick': 1}
 
@@ -681,7 +682,7 @@ def build_gear_pick(cx, helpers, armory, new_ids):
     fb.op('Ret', ret=res)
     wf = fb.build()
     for s in sites:
-        s.df['fun'].value = wf
+        gate_site(cx, s, wf, new_ids, 1, ())  # rules/vgate.py
     new_ids.add(wf)
     return {'dgear': 2}
 

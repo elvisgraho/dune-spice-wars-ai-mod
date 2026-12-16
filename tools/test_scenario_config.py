@@ -94,14 +94,14 @@ class GrantDevelopmentsTests(unittest.TestCase):
 
 
 class SwitchesTests(unittest.TestCase):
-    """A scenario's `switches` reach the build through AIMOD_SWITCHES (rules/thresholds.py); a typo must stop the
-    build, not silently test the defaults."""
+    """A scenario's `switches` (config values such as VANILLA_FACTIONS, no behavior bools) reach the build through
+    AIMOD_SWITCHES (rules/thresholds.py); a typo must stop the build, not silently test the defaults."""
 
-    def test_every_scenario_names_bool_switches(self):
+    def test_every_scenario_names_config_values(self):
         from rules import thresholds
         for path in SCENARIOS.glob('*.json'):
             for name in json.loads(path.read_text(encoding='utf-8')).get('switches', {}):
-                self.assertIsInstance(getattr(thresholds, name, None), bool, f'{path.name}: {name}')
+                self.assertIsInstance(getattr(thresholds, name, None), tuple, f'{path.name}: {name}')  # faction kinds
 
     def test_the_override_applies_and_refuses_unknown_names(self):
         import os
@@ -110,10 +110,10 @@ class SwitchesTests(unittest.TestCase):
         tools = Path(__file__).resolve().parent
 
         def run(switches):
-            return subprocess.run([sys.executable, '-c', 'import rules.thresholds as t; print(t.BC_ROTATE)'], cwd=tools,
+            return subprocess.run([sys.executable, '-c', 'import rules.thresholds as t; print(t.VANILLA_FACTIONS)'], cwd=tools,
                                   env=dict(os.environ, AIMOD_SWITCHES=json.dumps(switches)), capture_output=True, text=True)
-        self.assertEqual(run({'BC_ROTATE': True}).stdout.strip(), 'True')
-        self.assertIn('not a bool switch', run({'BC_ROTAT': True}).stderr)
+        self.assertEqual(run({'VANILLA_FACTIONS': ['Atreides']}).stdout.strip(), "('Atreides',)")
+        self.assertNotEqual(run({'VANILLA_FACTION': ['Atreides']}).returncode, 0)
 
 
 if __name__ == '__main__':

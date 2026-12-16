@@ -1,0 +1,41 @@
+{
+  "_doc": "Benchmark, late game as a long match (docs/TESTBED.md Benchmark): bench-normal's start and rules (Insane bonus resources included; the slot faction reads Medium; testbed map, not the real Medium map), run about 150 game min, so expansion is over and the base-kill campaign phases are reachable without any boost. tools/bench.py can add the L hegemony boost (late.json's) at a game minute with a run's `late_boost_min`. Hegemony, political and economy victory are blocked in the testbed, so this scenario does not exercise the 30k close-out.",
+  "startResources": {},
+  "armies": {},
+  "factions": [
+    "Atreides",
+    "Harkonnen",
+    "Smugglers",
+    "Fremen"
+  ],
+  "humanSlot": 1,
+  "mapCells": 130,
+  "noFog": false,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "info"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "constants": {},
+  "lateMinutes": 0,
+  "speed": 8,
+  "noRender3d": true,
+  "grantDevelopments": {}
+}

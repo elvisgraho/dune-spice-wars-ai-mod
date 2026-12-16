@@ -19,6 +19,7 @@ every 2-4 s against micro's attack kept Fremen's 15 armies at Arkkhelon in a tug
 Unstick (same pass, Action): an army stuck in the village footprint (see `_unstick`) is walked out to the target's
 safe position; vanilla only re-sends ArmySiege to it, which never takes hold (Fremen F_Sneak at Tabwan, 2.5 min)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import gate_site
 from rules.commands import _move_to
 
 
@@ -330,5 +331,5 @@ def build_keep_capture(cx, helpers, new_ids):
     if len(sites) != 5:
         raise ValueError(f'keep-capture: expected 5 findRelocationPos calls in unitMicroManagement, found {len(sites)}')
     for op in sites:
-        op.df['fun'].value = w
+        gate_site(cx, op, w, new_ids, 1, ('@owner',))  # rules/vgate.py
     return {'keep-capture': len(sites)}

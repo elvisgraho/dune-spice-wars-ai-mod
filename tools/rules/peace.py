@@ -16,6 +16,7 @@ goes to vanilla unchanged, and so does every offer while one of our structures i
 DEFEND posture; peace may be what saves it, policy §3b "accept when losing"). Treaties are counted on both sides
 of the deal (sendRes and receiveRes). Logs `peace` act=refuse with the sender and the protected target."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.vgate import vanilla_gate
 
 ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
 
@@ -36,6 +37,7 @@ def build_peace_gate(cx, helpers, defend, new_ids):
     fb.op('JNull', reg=1, offset='end')
     fac = b.field(0, 'owner')
     fb.op('JNull', reg=fac, offset='end')
+    vanilla_gate(fb, b, fac, 'end')  # rules/vgate.py: a vanilla faction takes every offer by trade value
     # the offer: Type.enumParameters(alert.fkind)[0] = {sendRes: {object, treaties}, ...}
     params = b.call('$Type.enumParameters', b.field(1, 'fkind'))
     fb.op('JNull', reg=params, offset='end')
@@ -185,6 +187,7 @@ def build_treaty_scope(cx, helpers, new_ids):
         fb.op('EnumField', dst=r, value=1, construct=new_treaty, field=n)
     fac = b.field(b.field(0, 'controller'), 'owner')
     fb.op('JNull', reg=fac, offset='end')
+    vanilla_gate(fb, b, fac, 'end')  # rules/vgate.py: a vanilla faction keeps vanilla's treaty cancel
     other = fb.reg(cx.t('ent.Faction'))
     fb.op('JEq', a=fac, b=f1, offset='p1')
     fb.op('JEq', a=fac, b=f2, offset='p2')

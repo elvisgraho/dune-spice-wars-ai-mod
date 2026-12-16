@@ -1,5 +1,5 @@
 {
-  "_doc": "The fast full test: raze (every base-kill switch on, Siege Incentives granted) at speed 8 without the 3D world render (FAST-TESTING.md options 1 and 2 stacked). Same AI and switches as raze, so a match compares against a raze archive for both the rate and the play. Give `mod match` about 13 min for raze's 20.",
+  "_doc": "The fast full test: raze (Siege Incentives granted) at speed 8 without the 3D world render (FAST-TESTING.md options 1 and 2 stacked). Same AI as raze, so a match compares against a raze archive for both the rate and the play. Give `mod match` about 13 min for raze's 20.",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,
@@ -97,6 +97,7 @@
   "humanSlot": 1,
   "macros": {
     "O": [
+      "seed 5705907",
       "allFactionsNewGame {humanSlot}"
     ],
     "P": [
@@ -122,26 +123,6 @@
     ]
   },
   "lateMinutes": 1,
-  "switches": {
-    "BC_KIT_STRIKE": true,
-    "BC_M_NEAR": true,
-    "BC_ROTATE": true,
-    "BC_TIMED_EXITS_NO_D": true,
-    "BK_BREACH_KEEP": true,
-    "BK_FIELD_HOLD": true,
-    "BK_KIT_OPS": true,
-    "CAP_YIELD": true,
-    "DEFENDS_SCAN": true,
-    "DR_RETREAT_HOLD": true,
-    "HDEAD_REPEAT": true,
-    "MU_DEAD_STAGE": true,
-    "OPS_CAST_SKIP_CANCELLED": true,
-    "RALLY_CLAIM_GATE": true,
-    "RSG_ONE_ARMY": true,
-    "RS_DEAD_RETREAT": true,
-    "SLOST_PER_FAC": true,
-    "STRIKE_REPOS_HOLD": true
-  },
   "grantDevelopments": {
     "Harkonnen": [
       "SupportStructures"

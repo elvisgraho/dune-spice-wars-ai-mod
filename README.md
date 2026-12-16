@@ -39,10 +39,9 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
    and wire them through `tools/behave.py`.
 4. Run `.venv\Scripts\python.exe tools\bcheck.py`; it must report zero issues.
    Review new findings before changing `tools/bcheck_baseline.txt`.
-   It checks two builds: the default, then every off switch of `rules/thresholds.py` on (`--- all switches on`).
-   A new behavior ships behind an off switch, and the default build never emits that code, so only the second pass
-   sees it (2026-12-16: the kit strike's never-built code had three build errors the default pass could not catch).
-   A scenario's `"switches"` key turns switches on for a testbed match (docs/TESTBED.md).
+   It checks the one build players get. There are no behavior switches (user, 2026-12-16): a change is written as the
+   behavior itself, a live match judges it, and git reverts it. A scenario's `"switches"` key holds config values
+   only (`VANILLA_FACTIONS`, docs/TESTBED.md).
 5. Rebuild with `mod.cmd testbed on`, run through Steam, and check health plus the intended behavioral metric.
    A direct `D4X.exe` launch is not a valid test of patched boot files.
 6. For a data-pack release, run `testbed off`, then `install`.
@@ -54,8 +53,8 @@ pins an AI choice locks the bot at its current level: every improvement then fai
 toward the old behavior. Judge play only in live matches (`razecheck`, `mod log`, archives), against a baseline.
 
 - Test that the emitted code doesn't trap or crash, calls vanilla exactly once where it wraps it, keeps no dead
-  army or leaked claim, and writes rows the log reader accepts. Test that a default-off switch leaves the build
-  unchanged, with one check per switch. Test tooling: installs, hashes, parsers, archives, graders not crashing.
+  army or leaked claim, and writes rows the log reader accepts. One smoke per new emitted section is enough.
+  Never compare a build with and without a behavior: there is no such pair. Test tooling: installs, hashes, parsers, archives, graders not crashing.
 - Don't test which target, army or village a rule picks. Don't test a radius, bar or weight at its boundary
   (249 vs 251), which `why` or phase a row reports, a grader's pass/fail cutoff, or exact row text.
 - A tuning change that breaks a test means the test was wrong. Delete or loosen it in the same change. Don't
@@ -126,8 +125,8 @@ before parsing another. One `discover` now stays at 1.1 GB and peaks at 2.2 GB i
 it held 6-7 GB before. Run the full suite for one boot file at a time, never two runs at once; for a change, run its
 test modules.
 A build is ~4 s to parse the boot and ~13 s to emit the rules. Test classes on the default build share one per process
-(`Probe.shared()`, each caller gets fresh maps, handlers and logs); only a patched switch, a threshold or the wormtest
-scenario builds its own (6 builds per run). The probe captures builder locals with `sys.monitoring`, not
+(`Probe.shared()`, each caller gets fresh maps, handlers and logs); only a patched threshold or the wormtest
+scenario (`Probe.worm()`) builds its own (6 builds per run). The probe captures builder locals with `sys.monitoring`, not
 `sys.setprofile`, which made each build 13 -> 22 s. The suite went from ~6 min to ~3 min per boot (2026-12-15:
 171 s hlboot, 185 s hlbootdx, peak 2.16 GB); half of what is left is the escape tests' four threshold builds.
 

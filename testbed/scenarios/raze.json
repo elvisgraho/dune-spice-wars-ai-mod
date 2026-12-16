@@ -1,5 +1,5 @@
 {
-  "_doc": "Short base-kill test (Raze mechanics in ~8 real minutes instead of 25): the late scenario with the L macro pressed lateMinutes 1 real minute in (game ~4 min at x4), the members starting with the late scenario's 12 units and the leader with 8 (24 overflowed the command points at match start, user 2026-10-25) and the L macro also forcing War between the boosted leader and each member (the start-of-game peace grace would delay the coalition's own declarations). The leader is the faction in view after the match script's Tab (Atreides in every late match so far; check `bthreat` / scorecard 'base-kill plan'). `mod testbed on --scenario raze`, `mod match 8`. Tests the campaign (muster, strike, direct raze, base damage), not the economy or the expansion. Base-kill experiments on (2026-12-16, user: test them all together): `switches` turns every off switch on for this scenario only (each piece is judged by its own rows; the archived boot record names the switches), and `grantDevelopments` gives the members Siege Incentives from the start (docs/strategy/BASE-KILL-BRAINSTORM.md).",
+  "_doc": "Short base-kill test (Raze mechanics in ~8 real minutes instead of 25): the late scenario with the L macro pressed lateMinutes 1 real minute in (game ~4 min at x4), the members starting with the late scenario's 12 units and the leader with 8 (24 overflowed the command points at match start, user 2026-10-25) and the L macro also forcing War between the boosted leader and each member (the start-of-game peace grace would delay the coalition's own declarations). The leader is the faction in view after the match script's Tab (Atreides in every late match so far; check `bthreat` / scorecard 'base-kill plan'). `mod testbed on --scenario raze`, `mod match 8`. Tests the campaign (muster, strike, direct raze, base damage), not the economy or the expansion. Base-kill behavior is the one default build (no switches; each piece is judged by its own rows), and `grantDevelopments` gives the members Siege Incentives from the start (docs/strategy/BASE-KILL-BRAINSTORM.md).",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,
@@ -97,6 +97,7 @@
   "humanSlot": 1,
   "macros": {
     "O": [
+      "seed 5705907",
       "allFactionsNewGame {humanSlot}"
     ],
     "P": [
@@ -122,26 +123,6 @@
     ]
   },
   "lateMinutes": 1,
-  "switches": {
-    "BC_KIT_STRIKE": true,
-    "BC_M_NEAR": true,
-    "BC_ROTATE": true,
-    "BC_TIMED_EXITS_NO_D": true,
-    "BK_BREACH_KEEP": true,
-    "BK_FIELD_HOLD": true,
-    "BK_KIT_OPS": true,
-    "CAP_YIELD": true,
-    "DEFENDS_SCAN": true,
-    "DR_RETREAT_HOLD": true,
-    "HDEAD_REPEAT": true,
-    "MU_DEAD_STAGE": true,
-    "OPS_CAST_SKIP_CANCELLED": true,
-    "RALLY_CLAIM_GATE": true,
-    "RSG_ONE_ARMY": true,
-    "RS_DEAD_RETREAT": true,
-    "SLOST_PER_FAC": true,
-    "STRIKE_REPOS_HOLD": true
-  },
   "grantDevelopments": {
     "Harkonnen": [
       "SupportStructures"

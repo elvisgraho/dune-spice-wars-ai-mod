@@ -37,7 +37,10 @@ ai-mod\mod.cmd launch          # or start normally
 
 `noFog` is game-wide: `Faction.applyVisibility` marks every cell visible for every faction, AI included. The testbed runs with fog on (`noFog: false`, our AI respects fog); pressing K blinds-off every AI too. Factions start with 1000 Intel and 10 agents (`startResources` Intel / Agent) for operation tests.
 
-Seed stays random (`PREFS.seed = 0`). AI difficulty is **Insane** (hard-coded in `allFactionsNewGame`). Hegemony, political and economy victories are blocked, so matches run until military supremacy.
+The map seed is whatever `PREFS.seed` holds: random only while it is 0. A scenario's `seed N` macro line stores N in `prefs.sav` for good
+(`testbed off` restores the macros and fog, not the seed): since `altar` / `lardah` set 5705907 every archive from 2026-10-27 on, scenarios
+without a seed line included, was played on that one map (same Atreides, Fremen and Smugglers base positions in every archive checked from
+2026-10-27 on; `prefs.sav` seed 5705907 on 2026-12-16). Put `seed N` in the O macro of any scenario whose map matters; `seed 0` hands the choice back (see Benchmark). AI difficulty is **Insane** (hard-coded in `allFactionsNewGame`). Hegemony, political and economy victories are blocked, so matches run until military supremacy.
 
 ## Scenario knobs (`testbed/scenario.json`)
 
@@ -50,10 +53,18 @@ Fast-testing keys (docs/strategy/FAST-TESTING.md; absent = unchanged behavior, a
 `mod testbed on --scenario <name>` overlays `testbed/scenarios/<name>.json` on the base scenario.
 Top-level keys replace; later builds and `match` keep the selected variant until the next `testbed on`.
 `factionResources` overrides shared starting resources for named factions.
+`dataMods` (list, testbed only) stands in for another mod's rows, to run the AI on content it has never seen. It runs first, so
+the added ids can appear in `factions`. `{"op": "clone", "sheet", "from", "id", "set": {"texts.name": ...}}` appends a copy of
+one row under a new id (`set` takes dotted paths, list indexes as numbers). `{"op": "cloneFaction", "from": "Corrino", "id":
+"ModCorrino"}` appends a playable faction: the faction row, its main-base region (`<id>Base`) and structure, and the units
+that structure starts with (`<id>_<unit>`). Rows are only appended; the pack is the usual `testbed.pak`, and the rules read the
+added rows through `work/data.effective.cdb`. Whether the game seats a cloned faction on the map is unverified: if the match
+will not start, that is the finding.
 
 | Variant | Use |
 |---|---|
 | `altar` | Altar capture-ownership reproduction, based on `raze` with map seed 5705907. Use `mod match 14`; verify claims against minor-raid defense. Combat timing can differ |
+| `modded` | Unknown-content check (MOD-COMPAT section 6): `ModCorrino` (Corrino clone, new faction kind) plays as a fifth faction, plus a new Atreides unit `A_TrooperMod` and a new mission `MModSupplyDrop`. Policy: an unknown faction keeps our generic AI. Use `mod testbed on --scenario modded`, then `mod match 12`; expect no `trap` / `rfail` rows and orders and builds by `ModCorrino` |
 | `late` | Late-game leader containment; L boost after `lateMinutes` real minutes, normally 6 |
 | `lardah` | Lardah capture and worm recovery on map seed 5705907, with `campaignTarget` pinning Harkonnen's foothold capture to Lardah. Use `mod check-lardah` |
 | `raze` | Short campaign test; boost after 1 real minute, larger armies and forced wars against the boosted leader. Use `mod match 20` to cover multiple attack windows; not an economy/expansion test |
@@ -93,10 +104,17 @@ records it, so switching scenarios re-patches). Without the key, both boots stay
   Authority 500 for 1500). A scenario key `"resourceCaps": {"Authority": 1500}` raises that cap (data patch, all
   factions, whole match). Only `lardah.json` sets it. The other scenarios' Authority / Influence / Manpower /
   Plascrete starts are still clamped.
-- `"switches": {"BC_ROTATE": true}` turns rules/thresholds.py switches on (or off) for this scenario's build only: `testbed
-  on` puts them in AIMOD_SWITCHES, which thresholds.py applies at import, before any rule copies the values. An unknown
-  name or a non-bool stops `testbed on`; a different set re-patches; the boot record archived with each log names them.
-  `raze.json` turns every base-kill experiment on. The defaults stay off for plain installs.
+- `"switches": {"VANILLA_FACTIONS": ["Atreides"]}` (config, not a behavior switch: a list of faction kinds; there are no
+  behavior switches, a change is the behavior itself; `testbed on` puts the map in AIMOD_SWITCHES, which thresholds.py
+  applies at import; an unknown name stops `testbed on`; a different value re-patches and the archived boot record names it) runs
+  the listed factions on vanilla AI in a match with ours (docs/strategy/MIXED-PLAY.md section 2). Layer A: the tick
+  chain (hunt, raid, strat, base-kill, operations, ...) returns at once for them. `vanilla_gate` (rules/vgate.py) is
+  the one helper a wrapper calls to pass a listed faction through to vanilla; the empty list emits nothing, so the
+  default build is byte-identical (check `tools/bhash.py`). Crash / null fixes and the `ai-log` rows stay on for every
+  faction, so a vanilla faction still writes `snap`, `order`, `end`, `fight`. An unknown kind, a duplicate or a
+  non-list stops `testbed on`. The data pack (16 data edits) stays global: a listed faction is vanilla code on our data pack. Which wrappers call the gate yet: MIXED-PLAY.md "Progress". `vsvanilla.json` is fast.json
+  with Atreides listed (not the humanSlot faction, whose slot reads Medium after `ai true`); change the one name to
+  rotate the arm. It is not yet a pure vanilla baseline (layer D and the data pack remain).
 - `"grantDevelopments": {"Fremen": ["SupportStructures"]}` lays a development's attributes on that faction's own
   trait from the first second (hidden; the development itself stays unresearched, so researching it later stacks).
   Unknown faction or development ids stop the build. For testing the base-kill kit without waiting for research;
@@ -164,24 +182,25 @@ losing supply and hostile zone. `raid:<kind>` identifies neutral raiders; `*` me
 Add traced functions in `testbed/ailog.json` and rebuild. Full logs and matching maps are archived in `work/logs/`
 because the game overwrites `game.log` on launch. Report an incident with its time, faction and observed problem.
 
-`bcamp` rows of the direct raze: `field` (the sticky field target, every 30 s) and `fdrop` (why it was let go) carry `ratio` (x100 in the log: the base owner's visible power near the base over ours; 30 = the BC_FIELD_K bar) so a log shows why a field army was taken. `latch` (tgt the base, d, army, ot) is logged once per go when a wave army first stands within BC_LATCH_R 250 (the approach ring) of the base and its order does not target a village (`ot` is its order target kind: none / other / base): from that row on the wave's objective is the base and no turret village is chosen in that go. A `field` row after it is only the sticky target's bookkeeping; the commands name the base.
+The `field` / `fdrop` / `turret` / `latch` / `wait` / `farstage` rows were removed with the kit strike: from the strike commit the wave's objective is the base alone (docs/AI-POLICY.md), with no field-army or turret-village rung, no walk timers and no far-member sit-out.
 
-Kit strike rows (switch `BC_KIT_STRIKE`, default off; `rules/bkcamp`): `bcamp` act `kitwait` (the muster holds the go:
+Kit strike rows (`rules/bkcamp`): `bcamp` act `kitwait` (the muster holds the go:
 no member holds Defense Breaches; every 30 s, `el` s into the muster, `M`, `D`, `sab` Defense Sabotage held),
 `kittimeout` (BC_KS_KIT_WAIT 600 s passed, the go starts without the kit), `kring` (the assembly ring point `x` / `y`
 100 from the base, `tv` turret villages counted, `key%` the bearing's score), `kstrike` (`why` bar / timeout, the
 commit into the base) and `kitend` (the trade ended the go: `lost` wave armies gone, `peak`, `hp%`).
-Gather rows with the switch on (every 30 s per member while the ring gate waits): `ring` (the coalition's present power), `D`, `Da` (D - Dg, floored at 0.4 x D), `Dg` (this member's gun-cover reading), `M`, `Mn`, `n` (this member's armies counted at / near the ring, within 310 of the base) and `n80` (of them inside the guns, 80). The bar is ring >= 1.0 x D, or 0.7 x M, or BC_KS_DA_K 0.6 x Da. `kring` also carries `pen` (10 per member whose staging direction is more than 90 degrees from the ring's bearing: 0 = every member's march clears the guns; the ring used to be picked only away from the turret villages, 180 degrees from Fremen's staging, and its armies walked past the base). `bcamp` act `in80` (before the commit, once per army per 20 s): `a` the army standing inside 80 of the base, `d` its distance.
+`kstrike` also logs `ring` (the ring's present power, summed before the commit tests, so a timeout commit carries it too) and `nm` (members with armies on the ring); its `M` and the gather row's `M` are the strongest fresh member's M that the ring tests read. `hdead` logs `d` (the mark's length in s: the doubling is readable), `ot` (order type: Resupply / Patrol) and `ph` (the cancelled order's phase). The ring-share bar and the phase bars' Da add no row (the feed rule is removed); read them as fewer `kstrike why bar` rows with `ring` >= 0.4 x M, `phase` rows from g5000 on, and `direct` n > 0 / `n80` rows after the first wave.
+Gather rows (every 30 s per member while the ring gate waits): `ring` (the coalition's present power), `D`, `Da` (D - Dg, floored at 0.4 x D), `Dg` (the shared one: the largest fresh gun-cover reading any member posted for the base, `bcdg`), `M`, `Mn`, `n` (this member's armies counted at / near the ring, within 310 of the base) and `n80` (of them inside the guns, 80). The bar is ring >= 1.0 x D, or 0.7 x M, or BC_KS_DA_K 0.6 x Da. `kring` also carries `pen` (10 per member whose staging direction is more than 90 degrees from the ring's bearing: 0 = every member's march clears the guns; the ring used to be picked only away from the turret villages, 180 degrees from Fremen's staging, and its armies walked past the base). `bcamp` act `in80` (before the commit, once per army per 20 s): `a` the army standing inside 80 of the base, `d` its distance.
 
-`bcamp` `state` (every 60 s per faction) and `phase` rows carry `M` (mustered power, staging side included) and `Mn` (the part of M within BC_M_R 450 of the base), always, switch on or off. Comparing them shows how much of M stands at the base; with `BC_M_NEAR` on, the go ends on `Mn` after BC_M_GRACE s.
+`bcamp` `state` (every 60 s per faction) and `phase` rows carry `M` (mustered power, staging side included) and `Mn` (the part of M within BC_M_R 450 of the base), always. Comparing them shows how much of M stands at the base; no bar reads `Mn` (the go ends on the trade, `kitend`).
 
 Base-kill instrumentation (logging only, always on; `rules/bkcamp/member.py`, `numbers.py`; docs/strategy/BASE-KILL-BRAINSTORM.md step 1 and Plan B's shadow log):
 - `bcamp` `act: bcp` (one per campaign pass of a faction in phase 2 = the go, at most one per 4 s): `tgt` (the base), `life` / `lifemax` (the base's raw hp, whole numbers; `hp` stays the rounded percent of the state row), `n80` (this member's armies within 80 of the base, harvesters excluded), `D` (the shared D), `Dg` (the base's gun cover, this member's reading of the forecast's cover term), `Da` = max(D - Dg, 0) (the defender's army part). Coalition armies inside 80 = the sum of `n80` over members' rows at that time.
 - `bcamp` `state` rows (every 60 s) also carry `Da` and `Larm` (the leader's armies within 450 of its base).
 - `window` rows (Plan B shadow): per faction, `Da` under half its running median for 60 s. `w: open` when the 60 s are met (`t0` = when it started, `dur` = 60), `w: close` when `Da` is back over half (`t0`, `dur` = the whole window, `g` = its end). Also `Da`, `med` (the median), `tgt`, `f`. The median is a frugal tracker (x1.03 / x0.97 a pass, frozen while `Da` is under half of it), seeded by the first `Da`. A window still open at the match end has no close row. Every member logs its own; `razecheck` merges them.
-- `mudead` row (switch `MU_DEAD_STAGE`): the campaign muster walks an army to a staging structure marked dead (`hbad`) by a plain move instead of a Patrol order. Fields `f`, `s` (the staging structure), `a` (the army). At most one per structure per 30 s. No row = no army hit a dead staging structure; the Patrol-cancelled-in-Waiting strict finding should stay at 0.
-- `capyield` row (switch `CAP_YIELD`): a campaign capture took an army out of its Patrol / Discovery order (`removeUnit`, also logged as `dstop`). Fields `f`, `a`, `mission` (the capture target), `ot` (order type: Patrol or Discovery), `oid`. At most one per army per 30 s. Count them against the strict finding "Military order overlaps a recent campaign capture assignment".
-- `razecheck`: Defense Breaches reads raw `life` of the `bcp` rows (hp/min; the percent fallback for old logs prints `%/min`). Field hysteresis compares the take gap to 0.1 s (a 59.99 s pair is a 60 s pair) and lists `fdrop` by `why`; pairs after a `fog` drop (the designed drop after BC_FIELD_FOG_HOLD under BK_FIELD_HOLD) are counted apart from breaks.
+- `mudead` row: the campaign muster walks an army to a staging structure marked dead (`hbad`) by a plain move instead of a Patrol order. Fields `f`, `s` (the staging structure), `a` (the army). At most one per structure per 30 s. No row = no army hit a dead staging structure; the Patrol-cancelled-in-Waiting strict finding should stay at 0.
+- `capyield` row: a campaign capture took an army out of its Patrol / Discovery order (`removeUnit`, also logged as `dstop`). Fields `f`, `a`, `mission` (the capture target), `ot` (order type: Patrol or Discovery), `oid`. At most one per army per 30 s. Count them against the strict finding "Military order overlaps a recent campaign capture assignment".
+- `razecheck`: Defense Breaches reads raw `life` of the `bcp` rows (hp/min; the percent fallback for old logs prints `%/min`).
 - `tools/razecheck.py` prints `metric` lines after the grades (not graded): siege rate (base %/min while a coalition army stands inside 80, mean / peak armies inside), armies lost per 1% of base (`odead` of coalition armies within 250 of the base), strike-window seconds and base % lost per minute inside against outside windows. An archive without the new rows prints `no-data`.
 
 Filtering `log --raw` rows by game time: match the field as `, g : ` (hunt start rows also carry `ng : `, and a split on `g : ` takes that one and silently drops the rows).
@@ -209,6 +228,13 @@ game clocks, invalid UTF-8, archive integrity failure, logged game/rule errors, 
 warnings alone do not fail it. A passing check does not prove AI quality.
 For example, `mod.cmd log --events-jsonl --entity 7729 --event dact --strict` exports one army's command attempts.
 
+Press rows (AI-POLICY 5b): a `strat` act `drop` carries `rw`, raid's last verdict on the pressed village (`gap`, `def`,
+`dfn`, `gauge`, `await` = faction gates; `annex`, `nolist`, `pre`, `far`, `ready`, `weak`, `home` = candidate stage;
+`late` = passed the candidate tests, see raid's `refuse` row; `start`; `-` = none). A `raid` act `start` carries `pr`
+(the launched village is the press) and `pa` (press age in game s, the press-to-order lag). Ownership counts per
+faction and minute: `.venv\Scripts\python.exe tools\ownership_report.py LOG [--by-minute] [--json]`
+(docs/INPUT-SPAM-TODO.md "Army ownership audit").
+
 Format-3 archives preserve original bytes, including line endings. The `.meta.json` sidecar binds the full content,
 source map and metadata by SHA-256. Writes use atomic replacement; an orphan or damaged archive is never reused as
 verified. These checks detect accidental corruption, not deliberate modification of both data and digests.
@@ -223,7 +249,7 @@ acknowledges goals: the game reads them, checks them and logs the verdict, and t
 rules). Contract: docs/AI-REDESIGN.md "Live steering contract"; code: `tools/rules/goals.py`, `tools/goalfeed.py`,
 `tools/goalspec.py`.
 
-1. Build with `GOALS_READ = True` (`tools/rules/thresholds.py`), then `mod.cmd testbed on` with the game closed.
+1. `mod.cmd testbed on` with the game closed.
 2. Start a match. Within `GOAL_POLL_T` (5) game seconds of the first AI tick, `game.log` gets
    `AIMOD {e : gsess, tok : ...}`: this match's token. A loaded save gets a new one. `gsess` comes before the P
    macro: a goal for the player's faction (Harkonnen in `wormtest`) written then is `rejected faction` (not an AI
@@ -240,7 +266,8 @@ rules). Contract: docs/AI-REDESIGN.md "Live steering contract"; code: `tools/rul
    effect on the Annex scans: `--event gfx`. A target the faction scores shows up in its `ascore` rows (`tgt`).
 
 `work/goals.json` is `{"updates": [...]}` with the latest update of each faction; `work/goals.state.json` counts
-revisions per faction. Both outlive the match, so an old update is accepted at the next match's first poll unless
+revisions per faction. `goalfeed.publish` holds an OS lock on `work/goals.lock` around its read-modify-write, so several
+sidecars (one per faction) and `mod.cmd goal` never drop each other's entry; `tools/steer/stress_publish.py` checks it. Both outlive the match, so an old update is accepted at the next match's first poll unless
 its updates are pinned with `--match` (the 20:18 `wormtest` match took the 19:56 match's goals at g 0.1).
 `check-worm` and `check-lardah` move a leftover `work/goals.json` to `goals.previous.json` before launch; for a
 match started by hand, delete it.
@@ -250,22 +277,27 @@ Events:
 - `gsess` (tok): a new State (match start or load); polling starts.
 - `gack` (f, rev, status, why, kind, tgt, exp), once per faction and revision: `accepted`; `rejected` with `why` the
   first failed check (`shape`, `faction`, `revision`, `stale`, `field`, `version`, `match`, `expires`, `op`,
-  `goal`, `kind`, `priority`, `target`, `changed`, and `observed` with `GOAL_STALE_CHECK`); `duplicate` (why = its first outcome) for the same revision
+  `goal`, `kind`, `priority`, `target`, `changed`, and `observed`); `duplicate` (why = its first outcome) for the same revision
   with the same content. The order and rules are in the `rules/goals.py` docstring. `f` is absent for an
   unknown faction; `kind`, `tgt` and `exp` echo only valid-typed values, never the file's text.
 - `gfile` (why, sz): `size` (over `GOAL_MAX_BYTES` 4096, not read), `read` (the read failed: retried next poll),
   `json` (doesn't parse), `format` (not `{"updates": [...]}`). Logged once per file version.
-- `gfx` (f, st, rev, tgt, and sc0 / sc, n or need / qty), with `GOALS_USE`: in an Annex scan of a faction with an unexpired
+- `gfx` (f, st, rev, tgt, and sc0 / sc, n or need / qty): in an Annex scan of a faction with an unexpired
   accepted capture goal, `boost` when the target is a candidate (its score sc0 became sc = sc0 x `GOAL_W`: 3 normal,
   10 high), else `nocand` (n candidates); `lead` (a high goal only, after the Annex value's rescore) when the target is a valid
   candidate and leads the choice (sc0 its score before, sc after: raised to 1.01 x the best other, or unchanged when already ahead); `wait` when the target is the best pick but unaffordable and `aswap`
   leaves it standing (need = the first resource it lacks, qty = how much, `?` / 0 when the game gave none). At most one row per status, faction and `GOAL_LOG_T` 30 game s.
-  `holdend` (f, rev, tgt, qty, age; switch `GOAL_HOLD_CAP`, default off): the hold stood `GOAL_HOLD_MAX` 300 game s with
+  `holdend` (f, rev, tgt, qty, age): the hold stood `GOAL_HOLD_MAX` 300 game s with
   the missing qty not shrinking, so it ended for good (`aswap` resumes; the goal stays a score weight). Logged once per goal.
-  `GOAL_STALE_CHECK` (default off) rejects an update whose `observedGameS` is not a number or is more than
+  An update is rejected whose `observedGameS` is not a number or is more than
   `GOAL_STALE_MAX` 120 game s before game time: `gack` rejected, why `observed` (`stale` already means a revision
-  not above the last accepted one). Turn both on for a match with a scenario `"switches": {"GOAL_HOLD_CAP": true,
-  "GOAL_STALE_CHECK": true}`.
+  not above the last accepted one).
+  `expired` / `invalid` (f, rev, tgt, age; kinds in goalspec.KINDS): each poll revalidates every held goal, file change
+  or not. A goal past its expiry is dropped (age = s past it); a targeted goal whose village left State.villages is
+  dropped (age 0). Only `capture` is a kind (goalspec.KINDS): another kind, or a target the faction already owns, is
+  rejected (why `kind` / `target`). `logfeedback` reads the rows back as `goals` (per faction and revision: ack, progress
+  counts, outcome done / held / expired / invalid / holdend / rejected; `done` = a capture whose village was not the
+  faction's at the ack and is at the last row naming it).
 
 The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
 later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per
@@ -298,7 +330,7 @@ the current folder is. One steered faction per run (`--faction`); the other fact
    The report is JSON on stdout: events per game hour, calls, digest bytes, edits accepted, guard rejections by reason.
    A replay has no game, so an accepted edit gets a synthetic `gack` (goal shown as accepted and progressing) and
    `--sim-latency` (30 game s) stands for the provider's delay.
-2. A live match with the goal switches on (scenario `"switches": {"GOAL_HOLD_CAP": true, "GOAL_STALE_CHECK": true}`),
+2. A live match,
    the game running, the log of this match being `game.log`:
    - `mod.cmd steer --faction Atreides --provider random --seed 1 --live` (the noise control),
    - `mod.cmd steer --faction Atreides --provider claude --live` (needs `ANTHROPIC_API_KEY` or `ant auth login`;
@@ -318,7 +350,22 @@ lifts that), a named trigger, dwell 180 s, no return to a dropped target for 600
 `game:<why>`. Providers: `none`, `random` (same menu and guards, the noise control), `claude` (Anthropic SDK, structured
 output). The SDK is imported only when `claude` is chosen. A local model is another class in `steer/providers.py`.
 
-## Base-kill rotation row (`rot`, switch `BC_ROTATE`, default off)
+## Task board arbitration row (`tpick`)
+
+`AIMOD {e : tpick, f, k, tgt, sc, inb, F, U, n, top, topk, topsc}`, written by `rules/board.py` `_portfolio` once per
+target per `TPICK_T` 20 s at every launch decision that asks the board (hunt start, raid, vanilla siege, Defense; not the
+base-kill leader). `k` / `tgt` / `sc` are the launching rule's pick and its board score (gain / (T + 30)); `top` /
+`topk` / `topsc` the best live board entry of the faction (the board's pick; `top` = `tgt` when the rule picked it).
+`F` is the value of the faction's armies no claim at `SIEGE_P` or above holds, `U` the armies' value the `n` live entries
+scoring above `sc` need, `inb` whether `U` + this launch's own A would fit `F` (the launch is never refused). Read per match: the share of rows with `top` not
+`tgt` and `topsc` over 1.3 x `sc` (the rules picked the lesser objective), the share with `inb` false (force oversubscribed), and, per launch, how it ended (`end` rows on that structure, as the scorecard does for
+`tyield`). Keep the row if: `inb` false launches
+end Cancel or Failure clearly more often than the `inb` true ones, with `n` > 0 on them.
+
+## Siege launch forecast row (`sfc`, rules/siege.py gate 1d)
+`sfc` (one per faction per 10 s while a launch is asked at a village an at-war faction owns): `f`, `k` (siege action kind), `tgt`, `fc` (forecast ratio x100, rules/forecast.py with all our armies that can be there over SIEGE_WALK_S 100 s + SIEGE_ANNEX_S 180 s (x 1.1 for a Liberate of an Atreides village), Pillage 100 + 60 s; a main base is skipped; no supply scaling), `ours`, `theirs` (the two sides). Ratio under SIEGE_FC_ENTER 1.2 refuses the launch (`space` row, why `fc`). Read per match: enemy-village sieges launched / `Success` (scorecard `siege_outcomes`, target owner not null) against 152618's 5 of 42; `fightb` `b` at Action start (8 of 22 were under 1.0); `space` why `fc` count per faction; the `fc` of launches that ended Cancel in Action. Keep if completion rises without the launch count collapsing.
+
+## Base-kill rotation row (`rot`, rotation always on)
 
 `AIMOD {e : rot, f, act, a, hp, d, age, why, ph}`, written by `rules/rotate.py` from the fight retreat wrapper. `act`:
 `out` (a wave army of the current go inside `ROT_R` 100 of the base, life under `ROT_LIFE` 40%, walks to the point
@@ -328,6 +375,106 @@ cap`), `in` (inside 100 again), `dead` (`ph` the phase it died in: 0 walking out
 the seconds since `out`. The experiment: one raze match, count `out` rows and, per `a`, `safe` and `in` within 120 s.
 60% of exits with `safe` and `in` is proven, under 40% is dead (docs/strategy/BASE-KILL-BRAINSTORM.md Plan C).
 
+### Economic forecast row `econ`
+
+`econ` (rules/efc.py): per faction every 30 game s: `f`, `cpf` (free CP), then per resource stock / net rate per game day / cover in game days (`sol` `soln` `dsol`, `mp` `mpn` `dmp`, `pc` `pcn` `dpc`, `fc` `fcn` `dfc`, `au` `aun` `dau`, `inf` `infn` `dinf`; cover 99 = net not negative), then `nv` (villages), `vo` (under Oppression's +100%), `ve` (carrying its aftermath TOppression_Ended; 0 for other factions). Judge: Harkonnen `soln` against `vo` / `ve` (the first diagnosis blamed upkeep-only buildings and was reverted: its income follows its Oppression), mean (benchmetrics inc_mean) above 0 in a 45+ real-minute run; `opick` rows (f, s, p = the village's production, pay 1 = cast kept, 0 = dropped as below OPP_MIN_P 400 or an Office of Order village): casts (`oppress` r Success) only where pay 1, rebel armies per cast (was 0.19) and the `ve` mean falling. Works with `bench-normal` (1000 Solari start).
+
+## Benchmark (normal-resource and late-game, several seeds, rotated seating, baseline vs experimental)
+
+Every archive before 2026-12-16 is resource-boosted (`fast` / `raze` / `late`: 25000 Solari, 12 armies, forced wars, boosted leader) on one
+map. The benchmark runs the game's own start. Tools: `tools/bench.py` (matrix, commands, runs, report), `tools/benchmetrics.py` (metrics of
+one archive and the paired comparison; `benchmetrics.py LOG` prints one match). Scenarios `bench-normal`, `bench-late`, `bench-late-adv`
+are templates; `bench.py prep` writes the one `bench_run.json` that `testbed on --scenario bench_run` reads (generated, never edited).
+
+| Scenario | Start | Game min | Real min per run (+4 overhead) |
+|---|---|---|---|
+| `bench-normal` | The game's `faction.startResources` (Solari 1000, Plascrete 500, Manpower 160, Authority 60; Influence 50 except Fremen, who have none) plus the Insane bonus of `faction.startResourcesByDifficulty` (+1000 Solari, +400 Plascrete in data.original.cdb; additive vs replace unverified), start units only, no developments, no forced wars, no L | 90 | 19.6 |
+| `bench-late` | Same start, a long match: expansion is over (about 51 villages for four factions, 4 neutral left at 92 min in a boosted match) and the base-kill phases are reachable unboosted. Optional per-run `late_boost_min` presses late.json's L (hegemony only) | 150 | 32.6 |
+| `bench-late-adv` | Advanced start by equal stockpile and armies (fast.json's), no grants, no wars, no L. Boosted on purpose: compare only with itself | 90 | 19.6 |
+
+Real minutes are game minutes / 4.6 (speed 8, noRender3d; 20261216-141526 ran 4.56 game s per real s, 131648 ran 5.5). Runs are compared at the shortest
+run's game minute (`report --horizon`), so a slow match does not skew them. `mapCells` 130 on the testbed map (not the real Dune Medium map), difficulty Insane for every faction (`allFactionsNewGame` hard-codes it; the slot faction's AI reads Medium after `ai true`), hegemony / political / economy victory blocked (`bench-late` does not exercise the 30k close-out), the data pack and `speed 8` are
+the same in every arm.
+
+**Controls.** Seed: `seed N` in the O macro (`bench.py` writes it per run). It fixes the geography and village layout, not combat or AI
+randomness: `bench.py new --reps 2` runs a setup twice and `report` prints the repeat spread. Seating: the faction list is rotated left by
+`rotation` (0-3) and `humanSlot` stays 1, so the faction at index 1 is the slot faction (its AI reads Medium after `ai true`, MIXED-PLAY
+section 4; `report` drops it unless `--include-slot`). The other factions' bases sat in the same place in archives with `humanSlot` 0 and 1, but whether the order of `factions`
+moves bases is unverified: each run records `seat` (first army of each AI faction at g < 2) in the matrix, and the first rotated pilot run
+answers it. If the bases stay put, rotation still rotates the slot, the vanilla arm (`vanilla_idx` 0) and the L target, and the seed is the only
+geography control; the closest substitute is more seeds. Arm `base` runs the mod on every faction; arm `mixed` (`--vanilla`) adds `VANILLA_FACTIONS` on list index 0 for the in-match A/B (`report --ctrl`: that faction against the
+same faction, same seed, on our AI in the other rotations). The archive's boot record is checked against the arm's `VANILLA_FACTIONS` at `finish`. One matrix is one build: to compare two builds, run the same matrix at two git revisions and read both reports.
+
+**Run it.** `bench.py new NAME --tier pilot|standard|late [--vanilla] [--reps N]` writes `work/bench/NAME.json`; `bench.py plan NAME
+[--limit N] [--only ID]` prints each run's five commands (prep, `testbed on --scenario bench_run`, `match N`, `log --score`, finish); `plan --run`
+runs them, one match at a time, refusing while `D4X.exe` runs, and stops at the first failure. Runs are ordered by arm so the boots are re-patched once
+per arm (`--interleave` alternates arms every run: one more patch per run). `status`, `report NAME --a base --b mixed [--ctrl] [--horizon MIN]`.
+Sizes: `pilot` (4 rotations of one seed: 4 runs per arm, about 1.6 h; start with `--limit 2`), `normal` (3 seeds), `late` (2 seeds). Matrices written before the behavior switches were removed carry an `exp` arm (`report --b exp`).
+
+**Metrics (per faction per match; `benchmetrics.py`).**
+- Victory. `alive` (last `snap` within 90 s of the match's last), `won` (the only faction alive), `top` (most villages at the end), `place`. No
+  victory or defeat row exists in the log, and no archive has an eliminated faction, so elimination by a stopped `snap` is unverified; most matches
+  read `winner none`, so `top` and the village counts carry the comparison.
+- Territory. Villages held at 10/20/30/45/60/90/120 min, at the end, peak, village-minutes, gained, lost, lost to an enemy, retention = end / peak. Read from
+  every row that carries a village entity with its owner `o` (51 villages, 52k observations in the archive below); `lost` counts a change from f
+  to anyone, `lost to an enemy` only to another faction. Gained matches the Annex `Success` count for Fremen, Harkonnen and Smugglers; Atreides gained 16 against 13 Annex / Liberate `Success` (3 villages have no `end` row for it; cause not traced).
+- Economy. `soln`, the net Solari the game reports per game day (30 game s: consecutive `snap` stock deltas are about one `soln`), mean from 5 min,
+  mean of the last 6 days, least-squares slope per game hour, values at the checkpoints; structures (all buildings) and army cap `cp`.
+- Casualties. `odead` rows (armies removed from an order as dead, per game hour), armies at the end, worm-eaten. Armies lost outside an order are not
+  logged, so this undercounts, equally in every arm.
+- Objectives. Siege orders launched, ended, `Success`, `Cancel`, cancelled within 5 s (`scorecard.siege_outcomes`), completion = Success / ended, Annex
+  completion, main bases razed (Raze `Success` on a non-village), lowest own-base hp % (`bcamp` rows; only when a base-kill campaign targeted it).
+- Responsiveness. Threat: another faction's Military siege order on a village we own (orders on one village under 120 s apart = one). Response: our
+  first `Defense` or Military ArmyFight order whose target lies within 300 of the village, or our first `fight` row within 300, from 60 s before to 600 s
+  after. Latency = response - threat (0 if already there); unanswered counts as 600 in the median and in the unanswered share; a threat with no response
+  and under 600 s left is dropped. No opportunity row exists for a vanilla faction (`acand` and `strat` are ours), so opportunities are not measured.
+
+**Aggregation.** Pairs are (scenario, seed, rotation, faction) for arm B against arm A (`--ctrl`: (scenario, seed, faction), vanilla against our AI). Per metric: pairs,
+both means, mean difference, 95% bootstrap interval, sign-flip p (exact up to 14 pairs), pairs needed for 80% power. Verdict `noise` = the interval holds 0
+and p >= 0.1; under 5 pairs no verdict. The `normal` matrix gives 36 pooled pairs (12 matches x 3 non-slot factions) and 9 per faction (3 seeds x the 3 rotations in which it is not the
+slot). The pairs share a map and a faction, not combat randomness.
+
+**One archive (`benchmetrics.py work/logs/20261216-141526-3da08637-6ef70dfd03.log`, boosted `fast`, 92 game min at 4.56 game s per real s, no faction out):**
+villages end 16 / 12 / 10 / 9 (Atreides / Harkonnen / Fremen / Smugglers; 16 / 12 / 11 / 9 gained, Fremen lost 1 by Liberate to neutral), mean income 246 / 108 / 178 / 136
+(Atreides 138 at 10 min, 710 at 90), armies dead 21 / 34 / 30 / 10 (sum 95 = the `odead` rows), sieges 23 / 20 / 18 / 13 launched, completion 0.6 / 0.9 / 0.7 / 0.9, Atreides base lowest 99.0%
+(matches progress.md's 1.0% lost), threats 4 / 1 / 5 / 4 with median latency 8 / 0 / 64 / 600 s (Smugglers answered 1 of 4).
+
+## Check cost (offline check: unit suite, bcheck, lifecycle)
+
+A build is `boot.load` (crashlink parses ~13 MB of HashLink bytecode into ~1.1 GB of Python objects, estimated 8-12 s) plus
+`inject.apply` (edits that parse in place, so a parse serves one build; estimated 12-15 s) plus, for bcheck, the lint
+(estimated 3 s). `boot.apply` (`testbed on`) adds `serialise` and a second parse of its output. The old one-command check
+(2026-12-16, 316 s measured) did about 9 builds and 5 extra parses of the same two files:
+
+| step | measured | what it parsed |
+|---|---|---|
+| bcheck, both boots | 52 s | 2 builds (default) |
+| bcheck with `VANILLA_FACTIONS` | 53 s | 2 builds (`AIMOD_SWITCHES` is read at import, so its own process) |
+| suite, per boot, x2 | ~80 s | Probe default + Probe worm (2 builds) + `test_microtrace`, `test_order_trace`, `test_fast_testing` (3 more parses of the vanilla image) |
+| lifecycle | 47 s | `testbed on`: both boots, parse + build + serialise + re-parse, in 2 workers |
+
+Rules now, so a check does each unique piece once:
+- The default build of the suite's boot is linted by `tools/test_bcheck.py` on `Probe.shared()` (the build every test module
+  already shares). `bcheck.py` has no second build for it. `Probe` records `n0` / `n1` (the appended functions) and
+  `built` (a copy of `FB.BUILT`: a later build rewrites the global), and builds with `FB.TRACK_SRC` because the baseline
+  keys on rule source lines.
+- `campaign_probe.pristine()` is the one unbuilt parse the three tests that build helpers on a vanilla image share
+  (they add functions or restore what they change). It lives with the Probe builds in `_SHARED`, a failed parse cached too.
+- The suite runs on `hlboot.dat` only. Which boot a test reads is not what it checks (frames of emitter builders, the
+  fixture interpreter, log schema); the other boot is covered by its own `bcheck.py --boot hlbootdx.dat` build, which would
+  fail on any id or name that does not resolve there. `AIMOD_TEST_BOOT=hlbootdx.dat` still runs the whole suite on it.
+- `bcheck.py --boot hlboot.dat` under `AIMOD_SWITCHES` covers the gated sites on one boot (the gates are the same
+  emitters on both).
+
+`C:\ct\w\check3.sh` order: suite on hlboot (also the default lint), `bcheck.py --boot hlbootdx.dat`, bcheck under
+`VANILLA_FACTIONS` on hlboot, tools, lifecycle. Parses: Probe default, Probe worm, pristine, dx build, vanilla build = 5 (4 applies; was 14 parses, 9 applies), plus
+lifecycle. Expected
+about 170 s (estimated). Next levers if more is wanted: the worm build could be the default build with the lever on
+(one Probe build less, about 25 s, but the lint then covers a build we do not ship); `testbed on` could lint its own
+vanilla-scenario build (drops the bcheck-v process, about 26 s).
+
 ## Measuring
 
 Copy `validation/case-template.json` per experiment: units lost, retreat success, target switches, engage/retreat oscillation, time to first contact. Keep scenario and difficulty identical between baseline and patched runs, and run several seeds; one match is noise.
+
+- `vplan` (rules/victory.py, every 60 s per faction, always): f, lead (absent without a leader), plan (lead/accelerate/intervene/disrupt/deny/none), rl / rs (leader / our win route), el / es (ETAs in days), kd (assumed kill days, 35 from the 152618 best go: 38 hp/s on 40000 hp), rej (kill / -), lvl (the plan level after the planner). New map `bkrt`, `vplanl`.

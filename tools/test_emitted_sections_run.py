@@ -69,44 +69,17 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.map_ids['bccw']][a] = 100
         self.reaches(p, 'dr_cc', {'dr_mv', 'dr_actn'})
 
-    def test_raze_field_target_sticky_runs(self):
-        fac, owner, base = Obj(kind='Fremen'), Obj(), Obj(posx=0, posy=0)
-        tgt = Obj(owner=owner, visible=False, posx=200, posy=0)
-        p = self.p.setup('_emit_raze', fte=tgt, fac=fac, ld=owner, be=base, t=100.0)
-        p.maps[p.map_ids['bcfas']][fac] = 90.0
-        self.reaches(p, 'ft_stk', {'ft_d', 'ftx_log'})
-
-    def test_raze_objective_pick_and_turret_gate_run(self):
-        fac, owner, base = Obj(kind='Fremen'), Obj(), Obj(posx=0, posy=0)
-        armies = [Obj(posx=d, posy=0) for d in (400, 100)]
-        base.update(_cls='ent.Structure')
-        p = self.p.setup('_emit_raze', garr=armies, orders=[], fte=Obj(owner=owner, posx=200, posy=0),
-                         tve=Obj(posx=150, posy=0), be=base, fac=fac, mm_=100.0, dd=100.0, gt=50.0, t=100.0, ld=owner)
-        for a in armies:
-            p.maps[p.map_ids['bcdpa']][a] = 60.0
-        self.reaches(p, 'dob_lt', {'dob_d'})
-        self.reaches(p, 'tv_gate', {'tv_sel', 'tv_e'})
-
-    def test_raze_field_ratio_and_row_run(self):
-        fac, owner, base = Obj(kind='Fremen'), Obj(), Obj(posx=0, posy=0)
-        p = self.p.setup('_emit_raze', fts=300000.0, fto2=1000000.0)
-        self.reaches(p, 'fts_d', {'ft_rc'})
-        p = self.p.setup('_emit_raze', fte=Obj(owner=owner, posx=200, posy=0), fac=fac, ld=owner, be=base, t=100.0,
-                         fts=300000.0, fto2=1000000.0, ftrt=0.3, ftbar=0.3, fthad=True, bcft={})
-        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
-        self.reaches(p, 'ft_d', {'ft_e'})
-
     # phase, numbers, member, forecast
     def test_phase_transitions_run(self):
         fac, base = Obj(), Obj()
         p = self.p.setup('_emit_phase', fac=fac, be=base, bccs={base: 100}, ph=1, nph=0, t=125)
         p.maps[p.map_ids['bccp']][fac] = {base: 1}
         self.reaches(p, 'p_cond', {'p_start', 'p_set', 'act'})
-        p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=2, el=200, dd=1000.0, gm=1500.0, gmn=300.0,
+        p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=2, el=200, dd=1000.0,
                          thr=0.0)
         self.reaches(p, 'p2k', {'p_none', 'p_cond'})
-        p = self.p.setup('_emit_phase', fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, mn=0.0, gm=1300.0,
-                         gmn=0.0, thr=0.0, kkill=1.25)
+        p = self.p.setup('_emit_phase', fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, mn=0.0,
+                         thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0)
         self.reaches(p, 'p1', {'p_none', 'p_cond'})
 
     def test_numbers_defense_and_army_loops_run(self):
@@ -141,7 +114,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_capture_observation_runs(self):
         a, fac, village = Obj(), Obj(), Obj()
         p = self.p.setup('_observe_capture', a=a, fac=fac, o=Obj(target=village, siegeAction='Annex'), t=100,
-                         targets={a: village}, kind=MILITARY)
+                         targets={a: village}, kind=MILITARY, yielded=False)
         p.maps[p.map_ids['bcmc']][a] = 99
         p.maps[p.map_ids['bcfan']][fac] = village
         p.maps[p.map_ids['bcffv']][village] = fac
