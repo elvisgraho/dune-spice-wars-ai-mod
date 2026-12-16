@@ -20,7 +20,7 @@ S tier, most tournament wins. **No weak phase**, forgiving, plays every win cond
 
 **Buildings:** Trafficking Station (-20% spice for neighboring regions of any owner; 80% of it as Solari) · Black Market Branch (+1% spice / plascrete / manpower / intel per UHQ).
 
-**Operations:** Poison the Reserves (100 intel, Arrakis 1: enemies losing supply -20% speed, -5% health/day) · Extraction Network (200/200, Guild 2: every unit near the region's village is extracted to the main base) · **Communication Jamming** (500/500, CHOAM 2: cancels all operations in the region and blocks new ones for 3 days).
+**Operations:** Poison the Reserves (100 intel, Arrakis 1: enemies losing supply -20% speed, -5% health/day) · Extraction Network (200/200, Guild 2: every unit near the region's village is extracted to the main base) · **Communication Jamming** (500/500, CHOAM 2: cancels all operations in the region and blocks new ones for 3 days). **Loadout (T):** Extraction Network + Communication Jamming (held always: peace can be cancelled or betrayed).
 
 ## Expert play (T)
 - Opening: capture spice, a special nearby, plascrete / fuel cell; pillage everything else; UHQs in every faction (research / spice / water extensions), truce everyone it won't attack.

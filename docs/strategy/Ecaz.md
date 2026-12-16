@@ -8,7 +8,7 @@ C-D tier, high risk / high reward. **Very weak early** (expensive units, slow re
 ## Reference (W unless tagged)
 **Faction:** surrounded neutral villages become Sanctuaries (unattackable by others); +1 Authority per sanctuary; villages apply their quirks once more per neighboring sanctuary; betraying a truce gives Ecaz **no damage bonus and twice the standing loss**. **5k:** one Ecaz village can become a Garden Resort; one non-mech unit can be named Champion. **10k:** 0.2% of hegemony as Solari production; the first 30 votes on each resolution are free.
 
-**Sanctuary** (D traits `Ecaz_Sanctuary*`): a neutral village surrounded by any mix of Ecaz regions, mountains, deep desert, the Desolation or the map edge. Ecaz units there can Tax Collection (300 Solari) or Military Parade (20 Influence + 20 XP for all Ecaz ground units), each locking the village for 30 days, or Annex it.
+**Sanctuary** (D traits `Ecaz_Sanctuary*`): a neutral village surrounded by any mix of Ecaz regions, mountains, deep desert, the Desolation or the map edge. Ecaz units there can Tax Collection (300 Solari) or Military Parade (20 Influence + 20 XP for all Ecaz ground units), each locking the village for 30 days, or Annex it. Eligibility is trait `Ecaz_Eligible_Sanctuary`, not geometry. Pillaging the village while still neutral pays 500 Solari per 20 days, more than Tax Collection (300 / 30 days).
 
 **Champion** (D ability `EcazChampion`): 1k Solari at 5k; max XP level, +20% health, +20% power, +2 armor, can't be executed; each enemy-faction unit it kills = a trophy = +100 hegemony, lost when it dies (T: buildings count too). Knights are the usual pick.
 

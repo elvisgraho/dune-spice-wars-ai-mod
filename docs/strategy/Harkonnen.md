@@ -20,7 +20,7 @@ B tier. **Pillage machine with a cheap, fast-replaced army.** Wins by CHOAM (wit
 
 **Buildings:** Office of Order (D `OppressionHeadquarter`: oppresses continuously for free; militia fight rebellions) · Interrogation Center (+10 intel per enemy unit killed; captured agents always brainwashed).
 
-**Operations:** Combat Drugs (100 intel, CHOAM 1: non-mech allies -10% health/day, +10% speed, +30% damage) · Sleeper Agent (200/200, Arrakis 2: dying non-temporary non-mech units spawn a sleeper agent 50% of the time; D aiWeight Military 10) · Toxic Vapors (500/500, Guild 2: non-mech units lose 30% health/day, no regeneration).
+**Operations:** Combat Drugs (100 intel, CHOAM 1: non-mech allies -10% health/day, +10% speed, +30% damage) · Sleeper Agent (200/200, Arrakis 2: dying non-temporary non-mech units spawn a sleeper agent 50% of the time; D aiWeight Military 10) · Toxic Vapors (500/500, Guild 2: non-mech units lose 30% health/day, no regeneration). **Loadout (T):** Sleeper Agent + Combat Drugs.
 
 ## Expert play (T)
 - Pillage routes from minute 1; mark villages to take later and keep pillaging them (cost falls, D-confirmed); save sietch pillages (Authority) for the Authority spike; capture 4-7 feared villages at once before a tax.

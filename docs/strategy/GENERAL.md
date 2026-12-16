@@ -185,6 +185,8 @@ Smugglers S (no weak phase, best army micro, Comms Jam), Atreides ≈ Corrino A 
 - Vernius truce = its tech for free: lobbies tend to keep Vernius alive and trused; a faction at war with it loses that (weigh against C7).
 - Atreides (Jessica) force truces; Atreides treaties carry no Authority cost, so they are accepted widely.
 - Leader containment: whoever leads hegemony by ~3-4k or is about to close is attacked by the others; advancing your own win condition while "helping" breaks lobby trust (human lobbies). C6, O1, O4.
+- Near a win (T, usually late, someone above ~20k hegemony) the others truce each other and go for that base. Triggers: CHOAM above ~38% with nobody else near and Solari banked to buy more (several holders near 30%: reaching 50% is no threat); an elected Governor; hegemony very high and rising fast. Between checks they liberate a few of the leader's villages (a base kill isn't always the move; power flips mid-siege). Several factions can near a win at once: the bigger threat now is pulled down, and the ranking changes.
+- Commitment (T): a started base attack is finished (one threat less); after a wipe they regroup and return. The truce with another faction breaks only if the kill will be slow and that one is clearly ahead; if the kill is within reach they finish it first. No flip-flopping.
 - Kill vs keep: killing a faction gives Corrino a third base, Fremen a deep desert, the killer the specials; the others usually stop a base kill by the leader (O5).
 
 ## Espionage

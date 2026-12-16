@@ -20,7 +20,7 @@ A tier. Plays **inside out from home**: expands by peaceful annexation without l
 
 **Buildings:** Council Chamber (50% of failed vote spending refunded; -50% standing losses) · Concord Chamber (sietches nearby +200% relation speed; allied sietches nearby +20 Solari).
 
-**Operations:** Support Intelligence (100 intel, Guild 1: -5% damage taken per operation launched on the zone) · Arrakis Diplomacy (200/200, Arrakis 2: disbands rebellions and raids; +200% sietch relation gain and trade) · **Cease Fire** (500/500, Landsraad 2: interrupts and prevents battles in the region for 2 days; D aiWeights Economy / Statecraft 10).
+**Operations:** Support Intelligence (100 intel, Guild 1: -5% damage taken per operation launched on the zone) · Arrakis Diplomacy (200/200, Arrakis 2: disbands rebellions and raids; +200% sietch relation gain and trade) · **Cease Fire** (500/500, Landsraad 2: interrupts and prevents battles in the region for 2 days; D aiWeights Economy / Statecraft 10). **Loadout (T, 3 slots):** Cease Fire (held always, in peace too) + Supply Drop.
 
 ## Expert play (T)
 - Opening: Atreides Sympathizers + tier-2 blue (House Gifts +500 Solari); maintenance center touching many villages; Lay of the Land early; urban planning.

@@ -20,7 +20,7 @@ C tier in general, dangerous in expert hands. **Early aggressor, late struggler:
 
 **Buildings:** Bazaar (counts as Economy + Military + Statecraft for district bonuses; +10 Solari and +2 water per active sietch trade) · Al-Gaib Temple (+50 max Influence per allied sietch; +50% sietch trade resources; in the main base or an allied sietch) · Ceremonial Caves (needs Energy Sources or Great Volcano; +5% unit power) · Shai-Hulud Temple (+100% thumper production, +2 max) · Recycling Plant (trade resources for spaceship parts; Spire and Altar).
 
-**Operations:** Hiding Tracks (100 intel, Arrakis 1: allies stealthy, enemies -10% speed in the region and its neighbors) · Hidden Thumpers (200/200, Arrakis 2: rides to / from the region use no thumper; units there stealthy) · Awaken the People (500/500, CHOAM 2: starts a rebellion in the village).
+**Operations:** Hiding Tracks (100 intel, Arrakis 1: allies stealthy, enemies -10% speed in the region and its neighbors) · Hidden Thumpers (200/200, Arrakis 2: rides to / from the region use no thumper; units there stealthy) · Awaken the People (500/500, CHOAM 2: starts a rebellion in the village). **Loadout (T):** Decoy Thumper (shared op, GENERAL) + Hiding Tracks.
 
 ## Expert play (T)
 - Opening: high-wind villages near the main base, trade with every sietch, ally the knowledge sietches first; Desert Trekkers for water; maintenance center touching 4 villages.

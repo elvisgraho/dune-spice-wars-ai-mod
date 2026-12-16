@@ -20,7 +20,7 @@ A tier. **Tall, quirk-driven economy around up to three main bases**; strongest 
 
 **Buildings:** Emperor Monument (D `Main_Monument`: +10 hegemony/day; doubles that Imperial Base's district bonuses) · Propaganda Office (+20% production, 1 Authority upkeep).
 
-**Operations:** Consolidation (100 intel, CHOAM 1: +2 armor to allied mechanical units and structures) · Interdiction Zone (200/200, Landsraad 2: enemy airfields and carryalls unusable in the region) · Orbital Strike (500/500, Guild 2: heavy area damage to ground units, villages and main bases, ours included).
+**Operations:** Consolidation (100 intel, CHOAM 1: +2 armor to allied mechanical units and structures) · Interdiction Zone (200/200, Landsraad 2: enemy airfields and carryalls unusable in the region) · Orbital Strike (500/500, Guild 2: heavy area damage to ground units, villages and main bases, ours included). **Loadout (T):** Orbital Strike when rich + Consolidation.
 
 ## Expert play (T)
 - Opening: three villages tight around the main base with good quirks; 2000 Solari + 500 plascrete ready at the first tax; buy CHOAM early (military buff).
