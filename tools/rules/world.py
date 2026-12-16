@@ -57,6 +57,7 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     prey=True: aimod_hthreat(fac, p, r, pf, dn), the hunt measure around prey faction pf (null: plain threat): pf's
     armies as above; a third party at war with pf is skipped (it fights the prey too); one allied / at peace with pf
     counts within max(r, dn + ALLY_WIN), dn = our nearest army's distance (it arrives before we finish the kill).
+    The same faction and range rules apply to sightings, allowing for movement since last seen.
     discount=False (heal / retreat / strand safety: where an army rests, it is still there when the capture ends or
     the stack walks in): no BUSY_W / OCC_W / OUT_W, every army at full power (Atreides retreated at 0 supply to
     Ars-sud 92 from 4 Fremen armies annexing Sindalus, counted at 25%, and lost 180k there)."""
@@ -83,10 +84,15 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     fb.op('Mov', dst=now, src=b.field(state, 'time'))
     qx, qy = b.field(1, 'posx'), b.field(1, 'posy')
 
-    gr = 2
+    if prey:
+        win = fb.reg(cx.t('f64'))
+        fb.op('Add', dst=win, a=4, b=b.const('f64', ALLY_WIN))
+        fb.op('JSGte', a=win, b=2, offset='winok')
+        fb.op('Mov', dst=win, src=2)
+        fb.label('winok')
 
-    def ghost(live):
-        gp = _ghost(fb, b, cx, 0, mp, now, x, live, 'loop', qx, qy, gr, busy=discount)
+    def ghost(live, radius=2):
+        gp = _ghost(fb, b, cx, 0, mp, now, x, live, 'loop', qx, qy, radius, busy=discount)
         fb.op('Add', dst=tot, a=tot, b=gp)
         if stats:
             fb.op('JNull', reg=4, offset='loop')
@@ -105,18 +111,23 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, 0, xo), offset='loop')
     if stats:
         fb.op('JEq', a=xo, b=3, offset='loop')
-    ghost('olive')
+    # Decide whose reinforcements these are before _ghost can add their remembered power.
+    radius = 2
+    if prey:
+        radius, third = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))
+        fb.op('Mov', dst=radius, src=2)
+        fb.op('Bool', dst=third, value=False)
+        fb.op('JNull', reg=3, offset='range_ready')
+        fb.op('JEq', a=xo, b=3, offset='range_ready')  # the prey's own armies
+        fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, 3, xo), offset='loop')  # the prey's rival
+        fb.op('Mov', dst=radius, src=win)
+        fb.op('Bool', dst=third, value=True)
+        fb.label('range_ready')
+    ghost('olive', radius)
     fb.label('olive')
     if prey:
-        fb.op('JNull', reg=3, offset='near')
-        fb.op('JEq', a=xo, b=3, offset='near')  # the prey's own armies
-        fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, 3, xo), offset='loop')  # the prey's rival
-        win = fb.reg(cx.t('f64'))
-        fb.op('Add', dst=win, a=4, b=b.const('f64', ALLY_WIN))
-        fb.op('JSGte', a=win, b=2, offset='winok')
-        fb.op('Mov', dst=win, src=2)
-        fb.label('winok')
-        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, 1), b=win, offset='count')
+        fb.op('JFalse', cond=third, offset='near')
+        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, 1), b=radius, offset='count')
         fb.op('JAlways', offset='loop')
     fb.label('near')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, 1))
@@ -457,11 +468,12 @@ def build_home(cx, pw, land, own=False):
         fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, 0, xo), offset='loop')
         fb.label('hostile')
         # fog: an unseen army by its sighting (land distance then, minus its possible walk since); last seen busy: out
-        gd = fb.reg(cx.t('f64'))
-        gp = _ghost(fb, b, cx, 0, mp, now, x, 'hlive', 'loop', dist=gd, busy='skip')
-        fb.op('JSGt', a=gd, b=1, offset='loop')
-        fb.op('Add', dst=tot, a=tot, b=gp)
-        fb.op('JAlways', offset='loop')
+        gp = _ghost(fb, b, cx, 0, mp, now, x, 'hlive', 'loop', dist=d, busy='skip')
+        fb.op('JSGt', a=d, b=1, offset='loop')
+        # Use the closest plausible distance for the coalition split. Never read a hidden guard's path or zone.
+        fb.op('Mov', dst=p, src=gp)
+        hg = _uid('hg')
+        fb.op('JAlways', offset=hg)
         fb.label('hlive')
         fb.op('JTrue', cond=b.call('ent.Entity.isFighting', x), offset='loop')
         fb.op('JNotNull', reg=b.field(x, 'occupiedStructure'), offset='loop')
@@ -479,7 +491,7 @@ def build_home(cx, pw, land, own=False):
         # zone and > OUT_R from every structure on our land. A vanilla Patrol inside Atreides land (3 of 8 armies
         # moving) read full and cancelled Fremen's Yelat pillage at 0% (`home` H 237k vs M 126k); they never came.
         # A mover heading for our border (path end within OUT_R) or off its land, or with no path end, stays full.
-        hg, mv, half = _uid('hg'), _uid('hgm'), _uid('hgh')
+        mv, half = _uid('hgm'), _uid('hgh')
         fb.op('JNull', reg=xo, offset=hg)  # a raider (no owner) is no home guard
         fb.op('JTrue', cond=b.call('ent.Unit.isMoving', x), offset=mv)
         xz = b.call('ent.Entity.get_zone', x)
