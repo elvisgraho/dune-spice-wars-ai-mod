@@ -181,6 +181,12 @@ class Probe:
             return args[0].get('desert', False)
         if name.endswith('isVisibleForFaction'):
             return args[0].get('visible', True)
+        if name.endswith('get_traits'):
+            return args[0].get('traits')
+        if name.endswith('get_abilities'):
+            return args[0].get('abilities', {})
+        if name.endswith('TraitsManager.has'):
+            return args[1] in args[0]
         if name.endswith('areAtWar'):
             return frozenset(args[1:]) in self.wars
         for key in ('pw', 'free'):

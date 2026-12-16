@@ -731,7 +731,7 @@ BK_URG_ETA = 10    # days: the base-kill leader this close to winning makes the 
 BK_RAID_LEADER = 0.5   # urgent plan: a raid candidate of the leader's counts this x nearer ...
 BK_RAID_NEUTRAL = 3.0  # ... a neutral one this x farther (bleed the leader, not the map)
 BK_LIVE_T = 30  # s: base-kill ops are cast only while a member ran the campaign this recently (rules/bkill.py `bcseen`)
-BK_OP_R = 150   # Defense Breaches: cast once a coalition army is this close to the leader's base (main base range 80)
+BC_BREACH_R = 250   # Defense Breaches: cast once a wave army of the member's current go is this close to the leader's base (main base range 80)
 
 
 # ---- task claims (rules/tasks.py, docs/ARCHITECTURE-PLAN.md step 2 stage 1)

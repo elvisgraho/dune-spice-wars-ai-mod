@@ -461,8 +461,9 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     # ---- 0 base kill (common.BK_OPS): Administrative Burden on the leader's base B once its army was wiped (user:
     # only useful then, it adds rebuild time: its army as we last saw it, fpow, <= BK_AB_WIPE x its peak within
     # BK_AB_PEAK_T, shared maps `bkpk` / `bkpkt` leader -> peak / time), any time in the plan; Defense Breaches while
-    # the campaign on B is in go (rules/bkill.py `bcp`) and live, once a coalition army (a plan member at war with the
-    # leader) is within BK_OP_R of B (1.5 x damage while the walls are hit); one cast per op per base per OPS_DUR
+    # the campaign on B is in go (rules/bkill.py `bcp`) and live, once a wave army of the go's (a plan member at war with
+    # the leader, left with its go's wave) is within BC_BREACH_R of B (1.5 x damage while the walls are hit; the wave
+    # reaches 100 of B 40-235 s into a go, so a cast at go start spent its 90 s before it; opcast logs `d`, that distance); one cast per op per base per OPS_DUR
     # across the coalition (maps `bcab` / `bcds` B -> cast time)
     g0 = fb.try_()
     bkl = _bk_target(fb, b, cx, fac, 'bk_end')
@@ -545,14 +546,23 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     bao = b.call('ent.Entity.get_owner', bax)
     fb.op('JNull', reg=bao, offset='bk_a')
     fb.op('JEq', a=bao, b=bkl, offset='bk_a')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', bax, blbe), b=b.const('f64', BK_OP_R), offset='bk_a')
+    bdd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bdd, src=b.call('ent.Entity.getDistTo', bax, blbe))
+    fb.op('JSGt', a=bdd, b=b.const('f64', BC_BREACH_R), offset='bk_a')
+    # a wave army of its owner's current go (`bcdpa` >= `bcgt`): an army idling near B does not time the cast
+    bwl = bks.wave_left(fb, b, cx, bax, 'bk_a')
+    bgt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(bao))
+    fb.op('JNull', reg=bgt, offset='bk_a')
+    bgq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=bgq, src=bgt)
+    fb.op('JSLt', a=bwl, b=bgq, offset='bk_a')
     bav = b.call('haxe.ds.ObjectMap.get', bkv0, fb.dyn(bao))
     fb.op('JNull', reg=bav, offset='bk_a')
     bai = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=bai, src=bav)
     fb.op('JSLt', a=bai, b=b.const('i32', 1), offset='bk_a')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, bao, bkl), offset='bk_a')
-    o_.cast('MDefenseSabotage', mds, 'basekill', 'bk_end', struct=blb, extra=[('a', bax)])
+    o_.cast('MDefenseSabotage', mds, 'basekill', 'bk_end', struct=blb, extra=[('a', bax), ('d', bdd)])
     b.call('haxe.ds.ObjectMap.set', bcds, fb.dyn(blbe), fb.dyn(t))
     fb.op('JAlways', offset='bk_end')
     fb.label('bk_ox')
