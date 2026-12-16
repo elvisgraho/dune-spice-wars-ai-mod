@@ -247,7 +247,20 @@ evidence-linked issue.
   user decisions listed at its end. Measured in `20261216-102437`: Defense Sabotage (`MGearSabotage`) was held in
   127 `ophold` rows and never cast, because its cast sits behind an order phase (casting.py, `ph` >= ENGAGE) and
   the direct raze has no order; Supply Drop was held 167 times, never cast at the base.
-  Built 2026-12-16 from the brainstorm (offline smokes pass on hlboot; nothing run live yet):
+  All-on match `20261216-122625` (raze.json `switches`: all five base-kill switches on, Siege Incentives granted to
+  the three members; 70 game min, 0 traps, health OK). Worse than the all-off `20261216-102437` on every number:
+  base 100 -> 97% in both, but 1 raze pass against 11, and 9.26 armies lost per 1% of base against 4.67. Armies
+  inside 80 of B: 0 in 662 of 729 `bcp` rows, peak 5; siege rate 0.39 %/min over 5.2 min. Per piece:
+  - Kit strike: 2 rings (Fremen g 960, Harkonnen g 1850), both `kstrike why timeout` after 300-304 s: no member held
+    Breaches in time (1 Breaches cast all match, g 2236). The kit wait ate the attack time. Kit strike off until a
+    member can actually hold Breaches at the go (research / charge check), or the wait shrinks.
+  - Defense Sabotage: 2 `opcast why basekill` (Harkonnen g 2152), 0 `opfail`; still 127 `ophold` rows. Supply drop
+    at the base: 6 casts (`sdrop cast why basekill`), first at g 1023.
+  - Rotation: 3 `rot out` (Smugglers, life 30-39%), all 3 `rot dead` within 11-13 s; no `safe`, `back` or `in`.
+    0% survival is under Plan C's 40% bar: walking out of the gun at 40% life is too late. Kills this form of Plan C.
+  - `window` rows: 0 (Da never stayed under half its median for 60 s). DR_RETREAT_HOLD: 9 `stay why wraze`.
+  One match, all switches together: the overall numbers are the combination; the per-piece rows above are not.
+  Built 2026-12-16 from the brainstorm (offline smokes pass on hlboot; first live run above):
   - [ ] Instrumentation, always on: `bcamp bcp` rows (base raw `life`, `n80` armies inside 80, `D` = `Dg` + `Da`),
     `Da` / `Larm` on `state`, `window` rows (Plan B shadow: `Da` under half its running median for 60 s);
     razecheck prints siege rate, armies lost per 1% of base, strike-window seconds. Check the rows in the next
@@ -280,7 +293,7 @@ evidence-linked issue.
   of 14,782 `uleave` rows were vanilla's empty `removeUnits` calls (3.5 MB); `removeUnits` with an empty list no
   longer logs (built, not yet live). 33 real `removeUnit` leaves remain to read. `bcheck --commands` no longer lists
   the removeUnit call sites the trace wraps.
-- [ ] Since the test cut, two switch-on paths have no smoke: BC_M_NEAR on, and the Lardah pin scan (it builds only
+- [ ] bcheck now also builds every off switch on (2026-12-16). Since the test cut, two switch-on paths have no smoke: BC_M_NEAR on, and the Lardah pin scan (it builds only
   with `--scenario lardah`; bcheck covers it statically). DR_RETREAT_HOLD on is smoked. A trap there shows only live; read `trap` rows
   after the first match with a switch on. Offline tests now check breakage only (README "What offline tests may
   check"): 302 tests / 443 s -> 110 tests / 139 s per boot, 2026-12-16.
@@ -337,6 +350,14 @@ trigger a case before changing it; the historical pass criteria are in the archi
 
 ## Next work
 
+- [ ] Fast testing: [FAST-TESTING](docs/strategy/FAST-TESTING.md) (2026-12-16, research only). x4 gives 3.1-3.9 game
+  s per real s, slowing to 2.65-3.0 late; the main thread sits at one core, GPU 19-37%, so more speed alone gains
+  little. The console `speed v` has no clamp. Next: a `speed 8` probe and a minimized-window run, then a savestate
+  probe at game 10 min, then a 3D-render skip patch (`AppBase.render`) if render cost shows.
+- [ ] LLM steering: [LLM-STEERING](docs/strategy/LLM-STEERING.md) (2026-12-16, research only). Step 1: an
+  out-of-game sidecar (digest, event queue, ledger, guards) writing capture goals through goalfeed, one steered
+  faction, plus a random-edit provider as the noise control; no bytecode change. Gaps found: no hold limit on a
+  goal (Smugglers held Eygah 15 game min) and `observedGameS` is never checked. Open: 8 user decisions at its end.
 - [ ] [AI redesign](docs/AI-REDESIGN.md) step 4. Releases verified live 2026-12-16 (Status). Open: a match where
   a vanilla Defense or Patrol pick ties an owned member (claimx held == ask) to see the tie kept, and the remaining
   competing writers (vanilla order-phase commands are untraced). Coordinated escapes and live goal
