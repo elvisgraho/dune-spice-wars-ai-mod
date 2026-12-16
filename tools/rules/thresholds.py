@@ -732,6 +732,12 @@ BK_RAID_LEADER = 0.5   # urgent plan: a raid candidate of the leader's counts th
 BK_RAID_NEUTRAL = 3.0  # ... a neutral one this x farther (bleed the leader, not the map)
 BK_LIVE_T = 30  # s: base-kill ops are cast only while a member ran the campaign this recently (rules/bkill.py `bcseen`)
 BC_BREACH_R = 250   # Defense Breaches: cast once a wave army of the member's current go is this close to the leader's base (main base range 80)
+BC_M_NEAR = False   # the go ends on the NEAR M (rules/bkcamp/numbers.py: only armies within BC_M_R of the base) from BC_M_GRACE s into
+                    # the go; muster -> go bars keep the staging-side M. False: the go ends on M as before (`Mn` is logged either way)
+BC_M_R = 450        # a member's armies this close to the base count in the near M (the muster ring BC_MUSTER_R; match 074636: of
+                    # Fremen's M 1.55M only 0.59M stood within 250)
+BC_M_GRACE = 120    # s: the near bar waits this long into a go (the first army inside 100 arrives 40-235 s in: from a far staging the
+                    # near M starts near 0 and an immediate BC_KEEP check would end every go)
 
 
 # ---- task claims (rules/tasks.py, docs/ARCHITECTURE-PLAN.md step 2 stage 1)

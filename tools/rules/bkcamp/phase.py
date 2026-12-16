@@ -30,7 +30,7 @@ BC_STALE = 30       # s: a campaign no member ran this long starts over in attri
 
 def _emit_phase(c):
     """The shared phase machine per base B (attrition / muster / go / regroup) and its change log."""
-    (b, be, cx, dd, fac, fb, gm, helpers, ld, mm_, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb gm helpers ld mm_ pp q st t zero')
+    (b, be, cx, dd, fac, fb, gm, gmn, helpers, ld, mm_, mn, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb gm gmn helpers ld mm_ mn pp q st t zero')
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
     # the change's hold timer is per member (map `bccs` faction -> base -> since): one member's view held BC_HOLD s
@@ -181,7 +181,14 @@ def _emit_phase(c):
     fb.label('p2k')
     fb.op('Mov', dst=nph, src=ph)
     fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_KEEP))
-    fb.op('JSGte', a=gm, b=thr, offset='p_none')  # the strongest member's M (above)
+    gk = gm  # the strongest member's M (above)
+    if BC_M_NEAR:  # ... its near M once BC_M_GRACE s into the go (the wave is still walking in before that)
+        gk = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=gk, src=gm)
+        fb.op('JSLt', a=el, b=b.const('f64', BC_M_GRACE), offset='p2g')
+        fb.op('Mov', dst=gk, src=gmn)
+        fb.label('p2g')
+    fb.op('JSGte', a=gk, b=thr, offset='p_none')
     fb.op('Mov', dst=nph, src=b.const('i32', 3))
     fb.op('JAlways', offset='p_cond')
     fb.label('p3')  # regroup -> muster after BC_REGROUP
@@ -228,7 +235,7 @@ def _emit_phase(c):
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))  # ... and the strike
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
-                                          ('to', fb.dyn(nph)), ('D', dd), ('M', mm_), ('P', pp), ('urg', urg),
+                                          ('to', fb.dyn(nph)), ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('urg', urg),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('Mov', dst=ph, src=nph)
     # this member's part

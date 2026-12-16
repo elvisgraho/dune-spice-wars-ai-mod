@@ -12,11 +12,11 @@ BC_HOP_AT = 25       # a route hop whose zone centre is this close to the army: 
 def _emit_member(c):
     """This member's pass setup: the state log, the Siege-doctrine mark, our orders / armies, the shared move / claim
     helpers, and the dispatch to the go or the muster."""
-    (b, be, ctrl, cx, dd, fac, fb, helpers, mm_, ph, pp, t, zero,) = _take(c, 'b be ctrl cx dd fac fb helpers mm_ ph pp t zero')
+    (b, be, ctrl, cx, dd, fac, fb, helpers, mm_, mn, ph, pp, t, zero,) = _take(c, 'b be ctrl cx dd fac fb helpers mm_ mn ph pp t zero')
     fb.label('act')
     _throttle(fb, b, cx, 'bcst', fac, 60, 'act2')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'state'), ('tgt', be), ('ph', fb.dyn(ph)),
-                                          ('D', dd), ('M', mm_), ('P', pp),
+                                          ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.label('act2')
     # base-cracking prep (user 2026-10-25: "AI wants to crack the base, it prepares proper units for this"): a member

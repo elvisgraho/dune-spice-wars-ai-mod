@@ -126,6 +126,7 @@ because the game overwrites `game.log` on launch. Report an incident with its ti
 
 `bcamp` rows of the direct raze: `field` (the sticky field target, every 30 s) and `fdrop` (why it was let go) carry `ratio` (x100 in the log: the base owner's visible power near the base over ours; 30 = the BC_FIELD_K bar) so a log shows why a field army was taken. `latch` (tgt the base, d, army, ot) is logged once per go when a wave army first stands within BC_LATCH_R 250 (the approach ring) of the base and its order does not target a village (`ot` is its order target kind: none / other / base): from that row on the wave's objective is the base and no turret village is chosen in that go. A `field` row after it is only the sticky target's bookkeeping; the commands name the base.
 
+`bcamp` `state` (every 60 s per faction) and `phase` rows carry `M` (mustered power, staging side included) and `Mn` (the part of M within BC_M_R 450 of the base), always, switch on or off. Comparing them shows how much of M stands at the base; with `BC_M_NEAR` on, the go ends on `Mn` after BC_M_GRACE s.
 
 Filtering `log --raw` rows by game time: match the field as `, g : ` (hunt start rows also carry `ng : `, and a split on `g : ` takes that one and silently drops the rows).
 
