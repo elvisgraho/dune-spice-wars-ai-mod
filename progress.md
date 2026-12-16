@@ -195,8 +195,16 @@ evidence-linked issue.
   too conservative before changing shared queries; the follow-up archive is in the capture-ownership record.
 - [ ] Base damage remains too low. Diagnose time under the guns, Siege mix, operations and supply before adding
   attack exceptions. Main-base damage mechanics are in REVERSING.
-  Raze matches 2026-12-16 (archives `20261216-034822`, `-041604`, `-044441`): Arrakeen ended at 95-99% after 20 min
-  with every wave on one objective; Defense Breaches casts changed nothing measurable (`tools/razecheck.py`).
+  Diagnosed 2026-12-16 from the raze archives `20261216-034822`, `-041604`, `-044441` (Arrakeen ended at 95-99%):
+  the wave almost never targets the base. Direct-raze `dob` was a field army 75% of pass time, the turret village 23%,
+  Arrakeen 2.5% (85 s, Smugglers in the second archive, which took 4 of that match's 5%, about 3.1 hp per army-s,
+  in line with the unit data). `ArmySiege` on Arrakeen per match: 0, 81, 2; on villages hundreds (Damha sits 70 from
+  the base, inside its 80 gun range, so the guns kill the waves besieging it). Go phases fill 18-33% of a match; the
+  first army inside 100 arrives 40-235 s into a go or never (5 of 10 goes); Harkonnen never comes within 500.
+  Defense Breaches: 4 of 10 casts had no army inside 100 during their 90 g-s effect. Supply, regen and armor wear are
+  not limits. Fix in progress: a base-first latch (the base outranks field army and turret village for the rest of
+  the go once a wave army stands within ~110). Next: cast Breaches when the first army is within 250, not at go start.
+  Not measurable yet: per-army hit time on the base, base life below 1%, units per army.
 - [ ] Starving wave armies leave for vanilla Resupply through hostile land. Verify whether the one-objective wave
   fix resolves this before changing `doomed` or drop policy.
 - [ ] Command conflicts, militia target changes and distant melee targets:
