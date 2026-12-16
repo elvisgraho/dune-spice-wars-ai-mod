@@ -36,7 +36,7 @@ def _give(c, **kv):
 
 def _claim_member(fb, b, cx, helpers, members, army, now, refused, priority=P_RALLY, *, capture=None):
     """Keep campaign membership, the shared claim and the capture's ownership (map bkstate.CAPTURE_TARGET) in sync at
-    every dispatch site (docs/AI-REDESIGN.md step 4). The campaign owns its capture's members: it renews them, and a
+    every dispatch site. The campaign owns its capture's members: it renews them, and a
     staging or assault claim reassigns them (`ownrel` why reassign). Any other army it asks for strictly: a tie keeps
     the incumbent, so an army a vanilla order holds at P_RALLY stays there (no double command)."""
     targets = _global_map(fb, b, cx, bks.CAPTURE_TARGET)

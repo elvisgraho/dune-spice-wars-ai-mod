@@ -44,7 +44,7 @@ def build_fclaim(cx, forecast):
     h0 = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=h0, fun=gdt.findex.value, arg0=z, arg1=0, arg2=anull)
     fb.op('JSGt', a=h0, b=b.const('i32', CLAIM_HOPS), offset='no')
-    # able: the battle forecast there (the shared measure, ARCHITECTURE-PLAN step 1; was aimod_own within CLAIM_R vs
+    # able: the battle forecast there (the shared measure, rules/forecast.py; was aimod_own within CLAIM_R vs
     # aimod_react within LOCAL) clears ENTER
     fc = fb.reg(cx.t('f64'))
     t_true = fb.reg(cx.t('bool'))

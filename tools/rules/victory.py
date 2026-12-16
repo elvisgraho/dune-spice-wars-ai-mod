@@ -1,6 +1,6 @@
 """Victory planner (docs/AI-POLICY.md "Victory planner"; extends rules/bkill.py, which owns the win ETAs).
 
-The game offers three wins (docs/BASEKILL-PLAN.md section 7): hegemony 30000, CHOAM above 50% of the shares, and the
+The game offers three wins (docs/REVERSING.md victory readers): hegemony 30000, CHOAM above 50% of the shares, and the
 Governor charter held for 30 days (the Landsraad route). bkill's pass 2 computes every faction's ETA in game days as
 the minimum of the three and stores which route set it (map `bkrt`: faction -> "heg" / "choam" / "gov" / "none").
 

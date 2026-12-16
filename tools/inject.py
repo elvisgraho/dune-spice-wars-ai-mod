@@ -26,7 +26,6 @@ def _op_src():
     """'rule.py:line' of the rule code emitting an op (helpers in inject / common are skipped: 'common.py:L <- rule.py:L'
     when the op comes from a common helper)."""
     import sys
-    from pathlib import Path
     f = sys._getframe(2)
     parts = []
     while f is not None:
@@ -44,7 +43,6 @@ def _trap_src():
     A module's RULE_LOG_GROUP preserves emitted log identities across file moves; source locations still use
     _src_mod's physical filename."""
     import sys
-    from pathlib import Path
     f = sys._getframe(2)
     first = None
     while f is not None:
@@ -700,7 +698,7 @@ def _micro_before(fb, d, c):
     put(fb, d, 'from', previous)
     put(fb, d, 'to', fb.dyn(a[3]))
     put(fb, d, 'n', length(fb, fb.get(a[1], 'armies')))
-    # the Attack target (docs/INPUT-SPAM-TODO.md 1: a re-target is a command, a same-target re-set isn't) and the
+    # the Attack target (a re-target is a command, a same-target re-set isn't) and the
     # fight's position (an army in two fights shows two)
     cx = fb.cx
     mb = cx.code.types[fb.regs[a[3]]].definition
@@ -732,7 +730,7 @@ def _micro_before(fb, d, c):
 
 def _dact_before(fb, d, c):
     """ent.Entity.doAction(entity, kind, options, faction) from vanilla's fight micro: the commands it really sends
-    (docs/INPUT-SPAM-TODO.md 1): a = the unit, k = the action, tgt = the entity / tp = the point it targets."""
+   : a = the unit, k = the action, tgt = the entity / tp = the point it targets."""
     a = c['args']
     cx = fb.cx
     put_ent(fb, d, 'a', a[0], c)

@@ -300,7 +300,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     fb.label('dk_done')
     fb.end_try(guard2)
     fb.op('Call2', dst=res, fun=sites[0].df['fun'].value, arg0=0, arg1=1)
-    # forecast gate (user, ARCHITECTURE-PLAN step 1): the Defense goes only if the battle forecast at the structure with
+    # forecast gate (user): the Defense goes only if the battle forecast at the structure with
     # every army of ours that can be there within DEF_FC_T (defend; the rally's measure) is at least DEF_GATE; else none
     # go (log `dgate` s, fc%, n) and the rally gathers them or concedes it. Not on vanilla's pick alone (review: the pick
     # stops at vanilla's own small estimate while their side counts everyone who can come, so most defenses read < 1:
@@ -638,7 +638,7 @@ def no_regen_heal(cx, helpers, new_ids):
                                          ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'campaign')])
     fb.op('JAlways', offset='l')
     fb.label('bc_go')
-    # a capture member (rules/tasks.py owner map, docs/AI-REDESIGN.md step 4) stays with its owning capture: the
+    # a capture member (rules/tasks.py owner map) stays with its owning capture: the
     # muster stops renewing a low one away from the village (its refill gate), so a live owned claim is one it keeps.
     # Only a dying one (< LIFE_CRIT) goes, and its capture releases it first (`ownrel` why heal). Logs `stay` why capture
     _claimed(fb, b, cx, a, b.const('f64', P_RALLY), b.field(_state(fb, b, cx), 'time'), 'cp_own', 'cp_go')

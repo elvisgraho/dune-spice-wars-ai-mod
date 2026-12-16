@@ -4,7 +4,7 @@ Landsraad resolutions, revolts) and it must not panic over it).
 - `econ-score` (score wrapper on the scoring closure's getBuildingStructureScore chain, between wonder-steer and
   spice-first): a pair whose build stalled at that village (`bstall` below) scores NaN until its ban ends; a producer
   of a valued resource (value_table: flat / per-wind production from the data in effect) scores + ECON_K x (output x
-  quirk factor x value - upkeep x value), value from RES_VALUE (docs/ARCHITECTURE-PLAN.md step 3: a resource in
+  quirk factor x value - upkeep x value), value from RES_VALUE (a resource in
   surplus is worth ~0, a short one ~2 x its base; RES_SOFT: Water's need above a net 18 / day counts x 0.3);
   Water Extractor + WX_BONUS on top (user: always, after turret and airfield); a per-wind water producer below WATER_EFF
   water per Solari upkeep at its village's wind is NaN while net water >= 18 (why weakwater). NaN stays NaN. Logs `esteer` (s, k, sc vanilla, why, new) once per village per 60 s.
@@ -64,7 +64,7 @@ FACTION_W = 15      # ... + this where one can go up without a demolition (user:
 BMB_HQS = 3         # Black Market Branch (+1% spice / plascrete / manpower / intel per Underworld HQ): from this many HQs
 NUKE = ('NuclearSilo',)  # never: NukeTargeting is aiProhibited for Economy / Military / Statecraft AIs (3000 spent
                          # for nothing; Harkonnen picked it at 5 villages, Smugglers 3)
-# Economy value model (docs/ARCHITECTURE-PLAN.md step 3): resource -> (base worth per unit in Solari terms, target net
+# Economy value model: resource -> (base worth per unit in Solari terms, target net
 # rate per day, target stock or 0). value = base x max(0, 1 + need); need = clamp((target - net) / target, -1, 1)
 # + BANK_W x (bank - stock) / bank while below the bank. A producer's score + ECON_K x (output x quirk factor x value
 # - upkeep at the current values): a resource in surplus is worth ~0 (no more water / plascrete buildings), a short

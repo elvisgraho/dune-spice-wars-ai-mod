@@ -222,7 +222,7 @@ def _emit_running(
     fb.op('Mul', dst=p, a=h, b=abort)
     fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', first))
     fb.op('SDiv', dst=p, a=p, b=tf)  # on their land we give up earlier, on ours later
-    # weak: the battle forecast at the group's core (rules/forecast.py, docs/ARCHITECTURE-PLAN.md step 1) with the
+    # weak: the battle forecast at the group's core (rules/forecast.py) with the
     # hunt's own armies over HUNT_FC_T, attack for a chase, defense for a contest; below ABORT -> weak. Neutral prey
     # (raiders hostile to someone else, which the forecast doesn't count) keep the hunt's own measure
     fb.op('JSGt', a=nn, b=zi, offset='wold')

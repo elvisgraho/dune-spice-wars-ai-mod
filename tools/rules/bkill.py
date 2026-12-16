@@ -1,4 +1,4 @@
-"""Base-kill plan, stage 1: the threat picture (docs/BASEKILL-PLAN.md; user: players partner up against whoever
+"""Base-kill plan, stage 1: the threat picture (user: players partner up against whoever
 approaches a win condition, crabs in a bucket, no flip-flop). Logs only; no army moves yet.
 
 `aimod_bkill(mil, dt)` (tick chain, every BK_T s per faction):
@@ -409,4 +409,4 @@ def build_bkill_tick(cx, helpers):
     return fb.build()
 
 
-# ---- stage 3, the campaign: rules/bkcamp/ (docs/BASEKILL-PLAN.md 7b / 7c) -------------------------------------------
+# ---- stage 3, the campaign: rules/bkcamp/ -------------------------------------------

@@ -1,4 +1,4 @@
-"""Fast-testing levers (docs/strategy/FAST-TESTING.md): scenario `speed`, `noRender3d`, match.ps1 arguments.
+"""Fast-testing levers: scenario `speed`, `noRender3d`, match.ps1 arguments.
 Breakage only (README "What offline tests may check"): a key left off changes nothing, a bad value is refused, the
 boot patch finds its calls on this boot. No match, no boot file is written."""
 import unittest

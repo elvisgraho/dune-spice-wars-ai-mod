@@ -1,4 +1,4 @@
-"""What a faction kind we have no table for gets: our generic AI (docs/strategy/MOD-COMPAT.md section 6).
+"""What a faction kind we have no table for gets: our generic AI.
 
 A modded faction (its `kind` string is none of KNOWN_KINDS) is not skipped and not handed to vanilla. Every per-kind
 table or kind branch under opsbrain reads this module for the kind it does not name, so the answer lives in one place.

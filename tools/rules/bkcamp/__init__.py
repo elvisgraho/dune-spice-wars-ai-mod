@@ -1,4 +1,4 @@
-"""Base-kill campaign (stage 3; docs/BASEKILL-PLAN.md 7b / 7c, docs/AI-POLICY.md): `build_bk_campaign` emits one
+"""Base-kill campaign (stage 3; docs/AI-POLICY.md): `build_bk_campaign` emits one
 bytecode function per pass from its section emitters (one module each, in pass order): numbers, phase, member,
 muster, go, raze. Campaign state: rules/bkstate.py; the base-kill plan (threat picture, leader, levels):
 rules/bkill.py."""
@@ -25,7 +25,7 @@ BC_PASS_T = 10       # s: one `bcpass` row per faction this often
 
 
 def build_bk_campaign(cx, helpers, pw, free):
-    """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3, first slice; BASEKILL-PLAN 7b / 7c). Every BC_T s per
+    """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3, first slice). Every BC_T s per
     faction at level 2 (assault) against the leader L with a main base B:
     - the numbers (every member computes the same ones, so all reach the same phase without messaging): D = the
       battle forecast's their side at B (BC_FC_T: its guns, L's armies that can be there; common._fc_theirs; shared:

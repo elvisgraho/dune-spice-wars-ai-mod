@@ -1,4 +1,4 @@
-"""External goal transport, read-only (docs/AI-REDESIGN.md step 9 "Live steering contract", docs/TESTBED.md "Goal
+"""External goal transport, read-only (docs/TESTBED.md "Goal
 transport"). It acknowledges goals, and an accepted capture goal weights its target's Annex score
 (`build_goal_weight`), a high one leads the Annex choice outright (`build_goal_lead`), and an unaffordable target
 holds Authority (`build_goal_hold`).

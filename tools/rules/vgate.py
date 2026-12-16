@@ -1,8 +1,8 @@
-"""Vanilla factions (docs/strategy/MIXED-PLAY.md section 2): a faction listed in `VANILLA_FACTIONS` (rules/thresholds.py)
+"""Vanilla factions: a faction listed in `VANILLA_FACTIONS` (rules/thresholds.py)
 runs none of our decisions, so one match can hold our AI and the vanilla AI.
 
 The data pack stays global: 16 data edits (AI constants, CommandPoint prodGoals, MSupplyDrop aiWeights, unit AI-recruit
-flags; MIXED-PLAY.md "What cannot be made vanilla") reach a listed faction too, so its results read "vanilla code on our
+flags) reach a listed faction too, so its results read "vanilla code on our
 data pack".
 
 - `vanilla_gate(fb, b, fac, label)`: the one helper every wrapper calls. Emits a jump to `label` (the wrapper's own

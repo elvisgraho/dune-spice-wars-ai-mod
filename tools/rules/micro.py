@@ -1,4 +1,4 @@
-"""Vanilla fight-micro input fixes (docs/INPUT-SPAM-TODO.md): flee-move and attack-resend (see _attack_resend).
+"""Vanilla fight-micro input fixes: flee-move and attack-resend (see _attack_resend).
 
 flee-move: `AIUnits.unitMicroManagement` dispatches each army's micro at its end (AIUnits.hx:1081 Attack -> doAction
 ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition sends its Move only when the army's
@@ -190,7 +190,7 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.label('fc_set')
     b.call('haxe.ds.ObjectMap.set', fcm, fb.dyn(fcz), fb.dyn(te))
     fb.label('fc_d')
-    # one owner across fights (docs/INPUT-SPAM-TODO.md 3: an army in two fights got a Flee Move from one and an
+    # one owner across fights (an army in two fights got a Flee Move from one and an
     # ArmyFight from the other every tick): fleeing (a Flee Move sent within FLEE_OWN_T s, map `fmt`) -> no attack
     ffv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmt'), fb.dyn(army))
     fb.op('JNull', reg=ffv, offset='nfl')
@@ -299,7 +299,7 @@ def _attack_resend(cx, helpers, new_ids, site):
 
 def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
     """our-hold: one of our rules moved this army (commands._move_to stamps map `ourmv` army -> time) within OUR_HOLD_T s:
-    the micro command at this site is skipped (docs/INPUT-SPAM-TODO.md 6: worm flee, spos, dstep, leash, rsguard and
+    the micro command at this site is skipped (worm flee, spos, dstep, leash, rsguard and
     the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). With
     Also while a worm flee holds it (aimod_wormonly: WORM_HOLD s at most, a worm within WORM_NEAR).
     In a zone the worm can't strike, only a command whose target lies in one it can (aimod_wormnear, worm_dest_open).

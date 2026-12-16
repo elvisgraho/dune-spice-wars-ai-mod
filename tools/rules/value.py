@@ -1,4 +1,4 @@
-"""Task values (docs/ARCHITECTURE-PLAN.md step 2 stage 2): what a task puts at stake, on one scale for every task kind.
+"""Task values (AI-POLICY Task claims): what a task puts at stake, on one scale for every task kind.
 
 The scale is the economy model's (rules/econ.py RES_VALUE, step 3): Solari-equivalent at the faction's current resource
 values (a resource in surplus is worth ~0, a short one ~2 x its base).

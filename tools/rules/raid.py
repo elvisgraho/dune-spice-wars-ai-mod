@@ -1034,7 +1034,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
                                          ('ax', ax), ('nc', vn)])
     fb.op('JAlways', offset='end')
     fb.label('homeok')
-    # the battle forecast with the armies picked (rules/forecast.py, docs/ARCHITECTURE-PLAN.md): what can be at the
+    # the battle forecast with the armies picked (rules/forecast.py): what can be at the
     # village within RAID_FC_T (the walk and the pillage) at full weight, against them; the walking abort below uses
     # the same measure at ABORT. The candidate test above stays a cheap filter
     fbe = fb.reg(cx.t('ent.Entity'))

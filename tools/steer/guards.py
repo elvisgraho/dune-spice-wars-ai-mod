@@ -1,4 +1,4 @@
-"""Guards and decision memory (LLM-STEERING.md sections 3 and 4). In Step 1 the sidecar enforces these; Step 2 moves them
+"""Guards and decision memory. In Step 1 the sidecar enforces these; Step 2 moves them
 into the game. Pure logic over game seconds: no clock, no file, no network.
 
 Guards.check says yes or no to an Edit and names the first failed check. A `clear` and a `noop` are free (the LLM can

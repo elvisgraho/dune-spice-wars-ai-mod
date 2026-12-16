@@ -284,7 +284,7 @@ def _hp_rates(series, latched):
     return tuple(tuple(b) for b in out)
 
 
-# ---- base-kill metrics: numbers for the report, never graded (docs/strategy/BASE-KILL-BRAINSTORM.md) ----
+# ---- base-kill metrics: numbers for the report, never graded ----
 
 def _bcp(events):
     """`bcamp bcp` rows (one per go pass: raw `life` / `lifemax`, `n80` our armies inside the guns), numeric ones only."""

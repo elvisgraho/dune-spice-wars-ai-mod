@@ -16,7 +16,7 @@ BC_HOME_R = 450      # the leader's armies this close to its base are its home a
 
 
 def _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero):
-    """Logging only (docs/strategy/BASE-KILL-BRAINSTORM.md step 1 + Plan B's shadow log). Returns f64 / i32 registers:
+    """Logging only. Returns f64 / i32 registers:
     da = D - Dg (the defender's army part, never below 0), nlead = the leader's armies within BC_HOME_R of the base,
     n80 = our armies within BC_GUN_R of it, hpv / hpm = the base's raw life and max life. Also keeps the strike window:
     a running median of Da (frugal tracker: x1.03 / x0.97 per pass, not updated while Da is under half of it) in map

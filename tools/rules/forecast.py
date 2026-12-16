@@ -1,4 +1,4 @@
-"""Battle forecast (docs/ARCHITECTURE-PLAN.md step 1): one measure of "who wins at this place within the time that
+"""Battle forecast: one measure of "who wins at this place within the time that
 matters", for every decision, instead of each rule's own radius / discount / ratio.
 
 aimod_forecast(fac, place, T, attack, units) -> ratio ours / theirs (theirs 0: FC_NONE). Maps `fco` / `fct` faction ->

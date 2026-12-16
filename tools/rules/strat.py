@@ -369,7 +369,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JTrue', cond=kocc, offset='kslow')
     fb.op('JSGt', a=age, b=b.const('f64', PRESS_MAX), offset='drop')
     fb.label('kslow')
-    # keep: the battle forecast at the village (rules/forecast.py, docs/ARCHITECTURE-PLAN.md): our armies that can be
+    # keep: the battle forecast at the village (rules/forecast.py): our armies that can be
     # there (any task: the siege armies stand at it) + our cover (attack), x terrain, vs what can be there within the
     # window + cover + militia, + neutral raiders at it; window: while our occupation progresses its remaining s +
     # CONTEST_SLACK (a nearly done capture fights on: Smugglers dropped Ash-bat 16 s before the pillage ended for a

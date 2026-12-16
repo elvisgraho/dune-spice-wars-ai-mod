@@ -1,4 +1,4 @@
-"""The steering sidecar: rows in, at most one capture goal edit per call out (LLM-STEERING.md section 6, Step 1).
+"""The steering sidecar: rows in, at most one capture goal edit per call out.
 
     Sidecar.on_row(row)   one parsed AIMOD row; may end in a provider call, a guarded edit and a goalfeed write
     follow(...)           feeds on_row from game.log as the game writes it (live)

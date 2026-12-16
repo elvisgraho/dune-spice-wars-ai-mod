@@ -1,4 +1,4 @@
-"""Rows -> events -> a queue that wakes the decider only for real news (LLM-STEERING.md section 2, "The event queue").
+"""Rows -> events -> a queue that wakes the decider only for real news.
 
 EventDetector reads the steered faction's own rows plus the public `bthreat`. EventQueue applies the queue rules:
 events keyed by (kind, subject) replace each other, a call waits `wake` s after the first event, calls are `min_gap`

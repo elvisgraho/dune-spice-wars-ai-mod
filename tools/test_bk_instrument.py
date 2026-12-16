@@ -1,5 +1,5 @@
-"""Logging-only instrumentation of the base-kill campaign (docs/strategy/BASE-KILL-BRAINSTORM.md step 1, Plan B's
-shadow log) and the razecheck metrics built on it. Smoke only: the emitted sections run and write their rows; razecheck
+"""Logging-only instrumentation of the base-kill campaign (Plan B shadow log) and the razecheck metrics built on it.
+Smoke only: the emitted sections run and write their rows; razecheck
 reads old and new row shapes without crashing. No AI choice, tuning number or grader cutoff is pinned here.
 AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
 import unittest

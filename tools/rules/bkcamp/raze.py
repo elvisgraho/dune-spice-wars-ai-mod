@@ -295,7 +295,7 @@ def _emit_raze(c):
     # the siege target is B
     dstg = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=dstg, src=be)
-    # re-sent only when idle (docs/INPUT-SPAM-TODO.md 8: a running ArmySiege walk was re-sent every pass); a busy army
+    # re-sent only when idle (a running ArmySiege walk was re-sent every pass); a busy army
     # (another action) at most every BC_DR_BUSY_T s
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', dx_), offset='dr_idle')
     _throttle(fb, b, cx, 'bcdsb', dx_, BC_DR_BUSY_T, 'dr_acts')

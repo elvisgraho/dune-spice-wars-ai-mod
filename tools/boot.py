@@ -100,7 +100,7 @@ def _no_render3d(code, wormtest=None, campaign_target=None):
     do no scene draw, while `s2d.render` (the UI) and the game update (hxd.App.mainLoop runs update first) stay.
     Each `s3d.render(e)` call becomes `Null` on its scene register (one op for one op, no jump moves; not Nop, which the
     HashLink JIT may not take). Scene.render also runs `syncRec` (scene objects' per-frame sync): that
-    is skipped too, so a match must be checked against a normal one (docs/strategy/FAST-TESTING.md)."""
+    is skipped too, so a match must be checked against a normal one."""
     f, hits = _render3d_calls(code)
     if len(hits) != 2:
         raise ValueError(f'no-render3d: expected 2 s3d.render calls in AppBase.render, found {len(hits)}')

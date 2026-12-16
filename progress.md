@@ -7,8 +7,11 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 - No behavior switches (user, 2026-12-16). A change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
-- Everything built since match `20261216-152618` (`fast`, map seed 5705907) is unjudged live. Best base result so far:
-  Arrakeen 89.5% (healed back to 100%); no main base has been razed.
+- [Behavior audit, 16 December](docs/AI-BEHAVIOR-AUDIT-2026-12-16.md) covers the installed `fast` build
+  `6375ad89cfbbded4` through g=8100. Arrakeen reached 25,031/40,000 HP (62.6%) and healed to full.
+  At least 63 campaign passes aborted. Check the backward jumps to `gap` before tuning assembly.
+- The newer working tree (`21ebaba9f50c26bf`) failed offline at the reserved research log field and
+  the missing Regroup wrapper builder. Resolve both and review lint before the next install.
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 
 ## Next live checks
@@ -47,7 +50,7 @@ Where death or survival cannot be established, report unknowns.
   the `BC_SD_LOW` gate. Live: `opcast` / `opfail` MGearSabotage why basekill; the zone target is unverified.
 - [ ] Siege Incentives steering (`rules/research.py`): at plan level 2 vanilla's development scores get +1000 on
   SupportStructures if its unresearched chain (cost / Knowledge speed, each later item x1.036^steps) fits `el - VP_KILL_D / 1.5`
-  days; Atreides has no such dev. Live: `rsteer` rows (why pick/late/nospeed/have/tree, t% vs win%), 0 traps, chain researched after `pick`.
+  days; Atreides has no such dev. Live: `rsteer` rows (why pick/late/nospeed/have/tree, rt% vs win%), 0 traps, chain researched after `pick`.
 - [ ] Attribute damage to time on the base. `sfire` mb rows give hit time, target life tl/tm and armies inside 80 (ni);
   read target life lost per army-second in the same section. Direct raze targets the base. Check whether village defenders still intercept the approach.
 - [ ] Not built from the kill plan: a kill ETA from measured base damage, the switching rule's "kill close" test, and

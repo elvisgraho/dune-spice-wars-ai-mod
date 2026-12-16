@@ -751,7 +751,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                        f"d{e.get('d')} dmax{e.get('dmax')} n{e.get('n')}")
 
     if rides:
-        out.append('\n## Worm rides (rules/ride.py; docs/WORMRIDE-PLAN.md): plan = worm / walk chosen at addOrder (why: ride, '
+        out.append('\n## Worm rides (rules/ride.py): plan = worm / walk chosen at addOrder (why: ride, '
                    'near < RIDE_MIN, stock = no free thumper, spare = short trip with the last free one, chase / grp = group fight not a contest; van = vanilla would '
                    'have ridden), ride = granted, req = refused (why = EReason, w = s waiting), stall = Worm steps turned to '
                    'Walk (n armies; why land = touched down off the landing point: walks the rest, off = not on it after 15 s, short = ride < 100 walked), tstk = thumper stock / claims')
@@ -776,7 +776,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                        f"stock{num(e.get('stock'), 1)} cl{e.get('cl', '')} w{e.get('w', '')} van{e.get('van', '')}")
 
     if opsev:
-        out.append('\n## Operations (rules/ops.py, opsbrain/; docs/OPERATIONS-PLAN.md): cast = ours (why: trigger), '
+        out.append('\n## Operations (rules/ops.py, opsbrain/): cast = ours (why: trigger), '
                    'van = vanilla launch that went through (Cell Search, Assassination, ...), veto = vanilla wanted to '
                    'launch a military op (blocked), fail = our cast refused, cell = held op dropped for a Cell Search slot, '
                    'gate = siege order op lists emptied, hold = held / started ops + Intel / agents (last per faction)')

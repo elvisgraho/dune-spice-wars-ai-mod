@@ -428,7 +428,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # stops the drain, so `short` (Army.isLosingSupply) clears and no recall / supply penalty pulls it out
     fb.label('efight')
     fb.op('JTrue', cond=b.call('ent.Unit.isMoving', a), offset='ea')  # a chase leaves the zone: wasted there
-    # our side holds: the battle forecast at the army (the shared measure, ARCHITECTURE-PLAN step 1; was aimod_own vs
+    # our side holds: the battle forecast at the army (the shared measure, rules/forecast.py; was aimod_own vs
     # aimod_threat within LOCAL) over SD_FC_T >= SD_WIN
     sfa = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sfa, value=True)

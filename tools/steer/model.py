@@ -1,4 +1,4 @@
-"""Data shapes of the steering sidecar (docs/strategy/LLM-STEERING.md sections 2-4), named before any logic.
+"""Data shapes of the steering sidecar, named before any logic.
 
 Everything that crosses a module boundary is one of these. Times are game seconds (the `g` of a log row = State.time,
 the clock goal updates use). All numbers in `Limits` are the doc's proposals ([H]: no match has tested them).

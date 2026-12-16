@@ -1,4 +1,4 @@
-r"""Stress goalfeed.publish with N processes, one faction each (docs/strategy/MIXED-PLAY.md section 3). A tool, not a test.
+r"""Stress goalfeed.publish with N processes, one faction each. A tool, not a test.
 
   .venv\Scripts\python.exe tools\steer\stress_publish.py [--procs 4] [--times 25] [--work DIR]
 

@@ -1,4 +1,4 @@
-"""Task board (docs/ARCHITECTURE-PLAN.md step 2 stage 3b): one place ranks a faction's open tasks before a launch.
+"""Task board (AI-POLICY Task claims): one place ranks a faction's open tasks before a launch.
 
 aimod_board(fac, k, tgt, fc, T, armies, ask) -> bool. Every launching rule calls it with the candidate it evaluated
 (k kind: contest / guard / chase / raid / siege / defense / rally; tgt the valued entity and the task's anchor; fc

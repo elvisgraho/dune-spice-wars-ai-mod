@@ -1,4 +1,4 @@
-"""Providers behind one interface (LLM-STEERING.md section 6, "A second provider must exist from day one").
+"""Providers behind one interface.
 
     provider.decide(digest, events) -> Edit
 

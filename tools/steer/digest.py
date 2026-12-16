@@ -1,4 +1,4 @@
-"""The per-faction digest (LLM-STEERING.md section 2): a compact JSON object built from the rows that faction's own rules
+"""The per-faction digest: a compact JSON object built from the rows that faction's own rules
 logged, plus the public `bthreat` numbers. Nothing about another faction's armies or positions reaches it.
 
 Rows read (aireport.parse_lines dicts): snap, strat, bcamp (act state), bthreat, dmode, order, phase, end, stop, ascore,

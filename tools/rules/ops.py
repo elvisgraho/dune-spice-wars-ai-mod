@@ -1,4 +1,4 @@
-"""Operations takeover, vanilla side (docs/OPERATIONS-IMPL.md Stage 2): vanilla launches no military operation.
+"""Operations takeover, vanilla side: vanilla launches no military operation.
 
 - `ops-block`: checkOperations' tryLaunchOperation call -> wrapper: a held op outside OPS_VANILLA (Cell Search,
   Infiltration Cells, Assassination, Marauders Raid, CB_*: spying / politics, vanilla's) is never launched by

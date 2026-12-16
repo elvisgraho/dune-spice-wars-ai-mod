@@ -260,7 +260,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=no_arr)
     st = b.cast(fb.dyn(s), 'ent.Structure')
-    # their side: the battle forecast's (rules/forecast.py, docs/ARCHITECTURE-PLAN.md) at the target within
+    # their side: the battle forecast's (rules/forecast.py) at the target within
     # JOIN_FC_T (walk, militia fight, capture): armies that can be there (the owner's as we know them), turrets,
     # militia; the power we want there: JOIN_TO x that / terrain
     fcq, fco_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -599,7 +599,7 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('JAlways', offset='u')
     fb.label('udone')
     fb.op('JSLte', a=near, b=zi, offset='o')
-    # the battle forecast (rules/forecast.py, docs/ARCHITECTURE-PLAN.md) with them over SENGAGE_FC_T: ours = they +
+    # the battle forecast (rules/forecast.py) with them over SENGAGE_FC_T: ours = they +
     # our cover (attack), x terrain; theirs = what can be there, cover, militia; + neutral raiders at it (the forecast
     # counts only raiders aimed at us; these fight whoever contests the village)
     fcv = fb.reg(cx.t('f64'))

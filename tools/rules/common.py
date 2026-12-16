@@ -571,7 +571,7 @@ def field_name_t(cx, obj_type, index):
 def _fc_theirs(fb, b, cx, helpers, fac, place, dst, T=FC_REACT_T, contest=False, partner_credit=True):
     """dst = the battle forecast's their side at entity `place` over T (rules/forecast.py: hostile armies that can be
     there, at least the owner's armies as we know them for another faction's structure, enemy turret cover, the
-    militia of a structure not ours): the one sizing measure for hunt / raid / strat (ARCHITECTURE-PLAN step 1; was
+    militia of a structure not ours): the one sizing measure for hunt / raid / strat (rules/forecast.py; was
     aimod_react within LOCAL + each rule's cover / militia sum). Our side isn't computed (an empty unit list). 0 when
     the forecast failed. Neutral raiders aren't in it: callers that face them add aimod_neutral. contest=True: the
     place is a village we contest against its besieger: its militia / owner aren't counted (aimod_forecast_c).

@@ -1,4 +1,4 @@
-"""Operations takeover builders (docs/OPERATIONS-PLAN.md).
+"""Operations takeover builders.
 
 buying filters purchases using loadouts; casting runs ordered triggers using
 slots; agents steers infiltration assignments. ops.py and sdrop.py import the

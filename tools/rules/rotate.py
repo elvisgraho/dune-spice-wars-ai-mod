@@ -1,4 +1,4 @@
-"""Base-kill rotation, first experiment (docs/strategy/BASE-KILL-BRAINSTORM.md Plan C): does a wave army
+"""Base-kill rotation, first experiment: does a wave army
 that leaves the base's gun on a life bar get out alive?
 
 Hook: the fight retreat wrapper (heal/retreat.py build_retreat) runs from vanilla's unitMicroManagement for every fight
