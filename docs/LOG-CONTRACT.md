@@ -34,8 +34,11 @@ Code: `tools/logschema.py`; test: `tools/test_log_schema.py`.
 4. Each declared field has a tag: `str`, `int`, `num`, `bool`, `ent` (the entity describer's object), `list` or
    `any`. The tag comes from the HL register type, so `any` marks a dynamic value, such as an id, a reason code or an
    order type. An enum is `str`: it prints as its constructor's name. `logschema.KEY_TAGS` types a key whose value
-   is always the same kind even through a dynamic register: `f`, the faction's kind, is `str`. `null` fits every tag. `aireport` reads every number as a float, so `int` accepts integral floats. The
-   game logs f64 values as ints.
+   is always the same kind even through a dynamic register: `f`, the faction's kind, is `str`. A value read with
+   `FB.get` (a `Reflect.field` path, so a Dyn register) takes the type its path declares when every class on the path
+   declares the field and the type is a number, a bool, an enum or a String (`logschema.reg_tag`; an f64 there is
+   `num`). An entity read that way stays `any`. `null` fits every tag. `aireport` reads every number as a float, so
+   `int` accepts integral floats. The game logs f64 values as ints.
 5. `inject.apply` returns the schema in the build report. `mod.py` stores it with each installed boot in the state
    file. `mod.cmd log` archives it in the log's `.meta.json` (`installed_boots`). `logarchive.log_schema` returns it
    only when the archive is verified, the installed build matched the tools (the source map's rule) and both boots

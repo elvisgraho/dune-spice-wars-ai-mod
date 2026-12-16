@@ -518,7 +518,7 @@ def _log_ev(fb, b, cx, helpers, event, fields):
     '%', entities through the entity describer, strings as given. The row is declared in the log contract
     (logschema, docs/LOG-CONTRACT.md); a field's tag comes from its register unless given."""
     logschema.declare(event, [(f[0].rstrip('%'), f[2] if len(f) > 2 else 'str' if isinstance(f[1], str)
-                               else 'int' if f[0].endswith('%') else logschema.tag(cx, fb.regs[f[1]], f64='int'))
+                               else 'int' if f[0].endswith('%') else logschema.reg_tag(fb, f[1], f64='int'))
                               for f in fields], True, logschema.caller())
     fields = [f[:2] for f in fields]
     d = fb.reg(cx.t('dynobj'))

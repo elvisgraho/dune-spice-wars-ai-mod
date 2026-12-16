@@ -123,6 +123,7 @@ class FB:
         self.fun_type = fun_type
         self.ops, self.fix, self.labels, self.srcs = [], [], {}, []
         self._nargs = len(arg_types)
+        self.dyn_static = {}  # Dyn register from get() -> the static type its path declares (log contract tags)
 
     def reg(self, t):
         self.regs.append(t)
@@ -180,8 +181,10 @@ class FB:
     def get(self, obj, *path):
         """Null-safe field path -> Dyn register (null if any link is null or the field is missing).
         Uses Reflect.field (returns null for unknown fields); DynGet would throw 'Invalid field access'."""
+        st = self.regs[obj]
         cur = self.dyn(obj)
         for i, name in enumerate(path):
+            st = self._field_type(st, name)
             nxt = self.reg(self.cx.t('dyn'))
             end = f'_g{len(self.ops)}_{i}'
             self.op('Null', dst=nxt)
@@ -189,7 +192,22 @@ class FB:
             self.op('Call2', dst=nxt, fun=self.cx.fn('$Reflect.field').findex.value, arg0=cur, arg1=self.string(name))
             self.label(end)
             cur = nxt
+        if path and st is not None:
+            self.dyn_static[cur] = st
         return cur
+
+    def _field_type(self, t, name):
+        """Static type of field `name` of class or virtual type t (inherited fields included), else None."""
+        if t is None:
+            return None
+        ty = self.code.types[t]
+        if ty.kind.value == 11:
+            fields = ty.definition.resolve_fields(self.code)
+        elif ty.kind.value == 15:
+            fields = ty.definition.fields
+        else:
+            return None
+        return next((f.type.value for f in fields if f.name.resolve(self.code) == name), None)
 
     # set by behave.install for the rule builds only (cleared after: the next boot file has other function ids):
     # hook(fb, exc, src) emits the handler's log; None = silent handler
@@ -483,7 +501,7 @@ def put(fb, d, key, reg, tag=None):
     """d.key = reg. On the row a wrapper is building (fb.log_row), the field is recorded for its log contract."""
     row = getattr(fb, 'log_row', None)
     if row is not None and row[0] == d:
-        t = tag or logschema.tag(fb.cx, fb.regs[reg], f64='num')
+        t = tag or logschema.reg_tag(fb, reg, f64='num')
         row[1][key] = t if row[1].get(key, t) == t else 'any'  # set on two paths with two types
     fb.op('DynSet', obj=d, field=fb.cx.s(key), src=reg)
 

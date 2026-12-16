@@ -59,6 +59,18 @@ class LogSchemaTests(unittest.TestCase):
         tags = {v['fields']['f'] for vs in self.schema.values() for v in vs if 'f' in v['fields']}
         self.assertEqual(tags, {'str'})
 
+    def test_a_field_read_by_path_takes_its_declared_type(self):
+        # FB.get reads through Reflect.field, so its register is Dyn: 103 hook fields were `any` until it kept the
+        # path's static type (an i32 phase, an enum type, an f64 cost); an entity read that way stays `any`
+        from inject import FB
+        cx = next(f['cx'] for f in Probe.shared().frames.values() if 'cx' in f)
+        fb = FB(cx, [cx.t('logic.ai.AIOrder')], cx.t('void'))
+        got = {name: logschema.reg_tag(fb, fb.get(0, name), f64='int')
+               for name in ('phase', 'type', 'estimatedSupplyCost', 'units', 'noSuchField')}
+        self.assertEqual(got, {'phase': 'int', 'type': 'str', 'estimatedSupplyCost': 'num', 'units': 'any',
+                               'noSuchField': 'any'})
+        self.assertEqual(logschema.reg_tag(fb, fb.get(0, 'targetFaction', 'kind'), f64='int'), 'str')
+
     def test_every_declared_row_reads_back_valid(self):
         for kind, variants in self.schema.items():
             for v in variants:

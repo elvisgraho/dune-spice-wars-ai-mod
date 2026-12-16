@@ -33,6 +33,17 @@ def tag(cx, t, f64):
     return 'str' if t == cx.t('String') else 'any'
 
 
+def reg_tag(fb, reg, f64):
+    """The tag of logged register reg of fb. A Dyn from FB.get takes the static type its path declares when that is
+    a number, a bool, an enum or a String: the field's raw value is boxed, so an f64 logs as a number ('num'). An
+    entity read that way stays 'any' (only an entity-typed register goes through the entity describer)."""
+    t = tag(fb.cx, fb.regs[reg], f64)
+    st = fb.dyn_static.get(reg) if t == 'any' else None
+    if st is not None and tag(fb.cx, st, 'num') in ('int', 'num', 'bool', 'str'):
+        return tag(fb.cx, st, 'num')
+    return t
+
+
 def caller():
     """'module.py:line' of the code that asked for the row (frames in the log helpers themselves are skipped)."""
     f = sys._getframe(1)

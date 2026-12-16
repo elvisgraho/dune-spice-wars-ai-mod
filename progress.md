@@ -219,8 +219,9 @@ trigger a case before changing it; the historical pass criteria are in the archi
   worm count (`wn`). At 22:26 every row was a designed release (11 in a zone the worm can't target, 3 with the
   worm gone) and 1 of 21 commands went to an army that fled again. Smugglers 2430's 22:00 pattern (micro's Flee
   Move 4 s after each of 4 flees) did not recur. Read `wfree` in each `check-worm` match until it does.
-- [ ] Reduce the remaining `any` log tags (276 of 1810 fields; enums and `f` are `str` since a1b45ba) where the
-  register type allows.
+- [ ] Reduce the remaining `any` log tags: 202 of 1828 fields. `FB.get` paths take their declared type since
+  2026-12-16 (277 before; a 6-minute match read 38,349 rows with 0 invalid). Most left are counts and ratios the
+  rules build as Dyn (`n` 40, `r` 23, `zid` 16; casting.py 33, the hooks 62).
 - [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a
   command conflict points at an order phase's Move, add a per-caller `doAction` trace (`PER_CALLER`, like `stop`).
 - [ ] Refactor, remaining review steps (each needs one raze match, they change emitted layout): the three target
