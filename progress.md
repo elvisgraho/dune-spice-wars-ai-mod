@@ -143,7 +143,12 @@ before online play.
   again): the pin fired (g 790) and Harkonnen's footcap chose Lardah at g 790 / 825 / 1605 / 2110, but switched to
   Sablat in between and Lardah stayed neutral, so no Engage there. Not a clean run: the testbed was built while
   agents had uncommitted rule edits in the tree (strict log checked only 19125 of 67625 rows). Rerun on a clean tree;
-  then find why the footcap left Lardah (`footcap` p false vs Sablat's true).
+  then find why the footcap left Lardah. Diagnosed: no army ever got an order on Lardah. `footcap` `p` is the place
+  name and `step` the stepping-stone flag. Harkonnen's Authority starts at 500 (`snap` g 0) although lardah.json sets
+  1500, drains to 148-203 by g 1650-1905, and the pin then fails FF_AUTH 150 (g 1635-1745) and the Annex-cost gate
+  (Lardah ~195 vs 168-203, g 1750-1905), so the stepping stone Sablat wins. The mustered pack dissolved at g 859-878
+  (vanilla Resupply orders). g 855-1590 has no `footcap` row and the log can't say which gate fired. In progress:
+  the startResources fix and a `pinx` row naming the gate that rejects the pin.
 
 For separate steps and event inspection, run these from ai-mod instead.
 
