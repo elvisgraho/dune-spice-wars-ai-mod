@@ -241,6 +241,12 @@ evidence-linked issue.
   (g 820: M 1.42M, Mn 0.58M; Mn 0 at a go start), confirming M overstates the wave. Next: why Fremen's latched waves
   still send a third of their commands elsewhere (`--around` the latch g), then a match with BC_M_NEAR on.
   Not measurable yet: per-army hit time on the base, base life below 1%, units per army.
+  Redesign brainstorm (2026-12-16, not built): [BASE-KILL-BRAINSTORM](docs/strategy/BASE-KILL-BRAINSTORM.md). A
+  kill needs kit (Breaches + Defense Sabotage + Siege Incentives), mass (15-20 armies inside 80 together) and a
+  window (defender's army away); the go gates on none of them. Plans: A kit strike, B anvil, C forward camp; five
+  user decisions listed at its end. Measured in `20261216-102437`: Defense Sabotage (`MGearSabotage`) was held in
+  127 `ophold` rows and never cast, because its cast sits behind an order phase (casting.py, `ph` >= ENGAGE) and
+  the direct raze has no order; Supply Drop was held 167 times, never cast at the base.
 - [ ] Fight retreat pulls raze wave armies off the base (not starvation; checked 2026-12-16 over the four raze
   archives, scans `C:\ct\w\diag\`): 74 Resupply leaves of 56 in-go armies, 61 right after our own `retreat` row
   (`adj` 0-55 against 16k-740k enemy power), 79% of those with a known supply at 0.5 or more (3 below 0.15), 40 of
