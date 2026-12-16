@@ -332,7 +332,7 @@ def tool_hash():
     return h.hexdigest()[:16]
 
 
-def build_boots(todo, patch_ids, wormtest=None):
+def build_boots(todo, patch_ids, wormtest=None, campaign_target=None):
     import boot  # needs crashlink (.venv)
     if len(todo) > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -343,13 +343,14 @@ def build_boots(todo, patch_ids, wormtest=None):
             print('Worker pool unavailable (access denied). Building boots sequentially.')
         else:
             with pool:
-                futs = {name: pool.submit(boot.apply, BACKUP / name, patch_ids, wormtest) for name in todo}
+                futs = {name: pool.submit(boot.apply, BACKUP / name, patch_ids, wormtest, campaign_target) for name in todo}
                 return {name: f.result() for name, f in futs.items()}
-    return {name: boot.apply(BACKUP / name, patch_ids, wormtest) for name in todo}
+    return {name: boot.apply(BACKUP / name, patch_ids, wormtest, campaign_target) for name in todo}
 
 
-def patch_boots(state, patch_ids, wormtest=None):
-    """wormtest: the scenario's `wormTest` (rules/wormtest.py); a different value than the installed boots' re-patches."""
+def patch_boots(state, patch_ids, wormtest=None, campaign_target=None):
+    """wormtest / campaign_target: the scenario's `wormTest` (rules/wormtest.py) / `campaignTarget`
+    (rules/bkcamp/muster.py); a different value than the installed boots' re-patches."""
     BACKUP.mkdir(exist_ok=True)
     recs = state.setdefault('boot', {})
     todo = []
@@ -358,6 +359,7 @@ def patch_boots(state, patch_ids, wormtest=None):
         current = sha256(path)
         ours = name in recs and current == recs[name]['patched']
         if (ours and recs[name]['patches'] == patch_ids and recs[name].get('wormTest') == wormtest
+                and recs[name].get('campaignTarget') == campaign_target
                 and recs[name].get('tool') == tool_hash()):
             print(f'{name}: already patched')
             continue
@@ -370,13 +372,14 @@ def patch_boots(state, patch_ids, wormtest=None):
             raise SystemExit(f'ERROR: {name} is not the baseline original; restore it (Steam > Verify files) first')
         todo.append(name)
     # Finish every requested build before replacing either installed boot.
-    results = build_boots(todo, patch_ids, wormtest)
+    results = build_boots(todo, patch_ids, wormtest, campaign_target)
     for name in todo:
         out, report = results[name]
         path = GAME / name
         path.write_bytes(out)
         schema = report.get('ai-log', {}).pop('log_schema', None)  # docs/LOG-CONTRACT.md: archived with each log
         recs[name] = {'patches': patch_ids, 'patched': sha256(path), 'tool': tool_hash(), 'wormTest': wormtest,
+                      'campaignTarget': campaign_target,
                       'log_schema': schema}
         print(f'{name}: patched {report}')
 
@@ -439,7 +442,7 @@ def cmd_testbed(args):
         state['scenario'] = args.scenario
         sc = load_scenario(args.scenario)
         built = build(testbed=True, state=state)
-        patch_boots(state, TESTBED_BOOT_PATCHES, sc.get('wormTest'))
+        patch_boots(state, TESTBED_BOOT_PATCHES, sc.get('wormTest'), sc.get('campaignTarget'))
         save_state(state)
         set_prefs(state, sc)
         save_state(state)

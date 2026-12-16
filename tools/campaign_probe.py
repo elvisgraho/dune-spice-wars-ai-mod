@@ -65,14 +65,15 @@ class Probe:
                         'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold'})
 
-    def __init__(self, wormtest=None, wanted=WANTED, build=contextlib.nullcontext):
+    def __init__(self, wormtest=None, wanted=WANTED, build=contextlib.nullcontext, campaign_target=None):
         """wormtest: a scenario `wormTest` config, so the build also emits rules/wormtest.py. wanted: the builders
-        whose locals `frames` keeps. build: a context manager factory the rule build runs in (a patched switch)."""
+        whose locals `frames` keeps. build: a context manager factory the rule build runs in (a patched switch).
+        campaign_target: a scenario `campaignTarget`, so muster.py emits its village pin."""
         self.frames = {}
         self.code = boot.load(Path(__file__).resolve().parents[1] / 'backup' /
                               os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat'))
         with _capture(wanted, self.frames), build():
-            boot._ai_log(self.code, wormtest)
+            boot._ai_log(self.code, wormtest, campaign_target)
         self.built = dict(FB.BUILT)  # findex -> emitter source and labels as of this build (a later build rewrites it)
         self.log_schema, self.log_declared = logschema.snapshot(), list(logschema.DECLARED)  # this build's log contract
         self.names = {f.findex.value: boot._name(self.code, f) for f in self.code.functions}

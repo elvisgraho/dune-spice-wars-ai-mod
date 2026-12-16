@@ -137,8 +137,9 @@ before online play.
   2026-12-15 run was inconclusive: the campaign took Lardah without a vanilla siege order). Exit 0 confirms coverage
   only. The 2026-12-16 run was inconclusive too, for another reason: the Harkonnen campaign chose Arrakeen (Atreides
   base, phases 3 -> 1 -> 2), never Lardah, and logged 0 `wesc` (archive `20261216-045720`; 0 traps, 59,136 rows,
-  0 invalid). Before another run, make the `lardah` scenario pin the Harkonnen campaign target to Lardah, or the
-  check can't fire.
+  0 invalid). The `lardah` scenario now pins Harkonnen's foothold capture to Lardah (`campaignTarget`, `muster.py`;
+  [TESTBED](docs/TESTBED.md)). Read the log for `bcamp` `act: pin`, then `footcap` at Lardah, then `wesc`; no `pin`
+  row means Lardah was missing or ineligible for Harkonnen.
 
 For separate steps and event inspection, run these from ai-mod instead.
 
@@ -188,8 +189,8 @@ evidence-linked issue.
 
 - [ ] Lardah follow-up requires a live match with the new boots. Check capture completion, rejected moves,
   order overlaps and recovery after a synchronized step. [Evidence and seed](validation/lardah-capture.json).
-  Blocked: the 2026-12-16 run never reached Lardah (see `check-lardah` above). The scenario sets only resources and
-  armies, and the goal transport steers Annex picks, not the campaign, so a campaign target pin is needed first.
+  The 2026-12-16 run never reached Lardah (see `check-lardah` above); the `campaignTarget` pin was added the same
+  day (`tools/test_campaign_pin.py`, 15 tests on both boots, bcheck 0 issues). A live `check-lardah` run is next.
 - [ ] O-waz: the director canceled Harkonnen's liberation at 48:20 after counting about 230k nearby renegade
   raiders that were not targeting Harkonnen (179k reach vs 324k opposition). Check whether neutral-raid threat is
   too conservative before changing shared queries; the follow-up archive is in the capture-ownership record.

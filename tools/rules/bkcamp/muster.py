@@ -19,9 +19,60 @@ BC_FF_K = 1.5
 BC_FF_MIL = 150000
 
 
+def parse_campaign_target(raw):
+    """Scenario `campaignTarget` -> {faction kind: village placeName}. Raises ValueError."""
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(f'campaignTarget must be {{"<Faction>": "<village>"}}, got {raw!r}')
+    for faction, village in raw.items():
+        if not all(isinstance(x, str) and x for x in (faction, village)):
+            raise ValueError(f'campaignTarget entries must be non-empty strings, got {faction!r}: {village!r}')
+    return dict(raw)
+
+
+def _emit_pin_name(fb, b, cx, fac, pinned):
+    """String register: this faction's pinned village name (`campaignTarget`), null when it has none."""
+    fb.label('ffpn_s')
+    pn = fb.reg(cx.t('String'))
+    fb.op('Null', dst=pn)
+    fkd = b.field(fac, 'kind')
+    for i, (faction, village) in enumerate(pinned.items()):
+        fb.op('JNull', reg=fkd, offset=f'ffpn{i}')
+        fb.op('JNotEq', a=b.call('String.__compare', fkd, fb.dyn(fb.string(faction))), b=b.const('i32', 0),
+              offset=f'ffpn{i}')
+        fb.op('Mov', dst=pn, src=fb.string(village))
+        fb.label(f'ffpn{i}')
+    return pn
+
+
+def _emit_pin_alive(fb, b, cx, st, fac, pn, alive):
+    """`alive` (bool register) = the pinned village exists and isn't ours yet. It decides whether the pin overrides the
+    foothold gates; the candidate scan below still holds the village to the usual eligibility checks."""
+    fb.label('ffpa_s')
+    fb.op('Bool', dst=alive, value=False)
+    fb.op('JNull', reg=pn, offset='ffpa_d')
+    pvl = b.field(st, 'villages')
+    fb.op('JNull', reg=pvl, offset='ffpa_d')
+    pk = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pk, src=b.const('i32', 0))
+    pe = fb.reg(cx.t('ent.Entity'))
+    b.loop_head('ffpa_l')
+    fb.op('JSGte', a=pk, b=b.field(pvl, 'length'), offset='ffpa_d')
+    ps = b.cast(b.call('hl.types.ArrayObj.getDyn', pvl, pk), 'ent.Structure')
+    fb.op('Incr', dst=pk)
+    fb.op('JNull', reg=ps, offset='ffpa_l')
+    pnm = b.field(ps, 'placeName')
+    fb.op('JNull', reg=pnm, offset='ffpa_l')
+    fb.op('JNotEq', a=b.call('String.__compare', pnm, fb.dyn(pn)), b=b.const('i32', 0), offset='ffpa_l')
+    fb.op('Mov', dst=pe, src=ps)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', pe), b=fac, offset='ffpa_d')
+    fb.op('Bool', dst=alive, value=True)
+    fb.label('ffpa_d')
+
+
 def _emit_muster(c):
     """Muster / regroup / attrition: partner foothold backing, our own foothold / stepping-stone capture (as one
-    pack), the staging walk."""
+    pack), the staging walk. A scenario `campaignTarget` {faction: village} pins that faction's capture to the village
+    (see the foothold capture below); without it nothing here is emitted."""
     (_ours_claimed, _route_move, add, at, att, b, bcmc, be, ctrl, cx, fac, fb, ffcap, ffneed, ffsp, free, helpers,
      j, ld, mlen, my, n, ok, orders, ph, pw, st, stg, t, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
         'mlen my n ok orders ph pw st stg t zero')
@@ -98,8 +149,21 @@ def _emit_muster(c):
     # vanilla rallies there). Log `bcamp` act footcap (tgt, P, H) / footann (r)
     ffv = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=ffv)
+    pinned = parse_campaign_target(helpers['campaign_target']) if helpers.get('campaign_target') is not None else None
+    ffpk = ffpin = ffpa = pn = None
+    if pinned:
+        # Scenario pin (testbed lever): this faction's capture goes to the named village while it exists, isn't ours
+        # and passes the eligibility checks below. The pin skips only the distance gates and, when the village exists,
+        # the partner-foothold / staging-near-base exits; the village missing or ineligible leaves the normal choice.
+        ffpk, ffpin, ffpa = (fb.reg(cx.t('bool')) for _ in range(3))  # chosen is the pin / this candidate is / exists
+        fb.op('Bool', dst=ffpk, value=False)
+        fb.op('Bool', dst=ffpin, value=False)
+        pn = _emit_pin_name(fb, b, cx, fac, pinned)
+        _emit_pin_alive(fb, b, cx, st, fac, pn, ffpa)
     ffse = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ffse, src=stg)  # null without a staging structure (its reads are behind the same test)
+    if pinned:
+        fb.op('JTrue', cond=ffpa, offset='ff_srch')
     fb.op('JNotNull', reg=fsv, offset='ff_d')
     fb.op('JNull', reg=stg, offset='ff_srch')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffse, be), b=b.const('f64', BC_FOOT_NEAR), offset='ff_d')
@@ -134,6 +198,17 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffs, offset='ffl')
     fb.op('Mov', dst=ffc, src=ffs)
     fb.op('Mov', dst=ffdb, src=b.call('ent.Entity.getDistTo', ffc, be))
+    if pinned:
+        fb.label('ffl_pin')
+        fb.op('Bool', dst=ffpin, value=False)
+        fb.op('JFalse', cond=ffpa, offset='ffl_np')
+        ffnm = b.field(ffs, 'placeName')
+        fb.op('JNull', reg=ffnm, offset='ffl_np')
+        fb.op('JNotEq', a=b.call('String.__compare', ffnm, fb.dyn(pn)), b=b.const('i32', 0), offset='ffl_np')
+        fb.op('Bool', dst=ffpin, value=True)
+        fb.op('Bool', dst=ffst, value=False)
+        fb.op('JAlways', offset='ffl_k')
+        fb.label('ffl_np')
     fb.op('JSLt', a=ffdb, b=b.const('f64', FF_MIN), offset='ffl')
     fb.op('Bool', dst=ffst, value=False)
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
@@ -190,6 +265,13 @@ def _emit_muster(c):
     fb.label('ffl_st')
     fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_STEP_KEY))
     fb.label('ffl_pick')
+    if pinned:
+        fb.op('JFalse', cond=ffpin, offset='ffl_npk')
+        fb.op('Mov', dst=ffv, src=ffc)
+        fb.op('Mov', dst=ffbs, src=ffst)
+        fb.op('Bool', dst=ffpk, value=True)
+        fb.op('JAlways', offset='ffl_d')
+        fb.label('ffl_npk')
     # Prefer the running capture only after it passes every eligibility check.
     fb.op('JFalse', cond=ocap, offset='ffl_score')
     fb.op('JEq', a=ffc, b=oce, offset='ffl_keep')
@@ -263,6 +345,11 @@ def _emit_muster(c):
     fb.label('ff_ann')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac), fb.dyn(ffv))  # held through a go
     fb.label('ff_log')
+    if pinned:
+        fb.op('JFalse', cond=ffpk, offset='ff_pl')
+        _throttle(fb, b, cx, 'bcffp', fac, 1 << 30, 'ff_pl')  # once per faction and match
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'pin'), ('tgt', ffv)])
+        fb.label('ff_pl')
     _throttle(fb, b, cx, 'bcffl', fac, 30, 'ff_d')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footcap'), ('tgt', ffv), ('P', ffp),
                                           ('H', ffh), ('step', ffbs)])

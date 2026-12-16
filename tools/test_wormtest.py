@@ -254,7 +254,7 @@ class WormTestGateTests(unittest.TestCase):
                 (game / name).write_bytes(b'vanilla ' + name.encode())
             vanilla = {name: hashlib.sha256((game / name).read_bytes()).hexdigest() for name in mod.BOOTS}
 
-            def build(todo, patch_ids, wormtest):
+            def build(todo, patch_ids, wormtest, campaign_target=None):
                 return {name: (repr((name, wormtest)).encode(), {}) for name in todo}
 
             with patch.object(mod, 'GAME', game), patch.object(mod, 'BACKUP', backup), \

@@ -58,8 +58,9 @@ FLIPS = {
 }
 
 
-def _ai_log(code, wormtest=None):
-    """wormtest: the active scenario's `wormTest` (rules/wormtest.py); None emits no worm-test rule."""
+def _ai_log(code, wormtest=None, campaign_target=None):
+    """wormtest: the active scenario's `wormTest` (rules/wormtest.py); None emits no worm-test rule.
+    campaign_target: its `campaignTarget` (rules/bkcamp/muster.py); None leaves the campaign's village choice as is."""
     import json
     from pathlib import Path
     import inject
@@ -68,20 +69,21 @@ def _ai_log(code, wormtest=None):
     if not isinstance(micro_repeats, bool):
         raise ValueError('ailog.json micro_repeats must be true or false')
     return inject.apply(code, cfg.get('trace', []), cfg.get('trace_per_caller', []), micro_repeats=micro_repeats,
-                        wormtest=wormtest)
+                        wormtest=wormtest, campaign_target=campaign_target)
 
 
-# Structural patches: id -> fn(code, wormtest) -> report dict (must raise if anything isn't found)
+# Structural patches: id -> fn(code, wormtest, campaign_target) -> report dict (must raise if anything isn't found)
 STRUCTURAL = {
     'ai-log': _ai_log,
 }
 
 
-def apply(raw_path, patch_ids, wormtest=None):
+def apply(raw_path, patch_ids, wormtest=None, campaign_target=None):
     """Return (patched bytes, report). Raises unless every patch finds its expected original state.
-    wormtest (a scenario's `wormTest`) adds the worm-test rule to `ai-log`."""
-    if wormtest is not None and 'ai-log' not in patch_ids:
-        raise ValueError('wormTest needs the ai-log patch')
+    wormtest (a scenario's `wormTest`) adds the worm-test rule to `ai-log`; campaign_target (its `campaignTarget`)
+    pins a faction's campaign village in it."""
+    if (wormtest is not None or campaign_target is not None) and 'ai-log' not in patch_ids:
+        raise ValueError('wormTest and campaignTarget need the ai-log patch')
     code = load(raw_path)
     n_funcs = len(code.functions)
     report = {}
@@ -94,7 +96,7 @@ def apply(raw_path, patch_ids, wormtest=None):
             slot.value = after
             report[pid] = 'flipped'
         else:
-            report[pid] = STRUCTURAL[pid](code, wormtest)
+            report[pid] = STRUCTURAL[pid](code, wormtest, campaign_target)
     out = code.serialise()
     check = Bytecode.from_bytes(out)  # must re-parse
     for pid in patch_ids:

@@ -859,9 +859,10 @@ def _short(name):
     return '.'.join(name.replace('logic.ai.', '').replace('$', '').split('.')[-2:])
 
 
-def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=None):
+def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=None, campaign_target=None):
     """Inject EVENTS plus generic traces (function names). Returns {event: redirected call sites}.
-    wormtest: a scenario's `wormTest` for rules/wormtest.py (None: that rule is not built)."""
+    wormtest: a scenario's `wormTest` for rules/wormtest.py (None: that rule is not built).
+    campaign_target: its `campaignTarget` for rules/bkcamp/muster.py (None: the campaign's village choice is unchanged)."""
     cx = Ctx(code)
     logschema.clear()
     helpers = {'log': build_log(cx), 'ent': build_ent(cx), 'str': build_str(cx), 'fac': build_fac(cx)}
@@ -905,6 +906,7 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
     import behave  # behaviour on top of it: safe-heal + hunt (event `hunt`)
     helpers['log_ids'] = set(new_ids)  # the ai-log wrappers: rules/orders.py heal-dead tells them from rule functions
     helpers['wormtest'] = wormtest
+    helpers['campaign_target'] = campaign_target
     try:
         rep, hunt = behave.install(cx, helpers, new_ids)
         report.update(rep)

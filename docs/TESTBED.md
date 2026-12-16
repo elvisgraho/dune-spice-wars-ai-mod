@@ -50,6 +50,7 @@ Top-level keys replace; later builds and `match` keep the selected variant until
 |---|---|
 | `altar` | Altar capture-ownership reproduction, based on `raze` with map seed 5705907. Use `mod match 14`; verify claims against minor-raid defense. Combat timing can differ |
 | `late` | Late-game leader containment; L boost after `lateMinutes` real minutes, normally 6 |
+| `lardah` | Lardah capture and worm recovery on map seed 5705907, with `campaignTarget` pinning Harkonnen's foothold capture to Lardah. Use `mod check-lardah` |
 | `raze` | Short campaign test; boost after 1 real minute, larger armies and forced wars against the boosted leader. Use `mod match 20` to cover multiple attack windows; not an economy/expansion test |
 | `wormtest` | Lardah's setup plus `wormTest`: sandworms spawned beside AI armies on purpose. Use `mod check-worm` (see below) |
 
@@ -60,6 +61,23 @@ Check `bthreat` to confirm the recipient. `charter DuneGovernor <faction>` can s
 After the boost, the macro and match script restore x4. If the L press misses, the script checks `bthreat` after
 90 seconds and retries, at most three presses, until a faction reaches 25k Hegemony.
 Both boot files are patched; which renderer the launcher selects remains unverified.
+
+### Campaign target pin (`campaignTarget`)
+
+A natural campaign picks its foothold village by distance rules, so a check that needs a fight at one named village
+can go a whole match without it (`check-lardah` 2026-12-16: Harkonnen chose Arrakeen). A scenario key
+`"campaignTarget": {"Harkonnen": "Lardah"}` pins that faction's foothold capture (rules/bkcamp/muster.py) to the
+village with that `placeName`. `lardah.json` sets it. The key reaches the boot build like `wormTest` (`patch_boots`
+records it, so switching scenarios re-patches). Without the key, both boots stay byte-identical to a build without it.
+
+- The pin holds while the village exists and is not the faction's own. It then skips the distance gates (FF_MIN,
+  the foothold / stepping-stone range) and the exits for a partner foothold or a staging structure near the base.
+- The other eligibility checks still apply: neutral or the leader's, not deep desert, not besieged or occupied by
+  another faction, affordable Annex, not claimed by another member, and the muster power versus the defenders. A
+  village that fails one of them, or is gone, leaves the normal choice for that pass.
+- The log row `bcamp` with `act: pin` (`f`, `tgt`) appears once per faction and match, when the capture picked the pin.
+  No row means the pin never applied (missing village or never eligible).
+- This is a testbed lever, not AI behavior. The base raze target (the leader's main base) is not pinned.
 
 ### Worm-test episodes (`wormTest`)
 
