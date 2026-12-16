@@ -16,13 +16,13 @@ Landsraad resolutions, revolts) and it must not panic over it).
   weakwater while net water < 25. Logs `wrank` (s, k, w wind, best, mb, wat net, sc vanilla, b bonus, new) once per
   village per 60 s.
 - `bres` / `bstall`: the checkAddUpgrade call in BuildingManager.checkBuildings (the picked pair) -> wrapper: per
-  village (Upgrades) the picked k and since when it has been refused (maps `bstk` / `bsts`; Success clears them).
+  village (Upgrades) the picked k and since when it has been refused (maps `bstk` / `bsts`; Success or a full
+  village ends this timed streak).
   Full village (VillageUpgradesLimitReached: the village's buildings incl. pending >= its district slot count, k not
   built yet; vanilla then demolishes the lowest-scored building if it scores below the pick, else nothing happens):
-  the same k refused twice at the same capacity state (`_village_sig`: buildings + slots; per-village StringMaps k -> state `bstg`, since `bstgt`) is banned there
-  (`econ-score` NaN, why `full`; StringMap k -> state `bstc`; per pair, since several pairs alternate at a village) until that state changes: a slot from development /
-  upgrade, a finished or demolished building. No timer: the pick moves on to the next feasible pair at once and the
-  pair returns the moment capacity changes (a refusal that started the replace path changes the state itself). Any
+  two refusals of k at unchanged capacity (`bstg`, buildings + slots) ban that pair (`econ-score` NaN, why `full`).
+  First refusals (`bstgt`) and bans (`bstc`) are per kind so alternating picks keep their own history. Observing
+  a capacity change retires both maps for the village, even if a freed slot later fills again. Any
   other refusal (resources, combat, ...): the same k refused for BSTALL_T s (BSTALL_RES_T while only resources are
   missing: saving is fine for a while) is banned there for BSTALL_BAN s (maps `bstb` until, `bstbk` k). Vanilla
   re-picked one pair every ~30 s for 30-60 min while nothing else went up there (Atreides' Listening Post at Al-mur
@@ -134,9 +134,8 @@ def _can_add(fb, b, cx, up, ks, extra=()):
     return ok
 
 
-def _village_sig(fb, b, cx, up, dst):
-    """dst (f64) = the village's capacity state: its buildings (built + pending) + 4096 x the sum of its district slot
-    counts (Upgrades.getAllDistrictSlotTypes). Any new slot, finished construction or removed building changes it."""
+def _village_sig(fb, b, cx, up):
+    """Building count (built + pending) + 4096 x the sum of district slot counts."""
     u = _uid('vs')
     ac = cx.fn('logic.Upgrades.allContainedUpgrades')
     rt = cx.code.types[ac.type.value].definition.args[1].value
@@ -159,7 +158,24 @@ def _village_sig(fb, b, cx, up, dst):
     fb.label(u + 'd')
     fb.op('Mul', dst=tot, a=tot, b=b.const('i32', 4096))
     fb.op('Add', dst=tot, a=tot, b=cnt)
-    fb.op('ToSFloat', dst=dst, src=tot)
+    return tot
+
+
+def _check_capacity(fb, b, cx, up, versions, previous, changed=None):
+    """Return current capacity. On change forget every pair and skip any ban the scorer already read."""
+    current = _village_sig(fb, b, cx, up)
+    done = _uid('capacity_done')
+    fb.op('JNull', reg=previous, offset=done)
+    old = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=old, src=previous)
+    fb.op('JEq', a=old, b=current, offset=done)
+    for name in ('bstgt', 'bstc'):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(up))
+    b.call('haxe.ds.ObjectMap.remove', versions, fb.dyn(up))
+    if changed is not None:
+        fb.op('JAlways', offset=changed)
+    fb.label(done)
+    return current
 
 
 def _wind(fb, b, cx, z, dst):
@@ -375,13 +391,17 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('noban')
     # a pair refused for a full village, while the village's capacity state is the one it was refused at
     fb.op('JNull', reg=up, offset='nocap')
-    cv = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstc', up), ks)
-    fb.op('JNull', reg=cv, offset='nocap')
-    csig, nsig = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=csig, src=cv)
-    _village_sig(fb, b, cx, up, nsig)
-    fb.op('JSLt', a=nsig, b=csig, offset='nocap')
-    fb.op('JSLt', a=csig, b=nsig, offset='nocap')
+    versions = _global_map(fb, b, cx, 'bstg')
+    previous = b.call('haxe.ds.ObjectMap.get', versions, fb.dyn(up))
+    fb.op('JNull', reg=previous, offset='nocap')
+    # Only count slots for a kind with history. Even a single refusal must expire when a slot opens.
+    banned = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstc', up), ks)
+    fb.op('JNotNull', reg=banned, offset='capacity')
+    first = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstgt', up), ks)
+    fb.op('JNull', reg=first, offset='nocap')
+    fb.label('capacity')
+    _check_capacity(fb, b, cx, up, versions, previous, changed='nocap')
+    fb.op('JNull', reg=banned, offset='nocap')
     fb.op('Mov', dst=why, src=fb.string('full'))
     fb.op('JAlways', offset='nan')
     fb.label('nocap')
@@ -582,6 +602,17 @@ def build_bres(cx, helpers, new_ids):
     fb.op('EnumIndex', dst=ri, value=r)
     mk, ms = _global_map(fb, b, cx, 'bstk'), _global_map(fb, b, cx, 'bsts')
     up = fb.dyn(0)
+    full = b.const('i32', rnames.index('VillageUpgradesLimitReached'))
+    versions = _global_map(fb, b, cx, 'bstg')
+    previous = b.call('haxe.ds.ObjectMap.get', versions, up)
+    # A different building can take the freed slot. Check before vanilla fills it and restores the old counts.
+    fb.op('JNotNull', reg=previous, offset='capacity')
+    fb.op('JNotEq', a=ri, b=full, offset='result')
+    fb.label('capacity')
+    sig = _check_capacity(fb, b, cx, 0, versions, previous)
+    fb.op('JNotEq', a=ri, b=full, offset='result')
+    b.call('haxe.ds.ObjectMap.set', versions, up, fb.dyn(sig))
+    fb.label('result')
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='fail')
     b.call('haxe.ds.ObjectMap.remove', mk, up)
     b.call('haxe.ds.ObjectMap.remove', ms, up)
@@ -598,30 +629,21 @@ def build_bres(cx, helpers, new_ids):
     _throttle(fb, b, cx, 'bres', se, 60, 'blog')
     _log_ev(fb, b, cx, helpers, 'bres', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf)])
     fb.label('blog')
-    fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='tstall')
-    # a full village: the same k refused twice at the same capacity state (buildings + slots) is banned there until
-    # that state changes (a slot opens, a building finishes or is removed). A refusal that started the replace path
-    # (vanilla demolishes a lower-scored building) changes the state itself, so it is not banned
-    sig, gsig = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    _village_sig(fb, b, cx, 0, sig)
-    sg, stm, sc = (_sub_map(fb, b, cx, n_, 0) for n_ in ('bstg', 'bstgt', 'bstc'))
-    gv = b.call('haxe.ds.StringMap.get', sg, 1)
-    fb.op('JNull', reg=gv, offset='cnew')
-    fb.op('SafeCast', dst=gsig, src=gv)
-    fb.op('JSLt', a=sig, b=gsig, offset='cnew')
-    fb.op('JSLt', a=gsig, b=sig, offset='cnew')
+    fb.op('JNotEq', a=ri, b=full, offset='tstall')
+    # Time blocked by capacity cannot count toward a resource or combat stall.
+    b.call('haxe.ds.ObjectMap.remove', mk, up)
+    b.call('haxe.ds.ObjectMap.remove', ms, up)
+    stm, sc = (_sub_map(fb, b, cx, n_, 0) for n_ in ('bstgt', 'bstc'))
     sv = b.call('haxe.ds.StringMap.get', stm, 1)
     fb.op('JNull', reg=sv, offset='cnew')
     since, el = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=since, src=sv)
     fb.op('Sub', dst=el, a=t, b=since)
-    b.call('haxe.ds.StringMap.set', sc, 1, fb.dyn(sig))
-    b.call('haxe.ds.StringMap.remove', sg, 1)
+    b.call('haxe.ds.StringMap.set', sc, 1, fb.dyn(t))
     b.call('haxe.ds.StringMap.remove', stm, 1)
     _log_ev(fb, b, cx, helpers, 'bstall', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf), ('for', el)])
     fb.op('JAlways', offset='end')
     fb.label('cnew')
-    b.call('haxe.ds.StringMap.set', sg, 1, fb.dyn(sig))
     b.call('haxe.ds.StringMap.set', stm, 1, fb.dyn(t))
     fb.op('JAlways', offset='end')
     fb.label('tstall')
