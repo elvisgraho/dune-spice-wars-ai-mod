@@ -124,6 +124,8 @@ losing supply and hostile zone. `raid:<kind>` identifies neutral raiders; `*` me
 Add traced functions in `testbed/ailog.json` and rebuild. Full logs and matching maps are archived in `work/logs/`
 because the game overwrites `game.log` on launch. Report an incident with its time, faction and observed problem.
 
+`bcamp` rows of the direct raze: `field` (the sticky field target, every 30 s) and `fdrop` (why it was let go) carry `ratio` (x100 in the log: the base owner's visible power near the base over ours; 30 = the BC_FIELD_K bar) so a log shows why a field army was taken. `latch` (tgt the base, d, army) is logged once per go when a wave army first stands within BC_LATCH_R 110 of the base: from that row on the wave's objective is the base. A `field` row after it is only the sticky target's bookkeeping; the commands name the base.
+
 Filtering `log --raw` rows by game time: match the field as `, g : ` (hunt start rows also carry `ng : `, and a split on `g : ` takes that one and silently drops the rows).
 
 ### Data contracts and exports

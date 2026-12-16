@@ -4,6 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.bkcamp.phase import BC_KEEP
 
 BC_COH_FAR = 1450    # one column: a walker farther than this from the base is no anchor (a straggler far behind)
 BC_RAZE_SHARE = 0.4  # a Raze needs this share of the member's campaign power ready
@@ -21,6 +22,9 @@ BC_FIELD_K_KEEP = 0.2  # ... a sticky one is kept down to this x ours (hysteresi
 BC_FIELD_T = 4       # ... its ArmyFight re-sent at most this often per army
 BC_FIELD_FOG_T = 20  # ... a sticky one out of sight is kept this many s after we last saw it (raze 2026-12-16: 10 of 17
                      # drops were fog flicker of an army still in range; Fremen went 41867 -> 40757 -> 41867 in 70 s)
+BC_LATCH_R = 110     # base-first latch: a wave army this close to B makes B the objective for the rest of the go (raze
+                     # 2026-12-16: the objective was the base in 2.5% of the passes, waves sat 60-80 out besieging villages)
+BC_FIELD_RATIO_MAX = 1000  # the logged field-pick ratio is capped (ours near B may be 0)
 BC_COH_WAIT = 60     # ... on our own land only, at most this many s
 BC_COH = 150         # direct raze: an army this much nearer the base than its member's rearmost walker waits for it
 BC_DR_PACK_K = 0.75  # ... the armies at the strike point leave once they hold this share of all its walkers' power
@@ -176,13 +180,48 @@ def _emit_raze(c):
     # the field army first (user 2026-10-25, match 67: Fremen's wave split at Arrakeen, some sieging, some fighting an
     # A_Soldier, some pulled home; "it could have focused Atreides' units first"): the strongest visible armed at-war
     # army within BC_FIELD_R of B (sticky in map `bcfa` faction -> it while alive, visible and in range) is the target
-    # of every wave army inside BC_DR_AT; the base after it. Log `bcamp` act field (tgt, pw)
+    # of every wave army inside BC_DR_AT; the base after it. Log `bcamp` act field (tgt, pw, ratio%: the owner's power over
+    # ours, the number BC_FIELD_K bars; fdrop rows carry it too)
     fte = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=fte)
     ftbar = fb.reg(cx.t('f64'))  # the threat bar: BC_FIELD_K to take a new one, BC_FIELD_K_KEEP to keep the sticky one
     fb.op('Mov', dst=ftbar, src=_ratio(fb, b, BC_FIELD_K))
     ftq, ftb = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     bcft = _global_map(fb, b, cx, bks.FIELD)
+    fts, fto2, ftrt = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    # ... only while the base owner's visible armies within BC_FIELD_R are a real threat: >= BC_FIELD_K x our armies
+    # within BC_DR_AT of B (match 69: the waves chased one fresh 40-48k A_Trooper after another for 600 s and Arrakeen
+    # lost 1%; a lone spawn is left to vanilla's fight micro and the base comes first)
+    fb.op('Mov', dst=fts, src=zero)
+    fb.op('Mov', dst=fto2, src=zero)
+    ftar2 = b.field(st, 'armies')
+    fb.op('JNull', reg=ftar2, offset='fts_d')
+    ftk2 = fb.reg(cx.t('i32'))
+    ftx2 = _army_loop(fb, b, ftar2, b.field(ftar2, 'length'), ftk2, 'fts', 'fts_d')
+    fb.op('JNotNull', reg=b.field(ftx2, 'harvestComponent'), offset='fts')
+    ftw = b.call('ent.Entity.get_owner', ftx2)
+    fb.op('JNull', reg=ftw, offset='fts')
+    fb.op('JEq', a=ftw, b=fac, offset='fts_m')
+    fb.op('JNotEq', a=ftw, b=ld, offset='fts')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ftx2, be), b=b.const('f64', BC_FIELD_R), offset='fts')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ftx2, fac), offset='fts')
+    fb.op('Call1', dst=ftq, fun=pw, arg0=ftx2)
+    fb.op('Add', dst=fts, a=fts, b=ftq)
+    fb.op('JAlways', offset='fts')
+    fb.label('fts_m')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ftx2, be), b=b.const('f64', BC_DR_AT), offset='fts')
+    fb.op('Call1', dst=ftq, fun=pw, arg0=ftx2)
+    fb.op('Add', dst=fto2, a=fto2, b=ftq)
+    fb.op('JAlways', offset='fts')
+    fb.label('fts_d')
+    fb.op('Mov', dst=ftrt, src=fto2)  # the pick ratio: the owner's power over ours (the number BC_FIELD_K bars)
+    fb.op('JSGte', a=ftrt, b=b.const('f64', 1), offset='ft_rt')
+    fb.op('Mov', dst=ftrt, src=b.const('f64', 1))
+    fb.label('ft_rt')
+    fb.op('SDiv', dst=ftrt, a=fts, b=ftrt)
+    fb.op('JSLte', a=ftrt, b=b.const('f64', BC_FIELD_RATIO_MAX), offset='ft_rc')
+    fb.op('Mov', dst=ftrt, src=b.const('f64', BC_FIELD_RATIO_MAX))
+    fb.label('ft_rc')
     ftwhy, fthad = fb.reg(cx.t('String')), fb.reg(cx.t('bool'))  # fdrop below: why, and whether a sticky one was kept
     fb.op('Bool', dst=fthad, value=False)
     ftv = b.call('haxe.ds.ObjectMap.get', bcft, fb.dyn(fac))
@@ -216,7 +255,8 @@ def _emit_raze(c):
         fb.op('JAlways', offset='ftx_log')
     fb.label('ftx_log')
     _throttle(fb, b, cx, 'bcfd', fac, 5, 'ft_x')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'fdrop'), ('tgt', fte), ('why', ftwhy)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'fdrop'), ('tgt', fte), ('why', ftwhy),
+                                          ('ratio%', ftrt)])
     fb.label('ft_x')
     fb.op('Null', dst=fte)
     fb.label('ft_s')
@@ -238,39 +278,13 @@ def _emit_raze(c):
     fb.op('Mov', dst=fte, src=ftx)
     fb.op('JAlways', offset='ftl')
     fb.label('ft_d')
-    # ... only while the base owner's visible armies within BC_FIELD_R are a real threat: >= BC_FIELD_K x our armies
-    # within BC_DR_AT of B (match 69: the waves chased one fresh 40-48k A_Trooper after another for 600 s and Arrakeen
-    # lost 1%; a lone spawn is left to vanilla's fight micro and the base comes first)
     fb.op('JNull', reg=fte, offset='ft_rm')
-    fts, fto2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=fts, src=zero)
-    fb.op('Mov', dst=fto2, src=zero)
-    ftar2 = b.field(st, 'armies')
-    fb.op('JNull', reg=ftar2, offset='fts_d')
-    ftk2 = fb.reg(cx.t('i32'))
-    ftx2 = _army_loop(fb, b, ftar2, b.field(ftar2, 'length'), ftk2, 'fts', 'fts_d')
-    fb.op('JNotNull', reg=b.field(ftx2, 'harvestComponent'), offset='fts')
-    ftw = b.call('ent.Entity.get_owner', ftx2)
-    fb.op('JNull', reg=ftw, offset='fts')
-    fb.op('JEq', a=ftw, b=fac, offset='fts_m')
-    fb.op('JNotEq', a=ftw, b=ld, offset='fts')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ftx2, be), b=b.const('f64', BC_FIELD_R), offset='fts')
-    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ftx2, fac), offset='fts')
-    fb.op('Call1', dst=ftq, fun=pw, arg0=ftx2)
-    fb.op('Add', dst=fts, a=fts, b=ftq)
-    fb.op('JAlways', offset='fts')
-    fb.label('fts_m')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ftx2, be), b=b.const('f64', BC_DR_AT), offset='fts')
-    fb.op('Call1', dst=ftq, fun=pw, arg0=ftx2)
-    fb.op('Add', dst=fto2, a=fto2, b=ftq)
-    fb.op('JAlways', offset='fts')
-    fb.label('fts_d')
     fb.op('Mul', dst=ftq, a=fto2, b=ftbar)
     fb.op('JSGte', a=fts, b=ftq, offset='ft_k2')
     fb.op('JFalse', cond=fthad, offset='ft_nb')
     _throttle(fb, b, cx, 'bcfd', fac, 5, 'ft_nb')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'fdrop'), ('tgt', fte), ('why', 'bar'),
-                                          ('s', fts), ('o', fto2)])
+                                          ('s', fts), ('o', fto2), ('ratio%', ftrt)])
     fb.label('ft_nb')
     fb.op('Null', dst=fte)
     fb.op('JAlways', offset='ft_rm')
@@ -281,7 +295,8 @@ def _emit_raze(c):
     fb.label('ft_seen')
     _throttle(fb, b, cx, 'bcfal', fac, 30, 'ft_e')
     fb.op('Call1', dst=ftq, fun=pw, arg0=fte)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'field'), ('tgt', fte), ('pw', ftq)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'field'), ('tgt', fte), ('pw', ftq),
+                                          ('ratio%', ftrt)])
     fb.op('JAlways', offset='ft_e')
     fb.label('ft_rm')
     b.call('haxe.ds.ObjectMap.remove', bcft, fb.dyn(fac))
@@ -368,6 +383,41 @@ def _emit_raze(c):
     _throttle(fb, b, cx, 'bctvl', fac, 30, 'tv_e')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'turret'), ('tgt', tve), ('d', tvbd)])
     fb.label('tv_e')
+    # base-first latch (raze 2026-12-16, three 20 min matches: the objective was a field army 75%, the turret village
+    # 23% and the base 2.5% of the passes; waves stood 60-80 out besieging villages inside the base's gun range): once
+    # a wave army of this go that is not dying stands within BC_LATCH_R of B, B is the objective for the rest of the go
+    # (map `bclat` faction -> the go time; a new go starts unlatched). One-way: no flip-flop back to a field army or a
+    # village. Let go only when the member's mustered power is below the go's keep bar (BC_KEEP x D). Logs `bcamp` latch
+    fb.label('dob_lt')
+    bclt = _global_map(fb, b, cx, bks.LATCH)
+    dlt, dltq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
+    fb.op('Bool', dst=dlt, value=False)
+    fb.op('Mul', dst=dltq, a=dd, b=_ratio(fb, b, BC_KEEP))
+    fb.op('JSLt', a=mm_, b=dltq, offset='lt_d')
+    dltv = b.call('haxe.ds.ObjectMap.get', bclt, fb.dyn(fac))
+    fb.op('JNull', reg=dltv, offset='lt_new')
+    fb.op('SafeCast', dst=dltq, src=dltv)
+    fb.op('JSLt', a=dltq, b=gt, offset='lt_new')  # an earlier go's
+    fb.op('Bool', dst=dlt, value=True)
+    fb.op('JAlways', offset='lt_d')
+    fb.label('lt_new')
+    dltk = fb.reg(cx.t('i32'))
+    dltx = _army_loop(fb, b, garr, b.field(garr, 'length'), dltk, 'ltl', 'lt_d')
+    fb.op('JNotNull', reg=b.field(dltx, 'harvestComponent'), offset='ltl')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', dltx), b=_ratio(fb, b, LIFE_CRIT), offset='ltl')
+    bks.wave_left(fb, b, cx, dltx, 'ltl', dst=dltq)
+    fb.op('JSLt', a=dltq, b=gt, offset='ltl')  # not in a wave of this go
+    fb.op('Mov', dst=dltq, src=b.call('ent.Entity.getDistTo', dltx, be))
+    fb.op('JSGt', a=dltq, b=b.const('f64', BC_LATCH_R), offset='ltl')
+    fb.op('Bool', dst=dlt, value=True)
+    b.call('haxe.ds.ObjectMap.set', bclt, fb.dyn(fac), fb.dyn(gt))
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'latch'), ('tgt', be), ('d', dltq),
+                                          ('army', dltx)])
+    fb.label('lt_d')
+    fb.op('JFalse', cond=dlt, offset='lt_n')
+    fb.op('Null', dst=fte)
+    fb.op('Null', dst=tve)
+    fb.label('lt_n')
     dob = fb.reg(cx.t('ent.Entity'))  # the wave's objective this pass (dr_go / dr_mv)
     fb.op('Mov', dst=dob, src=be)
     fb.op('JNull', reg=tve, offset='dob_f')

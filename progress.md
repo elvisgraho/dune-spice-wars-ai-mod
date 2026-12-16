@@ -203,8 +203,13 @@ evidence-linked issue.
   the base, inside its 80 gun range, so the guns kill the waves besieging it). Go phases fill 18-33% of a match; the
   first army inside 100 arrives 40-235 s into a go or never (5 of 10 goes); Harkonnen never comes within 500.
   Defense Breaches: 4 of 10 casts had no army inside 100 during their 90 g-s effect. Supply, regen and armor wear are
-  not limits. Fix in progress: a base-first latch (the base outranks field army and turret village for the rest of
-  the go once a wave army stands within ~110). Next: cast Breaches when the first army is within 250, not at go start.
+  not limits. Built (offline, 2026-12-16): a base-first latch (raze.py `BC_LATCH_R` 110, map `bclat`). Once a wave
+  army of the go (not below LIFE_CRIT) stands within 110 of B, `dob` is B for the rest of the go, above the field army
+  and the turret village; one-way, a new go starts unlatched, off while M < BC_KEEP x D. Logs `bcamp latch` (tgt, d,
+  army) once per go; `field` / `fdrop` rows carry `ratio` (owner power / ours near B x 100; 30 is the take bar).
+  Grade live: one `latch` row per go and member, ArmySiege on Arrakeen against 0 / 81 / 2 before, base hp slope,
+  razecheck One wave objective; retune BC_LATCH_R if latched waves die in the 80 gun range. Next: cast Breaches when
+  the first army is within 250, not at go start.
   Not measurable yet: per-army hit time on the base, base life below 1%, units per army.
 - [ ] Starving wave armies leave for vanilla Resupply through hostile land. Verify whether the one-objective wave
   fix resolves this before changing `doomed` or drop policy.

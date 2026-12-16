@@ -70,6 +70,85 @@ class CampaignReviewTests(unittest.TestCase):
         where, p, fac = self.field_sticky(visible=True, seen=10.0)
         self.assertEqual((where, p.maps[p.map_ids['bcfas']][fac]), ('ft_d', 100.0))
 
+    def latch_objective(self, dists, field=True, turret=True, mm=100.0, latched=None, gt=50.0, wave=60.0, maps=None,
+                        **army):
+        """Run the direct raze's objective pick with one wave army at each distance from the base B (go time gt, game
+        time 100), a valid field army and a turret village, the member's M `mm` against D 100 (keep bar 70) and the
+        latch map holding `latched` for the member. Returns the probe with .dob / .base / .fte / .tve / .fac set."""
+        fac, owner, base = Obj(kind='Fremen'), Obj(), Obj(posx=0, posy=0)
+        fte = Obj(owner=owner, posx=200, posy=0) if field else None
+        tve = Obj(posx=150, posy=0) if turret else None
+        armies = [Obj(posx=d, posy=0, **army) for d in dists]
+        p = self.p.setup('_emit_raze', garr=armies, fte=fte, tve=tve, be=base, fac=fac, mm_=mm, dd=100.0, gt=gt,
+                         t=100.0, ld=owner)
+        p.logs = []
+        if maps is not None:
+            p.maps = maps
+        for a in armies:
+            if wave is not None:
+                p.maps[p.map_ids['bcdpa']][a] = wave
+        if latched is not None:
+            p.maps[p.map_ids['bclat']][fac] = latched
+        p.run('dob_lt', {'dob_d'})
+        p.dob, p.base, p.fte, p.tve, p.fac = p.regs[p.frame['dob']], base, fte, tve, fac
+        return p
+
+    def latch_rows(self, p):
+        return [e for e in p.logs if e.get('act') == 'latch']
+
+    def test_a_wave_army_near_the_base_makes_it_the_objective_over_a_field_army(self):
+        p = self.latch_objective([400, 100])
+        self.assertIs(p.dob, p.base)
+        self.assertEqual(p.maps[p.map_ids['bclat']][p.fac], 50.0)
+        rows = self.latch_rows(p)
+        self.assertEqual([r['d'] for r in rows], [100])
+
+    def test_without_an_army_in_the_latch_radius_the_old_order_stands(self):
+        p = self.latch_objective([400, 150])
+        self.assertIs(p.dob, p.fte)
+        self.assertNotIn(p.fac, p.maps[p.map_ids['bclat']])
+        self.assertEqual(self.latch_rows(p), [])
+        p = self.latch_objective([400, 150], field=False)
+        self.assertIs(p.dob, p.tve)
+
+    def test_the_latch_holds_after_the_army_steps_back_out_in_the_same_go(self):
+        first = self.latch_objective([100])
+        again = self.latch_objective([400], maps=first.maps, latched=50.0)
+        self.assertIs(again.dob, again.base)
+        self.assertEqual(self.latch_rows(again), [], 'the latch row is logged once per go')
+
+    def test_a_new_go_starts_unlatched(self):
+        p = self.latch_objective([400], latched=30.0)
+        self.assertIs(p.dob, p.fte)
+
+    def test_a_dying_or_non_wave_army_does_not_latch(self):
+        for kw in ({'life': 0.1}, {'wave': None}, {'wave': 10.0}):
+            p = self.latch_objective([100], **kw)
+            self.assertIs(p.dob, p.fte, kw)
+
+    def test_a_member_below_the_keep_bar_does_not_latch_or_hold_the_latch(self):
+        p = self.latch_objective([100], mm=60.0)
+        self.assertIs(p.dob, p.fte)
+        p = self.latch_objective([400], mm=60.0, latched=50.0)
+        self.assertIs(p.dob, p.fte)
+
+    def test_field_pick_ratio_is_the_owners_power_over_ours_and_is_logged(self):
+        fac, owner, base = Obj(kind='Fremen'), Obj(), Obj(posx=0, posy=0)
+        tgt = Obj(owner=owner, posx=200, posy=0)
+        p = self.p.setup('_emit_raze', fts=300000.0, fto2=1000000.0)
+        p.run('fts_d', {'ft_rc'})
+        self.assertAlmostEqual(p.regs[p.frame['ftrt']], 0.3)
+        p = self.p.setup('_emit_raze', fts=300000.0, fto2=0.0)
+        p.run('fts_d', {'ft_rc'})
+        self.assertEqual(p.regs[p.frame['ftrt']], 1000, 'ours near B is 0: the ratio is capped')
+        for ours, act in ((1000000.0, 'field'), (4000000.0, 'fdrop')):
+            p = self.p.setup('_emit_raze', fte=tgt, fac=fac, ld=owner, be=base, t=100.0, fts=300000.0, fto2=ours,
+                             ftrt=0.3 if act == 'field' else 0.075, ftbar=0.3, fthad=True, bcft={})
+            p.logs = []
+            p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+            p.run('ft_d', {'ft_e'})
+            self.assertEqual([r['ratio'] for r in p.logs if r.get('act') == act], [30 if act == 'field' else 7], act)
+
     def test_phase_hold_restarts_when_desired_transition_changes(self):
         fac, base = Obj(), Obj()
         p = self.p.setup('_emit_phase', fac=fac, be=base, bccs={base: 100}, ph=1, nph=0, t=125)

@@ -48,6 +48,7 @@ WORM_WAIT = 'bcpw'     # faction -> since when a worm-held walker holds the wave
 FIELD = 'bcfa'         # faction -> the field-army target (sticky while alive, visible, in range)
 FIELD_SEEN = 'bcfas'   # faction -> when that target was last visible (fog grace BC_FIELD_FOG_T)
 TURRET = 'bctv'        # faction -> the turret-village target
+LATCH = 'bclat'        # faction -> the go time of the go whose wave latched onto the base (raze.py: B is the objective for it)
 
 # ---- per member faction / village: captures
 FOOT_ANNEX = 'bcfan'   # faction -> its own foothold / step village (held through a go)
