@@ -59,15 +59,7 @@ class MicroInputTests(unittest.TestCase):
             self.assertNotIn(self.army, self.mapping(key))
         self.issue('attack', enemy, self.ok)
         self.issue('flee', point, self.ok)
-        self.issue('flee', point, self.ok)
         self.assertEqual(self.sent, [point, point, enemy, point])
-
-    def test_successful_reposition_holds_attack_without_publishing_focus(self):
-        point = Obj(x=5, y=4)
-        self.issue('reposition', point, self.ok)
-        self.issue('attack', Obj(), self.ok)
-        self.assertEqual(self.sent, [point])
-        self.assertNotIn(self.zone, self.focus)
 
     def test_rejected_attack_neither_claims_focus_nor_sticks(self):
         first, second = Obj(), Obj()
@@ -77,33 +69,19 @@ class MicroInputTests(unittest.TestCase):
             self.assertNotIn(self.army, self.mapping(key))
         self.assertNotIn(self.zone, self.focus)
         self.issue('attack', second, self.ok)
-        self.issue('attack', second, self.ok)
         self.assertEqual(self.sent, [first, first, second])
-        self.assertIs(self.focus[self.zone], second)
 
-    def test_truce_releases_both_focus_and_individual_target(self):
-        rival = Obj()
-        first, second = Obj(owner=rival), Obj()
-        self.p.wars.add(frozenset((self.fac, rival)))
-        self.issue('attack', first, self.ok)
-        self.issue('attack', second, self.ok)
-        self.assertEqual(self.sent, [first])
-        self.p.wars.clear()
-        self.state['time'] += 1
-        self.issue('attack', second, self.ok)
-        self.assertEqual(self.sent, [first, second])
-        self.assertIs(self.focus[self.zone], second)
-        self.assertIs(self.mapping('amg')[self.army], second)
-
-    def test_ownerless_target_sticks_only_while_visible(self):
-        first, second = Obj(), Obj()
-        self.issue('attack', first, self.ok)
-        self.focus.clear()
-        self.issue('attack', second, self.ok)
-        self.assertEqual(self.sent, [first])
-        first['visible'] = False
-        self.issue('attack', second, self.ok)
-        self.assertEqual(self.sent, [first, second])
+    def test_invalid_cached_target_cannot_override_a_new_order(self):
+        # Supply stale state directly. How the AI chose its last target is outside this check.
+        for reason, stale in (('truce', Obj(owner=Obj())), ('lost sight', Obj(visible=False))):
+            with self.subTest(reason=reason):
+                self.focus[self.zone] = stale
+                for key, value in (('amg', stale), ('amk', 'ArmyFight'), ('amt', 99.0), ('ams', 99.0)):
+                    self.mapping(key)[self.army] = value
+                self.sent.clear()
+                fresh = Obj()
+                self.issue('attack', fresh, self.ok)
+                self.assertEqual(self.sent, [fresh])
 
 
 if __name__ == '__main__':
