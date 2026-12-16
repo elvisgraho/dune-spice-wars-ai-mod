@@ -6,6 +6,14 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 
 ## Status
 
+- A capture goal now steers the Annex choice (AI-REDESIGN step 9, `GOALS_USE`, 2026-12-16). An accepted `set`
+  multiplies its target's Annex score by `GOAL_W` (normal 3, high 10) while the target is a candidate (`gfx`).
+  Live (`wormtest` 03:13, archive `20261216-022230`): Atreides' top pick was Fremen's O-waz; a high goal on its
+  cheapest other candidate Haddad (score 6) made Haddad the pick from the second scan on, Atreides launched an
+  8-army Annex on it at g 1215 and took it. 0 traps, 0 invalid rows. Probes `test_goals` on both boots.
+  An unaffordable goal target now holds (`build_goal_hold`): `aswap` leaves it standing and vanilla saves for it.
+  Live (archive `20261216-023605`): Smugglers held Eygah 1265 for 15 game min (26 `gfx` wait rows), annexed
+  nothing else and never afforded it, so a long goal can stall a faction (AI-POLICY "External capture goal").
 - Fog-driven defense swings no longer move campaign phases (checked 2026-12-16, no change). Since 2026-10-24
   the phase reads one shared D (trimmed mean of the members' fresh readings, `bkcamp/numbers.py`). In 22 distinct
   archives (2026-10-25 to 2026-12-16) 27 of 1470 consecutive per-base `bcamp` D readings moved by 1.5x or more,
@@ -219,8 +227,9 @@ trigger a case before changing it; the historical pass criteria are in the archi
   a vanilla Defense or Patrol pick ties an owned member (claimx held == ask) to see the tie kept, and the remaining
   competing writers (vanilla order-phase commands are untraced). Coordinated escapes and live goal
   steering remain pending.
-- [ ] Let the director consume accepted goals (AI-REDESIGN step 9). Goal transport is fully verified live
-  (2026-12-16: pause and save/load added with `tools/goalcheck.ps1`; TESTBED "Goal transport").
+- [ ] Goals, next slices (AI-REDESIGN step 9). Built: transport (verified live) and the capture weight (Status).
+  and the Authority hold (Status). Open: report the blocker in `gack`/`gfx` (missing Authority) so the director can
+  drop a stalled goal; then the raid / liberate conflicts on a goal target, and the `defend`, `pressure`, `recover`.
 - [ ] The last 44 `any` log tags (of 1818 fields; 277 before 2026-12-16): entity lists (`armies`, `ents`, `cand`),
   the `dact` hook's `a0`-`a3` arguments and a few Dyn values with no static type. Tag them only where a reader needs it.
 - [ ] Other vanilla callers are not traced: the `dact` hook covers only `unitMicroManagement`. If a worm death or a

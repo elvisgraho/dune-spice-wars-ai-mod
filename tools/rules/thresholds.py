@@ -764,9 +764,13 @@ SX_FC_T = 60
 
 # ---- external goal transport, read-only (rules/goals.py, docs/AI-REDESIGN.md step 9, docs/TESTBED.md)
 GOALS_READ = True   # poll ai-mod/work/goals.json and log `gack`; False: nothing is emitted (both boots byte-identical).
-                    # On for the live check (progress.md step 9); no AI decision reads a goal yet
+                    # On for the live check (progress.md step 9)
 GOAL_POLL_T = 5     # game s between polls, once over all factions
 GOAL_MAX_BYTES = 4096  # a bigger goal file is skipped unread (logged once per file version)
+GOALS_USE = True    # an accepted capture goal weights its target in the faction's Annex scores (goals.build_goal_weight);
+                    # False: the focus is neither stored nor read (needs GOALS_READ)
+GOAL_W = {'normal': 3, 'high': 10}  # Annex score x this for the goal's target (high = PRESS_W: it leads the scan)
+GOAL_LOG_T = 30     # game s between `gfx` rows per faction and status
 
 
 __all__ = [name for name in globals() if name.isupper()]

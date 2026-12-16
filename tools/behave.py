@@ -40,7 +40,7 @@ from rules.deploy import *  # noqa: F401,F403
 from rules.peace import *  # noqa: F401,F403
 from rules.worm import *  # noqa: F401,F403
 from rules.wormtest import build_worm_test
-from rules.goals import build_goals
+from rules.goals import build_goal_hold, build_goal_weight, build_goals
 from rules.desert import *  # noqa: F401,F403
 from rules.stage import *  # noqa: F401,F403
 from rules.gather import *  # noqa: F401,F403
@@ -206,6 +206,10 @@ def _install(cx, helpers, new_ids):
     new_ids.add(helpers['fclaim'])
     helpers['threat'] = threat  # Annex value: a missing ring village under at-war threat (rules/annex/valuation.py)
     helpers['land'] = land  # Liberate reach in the target scores (rules/annex/scoring.py)
+    goalw = build_goal_weight(cx, helpers, new_ids)  # capture goal weight in the target scores (rules/goals.py)
+    if goalw is not None:
+        helpers['goalw'] = goalw
+        helpers['goalhold'] = build_goal_hold(cx, helpers, new_ids)  # ... and its Authority hold (annex valuation)
     report.update(build_scoring(cx, new_ids, helpers))
     report.update(build_supply_block(cx, helpers, new_ids))  # rules/annex/scoring.py: no target right after InsufficientSupply
     hthreat = build_threat(cx, pw, prey=True)

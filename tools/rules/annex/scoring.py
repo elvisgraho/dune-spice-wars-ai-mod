@@ -361,6 +361,8 @@ def build_scoring(cx, new_ids, helpers):
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(pse))
     fb.op('JAlways', offset='ps')
     fb.label('nopress')
+    if helpers.get('goalw') is not None:  # an accepted capture goal (rules/goals.py build_goal_weight)
+        fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['goalw'], arg0=0, arg1=1, arg2=2, arg3=res)
     # tension lift (strat_levers): an at-war owner vanilla doesn't target (desiredStatus 0) keeps only the villages
     # that are our contact partners at TEN_GATE (Smugglers' Shariyah / Atreides' Hadnin 113 apart, at war, T at the
     # cap: neither ever listed the other's village)

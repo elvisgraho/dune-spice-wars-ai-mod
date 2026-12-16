@@ -1080,6 +1080,10 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     b.call('haxe.ds.ObjectMap.remove', aswt, fb.dyn(fac))
     fb.op('JAlways', offset='an_lgb0')  # the best is affordable: vanilla takes it
     fb.label('af1no')
+    if helpers.get('goalhold') is not None:  # an external capture goal's target stands (rules/goals.py)
+        gh = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=gh, fun=helpers['goalhold'], arg0=fac, arg1=t1)
+        fb.op('JTrue', cond=gh, offset='an_lgb0')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', aswt, fb.dyn(fac)), offset='aswt_ok')
     b.call('haxe.ds.ObjectMap.set', aswt, fb.dyn(fac), fb.dyn(now))
     fb.label('aswt_ok')

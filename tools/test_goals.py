@@ -3,22 +3,30 @@
 The fixture natives don't throw: a native that throws in the game (a failed read, bad JSON) returns null here, which
 takes the same path as the trap that catches the throw. A cast that throws can't be modelled: an `updates` that isn't
 a list is left to the game. AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
+import contextlib
 import json
 import unittest
 from unittest.mock import patch
 
 from campaign_probe import Obj, Probe
 from goalspec import GAME_PATH as PATH
-from rules.thresholds import GOAL_MAX_BYTES, GOAL_POLL_T
+from rules.thresholds import GOAL_LOG_T, GOAL_MAX_BYTES, GOAL_POLL_T, GOAL_W
 
 NOW_MS = 1_765_000_000_000  # the wall clock of the session token
 
 
 class GoalProbe(Probe):
-    """Probe of aimod_goals only (Probe's own capture list has no build_goals), built with GOALS_READ on."""
+    """Probe of aimod_goals, aimod_goalw and aimod_goalhold (Probe's own capture list has none), built with
+    GOALS_READ and GOALS_USE on."""
 
     def __init__(self):
-        super().__init__(wanted={'build_goals'}, build=lambda: patch('rules.goals.GOALS_READ', True))
+        super().__init__(wanted={'build_goals', 'build_goal_weight', 'build_goal_hold'}, build=switches_on)
+
+
+@contextlib.contextmanager
+def switches_on():
+    with patch('rules.goals.GOALS_READ', True), patch('rules.goals.GOALS_USE', True):
+        yield
 
 
 def typeof(v):
@@ -285,6 +293,103 @@ class GoalTransportTests(unittest.TestCase):
         self.poll()
         self.assertEqual([g['why'] for g in self.events('gfile')], ['read'])
         self.assertEqual([a['status'] for a in self.acks()], ['accepted'])
+
+
+    # an accepted capture goal in the target scores (aimod_goalw), fed by the same emitted goal transport
+
+    def weigh(self, scores, action='Annex', faction=0):
+        """aimod_goalw over candidates {uid: score} for state faction `faction`; the scores it leaves, by uid."""
+        p = self.p.setup('build_goal_weight')
+        p.maps[self.game] = Obj(inst=Obj(state=self.state))
+        res = {Obj(__uid=uid): score for uid, score in scores.items()}
+        p.regs.update({0: list(res), 1: self.state['factions']['array'][faction], 2: action, 3: res})
+        p.run(0, {'end'}, limit=20000)
+        return {s['__uid']: v for s, v in res.items()}
+
+    def gfx(self):
+        return [{k: v for k, v in log.items() if k not in ('e', 'f')} for log in self.events('gfx')]
+
+    def test_switched_off_no_weight_is_built(self):
+        from rules import goals
+        with patch('rules.goals.GOALS_USE', False):
+            self.assertIsNone(goals.build_goal_weight(None, {}, []))
+
+    def test_a_high_goal_leads_its_factions_annex_scan(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.assertEqual(self.weigh({1304: 5.0, 1400: 8.0}), {1304: 5.0 * GOAL_W['high'], 1400: 8.0})
+        self.assertEqual(self.gfx(), [{'st': 'boost', 'rev': 3, 'tgt': 1304, 'sc0': 5.0, 'sc': 50.0}])
+
+    def test_a_normal_goal_weighs_less(self):
+        self.write(update(3, goal={'kind': 'capture', 'targetId': 1304, 'priority': 'normal'}))
+        self.tick(100.0)
+        self.assertEqual(self.weigh({1304: 5.0}), {1304: 5.0 * GOAL_W['normal']})
+
+    def test_other_scans_and_factions_are_untouched(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.assertEqual(self.weigh({1304: 5.0}, action='Pillage'), {1304: 5.0})
+        self.assertEqual(self.weigh({1304: 5.0}, faction=1), {1304: 5.0})
+        self.assertEqual(self.gfx(), [])
+
+    def test_clear_and_expiry_end_the_weight(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.write(update(4, op='clear', goal=None, expiresGameS=None))
+        self.poll()
+        self.assertEqual(self.weigh({1304: 5.0}), {1304: 5.0})
+        self.write(update(5))
+        self.poll()
+        self.state['time'] = 900.0
+        self.assertEqual(self.weigh({1304: 5.0}), {1304: 5.0})
+
+    def test_a_rejected_update_keeps_the_last_goal(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.write(update(4, goal={'kind': 'capture', 'targetId': 1310, 'priority': 'high'}))
+        self.poll()
+        self.assertEqual([a['why'] for a in self.acks()], [None, 'target'])
+        self.assertEqual(self.weigh({1304: 5.0, 1310: 7.0}), {1304: 50.0, 1310: 7.0})
+
+    def test_a_target_that_is_no_candidate_gets_nothing_and_is_reported(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.assertEqual(self.weigh({1400: 8.0}), {1400: 8.0})
+        self.weigh({1400: 8.0})
+        self.state['time'] += GOAL_LOG_T
+        self.weigh({1400: 8.0})
+        self.assertEqual(self.gfx(), [{'st': 'nocand', 'rev': 3, 'tgt': 1304, 'n': 1}] * 2)
+
+
+    # ... and its Authority hold: the Annex value's swap leaves an unaffordable goal target standing (aimod_goalhold)
+
+    def holds(self, uid, faction=0):
+        p = self.p.setup('build_goal_hold')
+        p.maps[self.game] = Obj(inst=Obj(state=self.state))
+        p.regs.update({0: self.state['factions']['array'][faction], 1: Obj(__uid=uid)})
+        p.run(0, {'end'}, limit=20000)
+        return p.regs[p.frame['r']]
+
+    def test_switched_off_no_hold_is_built(self):
+        from rules import goals
+        with patch('rules.goals.GOALS_USE', False):
+            self.assertIsNone(goals.build_goal_hold(None, {}, []))
+
+    def test_an_unaffordable_goal_target_stands(self):
+        self.write(update(3))
+        self.tick(100.0)
+        self.assertEqual([self.holds(1304), self.holds(1400), self.holds(1304, faction=1)], [True, False, False])
+        self.assertEqual(self.gfx(), [{'st': 'wait', 'rev': 3, 'tgt': 1304}])
+
+    def test_no_hold_without_a_live_goal(self):
+        self.assertFalse(self.holds(1304))
+        self.write(update(3))
+        self.tick(100.0)
+        self.state['time'] = 900.0
+        self.assertFalse(self.holds(1304))
+        self.write(update(4, op='clear', goal=None, expiresGameS=None))
+        self.poll()
+        self.assertFalse(self.holds(1304))
 
 
 if __name__ == '__main__':

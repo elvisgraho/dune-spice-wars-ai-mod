@@ -1,5 +1,6 @@
 """External goal transport, read-only (docs/AI-REDESIGN.md step 9 "Live steering contract", docs/TESTBED.md "Goal
-transport"). It acknowledges goals and changes no AI decision: nothing reads what it stores.
+transport"). It acknowledges goals, and with GOALS_USE an accepted capture goal weights its target's Annex score
+(`build_goal_weight`) and holds Authority for it while unaffordable (`build_goal_hold`).
 
 Built only with GOALS_READ (thresholds.py); off, nothing is emitted and both boots stay byte-identical. One entry in the
 tick chain, `aimod_goals(mil, dt)`, polls once over all factions:
@@ -23,7 +24,10 @@ v != VERSION (version), a match other than the session token (match; absent is f
 no goal (goal). set: goal is an object (goal) with fields from GOAL (field), kind in KINDS (kind), priority in
 PRIORITIES (priority), targetId the __uid of a live State.villages entry (target). observedGameS isn't checked yet.
 Before a record exists: an update that isn't an object (shape), an unknown faction (faction, f absent) or a revision
-that isn't a positive integer (revision) is rejected on every read."""
+that isn't a positive integer (revision) is rejected on every read.
+
+Focus (GOALS_USE): an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> {k, tgt, w, exp, rev}, w
+from GOAL_W by priority), an accepted `clear` removes it. A rejected update leaves it as it was."""
 from goalspec import GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, UPDATE, VERSION
 from rules.common import *  # noqa: F401,F403
 
@@ -232,6 +236,8 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
     fb.op('Mov', dst=status, src=fb.string('accepted'))
     b.put(rec, 'acc', rev)
     b.put(rec, 'st', status)
+    if GOALS_USE:
+        _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp)
     fb.op('JAlways', offset='gu_ack')
     fb.label('gu_rejected')
     b.put(rec, 'st', why)
@@ -296,6 +302,130 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     fb.label('gv_ok')
     fb.op('Null', dst=why)
     fb.label('gv_no')
+
+
+def _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp):
+    """An accepted update: `set` replaces faction `fac`'s focus, `clear` removes it (module doc)."""
+    fx = _global_map(fb, b, cx, 'goalfx')
+    _one_of(fb, b, fb.get(u, 'op'), ('clear',), 'gx_clear')
+    rec = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=rec)
+    b.put(rec, 'k', kind)
+    b.put(rec, 'tgt', b.cast(tgt, 'i32'))
+    b.put(rec, 'exp', b.cast(exp, 'f64'))
+    b.put(rec, 'rev', rev)
+    w = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=w, src=b.const('f64', GOAL_W['high']))
+    _one_of(fb, b, fb.get(goal, 'priority'), ('high',), 'gx_w')
+    fb.op('Mov', dst=w, src=b.const('f64', GOAL_W['normal']))
+    fb.label('gx_w')
+    b.put(rec, 'w', w)
+    b.call('haxe.ds.ObjectMap.set', fx, fb.dyn(fac), fb.dyn(rec))
+    fb.op('JAlways', offset='gx_done')
+    fb.label('gx_clear')
+    b.call('haxe.ds.ObjectMap.remove', fx, fb.dyn(fac))
+    fb.label('gx_done')
+
+
+def build_goal_weight(cx, helpers, new_ids):
+    """aimod_goalw(structures, faction, k, scores) for annex.scoring's target scores, or None without GOALS_USE.
+
+    In an Annex scan of a faction whose focus is an unexpired capture goal: its target's score x the focus's w when
+    the target is still among the scored candidates (`gfx` st boost: f, rev, tgt, sc0, sc). A target that isn't a
+    candidate (out of reach, not listed, dropped by an earlier filter) gets nothing (`gfx` st nocand: f, rev, tgt, n
+    the candidates). Each status logs at most every GOAL_LOG_T per faction. The weight never adds a candidate, so a
+    goal can't make an illegal or unaffordable launch admissible. Scores unchanged on any error."""
+    if not (GOALS_READ and GOALS_USE):
+        return None
+    orig = cx.fn('logic.ai.$HScoring.structures')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    fb = FB(cx, [args[0], args[1], args[2], ft.ret.value], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    zero = b.const('i32', 0)
+    guard = fb.try_()
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=zero, offset='end')
+    fx, tgt, rev = _capture_focus(fb, b, cx, 1, 'end')
+    w = fb.reg(cx.t('f64'))
+    fb.op('DynGet', dst=w, obj=fx, field=cx.s('w'))
+    n = b.field(0, 'length')
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=zero)
+    e = fb.reg(cx.t('ent.Entity'))
+    b.loop_head('gw')
+    fb.op('JSGte', a=i, b=n, offset='gw_none')
+    s = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=s, offset='gw')
+    fb.op('Mov', dst=e, src=s)
+    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=tgt, offset='gw')
+    sc = b.call('haxe.ds.ObjectMap.get', 3, fb.dyn(e))
+    fb.op('JNull', reg=sc, offset='gw_none')  # an earlier filter dropped it
+    s0, s1 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=s0, src=sc)
+    fb.op('Mul', dst=s1, a=s0, b=w)
+    b.call('haxe.ds.ObjectMap.set', 3, fb.dyn(e), fb.dyn(s1))
+    _throttle(fb, b, cx, 'gfxb', 1, GOAL_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(1, 'kind')), ('st', 'boost'), ('rev', rev), ('tgt', tgt),
+                                        ('sc0', s0), ('sc', s1)])
+    fb.op('JAlways', offset='end')
+    fb.label('gw_none')
+    _throttle(fb, b, cx, 'gfxn', 1, GOAL_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(1, 'kind')), ('st', 'nocand'), ('rev', rev), ('tgt', tgt),
+                                        ('n', n)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    fid = fb.build()
+    new_ids.add(fid)
+    return fid
+
+
+def build_goal_hold(cx, helpers, new_ids):
+    """aimod_goalhold(faction, best) -> bool for the Annex value's swap (rules/annex/valuation.py `aswap`), or None
+    without GOALS_USE. Called when the faction's best Annex candidate is unaffordable: true when it is the target of
+    the faction's unexpired capture goal, so it stands like the pressed village and vanilla saves Authority for it
+    until the goal ends (`gfx` st wait: f, rev, tgt; at most every GOAL_LOG_T per faction). False on any error."""
+    if not (GOALS_READ and GOALS_USE):
+        return None
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    r = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=r, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=1, offset='end')
+    _, tgt, rev = _capture_focus(fb, b, cx, 0, 'end')
+    fb.op('JNotEq', a=b.cast(fb.get(1, '__uid'), 'i32'), b=tgt, offset='end')
+    fb.op('Bool', dst=r, value=True)
+    _throttle(fb, b, cx, 'gfxw', 0, GOAL_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(0, 'kind')), ('st', 'wait'), ('rev', rev), ('tgt', tgt)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
+    fid = fb.build()
+    new_ids.add(fid)
+    return fid
+
+
+def _capture_focus(fb, b, cx, fac, none):
+    """Faction register `fac`'s unexpired capture focus: (focus dyn, target uid i32, revision i32), else a jump to
+    `none`."""
+    fx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'goalfx'), fb.dyn(fac))
+    fb.op('JNull', reg=fx, offset=none)
+    kind = fb.reg(cx.t('dyn'))
+    fb.op('DynGet', dst=kind, obj=fx, field=cx.s('k'))
+    cap = _uid('gcap')
+    _one_of(fb, b, kind, ('capture',), cap)
+    fb.op('JAlways', offset=none)
+    fb.label(cap)
+    exp = fb.reg(cx.t('f64'))
+    tgt, rev = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=exp, obj=fx, field=cx.s('exp'))
+    fb.op('DynGet', dst=tgt, obj=fx, field=cx.s('tgt'))
+    fb.op('DynGet', dst=rev, obj=fx, field=cx.s('rev'))
+    fb.op('JSLte', a=exp, b=b.field(_state(fb, b, cx), 'time'), offset=none)
+    return fx, tgt, rev
 
 
 def _record(fb, b, cx, fac):

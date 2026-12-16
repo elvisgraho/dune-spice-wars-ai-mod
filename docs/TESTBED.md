@@ -158,7 +158,8 @@ rules). Contract: docs/AI-REDESIGN.md "Live steering contract"; code: `tools/rul
    - `mod.cmd goal play script.json`, where the script is `[{"at_real_s": 0, "update": {...}}, ...]`, written at
      those real-time offsets. A script update is sent as given (plus `v` and the next revision unless it has one),
      so it can carry what the hook must reject.
-5. Read the acknowledgments: `mod.cmd log --raw --event gack` (or search `game.log` for `gack`).
+5. Read the acknowledgments: `mod.cmd log --raw --event gack` (or search `game.log` for `gack`), and the goal's
+   effect on the Annex scans: `--event gfx`. A target the faction scores shows up in its `ascore` rows (`tgt`).
 
 `work/goals.json` is `{"updates": [...]}` with the latest update of each faction; `work/goals.state.json` counts
 revisions per faction. Both outlive the match, so an old update is accepted at the next match's first poll unless
@@ -176,6 +177,10 @@ Events:
   unknown faction; `kind`, `tgt` and `exp` echo only valid-typed values, never the file's text.
 - `gfile` (why, sz): `size` (over `GOAL_MAX_BYTES` 4096, not read), `read` (the read failed: retried next poll),
   `json` (doesn't parse), `format` (not `{"updates": [...]}`). Logged once per file version.
+- `gfx` (f, st, rev, tgt, and sc0 / sc or n), with `GOALS_USE`: in an Annex scan of a faction with an unexpired
+  accepted capture goal, `boost` when the target is a candidate (its score sc0 became sc = sc0 x `GOAL_W`: 3 normal,
+  10 high), else `nocand` (n candidates); `wait` when the target is the best pick but unaffordable and `aswap`
+  leaves it standing. At most one row per status, faction and `GOAL_LOG_T` 30 game s.
 
 The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
 later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per
