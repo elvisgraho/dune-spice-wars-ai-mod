@@ -4,11 +4,12 @@ Before this, each rule that took armies had its own lock map (`rallied`, `rlock`
 hold) to keep the others off, and what one lock didn't name, another rule took (vanilla's siege pick taking a
 contest's or a capture's army, a rally walk pulled into a Defense). Claims are one shared answer:
 - maps `tkp` army -> priority, `tkt` army -> when claimed; a claim older than CLAIM_TTL s has lapsed;
-- `aimod_claim(fac, a, prio)`: a lapsed / absent / lower claim is replaced, returns true; a higher live claim
+- `aimod_claim(a, prio)` (the owner is not an argument): a lapsed / absent / lower claim is replaced, returns true; a higher live claim
   stays, false. A rule that moves an army without an order claims it (the rally gather);
 - `aimod_held(a, prio)`: a live claim above prio holds the army: pickers skip it;
 - the refresher (`aimod_tasks`, tick chain, every TASK_T s per faction) re-claims every army of our orders by what
-  the order is (never lowering a live higher claim): main-base Defense 100, contest hunt 80 (map `hcon`), a capture in Action 70,
+  the order is (never lowering a live higher claim): main-base Defense 100, (the base-kill direct raze 90, claimed by
+  rules/bkill.py), contest hunt 80 (map `hcon`), a capture in Action 70,
   (rally gather 65, claimed by rally.py), Defense 60, a siege / raid walking 50, chase hunt 40, Resupply 30, Patrol / Discovery 10. Orders keep their armies claimed
   while they run; an army whose order ended keeps the claim at most CLAIM_TTL. The first sight of each Military /
   Defense order also writes its decision record (rules/value.py `tval`: value at stake, armies' value, forecast).
@@ -194,6 +195,10 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
         fb.label(yu + 'y')
         _order_change(fb, b, cx, o, 'removeUnit', a)
         fb.op('Bool', dst=yielded, value=True)
+        # one `capyield` row per army per 30 s: the Patrol / Discovery order (ot) it was taken out of, for the mission
+        _throttle(fb, b, cx, 'capyield', a, 30, yu + 'n')
+        _log_ev(fb, b, cx, helpers, 'capyield', [
+            ('f', fb.get(fac, 'kind')), ('a', a), ('mission', target), ('ot', kind), ('oid', fb.get(o, '__uid'))])
         fb.label(yu + 'n')
     _throttle(fb, b, cx, 'capwarn', a, CLAIM_TTL, 'cap_done')
     _log_ev(fb, b, cx, helpers, 'capconflict', [

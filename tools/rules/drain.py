@@ -199,8 +199,7 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('Bool', dst=nb, value=True)
     fb.op('JAlways', offset='dr_log')
     fb.label('dr_lost')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'slost'), fb.dyn(tgt), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'slostf'), fb.dyn(tgt), fb.dyn(fac))
+    _slost_set(fb, b, cx, fac, tgt, t)
     fb.label('dr_log')
     _log_ev(fb, b, cx, helpers, 'drain', [('f', fb.get(fac, 'kind')), ('s', tgt), ('hp%', avg), ('hp0%', h0),
                                           ('pr%', pr), ('n', fb.dyn(n)), ('bump', nb), ('act', 'cancel')])

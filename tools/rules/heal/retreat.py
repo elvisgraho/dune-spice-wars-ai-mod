@@ -77,7 +77,8 @@ def _wave_hold(fb, b, cx, helpers, bal, zforce):
 
 
 def build_mission(cx):
-    """aimod_mission(fac, a) -> a is a unit of one of fac's Military orders (siege, hunt, raid, defense), or an army
+    """aimod_mission(fac, a) -> a is a unit of one of fac's Military orders (siege, hunt, raid: AIOrderType Military only, a Defense is no
+    mission here), or an army
     the base-kill campaign claimed within MISSION_BC_T (rules/bkill.py `bcmc`: marching to the strike point has no
     order; the low-supply recall pulled such armies home, `recall` x 11 next to Arrakeen). Army.aiOrder is unreliable
     (null on many AI besiegers and on our hunts), so the order list is scanned."""

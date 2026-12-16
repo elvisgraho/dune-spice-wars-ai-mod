@@ -3,6 +3,7 @@ Tuning values live in thresholds.py; CastleDB reads and their cache live in game
 Rules import this shared interface; `__all__` exports the underscore helpers too."""
 import json
 import weakref
+from fractions import Fraction
 from pathlib import Path
 
 from inject import FB  # noqa: F401
@@ -48,9 +49,18 @@ def _alloc_fn(cx):
 
 
 def _ratio(fb, b, v):
-    """f64 register = v (float constant via int/100; crashlink has no float constants)."""
+    """f64 register = v (crashlink has no float constants: an int / int division, correctly rounded, so any exact
+    fraction gives its nearest double). A multiple of 0.01 emits n / 100 as always. Else the nearest fraction with a
+    denominator up to 1000 (TEN_UP 0.056 = 56 / 1000, SUP_RESERVE 16.667 = 50 / 3) when it matches v to 1e-9. A value
+    with no such fraction (a trig value, data-derived) keeps the two-decimal rounding: never a tuned constant."""
     r = fb.reg(fb.cx.t('f64'))
-    fb.op('SDiv', dst=r, a=b.const('f64', int(round(v * 100))), b=b.const('f64', 100))
+    n100 = round(v * 100)
+    if abs(v * 100 - n100) <= 1e-9:
+        num, den = n100, 100
+    else:
+        fr = Fraction(v).limit_denominator(1000)
+        num, den = (fr.numerator, fr.denominator) if abs(float(fr) - v) <= 1e-9 else (n100, 100)
+    fb.op('SDiv', dst=r, a=b.const('f64', int(num)), b=b.const('f64', int(den)))
     return r
 
 
@@ -79,7 +89,7 @@ def _army_loop(fb, b, arr, alen, i, name, done, transported=False):
 
 def _defends(fb, b, cx, fac, a, ds, none):
     """ds = the entity fac's Defense order defends (AIOrderType 2 Defense(ent.Entity): a structure of ours) for
-    the order army a is in; jump to `none` when a is in no Defense order."""
+    the order army a is in; jump to `none` when a is in no Defense order (the scan goes newest order first)."""
     ords = b.field(b.field(b.field(fac, 'aiController'), 'aiOrders'), 'orders')
     fb.op('JNull', reg=ords, offset=none)
     k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
@@ -94,10 +104,11 @@ def _defends(fb, b, cx, fac, a, ds, none):
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(a)), offset=lo)
     ot = b.field(o, 'type')
     fb.op('EnumIndex', dst=ix, value=ot)
-    fb.op('JNotEq', a=ix, b=b.const('i32', DEFENSE), offset=none)
+    nxt = lo if DEFENDS_SCAN else none  # DEFENDS_SCAN: an army in two orders (Patrol and Defense) is found in either
+    fb.op('JNotEq', a=ix, b=b.const('i32', DEFENSE), offset=nxt)
     st = fb.reg(cx.t('ent.Entity'))
     fb.op('EnumField', dst=st, value=ot, construct=DEFENSE, field=0)
-    fb.op('JNull', reg=st, offset=none)
+    fb.op('JNull', reg=st, offset=nxt)
     fb.op('Mov', dst=ds, src=st)
 
 
@@ -1168,6 +1179,19 @@ def _nbump(fb, b, cx, fac, s_e, r):
     fb.label(u)
 
 
+def _slost_set(fb, b, cx, fac, tgt, t, slm=None, slf=None):
+    """Lost-siege memory: fac lost its siege at tgt at time t. SLOST_PER_FAC: per faction (`_fac_map` `slostp`, read
+    in _recent_launch); else the global maps `slost` target -> time, `slostf` target -> faction (a second faction's
+    loss at the same target overwrote the first one's tag, so its block vanished)."""
+    if SLOST_PER_FAC:
+        b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'slostp', fac), fb.dyn(tgt), fb.dyn(t))
+    else:
+        slm = _global_map(fb, b, cx, 'slost') if slm is None else slm
+        slf = _global_map(fb, b, cx, 'slostf') if slf is None else slf
+        b.call('haxe.ds.ObjectMap.set', slm, fb.dyn(tgt), fb.dyn(t))
+        b.call('haxe.ds.ObjectMap.set', slf, fb.dyn(tgt), fb.dyn(fac))
+
+
 def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
     """Jump to `recent` if vanilla launched a siege on s_e less than its block ago (map 'alaunch', set by the
     tryArmyAction wrapper; block = map 'ablk', RETRY doubling up to RETRY_MAX for a target relaunched right after
@@ -1176,7 +1200,7 @@ def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
     faction's failed launch on a village blocked ours too. Lost siege (fac given): that order reached Engage and
     ended with at least 1 / LOST_SHARE_DEN of the armies it launched with (map `aunits`, copied at launch) dead ->
     s_e is out for LOST_T s from when this is first seen within LOST_WIN of that launch, never on a village of
-    ours (maps `slost` / `slostf`; log `slost`): Harkonnen lost 10
+    ours (maps `slost` / `slostf`, or `slostp` per faction with SLOST_PER_FAC; log `slost`): Harkonnen lost 10
     armies under Mar-iel / Qartnin's batteries at Atreides' Yawan (28:16) and sent 14 more the same way at 43:47."""
     old = _uid('old')
     if fac is not None:
@@ -1186,6 +1210,14 @@ def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
         fb.op('JNotEq', a=b.field(b.field(aos, 'controller'), 'owner'), b=fac, offset=old)
         fb.label(old + 'own')
         # lost siege memory
+        if SLOST_PER_FAC:
+            pfv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'slostp', fac), fb.dyn(s_e))
+            fb.op('JNull', reg=pfv, offset=old + 'pf')
+            pfq = fb.reg(cx.t('f64'))
+            fb.op('SafeCast', dst=pfq, src=pfv)
+            fb.op('Sub', dst=pfq, a=t, b=pfq)
+            fb.op('JSLt', a=pfq, b=b.const('f64', LOST_T), offset=recent)
+            fb.label(old + 'pf')
         slm, slf = _global_map(fb, b, cx, 'slost'), _global_map(fb, b, cx, 'slostf')
         lsv = b.call('haxe.ds.ObjectMap.get', slm, fb.dyn(s_e))
         fb.op('JNull', reg=lsv, offset=old + 'det')
@@ -1238,8 +1270,7 @@ def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
             _log_ev(fb, b, cx, helpers, 'slost', [('f', fb.get(fac, 'kind')), ('tgt', s_e), ('why', 'bump')])
         fb.op('JAlways', offset=old + 'n')
         fb.label(old + 'nn')
-        b.call('haxe.ds.ObjectMap.set', slm, fb.dyn(s_e), fb.dyn(t))
-        b.call('haxe.ds.ObjectMap.set', slf, fb.dyn(s_e), fb.dyn(fac))
+        _slost_set(fb, b, cx, fac, s_e, t, slm, slf)  # maps read above
         if helpers is not None:
             anf, adf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
             fb.op('ToSFloat', dst=anf, src=an)

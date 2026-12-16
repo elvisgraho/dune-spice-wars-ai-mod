@@ -34,8 +34,8 @@ def fix_micro_inputs(cx, helpers, new_ids):
         raise ValueError(f'micro inputs: expected 3 doAction calls in unitMicroManagement, found {len(sites)}')
     _attack_resend(cx, helpers, new_ids, sites[0])  # AIUnits.hx:1081 Attack
     _flee_move(cx, helpers, new_ids, sites[2])  # AIUnits.hx:1114 Flee
-    for s_ in sites:  # all three (Reposition included), around what they call now
-        _our_hold(cx, helpers, new_ids, s_)
+    for i, s_ in enumerate(sites):  # all three (Reposition included), around what they call now
+        _our_hold(cx, helpers, new_ids, s_, strike_hold=STRIKE_REPOS_HOLD and i == 1)
     return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3}
 
 
@@ -296,14 +296,16 @@ def _attack_resend(cx, helpers, new_ids, site):
     site.df['fun'].value = w
 
 
-def _our_hold(cx, helpers, new_ids, site):
+def _our_hold(cx, helpers, new_ids, site, strike_hold=False):
     """our-hold: one of our rules moved this army (commands._move_to stamps map `ourmv` army -> time) within OUR_HOLD_T s:
     the micro command at this site is skipped (docs/INPUT-SPAM-TODO.md 6: worm flee, spos, dstep, leash, rsguard and
     the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). With
     MICRO_WORM_HOLD, also while a worm flee holds it (aimod_wormonly: WORM_HOLD s at most, a worm within WORM_NEAR).
     In a zone the worm can't strike, only a command whose target lies in one it can (aimod_wormnear, worm_dest_open).
     Wraps the site's current callee (it chains with flee-move / attack-resend). Logs `ohold` (f, a, n: both holds)
-    per army per FSKIP_T s; a command let through within WORM_HOLD s of a worm flee logs `wfree` (rules/worm.py)."""
+    per army per FSKIP_T s; a command let through within WORM_HOLD s of a worm flee logs `wfree` (rules/worm.py).
+    strike_hold (STRIKE_REPOS_HOLD, the Reposition site): also while the army's strike is fresh (map `strk` refreshed within
+    2 x STRIKE_T, as aimod_striking; rules/strike.py): strike's ArmyFight and this Move alternated every ~0.5 s."""
     da = cx.fn('ent.Entity.doAction')
     orig = site.df['fun'].value
     ft = cx.code.types[da.type.value].definition
@@ -324,13 +326,22 @@ def _our_hold(cx, helpers, new_ids, site):
         fb.op('JFalse', cond=wh, offset='wnd')
         worm_dest_open(fb, b, cx, 2, 'held')
         fb.label('wnd')
+    if strike_hold:
+        sk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(0))
+        fb.op('JNull', reg=sk, offset='sh_no')
+        sq = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=sq, src=sk)
+        fb.op('Sub', dst=sq, a=b.field(_state(fb, b, cx), 'time'), b=sq)
+        fb.op('JSGt', a=sq, b=b.const('f64', 2 * STRIKE_T), offset='sh_no')
+        fb.op('JAlways', offset='held')
+        fb.label('sh_no')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(0))
     fb.op('JNull', reg=mv, offset='chk_d')
     q = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=q, src=mv)
     fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
     fb.op('JSGte', a=q, b=b.const('f64', OUR_HOLD_T), offset='chk_d')
-    if MICRO_WORM_HOLD:
+    if MICRO_WORM_HOLD or strike_hold:
         fb.label('held')
     fb.op('Bool', dst=skip, value=True)
     on = _global_map(fb, b, cx, 'ohn')

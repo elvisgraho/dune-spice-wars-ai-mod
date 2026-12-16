@@ -20,6 +20,7 @@ marked dead (as `rsguard`; vanilla's checkUnits then gives it a Resupply: life <
 `leash` (f, a, hp%, ttl s, prey% progress, hero, why zone / gun, s = where it walks, ds, last). Fails safe: in a trap."""
 from rules.commands import _move_to, _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.strand import _nearest_home
 
 LEASH_T = 5          # s between passes per faction (= the sampling window)
 LEASH_PREY = 0.1     # prey power lost since the last pass at least this share: the chase is getting somewhere
@@ -57,7 +58,7 @@ def build_leash(cx, helpers, cover, pw):
     t_false = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=t_false, value=False)
     zero = b.const('f64', 0)
-    k, ix, j, si = (fb.reg(cx.t('i32')) for _ in range(4))
+    k, ix, j = (fb.reg(cx.t('i32')) for _ in range(3))
     lr, l0, t0, q, ttl, tc, nd, sd, pp, p0, prog = (fb.reg(cx.t('f64')) for _ in range(11))
     hero, moving = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     why = fb.reg(cx.t('String'))
@@ -149,24 +150,7 @@ def build_leash(cx, helpers, cover, pw):
     fb.op('JSLte', a=tc, b=zero, offset='u')
     fb.label('go')
     # our nearest structure (rsguard's walk target)
-    ss = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=ss, offset='u')
-    fb.op('Null', dst=near)
-    fb.op('Mov', dst=nd, src=b.const('f64', 1 << 30))
-    fb.op('Mov', dst=si, src=b.const('i32', 0))
-    b.loop_head('s')
-    fb.op('JSGte', a=si, b=b.field(ss, 'length'), offset='sd')
-    se = b.cast(b.call('hl.types.ArrayObj.getDyn', ss, si), 'ent.Entity')
-    fb.op('Incr', dst=si)
-    fb.op('JNull', reg=se, offset='s')
-    _heal_dead(fb, b, cx, se, 's')
-    fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', ae, se))
-    fb.op('JSGte', a=sd, b=nd, offset='s')
-    fb.op('Mov', dst=nd, src=sd)
-    fb.op('Mov', dst=near, src=se)
-    fb.op('JAlways', offset='s')
-    fb.label('sd')
-    fb.op('JNull', reg=near, offset='u')
+    _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, 'u', 'lh')
     last = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=last, src=zero)
     fb.op('JSGt', a=b.field(units, 'length'), b=b.const('i32', 1), offset='rm')

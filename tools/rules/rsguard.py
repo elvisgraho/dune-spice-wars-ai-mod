@@ -10,10 +10,12 @@ with a target: map `rsgd` army -> best (smallest) distance to the target seen, `
 updates both (map `rsgo` army -> that target, `rsgq` army -> that order: a re-targeted Resupply or a new Resupply order
 starts a new best, RSG_PER_ORDER). When the army is in a hostile zone (Army.isInHostileZone: it loses supply), its best is RSG_T s old
 and it now stands >= RSG_GROW farther than that best: the order is stopped (Cancel) and the army walks (Move) to
-our nearest structure not marked dead (common._heal_dead); both maps forget it. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
+our nearest structure not marked dead (common._heal_dead; RSG_ONE_ARMY: also not an unsafe one, and only this army
+leaves the order, the others keep their Resupply); both maps forget it. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
 Fails safe: in a trap."""
 from rules.commands import _move_to, _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.strand import _nearest_home
 
 RSG_CHECK = 2
 RSG_T = 20        # s: no closer than its best for this long
@@ -84,27 +86,9 @@ def build_rsguard(cx, helpers):
     fb.op('Sub', dst=q, a=d, b=bd)
     fb.op('JSLt', a=q, b=b.const('f64', RSG_GROW), offset='u')
     # turn it around: our nearest structure
-    ss = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=ss, offset='u')
     near = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=near)
-    nd, sd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=nd, src=b.const('f64', 1 << 30))
-    si = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=si, src=b.const('i32', 0))
-    b.loop_head('s')
-    fb.op('JSGte', a=si, b=b.field(ss, 'length'), offset='sd')
-    se = b.cast(b.call('hl.types.ArrayObj.getDyn', ss, si), 'ent.Entity')
-    fb.op('Incr', dst=si)
-    fb.op('JNull', reg=se, offset='s')
-    _heal_dead(fb, b, cx, se, 's')  # a dead heal target (heal-dead) isn't where it walks to
-    fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', ae, se))
-    fb.op('JSGte', a=sd, b=nd, offset='s')
-    fb.op('Mov', dst=nd, src=sd)
-    fb.op('Mov', dst=near, src=se)
-    fb.op('JAlways', offset='s')
-    fb.label('sd')
-    fb.op('JNull', reg=near, offset='u')
+    nd = fb.reg(cx.t('f64'))
+    _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, 'u', 'rh')
     _log_ev(fb, b, cx, helpers, 'rsg', [('f', fb.get(fac, 'kind')), ('a', ae), ('tgt', tgt), ('d', d), ('best', bd),
                                         ('s', near), ('ds', nd)])
     b.call('haxe.ds.ObjectMap.remove', mpd, fb.dyn(a))
@@ -115,7 +99,16 @@ def build_rsguard(cx, helpers):
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
-    _order_change(fb, b, cx, o, 'stop', cancel)
+    if RSG_ONE_ARMY:
+        # only this army leaves: the order's other armies keep their Resupply (a stop emptied it for all of them)
+        fb.op('JSGt', a=b.field(units, 'length'), b=b.const('i32', 1), offset='rm')
+        _order_change(fb, b, cx, o, 'stop', cancel)
+        fb.op('JAlways', offset='mv')
+        fb.label('rm')
+        _order_change(fb, b, cx, o, 'removeUnit', a)
+        fb.label('mv')
+    else:
+        _order_change(fb, b, cx, o, 'stop', cancel)
     _move_to(fb, b, cx, ae, b.field(near, 'posx'), b.field(near, 'posy'), fac)
     fb.op('JAlways', offset='end')  # one per tick: the order list changed
     fb.label('best')

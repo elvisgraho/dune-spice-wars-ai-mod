@@ -565,7 +565,8 @@ def build_dead_resupply(cx, helpers, new_ids):
     when every candidate carries a penalty a dead heal target (map `hbad`, build_heal_dead) can still win, and its
     Resupply dies in Waiting again (Harkonnen -> neutral sietch Aynrekh x40 cancels in Waiting, 16:28-18:29, while
     marked dead 7 times, match 2026-10-05 05:48). The checkUnits addOrder call goes through a wrapper returning null
-    for a dead target (the army waits for the next check); log `rsdead` (s, n) once per structure per 30 s."""
+    for a dead target (the army waits for the next check); log `rsdead` (s, n) once per structure per 30 s. Our check
+    and log sit in a trap: on error vanilla's call runs."""
     add = cx.fn('logic.ai.AIOrders.addOrder')
     ids = {add.findex.value, helpers.get('addOrder', add.findex.value)}
     sites = [op for op in cx.fn('logic.ai.AIUnits.checkUnits').ops
@@ -577,21 +578,26 @@ def build_dead_resupply(cx, helpers, new_ids):
     b = B(fb)
     res = fb.reg(at.ret.value)
     fb.op('Null', dst=res)
+    dead = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=dead, value=False)
     te = fb.reg(cx.t('ent.Entity'))
+    guard = fb.try_()  # our check and log: an error leaves `dead` false, so vanilla's addOrder runs
     fb.op('Mov', dst=te, src=4)
-    fb.op('JNull', reg=te, offset='go')
+    fb.op('JNull', reg=te, offset='tend')
     _heal_dead(fb, b, cx, te, 'dead')
-    fb.op('JAlways', offset='go')
+    fb.op('JAlways', offset='tend')
     fb.label('dead')
-    _throttle(fb, b, cx, 'rsdead', te, 30, 'end')
+    fb.op('Bool', dst=dead, value=True)
+    _throttle(fb, b, cx, 'rsdead', te, 30, 'tend')
     n = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n, src=b.const('i32', 0))
     fb.op('JNull', reg=3, offset='lg')
     fb.op('Mov', dst=n, src=b.field(3, 'length'))
     fb.label('lg')
     _log_ev(fb, b, cx, helpers, 'rsdead', [('s', te), ('n', n)])
-    fb.op('JAlways', offset='end')
-    fb.label('go')
+    fb.label('tend')
+    fb.end_try(guard)
+    fb.op('JTrue', cond=dead, offset='end')
     fb.op('CallN', dst=res, fun=sites[0].df['fun'].value, args=list(range(len(at.args))))
     fb.label('end')
     fb.op('Ret', ret=res)
@@ -668,8 +674,33 @@ def build_heal_dead(cx, helpers, new_ids):
     fb.label('cnt')
     fb.op('Add', dst=n, a=n, b=b.const('f64', 1))
     b.call('haxe.ds.ObjectMap.set', hdc, fb.dyn(te), fb.dyn(n))
-    fb.op('JSLt', a=n, b=b.const('f64', HDEAD_N), offset='orig')
-    fb.op('Add', dst=q, a=now, b=b.const('f64', HDEAD_T))
+    if HDEAD_REPEAT:
+        # a repeat mark (the structure's last mark ran out less than HDEAD_REPEAT_W s ago): the first cancel marks it,
+        # for twice the previous time; a mark still running is left alone (`hbad` keeps its entry after it expires)
+        dur, nm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=dur, src=b.const('f64', HDEAD_T))
+        fb.op('Mov', dst=nm, src=n)
+        hbm, hdl = _global_map(fb, b, cx, 'hbad'), _global_map(fb, b, cx, 'hdl')
+        pv = b.call('haxe.ds.ObjectMap.get', hbm, fb.dyn(te))
+        fb.op('JNull', reg=pv, offset='hd_cmp')
+        fb.op('SafeCast', dst=q, src=pv)
+        fb.op('JSGt', a=q, b=now, offset='orig')
+        fb.op('Add', dst=q, a=q, b=b.const('f64', HDEAD_REPEAT_W))
+        fb.op('JSLt', a=q, b=now, offset='hd_cmp')
+        fb.op('Mov', dst=nm, src=b.const('f64', HDEAD_N))
+        lv = b.call('haxe.ds.ObjectMap.get', hdl, fb.dyn(te))
+        fb.op('JNull', reg=lv, offset='hd_cmp')
+        fb.op('SafeCast', dst=dur, src=lv)
+        fb.op('Add', dst=dur, a=dur, b=dur)
+        fb.op('JSLt', a=dur, b=b.const('f64', HDEAD_T_MAX), offset='hd_cmp')
+        fb.op('Mov', dst=dur, src=b.const('f64', HDEAD_T_MAX))
+        fb.label('hd_cmp')
+        fb.op('JSLt', a=nm, b=b.const('f64', HDEAD_N), offset='orig')
+        b.call('haxe.ds.ObjectMap.set', hdl, fb.dyn(te), fb.dyn(dur))
+        fb.op('Add', dst=q, a=now, b=dur)
+    else:
+        fb.op('JSLt', a=n, b=b.const('f64', HDEAD_N), offset='orig')
+        fb.op('Add', dst=q, a=now, b=b.const('f64', HDEAD_T))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'hbad'), fb.dyn(te), fb.dyn(q))
     b.call('haxe.ds.ObjectMap.remove', hdc, fb.dyn(te))
     b.call('haxe.ds.ObjectMap.remove', hdt, fb.dyn(te))

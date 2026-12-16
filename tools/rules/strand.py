@@ -22,8 +22,60 @@ from rules.commands import _move_to
 STRAND_BC_T = 20  # s: an army the base-kill campaign claimed this recently isn't stranded
 
 
+def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u):
+    """The walk target of rsguard and leash: near (ent.Entity reg) = our structure nearest army a (ae: the same army
+    as an ent.Entity reg), nd = its distance; jump to `no` when we own none. Skips a structure marked dead (`hbad`).
+    RSG_ONE_ARMY: also skips one aimod_unsafe rates overwhelming and counts a contested one DETOUR farther, as the
+    strand scan does (helpers['unsafe'], set by build_strand). u = unique label prefix."""
+    unsafe = helpers.get('unsafe') if RSG_ONE_ARMY else None
+    ss = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ss, offset=no)
+    fb.op('Null', dst=near)
+    fb.op('Mov', dst=nd, src=b.const('f64', 1 << 30))
+    si, sd = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=si, src=b.const('i32', 0))
+    if unsafe is not None:
+        bk, key, lvl = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=bk, src=b.const('f64', 1 << 30))
+        nf, t_false = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('bool'))
+        fb.op('Null', dst=nf)  # ownerless structure: judged for the army's owner
+        fb.op('Bool', dst=t_false, value=False)
+    b.loop_head(u + 's')
+    fb.op('JSGte', a=si, b=b.field(ss, 'length'), offset=u + 'sd')
+    if unsafe is None:
+        se = b.cast(b.call('hl.types.ArrayObj.getDyn', ss, si), 'ent.Entity')
+    else:
+        st = b.cast(b.call('hl.types.ArrayObj.getDyn', ss, si), 'ent.Structure')
+        se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Incr', dst=si)
+    if unsafe is None:
+        fb.op('JNull', reg=se, offset=u + 's')
+    else:
+        fb.op('JNull', reg=st, offset=u + 's')
+        fb.op('Mov', dst=se, src=st)
+    _heal_dead(fb, b, cx, se, u + 's')  # a dead heal target (heal-dead) isn't where it walks to
+    fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', ae, se))
+    if unsafe is None:
+        fb.op('JSGte', a=sd, b=nd, offset=u + 's')
+    else:
+        fb.op('Mul', dst=key, a=sd, b=sd)
+        fb.op('Call4', dst=lvl, fun=unsafe, arg0=st, arg1=a, arg2=t_false, arg3=nf)
+        fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset=u + 's')  # overwhelming: never walk into it
+        fb.op('JSLte', a=lvl, b=b.const('i32', 0), offset=u + 'f')
+        fb.op('Add', dst=key, a=key, b=b.const('f64', DETOUR * DETOUR))
+        fb.label(u + 'f')
+        fb.op('JSGte', a=key, b=bk, offset=u + 's')
+        fb.op('Mov', dst=bk, src=key)
+    fb.op('Mov', dst=nd, src=sd)
+    fb.op('Mov', dst=near, src=se)
+    fb.op('JAlways', offset=u + 's')
+    fb.label(u + 'sd')
+    fb.op('JNull', reg=near, offset=no)
+
+
 def build_strand(cx, helpers, idle, unsafe):
     """aimod_strand(mil, dt) (see module doc)."""
+    helpers['unsafe'] = unsafe  # for _nearest_home (rsguard, leash: built after this)
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))

@@ -666,6 +666,8 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # the live claim keeps it out of vanilla's Resupply / mission picks (common._rallying; was the `rallied` map)
     rcl = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=rcl, fun=helpers['claim'], arg0=a, arg1=b.const('f64', P_RALLY))
+    if RALLY_CLAIM_GATE:
+        fb.op('JFalse', cond=rcl, offset='a')  # a higher live claim (capture, contest, raze, Defense) keeps the army
     # already on its way in our Patrol order to the point: leave it (it may be flying)
     fb.op('JNull', reg=rao, offset='rthr')
     fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))

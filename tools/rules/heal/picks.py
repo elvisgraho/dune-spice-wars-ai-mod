@@ -173,9 +173,10 @@ def _defense_extras(cx, helpers, idle, new_ids):
     fb.op('Sub', dst=rk, a=rk, b=b.const('i32', 1))
     rv = b.call('hl.types.ArrayObj.getDyn', cand, rk)
     fb.op('JNull', reg=rv, offset='rk')
-    # an army already at D (within RALLY_HERE) may defend it; any other (walking to the rally point, or arrived
-    # there) waits for the gathered force: Fremen's Defense of Ulmara took 2 armies standing at the rally point
-    # Tabr, 285 away, and went in 2 v 6
+    # an army within RALLY_HERE of D may defend it, unless it is the gathered force (within RALLY_AT of the rally point,
+    # which lies RALLY_MIN..RALLY_R from D, so usually inside RALLY_HERE too) or walks to the point (live rally claim):
+    # those wait for the commit. Any army farther than RALLY_HERE is removed. Fremen's Defense of Ulmara took 2 armies
+    # standing at the rally point Tabr, 285 away, and went in 2 v 6
     rva = b.cast(rv, 'ent.Army')
     fb.op('JNull', reg=rva, offset='rk')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', rva, rde), b=b.const('f64', RALLY_HERE), offset='rk_rm')

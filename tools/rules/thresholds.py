@@ -3,7 +3,14 @@
 Keep derived values in dependency order. Bytecode emitters and mutable build state
 belong in common.py; this module depends only on the game-data reader.
 """
-from rules.game_data import no_building_factions
+from rules.game_data import game_rows, no_building_factions
+
+
+def _attr_index(aid):
+    """Row index of attribute `aid` in this build's vanilla data (= its attribute index in the game), like const_index:
+    a game update that shifts or renames it fails the build here, never silently reads another attribute."""
+    return [r['id'] for r in game_rows('attribute')].index(aid)
+
 
 
 SAFE_R = 300       # radius around a healing structure for the safety check
@@ -130,7 +137,7 @@ ANNEX_EBASE_R = 200  # Annex score x ANNEX_EBASE_W for another faction's village
 ANNEX_EBASE_W = 0.5  # ... (its home under the base guns: Zayras 110 from Tuek ranked over Had-fir 183 out; = DMZ_BASE_R)
 RENEG_HOPS = 2     # a renegade base this many zones or fewer from our main base (one village between) is a home threat ...
 RENEG_ADD = 100    # ... its Dismantle score max(vanilla, 0) + this: the first strike target when the gauge fires
-OPER_ATB = 1534    # attribute Village_NotAdjacentToSelfRegion_GainTTrait (Smugglers' Stakkanov, OperativePassive): a village
+OPER_ATB = _attr_index('Village_NotAdjacentToSelfRegion_GainTTrait')    # attribute Village_NotAdjacentToSelfRegion_GainTTrait (Smugglers' Stakkanov, OperativePassive): a village
                    # with no region of ours next to it gets +20% production, enemy sieges there take x2
 OPER_ADD = 25      # ... with it: Annex score + this for a candidate with no neighbour region of ours or next to our main base
                    # (flat, ~one more resource field: a top special still outranks it, user)
@@ -495,6 +502,15 @@ HDEAD_N = 5        # heal-dead (rules/orders.py): this many Resupply / Patrol or
 HDEAD_W = 60       # ... within this many s mark it dead (was 30: a jammed army re-ordered every 5-7 s
                    # made 4-5 per 30 s, Atreides x14-21 regroup loops, matches 2026-10-05 01:24 / 01:45) ...
 HDEAD_T = 300      # ... for this long: heal keys and strand skip it (Fremen's Sha-dad: 745 cancels, armies stuck at Wallon)
+HDEAD_REPEAT = False  # heal-dead (rules/orders.py): a structure marked dead again within HDEAD_REPEAT_W s after its last mark ran out
+                      # is marked by its FIRST cancel (not HDEAD_N) and for twice the previous time (HDEAD_T_MAX at most): each expiry
+                      # let the retreat spend 5 more cancelled orders (Fremen -> Sand-mara: 6 bursts of 5, g2200-5361, match 2026-12-16 14:15).
+                      # False: the build is unchanged
+HDEAD_REPEAT_W = 1800  # s: ... within this long after the previous mark ran out (an older mark is a fresh start)
+HDEAD_T_MAX = 2400     # s: the repeat marks double (300, 600, 1200, 2400) up to this
+STRIKE_REPOS_HOLD = False  # vanilla micro's Reposition Move (unitMicroManagement) is skipped for an army in a fresh strike (map `strk`,
+                      # rules/strike.py): strike's ArmyFight and micro's Reposition Move alternated every ~0.5 s on Fremen F_Special 67749 / 78167
+                      # (match 2026-12-16 14:15, g4854-4864 / 4911-4948, `strike` why camp). False: the build is unchanged
 BSPLIT_PRIO = 4    # ... split order priority: above the capture's (Annex 3), so addOrder moves the armies itself
 BSPLIT_KEEP_MIN = 4   # = orders.KEEP_MIN: before Action a split needs an order this big ...
 BSPLIT_KEEP_SHARE = 4 # = orders.KEEP_SHARE: ... and takes at most 1 / this of it (take-keep; more cancels the capture)
@@ -502,7 +518,7 @@ SCOUT_NEED = {1: (2, 0), 2: (3, 2), 3: (2, 2)}  # scout wait (rules/annex.py): s
                    # Annex candidates needed (Fremen / Vernius, others) before an early village is taken ...
 SCOUT_WAIT = 120   # s: ... at most this long, then take it
 ALONE_HOLD = 60    # s: raid skips a village the Annex value dropped as a plain lone candidate this recently
-DIST_COST_ATB = 952  # Outpost_DistanceCost_MRatio: Annex cost grows with distance (> 0); Smugglers don't have it
+DIST_COST_ATB = _attr_index('Outpost_DistanceCost_MRatio')  # Outpost_DistanceCost_MRatio: Annex cost grows with distance (> 0); Smugglers don't have it
 FAR_ZONES = 1      # extra zones of siege-target reach for a faction without that cost (vanilla AI: 1 zone total)
 RAID_ZONES = 1     # ... and this many more for raid's own pillage scan (any faction): raids judge their trip by the
                    # supply budget, so vanilla's 1-zone list left too few candidates (all Devastated between waves)
@@ -695,7 +711,7 @@ ANNEX_SPECIALS_EARLY = {'MountIdaho': (40, 15), 'ObservatoryM': (40, 15)}  # (ea
 NEAR_W = 0.25       # Annex score x (1 + NEAR_W x (NEAR_REF - d) / NEAR_REF), clamped to 1 +- NEAR_W, d = distance to our
 NEAR_REF = 400      # nearest structure on our land: compact land, short walks to defend (factions with distance
                     # annex costs only: Smugglers (Outpost_DistanceCost_MRatio 0) cap far villages by design)
-DD_ATB = 969       # attribute DeepDesert_Surounded_GainControl (Fremen_HegemonyBonus1): Zone.updateOwner gives a deep
+DD_ATB = _attr_index('DeepDesert_Surounded_GainControl')       # attribute DeepDesert_Surounded_GainControl (Fremen_HegemonyBonus1): Zone.updateOwner gives a deep
                    # desert to the single owner of all its neighbours with a village or a main base
 DD_W = 1.25        # Annex score x (1 + DD_W x sum over adjacent unowned deep deserts of chance / (1 + still missing
 DD_W_PRE = 1.25    # after this one)), DD_W with the attribute, DD_W_PRE for Fremen before it (plan ahead: at 0.5
@@ -829,6 +845,31 @@ BK_BREACH_KEEP = False  # vanilla's Spying.regularUpdate cancels (and refunds) e
 MU_DEAD_STAGE = False  # the campaign muster (rules/bkcamp/muster.py) does not Patrol an army to a staging structure marked dead
                        # (`hbad`): vanilla cancelled each in Waiting 0.5 s later and the muster re-issued (Fremen -> Tuo-Al'mah
                        # x33, match 2026-12-16 13:16); the army walks there by a plain move instead. False: the build is unchanged
+
+# ---- base-kill audit fixes 2026-12-16 (docs/AI-POLICY.md base-kill campaign / Supply Drop; each False = the build is unchanged)
+BC_TIMED_EXITS_NO_D = False  # the campaign phase machine (rules/bkcamp/phase.py) skipped every exit while the shared defense D read 0
+                             # (forecast failed, a wiped base): phase 2 never ended and phase 3 never returned to muster. True: only
+                             # the bar tests need D (they read 0 without it); the time exits run (muster -> attrition after
+                             # BC_MUSTER_MAX, go -> regroup at BC_GO_MAX / BC_GO_CAP, regroup -> muster)
+SD_RESERVE_PHASE = False  # the Supply Drop (rules/sdrop.py) was reserved from plan level 1 for the whole plan, though its comment says
+                          # while the campaign musters or goes and the drop's buy priority / slot (opsbrain loadouts, slots) start at
+                          # level 2. True: reserved only at level >= 2 while the campaign on the leader's base is in phase 1 / 2 and live
+OPS_CAST_SKIP_CANCELLED = False  # opsbrain casting: a held mission that the Cell Search / base-kill drop slot just cancelled (refunded) stays
+                                 # in the pass's copied list and a trigger of the same pass could still cast it. True: its entry is nulled
+
+
+# ---- core rules audit 2026-12-16 (C:/ct/w/audit-core.md)
+SLOST_PER_FAC = False  # lost-siege memory (rules/common._slost_set / _recent_launch) per faction (`_fac_map` `slostp`): the global
+                       # `slost` / `slostf` pair held one faction tag per target, so a second faction's loss at the same village
+                       # erased the first one's LOST_T block. opsbrain/casting.py still writes the old pair (read as well). False:
+                       # the build is unchanged
+RALLY_CLAIM_GATE = False  # rally walk (rules/rally.py): an army whose P_RALLY claim is refused (a live capture / contest / raze /
+                          # main-base Defense claim) is skipped, not stopped and walked to the rally point. False: unchanged
+RSG_ONE_ARMY = False  # rsguard turns around one army: removeUnit (the order is stopped only for its last army, as leash does) and
+                      # its walk target skips a structure aimod_unsafe rates overwhelming (a contested one counts DETOUR farther,
+                      # as strand), for rsguard and leash (strand._nearest_home). False: the build is unchanged
+DEFENDS_SCAN = False  # common._defends (rally.py): an army listed in a non-Defense order and a Defense is found in the Defense; the
+                      # scan stopped at the first order holding it, whatever its type. False: the build is unchanged
 
 
 def _switch_override():
