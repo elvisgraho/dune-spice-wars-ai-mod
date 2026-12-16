@@ -157,6 +157,12 @@ because the game overwrites `game.log` on launch. Report an incident with its ti
 
 `bcamp` rows of the direct raze: `field` (the sticky field target, every 30 s) and `fdrop` (why it was let go) carry `ratio` (x100 in the log: the base owner's visible power near the base over ours; 30 = the BC_FIELD_K bar) so a log shows why a field army was taken. `latch` (tgt the base, d, army, ot) is logged once per go when a wave army first stands within BC_LATCH_R 250 (the approach ring) of the base and its order does not target a village (`ot` is its order target kind: none / other / base): from that row on the wave's objective is the base and no turret village is chosen in that go. A `field` row after it is only the sticky target's bookkeeping; the commands name the base.
 
+Kit strike rows (switch `BC_KIT_STRIKE`, default off; `rules/bkcamp`): `bcamp` act `kitwait` (the muster holds the go:
+no member holds Defense Breaches; every 30 s, `el` s into the muster, `M`, `D`, `sab` Defense Sabotage held),
+`kittimeout` (BC_KS_KIT_WAIT 600 s passed, the go starts without the kit), `kring` (the assembly ring point `x` / `y`
+100 from the base, `tv` turret villages counted, `key%` the bearing's score), `kstrike` (`why` bar / timeout, the
+commit into the base) and `kitend` (the trade ended the go: `lost` wave armies gone, `peak`, `hp%`).
+
 `bcamp` `state` (every 60 s per faction) and `phase` rows carry `M` (mustered power, staging side included) and `Mn` (the part of M within BC_M_R 450 of the base), always, switch on or off. Comparing them shows how much of M stands at the base; with `BC_M_NEAR` on, the go ends on `Mn` after BC_M_GRACE s.
 
 Base-kill instrumentation (logging only, always on; `rules/bkcamp/member.py`, `numbers.py`; docs/strategy/BASE-KILL-BRAINSTORM.md step 1 and Plan B's shadow log):

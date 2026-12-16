@@ -64,6 +64,18 @@ WAVE_LEFT = 'bcdpa'    # army -> time it left with a wave (in this go when >= GO
 COH_WAIT = 'bccw'      # army -> since when it waits for the column
 FIELD_SENT = 'bcdfe'   # army -> the field target it was last sent at
 
+# ---- kit strike (BC_KIT_STRIKE, rules/bkcamp: the experiment lever; every member posts, every member reads)
+KIT_BREACH = 'bckb'    # faction -> last pass it held Defense Breaches (MDefenseSabotage) unused: the go waits for one
+KIT_SAB = 'bckg'       # faction -> last pass it held Defense Sabotage (MGearSabotage) unused (logged only)
+KS_RING_X = 'bcsrx'    # B -> the assembly ring point (x), shared by every member of the go
+KS_RING_Y = 'bcsry'    # B -> ... (y)
+KS_RING_T = 'bcsrt'    # B -> the go time it was picked for
+KS_WAVE = 'bcsw'       # faction -> wave armies of this go still in its campaign area (posted every go pass)
+KS_WAVE_T = 'bcswt'    # faction -> when KS_WAVE was posted
+KS_PEAK = 'bcspk'      # B -> the most wave armies the coalition had at once in this go
+KS_HP0 = 'bcsh0'       # B -> B's life ratio at the strike commit
+KS_BAD = 'bcsbd'       # B -> since when the trade (base life lost per wave army lost) has read bad
+
 # ---- per order
 FIGHT_ORDER = 'bcfo'   # order -> B (a supporter's fight order; hunt / tasks read it)
 

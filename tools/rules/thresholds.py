@@ -758,6 +758,11 @@ BC_M_R = 450        # a member's armies this close to the base count in the near
                     # Fremen's M 1.55M only 0.59M stood within 250)
 BC_M_GRACE = 120    # s: the near bar waits this long into a go (the first army inside 100 arrives 40-235 s in: from a far staging the
                     # near M starts near 0 and an immediate BC_KEEP check would end every go)
+BC_KIT_STRIKE = False  # kit strike (docs/strategy/BASE-KILL-BRAINSTORM.md Plan A; rules/bkcamp go / raze / phase): an experiment lever
+                    # that changes user rules. On: a go starts only with Defense Breaches held by a member (BC_KS_KIT_WAIT s cap); from the
+                    # strike commit the objective is B only (no field-army / turret-village rungs); the wave gathers on a ring
+                    # BC_KS_RING from B on the bearing away from the turret villages and enters together (no walk timers, no pack bar,
+                    # no 250 strike point); the go ends on the measured trade, not on M / D. False: the build is unchanged
 
 
 # ---- task claims (rules/tasks.py, docs/ARCHITECTURE-PLAN.md step 2 stage 1)

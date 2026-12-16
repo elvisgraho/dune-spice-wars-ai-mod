@@ -4,7 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.bkcamp.go import BC_APPROACH
+from rules.bkcamp.go import BC_APPROACH, BC_KS_AT
 from rules.bkcamp.phase import BC_KEEP
 
 BC_COH_FAR = 1450    # one column: a walker farther than this from the base is no anchor (a straggler far behind)
@@ -41,6 +41,7 @@ def _emit_raze(c):
     (_route_move, add, apok, apx, apy, apz, at, b, bcl, bcmc, be, ctrl, cx, dd, fac, fb, garr, gminr, gt, helpers,
      lb, ld, mm_, n, nbusy, ndd, nlow, ok, orders, pw, rarr, st, stg, t, zero,) = _take(c, '_route_move add apok apx apy apz at b bcl bcmc be ctrl cx dd fac fb garr gminr gt helpers lb ld mm_ '
         'n nbusy ndd nlow ok orders pw rarr st stg t zero')
+    at_r = BC_KS_AT if BC_KIT_STRIKE else BC_AT_RING  # the ring radius (kit strike: the base ring)
     fb.label('go_dr')
     b.call('haxe.ds.ObjectMap.set', bcl, fb.dyn(fac), fb.dyn(t))
     # staggered departure, one arrival: each member posts its walk from its strike point (our land's edge: no drain
@@ -59,6 +60,8 @@ def _emit_raze(c):
     fb.label('dw_post')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WALK), fb.dyn(fac), fb.dyn(dwd))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WALK_T), fb.dyn(fac), fb.dyn(t))
+    if BC_KIT_STRIKE:
+        fb.op('JAlways', offset='dw_go')  # no walk timers: the wave leaves the ring together
     dskv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))
     fb.op('JNull', reg=dskv, offset='dw_go')
     dsk = fb.reg(cx.t('f64'))
@@ -167,7 +170,7 @@ def _emit_raze(c):
     fb.op('Add', dst=dwh, a=dwh, b=dpp)
     fb.label('drp_nw')
     _dist2(fb, b, dpx_, apx, apy, dpq, dwm)
-    fb.op('JSGt', a=dpq, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='drp')
+    fb.op('JSGt', a=dpq, b=b.const('f64', at_r * at_r), offset='drp')
     fb.op('Add', dst=dpk, a=dpk, b=dpp)
     fb.op('JAlways', offset='drp')
     fb.label('drpd')
@@ -312,6 +315,8 @@ def _emit_raze(c):
     fb.op('Null', dst=tve)
     dlt, dltq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     fb.label('tv_gate')  # latched in this go (and the member still above the keep bar): no turret village is chosen
+    if BC_KIT_STRIKE:
+        fb.op('JAlways', offset='tv_e')  # kit strike: the objective is B from the strike commit
     bclt = _global_map(fb, b, cx, bks.LATCH)
     fb.op('Mul', dst=dltq, a=dd, b=_ratio(fb, b, BC_KEEP))
     fb.op('JSLt', a=mm_, b=dltq, offset='tv_sel')
@@ -442,6 +447,8 @@ def _emit_raze(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'latch'), ('tgt', be), ('d', dltq),
                                           ('army', dltx), ('ot', ltot)])
     fb.label('lt_d')
+    if BC_KIT_STRIKE:
+        fb.op('Bool', dst=dlt, value=True)  # kit strike: no field-army / turret-village rung inside a go
     fb.op('JFalse', cond=dlt, offset='lt_n')
     fb.op('Null', dst=fte)
     fb.op('Null', dst=tve)
@@ -534,7 +541,7 @@ def _emit_raze(c):
     # ---- not in a wave yet: the strike point
     fb.label('dr_wv')
     _dist2(fb, b, dx_, apx, apy, dpq, dwm)
-    fb.op('JSLte', a=dpq, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='dr_sp')
+    fb.op('JSLte', a=dpq, b=b.const('f64', at_r * at_r), offset='dr_sp')
     _throttle(fb, b, cx, 'bcdm', dx_, BC_MOVE_T, 'dr_actn')
     _route_move(dx_, None, 'dr_spd', 'dr', tzone=apz, tx=apx, ty=apy)
     fb.label('dr_spd')
@@ -558,8 +565,9 @@ def _emit_raze(c):
     fb.op('JSLt', a=dpk, b=dpq, offset='dr_late')
     fb.label('dr_w1')
     fb.op('JSLte', a=dpk, b=zero, offset='dr_late')  # nobody counted at the ring yet (a newly claimed army)
-    fb.op('Mul', dst=dpq, a=dall, b=_ratio(fb, b, BC_DR_PACK_K))
-    fb.op('JSLt', a=dpk, b=dpq, offset='dr_late')
+    if not BC_KIT_STRIKE:  # kit strike: the strike commit is the ring's bar, the armies on the ring all leave
+        fb.op('Mul', dst=dpq, a=dall, b=_ratio(fb, b, BC_DR_PACK_K))
+        fb.op('JSLt', a=dpk, b=dpq, offset='dr_late')
     # a walker of ours waiting out a worm (on rock, WORM_HOLD s at most per flee) holds the wave up to BC_PACK_WORM_T s
     # (map `bcpw` faction -> since, older than this go: a new wait; user 2026-10-25, match 65: a worm split
     # Smugglers' column, the wave left with 75%); once one army of the pack left this pass, the rest follow (`dleft`)
