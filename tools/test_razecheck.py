@@ -85,6 +85,16 @@ class FieldHysteresis(unittest.TestCase):
     def test_no_field_rows_is_no_data(self):
         self.assertEqual(grade_one([], 'Field hysteresis')['verdict'], 'no-data')
 
+    def test_a_new_target_after_a_kill_is_no_flip(self):
+        dead = {'e': 'bcamp', 'f': 'Fremen', 'act': 'fdrop', 'tgt': enemy(7), 'why': 'dead', 'g': 120}
+        r = grade_one([field(100, 7), dead, field(130, 8)], 'Field hysteresis')
+        self.assertEqual(r['verdict'], 'pass')
+        self.assertIn('1 more after a kill', r['evidence'])
+
+    def test_a_fog_drop_is_still_a_flip(self):
+        fog = {'e': 'bcamp', 'f': 'Fremen', 'act': 'fdrop', 'tgt': enemy(7), 'why': 'fog', 'g': 120}
+        self.assertEqual(grade_one([field(100, 7), fog, field(130, 8)], 'Field hysteresis')['verdict'], 'fail')
+
 
 def fights(g, targets, f='Fremen'):
     return [cmd(g, army(i + 1, x=500.0 + i), 'ArmyFight', enemy(t), f=f) for i, t in enumerate(targets)]

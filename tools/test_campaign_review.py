@@ -48,6 +48,28 @@ class CampaignReviewTests(unittest.TestCase):
         p.maps[p.map_ids['bccw']][a] = 100
         self.assertEqual(p.run('dr_cc', {'dr_mv', 'dr_actn'}), 'dr_actn')
 
+    def field_sticky(self, visible, seen):
+        """The direct raze's sticky field target at 200 from the base, game time 100, last seen at `seen`: the label
+        it reaches (ft_d kept, ftx_log let go) and the probe."""
+        fac, owner, base = Obj(kind='Fremen'), Obj(), Obj(posx=0, posy=0)
+        tgt = Obj(owner=owner, visible=visible, posx=200, posy=0)
+        p = self.p.setup('_emit_raze', fte=tgt, fac=fac, ld=owner, be=base, t=100.0)
+        if seen is not None:
+            p.maps[p.map_ids['bcfas']][fac] = seen
+        return p.run('ft_stk', {'ft_d', 'ftx_log'}), p, fac
+
+    def test_a_field_target_in_fog_is_kept_shortly_after_it_was_seen(self):
+        self.assertEqual(self.field_sticky(visible=False, seen=90.0)[0], 'ft_d')
+
+    def test_a_field_target_long_in_fog_is_let_go_as_fog(self):
+        where, p, _ = self.field_sticky(visible=False, seen=70.0)
+        self.assertEqual((where, p.regs[p.frame['ftwhy']]), ('ftx_log', 'fog'))
+        self.assertEqual(self.field_sticky(visible=False, seen=None)[0], 'ftx_log')
+
+    def test_a_visible_field_target_renews_its_sight_time(self):
+        where, p, fac = self.field_sticky(visible=True, seen=10.0)
+        self.assertEqual((where, p.maps[p.map_ids['bcfas']][fac]), ('ft_d', 100.0))
+
     def test_phase_hold_restarts_when_desired_transition_changes(self):
         fac, base = Obj(), Obj()
         p = self.p.setup('_emit_phase', fac=fac, be=base, bccs={base: 100}, ph=1, nph=0, t=125)

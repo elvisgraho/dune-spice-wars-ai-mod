@@ -194,21 +194,25 @@ def check_field_hysteresis(events):
 
     A take is a `bcamp field` row whose target id differs from the member's previous `field` row, or that follows
     one by more than FIELD_RELOG s (the row repeats every 30 s while the sticky target stays, so a longer gap is a
-    drop and a re-take). Drops are not logged, so they are read from these gaps and changes. Pass when no member has
-    two takes less than FIELD_MIN_GAP (60 s) apart. Fail otherwise. No-data when no member logged a `field` row.
+    drop and a re-take). A pair whose first target was let go dead (`bcamp fdrop` why dead) is a kill, not a flip,
+    and doesn't count. Pass when no member has two other takes less than FIELD_MIN_GAP (60 s) apart. Fail otherwise.
+    No-data when no member logged a `field` row.
     The rows are 30 s samples: a flip between two samples is invisible, so a pass is an upper bound on calm."""
     name = 'Field hysteresis'
     takes = _field_takes(events)
     if not takes:
         return _result(name, NODATA, 'no `bcamp field` rows')
-    bad, total = [], 0
+    killed = {(e.get('f'), _ent(e, 'tgt').get('id')) for e in _bcamp(events, 'fdrop') if e.get('why') == 'dead'}
+    bad, total, kills = [], 0, 0
     for f, ts in sorted(takes.items()):
         total += len(ts)
         for (g0, t0), (g1, t1) in zip(ts, ts[1:]):
-            if g1 - g0 < FIELD_MIN_GAP:
+            if g1 - g0 < FIELD_MIN_GAP and (f, t0) in killed:
+                kills += 1
+            elif g1 - g0 < FIELD_MIN_GAP:
                 bad.append(f"{f} g={g0:.0f}->{g1:.0f} ({g1 - g0:.0f}s) target {t0:.0f}->{t1:.0f}")
     per = ', '.join(f"{f} {len(ts)}" for f, ts in sorted(takes.items()))
-    ev = f"{total} takes ({per}); {len(bad)} pairs under {FIELD_MIN_GAP}s"
+    ev = f"{total} takes ({per}); {len(bad)} pairs under {FIELD_MIN_GAP}s ({kills} more after a kill)"
     if bad:
         return _result(name, FAIL, ev + ' | ' + '; '.join(bad[:4]))
     return _result(name, PASS, ev)

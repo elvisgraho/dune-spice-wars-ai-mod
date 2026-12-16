@@ -46,6 +46,7 @@ WAVE_GONE = 'bcdep'    # faction -> time this go's (last) wave left the strike p
 WAVE_PW = 'bcdepw'     # faction -> the first wave's power (a second wave needs BC_WAVE2_K of it)
 WORM_WAIT = 'bcpw'     # faction -> since when a worm-held walker holds the wave
 FIELD = 'bcfa'         # faction -> the field-army target (sticky while alive, visible, in range)
+FIELD_SEEN = 'bcfas'   # faction -> when that target was last visible (fog grace BC_FIELD_FOG_T)
 TURRET = 'bctv'        # faction -> the turret-village target
 
 # ---- per member faction / village: captures

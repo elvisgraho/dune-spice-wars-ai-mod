@@ -19,6 +19,8 @@ BC_FIELD_R = 300     # direct raze: an at-war army this close to B is fought fir
 BC_FIELD_K = 0.3     # ... only while the owner's visible armies there are >= this x ours within BC_DR_AT of B
 BC_FIELD_K_KEEP = 0.2  # ... a sticky one is kept down to this x ours (hysteresis)
 BC_FIELD_T = 4       # ... its ArmyFight re-sent at most this often per army
+BC_FIELD_FOG_T = 20  # ... a sticky one out of sight is kept this many s after we last saw it (raze 2026-12-16: 10 of 17
+                     # drops were fog flicker of an army still in range; Fremen went 41867 -> 40757 -> 41867 in 70 s)
 BC_COH_WAIT = 60     # ... on our own land only, at most this many s
 BC_COH = 150         # direct raze: an army this much nearer the base than its member's rearmost walker waits for it
 BC_DR_PACK_K = 0.75  # ... the armies at the strike point leave once they hold this share of all its walkers' power
@@ -181,16 +183,40 @@ def _emit_raze(c):
     fb.op('Mov', dst=ftbar, src=_ratio(fb, b, BC_FIELD_K))
     ftq, ftb = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     bcft = _global_map(fb, b, cx, bks.FIELD)
+    ftwhy, fthad = fb.reg(cx.t('String')), fb.reg(cx.t('bool'))  # fdrop below: why, and whether a sticky one was kept
+    fb.op('Bool', dst=fthad, value=False)
     ftv = b.call('haxe.ds.ObjectMap.get', bcft, fb.dyn(fac))
     fb.op('JNull', reg=ftv, offset='ft_s')
     fb.op('SafeCast', dst=fte, src=ftv)
     fb.op('JNull', reg=fte, offset='ft_s')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', fte), offset='ft_x')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', fte), b=ld, offset='ft_x')
-    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', fte, fac), offset='ft_x')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fte, be), b=b.const('f64', BC_FIELD_R), offset='ft_x')
+    # why the sticky one is let go: `bcamp` act fdrop (tgt, why dead / owner / fog / range / bar, at most every 5 s per
+    # faction; the 30 s `field` row alone can't tell a fog flicker from a real loss)
+    fb.label('ft_stk')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', fte), offset='ftx_dead')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', fte), b=ld, offset='ftx_owner')
+    bcfs = _global_map(fb, b, cx, bks.FIELD_SEEN)
+    fb.op('JTrue', cond=b.call('ent.Entity.isVisibleForFaction', fte, fac), offset='ft_vis')
+    ftlv = b.call('haxe.ds.ObjectMap.get', bcfs, fb.dyn(fac))  # out of sight: kept for BC_FIELD_FOG_T
+    fb.op('JNull', reg=ftlv, offset='ftx_fog')
+    ftls = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=ftls, src=ftlv)
+    fb.op('Sub', dst=ftls, a=t, b=ftls)
+    fb.op('JSGt', a=ftls, b=b.const('f64', BC_FIELD_FOG_T), offset='ftx_fog')
+    fb.op('JAlways', offset='ft_vok')
+    fb.label('ft_vis')
+    b.call('haxe.ds.ObjectMap.set', bcfs, fb.dyn(fac), fb.dyn(t))
+    fb.label('ft_vok')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fte, be), b=b.const('f64', BC_FIELD_R), offset='ftx_range')
     fb.op('Mov', dst=ftbar, src=_ratio(fb, b, BC_FIELD_K_KEEP))  # hysteresis (the target flipped on / off at the bar)
+    fb.op('Bool', dst=fthad, value=True)
     fb.op('JAlways', offset='ft_d')
+    for w in ('dead', 'owner', 'fog', 'range'):
+        fb.label('ftx_' + w)
+        fb.op('Mov', dst=ftwhy, src=fb.string(w))
+        fb.op('JAlways', offset='ftx_log')
+    fb.label('ftx_log')
+    _throttle(fb, b, cx, 'bcfd', fac, 5, 'ft_x')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'fdrop'), ('tgt', fte), ('why', ftwhy)])
     fb.label('ft_x')
     fb.op('Null', dst=fte)
     fb.label('ft_s')
@@ -241,10 +267,18 @@ def _emit_raze(c):
     fb.label('fts_d')
     fb.op('Mul', dst=ftq, a=fto2, b=ftbar)
     fb.op('JSGte', a=fts, b=ftq, offset='ft_k2')
+    fb.op('JFalse', cond=fthad, offset='ft_nb')
+    _throttle(fb, b, cx, 'bcfd', fac, 5, 'ft_nb')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'fdrop'), ('tgt', fte), ('why', 'bar'),
+                                          ('s', fts), ('o', fto2)])
+    fb.label('ft_nb')
     fb.op('Null', dst=fte)
     fb.op('JAlways', offset='ft_rm')
     fb.label('ft_k2')
     b.call('haxe.ds.ObjectMap.set', bcft, fb.dyn(fac), fb.dyn(fte))
+    fb.op('JTrue', cond=fthad, offset='ft_seen')  # a kept one: its sight time was set above, only while visible
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FIELD_SEEN), fb.dyn(fac), fb.dyn(t))  # new: seen now
+    fb.label('ft_seen')
     _throttle(fb, b, cx, 'bcfal', fac, 30, 'ft_e')
     fb.op('Call1', dst=ftq, fun=pw, arg0=fte)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'field'), ('tgt', fte), ('pw', ftq)])

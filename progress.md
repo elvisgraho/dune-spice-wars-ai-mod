@@ -6,6 +6,10 @@ Behavior rules and thresholds: [AI-POLICY.md](docs/AI-POLICY.md). Implementation
 
 ## Status
 
+- The raze table is graded by `tools/razecheck.py` (2026-12-16). Three 20-min `raze` matches: far members passed
+  (0 lone walks in 31-88 `farstage` rows; row removed). The direct raze's field target now outlasts fog: a kept one
+  out of sight stays for `BC_FIELD_FOG_T` 20 s (before, 10 of 17 drops were fog flicker of an army still in range),
+  and each drop logs `bcamp fdrop` with its reason. Flips under a minute fell 6 -> 3 -> 1. 0 traps, 0 invalid rows.
 - A capture goal now steers the Annex choice (AI-REDESIGN step 9, `GOALS_USE`, 2026-12-16). An accepted `set`
   multiplies its target's Annex score by `GOAL_W` (normal 3, high 10) while the target is a candidate (`gfx`).
   Live (`wormtest` 03:13, archive `20261216-022230`): Atreides' top pick was Fremen's O-waz; a high goal on its
@@ -147,16 +151,17 @@ Confirm the match actually exercised a warning during a capture. Require no reco
 no stuck pack, and no competing Pillage by committed members. Inspect each `capconflict` with the order and
 army IDs before enforcing ownership. Compare deaths and objective completion with the [recorded cases](validation/worm-exposure.json).
 
-Use `raze`, `mod match 20`. Pass: remove the row. Fail: retain one evidence-linked issue.
+Use `raze`, `mod match 20`, then grade with `.venv\Scripts\python.exe tools\razecheck.py <archive.log>` (one line
+per row: pass / fail / no-data, with evidence and what it can't grade). Pass: remove the row. Fail: retain one
+evidence-linked issue.
 
 | Check | Pass when |
 |---|---|
-| One wave objective (`dob`) | A member's wave attacks one target per pass; no army walks at the base while its wave fights elsewhere; base damage improves |
-| Field hysteresis | A field target is taken/dropped at most once per minute per member |
-| Focus fire | Targets per faction/zone concentrate on 1-2 enemies per 10 s, enemy losses improve, no trap |
-| Turret guard | Occupation completes while a field army stands beyond BC_GUARD_R, without abandoning the village |
-| Defense Breaches | `opcast` at the base coincides with the attack; damage per second improves during its effect |
-| Far members | `farstage` members capture/stage rather than walk alone from more than 500 away |
+| One wave objective (`dob`) | Base damage improves on a baseline. One target per pass and no walk at the base passed in 3 raze matches 2026-12-16 (7-26 passes each); Arrakeen lost only 1-5% per 20-min match |
+| Field hysteresis | A field target is taken/dropped at most once per minute per member. Flips under 60 s fell 6 -> 3 -> 1 over 3 raze matches 2026-12-16 (`bcamp fdrop` reasons, then the fog grace `BC_FIELD_FOG_T`); the last is a threat-bar drop (164k vs our 910k) then a new 290k army 15 s later (archive `20261216-044441`) |
+| Focus fire | Enemy losses improve on a baseline. Concentration passed in 3 raze matches 2026-12-16 (89-92% of 10 s windows on <= 2 targets, 0 traps) |
+| Turret guard | Occupation completes while a field army stands beyond BC_GUARD_R, without abandoning the village. No case in 3 raze matches 2026-12-16 (one began as the log ended) |
+| Defense Breaches | Damage per second improves during its effect. Casts coincide with the attack, but in 3 raze matches 2026-12-16 (10 casts) the base lost about 0%/min before and after: see Base damage |
 
 ## Active validation
 
@@ -185,6 +190,8 @@ Use `raze`, `mod match 20`. Pass: remove the row. Fail: retain one evidence-link
   too conservative before changing shared queries; the follow-up archive is in the capture-ownership record.
 - [ ] Base damage remains too low. Diagnose time under the guns, Siege mix, operations and supply before adding
   attack exceptions. Main-base damage mechanics are in REVERSING.
+  Raze matches 2026-12-16 (archives `20261216-034822`, `-041604`, `-044441`): Arrakeen ended at 95-99% after 20 min
+  with every wave on one objective; Defense Breaches casts changed nothing measurable (`tools/razecheck.py`).
 - [ ] Starving wave armies leave for vanilla Resupply through hostile land. Verify whether the one-objective wave
   fix resolves this before changing `doomed` or drop policy.
 - [ ] Command conflicts, militia target changes and distant melee targets:
