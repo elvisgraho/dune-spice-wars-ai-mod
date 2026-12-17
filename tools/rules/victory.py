@@ -320,6 +320,12 @@ def build_victory_tick(cx, helpers):
     _ne(fb, b, rl, 'choam', 'v_gv')
     fb.op('Mov', dst=nd, src=fb.string('market'))
     fb.op('Mov', dst=gap, src=fb.string('market'))
+    cbg = fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK_COST), cur, 'v_gb', dst=cbg)
+    fb.op('JSGt', a=cbg, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), offset='v_gb')
+    fb.op('Mov', dst=gap, src=fb.string('-'))  # a block we can pay (chblc within our Solari) acts on it
+    fb.op('JAlways', offset=skip)
+    fb.label('v_gb')
     _map_str(fb, b, _global_map(fb, b, cx, CH_LIMIT), cur, gap, skip)
     fb.op('JAlways', offset=skip)
     fb.label('v_gv')

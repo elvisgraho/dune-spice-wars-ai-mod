@@ -23,7 +23,7 @@ never aims at 50%): days = max of three limits for the shares k still needed to 
   cd     buy cooldown left + k x CH_SAME_CD_D / total (the same-direction cooldown is 25 days x qty / total);
   pool   (k - open shares) / (CH_GEN_D x total per day): shares only come from the open pool, which share generation
          and the Minor Houses refill (rivals buying from the same pool are not modelled).
-Two passes (the total grows by CH_GEN_D per day). A rival who sells Solari to a contender, a Landsraad freeze, a
+Two passes (the total grows by CH_GEN_D per day). The competition (maps chcap / chtake, limit `held`): the other buyers' money at their quotes takes shares from the same pool, so two or three big buyers put the win out of reach of everyone. A rival who sells Solari to a contender, a Landsraad freeze, a
 `CMarket_ShareBuy_Block` or a lost market are not modelled: read `can` for the live refusal. Economic victory being
 disabled is the reader's test (rules/bkill.py `_routes_enabled`).
 
@@ -92,8 +92,13 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
         fb.op('Mov', dst=tgt, src=val)
         fb.label(nx)
     nr = _uid('chr')
-    # a route / bid is a CHOAM-suited faction's own plan (a kind with a stake): every other faction never buys CHOAM for a win
-    fb.op('JSLte', a=tgt, b=zero, offset=nr)
+    # a route / bid is a CHOAM-suited kind's own plan (a kind with a stake). Any other kind takes it only while nobody else is a
+    # buyer (map chtake 0: the pool is open to it alone), so the faction's route choice (bkdc) and its buying agree
+    tk0 = fb.reg(f64)
+    fb.op('JSGt', a=tgt, b=zero, offset='chsk')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_TAKE), x, nr, dst=tk0)  # not a suited kind: only with no other buyer
+    fb.op('JSGt', a=tk0, b=zero, offset=nr)
+    fb.label('chsk')
     v = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(x))
     fb.op('JNull', reg=v, offset=nr)
     fb.op('Mov', dst=rt, src=b.cast(v, 'String'))
@@ -268,8 +273,14 @@ def build_choam_tick(cx, helpers):
     s_held = fb.string('held')
     blkm, blcm = _global_map(fb, b, cx, CH_BLOCK), _global_map(fb, b, cx, CH_BLOCK_COST)
     # shares held by every shareholder (a player that is no shareholder / has no main base is not counted)
-    sall = fb.reg(f64)
+    sall, sumcap = fb.reg(f64), fb.reg(f64)
     fb.op('Mov', dst=sall, src=zero)
+    fb.op('Mov', dst=sumcap, src=zero)
+    sy, soly, nety, qy, cp, rtot = (fb.reg(f64) for _ in range(6))
+    fb.op('Mul', dst=rtot, a=_ratio(fb, b, CH_RIVAL_MIN), b=tot)
+    wf = fb.reg(i32)
+    zi0 = b.const('i32', 0)
+    capm, takem = _global_map(fb, b, cx, CH_CAP), _global_map(fb, b, cx, CH_TAKE)
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('cs_l')
     fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='cs_d')
@@ -278,7 +289,36 @@ def build_choam_tick(cx, helpers):
     fb.op('JNull', reg=x, offset='cs_l')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='cs_l')
     fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', market, x), offset='cs_l')
-    fb.op('Add', dst=sall, a=sall, b=b.call('ent.Faction.getResource', x, b.const('i32', RES_SHARE)))
+    fb.op('Mov', dst=sy, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_SHARE)))
+    fb.op('Add', dst=sall, a=sall, b=sy)
+    # what this holder could still buy by the horizon (Solari stock + net rate x days at its own quote), only a holder that is a
+    # buyer: a CHOAM-suited kind of ours (CH_STAKE) or one that already holds CH_RIVAL_MIN of the total; any other takes nothing
+    fb.op('Mov', dst=cp, src=zero)
+    fb.op('Mov', dst=wf, src=zi0)
+    fb.op('JSLt', a=sy, b=rtot, offset='cs_k')
+    fb.op('Mov', dst=wf, src=b.const('i32', 1))
+    fb.label('cs_k')
+    fb.op('JNull', reg=b.field(x, 'aiController'), offset='cs_w')
+    for name, _v in CH_STAKE:
+        nx = _uid('csn')
+        fb.op('JNotEq', a=b.call('String.__compare', b.field(x, 'kind'), fb.dyn(fb.string(name))), b=zi0, offset=nx)
+        fb.op('Mov', dst=wf, src=b.const('i32', 1))
+        fb.label(nx)
+    fb.label('cs_w')
+    fb.op('JEq', a=wf, b=zi0, offset='cs_s')
+    fb.op('Mov', dst=qy, src=b.call('logic.state.ChoamMarket.getShareBuyPrice', market, x))
+    fb.op('JSLte', a=qy, b=zero, offset='cs_s')
+    fb.op('Mov', dst=soly, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_SOLARI)))
+    fb.op('Mov', dst=nety, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_SOLARI)))
+    fb.op('JSGte', a=nety, b=zero, offset='cs_n')
+    fb.op('Mov', dst=nety, src=zero)
+    fb.label('cs_n')
+    fb.op('Mul', dst=nety, a=nety, b=none)
+    fb.op('Add', dst=soly, a=soly, b=nety)
+    fb.op('SDiv', dst=cp, a=soly, b=qy)
+    fb.label('cs_s')
+    b.call('haxe.ds.ObjectMap.set', capm, fb.dyn(x), fb.dyn(cp))
+    fb.op('Add', dst=sumcap, a=sumcap, b=cp)
     fb.op('JAlways', offset='cs_l')
     fb.label('cs_d')
     fb.op('Mov', dst=i, src=b.const('i32', 0))
@@ -386,7 +426,34 @@ def build_choam_tick(cx, helpers):
     fb.op('Mul', dst=th, a=th, b=half)
     fb.op('Sub', dst=bk, a=th, b=sall)
     fb.op('Add', dst=bk, a=bk, b=s)
-    fb.op('JSGt', a=bk, b=zero, offset='ch_nb')
+    # the contest for the pool: the other buyers (chcap: Solari they can still spend by the horizon at their own quote) take
+    # shares too, at the price this faction's own purchase climbs (q); supply is the pool, the generation and the Minor Houses
+    # (their release is what the price climb pays for), so the rivals' take is the lesser of their money and that supply
+    tk, tq, tz = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=tk, src=zero)
+    v = b.call('haxe.ds.ObjectMap.get', capm, fb.dyn(x))
+    fb.op('JNull', reg=v, offset='ch_nc')
+    fb.op('SafeCast', dst=tk, src=v)
+    fb.label('ch_nc')
+    fb.op('Sub', dst=tk, a=sumcap, b=tk)
+    fb.op('SDiv', dst=tq, a=k0, b=tot)
+    fb.op('Mul', dst=tq, a=tq, b=c_imp)
+    fb.op('Add', dst=tq, a=tq, b=one)
+    fb.op('SDiv', dst=tk, a=tk, b=tq)
+    fb.op('Mul', dst=tz, a=c_gen, b=none)
+    fb.op('Mul', dst=tz, a=tz, b=tot)
+    fb.op('Add', dst=tz, a=tz, b=opn)
+    fb.op('Add', dst=tz, a=tz, b=mh)
+    fb.op('JSLte', a=tk, b=tz, offset='ch_tk')
+    fb.op('Mov', dst=tk, src=tz)
+    fb.label('ch_tk')
+    b.call('haxe.ds.ObjectMap.set', takem, fb.dyn(x), fb.dyn(tk))
+    fb.op('JSLte', a=bk, b=zero, offset='ch_hd')  # the others hold it off already
+    fb.op('Sub', dst=tz, a=th, b=sall)
+    fb.op('Add', dst=tz, a=tz, b=s)
+    fb.op('Sub', dst=tz, a=tz, b=tk)
+    fb.op('JSGt', a=tz, b=zero, offset='ch_nb')  # th - (others' holdings + what they take) left: a threat the contest does not stop
+    fb.label('ch_hd')
     fb.op('Mov', dst=d, src=none)
     fb.op('Mov', dst=lim, src=s_held)
     b.call('haxe.ds.ObjectMap.remove', blkm, fb.dyn(x))
