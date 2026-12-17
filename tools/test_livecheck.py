@@ -134,7 +134,7 @@ class LiveCheck(unittest.TestCase):
               {'e': 'pdec', 'f': 'Atreides', 'to': 'Fremen', 'act': 'war', 'why': 'dmz', 'st': 0, 'g': 150.0},
               {'e': 'pdec', 'f': 'Fremen', 'to': 'Atreides', 'act': 'truce', 'g': 150.0},
               {'e': 'dtend', 'f': 'Atreides', 'to': 'Fremen', 'k': 'ImproveRelations', 'age': 5000, 'g': 150.0},
-              {'e': 'dwar', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'st0': 'Peace', 'bk': 0, 'g': 150.0},
+              {'e': 'dwar', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'st0': 'Peace', 'g': 150.0},
               {'e': 'dwar', 'f': 'Fremen', 'to': 'Smugglers', 'r': 1, 'st0': 'Peace', 'g': 160.0},
               {'e': 'dbrk', 'f': 'Fremen', 'to': 'Harkonnen', 'k': 'ImproveRelations', 'r': 2, 'st0': 'War', 'g': 170.0},
               {'e': 'order', 'oid': 1, 'f': 'Atreides', 'tgt': tgt('Fremen'), 'act': 'ArmySiege', 'g': 90.0},
@@ -143,7 +143,7 @@ class LiveCheck(unittest.TestCase):
               {'e': 'strike', 'act': 'start', 'a': {'o': 'Atreides'}, 'en': {'o': 'Fremen'}, 'g': 130.0}]
         out = '\n'.join(scorecard.livecheck(ev))
         for word in ('double response 2 (offer answered twice 1, pair acted twice in a pass 1)', 'contradictory declaration 2 (after an offer sent/accepted 1, on a partner 0, no pair decision 1)', 'unrouted war 1',
-                     'treaty broken for war 1 (info) [Atreides->Fremen g150 dmz age 50s bk 0 bought n]',
+                     'treaty broken for war 1 (info) [Atreides->Fremen g150 dmz age 50s bought n]',
                      'stale offensive command 3 (order kept after peace 1, issued under peace 1, strike under peace 1)'):
             self.assertIn(word, out)
         self.assertNotIn('plan consistency', '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}])))

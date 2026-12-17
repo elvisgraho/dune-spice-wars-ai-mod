@@ -1668,6 +1668,8 @@ class EmittedSectionsRun(unittest.TestCase):
         frame = p.frames[section]
         by_name = {'ent.Faction.getSelfDiplomaticStatus': lambda f1, f2, ref: 'War' if frozenset({f1, f2}) in p.wars else 'Peace',
                    'logic.TradeManager.getProposeCost': lambda tm, t, style: [],
+                   # the pact's own cost (`tc` of dsend): an array of {res, qty} like getProposeCost
+                   '$HDiplomacy.getTreatyCosts': lambda kind, f1, f2: [{'res': 'Influence', 'qty': 150}],
                    'logic.state.DiplomacyManager.hasTreatyWith': lambda *a: False,
                    '$HTrade.getTradeDuration': lambda t: 1.0, '_Time.$Time_Impl_.fromDays': lambda d: d * 50,
                    # funding-the-leader gate (`_leader_gate`): list text as Std.string prints it, our Spice and its tax date
