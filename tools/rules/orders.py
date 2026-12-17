@@ -168,8 +168,9 @@ def build_siege_keep(cx, helpers, new_ids):
 
 def build_term_cancel(cx, helpers, new_ids):
     """Diagnostic (no decision): every cancel call of checkOrderTerminations' closure on a Military siege order logs
-    `tcan` before it runs: f, oid, sa, ph, n (units), tgt, w (the cancel's place in the closure: 0 and 1 the Shuttle
-    path refusals, 2 no units left, 3 target owner at Peace, 4 target can't be attacked, 5 besieged by another),
+    `tcan` before it runs: f, oid, sa, ph, n (units), tgt, w (the cancel's place among ALL (AIOrder, ActionEndReason)
+    calls of the closure, Success / Fail ones too, so a Cancel never has w 0, 2 or 4; live rows 2026-12-17: 1 Shuttle
+    refusal, 3 no units left, 5 target owner at Peace, 6 target can't be attacked, 7 besieged by another),
     cba / usg / pc = Entity.canBeAttacked(us), SiegeComponent.isUnderSiege, State.areAtPeace(us, owner) read then.
     Why: Liberates died in Waiting 0.5 s after launch with `stop src <none>`, `wfail` silent on 2 of 6, and no cause
     could be told from the rows (`sfc` pc was 0 on all). Runs before siege-keep, which wraps the last cancel."""

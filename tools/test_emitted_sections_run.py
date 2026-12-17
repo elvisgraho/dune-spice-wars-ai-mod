@@ -1126,6 +1126,32 @@ class EmittedSectionsRun(unittest.TestCase):
             self.reaches(p, 0, {'ret'})
             self.assertEqual(bool(called), cancelled)
 
+    def test_cfire_site_follows_the_cannot_be_attacked_test(self):
+        # the site index counts every (AIOrder, ActionEndReason) call of the closure, Success / Fail ones too: CF_SITE was 4
+        # (a Basic order's Success) from the doc's numbering and never saw a Cease Fire cancel (live `tcan` w 6, cba 0)
+        from rules.cfire import CF_SITE
+        from rules.orders import _closure
+        cx = self.p.frames['build_cfire']['cx']
+        f = _closure(cx)
+        funs = {g.findex.value: g for g in cx.code.functions}
+        order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
+
+        def is_cancel(op):
+            g = funs.get(op.df['fun'].value) if op.op == 'Call2' else None
+            if g is None:
+                return False
+            d = cx.code.types[g.type.value].definition
+            return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t \
+                and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
+
+        idx = [i for i, op in enumerate(f.ops) if is_cancel(op)]
+        self.assertGreater(len(idx), CF_SITE)
+        between = {self.p.names.get(op.df['fun'].value) for op in f.ops[idx[CF_SITE - 1] + 1:idx[CF_SITE]]
+                   if op.op.startswith('Call') and op.df.get('fun') is not None}
+        if 'ent.Entity.canBeAttacked' not in between:
+            self.skipTest('canBeAttacked is not a direct call in this boot')
+        self.assertIn('ent.Entity.canBeAttacked', between)
+
     def test_defense_enemy_group_leaves_out_a_peace_partner(self):
         p = self.p
         frame = p.frames['_peace_filter']

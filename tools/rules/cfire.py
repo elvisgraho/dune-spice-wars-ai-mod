@@ -3,7 +3,7 @@ is short, else vanilla's cancel releases the armies.
 
 Why: Cease Fire (Atreides only, data `mission` MCeaseFire -> ability CeaseFire, 3 days = 90 s, zone trait `TCeaseFire`,
 attribute NoFight) makes every structure in the zone fail Entity.canBeAttacked. checkOrderTerminations' closure then cancels
-every siege order on it at once (the cancel site `tcan` calls w 4), whatever the phase or how long the siege ran: in 7 of 7
+every siege order on it at once (the cancel site `tcan` calls w 6), whatever the phase or how long the siege ran: in 7 of 7
 logged casts on a target of a running order (2026-12-16 logs: Fremen / Smugglers Liberate, one Fremen Annex 194 s old in
 Action) the order ended `Cancel` in the cast's second. A siege standing in range keeps its capture gauge (it pauses under the
 block) while one that walks away decays; the armies come back with a new order a minute later (march, regroup, Waiting
@@ -24,7 +24,10 @@ from rules.opzone import _op_left
 from rules.orders import _closure
 from rules.vgate import gate_site
 
-CF_SITE = 4   # the closure's cancel call "target can't be attacked" (docs/TESTBED.md `tcan` w)
+CF_SITE = 6   # the closure's cancel call "target can't be attacked": the index counts EVERY (AIOrder, ActionEndReason) call
+#               of the closure (Success / Fail ones too), so it is the `tcan` w of the live rows: 6 = cba 0 (30 of 30 Liberate
+#               rows 2026-12-17), 5 peace, 7 besieged by another. Site 4 is a Basic order's Success call: the wrapper hooked
+#               there never saw a Cease Fire cancel (every `cfire` check was inert before this)
 CF_TRAIT = 'TCeaseFire'
 
 

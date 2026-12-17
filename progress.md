@@ -322,9 +322,13 @@ Where death or survival cannot be established, report unknowns.
   InsufficientSupply (49 siege-kind `wfail`, ~6 a match) came from raid skipping `aimod_vsupc` while a free drop was
   held, and from a ride assumed after a refused ride (`wfree` stayed fresh up to 10 s); both fixed (batch 15:
   world.py `build_raidsup`, ride.py). Live: siege-kind `wfail` InsufficientSupply near 0 (a leftover has a `wstall`
-  InvalidThumperSlots before it); any other Waiting cancel has a `tcan` row. Open: 86 of 170 Liberate cancels are
-  Action (ph4-5, armies 9-34 from the village, 21 stopped by `unitMicroManagement`); `sact` `fo` vs `ft` doesn't
-  separate them: read `sact` / `fight` / `retreat` rows of Liberate cancels live. Vanilla's cost
+  InvalidThumperSlots before it); any other Waiting cancel has a `tcan` row. The 86 Action cancels (ph 4-5) are strat
+  press drop `weak`/`slow` 24, Cease Fire 23, fight retreat 21 (`unitMicroManagement`; vanilla's too: 3 of 4 in
+  vanilla-only `033510`), `drain` 8, owner's Peace 8, ops 2; no order of ours replaced a Liberating army's order, and
+  each class but Cease Fire judges a battle already lost (force at the drop 30-60% of `sact` M; owners' reachable
+  armies `fta` 100-650k on top of militia). Liberate is simply what the AIs pick against enemy villages (enemy-village
+  success: Annex 8/32, Pillage 15/42). Open: size the siege launch against the owner's reachable armies (`fta`), not
+  the militia alone (live tuning). Vanilla's cost
   (`AIOrders.estimateSupplyCost`, a coroutine) is zone- and wind-based, so `VSUP_PATH` 1.3 stays an estimate.
 - [ ] Construction (econ.py): a building refused with VillageUpgradesLimitReached (157) twice at the same village
   capacity state is scored NaN there (`esteer` why `full`) until buildings or slots change. The ban is per (village,
@@ -379,7 +383,7 @@ Where death or survival cannot be established, report unknowns.
   opzone rule, so the effect may be a lifted siege rather than kills); `opfail` reasons; is it ever held (`ophold`).
   casting.py is at 1299 of 1300 lines.
 - [ ] Cease Fire (Atreides, zone trait `TCeaseFire` 90 s): vanilla cancelled all 7 rival sieges it hit (5 logs) and
-  the planner re-targeted within 1 s. `rules/cfire.py` wraps the closure's can't-attack cancel (site 4) and keeps the
+  the planner re-targeted within 1 s. `rules/cfire.py` wraps the closure's can't-attack cancel (site 6; it hooked site 4, a Success call, until batch 16, so it never acted) and keeps the
   order when the block ends within `CF_WAIT_T` 40 s. Live: `cfire` choice wait/drop with `left`; a `wait` order
   survives the block and its gauge keeps progress (assumed); if it ends `Fail` in Action, set `CF_WAIT_T` 0.
 - [ ] Operation reactions (unbuilt): retreat bias vs Sleeper Agent
