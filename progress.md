@@ -248,7 +248,7 @@ Base kill and armies:
   the drop credit was right; the real path cost was >= 1.31-1.33 x the straight estimate): `VSUP_PATH` 1.3 -> 1.5
   (48d6c72, unrun; a margin over a lower bound), and a slot refusal stamps `wslot` so `_ride_reach` credits no ride to
   that target for `RIDE_SLOT_T` 60 s. Check: no `InsufficientSupply` `wfail` after a `raid start` / join launch; no
-  ride-credited launch within 60 s of `wplan` why `slots`. Built (0fb368c, unrun): `aimod_vsupc(a, leg, lift, s)`
+  ride-credited launch within 60 s of `wplan` why `slots`. Built (0fb368c, 08e6eb5 `rules/vsup.py`, unrun): `aimod_vsupc(a, leg, lift, s)`
   prices the engine's own walk (sync `PathGrid.getFullPath` from our nearest land, once per target per `VSUP_WALK_T`,
   map `vwk`; per zone the army's `getSupplyChanges` / `getSpeed`, cell swapped as the engine does); `VSUP_PATH` is the
   fallback only. Check: raid / siege launch counts do not collapse (else suspect the land start and midpoint zones). Raze of a main base walks on `Structure.get_isMainBase` (878ce78). `check-worm` (`wormtest`): three warned episodes per order
