@@ -3,6 +3,7 @@ opcode, or a runaway loop, and reaches its end. Check engine contracts and state
 and tuning in live matches. AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
 import copy
 import json
+import math
 import unittest
 from pathlib import Path
 
@@ -24,7 +25,7 @@ class Arr(list):
 
 def _rlen(a, e, near):
     """aimod_rlen stub: the straight line (the zone route is the helper's own test)."""
-    return ((a.posx - e.posx) ** 2 + (a.posy - e.posy) ** 2) ** 0.5
+    return math.hypot(a.get('posx', 0) - e.get('posx', 0), a.get('posy', 0) - e.get('posy', 0))  # as the probe's getDistTo
 
 
 class EmittedSectionsRun(unittest.TestCase):

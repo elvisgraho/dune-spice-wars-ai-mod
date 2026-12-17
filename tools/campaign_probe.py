@@ -302,7 +302,8 @@ class Probe:
             return v is not None and (v.get('_cls', cls) if isinstance(v, dict) else cls) == cls
         if name.endswith('sqrt'):
             return math.sqrt(args[0])
-        if name.endswith('Const.get_appTime'):  # the app clock the cost laps read (rules/cost.py): a fixture clock
+        if name.endswith('Const.get_appTime') or self.built.get(fid, ('',))[0].endswith('build_clock'):
+            # the app clock the cost laps read (rules/cost.py; aimod_clock wraps it): a fixture clock
             self.clock = getattr(self, 'clock', 0.0) + 0.001
             return self.clock
         if name.endswith('Faction.get_hegemonyData'):  # the faction's HegemonyData: a stand-in the getValue below reads
