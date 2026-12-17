@@ -75,6 +75,18 @@ class Push(unittest.TestCase):
         v2 = sr.review(prep(*(race_rows(10.0, h=22000.0) + race_rows(70.0, h=21000.0) + [win(100.0)])))['push']['faction']['Harkonnen']['vs_leader']
         self.assertEqual(v2['leader_h_removed'], 0)
 
+    def test_cancelled_siege_names_the_reason_row_it_has(self):
+        tgt = {'id': 5, 'k': 'Village', 'o': None, 'p': 'V'}
+        o = {'e': 'order', 'oid': 1, 'f': 'Fremen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex', 'tgt': tgt, 'g': 20.0}
+        end = {'e': 'end', 'oid': 1, 'f': 'Fremen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex', 'why': 'Cancel', 'ph': 3,
+               'tgt': tgt, 'g': 30.0}
+        oc = {'e': 'ocan', 'f': 'Fremen', 'oid': 1, 'sa': 'Annex', 'ph': 3, 'n': 4, 'tgt': tgt, 'by': 2, 'bt': 2, 'bp': 10, 'bn': 7,
+              'sh': 1, 'g': 30.0}
+        for rows, word in (([o, oc, end], 'ocan'), ([o, end], 'no reason row')):
+            led = match(rows)['push']['ledger']['Fremen']
+            e = next(x for x in led if x['kind'] == 'siege_cancelled_early')
+            self.assertIn(word, json.dumps(e))
+
     def test_short_review_carries_the_new_lines(self):
         s = sr.short(match())
         self.assertEqual(len(s['push']), 4)

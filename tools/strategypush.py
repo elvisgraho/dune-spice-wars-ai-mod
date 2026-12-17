@@ -89,8 +89,8 @@ class _Idx:
         for r in by['end'] + by['stop']:
             if r.get('oid') in self.orders and r['oid'] not in self.ends:
                 self.ends[r['oid']] = r
-        self.why = {}   # oid -> the cancel's reason row (wfail / tcan)
-        for r in by['wfail'] + by['tcan']:
+        self.why = {}   # oid -> the cancel's reason row (wfail / tcan / ocan)
+        for r in by['wfail'] + by['tcan'] + by['ocan']:
             self.why.setdefault(r.get('oid'), r)
         self.h = defaultdict(list)
         for r in by['vheg']:
@@ -329,7 +329,9 @@ def _ledger(idx, leader, factions, trades, push, window, final_g, force_failed=(
         life = e['g'] - o['g']
         late = e.get('ph') == 5 and life > 0
         w = idx.why.get(oid)
-        cause = (f'walk plan failed ({w.get("r")})' if w and w.get('e') == 'wfail' else 'termination closure cancel (tcan)' if w else 'no reason row')
+        cause = (f'walk plan failed ({w.get("r")})' if w and w.get('e') == 'wfail'
+                 else f'a new order took its armies (ocan, order {w.get("by")}, type {w.get("bt")})' if w and w.get('e') == 'ocan'
+                 else 'termination closure cancel (tcan)' if w else 'no reason row')
         tgt = dict(o.get('tgt') or {})
         o0 = tgt.get('o')
         if isinstance(e.get('tgt'), dict) and e['tgt'].get('o') != o0:   # the owner changed between the order and its end

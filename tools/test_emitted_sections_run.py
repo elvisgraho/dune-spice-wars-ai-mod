@@ -1606,6 +1606,33 @@ class EmittedSectionsRun(unittest.TestCase):
                 else:
                     self.assertLessEqual(len(called), 1)
 
+    def test_steal_cancel_wrapper_runs_and_logs_one_row(self):
+        """addOrder's completion closure cancel (`_build_steal_cancel`): over a plain fixture the wrapper runs to its return,
+        writes one well-formed `ocan` row and calls the original cancel once, whether or not another order shares a unit.
+        Which order is cancelled is vanilla's."""
+        p = self.p
+        frame = p.frames['_build_steal_cancel']
+        a, b = Obj(), Obj()
+        for sharer in (True, False):
+            with self.subTest(sharer=sharer):
+                called = []
+                order = Obj({'siegeAction': 'Annex', 'phase': 3, '__uid': 7, 'type': MILITARY, 'units': [a, b]})
+                other = Obj({'__uid': 8, 'type': 2, 'priority': 10, 'units': [a] if sharer else [Obj()]})
+                fac = Obj(kind='Harkonnen', aiController=Obj(aiOrders=Obj(orders=[order, other])))
+                by_name = {'logic.ai.AIOrder.get_faction': lambda o: fac, 'logic.ai.AIOrder.getTarget': lambda o: Obj(kind='Village')}
+                p.setup('_build_steal_cancel')
+                p.logs = []
+                p.regs.update({0: order, 1: 2})
+                p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+                p.handlers[frame['fid']] = lambda *a: called.append(a)
+                p.run(0, set(), before_op='Ret')
+                rows = [r for r in p.logs if r.get('e') == 'ocan']
+                self.assertEqual(len(rows), 1)
+                for k in ('f', 'oid', 'sa', 'ph', 'n', 'tgt', 'by', 'bt', 'bp', 'bn', 'sh'):
+                    self.assertIn(k, rows[0])
+                self.assertEqual(len(called), 1)
+
     def test_cfire_site_follows_the_cannot_be_attacked_test(self):
         # the site index counts every (AIOrder, ActionEndReason) call of the closure, Success / Fail ones too: CF_SITE was 4
         # (a Basic order's Success) from the doc's numbering and never saw a Cease Fire cancel (live `tcan` w 6, cba 0)
