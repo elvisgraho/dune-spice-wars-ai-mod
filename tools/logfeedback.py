@@ -291,7 +291,7 @@ def format_cost(cost, limit=14):
     return out
 
 
-def strategy_section(rows, session, source_sha256=None, cache_dir=None):
+def strategy_section(rows, session, source_sha256=None, cache_dir=None, schema=None, launch=None, last_session=True):
     """The versioned `strategy` section of one session's report (tools/strategyreview.py): the short review and the
     figures behind it; the full review (timeline, pending events, episodes) is the cache file named in `cache`. It reads
     the session's full prepared rows, never the display filters. It is strategy, not health: nothing here is a finding
@@ -300,10 +300,10 @@ def strategy_section(rows, session, source_sha256=None, cache_dir=None):
     try:
         if source_sha256:
             cache = cache_dir or strategyreview.CACHE_DIR
-            rev = strategyreview.cached_review(rows, source_sha256, session, cache)
+            rev = strategyreview.cached_review(rows, source_sha256, session, cache, schema, launch, last_session)
             path = str(strategyreview.cache_file(cache, source_sha256, session))
         else:
-            rev, path = strategyreview.review(rows, session), None
+            rev, path = strategyreview.review(rows, session, None, schema, launch, last_session), None
     except Exception as exc:  # an analyzer defect must not take the health report down with it
         return {'version': strategyreview.ANALYZER_VERSION, 'available': False, 'error': f'{type(exc).__name__}: {exc}'}
     if not rev['available']:
@@ -317,13 +317,15 @@ def strategy_section(rows, session, source_sha256=None, cache_dir=None):
 
 
 def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None, schema=None,
-            prepared=None, source_sha256=None):
+            prepared=None, source_sha256=None, launch=None):
     """prepared: logdata.prepare(events, schema) when the caller already has it (it walks every row; pass it, don't redo).
-    source_sha256: the archive's content hash; with it each session's strategy review is cached (work/reports/strategy)."""
+    source_sha256: the archive's content hash; with it each session's strategy review is cached (work/reports/strategy).
+    launch: the archive's launch record (logarchive.launch_facts), which tells why a match without a win row ended."""
     if prepared is None:
         prepared = logdata.prepare(events, schema)
     available = logdata.sessions(prepared)
     all_sessions = len(available)
+    all_sessions_ids = available
     if session is not None:
         if session not in available:
             raise ValueError(f'session {session} is not present; available sessions: {available}')
@@ -334,7 +336,7 @@ def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, or
         report = _single_report(rows, faction, event_kinds, crumbs if all_sessions <= 1 else None,
                                 entity=entity, order=order)
         report['session'] = sid
-        report['strategy'] = strategy_section(rows, sid, source_sha256)
+        report['strategy'] = strategy_section(rows, sid, source_sha256, None, schema, launch, sid == max(all_sessions_ids))
         reports.append(report)
     if len(reports) == 1:
         return reports[0]
@@ -592,6 +594,7 @@ def format_strategy(section):
     out = ['\nStrategy review (offline reading of the rows; not health, never affects --strict; el/es/elr/kd/fin/eta are forecasts):',
            '  ' + s['result']]
     out.extend('  ' + x for x in s['factions'])
+    out.extend(f'  Pair {x}' for x in s.get('pairs', []))
     out.extend(f'  Turning point {i}: {x}' for i, x in enumerate(s['turning_points'], 1))
     out.extend('  ' + x for x in (s['windows'], s['comparison'], s['next']))
     if section.get('cache'):

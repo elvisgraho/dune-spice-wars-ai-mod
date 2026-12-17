@@ -1,5 +1,5 @@
 """The runner's end of a match (tools/winrow.py, read by tools/match.ps1): a `win` row ends it with the message
-`end: win <victory> <faction> g<g>`, no row leaves the time cap (`end: time`)."""
+`end: win <victory> <faction> g<g> blk<0|1>`, no row leaves the time cap (`end: time`)."""
 import subprocess
 import sys
 import tempfile
@@ -30,10 +30,10 @@ class WinRow(unittest.TestCase):
             log.write_text(BTHREAT + WIN, encoding='utf-8')
             run = lambda off: subprocess.run([sys.executable, '-I', str(Path(winrow.__file__)), str(log), str(off)],
                                              capture_output=True, text=True, check=True).stdout.strip()
-            self.assertEqual(run(0), 'end: win Hegemony Fremen g4541')
-            self.assertEqual(run(len(BTHREAT)), 'end: win Hegemony Fremen g4541')
+            self.assertEqual(run(0), 'end: win Hegemony Fremen g4541 blk1')
+            self.assertEqual(run(len(BTHREAT)), 'end: win Hegemony Fremen g4541 blk1')
             self.assertEqual(run(len((BTHREAT + WIN).encode())), '')  # an earlier match's row is before the offset
-            self.assertEqual(run(10 ** 9), 'end: win Hegemony Fremen g4541')  # a recreated log is shorter than the offset: read whole
+            self.assertEqual(run(10 ** 9), 'end: win Hegemony Fremen g4541 blk1')  # a recreated log is shorter than the offset: read whole
             self.assertEqual(subprocess.run([sys.executable, '-I', str(Path(winrow.__file__)), str(Path(d) / 'none'), '0'],
                                             capture_output=True, text=True, check=True).stdout, '')
 

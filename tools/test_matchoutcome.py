@@ -38,7 +38,7 @@ class Classify(unittest.TestCase):
         self.assertEqual([f for f, r in out['reward'].items() if r == 0], [f for f in mo.FACTIONS if f != 'Fremen'])
 
     def test_blocked_row_is_a_milestone_with_no_reward_and_cuts_the_review(self):
-        events = base([win(1), snap('Atreides', 200.0, 60), {'e': 'trap', 'src': 'x.y', 'g': 300.0, 't': 5.0, '_line': 70, '_parse': 'full'}])
+        events = base([win(1), snap('Atreides', 200.0, 60), {'e': 'trap', 'src': 'x.y', 'g': 300.0, 't': 60.0, '_line': 70, '_parse': 'full'}])
         prepared = rows(*events)
         out = mo.classify(prepared)
         self.assertEqual((out['category'], out['cut_line']), ('milestone', 50))
@@ -93,7 +93,7 @@ class Classify(unittest.TestCase):
 class Damage(unittest.TestCase):
     def test_flags_and_clean(self):
         gap = [snap('Atreides', 2000.0, 80)]
-        trap = {'e': 'trap', 'src': 'a.b', 'g': 31.0, 't': 1.0, '_line': 20, '_parse': 'full'}
+        trap = {'e': 'trap', 'src': 'a.b', 'g': 31.0, 't': 6.2, '_line': 20, '_parse': 'full'}
         record = mo.session_record(rows(*base([trap]), *gap))
         self.assertIn('trap', record['flags'])
         self.assertIn('gap', record['flags'])

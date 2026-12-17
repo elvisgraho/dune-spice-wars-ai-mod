@@ -22,14 +22,21 @@ a treaty start stamps the pair's `lastPeaceOfferingTime`, a declared war `lastDe
 declareWar on that pair is refused (PeaceGracePeriod, EReason 28) and a ForcePeace is refused (WarGracePeriod, 29).
 Days are `day_s` seconds (30 in the shipped build); both are parameters, not read from the log.
 
+The review stops at matchoutcome's cut row (`classify` -> `cut_line`: the first win-looking row, damaged or not, win or
+blocked milestone): this module has no win logic of its own, so it cannot disagree with the race review.
+
 Never inferred here: a player's belief (always "unknown"), a preferred winner, a loyalty score, a lie.
 """
 import bisect
 import json
 import os
+import sys
 from collections import Counter, defaultdict
 
-VERSION = 1
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import matchoutcome  # noqa: E402
+
+VERSION = 2
 TOL = 0.01                    # game seconds: rows of one tick carry the same g (ticks are >= 0.04 s apart)
 GRACE_DAYS = 10.0             # Diplomacy_DiplomaticStatusChange_GracePeriod_Days
 DAY_S = 30.0                  # game seconds per game day (tools/rules/bkstate.py DAY)
@@ -96,6 +103,13 @@ class _Index:
         self.skipped = Counter()
         self.sessions = set()
         self.cut = None
+        cut_line = None
+        if len({r.get('_session', 1) for r in rows if isinstance(r, dict)}) == 1:
+            out = matchoutcome.classify([r for r in rows if isinstance(r, dict)])
+            cut_line = out['cut_line']
+            if cut_line is not None:
+                self.cut = {'line': cut_line, 'g': out['cut_g'], 'category': out['category'], 'blk': out['blk'], 'v': out['victory'],
+                            'f': out['winner'], 'reason': out['reason']}
         order = 0
         for row in rows:
             order += 1
@@ -111,13 +125,10 @@ class _Index:
             if _num(row.get('g')) is None:
                 self.skipped['no g (%s)' % row['e']] += 1
                 continue
-            if self.cut is not None:
-                self.skipped['after the win row'] += 1
+            if cut_line is not None and row.get('_line') is not None and row['_line'] > cut_line:
+                self.skipped['after the cut row'] += 1
                 continue
             self.by[row['e']].append(dict(row, _ord=order))
-            if row['e'] == 'win':
-                self.cut = {'line': row.get('_line'), 'g': _num(row['g']), 'blk': row.get('blk'), 'v': row.get('v'),
-                            'f': row.get('f')}
         for k in self.by:
             self.by[k].sort(key=lambda r: (r['g'], r['_ord']))
         self.gs = {k: [r['g'] for r in v] for k, v in self.by.items()}
@@ -591,7 +602,7 @@ def pair_histories(rows, day_s=DAY_S, grace_days=GRACE_DAYS, trade_days=None, re
     kinds = Counter({k: len(v) for k, v in ix.by.items()})
     return {'version': VERSION, 'session': min(ix.sessions) if ix.sessions else None,
             'coverage': {'rows_by_kind': dict(kinds), 'skipped': dict(ix.skipped), 'first_g': min([v[0]['g'] for v in ix.by.values()], default=None),
-                         'last_g': ix.last_g, 'cut_at_win_row': ix.cut, 'factions': facs,
+                         'last_g': ix.last_g, 'cut': ix.cut, 'factions': facs,
                          'missing_kinds': [k for k in ('dsend', 'dans', 'dstat', 'pdec') if not kinds.get(k)],
                          'changes_derived_without_dstat': sum(1 for c in changes if c['derived_from_dtrt_dwar'])},
             'params': {'day_s': day_s, 'grace_days': grace_days, 'grace_s': grace_s, 'trade_days': trade_days, 'response_s': window},
@@ -613,12 +624,44 @@ def _res(v):
     return 'nothing' if v in (None, '', '[]') else str(v)
 
 
+def _who(c):
+    return {'forced_peace': 'forced peace by %s on %s' % (c['actor'], c['target']),
+            'voluntary_deal': 'voluntary truce, offered by %s accepted by %s' % (c['actor'], c['target']),
+            'council_effect': 'council effect (DiplomaticCongresses won by %s)' % c['detail'].get('winner'),
+            'explicit_declaration': 'war declared by %s on %s' % (c['actor'], c['target']),
+            'expiry': 'expiry'}.get(c['category'], 'UNATTRIBUTED %s' % c['direction'])
+
+
+def _bar(c):
+    bar = c['constrained'][0] if c['constrained'] else None
+    return 'both barred from %s until g%.0f%s' % (bar['barred'], bar['until_g'], ', open at cutoff' if bar['open_at_cutoff'] else '') if bar else None
+
+
+def short_lines(result, max_changes=4):
+    """One line per pair that had a status change or an offer, naming each change (forced peaces by buyer, target, price and bar).
+    The compact form for the short review; `format_pairs` is the full text."""
+    chs, out = result['changes'], []
+    for key, p in result['pairs'].items():
+        if not p['changes'] and not p['offers']:
+            continue
+        parts = []
+        for i in p['changes'][:max_changes]:
+            c = chs[i]
+            paid = '; '.join('%s gave %s' % (f, _res(v)) for f, v in c['paid'].items() if v is not None)
+            parts.append('g%.0f %s (%s)' % (c['g'], _who(c), '; '.join(x for x in (paid, _bar(c)) if x) or 'payer unobserved'))
+        more = ' +%d more' % (len(p['changes']) - max_changes) if len(p['changes']) > max_changes else ''
+        oc = ', '.join('%d %s' % (n, k) for k, n in sorted(p['offer_outcomes'].items())) or 'no offers'
+        out.append('%s: %s | %s%s | offers: %s' % (key.replace('|', ' - '), p['status_after_last_change'] or 'no change observed',
+                                                  '; '.join(parts) or 'no status change', more, oc))
+    return out
+
+
 def format_pairs(result, max_changes=12):
     """Short text of a `pair_histories` result: per pair the offers and the status changes with who chose, who paid,
     who is barred until when."""
     cov = result['coverage']
     lines = ['Pair histories (session %s, last g %s%s)' % (result['session'], cov['last_g'],
-                                                         ', cut at win row g %s' % cov['cut_at_win_row']['g'] if cov['cut_at_win_row'] else '')]
+                                                         ', cut at %s row g %s' % (cov['cut']['category'], cov['cut']['g']) if cov['cut'] else '')]
     if cov['missing_kinds']:
         lines.append('  no rows of: %s (attribution limited)' % ', '.join(cov['missing_kinds']))
     chs = result['changes']
@@ -627,15 +670,9 @@ def format_pairs(result, max_changes=12):
         lines.append('%s: %s | offers: %s | %d war/peace changes' % (key.replace('|', ' - '), p['status_after_last_change'] or 'no change observed', oc, len(p['changes'])))
         for i in p['changes'][:max_changes]:
             c = chs[i]
-            who = {'forced_peace': 'forced peace by %s on %s' % (c['actor'], c['target']),
-                   'voluntary_deal': 'voluntary truce, offered by %s accepted by %s' % (c['actor'], c['target']),
-                   'council_effect': 'council effect (DiplomaticCongresses won by %s)' % c['detail'].get('winner'),
-                   'explicit_declaration': 'war declared by %s on %s' % (c['actor'], c['target']),
-                   'expiry': 'expiry'}.get(c['category'], 'UNATTRIBUTED %s' % c['direction'])
+            who = _who(c)
             paid = '; '.join('%s gave %s' % (f, _res(v)) for f, v in c['paid'].items() if v is not None) or 'payer unobserved'
-            bar = c['constrained'][0] if c['constrained'] else None
-            lines.append('  g%.0f line %s: %s (%s; %s%s)%s' % (c['g'], c['line'], who, paid, 'both barred from %s until g%.0f%s' % (
-                bar['barred'], bar['until_g'], ', open at cutoff' if bar['open_at_cutoff'] else '') if bar else 'no bar derived',
+            lines.append('  g%.0f line %s: %s (%s; %s%s)%s' % (c['g'], c['line'], who, paid, _bar(c) or 'no bar derived',
                 '; cancelled orders: %s' % ', '.join('%s %s' % (o['faction'], o['oid']) for o in c['cancelled_orders']) if c['cancelled_orders'] else '',
                 '; AMBIGUOUS: ' + ' / '.join(c['ambiguity']) if c['ambiguity'] else ''))
             for k in c['constrained']:

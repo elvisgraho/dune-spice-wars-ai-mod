@@ -52,13 +52,13 @@ class Review(unittest.TestCase):
         second = race_rows(10.0, h=500.0, lead='Fremen')   # the clock resets: a second session
         revs = sr.review_all(prep(*first, *second))
         self.assertEqual(sorted(revs), [1, 2])
-        self.assertEqual(revs[1]['result']['category'], 'blocked_milestone')
+        self.assertEqual(revs[1]['result']['category'], 'milestone')
         self.assertEqual(revs[2]['result']['category'], 'censored')
         self.assertEqual(revs[2]['factions']['Atreides']['finish']['h'], 250.0)   # nothing of session 1 leaks in
 
     def test_cut_at_first_win_row_and_later_rows_are_inert(self):
         before = race_rows(100.0, h=12000.0) + [win(101.0)]
-        after = race_rows(200.0, h=29999.0, plan='none') + [win(201.0, blk=0), camp('Fremen', 202.0, 2, 10)]
+        after = race_rows(200.0, h=29999.0, plan='none') + [win(201.0), camp('Fremen', 202.0, 2, 10)]
         a, b = sr.review(prep(*before)), sr.review(prep(*before, *after))
         self.assertEqual(b['result']['rows_after_cut'], len(after))
         for key in ('factions', 'timeline', 'episodes', 'counts', 'chains', 'campaigns'):
@@ -103,7 +103,7 @@ class Review(unittest.TestCase):
 
     def test_missing_and_unusable_rows_are_coverage_not_evidence(self):
         self.assertFalse(sr.review(prep())['available'])
-        rows = race_rows(10.0) + [{'e': 'vheg', 'f': 'Atreides', 'g': float('nan'), 'h': 1}, {'e': 'vheg', 'f': 'Atreides', 'h': 1}]
+        rows = race_rows(10.0) + [{'e': 'vheg', 'f': 'Atreides', 'g': float('nan'), 'h': 1}, {'e': 'vheg', 'f': 'Atreides', 'h': 1, 't': 10.0}]
         rev = sr.review(prep(*rows))
         self.assertTrue(rev['available'])
         self.assertEqual(rev['coverage']['rows'] - rev['coverage']['usable'], sum(rev['coverage']['dropped'].values()))
@@ -196,3 +196,42 @@ class HealthSplit(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Wiring(unittest.TestCase):
+    """The review reads matchoutcome's category and cut, strategypairs' pair histories and the AI-off periods."""
+
+    def test_pairs_fill_the_section_and_a_forced_peace_is_one_chain(self):
+        rows = race_rows(100.0) + [
+            {'e': 'dsend', 'f': 'Atreides', 'to': 'Smugglers', 'g': 105.0, 'r': 1, 'stl': 'ForcePeace', 'ot': 105.0, 'sres': [], 'rres': [],
+             'stre': '[ImproveRelations]', 'rtre': '[ImproveRelations]', 'cost': [{'qty': 100, 'res': 'Influence'}]},
+            {'e': 'dans', 'f': 'Smugglers', 'from': 'Atreides', 'g': 105.0, 'act': 'confirm', 'why': 'orig', 'r': 1, 'stl': 'ForcePeace',
+             'ot': 105.0, 'age': 0, 'exp': False, 'stre': '[ImproveRelations]', 'rtre': '[ImproveRelations]'},
+            {'e': 'dstat', 'f': 'Atreides', 'to': 'Smugglers', 'g': 105.0, 'st0': 'War', 'st1': 'Peace'}, win(110.0)]
+        rev = sr.review(prep(*rows))
+        self.assertTrue(rev['sections']['pairs']['pairs'])
+        self.assertEqual([c['kind'] for c in rev['chains']].count('forced_peace'), 1)
+        self.assertTrue(any('Atreides - Smugglers' in x and 'forced peace by Atreides' in x for x in sr.short(rev)['pairs']))
+
+    def test_pairs_and_review_share_the_cut(self):
+        rev = sr.review(prep(*race_rows(100.0), win(101.0), *race_rows(200.0)))
+        self.assertEqual(rev['sections']['pairs']['coverage']['cut']['line'], rev['result']['line'])
+
+    def test_censor_reason_and_flags_reach_the_result_and_coverage(self):
+        rev = sr.review(prep(*race_rows(10.0)))
+        self.assertEqual((rev['result']['category'], rev['result']['reason']), ('censored', 'unknown_stop'))
+        self.assertEqual(rev['coverage']['censor_reason'], 'unknown_stop')
+
+    def test_an_ai_off_span_ends_a_window_and_excludes_its_rows(self):
+        off = {'e': 'call', 'fn': 'x.set_isAI', 'f': 'Harkonnen', 'a1': False, 'g': 125.0}
+        rows = race_rows(100.0) + [off] + race_rows(160.0) + [win(170.0)]
+        rev = sr.review(prep(*rows))
+        eps = [e for e in rev['episodes'] if e['faction'] == 'Harkonnen']
+        self.assertTrue(eps and all(e['g1'] <= 125.0 for e in eps))
+        self.assertGreaterEqual(rev['coverage']['plan_rows_excluded_ai_off'].get('Harkonnen', 0), 1)
+
+    def test_cache_key_carries_the_versions_of_the_embedded_tools(self):
+        import matchoutcome
+        import strategypairs
+        self.assertIn(f'p{strategypairs.VERSION}', sr.ANALYZER_VERSION)
+        self.assertIn(f'm{matchoutcome.VERSION}', sr.ANALYZER_VERSION)

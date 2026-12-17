@@ -943,7 +943,8 @@ def cmd_log(args):
             raise UserError('multiple sessions detected; choose --session N for a detailed report or timeline')
     selected = [e for e in prepared if logdata.matches(e, args.faction, args.event, args.entity, args.order, args.session)]
     report = logfeedback.analyze(events, args.faction, args.event, crumbs, args.entity, args.order, args.session,
-                                 schema, prepared=prepared)
+                                 schema, prepared=prepared, source_sha256=logarchive.digest(raw),
+                                 launch=logarchive.launch_facts(provenance))
     report.update(health=health_text, archive=str(archived) if archived else None, source_map_available=crumbs is not None,
                   source={'path': str(src.resolve()), 'sha256': logarchive.digest(raw), 'bytes': len(raw),
                           'decode_errors': decode_errors},
