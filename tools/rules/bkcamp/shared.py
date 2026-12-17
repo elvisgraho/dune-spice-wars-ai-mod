@@ -2,7 +2,7 @@
 and the shared constants (docs/AI-POLICY.md, base-kill campaign)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to
+from rules.commands import _do_on, _move_to, _take_army
 from rules.tasks import _release_owner
 from rules.micro import flee_owned
 
@@ -227,12 +227,13 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     fb.label(ok)
 
 
-def _foreign_order(fb, b, cx, orders, army, yes, ot=None):
+def _foreign_order(fb, b, cx, orders, army, yes, ot=None, oo=None):
     """Jump to `yes` when `army` is in an order of `orders` other than Patrol (the idle order vanilla and the muster leave an
     army in: `aimod_free` and the muster's entry already read it as free, so the strike's ready test must too; killplan
     122247: Harkonnen's 82 `skip busy` rows at its staging while its M counted them, the go sent one army at a time); falls
     through otherwise, also for null `orders`. `ot` (an i32 register, optional): the AIOrderType index of the order that
-    holds the army (thresholds MILITARY 1, DEFENSE 2, RESUPPLY 4, DISCOVERY 5), set before the jump to `yes`."""
+    holds the army (thresholds MILITARY 1, DEFENSE 2, RESUPPLY 4, DISCOVERY 5), `oo` (an AIOrder register): that order, both
+    set before the jump to `yes`."""
     u = _uid('fo')
     k = fb.reg(cx.t('i32'))
     fb.op('JNull', reg=orders, offset=u + 'd')
@@ -249,6 +250,8 @@ def _foreign_order(fb, b, cx, orders, army, yes, ot=None):
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(army)), offset=u + 'o')
     if ot is not None:
         fb.op('Mov', dst=ot, src=idx)
+    if oo is not None:
+        fb.op('Mov', dst=oo, src=o)
     fb.op('JAlways', offset=yes)
     fb.label(u + 'd')
 
@@ -259,15 +262,40 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     in String register `why` when the army (any order holds it: busy; dying; refilling when `refill`; waiting out a strike
     or a worm: hold / worm, to `worm` when given; a claim above the raze's P_RAZE: claim) is not available; fall through
     when it is. A non-mutating test: the claims themselves stay with `_claim_member` (the one write is the diagnostic map
-    `bcbo` army -> AIOrderType index of the order that made it busy, cleared at each call, read by `_log_skip`)."""
+    `bcbo` army -> AIOrderType index of the order that made it busy, cleared at each call, read by `_log_skip`).
+
+    The dispatch calls (refill gate on, no `worm` label: go.py's ring march, raze.py's first-wave dispatch) outrank a vanilla
+    siege: an army in a Military order of priority under BC_PRIO (an Annex / Pillage / Liberate walking siege) on a structure
+    that is not the base owner's (a neutral or third-party village; killplan 134810 / 125641: all 57 + 41 of Harkonnen's busy
+    rows were Annex sieges of neutral villages 530-1260 from the base, with its armies at 310-550 supply) is taken out of
+    that order (`_take_army`: the order's other armies keep it) once every other test here has passed, and the caller's claim
+    follows. A siege of the base owner's own village is never taken (it serves the plan), nor an order of priority BC_PRIO or
+    more, nor any other order type. The count call (`worm` given) never takes."""
     u = _uid('rg')
+    take = refill and worm is None and be is not None
+    tk = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=tk, value=False)
+    oo = fb.reg(cx.t('logic.ai.AIOrder'))
+    fb.op('Null', dst=oo)
     bom = _global_map(fb, b, cx, bks.BUSY_ORD)
     b.call('haxe.ds.ObjectMap.remove', bom, fb.dyn(army))
     ot = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ot, src=b.const('i32', -1))
-    _foreign_order(fb, b, cx, orders, army, u + 'bz', ot)
+    _foreign_order(fb, b, cx, orders, army, u + 'bz', ot, oo)
     fb.op('JAlways', offset=u + 'od')
     fb.label(u + 'bz')
+    if take:
+        fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=u + 'nt')
+        fb.op('JSGte', a=b.field(oo, 'priority'), b=b.const('i32', BC_PRIO), offset=u + 'nt')
+        vs = b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', u + 'nt')
+        ve = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=ve, src=vs)
+        bl = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=bl, src=be)
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=u + 'nt')
+        fb.op('Bool', dst=tk, value=True)
+        fb.op('JAlways', offset=u + 'od')
+    fb.label(u + 'nt')
     b.call('haxe.ds.ObjectMap.set', bom, fb.dyn(army), fb.dyn(ot))
     fb.op('Mov', dst=why, src=fb.string('busy'))  # in a strike, a Resupply after a flee, a heal trip: not ours to send
     fb.op('JAlways', offset=skip)
@@ -296,6 +324,17 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
         fb.op('Mov', dst=why, src=fb.string(name))
         fb.op('JAlways', offset=worm if (name == 'worm' and worm) else skip)
     fb.label(u + 'ok')
+    if take:
+        fb.op('JFalse', cond=tk, offset=u + 'tx')
+        fb.op('Bool', dst=tk, value=False)
+        fo = fb.reg(cx.t('ent.Faction'))
+        fb.op('Mov', dst=fo, src=b.call('ent.Entity.get_owner', army))
+        te, ta = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=ta, src=army)
+        fb.op('Mov', dst=te, src=b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', u + 'tx'))
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tgt', be), ('a', ta), ('vil', te)])
+        _take_army(fb, b, cx, oo, army)
+    fb.label(u + 'tx')
 
 
 def _log_skip(fb, b, cx, helpers, fac, be, army, why, done):

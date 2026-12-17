@@ -689,6 +689,12 @@ The campaign uses direct commands and a shared strike against the main base.
   at the base; the old stamp let a cap-released army at 25-70% life walk in above LIFE_CRIT alone); a member that has not launched
   `BC_WAVE_JOIN` s after the commit is a late member (`shared._late_member_wave`, called at `go_dr`): its armies wait for the second
   wave's pack bar (BC_WAVE2_K x the ring + arrival peak) instead of leaving one by one (Harkonnen `wave` K 26k / 26k / 58k).
+  Busy Annex sieges (settled): Harkonnen's 57 + 41 busy rows (134810 / 125641) were all Annex sieges of neutral villages (Hal-Al'fir 628,
+  Sand-fir 665, Qadwaz 578, Hultah 807 from Arrakeen; 3 Pillage), none of the leader's, by armies at 310-550 supply that pass the arrival
+  gate. The dispatch (`_ready_gate` with the refill gate on and no worm label: ring march, first-wave dispatch) now takes such an army
+  out of its Military order (priority under BC_PRIO, a structure not owned by the base's owner; `_take_army`, the others keep the
+  order), after the gate's other tests, row `bcamp take` (`a`, `vil`). A siege of the leader's own village, an order of priority 4+
+  and every other order type stay busy; M / Pm still read them busy, so the bars do not count them before the go.
   The first wave is unchanged, so a solo strike by one member stays possible. Live rows: `bcp` `n300`, `skip` `bo` (the AIOrderType
   of the order behind a busy: 1 Military, 2 Defense, 4 Resupply, 5 Discovery), `wave` `K` / `nw` / `since`, `rot` `in`.
 
