@@ -380,12 +380,22 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    (H 0.5-1.4M against M 30-740k). The campaign did not hold the armies: phase 0 until g2255 (Smugglers) / g2330 (Harkonnen), where
    `_camp_holds` is off and `S` was 270-800k; and `Pm` was 10-89k of a 1.2M `D` through every later phase, so the base was never
    struck either. The geometry is the cause: no spare army can be sent where vanilla's siege check refuses the walk, so
-   the leader's side is judged only on the few villages with an army in reach. Village reach (`annex/scoring.py`
-   `LV_R` / `LV_MIN` / `LV_W`, guesses): a level-2 member at war with the leader whose land is farther than `LV_R` from every leader
-   village scores the neutral Annex candidates `LV_MIN`..`LV_R` from one of them x `LV_W` (it rides along `FOOT_*` and the denial
-   reading; no army, claim or Supply Drop moves, so the base campaign's muster and go are untouched; public data only: our land,
-   the leader's village positions). It does not cut a press's softness bar (BK_PRESS 1.2 stays: no new evidence to retune it).
-   `bkpress` `ar` / `ay` / `bq` / `bh` name the gate when reach is still empty (TESTBED).
+   the leader's side is judged only on the few villages with an army in reach.
+   Why the first steer (e9b052b: neutral Annex candidates 90-200 from a leader village x 2 while our land is farther than 200)
+   scored nothing (killplan 20261217-165117, Atreides leader g1280-4295: `bklv` n 0 in 83 of 89 rows, r 365 / 396 until g1900 /
+   g2120, 232-270 / 366-416 after; `bkpress` `ar` 12-116 with `ay` 0 all match): (1) the candidate pool is vanilla's Annex list,
+   villages within 1 + `ANNEX_ZONES` (+ `FAR_ZONES` Smugglers) zones of our land (`isInSupplyRange`), so a stepping stone
+   farther out is never listed; (2) the 200 was a guess: the walk vanilla's supply check admits is SD_VAN_K x supply /
+   (`SUP_U` x `VSUP_PATH`) = 1.33 x supply, and max supply in that match was Harkonnen 95-265 (median 175, walk 233, best 353),
+   Smugglers 160-310 (235, 313, 413), Fremen 140-295: against leader villages 232-416 from their land only the best armies at
+   full supply reach the nearest ones, and an army farther than 150 from the village is priced from our land (the whole `sd`).
+   The geometry is real, so nothing fakes reach. Now `LV_R` is gone: the walk W is read from the armies (mean max supply x 1.33)
+   and the steer scores the neutral candidates `LV_MIN`..W from a leader village x `LV_W` while our land is farther than W
+   (a village annexed there leaves the leader's villages within the mean army's walk; no army, claim or Supply Drop moves, so
+   the base campaign's muster and go are untouched; public data only: our armies and land, the leader's village positions).
+   `bklv` `nc` / `dm` say whether vanilla listed any stepping stone; `bkpress` `as` / `am` split the supply refusals into
+   out of reach even at full supply and a refill away (the Supply Drop cast for the campaign, `sdrop see why basekill`, is the other
+   lever and stays the campaign's). It does not cut a press's softness bar (BK_PRESS 1.2 stays: no new evidence to retune it).
 2. **Launch.** Annex and raid use different paths. The director's pillage mode can produce a
    Liberate. Inspect the actual action. Vanilla's enemy-village gate in `siege.py` uses an
    ETA-based forecast over walk and siege before final selection. The `sfc` log is throttled.
