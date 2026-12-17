@@ -215,8 +215,9 @@ claim / pick (`_claimed`) read it, so a new emergency owner writes the record an
 
 **Hunts and raids.** In `hunt/`, `leash.py`, `strike.py` and `raid.py`, preserve sight, home
 exposure and return supply checks. Every siege launch (raid, both siege-join filters) passes vanilla's siege
-supply check through the one `aimod_vsupc` / `aimod_vsup` measure, a held free Supply Drop included (the measure
-models the drop; no launch skips it), and a refused worm ride stops being assumed at once (`wfree` removed).
+supply check through the one `aimod_vsupc` / `aimod_vsup` measure, a held free Supply Drop credited only where the engine's `sdrop-trip` lifts the read (target beyond maxSupplyDistZones; the
+measure models that, no launch skips it) and an army beyond AI_Army_MaxDistNoRally priced from our land's edge (the order rallies there),
+and a refused worm ride stops being assumed at once (`wfree` removed).
 Compare chasing a wounded enemy with completing an occupation.
 Neutral raiders may be fighting a rival. For raids, account for loot and refill, devastation,
 future Annex cost, faction traits and protected expansion targets. A Liberate creates a neutral

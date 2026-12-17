@@ -605,16 +605,43 @@ def build_supok(cx):
     return fb.build()
 
 
+def _vreach(fb, b, cx, own, s, dst):
+    """dst (bool reg) = our Supply Drop would lift vanilla's siege supply read for a walk to the entity s: s's zone lies
+    farther from our territory than the AI's maxSupplyDistZones. The test of rules/sdrop.py `sdrop-trip` (the engine
+    side); false on any null. own = the faction (reg), s = the target (ent.Entity reg)."""
+    u = _uid('vrc')
+    fb.op('Bool', dst=dst, value=False)
+    fb.op('JNull', reg=own, offset=u)
+    fb.op('JNull', reg=s, offset=u)
+    tz = b.call('ent.Entity.get_zone', s)
+    fb.op('JNull', reg=tz, offset=u)
+    mil = b.field(b.field(own, 'aiController'), 'aiMilitary')
+    fb.op('JNull', reg=mil, offset=u)
+    gd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')
+    gdt = [x.value for x in cx.code.types[gd.type.value].definition.args]
+    pf, tr = fb.reg(gdt[1]), fb.reg(gdt[2])
+    fb.op('Mov', dst=pf, src=own)
+    _box_true(fb, cx, tr)
+    zd = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=zd, fun=gd.findex.value, arg0=tz, arg1=pf, arg2=tr)
+    fb.op('JSLte', a=zd, b=b.field(mil, 'maxSupplyDistZones'), offset=u)
+    fb.op('Bool', dst=dst, value=True)
+    fb.label(u)
+
+
 def build_raidsup(cx, vcore):
-    """aimod_raidsup(a, d_to, d_home, ride) -> a can raid a village d_to away that lies d_home from our land (a free Supply
+    """aimod_raidsup(a, d_to, d_home, ride, s) -> a can raid a village d_to away that lies d_home from our land (a free Supply
     Drop, rules/sdrop.py: non-mech armies need only SUP_RESERVE on arrival and get SD_REFILL more): it arrives
     with >= RAID_ARRIVE supply (supply - SUP_U x d_to; fighting the militia drains too), occupying doesn't
     drain (Army.isInHostileZone is false in occupation range), a finished pillage refills OCC_REFILL x max
     (data Army_Supply_Resupply_OccupationRatio), and then it still has the budget home (SUP_U x d_home +
     SUP_RESERVE), and its walk passes vanilla's siege supply check (aimod_vsupc: leg off our land x SUP_U x
-    VSUP_PATH <= SD_VAN_K x supply, a free drop lifting the cap). True for armies without supply. ride false (a neutral target): no worm leg (ride.py walks a
-    neutral Pillage)."""
-    fb = FB(cx, [cx.t('ent.Army'), cx.t('f64'), cx.t('f64'), cx.t('bool')], cx.t('bool'))
+    VSUP_PATH <= SD_VAN_K x supply, a free drop lifting the cap only for a target beyond vanilla's reach: s, the
+    village). The leg of that check is d_home (the target's distance to our land: the army gathers at a rally point
+    on our land and vanilla prices the walk from there) when d_to > RALLY_NONE_R and no worm ride is credited; the
+    ride's own leg (d_to less the ride) otherwise. True for armies without supply. ride false (a neutral target):
+    no worm leg (ride.py walks a neutral Pillage)."""
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('f64'), cx.t('f64'), cx.t('bool'), cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     res = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=True)
@@ -625,8 +652,9 @@ def build_raidsup(cx, vcore):
     su = _ratio(fb, b, SUP_U)
     arrive, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     # a worm ride available (rules/ride.py): only the walking leg there costs supply
-    dto = fb.reg(cx.t('f64'))
+    dto, dto0 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=dto, src=1)
+    fb.op('Mov', dst=dto0, src=1)
     rae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=rae, src=0)
     rown = b.call('ent.Entity.get_owner', rae)
@@ -666,7 +694,16 @@ def build_raidsup(cx, vcore):
     fb.op('JSLte', a=vleg, b=2, offset='vleg_ok')
     fb.op('Mov', dst=vleg, src=2)
     fb.label('vleg_ok')
-    fb.op('Call2', dst=vok, fun=vcore, arg0=0, arg1=vleg)  # the shared vanilla check (build_vsup_core)
+    # no ride credited and the army starts beyond AI_Army_MaxDistNoRally of the target: the order rallies on our land
+    # and vanilla prices the walk from there, the target's whole distance to our land (not the straight trip: Smugglers'
+    # armies 216-286 from Grimmur, 560 off our land, died in Waiting InsufficientSupply, 2026-12-17 10:31)
+    fb.op('JSLt', a=dto, b=dto0, offset='vrl')
+    fb.op('JSLte', a=dto0, b=b.const('f64', RALLY_NONE_R), offset='vrl')
+    fb.op('Mov', dst=vleg, src=2)
+    fb.label('vrl')
+    lift = fb.reg(cx.t('bool'))
+    _vreach(fb, b, cx, rown, 4, lift)  # a free drop only counts where the engine's sdrop-trip lifts the read
+    fb.op('Call3', dst=vok, fun=vcore, arg0=0, arg1=vleg, arg2=lift)  # the shared vanilla check (build_vsup_core)
     fb.op('JFalse', cond=vok, offset='end')
     fb.op('JSLt', a=arrive, b=q, offset='end')
     fb.op('Mul', dst=q, a=ms, b=_ratio(fb, b, OCC_REFILL))
@@ -694,9 +731,11 @@ def build_vsup_core(cx):
     One measure for every siege launcher (raid `aimod_raidsup`, siege-join's candidate and add filters via
     `aimod_vsup`): cost = leg x SUP_U x VSUP_PATH (vanilla prices the real path, longer than the straight line: 3 of 7
     InsufficientSupply cancels in match 20261216-190930 passed the straight estimate). A free Supply Drop
-    (map `sdfree`, non-mech army) lifts the cap to supply - SUP_RESERVE, as rules/sdrop.py `sdrop-trip` reads it (it
-    only does so for a target beyond vanilla's reach: optimistic for near ones). True for armies without supply."""
-    fb = FB(cx, [cx.t('ent.Army'), cx.t('f64')], cx.t('bool'))
+    (map `sdfree`, non-mech army) lifts the cap to supply - SUP_RESERVE only when `lift` is true: rules/sdrop.py
+    `sdrop-trip` lifts the engine's read only for a target beyond vanilla's reach (`_vreach`, the same test), so for a
+    near target the engine prices the plain cap whatever drop we hold (Fremen / Smugglers raids died in Waiting at
+    ld 212-437 with a free drop credited, 2026-12-17). True for armies without supply."""
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('f64'), cx.t('bool')], cx.t('bool'))
     b = B(fb)
     res = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=True)
@@ -705,6 +744,7 @@ def build_vsup_core(cx):
     cost, cap, q = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mul', dst=cost, a=1, b=_ratio(fb, b, SUP_U * VSUP_PATH))
     fb.op('Mul', dst=cap, a=b.call('ent.Army.get_supply', 0), b=_ratio(fb, b, SD_VAN_K))
+    fb.op('JFalse', cond=2, offset='vc')  # the engine reads no drop for this target
     fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', 0), offset='vc')
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=0)
@@ -729,7 +769,10 @@ def build_vsup_core(cx):
 def build_vsup(cx, land, trip, vcore):
     """aimod_vsup(fac, a, s) -> army a's walk to the entity s passes vanilla's siege supply check (aimod_vsupc): the leg
     is the straight distance, at most the army's distance to our land + the target's (only the leg off our land
-    drains), less a worm ride's leg when rules/ride.py would ride it, x the deep-desert factor aimod_trip / straight."""
+    drains), less a worm ride's leg when rules/ride.py would ride it, x the deep-desert factor aimod_trip / straight;
+    with no ride and the army farther than RALLY_NONE_R from the target, at least the target's distance to our land
+    (the order rallies on our land: vanilla prices the walk from there). A free drop counts only for a target beyond
+    vanilla's reach (`_vreach`)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     res = fb.reg(cx.t('bool'))
@@ -747,13 +790,26 @@ def build_vsup(cx, land, trip, vcore):
     fb.op('JSGte', a=l1, b=leg, offset='vl')
     fb.op('Mov', dst=leg, src=l1)
     fb.label('vl')
+    lg0, rid = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=lg0, src=leg)
     _ride_leg(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), leg)
+    fb.op('Bool', dst=rid, value=False)
+    fb.op('JSGte', a=leg, b=lg0, offset='vrd')
+    fb.op('Bool', dst=rid, value=True)  # a ride credited: the walk plan is only its fallback
+    fb.label('vrd')
     fb.op('JSLte', a=dd, b=b.const('f64', 1), offset='vk')
     fb.op('Call2', dst=k, fun=trip, arg0=1, arg1=2)
     fb.op('SDiv', dst=k, a=k, b=dd)
     fb.op('Mul', dst=leg, a=leg, b=k)
     fb.label('vk')
-    fb.op('Call2', dst=res, fun=vcore, arg0=1, arg1=leg)
+    fb.op('JTrue', cond=rid, offset='vrl')
+    fb.op('JSLte', a=dd, b=b.const('f64', RALLY_NONE_R), offset='vrl')
+    fb.op('JSGte', a=leg, b=l2, offset='vrl')
+    fb.op('Mov', dst=leg, src=l2)  # rallies on our land: the walk is priced from there
+    fb.label('vrl')
+    lift = fb.reg(cx.t('bool'))
+    _vreach(fb, b, cx, 0, 2, lift)
+    fb.op('Call3', dst=res, fun=vcore, arg0=1, arg1=leg, arg2=lift)
     fb.label('end')
     fb.op('Ret', ret=res)
     return fb.build()
