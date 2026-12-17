@@ -51,9 +51,22 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    -> 30k g4501. `skip busy` 134 (122247: 129), not down. Atreides forced peace on Smugglers at g4190 (`pdec` force;
    Smugglers `nowar` until war g4500, the 10-day grace). Members' Liberates on the leader's villages: Fremen 5886
    army-g, Smugglers 2335 (Marnit 778 g, then Cancel ph 4 by the engine).
-   Agents running: the strike stall and repeat strikes (bkcamp); captures of the leader's villages while the base is
-   out of reach, never gating the base kill (user: no faction kills a base on the first try, except units that stack
-   damage). Open: the `intervene` decision does not read campaign reach; Harkonnen's vanilla Defense / Resupply orders
+   Strike stall cause: the strike marker held the go to g4225 with no second ring; single healed wave armies walked in
+   and were pulled back by micro Flee / vanilla fights (2717 every 5-10 g); damage is permanent (base regen only in the
+   SpacingGuildRessources window). Fix (e2bf2ef, unseen): `bcamp kspent` re-arms the go after BC_KS_STALL without base
+   damage (phase 2 -> 2, new go time, ring, next strike on its own bar). Live: `kspent`, a second `kstrike` with hp
+   kept, no go held ~900 g by 1-3 walkers. `skip busy` = foreign orders (Harkonnen vanilla Annex siege prio 3, Fremen
+   Resupply trips, Smugglers worm escapes), not a leak. Agent running: bars read base life, one owner for healed wave
+   armies, test derives times from BC_KS_STALL, bkcamp builds `ndland` only once.
+   Leader-village captures vs the base (b5bc2df, be88d5c, unseen; user: take the leader's territory when the base is
+   out of reach or too strong, never at the base attack's cost): past attrition a member of a live campaign keeps every
+   army its arrival gate admits; `strat._launch_ready` lets only gate-refused armies take a leader village; the keep
+   drops a walking press holding an admitted army (`strat drop why camp`); an occupation under way finishes; phase 0
+   unchanged. 125641: the stack stood 93-98% within 300 of Arrakeen in every phase; H is position-aware (FC_REACT_T),
+   so villages 70-326 out are weak and the far ones (Marnit 579, Run-riyah 609, Qal-ur 648) fail on supply reach;
+   gate-refused power at muster 0.19-0.9M. Village hegemony is a per-zone level (`Zone.getHegemonyProduction` x
+   ControlledRegions 600, special +1000): Liberate / Annex cut it, Pillage unverified. Live: leader-village `raid start`
+   in phases 1-3 only by gate-refused armies, `strat drop why camp` only at a phase change, `pmx` busy down. Open: the `intervene` decision does not read campaign reach; Harkonnen's vanilla Defense / Resupply orders
    hold armies; Supply Drops for Harkonnen / Smugglers raids; nothing pins the leader's stack; CHOAM: humans below 10%
    are invisible as buyers, CH_RIVAL_MIN / CH_BLOCK_PX untuned, no `m block` seen. Tools: `tools/bkreach.py`,
    `tools/leaderpress.py`, `tools/uhqsum.py`, `tools/noslotscan.py` (heal noslot is not a regression: allied sietches
