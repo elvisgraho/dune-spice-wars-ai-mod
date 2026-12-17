@@ -535,6 +535,24 @@ The campaign uses direct commands and a shared strike against the main base.
   design and the leader's villages are the denial (§5b); the denial's refusals were right there too (Fremen `weak`: ready
   power 0.62 of the bar at the median, the leader's stack at Ulval answers in ~65 s; `ready`: no army within 1.54 x supply).
   `leaderpress.py` takes the leader from the `bkill act leader` rows (it named the most raided owner, Fremen, before).
+- Denial reading (`bcden` time / `bcdnk` need, posted by `bkcamp/muster.py` every pass; read through `bkstate.denial_need`, fresh within
+  `DEN_FRESH`). Posted when the member's foothold / step pick ended with every candidate refused on the Annex cost (`footx` why 4,
+  nc = ncost), or its capture runs, and the cost fits `DEN_AUTH_CAP`, the leader's finish is `DEN_MIN_D` days or more away and
+  the missing Authority comes in at our production within `DEN_SAVE_FRAC` of the days to that finish. It never touches the muster, go
+  or strike: no phase, bar, gate, ring or claim reads it, so a base attack is exactly as reachable with or without it. What it changes
+  is where the scarce means go while the base is out of reach (user: take the leader's territory when the base can't be attacked, never
+  at the base attack's cost): (1) `annex/scoring.py` drops neutral Annex candidates dearer than `DEN_CHEAP` x the capture's cost and
+  beyond `BUNKER_R` of our main base (own defense / economy stay), scores the leader's own villages x `DEN_LEAD_W` (not BK_ANX), logs `bkden`;
+  (2) `annex/valuation.py` holds the best candidate when it is the leader's village, short of Authority by under `DEN_HOLD_GAP` of its
+  cost and the shortfall comes in within `DEN_SAVE_FRAC` of the finish (no swap to a cheaper neutral, like the pressed village);
+  (3) `strat.py` gives the free Supply Drop's reach (`SD_ZONES`) only to raid.py's scan (`rscan`: leader villages), not to vanilla's
+  Annex / Pillage pickers, and `sdrop.py` locks the drop only to an order on the leader's village or our foothold capture. Why this is
+  the better use: a leader village taken (Annex, or Liberate, which leaves it neutral) removes its `ControlledRegions` level from the
+  leader (600 on a medium map, +1000 on a special region: REVERSING "How Hegemony is gained"; archives: a leader's `vheg` h (any faction) fell 550-3400
+  between two rows (60 g apart) in 18 of 28 archives, e.g. 024424 Atreides 31668 -> 28273 across two Liberate successes on its villages;
+  132825 had no capture, h 0 -> 30265 without one drop), a one-time cut worth ~15 days of its spice tax (1000 / 25 days), and an Annex adds the same to us; a neutral Annex adds only
+  ours. Pillage leaves the village owned (Devastated, -50% production: `Pillaged`), so it is not credited as a cut (unverified: no
+  `vheg` drop was found after a Pillage). The cut is a level, not a rate: the leader's accrual (taxes, craft workshops) is unchanged.
 - Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
   `cacheData.alliedZones` (own zone, team zones, and for Smugglers its UHQ zones, attr 1320). A UHQ zone can stage an army and

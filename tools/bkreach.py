@@ -38,15 +38,20 @@ def main(path, g0):
     need = collections.defaultdict(list)
     gfar = collections.defaultdict(list)
     foot = collections.defaultdict(collections.Counter)
+    den = collections.defaultdict(lambda: [0, 0])  # `bkden` rows (neutral Annexes held back for the foothold's Authority) / candidates dropped
     pbar = pot()
     for row in open(path, encoding='utf-8', errors='replace'):
         m = re.search(r'AIMOD \{e : (\w+), f : (\w+)', row)
-        if not m or m.group(1) not in ('bcamp', 'sdrop'):
+        if not m or m.group(1) not in ('bcamp', 'sdrop', 'bkden'):
             continue
         g = num(row, 'g')
         if g is None or g < g0:
             continue
         e, f = m.groups()
+        if e == 'bkden':
+            den[f][0] += 1
+            den[f][1] += int(num(row, 'n') or 0)
+            continue
         if e == 'sdrop':
             if 'act : cast' in row:
                 casts[f] += 1
@@ -74,7 +79,8 @@ def main(path, g0):
               'drops cast', casts[f])
         n_, g_ = need[f], gfar[f]
         print('   need (BC_POT x Da / P) mean', round(sum(n_) / len(n_), 2) if n_ else None,
-              '| gfar share of P', round(sum(g_) / len(g_), 2) if g_ else None, '| footx', dict(foot[f]))
+              '| gfar share of P', round(sum(g_) / len(g_), 2) if g_ else None, '| footx', dict(foot[f]),
+              '| bkden rows / neutral dropped', den[f])
 
 
 if __name__ == '__main__':
