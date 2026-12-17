@@ -21,9 +21,11 @@ FOOT_MIN, FOOT_R, FOOT_W, FOOT_AUTH = 90, 350, 3.0, 150  # 90-350: outside the b
                                                         # (user 2026-10-25: Dal-nit, 102 from Tuek, was the foothold)
                                                          # to be the strike point (user: foothold near the base)
 # village reach (user: refuse the leader's territory when the base is out of reach): a level-2 member whose land is farther
-# than LV_R from every leader village scores the neutral Annex candidates LV_MIN..LV_R from one of them x LV_W (guesses:
-# LV_R ~ the walk vanilla's siege supply check admits for 150 supply, 0.7 x 150 / (SUP_U x VSUP_PATH); LV_MIN outside village guns)
-LV_R, LV_MIN, LV_W = 200, 90, 2.0
+# than its armies' siege walk (below) from every leader village scores the neutral Annex candidates LV_MIN..walk from one of
+# them x LV_W (LV_MIN outside village guns; guesses: LV_MIN, LV_W). The walk is read from the armies, not a fixed number: vanilla's
+# siege supply check admits SD_VAN_K x supply / (SUP_U x VSUP_PATH) units off our land (Harkonnen max supply 95-265, Smugglers
+# 160-310 in killplan 165117: 233 / 313 at the mean, a fixed 200 fitted neither)
+LV_MIN, LV_W = 90, 2.0
 TK_BLOCK = 90      # s: ... and after one of its sieges was cancelled before Action because another order took an army
 
 
@@ -239,11 +241,14 @@ def build_scoring(cx, new_ids, helpers):
                                           ('auth', b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)))])
     fb.label('bft_d')
     # village reach (user: when the base is out of reach, take the leader's territory to refuse it): a level-2 member at war
-    # with the leader whose land is farther than LV_R from every leader village scores the neutral Annex candidates LV_MIN..LV_R
-    # from one of them x LV_W. Vanilla's siege check admits a village only ~1.33 x army supply from our land (killplan
-    # 20261217-161849: the leader's villages stood 267-579 from Harkonnen's / Smugglers' land, `bkpress` reach 5-7 of 7-12 with
-    # no spare army, 0 orders on them in 3400 s); a village annexed near them brings the others into reach. Reads our land
-    # and the leader's villages (public). Logs `bklv` (f, lead, n scored, r nearest leader village from our land)
+    # with the leader whose land is farther than its armies' siege walk W from every leader village scores the neutral Annex
+    # candidates LV_MIN..W from one of them x LV_W: W = SD_VAN_K x the mean max supply of our armies / (SUP_U x VSUP_PATH), what
+    # vanilla's siege supply check admits off our land (killplan 20261217-161849: the leader's villages stood 267-579 from
+    # Harkonnen's / Smugglers' land, 0 orders on them in 3400 s). Only what vanilla lists can be scored: Annex candidates lie
+    # within 1 (+ ANNEX_ZONES, + FAR_ZONES) zones of our land (`isInSupplyRange`, REVERSING), so a stepping stone farther out is
+    # never a candidate (killplan 165117: 83 of 89 rows n 0). A village annexed there brings the others into reach. Reads our
+    # armies and land and the leader's villages (public). Logs `bklv` (f, lead, n scored, r nearest leader village from our
+    # land, w the walk, nc neutral candidates listed, dm the nearest of them to a leader village)
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='lv_d')
     lvl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(1))
     fb.op('JNull', reg=lvl, offset='lv_d')
@@ -253,6 +258,25 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, bkt), offset='lv_d')
     lvs = b.call('ent.Faction.getVillages', bkt)
     fb.op('JNull', reg=lvs, offset='lv_d')
+    # the walk W: mean max supply of our armies
+    lva, lvl_ = _my_armies(fb, b, 1, 'lv_d')
+    lvj, lvc = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=lvc, src=b.const('i32', 0))
+    lvw = fb.reg(cx.t('f64'))  # the walk
+    fb.op('Mov', dst=lvw, src=b.const('f64', 0))
+    lvy = _army_loop(fb, b, lva, lvl_, lvj, 'lv_a', 'lv_ad')
+    fb.op('JNotNull', reg=b.field(lvy, 'harvestComponent'), offset='lv_a')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', lvy), b=b.const('f64', 0), offset='lv_a')
+    fb.op('Add', dst=lvw, a=lvw, b=b.call('ent.Army.get_maxSupply', lvy))
+    fb.op('Incr', dst=lvc)
+    fb.op('JAlways', offset='lv_a')
+    fb.label('lv_ad')
+    fb.op('JSLte', a=lvc, b=b.const('i32', 0), offset='lv_d')
+    lvf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=lvf, src=lvc)
+    fb.op('SDiv', dst=lvw, a=lvw, b=lvf)
+    fb.op('Mul', dst=lvw, a=lvw, b=_ratio(fb, b, SD_VAN_K / (SUP_U * VSUP_PATH)))
+    fb.op('JSLte', a=lvw, b=b.const('f64', LV_MIN), offset='lv_d')
     lvk = fb.reg(cx.t('i32'))
     lvr = fb.reg(cx.t('f64'))  # our land's distance to the nearest leader village
     lvx = fb.reg(cx.t('f64'))
@@ -269,9 +293,13 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=lvr, src=lvx)
     fb.op('JAlways', offset='lv_s')
     fb.label('lv_sd')
-    fb.op('JSLte', a=lvr, b=b.const('f64', LV_R), offset='lv_d')  # already within reach of one of them
+    fb.op('JSLte', a=lvr, b=lvw, offset='lv_d')  # already within the walk of one of them
     lvn = fb.reg(cx.t('i32'))
+    lvm = fb.reg(cx.t('f64'))  # the nearest listed neutral candidate to a leader village
+    lvnc = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=lvn, src=b.const('i32', 0))
+    fb.op('Mov', dst=lvnc, src=b.const('i32', 0))
+    fb.op('Mov', dst=lvm, src=b.const('f64', 1 << 30))
     fb.op('Mov', dst=bki, src=b.const('i32', 0))
     b.loop_head('lv_c')
     fb.op('JSGte', a=bki, b=n, offset='lv_cd')
@@ -283,6 +311,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNull', reg=lvq, offset='lv_c')
     fb.op('SafeCast', dst=bksc, src=lvq)
     fb.op('JSLte', a=bksc, b=b.const('f64', 0), offset='lv_c')
+    fb.op('Incr', dst=lvnc)
     fb.op('Mov', dst=lvk, src=b.const('i32', 0))
     b.loop_head('lv_i')
     fb.op('JSGte', a=lvk, b=b.field(lvs, 'length'), offset='lv_c')
@@ -290,15 +319,19 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Incr', dst=lvk)
     fb.op('JNull', reg=lve, offset='lv_i')
     fb.op('Mov', dst=lvx, src=b.call('ent.Entity.getDistTo', bke_, lve))
+    fb.op('JSGte', a=lvx, b=lvm, offset='lv_m')
+    fb.op('Mov', dst=lvm, src=lvx)
+    fb.label('lv_m')
     fb.op('JSLt', a=lvx, b=b.const('f64', LV_MIN), offset='lv_i')
-    fb.op('JSGt', a=lvx, b=b.const('f64', LV_R), offset='lv_i')
+    fb.op('JSGt', a=lvx, b=lvw, offset='lv_i')
     fb.op('Mul', dst=bksc, a=bksc, b=_ratio(fb, b, LV_W))
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(bke_), fb.dyn(bksc))
     fb.op('Incr', dst=lvn)
     fb.op('JAlways', offset='lv_c')  # one boost per candidate
     fb.label('lv_cd')
     _throttle(fb, b, cx, 'bklv', 1, 60, 'lv_d')
-    _log_ev(fb, b, cx, helpers, 'bklv', [('f', fb.get(1, 'kind')), ('lead', fb.get(bkt, 'kind')), ('n', fb.dyn(lvn)), ('r', lvr)])
+    _log_ev(fb, b, cx, helpers, 'bklv', [('f', fb.get(1, 'kind')), ('lead', fb.get(bkt, 'kind')), ('n', fb.dyn(lvn)), ('r', lvr),
+                                         ('w', lvw), ('nc', fb.dyn(lvnc)), ('dm', lvm)])
     fb.label('lv_d')
     # denial reading: the Authority of a faction whose foothold capture it binds is kept for the capture. A neutral Annex
     # candidate dearer than DEN_CHEAP x the capture's cost (it would delay the capture by more than that share) and beyond

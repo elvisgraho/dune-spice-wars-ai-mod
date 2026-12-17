@@ -305,10 +305,14 @@ more members' `strat` `tgt` / `raid` `start` on one leader village within ~60 s,
 `bkpress` `reach` counts leader villages with NO spare army in the reach; `ar` / `ay` are our armies within the reach of a
 leader village and those that pass `_launch_ready` (pairs, summed over the villages: `ar` > 0 with `ay` 0 = the gate empties it
 (supply budget, order, claim, campaign); `ar` 0 = no army near), `bq` / `bh` ours x terrain + joint and their side at the best
-village (`best` = `bq` / `bh` x 100). Village reach (`annex/scoring.py` `LV_*`): `bklv` (f, lead, n neutral Annex candidates scored
-x `LV_W`, r = our land's distance to the nearest leader village) per 60 s for a level-2 member with no leader village within `LV_R`;
-live: `bklv` rows for Harkonnen / Smugglers, then a neutral village annexed within `LV_R` of a leader village (`order` Annex tgt
-`o : null`), `r` falling below `LV_R`, then `raid` `refuse` why `ready` n > 0 / `strat` `post press` on a leader village.
+village (`best` = `bq` / `bh` x 100); `as` = of those armies the ones the supply budget alone refused, `am` = of `as` those whose
+max supply would walk the leg from our land (a refill is their gate; `as` - `am` are out of reach even full; `ar` - `ay` - `as`
+fail life / order / fight / claim / campaign). Village reach (`annex/scoring.py` `LV_*`): `bklv` (f, lead, n neutral Annex candidates
+scored x `LV_W`, r = our land's distance to the nearest leader village, w = the walk of our armies, SD_VAN_K x mean max supply /
+(SUP_U x VSUP_PATH), nc = neutral Annex candidates vanilla listed, dm = the nearest of them to a leader village) per 60 s for a
+level-2 member whose land is farther than `w` from every leader village; live: `nc` 0 or `dm` > `w` = vanilla lists no stepping
+stone (zone reach), else a neutral village annexed within `w` of a leader village (`order` Annex tgt `o : null`), `r` falling
+below `w`, then `raid` `refuse` why `ready` n > 0 / `strat` `post press` on a leader village.
 Ownership counts per
 faction and minute: `.venv\Scripts\python.exe tools\ownership_report.py LOG [--by-minute] [--json]`
 (`tools/ownership_report.py`).
