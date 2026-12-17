@@ -79,8 +79,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   Fremen at 245 out fought by Atreides (130 `fightb`), ring 182k then 52k. Built (f033980, unrun): a ring at the floor
   commits at once when a ready army off our land is within `BC_KS_DRAIN` 0.05 of the starving floor (`why drain`;
   `_arrive_gate` `reserve`) or the released pack stands on the ring with nothing arriving (`why pack`); `gather` `dr`.
-  Check: `dr` > 0 then `krdv` / `kstrike` `why drain` / `pack` before `skip refill`, base hp falls. Agent on: a late
-  member's first dispatch resetting the clocks, the rendezvous in the defenders' reach, M counting refill / busy armies.
+  Check: `dr` > 0 then `krdv` / `kstrike` `why drain` / `pack` before `skip refill`, base hp falls.
+  Built (66fd0ba, unrun): the gather clocks count from the latest first dispatch among members with power on the ring
+  (`ksp`; Harkonnen's first `approach` g2195, 750 out with 0 present, set `kabort` to g2345; narrows 4300bd4's any-member
+  dispatch for members still marching in); before the strike M counts a claimed army only through the dispatch's refill
+  gate (`m_own0`; Fremen at su 26-38 % had M 1.157M vs ring 535k). Rendezvous kept at 250 where no own ground: Atreides
+  fights at 190-340 out and idles at 100-250, a farther point costs 0.35 x (d - 100) supply and the gate would pull the
+  armies; the bounded wait is the remedy. Check: `krdv` / `kstrike` `s` with no restart on a late member's dispatch, M
+  near ring + arrivals before the strike. Reopen: `kabort` before a far member arrives; `drain` with the ring just over
+  `need` and many armies coming; more `phase` 2 -> 3 from the lower M.
   Hegemony jumps (`hadd`): +1800 Za-iel (neutral special, Atreides Annex g2324), +1800 Qafwan (Fremen's special, taken
   g2996 while Fremen retreated), `ImperialTaxPaid` +1000 g1500 / 2250 / 3001, quest +300; Crafts ~1k total; Landsraad 0.
   Fremen's Ulval Liberate (g1713) cost Atreides 1800, the one denial. 0 raids on Atreides villages (249 `refuse`: ready
