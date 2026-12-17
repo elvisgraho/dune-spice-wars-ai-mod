@@ -3,6 +3,7 @@ opcode, or a runaway loop, and reaches its end. Check engine contracts and state
 and tuning in live matches. AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
 import copy
 import json
+import math
 import unittest
 from pathlib import Path
 
@@ -24,7 +25,7 @@ class Arr(list):
 
 def _rlen(a, e, near):
     """aimod_rlen stub: the straight line (the zone route is the helper's own test)."""
-    return ((a.posx - e.posx) ** 2 + (a.posy - e.posy) ** 2) ** 0.5
+    return math.hypot(a.get('posx', 0) - e.get('posx', 0), a.get('posy', 0) - e.get('posy', 0))  # as the probe's getDistTo
 
 
 class EmittedSectionsRun(unittest.TestCase):
@@ -199,13 +200,19 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 'dr_cc', {'dr_mv', 'dr_actn'})
 
     def test_raze_wave_chase_is_not_a_fight_at_the_base(self):
-        """A wave member of this go (`bcdpa` >= the go time) fighting beyond BK_ENGAGE_R of the base is on a chase: `dr_nf`
-        (ArmySiege re-sent); at the base it is micro's (`dr_fg`); one that never left with a wave is left alone beyond it."""
-        for why, dq, stamp, want in (('chase', BK_ENGAGE_R + 50, 100.0, 'dr_nf'), ('at the base', BK_ENGAGE_R - 30, 100.0, 'dr_fg'),
-                                     ('not a wave member', BK_ENGAGE_R + 50, None, 'dr_fg')):
+        """A wave member of this go (`bcdpa` >= the go time) fighting a target the shared decision refuses (aimod_leave < 0)
+        is on a chase: `dr_nf` (ArmySiege re-sent); one it allows is micro's (`dr_fg`); a fight with no army target keeps
+        the attacker's own distance test (beyond BK_ENGAGE_R: a chase); one that never left with a wave is left alone."""
+        for why, dq, stamp, ft, verdict, want in (('refused', BK_ENGAGE_R + 50, 100.0, Obj(posx=0, posy=0), -1, 'dr_nf'),
+                                                  ('allowed', BK_ENGAGE_R + 50, 100.0, Obj(posx=0, posy=0), 3, 'dr_fg'),
+                                                  ('structure far out', BK_ENGAGE_R + 50, 100.0, None, 0, 'dr_nf'),
+                                                  ('structure at the base', BK_ENGAGE_R - 30, 100.0, None, 0, 'dr_fg'),
+                                                  ('not a wave member', BK_ENGAGE_R + 50, None, Obj(posx=0, posy=0), -1, 'dr_fg')):
             with self.subTest(why=why):
                 a, fac = Obj(posx=0, posy=0, isFighting=True), Obj(kind='Smugglers')
                 p = self.p.setup('_emit_raze', dq=dq, dx_=a, fac=fac, t=230, gt=50)
+                fid = {name: f for f, name in p.names.items()}
+                p.handlers.update({fid['ent.Entity.getFightingTarget']: lambda x: ft, p.frame['helpers']['leave']: lambda *x: verdict})
                 if stamp is not None:
                     p.maps[p.map_ids['bcdpa']][a] = stamp
                 self.assertEqual(p.run('dr_mn', {'dr_nf', 'dr_fg'}), want)
@@ -257,7 +264,7 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(kit=kit, urg=urg):
                 base, fac = Obj(life=0.9), Obj(kind='F')
                 p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=2, t=200.0, kit=kit, urg=urg,
-                                 st=Obj(factions=Arr([]), time=200.0))
+                                 st=Obj(factions=Arr([]), time=200.0), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
                 for name, value in ((bks.STRIKE, 100.0), (bks.KS_HP0, 1.0), (bks.KS_PEAK, 14.0), (bks.KS_BAD, 100.0)):
                     p.maps[p.map_ids[name]][base] = value
@@ -277,7 +284,7 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(why=why):
                 base, fac = Obj(life=life), Obj(kind='F')
                 p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=3, t=now, el=10.0,
-                                 st=Obj(factions=Arr([]), time=now))
+                                 st=Obj(factions=Arr([]), time=now), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
                 if strike is not None:
                     p.maps[p.map_ids[bks.STRIKE]][base] = strike
@@ -286,6 +293,19 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(p.run('p2_ng', {'p_set', 'p2k'}), want)
                 if want == 'p_set':
                     self.assertEqual(p.regs[p.frame['nph']], 2)
+
+    def test_rearm_in_place_needs_the_force_a_go_needs(self):
+        """A go that starts again in place (`p_rearm`: spent strike, lost wave) stays phase 2 only with the reach at the go bar
+        (max(M, Pm) >= kkill x Da) and the near power in the circle (M >= BC_GO_NEAR x Da), the two tests of the muster's own go;
+        short of either it musters (phase 1), the muster's hold and exit bar deciding after."""
+        from rules.bkcamp.phase import BC_GO_NEAR
+        da, kk = 1000.0, 1.25
+        for why, mm, pm, want in (('both', max(kk, BC_GO_NEAR) * da + 1, 0.0, 2), ('reach by Pm, M in the circle', BC_GO_NEAR * da + 1, kk * da + 1, 2),
+                                  ('reach short', BC_GO_NEAR * da + 1, kk * da - 1, 1), ('M short', BC_GO_NEAR * da - 1, kk * da + 1, 1)):
+            with self.subTest(why=why):
+                p = self.p.setup('_emit_phase', fac=Obj(), be=Obj(life=0.5), ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk)
+                self.assertEqual(p.run('p_rearm', {'p_set'}), 'p_set')
+                self.assertEqual(p.regs[p.frame['nph']], want)
 
     def test_numbers_defense_and_army_loops_run(self):
         fac, partner, base = Obj(), Obj(), Obj()
@@ -737,6 +757,21 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 0, {'end'})
                 self.assertAlmostEqual(p.regs[p.frame['tot']], want, places=3)
 
+    def test_leave_refuses_nothing_it_does_not_own(self):
+        """`build_leave` (aimod_leave, the one contact decision): no target, or an army that is no campaign marcher with no
+        destination given, is left to its callers (verdict 0, never a refusal)."""
+        fac = Obj(kind='Fremen')
+        for why, enemy in (('no enemy', None), ('a free army far off', Obj(posx=500, posy=0, owner=Obj(kind='Atreides')))):
+            with self.subTest(why=why):
+                p = self.p.setup('build_leave')
+                cx = p.frame['cx']
+                fid = {name: f for f, name in p.names.items()}
+                p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.handlers.update({fid['ent.Entity.getFightingTarget']: lambda a: None})
+                p.regs[0], p.regs[1], p.regs[2] = Obj(posx=0, posy=0, owner=fac), enemy, None
+                self.reaches(p, 0, {'end'})
+                self.assertEqual(p.regs[p.frame['res']], 0)
+
     def test_heal_walk_past_an_enemy_village_is_overwhelming(self):
         """`build_unsafe` (aimod_unsafe, the heal / resupply destination judge): a walk that passes an at-war faction's village
         with real power around it reads overwhelming (2) whatever the destination reads; with no power there, or no village on
@@ -880,7 +915,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p.maps[p.map_ids[name]][army] = value
         p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order]))), 1: STRIKE_T})
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, armies=[army, target])))
-        p.handlers = {frame['helpers']['wormonly']: lambda a: False, fid['ent.Entity.getFightingTarget']: lambda a: None,
+        p.handlers = {frame['helpers']['wormonly']: lambda a: False, frame['helpers']['leave']: lambda *a: 2, fid['ent.Entity.getFightingTarget']: lambda a: None,
                       fid['ent.MobileEntity.get_pathGrid']: lambda a: None, frame['threat']: lambda *a: 1.0,
                       frame['cover']: lambda *a: 0.0, frame['pw']: lambda a: 100.0,
                       frame['striking']: lambda a: a in p.maps[p.map_ids['strk']],

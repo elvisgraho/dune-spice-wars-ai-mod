@@ -90,7 +90,7 @@ ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 
 
 class Probe:
     # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
-    WANTED = frozenset({'build_uhq_cap', 'build_ndland', 'build_rlen', 'build_unsafe', 'build_vheg', '_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
+    WANTED = frozenset({'build_uhq_cap', 'build_ndland', 'build_rlen', 'build_leave', 'build_unsafe', 'build_vheg', '_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', '_emit_npstage', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_micro_site',
                         'build_retreat', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
@@ -302,7 +302,8 @@ class Probe:
             return v is not None and (v.get('_cls', cls) if isinstance(v, dict) else cls) == cls
         if name.endswith('sqrt'):
             return math.sqrt(args[0])
-        if name.endswith('Const.get_appTime'):  # the app clock the cost laps read (rules/cost.py): a fixture clock
+        if name.endswith('Const.get_appTime') or self.built.get(fid, ('',))[0].endswith('build_clock'):
+            # the app clock the cost laps read (rules/cost.py; aimod_clock wraps it): a fixture clock
             self.clock = getattr(self, 'clock', 0.0) + 0.001
             return self.clock
         if name.endswith('Faction.get_hegemonyData'):  # the faction's HegemonyData: a stand-in the getValue below reads

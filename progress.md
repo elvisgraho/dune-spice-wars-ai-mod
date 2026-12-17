@@ -41,6 +41,16 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Next, in order
 
+0. `docs/COMBAT-PUSH.md` (user 2026-12-17, keeping a decisive attack together): agents on items 1 (protect marchers)
+   and 3 (focus the next kill); item 4 (decisive village / field battles) waits for a killplan match showing 1-3 work,
+   as the doc orders. Judge per the doc's last section.
+   Item 2 built (89912eb, unrun): `rules/leave.py` `aimod_leave` is the one contact decision for strike (start, join,
+   refresh), micro (first, focus-substituted and sticky target) and the raze's return to siege; the siege owns wave
+   members within BC_DR_AT 300 of the base; strike's "on the way" slack (STRIKE_R / 2, baseline 9c4f928) is now none, with
+   fire-in-place (`LV_FIRE_R` 35, a guess); the go's arrival estimate counts an army only when its remaining route
+   (`aimod_rlen` at CONTEST_SPD) fits the strike window and it progressed within BC_ARR_PROG_T; a released rotated army
+   waits while its walk to the base reads overwhelming. Check: `divert` rows (act / src / why), strike end `why route` /
+   `owner`, `skip why crossing`, `arr` against real arrivals, no front turning back for a tail scout, `divert back`.
 1. Run the unseen batch (scenarios below): `killplan` after the agents above (`footx` / `opz` / `keepact` were not
    exercised in 151125), `pivot4` / `pivot4-b`, `choamcouncil`, `spiceshort` / `spicenone`, `assassim`, `diplocase`, `govhold`, a
    fast8 with a goal request. One match each, one at a time.
@@ -83,6 +93,22 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   village with >= `RALLY_MIN_H` within `LOCAL` as overwhelming, so a starving stack's Resupply picks the clear line
   (Arn-Al'nit, not Arslulah past Ulval). Check: `approach` `walk` on bent routes, `skip why refill` at departure (not 250
   out), `heal act avoid`, no su 30-40 tail stranded beside an enemy village.
+  Gap g2230-2835 (no `kwindow` in it): the wave lost ~15 armies (`rot dead`, M 697k -> 125-190k); `kspent` re-armed go 3
+  g2450 with no force test (M 153k vs floor 177k, Pm 438k; 1-2 healed armies walked in alone, `kabort` g2585, 120 s
+  regroup); the unscaled 1.5 / 1.65 bars then held the go until Smugglers' foothold lifted its `gfar` (Pm 886k -> 1.43M
+  g2820); phase 0 g2730 on a healing dip. Built (d2e71ac, unrun; widens cd03fbf): entry / go / exit bars x sqrt(base life
+  ratio), the ring bar's law (`kmk`, 1ecb7bb), one factor for all three (no band, 050843); a re-arm (`kspent` / `kitend`)
+  goes again only at max(M, Pm) >= go bar and M >= `BC_GO_NEAR` x Da, else 2 -> 1 with no regroup (`p_rearm`). Check:
+  `kk` / `kp` fall with hp; after `kspent` 2 -> 2 with M at the near bar or 2 -> 1, no `approach` n 1-2 then `kabort`.
+  Rotated armies died at their destination: `_nearest_home` took any structure not overwhelming, so the contested Arslulah
+  sietch (833,713; Atreides MissileBattery 23810 and militia beside it) was picked as often as our safe LocalSietch 10338
+  (611,533), both ~340 out, and the rotation's hold kept the army there under fire (10 of ~15 dead there or on the way);
+  Harkonnen's one home Zay-dak lay past MissileBattery 9684. Built (7a603ae, unrun; narrows the level-1 detour of 4b7566e /
+  19805a6 for rotation only): rotation walks only to a safe structure (`_nearest_home` strict), starts none with no safe
+  home, and releases an army whose home turns unsafe (`rot back why nohome`). Check: no `rot dead` at `ph` 1 / `age` > 15,
+  `rot back why life` hp >= 70 then `in`, `nohome` followed by retreat / heal rows, not `hold`. Six exits dying within 30 s
+  next to the base at hp 23-39 (`kl` null, melee) are not a rotation fault. The released army's walk back passed Arslulah
+  (25096 died at 800,679): built in 89912eb below (`skip why crossing`).
 - Killplan 201717 (build 41a6316: drain / pack commits, leader capture contest, on-ring clocks, M via refill gate;
   before the one-stack go): lost, Atreides Hegemony g3752 (h 21.7k g1200, 26.7k g2400, 29.1k g3000; `ImperialTaxPaid`
   +1000 g750 / 1500 / 2250 / 3001 / 3751). Leader g1270, `phase` 0 until g2930: P 1.27-1.92M (2.5-3.5x Da) but Pm

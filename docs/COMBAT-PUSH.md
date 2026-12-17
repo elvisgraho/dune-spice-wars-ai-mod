@@ -74,27 +74,7 @@ owner. Own main-base defense asks 100. This is a real opening for diversion, not
 
 ### 2. Make the march and the fight agree
 
-[strike.py](../tools/rules/strike.py) can recruit nearly every recent campaign claimant within 300 of
-an enemy selected near one marcher. [micro.py](../tools/rules/micro.py) can separately reuse a faction/zone
-target within 100 or keep a previous target within 120 for up to 20 seconds. Its wave check runs
-before the cached substitution and does not cover the initial approach. The raze checks the attacker's
-position while micro checks the enemy's. Those are different questions.
-
-- Let the campaign set the destination. Use one shared decision about whether contact warrants leaving
-  the route. Apply it to strike initiation, refresh, micro's final target after substitution, old-target
-  stickiness and returning to siege. Leave dispatch in the existing owners. Once the siege owns a unit,
-  the en-route strike cannot independently overwrite it. Hand off a real blocking threat explicitly.
-- On the march, fight an enemy blocking the next leg or inflicting consequential damage on the core.
-  Judge the group's route, time to hit and time to resume. A scout at the tail should not pull the
-  front backward. Let a unit fire from where it stands if useful. If pursuit requires reversing course
-  or losing the attack window, release immediately. Clear only the superseded action's retry delay
-  and resume the next waypoint or siege on the next eligible pass. Do not wait for the old attack
-  to time out. Never cancel a flee or emergency move to accomplish this.
-- Measure simultaneous arrival by power. The current arrival estimate can include a gate-passing
-  unit within 600 of the assembly point without checking forward progress. Separate expected arrivals
-  from observed progress. Use remaining route, speed, supply and recent progress to decide whose
-  arrival is worth waiting for. Stage on safe ground, take a useful foothold when needed, and avoid
-  waiting in hostile territory for someone who cannot contribute. Keep current commitment bars initially.
+Built: `rules/leave.py` (`aimod_leave`), strike / micro / raze call sites and `go.py` arrival by progress; see AI-POLICY "Base-kill campaign", "Contact on the march".
 
 ### 3. Focus on the next useful kill
 

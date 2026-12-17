@@ -37,6 +37,7 @@ BC_KS_RING_M = 0.65  # ... and the ring holds this x M (the strongest fresh memb
                      # kit, so a kill needs 9 x sqrt(40000 / 9535) = 18.4 armies at once (15.4 with Defense Sabotage's x1.43
                      # army life): 15.4 / 24 = 0.64 of M. Below it the wave spends the kit and the armies for ~24% of the hp
 BC_KS_ARR_R = 600    # ... an army that passes the gate within this of the ring point is still arriving (`arr`)
+BC_ARR_PROG_T = BC_CLAIM_KEEP  # ... an arriving army must have shortened its remaining route within this many s (the arrival estimate, `gr_ar`)
 BC_KS_TO_K = 0.5     # ... the ring commits at the timeout, the plateau and the decide time only with this x the Da bar (BC_KS_DA_K x Da): below
                      # it no strike (6 of 8 strikes of 20261216 went at the timeout, three with zero ring power) and the go restages
 BC_KS_MELT = 0.1     # ... a ring below this share under its peak this go, holding the Da bar, strikes now (`kstrike why melt`): waiting on the
@@ -495,7 +496,51 @@ def _emit_go(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'in80'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', i8e), ('d', i8d)])
     fb.op('JAlways', offset='gr_d')
     fb.label('gr_ar')  # on its way to the point
+    # Arrival by power, expected apart from observed (COMBAT-PUSH 2). The gate (supply: `_ready_gate`'s route projection) has
+    # passed it; it counts as arriving only if (1) the walk still left (the zone route to the ring, `aimod_rlen`, at CONTEST_SPD)
+    # ends before the strike must be decided (this go's due + BC_KS_GATHER_MAX) and (2) it is seen to make progress: its
+    # remaining route fell within BC_ARR_PROG_T s (maps `bcgrl` last best remaining, `bcgrp` when it last shrank, `bcgrs` last
+    # seen; a first sight counts, one not seen last pass starts over). Before this go has a due, the old test: within
+    # BC_KS_ARR_R of the ring point. One that cannot contribute is not waited for (`arr` is the plateau / decide time's wait)
+    arl, aq, ats = (fb.reg(cx.t('f64')) for _ in range(3))
+    adue = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(be))
+    fb.op('JNull', reg=adue, offset='gr_old')
+    fb.op('SafeCast', dst=ats, src=adue)
+    fb.op('JSLt', a=ats, b=gt, offset='gr_old')  # a due of an earlier go
+    fb.op('Add', dst=ats, a=ats, b=b.const('f64', BC_KS_GATHER_MAX))
+    fb.op('Sub', dst=ats, a=ats, b=t)  # s left until the strike is decided
+    fb.op('Call3', dst=arl, fun=helpers['rlen'], arg0=y, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))
+    fb.op('Sub', dst=arl, a=arl, b=b.const('f64', BC_KS_RING))
+    fb.op('JSGte', a=arl, b=zero, offset='ga_rl')
+    fb.op('Mov', dst=arl, src=zero)
+    fb.label('ga_rl')
+    fb.op('Mul', dst=aq, a=arl, b=b.const('f64', 1.0 / CONTEST_SPD))
+    fb.op('JSGt', a=aq, b=ats, offset='gr_d')  # it cannot reach the ring in time
+    ags, agl, agp = (_global_map(fb, b, cx, n) for n in (bks.GO_ARR_SEEN, bks.GO_ARR_RL, bks.GO_ARR_PT))
+    asv = b.call('haxe.ds.ObjectMap.get', ags, fb.dyn(y))
+    b.call('haxe.ds.ObjectMap.set', ags, fb.dyn(y), fb.dyn(t))
+    fb.op('JNull', reg=asv, offset='ga_first')
+    fb.op('SafeCast', dst=ats, src=asv)
+    fb.op('Sub', dst=ats, a=t, b=ats)
+    fb.op('JSGt', a=ats, b=b.const('f64', 2 * BC_T + 1), offset='ga_first')
+    arv = b.call('haxe.ds.ObjectMap.get', agl, fb.dyn(y))
+    fb.op('JNull', reg=arv, offset='ga_first')
+    fb.op('SafeCast', dst=ats, src=arv)
+    fb.op('JSLt', a=arl, b=ats, offset='ga_prog')  # the remaining route shrank
+    apv = b.call('haxe.ds.ObjectMap.get', agp, fb.dyn(y))
+    fb.op('JNull', reg=apv, offset='ga_first')
+    fb.op('SafeCast', dst=ats, src=apv)
+    fb.op('Sub', dst=ats, a=t, b=ats)
+    fb.op('JSGt', a=ats, b=b.const('f64', BC_ARR_PROG_T), offset='gr_d')  # no progress for BC_ARR_PROG_T s: not arriving
+    fb.op('JAlways', offset='ga_cnt')
+    fb.label('ga_first')
+    fb.label('ga_prog')
+    b.call('haxe.ds.ObjectMap.set', agl, fb.dyn(y), fb.dyn(arl))
+    b.call('haxe.ds.ObjectMap.set', agp, fb.dyn(y), fb.dyn(t))
+    fb.op('JAlways', offset='ga_cnt')
+    fb.label('gr_old')
     fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_ARR_R * BC_KS_ARR_R), offset='gr_d')
+    fb.label('ga_cnt')
     fb.op('Add', dst=gparr, a=gparr, b=gqx)
     fb.op('JAlways', offset='gr_d')
     fb.label('gr_wm')  # worm-held on the point: not ready, but it holds the wave (raze.py's BC_PACK_WORM_T)

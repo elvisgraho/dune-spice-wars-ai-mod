@@ -36,6 +36,7 @@ from rules import bkstate as bks
 from rules.commands import _move_to, _do_on, _if_rejected
 from rules.micro import flee_owned
 from rules.worm import worm_free_log
+from rules.leave import divert_log
 
 
 STRIKE_BC_T = 20  # s: an army the base-kill campaign claimed this recently marches with the campaign (pass 3)
@@ -193,6 +194,11 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Null', dst=ne)
     na = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=na)
+    nul = fb.reg(cx.t('ent.Entity'))  # no destination given: aimod_leave reads the campaign's base for its own marchers
+    fb.op('Null', dst=nul)
+    rd = fb.reg(cx.t('ent.Entity'))  # pass 1: the running strike's destination (its order's target, or the campaign's base)
+    lv = fb.reg(cx.t('i32'))  # the aimod_leave verdict of the last test
+    dvt = fb.reg(cx.t('ent.Entity'))  # the enemy of the strike being ended (read before its maps are cleared)
     t_false = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=t_false, value=False)
     local = b.const('f64', LOCAL)
@@ -203,6 +209,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     camp = _new_array(fb, b, cx)
     cbase = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=cbase)
+    from rules.bkcamp.shared import BC_DR_AT  # (shared imports micro, as this module does)
     cbl = _bk_target(fb, b, cx, fac, 'camp_d')
     cbb = bks.camp_base(fb, b, cx, fac, cbl, 'camp_d')  # the exact base this faction's campaign is bound to
     fb.op('Mov', dst=cbase, src=cbb)
@@ -216,6 +223,16 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('SafeCast', dst=cq, src=cmv)
     fb.op('Sub', dst=cq, a=t, b=cq)
     fb.op('JSGt', a=cq, b=b.const('f64', STRIKE_BC_T), offset='cg')
+    # the siege owns a wave member of this go within BC_DR_AT of the base (the raze's ArmySiege and micro's fight at the base:
+    # COMBAT-PUSH 2): the en-route strike never recruits it, and a strike it was in ends (`siege`, pass 1)
+    cgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(fac))
+    fb.op('JNull', reg=cgv, offset='cg_ns')
+    fb.op('SafeCast', dst=cq, src=cgv)
+    cwl = bks.wave_left(fb, b, cx, ca, 'cg_ns')
+    fb.op('JSLt', a=cwl, b=cq, offset='cg_ns')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ca, cbase), b=b.const('f64', BC_DR_AT), offset='cg_ns')
+    fb.op('JAlways', offset='cg')
+    fb.label('cg_ns')
     b.call('hl.types.ArrayObj.push', camp, fb.dyn(ca))
     fb.op('JAlways', offset='cg')
     fb.label('camp_d')
@@ -252,6 +269,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     # ---- pass 1: every striking army of ours is re-judged (also one whose order ended meanwhile: no endless chase)
     a = _army_loop(fb, b, my_armies, mlen, j, 'r', 'rdone')
     fb.op('Mov', dst=ae, src=a)
+    fb.op('Null', dst=rd)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', strk, fb.dyn(a)), offset='r')
     # Both re-attacking and stopping at our current position would overwrite a retreat or emergency move.
     leave_move = fb.reg(cx.t('bool'))
@@ -269,7 +287,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JNull', reg=bound, offset='r_ord')
     # A recent claim can outlive a campaign change. The strike belongs to the original base.
     fb.op('JNotEq', a=b.cast(bound, 'ent.Entity'), b=cbase, offset='stop')
+    fb.op('Mov', dst=why, src=fb.string('owner'))  # left the campaign's group (a lapsed claim, or the siege took it)
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', camp, fb.dyn(a)), offset='stop')
+    fb.op('Mov', dst=rd, src=cbase)
     fb.op('Mov', dst=units, src=camp)
     fb.op('Mov', dst=un, src=b.field(camp, 'length'))
     fb.op('JAlways', offset='r_chk')
@@ -279,6 +299,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     # 5 s for 14 s, ended by `time`, match 2026-12-16 15:26)
     fb.op('Mov', dst=o, src=b.cast(b.call('haxe.ds.ObjectMap.get', stro, fb.dyn(a)), 'logic.ai.AIOrder'))
     fb.op('JNull', reg=o, offset='stop')
+    fb.op('Mov', dst=rd, src=b.call('logic.ai.AIOrder.getTarget', o))
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', orders, fb.dyn(o)), offset='stop')
     fb.op('Mov', dst=units, src=b.field(o, 'units'))
     fb.op('JNull', reg=units, offset='stop')
@@ -319,6 +340,15 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=ee, src=e)
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', ae, ee))
     fb.op('JSGt', a=d, b=b.const('f64', 2 * STRIKE_R), offset='stop')
+    # the route (COMBAT-PUSH 2, rules/leave.py): the same decision that let it start: the enemy ran back past the army or
+    # off the next leg, or the walk back would miss the go's window: released at once (stopped to the march unless a flee /
+    # emergency move holds it), no waiting for STRIKE_MAX
+    fb.op('Mov', dst=why, src=fb.string('route'))
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=ae, arg1=ee, arg2=rd)
+    fb.op('JSGte', a=lv, b=b.const('i32', 0), offset='r_rok')
+    fb.op('Bool', dst=mv, value=True)
+    fb.op('JAlways', offset='stop')
+    fb.label('r_rok')
     fb.op('Bool', dst=mv, value=False)
     fb.op('Mov', dst=why, src=fb.string('weak'))
     balance(ee, 'kb')
@@ -344,9 +374,10 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     # (match 72: the whole-column strikes ended every 2-20 s and each end froze the column up to BC_MOVE_T 20 s)
     scamp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=scamp, value=False)
+    fb.op('Mov', dst=dvt, src=b.cast(b.call('haxe.ds.ObjectMap.get', strt, fb.dyn(a)), 'ent.Entity'))
     fb.op('JNull', reg=bound, offset='sc_n')
     fb.op('Bool', dst=scamp, value=True)
-    for thr_ in ('bcdm', 'bcmv', 'bcap'):  # rules/bkcamp: the raze / muster / approach move throttles
+    for thr_ in ('bcdm', 'bcmv', 'bcap', 'bcds', 'bcdsb'):  # rules/bkcamp: the raze / muster / approach move and siege re-send throttles
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, thr_), fb.dyn(a))
     fb.label('sc_n')
     for mp in (strk, strt, strs, stro, strx, stry, strc):
@@ -362,6 +393,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     _move_to(fb, b, cx, a, b.field(a, 'posx'), b.field(a, 'posy'), fac)
     fb.label('slog')
     _log_ev(fb, b, cx, helpers, 'strike', [('f', fb.get(fac, 'kind')), ('act', 'end'), ('why', why), ('a', a)])
+    divert_log(fb, b, cx, helpers, fac, a, 'end', 'strike', dvt, why=why)  # the army is released toward its objective
     fb.op('JAlways', offset='r')
     fb.label('rdone')
 
@@ -413,16 +445,13 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JTrue', cond=st, offset='u')
     fb.op('Null', dst=e)
     fb.op('Mov', dst=dn, src=b.const('f64', STRIKE_R))
-    # the order's target and this army's distance to it: only an enemy no farther from it than we are (+ STRIKE_R /
-    # 2) is on the way; one off to the side or behind is a chase (Fremen's 14-army Annex of Harrekh 13:18-14:55:
-    # strike after strike on Harkonnen armies falling back to Carthag drew the stack ~250 east under its main base
-    # and 12 armies died)
+    # the order's target: whether the enemy is worth leaving the route for is aimod_leave's (rules/leave.py): on the next leg
+    # or shooting from where it stands; one off to the side or behind is a chase (Fremen's 14-army Annex of Harrekh
+    # 13:18-14:55: strike after strike on Harkonnen armies falling back to Carthag drew the stack ~250 east under its main
+    # base and 12 armies died; the old test let an enemy STRIKE_R / 2 farther from the target than the army through)
     otg = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=otg, src=b.call('logic.ai.AIOrder.getTarget', o))
     fb.op('JNull', reg=otg, offset='u')
-    dme = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=dme, src=b.call('ent.Entity.getDistTo', ae, otg))
-    fb.op('Add', dst=dme, a=dme, b=b.const('f64', STRIKE_R // 2))
     x = _army_loop(fb, b, armies, b.field(armies, 'length'), n, 'x', 'xd')
     xo = b.call('ent.Entity.get_owner', x)
     fb.op('JNull', reg=xo, offset='x')  # neutral raiders: maybe on their way to someone else
@@ -431,7 +460,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JSGt', a=d, b=dn, offset='x')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, xo), offset='x')
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', x, fac), offset='x')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, otg), b=dme, offset='x')  # not on the way: a chase
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=ae, arg1=x, arg2=otg)
+    fb.op('JSLt', a=lv, b=zi, offset='x')  # not worth leaving the route: a chase
     # armed armies only: a harvester (or anything powerless) can't hurt the march; Harkonnen's 15-army Annex of
     # Ulrekh sent 14 armies at a Fremen harvester because Fremen armies stood within LOCAL of it (H 275k)
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='x')
@@ -464,6 +494,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', y, ee))
     fb.op('JSGt', a=d, b=bd, offset='g')
     fb.op('Mov', dst=ye, src=y)
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=ye, arg1=ee, arg2=otg)  # each joiner is judged on its own route
+    fb.op('JSLt', a=lv, b=zi, offset='g')
     fb.op('Call1', dst=st, fun=striking, arg0=ye)
     fb.op('JTrue', cond=st, offset='g')
     fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ye)  # waiting on rock from a worm: not sent onto the sand
@@ -481,6 +513,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('ToSFloat', dst=nf, src=n)
     _log_ev(fb, b, cx, helpers, 'strike', [('f', fb.get(fac, 'kind')), ('act', 'start'), ('a', a2), ('en', e),
                                            ('M', m), ('H', h), ('d', dn), ('n', nf)])
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=a2, arg1=e, arg2=otg)
+    divert_log(fb, b, cx, helpers, fac, a2, 'start', 'strike', e, code=lv)
     fb.op('JAlways', offset='u')
 
     # ---- pass 3: the campaign's marchers (no order): the same test with the leader's base as their target
@@ -499,9 +533,6 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='cu')
     fb.op('Null', dst=e)
     fb.op('Mov', dst=dn, src=b.const('f64', STRIKE_R))
-    cdme = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=cdme, src=b.call('ent.Entity.getDistTo', ae, cbase))
-    fb.op('Add', dst=cdme, a=cdme, b=b.const('f64', STRIKE_R // 2))
     cn = fb.reg(cx.t('i32'))
     cx_ = _army_loop(fb, b, armies, b.field(armies, 'length'), cn, 'cx', 'cxd')
     cxo = b.call('ent.Entity.get_owner', cx_)
@@ -511,7 +542,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JSGt', a=d, b=dn, offset='cx')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, cxo), offset='cx')
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', cx_, fac), offset='cx')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', cx_, cbase), b=cdme, offset='cx')  # not on the way
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=ae, arg1=cx_, arg2=cbase)
+    fb.op('JSLt', a=lv, b=zi, offset='cx')  # not worth leaving the route (the tail's scout does not pull the front back)
     fb.op('JNotNull', reg=b.field(cx_, 'harvestComponent'), offset='cx')
     fb.op('Call1', dst=q, fun=pw, arg0=cx_)
     fb.op('JSLte', a=q, b=zero, offset='cx')
@@ -544,6 +576,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', cy, ee))
     fb.op('JSGt', a=d, b=cbd, offset='cgl')
     fb.op('Mov', dst=cye, src=cy)
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=cye, arg1=ee, arg2=cbase)  # each recruit on its own route
+    fb.op('JSLt', a=lv, b=zi, offset='cgl')
     fb.op('Call1', dst=st, fun=striking, arg0=cye)
     fb.op('JTrue', cond=st, offset='cgl')
     fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=cye)
@@ -561,6 +595,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('ToSFloat', dst=cnf, src=cnn)
     _log_ev(fb, b, cx, helpers, 'strike', [('f', fb.get(fac, 'kind')), ('act', 'start'), ('why', 'camp'), ('a', a3),
                                            ('en', e), ('M', m), ('H', h), ('d', dn), ('n', cnf)])
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=a3, arg1=e, arg2=cbase)
+    divert_log(fb, b, cx, helpers, fac, a3, 'start', 'strike', e, code=lv)
     fb.op('JAlways', offset='cu')
     fb.label('end')
     fb.end_try(guard)

@@ -5,6 +5,7 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_AT
+from rules.leave import divert_log
 
 BC_COH_FAR = 1450    # one column: a walker farther than this from the base is no anchor (a straggler far behind)
 BC_DR_SUP = 0.15     # ... unless below this supply share (starving; 0.3 dropped Fremen's walkers 550 out, before the
@@ -134,12 +135,22 @@ def _emit_raze(c):
     fb.op('Bool', dst=dchase, value=False)
     fb.op('JFalse', cond=b.call('ent.Entity.isFighting', dx_), offset='dr_nf')
     fb.op('JSGt', a=dq, b=b.const('f64', BK_BAL_R), offset='dr')
-    # a fight at the base is micro's (a defender that engages the siege there); a wave member of this go fighting beyond
-    # BK_ENGAGE_R is on a chase (killplan 190306: Smugglers' wave 60-130 out after two Hawks, hp 99 -> 86): it is not
-    # counted as fighting at the base and gets its ArmySiege back at once (dr_in2), as micro.py refuses the chase's ArmyFight
-    fb.op('JSLte', a=dq, b=b.const('f64', BK_ENGAGE_R), offset='dr_fg')
+    # a fight at the base is micro's (a defender that engages the siege there); a wave member of this go whose fight the shared
+    # decision refuses (rules/leave.py: an army farther than BK_ENGAGE_R from the base, killplan 190306: Smugglers' wave 60-130
+    # out after two Hawks, hp 99 -> 86) is on a chase: it is not counted as fighting at the base and gets its ArmySiege back at
+    # once (dr_in2), as micro.py refuses the chase's ArmyFight. The question is the enemy's (route, place, window), asked of the
+    # army's fight target; a fight with no army target (a structure) keeps the attacker's own distance test
     bks.wave_left(fb, b, cx, dx_, 'dr_fg', dst=dpq)
     fb.op('JSLt', a=dpq, b=gt, offset='dr_fg')
+    dft = b.call('ent.Entity.getFightingTarget', dx_)
+    dfa = b.as_a(dft, 'ent.Army', 'dr_pos')
+    dlv = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=dlv, fun=helpers['leave'], arg0=dx_, arg1=dfa, arg2=be)
+    fb.op('JSGte', a=dlv, b=b.const('i32', 0), offset='dr_fg')
+    fb.op('Bool', dst=dchase, value=True)
+    fb.op('JAlways', offset='dr_nf')
+    fb.label('dr_pos')
+    fb.op('JSLte', a=dq, b=b.const('f64', BK_ENGAGE_R), offset='dr_fg')
     fb.op('Bool', dst=dchase, value=True)
     fb.op('JAlways', offset='dr_nf')
     fb.label('dr_fg')
@@ -171,6 +182,25 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr_in')
     # ---- not in a wave yet: the strike point
     fb.label('dr_wv')
+    # a rotated army healed and released (rotate.py phase 2) walks back alone: not past a defended enemy village (killplan
+    # 203635: Fremen 25096, healed at (901,680), died at (800,679) to Militia_Heavy beside Arslulah's MissileBattery). The same
+    # crossing read the heal / strand destinations use (aimod_unsafe: 2 = the walk passes an at-war village with real power
+    # around it); it waits where it stands, off the column's count, until the walk is clear or its release tracking ends
+    from rules.rotate import ROT_PHASE  # lazy: rotate.py imports the campaign state
+    rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ROT_PHASE), fb.dyn(dx_))
+    fb.op('JNull', reg=rpv, offset='dr_wv_ok')
+    rpq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rpq, src=rpv)
+    fb.op('JSLt', a=rpq, b=b.const('f64', 2), offset='dr_wv_ok')
+    rps = b.as_a(be, 'ent.Structure', 'dr_wv_ok')
+    rpf = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=rpf, value=False)
+    rpu = fb.reg(cx.t('i32'))
+    fb.op('Call4', dst=rpu, fun=helpers['unsafe'], arg0=rps, arg1=dx_, arg2=rpf, arg3=fac)
+    fb.op('JSLt', a=rpu, b=b.const('i32', 2), offset='dr_wv_ok')
+    fb.op('Mov', dst=dwhy, src=fb.string('crossing'))
+    fb.op('JAlways', offset='dr_sk')
+    fb.label('dr_wv_ok')
     _dist2(fb, b, dx_, apx, apy, dpq, dwm)
     fb.op('JSLte', a=dpq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='dr_sp')
     _throttle(fb, b, cx, 'bcdm', dx_, BC_MOVE_T, 'dr_actn')
@@ -286,7 +316,11 @@ def _emit_raze(c):
     # the siege target is B
     dstg = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=dstg, src=be)
-    fb.op('JTrue', cond=dchase, offset='dr_idle')  # a chase is not a siege walk: the idle cadence, not BC_DR_BUSY_T
+    fb.op('JFalse', cond=dchase, offset='dr_nch')
+    # a chase is not a siege walk: the idle cadence, not BC_DR_BUSY_T; the army returns to its objective (`divert` back)
+    divert_log(fb, b, cx, helpers, fac, dx_, 'back', 'raze', dstg, throttle=True, skip='dr_idle')
+    fb.op('JAlways', offset='dr_idle')
+    fb.label('dr_nch')
     # re-sent only when idle (a running ArmySiege walk was re-sent every pass); a busy army
     # (another action) at most every BC_DR_BUSY_T s
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', dx_), offset='dr_idle')
