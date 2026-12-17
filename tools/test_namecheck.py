@@ -74,6 +74,36 @@ class NameCheck(unittest.TestCase):
                  'use.py': "from spec import f\nfrom common import *\nfrom spec import G\nf(); G\n"}
         self.assertEqual(self._shadowed(files), [])
 
+    def _rebound(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'use.py').write_text(text, encoding='utf-8')
+            return [(a, b, n) for _, a, b, n, _ in namecheck.reg_rebinds([Path(d) / 'use.py'])]
+
+    def test_register_name_rebound_by_for_target_and_read_after_is_reported(self):  # rules/raid.py cf4f37e: k became 2
+        src = ("def build(fb, cx):\n    k, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))\n    for k in range(3):\n"
+               "        fb.op('Mov', dst=j, src=k)\n    fb.op('Incr', dst=k)\n")
+        self.assertEqual(self._rebound(src), [(3, 2, 'k')])
+
+    def test_registers_from_a_generator_unpack_count(self):  # build_raid: i, j, k, idx, ph = (fb.reg(..) for _ in range(5))
+        src = ("def build(fb, cx):\n    i, k = (fb.reg(cx.t('i32')) for _ in range(2))\n    for k in range(3):\n"
+               "        pass\n    use(k)\n")
+        self.assertEqual(self._rebound(src), [(3, 2, 'k')])
+
+    def test_register_name_rebound_by_with_and_plain_assignment_is_reported(self):
+        self.assertEqual(self._rebound("def f(fb, b):\n    r = b.call('x')\n    with g() as r:\n        pass\n    use(r)\n"),
+                         [(3, 2, 'r')])
+        self.assertEqual(self._rebound("def f(fb):\n    r = fb.reg(1)\n    r = 0\n    use(r)\n"), [(3, 2, 'r')])
+
+    def test_register_rebinding_is_quiet_when_not_a_clash(self):
+        quiet = ["def f(fb):\n    k = fb.reg(1)\n    for k in range(3):\n        use(k)\n",  # spent name, never read after
+                 "def f(fb, b):\n    r = fb.reg(1)\n    r = b.call('x')\n    use(r)\n",  # still a register
+                 "def f(fb):\n    r = fb.reg(1)\n    r = helper(r)\n    use(r)\n",  # unknown call: may return a register
+                 "def f(fb):\n    for k in range(3):\n        pass\n    k = fb.reg(1)\n    use(k)\n",  # int first, register later
+                 "def f(fb):\n    k = fb.reg(1)\n    def g():\n        for k in range(3):\n            pass\n    use(k)\n",
+                 "def f(fb):\n    k = fb.reg(1)\n    n = [k for k in range(3)]\n    use(k)\n"]
+        for q in quiet:
+            self.assertEqual(self._rebound(q), [], q)
+
     def test_tree_is_clean(self):
         self.assertEqual(subprocess.run([sys.executable, str(TOOLS / 'namecheck.py')], capture_output=True).returncode, 0)
 
