@@ -737,12 +737,25 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('Mov', dst=ste, src=a)
     fb.op('Call3', dst=sth, fun=helpers['threat'], arg0=sto, arg1=ste, arg2=b.const('f64', LOCAL))
     fb.op('JSLte', a=sth, b=b.const('f64', 0), offset='st_go')
+    # ... or the fight is one we hold: our armies within FLEE_R (it included) beat RETREAT x the at-war armies and
+    # raiders there, the fight retreat's own measure (heal/retreat.py): a lone army beside rebels it is beating isn't
+    # sent 130-390 away to Alif-Al'nah / Burval / Sha-dud at the first scratch (Atreides' A_Hero_2, g3200-3235: rebels
+    # down to 29% hp, the hero on Resupply to Sha-dud, the rebels back at 97% by g3500). Losing it, the retreat decides
+    ownq, ownx, ownt = fb.reg(cx.t('f64')), fb.reg(cx.t('ent.Army')), fb.reg(cx.t('f64'))
+    fb.op('Null', dst=ownx)
+    fb.op('Call3', dst=ownt, fun=helpers['threat'], arg0=sto, arg1=ste, arg2=b.const('f64', FLEE_R))
+    fb.op('JSLte', a=ownt, b=b.const('f64', 0), offset='st_stk')
+    fb.op('Mul', dst=ownt, a=ownt, b=_ratio(fb, b, RETREAT))
+    fb.op('CallN', dst=ownq, fun=helpers['own'], args=[sto, ste, b.const('f64', FLEE_R), ownx])
+    fb.op('JSGt', a=ownq, b=ownt, offset='st_hold')
+    fb.label('st_stk')
     sarr, salen = _my_armies(fb, b, sto, 'st_go')
     sti = fb.reg(cx.t('i32'))
     so_ = _army_loop(fb, b, sarr, salen, sti, 'st_l', 'st_go')
     fb.op('JEq', a=so_, b=a, offset='st_l')
     fb.op('JFalse', cond=b.call('ent.Entity.isFighting', so_), offset='st_l')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', so_, a), b=b.const('f64', LOCAL), offset='st_l')
+    fb.label('st_hold')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'stay', a, 30, 'l')
     _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(sto, 'kind')), ('a', a),

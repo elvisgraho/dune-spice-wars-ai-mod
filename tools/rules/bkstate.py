@@ -101,6 +101,7 @@ V_TGT = 'vtgt'         # faction -> the leader the response is about (absent: no
 V_FALL = 'vfb'         # faction -> String: the response it falls back to when this one lapses
 V_REV = 'vrev'         # faction -> game time of the next review (the incumbent's hysteresis ends there)
 V_NEED = 'vneed'       # faction -> String: what the response still needs (route / kit / villages / market / vote)
+V_DID = 'vdid'         # faction -> i32 decision id: the game second its current (response, target) began; stable across `vplan.rev`
 SIEGE_MARK = 'dsiege'  # faction -> time its doctrine Siege mode was last marked (rules/tasks.py `_siege_mark`; doctrine.py reads it)
 STAY_LOG = 'murs'      # army -> last `stay` refill log of the muster (one per 30 s)
 WIN_MEDIAN = 'bcdam'   # faction -> running median of Da (the strike window, bkcamp/member.py)
@@ -145,6 +146,17 @@ def denial_need(fb, b, cx, fac, none):
     _age_r = _age(fb, b, cx, _global_map(fb, b, cx, DENY), fac, t, none)
     fb.op('JSGt', a=_age_r, b=b.const('f64', DEN_FRESH), offset=none)
     return _map_val(fb, b, cx, _global_map(fb, b, cx, DENY_NEED), fac, none)
+
+
+def plan_did(fb, b, cx, fac):
+    """The id of faction `fac`'s standing victory decision (map V_DID, rules/victory.py) in a new i32 register; 0 while it has
+    none. Downstream rows (`pdec`, `chbuy`, `cnact`) carry it as `vd`, so a commitment joins back to the `vdec` row that began it."""
+    u = _uid('pdd')
+    d = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=d, src=b.const('i32', 0))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, V_DID), fac, u, dst=d, typ='i32')
+    fb.label(u)
+    return d
 
 
 def plan_level_below(fb, b, cx, fac, level, skip):

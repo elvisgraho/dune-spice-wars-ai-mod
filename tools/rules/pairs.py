@@ -48,7 +48,7 @@ kind k), n / cap / oa the dmz observation and its age, s the proposal's village,
 (the occupation a truce or war would have cost), M / E the army powers, inf our Influence, res the council reserve (rules/council.py `inf_reserve`: a war other than
 the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.bkstate import DAY, V_TGT
+from rules.bkstate import DAY, V_TGT, plan_did
 from rules.council import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE = 1, 2, 3, 4, 5
@@ -405,6 +405,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     dmn, dmc, dmo = (_pair_map(fb, b, cx, n, fac) for n in ('dmzn', 'dmzc', 'dmzo'))
     rpl = {k: _pair_map(fb, b, cx, f'rpl{k}', fac) for k in (PK_DMZ, PK_GUARD, PK_BKWAR)}  # the `rpblk` throttle per pair and src
     ban = fb.reg(cx.t('bool'))
+    vd = plan_did(fb, b, cx, fac)  # the standing victory decision (`vdec` did): the plan these pair decisions serve
     fpb = _global_map(fb, b, cx, 'fpeace')  # the force-peace budget: Influence, one send per FP_RETRY s per faction
     normal, force = fb.reg(style_t), fb.reg(style_t)
     fb.op('MakeEnum', dst=normal, construct=snames.index('Normal'), args=[])
@@ -474,7 +475,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         _log_ev(fb, b, cx, helpers, 'pdec', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('act', act),
                                              ('why', why), ('r', ri), ('st', stc), ('live', live), ('lost', lost),
                                              ('n', n), ('cap', cap), ('oa', oa), ('s', sv), ('hold', hv),
-                                             ('M', mp), ('E', ep), ('inf', inf), ('res', rsv)])
+                                             ('M', mp), ('E', ep), ('inf', inf), ('res', rsv), ('vd', vd)])
 
     def action_row(k):
         """The action attempt in the producer's original format. ri is the engine result, dstat the actual change."""
@@ -737,7 +738,8 @@ def _order_row(fb, b, cx, helpers, fpow, fac, victim, tgt, stc, ri, inf, rsv, ps
     _log_ev(fb, b, cx, helpers, 'pdec', [('f', fb.get(fac, 'kind')), ('to', fb.get(victim, 'kind')), ('act', act),
                                          ('why', why), ('r', ri), ('st', stc), ('live', lv), ('lost', lv),
                                          ('n', nn), ('cap', nn), ('oa', oa), ('s', tgt), ('hold', hv),
-                                         ('M', mp), ('E', ep), ('inf', inf), ('res', rsv)])
+                                         ('M', mp), ('E', ep), ('inf', inf), ('res', rsv),
+                                         ('vd', plan_did(fb, b, cx, fac))])
 
 
 def _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0, refuse, banned, allow):

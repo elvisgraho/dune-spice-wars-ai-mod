@@ -472,8 +472,16 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JSLt', a=m, b=need, offset='cs_need')
     # contest size floor, as the sizing applies it (armies alone >= DEF_HOPE_IN x max(threat, the forecast's their
     # side) / terrain): a contest failing it at sizing after winning the pick (contests outrank chases) blocked every chase
+    # Raiders only (pf null: rebels / a raid occupying our village): no forecast side. The forecast counts every at-war
+    # army within REACT_R's walk as able to join, and a stack held in a fight elsewhere (Fremen at Alifin, 250-400
+    # from Rabnah, never moving towards it) set the floor 330-780k against rebels worth 75-280k: 8 `cfloor` rows, the
+    # village occupied for the rest of the match (AI-POLICY §5c rebels). Armies within LOCAL are in h already, and
+    # the abort pass judges the group with the same HUNT_FC_T forecast at its core.
     fb.op('JNotEq', a=mode, b=one, offset='cfloor')
+    fb.op('Mov', dst=q, src=zero)
+    fb.op('JNull', reg=pf, offset='cfraid')
     _fc_theirs(fb, b, cx, helpers, fac, prey, q, contest=True)
+    fb.label('cfraid')
     fb.op('JSGte', a=q, b=h, offset='cfmax')
     fb.op('Mov', dst=q, src=h)
     fb.label('cfmax')
@@ -689,7 +697,10 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # (mode 1) take armies until HUNT_TO whatever the count, every free army in reach if short (policy §5a goal 2)
     hs, tfb, goal, gate, mt, dq = (fb.reg(cx.t('f64')) for _ in range(6))
     fb.op('Mov', dst=hs, src=best_h)
+    fb.op('Mov', dst=dq, src=zero)
+    fb.op('JNull', reg=best_pf, offset='hs_raid')  # raiders only: their side is h (see the contest floor above)
     _fc_theirs(fb, b, cx, helpers, fac, best, dq, contest=True)  # a structure here is a contested village (review)
+    fb.label('hs_raid')
     fb.op('JSGte', a=hs, b=dq, offset='hs_ok')
     fb.op('Mov', dst=hs, src=dq)
     fb.label('hs_ok')

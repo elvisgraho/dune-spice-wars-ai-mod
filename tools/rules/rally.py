@@ -206,6 +206,18 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     z = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=z, offset='s')
     fb.op('JNotEq', a=b.field(z, 'owner'), b=fac, offset='s')  # on our land
+    # occupied only by raiders (rebels, a raid: no besieging / occupying faction): the contest hunt's and vanilla
+    # Defense's, never a rally posture. Their side here was the forecast over RALLY_FC_T: the Fremen held in a fight at
+    # Alifin 250-400 from Rabnah (734k against rebels worth 90k) made Rabnah the danger structure, walked the armies
+    # standing beside the rebels 390 north to Sha-dud and conceded it twice (`race` late, g2878 / g2970): the village
+    # stayed occupied the rest of the match. A faction army that comes to it besieges it: then it is a danger structure
+    rsg = b.field(s, 'siege')
+    fb.op('JNull', reg=rsg, offset='rsok')
+    fb.op('JFalse', cond=b.field(rsg, 'isUnderSiege'), offset='rsok')
+    fb.op('JNotNull', reg=b.field(rsg, 'besiegingFaction'), offset='rsok')
+    fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', rsg), offset='rsok')
+    fb.op('JAlways', offset='s')
+    fb.label('rsok')
     # given up less than RALLY_COOL s ago (map `rlygu` structure -> time): conceded, the armies do other things
     guv = b.call('haxe.ds.ObjectMap.get', rlygu, fb.dyn(se))
     fb.op('JNull', reg=guv, offset='sgu')

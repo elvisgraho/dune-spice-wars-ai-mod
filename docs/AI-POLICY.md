@@ -292,6 +292,21 @@ our, allied and neutral armies there lose; a besieged village of ours, or a Mili
 90-150 s away; never on a zone already carrying the trait.
 Do not reuse a mission cancelled earlier in the pass.
 
+**Rebels / raiders occupying our village (contest, hunt).** The contest's floor (`cfloor`) and force size (`goal`) read the battle
+forecast's their side only when the besieger is a faction. A raider-only occupation (`pf` null: rebels, a raid) is sized on `h`
+(armies within LOCAL, movers, raiders there, cover), the measure the abort pass keeps judging at the group's core. The forecast counts
+every at-war army within REACT_R's walk as able to join; Fremen held in a fight at Alifin 250-400 from Rabnah set floors of 330-780k against
+rebels worth 75-280k (`hunt nogo cfloor`, 8 rows 2026-12-17 match) and the village stayed occupied (-100% production) for 150 s of real time.
+Also for raiders: (1) a hunt's `abort supply` no longer ends the whole order for one short member: the short members leave it
+(`_take_army`, they resupply), the others stay and the `weak` check judges the force that remains; only when every live member is
+short does the group turn back (a 9-army contest of 372k against 48k rebels aborted 3 s after `engage`, g3570). (2) A structure
+occupied only by raiders (no besieging / occupying faction) is never a rally danger structure (rally.py): its forecast side was every
+Fremen army within 600 (734k against 90k of rebels), it walked the armies standing beside the rebels 390 to Sha-dud and conceded the
+village twice. A faction army that besieges it makes it one. (3) Vanilla's Resupply pull (`no-regen-heal`, heal/picks.py) leaves a
+fighting army alone when our armies within FLEE_R beat RETREAT x the at-war armies / raiders there (as the stack rule did for
+a second fighting army). (4) A prio-10 vanilla Defense (main-base defense, Alifin / Arrakeen under a Fremen base-kill) taking a
+gathering contest's armies is kept: the claim order is main-base defense > contest (Task claims); rebels do not outrank the capital.
+
 ### 5b. Strategic director
 
 `strat.py` evaluates defense, an existing press, recovery and spare force before selecting
