@@ -1053,6 +1053,7 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
     campaign_target: its `campaignTarget` for rules/bkcamp/muster.py (None: the campaign's village choice is unchanged).
     roleplay: its `roleplay` for rules/roleplay.py (None / empty: the declaration-ban table is always false)."""
     cx = Ctx(code)
+    FB.BUILT.clear()  # Source locations and labels belong to this boot and scenario only.
     logschema.clear()
     helpers = {'log': build_log(cx), 'ent': build_ent(cx), 'str': build_str(cx), 'fac': build_fac(cx)}
     helpers['armu'] = build_armu(cx)

@@ -11,6 +11,11 @@ from campaign_probe import Probe
 
 
 class BcheckTests(unittest.TestCase):
+    def test_build_metadata_only_describes_functions_in_this_build(self):
+        p = Probe.shared()
+        emitted = {f.findex.value for f in p.code.functions[p.n0:p.n1]}
+        self.assertEqual(p.built.keys() - emitted, set())
+
     def test_default_build_has_no_new_lint_issues(self):
         p = Probe.shared()
         issues = bcheck.new_issues(p.code, p.n0, p.n1, p.built)
