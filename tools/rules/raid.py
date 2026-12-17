@@ -59,7 +59,8 @@ from rules.bkstate import plan_did
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
-from rules.strat import _has_action, _launch_ready, _press_reach, _press_why
+from rules.strat import _has_action, _press_why
+from rules.pressready import _launch_ready, _press_reach
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
 
