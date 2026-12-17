@@ -34,7 +34,7 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
    posts (`bcrr`; `vplan rch` / `ru` mark the `kd` forecast unreliable, never change the level) built 0608494 /
    f2c6cb4, unrun; `_kit_held` counts a started Defense Breaches. Commit bar kept on the strongest arrival-tested M
    (a sum rises for members that never arrive, 122247 `skip busy`); `Ms` on `kstrike` / `gather` / `kabort` shows
-   what a sum would ask. Agent on: village sieges (`strat` keep in Action, Toxic Vapors, Aldalus stall).
+   what a sum would ask. Agent on: the foothold test fixtures.
 3. Fix the rows-contradict items below (Open: seen live and wrong).
 4. A winnable campaign strike, the step 4 release gate (`STRATEGIC-PLANS.md`), then a human-vs-AI match.
 
@@ -60,8 +60,13 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
   keep `weak` (59 in Action, 42 with no owner army within 130), `drain` ~81, fight retreat 53, worm flee 21, `raid` `weak`
-  41. A leader's stack answers in ~20-65 s against 180-198 s needed. Agent on: `strat` keep in Action while no at-war
-  army is within LOCAL, Toxic Vapors hold at a Liberate target (`opzone`), the Aldalus 245 s stall (`sfire` `pr%`).
+  41. A leader's stack answers in ~20-65 s against 180-198 s needed. Built (3c1d971, unrun): the `strat` keep skips
+  `weak` for an Action siege with no at-war army within LOCAL (`act keep why keepact`); `opzone` pauses a siege order
+  (phase 0, `opzr`) under Toxic Vapors / Orbital Strike and resumes it when the zone is clear (Zay-dak g1408 lost 7 of 8
+  armies one by one); Cease Fire waits up to a full block in Action (`CF_WAIT_ACT` 100); `sfire` `pr%` `oc` `ml` `ct`
+  `od`. Check: did `keepact` sieges complete or did an owner army arrive; `opz` pause then resume; `cfire choice wait`
+  `ph` 5 (does Action fail by itself under Cease Fire?). Open: the Aldalus stall (g3485-3730, `dn` 0, ended by a Cease
+  Fire cast), read from the new `sfire` rows.
 - Full-village ban (769663e, unrun): vanilla's replace path (demolish the lowest building, re-request the pick) changed
   the capacity signature and wiped the ban (348 `bstall` r 157 over 40 pairs in 134810). Now a 2nd refusal within 900 s
   bans (village, kind) while `_village_full`; a freed slot lifts it. A pick on a structure with a pending build request
