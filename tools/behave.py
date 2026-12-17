@@ -35,6 +35,7 @@ from rules.annex import build_supply_block, build_scoring
 from rules.join import *  # noqa: F401,F403
 from rules.disc import *  # noqa: F401,F403
 from rules.raid import *  # noqa: F401,F403
+from rules.vsup import build_vsup_core, build_vsup
 from rules.annexkeep import build_annex_keep, build_annex_wait
 from rules.strat import *  # noqa: F401,F403
 from rules.strand import *  # noqa: F401,F403
@@ -214,7 +215,7 @@ def _install(cx, helpers, new_ids):
     new_ids.update({helpers['claim'], helpers['held']})
     helpers['trip'] = build_trip(cx)  # rules/travel.py: supply distance, deep desert at its real drain
     new_ids.add(helpers['trip'])
-    vcore = build_vsup_core(cx)  # rules/world.py: the vanilla siege supply check, one measure (raidsup, siege-join)
+    vcore = build_vsup_core(cx)  # rules/vsup.py: the vanilla siege supply check, one measure (raidsup, siege-join)
     helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
     new_ids.update({vcore, helpers['vsup']})
     helpers['route'] = build_route(cx)  # rules/travel.py: next zone on a path around the deep desert
