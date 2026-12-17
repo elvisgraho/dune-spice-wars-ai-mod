@@ -181,8 +181,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    Ulval pick refused by `sfc` (413k vs 736k, right), Alifin zeroed by valuation (`vs` 0); the `ArmyFight` orders were
    local fights on ownerless raiders. Built (cf4f37e, unrun): `raid.py` ranks the leader's forecast neutral captures
    (`vhu1`-`vhu3`) CAP_RAID_W 0.5 x nearer for level >= 1 members (Pillage = Devastated, Untargetable 20 d, so the
-   leader cannot siege it). Agent on: the steer / denial gate at level 1, the Alifin zeroing. Check: `raid` start on a
-   `vhu` village; `bklv` rows at level 1.
+   leader cannot siege it). Built (d0fa2f7, unrun): the level-1 village steer opened (`lvi < 1`; denial / race /
+   foothold stay level 2); `valuation.py` skips the SPICE_ANY spice subtractions on the plan leader's villages (Fremen's
+   Alifin / Tuo-Al'mah / Aegnih fell to ANNEX_FLOOR). Rab-mur repeat: the Annex needed a worm ride (ld 348, max supply
+   84), the engine refused the thumper slots, UNREACH_T / `wbadf` lapsed every 300 s; `annex/scoring.py` now keeps a
+   supply memory (`sfv` / `sfl` / `sfs`, row `space why supply`): a target whose last order died in Waiting of
+   InsufficientSupply is out until its land distance falls or our best max supply rises; SUP_BLOCK deleted. Agent on:
+   Arn-Al'nit launches with no order and no reason row (`space why stuck` x49), `ride.py` `_ride_slots` passing what the
+   engine refuses. Check: `raid` start on a `vhu` village; `bklv` rows at level 1; `space why supply`, one `wfail` per
+   change; Fremen `acand` on Atreides spice villages `s` > 0.
    Spice tax miss (Harkonnen g2251, `tpay ok 0`, stock 353 vs bill ~725-800, the whole stock lost; the only one in 9
    faction-taxes across 233212 and 231522): `aimod_tgap` projected harvest from the raw `getCachedResProd`, so the need
    read 134 instead of ~410; one 40-Spice deal settled and Smugglers, the only partner, was then locked by TR_RETRY.
