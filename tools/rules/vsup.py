@@ -185,9 +185,9 @@ def _vsup_walk(fb, b, cx, a, leg, s, cost):
     fb.op('SafeCast', dst=c0, src=b.call('hl.types.ArrayObj.getDyn', cells, b.const('i32', 0)))
     fb.op('JNull', reg=c0, offset=u + 'h')
     fb.op('Mov', dst=prev, src=b.field(a, 'cell'))
+    fb.op('Bool', dst=cb, value=True)  # set before the try: the restore below reads it on the trap path too
     sw = fb.try_()  # the army's cell is put back below whatever the reads do
     fb.op('SetField', obj=a, field=cx.field(fb.regs[a], 'cell'), src=c0)
-    fb.op('Bool', dst=cb, value=True)
     fb.op('Ref', dst=cref2, src=cb)
     b.call('ent.Object.clearSelfAtbCache', a, cref2)
     fb.op('Mov', dst=rate, src=b.call('ent.Army.getSupplyChanges', a, gs_n[0], gs_n[1]))
