@@ -740,7 +740,7 @@ logs the slots called since the last row as `cost` `{k, a: [{s section, us total
 Sections: `vanilla.updateBlockers` (the vanilla call our tick wrapper rides on), `aware.scan`, `tick` (the whole chain),
 one slot per chain rule (`hunt.build_hunt`, ... : one clock read between two rules), `obs.<event>` (an ai-log observer without
 its vanilla call), `log` (the whole `aimod_log` row, Std.string + write + flush; inclusive of the rows' writers), `redir.<fn>`
-(a rule wrapper vanilla calls through `_redirect`). Sections nest, so shares do not add up; `tick`, `vanilla.updateBlockers`,
+(a rule wrapper vanilla calls through `_redirect`, inclusive of the vanilla function it wraps), `vanilla.<Class.fn>` (that vanilla call alone: `redir.X` less `vanilla.X` is our own time in the wrapper), `hook.<query>` (our `unsafe` / `threat*` / `own` queries, called from vanilla's sort closures and the chain, inclusive). Sections nest, so shares do not add up; `tick`, `vanilla.updateBlockers`,
 `aware.scan` and the `obs.*` slots are disjoint. `mod log` prints the top sections by total ms with their share of real time
 over the match and over its last third (`logfeedback.cost_summary`; `--json` key `cost`). Read it on a match that shows the
 slowdown: `tick` + `obs.*` + `aware.scan` over the real time is what our code costs; the rest of the slowdown is vanilla or

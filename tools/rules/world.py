@@ -95,6 +95,8 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
         extra = [cx.t('ent.Faction'), cx.t('f64')]
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64')] + extra, cx.t('f64'))
     b = B(fb)
+    from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
+    t0 = cost.start(fb, cx)
     tot = b.const('f64', 0)
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
@@ -227,6 +229,7 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     fb.op('JAlways', offset='loop')
     fb.label('done')
     fb.label('end')
+    cost.stop(fb, b, cx, 'hook.threat_stats' if stats else 'hook.hthreat' if prey else 'hook.threat' if discount else 'hook.threat_heal', t0)
     fb.op('Ret', ret=tot)
     return fb.build()
 
@@ -306,6 +309,8 @@ def build_own(cx, pw):
     """aimod_own(fac, p, r, exclude) -> own non-militia army power within r of p, excluding `exclude`."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('ent.Army')], cx.t('f64'))
     b = B(fb)
+    from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
+    t0 = cost.start(fb, cx)
     tot = b.const('f64', 0)
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
@@ -319,6 +324,7 @@ def build_own(cx, pw):
     fb.op('Add', dst=tot, a=tot, b=p)
     fb.op('JAlways', offset='loop')
     fb.label('end')
+    cost.stop(fb, b, cx, 'hook.own', t0)
     fb.op('Ret', ret=tot)
     return fb.build()
 

@@ -15,6 +15,10 @@ Measured sections (names in the row; a repeated name gets `#2`, ...):
   sum to `tick` less the gate.
 - `obs.<event>`: an ai-log observer wrapper (inject.wrapper) WITHOUT its vanilla call: the before / after callbacks and
   the log call. `fpw` and `fightb` wrap vanilla's fight evaluation, so these see its call rate.
+- `hook.<query>`: one of our query functions, called from vanilla's closures and from the chain (`hook.unsafe`: the heal
+  sort key, `hook.threat*`, `hook.own`), inclusive of what it calls.
+- `vanilla.<Class.fn>` (not `vanilla.updateBlockers`): the vanilla function a `redir.` wrapper calls; `redir.X` less
+  `vanilla.X` is our own time in that wrapper (rules/common._redirect).
 - `log`: aimod_log, the whole row (Std.string, the file write, the flush). Inclusive: every row's cost also sits in the
   section that wrote it.
 - `redir.<vanilla function>`: a rule wrapper vanilla calls through `_redirect` (rules/common.py), inclusive of any rule it
@@ -127,6 +131,35 @@ def proxy(cx, w, name, new_ids=None):
     if new_ids is not None:
         new_ids.add(fid)
     return fid
+
+
+def start(fb, cx):
+    """The clock register at the top of one of our query functions (hook laps below), None when the measurement is off."""
+    return now(fb, cx) if enabled() else None
+
+
+def stop(fb, b, cx, name, t0):
+    """Slot `name` (unique) += the time since `start`, at the function's one exit."""
+    if t0 is not None:
+        lap(fb, b, cx, unique(cx, name), t0)
+
+
+def split(cx, w, tid, name, new_ids=None):
+    """Our wrapper `w` calls vanilla `tid` itself: point those calls at a proxy that times them as slot `name`, so
+    `redir.X` less `vanilla.X` is the time of our own code inside the wrapper (a vanilla function's own time otherwise
+    sits inside `redir.X`). One proxy per target. Returns the calls pointed."""
+    if not enabled():
+        return 0
+    ops = [op for op in cx.code.fn(w).ops if op.op.startswith('Call') and op.df.get('fun') is not None
+           and op.df['fun'].value == tid]
+    if not ops:
+        return 0
+    cache = cx.__dict__.setdefault('_cost_split', {})
+    if tid not in cache:
+        cache[tid] = proxy(cx, tid, name, new_ids)
+    for op in ops:
+        op.df['fun'].value = cache[tid]
+    return len(ops)
 
 
 def build_flush(cx, helpers):

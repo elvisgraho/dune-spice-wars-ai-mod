@@ -14,6 +14,8 @@ def build_unsafe(cx, threat, own, pw, terrain):
     CROSS_R of: that fight is the retreat logic's)."""
     fb = FB(cx, [cx.t('ent.Structure'), cx.t('ent.Army'), cx.t('bool'), cx.t('ent.Faction')], cx.t('i32'))
     b = B(fb)
+    from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
+    t0 = cost.start(fb, cx)
     res = fb.reg(cx.t('i32'))
     fb.op('Int', dst=res, ptr=cx.code.add_i32(0).value)
     fb.op('JNull', reg=0, offset='end')
@@ -138,6 +140,7 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('JSLte', a=h, b=m2, offset='end')
     fb.op('Int', dst=res, ptr=cx.code.add_i32(2).value)
     fb.label('end')
+    cost.stop(fb, b, cx, 'hook.unsafe', t0)
     fb.op('Ret', ret=res)
     return fb.build()
 

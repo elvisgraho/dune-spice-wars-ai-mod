@@ -292,7 +292,9 @@ def _redirect(cx, target, callers, wrapper, new_ids=None, arg=None, path=()):
     that carries a decision: a vanilla faction (rules/vgate.py) then reaches `target` itself."""
     tid = cx.fn(target).findex.value
     from rules import cost  # lazy: rules.cost imports the log helpers of this module
-    wrapper = cost.proxy(cx, wrapper, 'redir.' + '.'.join(target.replace('$', '').split('.')[-2:]), new_ids)  # rules/cost.py: its real time
+    short = '.'.join(target.replace('$', '').split('.')[-2:])
+    cost.split(cx, wrapper, tid, 'vanilla.' + short, new_ids)  # rules/cost.py: the vanilla call inside the wrapper, apart
+    wrapper = cost.proxy(cx, wrapper, 'redir.' + short, new_ids)  # rules/cost.py: its real time
     if arg is not None:
         from rules.vgate import gated  # local: rules.vgate imports this module
         wrapper = gated(cx, tid, wrapper, new_ids, arg, path)
