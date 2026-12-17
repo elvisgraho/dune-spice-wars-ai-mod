@@ -72,8 +72,14 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   Phase 0 supply refusals checked: right. Smugglers / Harkonnen `am` 0 (fail even at full supply; max supply 225-275,
   reach ~300-365, ~470 with a free drop) against Atreides villages 450-1000 from theirs; Fremen, the only neighbour, was
   refused `weak`. Budget untouched. Built (b3231ce, unrun): `bkpress` `sdm` (nearest leader village's land distance) and
-  `ad` (refused armies a free Supply Drop would carry). Distant members' remedy is the `bklv` stepping stones: none
-  annexed by g2140 (agent on it).
+  `ad` (refused armies a free Supply Drop would carry). Distant members' remedy is the `bklv` stepping stones.
+  Stones: Smugglers had them (`bklv` n >= 1 in 32 of 34 rows, Damwahad 149 Authority), Harkonnen none until ~g2530 (`dm`
+  568). Smugglers' block was Authority: `gfx` wait Authority; 9 Underworld HQ installs (44-86 each) passed the Annex
+  reserve on their pay bypass (g1272: 150 -> 64 a second after reaching the stone's cost; g1857) or a stale reserve (g1428,
+  scans paused up to 290 s). Built (c387c04, unrun; extends 3cd5420 / 8467176): while a stone is scored (map `lvst`) the
+  reserve counts 300 s (`UHQ_LV_T`, guess) and no income HQ bypasses it. Check: `uhqres` pay 0 while `bklv` n > 0, an
+  Annex order on a stone. The `bkden` drop (4906091: stone needs cost + foothold `need`) stays: the foothold (base
+  attack) keeps first call on Authority; see the foothold agent below.
   Base kill diagnosed, no code change: phase 0 held by `Pm` < 1.65 Da (Pm 0.24-0.92M, P 1.5-1.8M; Smugglers' 460-660k
   all `gfar`, `footx` why 4 x33, `footann` only Zay-dak g2775); the g2140 entry was Smugglers' Za-iel raid counted in Pm
   (gone by g2205). Lone strikes were the full ready force (Fremen ring 518k = 93% of M; Smugglers `nogo` low 8, Harkonnen
