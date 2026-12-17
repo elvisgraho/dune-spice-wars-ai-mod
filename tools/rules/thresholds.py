@@ -647,6 +647,10 @@ BK_PRESS = 1.2     # base-kill plan: the leader's villages are soft at this (not
                    # ENTER 1.5 still left 4-6 of 9 not soft, best 22-96%, match 2026-10-24 14:40; siege-join still sizes the launch;
                    # the forecast's leader side is split / net of partners; match 2026-10-24 14:20: best 13-84% vs 300%)
 BK_PRESS_R = 2 * PRESS_R  # ... with our spare armies within this (a short walk; 3-4 of 9 leader villages had none in PRESS_R)
+# base-kill denial fallback: while the campaign's bound base is in attrition (Pm under the muster entry bar: the base is out of
+# reach) the leader's villages are the denial and take spare armies from this far (killplan 090152: 5-9 of 10 Fremen villages had
+# none within BK_PRESS_R for 1600 s; `_launch_ready`'s supply budget still bounds the walk)
+BK_ATT_PRESS_R = 4 * PRESS_R
 PRESS_MAX = 240    # s: a press not finished by then is dropped (`slow`); enemy Annex ~ walk + militia + 6 days
 PRESS_RETRY = 120  # s: a dropped press target isn't pressed again this soon
 ANNEX_SPECIAL = 30  # Annex score + this for a village in a special region (region aiWeight >= 20, vanilla adds that

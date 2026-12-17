@@ -30,6 +30,7 @@ dropped press (why done | gone | truce | slow | weak; + hn = raiders at it, the 
 pr = our occupation progress, rem = its remaining s, -1 when not occupying). Fails safe: in a trap."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.intel import _rec_get, _rec_of, _seen_map
 
@@ -41,12 +42,23 @@ PRESS_FC_T = 60  # s: the press keep's forecast window before our occupation of 
 
 def _press_reach(fb, b, cx, fac, ve, prr):
     """prr = how far from village ve a spare army may stand and still count for the press: PRESS_R, BK_PRESS_R for
-    the base-kill leader's village. The pick, the keep and raid's launch use this one reach."""
+    the base-kill leader's village, BK_ATT_PRESS_R while the campaign's bound base is in attrition (phase 0: its
+    reachable power Pm is under the muster entry bar, so the base is out of reach and the leader's villages are the
+    denial; the walk is still bounded by `_launch_ready`'s supply budget). Muster and later phases (the armies are the
+    campaign's claims) read BK_PRESS_R again. The pick, the keep and raid's launch use this one reach."""
     u = _uid('prr')
     fb.op('Mov', dst=prr, src=b.const('f64', PRESS_R))
     bkt = _bk_target(fb, b, cx, fac, u + 'nb')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=bkt, offset=u + 'nb')
     fb.op('Mov', dst=prr, src=b.const('f64', BK_PRESS_R))
+    cb = bks.camp_base(fb, b, cx, fac, bkt, u + 'nb')
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
+    fb.op('JNull', reg=pv, offset=u + 'att')  # no phase yet: attrition
+    ph = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ph, src=pv)
+    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset=u + 'nb')
+    fb.label(u + 'att')
+    fb.op('Mov', dst=prr, src=b.const('f64', BK_ATT_PRESS_R))
     fb.label(u + 'nb')
 
 
@@ -461,6 +473,8 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
         fb.op('Mov', dst=r_, src=zi)
     kbr = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kbr, src=b.const('f64', 0))
+    krr = fb.reg(cx.t('f64'))  # the reach in effect for the leader's villages (logged `rr`)
+    fb.op('Mov', dst=krr, src=b.const('f64', 0))
     b.loop_head('v')
     fb.op('JSGte', a=i, b=vn, offset='vdone')
     v = b.cast(b.call('hl.types.ArrayObj.getDyn', villages, i), 'ent.Structure')
@@ -513,6 +527,9 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=dm, src=big)
     prr = fb.reg(cx.t('f64'))  # reach: PRESS_R, BK_PRESS_R for the leader's villages
     _press_reach(fb, b, cx, fac, ve, prr)
+    fb.op('JFalse', cond=bkp, offset='krr_n')
+    fb.op('Mov', dst=krr, src=prr)
+    fb.label('krr_n')
     psd = fb.reg(cx.t('f64'))  # our land's distance to it: the launch's supply budget
     fb.op('Call2', dst=psd, fun=land, arg0=fac, arg1=ve)
     y = _army_loop(fb, b, my_armies, mlen, j, 'rc', 'rcdone')
@@ -569,7 +586,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JSLte', a=kn, b=zi, offset='kb_nolog')
     _throttle(fb, b, cx, 'bkpress', fac, 60, 'kb_nolog')
     _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
-                                            ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('S', S)])
+                                            ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('rr', krr), ('S', S)])
     fb.label('kb_nolog')
     fb.op('JNull', reg=best, offset='nopress')
     # mode: annex if in supply range, Annex available and affordable; else pillage if available; else skip it

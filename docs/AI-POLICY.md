@@ -293,6 +293,9 @@ launcher reads it. For the village under pressure, trace these distinct checks.
 1. **Pick.** `_press_reach` and `_launch_ready` share distance and trip eligibility with raid.
    The director ranks soft targets and checks action mode on the chosen village. A blocked first
    choice can defer another feasible target. Verify that the proposed force leaves enough home.
+   Against the base-kill leader the reach is `BK_PRESS_R`; while the campaign's bound base is in attrition (phase 0, `Pm` under
+   the muster entry bar, so the base is out of reach) it is `BK_ATT_PRESS_R`, so the leader's villages stay the denial (`bkpress` `rr`);
+   from muster on the armies are the campaign's claims and the reach is `BK_PRESS_R` again. The supply budget still bounds each walk.
 2. **Launch.** Annex and raid use different paths. The director's pillage mode can produce a
    Liberate. Inspect the actual action. Vanilla's enemy-village gate in `siege.py` uses an
    ETA-based forecast over walk and siege before final selection. The `sfc` log is throttled.
