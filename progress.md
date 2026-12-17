@@ -93,7 +93,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   ratio), the ring bar's law (`kmk`, 1ecb7bb), one factor for all three (no band, 050843); a re-arm (`kspent` / `kitend`)
   goes again only at max(M, Pm) >= go bar and M >= `BC_GO_NEAR` x Da, else 2 -> 1 with no regroup (`p_rearm`). Check:
   `kk` / `kp` fall with hp; after `kspent` 2 -> 2 with M at the near bar or 2 -> 1, no `approach` n 1-2 then `kabort`.
-  Open: rotated wave armies die on the way home (`rot dead` ~15), so the next go is thinner than the bars assume.
+  Rotated armies died at their destination: `_nearest_home` took any structure not overwhelming, so the contested Arslulah
+  sietch (833,713; Atreides MissileBattery 23810 and militia beside it) was picked as often as our safe LocalSietch 10338
+  (611,533), both ~340 out, and the rotation's hold kept the army there under fire (10 of ~15 dead there or on the way);
+  Harkonnen's one home Zay-dak lay past MissileBattery 9684. Built (7a603ae, unrun; narrows the level-1 detour of 4b7566e /
+  19805a6 for rotation only): rotation walks only to a safe structure (`_nearest_home` strict), starts none with no safe
+  home, and releases an army whose home turns unsafe (`rot back why nohome`). Check: no `rot dead` at `ph` 1 / `age` > 15,
+  `rot back why life` hp >= 70 then `in`, `nohome` followed by retreat / heal rows, not `hold`. Six exits dying within 30 s
+  next to the base at hp 23-39 (`kl` null, melee) are not a rotation fault. Agent on (combat push 2): the released army's
+  walk back passed Arslulah (25096 died at 800,679).
 - Killplan 201717 (build 41a6316: drain / pack commits, leader capture contest, on-ring clocks, M via refill gate;
   before the one-stack go): lost, Atreides Hegemony g3752 (h 21.7k g1200, 26.7k g2400, 29.1k g3000; `ImperialTaxPaid`
   +1000 g750 / 1500 / 2250 / 3001 / 3751). Leader g1270, `phase` 0 until g2930: P 1.27-1.92M (2.5-3.5x Da) but Pm
