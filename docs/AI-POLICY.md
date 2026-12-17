@@ -358,7 +358,7 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    Joint press: members of one plan (same `vtgt`, at peace with each other) judge a leader village together. Each posts its own
    power in reach of every leader village (`rules/joint.py`, maps `jpv` / `jpt`, refreshed each strat pass) and the pick, the
    keep, raid's launch and the siege gate (`sfc`) add `JOINT_W` x the fresh posts of the others (in the pick those pressing
-   nothing or this village, later only those pressing it); a village an ally presses, or (the pick) where an ally pressing nothing has power posted in reach, ranks `JOINT_PREF` x nearer (`jcn`; members picking in one window share no press yet, only the public posts). Each member
+   nothing or this village, later only those pressing it); a village an ally presses, or (the pick) where an ally pressing nothing has power posted in reach, is in the shared set (`jcn` > 0: only the public posts, so members picking in one window need no press yet) and ranks before every other village, ordered by the posted coalition total (own + the others', unweighted; `JOINT_PREF` / (1 + total), the list order breaks a tie), so the members converge; the nearest own army / softness rank only outside that set. Each member
    still sends only its own armies; `strat` / `bkpress` `jp` log the credit.
    Arrival (killplan 120610, `tools/leaderpress.py <log>`): the coalition's own powers summed 1.4-2.1M against the leader's
    0.64-1.05M (each member 0.3-0.8M, so each alone refuses `weak`: ready power 0.26 of the bar at the median), yet nothing
