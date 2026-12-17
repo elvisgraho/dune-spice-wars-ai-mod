@@ -72,6 +72,7 @@ PREP_FRESH = 15        # s: a kit / Landsraad post counts this long for the desi
 KS_RING_X = 'bcsrx'    # B -> the assembly ring point (x), shared by every member of the go
 KS_RING_Y = 'bcsry'    # B -> ... (y)
 KS_RING_T = 'bcsrt'    # B -> the go time it was picked for
+KS_RDV = 'bcsrd'       # B -> the time the pack was released from the rendezvous to the ring (go.py `krdv`; reset with the go)
 KS_WAVE = 'bcsw'       # faction -> wave armies of this go still in its campaign area (posted every go pass)
 KS_WAVE_T = 'bcswt'    # faction -> when KS_WAVE was posted
 KS_PEAK = 'bcspk'      # B -> the most wave armies the coalition had at once in this go

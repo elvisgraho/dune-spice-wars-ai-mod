@@ -559,6 +559,20 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
             self.reaches(p, 'ks_go', {stop})
 
+    def test_go_rendezvous_release_runs(self):
+        """The commit at the rendezvous (go.py `ks_nw`) releases the pack (`gap`, map `bcsrd` set, the ring peaks dropped); the
+        commit at the ring (rdl) strikes (`ks_rl`)."""
+        for rdl, stop in ((False, 'gap'), (True, 'ks_rl')):
+            with self.subTest(rdl=rdl):
+                base = Obj(posx=0, posy=0)
+                p = self.p.setup('_emit_go', t=200.0, fac=Obj(kind='F'), be=base, zero=0.0, q=200.0, ksring=0.0, rdl=rdl)
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
+                p.maps[p.map_ids['bcsrp']][base] = 5.0
+                self.reaches(p, 'ks_nw', {stop})
+                if not rdl:
+                    self.assertEqual(p.maps[p.map_ids['bcsrd']][base], 200.0)
+                    self.assertNotIn(base, p.maps[p.map_ids['bcsrp']])
+
     def test_go_melt_commit_runs(self):
         """A ring that holds the Da bar, is under the mass bar and has shrunk far under its peak this go commits (`ks_mt` falls
         to `ks_go`); a ring at its peak keeps waiting (`ks_rs`)."""
