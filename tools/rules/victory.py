@@ -619,6 +619,7 @@ VH_UIDS = ('vhu1', 'vhu2', 'vhu3')   # faction -> `__uid` (i32) of that k-th vil
 VH_STAT = ('vhs1', 'vhs2', 'vhs3')   # faction -> the k-th capture's verdict (absent: none): 1 counted and saves days, 2 dropped
 #                                      (lands after the finish), 3 counted without a saving; rewritten every pass; read by annex/focus.py
 VH_VALS = ('vhw1', 'vhw2', 'vhw3')   # faction -> hegemony the k-th capture adds (village, + VH_SPECIAL in a special region)
+VH_DUE = 'vhdue'   # faction -> ObjectMap village -> earliest game time its capture was forecast to land (the overdue clock)
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
 
 
@@ -684,19 +685,20 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv):
     j, i2 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     we, ae, ve = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     picked = []
+    due = _fac_map(fb, b, cx, VH_DUE, x)  # village -> the earliest landing game time forecast for x (the overdue clock below)
     for k, name in enumerate(VH_CAPS):
         best = fb.reg(cx.t('ent.Structure'))
         fb.op('Null', dst=best)
         fb.op('Mov', dst=bd, src=b.const('f64', 10 ** 9))
         fb.op('Mov', dst=j, src=b.const('i32', 0))
-        lp, sdone, none, adone, have = (_uid(p) for p in ('vhj', 'vhd', 'vhx', 'vhz', 'vhh'))
+        lp, sdone, none, adone, have, mine = (_uid(p) for p in ('vhj', 'vhd', 'vhx', 'vhz', 'vhh', 'vhmi'))
         b.loop_head(lp)
         fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=sdone)
         w = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
         fb.op('Incr', dst=j)
         fb.op('JNull', reg=w, offset=lp)
         fb.op('Mov', dst=we, src=w)
-        fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=lp)  # neutral and enemy villages, not our own
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=mine)  # neutral and enemy villages, not our own
         fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', w), offset=lp)
         for ex in picked:
             fb.op('JEq', a=w, b=ex, offset=lp)
@@ -704,6 +706,9 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv):
         fb.op('JSGte', a=d, b=bd, offset=lp)
         fb.op('Mov', dst=bd, src=d)
         fb.op('Mov', dst=best, src=w)
+        fb.op('JAlways', offset=lp)
+        fb.label(mine)  # ours: the capture landed, its overdue clock ends (a village lost again starts a new one)
+        b.call('haxe.ds.ObjectMap.remove', due, fb.dyn(we))
         fb.op('JAlways', offset=lp)
         fb.label(sdone)
         fb.op('JNull', reg=best, offset=none)
@@ -740,6 +745,22 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv):
         fb.op('Add', dst=days, a=days, b=sd)
         fb.op('Mul', dst=days, a=days, b=b.const('f64', DAY))
         fb.op('Add', dst=days, a=days, b=t)
+        # a landing time is a lower bound (the model sees no defender, no retake): one that has passed without the village
+        # turning ours shows an opposition, so the capture is no nearer than the time it is already overdue
+        l0, od, dcur = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), b.call('haxe.ds.ObjectMap.get', due, fb.dyn(ve))
+        setn, dn = _uid('vhdn'), _uid('vhdd')
+        fb.op('JNull', reg=dcur, offset=setn)
+        fb.op('SafeCast', dst=l0, src=dcur)
+        fb.op('JSGt', a=l0, b=days, offset=setn)  # forecast earlier than any before: the clock restarts there
+        fb.op('Sub', dst=od, a=t, b=l0)
+        fb.op('JSLte', a=od, b=b.const('f64', 0), offset=dn)
+        fb.op('Add', dst=od, a=od, b=t)
+        fb.op('JSGte', a=days, b=od, offset=dn)
+        fb.op('Mov', dst=days, src=od)
+        fb.op('JAlways', offset=dn)
+        fb.label(setn)
+        b.call('haxe.ds.ObjectMap.set', due, fb.dyn(ve), fb.dyn(days))
+        fb.label(dn)
         # what it adds: the village, plus a special region's bonus (its region's aiWeight, as rules/annex/valuation.py)
         val, spd = fb.reg(cx.t('f64')), _uid('vhsp')
         fb.op('Mov', dst=val, src=vv)
