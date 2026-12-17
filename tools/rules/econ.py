@@ -29,7 +29,7 @@ Landsraad resolutions, revolts) and it must not panic over it).
   not reset it (it did: vanilla's replace path demolishes a building on every refusal, the freed slot went to another
   kind, the reset let the same pair be refused and demolish again: 348 `bstall` r 157 over 40 pairs, up to 20 each,
   134810). A pick whose structure already has a build request for another kind scores NaN (why `req`): the slot a
-  replace demolition freed goes to the request it was made for, not to the next pick. Success of k ends both records. Bans are per kind so alternating picks keep their own history. Any
+  replace demolition freed goes to the request it was made for, not to the next pick. Success of k ends its own records, not the village-wide ban (the slot it took makes the village full again: 20261217-165117 village 894, 4 kinds in 620 s, each Success lifted the ban and the next kind was refused twice). A pair's own expired entry never hides the village-wide ban. Bans are per kind so alternating picks keep their own history. Any
   other refusal (resources, combat, ...): the same k refused for BSTALL_T s (BSTALL_RES_T while only resources are
   missing: saving is fine for a while) is banned there for BSTALL_BAN s (map `bstb` village -> kind -> until). Vanilla
   re-picked one pair every ~30 s for 30-60 min while nothing else went up there (Atreides' Listening Post at Al-mur
@@ -354,14 +354,19 @@ def build_econ_score(cx, helpers, new_ids, inner):
     # a pair refused twice for a full village stays out while the village is full (no empty outpost slot), until its ban ends
     fb.op('JNull', reg=up, offset='nocap')
     fbm = _sub_map(fb, b, cx, 'bstc', up)
-    banned = b.call('haxe.ds.StringMap.get', fbm, ks)
-    fb.op('JNotNull', reg=banned, offset='fbset')
-    fb.op('Mov', dst=banned, src=b.call('haxe.ds.StringMap.get', fbm, fb.string(FULL_ALL)))   # the village-wide ban
-    fb.op('JNull', reg=banned, offset='nocap')
-    fb.label('fbset')
     funtil = fb.reg(cx.t('f64'))
+    # the pair's own entry counts only while it runs: an expired one (an earlier cycle's) must not hide the village-wide
+    # ban (live 20261217-165117: 87 of 92 refusals inside a ban were kinds with such a stale entry)
+    banned = b.call('haxe.ds.StringMap.get', fbm, ks)
+    fb.op('JNull', reg=banned, offset='fball')
+    fb.op('SafeCast', dst=funtil, src=banned)
+    fb.op('JSLt', a=t, b=funtil, offset='fbact')
+    fb.label('fball')
+    banned = b.call('haxe.ds.StringMap.get', fbm, fb.string(FULL_ALL))   # the village-wide ban
+    fb.op('JNull', reg=banned, offset='nocap')
     fb.op('SafeCast', dst=funtil, src=banned)
     fb.op('JSGte', a=t, b=funtil, offset='nocap')
+    fb.label('fbact')
     fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset='nocap')   # the engine's own full test
     fb.op('Mov', dst=why, src=fb.string('full'))
     fb.op('JAlways', offset='nan')
@@ -588,9 +593,8 @@ def build_bres(cx, helpers, new_ids):
     fb.op('EnumIndex', dst=ri, value=r)
     full = b.const('i32', rnames.index('VillageUpgradesLimitReached'))
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='fail')
-    for n_ in ('bstk', 'bstgt', 'bstc'):   # this kind's streak and full-village refusals end
+    for n_ in ('bstk', 'bstgt', 'bstc'):   # this kind's streak and full-village records end (the village-wide `*` ban stays: Success fills the slot)
         b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, n_, 0), 1)
-    b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, 'bstc', 0), fb.string(FULL_ALL))  # a slot went up: village ban ends
     fb.op('JAlways', offset='end')
     fb.label('fail')
     t = fb.reg(cx.t('f64'))
