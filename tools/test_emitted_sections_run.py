@@ -1183,6 +1183,20 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertAlmostEqual(p.maps[ids['bkdh']][lead], 30.0, delta=0.1)
         self.assertTrue([r for r in p.logs if r.get('e') == 'vheg'])
 
+    def test_victory_observation_drops_an_eliminated_leader(self):
+        """The sitting leader is eliminated (no main base left; it stays in State.factions): its readings, its route and the leader
+        seat are gone after the pass, so the decision reads no leader and no faction keeps it as a target. Only the state's
+        upkeep is checked, never who becomes the next leader."""
+        p, us, lead, state, ids = self._victory_world('build_bkill_tick', level=2)
+        for name in ('bke', 'bkd', 'bkrt', 'bkdh', 'bkdc', 'bkdg'):
+            p.maps[ids[name]][lead] = 5.0
+        lead['mainBase'] = None
+        self.reaches(p, 0, {'end'})
+        for name in ('bke', 'bkd', 'bkrt', 'bkdh', 'bkdc', 'bkdg'):
+            self.assertNotIn(lead, p.maps[ids[name]], name)
+        self.assertNotEqual(p.maps[ids['bkl']].get(state), lead)
+        self.assertEqual([r.get('act') for r in p.logs if r.get('e') == 'bkill'][:1], ['gone'])
+
     def _enabled_routes_run(self, enabled):
         """The observation when the game enables only the victories named in `enabled` (Game.isVictoryAvailable by EndReason name)."""
         p = self.p

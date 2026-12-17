@@ -209,8 +209,9 @@ justify proposing an action. It cannot grant permission to move another mission'
   faction's go accepted its departure: go.py's approach Move that returned Success, or an army already standing at the
   approach / strike point or in the wave (`_march_admit`, an explicit admission; raze.py admits a wave member at its accepted
   send, its column wait or its running siege). A refused Move releases (`bcmem` loss `rejected`) and is sent again. The record
-  is bound to the army's faction, the exact base and the base's go (phase 2, same `bcgo` time): the go's own lifetime is its
-  only bound, so no timer exists. Never marked: the staging radius, recent claims (`bcmc`), allies, refilling armies.
+  is bound to the army's faction, the exact base and the base's go (phase 2, same `bcgo` time) and holds only while that base is
+  still an active main base (`Structure.get_isActiveMainBase`: state Dead ends it; the last base's kill leaves no campaign pass to
+  release it): the go's own lifetime is its only bound, so no timer exists. Never marked: the staging radius, recent claims (`bcmc`), allies, refilling armies.
   A member is claimed at `P_RAZE` (the assault's) by the ring and approach renewals (`_claim_member march=`; the member.py
   ownership test `_ours_claimed` accepts it too); ordinary rallies and the muster stay at `P_RALLY`. `_claimed` reads the
   record as a live `P_RAZE` hold whatever the claim stamp says, so both hunt passes (`aimod_free`), the Defense / siege pick
@@ -688,6 +689,27 @@ Annex are one-off treaty fees (10 each) and the -10% income per economic treaty,
 Annex competitor the mod schedules, and the focus record's own `goalhold` already holds the wait. The hold ends when its
 Authority shortfall has not shrunk for GOAL_HOLD_MAX s against the last reading (a rise after Authority went to another
 Annex is a new saving, not a stall).
+
+**After an elimination** (`State.losePlayer`; REVERSING "Elimination"): the dead faction stays in `State.factions` with `get_mainBase`
+null, its diplomatic statuses unchanged (still `War` with everyone it was at war with) and its Influence unspent, so every reader that
+walks the factions treats a null main base as "not standing" (the convention of `bkill`, `pairs` `aimod_pdec`, `choam`, `council`, `trade`,
+`tradegoods`). The survivors re-plan with the existing rules, nothing new is tuned:
+- `bkill` observation: the dead faction's finish, route and ETA maps (`bke bkd bkrt bkdh bkdc bkdg`) are removed, never left as a stale
+  reading; it is neither a contender for the nearest finish, the hegemony top nor the CHOAM / Governor threat. A sitting leader that is
+  eliminated leaves the seat at once (`bkill act gone`, tgt = its kind; no `LEAD_CONFIRM` hold, there is no leader to keep); the next
+  leader is chosen by the rules above from the factions standing (late gate, `LEAD_RATIO`, clear late hegemony lead, imminent finish),
+  and only that new candidate holds `LEAD_CONFIRM`. Meanwhile `bkl` is empty, so every decision reads none: level 0, `vtgt` removed,
+  the campaign pass ends at `_bk_target`, the proposals stop (no war or truce is proposed for a dead leader), `cnobj` / ballots read no leader.
+- Campaign state of the dead base is not swept by a pass (no member pass reaches it once the target has no main base): the march
+  records on it end in `march_member` (the base is no active main base), `camp_base` of the next target takes that leader's main base
+  under a new generation, and the per-base maps of the dead base are never read again (every reader keys by the live bound base).
+- Council: an eliminated faction keeps its Influence but casts no vote, so it is no opposing vote in the reserve sizing (`cnyl` loop)
+  or in `van` / `pl` of a Diplomatic Congresses ballot (`cvs_z` loop).
+- Its villages become neutral (Devastated, `Village_Devastation_Days`), so footholds and annexes of them follow the existing neutral
+  and Devastated rules (`bkcamp/muster.py` skips a Devastated village); its zones become unowned; its CHOAM shares go back to the pool;
+  its Landsraad charters end (`removeActiveCharters`): readers of the Governor charter read none.
+Live check: after `Player lost <faction>` a `bkill act gone`, then (when a leader emerges) `bkill act leader` and `vdec` rows of every
+survivor naming it; no `vplan` / `vdec` / `bcamp` / `pdec` row names the dead faction as `tgt` or `to` after the `gone` row.
 
 ### Base-kill campaign
 

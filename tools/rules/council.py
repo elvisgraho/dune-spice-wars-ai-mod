@@ -216,6 +216,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, n
     fb.op('Incr', dst=oi)
     fb.op('JNull', reg=y, offset='cnyl')
     fb.op('JEq', a=y, b=x, offset='cnyl')
+    # an eliminated faction keeps its Influence (State.losePlayer clears no resource) but casts nothing: no opposing votes
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset='cnyl')
     fb.op('JNull', reg=tgf, offset='cnyo')
     fb.op('JNotEq', a=y, b=tgf, offset='cnyl')
     fb.op('JAlways', offset='cnyu')
@@ -1029,6 +1031,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=z, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs2, iz), 'ent.Faction'))
     fb.op('Incr', dst=iz)
     fb.op('JNull', reg=z, offset='cvs_z')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', z), offset='cvs_z')  # eliminated: keeps its Influence, casts no vote
     fb.op('JEq', a=z, b=fac, offset='cvs_z')
     fb.op('JEq', a=z, b=ldf, offset='cvs_z')
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, z), offset='cvs_z')

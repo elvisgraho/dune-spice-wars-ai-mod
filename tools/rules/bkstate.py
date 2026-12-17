@@ -221,13 +221,16 @@ def wave_left(fb, b, cx, army, missing, dst=None):
 def march_member(fb, b, cx, army, yes, no, be=None, fac=None):
     """Jump to `yes` when `army` is a protected marcher, else to `no` (docs/AI-POLICY.md "March membership"). The record (maps
     MARCH_GO / MARCH_BASE) is bound to the army's faction (`fac`, when given), the exact base (`be`, when given; else the
-    recorded one) and the go: it holds only while that base is in phase 2 (the go) and its go time is the one the army was
+    recorded one) and the go: it holds only while that base is still an active main base, in phase 2 (the go), and its go time is the one the army was
     admitted in. A new go, a phase change or a rebound base ends it with no timer of its own (the go's lifetime is the bound);
     a reader that finds it ended treats the army as free, `_march_sweep` (bkcamp/shared.py) deletes it and logs why."""
     gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, MARCH_GO), fb.dyn(army))
     fb.op('JNull', reg=gv, offset=no)
     mb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, MARCH_BASE), fb.dyn(army))
     fb.op('JNull', reg=mb, offset=no)
+    # a base that died (the kill, or the faction's elimination: `Structure.die`, state Dead) ends the march with no campaign pass to
+    # say so: nobody runs the base's phase again, so its phase and go record would hold the army as a marcher for the rest of the match
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(mb, 'ent.Structure')), offset=no)
     if be is not None:
         fb.op('JNotEq', a=mb, b=fb.dyn(be), offset=no)
     if fac is not None:
