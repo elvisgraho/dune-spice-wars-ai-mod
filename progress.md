@@ -34,7 +34,7 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
    posts (`bcrr`; `vplan rch` / `ru` mark the `kd` forecast unreliable, never change the level) built 0608494 /
    f2c6cb4, unrun; `_kit_held` counts a started Defense Breaches. Commit bar kept on the strongest arrival-tested M
    (a sum rises for members that never arrive, 122247 `skip busy`); `Ms` on `kstrike` / `gather` / `kabort` shows
-   what a sum would ask. Agent on: the take predicate tests (numbers, ready gate) and the cfire test contract.
+   what a sum would ask.
 3. Fix the rows-contradict items below (Open: seen live and wrong).
 4. A winnable campaign strike, the step 4 release gate (`STRATEGIC-PLANS.md`), then a human-vs-AI match.
 
