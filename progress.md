@@ -26,7 +26,7 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
    (the bar read the strongest single M while 179k of allies were arriving); waves rot out after ~40 s and take 150-190 s
    to return (base under fire ~450 of 1000 s); Smugglers never came: its nearest no-drain ground is ~780 from Arrakeen,
    the walk costs more supply than its armies carry (`skip refill` 145; Pm and dispatch agree, `pmx` p / pm are coalition
-   totals), no foothold (`uhqp` lead pay 0, `footx` why 4 Authority). Built, unrun: the go waits for arrivals (`ks_bw`,
+   totals), no foothold: a UHQ zone is never no-drain ground (`alliedZones` needs attribute 1320, which nothing in the data grants; HQs stood 107-326 from Arrakeen), and the Annex foothold lacks Authority (17 HQs took ~680 while the Annex cost 175-230 at ~7 a day). Built, unrun (7485895): `uhqhold` (an HQ waits for a fresh denial reading's cost), `footx` `cm` / `sv` / `den`. Built, unrun: the go waits for arrivals (`ks_bw`,
    0baa899); a member at peace with the target holds its staged armies (`bcamp nowar` `n` / `s`, fd5a8e9); P / Pm =
    own armies + fresh partner posts (`bcpo` / `bcpq`), M by army position, `pmx` `po` / `pmo`; `rot` `hp0%`; `vd` on
    campaign rows. Supply Drop `opveto` is vanilla's own attempt (by design). Kill close (`vplan mode close`,
@@ -34,7 +34,7 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
    posts (`bcrr`; `vplan rch` / `ru` mark the `kd` forecast unreliable, never change the level) built 0608494 /
    f2c6cb4, unrun; `_kit_held` counts a started Defense Breaches. Commit bar kept on the strongest arrival-tested M
    (a sum rises for members that never arrive, 122247 `skip busy`); `Ms` on `kstrike` / `gather` / `kabort` shows
-   what a sum would ask. Agents: ballot fallback (council), Smugglers foothold, mass at the base.
+   what a sum would ask. Agents: ballot fallback (council), foothold follow-up (does the denial reading post for Smugglers), mass at the base.
 3. Fix the rows-contradict items below (Open: seen live and wrong).
 4. A winnable campaign strike, the step 4 release gate (`STRATEGIC-PLANS.md`), then a human-vs-AI match.
 
