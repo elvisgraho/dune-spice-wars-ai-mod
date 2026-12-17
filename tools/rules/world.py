@@ -6,9 +6,38 @@ from rules.intel import _ghost, _seen_map, _known_rec, _rec_get
 
 
 def build_pw(cx):
+    """aimod_pw(army) -> its power (HPowerScore.singlePowerScore of its unitCombatStats), the same value for every caller
+    at one game time: the sighting pass (INTEL_T 1 s) and every threat query ask it for the same armies from all seven
+    factions in one frame, and it is the costliest call of each. Map `pwc` holds the powers read at the stamp it keeps
+    under the State; a new game time empties it. A null army goes to vanilla's call as before (its error reaches the
+    caller's trap)."""
     fb = FB(cx, [cx.t('ent.Unit')], cx.t('f64'))
     b = B(fb)
-    r = b.call('$HPowerScore.singlePowerScore', b.call('$HCombatStats.unitCombatStats', 0))
+    r = fb.reg(cx.t('f64'))
+    fb.op('JNull', reg=0, offset='calc')
+    st = _state(fb, b, cx)
+    t = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    m = _global_map(fb, b, cx, 'pwc')
+    sv = b.call('haxe.ds.ObjectMap.get', m, fb.dyn(st))
+    fb.op('JNull', reg=sv, offset='reset')
+    ts = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=ts, src=sv)
+    fb.op('JEq', a=ts, b=t, offset='look')
+    fb.label('reset')
+    b.call('haxe.ds.ObjectMap.clear', m)
+    b.call('haxe.ds.ObjectMap.set', m, fb.dyn(st), fb.dyn(t))
+    fb.label('look')
+    v = b.call('haxe.ds.ObjectMap.get', m, fb.dyn(0))
+    fb.op('JNull', reg=v, offset='fill')
+    fb.op('SafeCast', dst=r, src=v)
+    fb.op('Ret', ret=r)
+    fb.label('fill')
+    fb.op('Mov', dst=r, src=b.call('$HPowerScore.singlePowerScore', b.call('$HCombatStats.unitCombatStats', 0)))
+    b.call('haxe.ds.ObjectMap.set', m, fb.dyn(0), fb.dyn(r))
+    fb.op('Ret', ret=r)
+    fb.label('calc')
+    fb.op('Mov', dst=r, src=b.call('$HPowerScore.singlePowerScore', b.call('$HCombatStats.unitCombatStats', 0)))
     fb.op('Ret', ret=r)
     return fb.build()
 

@@ -242,6 +242,54 @@ def goal_outcomes(rows):
     return out
 
 
+def cost_summary(events):
+    """The `cost` rows (rules/cost.py, one per 60 game s) summed per section: total ms, calls and the share of the real
+    time they span, over the whole match and over its last third (the slideshow grows late). None without a row.
+    Sections nest (see rules/cost.py), so the shares do not add up."""
+    rows = sorted((e for e in events if e.get('e') == 'cost' and not e['_validation_errors']
+                   and e.get('_parse', 'full') == 'full' and isinstance(e.get('a'), list)
+                   and number(e.get('t')) and number(e.get('g'))), key=lambda e: e['t'])
+    if not rows:
+        return None
+
+    def total(window):
+        out = {}
+        for e in window:
+            for x in e['a']:
+                if isinstance(x, dict) and number(x.get('us')) and number(x.get('n')):
+                    cur = out.setdefault(x.get('s'), [0.0, 0.0])
+                    cur[0] += x['us'] / 1000.0
+                    cur[1] += x['n']
+        return out
+
+    third = len(rows) * 2 // 3
+    late = rows[third:]
+    after = rows[max(third - 1, 0)]  # the row before the window closed the window before it: its real span starts there
+    span = rows[-1]['t'] - rows[0]['t']
+    late_span = rows[-1]['t'] - after['t']
+    whole, last = total(rows), total(late)
+    return {'rows': len(rows), 'real_s': span, 'game_s': rows[-1]['g'] - rows[0]['g'], 'late_real_s': late_span,
+            'sections': [{'section': s, 'ms': v[0], 'calls': v[1], 'share': v[0] / 1000.0 / span if span > 0 else None,
+                          'late_share': last.get(s, [0.0])[0] / 1000.0 / late_span if late_span > 0 else None}
+                         for s, v in sorted(whole.items(), key=lambda kv: -kv[1][0])]}
+
+
+def format_cost(cost, limit=14):
+    """Lines of `mod log` for cost_summary: the top sections by total ms."""
+    if not cost:
+        return []
+    def pct(x):
+        return '  -  ' if x is None else f'{100 * x:5.1f}%'
+    speed = cost['game_s'] / cost['real_s'] if cost['real_s'] > 0 else 0
+    out = [f'\nCost of our code (rules/cost.py, {cost["rows"]} rows): {cost["real_s"]:.0f} real s, {cost["game_s"]:.0f} game s '
+           f'(x{speed:.1f}); top sections by total ms, share of real time (inclusive: sections nest):']
+    for s in cost['sections'][:limit]:
+        avg = 1000 * s['ms'] / s['calls'] if s['calls'] else 0
+        out.append(f'  {s["section"]:<34} {s["ms"]:>9.0f} ms {pct(s["share"])} late {pct(s["late_share"])} '
+                   f'{s["calls"]:>9.0f} calls {avg:6.1f} us/call')
+    return out
+
+
 def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None, schema=None,
             prepared=None):
     """prepared: logdata.prepare(events, schema) when the caller already has it (it walks every row; pass it, don't redo)."""
@@ -485,6 +533,7 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
                          'actor_ids': {'available': actor_ids, 'total': len(actors)},
                          'order_correlation': correlation, 'order_ids': {'available': order_ids, 'total': len(order_rows)},
                          'validation': logdata.audit(events), 'missing_game_clocks': len(missing_game_clock)},
+            'cost': cost_summary(events),
             'goals': goal_outcomes(valid_selected), 'livecheck': scorecard.livecheck(valid_selected),
             'event_counts': dict(counts), 'event_bytes': dict(byte_counts),
             'factions': [{'name': f, **dict(c), 'end_reasons': {k[4:]: n for k, n in c.items() if k.startswith('end_')}}
@@ -564,6 +613,7 @@ def format_feedback(report, limit=8):
                    'per-army command conflicts cannot be established for unidentified records.')
     top = sorted(report['event_bytes'].items(), key=lambda item: -item[1])[:4]
     out.append('\nLargest log contributors: ' + ', '.join(f'{kind} {size / 1e6:.2f} MB' for kind, size in top))
+    out.extend(format_cost(report.get('cost')))
     out.append('Inspect with --around MM:SS --event KIND, --details, --score or --raw; --json includes every finding.')
     out.append('Pattern findings are not a verdict on AI quality.')
     return '\n'.join(out)

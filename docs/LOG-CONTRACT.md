@@ -46,6 +46,13 @@ leave every archive unreadable for no measured gain.
     overwritten kind each fail. A hook row that lacks one field passes.
 - A log checked offline needs a build with the match's scenario config (without `wormTest`, the `wtest` rows are unknown kinds).
 
+## Cost row (rules/cost.py; measurement only, nothing reads it but `mod log`)
+
+`cost` {k, a}: one row per 60 game s for the whole match (not per faction: no `f`). `a` = [{s section, us total microseconds
+since the last row, n calls}] for every section called since then (the sections are listed in rules/cost.py and
+docs/TESTBED.md "Measuring"); `k` = how many. `mod log` sums them (`logfeedback.cost_summary`). Not written under
+`"switches": {"COST_LOG": false}`.
+
 ## Diplomacy rows (rules/dipobs.py; observer only, nothing reads them)
 
 One row per transition (and per `breakTreaty` attempt), from the engine's own transaction methods, so the vanilla AI, our rules and a player are all seen. The declarations are made by `_log_ev` as for every rule row (no `logschema.py` change: all rows exact, every field present, null when its fact could not be read). Order of rows at one game second is the order of the calls: a ForcePeace send logs its `dans` (the receiver's auto-confirm) before its `dsend`.

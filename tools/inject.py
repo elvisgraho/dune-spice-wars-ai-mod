@@ -276,6 +276,9 @@ def build_log(cx):
     if LOG_OFF:
         fb.op('Ret', ret=v)
         return fb.build()
+    from rules import cost  # real time per section (row `cost`, rules/cost.py): this is the `log` slot, the whole row
+    timed = cost.enabled()
+    t0 = cost.now(fb, cx) if timed else None
     guard = fb.try_()
     fb.op('GetGlobal', dst=lg, **{'global': g})
     fb.op('Field', dst=fl, obj=lg, field=cx.field(log_t, 'fileLog'))
@@ -301,6 +304,9 @@ def build_log(cx):
     fb.op('Call1', dst=v, fun=cx.fn('sys.io.FileOutput.flush').findex.value, arg0=fl)
     fb.label('end')
     fb.end_try(guard)
+    if timed:
+        from aware import B
+        cost.lap(fb, B(fb), cx, 'log', t0)
     fb.op('Ret', ret=v)
     return fb.build()
 
@@ -541,8 +547,11 @@ def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=F
     code = cx.code
     fun = target.type.resolve(code).definition
     args = [a.value for a in fun.args]
+    from rules import cost  # real time per section (row `cost`, rules/cost.py): the observer's own time, not vanilla's
+    timed = cost.enabled()
     fb = FB(cx, args, fun.ret.value, fun_type=target.type.value)
     res = fb.reg(fun.ret.value)
+    ta = cost.now(fb, cx) if timed else None
     d = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=d)
     fb.op('DynSet', obj=d, field=cx.s('e'), src=fb.string(event))
@@ -565,7 +574,11 @@ def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=F
         kw['args'] = list(range(len(args)))
     else:
         kw.update({f'arg{i}': i for i in range(len(args))})
+    if timed:
+        tb = cost.now(fb, cx)
     fb.op(call, **kw)  # the original call: never inside a trap, so game behaviour is unchanged
+    if timed:
+        tc = cost.now(fb, cx)
     guard = fb.try_()
     if after:
         after(fb, d, ctx)
@@ -577,6 +590,14 @@ def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=F
     if emit is not None:
         fb.label('log_done')
     fb.end_try(guard)
+    if timed:  # before the vanilla call + after it
+        from aware import B
+        td = cost.now(fb, cx)
+        pre, post = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('Sub', dst=pre, a=tb, b=ta)
+        fb.op('Sub', dst=post, a=td, b=tc)
+        fb.op('Add', dst=pre, a=pre, b=post)
+        cost.acc(fb, B(fb), cx, cost.unique(cx, 'obs.' + event + (f'.{src}' if src else '')), pre)
     fb.op('Ret', ret=res)
     return fb.build()
 
@@ -1105,5 +1126,7 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
     report.update(rep)
     report.update(aware.install(cx, helpers, new_ids, hunt))
     report.update(trace_leaves(cx, helpers, new_ids))
+    from rules import cost  # after every measured function: the `cost` row lists their slots (rules/cost.py)
+    report.update(cost.finish(cx, helpers, new_ids))
     report['log_schema'] = logschema.snapshot()  # docs/LOG-CONTRACT.md: kept with the patched boot's record
     return report

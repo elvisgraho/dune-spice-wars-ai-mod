@@ -171,7 +171,9 @@ def build_aware(cx, helpers):
     fb.op('JTrue', cond=b.field(a, 'isMilitia'), offset='armies')
     fb.op('JTrue', cond=b.call('ent.Entity.isTransported', a), offset='armies')
     owner = b.call('ent.Entity.get_owner', a)
-    pw = b.call('$HPowerScore.singlePowerScore', b.call('$HCombatStats.unitCombatStats', a))
+    # the power (unitCombatStats over the army's units) is the scan's costliest call: read only where it is used, for an own
+    # army and for a listed one (it was read for every army, peace partners' and far hostile ones too, then dropped)
+    pw = fb.reg(cx.t('f64'))
     # neutral raiders (owner null, Army.raid: rebels, renegades, Fremen raids, ...): listed near us with their raid
     # kind (rk) and whether the raid targets us (rt); only those add to en
     fb.op('Bool', dst=rdr, value=False)
@@ -185,6 +187,7 @@ def build_aware(cx, helpers):
     fb.op('JAlways', offset='hostile')
     fb.label('owned')
     fb.op('JNotEq', a=owner, b=fac, offset='foreign')
+    fb.op('Mov', dst=pw, src=b.call('$HPowerScore.singlePowerScore', b.call('$HCombatStats.unitCombatStats', a)))
     fb.op('Add', dst=mine, a=mine, b=pw)
     fb.op('JAlways', offset='armies')
     fb.label('foreign')
@@ -232,6 +235,7 @@ def build_aware(cx, helpers):
     fb.op('JTrue', cond=rdr, offset='armies')  # raiders only near us
     fb.op('JFalse', cond=vis, offset='armies')
     fb.label('keep')
+    fb.op('Mov', dst=pw, src=b.call('$HPowerScore.singlePowerScore', b.call('$HCombatStats.unitCombatStats', a)))
 
     e = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=e)
@@ -318,15 +322,30 @@ def install(cx, helpers, new_ids, hunt=None):
             if op.op == 'Call2' and op.df['fun'].value == target.findex.value]
     if len(refs) != 1:
         raise ValueError(f'aware: expected 1 updateBlockers call in regularUpdate, found {len(refs)}')
+    from rules import cost  # real time per section (row `cost`, rules/cost.py)
+    timed = cost.enabled()
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'), fun_type=target.type.value)
+    b = B(fb)
     v = fb.reg(cx.t('void'))
+    t = cost.now(fb, cx) if timed else None
     fb.op('Call2', dst=v, fun=target.findex.value, arg0=0, arg1=1)  # original, outside any trap
+    if timed:
+        t = cost.lap(fb, b, cx, 'vanilla.updateBlockers', t)
     guard = fb.try_()
     fb.op('Call2', dst=v, fun=aware, arg0=0, arg1=1)
     fb.end_try(guard)
+    if timed:
+        t = cost.lap(fb, b, cx, 'aware.scan', t)
     if hunt is not None:  # behave.hunt(mil, dt): own throttles and trap
         guard = fb.try_()
         fb.op('Call2', dst=v, fun=hunt, arg0=0, arg1=1)
+        fb.end_try(guard)
+        if timed:
+            t = cost.lap(fb, b, cx, 'tick', t)
+    if timed:  # the `cost` row: a stand-in call, pointed at the flush by cost.finish once every slot exists
+        guard = fb.try_()
+        fb.op('Call2', dst=v, fun=aware, arg0=0, arg1=1)
+        cost.site(cx, fb)
         fb.end_try(guard)
     fb.op('Ret', ret=v)
     w = fb.build()
