@@ -684,8 +684,10 @@ alert); `cost` / `dur` give the speed and a forecast for the `rsteer` `eta` chec
 is no `cancel` row: the AI never cancels (the queue is only drained), a human cancel / blackout is outside the question. First useful
 use of a requested effect is not logged here: join the `done` row of the effect's development with the first later Annex capture
 (route) or main-base damage (campaign) row of the same faction. Row `bstart` (rules/econ.py `build_build_start`, observer): a construction really began
-(`Upgrades.doAddUpgrade`; `bres` logs only refusals): `f`, `s` structure, `k` building id, `d` district slot. No completion row
-(`onFinishConstruction` is virtual).
+(`Upgrades.doAddUpgrade`; `bres` logs only refusals): `f`, `s` structure, `k` building id, `d` district slot. Row `bdone` (rules/econ.py `build_build_done`): the building became active (`BaseBuilding.onFinishConstruction`, called only when
+a building leaves status 3 / -1 into working): `f`, `s`, `k`; a `bstart` with no `bdone` on the same (s, k) is still building or finished
+into a status that is not working. `rdev` act `cut` (rules/research.py): a rival's patent cancelled the faction's research (`hit` 1,
+`prog` the progress lost x100) or removed it from the queue (`hit` 2); `by` the patenting faction. tools/econjoin.py joins all of them.
 Live check line (`_live_misc_rows`): `research steering:` rsteer count by `why` and `pick`; the same function prints `cease fire:` (`cfire` by choice / why) and `toxic vapors:` (`opcast` op MToxicVapors per faction).
 
 ## Benchmark (normal-resource and late-game, several seeds, rotated seating, baseline vs experimental)

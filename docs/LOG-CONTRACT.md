@@ -182,3 +182,7 @@ One decision chain per faction and tax; `f` is the faction, `to` the partner. Sp
 | `tsettle` | a pending offer (human partner) ended | r settled / refused, d Spice gained |
 | `tpay` | the contract's pay history grew | ok 1 paid, n entries, sent offers this tax |
 | `tin` | a mod faction refused an incoming offer through the engine | from, act refuse, why tax / reserve, gb / ga gap before / after, rem, ps Spice we would pay, pi Influence |
+
+## Research and construction rows (rules/research.py, rules/econ.py; observer only; read by tools/econjoin.py)
+
+`rdev` `start` / `done` (f, dev, q, pk, req, cost / dur% or st%) and `cut` (f, dev, by, hit 1 researching / 2 queued, prog% progress lost, q, pk, req). `bstart` (f, s, k, d) and `bdone` (f, s, k): `bdone` is the activation of a building (`onFinishConstruction`, one wrapper covers `BaseBuilding` / `Building` / `Refinery`). Both are decided by the engine; no row re-runs a decision. `econ`, `snap`, `vheg`, `gfx`, `cnr` are read as they are. Volume: one row per research / construction event (tens per match).

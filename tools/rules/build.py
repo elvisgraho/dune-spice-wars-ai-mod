@@ -1013,6 +1013,27 @@ def _write_names(names):
         tmp.unlink(missing_ok=True)
 
 
+def redirect_all(cx, tid, w, new_ids, label):
+    """Point every way the engine reaches function `tid` at wrapper `w` (an observer that calls `tid` itself): each direct
+    call or closure-creation site (a `super.f()` call is one) and each class proto entry that holds it (a virtual call
+    goes through the proto of the declaring class; an override has its own entry and is not touched). Returns the number
+    of references changed; none is an error (the wrapper would never run)."""
+    from inject import _sites   # local: inject imports the rules
+    n = 0
+    for refs in _sites(cx.code, tid, new_ids).values():
+        for ref in refs:
+            ref.value = w
+            n += 1
+    for t in cx.code.types:
+        for p in getattr(t.definition, 'protos', None) or ():
+            if p.findex.value == tid:
+                p.findex.value = w
+                n += 1
+    if not n:
+        raise ValueError(f'{label}: no direct call site or proto entry of function {tid}')
+    return n
+
+
 def _nan_f(fb, b, cx):
     r = fb.reg(cx.t('f64'))
     z = b.const('f64', 0)

@@ -2170,6 +2170,34 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(len(called), 1)
         self.assertEqual([(r['e'], r['f'], r['k']) for r in p.logs], [('bstart', 'Fremen', 'Refinery')])
 
+    def test_building_done_row(self):
+        fac, st = Obj(kind='Fremen'), Obj(kind='Village')
+        names = {'ent.BaseBuilding.get_owner': lambda bd: fac}
+        p, called = self._obs_fixture('build_build_done', names, None)
+        bd = Obj(structure=st, kind='Refinery')
+        p.regs.update({0: bd})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(called, [(bd,)])
+        self.assertEqual([(r['e'], r['f'], r['k']) for r in p.logs], [('bdone', 'Fremen', 'Refinery')])
+
+    def test_research_cut_rows(self):
+        # rules/research.py `build_research_cut`: the state is read before the engine's own handler, one row for a hit
+        fac, rival = Obj(kind='Harkonnen'), Obj(kind='Atreides')
+        for cur, queued, hit in ((Obj(kind='GroundCommand'), False, 1), (Obj(kind='Other'), True, 2),
+                                 (Obj(kind='Other'), False, 0), (None, False, 0)):
+            dvl = Obj(owner=fac, researchQueue=Obj(array=[1]))
+            names = {'logic.faction.Developments.getDevReplacement': lambda d, k: k,
+                     'logic.faction.Developments.getResearched': lambda d, cur=cur: cur,
+                     'logic.faction.Development.get_progress': lambda c: 0.4,
+                     'logic.faction.Developments.isQueued': lambda d, k, queued=queued: queued}
+            p, called = self._obs_fixture('build_research_cut', names, None)
+            p.maps[p.map_ids['rrpk']], p.maps[p.map_ids['rrsv']] = {fac: 'SupportStructures'}, {fac: 1.0}
+            p.regs.update({0: dvl, 1: 'GroundCommand', 2: rival})
+            self.reaches(p, 0, {'ret'})
+            self.assertEqual(called, [(dvl, 'GroundCommand', rival)])
+            self.assertEqual([(r['act'], r['f'], r['by'], r['hit']) for r in p.logs],
+                             [('cut', 'Harkonnen', 'Atreides', hit)] if hit else [])
+
     # autonomous Annex focus (rules/annex/focus.py `build_annex_focus`): record plumbing only, no pick is judged
     def _afocus(self, p=None, fac=None, race=True, cands=None, scores=None, now=100.0, verdict=None, launch=None, tax=None):
         """tax: the faction's next payable tax game time (map `vhtx`). launch: (candidate index, launch time) in map `alaunch`. verdict: {slot 1-3: (status, village uid, landing time)}, the victory pass's maps `vhsK` / `vhuK` / `vhcK`."""
