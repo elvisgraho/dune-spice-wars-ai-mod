@@ -266,8 +266,10 @@ Where death or survival cannot be established, report unknowns.
 ## Open: commands and ownership
 
 - [ ] Memory: two batch-11 matches grew working set 2.1 -> 5.8 / 6.0 GB (private 3.7 -> 7.3 / 7.6 GB) over 118 / 107
-  game min, +1860 / +2180 MB per game hour, still rising at the end. Next: a baseline with all four factions in
-  `VANILLA_FACTIONS` (our tick chain off, hooks and data pack on) to split game growth from ours. Memory per match: match.ps1 samples D4X.exe WorkingSet64 / PrivateMemorySize64 about once
+  game min, +1860 / +2180 MB per game hour, still rising at the end; govlead `031317` +2003. Baseline `vanilla4`
+  (`033510`, all four factions vanilla, 116 game min, clean): +2456 MB per game hour (ws 2.1 -> 6.9 GB), so our AI's
+  decisions are not the source. Left: the always-on observers and log rows (231k `AIMOD` rows even there), the data
+  pack, or the game itself at speed 8. Next: the same match with the AIMOD log off, then an unmodded game. Memory per match: match.ps1 samples D4X.exe WorkingSet64 / PrivateMemorySize64 about once
   a real minute into `game.memory.json`; `mod log` copies it into the archive meta (`memory`) and prints `memory: ws
   start/peak/last ..., growth MB per game hour`. Why: `013103` grew ~3.0 -> 5.4 GB between 5 and 20 real minutes.
   Compare the line across builds: growth that rises on a build adding log hooks points at a leak.
