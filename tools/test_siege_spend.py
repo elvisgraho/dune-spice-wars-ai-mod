@@ -76,13 +76,14 @@ class SiegeData(unittest.TestCase):
                 for _, chain in cands:
                     self.assertGreater(sum(cp(rows[i]) for i, _ in chain), 0)
 
-    def test_a_besieged_base_keeps_its_fighting_buildings_and_drops_the_economic_ones(self):
-        from rules.econ import siege_keep
-        keep = set(siege_keep())
-        for k in ('Main_Command', 'RecruitmentOffice', 'Airfield', 'MissileBattery', 'PlascreteFactory'):
-            self.assertIn(k, keep)
-        for k in ('DewCollector', 'Refinery', 'ResearchHub', 'Marketplace'):
-            self.assertNotIn(k, keep)
+    def test_the_siege_building_set_names_real_buildings(self):
+        """Breakage only: the set the besieged econ score keeps is read from the data (which buildings are worth it under
+        siege is judged live, README "What offline tests may check")."""
+        from rules.econ import game_rows, siege_keep
+        ids = {r['id'] for r in game_rows('building', False)}
+        keep = siege_keep()
+        self.assertTrue(keep)
+        self.assertEqual([k for k in keep if k not in ids], [])
 
 
 if __name__ == '__main__':
