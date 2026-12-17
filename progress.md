@@ -72,22 +72,23 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   at g2680). Skips in the goes: `refill` 228, `busy` bo 4 (Resupply) 89, bo 1 51 (Fremen go 2). Footholds:
   Harkonnen `footann` g1085 (a step; still `gfar`), Smugglers `footann` g2000 (190306: g3140) after `gofoot`. No
   `spare`, `wchase` or `kstrike` rows (no wave).
-  Ring: go 2's rendezvous stayed at 250 (no own ground on the bearing); 8 Smugglers armies waited g2145-2190 with ring
-  535k over the floor 171k but under the mass bar (0.65 sqrt(life) M = 752k; M counts `refill` / Resupply armies); the
-  plateau / decide clock (150 s from the latest dispatch, Harkonnen's first `approach` g2195) outlasted their supply
-  (~0.5 % a g, `skip refill` at 41-43 %, vanilla Resupply home: ring 42k g2195). Go 3: floor met g2595, `krdv` g2660,
-  Fremen at 245 out fought by Atreides (130 `fightb`), ring 182k then 52k. Built (f033980, unrun): a ring at the floor
-  commits at once when a ready army off our land is within `BC_KS_DRAIN` 0.05 of the starving floor (`why drain`;
-  `_arrive_gate` `reserve`) or the released pack stands on the ring with nothing arriving (`why pack`); `gather` `dr`.
-  Check: `dr` > 0 then `krdv` / `kstrike` `why drain` / `pack` before `skip refill`, base hp falls.
-  Built (66fd0ba, unrun): the gather clocks count from the latest first dispatch among members with power on the ring
-  (`ksp`; Harkonnen's first `approach` g2195, 750 out with 0 present, set `kabort` to g2345; narrows 4300bd4's any-member
-  dispatch for members still marching in); before the strike M counts a claimed army only through the dispatch's refill
-  gate (`m_own0`; Fremen at su 26-38 % had M 1.157M vs ring 535k). Rendezvous kept at 250 where no own ground: Atreides
-  fights at 190-340 out and idles at 100-250, a farther point costs 0.35 x (d - 100) supply and the gate would pull the
-  armies; the bounded wait is the remedy. Check: `krdv` / `kstrike` `s` with no restart on a late member's dispatch, M
-  near ring + arrivals before the strike. Reopen: `kabort` before a far member arrives; `drain` with the ring just over
-  `need` and many armies coming; more `phase` 2 -> 3 from the lower M.
+  Waiting on enemy land: go 2's 8 Smugglers armies stood at the 250 rendezvous g2145-2190 (ring 535k over the floor 171k,
+  under the mass bar 752k), bled ~0.5 % supply a g and went home on Resupply (ring 42k g2195); go 3's Fremen were fought
+  at 245 out by Atreides (fights 190-340 out, idle 100-250). Built (66fd0ba `m_own0`, unrun): before the strike M counts a
+  claimed army only through the dispatch's refill gate (Fremen at su 26-38 % had M 1.157M vs ring 535k).
+  Go as one stack (user 2026-12-17: waiting on enemy land is inefficient; players move one big stack and plow through,
+  Annexing or pushing the base). Built (c75ce4e, unrun): a member forms its stack on its own ground and leaves as one at the
+  planned arrival `kdue` less its own walk, marching to the ring point; members sync by departure time (`bcget` walk,
+  `bcgdu` planned arrival = go time + longest walk, fixed once set; `approach` `walk` / `left` / `wait`; `onring` `p` /
+  `since`); `kstrike why arrive` when due with the floor held and nothing arriving; `kabort` / plateau / timeout and the
+  phase cap count from `kdue` (a march is never a wait); `gfar` members advance by the foothold Annex (`gofoot`,
+  `footann`) and join late. Deleted: the rendezvous and its own-ground search (c2c2752, 89af93c), `krdv`, the coalition
+  Supply Drop's wait for it, `drain` / `pack` and `_arrive_gate` `reserve` (f033980), `ksp` (66fd0ba), the dispatch
+  clocks and cap shift (4300bd4). Guesses: walk speed `CONTEST_SPD` 6 u/s (engine writer not traced), `BC_KS_DECIDE_T`
+  60, `BC_KS_GATHER_MAX` 120. Check: first `approach` from the longest `walk`, `wait` = longest - own, members' `onring`
+  `since` within a few s and near `walk`, `kstrike why arrive` after the first `onring`, no `skip refill` / Resupply on
+  go armies before the strike, base hp falls per strike. Reopen: stacks idle at the door (speed too low) or late (too
+  high); `kabort` right after `kdue`; a late `gfar` member joining as single armies.
   Hegemony jumps (`hadd`): +1800 Za-iel (neutral special, Atreides Annex g2324), +1800 Qafwan (Fremen's special, taken
   g2996 while Fremen retreated), `ImperialTaxPaid` +1000 g1500 / 2250 / 3001, quest +300; Crafts ~1k total; Landsraad 0.
   Fremen's Ulval Liberate (g1713) cost Atreides 1800, the one denial. 0 raids on Atreides villages (249 `refuse`: ready
@@ -162,14 +163,8 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   while `eta` > `BC_REL_ETA` 270. Check: `kitwait` `eta` falling ~1 s/s, `kittimeout` ~120 s when `eta + el` > 600.
   No second wave: `nogo` low / busy were armies still marching / on vanilla Resupply (real refill); Smugglers' `take` at
   Run-riyah pulled its armies off an Annex siege toward the ring. The re-armed go (`kspent` g2580) released at g2890 (el
-  310) and the phase cap (`BC_GO_MAX + shift` 450 from the go time) regrouped it at g3030 mid ring leg. Built (4300bd4,
-  unrun): the cap counts from the latest member dispatch (`bcapt`) and the release (`bcsrd`), like go.py's strike
-  clocks. Check: no `phase` 2 -> 3 between `krdv` and `kstrike`; a late `krdv` on a re-armed go strikes.
-  Rendezvous drain: armies at 230-300 out lost ~0.6 % of max supply a second and were `refill`-pulled ~50 s after
-  arrival; in go 2 ~14 Smugglers armies bled, several died walking home before the 310 s release. Built (89af93c,
-  unrun; extends c2c2752): the rendezvous samples the bearing from 250 to `BC_KS_RDV_MAX` 450 and takes the first own
-  no-drain zone, else 250. Check: `rdv` point past 250 where land exists, supply flat while waiting, no `skip refill`
-  before `krdv`. Not built: a Supply Drop on the rendezvous (90 s against a wait up to 300 s).
+  310) and the phase cap (`BC_GO_MAX + shift` 450 from the go time) regrouped it at g3030 mid ring leg; armies at the
+  230-300 rendezvous lost ~0.6 % of max supply a second. Replaced by the one-stack go (c75ce4e, Killplan 194621).
   No press: the campaign held every gate-admitted army through phases 1-2 (`bkpress` `ar` 60-105, `ay` 0; `raid refuse
   ready` `n` 0 of `nr` 3-14; 1 press post). Built (9bf8d0d + ebd6142, unrun; relaxes b5bc2df's gate-refused-only): in
   phase 1 / 3 with no strike committed the muster claims only the member's share of `BC_SPARE_K` 1.5 x the go bar; the
@@ -216,13 +211,8 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `skip refill` 300 s). Ring geometry checked: guns range 80, ring 100, no army crossed them. Check: no `kitwait` at `hp%`
   under 60; `kittimeout` never followed by `kitwait` in one muster; fewer full-supply `skip refill`.
   Ring trickle (re-arm g4035-4335): armies from 450-1000 out reached the 100 ring 1-3 at a time; Fremen's 3 stood
-  alone, vanilla's fight micro sent them at the defenders (dead / fled at hp 4) while 20 Smugglers / Harkonnen armies
-  were `skip refill` / `busy` / `worm`. Built (c2c2752 + 241fd5d, unrun): the pack gathers at a rendezvous 250 out on the
-  ring's bearing (`BC_KS_RDV`, map `bcsrd`); the commit there is a release (`bcamp krdv`: ring point, plateau and clocks
-  restart) and the strike commits at the ring; the coalition Supply Drop waits for the release (Defense Breaches already
-  keys on the post-commit wave stamp). Check: one `krdv` before each `kstrike`, `rdv` on `gather` / `nogo`, no army
-  inside 150 of the base before `krdv`, `kstrike` `ring` / `nm` far above 17-71k / 1-3 armies, the `sdrop` cast after
-  `krdv`, the Breaches cast within seconds of `kstrike`, Atreides armies not engaging at 250.
+  alone, vanilla's fight micro sent them at the defenders (dead / fled at hp 4). Replaced by the one-stack go (c75ce4e:
+  stacks leave together by walk time); check `kstrike` `ring` / `nm` far above 17-71k / 1-3 armies.
   Second kit: the preparer role fell to the first in order (Harkonnen at 200-270 Intel) while Fremen (462) bought
   100-Intel ops (Gear Sabotage, Supply Drop, Sand Cloak) as a non-preparer. Built (30c9fd9, unrun; overturns 11184dc's
   first-in-order): the preparer is the Landsraad 2 member with the most Intel (`bcin`), and while Defense Breaches is on
