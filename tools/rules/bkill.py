@@ -438,7 +438,7 @@ def build_bkill_tick(cx, helpers):
     # keeps it) is a hegemony threat by definition: route `heg` even while its heg days are unknown (no finish, no rate yet), else
     # its nearest finish reads choam d 99 and the response is deny (killplan 0a798807 g1560-1700: Atreides 22.4k, 1.9k ahead,
     # `rl choam`). Not while another route's real finish is within ETA_Q days: that one is a threat of its own.
-    # Days: the finish estimate, else (H_WIN - h) / max(production, observed rate), else ETA_MAX.
+    # Days: the finish estimate (`bkdh`), else ETA_MAX (no rate fallback: caf21e9).
     fb.op('JNull', reg=cur, offset='hv_d')
     fb.op('JFalse', cond=eh, offset='hv_d')
     hc = fb.reg(cx.t('f64'))
@@ -502,7 +502,9 @@ def build_bkill_propose(cx, helpers):
     lvl = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=lvl, src=lvv)
     cur = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)),
+    # the faction's own decision's target (victory.py `vtgt`, level >= 1): the consensus leader except while a close kill on the
+    # previous target outranks the switch (victory.py VP_CLOSE), when the war and the truces stay with that target
+    fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac)),
                                      'ent.Faction'))
     # disrupt / intervene: not at war with the leader yet
     fb.op('JSLt', a=lvl, b=b.const('i32', 1), offset='end')

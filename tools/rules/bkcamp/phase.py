@@ -33,6 +33,9 @@ BC_KS_TRADE = 0.6    # ... and is bad when more than this many are gone per 1% o
 BC_KS_BAD_T = 60     # s the trade reads bad before the go ends
 BC_KS_STALL = 60     # s: a strike whose base life has not dropped by BC_KS_DROP for this long is spent (the go re-arms in place)
 BC_KS_DROP = 0.001   # a life ratio drop that counts as damage (40 of 40000 hp)
+BC_ANV_NL = 2        # anvil (Plan B): the strike window is open (Da under half its median for BC_WIN_T s: member.py) AND the leader keeps at
+                     # most this many armies within its home radius. The window alone is not enough: killplan 132825 g1075 read Da 343k
+                     # against a median 815k while `Larm` stayed 9 (a D reading dip, not an army away). A guess, no archive had a real absence
 
 
 def _kit_held(fb, b, cx, fac, mid, yes):
@@ -284,6 +287,46 @@ def _emit_phase(c):
     fb.label('ko_d')
     # the defender power the P / M bars compare with: Da = D - Dg as the ring bar reads it
     dda = _emit_da(fb, b, cx, dd, dg, _uid('pda'))
+    # the campaign's reach map (docs/AI-POLICY.md "Campaign reach"): the reachable power's share of the entry bar, posted every
+    # pass; REACH_S = since when it has read under 1 while the campaign sat in attrition (victory.py judges a kill on it)
+    fb.op('JSLte', a=dd, b=zero, offset='rr_d')
+    rrq = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=rrq, a=dda, b=kpot)
+    fb.op('JSLte', a=rrq, b=zero, offset='rr_d')
+    fb.op('SDiv', dst=rrq, a=pm, b=rrq)
+    # a gap in the posts (level 1 runs no pass, or the plan lapsed) ends the old shortfall: the clock restarts with the campaign
+    rgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH_T), fb.dyn(fac))
+    fb.op('JNull', reg=rgv, offset='rr_gp')
+    rgq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rgq, src=rgv)
+    fb.op('Sub', dst=rgq, a=t, b=rgq)
+    fb.op('JSLte', a=rgq, b=b.const('f64', bks.REACH_FRESH), offset='rr_gk')
+    fb.label('rr_gp')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.REACH_S), fb.dyn(fac))
+    fb.label('rr_gk')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.REACH), fb.dyn(fac), fb.dyn(rrq))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.REACH_T), fb.dyn(fac), fb.dyn(t))
+    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='rr_clr')
+    fb.op('JSGte', a=rrq, b=_ratio(fb, b, 1), offset='rr_clr')
+    rrs = _global_map(fb, b, cx, bks.REACH_S)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', rrs, fb.dyn(fac)), offset='rr_d')
+    b.call('haxe.ds.ObjectMap.set', rrs, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset='rr_d')
+    fb.label('rr_clr')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.REACH_S), fb.dyn(fac))
+    fb.label('rr_d')
+    # the anvil (Plan B, docs/AI-POLICY.md "Anvil"): this member's strike window is open and the leader's home army is gone:
+    # the go does not wait for the kit nor for the change's hold (the window is shorter than either)
+    anv = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=anv, value=False)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WIN_OPEN), fb.dyn(fac)), offset='an_d')
+    anv_nl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WIN_NL), fb.dyn(fac))
+    fb.op('JNull', reg=anv_nl, offset='an_d')
+    anq = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=anq, src=anv_nl)
+    fb.op('JSGt', a=anq, b=b.const('i32', BC_ANV_NL), offset='an_d')
+    fb.op('Bool', dst=anv, value=True)
+    fb.label('an_d')
 
     def kit_gate(tag):
         """Kit strike: a go starts only with Defense Breaches held by a member (or urgent, or BC_KS_KIT_WAIT s of muster);
@@ -298,6 +341,7 @@ def _emit_phase(c):
                                               ('resregen', kwr), ('M', mm_), ('D', dd)])
         fb.op('JAlways', offset='p_none')
         fb.label(f'kg_nw{tag}')
+        fb.op('JTrue', cond=anv, offset=ok_)
         fb.op('JTrue', cond=kit, offset=ok_)
         fb.op('JTrue', cond=urg, offset=ok_)
         fb.op('JSGte', a=el, b=b.const('f64', BC_KS_KIT_WAIT), offset=to_)
@@ -343,7 +387,10 @@ def _emit_phase(c):
     fb.op('JSLt', a=mm_, b=thr, offset='p1b')
     kit_gate('1')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
-    fb.op('JAlways', offset='p_cond')
+    fb.op('JFalse', cond=anv, offset='p_cond')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'anvil'), ('tgt', be), ('Da', dda),
+                                          ('M', mm_), ('Pm', pm), ('nl', fb.dyn(anq)), ('kit', kit)])
+    fb.op('JAlways', offset='p_set')  # no change hold: the window is shorter than it
     fb.label('p1b')
     # a muster that doesn't reach go within BC_MUSTER_MAX: go at an even fight, else the exit test below
     fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p1c')

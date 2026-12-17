@@ -132,6 +132,7 @@ def _emit_member(c):
     (b, be, ctrl, cx, dd, dg, fac, fb, helpers, ld, mm_, mn, ph, pm, pp, st, t, zero,) = _take(c, 'b be ctrl cx dd dg fac fb helpers ld mm_ mn ph pm pp st t zero')
     fb.label('act')
     da, nlead, n80, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WIN_NL), fb.dyn(fac), fb.dyn(nlead))  # the anvil's confirmation (phase.py reads it next pass)
     _throttle(fb, b, cx, 'bcst', fac, 60, 'act2')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'state'), ('tgt', be), ('ph', fb.dyn(ph)),
                                           ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm),

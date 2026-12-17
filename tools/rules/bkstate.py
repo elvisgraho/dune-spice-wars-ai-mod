@@ -262,6 +262,16 @@ def member_of(fb, b, cx, ao, ld, be, no):
     same_base(fb, b, cx, fb.dyn(ao), be, no)
 
 
+# ---- the campaign's reach map and the anvil (docs/AI-POLICY.md "Campaign reach", "Anvil"). Posted by bkcamp/phase.py every pass of a
+# member at level 2; read by victory.py (reach) and phase.py (anvil). Per faction, so a member reads only its own post.
+REACH = 'bcrr'         # faction -> Pm / (entry bar x Da): the share of the muster's entry bar the reachable power meets (>= 1: met)
+REACH_T = 'bcrrt'      # faction -> when REACH was posted (a post older than REACH_FRESH s is no reading)
+REACH_S = 'bcrrs'      # faction -> since when REACH has read under 1 with the campaign in attrition (removed when met or past phase 0)
+REACH_FRESH = 60       # s: a reach post counts this long (the campaign pass runs every BC_T)
+WIN_NL = 'bcwnl'       # faction -> the leader's armies within its home radius at the last pass (bkcamp/member.py posts it with the window)
+REACH_REJ = 'vrjt'     # faction -> when victory.py rejected its kill on the reach (held VP_REACH_HOLD s whatever the campaign posts)
+
+
 # ---- trade state (rules/trade.py): every map is faction -> value unless noted
 T_NEED = 'tneed'    # the published Spice need, a dyn object {amt, dl, cq, own, t}: amount (conservative gap), deadline (game s), consequence
                     # ('tax'), owner ('trade'), publish time; dead once older than TR_TTL
