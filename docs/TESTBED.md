@@ -728,6 +728,20 @@ A check does each unique piece once:
 
 ## Measuring
 
+**Real-time cost of our code (`cost`, rules/cost.py).** The slideshow question: which of our sections costs real time. Each
+measured entry point reads the app clock (`$Const.get_appTime`, the clock of every row's `t`) around its work and adds the
+difference and a call count to two f64 globals of its own (no string, map or box per call); every 60 game s the tick wrapper
+logs the slots called since the last row as `cost` `{k, a: [{s section, us total microseconds, n calls}]}` and zeroes them.
+Sections: `vanilla.updateBlockers` (the vanilla call our tick wrapper rides on), `aware.scan`, `tick` (the whole chain),
+one slot per chain rule (`hunt.build_hunt`, ... : one clock read between two rules), `obs.<event>` (an ai-log observer without
+its vanilla call), `log` (the whole `aimod_log` row, Std.string + write + flush; inclusive of the rows' writers), `redir.<fn>`
+(a rule wrapper vanilla calls through `_redirect`). Sections nest, so shares do not add up; `tick`, `vanilla.updateBlockers`,
+`aware.scan` and the `obs.*` slots are disjoint. `mod log` prints the top sections by total ms with their share of real time
+over the match and over its last third (`logfeedback.cost_summary`; `--json` key `cost`). Read it on a match that shows the
+slowdown: `tick` + `obs.*` + `aware.scan` over the real time is what our code costs; the rest of the slowdown is vanilla or
+the engine. `"switches": {"COST_LOG": false}` emits none of it (build unchanged). Cost of the measurement itself: two clock
+reads per slot lap plus two f64 adds, about one clock read per rule per tick.
+
 Before comparing runs, choose the outcome, time horizon and cost to monitor. Record health, missing
 coverage and any configuration mismatch. Keep session boundaries and deduplicate repeated terminal
 events. Trace individual failures on a fixed setup and assess improvements across matched seeds.

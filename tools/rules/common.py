@@ -291,6 +291,8 @@ def _redirect(cx, target, callers, wrapper, new_ids=None, arg=None, path=()):
     """Point the one `target` call in each of `callers` at `wrapper`. `arg` (+ `path`) names the faction of a wrapper
     that carries a decision: a vanilla faction (rules/vgate.py) then reaches `target` itself."""
     tid = cx.fn(target).findex.value
+    from rules import cost  # lazy: rules.cost imports the log helpers of this module
+    wrapper = cost.proxy(cx, wrapper, 'redir.' + '.'.join(target.replace('$', '').split('.')[-2:]), new_ids)  # rules/cost.py: its real time
     if arg is not None:
         from rules.vgate import gated  # local: rules.vgate imports this module
         wrapper = gated(cx, tid, wrapper, new_ids, arg, path)
@@ -883,10 +885,16 @@ def _crosses(fb, b, cx, ax, ay, sx, sy, px, py, r, yes):
 
 def build_chain(cx, fns):
     """One (AIMilitary, dt) -> void function calling each of fns in order (each has its own throttle and trap)."""
+    from rules import cost  # lazy: rules.cost imports the log helpers of this module
+    timed = cost.enabled()
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
     void = fb.reg(cx.t('void'))
+    t = cost.now(fb, cx) if timed else None
     for f in fns:
         fb.op('Call2', dst=void, fun=f, arg0=0, arg1=1)
+        if timed:  # one clock read per rule: its slot is the time since the previous read (rules/cost.py)
+            t = cost.lap(fb, b, cx, cost.unique(cx, FB.BUILT.get(f, ('fn%d' % f,))[0]), t)
     fb.op('Ret', ret=void)
     return fb.build()
 

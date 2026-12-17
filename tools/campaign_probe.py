@@ -285,6 +285,9 @@ class Probe:
             return v is not None and (v.get('_cls', cls) if isinstance(v, dict) else cls) == cls
         if name.endswith('sqrt'):
             return math.sqrt(args[0])
+        if name.endswith('Const.get_appTime'):  # the app clock the cost laps read (rules/cost.py): a fixture clock
+            self.clock = getattr(self, 'clock', 0.0) + 0.001
+            return self.clock
         raise AssertionError(f'unsupported call {name} (function {fid}, emitted by {self.built.get(fid, (None,))[0]}) {args}')
 
     def run(self, start, stops, limit=10000, before_op=None):
@@ -334,6 +337,8 @@ class Probe:
             elif name == 'GetGlobal':
                 if d['global'] in self.maps:
                     r[d['dst']] = self.maps[d['global']]
+                elif self.code.types[self.fb.regs[d['dst']]].kind.value == 6:  # an f64 global (rules/cost.py totals): zero until set
+                    r[d['dst']] = 0.0
                 elif isinstance(self.code.types[self.fb.regs[d['dst']]].definition, HlEnum):
                     # the game's object of an argument-less constructor (boot.enum_singletons): (index,), as MakeEnum builds it
                     r[d['dst']] = (self.enum_global_index(self.fb.regs[d['dst']], d['global']),)

@@ -900,10 +900,13 @@ KILL_DAYS_DIV = 1      # test lever, not behavior: divides victory.py's VP_FULL_
                        # starts in a short match (the real estimate, ~538 days, never passes a fresh intervene there)
 LOG_OFF = False        # test lever, not behavior: `aimod_log` (inject.build_log) returns at once, so no AIMOD row is written (memory
                        # experiment `vanilla4quiet`). False: the build is unchanged. Set by a scenario's `"switches": {"LOG_OFF": true}`
+COST_LOG = True        # measurement, not behavior: our entry points add their real time to per-section totals and the tick wrapper logs
+                       # them as `cost` every 60 game s (rules/cost.py). False: no clock read, no row, the build is unchanged.
+                       # Set by a scenario's `"switches": {"COST_LOG": false}`
 _FACTION_KINDS = ('Atreides', 'Harkonnen', 'Smugglers', 'Fremen', 'Corrino', 'Ecaz', 'Vernius')
 _LIST_SWITCHES = ('VANILLA_FACTIONS',)
 _NUM_SWITCHES = ('KILL_DAYS_DIV',)
-_FLAG_SWITCHES = ('LOG_OFF',)
+_FLAG_SWITCHES = ('LOG_OFF', 'COST_LOG')
 
 
 def _switch_override():
