@@ -192,8 +192,8 @@ justify proposing an action. It cannot grant permission to move another mission'
   result and game time. Inspect `claimx`, `ownrel`, `dstop` and `dact` with the order trace.
   Check which vanilla callers are instrumented. Count interrupted missions and time lost.
 - An order vanilla cancels in Waiting is not re-issued while the cause holds. Every Patrol or Resupply
-  issuer skips a structure marked dead (`hbad`, heal-dead): rally takes no dead structure as its gather
-  point. The discovery gate refuses a trip when
+  issuer skips a destination with no free cell beside it for the army (`common._slot_test`, army's own
+  position, n = the order's armies): rally takes no such structure as its gather point; heal keys, strand, rsguard, muster and the Resupply wrappers likewise. The discovery gate refuses a trip when
   `findPositions` beside the event returns null (`disc` act `noslot`), so no order is made.
 
 ### 5a. Faction goals and field decisions

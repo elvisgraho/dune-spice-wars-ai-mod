@@ -5,6 +5,15 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.tasks import _release_owner
 
+
+def __getattr__(name):
+    """`from rules.bkcamp.shared import *` reads `__all__` here, after the whole body ran: every name (underscore
+    helpers too) is exported wherever it sits. Never write a hand-placed `__all__` list."""
+    if name == '__all__':
+        return [n for n in globals() if not n.startswith('__')]
+    raise AttributeError(name)
+
+
 BC_T = 5             # s between campaign passes per faction (under CLAIM_TTL: the muster claims hold)
 BC_MUSTER_R = 450    # coalition armies this close to the leader's base are mustered (900 held nearly the whole
                      # coalition on a mid-size map: M = P in every row, match 2026-10-24 14:20)
@@ -222,6 +231,3 @@ def _base_atb(fb, b, cx, be, atb):
     fb.op('Mov', dst=gfac, src=b.call('ent.Entity.get_owner', be))
     fb.op('Call4', dst=r, fun=gav.findex.value, arg0=gobj, arg1=b.const('i32', atb), arg2=gref, arg3=gfac)
     return r
-
-
-__all__ = [n for n in dir() if not n.startswith('__')]  # the underscore helpers too (like rules.common)

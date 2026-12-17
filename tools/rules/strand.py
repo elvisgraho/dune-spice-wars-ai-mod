@@ -21,7 +21,7 @@ from rules.commands import _move_to
 
 def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u):
     """The walk target of rsguard and leash: near (ent.Entity reg) = our structure nearest army a (ae: the same army
-    as an ent.Entity reg), nd = its distance; jump to `no` when we own none. Skips a structure marked dead (`hbad`).
+    as an ent.Entity reg), nd = its distance; jump to `no` when we own none. Skips one with no free cell beside it for the army (common._slot_test).
     Also skips one aimod_unsafe rates overwhelming and counts a contested one DETOUR farther, as the
     strand scan does (helpers['unsafe'], set by build_strand). u = unique label prefix."""
     unsafe = helpers.get('unsafe')
@@ -50,7 +50,6 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u):
     else:
         fb.op('JNull', reg=st, offset=u + 's')
         fb.op('Mov', dst=se, src=st)
-    _heal_dead(fb, b, cx, se, u + 's')  # a dead heal target (heal-dead) isn't where it walks to
     fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', ae, se))
     if unsafe is None:
         fb.op('JSGte', a=sd, b=nd, offset=u + 's')
@@ -63,6 +62,12 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u):
         fb.label(u + 'f')
         fb.op('JSGte', a=key, b=bk, offset=u + 's')
         fb.op('Mov', dst=bk, src=key)
+    # only a candidate that would win is tested: no free cell beside it for this army (common._slot_test) means its
+    # Move order is cancelled in Waiting (InvalidMoveSlots), so it isn't where the army walks to
+    sns = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=sns, value=False)
+    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), se, sns)
+    fb.op('JTrue', cond=sns, offset=u + 's')
     fb.op('Mov', dst=nd, src=sd)
     fb.op('Mov', dst=near, src=se)
     fb.op('JAlways', offset=u + 's')
@@ -134,9 +139,6 @@ def build_strand(cx, helpers, idle, unsafe):
     z = b.call('ent.Entity.get_zone', s)
     fb.op('JNull', reg=z, offset='st')
     fb.op('JNotEq', a=b.field(z, 'owner'), b=fac, offset='st')
-    sde = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=sde, src=s)
-    _heal_dead(fb, b, cx, sde, 'st')  # its Move orders keep dying in Waiting (rules/orders.build_heal_dead)
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, s))
     fb.op('Mul', dst=key, a=d, b=d)
     nf = fb.reg(cx.t('ent.Faction'))
@@ -147,6 +149,14 @@ def build_strand(cx, helpers, idle, unsafe):
     fb.op('Add', dst=key, a=key, b=detour2)
     fb.label('safe')
     fb.op('JSGte', a=key, b=bk, offset='st')
+    # a winning candidate with no free cell beside it for this army (common._slot_test) would have its order cancelled
+    # in Waiting (InvalidMoveSlots): skipped
+    sns = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=sns, value=False)
+    sde = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=sde, src=s)
+    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), sde, sns)
+    fb.op('JTrue', cond=sns, offset='st')
     fb.op('Mov', dst=bk, src=key)
     fb.op('Mov', dst=bd, src=d)
     fb.op('Mov', dst=best, src=s)

@@ -147,7 +147,7 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
 - [ ] Kit ops: Defense Sabotage on the base zone under the Breaches arrival condition. Live: `opcast`/`opfail`
   MGearSabotage why basekill; zone target unverified. Base-kill op casts and raze retreat holds read `bks.camp_base`.
 - [ ] Campaign go trace (fast match): `kring`, `gather`, `kstrike` (reason, ring, M, members), `direct`, `in80`, `bcp`,
-  `window`; pre-commit exposure, participation, damage retained; review `hdead`, `mudead`, `capyield` for conflicts.
+  `window`; pre-commit exposure, participation, damage retained; review `mudead`, `capyield` for conflicts.
 - [ ] Not built: the switching rule's "kill close" test; the anvil (Plan B: strike when the defender's army `Da` stays
   under half its median for 60 s; `window` rows are the shadow).
 - [ ] Siege order trace (`arm` rows, `uleave`): 33 real `removeUnit` leaves in `20261216-102437` remain to read.
@@ -166,10 +166,9 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
 - [ ] Order loops (unseen): rally skips armies on an Investigate order (`INVESTIGATE_T`, type 7). The Sietch Waiting
   cancel is `InvalidMoveSlots` (`findPositions` finds no free cell beside the target from the army's side, REVERSING):
   `common._slot_test` (moved from disc.py) refuses it for Discovery (`disc noslot`) and for each rally candidate point
-  (from the defenders' centroid) instead of reading `hbad`. Live (fast8): no `waiting_cancel` for Patrol to a sietch under
+  (from the defenders' centroid); heal keys, strand / rsguard / leash home, muster staging and the Resupply wrappers (`empty-resupply`, `noslot-resupply`) test each army's own position with n = the order's armies; `hbad` / `heal-dead` / `hdead` removed (Defense `dwf` stamps stay). Live (fast8): no `waiting_cancel` for Patrol to a sietch under
   `rally`; rally point moves on or `nopoint`; no rally `dstop ot 7`; no Patrol-to-Tabr ph 1 Cancel; watch rally pass
-  cost (one flood per candidate). Open: rally `dstop` on Patrol (x65) / Resupply (x37); `_slot_test` for heal / strand /
-  rsguard Resupply to sietches, then drop `hbad`.
+  cost (one flood per candidate); no Resupply / heal `waiting_cancel` to a sietch, no `hdead` rows. Open: rally `dstop` on Patrol (x65) / Resupply (x37); Regroup jams and a target with no path (Carthag) are no longer routed around.
 - [ ] Assassination at peace (unseen): assassination needs no war, but vanilla's addOrder completion closure declares war
   on arrival for every action (Move, Investigate, SendAssassin too), and order-war refused that war, so the order
   looped (745 cancels, fast8 `053641`). `build_order_war` now asks only for ArmyFight / ArmySiege; `build_order_nowar`
