@@ -1,7 +1,7 @@
 """Base-kill campaign: what more than one section uses: the emitter context (`_take` / `_give`), the refill gate,
 and the shared constants (docs/AI-POLICY.md, base-kill campaign)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _claimed
+from rules.armyclaims import _claimed, _emerg_held
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _take_army
 from rules.tasks import _release_owner
@@ -52,11 +52,27 @@ def _give(c, **kv):
     c.__dict__.update(kv)
 
 
-def _claim_member(fb, b, cx, helpers, members, army, now, refused, priority=P_RALLY, *, capture=None):
+def _claim_member(fb, b, cx, helpers, members, army, now, refused, priority=P_RALLY, *, capture=None, march=None):
     """Keep campaign membership, the shared claim and the capture's ownership (map bkstate.CAPTURE_TARGET) in sync at
     every dispatch site. The campaign owns its capture's members: it renews them, and a
     staging or assault claim reassigns them (`ownrel` why reassign). Any other army it asks for strictly: a tie keeps
-    the incumbent, so an army a vanilla order holds at P_RALLY stays there (no double command)."""
+    the incumbent, so an army a vanilla order holds at P_RALLY stays there (no double command).
+    march = (fac, be): a ring / approach renewal at the default priority asks P_RAZE for an army that is a protected marcher
+    of the faction's march on `be` (`bks.march_member`) and P_RALLY for every other; a marcher the claim refuses lost its
+    ownership (an emergency owner, the main base's defense, a higher claim): its membership ends (`bcmem` loss) before `refused`."""
+    if march is not None and capture is None and priority == P_RALLY:
+        u = _uid('cmm')
+        bks.march_member(fb, b, cx, army, u + 'y', u + 'n', be=march[1], fac=march[0])
+        fb.label(u + 'y')
+        _claim_member(fb, b, cx, helpers, members, army, now, u + 'lost', P_RAZE)
+        fb.op('JAlways', offset=u + 'ok')
+        fb.label(u + 'lost')
+        bks.march_release(fb, b, cx, helpers, army, 'loss', 'claim')
+        fb.op('JAlways', offset=refused)
+        fb.label(u + 'n')
+        _claim_member(fb, b, cx, helpers, members, army, now, refused, priority)
+        fb.label(u + 'ok')
+        return
     targets = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
     u = _uid('cm')
     if capture is None:
@@ -74,6 +90,85 @@ def _claim_member(fb, b, cx, helpers, members, army, now, refused, priority=P_RA
     b.call('haxe.ds.ObjectMap.set', members, fb.dyn(army), fb.dyn(now))
     if capture is not None:  # the objective is recorded only after acceptance
         b.call('haxe.ds.ObjectMap.set', targets, fb.dyn(army), fb.dyn(capture))
+
+
+def _march_admit(fb, b, cx, helpers, army, fac, be):
+    """Admit `army` to the march on `be` after an accepted send (or as a member already standing in the strike) and renew its
+    claim at the assault's priority at once, so the departure never leaves a pass at the rally's. An army that lost its
+    membership in this go rejoins only through the route gate (`_arrive_gate`, the ring march's own supply projection: the
+    rest of the way is the one it can still walk); a first admission passes. Falls through either way."""
+    u = _uid('mka')
+    cur = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(be))
+    fb.op('JNull', reg=cur, offset=u + 'd')
+    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.MARCH_OUT), fb.dyn(army))
+    fb.op('JNull', reg=ov, offset=u + 'ok')
+    gq, oq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gq, src=cur)
+    fb.op('SafeCast', dst=oq, src=ov)
+    fb.op('JNotEq', a=oq, b=gq, offset=u + 'ok')  # lost in an older go: a new admission
+    _arrive_gate(fb, b, cx, helpers, army, be, u + 'd', u + 'ok', route=True)  # places u + 'ok' after its test
+    bks.march_admit(fb, b, cx, helpers, army, fac, be)
+    cl = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=cl, fun=helpers['claim'], arg0=army, arg1=b.const('f64', P_RAZE))
+    fb.label(u + 'd')
+
+
+def _march_sweep(fb, b, cx, helpers, my, mlen, fac, be, ph, t):
+    """Every pass of a member, in every phase: the records of its armies that no longer hold are deleted and logged (`bcmem`),
+    each once. The campaign ends one (`release`): the base is not the one it marches on (a rebound target), no longer an active
+    main base (the base fell: completion), at peace with its owner, or the go is over (phase left 2, or a new go). Another owner
+    took the army (`loss`): an emergency hold (rotation, operation-zone exit), micro's fight retreat (a Flee Move it has not
+    reached), a dying (< LIFE_CRIT) or starving (< DR_HOLD_SUP supply) army, which is the genuine withdrawal. A worm flee or a
+    refused claim ends it at the dispatch (`_ready_gate` skip, `_claim_member`). Never a timer: the go's lifetime is the bound."""
+    u = _uid('msw')
+    st = _state(fb, b, cx)
+    mg, mbm = _global_map(fb, b, cx, bks.MARCH_GO), _global_map(fb, b, cx, bks.MARCH_BASE)
+    k = fb.reg(cx.t('i32'))
+    act, why = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
+    held, q = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
+    ow = b.call('ent.Entity.get_owner', be)
+    bs = b.cast(fb.dyn(be), 'ent.Structure')
+    a = _army_loop(fb, b, my, mlen, k, u + 'l', u + 'd')
+    gv = b.call('haxe.ds.ObjectMap.get', mg, fb.dyn(a))
+    fb.op('JNull', reg=gv, offset=u + 'l')
+    mb = b.call('haxe.ds.ObjectMap.get', mbm, fb.dyn(a))
+    fb.op('JNull', reg=mb, offset=u + 'base')
+    fb.op('JNotEq', a=mb, b=fb.dyn(be), offset=u + 'base')
+    fb.op('JNull', reg=bs, offset=u + 'tgt')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', bs), offset=u + 'tgt')
+    fb.op('JNull', reg=ow, offset=u + 'tgt')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, ow), offset=u + 'peace')
+    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset=u + 'go')
+    bks.march_member(fb, b, cx, a, u + 'own', u + 'go', be=be, fac=fac)  # the base's current go (the phase test again is harmless)
+    fb.label(u + 'own')
+    fb.op('Bool', dst=held, value=False)
+    _emerg_held(fb, b, cx, a, held, u + 'ne')
+    fb.op('Mov', dst=why, src=fb.string('emergency'))
+    fb.op('JAlways', offset=u + 'loss')
+    fb.label(u + 'ne')
+    flee_owned(fb, b, cx, a, t, u + 'nf')
+    fb.op('Mov', dst=why, src=fb.string('flee'))
+    fb.op('JAlways', offset=u + 'loss')
+    fb.label(u + 'nf')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset=u + 'dy')
+    _supply_share(fb, b, cx, a, u + 'l', q=q)
+    fb.op('JSGte', a=q, b=_ratio(fb, b, DR_HOLD_SUP), offset=u + 'l')
+    fb.op('Mov', dst=why, src=fb.string('starved'))
+    fb.op('JAlways', offset=u + 'loss')
+    fb.label(u + 'dy')
+    fb.op('Mov', dst=why, src=fb.string('dying'))
+    fb.label(u + 'loss')
+    fb.op('Mov', dst=act, src=fb.string('loss'))
+    fb.op('JAlways', offset=u + 'rel')
+    for lab, name in ((u + 'base', 'base'), (u + 'tgt', 'target'), (u + 'peace', 'peace'), (u + 'go', 'go')):
+        fb.label(lab)
+        fb.op('Mov', dst=why, src=fb.string(name))
+        fb.op('Mov', dst=act, src=fb.string('release'))
+        fb.op('JAlways', offset=u + 'rel')
+    fb.label(u + 'rel')
+    bks.march_release(fb, b, cx, helpers, a, act, why)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
 
 
 def _refill_gate(fb, b, cx, a, refill, ok, q=None):

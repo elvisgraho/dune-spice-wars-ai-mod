@@ -296,7 +296,7 @@ def _emit_go(c):
     fb.op('JTrue', cond=ok, offset='gc_ok')
     _ours_claimed(gca, 'gc_ok', 'gcl')
     fb.label('gc_ok')
-    _claim_member(fb, b, cx, helpers, bcmc, gca, t, 'gcl')
+    _claim_member(fb, b, cx, helpers, bcmc, gca, t, 'gcl', march=(fac, be))  # a marcher renews at the assault's priority, every other at the rally's
     fb.op('JAlways', offset='gcl')
     fb.label('gcd')
     gv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
@@ -414,6 +414,10 @@ def _emit_go(c):
     grdy = _new_array(fb, b, cx)
     y = _army_loop(fb, b, my, mlen, j, 'ga', 'gad')
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='ga')
+    # a protected marcher of this go stays in the set wherever it walks (the stage ring and the base's ring are not its leash:
+    # the approach's middle is neither, and its claim lapsed there; `bks.march_member`)
+    bks.march_member(fb, b, cx, y, 'ga_in', 'ga_nmb', be=be, fac=fac)
+    fb.label('ga_nmb')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', y, be), b=b.const('f64', BC_MUSTER_R), offset='ga_in')
     # ... or claimed by the campaign within BC_CLAIM_KEEP s, wherever it is (match 49: the direct raze's armies walking
     # from the strike points were neither near the base nor at staging, garr emptied and every pass ended early)
@@ -630,8 +634,21 @@ def _emit_go(c):
     z = _army_loop(fb, b, garr, b.field(garr, 'length'), zk, 'gz', 'gzd')
     # the dispatch's eligibility is the commit's (`_ready_gate`: orders, life / supply, hold, claim at the raze's priority),
     # then the campaign's own claim; one skip reason per army is logged at `gz_sk`
+    # a marcher of this go keeps going down to the withdrawal floor only (dying, starving: the wave's own gate, `dr_wd`); the
+    # refill gate is the dispatch's: it sorts who leaves, never who turns back (killplan 203635: ten of Fremen's eleven marchers
+    # logged `skip refill` on the way)
+    bks.march_member(fb, b, cx, z, 'gz_mk', 'gz_nm', be=be, fac=fac)
+    fb.label('gz_mk')
+    _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=False)
+    gzq = fb.reg(cx.t('f64'))
+    _supply_share(fb, b, cx, z, 'gz_g2', q=gzq)
+    fb.op('JSGte', a=gzq, b=_ratio(fb, b, DR_HOLD_SUP), offset='gz_g2')
+    fb.op('Mov', dst=gwhy, src=fb.string('starved'))
+    fb.op('JAlways', offset='gz_sk')
+    fb.label('gz_nm')
     _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=True, be=be)
-    _claim_member(fb, b, cx, helpers, bcmc, z, t, 'gz_cl')
+    fb.label('gz_g2')
+    _claim_member(fb, b, cx, helpers, bcmc, z, t, 'gz_cl', march=(fac, be))
     fb.op('JAlways', offset='gz_el')
     fb.label('gz_cl')
     fb.op('Mov', dst=gwhy, src=fb.string('claim'))
@@ -643,13 +660,16 @@ def _emit_go(c):
     fb.label('gz_out')
     fb.op('JTrue', cond=apok, offset='gz_apc')  # to the strike point (our land's edge) from anywhere
     zd = b.call('ent.Entity.getDistTo', z, be)
-    fb.op('JSLte', a=zd, b=b.const('f64', BC_APPROACH + 50), offset='gz')
-    fb.op('JAlways', offset='gz_old')
+    fb.op('JSGt', a=zd, b=b.const('f64', BC_APPROACH + 50), offset='gz_old')
+    _march_admit(fb, b, cx, helpers, z, fac, be)  # already standing in the strike: an explicit admission, no send
+    fb.op('JAlways', offset='gz')
     fb.label('gz_apc')
     # at the approach point already (or nearer the base than it): stays
     zpx, zpy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _dist2(fb, b, z, apx, apy, zpx, zpy)
-    fb.op('JSLte', a=zpx, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gz')
+    fb.op('JSGt', a=zpx, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gz_mvp')
+    _march_admit(fb, b, cx, helpers, z, fac, be)  # on the point: an explicit admission, no send
+    fb.op('JAlways', offset='gz')
     fb.label('gz_mvp')
     _throttle(fb, b, cx, 'bcap', z, BC_MOVE_T, 'gz')
     fb.op('Mov', dst=zx, src=apx)
@@ -694,14 +714,19 @@ def _emit_go(c):
     fb.op('Mov', dst=zx, src=b.field(ghc, 'x'))
     fb.op('Mov', dst=zy, src=b.field(ghc, 'y'))
     fb.label('gz_dir')
-    _move_to(fb, b, cx, z, zx, zy, fac)
+    _move_to(fb, b, cx, z, zx, zy, fac, rejected='gz_mf')
+    _march_admit(fb, b, cx, helpers, z, fac, be)  # the accepted departure
     fb.op('Incr', dst=n)
+    fb.op('JAlways', offset='gz')
+    fb.label('gz_mf')  # a refused send: no membership, the army stays where it is and is sent again next pass
+    bks.march_release(fb, b, cx, helpers, z, 'loss', 'rejected')
     fb.op('JAlways', offset='gz')
     fb.label('gz_rf')  # no zone / no desert-free path: the army still moves straight, the reason is logged
     fb.op('Mov', dst=gwhy, src=fb.string('route'))
     _log_skip(fb, b, cx, helpers, fac, be, z, gwhy, 'gz_dir')
     fb.op('JAlways', offset='gz_dir')
     fb.label('gz_sk')
+    bks.march_release(fb, b, cx, helpers, z, 'loss', gwhy)  # a marcher the gate refuses (worm, hold, busy, dying, claim) is its owner's until it rejoins
     _log_skip(fb, b, cx, helpers, fac, be, z, gwhy, 'gz')
     fb.op('JAlways', offset='gz')
     fb.label('gzd')

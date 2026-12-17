@@ -90,8 +90,9 @@ def _emerg_held(fb, b, cx, army, ok, end, not_owner=None):
 
 
 def _claimed(fb, b, cx, a, prio, t, held, free):
-    """Jump to `held` if army a is held by an emergency owner (_emerg_held), holds a live claim above register prio at time t,
-    or an equal one owned by a mission (map bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
+    """Jump to `held` if army a is held by an emergency owner (_emerg_held), is a protected marcher (bkstate `march_member`) and
+    prio is under P_RAZE, holds a live claim above register prio at time t, or an equal one owned by a mission (map
+    bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
     from rules import bkstate as bks  # bkstate imports this module
     u = _uid('cl')
     cp, ct = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -101,6 +102,15 @@ def _claimed(fb, b, cx, a, prio, t, held, free):
     _emerg_held(fb, b, cx, a, eh, u + 'ne')
     fb.op('JAlways', offset=held)
     fb.label(u + 'ne')
+    # a protected marcher (bkstate `march_member`: admitted to its faction's march on the exact base, in the base's current go)
+    # holds at the assault's priority whatever its claim stamp says: the record is the marcher, the claim only its renewal. It
+    # keeps every ask under P_RAZE off it (hunts, defense picks, joins, rally, the power forecast's mission test); the main
+    # base's P_MAINBASE and an emergency owner still outrank it, and an ask at P_RAZE ties to free (its own renewal)
+    bks.march_member(fb, b, cx, a, u + 'mem', u + 'nmem')
+    fb.label(u + 'mem')
+    fb.op('Mov', dst=cp, src=b.const('f64', P_RAZE))  # what the `claimx` row reports as the held priority
+    fb.op('JSGt', a=cp, b=prio, offset=held)
+    fb.label(u + 'nmem')
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
     fb.op('JNull', reg=pv, offset=free)
     tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkt'), fb.dyn(a))
@@ -139,7 +149,9 @@ def _bk_target(fb, b, cx, fac, no):
 
 
 def _rallying(fb, b, cx, a, t, yes, no):
-    """Jump to `yes` if army a holds a live rally claim (P_RALLY: walking to a rally point) at time t, else to `no`."""
+    """Jump to `yes` if army a holds a live rally claim (P_RALLY: walking to a rally point) at time t, else to `no`. A protected
+    marcher (bkstate `march_member`) never reads as rallying."""
+    from rules import bkstate as bks  # bkstate imports this module
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
     fb.op('JNull', reg=pv, offset=no)
     tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkt'), fb.dyn(a))
@@ -149,8 +161,9 @@ def _rallying(fb, b, cx, a, t, yes, no):
     fb.op('SafeCast', dst=ct, src=tv)
     fb.op('Sub', dst=ct, a=t, b=ct)
     fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=no)
-    fb.op('JEq', a=cp, b=b.const('f64', P_RALLY), offset=yes)
-    fb.op('JAlways', offset=no)
+    fb.op('JNotEq', a=cp, b=b.const('f64', P_RALLY), offset=no)
+    # a marcher's claim is the assault's, never a rally walk (its first pass is claimed at P_RALLY before the send is accepted)
+    bks.march_member(fb, b, cx, a, no, yes)
 
 
 def _campaign_owned(fb, b, cx, a, t, yes, no):

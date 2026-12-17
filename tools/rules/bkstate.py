@@ -7,7 +7,7 @@ one try (phase 2) from its go time `GO` on. Times are game seconds (State.time).
 level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by common
 `_bk_target`) are not campaign state; only the two the campaign and the ops brain read are named here (PLAN_LEVEL,
 PLAN_ETA). The victory observation / decision maps are named below."""
-from rules.common import _age, _global_map, _map_val, _state, _uid
+from rules.common import _age, _global_map, _log_ev, _map_val, _state, _uid
 from rules.armyclaims import _bk_target
 from rules.thresholds import DEN_FRESH
 
@@ -65,6 +65,9 @@ SENT = 'bcdk'          # army -> last time the direct raze sent / kept it (heal.
 WAVE_LEFT = 'bcdpa'    # army -> time it left with a wave (in this go when >= GO_TIME)
 COH_WAIT = 'bccw'      # army -> since when it waits for the column
 BUSY_ORD = 'bcbo'      # army -> AIOrderType index of the foreign order that made `_ready_gate` call it busy (shared `_log_skip` row field `bo`)
+MARCH_GO = 'bcmg'      # army -> the go time (GO of its base) it was admitted in: the march membership (see `march_member`)
+MARCH_BASE = 'bcmb'    # army -> the exact base it marches on (bound with the army's own faction, and the go above)
+MARCH_OUT = 'bcmo'     # army -> the go time it last lost its membership in (a rejoin in that go passes the route gate again)
 
 # ---- kit strike (rules/bkcamp; every member posts, every member reads)
 KIT_BREACH = 'bckb'    # faction -> last pass it held Defense Breaches (MDefenseSabotage) unused: the go waits for one
@@ -205,6 +208,87 @@ def plan_level_below(fb, b, cx, fac, level, skip):
 def wave_left(fb, b, cx, army, missing, dst=None):
     """The time `army` left with a wave (map WAVE_LEFT) in an f64 register; jump to `missing` when it never did."""
     return _map_val(fb, b, cx, _global_map(fb, b, cx, WAVE_LEFT), army, missing, dst)
+
+
+def march_member(fb, b, cx, army, yes, no, be=None, fac=None):
+    """Jump to `yes` when `army` is a protected marcher, else to `no` (docs/AI-POLICY.md "March membership"). The record (maps
+    MARCH_GO / MARCH_BASE) is bound to the army's faction (`fac`, when given), the exact base (`be`, when given; else the
+    recorded one) and the go: it holds only while that base is in phase 2 (the go) and its go time is the one the army was
+    admitted in. A new go, a phase change or a rebound base ends it with no timer of its own (the go's lifetime is the bound);
+    a reader that finds it ended treats the army as free, `_march_sweep` (bkcamp/shared.py) deletes it and logs why."""
+    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, MARCH_GO), fb.dyn(army))
+    fb.op('JNull', reg=gv, offset=no)
+    mb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, MARCH_BASE), fb.dyn(army))
+    fb.op('JNull', reg=mb, offset=no)
+    if be is not None:
+        fb.op('JNotEq', a=mb, b=fb.dyn(be), offset=no)
+    if fac is not None:
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', army), b=fac, offset=no)
+    cur = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO), mb)
+    fb.op('JNull', reg=cur, offset=no)
+    ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, PHASE), mb)
+    fb.op('JNull', reg=ph, offset=no)
+    pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pi, src=ph)
+    fb.op('JNotEq', a=pi, b=b.const('i32', 2), offset=no)
+    gq, cq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gq, src=gv)
+    fb.op('SafeCast', dst=cq, src=cur)
+    fb.op('JNotEq', a=gq, b=cq, offset=no)
+    fb.op('JAlways', offset=yes)
+
+
+def march_admit(fb, b, cx, helpers, army, fac, be):
+    """Admit `army` to faction `fac`'s march on base `be` in the base's current go: the accepted departure (go.py's approach
+    Move, raze.py's wave sends) or an explicit admission of an army already standing in the strike. Idempotent (a member of this
+    base and go is only renewed, no row); a new row `bcmem` act admit (f, a, tgt, go) per army and go. Nothing without a go.
+    The record the army lost in this go (MARCH_OUT) is gated by the caller (shared `_march_admit`) and cleared here."""
+    u = _uid('mad')
+    cur = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO), fb.dyn(be))
+    fb.op('JNull', reg=cur, offset=u + 'd')
+    gq, oq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gq, src=cur)
+    mg, mbm = _global_map(fb, b, cx, MARCH_GO), _global_map(fb, b, cx, MARCH_BASE)
+    ov = b.call('haxe.ds.ObjectMap.get', mg, fb.dyn(army))
+    fb.op('JNull', reg=ov, offset=u + 'n')
+    ob = b.call('haxe.ds.ObjectMap.get', mbm, fb.dyn(army))
+    fb.op('JNull', reg=ob, offset=u + 'n')
+    fb.op('JNotEq', a=ob, b=fb.dyn(be), offset=u + 'n')
+    fb.op('SafeCast', dst=oq, src=ov)
+    fb.op('JEq', a=oq, b=gq, offset=u + 'd')
+    fb.label(u + 'n')
+    b.call('haxe.ds.ObjectMap.set', mg, fb.dyn(army), fb.dyn(gq))
+    b.call('haxe.ds.ObjectMap.set', mbm, fb.dyn(army), fb.dyn(be))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, MARCH_OUT), fb.dyn(army))
+    g = fb.try_()
+    _log_ev(fb, b, cx, helpers, 'bcmem', [('f', fb.get(fac, 'kind')), ('a', army), ('tf', tgt_kind(fb, b, cx, be)), ('tgt', be),
+                                          ('go', gq), ('act', 'admit'), ('why', 'dispatch')])
+    fb.end_try(g)
+    fb.label(u + 'd')
+
+
+def march_release(fb, b, cx, helpers, army, act, why):
+    """End `army`'s membership (nothing when it has none) and remember the go it lost it in (MARCH_OUT: the rejoin gate). `act`:
+    'release' when the campaign ends it (the go is over, the target invalid, peace) or 'loss' when another owner took the army
+    (a worm flee, a rotation / emergency hold, the fight retreat, a higher claim, a dying or starving army, a refused send);
+    `why` the reason. Each is a str or a String register. One row `bcmem` (f, a, tgt = the base it marched on, go, act, why)."""
+    u = _uid('mrl')
+    mg, mbm = _global_map(fb, b, cx, MARCH_GO), _global_map(fb, b, cx, MARCH_BASE)
+    gv = b.call('haxe.ds.ObjectMap.get', mg, fb.dyn(army))
+    fb.op('JNull', reg=gv, offset=u + 'd')
+    mb = b.call('haxe.ds.ObjectMap.get', mbm, fb.dyn(army))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, MARCH_OUT), fb.dyn(army), gv)
+    b.call('haxe.ds.ObjectMap.remove', mg, fb.dyn(army))
+    b.call('haxe.ds.ObjectMap.remove', mbm, fb.dyn(army))
+    g = fb.try_()
+    gq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gq, src=gv)
+    be = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=be, src=b.cast(mb, 'ent.Entity'))
+    _log_ev(fb, b, cx, helpers, 'bcmem', [('f', fb.get(b.call('ent.Entity.get_owner', army), 'kind')), ('a', army),
+                                          ('tf', tgt_kind(fb, b, cx, be)), ('tgt', be), ('go', gq), ('act', act), ('why', why)])
+    fb.end_try(g)
+    fb.label(u + 'd')
 
 
 def shared_defense(fb, b, cx, fac, missing, dst=None):
