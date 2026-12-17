@@ -27,6 +27,6 @@ strand.build_strand  JSGt (f6) unassigned on some path | fb.op('JSGt', a=bd, b=b
 strand.build_strand  ToInt (f6) unassigned on some path | self.fb.op('ToInt', dst=dst, src=f) <- b.put(d, k, b.to_int(r)) <- _log_ev(fb, b, cx, helpers, 'strand', [('f', fb.get(fac, 'kind')), ('a', a), ('s', se), ('d', bd), ('ok', mok),
 strand.build_strand  ToInt (f6) unassigned on some path | self.fb.op('ToInt', dst=dst, src=f) <- b.put(d, k, b.to_int(r)) <- _log_ev(fb, b, cx, helpers, 'strand', [('f', fb.get(fac, 'kind')), ('a', a), ('s', tgt), ('d', bd), ('ok', ok)])
 strat.build_strat  Mov (ptr) unassigned on some path | self.fb.op('DynSet', obj=d, field=self.cx.s(key), src=self.fb.dyn(reg)) <- b.put(d, k, r) <- _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('post', ps), ('S', S), ('need', need), ('cv', cvc),
-world.build_defend  ToInt (f6) unassigned on some path | self.fb.op('ToInt', dst=dst, src=f) <- b.put(d, k, b.to_int(r)) <- _log_ev(fb, b, cx, helpers, 'dhope', [('f', fb.get(0, 'kind')), ('s', he), ('H', hh), ('M', hm)])
+defend.build_defend  ToInt (f6) unassigned on some path | self.fb.op('ToInt', dst=dst, src=f) <- b.put(d, k, b.to_int(r)) <- _log_ev(fb, b, cx, helpers, 'dhope', [('f', fb.get(0, 'kind')), ('s', he), ('H', hh), ('M', hm)])
 worm.build_worm_flee  Mov (f6) unassigned on some path | fb.op('Mov', dst=px, src=bx)
 worm.build_worm_flee  Mov (f6) unassigned on some path | fb.op('Mov', dst=py, src=by)
