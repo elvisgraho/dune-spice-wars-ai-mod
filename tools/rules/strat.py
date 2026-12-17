@@ -135,7 +135,8 @@ def _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip):
 def _press_why(fb, b, cx, fac, why):
     """Raid's verdict on the pressed village this pass, map `prw` faction -> String, read by the press's drop row
     (`rw`): gap | def | dfn | gauge | await (faction gates before any candidate), annex (vanilla's siege takes it),
-    nolist (not in vanilla's Pillage list) | pre (listed, then filtered: besieged, left < RAID_RETRY ago, our HQ),
+    nolist (not in vanilla's Pillage list: peace, supply range, unreconned, devastated, sandstorm, no Pillage action) | own (not listed because
+    our own order already targets it) | pre (listed, then filtered: besieged, left < RAID_RETRY ago, our HQ),
     far (no army of ours within the press reach), ready | weak | home (candidate refused), late (passed the candidate
     tests: the raid refuse row on that target says why) | start (raid launched it)."""
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'prw'), fb.dyn(fac), fb.dyn(fb.string(why)))
