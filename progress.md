@@ -209,8 +209,9 @@ Base kill and armies:
   candidates, `rw nolist`, Atreides `refuse ready`.
 - Retreat ownership: after arrival the old Flee Move must not block attacks; no stop Move after a strike ends in a
   retreat; no army alternating Flee and ArmySiege; compare strike starts (`n`) with successful `dact` ArmyFight rows;
-  a lower `ring` bar on a second `kstrike` at hp < 100 (`kspent` re-arm itself is seen). Open: `rot back` releases at
-  ROT_BACK wherever the army stands; `numbers.py` M can count a fleeing army.
+  a lower `ring` bar on a second `kstrike` at hp < 100 (`kspent` re-arm itself is seen). `rot back` stays as is (6 of 7
+  releases in 151125 were `life`, healed 23-37 -> 70-100; the one `cap` army was dying in place). Built (4f98ca9,
+  unrun): M skips an emergency-held or Flee-owned wave army; check `pmx` M drops on `rot out` / worm flee.
 - Leader-village captures vs the base: `raid start` there in phases 1-3 only by gate-refused armies, `strat drop why
   camp` only at a phase change (0 in 134810). Open: Harkonnen's vanilla Defense /
   Resupply orders hold armies; Supply Drops for Harkonnen / Smugglers raids; CHOAM: humans below 10% invisible as
@@ -218,10 +219,12 @@ Base kill and armies:
 - Audit batch: no `strat drop why slow` while a press has a live Military order; no alternating `dact` Move per army
   (`fskip`); `bstall` main-base kinds; `sdem` then a Refinery `bpick` (1 `sdem` in 114800); `dhope` M/H <= 0.84 within
   90 s of a `rally` commit; no start-then-abort `weak` / `turret` hunts; `5b812fb` raider-only contest (Rabnah rebels:
-  `hunt` start / abort). Open: 3 `retreat.build_retreat` `.pathGrid` traps (112322 g2741-2802); a vanilla Annex cancel
+  `hunt` start / abort). Open: a vanilla Annex cancel
   `stop src <none>` with no `tcan` (Hal-Al'fir g1961.8, `105315`); `aswt` / `ascout` / `acmin` keyed on an alternating list.
 - spos / micro ownership: no micro Move / battery ArmyFight within SPOS_OWN_T 20 g of a spos step; `capconflict` fell
-  47 / 5 / 17 / 3 / 0 (114800 ... 134810). Open: fights on armies > 60 away (533), the Flee site; the `050843` muster
+  47 / 5 / 17 / 3 / 0 (114800 ... 134810). Built (4f98ca9, unrun): `spos_owned` refuses an army
+  target beyond SPOS_FIGHT_R (6 of 24 spos steps in 151125 were followed by one); check no vanilla `ArmyFight` > 60 away
+  within 20 g of a spos step. The Flee site does not clash (0 in 151125). Open: the `050843` muster
   re-send = first wave back from vanilla Resupply trips (DR_HOLD_SUP 0.15; source unproven; `selfsup` / `stay`).
 - Worm rides: `InvalidThumperSlots` 4 in the four 2026-12-17 logs (n 10-13, 283-373 out): `findPositions` at the
   engine's thumper point (the flood cell nearest the armies), which `_ride_reach` does not model; agent on the slot
@@ -247,9 +250,8 @@ Base kill and armies:
   4.67 all-off. Never A/B'd: run one killplan on a build without rotation (a revert commit) against the same seed. Wave hold vs
   losses: `retreat.adj` is sampled before the hold; trace a member between `kring` and `kstrike` before adding a hold.
 - Kit ops: held Defense Sabotage past 430 s (`ophold`), zone target, a 90 s drop vs a spread column, `BC_DROP_IN` 60,
-  the `bkdrop` row. Campaign binding: annex / casting / doctrine / dmz / peace
-  read their own base or `camp_base`; left with their agents: `sdrop.py` 191 / 347 (PHASE / SEEN keyed on the leader's
-  main base, fixed 06c3614), retreat 908 (`get_mainBase(owner) == s`, not `isMainBase`). Research requests: next owner is an opportunity
+  the `bkdrop` row. Campaign binding: every base read is our own base,
+  `camp_base` or `Structure.get_isMainBase` (06c3614 sdrop, 878ce78 ride, 4f98ca9 retreat, b4ed85b victory). Research requests: next owner is an opportunity
   request (campaign owner seen). Read the 33 `removeUnit` leaves in `102437` (`arm`,
   `uleave`).
 
