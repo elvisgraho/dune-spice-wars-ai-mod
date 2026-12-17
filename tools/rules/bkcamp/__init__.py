@@ -80,6 +80,7 @@ def build_bk_campaign(cx, helpers, pw, free):
       1 -> 2 go at max(Pm, M) >= BC_KILL x Da with M >= BC_GO_NEAR x Da (the go time is recorded); urgent (the leader's ETA <= BC_URG_ETA days) or late (its hegemony >= BC_LATE_H): BC_POT_URG,
       BC_KILL_URG instead; after BC_MUSTER_MAX s of muster: go at M >= BC_EVEN x D;
       1 -> 0 when max(Pm, M) < the go bar (BC_KILL x Da; the entry bar when lower: urgent) after BC_COMMIT: the muster holds its armies only while the go can still come from them;
+      the entry / go / exit bars scale by sqrt(base life ratio) (a struck base needs fewer armies); 2 -> 2 re-arm (spent strike, lost wave with kit / urgency) only at the go's own force test, else 2 -> 1 (`p_rearm`);
       2 -> 3 regroup when the strike's trade reads bad (_emit_trade) or after BC_GO_MAX s (one try); 3 -> 1 after BC_REGROUP s. A change needs its condition for BC_HOLD s;
     - this member's part (no movement code of its own, 7c): muster / regroup: each free army (aimod_free) farther than
       BC_STAGE_AT from our staging structure (ours on a no-drain zone, nearest B, BC_STAGE_MIN..BC_STAGE_MAX from it) gets a Patrol order

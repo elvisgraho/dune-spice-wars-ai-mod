@@ -20,11 +20,12 @@ from rules.vgate import gate_site
 from rules.commands import _move_to
 
 
-def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u):
+def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False):
     """The walk target of rsguard and leash: near (ent.Entity reg) = our structure nearest army a (ae: the same army
     as an ent.Entity reg), nd = its distance; jump to `no` when we own none. Skips one with no free cell beside it for the army (common._slot_test).
     Also skips one aimod_unsafe rates overwhelming and counts a contested one DETOUR farther, as the
-    strand scan does (helpers['unsafe'], set by build_strand). u = unique label prefix."""
+    strand scan does (helpers['unsafe'], set by build_strand). strict: a contested one is skipped too (only a safe one
+    is a candidate; rotate: a wave army at 35 % life that walks into a contested village dies there). u = unique label prefix."""
     unsafe = helpers.get('unsafe')
     ss = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ss, offset=no)
@@ -57,7 +58,7 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u):
     else:
         fb.op('Mul', dst=key, a=sd, b=sd)
         fb.op('Call4', dst=lvl, fun=unsafe, arg0=st, arg1=a, arg2=t_false, arg3=nf)
-        fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset=u + 's')  # overwhelming: never walk into it
+        fb.op('JSGt', a=lvl, b=b.const('i32', 0 if strict else 1), offset=u + 's')  # overwhelming (strict: contested too): never walk into it
         fb.op('JSLte', a=lvl, b=b.const('i32', 0), offset=u + 'f')
         fb.op('Add', dst=key, a=key, b=b.const('f64', DETOUR * DETOUR))
         fb.label(u + 'f')
