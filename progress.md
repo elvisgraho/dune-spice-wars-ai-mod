@@ -41,6 +41,9 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Next, in order
 
+0. `docs/COMBAT-PUSH.md` (user 2026-12-17, keeping a decisive attack together): agents on items 1 (protect marchers),
+   2 (march and fight agree), 3 (focus the next kill); item 4 (decisive village / field battles) waits for a killplan
+   match showing 1-3 work, as the doc orders. Judge per the doc's last section.
 1. Run the unseen batch (scenarios below): `killplan` after the agents above (`footx` / `opz` / `keepact` were not
    exercised in 151125), `pivot4` / `pivot4-b`, `choamcouncil`, `spiceshort` / `spicenone`, `assassim`, `diplocase`, `govhold`, a
    fast8 with a goal request. One match each, one at a time.
