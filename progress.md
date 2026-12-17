@@ -96,6 +96,13 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Elimination adaptation (8d1d326; user: "we need to see how factions addapt to new reality of 3 players left
+  standing"). `State.losePlayer`: the dead faction stays in `State.factions`, `get_mainBase` null, its statuses and
+  Influence kept, its AI no longer ticks (REVERSING "Elimination"). `bkill` drops its finish / route readings and empties
+  the leader seat at once (`bkill act gone`); the next leader comes from the existing rules (`LEAD_CONFIRM`).
+  `march_member` ends on a dead base (`get_isActiveMainBase`). The council ignores a dead faction's votes (reserve sizing,
+  Diplomatic Congresses `van` / `pl`). Live (needs the driver to run past the kill): `gone` then a new `act leader`, `cg`
+  bumps on the survivors' campaigns, no row naming the dead faction as `tgt` / `to`; how the 3-player race plays out.
 - Own-base defense (user: "when my base is attacked by both factions, i kind of must at least wear them down and re
   recruit units to keep fighting"). Killplan 211827: Atreides (10-11 armies, ~595k) lost Arrakeen while its armies sat
   150-300 out: 36 of 43 main-base Defense orders were cancelled within 2 s by our `retreat-all` (two stragglers lost a local
