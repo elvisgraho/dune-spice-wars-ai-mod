@@ -58,6 +58,12 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    stage on-centre fallback scratch register (8be88ef). Open: 3 `retreat.build_retreat` `.pathGrid` traps (112322,
    g2741-2802); the vanilla path that cancels a fresh Annex `stop src <none>` with no `tcan` (Harkonnen Hal-Al'fir
    g1961.8, `105315`); `aswt` / `ascout` / `acmin` keyed on the same alternating scan list.
+   spos: the target's militia (`siege.activeMilitia`) counts as contact (117024f; `_army_loop` skips militia, so spos
+   stepped armies out of the militia fight every SPOS_T and micro's ArmyFight walked them back: 125 of 332 same-P
+   re-sends stood still in 8 logs): no spos `dact` Move to the same P within 8 g of a militia ArmyFight on the army.
+   Open (agent running): micro's siegers Reposition vs spos' cover Move on the same army (F_Special 2782 at village
+   673, `053641`). Log rows: `t` = real seconds, `g` = game seconds; time with `g`. `cnact` obj of the Diplomatic
+   Congresses ballot is now `diplomatic_congresses` (4f526e4, wording only).
 3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 4. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
