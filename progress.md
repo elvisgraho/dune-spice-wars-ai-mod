@@ -157,20 +157,15 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   verified cancel each (`opcell`, refusal `opcfail`); victim = newest held op outside Supply Drop / Cell Search / Cease
   Fire / kit ops; Cell Search scores 145 while wanted. Row `opsurv` (mask det/started/held, attacker, pc%, slots, sol).
   Archive 20261004-2314: Harkonnen held a search 400+ s after 7 launches (~1400 Solari), no release: read `opsurv`.
-- [ ] Council steering, first live run (`govlead` `20261217-015705`, build e16ef71, 109 game min, clean): Harkonnen
-  `cnobj pursue rs lead` from g330 and `cnact invest` DuneGovernor with ~1250 Influence before council 1 (12 left;
-  230 votes at council 2); the other three `deny` outvoted it at councils 2 and 3 (1480 vs 230). Fremen (`pursue rs
-  accelerate` from g1954) took the seat at council 4 (g2400) while Atreides and Smugglers, both `deny`, cast no
-  DuneGovernor vote; council 5 passed LossOfRights (vanilla's own ballot, not our deny path) and Fremen lost the seat
-  after 600 of 900 s. Cause of the missed votes: with two candidates the ballot has no `no` choice and the deny path
-  fell through to vanilla's ballot. Coded (batch 12): a denier backs another candidate than the leader (that only
-  redirects the seat; LossOfRights stays the real counter). Harkonnen's Influence went to vanilla's council-1
-  ballot (1250 on two unrelated resolutions), not to investing (60): the reserve was never enforced on vanilla's
-  ballot. Coded (batch 12): the reserve (`cnobj rsv`) is the usable votes of the side to beat (pursue / hold: the
-  sum of the deniers; deny / dilute: the leader) less our vote income, capped at our stock; while our resolution is
-  absent vanilla's ballot is cut to it, whole ballots in agenda order (`cnact act trim`); `CN_VOTE_WANT` removed.
-  Live (govlead): `trim` at council 1, `cnf pi` far below 1250, deniers' full votes at councils 2 and 4; watch wars
-  and Annex starving under a reserve near the whole stock. Still to run: `govhold` (Harkonnen granted the seat: hold, deny, tenure win).
+- [ ] Council steering (`govlead`). Second run `20261217-031317` (build 6ac1f19, 109 game min, clean): council 1
+  `trim` x3 kept every stock (`cnf pl` 0; the first run spent 1250 on vanilla's ballot); Harkonnen (`pursue rs lead`)
+  bid all 1400 at council 2 and 110 at council 4 and lost both: the deniers paid 2880 and 750, about twice what
+  beating it took, because each denier sizes its vote to the leader alone and ignores the other deniers'. Council 8
+  (two candidates) the deniers backed Fremen (batch 12 `other` choice), Fremen took the seat 1852 to 192 and
+  LossOfRights removed it at council 9 by 622 to 616. Open: deniers split the needed margin (read the ballot's live
+  tallies, if the game exposes them, or the sum of the other deniers' usable votes) instead of each paying the whole
+  margin; backing a second rival into the seat is legal but hands it a Governor clock, so weigh that candidate's own
+  finish first. Still to run: `govhold` (Harkonnen granted the seat: hold, deny, tenure win).
 - `.\mod.cmd check-worm` (scenario `wormtest`). Exit 0 confirms coverage of three warned episodes per
   order kind. Check that Resupply survives, release moves occur only in Regroup and nobody is eaten while
   held. New: a standing army is re-sent, never `wlet` (`wflee` still); `wsafe` closes each surviving episode
