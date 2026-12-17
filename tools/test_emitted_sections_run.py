@@ -391,7 +391,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         got = {}
         for key, army, leg in (('weak_far', weak, 300.0), ('strong_far', strong, 300.0), ('weak_near', weak, 10.0)):
-            p.regs = {0: army, 1: leg, 2: False}
+            p.regs = {0: army, 1: leg, 2: False, 3: None}  # no target: the straight estimate
             self.reaches(p, 0, {'end'})
             got[key] = p.regs[p.frame['res']]
         # the verdict is monotone: a fuller army or a shorter leg never turns an acceptance into a refusal
