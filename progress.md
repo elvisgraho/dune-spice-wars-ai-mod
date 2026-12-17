@@ -76,7 +76,10 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    (c4e8166, unseen): `_foreign_order` ignores Patrol; the go's M drops a claimed army with a foreign order or beyond
    BC_MUSTER_R without the arrival gate (a hurt wave near the base still counts); every commit needs ring >= 0.65 M,
    else `kabort`. Live: `skip busy` down, `kstrike` why bar or ring >= 0.65 M, else `kabort`, waves together; watch
-   for go / abort cycles with no strike. Open: Harkonnen's vanilla Defense / Resupply orders hold armies. `trap` retreat.build_retreat `Null access .pathGrid` 7 (agent running).
+   for go / abort cycles with no strike. Open: Harkonnen's vanilla Defense / Resupply orders hold armies. `trap` retreat.build_retreat `Null access .pathGrid` 7: trap names come from the nearest `build_*` on the stack;
+   `strand._nearest_home` ran `_slot_test` with reg 0 = a Warzone (rotate's fight retreat), `findPositions` needs an
+   AIOrders: now the faction's `aiController.aiOrders` (8a73273, unseen; live: no `.pathGrid` trap). Agent running:
+   `_slot_test` loses its `orders=0` default, every caller passes its AIOrders.
    Atreides forced peace on Smugglers at g3370 (`pdec` force).
    CHOAM (0ef758e, unseen; engine: shares move only pool -> buyer and holder -> pool, a buy shrinks `openShares`, so
    what other holders keep caps a leader's reach without lowering its ratio; win = > 0.5 after `sendShares`). 114800:
