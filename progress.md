@@ -54,7 +54,11 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   clears `bcdpa` (re-enters through the ring), a late member waits for the pack bar (`_late_member_wave`); rows `bcp`
   `n300`, `skip` `bo`. The 45 ready radius leaves out 0-3 fringe armies: not the limit. Check: `n80` >= 8 in a late
   wave, no one-army `wave` `K` rows. Agent on: Harkonnen's Annex sieges vs the base.
-- Leader villages: Liberate 0 of 5; raids `refuse ready` 180 / `weak` 73 of 337 refusals; a Smugglers Liberate ran 370 g.
+- Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
+  Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
+  keep `weak` (59 in Action, 42 with no owner army within 130), `drain` ~81, fight retreat 53, worm flee 21, `raid` `weak`
+  41. A leader's stack answers in ~20-65 s against 180-198 s needed. Agent on: `strat` keep in Action while no at-war
+  army is within LOCAL, Toxic Vapors hold at a Liberate target (`opzone`), the Aldalus 245 s stall (`sfire` `pr%`).
 - Full-village ban (769663e, unrun): vanilla's replace path (demolish the lowest building, re-request the pick) changed
   the capacity signature and wiped the ban (348 `bstall` r 157 over 40 pairs in 134810). Now a 2nd refusal within 900 s
   bans (village, kind) while `_village_full`; a freed slot lifts it. A pick on a structure with a pending build request
@@ -69,13 +73,9 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   Influence, so Atreides retried at 105-114 four times. `pairs._pact_quote` now reads the engine price each pass; no send
   below it (`pdec act wait why quote`). Check: no `dsend r 16` with `stl ForcePeace` or a pact. Left (live): an
   Influence reserve for the price in `council.py` if Influence never reaches it.
-- Forecast: `sact` Pillage `fo` median 0 over 19 rows (max 1.01), Liberate median 0 over 3 (raid.py has no `sfc`, or
-  `fo` reads late armies as 0); compare H with `ftm`, M with `fo`.
-- `vplan kr` reads 0 / 1 / 2 in 134810 (expected ~538 on a whole base): recheck the field against `bkill.py`;
-  `VP_KILL_D` / `VP_KEEP` / `VP_DAMAGED` untuned. `vheg` `td` is 0 within 60 s of a tax time in 8 of 32 rows (`fin` is
-  smooth). `bkill.py` line 441 comment still names an "observed rate" that caf21e9 removed (check the fallback too).
-- Siege fixes (drop, refused ride, join window): `join` `win` 90 on 24 of 26 rows, 280 on 2 (are those the owned-village
-  joins?). Action cancels (strat press drop 24, Cease Fire 23, fight retreat 21, `drain` 8, owner's Peace 8) each judge a loss.
+- `sact` `fo` 0 was `forecast.py` holding a zero-ours record (fixed 29eed52, recheck `fo` > 0); `raid` abort `weak` `H` /
+  `M` are percent now; `join` `win` 280 = an enemy-faction village (`siege_window`). `VP_KILL_D` / `VP_KEEP` /
+  `VP_DAMAGED` untuned (`vplan kr` 0-2 in 134810 was the `KILL_DAYS_DIV` test lever; `vheg td` is floored days).
 
 ## Open: unseen live (merged; the scenario to run is named)
 
