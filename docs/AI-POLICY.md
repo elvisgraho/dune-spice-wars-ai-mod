@@ -502,8 +502,7 @@ exact base is `bkstate.camp_base` (map `bcb`, bound by the campaign pass; genera
 A Corrino base that falls therefore starts a new generation on the next base and the target faction stays alive; the
 faction's own wave state of the old base (`bcdep bcdepw bcpw bcl bcdr bcgt bcsw bcswt`) is dropped at the rebind and no other
 member's state is touched. Readers: rotation (`rotate.py`) and the strike's campaign group (`strike.py`) take the bound base;
-`_bk_partner` (fac's own target; e publicly at war with it and not with fac) and `_bk_split` (another faction publicly at war with fac's target) read war status only, never another faction's plan level or target. A shared estimate counts another member only
-when it targets the same faction (`bkstate.member_of`: P, M) and is bound to the same base (`bkstate.same_base`: the ring's
+`_bk_partner` (fac's own target; e publicly at war with it and not with fac) and `_bk_split` (another faction publicly at war with fac's target) read war status only, never another faction's plan level or target. A shared estimate counts another faction only by public war status (at war with the leader, not with us) and its explicit posts: M by where its armies stand, P / Pm by its own posts (`bcpo` / `bcpq` with `bcpot` / `bcpob`, fresh within `BC_D_FRESH`, for the same base; no read of its plan level or target), and the base-bound sums use `bkstate.same_base` (the ring's
 `bcgpr`/`bcgpa` sums, kit posts, wave counts, the staging-bearing check, the live-raze hold). D and M readings already carry
 their base (`bcdb`, `bcmmb`). One major assault per faction: a faction binds one base at a time. The bound base (`camp_base`, fallback
 the target's main base) is also read by the foothold test in `annex/scoring.py`, the base-kill op casts in `opsbrain/casting.py`
@@ -665,6 +664,21 @@ The campaign uses direct commands and a shared strike against the main base.
   compare with the defenders, which a damaged base does not change, so they stay). An army on an accepted micro Flee Move to a point
   it hasn't reached (`micro.flee_owned`) is `hold` in `_ready_gate`: not counted, not sent, until it arrives (one owner: before, the
   campaign re-sent a healed army at the base every 5-10 g while micro fled it back).
+
+- Member at peace with the target (forced peace after a Diplomatic Congress, PeaceGracePeriod; `bcamp` act `nowar`: `n` armies held,
+  `s` the staging): its pass no longer ends at once. `bkcamp/__init__.py` `_emit_npstage` keeps the armies that stand at its staging
+  (within `BC_STAGE_AT`, or already ours with a live claim) claimed there, below the refill floors / striking / worm held ones
+  excepted; no numbers, phase, bind or go, and nothing is recruited or walked in peace. `pairs.py` re-declares when the grace ends
+  (killplan 134810: Harkonnen `blocked` r 28 at g3010, `dwar` at g3320, within one day of the window's end), so the armies are
+  at the staging when the war returns. `pmx` carries `po` / `pmo`, the reporter's own share of `p` / `pm` (those two are the coalition's,
+  the same for every reporter, so a member that sends nothing was invisible in them: killplan 134810 Smugglers' `gate` 0.4-1.2M
+  is its whole force, refused by the arrival projection: a 700-800 walk off its land costs more supply than its armies carry, and
+  dispatch (`skip refill`, d 560-800) refuses the same armies; Pm and dispatch agree). The one remedy is a nearer no-drain ground: a UHQ
+  foothold (`uhq.py` pay, `UHQ_LEAD_PAY`: the log shows pay 12-27, never the lead pay, so no candidate village within `UHQ_LEAD_R`
+  was offered) or an Annex foothold (`footx` why 4: the Annex cost). The Supply Drop's `opveto` rows are vanilla's own launch being
+  vetoed by design (`ops.py`: vanilla never launches military ops; the drop is cast by `sdrop.py`); casts follow the drops held
+  (Fremen 3 in 1000 s, the others' `see` n 0: their armies stay home), and the wave stood at 71-99% supply, so a drop was never
+  what limited the siege (it gives supply, not life).
 
 ### External capture goal
 

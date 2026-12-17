@@ -30,6 +30,10 @@ D_SHARED = 'bcdsh'     # faction -> the shared (trimmed) D its last pass used (h
 M_POST = 'bcmm'        # faction -> its mustered power M
 M_POST_T = 'bcmmt'     # faction -> when M_POST was posted
 M_POST_B = 'bcmmb'     # faction -> the base B its M_POST is for
+P_POST = 'bcpo'       # faction -> its own power P (all its armies), posted for the other members' P (numbers.py)
+PM_POST = 'bcpq'      # faction -> its own reachable power Pm
+P_POST_T = 'bcpot'    # faction -> when P_POST / PM_POST were posted
+P_POST_B = 'bcpob'    # faction -> the base B they are for
 NEAR_PW = 'bcpm'       # faction -> its power near B this pass (cleared each pass)
 GO_PW = 'bcgp'         # faction -> its go power (armies that can launch: supply-filtered)
 GO_PW_T = 'bcgpt'      # faction -> when GO_PW was posted
@@ -252,14 +256,6 @@ def same_base(fb, b, cx, key, be, no):
     (the same target base; its post's freshness is its own map's)."""
     cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CAMP_BASE), key)
     fb.op('JNotEq', a=cv, b=fb.dyn(be), offset=no)
-
-
-def member_of(fb, b, cx, ao, ld, be, no):
-    """Jump to `no` unless faction `ao` (a Faction register) is a member of the campaign against `ld` on base `be`: its own
-    victory decision targets `ld` (common `_bk_target`: level >= 1) and it is bound to `be`."""
-    tg = _bk_target(fb, b, cx, ao, no)
-    fb.op('JNotEq', a=tg, b=ld, offset=no)
-    same_base(fb, b, cx, fb.dyn(ao), be, no)
 
 
 # ---- trade state (rules/trade.py): every map is faction -> value unless noted

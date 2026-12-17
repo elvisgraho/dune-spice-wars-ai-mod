@@ -31,7 +31,8 @@ def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
     when it already stands within BC_STAGE_AT of the staging (nothing is recruited or walked in peace); one under the
     refill floors, in a strike or waiting out a worm is left to vanilla. Log `bcamp` act `nowar` (tgt the base, s the staging,
     n the armies held), once per 30 s. The claims lapse CLAIM_TTL s after the plan or the pass stops."""
-    u = _uid('np')
+    u = 'npst_'  # fixed labels: emitted once, and the smoke test starts at `npst_s`
+    fb.label(u + 's')
     n = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n, src=b.const('i32', 0))
     fb.op('JNull', reg=stg, offset=u + 'e')
