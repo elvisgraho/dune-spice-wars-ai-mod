@@ -215,8 +215,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
   1.2 x Da bar while 1.3-1.6M sat `gfar`; Harkonnen `footx why 4`, Authority spent on Hal-Al'fir / Gdak; Smugglers
-  `why 5`, a 14-army Pillage of Run-riyah g3870); nobody sieged an Atreides village after g3510. Agent on: the press
-  posting targets far above its ready power.
+  `why 5`, a 14-army Pillage of Run-riyah g3870); nobody sieged an Atreides village after g3510.
   Arrival by life (a3108ff, cd6f526, unrun): `_arrive_gate` projects the dry walk (supply - SUP_U x leg - BC_ARR_FIGHT_S
   ring drain; each 50 short costs a day's max health) against BC_DEP_LIFE (BC_ARR_LIFE_DMG on a damaged base), and the
   go's marcher test, the raze wave and the sweep's `starved` read the same projection (count / send / pull agree;
@@ -247,6 +246,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Pillage candidates of the leader (overturns the baseline's x BK_PIL; evidence: the Crafts Workshop decompile).
   Harkonnen's four `mode pillage` presses on Tuo-Al'mah (g3860-4370) were all `weak`: H 207k + C 115k + Mi 41k vs a
   ready M 63-80k (1 of 13 armies passed `raidsup`). Check: no Pillage order on a leader village, `raid` `lib` true.
+  Press pick readiness (aedb302, unrun): a leader village out of Annex supply range (raid-only) is pressed only when
+  ready power + cover + the credit of members pressing it >= h x RAID_OWNED_FAR / terrain (raid's whole-side test);
+  Harkonnen's presses took 249k of Fremen's posted, never-pressed power as credit. Else it waits (`bkpress` `wr`) on
+  ready armies or a partner pressing. Overturns the pick half of ad53a48 for out-of-range villages. Check: no `strat
+  drop weak` age 10 on a leader village; a press starts with `jp` only from pressing partners.
   Leader flip (277d06e, unrun): at g3040 a tax put Fremen 314 ahead (23714 vs 23400; finish 73 vs 97 d, Atreides'
   inflated by our Birnin Annex) and `ot_k` (c0aa06b: no margin) crowned it after the 90 s hold; b303022's cap never
   bound. The coalition truced Atreides; its war on Fremen was blocked by its own g1060 truce until g3240. Now an
