@@ -313,6 +313,7 @@ def strategy_section(rows, session, source_sha256=None, cache_dir=None, schema=N
             'factions': {f: {k: d[k] for k in ('finish', 'limit', 'plan', 'obstacle', 'next_observed', 'never_attacked', 'raids', 'cost',
                                                 'attack_orders', 'evidence_lines')} for f, d in rev['factions'].items()},
             'turning_points': strategyreview.pick_chains(rev['chains']), 'comparison': rev['comparison'],
+            'push': rev.get('push'), 'context': rev.get('context'),
             'next_experiment': rev['next_experiment'], 'sections': rev['sections']}
 
 
@@ -594,12 +595,22 @@ def format_strategy(section):
     out = ['\nStrategy review (offline reading of the rows; not health, never affects --strict; el/es/elr/kd/fin/eta are forecasts):',
            '  ' + s['result']]
     out.extend('  ' + x for x in s['factions'])
+    out.extend('  ' + x for x in s.get('push', []))
+    out.extend('  ' + x for x in s.get('ledger', []))
     out.extend(f'  Pair {x}' for x in s.get('pairs', []))
     out.extend(f'  Turning point {i}: {x}' for i, x in enumerate(s['turning_points'], 1))
-    out.extend('  ' + x for x in (s['windows'], s['comparison'], s['next']))
+    out.extend('  ' + x for x in (s['windows'], *s.get('window_list', []), s['comparison'], s['next']))
     if section.get('cache'):
         out.append(f'  Full review: {section["cache"]}')
     return out
+
+
+def format_strategy_details(section):
+    """The full push-to-victory lines and every bad-action ledger entry (`mod log --details`)."""
+    import strategypush
+    if not section or not section.get('available') or not section.get('push'):
+        return []
+    return ['', *strategypush.detail_lines(section['push'])]
 
 
 def format_feedback(report, limit=8):

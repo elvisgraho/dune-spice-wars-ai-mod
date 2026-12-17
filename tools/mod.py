@@ -990,6 +990,8 @@ def cmd_log(args):
     elif args.details or args.all:
         print(aireport.summarize([e for e in selected if not e['_validation_errors'] and e.get('_parse', 'full') == 'full'],
                                 args.faction, args.all, crumbs=crumbs))
+        if args.session is not None or 'strategy' in report:   # the full push-to-victory lines and bad-action ledger
+            print('\n'.join(logfeedback.format_strategy_details(report.get('strategy'))))
     else:
         print(logfeedback.format_feedback(report))
     if archived:
