@@ -532,14 +532,43 @@ def _emit_phase(c):
     fb.op('JAlways', offset='p_set')
     fb.label('p2_ng')
     _emit_spent(fb, b, cx, helpers, fac, be, t, nph)  # a spent strike re-arms the go (below the time caps: they bound a go, not a campaign)
-    fb.op('JSLt', a=el, b=b.const('f64', BC_GO_MAX + shift), offset='p2k')
+    # the go's time caps count from the pack's last step, as the strike's own clocks do (go.py `ks_qd` / `ks_qr`): the latest member
+    # dispatch of this go (map `bcapt`) and the rendezvous release (`bcsrd`). Killplan 20261217-182854: the re-armed go (g2580)
+    # sent its armies off Resupply / Annex sieges at g2665-2690, released the pack at g2890 (`krdv`, 310 s into the go) and was
+    # regrouped by this cap at g3030 (450 s), 140 s after the release, when the ring leg still needed its BC_KS_DECIDE_T
+    elc = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=elc, src=el)
+    elq = fb.reg(cx.t('f64'))
+    efs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=efs, offset='p2_ed')
+    ek_ = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ek_, src=b.const('i32', 0))
+    b.loop_head('p2_el')
+    fb.op('JSGte', a=ek_, b=b.field(efs, 'length'), offset='p2_ed')
+    efx = b.call('hl.types.ArrayObj.getDyn', efs, ek_)
+    fb.op('Incr', dst=ek_)
+    bks.same_base(fb, b, cx, efx, be, 'p2_el')
+    eav = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), efx)
+    fb.op('JNull', reg=eav, offset='p2_el')
+    fb.op('SafeCast', dst=elq, src=eav)
+    fb.op('JSLte', a=elq, b=since, offset='p2_el')  # an older go's dispatch
+    fb.op('Sub', dst=elq, a=t, b=elq)
+    fb.op('JSGte', a=elq, b=elc, offset='p2_el')
+    fb.op('Mov', dst=elc, src=elq)
+    fb.op('JAlways', offset='p2_el')
+    fb.label('p2_ed')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.KS_RDV), be, t, 'p2_er', dst=elq)  # cleared with each new go
+    fb.op('JSGte', a=elq, b=elc, offset='p2_er')
+    fb.op('Mov', dst=elc, src=elq)
+    fb.label('p2_er')
+    fb.op('JSLt', a=elc, b=b.const('f64', BC_GO_MAX + shift), offset='p2k')
     gcap = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP + shift))
     # a damaged base (no regen: REVERSING 'Main-base Raze') keeps the go longer
     fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', be), b=_ratio(fb, b, BC_DMG_HP), offset='gcap_d')
     fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP_DMG + shift))
     fb.label('gcap_d')
-    fb.op('JSGte', a=el, b=gcap, offset='p_set')  # never longer than the cap
+    fb.op('JSGte', a=elc, b=gcap, offset='p_set')  # never longer than the cap
     # time is up, unless a member's direct raze of this go (map `bcdr` faction -> last pass, launched at >= the go
     # time) ran within BK_DR_LIVE s (match 42: 6-14 armies walking 740-960 from their land were called back by the
     # regroup at 300 s)
