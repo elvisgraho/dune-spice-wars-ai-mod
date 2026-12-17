@@ -434,7 +434,7 @@ def _emit_muster(c):
     fb.op('JNotNull', reg=ffv, offset='ff_xd')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='ff_xd')
     _throttle(fb, b, cx, 'bcffxx', fac, BC_PINX_T, 'ff_xd')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footx'), ('why', fb.dyn(ffwy)), ('nc', ffnc),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footx'), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
                                           ('ncost', ffnk), ('nclaim', ffnl),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
     fb.label('ff_xd')
