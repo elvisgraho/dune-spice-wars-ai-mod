@@ -1138,7 +1138,10 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
         fb.op('SafeCast', dst=hq, src=dv)
         fb.op('Sub', dst=hq, a=b.field(_state(fb, b, cx), 'time'), b=hq)
         fb.op('JSGt', a=hq, b=b.const('f64', 30), offset=lin)  # stale (an old siege): fresh judgment
-        fb.op('Mov', dst=hl, src=_ratio(fb, b, DEF_HOPE_OUT))
+        # the hysteresis band scales the bar in force (OUT / IN x it): a flat OUT replaced the commit's lower bar, so a
+        # defense the rally had just committed to (M / H 0.7-1.2) was judged hopeless again and conceded (`dhope` rows
+        # right after `rally` commit rows in 8 matches, e.g. M/H 1.01, 0.92, 0.74 11-75 s after one commit)
+        fb.op('Mul', dst=hl, a=hl, b=_ratio(fb, b, DEF_HOPE_OUT / DEF_HOPE_IN))
         fb.label(lin)
         fb.op('Mul', dst=hl, a=hl, b=hh)
         fb.op('JSGte', a=hm, b=hl, offset=lout)
