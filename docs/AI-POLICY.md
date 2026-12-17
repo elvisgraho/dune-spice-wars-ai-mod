@@ -353,12 +353,15 @@ Three chain functions share maps, every 10 s per faction, in this order. `bkill.
 **observes**: for each enabled route (`Game.isVictoryAvailable`; none enabled, as in the testbed, reads as all
 on) it keeps every faction's real days to finish (Hegemony from `victory.py` `emit_heg_finish`: the cached
 net production only, so a past tax jump is not in the rate, plus the next payable spice taxes (report date
-`SpiceReport.getNextReportDate`, every 25 days, payable when the Spice stock covers `Contracts.getOutValue`, 1000 each)
+`SpiceReport.getNextReportDate`, every 25 days, payable when the Spice stock covers `Contracts.getOutValue`, 1000 each; the next three
+as steps, every report after them as a rate of 1000 / 25 per day, so a finish farther than 75 days is still found)
 and up to three neutral captures (nearest to the main base; landing = max(nearest army's `aimod_eta`, Authority wait for
 the cumulative Annex cost) + 1.5 days). A capture landing after the finish counts for nothing, so a plan that needed it
 is dropped; observation only, no request is posted and nothing reserves Authority here. Row `vheg` (tx payable, td days
 to the tax, tn taxes and cn captures counted, cm captures dropped, c1-c3 landing days, fin / fin0 days with / without
-captures, sv saved). CHOAM and Governor read from
+captures, sv saved; the key `p` is the passive production per day x 100). There is NO observed-rate window: a faction's hegemony gains in jumps (villages, taxes), so a rate read off its past
+measures the last jump (killplan 0a798807: 216 / day at a flat 21.4k, el 32 -> 103 when the jump left the window); a faction with no payable tax
+and no passive production has no hegemony finish (route none) and is the leader by position only (`LEAD_HEG`).). CHOAM and Governor read from
 `rules/choam.py` `chfin` and `rules/council.py` `cnfin`, no own projection; an absent estimate is no route), the nearest enabled one (`bkd`, a deadline) and a padded ETA for ratios (`bke`, one day
 more, kept only for ratios). It detects the coalition leader (clear holder, ratio and confirmation
 gates). A faction at >= `LATE_HEG` hegemony and `LEAD_HEG` 3500 ahead of the second is the leader whatever the ETAs say (GENERAL "Leader containment", ~3-4k; the sitting holder keeps it down to `LEAD_KEEP` 0.7 x that); a sitting leader that is >= `LATE_HEG` and within that band of the top faction stays leader whatever any ETA says, and its route reads `heg` unless another route's real finish is within `ETA_Q` (hegemony is a position; the rate estimate of a faction that gains in jumps is not: killplan `0a798807`, Fremen 2k behind read 39 days vs Atreides' 101 at g1740, the leader was dropped and its pact got peace from the whole coalition until g2130), and a hegemony finish `emit_heg_finish` cannot find (999) reads the observed rate (`bkr`: hegemony per day over a sliding window that starts at 2500 hegemony, so the opening's land grab is no rate, and spans 750-1500 s = one to two spice report periods, so it always holds a tax cycle), not "no finish" (killplan: 999 for Atreides from 21k to 23.6k, the leader named at g1960, 30k at g3130). An imminent real finish (`IMMINENT_D` days, strictly the nearest) is examined there: it

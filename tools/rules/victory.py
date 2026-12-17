@@ -491,6 +491,14 @@ def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out):
         fb.op('JSGt', a=r_, b=mid, offset=skip)
         fb.op('Add', dst=tot, a=tot, b=am)
         fb.label(skip)
+    # the reports go on every VH_PERIOD days past the listed taxes: from the last listed one on, the tax is a rate (a short list
+    # made every finish > VH_TAXES x VH_PERIOD days read as none, and the caller fell back to a window rate of the land grabs)
+    tl, tk = _uid('vhtl'), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=tk, a=mid, b=taxes[-1])
+    fb.op('JSLte', a=tk, b=b.const('f64', 0), offset=tl)  # (an absent tax is VH_BIG days: never reached)
+    fb.op('Mul', dst=tk, a=tk, b=b.const('f64', VH_TAX / VH_PERIOD))
+    fb.op('Add', dst=tot, a=tot, b=tk)
+    fb.label(tl)
     fb.op('JSLt', a=tot, b=b.const('f64', win), offset=below)
     fb.op('Mov', dst=hi, src=mid)
     fb.op('JAlways', offset=nxt)
@@ -611,7 +619,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     until `x` reaches `win` hegemony. The passive part is the cached net production only (no past tax jump in the rate,
     so the next tax is not added twice); steps are the next payable spice taxes (the report date from
     `SpiceReport.getNextReportDate`, then every VH_PERIOD days; payable = the Spice stock covers `Contracts.getOutValue`;
-    VH_TAX each) and the captures (neutral 1.5 days, enemy 6; a special region adds VH_SPECIAL) that land by then (`_scan_captures`, every VH_T s): a capture that lands after
+    VH_TAX each; the next VH_TAXES as steps, the reports after them as a rate, `_bisect`) and the captures (neutral 1.5 days, enemy 6; a special region adds VH_SPECIAL) that land by then (`_scan_captures`, every VH_T s): a capture that lands after
     the finish counts for nothing, so a plan that needed it is dropped by construction (its Authority stays unreserved
     here; the Annex focus / goal hold own any reservation). Writes `fin` (-1 stays on any failure: the caller falls back
     to the rate formula), map `vhfin0` (the same without captures), map `vhtx` (game time of the next payable tax) and logs `vheg`
