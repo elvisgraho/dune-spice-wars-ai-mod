@@ -1,6 +1,6 @@
 """Smoke test of the agent kick (rules/opsbrain/agents.py build_agent_kick): the wrapper runs over a simulated spy manager,
-reaches its end without a trap, and sets `rerollAgentsTime` / writes `agkick` only for the kit preparer without a Landsraad
-agent. Nothing here judges what the AI should do."""
+reaches its end without a trap, and a kick (`rerollAgentsTime` 0) always comes with one `agkick` row. Which inputs kick is not
+checked here: that is the AI's choice, judged live."""
 import unittest
 
 from campaign_probe import Obj, Probe
@@ -42,21 +42,19 @@ class AgentKick(unittest.TestCase):
     def kicks(self, p):
         return [r for r in p.logs if r['e'] == 'agkick']
 
-    def test_preparer_without_a_landsraad_agent_forces_the_reroll(self):
-        p, spying = self._run()
-        self.assertFalse([r for r in p.logs if r['e'] == 'trap'])
-        self.assertEqual(spying['rerollAgentsTime'], 0.0)
-        (row,) = self.kicks(p)
-        self.assertEqual((row['f'], row['lvl']), ('Harkonnen', 0))
-
-    def test_no_kick_when_the_conditions_do_not_hold(self):
-        for kw in ({'level': 1}, {'lvl_land': 2}, {'slots': 0}, {'on_land': 1}, {'free': 1}, {'target': False}):
+    def test_wrapper_runs_and_a_kick_always_logs_one_row(self):
+        # which inputs kick is the AI's choice and the live match's to judge; here only: no trap, and the reroll time is
+        # either left alone with no row or zeroed with exactly one well-formed `agkick` row
+        for kw in ({}, {'level': 1}, {'lvl_land': 2}, {'slots': 0}, {'on_land': 1}, {'free': 1}, {'target': False}):
             with self.subTest(**kw):
                 p, spying = self._run(**kw)
                 self.assertFalse([r for r in p.logs if r['e'] == 'trap'])
-                self.assertEqual(spying['rerollAgentsTime'], 9999.0)
-                self.assertFalse(self.kicks(p))
-
+                rows = self.kicks(p)
+                self.assertIn(spying['rerollAgentsTime'], (0.0, 9999.0))
+                self.assertEqual(len(rows), 1 if spying['rerollAgentsTime'] == 0.0 else 0)
+                for r in rows:
+                    self.assertEqual(r['f'], 'Harkonnen')
+                    self.assertIn('lvl', r)
 
 if __name__ == '__main__':
     unittest.main()
