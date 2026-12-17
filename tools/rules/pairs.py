@@ -37,7 +37,8 @@ Wake conditions instead of retries (`aimod_pwake`, per pair and action class WAR
 time and `pf<c>` Influence needed): a refusal is recorded with its EReason and the pair waits for what the reason
 needs: PeaceGracePeriod / WarGracePeriod the remaining legal window (`HDiplomacy.getRemaining*GracePeriod`, days,
 read rounded down: the wait is the read plus one day from 2 days up, plus a tenth below, so it never ends early),
-MissingResources Influence grown by PD_FUNDS (the quote itself is not read), UnitsInEnemyTerritory (war only) no time
+MissingResources Influence grown by PD_FUNDS (a fallback only: a pact / ForcePeace offer is never sent below the engine's
+whole price, `_pact_quote`: treaty cost + the force cost, read afresh each pass, `pdec` act wait why `quote`), UnitsInEnemyTerritory (war only) no time
 but the engine's own test, read each pass (map `pa0`, `_armies_hold`: any army of ours in a zone the victim owns; `pdec`
 act wait why `armies`, PD_LOG throttle), IsAlly / tribute PD_STATUS s, any other PD_OTHER s. A sent offer waits PD_HOLD s for its answer (a refusal or expiry both end by then). A success clears the
 records. Rows: the executed action keeps its producer's old row (`dmz` / `pguard` / `bkill` act war, `bkill` act truce,
@@ -78,6 +79,39 @@ def _war_cost(fb, b, cx, fac, victim):
     fb.op('Add', dst=dst, a=dst, b=q)
     fb.op('JAlways', offset=head)
     fb.label(done)
+    return dst
+
+
+def _add_qty(fb, b, cx, dst, arr):
+    """dst (f64 register) += the sum of the `qty` entries of arr (an Array<{res, qty}>, null = none)."""
+    done, head = _uid('aqd'), _uid('aql')
+    fb.op('JNull', reg=arr, offset=done)
+    k, q = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=b.field(arr, 'length'), offset=done)
+    qd = fb.get(b.call('hl.types.ArrayObj.getDyn', arr, k), 'qty')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=qd, offset=head)
+    fb.op('SafeCast', dst=q, src=qd)
+    fb.op('Add', dst=dst, a=dst, b=q)
+    fb.op('JAlways', offset=head)
+    fb.label(done)
+
+
+def _pact_quote(fb, b, cx, tm, fac, x, forced):
+    """f64 register: the Influence the engine will take for a Non-aggression Pact offer of fac to x, as
+    `implInlineSendTrade` totals it (docs/REVERSING.md "Send refusals"): `HDiplomacy.getTreatyCosts("ImproveRelations",
+    fac, x)` (the data cost 150 decayed by the war's age to a floor, times the attribute factors) plus, for a ForcePeace,
+    `getProposeCost` = `TradeManager.getForceTreatyRes(_, "ImproveRelations")` (the data `forceCost`, 100; the player
+    argument is never read). The offer's own resource list is empty. `dsend` `cost` shows only the force part."""
+    dst = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    _add_qty(fb, b, cx, dst, b.call('$HDiplomacy.getTreatyCosts', fb.string('ImproveRelations'), fac, x))
+    if forced:
+        pn = fb.reg(cx.t('ent.Player'))
+        fb.op('Null', dst=pn)
+        _add_qty(fb, b, cx, dst, b.call('logic.TradeManager.getForceTreatyRes', tm, pn, fb.string('ImproveRelations')))
     return dst
 
 
@@ -659,6 +693,19 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             _age(fb, b, cx, fpb, fac, t, fa, dst=q)
             fb.op('JSLt', a=q, b=b.const('f64', FP_RETRY), offset=nxt)
             fb.label(fa)
+        # the engine's whole price (a pact: the treaty cost; a ForcePeace: that plus the force cost) against our Influence,
+        # read afresh every pass (the treaty cost falls with the war's age): below it the engine would refuse
+        # (MissingResources), so nothing is sent; one `pdec` act wait why `quote` per PD_LOG s and pair
+        pq, pgo = _uid('pqo'), _uid('pqg')
+        pquote = _pact_quote(fb, b, cx, tm, fac, x, k == PK_FORCE)
+        fb.op('JSGte', a=inf, b=pquote, offset=pq)
+        _age(fb, b, cx, lgm, x, t, pgo, dst=q)
+        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+        fb.label(pgo)
+        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+        row('wait', 'quote')
+        fb.op('JAlways', offset=nxt)
+        fb.label(pq)
         fb.op('Mov', dst=xo, src=x)
         fb.op('EnumIndex', dst=tri, value=b.call('logic.TradeManager.checkStartTrade', tm, xo))
         okc, sent, done = _uid('pck'), _uid('psn'), _uid('pdn')

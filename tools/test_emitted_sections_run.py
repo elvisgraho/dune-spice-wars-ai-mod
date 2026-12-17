@@ -923,11 +923,13 @@ class EmittedSectionsRun(unittest.TestCase):
         p.setup(section)
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
         calls = {'war': [], 'send': [], 'wake': [], 'reset': []}
-        reason = {'check': 1, 'quote': 50.0}  # quote: the Influence HDiplomacy.getWarDeclaringCosts answers (None: free)
+        reason = {'check': 1, 'quote': 50.0, 'pact': 10.0, 'force': 10.0}  # quote: the Influence HDiplomacy.getWarDeclaringCosts answers (None: free); pact / force: the treaty cost and the force cost of a pact offer
         by_name = {'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
                    '$HDiplomacy.getWarDeclaringCosts': lambda f, e: Arr(
                        [] if reason['quote'] is None else [Obj(res='Influence', qty=reason['quote'])]),
                    'ent.Faction.getResource': lambda f, i: 80.0,
+                   '$HDiplomacy.getTreatyCosts': lambda k, f, e: Arr([Obj(res='Influence', qty=reason['pact'])]),
+                   'logic.TradeManager.getForceTreatyRes': lambda tm, pl, k: Arr([Obj(res='Influence', qty=reason['force'])]),
                    'logic.state.DiplomacyManager.checkDeclareWar': lambda dm, f, e: reason['check'],
                    'logic.state.DiplomacyManager.declareWar': lambda dm, f, e: calls['war'].append((f, e)) or 1,
                    'logic.TradeManager.checkStartTrade': lambda tm, o: reason['check'],
@@ -950,7 +952,7 @@ class EmittedSectionsRun(unittest.TestCase):
         """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: cancel, refuse, then confirm)."""
         return sorted(f for f, v in p.built.items() if v[0].endswith(builder))
 
-    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0, bought=None, village=None, plan=None, ban=False, armies=None):
+    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0, bought=None, village=None, plan=None, ban=False, armies=None, pact=10.0, force=10.0):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}  # the kept-peace records outlive a case: start empty
         self.p.logs = []
         p, frame, us, them, state, calls, reason = self._pair_world('build_pair_decide')
@@ -958,6 +960,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers[frame['helpers']['rpban']] = lambda f, e: ban
         p.handlers[frame['helpers']['rpon']] = lambda f: None
         reason['quote'] = quote
+        reason['pact'], reason['force'] = pact, force
         if reserve is not None:  # the council's Influence reserve (map cnres, rules/council.py inf_reserve)
             p.maps[p.map_ids['cnres']][us] = reserve
         if incoming:  # their offer to us is already waiting in our requests
@@ -1021,7 +1024,18 @@ class EmittedSectionsRun(unittest.TestCase):
         p, us, them, calls, rows = self._decide([5], at_war=True)  # no structure on the proposal: nothing to keep
         self.assertNotIn(them, p.maps[p.map_ids['pbk']].get(us, {}))
 
-    def test_pair_decision_never_declares_on_a_partner(self):
+    def test_pair_decision_sends_a_pact_offer_only_when_the_whole_price_is_covered(self):
+        # killplan 134810: Atreides held 105-114 Influence, read the 100 force cost as the price and was refused four times
+        # (MissingResources); the engine also charges the pact's own treaty cost. Influence is 80 here.
+        for proposal, stance, pact, force, sent in ((5, 0, 30.0, 100.0, False), (5, 0, 60.0, 15.0, True),
+                                                    (5, 0, 85.0, 0.0, False), (4, 2, 85.0, 100.0, False),
+                                                    (4, 2, 60.0, 100.0, True)):
+            with self.subTest(proposal=proposal, pact=pact, force=force):
+                p, us, them, calls, rows = self._decide([proposal], stance=stance, at_war=True, pact=pact, force=force)
+                self.assertEqual(len(calls['send']), 1 if sent else 0)
+                if not sent:
+                    self.assertEqual(calls['reset'], [])  # nothing was started, so nothing is refused or reset
+
         p, us, them, calls, rows = self._decide([1, 2], stance=2)
         self.assertEqual(calls['war'], [])
 
