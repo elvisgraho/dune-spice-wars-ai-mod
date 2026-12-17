@@ -1347,7 +1347,8 @@ def build_council_vote(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),
              ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('pl', pl), ('inf', inf0),
-             ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('ab', abn), ('ak', abk), ('df', dfn)])
+             ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('ab', abn), ('ak', abk), ('df', dfn),
+             ('vd', bks.plan_did(fb, b, cx, fac))])
     fb.op('JAlways', offset='cv_end')
     # Diplomatic Congresses with no candidate outside the war on the leader: any winner is forced into peace with the
     # leader and ends the war our plan paid for (killplan 134810, g3001: Harkonnen), so our ballot on it is removed, the

@@ -11,9 +11,16 @@ Modules resolve to files under tools/ (tools/ is the import root; relative impor
 too). A star import whose module is no file there (stdlib, site package such as crashlink) has UNKNOWN exports: the
 file's names are then reported as resolved rather than guessed.
 
+Second check (no ruff, pure ast): a name bound explicitly (import, assignment, def, class) and then rebound by a LATER
+star import that exports the same name with a different origin, then read afterwards. The star import silently
+replaces the author's object (goalspec.ACTION tuple replaced by thresholds.ACTION int). Origin = (defining file, name),
+following `from M import n` chains and nested stars; same origin means the same object re-exported, so it is quiet.
+Explicit binding after the star is normal Python (the later one wins) and is not flagged.
+
     python tools/namecheck.py [files or folders...]      (default: tools/rules)
 """
 import ast
+import functools
 import json
 import re
 import subprocess
@@ -23,7 +30,21 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 
 
+@functools.lru_cache(maxsize=None)
+def _parse_resolved(path):
+    return ast.parse(path.read_text(encoding='utf-8'))
+
+
+def _parse(path):
+    return _parse_resolved(Path(path).resolve())
+
+
 def _find(parts, roots):
+    return _find_cached(tuple(parts), tuple(roots))
+
+
+@functools.lru_cache(maxsize=None)
+def _find_cached(parts, roots):
     for root in roots:
         base = root.joinpath(*parts)
         for cand in (base.with_suffix('.py'), base / '__init__.py'):
@@ -85,14 +106,27 @@ def _literal_all(tree):
     return names if found else False
 
 
+_EXPORTS = {}
+
+
 def module_exports(path, seen=None):
+    """Memoised for top-level calls (a nested call may be cut short by an import cycle)."""
+    if seen is None:
+        key = Path(path).resolve()
+        if key not in _EXPORTS:
+            _EXPORTS[key] = _module_exports(path, None)
+        return _EXPORTS[key]
+    return _module_exports(path, seen)
+
+
+def _module_exports(path, seen=None):
     """(names, unknown): what `from <module at path> import *` binds, and whether some star import was unresolvable."""
     seen = set() if seen is None else seen
     path = Path(path).resolve()
     if path in seen:
         return set(), False
     seen.add(path)
-    tree = ast.parse(path.read_text(encoding='utf-8'))
+    tree = _parse(path)
     lit = _literal_all(tree)
     if lit is not None and lit is not False:
         return set(lit), False
@@ -104,7 +138,7 @@ def module_exports(path, seen=None):
             if src is None:
                 unknown = True
             else:
-                sub, u = module_exports(src, seen)
+                sub, u = _module_exports(src, seen)
                 names |= sub
                 unknown |= u
     lazy = lit is None or any(isinstance(st, ast.FunctionDef) and st.name == '__getattr__' for st in tree.body)
@@ -116,7 +150,7 @@ def star_exports(path):
     """(names, unknown) over the file's `from X import *` lines (what Python itself would bind)."""
     path = Path(path).resolve()
     names, unknown = set(), False
-    for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+    for node in ast.walk(_parse(path)):
         if isinstance(node, ast.ImportFrom) and any(a.name == '*' for a in node.names):
             src = _star_source(path, node)
             if src is None:
@@ -126,6 +160,133 @@ def star_exports(path):
                 names |= sub
                 unknown |= u
     return names, unknown
+
+
+def _top_events(stmts, out):
+    """(line, kind, payload) for explicit bindings and star imports at module level, in source order."""
+    for st in stmts:
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.append((st.lineno, 'def', st.name, None))
+        elif isinstance(st, ast.Import):
+            for a in st.names:
+                out.append((st.lineno, 'import', a.asname or a.name.split('.')[0], a.name if a.asname else a.name.split('.')[0]))
+        elif isinstance(st, ast.ImportFrom):
+            for a in st.names:
+                out.append((st.lineno, 'star' if a.name == '*' else 'from', a.asname or a.name, (st, a.name)))
+        elif isinstance(st, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            names = set()
+            for t in (st.targets if isinstance(st, ast.Assign) else [st.target]):
+                _targets(t, names)
+            out.extend((st.lineno, 'assign', n, None) for n in names)
+        else:
+            names = set()
+            if isinstance(st, (ast.For, ast.AsyncFor)):
+                _targets(st.target, names)
+            for it in getattr(st, 'items', []):
+                if it.optional_vars is not None:
+                    _targets(it.optional_vars, names)
+            out.extend((st.lineno, 'assign', n, None) for n in names)
+            for field in ('body', 'orelse', 'finalbody'):
+                _top_events(getattr(st, field, []), out)
+            for h in getattr(st, 'handlers', []):
+                _top_events(h.body, out)
+
+
+_ORIGINS = {}
+
+
+def _events(path):
+    tree = _parse(path)
+    events = []
+    _top_events(tree.body, events)
+    events.sort(key=lambda e: e[0])
+    return events
+
+
+def _origin_of(path, ev, seen=()):
+    """Origin id of an explicit binding event in module `path`."""
+    line, kind, name, extra = ev
+    if kind == 'from':
+        node, orig = extra
+        src = _star_source(path, node)
+        if src is None:
+            return ('ext', ('.' * node.level) + (node.module or ''), orig)
+        return origin(src, orig, seen)
+    if kind == 'import':
+        return ('mod', extra)
+    return (str(path), name)
+
+
+def origin(path, name, seen=()):
+    """(defining file, name) of what `from <module at path> import *` binds to `name`: the last binding wins, and
+    `from M import n` / nested star chains are followed. Memoised per (module, name); an import cycle falls back
+    to the module's own name."""
+    path = Path(path).resolve()
+    key = (path, name)
+    if key in _ORIGINS:
+        return _ORIGINS[key]
+    if key in seen:
+        return (str(path), name)
+    seen = (*seen, key)
+    res = (str(path), name)
+    for ev in reversed(_events(path)):
+        if ev[1] == 'star':
+            src = _star_source(path, ev[3][0])
+            if src is not None and name in module_exports(src)[0]:
+                res = origin(src, name, seen)
+                break
+        elif ev[2] == name:
+            res = _origin_of(path, ev, seen)
+            break
+    _ORIGINS[key] = res
+    return res
+
+
+def shadowed(files):
+    """[(file, explicit_line, star_line, name)]: explicit binding overridden by a later star import that exports the
+    same name from a different origin, and the name is read after the star import (or in any function)."""
+    bad = []
+    for f in files:
+        path = Path(f).resolve()
+        tree = _parse(path)
+        cur, loads = {}, None
+        for ev in _events(path):
+            line, kind, name, extra = ev
+            if kind != 'star':
+                cur[name] = (line, _origin_of(path, ev, ()))
+                continue
+            src = _star_source(path, extra[0])
+            if src is None:
+                continue
+            exp, _ = module_exports(src)
+            for n in sorted(exp & cur.keys()):
+                if origin(src, n) == cur[n][1]:
+                    continue
+                if loads is None:
+                    loads = _loads(tree)
+                if any(ln > line or in_fn for ln, in_fn in loads.get(n, ())):
+                    bad.append((str(path), cur[n][0], line, n))
+                cur.pop(n)  # reported once per binding
+    return sorted(set(bad))
+
+
+def _loads(tree):
+    """{name: [(line, inside a function/lambda body)]} for every Load of a Name."""
+    out = {}
+
+    def walk(node, in_fn):
+        for ch in ast.iter_child_nodes(node):
+            if isinstance(ch, ast.Name) and isinstance(ch.ctx, ast.Load):
+                out.setdefault(ch.id, []).append((ch.lineno, in_fn))
+            walk(ch, in_fn or isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)))
+    walk(tree, False)
+    return out
+
+
+def _py_files(args):
+    for a in args:
+        a = Path(a)
+        yield from (sorted(a.rglob('*.py')) if a.is_dir() else [a])
 
 
 def check(files):
@@ -152,8 +313,11 @@ def main(argv):
     bad = check(args)
     for f, row, name in bad:
         print(f'{f}:{row}: undefined name {name}')
-    print(f'namecheck: {len(bad)} unresolved name(s)')
-    return 1 if bad else 0
+    shadow = shadowed(_py_files(args))
+    for f, eline, sline, name in shadow:
+        print(f'{f}:{eline}: {name} bound here is replaced by a star import at line {sline} (different object) and read after it')
+    print(f'namecheck: {len(bad)} unresolved name(s), {len(shadow)} shadowed by star import')
+    return 1 if bad or shadow else 0
 
 
 if __name__ == '__main__':

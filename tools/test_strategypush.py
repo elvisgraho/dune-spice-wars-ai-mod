@@ -1,0 +1,197 @@
+"""Format-contract and reader-boundary checks of strategypush / strategyagg / strategyexp on small fixtures. The fixtures supply the
+inputs (a trade, a refused ForcePeace, a leader h drop); the checks read what the reader reports about them. No assertion on a
+chosen partner, attack, timing, threshold ranking of strength or scoring formula."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import strategyagg
+import pilotcheck
+import strategyexp
+import strategypush as sp
+import strategyreview as sr
+from test_strategyreview import FACS, camp, prep, race_rows, win
+
+
+def match(extra=(), lead_h=21000.0):
+    rows = race_rows(10.0, h=lead_h) + list(extra) + race_rows(70.0, h=lead_h + 500) + [win(100.0)]
+    return sr.review(prep(*rows))
+
+
+class Push(unittest.TestCase):
+    def test_every_faction_has_a_push_record_and_a_ledger_list(self):
+        rev = match()
+        self.assertEqual(sorted(rev['push']['faction']), sorted(FACS))
+        self.assertEqual(sorted(rev['push']['ledger']), sorted(FACS))
+        self.assertEqual(rev['push']['leader'], 'Atreides')
+
+    def test_refused_force_peace_is_never_a_purchase(self):
+        fp = {'e': 'dsend', 'f': 'Atreides', 'to': 'Harkonnen', 'stl': 'ForcePeace', 'ot': 0.0, 'g': 50.0, 'r': 16,
+              'cost': [{'qty': 100, 'res': 'Influence'}]}
+        rev = match([fp])
+        self.assertEqual(rev['push']['faction']['Atreides']['defence']['forced_peace_bought'], [])
+        self.assertEqual(len(rev['push']['faction']['Atreides']['defence']['forced_peace_refused']), 1)
+        self.assertNotIn('Influence', rev['factions']['Atreides']['cost'])
+        self.assertTrue(any(e['kind'] == 'force_peace_refused' for e in rev['push']['ledger']['Atreides']))
+        self.assertTrue(all(c['kind'] != 'forced_peace' for c in rev['chains']))
+
+    def test_trade_with_the_leader_is_an_entry_with_its_line_and_cost(self):
+        tr = {'e': 'dans', 'f': 'Atreides', 'from': 'Fremen', 'act': 'confirm', 'why': 'orig', 'r': 1, 'ot': 40.0, 'g': 45.0,
+              'sres': [{'qty': 200, 'res': 'Spice'}], 'rres': [{'qty': 50, 'res': 'Solari'}]}
+        led = match([tr])['push']['ledger']['Fremen']
+        e = next(x for x in led if x['kind'] == 'fed_leader_trade')
+        self.assertEqual(e['cost'], {'Spice': 200})
+        self.assertTrue(e['lines'] and e['reason'] and e['rule'])
+
+    def test_entries_without_rows_do_not_exist(self):
+        self.assertEqual(match()['push']['ledger']['Fremen'], [])
+
+    def test_old_archive_without_decision_rows_still_reviews(self):
+        rev = match()
+        for f in FACS:
+            self.assertEqual(rev['push']['faction'][f]['decisions'], [])
+
+    def test_vdec_is_reported_and_absent_estimates_are_named_absent(self):
+        vd = {'e': 'vdec', 'f': 'Fremen', 'g': 20.0, 'did': 20.0, 'trg': 'resp', 'prev': '-', 'why': 'intervene', 'tgt': 'Atreides', 'iv': 'never',
+              'est': 'none', 'alt': '-', 'bind': '-'}
+        tr = {'e': 'dans', 'f': 'Atreides', 'from': 'Fremen', 'act': 'confirm', 'why': 'orig', 'r': 1, 'ot': 40.0, 'g': 45.0,
+              'sres': [{'qty': 200, 'res': 'Spice'}], 'rres': []}
+        rev = match([vd, tr])
+        d = rev['push']['faction']['Fremen']['decisions'][0]
+        self.assertEqual((d['iv'], d['est'], d['alt']), ('never', 'absent', 'absent'))
+        e = rev['push']['ledger']['Fremen'][0]
+        self.assertEqual(e['decision']['did'], 20.0)
+
+    def test_leader_h_drop_is_attributed_only_to_a_co_timed_capture(self):
+        tgt = {'id': 5, 'k': 'Village', 'o': 'Atreides', 'p': 'V'}
+        rows = race_rows(10.0, h=22000.0) + [
+            {'e': 'order', 'oid': 1, 'f': 'Fremen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate', 'tgt': tgt, 'g': 20.0},
+            {'e': 'end', 'oid': 1, 'f': 'Fremen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate', 'why': 'Success', 'ph': 5, 'tgt': tgt, 'g': 40.0}
+        ] + race_rows(70.0, h=21000.0) + [win(100.0)]
+        v = sr.review(prep(*rows))['push']['faction']['Fremen']['vs_leader']
+        self.assertEqual(len(v['villages_taken']), 1)
+        self.assertEqual(v['leader_h_removed'], 1000.0)
+        v2 = sr.review(prep(*(race_rows(10.0, h=22000.0) + race_rows(70.0, h=21000.0) + [win(100.0)])))['push']['faction']['Harkonnen']['vs_leader']
+        self.assertEqual(v2['leader_h_removed'], 0)
+
+    def test_short_review_carries_the_new_lines(self):
+        s = sr.short(match())
+        self.assertEqual(len(s['push']), 4)
+        self.assertEqual(len(s['ledger']), 4)
+        self.assertIn('Push Atreides (leader)', '\n'.join(s['push']))
+        self.assertTrue(sr.format_short(match()))
+
+    def test_window_list_has_one_line_per_distinct_window(self):
+        rev = match([camp('Fremen', 30.0, 0)])
+        self.assertEqual(len(sr.short(rev)['window_list']), rev['counts']['distinct_windows'])
+
+    def test_detail_lines_hold_every_entry(self):
+        rev = match()
+        self.assertTrue(sp.detail_lines(rev['push'])[0].startswith('Push to victory'))
+
+
+class Agg(unittest.TestCase):
+    def test_groups_count_matches_and_do_not_rank(self):
+        a, b = match(), match()
+        a['source_sha256'], b['source_sha256'] = 'a' * 64, 'b' * 64
+        groups = strategyagg.aggregate([a, b], ('faction',))
+        self.assertEqual([g['key']['faction'] for g in groups], sorted(FACS))
+        self.assertTrue(all(g['eligible_matches'] == 2 for g in groups))
+        with self.assertRaises(ValueError):
+            strategyagg.aggregate([a], ('strength',))
+        w = groups[0]['windows']
+        self.assertEqual(w['feasible'] + w['blocked'] + w['unknown'], w['distinct'])
+        self.assertIn('counterexamples', groups[0])
+        self.assertTrue(strategyagg.format_aggregate(groups))
+
+    def test_cache_summary_has_groups(self):
+        rev = match()
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, 'x.json').write_text('{}', encoding='utf-8')
+            rev['source_sha256'] = 'c' * 64
+            Path(sr.cache_file(d, rev['source_sha256'], 1)).write_text(json.dumps(rev, default=str), encoding='utf-8')
+            out = sr.summarize_cache(d)
+        self.assertEqual(out['sessions'], 1)
+        self.assertTrue(out['groups'])
+
+
+class Exp(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.p = Path(self.d.name, 'e.jsonl')
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def add(self, id, owner='rules/a.py', **kw):
+        return strategyexp.add(self.p, id, owner, 't', ['seen|abc|1-2'], 'maybe', 'x falls', **kw)
+
+    def test_facts_need_a_cite_and_an_unresolved_owner_is_not_repeated(self):
+        with self.assertRaises(strategyexp.ExperimentError):
+            strategyexp.add(self.p, 'H0', 'o', 't', ['no cite'], 'e', 'p')
+        self.add('H1')
+        with self.assertRaises(strategyexp.ExperimentError):
+            self.add('H2')
+        self.add('H3', supersedes='H1')
+        self.assertTrue(strategyexp.state(strategyexp.load(self.p))['H1']['status'].startswith('superseded'))
+
+    def test_result_closes_and_keeps_fact_and_tested_apart(self):
+        self.add('H1')
+        with self.assertRaises(strategyexp.ExperimentError):
+            strategyexp.result(self.p, 'H1', 'r1', [], 'e', 'keep')
+        strategyexp.result(self.p, 'H1', 'r1', ['abc:1'], 'fell', 'inconclusive')
+        h = strategyexp.state(strategyexp.load(self.p))['H1']
+        self.assertEqual(h['status'], 'inconclusive')
+        self.assertEqual((len(h['facts']), len(h['results'])), (1, 1))
+        self.add('H4')   # owner resolved: a new hypothesis is allowed
+        self.assertIn('TESTED', strategyexp.format_one(h))
+
+    def test_malformed_history_is_an_error_not_a_truncation(self):
+        self.p.write_text('{"type":"note"}\n', encoding='utf-8')
+        with self.assertRaises(strategyexp.ExperimentError):
+            strategyexp.load(self.p)
+
+
+class Scorecard(unittest.TestCase):
+    def test_treatycases_sorts_plan_rows_with_and_without_a_leader(self):
+        import collections
+        import scorecard
+        ev = collections.defaultdict(list)
+        ev['vplan'] = [{'e': 'vplan', 'f': 'Fremen', 'g': 5.0, 'lead': None}, {'e': 'vplan', 'f': 'Fremen', 'g': 5.0, 'lead': 'Atreides'}]
+        ev['dtrt'] = [{'e': 'dtrt', 'f': 'Fremen', 'to': 'Atreides', 'g': 6.0, 'k': 'ImproveRelations', 'st0': 'War', 'st1': 'Peace'}]
+        scorecard._live_treatycases(ev)   # raised TypeError ('<' on str and None) before the sort key
+
+
+class Pilot(unittest.TestCase):
+    LAUNCH = {'status': 'bound', 'scenario_name': 's', 'boot_sha256': {'a.dat': 'h1'},
+              'setup': {'controls': {'Atreides': 'mod'}, 'start_resources': {'Solari': 100, 'Authority': 1500}, 'slot_faction': 'Atreides',
+                        'blocked_victories': ['Hegemony'], 'enabled_victories': ['Supremacy']}}
+
+    def rows(self, sol=100.0, au=500.0):
+        return prep({'e': 'call', 'f': 'Atreides', 'fn': 'x.set_isAI', 'g': 0.0}, {'e': 'snap', 'f': 'Atreides', 'g': 0.0, 'sol': sol, 'au': au},
+                    {'e': 'win', 'f': 'Atreides', 'v': 'Hegemony', 'blk': 1, 'g': 9.0})
+
+    def status(self, checks):
+        return {c['check']: c['status'] for c in checks}
+
+    def test_agreeing_launch_is_ok_and_the_storage_cap_explains_a_clamped_stock(self):
+        st = self.status(pilotcheck.check(self.rows(), self.LAUNCH, {'a.dat': {'patched': 'h1', 'patches': ['ai-log']}}))
+        self.assertEqual((st['boots'], st['start resources'], st['victory handling'], st['controls']), ('ok',) * 4)
+
+    def test_ai_seats_get_the_difficulty_bonus_and_the_slot_does_not(self):
+        launch = json.loads(json.dumps(self.LAUNCH))
+        launch['setup'].update(difficulty='Insane (x)', slot_faction='Fremen')
+        rows = prep({'e': 'snap', 'f': 'Atreides', 'g': 0.0, 'sol': 1100.0, 'au': 500.0}, {'e': 'snap', 'f': 'Fremen', 'g': 0.0, 'sol': 100.0, 'au': 500.0})
+        st = {c['check']: c['status'] for c in pilotcheck.check(rows, launch)}
+        self.assertEqual(st['start resources'], 'ok')
+
+    def test_mismatches_and_missing_records_are_named_never_assumed(self):
+        st = self.status(pilotcheck.check(self.rows(sol=200.0), self.LAUNCH, {'a.dat': {'patched': 'other', 'patches': ['ai-log']}}))
+        self.assertEqual((st['boots'], st['start resources']), ('mismatch', 'mismatch'))
+        self.assertEqual(self.status(pilotcheck.check(self.rows(), None))['launch record'], 'unknown')
+        self.assertEqual(self.status(pilotcheck.check(self.rows(), self.LAUNCH, None))['boots'], 'unknown')
+
+
+if __name__ == '__main__':
+    unittest.main()

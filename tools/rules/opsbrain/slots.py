@@ -94,7 +94,7 @@ def _scan(fb, b, cx, mm, lst):
     return n, cs_s, cs_h, cs_m, sd, low, lbk
 
 
-def _surv_row(fb, b, cx, helpers, fac, det, ndet, cs_s, cs_h, n, sl):
+def _surv_row(fb, b, cx, helpers, fac, mm, det, ndet, cs_s, cs_h, n, sl):
     """Row `opsurv` when the faction's survival mask (see the module doc) differs from the one last logged."""
     mask, prev = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=mask, src=b.const('i32', 0))
@@ -154,10 +154,12 @@ def _surv_row(fb, b, cx, helpers, fac, det, ndet, cs_s, cs_h, n, sl):
     fb.op('JNull', reg=osp, offset='sv10')
     fb.op('Mov', dst=nci, src=b.call('logic.faction.SpyManager.getNbCounterIntelAgents', osp))
     fb.label('sv10')
+    cq = fb.reg(cx.t('f64'))  # Cell Search's Solari quote (-1: not offered): the arbiter cancels a held op only when sol covers it
+    _cs_quote(fb, b, cx, mm, cq)
     _log_ev(fb, b, cx, helpers, 'opsurv', [
         ('f', fb.get(fac, 'kind')), ('p', fb.dyn(prev)), ('m', fb.dyn(mask)), ('det', fb.dyn(ndet)),
         ('by', fb.get(att, 'kind')), ('pc%', pcr), ('bys', bys), ('pcs', pcs), ('ci', fb.dyn(nci)),
-        ('n', fb.dyn(n)), ('sl', fb.dyn(sl)),
+        ('n', fb.dyn(n)), ('sl', fb.dyn(sl)), ('cq', cq),
         ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))])
     fb.label('sv_end')
 
@@ -196,6 +198,34 @@ def _cancel(fb, b, cx, helpers, fac, mm, lst, m, why, n, sl, ndet, done, fbk):
                                             ('fb', fb.dyn(fbk)), ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))])
 
 
+def _cs_quote(fb, b, cx, mm, q):
+    """q (f64 reg) = the engine's Solari quote of Cell Search for this faction (`MissionManager.getMissionCost` of its
+    available-missions entry: the data 200 with the faction's modifiers), -1 when Cell Search is not in the list. Falls
+    through. cancelMission refunds nothing for a held op (decompiled doCancelMission / removeMission), so a held op is
+    worth cancelling for the search only when the search can then be bought."""
+    u = _uid('csq')
+    fb.op('Mov', dst=q, src=b.const('f64', -1))
+    avm = b.call('logic.faction.MissionManager.getAvailableMissions', mm)
+    fb.op('JNull', reg=avm, offset=u + 'd')
+    avc = b.call('hl.types.ArrayObj.copy', avm)  # the engine's mission arrays are shared statics
+    j = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    b.loop_head(u)
+    fb.op('JSGte', a=j, b=b.field(avc, 'length'), offset=u + 'd')
+    el = b.call('hl.types.ArrayObj.getDyn', avc, j)
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=el, offset=u)
+    inf = fb.get(el, 'inf')
+    fb.op('JNull', reg=inf, offset=u)
+    mid = b.cast(fb.get(inf, 'id'), 'String')
+    fb.op('JNull', reg=mid, offset=u)
+    _not_id(fb, b, mid, 'CellSearch', u)
+    cost = b.call('logic.faction.MissionManager.getMissionCost', mm, inf, b.cast(fb.get(el, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=cost, offset=u + 'd')
+    fb.op('Mov', dst=q, src=b.call('$HTools.getResAmount', fb.string('Solari'), cost))
+    fb.label(u + 'd')
+
+
 def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     """The arbiter (module doc). `lst` is the casting pass's copy of the held missions: replaced after a cancellation."""
     g = fb.try_()
@@ -211,7 +241,7 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     nofb, fbk = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # fbk 1: the response took a protected op (every held one was)
     fb.op('Mov', dst=nofb, src=b.const('i32', 0))
     fb.op('Mov', dst=fbk, src=b.const('i32', 0))
-    _surv_row(fb, b, cx, helpers, fac, det, ndet, cs_s, cs_h, n, sl)
+    _surv_row(fb, b, cx, helpers, fac, mm, det, ndet, cs_s, cs_h, n, sl)
     # 1 release: no assassination detected, a Cell Search held
     fb.op('JSGt', a=ndet, b=b.const('i32', 0), offset='sa_det')
     fb.op('JSLte', a=cs_h, b=b.const('i32', 0), offset='sa_det')
@@ -230,6 +260,10 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.op('Mov', dst=fbk, src=b.const('i32', 1))
     fb.label('sa_v')
     fb.op('JNull', reg=victim, offset='sa_end')
+    csq = fb.reg(cx.t('f64'))  # no cancel for a search Solari can't cover: the held op would be lost for nothing (opsurv `cq`)
+    _cs_quote(fb, b, cx, mm, csq)
+    fb.op('JSLt', a=csq, b=b.const('f64', 0), offset='sa_end')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), b=csq, offset='sa_end')
     _throttle(fb, b, cx, 'opcell', fac, SURV_T, 'sa_end')
     _cancel(fb, b, cx, helpers, fac, mm, lst, victim, 'det', n, sl, ndet, 'sa_end', fbk)
     fb.op('JAlways', offset='sa_end')

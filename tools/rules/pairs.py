@@ -37,7 +37,8 @@ Wake conditions instead of retries (`aimod_pwake`, per pair and action class WAR
 time and `pf<c>` Influence needed): a refusal is recorded with its EReason and the pair waits for what the reason
 needs: PeaceGracePeriod / WarGracePeriod the remaining legal window (`HDiplomacy.getRemaining*GracePeriod`, days,
 read rounded down: the wait is the read plus one day from 2 days up, plus a tenth below, so it never ends early),
-MissingResources Influence grown by PD_FUNDS (the quote itself is not read), UnitsInEnemyTerritory (war only) no time
+MissingResources Influence grown by PD_FUNDS (a fallback only: a pact / ForcePeace offer is never sent below the engine's
+whole price, `_pact_quote`: treaty cost + the force cost, read afresh each pass, `pdec` act wait why `quote`), UnitsInEnemyTerritory (war only) no time
 but the engine's own test, read each pass (map `pa0`, `_armies_hold`: any army of ours in a zone the victim owns; `pdec`
 act wait why `armies`, PD_LOG throttle), IsAlly / tribute PD_STATUS s, any other PD_OTHER s. A sent offer waits PD_HOLD s for its answer (a refusal or expiry both end by then). A success clears the
 records. Rows: the executed action keeps its producer's old row (`dmz` / `pguard` / `bkill` act war, `bkill` act truce,
@@ -48,7 +49,7 @@ kind k), n / cap / oa the dmz observation and its age, s the proposal's village,
 (the occupation a truce or war would have cost), M / E the army powers, inf our Influence, res the council reserve (rules/council.py `inf_reserve`: a war other than
 the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.bkstate import DAY, V_TGT
+from rules.bkstate import DAY, V_TGT, plan_did
 from rules.council import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE = 1, 2, 3, 4, 5
@@ -78,6 +79,39 @@ def _war_cost(fb, b, cx, fac, victim):
     fb.op('Add', dst=dst, a=dst, b=q)
     fb.op('JAlways', offset=head)
     fb.label(done)
+    return dst
+
+
+def _add_qty(fb, b, cx, dst, arr):
+    """dst (f64 register) += the sum of the `qty` entries of arr (an Array<{res, qty}>, null = none)."""
+    done, head = _uid('aqd'), _uid('aql')
+    fb.op('JNull', reg=arr, offset=done)
+    k, q = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=b.field(arr, 'length'), offset=done)
+    qd = fb.get(b.call('hl.types.ArrayObj.getDyn', arr, k), 'qty')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=qd, offset=head)
+    fb.op('SafeCast', dst=q, src=qd)
+    fb.op('Add', dst=dst, a=dst, b=q)
+    fb.op('JAlways', offset=head)
+    fb.label(done)
+
+
+def _pact_quote(fb, b, cx, tm, fac, x, forced):
+    """f64 register: the Influence the engine will take for a Non-aggression Pact offer of fac to x, as
+    `implInlineSendTrade` totals it (docs/REVERSING.md "Send refusals"): `HDiplomacy.getTreatyCosts("ImproveRelations",
+    fac, x)` (the data cost 150 decayed by the war's age to a floor, times the attribute factors) plus, for a ForcePeace,
+    `getProposeCost` = `TradeManager.getForceTreatyRes(_, "ImproveRelations")` (the data `forceCost`, 100; the player
+    argument is never read). The offer's own resource list is empty. `dsend` `cost` shows only the force part."""
+    dst = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    _add_qty(fb, b, cx, dst, b.call('$HDiplomacy.getTreatyCosts', fb.string('ImproveRelations'), fac, x))
+    if forced:
+        pn = fb.reg(cx.t('ent.Player'))
+        fb.op('Null', dst=pn)
+        _add_qty(fb, b, cx, dst, b.call('logic.TradeManager.getForceTreatyRes', tm, pn, fb.string('ImproveRelations')))
     return dst
 
 
@@ -405,6 +439,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     dmn, dmc, dmo = (_pair_map(fb, b, cx, n, fac) for n in ('dmzn', 'dmzc', 'dmzo'))
     rpl = {k: _pair_map(fb, b, cx, f'rpl{k}', fac) for k in (PK_DMZ, PK_GUARD, PK_BKWAR)}  # the `rpblk` throttle per pair and src
     ban = fb.reg(cx.t('bool'))
+    vd = plan_did(fb, b, cx, fac)  # the standing victory decision (`vdec` did): the plan these pair decisions serve
     fpb = _global_map(fb, b, cx, 'fpeace')  # the force-peace budget: Influence, one send per FP_RETRY s per faction
     normal, force = fb.reg(style_t), fb.reg(style_t)
     fb.op('MakeEnum', dst=normal, construct=snames.index('Normal'), args=[])
@@ -474,7 +509,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         _log_ev(fb, b, cx, helpers, 'pdec', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('act', act),
                                              ('why', why), ('r', ri), ('st', stc), ('live', live), ('lost', lost),
                                              ('n', n), ('cap', cap), ('oa', oa), ('s', sv), ('hold', hv),
-                                             ('M', mp), ('E', ep), ('inf', inf), ('res', rsv)])
+                                             ('M', mp), ('E', ep), ('inf', inf), ('res', rsv), ('vd', vd)])
 
     def action_row(k):
         """The action attempt in the producer's original format. ri is the engine result, dstat the actual change."""
@@ -658,6 +693,19 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             _age(fb, b, cx, fpb, fac, t, fa, dst=q)
             fb.op('JSLt', a=q, b=b.const('f64', FP_RETRY), offset=nxt)
             fb.label(fa)
+        # the engine's whole price (a pact: the treaty cost; a ForcePeace: that plus the force cost) against our Influence,
+        # read afresh every pass (the treaty cost falls with the war's age): below it the engine would refuse
+        # (MissingResources), so nothing is sent; one `pdec` act wait why `quote` per PD_LOG s and pair
+        pq, pgo = _uid('pqo'), _uid('pqg')
+        pquote = _pact_quote(fb, b, cx, tm, fac, x, k == PK_FORCE)
+        fb.op('JSGte', a=inf, b=pquote, offset=pq)
+        _age(fb, b, cx, lgm, x, t, pgo, dst=q)
+        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+        fb.label(pgo)
+        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+        row('wait', 'quote')
+        fb.op('JAlways', offset=nxt)
+        fb.label(pq)
         fb.op('Mov', dst=xo, src=x)
         fb.op('EnumIndex', dst=tri, value=b.call('logic.TradeManager.checkStartTrade', tm, xo))
         okc, sent, done = _uid('pck'), _uid('psn'), _uid('pdn')
@@ -737,7 +785,8 @@ def _order_row(fb, b, cx, helpers, fpow, fac, victim, tgt, stc, ri, inf, rsv, ps
     _log_ev(fb, b, cx, helpers, 'pdec', [('f', fb.get(fac, 'kind')), ('to', fb.get(victim, 'kind')), ('act', act),
                                          ('why', why), ('r', ri), ('st', stc), ('live', lv), ('lost', lv),
                                          ('n', nn), ('cap', nn), ('oa', oa), ('s', tgt), ('hold', hv),
-                                         ('M', mp), ('E', ep), ('inf', inf), ('res', rsv)])
+                                         ('M', mp), ('E', ep), ('inf', inf), ('res', rsv),
+                                         ('vd', plan_did(fb, b, cx, fac))])
 
 
 def _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0, refuse, banned, allow):

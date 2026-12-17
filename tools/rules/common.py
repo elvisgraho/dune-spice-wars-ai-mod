@@ -671,53 +671,28 @@ def _fc_theirs(fb, b, cx, helpers, fac, place, dst, T=FC_REACT_T, contest=False,
     fb.label(skip)
 
 
-def _has_op(fb, b, cx, fac, mid, yes):
-    """Jump to `yes` when faction fac has mission `mid` in preparation (started) or complete and unused (any
-    target). Each getMissions result is a shared static array: scanned before the next mission call."""
-    no = _uid('hop')
-    mm = b.call('ent.Faction.get_missionManager', fac)
-    fb.op('JNull', reg=mm, offset=no)
-    for getter, held in (('getStartedMissions', False), ('getCompleteMissions', True)):
-        gf = cx.fn('logic.faction.MissionManager.' + getter)
-        nul = fb.reg(cx.code.types[gf.type.value].definition.args[1].value)
-        fb.op('Null', dst=nul)
-        arr = b.call('logic.faction.MissionManager.' + getter, mm, nul)
-        u = _uid('hopl')
-        fb.op('JNull', reg=arr, offset=u + 'd')
-        i = fb.reg(cx.t('i32'))
-        fb.op('Mov', dst=i, src=b.const('i32', 0))
-        b.loop_head(u)
-        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=u + 'd')
-        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
-        fb.op('Incr', dst=i)
-        fb.op('JNull', reg=m, offset=u)
-        mi = b.field(m, 'id')
-        fb.op('JNull', reg=mi, offset=u)
-        fb.op('JNotEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(mid))), b=b.const('i32', 0), offset=u)
-        if held:
-            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=u)
-        fb.op('JAlways', offset=yes)
-        fb.label(u + 'd')
-    fb.label(no)
-
-
 def _bk_partner(fb, b, cx, fac, e, yes):
-    """Jump to `yes` when fac and e are both in a base-kill plan (rules/victory.py, level >= 1) against the same target and e
-    isn't that target: partners (no war between them; user: the coalition broke its own truces over border villages). Two
-    factions aimed at different enemies are not partners."""
+    """Jump to `yes` when e is fac's coalition partner: fac's own base-kill target (its own victory decision, rules/victory.py,
+    level >= 1) is not e, and e is publicly at war with that target and not at war with fac (the same public reading as the
+    pair stance, rules/pairs.py `aimod_pstance`; never e's own plan level or target: another AI's private decision). Partners
+    (user: the coalition broke its own truces over border villages). A null e is no partner."""
     no = _uid('bkpn')
     bkt = _bk_target(fb, b, cx, fac, no)
-    fb.op('JEq', a=bkt, b=e, offset=no)
-    et = _bk_target(fb, b, cx, e, no)
-    fb.op('JEq', a=et, b=bkt, offset=yes)
+    fb.op('JNull', reg=e, offset=no)
+    fb.op('JEq', a=e, b=bkt, offset=no)
+    fb.op('JEq', a=e, b=fac, offset=no)
+    st = _state(fb, b, cx)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, e, bkt), offset=no)
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, e), offset=no)
+    fb.op('JAlways', offset=yes)
     fb.label(no)
 
 
 def _bk_split(fb, b, cx, fac, owner, yes, no):
-    """Jump to `yes` when `owner` (a Faction register) is fac's base-kill target (rules/victory.py, fac's level >= 1)
-    and another faction in the plan against the same target (level >= 1, not fac, not the target) is at war with it: the army is
-    pulled several ways (BK_SPLIT); else to `no`. Used by the siege sizing (siege.py), the forecast's their side
-    (forecast.py) and the home need (world.aimod_home)."""
+    """Jump to `yes` when `owner` (a Faction register) is fac's base-kill target (rules/victory.py, fac's own level >= 1)
+    and another faction (not fac, not the target) is publicly at war with it: the army is pulled several ways (BK_SPLIT);
+    else to `no`. Only the war status is read, never another faction's plan (its private decision). Used by the siege
+    sizing (siege.py), the forecast's their side (forecast.py) and the home need (world.aimod_home)."""
     bkt = _bk_target(fb, b, cx, fac, no)
     fb.op('JNull', reg=owner, offset=no)
     fb.op('JNotEq', a=bkt, b=owner, offset=no)
@@ -734,8 +709,6 @@ def _bk_split(fb, b, cx, fac, owner, yes, no):
     fb.op('JNull', reg=pfx, offset=lp)
     fb.op('JEq', a=pfx, b=fac, offset=lp)
     fb.op('JEq', a=pfx, b=owner, offset=lp)
-    ptg = _bk_target(fb, b, cx, pfx, lp)  # in a plan (level >= 1) against the same leader as fac
-    fb.op('JNotEq', a=ptg, b=bkt, offset=lp)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', pst, pfx, owner), offset=lp)
     fb.op('JAlways', offset=yes)
 

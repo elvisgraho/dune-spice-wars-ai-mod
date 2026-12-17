@@ -45,12 +45,14 @@ unresearched chain items left of the pick, eta% its chain time T in days x100, d
 The route owner asks for the faction's own cheaper-Annex source (`_route_key`, order ROUTE_ORDER: Local Dialect Studies,
 Outpost Logistics, Atreides' Embrace Culture), the first not yet had; a faction with none (Smugglers) reads why `tree`.
 `rdev` (observer, every faction): the engine's own research start / completion (`build_research_start` / `_done`), with the
-last pick (maps `rrpk` / `rrsv`, written at every pick call, not only on a change); see docs/TESTBED.md."""
+last pick (maps `rrpk` / `rrsv`, written at every pick call, not only on a change); see docs/TESTBED.md. `rdev` act `cut`
+(`build_research_cut`): a rival's patent interrupted the faction's research or queue."""
 from collections import namedtuple
 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, plan_level_below
 from rules.common import _age, _bk_target, _global_map, _log_ev, _map_val, _ratio, _state, _uid
+from rules.build import redirect_all
 from rules.dipobs import _call_orig, _shell
 from rules.doctrine import _is_fac
 from rules.game_data import game_rows
@@ -539,6 +541,63 @@ def build_research_done(cx, helpers, new_ids):
     return tid, w
 
 
+DEV_PATENT = 'logic.faction.Developments.onNewPatent'
+
+
+def build_research_cut(cx, helpers, new_ids):
+    """Wrapper of Developments.onNewPatent(k, f): the one way a rival interrupts a faction's research (vanilla: the
+    patented development is the one being researched -> `cancelResearch`, progress is lost, alert ResearchingPatented;
+    queued -> `removeFromQueue`, alert InQueuePatented). Nothing else cancels an AI's research (it never cancels itself).
+    The state is read BEFORE vanilla runs (afterwards the research is gone), the row is written after it: `rdev` act cut
+    (f the interrupted faction, dev the patented development, by the patenting faction, hit 1 researching / 2 queued,
+    prog% the researched development's progress x100 at the cut (0 for a queued one), q the queue length left, pk / req
+    the last rsteer pick and owners). Observer only; a cut that hits nothing writes no row."""
+    tid, args, ret_t, fb, b = _shell(cx, DEV_PATENT)
+    res = fb.reg(ret_t)
+    hit, pg = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=hit, src=b.const('i32', 0))
+    fb.op('Mov', dst=pg, src=b.const('f64', 0))
+    dev = fb.reg(cx.t('String'))
+    fb.op('Null', dst=dev)
+    g1 = fb.try_()
+    fb.op('JNull', reg=0, offset='pend')
+    fb.op('JNull', reg=1, offset='pend')
+    fb.op('Mov', dst=dev, src=b.call('logic.faction.Developments.getDevReplacement', 0, 1))
+    fb.op('JNull', reg=dev, offset='pend')
+    cur = b.call('logic.faction.Developments.getResearched', 0)
+    fb.op('JNull', reg=cur, offset='pqueue')
+    ck = b.field(cur, 'kind')
+    fb.op('JNull', reg=ck, offset='pqueue')
+    fb.op('JNotEq', a=b.call('String.__compare', ck, fb.dyn(dev)), b=b.const('i32', 0), offset='pqueue')
+    fb.op('Mov', dst=hit, src=b.const('i32', 1))
+    fb.op('Mov', dst=pg, src=b.call('logic.faction.Development.get_progress', cur))
+    fb.op('JAlways', offset='pend')
+    fb.label('pqueue')
+    fb.op('JFalse', cond=b.call('logic.faction.Developments.isQueued', 0, dev), offset='pend')
+    fb.op('Mov', dst=hit, src=b.const('i32', 2))
+    fb.label('pend')
+    fb.end_try(g1)
+    _call_orig(fb, res, tid, len(args))
+    g2 = fb.try_()
+    fb.op('JEq', a=hit, b=b.const('i32', 0), offset='lend')
+    fb.op('JNull', reg=2, offset='lend')
+    fac = b.field(0, 'owner')
+    fb.op('JNull', reg=fac, offset='lend')
+    hf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=hf, src=hit)
+    pk, req = _rdev_pick(fb, b, cx, fac)
+    _log_ev(fb, b, cx, helpers, 'rdev', [('f', fb.get(fac, 'kind')), ('dev', dev), ('act', 'cut'), ('by', fb.get(2, 'kind')),
+                                         ('hit', hf), ('prog%', pg),
+                                         ('q', fb.get(0, 'researchQueue', 'array', 'length')), ('pk', pk), ('req', req)])
+    fb.label('lend')
+    fb.end_try(g2)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    return tid, w
+
+
 def build_research_obs(cx, helpers, new_ids):
     """Build both `rdev` wrappers and point every direct call site of the two engine functions at them."""
     from inject import _sites   # local: inject imports the rules
@@ -552,4 +611,6 @@ def build_research_obs(cx, helpers, new_ids):
         if not n:
             raise ValueError(f'rdev: no direct call site of function {tid}')
         out[f'rdev:{tid}'] = n
+    tid, w = build_research_cut(cx, helpers, new_ids)
+    out['rdev:cut'] = redirect_all(cx, tid, w, new_ids, 'rdev cut')
     return out

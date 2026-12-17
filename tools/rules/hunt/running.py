@@ -5,7 +5,7 @@ build_hunt. Only the shared bytecode builder is changed; no Python values are
 returned to the new-hunt pass. Runtime labels may jump to that later pass.
 """
 from rules import bkstate as bks
-from rules.commands import _move_to, _order_change
+from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403
 from rules.hunt.support import HUNT_FC_T, _late, _log_hunt, _near_base
 
@@ -115,6 +115,9 @@ def _emit_running(
     un = b.field(units, 'length')
     fb.op('Mov', dst=need, src=big)
     fb.op('Bool', dst=losing, value=False)
+    nsh, nlv, rk = (fb.reg(cx.t('i32')) for _ in range(3))  # short members, live members, release index
+    fb.op('Mov', dst=nsh, src=zi)
+    fb.op('Mov', dst=nlv, src=zi)
     fb.op('Bool', dst=ourdd, value=False)
     # in transit (worm ride / shuttle): no re-decision until it lands; _army_loop skips transported armies, so
     # power read 0 (Fremen: 6 armies riding to contest Hadwaz, M 0, aborted `weak`, landed orderless as it fell)
@@ -122,6 +125,7 @@ def _emit_running(
     u = _army_loop(fb, b, units, un, j, 'units', 'udone')
     fb.op('Call1', dst=p, fun=pw, arg0=u)
     fb.op('Add', dst=m, a=m, b=p)
+    fb.op('Add', dst=nlv, a=nlv, b=one)
     # one of ours in the deep desert (user: Atreides chased a Fremen group along the sand; the prey's own zone test
     # missed it): the desert abort below judges it like a prey there
     uz = b.call('ent.Entity.get_zone', u)
@@ -132,12 +136,35 @@ def _emit_running(
     fb.op('Call2', dst=ok, fun=short, arg0=fac, arg1=u)
     fb.op('JFalse', cond=ok, offset='sup')  # hysteresis: the start needs SUP_ENTER x the budget
     fb.op('Bool', dst=losing, value=True)
+    fb.op('Add', dst=nsh, a=nsh, b=one)
     fb.label('sup')
     dd = b.call('ent.Entity.getDistTo', u, core)
     fb.op('JSGte', a=dd, b=need, offset='units')
     fb.op('Mov', dst=need, src=dd)
     fb.op('JAlways', offset='units')
     fb.label('udone')
+    # a short member leaves the order to resupply, the others keep it (one short army of nine aborted a 9-army contest
+    # of 372k against 48k rebels 3 s after `engage`, g3570): the order's own check below then judges the force that
+    # stays. Only while someone stays; all short is the whole group's turn back (`supply`, as before)
+    rel_d, rel_l, rel_e = _uid('rel_d'), _uid('rel_l'), _uid('rel_e')
+    fb.op('JFalse', cond=losing, offset=rel_d)
+    fb.op('JSGte', a=nsh, b=nlv, offset=rel_d)
+    fb.op('Mov', dst=rk, src=b.field(units, 'length'))
+    b.loop_head(rel_l)
+    fb.op('JSLte', a=rk, b=zi, offset=rel_e)
+    fb.op('Sub', dst=rk, a=rk, b=one)
+    ru = b.as_a(b.call('hl.types.ArrayObj.getDyn', units, rk), 'ent.Army', rel_l)
+    fb.op('JTrue', cond=b.field(ru, 'isMilitia'), offset=rel_l)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ru), offset=rel_l)
+    fb.op('Call2', dst=ok, fun=short, arg0=fac, arg1=ru)
+    fb.op('JFalse', cond=ok, offset=rel_l)
+    fb.op('Call1', dst=p, fun=pw, arg0=ru)
+    fb.op('Sub', dst=m, a=m, b=p)
+    _take_army(fb, b, cx, o, ru)
+    fb.op('JAlways', offset=rel_l)
+    fb.label(rel_e)
+    fb.op('Bool', dst=losing, value=False)
+    fb.label(rel_d)
     # triggers, in priority order (sd = the member nearest to our land, same measure as the start pass)
     fb.op('JSLte', a=cnt, b=zi, offset='ab_gone')
     fb.op('JSLte', a=war, b=zi, offset='ab_truce')

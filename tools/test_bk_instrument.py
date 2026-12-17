@@ -5,6 +5,7 @@ AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
 import unittest
 
 import razecheck as rc
+from rules import bkstate as bks
 from campaign_probe import Obj, Probe
 
 BASE = {'id': 100.0, 'k': 'Arrakeen', 'o': 'Atreides', 'p': None, 'x': 1000.0, 'y': 1000.0}
@@ -46,6 +47,14 @@ class InstrumentRowsRun(unittest.TestCase):
         acts = [l.get('act') for l in p.logs if l.get('e') == 'bcamp']
         self.assertIn('state', acts)
         self.assertIn('bcp', acts)
+
+    def test_member_posts_the_home_army_count_for_the_anvil(self):
+        p = self.run_member(ph=1)
+        self.assertTrue(p.maps[p.map_ids[bks.WIN_NL]], 'the anvil reads the leader home army count from this map')
+
+    def test_reach_map_names_are_distinct(self):
+        names = [bks.REACH, bks.REACH_T, bks.REACH_S, bks.WIN_NL, bks.WIN_OPEN]
+        self.assertEqual(len(names), len(set(names)))
 
     def test_no_go_pass_row_outside_a_go(self):
         p = self.run_member(ph=1)

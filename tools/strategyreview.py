@@ -27,17 +27,19 @@ from pathlib import Path
 import logdata
 import matchoutcome
 import strategypairs
+import strategyagg
+import strategypush
 
-REVIEW_VERSION = 2   # bump on any change of what this module returns
+REVIEW_VERSION = 3   # bump on any change of what this module returns
 # The cache key: this module's version plus the versions of the two tools whose output the review embeds, so a change of
 # either's content invalidates cached reviews (cached files of another key are ignored).
-ANALYZER_VERSION = f'{REVIEW_VERSION}.p{strategypairs.VERSION}.m{matchoutcome.VERSION}'
+ANALYZER_VERSION = f'{REVIEW_VERSION}.p{strategypairs.VERSION}.m{matchoutcome.VERSION}.u{strategypush.VERSION}'
 DAY_S = 30            # game s per game day (rules/bkstate.DAY of the pinned build); assumed, no row states it
 H_WIN = 30000         # Hegemony score of a Hegemony win (rules/bkill.H_WIN)
 NONE_DAYS = 999       # the rows' "no finish / no estimate" days
 SAMPLE_S = 300        # quiet-period snapshot cadence (game s); the race rows themselves come every 60 s
 CHAIN_S = 30          # rows of one chain: effects within this many game s of the first
-CHAIN_ORDER = {'forced_peace': 0, 'truce': 1, 'coalition': 2, 'campaign_phase': 3, 'response_change': 4, 'leader': 5}   # reading order of turning points
+CHAIN_ORDER = {'forced_peace': 0, 'forced_peace_refused': 0, 'truce': 1, 'coalition': 2, 'campaign_phase': 3, 'response_change': 4, 'leader': 5}   # reading order of turning points
 PHASES = ('attrition', 'muster', 'go', 'regroup')   # rules/bkstate.PHASE: bcamp `ph`
 ACTIVE_PLANS = ('intervene', 'disrupt', 'deny', 'accelerate')
 CACHE_DIR = Path(__file__).resolve().parents[1] / 'work' / 'reports' / 'strategy'
@@ -131,6 +133,7 @@ class _Race:
         self.raid = defaultdict(Counter)
         self.blocked = []                   # pdec act blocked rows
         self.peaces = []                    # peace accept rows
+        self.force_failed = []              # dsend ForcePeace refused locally (r != 1)
         self.forced = []                    # dsend ForcePeace rows
         self.kinds = Counter()
         self.factions = []
@@ -139,6 +142,7 @@ class _Race:
         self.h_series = defaultdict(list)   # faction -> [(g, h)]
         self.bp_series = defaultdict(list)
         self.off = defaultdict(list)        # faction -> [(from_g, to_g or None)] AI-off periods (matchoutcome.ai_off_periods)
+        self.retreats = defaultdict(list)   # faction -> [g] of retreat rows
         self.excluded = Counter()           # faction -> plan rows ignored because its AI was off
 
     # ---- observations
@@ -261,6 +265,8 @@ class _Race:
             self.campaign(row)
         elif e == 'raid':
             self.raid[f][row.get('act') if row.get('act') != 'refuse' else 'refuse:' + str(row.get('why'))] += 1
+        elif e == 'retreat' and row.get('act') == 'retreat':
+            self.retreats[f].append(g)
         elif e == 'order':
             self.order(row)
         elif e in ('end', 'stop'):
@@ -270,6 +276,10 @@ class _Race:
             self.pair[(f, row.get('to'))] = {'st': row.get('st1'), 'g': g, 'line': line}
             if old != row.get('st1'):
                 self.flag(g, line, 'pair', faction=f, other=row.get('to'), frm=row.get('st0'), to=row.get('st1'))
+        elif e == 'dsend' and row.get('stl') == 'ForcePeace' and row.get('r') != 1 and _num(row.get('r')):
+            # refused locally (contract: `r` != 1 means nothing left and nothing was charged): an attempt, never a purchase
+            self.force_failed.append({'g': g, 'line': line, 'actor': f, 'to': row.get('to'), 'r': row.get('r'), 'reason': _reason(row.get('r')),
+                                      'quote': {c.get('res'): c.get('qty') for c in row.get('cost') or [] if isinstance(c, dict)}})
         elif e == 'dsend' and row.get('stl') == 'ForcePeace':
             cost = {c.get('res'): c.get('qty') for c in row.get('cost') or [] if isinstance(c, dict)}
             for res, qty in cost.items():
@@ -299,6 +309,7 @@ class _Race:
         self.see('camp', f, row, {'obs': {'ph': ph, 'hp': hp, 'P': row.get('P'), 'D': row.get('D'), 'tid': tid, 'town': town},
                                   'forecast': {}})
         c['samples'] += 1
+        c['last_md'] = {k: row.get(k) for k in ('M', 'D', 'Larm')}
         c['series'].append((g, ph, hp))
         c['phases'][ph] += 1
         c['last_g'], c['last_line'] = g, line
@@ -543,11 +554,44 @@ def _next_observed(race, f, outcome, d):
         fc = f'; last vheg forecast {_fmt_g(fg)}, {outcome["g"] - fg:+.0f} s' if _num(fg) and _num(outcome['g']) else ''
         return {'what': f'{outcome["route"]} {"milestone (blocked)" if outcome["blk"] == 1 else "win"} at {_fmt_g(outcome["g"])}{fc}',
                 'line': outcome['line']}
-    for ep in reversed([e for e in d['episodes'] if e['objective'] in ('intervene', 'disrupt')]):
-        if ep['max_phase'] is not None:
-            return {'what': f'none after the last campaign sample (reached {_phase_name(ep["max_phase"])}, '
-                            f'target life min {ep["min_hp"]:g}%)', 'line': None}
-    return {'what': 'none observed before the cut', 'line': None}
+    why = _binding(race, f, outcome)
+    if why:
+        return {'what': why, 'line': None}
+    return {'what': 'no campaign of this faction against the match leader was sampled; nothing settles its plan before the cut', 'line': None}
+
+
+def _binding(race, f, outcome):
+    """The binding obstacle of f's campaign against the faction that holds the milestone, from the campaign rows alone: base life left
+    against the time the leader left, the members on the target, retreat rows in the go window. None without such a campaign."""
+    lead = outcome.get('faction')
+    if outcome['category'] == 'censored' or not lead or lead == f or not _num(outcome.get('g')):
+        return None
+    mine = [c for (cf, _), c in race.camp.items() if cf == f and c['target_owner'] == lead]
+    if not mine:
+        return None
+    c = max(mine, key=lambda x: x['samples'])
+    last_g, last_ph, hp = c['series'][-1]
+    top = max(c['phases'])
+    left = outcome['g'] - last_g
+    members = {cf: x for (cf, tid), x in race.camp.items() if tid == c['target_id']}
+    in_go = sorted(m for m, x in members.items() if x['last_ph'] is not None and x['last_ph'] >= 2)
+    base = f'{c["samples"]} samples'
+    if top < 2:
+        what = ('attrition only (no muster reached)' if top == 0 else 'mustered, no go reached')
+        return (f'binding: {what}; {base} on the {lead} base, life min {c["min_hp"]:g}%; the leader\'s milestone came {left:.0f} s after the last sample; '
+                f'members in go {len(in_go)}/{len(members)}')
+    go = c['ph_first_g'][2]['g']
+    hp0 = next((h for g, ph, h in c['series'] if ph >= 2 and _num(h)), None)
+    rate = (hp0 - hp) / (last_g - go) if _num(hp0) and _num(hp) and last_g > go else None
+    need = hp / rate if rate and rate > 0 and _num(hp) else None
+    rr = [g for m in members for g in race.retreats.get(m, ()) if go <= g <= outcome['g']]
+    md = '; '.join(f'{m} M {x["last_md"]["M"]:.3g} vs D {x["last_md"]["D"]:.3g}' for m, x in sorted(members.items())
+                   if x.get('last_md') and _num(x['last_md'].get('M')) and _num(x['last_md'].get('D')))
+    kill = (f'life fell {hp0:g} -> {hp:g}% in {last_g - go:.0f} s of go ({rate:.3f} pt/s), ~{need:.0f} s more at that rate' if need is not None
+            else f'life {hp:g}% at the last sample, no fall measured in go')
+    return (f'binding: {"time" if need is None or need > left else "none shown (life would fall in time)"}; go from {_fmt_g(go)}, {kill}, against {left:.0f} s '
+            f'from the last sample to the leader\'s milestone; members in go at their last sample {len(in_go)}/{len(members)} (last phases: {", ".join(f"{m} {_phase_name(x['last_ph'])}" for m, x in sorted(members.items()))}); '
+            f'retreat rows by members in the go window {len(rr)}; last muster vs base defense: {md or "not logged"}')
 
 
 def _pair_change(pairs, category, actor, target, g, tol=1.0):
@@ -591,12 +635,27 @@ def _chains(race, outcome, pairs, episodes):
             matched.add(pc['id'])
             lines = sorted(set(lines) | {pc['line']})
             extra = [x for x in (strategypairs._bar(pc),) if x] + [f'AMBIGUOUS: {" / ".join(pc["ambiguity"])}'] * bool(pc['ambiguity'])
-        chains.append({'kind': 'forced_peace', 'g': fp['g'], 'actor': fp['actor'], 'affected': fp['to'], 'cost': fp['cost'],
-                       'observed': [f'{fp["actor"]} bought ForcePeace on {fp["to"]} ({", ".join(f"{q} {r}" for r, q in fp["cost"].items())})']
+        ccs = [c for (cf, _), c in race.camp.items() if cf == fp['to'] and c['target_owner'] == fp['actor']]
+        ph = max(([x for x in c['series'] if x[0] <= fp['g']] for c in ccs), key=len, default=[])
+        charged = {fp['actor']: ', '.join(f'{q} {r}' for r, q in fp['cost'].items()) or 'cost not logged',
+                   fp['to']: f'{len(cancelled)} order(s) cancelled, {len(grace)} war refusal(s)'
+                             + (f', its campaign on {fp["actor"]} was at {_phase_name(ph[-1][1])} (base life {ph[-1][2]}%)' if ph else '')}
+        chains.append({'kind': 'forced_peace', 'g': fp['g'], 'actor': fp['actor'], 'affected': fp['to'], 'cost': fp['cost'], 'charged': charged,
+                       'observed': [f'{fp["actor"]} bought ForcePeace on {fp["to"]} ({", ".join(f"{q} {r}" for r, q in fp["cost"].items())})',
+                                    f'charged: {fp["actor"]} paid {charged[fp["actor"]]}; {fp["to"]} lost {charged[fp["to"]]}']
                                    + [f'{len(cancelled)} order(s) of {fp["to"]} against {fp["actor"]} cancelled in that tick'] * bool(cancelled)
                                    + [f'{b["f"]} war on {b["to"]} refused: {b["reason"]}' for b in grace] + extra
                                    + ([f'milestone {after:.0f} s later (association, not a measured effect)'] if after is not None else []),
                        'evidence_lines': lines})
+    for x in race.force_failed:   # an attempt the engine refused: no purchase, no status change, nothing charged
+        ccs = [c for (cf, _), c in race.camp.items() if cf == x['to'] and c['target_owner'] == x['actor']]
+        ph = max(([y for y in c['series'] if y[0] <= x['g']] for c in ccs), key=len, default=[])
+        chains.append({'kind': 'forced_peace_refused', 'g': x['g'], 'actor': x['actor'], 'affected': x['to'], 'cost': None,
+                       'charged': {x['actor']: 'nothing (refused locally)'},
+                       'observed': [f'{x["actor"]} tried ForcePeace on {x["to"]} (quote {", ".join(f"{q} {r}" for r, q in x["quote"].items()) or "unlogged"}); '
+                                    f'refused locally: {x["reason"]}; no status change, nothing charged; the war stayed on'
+                                    + (f'; {x["to"]}\'s campaign on {x["actor"]} was at {_phase_name(ph[-1][1])} (base life {ph[-1][2]}%)' if ph else '')],
+                       'evidence_lines': [x['line']]})
     for c in pairs['changes']:
         if c['category'] == 'forced_peace' and c['id'] not in matched:   # no dsend ForcePeace row: the pair history alone saw it
             paid = '; '.join(f'{f} gave {strategypairs._res(v)}' for f, v in c['paid'].items() if v is not None) or 'payer unobserved'
@@ -781,7 +840,13 @@ def review(session_rows, session=1, source_sha256=None, schema=None, launch=None
     chains = _chains(race, outcome, pairs, episodes)
     windows = [ep for ep in episodes if ep['objective'] != 'lead']
     assessed = [ep for ep in windows if ep['label'] != 'unknown']
-    rev = {'analyzer_version': ANALYZER_VERSION, 'session': session, 'source_sha256': source_sha256, 'available': bool(race.factions),
+    push = strategypush.analyze(cut_rows, race.factions, outcome, final_g, race.camp, race.forced, race.force_failed) if final_g is not None else None
+    setup = (launch or {}).get('setup') or {}
+    context = {'cohort': rec.get('cohort'), 'scenario': (launch or {}).get('scenario_name'),
+               'build': ((launch or {}).get('git') or {}).get('revision'), 'build_dirty': ((launch or {}).get('git') or {}).get('dirty'),
+               'seat': setup.get('slot_faction'), 'opposition': {f: c for f, c in (setup.get('controls') or {}).items()},
+               'seed': setup.get('seed'), 'decision_record': any(r.get('e') == 'vdec' for r in cut_rows)}
+    rev = {'analyzer_version': ANALYZER_VERSION, 'push': push, 'context': context, 'session': session, 'source_sha256': source_sha256, 'available': bool(race.factions),
            'result': outcome, 'coverage': _coverage(usable, session_rows, outcome, race, cut_rows, ai_off),
            'factions': lines, 'timeline': race.timeline, 'pending': _pending(race, final_g, outcome),
            'episodes': [{k: v for k, v in ep.items() if k not in ('first', 'last', 'orders')} | {'forecast_first': ep['first']['forecast']}
@@ -874,7 +939,7 @@ def pick_chains(chains, limit=3):
         by[c['kind']].append(c)
     out = []
     for kind, cs in sorted(by.items(), key=lambda kv: min(CHAIN_ORDER.get(kv[0], 9) for _ in kv[1])):
-        best = max(cs, key=lambda c: (len(c['observed']), c['g'])) if kind == 'forced_peace' else cs[0]
+        best = max(cs, key=lambda c: (len(c['observed']), c['g'])) if kind in ('forced_peace', 'forced_peace_refused') else cs[0]
         out.append(dict(best, similar=len(cs) - 1))
     return out[:limit]
 
@@ -944,15 +1009,26 @@ def short(rev):
     nexte = (f'Next: {nx["question"]} Needs: {nx["observation_needed"]}.' if nx else 'Next: none.')
     pr = rev['sections'].get('pairs')
     pair_lines = strategypairs.short_lines(pr) if pr else []
-    return {'result': result, 'factions': lines, 'pairs': pair_lines, 'turning_points': tps, 'comparison': comparison, 'next': nexte,
+    push = rev.get('push')
+    push_lines = [strategypush.push_line(d, push['window']) for d in push['faction'].values()] if push else []
+    ledger_lines = [strategypush.ledger_line(f, push['ledger'].get(f, [])) for f in push['faction']] if push else []
+    window_lines = []
+    for ep in rev['episodes']:
+        if ep['objective'] == 'lead':
+            continue
+        st = ep.get('stall')
+        window_lines.append(f'Window {ep["faction"]} {ep["objective"]} vs {ep["target"]} {_fmt_g(ep["g0"])}-{_fmt_g(ep["g1"])}: {ep["label"]}; '
+                            + (f'stalled at {st["stage"]} ({st["status"]}): {st["basis"]}' if st else 'no stall stage for this objective'))
+    return {'result': result, 'factions': lines, 'push': push_lines, 'ledger': ledger_lines, 'window_list': window_lines, 'pairs': pair_lines, 'turning_points': tps, 'comparison': comparison, 'next': nexte,
             'windows': f'Windows: {c["raw_checks"]} raw checks, {c["distinct_windows"]} distinct, {c["assessed_windows"]} assessed, '
                        f'{c["feasible_windows"]} supported, {c["blocked_windows"]} blocked, {c["unresolved"]} unknown.'}
 
 
 def format_short(rev):
     s = short(rev)
-    return '\n'.join([s['result'], *s['factions'], *(f'Pair {x}' for x in s['pairs']), *(f'Turning point {i}: {t}' for i, t in enumerate(s['turning_points'], 1)),
-                      s['windows'], s['comparison'], s['next']])
+    return '\n'.join([s['result'], *s['factions'], *s['push'], *s['ledger'], *(f'Pair {x}' for x in s['pairs']),
+                      *(f'Turning point {i}: {t}' for i, t in enumerate(s['turning_points'], 1)),
+                      s['windows'], *s['window_list'], s['comparison'], s['next']])
 
 
 # ---- cache by content hash, session and analyzer version -----------------------------------------------------------
@@ -998,9 +1074,11 @@ def cached_review(session_rows, sha256, session, cache_dir=CACHE_DIR, schema=Non
     return attach_comparison(rev, [v for k, v in load_cached(cache_dir).items() if k != (sha256, session)])
 
 
-def summarize_cache(cache_dir=CACHE_DIR):
-    """Aggregates over the cached sessions without reparsing an archive: outcome categories and, per intervention stall
-    stage, affected windows / assessed windows with the sessions behind them."""
+def summarize_cache(cache_dir=CACHE_DIR, by=('faction', 'route')):
+    """Aggregates over the cached sessions without reparsing an archive: outcome categories, per intervention stall stage the
+    affected windows / assessed windows with the sessions behind them, and `groups` (strategyagg.aggregate over the dimensions
+    `by`): per group the eligible matches, the matches affected by each bad-action kind, and the push-to-victory numbers.
+    Groups are sorted by key, never ranked."""
     revs = list(load_cached(cache_dir).values())
     stages = defaultdict(lambda: {'windows': 0, 'sessions': set()})
     assessed = windows = 0
@@ -1016,4 +1094,5 @@ def summarize_cache(cache_dir=CACHE_DIR):
                     s['sessions'].add((r['source_sha256'][:10], r['session']))
     return {'sessions': len(revs), 'outcomes': dict(Counter(r['result']['category'] for r in revs)),
             'intervention_windows': windows, 'assessed': assessed,
-            'stall_stages': {k: {'windows': v['windows'], 'sessions': len(v['sessions'])} for k, v in stages.items()}}
+            'stall_stages': {k: {'windows': v['windows'], 'sessions': len(v['sessions'])} for k, v in stages.items()},
+            'groups': strategyagg.aggregate(revs, by), 'by': list(by)}

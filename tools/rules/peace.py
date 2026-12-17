@@ -282,7 +282,10 @@ def build_force_peace(cx, helpers):
     sendTrade with ProposeStyle ForcePeace: vanilla charges the Influence force cost, checks the attribute and the war
     grace period, and confirms it at once (`proposeTrade`); the treaty is Breakable, so both sides' orders on each
     other end (treaty-scope)), one forced send per FP_RETRY s per faction, a refused one reset and waited out by its
-    reason (WarGracePeriod: the remaining window). The vanilla AI never forces treaties (its `nextPossibleForceTreaty`
+    reason (WarGracePeriod: the remaining window). The price is NOT only the 100 Influence force cost: `implSendTrade`
+    adds `HDiplomacy.getTreatyCosts("ImproveRelations")` for the pact itself (150 decayed by the war's age to a floor of
+    30, times attribute factors), so `aimod_pdec` sends only when Influence covers both (`pairs._pact_quote`, `pdec`
+    act wait why `quote` otherwise; killplan 134810: 105-114 Influence against a real price above 130, four refusals). The vanilla AI never forces treaties (its `nextPossibleForceTreaty`
     is never read). Fails safe: in a trap."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)

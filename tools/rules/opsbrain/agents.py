@@ -5,6 +5,7 @@ scores for categories outside the faction's table.
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.opsbrain.designate import first_at_war
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
 from rules.vgate import gate_site
 
@@ -66,9 +67,12 @@ def build_agent_steer(cx, helpers, new_ids):
         fb.label(nxt)
     steer(GENERIC_AGENT_CATS)  # a kind no entry names (modded): the generic list (rules/opsbrain/kinds.py)
     # base-kill Landsraad (common.BK_OPS: Defense Breaches needs Landsraad 2, which no member reached in 7 late
-    # matches): one plan member (level >= 2) pushes Landsraad above every category until it holds level 2, the one
-    # whose Landsraad is highest among the partners (level >= 1, not the leader; ties: the first in faction order);
-    # none once any partner holds level 2 (the op is bought once for the coalition: never stacked)
+    # matches): the member that prepares the kit (rules/opsbrain/designate.py: the first faction publicly at war with
+    # the leader) pushes Landsraad above every category until it holds level 2; no other member does, and no member
+    # reads another's agents or plan (private)
+    # (diagnostic 2026-10-25: no `bkland` row in any raze match; `bklandx` (f, why) says which gate stopped a member
+    # at level >= 2, once per 120 s: noslot = vanilla offered no Landsraad slot, have = ours already, notme = another
+    # faction at war with the leader prepares the kit, or we are not at war with it)
     fb.label('auth')
     bgaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
     bgaf_a = [a_.value for a_ in cx.code.types[bgaf.type.value].definition.args]
@@ -77,13 +81,11 @@ def build_agent_steer(cx, helpers, new_ids):
     btn, brn = fb.reg(bgaf_a[1]), fb.reg(bgcl_a[2])
     fb.op('Null', dst=btn)
     fb.op('Null', dst=brn)
-    # (diagnostic 2026-10-25: no `bkland` row in any raze match; `bklandx` (f, why) says which gate stopped a member
-    # at level >= 2, once per 120 s: noslot = vanilla offered no Landsraad slot, have / partner / closer / tie)
     bkwhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=bkwhy, src=fb.string('noslot'))
     bkl = _bk_target(fb, b, cx, 1, 'bkl_d')
     bkv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
-    blv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(1))
+    blv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(1))  # our own level
     fb.op('JNull', reg=blv, offset='bkl_d')
     bli = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=bli, src=blv)
@@ -93,43 +95,12 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('Call2', dst=basg, fun=bgaf.findex.value, arg0=fb.string('ILandsraad'), arg1=btn)
     bspm = b.call('ent.Faction.get_spyManager', 1)
     fb.op('JNull', reg=bspm, offset='bkl_d')
-    bmy, bot = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    bmy = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=bmy, fun=bgcl.findex.value, arg0=bspm, arg1=basg, arg2=brn)
     fb.op('Mov', dst=bkwhy, src=fb.string('have'))
     fb.op('JSGte', a=bmy, b=b.const('i32', 2), offset='bkl_x')  # ours already
-    bseen = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=bseen, value=False)
-    bfs = b.cast(fb.get(_state(fb, b, cx), 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=bfs, offset='bkl_d')
-    bk = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=bk, src=b.const('i32', 0))
-    b.loop_head('bkl_f')
-    fb.op('JSGte', a=bk, b=b.field(bfs, 'length'), offset='bkl_set')
-    bf = b.cast(b.call('hl.types.ArrayObj.getDyn', bfs, bk), 'ent.Faction')
-    fb.op('Incr', dst=bk)
-    fb.op('JNull', reg=bf, offset='bkl_f')
-    fb.op('JNotEq', a=bf, b=1, offset='bkl_o')
-    fb.op('Bool', dst=bseen, value=True)
-    fb.op('JAlways', offset='bkl_f')
-    fb.label('bkl_o')
-    fb.op('JEq', a=bf, b=bkl, offset='bkl_f')
-    bfv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(bf))
-    fb.op('JNull', reg=bfv, offset='bkl_f')
-    bfi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=bfi, src=bfv)
-    fb.op('JSLt', a=bfi, b=b.const('i32', 1), offset='bkl_f')
-    bfsp = b.call('ent.Faction.get_spyManager', bf)
-    fb.op('JNull', reg=bfsp, offset='bkl_f')
-    fb.op('Call3', dst=bot, fun=bgcl.findex.value, arg0=bfsp, arg1=basg, arg2=brn)
-    fb.op('Mov', dst=bkwhy, src=fb.string('partner'))
-    fb.op('JSGte', a=bot, b=b.const('i32', 2), offset='bkl_x')  # a partner holds it
-    fb.op('Mov', dst=bkwhy, src=fb.string('closer'))
-    fb.op('JSGt', a=bot, b=bmy, offset='bkl_x')  # a partner is closer
-    fb.op('JNotEq', a=bot, b=bmy, offset='bkl_f')
-    fb.op('Mov', dst=bkwhy, src=fb.string('tie'))
-    fb.op('JFalse', cond=bseen, offset='bkl_x')  # a tie with a faction before us: theirs
-    fb.op('JAlways', offset='bkl_f')
-    fb.label('bkl_set')
+    fb.op('Mov', dst=bkwhy, src=fb.string('notme'))
+    first_at_war(fb, b, cx, _state(fb, b, cx), 1, bkl, 'bkl_x')
     b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W + 2 * AG_STEP)))
     fb.op('Mov', dst=top, src=fb.string('ILandsraad+bk'))
     _throttle(fb, b, cx, 'bkland', 1, 60, 'bkl_d')

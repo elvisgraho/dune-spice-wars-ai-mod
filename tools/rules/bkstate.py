@@ -30,6 +30,10 @@ D_SHARED = 'bcdsh'     # faction -> the shared (trimmed) D its last pass used (h
 M_POST = 'bcmm'        # faction -> its mustered power M
 M_POST_T = 'bcmmt'     # faction -> when M_POST was posted
 M_POST_B = 'bcmmb'     # faction -> the base B its M_POST is for
+P_POST = 'bcpo'       # faction -> its own power P (all its armies), posted for the other members' P (numbers.py)
+PM_POST = 'bcpq'      # faction -> its own reachable power Pm
+P_POST_T = 'bcpot'    # faction -> when P_POST / PM_POST were posted
+P_POST_B = 'bcpob'    # faction -> the base B they are for
 NEAR_PW = 'bcpm'       # faction -> its power near B this pass (cleared each pass)
 GO_PW = 'bcgp'         # faction -> its go power (armies that can launch: supply-filtered)
 GO_PW_T = 'bcgpt'      # faction -> when GO_PW was posted
@@ -101,6 +105,7 @@ V_TGT = 'vtgt'         # faction -> the leader the response is about (absent: no
 V_FALL = 'vfb'         # faction -> String: the response it falls back to when this one lapses
 V_REV = 'vrev'         # faction -> game time of the next review (the incumbent's hysteresis ends there)
 V_NEED = 'vneed'       # faction -> String: what the response still needs (route / kit / villages / market / vote)
+V_DID = 'vdid'         # faction -> i32 decision id: the game second its current (response, target) began; stable across `vplan.rev`
 SIEGE_MARK = 'dsiege'  # faction -> time its doctrine Siege mode was last marked (rules/tasks.py `_siege_mark`; doctrine.py reads it)
 STAY_LOG = 'murs'      # army -> last `stay` refill log of the muster (one per 30 s)
 WIN_MEDIAN = 'bcdam'   # faction -> running median of Da (the strike window, bkcamp/member.py)
@@ -145,6 +150,17 @@ def denial_need(fb, b, cx, fac, none):
     _age_r = _age(fb, b, cx, _global_map(fb, b, cx, DENY), fac, t, none)
     fb.op('JSGt', a=_age_r, b=b.const('f64', DEN_FRESH), offset=none)
     return _map_val(fb, b, cx, _global_map(fb, b, cx, DENY_NEED), fac, none)
+
+
+def plan_did(fb, b, cx, fac):
+    """The id of faction `fac`'s standing victory decision (map V_DID, rules/victory.py) in a new i32 register; 0 while it has
+    none. Downstream rows (`pdec`, `chbuy`, `cnact`) carry it as `vd`, so a commitment joins back to the `vdec` row that began it."""
+    u = _uid('pdd')
+    d = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=d, src=b.const('i32', 0))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, V_DID), fac, u, dst=d, typ='i32')
+    fb.label(u)
+    return d
 
 
 def plan_level_below(fb, b, cx, fac, level, skip):
@@ -242,12 +258,13 @@ def same_base(fb, b, cx, key, be, no):
     fb.op('JNotEq', a=cv, b=fb.dyn(be), offset=no)
 
 
-def member_of(fb, b, cx, ao, ld, be, no):
-    """Jump to `no` unless faction `ao` (a Faction register) is a member of the campaign against `ld` on base `be`: its own
-    victory decision targets `ld` (common `_bk_target`: level >= 1) and it is bound to `be`."""
-    tg = _bk_target(fb, b, cx, ao, no)
-    fb.op('JNotEq', a=tg, b=ld, offset=no)
-    same_base(fb, b, cx, fb.dyn(ao), be, no)
+# ---- the campaign's reach map and the anvil (docs/AI-POLICY.md "Campaign reach", "Anvil"). Posted by bkcamp/phase.py every pass of a
+# member at level 2; read by victory.py (reach) and phase.py (anvil). Per faction, so a member reads only its own post.
+REACH = 'bcrr'         # faction -> Pm / (entry bar x Da): the share of the muster's entry bar the reachable power meets (>= 1: met)
+REACH_T = 'bcrrt'      # faction -> when REACH was posted (a post older than REACH_FRESH s is no reading)
+REACH_S = 'bcrrs'      # faction -> since when REACH has read under 1 with the campaign in attrition (removed when met or past phase 0)
+REACH_FRESH = 60       # s: a reach post counts this long (the campaign pass runs every BC_T)
+WIN_NL = 'bcwnl'       # faction -> the leader's armies within its home radius at the last pass (bkcamp/member.py posts it with the window)
 
 
 # ---- trade state (rules/trade.py): every map is faction -> value unless noted

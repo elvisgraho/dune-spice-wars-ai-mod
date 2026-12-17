@@ -163,7 +163,7 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('JAlways', offset='a')
     fb.label('adone')
     # base-kill plan, a joint attack: at the leader's structure (common._bk_split holds), the armies of our partners
-    # (plan members at war with the leader, not with us) already within LOCAL fight the leader too: x PARTNER_W taken
+    # (factions publicly at war with the leader, not with us) already within LOCAL fight the leader too: x PARTNER_W taken
     # off their side, never below PARTNER_FLOOR of it (one place for every reader: the ratio and every sizing through
     # _fc_theirs; user: the coalition should chip at the leader together, not one by one)
     jh = fb.reg(cx.t('f64'))
@@ -183,8 +183,6 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ja, 1), b=b.const('f64', LOCAL), offset='jl')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', jst, 0, jo), offset='jl')  # not a partner of ours
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', jst, jo, po), offset='jl')
-    partner_target = _bk_target(fb, b, cx, jo, 'jl')
-    fb.op('JNotEq', a=partner_target, b=po, offset='jl')
     fb.op('Call1', dst=q, fun=pw, arg0=ja)
     fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, PARTNER_W))
     fb.op('Add', dst=jh, a=jh, b=q)

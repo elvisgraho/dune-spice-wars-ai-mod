@@ -252,7 +252,8 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.label(lg)
     _log_ev(fb, b, cx, helpers, 'chbuy',
             [('f', fb.get(x, 'kind')), ('why', why), ('m', mode), ('px', px), ('ceil', ceil), ('eta', d), ('n', nlog), ('cost', cost), ('sh', s), ('sh1', s1), ('bp', bp),
-             ('bp1', bp1), ('tgt%', tgt), ('can', ri), ('tot', tot), ('open', po), ('free', free)])
+             ('bp1', bp1), ('tgt%', tgt), ('can', ri), ('tot', tot), ('open', po), ('free', free),
+             ('vd', bks.plan_did(fb, b, cx, x))])
     fb.label(nb)
 
 

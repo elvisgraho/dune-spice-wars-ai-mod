@@ -33,6 +33,33 @@ Paths below are relative to [tools/rules](../tools/rules/) unless specified.
    transition before adding another veto, multiplier, timer or command writer. Prefer a local
    correction in the existing owner. Generalize only when several callers need the same fact.
 
+### Settled decisions
+
+Decided on live evidence between 2026-12-15 and 2026-12-17. Reopen one only with a new log that contradicts the
+evidence named here; each was changed back and forth before it settled.
+
+- **No behavior switches** (user, 12-16). A change is the behavior, a live match judges it, git reverts it. Only
+  `VANILLA_FACTIONS` stays as configuration (`4aaae99` folded the 20-odd `BC_*` / `WORM_*` / `GOALS_*` switches).
+- **Hegemony finish** is the listed tax steps, then a rate of 1000 per 25 days; no observed-rate window. The window rate
+  read the opening's jumps (el 32 vs real 86 at g1030) and stepped when its baseline rotated; a replay over 16
+  archives gave MAE 0.25-0.33 at 17-25k against 0.55-1.28 (`caf21e9`, after `73ccef3` added it an hour earlier).
+- **A sitting hegemony leader at the late top keeps the role** whatever the rate ETAs say, and accelerate needs our own
+  finish no later than the leader's (`SELF_RACE` 1.0; an unknown own finish never races). Killplan `0a798807` flipped
+  accelerate / intervene six times and sent the leader two peaces; `125641`, `132825`, `134810` show one `vplan`
+  transition per faction and no accelerate.
+- **One reach for the campaign: max(Pm, M).** Muster entry, exit and go read the same reach against the go bar; a
+  separate exit bar left a dead band where a muster could neither go nor leave (`050843`, `d5ed795` -> `d06315d`).
+- **The base outranks the village.** Leader-village presses yield to a live campaign past attrition; only armies the
+  arrival gate refuses take a leader village (user). The strike mass bar scales with the base's remaining life
+  (damage ~ N^2, REVERSING), so do not retune it as a flat ratio.
+- **One owner per army per order stage.** spos stamps its step and micro yields; the Flee Move owner ends at arrival;
+  the leash owns its occupier. A conflict is fixed in the owner, never with another command writer.
+- **Dead armies and structures are handled at the producer**: `hbad` / `heal-dead` are gone, the slot test of heal,
+  Resupply, strand and muster destinations replaced them. `noRender3d` is gone (no speed gain, it caused the memory
+  growth: +1860..2456 MB per game hour, now +175).
+- **No gate on assassination at peace**: `build_order_war` asks only for ArmyFight / ArmySiege. The loop it fixed
+  (745 cancels, `053641`) is gone; the peace case itself has not been seen live.
+
 ## 2. Decision layers
 
 | Decision | Owner | Boundary |
@@ -117,7 +144,7 @@ force offer, a war is not declared within `PD_HOLD` s of our own offer to the pa
 pact only when it is exactly one `ImproveRelations` on each side and nothing else (anything else gets vanilla's value
 judgement and its upkeep-trait refusal; the gate marks its response consumed before the confirm / refuse call). A war on a faction other than the leader our response targets (intervene / disrupt / deny) waits, `pdec` act wait why `plan`, for dmz, pguard and the order war (the plan's own war does not ask; there is no exception for the leader's ally or tributary: neither moves strength to the leader in the engine, and a war on an ally is refused by the engine itself, docs/REVERSING.md "Alliance and tribute"). A kept peace is broken only when its purpose is over or a base-kill war on the leader needs it: a ForcePeace we bought holds against dmz / pguard / order wars while the structure it saved is ours (`pdec` act wait why `bought`), and a coalition pact we offered keeps its member a partner while our victory decision still targets the leader it was against. Vanilla's own war declaration on a new order against a peace target (`AIOrders.addOrder`'s completion closure) goes through the same decision (`pdec` why `order`): a refused one ends the order at once instead of stalling at a partner's village. Only war actions (ArmyFight / ArmySiege) ask: a Move, Investigate* or SendAssassin order at a peace partner completes with no war and no refusal (assassination needs no war; `rules/pairs.py` `build_order_nowar` turns the closure's own declareWar into a no-op for them). `Trading.doTrade` offers still start on their own (the engine serializes them with ours, the gate answers them; docs/REVERSING.md voluntary writers). A refusal is not retried: it is recorded with its reason and the pair waits
 for it to change (grace periods: the remaining legal window from `HDiplomacy.getRemaining*GracePeriod`, which the engine reads rounded down, so the wake adds one step (a day from 2 days up, else a tenth) and never ends early; missing
-Influence: growth by `PD_FUNDS`; UnitsInEnemyTerritory: no timer, the engine's own test `checkDeclareWar` makes (any army of ours, militia and transported included, in a zone the victim owns) is read in the pair pass (`_armies_hold`, map `pa0`, `pdec` act wait why `armies` while it holds) and the war is asked again the pass after the last army left; a sent offer: its answer window). A faction reads only public state and its own maps,
+Influence: growth by `PD_FUNDS` (a fallback: a pact or ForcePeace offer is not sent below the engine's whole price, treaty cost + force cost, `pairs._pact_quote`, read afresh each pass, `pdec` act wait why `quote`); UnitsInEnemyTerritory: no timer, the engine's own test `checkDeclareWar` makes (any army of ours, militia and transported included, in a zone the victim owns) is read in the pair pass (`_armies_hold`, map `pa0`, `pdec` act wait why `armies` while it holds) and the war is asked again the pass after the last army left; a sent offer: its answer window). A faction reads only public state and its own maps,
 never another faction's proposals or wake records.
 
 An attack on a faction at Peace (a truce, tribute) is treason and changes the status outside the pair decision, so no producer of ours or vanilla's may put such a faction's armies or structures in a fight target. Vanilla's Defense (`checkStructures`) builds its enemy group from every army near the attacked structure that is not a team ally, truce partners included; `rules/army.py` `build_defense_truce` drops an army whose owner is at Peace with the defender, and `build_peace_targets` does the same for addOrder's Defense worm test and for the Action-phase `isEnemy` of an ArmyFight order (row `dtru`, field `src` names the site). A war on a partner is declared only by `aimod_pdec`.
@@ -283,7 +310,7 @@ Slot requests: one arbiter (`opsbrain/slots.py` `_slot_arbiter`, run first in th
 held Cell Search, the assassination response and the campaign Supply Drop (member at plan level 2). While an assassination is
 detected and no Cell Search is started or held, nobody else takes a slot, and `ops_scores` ranks Cell Search above every want and
 the drop. The victim is the newest held op outside Supply Drop / Cell Search / Cease Fire / base-kill ops (the response falls
-back to any held op). A cancellation counts only when the re-read complete list lacks the mission (`opcell`; else `opcfail`).
+back to any held op). A cancellation counts only when the re-read complete list lacks the mission (`opcell`; else `opcfail`). The response cancels only when Solari covers the engine's Cell Search quote (`getMissionCost` of its available-missions entry; a cancelled held op is not refunded, so cancelling for a search nobody can pay would lose the op for nothing): `opsurv` carries the quote `cq` (-1 = not offered) beside `sol`. Base-kill kit preparation (Landsraad 2 agents, Defense Breaches / Administrative Burden purchases) is done by one member chosen from public facts: the first faction in state order publicly at war with the leader (`opsbrain/designate.py`), with its own plan level >= 2; no member reads another's plan level, agents or held ops. Known cost: when that faction never plans an assault, nobody prepares the kit.
 Vanilla owns the Cell Search purchase and launch (200 Solari per search, one village per launch, `opvan`). Survival rows:
 `opsurv` per change of detected / searching / held (detected by, progress, slots, Solari). The Cell Search candidate list is filtered (`opsbrain/assassin.py`): villages the engine already marked `CellFound` for the searcher are left out unless all are, because vanilla scores by neighbouring villages only and re-searched a located village (20261217-103134); an Investigate order, not a search, clears one. Assassination offence, cells and progress stay vanilla's; `opatk` / `opatg` only observe. An actor holding any active roleplay ban (`aimod_rpban(fac, null)`) gets vanilla's Marauders Raid refused in the launch wrapper (`rpblk` src `op`), since vanilla picks its village without a War test; Cell Search, Infiltration Cells and the assassination steps stay vanilla's.
 Harkonnen Toxic Vapors (`opsbrain/vapors.py`, bought last of its loadout): cast on a zone only when the expected life removed from visible
@@ -297,9 +324,15 @@ forecast's their side only when the besieger is a faction. A raider-only occupat
 (armies within LOCAL, movers, raiders there, cover), the measure the abort pass keeps judging at the group's core. The forecast counts
 every at-war army within REACT_R's walk as able to join; Fremen held in a fight at Alifin 250-400 from Rabnah set floors of 330-780k against
 rebels worth 75-280k (`hunt nogo cfloor`, 8 rows 2026-12-17 match) and the village stayed occupied (-100% production) for 150 s of real time.
-Not fixed here (open): vanilla Defense prio 10 of a home-front village takes a gathering contest's armies within seconds (Rabnah contest g3390 ->
-Alifin Defense g3402); a hunt `abort supply` fires for one short member of nine (g3570, 3 s after `engage`); armies next to occupied
-villages can only resupply 130-390 away (Resupply orders to Alif-Al'nah / Burval / Sha-dud mid-fight, `aw` nty/ntgt).
+Also for raiders: (1) a hunt's `abort supply` no longer ends the whole order for one short member: the short members leave it
+(`_take_army`, they resupply), the others stay and the `weak` check judges the force that remains; only when every live member is
+short does the group turn back (a 9-army contest of 372k against 48k rebels aborted 3 s after `engage`, g3570). (2) A structure
+occupied only by raiders (no besieging / occupying faction) is never a rally danger structure (rally.py): its forecast side was every
+Fremen army within 600 (734k against 90k of rebels), it walked the armies standing beside the rebels 390 to Sha-dud and conceded the
+village twice. A faction army that besieges it makes it one. (3) Vanilla's Resupply pull (`no-regen-heal`, heal/picks.py) leaves a
+fighting army alone when our armies within FLEE_R beat RETREAT x the at-war armies / raiders there (as the stack rule did for
+a second fighting army). (4) A prio-10 vanilla Defense (main-base defense, Alifin / Arrakeen under a Fremen base-kill) taking a
+gathering contest's armies is kept: the claim order is main-base defense > contest (Task claims); rebels do not outrank the capital.
 
 ### 5b. Strategic director
 
@@ -398,7 +431,9 @@ measures the last jump (killplan 0a798807: 216 / day at a flat 21.4k, el 32 -> 1
 and no passive production has no hegemony finish (route none) and is the leader by position only (`LEAD_HEG`).). CHOAM and Governor read from
 `rules/choam.py` `chfin` and `rules/council.py` `cnfin`, no own projection; an absent estimate is no route), the nearest enabled one (`bkd`, a deadline) and a padded ETA for ratios (`bke`, one day
 more, kept only for ratios). It detects the coalition leader (clear holder, ratio and confirmation
-gates). A faction at >= `LATE_HEG` hegemony and `LEAD_HEG` 3500 ahead of the second is the leader whatever the ETAs say (GENERAL "Leader containment", ~3-4k; the sitting holder keeps it down to `LEAD_KEEP` 0.7 x that); a sitting leader that is >= `LATE_HEG` and within that band of the top faction stays leader whatever any ETA says, and its route reads `heg` unless another route's real finish is within `ETA_Q` (hegemony is a position; the rate estimate of a faction that gains in jumps is not: killplan `0a798807`, Fremen 2k behind read 39 days vs Atreides' 101 at g1740, the leader was dropped and its pact got peace from the whole coalition until g2130), and a hegemony finish `emit_heg_finish` cannot find (999) reads the observed rate (`bkr`: hegemony per day over a sliding window that starts at 2500 hegemony, so the opening's land grab is no rate, and spans 750-1500 s = one to two spice report periods, so it always holds a tax cycle), not "no finish" (killplan: 999 for Atreides from 21k to 23.6k, the leader named at g1960, 30k at g3130). An imminent real finish (`IMMINENT_D` days, strictly the nearest) is examined there: it
+gates). The `ETA_Q` bound on the best ETA does not apply to the hegemony top at >= `LATE_HEG`: its position makes it a threat, its days
+(150+ at 10k to go) do not, so the `LEAD_RATIO` test against the next finish alone names it (killplan 134810 / 125641: Atreides 20.1k / 20.6k from g~800,
+eta 161 vs 259 = 0.62, the lead 3.2k under `LEAD_HEG`, named g2110 / g1870 when the days fell to `ETA_Q`). A faction at >= `LATE_HEG` hegemony and `LEAD_HEG` 3500 ahead of the second is the leader whatever the ETAs say (GENERAL "Leader containment", ~3-4k; the sitting holder keeps it down to `LEAD_KEEP` 0.7 x that); a sitting leader that is >= `LATE_HEG` and within that band of the top faction stays leader whatever any ETA says, and its route reads `heg` unless another route's real finish is within `ETA_Q` (hegemony is a position; the rate estimate of a faction that gains in jumps is not: killplan `0a798807`, Fremen 2k behind read 39 days vs Atreides' 101 at g1740, the leader was dropped and its pact got peace from the whole coalition until g2130). A faction with a payable tax always has a hegemony finish (taxes continue as a rate past the listed three; the observed-rate window `bkr` was removed in caf21e9, Settled decisions). An imminent real finish (`IMMINENT_D` days, strictly the nearest) is examined there: it
 needs neither the clear-holder gate nor the ratio gate and confirms on the next pass. `victory.py`
 `build_victory_tick` **decides** and is the only writer of the response, target, reason, needs and
 level. One race edge: **accelerate** when our padded ETA is no later than (`SELF_RACE` 1.0 x) the leader's: a later finish loses the race unless the leader is stopped
@@ -469,14 +504,21 @@ exact base is `bkstate.camp_base` (map `bcb`, bound by the campaign pass; genera
 A Corrino base that falls therefore starts a new generation on the next base and the target faction stays alive; the
 faction's own wave state of the old base (`bcdep bcdepw bcpw bcl bcdr bcgt bcsw bcswt`) is dropped at the rebind and no other
 member's state is touched. Readers: rotation (`rotate.py`) and the strike's campaign group (`strike.py`) take the bound base;
-`_bk_partner` and `_bk_split` count only factions aimed at the same target. A shared estimate counts another member only
-when it targets the same faction (`bkstate.member_of`: P, M) and is bound to the same base (`bkstate.same_base`: the ring's
+`_bk_partner` (fac's own target; e publicly at war with it and not with fac) and `_bk_split` (another faction publicly at war with fac's target) read war status only, never another faction's plan level or target. A shared estimate counts another faction only by public war status (at war with the leader, not with us) and its explicit posts: M by where its armies stand, P / Pm by its own posts (`bcpo` / `bcpq` with `bcpot` / `bcpob`, fresh within `BC_D_FRESH`, for the same base; no read of its plan level or target), and the base-bound sums use `bkstate.same_base` (the ring's
 `bcgpr`/`bcgpa` sums, kit posts, wave counts, the staging-bearing check, the live-raze hold). D and M readings already carry
 their base (`bcdb`, `bcmmb`). One major assault per faction: a faction binds one base at a time. The bound base (`camp_base`, fallback
 the target's main base) is also read by the foothold test in `annex/scoring.py`, the base-kill op casts in `opsbrain/casting.py`
 and the raze retreat holds in `heal/retreat.py`. `get_mainBase` stays where it means a faction's own or an order target's main
 base (`doctrine.py`, scoring's DMZ home distance, retreat's order-target test). `peace.py`/`dmz.py` partner tests go through
-`_bk_target` (per faction).
+the pair stance (`pairs.py`, public war status against our own `_bk_target`).
+
+Kill close outranks switching (`victory.py` `VP_CLOSE` 0.25): when the consensus leader changes while our incumbent intervene stands on another faction whose main base is at or below that life ratio, we are still at war with it and the rest of its kill (life x `VP_FULL_D` x `VP_KEEP`) ends before the new leader's real finish `elr`, the target stays (`vplan mode close`); `el` / `elr` / `rl` stay the new leader's, and a kill that does not fit hands the plan back to the consensus leader. `build_bkill_propose` reads the faction's own `vtgt` (not `bkl`), so the war and truces stay with the held target. Never fired in any archive (no base fell under 0.66).
+
+Campaign reach (maps `bcrr` / `bcrrt` / `bcrrs`, posted by `bkcamp/phase.py` every pass at level 2): `bcrr` = Pm / (entry bar x Da), `bcrrs` = since when it read under 1 with the campaign in attrition (restarts after a gap in the posts). Information only: `vplan rch` is the fresh post (-1: none) and `ru` 1 marks the kill forecast (`kd`) unreliable while it reads under 1. It never changes the response or the level (user: no faction kills a base on the first try, so nothing may stop base-attack behaviour; the attrition campaign at level 2 already takes the leader's villages at `BK_ATT_PRESS_R` while the base is out of reach). A reach-based rejection was built and removed on that rule (0608494).
+
+Anvil (Plan B, `bkcamp/phase.py` `BC_ANV_NL`): in the muster, when this member's strike window is open (`bcdao`: Da under half its running median for `BC_WIN_T` s) and the leader keeps at most 2 armies at home (`bcwnl`, posted by member.py), the go skips the kit wait and the 20 s change hold once the usual reach / ring bars pass (`bcamp act anvil`). The window alone is not enough: killplan 132825 g1075 read Da 343k vs median 815k with `Larm` 9.
+
+Commit bar `gm` stays the strongest member's arrival-tested M (not the sum): the sum would raise the bar for members whose M passed the gate at the muster but never arrive (122247: Harkonnen `skip busy`), and the late arrivals are already waited for by observed power (`ks_bw`: ring + `rsarr`). `kstrike` / `gather` / `kabort` rows carry `Ms` (the fresh sum) to compare. `vplan kr` 0 = the kill was not evaluated (lead / accelerate); the 0-2 values of 134810 are the testbed's `KILL_DAYS_DIV` 200 (538 / 200). `vheg td` is days to the tax floored in the log: `td 0` is the last day before the tax (the report date advances at the date itself, `SpiceReport.regularUpdate`).
 
 Annex focus: under the same objective (`route_objective`), rules/annex/focus.py gives the faction one village to lean on in
 its Annex scans, through the external capture goal's hooks (`goalfx` record rev 0, weight AFOC_W, expiry AFOC_TTL, `goalhold`
@@ -632,6 +674,21 @@ The campaign uses direct commands and a shared strike against the main base.
   compare with the defenders, which a damaged base does not change, so they stay). An army on an accepted micro Flee Move to a point
   it hasn't reached (`micro.flee_owned`) is `hold` in `_ready_gate`: not counted, not sent, until it arrives (one owner: before, the
   campaign re-sent a healed army at the base every 5-10 g while micro fled it back).
+
+- Member at peace with the target (forced peace after a Diplomatic Congress, PeaceGracePeriod; `bcamp` act `nowar`: `n` armies held,
+  `s` the staging): its pass no longer ends at once. `bkcamp/__init__.py` `_emit_npstage` keeps the armies that stand at its staging
+  (within `BC_STAGE_AT`, or already ours with a live claim) claimed there, below the refill floors / striking / worm held ones
+  excepted; no numbers, phase, bind or go, and nothing is recruited or walked in peace. `pairs.py` re-declares when the grace ends
+  (killplan 134810: Harkonnen `blocked` r 28 at g3010, `dwar` at g3320, within one day of the window's end), so the armies are
+  at the staging when the war returns. `pmx` carries `po` / `pmo`, the reporter's own share of `p` / `pm` (those two are the coalition's,
+  the same for every reporter, so a member that sends nothing was invisible in them: killplan 134810 Smugglers' `gate` 0.4-1.2M
+  is its whole force, refused by the arrival projection: a 700-800 walk off its land costs more supply than its armies carry, and
+  dispatch (`skip refill`, d 560-800) refuses the same armies; Pm and dispatch agree). The one remedy is a nearer no-drain ground: a UHQ
+  foothold (`uhq.py` pay, `UHQ_LEAD_PAY`: the log shows pay 12-27, never the lead pay, so no candidate village within `UHQ_LEAD_R`
+  was offered) or an Annex foothold (`footx` why 4: the Annex cost). The Supply Drop's `opveto` rows are vanilla's own launch being
+  vetoed by design (`ops.py`: vanilla never launches military ops; the drop is cast by `sdrop.py`); casts follow the drops held
+  (Fremen 3 in 1000 s, the others' `see` n 0: their armies stay home), and the wave stood at 71-99% supply, so a drop was never
+  what limited the siege (it gives supply, not life).
 
 ### External capture goal
 

@@ -110,6 +110,11 @@ def _emit_numbers(c):
     xbz, xgt, xlf, xns, xgf = (fb.reg(cx.t('f64')) for _ in range(5))
     for xr in (xbz, xgt, xlf, xns, xgf):
         fb.op('Mov', dst=xr, src=zero)
+    # this member's own share of P / Pm (the `pmx` row's po / pmo: `p` and `pm` are the coalition's, equal for every reporter, so
+    # a member that sends nothing (Smugglers, killplan 134810) was invisible in them)
+    po, pmo = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=po, src=zero)
+    fb.op('Mov', dst=pmo, src=zero)
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     mok, mage = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     # per member: its power near the base this pass (map `bcpm`, reset each pass): the lead besieges, the rest fight
@@ -132,18 +137,11 @@ def _emit_numbers(c):
     fb.op('JEq', a=ao, b=fac, offset='mcount')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ao), offset='ma')  # not a partner of ours
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ao, ld), offset='ma')
-    av = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(ao))
-    fb.op('JNull', reg=av, offset='m_hum')
-    ai = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=ai, src=av)
-    fb.op('JSLt', a=ai, b=b.const('i32', 2), offset='ma')
-    bks.member_of(fb, b, cx, ao, ld, be, 'ma')  # the same target and the same base (a campaign on another base is no member)
-    fb.op('JAlways', offset='mcount')
-    # a human at truce with us and at war with the leader (no campaign of its own: no `bkv`) helps only where its
-    # armies are: within BC_MUSTER_R of B they count in M, never in P (user 2026-10-24: one AI against 3 humans must
-    # run the campaign itself; humans join by truce when they want to stop the leader's win)
+    # another faction at war with the leader and not with us counts in M by where its armies stand, never in P / Pm: P and Pm add
+    # its own posts below (`bcpo` / `bcpq`), so no pass reads another AI's plan level, target or base binding (AUTONOMOUS-DIPLOMACY:
+    # public war status and explicit posts only). A human at truce with us helps the same way (user 2026-10-24: one AI against
+    # 3 humans must run the campaign itself; humans join by truce when they want to stop the leader's win)
     fb.label('m_hum')
-    fb.op('JTrue', cond=b.call('ent.Faction.get_isAIPlayer', ao), offset='ma')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_MUSTER_R), offset='ma')
     fb.op('Call1', dst=q, fun=pw, arg0=a)
     fb.op('Add', dst=mm_, a=mm_, b=q)
@@ -153,6 +151,9 @@ def _emit_numbers(c):
     fb.label('mcount')
     fb.op('Call1', dst=q, fun=pw, arg0=a)
     fb.op('Add', dst=pp, a=pp, b=q)
+    fb.op('JNotEq', a=ao, b=fac, offset='mc_po')
+    fb.op('Add', dst=po, a=po, b=q)
+    fb.label('mc_po')
     fb.op('Bool', dst=inm, value=True)  # in M's place: within BC_MUSTER_R, or inside the member's staging circle below
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_MUSTER_R), offset='m_in')
     msg = b.call('haxe.ds.ObjectMap.get', bcsg, fb.dyn(ao))
@@ -219,6 +220,9 @@ def _emit_numbers(c):
     fb.label('m_fok')
     fb.label('m_ng')
     fb.op('Add', dst=pm, a=pm, b=q)
+    fb.op('JNotEq', a=ao, b=fac, offset='mg_pmo')
+    fb.op('Add', dst=pmo, a=pmo, b=q)
+    fb.label('mg_pmo')
     fb.op('JFalse', cond=inm, offset='m_nn')
     fb.op('Add', dst=mm_, a=mm_, b=q)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_M_R), offset='m_nn')
@@ -259,9 +263,42 @@ def _emit_numbers(c):
     fb.label('mad')
     # the `pmx` row (diagnostic, no behavior): why P exceeds Pm, per reason (a pass's armies sum to P - Pm; one row per
     # faction per 60 s)
+    # this member's own P / Pm, posted for the others (maps `bcpo` / `bcpq` faction -> power, `bcpot` when, `bcpob` the base): every
+    # reporter's P / Pm is its own armies plus the fresh posts of the factions at war with the leader and not with it
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST), fb.dyn(fac), fb.dyn(po))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.PM_POST), fb.dyn(fac), fb.dyn(pmo))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST_T), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(fac), fb.dyn(be))
+    ppost, ppt, ppq = _global_map(fb, b, cx, bks.P_POST), _global_map(fb, b, cx, bks.P_POST_T), fb.reg(cx.t('f64'))
+    pfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=pfs, offset='pq_d')
+    pfk = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pfk, src=b.const('i32', 0))
+    b.loop_head('pql')
+    fb.op('JSGte', a=pfk, b=b.field(pfs, 'length'), offset='pq_d')
+    pfx = b.cast(b.call('hl.types.ArrayObj.getDyn', pfs, pfk), 'ent.Faction')
+    fb.op('Incr', dst=pfk)
+    fb.op('JNull', reg=pfx, offset='pql')
+    fb.op('JEq', a=pfx, b=fac, offset='pql')
+    fb.op('JEq', a=pfx, b=ld, offset='pql')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, pfx), offset='pql')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, pfx, ld), offset='pql')
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(pfx)), b=fb.dyn(be), offset='pql')
+    _age(fb, b, cx, ppt, pfx, t, 'pql', dst=ppq)
+    fb.op('JSGt', a=ppq, b=b.const('f64', BC_D_FRESH), offset='pql')
+    pfv = b.call('haxe.ds.ObjectMap.get', ppost, fb.dyn(pfx))
+    fb.op('JNull', reg=pfv, offset='pql')
+    fb.op('SafeCast', dst=ppq, src=pfv)
+    fb.op('Add', dst=pp, a=pp, b=ppq)
+    pfw = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PM_POST), fb.dyn(pfx))
+    fb.op('JNull', reg=pfw, offset='pql')
+    fb.op('SafeCast', dst=ppq, src=pfw)
+    fb.op('Add', dst=pm, a=pm, b=ppq)
+    fb.op('JAlways', offset='pql')
+    fb.label('pq_d')
     _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'pmx'), ('tgt', be), ('busy', xbz), ('gate', xgt),
-                                          ('gfar', xgf), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pmx'), ('tgt', be), ('busy', xbz), ('gate', xgt),
+                                          ('gfar', xgf), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
     fb.label('pmx_d')
     # the go ends on the strongest member's M (maps `bcmm` / `bcmmt` faction -> M / when, fresh <= BC_D_FRESH s; match
     # 65: Harkonnen, at war with Fremen, counted only its own 313k and ended the shared go 30 s in, while Fremen's 857k

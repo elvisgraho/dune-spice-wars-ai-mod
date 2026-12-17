@@ -837,6 +837,22 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertIn(us, p.maps[ids['vobj']])
         self.assertTrue([r for r in p.logs if r.get('e') == 'vplan'])
 
+    def test_victory_decision_record_row_carries_the_id_the_plan_rows_share(self):
+        # section 5 decision record: one `vdec` row when the (response, target) is new, its `did` (kept in map `vdid`) on the
+        # plan rows too; the row schema only, never which response the planner takes
+        p, us, lead, state, ids = self._victory_world('build_victory_tick')
+        p.maps[ids['bkl']][state] = lead
+        for m, v in (('bke', 10.0), ('bkd', 9.0), ('bkrt', 'heg')):
+            p.maps[ids[m]][lead] = v
+        p.maps[ids['bke']][us], p.maps[ids['bkrt']][us] = 40.0, 'heg'
+        self.reaches(p, 0, {'end'})
+        rows = [r for r in p.logs if r.get('e') == 'vdec']
+        self.assertEqual(len(rows), 1)
+        for k in ('f', 'did', 'trg', 'prev', 'why', 'alt', 'iv', 'bind', 'est', 'kd', 'elr'):
+            self.assertIn(k, rows[0])
+        self.assertEqual(p.maps[ids['vdid']][us], rows[0]['did'])
+        self.assertEqual([r['did'] for r in p.logs if r.get('e') == 'vplan'][-1], rows[0]['did'])
+
     def test_victory_decision_without_a_leader_runs(self):
         p, us, lead, state, ids = self._victory_world('build_victory_tick')
         self.reaches(p, 0, {'end'})
@@ -907,11 +923,13 @@ class EmittedSectionsRun(unittest.TestCase):
         p.setup(section)
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
         calls = {'war': [], 'send': [], 'wake': [], 'reset': []}
-        reason = {'check': 1, 'quote': 50.0}  # quote: the Influence HDiplomacy.getWarDeclaringCosts answers (None: free)
+        reason = {'check': 1, 'quote': 50.0, 'pact': 10.0, 'force': 10.0}  # quote: the Influence HDiplomacy.getWarDeclaringCosts answers (None: free); pact / force: the treaty cost and the force cost of a pact offer
         by_name = {'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
                    '$HDiplomacy.getWarDeclaringCosts': lambda f, e: Arr(
                        [] if reason['quote'] is None else [Obj(res='Influence', qty=reason['quote'])]),
                    'ent.Faction.getResource': lambda f, i: 80.0,
+                   '$HDiplomacy.getTreatyCosts': lambda k, f, e: Arr([Obj(res='Influence', qty=reason['pact'])]),
+                   'logic.TradeManager.getForceTreatyRes': lambda tm, pl, k: Arr([Obj(res='Influence', qty=reason['force'])]),
                    'logic.state.DiplomacyManager.checkDeclareWar': lambda dm, f, e: reason['check'],
                    'logic.state.DiplomacyManager.declareWar': lambda dm, f, e: calls['war'].append((f, e)) or 1,
                    'logic.TradeManager.checkStartTrade': lambda tm, o: reason['check'],
@@ -934,7 +952,7 @@ class EmittedSectionsRun(unittest.TestCase):
         """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: cancel, refuse, then confirm)."""
         return sorted(f for f, v in p.built.items() if v[0].endswith(builder))
 
-    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0, bought=None, village=None, plan=None, ban=False, armies=None):
+    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0, bought=None, village=None, plan=None, ban=False, armies=None, pact=10.0, force=10.0):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}  # the kept-peace records outlive a case: start empty
         self.p.logs = []
         p, frame, us, them, state, calls, reason = self._pair_world('build_pair_decide')
@@ -942,6 +960,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers[frame['helpers']['rpban']] = lambda f, e: ban
         p.handlers[frame['helpers']['rpon']] = lambda f: None
         reason['quote'] = quote
+        reason['pact'], reason['force'] = pact, force
         if reserve is not None:  # the council's Influence reserve (map cnres, rules/council.py inf_reserve)
             p.maps[p.map_ids['cnres']][us] = reserve
         if incoming:  # their offer to us is already waiting in our requests
@@ -977,6 +996,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertLessEqual(len(rows), 1)  # one `pdec` row per decision
         for r in rows:
             self.assertIn('act', r)
+            self.assertIn('vd', r)  # the standing victory decision id (0 while none)
         self.assertNotIn(them, p.maps[p.map_ids['pp1']].get(us, {}))  # consumed
         self.assertNotIn(them, p.maps[p.map_ids['pp3']].get(us, {}))
 
@@ -1004,7 +1024,18 @@ class EmittedSectionsRun(unittest.TestCase):
         p, us, them, calls, rows = self._decide([5], at_war=True)  # no structure on the proposal: nothing to keep
         self.assertNotIn(them, p.maps[p.map_ids['pbk']].get(us, {}))
 
-    def test_pair_decision_never_declares_on_a_partner(self):
+    def test_pair_decision_sends_a_pact_offer_only_when_the_whole_price_is_covered(self):
+        # killplan 134810: Atreides held 105-114 Influence, read the 100 force cost as the price and was refused four times
+        # (MissingResources); the engine also charges the pact's own treaty cost. Influence is 80 here.
+        for proposal, stance, pact, force, sent in ((5, 0, 30.0, 100.0, False), (5, 0, 60.0, 15.0, True),
+                                                    (5, 0, 85.0, 0.0, False), (4, 2, 85.0, 100.0, False),
+                                                    (4, 2, 60.0, 100.0, True)):
+            with self.subTest(proposal=proposal, pact=pact, force=force):
+                p, us, them, calls, rows = self._decide([proposal], stance=stance, at_war=True, pact=pact, force=force)
+                self.assertEqual(len(calls['send']), 1 if sent else 0)
+                if not sent:
+                    self.assertEqual(calls['reset'], [])  # nothing was started, so nothing is refused or reset
+
         p, us, them, calls, rows = self._decide([1, 2], stance=2)
         self.assertEqual(calls['war'], [])
 
@@ -2160,6 +2191,34 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 0, {'ret'})
         self.assertEqual(len(called), 1)
         self.assertEqual([(r['e'], r['f'], r['k']) for r in p.logs], [('bstart', 'Fremen', 'Refinery')])
+
+    def test_building_done_row(self):
+        fac, st = Obj(kind='Fremen'), Obj(kind='Village')
+        names = {'ent.BaseBuilding.get_owner': lambda bd: fac}
+        p, called = self._obs_fixture('build_build_done', names, None)
+        bd = Obj(structure=st, kind='Refinery')
+        p.regs.update({0: bd})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(called, [(bd,)])
+        self.assertEqual([(r['e'], r['f'], r['k']) for r in p.logs], [('bdone', 'Fremen', 'Refinery')])
+
+    def test_research_cut_rows(self):
+        # rules/research.py `build_research_cut`: the state is read before the engine's own handler, one row for a hit
+        fac, rival = Obj(kind='Harkonnen'), Obj(kind='Atreides')
+        for cur, queued, hit in ((Obj(kind='GroundCommand'), False, 1), (Obj(kind='Other'), True, 2),
+                                 (Obj(kind='Other'), False, 0), (None, False, 0)):
+            dvl = Obj(owner=fac, researchQueue=Obj(array=[1]))
+            names = {'logic.faction.Developments.getDevReplacement': lambda d, k: k,
+                     'logic.faction.Developments.getResearched': lambda d, cur=cur: cur,
+                     'logic.faction.Development.get_progress': lambda c: 0.4,
+                     'logic.faction.Developments.isQueued': lambda d, k, queued=queued: queued}
+            p, called = self._obs_fixture('build_research_cut', names, None)
+            p.maps[p.map_ids['rrpk']], p.maps[p.map_ids['rrsv']] = {fac: 'SupportStructures'}, {fac: 1.0}
+            p.regs.update({0: dvl, 1: 'GroundCommand', 2: rival})
+            self.reaches(p, 0, {'ret'})
+            self.assertEqual(called, [(dvl, 'GroundCommand', rival)])
+            self.assertEqual([(r['act'], r['f'], r['by'], r['hit']) for r in p.logs],
+                             [('cut', 'Harkonnen', 'Atreides', hit)] if hit else [])
 
     # autonomous Annex focus (rules/annex/focus.py `build_annex_focus`): record plumbing only, no pick is judged
     def _afocus(self, p=None, fac=None, race=True, cands=None, scores=None, now=100.0, verdict=None, launch=None, tax=None):

@@ -146,6 +146,7 @@ def _install(cx, helpers, new_ids):
     threat = build_threat(cx, pw)
     neutral = build_neutral(cx, pw)
     own = build_own(cx, pw)
+    helpers['own'] = own  # rules/heal/picks.py no-regen-heal: our power at a fight (the Resupply pull holds a winning army)
     free = build_free(cx, pw, min_supply=0)  # supply: the hunt's trip budget (absolute), not a share
     terrain = build_terrain(cx)
     # heal / retreat / strand safety: full threat, no busy / outside discounts (an army rests there)

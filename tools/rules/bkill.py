@@ -20,8 +20,8 @@ order, every BK_T s per faction, and share their state through global maps (rule
    c%, gov days or -1, eta; d real days, rt route) per X per THREAT_LOG s. The nearest real finish with or without a
    consensus leader (maps `bkn` / `bkns`) is what a close race with no leader shows.
    Leader (shared, keyed by the State: maps `bkl` leader, `bkcand` / `bkct` candidate since; leader detection is the
-   coalition's and does not choose a response): with none, the best ETA qualifies when late, <= ETA_Q and <= LEAD_RATIO x
-   the next best; a sitting leader stays while late and <= ETA_Q x KEEP_K, unless another's ETA <= SWITCH_RATIO x its own.
+   coalition's and does not choose a response): with none, the best ETA qualifies when late, <= ETA_Q (not for the
+   hegemony top at >= LATE_HEG: its position, not its days, makes it a threat) and <= LEAD_RATIO x the next best; a sitting leader stays while late and <= ETA_Q x KEEP_K, unless another's ETA <= SWITCH_RATIO x its own.
    A changed candidate must hold LEAD_CONFIRM s before it becomes the leader (log `bkill` act leader). An IMMINENT finish
    (real days <= IMMINENT_D, the strictly nearest) is examined here: it qualifies without the clear-holder / ratio gate
    and confirms on the next pass. A tie of imminent finishes crowns nobody.
@@ -372,7 +372,17 @@ def build_bkill_tick(cx, helpers):
     fb.op('JAlways', offset='cand_d')
     fb.label('c_new')
     fb.op('JNull', reg=lead1, offset='c_imm')
+    # ETA_Q bounds the days of a threat that is not yet in position. The late hegemony top (>= LATE_HEG) is in position: its days
+    # (10k to go at the production + taxes, 150+ days) are no reason to wait, the LEAD_RATIO test against the next finish decides
+    # (killplan 134810 / 125641: Atreides at 20.1k / 20.6k from g~800, eta 161 vs 259 = 0.62, named g2110 / g1870 only when the
+    # days fell to ETA_Q)
+    fb.op('JFalse', cond=eh, offset='cn_q')
+    fb.op('JNotEq', a=lead1, b=hl1, offset='cn_q')
+    fb.op('JSLt', a=hb1, b=b.const('f64', LATE_HEG), offset='cn_q')
+    fb.op('JAlways', offset='cn_r')
+    fb.label('cn_q')
     fb.op('JSGt', a=best, b=b.const('f64', ETA_Q), offset='c_imm')
+    fb.label('cn_r')
     fb.op('Mul', dst=q, a=best2, b=_ratio(fb, b, LEAD_RATIO))
     fb.op('JSGt', a=best, b=q, offset='c_imm')
     fb.op('Mov', dst=cand, src=lead1)
@@ -438,7 +448,7 @@ def build_bkill_tick(cx, helpers):
     # keeps it) is a hegemony threat by definition: route `heg` even while its heg days are unknown (no finish, no rate yet), else
     # its nearest finish reads choam d 99 and the response is deny (killplan 0a798807 g1560-1700: Atreides 22.4k, 1.9k ahead,
     # `rl choam`). Not while another route's real finish is within ETA_Q days: that one is a threat of its own.
-    # Days: the finish estimate, else (H_WIN - h) / max(production, observed rate), else ETA_MAX.
+    # Days: the finish estimate (`bkdh`), else ETA_MAX (no rate fallback: caf21e9).
     fb.op('JNull', reg=cur, offset='hv_d')
     fb.op('JFalse', cond=eh, offset='hv_d')
     hc = fb.reg(cx.t('f64'))
@@ -502,7 +512,9 @@ def build_bkill_propose(cx, helpers):
     lvl = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=lvl, src=lvv)
     cur = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)),
+    # the faction's own decision's target (victory.py `vtgt`, level >= 1): the consensus leader except while a close kill on the
+    # previous target outranks the switch (victory.py VP_CLOSE), when the war and the truces stay with that target
+    fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac)),
                                      'ent.Faction'))
     # disrupt / intervene: not at war with the leader yet
     fb.op('JSLt', a=lvl, b=b.const('i32', 1), offset='end')

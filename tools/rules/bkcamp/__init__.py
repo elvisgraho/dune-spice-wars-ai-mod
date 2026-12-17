@@ -24,6 +24,48 @@ BC_TRACE = ('act', 'go', 'go_new', 'gad', 'go_raze', 'go_ef', 'gap', 'gzd', 'go_
 BC_PASS_T = 10       # s: one `bcpass` row per faction this often
 
 
+def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
+    """A member at peace with the target while its plan still holds level 2 (a forced peace or its grace): keep the armies
+    that are mustered at its staging structure (or on their way there with our live claim) claimed there, so vanilla's
+    picks, heals and sieges don't spread them while the peace lasts; no numbers, no phase, no go. A free army joins only
+    when it already stands within BC_STAGE_AT of the staging (nothing is recruited or walked in peace); one under the
+    refill floors, in a strike or waiting out a worm is left to vanilla. Log `bcamp` act `nowar` (tgt the base, s the staging,
+    n the armies held), once per 30 s. The claims lapse CLAIM_TTL s after the plan or the pass stops."""
+    u = 'npst_'  # fixed labels: emitted once, and the smoke test starts at `npst_s`
+    fb.label(u + 's')
+    n = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=n, src=b.const('i32', 0))
+    fb.op('JNull', reg=stg, offset=u + 'e')
+    orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
+    fb.op('JNull', reg=orders, offset=u + 'e')
+    my, mlen = _my_armies(fb, b, fac, u + 'e')
+    bcmc = _global_map(fb, b, cx, bks.CLAIMED)
+    k = fb.reg(cx.t('i32'))
+    ok = fb.reg(cx.t('bool'))
+    ocq, d = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    x = _army_loop(fb, b, my, mlen, k, u + 'l', u + 'e')
+    fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset=u + 'l')
+    fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
+    fb.op('JTrue', cond=ok, offset=u + 'f')
+    _age(fb, b, cx, bcmc, x, t, u + 'l', dst=ocq)
+    fb.op('JSGt', a=ocq, b=b.const('f64', CLAIM_TTL), offset=u + 'l')
+    _rallying(fb, b, cx, x, t, u + 'o', u + 'l')
+    fb.label(u + 'f')
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, stg))
+    fb.op('JSGt', a=d, b=b.const('f64', BC_STAGE_AT), offset=u + 'l')
+    fb.label(u + 'o')
+    _refill_gate(fb, b, cx, x, u + 'l', u + 'rg')
+    _skip_striking(fb, b, cx, helpers, x, u + 'l')
+    _claim_member(fb, b, cx, helpers, bcmc, x, t, u + 'l')
+    fb.op('Incr', dst=n)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'e')
+    _throttle(fb, b, cx, 'bcnw', fac, 30, u + 'd')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nowar'), ('tgt', be),
+                                          ('s', stg), ('n', fb.dyn(n))])
+    fb.label(u + 'd')
+
+
 def build_bk_campaign(cx, helpers, pw, free):
     """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3, first slice). Every BC_T s per
     faction at level 2 (assault) against its target L (its own victory decision) with the base B it is bound to (map `bcb`):
@@ -85,18 +127,28 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('JSLt', a=li, b=b.const('i32', 2), offset='end')
     ld = _bk_target(fb, b, cx, fac, 'end')  # this faction's own target (its victory decision), never a State-wide leader
     # Plan membership can precede a successful declaration. Never take armies for a peaceful target.
-    # (a member out of war after the target's peace or a grace period is no member: bkcamp/numbers.py leaves its armies out of
-    # P / M, no pass of it reaches the ring, and its `bcgp` post goes stale in 2 x BC_T s; log `nowar`, once per 30 s)
+    # A member out of war with the target (a forced peace and its grace period: Diplomatic Congress winner, PeaceGracePeriod)
+    # is no member of the numbers (bkcamp/numbers.py leaves its armies out of P / M, no pass of it reaches the ring, its `bcgp` post
+    # goes stale in 2 x BC_T s), but it is not released either: `_emit_npstage` keeps its armies at the staging structure for the
+    # moment the war returns (pairs.py re-declares when the grace ends; killplan 134810: Harkonnen's pass ended at `nowar`, its
+    # claims lapsed, its armies went to vanilla's picks and walked in one to three at a time 300 s later)
+    npc = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=npc, value=False)
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ld), offset='nw_ok')
-    _throttle(fb, b, cx, 'bcnw', fac, 30, 'end')
-    nwb = b.call('ent.Faction.get_mainBase', ld)  # the row's `tgt` is a structure (log contract): the target's main base
-    fb.op('JNull', reg=nwb, offset='end')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'nowar'), ('tgt', nwb)])
-    fb.op('JAlways', offset='end')
+    fb.op('Bool', dst=npc, value=True)
     fb.label('nw_ok')
     # the exact base this campaign is about (map `bcb`, kept while it is one of ld's active main bases; a Corrino base that
-    # fell moves the campaign to the next one under a new generation `cg`), bound before any member reads it
-    be = bks.camp_base(fb, b, cx, fac, ld, 'end', bind=True)
+    # fell moves the campaign to the next one under a new generation `cg`), bound before any member reads it; a member at peace
+    # only reads it (no binding, no generation: it is no campaign member while the peace lasts)
+    be = fb.reg(cx.t('ent.Entity'))
+    fb.op('JTrue', cond=npc, offset='be_np')
+    be_w = bks.camp_base(fb, b, cx, fac, ld, 'end', bind=True)
+    fb.op('Mov', dst=be, src=be_w)
+    fb.op('JAlways', offset='be_d')
+    fb.label('be_np')
+    be_n = bks.camp_base(fb, b, cx, fac, ld, 'end')
+    fb.op('Mov', dst=be, src=be_n)
+    fb.label('be_d')
     zero = b.const('f64', 0)
     # our staging structure (ours, nearest the base, BC_STAGE_MIN..BC_STAGE_MAX from it), posted for every member's
     # muster count (map `bcsg` faction -> structure: armies at a member's staging point are mustered)
@@ -130,6 +182,10 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.label('sg_rm')
     b.call('haxe.ds.ObjectMap.remove', bcsg, fb.dyn(fac))
     fb.label('sg_ok')
+    fb.op('JFalse', cond=npc, offset='np_war')
+    _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free)
+    fb.op('JAlways', offset='end')
+    fb.label('np_war')
     c = SimpleNamespace(**locals())  # the context the per-section emitters share (their locals)
     _emit_numbers(c)
     _emit_phase(c)

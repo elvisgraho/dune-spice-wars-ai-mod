@@ -5,6 +5,7 @@ OPS_RESTORE adds wanted operations omitted by vanilla's candidate filter.
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import gate_site
+from rules.opsbrain.designate import first_at_war
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
 
@@ -48,7 +49,8 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('ncs')
     _wants_for(fb, b, cx, fac, state, emit)
     # base-kill ops (common.BK_OPS, user: the base attack uses ops its members prepare, never stacked): candidates
-    # for a member at level >= 2 while no other plan member (level >= 1, not the leader) prepares or holds the same
+    # for the member that prepares the kit: plan level >= 2 (our own) and the first faction publicly at war with the
+    # leader (rules/opsbrain/designate.py). No other member's plan level or held ops are read (private).
     bkl = _bk_target(fb, b, cx, fac, 'bko_end')
     bkv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     blv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(fac))
@@ -57,31 +59,10 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('SafeCast', dst=bli, src=blv)
     fb.op('JSLt', a=bli, b=b.const('i32', 2), offset='bko_end')
     # at war with the leader (both ops need War / Hostility: a member whose declaration was refused would hold one
-    # it can't cast, and the one-holder rule would keep it from a partner that can; review 2026-10-24)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bkl), offset='bko_end')
-    bfs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=bfs, offset='bko_end')
+    # it can't cast); first_at_war also tests it
+    first_at_war(fb, b, cx, state, fac, bkl, 'bko_end')
     for mid in BK_OPS:
-        u = _uid('bko')
-        bk = fb.reg(cx.t('i32'))
-        fb.op('Mov', dst=bk, src=b.const('i32', 0))
-        b.loop_head(u)
-        fb.op('JSGte', a=bk, b=b.field(bfs, 'length'), offset=u + 'd')
-        bf = b.cast(b.call('hl.types.ArrayObj.getDyn', bfs, bk), 'ent.Faction')
-        fb.op('Incr', dst=bk)
-        fb.op('JNull', reg=bf, offset=u)
-        fb.op('JEq', a=bf, b=fac, offset=u)
-        fb.op('JEq', a=bf, b=bkl, offset=u)
-        bfv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(bf))
-        fb.op('JNull', reg=bfv, offset=u)
-        bfi = fb.reg(cx.t('i32'))
-        fb.op('SafeCast', dst=bfi, src=bfv)
-        fb.op('JSLt', a=bfi, b=b.const('i32', 1), offset=u)
-        _has_op(fb, b, cx, bf, mid, u + 'x')  # a partner has it: not stacked
-        fb.op('JAlways', offset=u)
-        fb.label(u + 'd')
         emit(mid, 0)
-        fb.label(u + 'x')
     fb.label('bko_end')
     # drop candidates not kept (backwards)
     i = fb.reg(cx.t('i32'))
