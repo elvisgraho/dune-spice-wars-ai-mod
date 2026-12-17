@@ -554,6 +554,7 @@ RIDE_CHECK = 3     # s: ride tick (map `wfree` refresh, `tstk` stock log)
 RIDE_FRESH = RIDE_CHECK * 2 + 1  # s: `wfree` counts this long
 RIDE_ZONES = 1     # extra zones of military target reach while a ride is available (like SD_ZONES)
 RIDE_LOG_T = 60    # s: `tstk` thumper stock row per faction
+RIDE_REACH_T = 20  # s: a worm-ride reach verdict for one target (common._ride_reach, map `wrch`) is reused this long
 OCC_W = 0.5        # aimod_react: an at-war army within REACT_R busy occupying / contesting a structure counts this much
                    # (it can break off: Fremen left Ars-ha and hunted Atreides at their harvester)
 DANGER_KEY = 600 * 600  # harvester field choice: squared-distance penalty at full danger (a field up to ~600 farther wins)
