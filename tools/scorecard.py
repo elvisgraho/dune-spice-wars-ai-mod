@@ -825,8 +825,8 @@ def _live_consistency(ev):
     force) on one pair at one game second. Contradictory declaration: a declared `dwar` that sent / accepted a treaty offer
     within 120 s before, that has no `pdec` act war of the same pair at the same game second (a path that skips the pair
     decision), or whose `pdec` stance `st` is 2 (a partner). Breaking an open treaty for a war is not one (every declared
-    war ends the pair's treaties and has `st0` Peace): it is listed as info, per war the `pdec` why, the treaty's age, the
-    declarer's plan level `bk` and whether we bought that treaty (a `pdec` act force on the pair since it started). `unrouted
+    war ends the pair's treaties and has `st0` Peace): it is listed as info, per war the `pdec` why, the treaty's age
+    and whether we bought that treaty (a `pdec` act force on the pair since it started). `unrouted
     war`: a `dstat` of st1 War with no `dwar` on the pair within a second (the status changed by a path that declares
     nothing, e.g. treason; a log without `dstat` falls back to a `dbrk` of st0 War, which sees only pairs that had a treaty). Stale offensive command:
     an ArmySiege / ArmyFight `order` on a faction whose treaty with the owner started while the order lived and the order

@@ -329,8 +329,7 @@ class GoalTransportTests(unittest.TestCase):
 
     def test_requests_that_fail_a_check_say_which_and_never_run(self):
         tok = self.session()
-        cases = {'unsupported': request(1, tok, action={'kind': 'allocateBallot', 'council': 1}),
-                 'version': request(1, tok, v=2), 'match': request(1, None), 'observed': request(1, tok, observedGameS=None),
+        cases = {'version': request(1, tok, v=2), 'match': request(1, None), 'observed': request(1, tok, observedGameS=None),
                  'expires': request(1, tok, expiresGameS=1000), 'goal': request(1, tok, goal={'kind': 'capture'}),
                  'rule': request(1, tok, rules=[]), 'request': request(1, tok, rid=0), 'action': request(1, tok, action=5),
                  'field': request(1, tok, action={'kind': 'probe', 'x': 1}), 'kind': request(1, tok, action={'kind': 'bogus'}),
@@ -345,6 +344,14 @@ class GoalTransportTests(unittest.TestCase):
                 self.assertEqual([(a['status'], a['why']) for a in self.acks()], [('rejected', want)])
                 self.assertEqual(self.greqs(), [])
                 self.assertEqual(self.traps(), [])
+
+    def test_only_kinds_with_a_registered_executor_are_admitted(self):
+        """Every kind of REQUEST_KINDS has an executor in the full build now, so `unsupported` cannot be provoked from the
+        shared build; the admission list the check loops over is what decides it: `probe` alone, plus each registered owner."""
+        from rules.goals import request_kinds
+        self.assertEqual(request_kinds({}), ('probe',))
+        self.assertEqual(request_kinds({'request_executors': ('allocateBallot',)}), ('allocateBallot', 'probe'))
+        self.assertEqual(request_kinds({'request_executors': ('bogus',)}), ('probe',))
 
     def test_a_repeated_request_id_gets_its_recorded_phase_and_a_changed_one_is_refused(self):
         tok = self.session()
