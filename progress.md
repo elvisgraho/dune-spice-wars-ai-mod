@@ -611,8 +611,8 @@ Base kill and armies:
 - Operation reactions decided: no Sleeper
   Agent retreat bias (its zone trait is hidden from the victim) and no Probe Setup vs Fremen (`aiProhibited`, no lost
   fight seen); a launch counting a started Defense Breaches (`_kit_held`) is with the siege agent. Task board is observational.
-  Other questions: [CANDIDATES.md](docs/strategy/CANDIDATES.md) (Militia / Border Defense research, force peace for a
-  besieged main base, contact tension step 3, intel memory, peace gate part 2).
+  Other questions: [CANDIDATES.md](docs/strategy/CANDIDATES.md) (Militia / Border Defense research, contact tension
+  step 3, intel memory, peace gate part 2).
 - Performance (134810, wall 645 s): our code ~2.4% (`tick`); `hook.unsafe` 0.96 / `threat_heal` 0.80 / `threat` 0.75;
   redir minus vanilla `getEnemyCombatStats` 0.47, `headquarterStructures` 0.30. If hooks pass 1-2% late in a fast8,
   memoize threat / own per game time like `pwc`. Watch: `211441` froze once (`hxd.WaitEvent.update` null access,
