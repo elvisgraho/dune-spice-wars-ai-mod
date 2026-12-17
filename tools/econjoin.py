@@ -45,7 +45,7 @@ TAX = 1000.0                  # base tax reward (docs/strategy/GENERAL.md); modi
 TAX_TOL = 0.5                 # a residual of at least this x TAX in an interval holding a tax crossing is the tax
 ONE_OFF = 100.0               # Solari: a drop beyond what the net rate explains smaller than this is noise
 KINDS = ('rdev', 'rsteer', 'cnr', 'snap', 'bstart', 'bdone', 'esteer', 'wrank', 'bres', 'bstall', 'gear', 'fight', 'order',
-         'bcamp', 'vheg', 'gfx', 'econ', 'buyx', 'chbuy', 'opcast', 'dsend', 'pick', 'win')
+         'bcamp', 'vheg', 'gfx', 'econ', 'buyx', 'chbuy', 'opcast', 'dsend', 'pick', 'hadd', 'win')
 
 
 def _num(v):
@@ -242,15 +242,25 @@ def economy(rows, day_s=DAY_S, missing=MISSING):
     return res
 
 
-def heg(rows, day_s=DAY_S):
-    by = _by(rows, ('vheg', 'snap', 'gfx'))
+def heg(rows, day_s=DAY_S, village=None):
+    """Hegemony ledger per faction and `vheg` interval. h changes by: passive production (`p`, subtracted), discrete payments
+    (`hadd`: the Spice Contract `ImperialTaxPaid` = 1000 x (1 + Research Center 0.2) per data, events, votes, Landsraad
+    contest, kills; summed per source) and LEVEL sources the engine sets every refresh (villages, special regions, active
+    buildings, developments, agents, sietches: they rise with a capture or a milestone and fall with a loss). So
+    `level_change` = h change - passive - payments; `captures` counts `gfx` st done in the interval and `unexplained` is the
+    level change left after `village` per capture (None while the map's village value is unknown: then a capture interval
+    has no unexplained figure). Logs without `hadd` rows (before this row existed) fall back to the old reading: the whole
+    residual, `basis` 'no hadd rows', tax recognised only as a residual of at least half of the 1,000 base."""
+    by = _by(rows, ('vheg', 'snap', 'gfx', 'hadd'))
     snaps = defaultdict(list)
     for r in by['snap']:
         snaps[r['f']].append(r)
     caps = [r for r in by['gfx'] if r.get('st') == 'done']
+    has_add = bool(by['hadd'])
     out = {}
     for f in sorted({r['f'] for r in by['vheg']}):
         vs = [r for r in by['vheg'] if r['f'] == f]
+        adds = [r for r in by['hadd'] if r.get('f') == f]
         iv, lastpay = [], None
         for a, z in zip(vs, vs[1:]):
             dt = (z['g'] - a['g']) / day_s
@@ -259,20 +269,38 @@ def heg(rows, day_s=DAY_S):
             td = (_num(a.get('td')) or 0) / 100.0
             crossed = bool(a.get('tx')) or td <= dt
             n = sum(1 for c in caps if c.get('f') == f and a['g'] < c['g'] <= z['g'])
-            kind = 'passive'
-            if crossed and resid >= TAX_TOL * TAX:
-                kind = 'tax'
-            elif resid < -ONE_OFF:
-                kind = 'loss'
-            elif resid > ONE_OFF:
-                kind = 'gain'
-            rec = {'g0': a['g'], 'g1': z['g'], 'h0': a['h'], 'h1': z['h'], 'passive': passive, 'residual': resid, 'kind': kind,
-                   'tax_crossing': crossed, 'captures': n, 'tax_remainder': resid - TAX if kind == 'tax' else None}
+            src = defaultdict(float)
+            for x in adds:
+                if a['g'] < x['g'] <= z['g']:
+                    src[x.get('src')] += (_num(x.get('v')) or 0) / 100.0
+            pay = sum(src.values())
+            rec = {'g0': a['g'], 'g1': z['g'], 'h0': a['h'], 'h1': z['h'], 'passive': passive, 'residual': resid,
+                   'tax_crossing': crossed, 'captures': n, 'payments': dict(src)}
+            if has_add:
+                level = resid - pay
+                rec.update(basis='hadd', level_change=level, tax_paid=src.get('ImperialTaxPaid', 0.0),
+                           unexplained=(level - n * village) if village is not None else (level if n == 0 else None))
+                kind = 'tax' if src.get('ImperialTaxPaid') else 'event' if pay > 0 else 'passive'
+                if level > ONE_OFF:
+                    kind = kind if kind != 'passive' else 'gain'
+                elif level < -ONE_OFF:
+                    kind = 'loss' if kind == 'passive' else kind
+                rec['loss'] = level < -ONE_OFF
+            else:
+                kind = 'passive'
+                if crossed and resid >= TAX_TOL * TAX:
+                    kind = 'tax'
+                elif resid < -ONE_OFF:
+                    kind = 'loss'
+                elif resid > ONE_OFF:
+                    kind = 'gain'
+                rec.update(basis='no hadd rows', tax_remainder=resid - TAX if kind == 'tax' else None)
+            rec['kind'] = kind
             if kind == 'tax':
                 s0, s1 = _before(snaps[f], a['g']), _after(snaps[f], z['g'])
                 rec['spice'] = {'before': s0.get('spi') if s0 else None, 'after': s1.get('spi') if s1 else None}
                 lastpay = z['g']
-            elif kind == 'loss' and lastpay is not None:
+            elif (kind == 'loss' or rec.get('loss')) and lastpay is not None:
                 rec['days_after_payment'] = (a['g'] - lastpay) / day_s
             iv.append(rec)
         out[f] = {'rows': len(vs), 'intervals': iv, 'by_kind': dict(Counter(i['kind'] for i in iv))}

@@ -25,7 +25,8 @@ Landsraad resolutions, revolts) and it must not panic over it).
   time: a freed slot lifts the ban at once, so a pick that can really go up is never blocked). A capacity change does
   not reset it (it did: vanilla's replace path demolishes a building on every refusal, the freed slot went to another
   kind, the reset let the same pair be refused and demolish again: 348 `bstall` r 157 over 40 pairs, up to 20 each,
-  134810). Success of k ends both records. Bans are per kind so alternating picks keep their own history. Any
+  134810). A pick whose structure already has a build request for another kind scores NaN (why `req`): the slot a
+  replace demolition freed goes to the request it was made for, not to the next pick. Success of k ends both records. Bans are per kind so alternating picks keep their own history. Any
   other refusal (resources, combat, ...): the same k refused for BSTALL_T s (BSTALL_RES_T while only resources are
   missing: saving is fine for a while) is banned there for BSTALL_BAN s (map `bstb` village -> kind -> until). Vanilla
   re-picked one pair every ~30 s for 30-60 min while nothing else went up there (Atreides' Listening Post at Al-mur
@@ -388,6 +389,31 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('full'))
     fb.op('JAlways', offset='nan')
     fb.label('nocap')
+    # the slot a replace demolition freed belongs to the pick it was made for: while BuildingManager.requests holds a
+    # request for this structure (`addBuildRequest`, one per structure), any other kind there scores NaN. Otherwise
+    # checkBuildings' next pick takes the slot, the request is refused for the full village, and the same replace path
+    # demolishes a second building for a request that is never served (doAddBuilding retries it every regularUpdate)
+    ctl = b.field(1, 'aiController')
+    fb.op('JNull', reg=ctl, offset='noreq')
+    bm = b.field(ctl, 'buildingManager')
+    fb.op('JNull', reg=bm, offset='noreq')
+    reqs = b.cast(b.field(bm, 'requests'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=reqs, offset='noreq')
+    ri_ = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ri_, src=b.const('i32', 0))
+    b.loop_head('rql')
+    fb.op('JSGte', a=ri_, b=b.field(reqs, 'length'), offset='noreq')
+    pr = b.call('hl.types.ArrayObj.getDyn', reqs, ri_)
+    fb.op('Incr', dst=ri_)
+    fb.op('JNull', reg=pr, offset='rql')
+    rs = b.cast(fb.get(pr, 's'), 'ent.Structure')
+    fb.op('JNotEq', a=rs, b=s, offset='rql')
+    rk = b.cast(fb.get(pr, 'k'), 'String')
+    fb.op('JNull', reg=rk, offset='rql')
+    fb.op('JEq', a=b.call('String.__compare', rk, fb.dyn(ks)), b=b.const('i32', 0), offset='noreq')
+    fb.op('Mov', dst=why, src=fb.string('req'))
+    fb.op('JAlways', offset='nan')
+    fb.label('noreq')
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
     vt = value_table()
@@ -648,7 +674,8 @@ def build_bres(cx, helpers, new_ids):
     w = fb.build()
     new_ids.add(w)
     gate_site(cx, sites[0], w, new_ids, 0, ('entity', '@owner'))  # rules/vgate.py
-    return {'bres': 1, **build_build_start(cx, helpers, new_ids), **build_build_done(cx, helpers, new_ids)}
+    return {'bres': 1, **build_build_start(cx, helpers, new_ids), **build_build_done(cx, helpers, new_ids),
+            **build_heg_add(cx, helpers, new_ids)}
 
 
 def build_build_start(cx, helpers, new_ids):
@@ -717,6 +744,46 @@ def build_build_done(cx, helpers, new_ids):
     w = fb.build()
     new_ids.add(w)
     return {'bdone': redirect_all(cx, tid, w, new_ids, 'bdone')}
+
+
+def build_heg_add(cx, helpers, new_ids):
+    """`hadd` (observer only): a discrete Hegemony payment. `HegemonyData.addValue(k, v, newCount)` is the one place a
+    one-off source is added (`add(k)` = addValue(k, getValue(k)), the Spice Contract `ImperialTaxPaid` = 1000 x (1 +
+    Research Center 0.2), events, votes, Landsraad `TerritoryContest` 500, kills). `Faction.updateResource` also calls it
+    every tick for the accumulating sources (craft workshops ...): that call site is NOT redirected (no per-tick cost, and
+    no row for a passive source, `vheg p` has it). Level sources (villages, special regions, buildings, developments) are
+    set by `setProd`, not added: they stay in the ledger residual. Wrapper: vanilla first, then `hadd` (f the faction,
+    src the source id, v% the amount x100). Joined with `vheg` by tools/econjoin.py `heg`."""
+    orig = cx.fn('ent.HegemonyData.addValue')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    tid = orig.findex.value
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    fb.op('Call4', dst=res, fun=tid, arg0=0, arg1=1, arg2=2, arg3=3)  # vanilla, outside the trap
+    guard = fb.try_()
+    fb.op('JNull', reg=1, offset='end')
+    fac = b.field(0, 'faction')
+    fb.op('JNull', reg=fac, offset='end')
+    _log_ev(fb, b, cx, helpers, 'hadd', [('f', fb.get(fac, 'kind')), ('src', 1), ('v%', 2)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    from inject import _sites   # local: inject imports the rules
+    n = 0
+    for caller, refs in _sites(cx.code, tid, new_ids).items():
+        if caller == 'ent.Faction.updateResource':
+            continue
+        for ref in refs:
+            ref.value = w
+            n += 1
+    if not n:
+        raise ValueError('hadd: no call site of HegemonyData.addValue outside updateResource')
+    return {'hadd': n}
 
 
 def _sub_map(fb, b, cx, name, key):
