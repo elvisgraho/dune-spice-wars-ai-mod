@@ -754,6 +754,7 @@ def build_rdem(cx, helpers, new_ids):
                                          ('sc%', vsf), ('pk', b.cast(pk, 'String')), ('ps%', psf), ('sl', slf)])
     fb.label('end')
     fb.end_try(guard)
+    fb.label('ret')
     fb.op('Ret', ret=r)
     w2 = fb.build()
     new_ids.add(w2)
