@@ -133,7 +133,7 @@ def _march_sweep(fb, b, cx, helpers, my, mlen, fac, be, ph, t):
     mg, mbm = _global_map(fb, b, cx, bks.MARCH_GO), _global_map(fb, b, cx, bks.MARCH_BASE)
     k = fb.reg(cx.t('i32'))
     act, why = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
-    held, q = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
+    held = fb.reg(cx.t('bool'))
     ow = b.call('ent.Entity.get_owner', be)
     bs = b.cast(fb.dyn(be), 'ent.Structure')
     a = _army_loop(fb, b, my, mlen, k, u + 'l', u + 'd')
@@ -159,8 +159,9 @@ def _march_sweep(fb, b, cx, helpers, my, mlen, fac, be, ph, t):
     fb.op('JAlways', offset=u + 'loss')
     fb.label(u + 'nf')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset=u + 'dy')
-    _supply_share(fb, b, cx, a, u + 'l', q=q)
-    fb.op('JSGte', a=q, b=_ratio(fb, b, DR_HOLD_SUP), offset=u + 'l')
+    _arrive_gate(fb, b, cx, helpers, a, be, u + 'st', u + 'k', route=True, march=True)  # starving = cannot arrive with the life (`_arrive_gate`)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'st')
     fb.op('Mov', dst=why, src=fb.string('starved'))
     fb.op('JAlways', offset=u + 'loss')
     fb.label(u + 'dy')
@@ -288,7 +289,7 @@ def build_ndland(cx):
     return fb.build()
 
 
-def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=False):
+def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=False, march=False):
     """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring and fight there
     with enough life; label `ok` is placed after the test (an army without supply passes). Projection: supply on arrival = supply - SUP_U x
     the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit), less the
@@ -302,10 +303,13 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     `route`: the leg is the length of the zone-route walk the movers order (`aimod_rlen`: hops of `aimod_route`, killplan 20261217-203635:
     Fremen's 10 armies passed the straight-line gate at ~97 supply for a route twice as long and the tail went dry 61 from Ulval);
     the base-kill callers pass it, the village presses (vanilla orders) keep the straight line.
+    `march`: the same projection for an army already on the march (the sweep's, the go's and the wave's starving test: one test decides
+    who is counted, sent and pulled, no count -> march -> pull flip-flop): no entry life floor, the life it has now less the days it would
+    walk dry is the test.
     `full`: the same projection for the army at its max supply and whole (diagnostic split of the gate's refusals in the
     `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now)."""
     u = _uid('ag')
-    if not full:
+    if not (full or march):
         fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=refill)
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=b.const('f64', 0), offset=ok)
     fac = fb.reg(cx.t('ent.Faction'))
@@ -373,7 +377,7 @@ def _foot_reach(fb, b, cx, helpers, fac, c, be, ms, out):
     """`out` (a bool register) = capturing village `c` puts the base `be` inside the march's reach: the projection of
     `_arrive_gate(full=True)` for an army of max supply `ms` (an f64 register) standing on our land. The walk off the no-drain
     ground to the ring is min(`aimod_ndland`(base), the distance of `c` to the base, as `c` becomes our land) - BC_ARR_RING
-    (floored at 0); it costs SUP_U per unit and the army must arrive above BC_DEP_SUP of its max. Not `_arrive_gate`'s
+    (floored at 0); it costs SUP_U per unit and the army must keep BC_DEP_LIFE life after the dry rest of the walk and the ring fight (`_arrive_gate`). Not `_arrive_gate`'s
     code (its behavior is unchanged): the same terms, asked of a village not ours yet (killplan 173548: Run-riyah 610 from
     the base left `gfar` = `po` for 1300 s, Za-iel 447 / Zay-dak 533 put the armies in reach)."""
     u = _uid('fr')
@@ -388,7 +392,8 @@ def _foot_reach(fb, b, cx, helpers, fac, c, be, ms, out):
     fb.op('Mov', dst=lb, src=b.const('f64', 0))
     fb.label(u + 'b')
     fb.op('Mul', dst=lb, a=lb, b=_ratio(fb, b, SUP_U))
-    fb.op('Mul', dst=cap, a=ms, b=_ratio(fb, b, 1 - BC_DEP_SUP))
+    # the shortfall the army may walk dry: (1 - BC_DEP_LIFE) of a day's 50 supply, less the ring fight's drain (`_arrive_gate`)
+    fb.op('Add', dst=cap, a=ms, b=_ratio(fb, b, (1 - BC_DEP_LIFE) * SUP_DRAIN_S * 30 - BC_ARR_FIGHT_S * SUP_DRAIN_S))
     fb.op('Bool', dst=out, value=True)
     fb.op('JSLte', a=lb, b=cap, offset=u + 'c')
     fb.op('Bool', dst=out, value=False)

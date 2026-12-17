@@ -959,6 +959,14 @@ The campaign uses direct commands and a shared strike against the main base.
   a damaged main base). A foothold is a supply aid only: it shortens the leg (`ndland`), it is never what lets a member count in Pm.
   Foothold members and the go (`go.py`): a member whose foothold capture runs holds out of the go at most to the stack's departure
   (`GO_DUE` less its walk), and the due includes the pack's remaining `BC_FF_GO_T` (`kdm`), so the stacks still arrive together.
+  One test decides count, send and pull: the go's marcher test, the raze's wave test and the membership sweep (`starved`) call
+  `_arrive_gate(march=True)` (current supply and life, the rest of the walk, the ring fight) instead of the `DR_HOLD_SUP` share; `_foot_reach`
+  reads the same dry allowance. Other readers of the old floors, not in bkcamp and left as they are: `heal/picks.py` (`bc_go`, `dk_hold`) and
+  `heal/retreat.py` (starving owners) read `DR_HOLD_SUP` for the heal / retreat decision, `free` (behave `build_free`) reads `BC_DEP_SUP` of the
+  current supply at departure (an army leaves home resupplied). Archive 231522 limit: Harkonnen's `pmx` g3510 `gfar` 342605 `pmo` 0, stack at
+  x 1288 (`selfsup` ms 160) ~770 from Arrakeen; Smugglers g3805-4300 `gfar` 664-967k `pmo` 0, ms 200 at ~856 (g3555-3740 it was not gfar: `pmo`
+  420-582k). Their walks cost 180-254 supply (0.28-0.35 per unit) against 160 / 200 plus the fight: ~1-2 days dry, so the life gate refuses
+  them too: only Atreides-near stacks and moderate shortfalls (<= ~20 supply) are admitted; the far members still need a foothold or a drop.
   Check: `pmx` `gfar` falls for Harkonnen / Smugglers and `pmo` > 0, phase 0 -> 1 before the leader's last 5k, `approach` rows for all
   members with `left` near 0 at the `kstrike`, no `onring` stack far under its life; `skip refill` su / hp% of the walkers, a
   stack that arrives under ~40% life (the guess `BC_ARR_FIGHT_S` is too short or SUP_U too low).

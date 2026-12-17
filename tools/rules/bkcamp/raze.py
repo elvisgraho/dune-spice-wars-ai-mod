@@ -119,8 +119,9 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr_g2')
     fb.label('dr_wd')
     _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=False)
-    _supply_share(fb, b, cx, dx_, 'dr_g2', q=dq)
-    fb.op('JSGte', a=dq, b=_ratio(fb, b, BC_DR_SUP), offset='dr_g2')  # starving: the drop / home first
+    _arrive_gate(fb, b, cx, helpers, dx_, be, 'dr_st', 'dr_g2x', route=True, march=True)  # starving = cannot arrive with the life: the drop / home first
+    fb.op('JAlways', offset='dr_g2')
+    fb.label('dr_st')
     fb.op('Mov', dst=dwhy, src=fb.string('starved'))
     fb.op('JAlways', offset='dr_sk')
     fb.label('dr_g2')
