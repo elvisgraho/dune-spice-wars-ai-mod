@@ -134,7 +134,7 @@ def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, n300, hpv, 
 def _emit_member(c):
     """This member's pass setup: the state log, the Siege-doctrine mark, our orders / armies, the shared move / claim
     helpers, and the dispatch to the go or the muster."""
-    (b, be, ctrl, cx, dd, dg, fac, fb, helpers, kkill, kpot, ld, mm_, mn, ph, pm, pp, st, t, zero,) = _take(c, 'b be ctrl cx dd dg fac fb helpers kkill kpot ld mm_ mn ph pm pp st t zero')
+    (b, be, cfh, ctrl, cx, dd, dg, fac, fb, helpers, kkill, kpot, ld, mm_, mn, ph, pm, pp, st, t, zero,) = _take(c, 'b be cfh ctrl cx dd dg fac fb helpers kkill kpot ld mm_ mn ph pm pp st t zero')
     fb.label('act')
     da, nlead, n80, n300, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WIN_NL), fb.dyn(fac), fb.dyn(nlead))  # the anvil's confirmation (phase.py reads it next pass)
@@ -258,6 +258,7 @@ def _emit_member(c):
     fb.op('Mov', dst=ffneed, src=zero)
     fb.op('Mov', dst=ffcap, src=zero)
     fb.op('Mov', dst=ffsp, src=zero)
+    fb.op('JTrue', cond=cfh, offset='mu_start')  # a Cease Fire on B's zone holds the go: the muster's part (cfhold.py)
     fb.op('JEq', a=ph, b=b.const('i32', 2), offset='go')
     fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='mu_start')
     fb.op('Bool', dst=att, value=True)

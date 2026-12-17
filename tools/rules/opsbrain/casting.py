@@ -7,6 +7,7 @@ from rules import bkstate as bks
 from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
+from rules.opsbrain.bkjam import _bk_cf_jam
 from rules.opsbrain.ceasefire import _ceasefire
 from rules.opsbrain.kinds import KNOWN_KINDS
 from rules.opsbrain.slots import _slot_arbiter
@@ -618,6 +619,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.label('bk_end')
     fb.end_try(g0)
     _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state)
+    _bk_cf_jam(fb, b, cx, o_, lst, fac, t)  # Smugglers: Comms Jam on a Cease Fire over the base we strike
 
     # ---- 1 extract (Smugglers): a siege going badly far from home
     g = fb.try_()

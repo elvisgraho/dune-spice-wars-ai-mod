@@ -742,6 +742,21 @@ The campaign uses direct commands and a shared strike against the main base.
   decided and its remaining route shrank within `BC_ARR_PROG_T` (maps `bcgrl` / `bcgrp` / `bcgrs`); before a due exists the old
   600 radius stands. Rows `divert` (f, a, act refuse / start / end / back, src strike / micro / focus / stick / raze, go, tgt, k verdict, why).
 
+- **Cease Fire on the base's zone (`bkcamp/cfhold.py`, `opsbrain/bkjam.py`).** Atreides' Cease Fire (90 s, `TCeaseFire` on the zone) makes the
+  base, its guns and every army in the zone unable to fight (REVERSING "Cease Fire"); the go's ArmySiege ends at once, so the stack would idle on
+  enemy ground (supply drain) while `kspent` (no damage 60 s), the bad trade (wave armies gone, no damage), the plateau timer and the go cap read
+  the block as a failed try. In phase 2, while B's zone carries the trait, every member pass first stands the go's clocks still: the planned
+  arrival `bcgdu` = the block's end (`_op_left`; the ring's decide / plateau / timeout clocks and the cap count from it), `bcsdt` / `bcsdh`
+  refreshed with a strike committed, `bcsbd` and `bcsgu` cleared, `bcsat` refreshed: no re-arm, no regroup, `kspent` / `kitend` never
+  count it; phase, membership and the strike markers stay. While `left` exceeds the member's stack walk (`bcget`) the pass is the
+  muster's part (`mu_start`, as a go member with no reachable army): armies walk to our staging structure (no-drain ground) and refill, and the
+  foothold / stepping-stone capture runs (the village pivot). At `left` <= the walk the go resumes (`cfh` false) and every stack walks back, so
+  it stands at the ring when the block lifts and the direct raze re-sends at once (the base keeps first call). A recast raises `left` and holds
+  again. Smugglers with Communication Jamming held jam the base's zone once the go is live (`opcast` op MCommunicationJamming why `cfbase`):
+  the jam removes the trait, the next pass finds none and the go runs; the defender cannot recast for the jam's block. Row `cfhold` (f, tgt,
+  left, walk, choice hold / resume, st = strike committed), once per member per 20 s. Nothing here ends or weakens the campaign.
+  Unverified live: that armies on a direct ArmySiege give way to the muster's Patrol walk, that claims at the ring (P_RAZE, CLAIM_TTL) lapse
+  quickly enough for the pull-back, and that the jam is accepted on a main-base zone.
 - `bkcamp/numbers.py` combines fresh readings for the same base. Before the go, mustered power M
   leaves out armies the dispatch would refill first (below `BC_DEP_LIFE` / `BC_DEP_SUP`), the same refill test the
   ring march uses,

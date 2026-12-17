@@ -10,6 +10,7 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.numbers import _emit_numbers
+from rules.bkcamp.cfhold import _emit_cfhold
 from rules.bkcamp.phase import _emit_phase
 from rules.bkcamp.member import _emit_member
 from rules.bkcamp.muster import _emit_muster
@@ -95,7 +96,7 @@ def build_bk_campaign(cx, helpers, pw, free):
       faction -> the time it direct-razed; tasks.py marks the siege: doctrine Siege mode).
     Logs `bcamp` act phase (from, to, D, M, P, hp) on a change; act muster (n sent, s staging) per 30 s; act strike /
     direct / raze. Fails safe: in a trap.
-    Emitted as one function by the section emitters below the prologue, in order: _emit_numbers, _emit_phase,
+    Emitted as one function by the section emitters below the prologue, in order: _emit_numbers, _emit_cfhold, _emit_phase,
     _emit_member, _emit_muster, _emit_go, _emit_raze. They share the context `c` (this function's locals): each takes
     the names it reads from earlier sections (`_take`) and hands on the ones later sections read (`_give`)."""
     if 'ndland' not in helpers:  # behave.py builds it first for strat `_launch_ready`: one emitted function
@@ -193,6 +194,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.label('np_war')
     c = SimpleNamespace(**locals())  # the context the per-section emitters share (their locals)
     _emit_numbers(c)
+    _emit_cfhold(c)
     _emit_phase(c)
     _emit_member(c)
     _emit_muster(c)

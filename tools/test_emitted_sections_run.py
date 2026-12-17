@@ -1961,6 +1961,34 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertTrue(calls and all(n <= 5 for n in calls))
         self.assertTrue(all(n <= 3 for n in calls[-1:]))
 
+    def test_cfhold_clocks_stand_still_under_a_cease_fire_on_the_base(self):
+        fac, base = Obj(kind='Smugglers'), Obj()
+        base['zone'] = Obj(traits=Obj({'TCeaseFire': 1, 'applications': Obj(array=Arr([Obj(id='TCeaseFire', style=(2, 90.0))]))}))
+        for left, walk in ((80.0, 20.0), (10.0, 20.0)):
+            with self.subTest(left=left):
+                p = self.p.setup('_emit_cfhold', fac=fac, be=base, t=100.0)
+                p.handlers.update({fid: (lambda tm, app, end=100.0 + left: end) for fid, n in p.names.items()
+                                   if n == 'logic.TraitsManager.getAppEndTime'})
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                ids = p.map_ids
+                p.maps[ids['bcp']][base] = 2
+                p.maps[ids['bcget']][fac] = walk
+                p.maps[ids['bcsk']][base] = 50.0
+                p.maps[ids['bcsbd']][base] = 60.0
+                p.maps[ids['bcsat']][base] = 40.0
+                p.maps[ids['bcsgu']][base] = 70.0
+                self.reaches(p, 'cf_s', {'cf_d'})
+                self.assertEqual(p.maps[ids['bcgdu']][base], 100.0 + left)  # the stack is due when the block lifts
+                self.assertNotIn(base, p.maps[ids['bcsbd']])  # no failed try: bad trade / abort mark cleared, timers refreshed
+                self.assertNotIn(base, p.maps[ids['bcsgu']])
+                self.assertEqual(p.maps[ids['bcsat']][base], 100.0)
+                self.assertEqual(p.maps[ids['bcsdt']][base], 100.0)
+                self.assertEqual(bool(p.regs[p.frame['cfh']]), left > walk)  # holds only while the block outlasts the walk
+        p = self.p.setup('_emit_cfhold', fac=fac, be=Obj(zone=Obj(traits=Obj({'applications': Obj(array=Arr())}))), t=100.0)
+        p.maps[p.map_ids['bcp']][p.regs[p.frame['be']]] = 2
+        self.reaches(p, 'cf_s', {'cf_d'})
+        self.assertFalse(p.regs[p.frame['cfh']])  # no Cease Fire: the go runs as before
+
     def test_cfire_cancel_wrapper_runs(self):
         p = self.p
         frame = p.frames['build_cfire']

@@ -690,6 +690,9 @@ def _live_misc_rows(ev):
         out.append(f'research steering: rsteer {len(rs)} why {_cnt(e.get("why") for e in rs)} pick {_cnt(e.get("pick") for e in rs)}')
     if cfr:
         out.append(f'cease fire: cfire {len(cfr)} choice {_cnt(e.get("choice") for e in cfr)} why {_cnt(e.get("why") for e in cfr)}')
+    cfh = ev['cfhold']
+    if cfh:
+        out.append(f'cease fire on the base: cfhold {len(cfh)} choice {_cnt(e.get("choice") for e in cfh)} by {_cnt(e.get("f") for e in cfh)}')
     if vap:
         out.append(f'toxic vapors: casts {len(vap)} by {_cnt(e.get("f") for e in vap)}')
     return out
@@ -1132,7 +1135,7 @@ def _live_roleplay(ev):
 
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
               'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
-              'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
+              'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'cfhold', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
               'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat', 'rpon', 'rpoff', 'rpblk', 'dtru')
 
 
