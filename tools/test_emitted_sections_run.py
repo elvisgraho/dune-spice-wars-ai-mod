@@ -10,7 +10,7 @@ from campaign_probe import Obj, Probe, Throw
 from rules.bkstate import V_TGT
 from rules.bkcamp.muster import BC_FF_K, BC_FF_MIL
 from rules.micro import FLEE_ARRIVE_R
-from rules.thresholds import ACTION, REGROUP, STRIKE_T, T_STRUCT
+from rules.thresholds import ACTION, BK_ENGAGE_R, REGROUP, STRIKE_T, T_STRUCT
 
 RESUPPLY, MILITARY = 4, 1
 
@@ -158,6 +158,18 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p.setup('_emit_raze', drear=700, dq=400, dx_=a, fac=fac, t=230, gt=50)
         p.maps[p.map_ids['bccw']][a] = 100
         self.reaches(p, 'dr_cc', {'dr_mv', 'dr_actn'})
+
+    def test_raze_wave_chase_is_not_a_fight_at_the_base(self):
+        """A wave member of this go (`bcdpa` >= the go time) fighting beyond BK_ENGAGE_R of the base is on a chase: `dr_nf`
+        (ArmySiege re-sent); at the base it is micro's (`dr_fg`); one that never left with a wave is left alone beyond it."""
+        for why, dq, stamp, want in (('chase', BK_ENGAGE_R + 50, 100.0, 'dr_nf'), ('at the base', BK_ENGAGE_R - 30, 100.0, 'dr_fg'),
+                                     ('not a wave member', BK_ENGAGE_R + 50, None, 'dr_fg')):
+            with self.subTest(why=why):
+                a, fac = Obj(posx=0, posy=0, isFighting=True), Obj(kind='Smugglers')
+                p = self.p.setup('_emit_raze', dq=dq, dx_=a, fac=fac, t=230, gt=50)
+                if stamp is not None:
+                    p.maps[p.map_ids['bcdpa']][a] = stamp
+                self.assertEqual(p.run('dr_mn', {'dr_nf', 'dr_fg'}), want)
 
     def test_raze_column_wait_on_nodrain_ground_runs(self):
         """The column wait is for drain, so it holds on any no-drain zone (`_nodrain_zone`: the game's `alliedZones`: a

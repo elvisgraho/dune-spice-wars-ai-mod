@@ -130,8 +130,19 @@ def _emit_raze(c):
     fb.op('JSGte', a=dq, b=dmn, offset='dr_mn')
     fb.op('Mov', dst=dmn, src=dq)
     fb.label('dr_mn')
+    dchase = fb.reg(cx.t('bool'))  # a wave member fighting out beyond the base's reach: back on the base (below)
+    fb.op('Bool', dst=dchase, value=False)
     fb.op('JFalse', cond=b.call('ent.Entity.isFighting', dx_), offset='dr_nf')
     fb.op('JSGt', a=dq, b=b.const('f64', BK_BAL_R), offset='dr')
+    # a fight at the base is micro's (a defender that engages the siege there); a wave member of this go fighting beyond
+    # BK_ENGAGE_R is on a chase (killplan 190306: Smugglers' wave 60-130 out after two Hawks, hp 99 -> 86): it is not
+    # counted as fighting at the base and gets its ArmySiege back at once (dr_in2), as micro.py refuses the chase's ArmyFight
+    fb.op('JSLte', a=dq, b=b.const('f64', BK_ENGAGE_R), offset='dr_fg')
+    bks.wave_left(fb, b, cx, dx_, 'dr_fg', dst=dpq)
+    fb.op('JSLt', a=dpq, b=gt, offset='dr_fg')
+    fb.op('Bool', dst=dchase, value=True)
+    fb.op('JAlways', offset='dr_nf')
+    fb.label('dr_fg')
     fb.op('Incr', dst=dfg)  # micro has it, at the base
     fb.op('JAlways', offset='dr')
     fb.label('dr_nf')
@@ -275,6 +286,7 @@ def _emit_raze(c):
     # the siege target is B
     dstg = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=dstg, src=be)
+    fb.op('JTrue', cond=dchase, offset='dr_idle')  # a chase is not a siege walk: the idle cadence, not BC_DR_BUSY_T
     # re-sent only when idle (a running ArmySiege walk was re-sent every pass); a busy army
     # (another action) at most every BC_DR_BUSY_T s
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', dx_), offset='dr_idle')

@@ -783,6 +783,16 @@ The campaign uses direct commands and a shared strike against the main base.
   wait up to 300).
 - `raze.py` sends waves at the base. Check `direct`, `in80`, `bcp`, operation timing and
   reinforcements. The wave retreat hold and rotation can change which armies stay exposed.
+  Wave chase (killplan 190306, Smugglers g2980-3020): a base takes damage only from armies whose fight state targets it
+  (ArmySiege; REVERSING "ArmySiege ends": one target per fight). Atreides' defense there was two Hawks (A_Ship, flying, 250 hp,
+  range 35) kiting at 70-110 from Arrakeen; vanilla micro's Attack site (`ArmyFight` on the nearest army) turned the wave's armies
+  from the base (d31) after them to 60-130 out, and `direct` left a fighting army within BK_BAL_R alone ("micro has it"): hp 99 -> 86,
+  Resupply `busy`. Now a wave member of this go (`bcdpa` >= go time, claimed, DR_WAVE_T) is refused the ArmyFight on an army
+  farther than BK_ENGAGE_R (70 = siege stand-off 31 + Hawk range 35) from the base (micro.py `wave_chase`, log `wchase`), and a
+  wave member fighting beyond it is counted not fighting: `raze.py` re-sends ArmySiege at the idle cadence (`dchase`). A defender
+  that engages the siege at the base (inside 70) is still fought. The ring's armies and walkers outside a wave stay vanilla's (a
+  hero attacking the Fremen ring, g2290, is not covered: see Rendezvous). Check: `wchase` rows, `direct` `nf` / `n` while the
+  wave stands, `micro` Attack(ent.Army) on targets > 70 from the base for wave armies = none, base hp per wave.
   In `phase._emit_trade`, `kitend.lost` measures the fall from peak wave presence in the
   campaign area. A withdrawal can look like a death. Compare actual losses, damage retained
   after healing and time left before victory. Log zero-damage attempts separately. The trade
