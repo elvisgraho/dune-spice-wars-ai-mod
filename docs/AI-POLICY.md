@@ -913,6 +913,16 @@ The campaign uses direct commands and a shared strike against the main base.
   militia against `M` 63-80k, our READY power (`n` 1 of `nr` 13 passed the supply budget `raidsup`; S 374k total). The test compares the
   force that can actually go, so refusing is right; the press pick should not post a target whose ready power is far under it (it holds
   nothing, 10 s age, so no cost beyond the churn).
+  Built (readiness): `strat.py` pick, a leader village out of Annex supply range (raid-only: Liberate) is a target only when
+  `m` (our ready power + cover, the sum `_launch_ready` / `raidsup` admit) + the credit of the members PRESSING it (`joint` t_true,
+  as raid's launch) >= `h` x `RAID_OWNED_FAR` / terrain (raid's whole-side test; its local gate is stricter and not separable from `h`,
+  so only certain refusals are removed); else it waits (`bkpress` `wr` counts them; no retry block) on our ready armies (supply refill,
+  life, the campaign's release) or on a partner pressing that village. The soft test's credit for members that press nothing is
+  unchanged for the ranking. Churn cost read in 231522 g3860-4390: none beyond rows: the doomed press held no army (no order, raid
+  refused), blocked only its own village for PRESS_RETRY, and was the only soft village in the pass (`bkpress` soft 1); the credit
+  came from Fremen's posted 615k (jp 249702 = JOINT_W x), whose own press never started (its top Annex choice was Tuo-Al'mah, akeep).
+  Consequence: the first mover needs its own ready force (the joint credit no longer starts a raid-press alone); overturns the pick half of
+  ad53a48 (joint reach) for out-of-range villages: its evidence (killplan 090152, solo presses dropped `weak`) is the same failure.
   (2) `annex/valuation.py` holds the best candidate when it is the leader's village, short of Authority by under `DEN_HOLD_GAP` of its
   cost and the shortfall comes in within `DEN_SAVE_FRAC` of the finish (no swap to a cheaper neutral, like the pressed village);
   (3) `strat.py` gives the free Supply Drop's reach (`SD_ZONES`) only to raid.py's scan (`rscan`: leader villages), not to vanilla's
