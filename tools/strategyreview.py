@@ -299,6 +299,7 @@ class _Race:
     def campaign(self, row):
         f, g, line = row['f'], row['g'], row['_line']
         tid, town = _entity(row.get('tgt'))
+        town = town or (row.get('tf') if row.get('tf') not in (None, '-') else None)  # `tf`: the target base's owner on every row
         if not isinstance(row.get('ph'), (int, float)):
             return
         c = self.camp.setdefault((f, tid), {'faction': f, 'target_id': tid, 'target_owner': town, 'samples': 0,

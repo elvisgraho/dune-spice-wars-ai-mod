@@ -336,7 +336,7 @@ def _emit_numbers(c):
     fb.op('JAlways', offset='pql')
     fb.label('pq_d')
     _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pmx'), ('tgt', be), ('busy', xbz), ('gate', xgt),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pmx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('busy', xbz), ('gate', xgt),
                                           ('gfar', xgf), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
     fb.label('pmx_d')
     # the go ends on the strongest member's M (maps `bcmm` / `bcmmt` faction -> M / when, fresh <= BC_D_FRESH s; match

@@ -62,7 +62,7 @@ def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'e')
     _throttle(fb, b, cx, 'bcnw', fac, 30, u + 'd')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nowar'), ('tgt', be),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nowar'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
                                           ('s', stg), ('n', fb.dyn(n))])
     fb.label(u + 'd')
 

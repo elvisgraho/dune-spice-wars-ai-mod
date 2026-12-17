@@ -203,7 +203,7 @@ def _emit_raze(c):
     fb.label('dr_pw_n')
     b.call('haxe.ds.ObjectMap.set', bcpw, fb.dyn(fac), fb.dyn(t))
     _throttle(fb, b, cx, 'bcpwl', fac, 30, 'dr_late')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'wormwait'), ('tgt', be), ('W', dwh),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'wormwait'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('W', dwh),
                                           ('K', dpk), ('A', dall)])
     fb.op('JAlways', offset='dr_late')
     fb.label('dr_pw_ok')
@@ -219,7 +219,7 @@ def _emit_raze(c):
     fb.label('dr_wa')
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.KS_WAVE), fac, 'dr_wn', dst=dnw)
     fb.label('dr_wn')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'wave'), ('tgt', be), ('K', dpk), ('A', dall),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'wave'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('K', dpk), ('A', dall),
                                           ('since', dsn), ('nw', dnw), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.label('dr_wl')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_GONE), fb.dyn(fac), fb.dyn(t))  # the wave leaves
@@ -313,14 +313,14 @@ def _emit_raze(c):
     fb.op('Null', dst=dfr)
     der = fb.reg(cx.code.types[soa.type.value].definition.ret.value)
     fb.op('Call4', dst=der, fun=soa.findex.value, arg0=dsg, arg1=fb.string('Raze'), arg2=fac, arg3=dfr)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'raze'), ('tgt', be), ('r', der)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'raze'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('r', der)])
     fb.label('dr_log')
     _throttle(fb, b, cx, 'bcdl', fac, 20, 'end')
     dwa = fb.reg(cx.t('f64'))  # the time since this go's wave left: contact is the first row with ns > 0
     fb.op('Mov', dst=dwa, src=zero)
     _age(fb, b, cx, _global_map(fb, b, cx, bks.WAVE_GONE), fac, t, 'dr_nwa', dst=dwa)
     fb.label('dr_nwa')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'direct'), ('tgt', be),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'direct'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
                                           ('n', fb.dyn(n)), ('ns', fb.dyn(dns)), ('dmin', dmn), ('age', dwa),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='end')

@@ -355,7 +355,7 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
         te, ta = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=ta, src=army)
         fb.op('Mov', dst=te, src=b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', u + 'tx'))
-        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tgt', be), ('a', ta), ('vil', te)])
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', ta), ('vil', te)])
         _take_army(fb, b, cx, oo, army)
     fb.label(u + 'tx')
 
@@ -376,7 +376,7 @@ def _log_skip(fb, b, cx, helpers, fac, be, army, why, done):
     fb.op('JNull', reg=bov, offset=bon)
     fb.op('SafeCast', dst=bo, src=bov)
     fb.label(bon)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'skip'), ('tgt', be), ('a', e), ('why', why), ('d', d),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'skip'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', e), ('why', why), ('d', d),
                                           ('bo', bo)])
 
 

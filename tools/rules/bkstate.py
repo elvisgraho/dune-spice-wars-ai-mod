@@ -242,6 +242,24 @@ def camp_base(fb, b, cx, fac, ld, no, bind=False):
     return be
 
 
+def tgt_kind(fb, b, cx, be):
+    """The kind of the faction that owns base `be` (an Entity register: the campaign's bound base) in a new Dyn register,
+    the `tf` of every `bcamp` row (whose base the campaign is against: the leader of the `vplan` / `bkill` rows). A public
+    fact (the structure's owner); '-' when `be` is null or has no owner."""
+    u = _uid('tfk')
+    k = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=k)
+    fb.op('JNull', reg=be, offset=u + 'n')
+    tk = fb.get(b.call('ent.Entity.get_owner', be), 'kind')
+    fb.op('Mov', dst=k, src=tk)
+    fb.op('JNotNull', reg=k, offset=u + 'd')
+    fb.label(u + 'n')
+    fb.op('Mov', dst=k, src=fb.dyn(fb.string('-')))
+    fb.label(u + 'd')
+    fb.dyn_static[k] = fb.dyn_static.get(tk)
+    return k
+
+
 def camp_gen(fb, b, cx, fac):
     """Faction `fac`'s campaign generation (map CAMP_GEN) in an f64 register; 0 before its first binding."""
     g = fb.reg(cx.t('f64'))
