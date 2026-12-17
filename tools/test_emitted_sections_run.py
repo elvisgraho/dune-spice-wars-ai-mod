@@ -631,6 +631,24 @@ class EmittedSectionsRun(unittest.TestCase):
                 rows = [e for e in p.logs if e.get('e') == 'bcmem']
                 self.assertEqual([r.get('why') for r in rows], [] if kept else [why])
 
+    def test_own_base_loss_rate_runs(self):
+        """Our own main base's observed loss (`own_base_sample`, run by the member sweep): a dropping life ratio sets a rate, a
+        sample that does not drop clears it (the time to fall is then unknown). Only the state's upkeep is checked."""
+        from rules.bkstate import OWN_RATE
+        fac, leader = Obj(kind='F'), Obj(kind='L')
+        mine = Obj(posx=0, posy=0, mainBase=True)
+        fac['base'] = mine
+        be = Obj(posx=0, posy=0, owner=leader, mainBase=True)
+        for now, life, has_rate in ((100.0, 1.0, False), (105.0, 0.9, True), (110.0, 0.8, True), (115.0, 0.8, False)):
+            mine['life'] = life
+            p = self.p.setup('_emit_member', my=[], mlen=0, fac=fac, be=be, ph=3, t=now)
+            cx = p.frame['cx']
+            p.handlers[cx.fn('ent.Faction.get_mainBase').findex.value] = lambda f: f.get('base')
+            p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
+            self.reaches(p, 'msw', {'msw_d'})
+            rate = p.maps[p.map_ids[OWN_RATE]].get(mine)
+            self.assertEqual(rate is not None and rate > 0, has_rate)
+
     def test_go_arrival_plateau_runs(self):
         """The kit strike's arrival plateau (go.py `ks_pl`): the clocks count from the stack's planned arrival `kdue`. A stack
         still marching (not due) is never read as a plateau; a due ring + arrivals under the floor with no growth ends the go

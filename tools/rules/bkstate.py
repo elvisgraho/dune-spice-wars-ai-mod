@@ -7,9 +7,9 @@ one try (phase 2) from its go time `GO` on. Times are game seconds (State.time).
 level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by common
 `_bk_target`) are not campaign state; only the two the campaign and the ops brain read are named here (PLAN_LEVEL,
 PLAN_ETA). The victory observation / decision maps are named below."""
-from rules.common import _age, _global_map, _log_ev, _map_val, _state, _uid
+from rules.common import _age, _global_map, _log_ev, _map_val, _state, _throttle, _uid
 from rules.armyclaims import _bk_target
-from rules.thresholds import DEN_FRESH
+from rules.thresholds import CLAIM_TTL, CONTEST_SPD, DEN_FRESH
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -68,6 +68,11 @@ BUSY_ORD = 'bcbo'      # army -> AIOrderType index of the foreign order that mad
 MARCH_GO = 'bcmg'      # army -> the go time (GO of its base) it was admitted in: the march membership (see `march_member`)
 MARCH_BASE = 'bcmb'    # army -> the exact base it marches on (bound with the army's own faction, and the go above)
 MARCH_OUT = 'bcmo'     # army -> the go time it last lost its membership in (a rejoin in that go passes the route gate again)
+OWN_HPL = 'bcol'      # our own main base -> its life ratio at the last sample (`own_base_sample`, one per member pass)
+OWN_HPT = 'bcot'      # ... and when it was taken
+OWN_HP0 = 'bco0'      # ... its life ratio when the current loss began (absent while it does not drop)
+OWN_T0 = 'bcot0'      # ... and when that was
+OWN_RATE = 'bcor'     # ... its observed loss rate, life ratio per s over the current loss (absent: no loss seen, time to fall unknown)
 
 # ---- kit strike (rules/bkcamp; every member posts, every member reads)
 KIT_BREACH = 'bckb'    # faction -> last pass it held Defense Breaches (MDefenseSabotage) unused: the go waits for one
@@ -292,6 +297,73 @@ def march_release(fb, b, cx, helpers, army, act, why):
                                           ('tf', tgt_kind(fb, b, cx, be)), ('tgt', be), ('go', gq), ('act', act), ('why', why)])
     fb.end_try(g)
     fb.label(u + 'd')
+
+
+def own_base_sample(fb, b, cx, fac, t):
+    """Sample faction `fac`'s own main base once per member pass (no regen counts while it is shot: REVERSING "Base regen
+    window": a base heals only outside combat, so a drop is damage taken). While its life ratio drops, the rate is the loss
+    since the drop began over the time since (maps OWN_*); a sample that does not drop ends the loss and clears the rate:
+    the time to fall is then unknown."""
+    u = _uid('obs')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset=u + 'd')
+    me = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=me, src=mb)
+    hp = b.call('ent.Entity.get_lifeRatio', me)
+    hpl, hpt, hp0, t0, rate = (_global_map(fb, b, cx, n) for n in (OWN_HPL, OWN_HPT, OWN_HP0, OWN_T0, OWN_RATE))
+    lv = b.call('haxe.ds.ObjectMap.get', hpl, fb.dyn(me))
+    fb.op('JNull', reg=lv, offset=u + 'set')
+    lq, tq, dq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=lq, src=lv)
+    fb.op('JSLt', a=hp, b=lq, offset=u + 'drop')
+    for m in (hp0, t0, rate):  # not dropping: the loss ended
+        b.call('haxe.ds.ObjectMap.remove', m, fb.dyn(me))
+    fb.op('JAlways', offset=u + 'set')
+    fb.label(u + 'drop')
+    tv = b.call('haxe.ds.ObjectMap.get', t0, fb.dyn(me))
+    fb.op('JNotNull', reg=tv, offset=u + 'has')
+    b.call('haxe.ds.ObjectMap.set', hp0, fb.dyn(me), fb.dyn(lq))  # it began at the previous sample
+    b.call('haxe.ds.ObjectMap.set', t0, fb.dyn(me), b.call('haxe.ds.ObjectMap.get', hpt, fb.dyn(me)))
+    fb.label(u + 'has')
+    _age(fb, b, cx, t0, me, t, u + 'set', dst=tq)  # time since the loss began
+    fb.op('JSLte', a=tq, b=b.const('f64', 0), offset=u + 'set')
+    fb.op('Mov', dst=dq, src=_map_val(fb, b, cx, hp0, me, u + 'set'))
+    fb.op('Sub', dst=dq, a=dq, b=hp)
+    fb.op('SDiv', dst=dq, a=dq, b=tq)
+    b.call('haxe.ds.ObjectMap.set', rate, fb.dyn(me), fb.dyn(dq))
+    fb.label(u + 'set')
+    b.call('haxe.ds.ObjectMap.set', hpl, fb.dyn(me), fb.dyn(hp))
+    b.call('haxe.ds.ObjectMap.set', hpt, fb.dyn(me), fb.dyn(t))
+    fb.label(u + 'd')
+
+
+def home_late(fb, b, cx, helpers, army, fac, t, late):
+    """Jump to `late` when marcher `army` cannot get home before our own main base falls: its walk (`aimod_rlen` to the base
+    over CONTEST_SPD) is longer than the base's time to fall (remaining life ratio over the observed loss rate, `own_base_sample`,
+    a sample under CLAIM_TTL old). Falls through (Defense keeps first call) when no loss is observed. One row `bcmem` act keep
+    why late per army per 10 s: the marcher stays on the attack."""
+    u = _uid('hlt')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset=u + 'ok')
+    me = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=me, src=mb)
+    rate, fall, home, age = (fb.reg(cx.t('f64')) for _ in range(4))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, OWN_RATE), me, u + 'ok', dst=rate)
+    fb.op('JSLte', a=rate, b=b.const('f64', 0), offset=u + 'ok')
+    _age(fb, b, cx, _global_map(fb, b, cx, OWN_HPT), me, t, u + 'ok', dst=age)
+    fb.op('JSGt', a=age, b=b.const('f64', CLAIM_TTL), offset=u + 'ok')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, OWN_HPL), me, u + 'ok', dst=fall)
+    fb.op('SDiv', dst=fall, a=fall, b=rate)
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=army)
+    fb.op('Call3', dst=home, fun=helpers['rlen'], arg0=ae, arg1=me, arg2=b.const('f64', 0))
+    fb.op('SDiv', dst=home, a=home, b=b.const('f64', CONTEST_SPD))
+    fb.op('JSLte', a=home, b=fall, offset=u + 'ok')
+    _throttle(fb, b, cx, 'bcmhl', army, 10, late)
+    _log_ev(fb, b, cx, helpers, 'bcmem', [('f', fb.get(fac, 'kind')), ('a', army), ('tf', tgt_kind(fb, b, cx, me)), ('tgt', me),
+                                          ('act', 'keep'), ('why', 'late'), ('home', home), ('fall', fall)])
+    fb.op('JAlways', offset=late)
+    fb.label(u + 'ok')
 
 
 def shared_defense(fb, b, cx, fac, missing, dst=None):
