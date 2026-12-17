@@ -5,6 +5,7 @@ from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
 from rules.bkcamp.go import BC_KS_DA_K, _emit_da
+from rules.bkill import LATE_HEG, LATE_KEEP
 
 BC_GO_NEAR = BC_KS_DA_K  # muster -> go also needs this x Da of M already in the staging circle (a ring's worth)
 BC_KILL = 1.5       # muster -> go: the mustered power >= this x the defense
@@ -18,6 +19,10 @@ BC_EVEN = 1.0
 BC_URG_ETA = 10     # days: the leader this close to winning (map `bke`) -> urgent: the bars below replace BC_POT / BC_KILL
 BC_POT_URG = 1.2    # (match 2026-10-24 18:00: P 1.5M vs D 1.2M all match, ETA 1 day, the coalition never
 BC_KILL_URG = 1.25  # mustered; better a thin go than a leader's win)
+BC_LATE_H = LATE_HEG * LATE_KEEP  # hegemony: a leader this far into the race to 30k (the window the game ends in; rules/bkill.py `late`) takes the urgent bars at any
+                     # ETA. Killplan 20261217-201717: leader marked g1270 at 21.6k, ETA 146 d, the bars 1.65 / 1.5 held phase 0 to g2930 (Pm 0.14-1.5 Da,
+                     # P 2.5-3.5 Da, the far members' 0.6-1.2M `gfar` all game) with ONE strike in the match (Fremen 514k, base 99 -> 85); the bars ask a
+                     # force that wins in one go, but no faction kills the base on the first try and the damage stays (user: strikes early and repeat)
 BC_HOLD = 20         # s a phase change's condition must hold
 BC_COMMIT = 600      # s: no return to attrition sooner than this after leaving it
 BC_REGROUP = 120     # s of regroup before mustering again
@@ -312,6 +317,15 @@ def _emit_phase(c):
     fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT_URG))
     fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL_URG))
     fb.label('urg_d')
+    # a leader in the late hegemony race (>= BC_LATE_H) takes the same bars whatever its ETA says, but stays `urg` false: the kit wait and the
+    # trade re-arm keep their own rule (the urgency of the last BC_URG_ETA days). Logged `late` / `kp` / `kk` on the phase rows, `kp` / `kk` (the bars in force) on the state row
+    late, lh_d = fb.reg(cx.t('bool')), _uid('lh')
+    fb.op('Bool', dst=late, value=False)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', ld, b.const('i32', 7)), b=b.const('f64', BC_LATE_H), offset=lh_d)
+    fb.op('Bool', dst=late, value=True)
+    fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT_URG))
+    fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL_URG))
+    fb.label(lh_d)
     # the exit bar: the go bar, or the entry bar when that is lower (urgent: a muster entered below the go bar must not leave
     # at once)
     fb.op('Mov', dst=kout, src=kkill)
@@ -610,9 +624,9 @@ def _emit_phase(c):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('from', fb.dyn(ph)),
-                                          ('to', fb.dyn(nph)), ('D', dd), ('Da', dda), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('urg', urg),
+                                          ('to', fb.dyn(nph)), ('D', dd), ('Da', dda), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('urg', urg), ('late', late), ('kp', kpot), ('kk', kkill),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('Mov', dst=ph, src=nph)
     # this member's part
-    _give(c, bcgo=bcgo, ph=ph, relo=relo, relq=relq)
+    _give(c, bcgo=bcgo, ph=ph, relo=relo, relq=relq, kpot=kpot, kkill=kkill)
     _give(c, spo=spo, spq=spq)

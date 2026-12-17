@@ -134,13 +134,13 @@ def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, n300, hpv, 
 def _emit_member(c):
     """This member's pass setup: the state log, the Siege-doctrine mark, our orders / armies, the shared move / claim
     helpers, and the dispatch to the go or the muster."""
-    (b, be, ctrl, cx, dd, dg, fac, fb, helpers, ld, mm_, mn, ph, pm, pp, st, t, zero,) = _take(c, 'b be ctrl cx dd dg fac fb helpers ld mm_ mn ph pm pp st t zero')
+    (b, be, ctrl, cx, dd, dg, fac, fb, helpers, kkill, kpot, ld, mm_, mn, ph, pm, pp, st, t, zero,) = _take(c, 'b be ctrl cx dd dg fac fb helpers kkill kpot ld mm_ mn ph pm pp st t zero')
     fb.label('act')
     da, nlead, n80, n300, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WIN_NL), fb.dyn(fac), fb.dyn(nlead))  # the anvil's confirmation (phase.py reads it next pass)
     _throttle(fb, b, cx, 'bcst', fac, 60, 'act2')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'state'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('ph', fb.dyn(ph)),
-                                          ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm),
+                                          ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('kp', kpot), ('kk', kkill),
                                           ('Da', da), ('Larm', nlead), ('cg', bks.camp_gen(fb, b, cx, fac)),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.label('act2')
