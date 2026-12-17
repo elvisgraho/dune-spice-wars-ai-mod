@@ -824,7 +824,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                        f"from{e.get('hp0')} pr{e.get('pr')} n{e.get('n')}")
         for e in [e for e in opsev if e['e'] == 'opsurv']:
             out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} surv  mask {e.get('p')}->{e.get('m')} det{e.get('det')} by {e.get('by')} "
-                       f"pc{e.get('pc%')} slots{e.get('n')}/{e.get('sl')}")
+                       f"pc{e.get('pc')} slots{e.get('n')}/{e.get('sl')}")
         for e in [e for e in opsev if e['e'] == 'opcfail']:
             out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} cfail {e.get('why')} drop {e.get('drop')} er {_ereason(e.get('er'))}")
         for e in [e for e in opsev if e['e'] in ('opcast', 'opfail', 'opvan', 'opcell')][-30:]:

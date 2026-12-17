@@ -17,7 +17,7 @@ row and every entry carries its log lines. A choice no row shows is never inferr
 """
 from collections import Counter, defaultdict
 
-VERSION = 2
+VERSION = 3
 H_WIN = 30000
 H_WINDOW = 20000
 ACTIVE = ('intervene', 'disrupt', 'deny', 'accelerate')
@@ -183,6 +183,7 @@ def _trades(idx):
         if r.get('act') == 'confirm' and r.get('r') == 1 and r.get('f') and r.get('from'):
             pact = 'ImproveRelations' in f"{r.get('stre')}{r.get('rtre')}" or r.get('stl') == 'ForcePeace'
             out.append({'g': r['g'], 'line': r['_line'], 'sender': r['from'], 'acceptor': r['f'], 'pact': pact, 'ot': r.get('ot'),
+                        'forced': r.get('stl') == 'ForcePeace',   # bought by the sender; the acceptor does not choose it
                         'sgave': _res(r.get('sres')), 'agave': _res(r.get('rres'))})
     return out
 
@@ -345,6 +346,8 @@ def _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force
         f = t['acceptor'] if t['sender'] == lead else t['sender']
         if f == lead:
             continue
+        if t['forced'] and f != t['sender']:   # a ForcePeace the leader bought on f: not f's pact choice (the buyer's own side is in `defence`)
+            continue
         ok, why = condition(f, t['g'])
         if not ok:
             continue
@@ -359,7 +362,7 @@ def _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force
                              [t['line']] + [r['_line'] for r in gate], idx, lead))
     for r in idx.by['peace']:
         lead = lead_at(r['g'])
-        if r.get('act') == 'accept' and lead and r.get('from') == lead and r['f'] != lead and not any(a == r['f'] and abs(b - r['g']) <= 5 for a, b in seen_pact):
+        if r.get('act') == 'accept' and lead and r.get('from') == lead and not any(t['forced'] and t['sender'] == lead and t['acceptor'] == r['f'] and abs(t['g'] - r['g']) <= 5 for t in trades) and r['f'] != lead and not any(a == r['f'] and abs(b - r['g']) <= 5 for a, b in seen_pact):
             ok, why = condition(r['f'], r['g'])
             if ok:
                 out[r['f']].append(_entry('truce_with_leader', r['f'], r['g'], r['_line'], {}, f'peace accepted from the leader {lead} (why {r.get("why")}); {why}',

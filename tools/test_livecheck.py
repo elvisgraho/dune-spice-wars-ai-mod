@@ -41,7 +41,7 @@ DIP_ETC = [
     {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'refuse', 'why': 'confirm', 'r': 1, 'fr': 2, 'ot': 7.0, 'g': 1021.0},
     {'e': 'dwar', 'f': 'Harkonnen', 'to': 'Atreides', 'r': 1, 'g': 1020.0},
     {'e': 'dtrt', 'f': 'Atreides', 'to': 'Fremen', 'k': 1, 're': 0, 'g': 1002.0},
-    {'e': 'dtend', 'f': 'Atreides', 'to': 'Fremen', 'k': 1, 'age%': 3000.0, 'g': 1500.0},
+    {'e': 'dtend', 'f': 'Atreides', 'to': 'Fremen', 'k': 1, 'age': 3000.0, 'g': 1500.0},
     {'e': 'choam', 'f': 'Atreides', 'why': 'seed', 'sh': 10, 'bp': 500, 'tot': 200, 'eta': 40.0, 'lim': 'money', 'g': 900.0},
     {'e': 'choam', 'f': 'Atreides', 'why': 'buy', 'sh': 30, 'bp': 1400, 'tot': 210, 'eta': 20.0, 'lim': 'cd', 'g': 990.0},
     {'e': 'chbuy', 'f': 'Atreides', 'why': 'build', 'm': 'bid', 'px': 90, 'ceil': 1000, 'n': 5, 'bp1': 5100, 'g': 991.0},
@@ -84,7 +84,7 @@ class LiveCheck(unittest.TestCase):
 
     def test_old_or_junk_rows_do_not_crash(self):
         self.assertNotIn('summary failed', '\n'.join(scorecard.livecheck([])))
-        junk = [{'e': k, 'act': x, 'f': None, 'r': 'x', 'ph': {}, 'pl': 'nan', 'hp%': None, 'why': None}
+        junk = [{'e': k, 'act': x, 'f': None, 'r': 'x', 'ph': {}, 'pl': 'nan', 'hp': None, 'why': None}
                 for k in scorecard.LIVE_KINDS for x in ('war', 'level', 'skip', 'out', 'wave', None)]
         self.assertNotIn('summary failed', '\n'.join(scorecard.livecheck(junk)))
 
