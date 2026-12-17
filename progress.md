@@ -138,13 +138,21 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    (launch block, `LAUNCH DIFFERS`, `win`); `pivot4` / `pivot4-b` (`cnact`, `pdec` st 2 only at war with the leader);
    `choamcouncil` (`chtx` src, `dk`); a Harkonnen campaign match (`rdev` dur vs done gap); killplan `vplan mode=asm`
    in ph 0. `tools/strategyreview.py` race / episodes / turning points + logfeedback `strategy` section (merged);
-   agent running to wire matchoutcome's cut, `pair_histories` and the `mod log` content-hash cache into it. Running:
-   assassination and counterintelligence (opsbrain/). Open: planner reads no campaign reach (needs a
+   wired to matchoutcome (`win` / `milestone` / `censored`, cut row, censor reason, flags, AI-off spans end windows),
+   `sections.pairs` on the same cut rows with the forced-peace chain merged, cache key `ANALYZER_VERSION =
+   2.p<pairs>.m<outcome>` (bump it on any change to what the review returns), `mod log` passes `source_sha256` and
+   `launch`. Checked on 120610 / 122247 / 125641 / 132825 (cut lines equal matchoutcome; g3370 / g4190 forced peaces
+   named). Open: live AI-off span > 60 s; a truce turning point on a real match; cache ignores a changed launch sidecar.
+   Running: assassination and counterintelligence (opsbrain/). Open: planner reads no campaign reach (needs a
    bkcamp reach map); construction completion needs an entry patch of virtual `onFinishConstruction`.
-   Diplomacy (user, `docs/AUTONOMOUS-DIPLOMACY.md`), 4 agents running: trade observation + attempt ledger (dipobs, the
-   `Invalid` cause); Spice-shortfall trading + incoming valuation (`rules/trade.py`); credible partners and councils
-   (peace / pairs / council / bkill: private reads, coalition shortcut, bkill `soon` sd 99); adviser v3 interface
-   (goalspec / goalfeed / steer / goals).
+   Diplomacy (user, `docs/AUTONOMOUS-DIPLOMACY.md`). Merged, unseen live: public-only partner forecasts (bkill truce
+   offers, council pursue/hold reserve = open opposition, deny ballot, `ppt` pact record read public wars only, never
+   another faction's `bkv` / `vtgt` / `cnobj`); peace gate passes a pure Guarantee of Safety and any offer during a siege
+   on our structure (`pbs`) to vanilla; `nt` counts a pact once; apparent allies that voted elsewhere -> `cncd`, `cnact`
+   `ab ak df`. Check live (pivot4 / pivot4-b): those rows, `rsv`. The `sd 99 soon` flag was a stale build (guard since
+   0ef758e). Open: partner `bkv` reads in `bkcamp/numbers.py`, `opsbrain/{agents,buying,casting}.py`; per-council
+   assessment row; Guarantee engine direction. Running: trade observation + ledger, Spice-shortfall trading
+   (`rules/trade.py`), adviser v3 interface.
 4. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 5. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
