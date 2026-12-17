@@ -483,10 +483,23 @@ def _live_construction(ev):
     bs, es = ev['bstall'], ev['esteer']
     if not (bs or es):
         return []
-    per = collections.Counter((e.get('f'), _ek(e.get('s'))) for e in bs if _n(e.get('r')) == 157)
+    full = [e for e in bs if _n(e.get('r')) == 157]   # field parsed, `for : 157` cannot match
+    per = collections.Counter((_ek(e.get('s')), e.get('k')) for e in full)   # (village, kind)
+    vil = collections.defaultdict(list)
+    for e in full:
+        vil[_ek(e.get('s'))].append(_n(e.get('g')) or 0)
+    vmax = 0   # most rows at one village inside any 900 s window (a row is the 2nd refusal that set a ban)
+    for ts in vil.values():
+        ts.sort()
+        lo = 0
+        for hi, t in enumerate(ts):
+            while t - ts[lo] >= 900:
+                lo += 1
+            vmax = max(vmax, hi - lo + 1)
     top = per.most_common(1)
-    return [f'construction: bstall {len(bs)} rows, r=157 {sum(per.values())} over {len(per)} pairs, max per pair '
-            f'{top[0][1] if top else 0}, other r {_cnt(_er(e.get("r")) for e in bs if _n(e.get("r")) != 157)} | esteer why {_cnt(e.get("why") for e in es)}']
+    return [f'construction: bstall {len(bs)} rows, r=157 {len(full)} over {len(per)} (village, kind) pairs in {len(vil)} villages, '
+            f'max per pair {top[0][1] if top else 0}, max per village per 900 s {vmax}, '
+            f'other r {_cnt(_er(e.get("r")) for e in bs if _n(e.get("r")) != 157)} | esteer why {_cnt(e.get("why") for e in es)}']
 
 
 def _live_liberate(ev):
