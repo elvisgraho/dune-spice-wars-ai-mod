@@ -113,8 +113,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   for 90 s, ours too (REVERSING "Cease Fire"); Atreides never cast it in 211827 (the trigger only knew village
   occupations). `opsbrain/ceasefire.py` 2b casts on the base zone at life < `OPS_CFB_LIFE` 0.75 (a guess), enemy power near
   >= `RALLY_MIN_H`, forecast < `OPS_CF_HOPE`; Harkonnen Toxic Vapors got the same base case (`vapors.py` a2). Live:
-  `opcast MCeaseFire why base`, then the base's life flat 90 s. Agents on: siege spending and reinforcement, the besieged
-  leader's diplomacy.
+  `opcast MCeaseFire why base`, then the base's life flat 90 s. Agent on: siege spending and reinforcement.
+  Diplomacy (1254291): Atreides sent no offer in 211827 (vanilla initiation is retired for mod factions; `aimod_fpeace`
+  only knew a conceded village; the members' gate refused every leader offer; Influence 50-122 vs ~135 forced, the g1800
+  ballot spent 106). Now `aimod_fpeace` offers PK_BREAK (a Normal pact, ~34 Influence) to the cheapest, farthest-finish
+  besieger of the main base (`structure.siege`; force-capable Atreides: PK_FORCE after an unanswered PD_HOLD); the price is
+  reserved (`brsv`, `inf_reserve` = max of three) and the trim spares the Diplomatic Congresses ballot. A member accepts
+  the leader's exact pact (`peace accept why peel`) only with no siege of its own on it, another faction still at war with
+  it and its finish > PEEL_ETA 80 d (a guess). Live: `pdec act truce why break` / `act force`, `dsend tc`, `peace why peel`,
+  `dstat` War -> Peace, the base's loss stalling.
 - Attackers under a Cease Fire on the target base (user: "cease fire should stop, so our ai must be smart enough to maybe
   pivot to a village meanwhile or retreat and regroup"). Built 8e1423c: `bkcamp/cfhold.py` (phase 2, base zone carries
   `TCeaseFire`) stands the go's clocks still (`bcgdu` = the block's end; `bcsdt` / `bcsat` refreshed, `bcsbd` / `bcsgu`
