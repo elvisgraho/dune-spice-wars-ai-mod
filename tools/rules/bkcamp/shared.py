@@ -31,6 +31,7 @@ BC_DEP_SUP = 0.5     # muster / direct raze before its wave left: below this sup
 BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
 BC_DMG_LIFE = 0.6    # a base below this life share is a damaged one (no regen, REVERSING 'Main-base Raze'; a guess, killplan 590cda3d: hp 29 waited 555 s for a kit): the go waits for no kit
                      # (phase.py kit_gate) and its arrival gate asks only the starving floor of an army on our land (`_arrive_gate`): the mass a kill needs shrinks with sqrt(life)
+BC_KS_AT = 45        # go.py's ring: an army this close to the ring point is on the ring (ready, and stays); here for the route length's end
 BC_ARR_RING = 100    # the assembly ring's radius from the base (go.py BC_KS_RING): the march's supply projection ends there
 BC_DROP_IN = 60      # with a drop credited (`_drop_credit`) the projection ends this far from the base: inside its zone (unverified
                      # radius; the raze steps the wave into the zone while the drop runs)
@@ -168,7 +169,7 @@ def build_ndland(cx):
     return fb.build()
 
 
-def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
+def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=False):
     """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring with
     enough supply; label `ok` is placed after the test (an army without supply passes). Arrival supply = supply - SUP_U x
     the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit);
@@ -178,6 +179,9 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     max; one already off our land is on the march (the wave's, whole way off our land) and stays unless it can no longer
     arrive above DR_HOLD_SUP (the starving floor the raze keeps its armies down to). Replaces the plain supply share, which let
     armies leave just above 0.5 and fall under it crossing enemy land (match 20261217-022227: 80 `skip refill` at 230-390 out).
+    `route`: the leg is the length of the zone-route walk the movers order (`aimod_rlen`: hops of `aimod_route`, killplan 20261217-203635:
+    Fremen's 10 armies passed the straight-line gate at ~97 supply for a route twice as long and the tail went dry 61 from Ulval);
+    the base-kill callers pass it, the village presses (vanilla orders) keep the straight line.
     `full`: the same projection for the army at its max supply and any life (diagnostic split of the gate's refusals in the
     `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now)."""
     u = _uid('ag')
@@ -204,7 +208,11 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     fb.label(u + 'nc')
     fb.op('Call2', dst=la, fun=helpers['ndland'], arg0=fac, arg1=e)
     fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=bb)
-    fb.op('Sub', dst=leg, a=b.call('ent.Entity.getDistTo', e, bb), b=rr)
+    if route:  # the walk the campaign's movers order: the zone route's hops (aimod_rlen), not the straight line
+        fb.op('Call3', dst=leg, fun=helpers['rlen'], arg0=e, arg1=bb, arg2=b.const('f64', BC_ARR_RING + BC_KS_AT))
+    else:  # a vanilla order (a village press / siege): vanilla paths it
+        fb.op('Mov', dst=leg, src=b.call('ent.Entity.getDistTo', e, bb))
+    fb.op('Sub', dst=leg, a=leg, b=rr)
     fb.op('JSGte', a=leg, b=b.const('f64', 0), offset=u + 'p')
     fb.op('Mov', dst=leg, src=b.const('f64', 0))
     fb.label(u + 'p')
@@ -387,7 +395,7 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     fb.label(u + 'nf')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, LIFE_CRIT), offset=u + 'dy')
     if refill:
-        _arrive_gate(fb, b, cx, helpers, army, be, u + 'rf', u + 'rk')
+        _arrive_gate(fb, b, cx, helpers, army, be, u + 'rf', u + 'rk', route=True)
     e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=e, src=army)
     r = fb.reg(cx.t('bool'))

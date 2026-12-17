@@ -265,10 +265,10 @@ def _emit_numbers(c):
     # ... nor one still far from the base that cannot arrive (a claimed army waiting at a far staging: the dispatch skips it
     # `refill`, so counting it kept the ring's mass bar out of reach); the wave and the ring march stay as they are
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_MUSTER_R), offset='m_ng')
-    _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_ngo')  # places 'm_ngo' itself, after its test: a pass falls through
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_ngo', route=True)  # places 'm_ngo' itself, after its test: a pass falls through
     fb.op('JAlways', offset='m_ng')
     fb.label('m_pre')
-    _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_rok')
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_rok', route=True)
     # ... and the muster must be able to take it (muster.py's entry: `free`, or one the campaign already claimed): an army in a
     # Resupply / Defense / Discovery / Military order, or between BC_DEP_* and vanilla's 0.9 resupply trigger with no claim of ours,
     # is on a heal trip (vanilla sends it 400-900 away, `skip busy`), not mustered. Counting it let the go start on M 1.2-1.5M
@@ -347,7 +347,7 @@ def _emit_numbers(c):
     fb.op('JNotEq', a=mot, b=b.const('i32', RESUPPLY), offset='m_bz2')
     fb.op('JSGte', a=gph, b=b.const('i32', 2), offset='m_bz2')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset='m_bz2')
-    _arrive_gate(fb, b, cx, helpers, a, be, 'm_bz2', 'm_brk', full=True)
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_bz2', 'm_brk', full=True, route=True)
     fb.op('Add', dst=xbk, a=xbk, b=q)
     fb.op('Add', dst=pm, a=pm, b=q)
     fb.op('Add', dst=pmo, a=pmo, b=q)
@@ -398,7 +398,7 @@ def _emit_numbers(c):
     # Smugglers' Pm share swung 31k - 460k and Harkonnen's 0 - 312k between rows 60 s apart with P steady at ~1.46M, `gate`
     # minus `gfar` up to 323k / 277k: armies cross the supply floor as they resupply and walk, and every swing under the 1.5 x Da
     # go bar reset the phase's 20 s hold
-    _arrive_gate(fb, b, cx, helpers, a, be, 'm_gf', 'm_gp', full=True)
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_gf', 'm_gp', full=True, route=True)
     fb.op('Add', dst=xsh, a=xsh, b=q)
     fb.op('Add', dst=pm, a=pm, b=q)
     fb.op('Add', dst=pmo, a=pmo, b=q)

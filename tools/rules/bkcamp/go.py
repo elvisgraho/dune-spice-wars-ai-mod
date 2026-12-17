@@ -19,7 +19,6 @@ BC_RZ_SUP = 0.6      # ... nor one below this supply share (vanilla: path cost <
 BC_RING_K = 1.0      # the go strikes once the members' ready power >= this x D ...
 BC_RING_M = 0.7      # ... or >= this x the strongest member's M (most of the mustered force at the strike points) ...
 BC_KS_RING = BC_ARR_RING  # (shared.py: the supply projection's ring) kit strike: the assembly ring's radius from the base (guns reach 80) ...
-BC_KS_AT = 45        # ... an army this close to the ring point is on the ring (ready, and stays)
 BC_KS_SAFE = 105     # ... a ring bearing is safe when no turret village lies nearer than this to its point (battery range 80 + pad)
 BC_KS_TUR_R = 220    # ... the leader's villages this close to the base with turret cover count (the retired raze.py field / turret-village targets)
 BC_KS_DA_K = 0.6     # ... or the ring's power >= this x Da = D - Dg (the defender's armies; the guns only reach inside 80, the ring stands at 100). Match 141526: the Atreides
@@ -446,9 +445,9 @@ def _emit_go(c):
     fb.label('gab_d')
     b.call('hl.types.ArrayObj.push', garr, fb.dyn(y))
     # `gfar` is the pmx row's test (`_arrive_gate(full=True)`): an army that passes it can reach the base once resupplied
-    _arrive_gate(fb, b, cx, helpers, y, be, 'ga_gf', 'ga_gr', full=True)
+    _arrive_gate(fb, b, cx, helpers, y, be, 'ga_gf', 'ga_gr', full=True, route=True)
     fb.op('Incr', dst=nrch)
-    fb.op('Mov', dst=gmq, src=b.call('ent.Entity.getDistTo', y, be))
+    fb.op('Call3', dst=gmq, fun=helpers['rlen'], arg0=y, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))  # the walk the march takes (zone route)
     fb.op('JSLte', a=gmq, b=gmd, offset='ga_gf')
     fb.op('Mov', dst=gmd, src=gmq)
     fb.label('ga_gf')

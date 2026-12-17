@@ -861,7 +861,15 @@ The campaign uses direct commands and a shared strike against the main base.
   45 s on neutral land (`whold` src resupply, `nogo` `low` 12), and marched them at ~97 supply on a zone route ~2x the straight line
   the arrival gate projects (hop 741,768 is 61 from Ulval, 796,742); the tail ran dry there (`skip refill` su 36 at g2930), idle on
   Atreides land, and vanilla's Resupply sent them to Arslulah (833,713, 47 from Ulval) past its militia: no Ulval order existed (the
-  g2933 `sfc` Liberate row ended in `space` why fc). Still open: the gate's straight-line leg vs the zone route (needs a route-length helper).
+  g2933 `sfc` Liberate row ended in `space` why fc). Two follow-ups:
+  the arrival gate's leg is the zone route's length (`aimod_rlen`, travel.py: the hop centres of `aimod_route` taken again from every hop, ended
+  where a hop lies within `BC_ARR_RING + BC_KS_AT` of the base, as go.py's `gz_dir` does), not the straight line, for every base-kill caller
+  (`_ready_gate`, the go's `gfar` test and walk `gmd`, numbers.py M / Pm / `pmx`, the muster's foothold gate; the village presses in pressready /
+  strat keep the straight line: vanilla orders those). A stack whose route starves it is refused at the departure hold (`gdep`) and, once even
+  max supply cannot reach (`gfar`), advances by the foothold chain (`gofoot`) instead; and the heal / resupply judge (`aimod_unsafe`) reads a walk
+  that passes an at-war faction's village with >= `RALLY_MIN_H` power within `LOCAL` of it (militia, turrets, armies) as overwhelming, as it already
+  did for our own sieged villages: vanilla's Resupply picks the structure with the smallest squared-distance key and our wrapper (`safe_heal`) adds
+  `DETOUR`^2 / `PENALTY`, so the Ulval gauntlet to Arslulah (307 away) now loses to Arn-Al'nit (411 away, clear line).
   Entry reach (killplan 20261217-151125, `shared._leader_press`): in phase 0-1 Pm counts an army held by a Military siege of the
   leader's own village (still never taken by the dispatch, never in M). Pm had excluded Fremen's 12 armies (692-807k) in Annex /
   Liberate sieges of Atreides villages for g3330-4155 while Pm read 57-570k against an entry bar of ~1.0M; phase 0 kept pressing
