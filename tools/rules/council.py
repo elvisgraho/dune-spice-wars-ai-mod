@@ -1,4 +1,4 @@
-"""Landsraad council observer and the per-faction Governor finish estimate (docs/STRATEGIC-PLANS.md step 7, political
+"""Landsraad council observer and the per-faction Governor finish estimate (docs/AI-POLICY.md, political
 half: the observation, the per-faction objective, the Influence reserve, one charter-investment click per pass and the
 ballot wrapper of `Politics.placeVotes` (`_objective`, `build_council_vote`; docs/AI-POLICY.md "Council steering", rows
 `cnobj` / `cnact`, maps CN_OBJ / CN_RESERVE, reader `inf_reserve`); docs/REVERSING.md "Landsraad council" has the engine
@@ -835,8 +835,8 @@ def build_council_vote(cx, helpers, new_ids):
     # leader can still reach (its choice's votes on the open ballot now + what it may still cast) + 1 less what the
     # others already put on our choice (`votes` is readable live, minor houses included). The deniers' ballots come one
     # after the other (placeVotes + commit in one call per faction), so the next sees the ones before it.
-    isd, dside, lside, ldr = (fb.reg(i32) for _ in range(4))
-    for reg in (isd, dside, lside, ldr):
+    isd, dside, lside, ldr, van, ndn = (fb.reg(i32) for _ in range(6))
+    for reg in (isd, dside, lside, ldr, van, ndn):
         fb.op('Mov', dst=reg, src=zi)
     _ne(fb, b, obj, 'deny', 'cvs_end')
     fb.op('Mov', dst=isd, src=one)
@@ -897,6 +897,44 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=want, src=zi)
     fb.op('JAlways', offset='cvs_end')
     fb.label('cvs_ask')
+    # the deniers that have not voted yet (objective `deny`, not committed, not the leader): the missing votes are shared
+    # by the Influence stocks (this faction's stock / the stocks of all of them), so the first to vote does not carry the
+    # cost alone; the last one has the whole remainder. The factions with no council objective are vanilla voters: what
+    # they may still cast (`getFactionVotesLeft`) is `van`, the votes that could still land on the leader's choice.
+    zf2 = b.const('f64', 0)
+    mine, sumi, sh = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=mine, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    fb.op('Mov', dst=sumi, src=mine)
+    omap = _global_map(fb, b, cx, CN_OBJ)
+    iz = fb.reg(i32)
+    z = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=iz, src=zi)
+    b.loop_head('cvs_z')
+    fb.op('JSGte', a=iz, b=nf2, offset='cvs_zm')
+    fb.op('Mov', dst=z, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs2, iz), 'ent.Faction'))
+    fb.op('Incr', dst=iz)
+    fb.op('JNull', reg=z, offset='cvs_z')
+    fb.op('JEq', a=z, b=fac, offset='cvs_z')
+    fb.op('JEq', a=z, b=ldf, offset='cvs_z')
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, z), offset='cvs_z')
+    zo = b.call('haxe.ds.ObjectMap.get', omap, fb.dyn(z))
+    fb.op('JNull', reg=zo, offset='cvs_zv')
+    _ne(fb, b, b.cast(zo, 'String'), 'deny', 'cvs_z')
+    fb.op('Add', dst=sumi, a=sumi, b=b.call('ent.Faction.getResource', z, b.const('i32', RES_INFLUENCE)))
+    fb.op('Incr', dst=ndn)
+    fb.op('JAlways', offset='cvs_z')
+    fb.label('cvs_zv')
+    fb.op('Add', dst=van, a=van, b=b.call(LM + 'getFactionVotesLeft', lm, tr, z,
+                                          _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    fb.op('JAlways', offset='cvs_z')
+    fb.label('cvs_zm')
+    fb.op('JSLte', a=sumi, b=mine, offset='cvs_nsh')  # no other denier to come: the whole margin
+    fb.op('JSLte', a=mine, b=zf2, offset='cvs_nsh')
+    fb.op('ToSFloat', dst=sh, src=need)
+    fb.op('Mul', dst=sh, a=sh, b=mine)
+    fb.op('SDiv', dst=sh, a=sh, b=sumi)
+    fb.op('Mov', dst=need, src=b.to_int(sh))
+    fb.label('cvs_nsh')
     nq = fb.reg(f64)
     w2 = fb.reg(i32)
     fb.op('ToSFloat', dst=nq, src=need)
@@ -904,6 +942,19 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('SDiv', dst=nq, a=nq, b=step)
     fb.op('Mul', dst=w2, a=b.to_int(nq), b=b.const('i32', CN_VOTE_STEP))
     fb.op('JSGte', a=w2, b=want, offset='cvs_end')  # the margin is not coverable: every vote there is
+    # the last denier has the final word on what the ballot looks like: it also covers the votes the vanilla voters
+    # that have not committed may still cast on the leader's choice, when the stock affords it
+    fb.op('JSGt', a=ndn, b=zi, offset='cvs_fin')
+    fb.op('JSLte', a=van, b=zi, offset='cvs_fin')
+    w3 = fb.reg(i32)
+    fb.op('Add', dst=w3, a=need, b=van)
+    fb.op('ToSFloat', dst=nq, src=w3)
+    fb.op('Add', dst=nq, a=nq, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=nq, a=nq, b=step)
+    fb.op('Mul', dst=w3, a=b.to_int(nq), b=b.const('i32', CN_VOTE_STEP))
+    fb.op('JSGte', a=w3, b=want, offset='cvs_fin')
+    fb.op('Mov', dst=w2, src=w3)
+    fb.label('cvs_fin')
     fb.op('Mov', dst=want, src=w2)
     fb.label('cvs_end')
     fb.op('JNotEq', a=isd, b=zi, offset='cvs_set')  # deny replaces vanilla's ballot on the resolution, even by fewer votes
@@ -922,8 +973,8 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Add', dst=ldt, a=lside, b=ldr)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),
-             ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('inf', inf0), ('inf2', pi), ('obj', obj),
-             ('res', ok)])
+             ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('inf', inf0),
+             ('inf2', pi), ('obj', obj), ('res', ok)])
     fb.op('JAlways', offset='cv_end')
     # the objective's resolution is not on the agenda: vanilla's ballot stands, but the Influence it pays must leave the
     # reserve (CN_RESERVE, the contest-sized stock the objective needs at its next council) in the stock. Whole ballots of

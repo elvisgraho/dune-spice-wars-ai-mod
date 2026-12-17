@@ -15,6 +15,7 @@ null, Army.raid) only within RANGE, with rk raid kind and rt = their raid target
 Hooked by redirecting AIMilitary.regularUpdate's direct call to updateBlockers(dt) (runs only for live AI).
 """
 from inject import FB
+from crashlink.core import SerialisableF64, floatRef
 
 PERIOD = 10   # game seconds between scans (per AI faction)
 RANGE = 600   # list hostile armies within this distance of one of our structures (world units; Halha-Tabr ~180)
@@ -27,6 +28,18 @@ class B:
         self.fb, self.cx, self.code = fb, fb.cx, fb.code
 
     def const(self, t, v):
+        if t == 'f64' and isinstance(v, float) and v != int(v):  # a fraction: the f64 constant pool + Float op (an integral value keeps the Int + ToSFloat ops, so hashes stay equal)
+            fl = self.code.floats
+            i = next((k for k, s in enumerate(fl) if s.value == v), None)
+            if i is None:
+                s = SerialisableF64()
+                s.value = v
+                fl.append(s)
+                i = len(fl) - 1
+            f = self.fb.reg(self.cx.t('f64'))
+            self.fb.op('Float', dst=f, ptr=floatRef(i).value)
+            return f
+        v = int(v) if isinstance(v, float) else v
         r = self.fb.reg(self.cx.t('i32'))
         self.fb.op('Int', dst=r, ptr=self.code.add_i32(v).value)
         if t == 'i32':

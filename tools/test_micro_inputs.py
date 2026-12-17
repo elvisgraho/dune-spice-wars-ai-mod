@@ -94,6 +94,20 @@ class MicroInputTests(unittest.TestCase):
         self.issue('attack', Obj(), self.ok)
         self.assertEqual(len(self.sent), count)  # ownership can outlast the resend cooldown
 
+    def test_capture_leash_owns_the_army_until_it_arrives(self):
+        # Supply the leash's stamp directly (spos.py); micro's attack must yield whatever the clock says.
+        point = Obj(x=0.0, y=0.0)
+        self.army.update(posx=2 * FLEE_ARRIVE_R, posy=0.0)
+        for key, value in (('clt', self.state['time']), ('clx', 0.0), ('cly', 0.0)):
+            self.mapping(key)[self.army] = value
+        self.state['time'] += FLEE_OWN_MAX / 2  # well past any send-time window
+        self.issue('attack', Obj(), self.ok)
+        self.assertEqual(self.sent, [])
+        self.army.update(posx=point['x'], posy=point['y'])
+        enemy = Obj()
+        self.issue('attack', enemy, self.ok)  # arrived: micro fights again
+        self.assertEqual(self.sent, [enemy])
+
     def test_rejected_attack_neither_claims_focus_nor_sticks(self):
         first, second = Obj(), Obj()
         self.issue('attack', first, self.failed)

@@ -82,7 +82,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=2, el=200, dd=1000.0,
                          thr=0.0)
         self.reaches(p, 'p2k', {'p_none', 'p_cond'})
-        p = self.p.setup('_emit_phase', fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, mn=0.0,
+        p = self.p.setup('_emit_phase', fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0, mn=0.0,
                          thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0)
         self.reaches(p, 'p1', {'p_none', 'p_cond'})
         # a new go (phase -> 2) drops the last go's arrival plateau (peak + timer): it must not read a plateau at once
@@ -94,7 +94,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertNotIn(base2, p.maps[p.map_ids['bcsap']])
         self.assertNotIn(base2, p.maps[p.map_ids['bcsat']])
         # the base's regen / armor window (resolution SpacingGuildRessources) holds the muster instead of sending the go
-        p = self.p.setup('_emit_phase', fac=Obj(kind='F'), be=Obj(atb={523: 0.05}), ph=1, nph=1, dd=1000.0, mm_=1300.0,
+        p = self.p.setup('_emit_phase', fac=Obj(kind='F'), be=Obj(atb={523: 0.05}), ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0,
                          mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, t=100.0)
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the log throttle reads the game clock
         self.reaches(p, 'p1', {'p_none'})
@@ -923,7 +923,7 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertEqual(p.regs[p.frame['res']], want)
             self.assertEqual(mate in p.maps[ids['ppt']][us], want == 2)
 
-    def _order_war(self, stance=0, peace=True, check=1, reserve=None, quote=50.0, plan=None, ban=False, fail=False):
+    def _order_war(self, stance=0, peace=True, check=1, reserve=None, quote=50.0, plan=None, ban=False, fail=False, action='ArmySiege'):
         """Vanilla's order-completion closure on Success for an order on a structure of `them`: (the reason the original
         closure is finally run with, the engine calls and wake records, the `pdec` rows). One probe serves every case of a
         test, so each case starts from empty maps and an empty log."""
@@ -952,7 +952,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers[frame['tid']] = lambda *a: ran.append(a[2][0] if isinstance(a[2], tuple) else a[2])
         p.handlers.update({fid: (lambda o, us=us: us) for fid, n in p.names.items()
                            if n == 'logic.ai.AIOrder.get_faction'})
-        p.regs.update({0: Obj(), 1: Obj(target=Obj(owner=them)), 2: 1})  # the planned route succeeded (reason Success)
+        p.regs.update({0: Obj(), 1: Obj(target=Obj(owner=them), action=action), 2: 1})  # the planned route succeeded (reason Success)
         start = 0
         if fail:
             # Inject the interruption after a declaration was chosen, independent of stance or cost.
@@ -990,37 +990,26 @@ class EmittedSectionsRun(unittest.TestCase):
         ran, calls, rows, us, them = self._order_war(ban=True)  # the roleplay ban: no check, no war, the order ends, `rpblk`
         self.assertEqual((calls['war'], calls['wake'], rows, ran), ([], [], [], [invalid]))
         self.assertEqual([r['src'] for r in self.p.logs if r.get('e') == 'rpblk'], ['order'])
+        for action in ('SendAssassin', 'Move', 'InvestigateVillage'):  # no war action: no ask, no refusal, no row, the closure runs as it is
+            ran, calls, rows, us, them = self._order_war(stance=2, ban=True, action=action)
+            self.assertEqual((calls['war'], calls['wake'], rows, ran), ([], [], [], [1]))
+            self.assertEqual([r for r in self.p.logs if r.get('e') == 'rpblk'], [])
 
-    def _assassin_gate(self, stance=0, peace=True, check=1, ban=False):
-        """checkAssassins' addOrder call for a village of `them`: (whether vanilla's addOrder ran, the `pdec` rows)."""
+    def _order_nowar(self, marked):
+        """The closure's declareWar call (`build_order_nowar`) for us -> them: the war calls that reached the engine. `marked`: build_order_war holds its `onw` mark for the pair."""
         self.p.maps = {i: {} for i in self.p.map_ids.values()}
-        self.p.logs = []
-        p, frame, us, them, state, calls, reason = self._pair_world(
-            'build_assassin_gate', **{'logic.state.State.areAtPeace': lambda st, a, b: peace})
-        reason['check'] = check
-        ran = []
-        p.handlers[frame['helpers']['rpban']] = lambda f, e: ban
-        p.handlers[frame['fpow']] = lambda a, b: 100.0
-        p.handlers[frame['stance']] = lambda f, e: stance
-        p.handlers[frame['wake']] = lambda f, e, c, r: calls['wake'].append((c, r))
-        p.handlers[frame['callee']] = lambda *a: ran.append(a) or Obj()
-        p.regs.update({i: None for i in range(11)})  # addOrder's 11 args: the pass-through call reads them all
-        p.regs.update({0: Obj(controller=Obj(owner=us)), 4: Obj(owner=them)})
+        p, frame, us, them, state, calls, reason = self._pair_world('build_order_nowar')
+        if marked:
+            p.maps[p.map_ids['onw']][us] = {them: them}
+        p.regs.update({0: Obj(), 1: us, 2: them})
         p.run(0, set(), before_op='Ret')
-        return bool(ran), calls, [r for r in p.logs if r.get('e') == 'pdec']
+        return calls['war']
 
-    def test_assassin_gate_makes_no_order_at_a_refused_peace_partner(self):
-        ran, calls, rows = self._assassin_gate()  # the decision allows it: vanilla's order, nothing declared here
-        self.assertEqual((ran, calls['war'], rows), (True, [], []))
-        ran, calls, rows = self._assassin_gate(stance=2)  # a coalition partner: no order, one `blocked assassin` row
-        self.assertEqual((ran, calls['war']), (False, []))
-        self.assertEqual([(r['act'], r['why']) for r in rows], [('blocked', 'assassin')])
-        ran, calls, rows = self._assassin_gate(check=self.EREASON.index('PeaceGracePeriod'))  # the engine refuses
-        self.assertEqual((ran, len(calls['wake'])), (False, 1))
-        ran, calls, rows = self._assassin_gate(peace=False)  # at war already: vanilla's order, no row
-        self.assertEqual((ran, rows), (True, []))
-        ran, calls, rows = self._assassin_gate(ban=True)  # the roleplay ban refuses it too
-        self.assertEqual((ran, calls['war']), (False, []))
+    def test_order_nowar_declares_nothing_for_a_marked_pair(self):
+        war = self._order_nowar(marked=False)  # a war order: the original call
+        self.assertEqual(len(war), 1)
+        war = self._order_nowar(marked=True)  # a Move / SendAssassin order at a peace partner: nothing declared
+        self.assertEqual(war, [])
 
     def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False, fail=False):
         """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
@@ -1642,7 +1631,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual([r['tg'] for r in logs if r.get('e') == 'cnobj'], [50])
 
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
-                        committed=False):
+                        committed=False, third_obj=None):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
         index of `choices`): (the setVotes calls, the logged rows). `side` (faction kind -> [(choice, votes)]) makes the
         open ballot readable: the other factions' votes, `minors` the minor houses', `left` what the leader may still cast
@@ -1680,6 +1669,8 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
         p.maps[p.map_ids['cnobj']][us] = obj
+        if third_obj:  # another faction with a council objective (a denier to come when `third_obj` is deny)
+            p.maps[p.map_ids['cnobj']][self._ballot_third] = third_obj
         p.maps[p.map_ids['vtgt']][us] = rival if target else None
         p.maps[p.map_ids['cnres']][us] = reserve
         called = []
@@ -1695,13 +1686,13 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual([(r['act'], r['r'], r['n'], r['want'], r['res']) for r in rows],
                          [('vote', 'LossOfRights', 80, 80, 1)])
 
-    def _deny_margin(self, side=None, minors=None, left=0, committed=False):
+    def _deny_margin(self, side=None, minors=None, left=0, committed=False, third_obj=None):
         """The deny ballot on LossOfRights (no = (1, False), yes = (1, True)) with the open ballot readable: the
         (votes asked, cap, leader bound, side already on our choice) of the vote row."""
         self.p.logs = []
         sets, rows, _ = self._council_ballot('deny', ['Other', 'LossOfRights'],
                                              [[(1, True)], [(1, False), (1, True)]], side=side or {}, minors=minors,
-                                             left=left, committed=committed)
+                                             left=left, committed=committed, third_obj=third_obj)
         self.assertEqual(sets[0], ('Other', (1, True), 0))
         self.assertEqual(sets[1][:2], ('LossOfRights', (1, True)))
         self.assertEqual(sets[1][2], rows[0]['want'])
@@ -1709,13 +1700,16 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_council_vote_deny_pays_the_margin_once(self):
         no, yes = (1, False), (1, True)
-        # the leader (Harkonnen) has 20 on no and may cast 10 more: it takes 31, asked in steps of 10
-        self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)]}, left=10), (40, 80, 30, 0))
+        # the leader (Harkonnen) has 20 on no and may cast 10 more: it takes 31; we are the last denier, so the 10 the
+        # vanilla voter (Fremen, uncommitted) may still cast count too (41), asked in steps of 10
+        self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)]}, left=10), (50, 80, 30, 0))
+        # a second denier to come with the same Influence stock: each pays its half of the 31 (16 -> 20), no vanilla term
+        self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)]}, left=10, third_obj='deny'), (20, 80, 30, 0))
         # a faction before us put 40 on yes already: nothing is left to pay; 10 on yes and the minor houses' 5 on no / 5
-        # on yes: (20 + 5 + 10 + 1) - (10 + 5) = 21 -> 30
+        # on yes: (20 + 5 + 10 + 1) - (10 + 5) = 21 -> 30, plus the vanilla voter's 10 left: 31 -> 40
         self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)], 'Fremen': [(yes, 40)]}, left=10)[0], 0)
         self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)], 'Fremen': [(yes, 10)]}, left=10,
-                                           minors=[(no, 5), (yes, 5)]), (30, 80, 35, 15))
+                                           minors=[(no, 5), (yes, 5)]), (40, 80, 35, 15))
         # the leader already committed: nothing more to come (21 -> 30)
         self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)]}, left=10, committed=True), (30, 80, 20, 0))
         # a margin above every vote we can take: all of them, as before

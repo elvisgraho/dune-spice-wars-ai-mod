@@ -3,9 +3,10 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.bkcamp.go import BC_GATHER_MAX, BC_KS_GATHER_MAX, _emit_da
+from rules.bkcamp.go import BC_GATHER_MAX, BC_KS_GATHER_MAX, BC_KS_DA_K, _emit_da
 
-BC_KILL = 1.5        # muster -> go: the mustered power >= this x the defense
+BC_GO_NEAR = BC_KS_DA_K  # muster -> go also needs this x Da of M already in the staging circle (a ring's worth)
+BC_KILL = 1.5       # muster -> go: the mustered power >= this x the defense
 BC_POT = BC_KILL * 1.1  # attrition -> muster: the coalition's whole army >= this x the base's defense (it can reach
                      # go; match 2026-10-24 13:3x: muster at P 1.44 D could never reach M 1.5 D and held its armies)
 BC_POT_OUT = 1.3     # ... muster -> attrition below this (and only after BC_COMMIT in the campaign)
@@ -273,7 +274,20 @@ def _emit_phase(c):
     fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p_none')
     fb.op('JAlways', offset='p1c')
     fb.label('p1d')
+    # the go bar reads the force the go can assemble (reach = max(Pm, M): armies free-or-claimed and arrive-gated, still on
+    # their way to the staging circle included: the go marches every ready army to the ring, and its own plateau / floor
+    # abort judges the arrival), as the entry and exit bars do (Pm). M alone left three bars on two quantities
+    # (entry Pm >= 1.65 Da, go M >= 1.5 Da with M ~ 0.55-0.7 Pm: a muster that entered could never go). A ring's worth must
+    # already stand in the circle: M >= BC_GO_NEAR x Da (the strike ring's own Da bar) keeps the go from launching armies that
+    # all still have the whole march ahead
+    rch = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rch, src=mm_)
+    fb.op('JSGte', a=mm_, b=pm, offset='p1r')
+    fb.op('Mov', dst=rch, src=pm)
+    fb.label('p1r')
     fb.op('Mul', dst=thr, a=dda, b=kkill)
+    fb.op('JSLt', a=rch, b=thr, offset='p1b')
+    fb.op('Mul', dst=thr, a=dda, b=_ratio(fb, b, BC_GO_NEAR))
     fb.op('JSLt', a=mm_, b=thr, offset='p1b')
     kit_gate('1')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))

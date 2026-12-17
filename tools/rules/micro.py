@@ -130,12 +130,13 @@ def _flee_move(cx, helpers, new_ids, flee):
     gate_site(cx, flee, w, new_ids, 0, ('@owner',))  # rules/vgate.py
 
 
-def flee_owned(fb, b, cx, army, t, no):
+def flee_owned(fb, b, cx, army, t, no, keys=('fmt', 'fmx', 'fmy')):
     """Fall through when `army` (ent.Army) is on an accepted Flee Move (maps `fmt` / `fmx` / `fmy`, at most FLEE_OWN_MAX s
     old) to a point it hasn't reached (FLEE_ARRIVE_R); jump to `no` otherwise. `t` = state time. The one test of "micro's fight
     retreat owns this army" for every other order giver (attack-resend, the en-route strike): the Flee site is not called
-    while the army already walks to its point, so the Move's age alone is no owner."""
-    active = _global_map(fb, b, cx, 'fmt')
+    while the army already walks to its point, so the Move's age alone is no owner. `keys`: another owner's maps
+    (time, x, y): the capture leash (spos.py) uses `clt` / `clx` / `cly` the same way."""
+    active = _global_map(fb, b, cx, keys[0])
     ffv = b.call('haxe.ds.ObjectMap.get', active, fb.dyn(army))
     fb.op('JNull', reg=ffv, offset=no)
     done, walking = _uid('flee_done'), _uid('flee_walking')
@@ -143,8 +144,8 @@ def flee_owned(fb, b, cx, army, t, no):
     fb.op('SafeCast', dst=q, src=ffv)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSGte', a=q, b=b.const('f64', FLEE_OWN_MAX), offset=done)
-    ffx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmx'), fb.dyn(army))
-    ffy = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmy'), fb.dyn(army))
+    ffx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, keys[1]), fb.dyn(army))
+    ffy = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, keys[2]), fb.dyn(army))
     fb.op('JNull', reg=ffx, offset=no)
     fb.op('JNull', reg=ffy, offset=no)
     fdx, fdy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -262,6 +263,12 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('nfl')
+    # the capture leash (spos.py) owns an occupier it walks back to the village until it gets there: it won every race
+    # against micro's ArmyFight only by luck of the clock (both waited 4 s); chasing a runner out of the range is what it exists to stop
+    flee_owned(fb, b, cx, army, t, 'ncl', ('clt', 'clx', 'cly'))
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='chk_d')
+    fb.label('ncl')
     # same for a Reposition Move sent by another fight's micro (map `rpt`, stamped by _our_hold at the Reposition site):
     # 18 Move / ArmyFight pairs on one Harkonnen army in 60 min, every one micro's own (no src)
     rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpt'), fb.dyn(army))

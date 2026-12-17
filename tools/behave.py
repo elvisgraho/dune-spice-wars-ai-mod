@@ -40,7 +40,7 @@ from rules.deploy import *  # noqa: F401,F403
 from rules.peace import *  # noqa: F401,F403
 from rules.dipobs import build_dip_observer
 from rules.offercap import build_offer_cap
-from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide, build_order_war, build_assassin_gate
+from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide, build_order_war, build_order_nowar
 from rules.worm import *  # noqa: F401,F403
 from rules.optest import build_op_test
 from rules.roleplay import build_roleplay_adv, build_roleplay_ban, build_roleplay_on
@@ -260,7 +260,7 @@ def _install(cx, helpers, new_ids):
     pwake = build_pair_wake(cx)  # rules/pairs.py: wake records of refused actions
     new_ids.update({stance, pwake})
     new_ids.add(build_order_war(cx, helpers, fpow, stance, pwake))  # rules/pairs.py: vanilla's war on a new order's peace target goes through the pair decision
-    report.update(build_assassin_gate(cx, helpers, fpow, stance, pwake, new_ids))  # rules/pairs.py: checkAssassins makes no SendAssassin order at a peace partner the decision refuses
+    build_order_nowar(cx, new_ids)  # rules/pairs.py: a Move / Investigate / SendAssassin order at a peace partner completes without vanilla's war (after build_order_war)
     report.update(build_peace_gate(cx, helpers, stance, new_ids))  # reuses the stance synchronously
     report.update(build_treaty_scope(cx, helpers, new_ids))
     # Underworld HQs (rules/uhq.py): cap, placement, extension scores (under turret-steer on the same scoring call)

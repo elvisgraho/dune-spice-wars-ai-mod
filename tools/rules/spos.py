@@ -16,6 +16,10 @@ leaves such an army alone for SPOS_T x 2). Logs `spos` (a, tgt, es, d to P) once
 An army within SPOS_FIGHT_R of an at-war army is left alone (its fight and the fight retreat decide): the step
 every 2-4 s against micro's attack kept Fremen's 15 armies at Arkkhelon in a tug-of-war under Arrakeen's guns.
 
+Capture leash ownership: an accepted leash Move stamps maps `clt` / `clx` / `cly` (as micro's Flee Move does with `fmt` /
+`fmx` / `fmy`); micro's attack-resend yields to it (`micro.flee_owned`) until the army is within FLEE_ARRIVE_R of the point, the
+leash no longer applies (`nol`: released), or FLEE_OWN_MAX s. Was a 4 s window (SPOS_T = OUR_HOLD_T): micro's ArmyFight got in at each re-send.
+
 Unstick (same pass, Action): an army stuck in the village footprint (see `_unstick`) is walked out to the target's
 safe position; vanilla only re-sends ArmySiege to it, which never takes hold (Fremen F_Sneak at Tabwan, 2.5 min)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -173,12 +177,18 @@ def build_spos(cx, helpers, cover):
     fb.op('SDiv', dst=py, a=py, b=d)
     fb.op('Add', dst=py, a=py, b=b.field(tgt, 'posy'))
     b.call('haxe.ds.ObjectMap.set', sposm, fb.dyn(a), fb.dyn(t))
-    okl = _move_to(fb, b, cx, a, px, py, fac)
+    okl = _move_to(fb, b, cx, a, px, py, fac, rejected='clrej')
+    # an accepted leash Move owns the army until it reaches P (micro.flee_owned with `clt` / `clx` / `cly`): micro's
+    # attack-resend yields, no clock shared with SPOS_T
+    for key, value in (('clx', px), ('cly', py), ('clt', t)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(a), fb.dyn(value))
+    fb.label('clrej')
     _throttle(fb, b, cx, 'capllog', a, 15, 'a')
     _log_ev(fb, b, cx, helpers, 'capl', [('f', fb.get(fac, 'kind')), ('a', a), ('tgt', tgt), ('d', d),
                                          ('ok', okl)])
     fb.op('JAlways', offset='a')
     fb.label('nol')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'clt'), fb.dyn(a))  # no runner to chase any more: leash released
     # an army in contact with an at-war army (within SPOS_FIGHT_R) stays in its fight: stepping away every 2-4 s
     # while micro sent it back in left Fremen's 15 armies at Arkkhelon (under Arrakeen's guns) neither fighting nor
     # leaving, 5 dead, 86% of their power lost (user: "clicked to back off a lot of times, the army wasn't listening")

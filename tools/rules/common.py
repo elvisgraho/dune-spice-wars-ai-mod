@@ -14,6 +14,14 @@ from rules.game_data import _WORK, _DB, game_rows, const_index, no_building_fact
 from rules.thresholds import *  # noqa: F401,F403
 
 
+def __getattr__(name):
+    """`from rules.common import *` reads `__all__` here, after the whole body ran: every name defined anywhere in this
+    file (underscore helpers too) is exported, wherever it sits. Never write a hand-placed `__all__` list."""
+    if name == '__all__':
+        return [n for n in globals() if not n.startswith('__')]
+    raise AttributeError(name)
+
+
 def _fcache_int(fb, b, cx, idx, fac):
     """i32 = Const.fValuesCache[const_index(idx)][fac.aiDifficulty] (idx: constant id; per-difficulty, read as tryAction does)."""
     c = fb.reg(cx.t('$Const'))
@@ -1368,4 +1376,46 @@ def _vfield(fb, b, obj, name):
     return dst, idx[0]
 
 
-__all__ = [n for n in dir() if not n.startswith('__')]
+
+def _slot_test(fb, b, cx, ux, uy, tgt, noslot, count=1):
+    """Sets `noslot` when vanilla's own slot search for a trip of an army standing at (ux, uy) to `tgt` comes up empty: the point on the army's
+    side of the event at radius + 5 (AIOrders.getPosNextToTarget), then AIOrders.findPositions(pos, null, n, 0, null)
+    with n = `count` = the order's armies (fillMoveSteps; an empty first slot ends the order at once with InvalidMoveSlots).
+    Discovery and the rally's per-army Patrol: one army, n = 1. A null result is the no-slot case (PathGrid.findPositions
+    f10011 returns null when it found fewer than `count` positions; fillMoveSteps tests exactly that null). Before this
+    it read null as "fail open" and so never refused: Fremen's CrashedHarvester trip was cancelled in Waiting 24 times."""
+    slk, sle = _uid('slk'), _uid('sle')
+    fp = cx.fn('logic.ai.AIOrders.findPositions')
+    fpa = [a.value for a in cx.code.types[fp.type.value].definition.args]  # this, around, radius, count, flags, margin
+    f64 = cx.t('f64')
+    zero = b.const('f64', 0)
+    dx, dy, dd, k, rad, px, py = (fb.reg(f64) for _ in range(7))
+    fb.op('Sub', dst=dx, a=b.field(tgt, 'posx'), b=ux)
+    fb.op('Sub', dst=dy, a=b.field(tgt, 'posy'), b=uy)
+    fb.op('Mul', dst=dd, a=dx, b=dx)
+    fb.op('Mul', dst=k, a=dy, b=dy)
+    fb.op('Add', dst=dd, a=dd, b=k)
+    fb.op('Mov', dst=k, src=zero)
+    fb.op('JSLte', a=dd, b=b.const('f64', 1), offset=slk)  # same spot: vanilla's dir is 0, the point is the event's
+    fb.op('Mov', dst=dd, src=b.call('hxd.$Math.sqrt', dd))
+    fb.op('Add', dst=rad, a=b.call('ent.Entity.get_radius', tgt), b=b.const('f64', 5))
+    fb.op('SDiv', dst=k, a=rad, b=dd)
+    fb.label(slk)
+    fb.op('Mul', dst=px, a=dx, b=k)
+    fb.op('Sub', dst=px, a=b.field(tgt, 'posx'), b=px)
+    fb.op('Mul', dst=py, a=dy, b=k)
+    fb.op('Sub', dst=py, a=b.field(tgt, 'posy'), b=py)
+    pt = fb.reg(fpa[1])
+    fb.op('New', dst=pt)
+    names = [f.name.resolve(cx.code) for f in cx.code.types[fpa[1]].definition.fields]
+    fb.op('SetField', obj=pt, field=names.index('x'), src=px)
+    fb.op('SetField', obj=pt, field=names.index('y'), src=py)
+    nref, nmargin = fb.reg(fpa[2]), fb.reg(fpa[5])
+    fb.op('Null', dst=nref)
+    fb.op('Null', dst=nmargin)
+    slots = fb.reg(cx.code.types[fp.type.value].definition.ret.value)
+    fb.op('CallN', dst=slots, fun=fp.findex.value, args=[0, pt, nref, b.const('i32', count), b.const('i32', 0), nmargin])
+    fb.op('JNotNull', reg=slots, offset=sle)  # PathGrid.findPositions returns null unless it found all `count` positions
+    fb.op('Bool', dst=noslot, value=True)
+    fb.label(sle)
+

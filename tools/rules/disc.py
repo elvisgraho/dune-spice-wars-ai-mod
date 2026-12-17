@@ -5,48 +5,6 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 
 
-def _slot_test(fb, b, cx, u, tgt, noslot):
-    """Sets `noslot` when vanilla's own slot search for a trip of army `u` to `tgt` comes up empty: the point on the army's
-    side of the event at radius + 5 (AIOrders.getPosNextToTarget), then AIOrders.findPositions(pos, null, n, 0, null)
-    with n = the order's armies (fillMoveSteps; an empty first slot ends the order at once with InvalidMoveSlots).
-    An order has `u` only (the gate looks at the first army), n = 1. A null result is the no-slot case (PathGrid.findPositions
-    f10011 returns null when it found fewer than `count` positions; fillMoveSteps tests exactly that null). Before this
-    it read null as "fail open" and so never refused: Fremen's CrashedHarvester trip was cancelled in Waiting 24 times."""
-    fp = cx.fn('logic.ai.AIOrders.findPositions')
-    fpa = [a.value for a in cx.code.types[fp.type.value].definition.args]  # this, around, radius, count, flags, margin
-    f64 = cx.t('f64')
-    zero = b.const('f64', 0)
-    dx, dy, dd, k, rad, px, py = (fb.reg(f64) for _ in range(7))
-    fb.op('Sub', dst=dx, a=b.field(tgt, 'posx'), b=b.field(u, 'posx'))
-    fb.op('Sub', dst=dy, a=b.field(tgt, 'posy'), b=b.field(u, 'posy'))
-    fb.op('Mul', dst=dd, a=dx, b=dx)
-    fb.op('Mul', dst=k, a=dy, b=dy)
-    fb.op('Add', dst=dd, a=dd, b=k)
-    fb.op('Mov', dst=k, src=zero)
-    fb.op('JSLte', a=dd, b=b.const('f64', 1), offset='sl_k')  # same spot: vanilla's dir is 0, the point is the event's
-    fb.op('Mov', dst=dd, src=b.call('hxd.$Math.sqrt', dd))
-    fb.op('Add', dst=rad, a=b.call('ent.Entity.get_radius', tgt), b=b.const('f64', 5))
-    fb.op('SDiv', dst=k, a=rad, b=dd)
-    fb.label('sl_k')
-    fb.op('Mul', dst=px, a=dx, b=k)
-    fb.op('Sub', dst=px, a=b.field(tgt, 'posx'), b=px)
-    fb.op('Mul', dst=py, a=dy, b=k)
-    fb.op('Sub', dst=py, a=b.field(tgt, 'posy'), b=py)
-    pt = fb.reg(fpa[1])
-    fb.op('New', dst=pt)
-    names = [f.name.resolve(cx.code) for f in cx.code.types[fpa[1]].definition.fields]
-    fb.op('SetField', obj=pt, field=names.index('x'), src=px)
-    fb.op('SetField', obj=pt, field=names.index('y'), src=py)
-    nref, nmargin = fb.reg(fpa[2]), fb.reg(fpa[5])
-    fb.op('Null', dst=nref)
-    fb.op('Null', dst=nmargin)
-    slots = fb.reg(cx.code.types[fp.type.value].definition.ret.value)
-    fb.op('CallN', dst=slots, fun=fp.findex.value, args=[0, pt, nref, b.const('i32', 1), b.const('i32', 0), nmargin])
-    fb.op('JNotNull', reg=slots, offset='sl_end')  # PathGrid.findPositions returns null unless it found all `count` positions
-    fb.op('Bool', dst=noslot, value=True)
-    fb.label('sl_end')
-
-
 def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     """Discovery gate on the single addOrder call in AIController.checkWorldEvents. Vanilla sends its nearest idle
     army, alone, to a world event (ruins, black market, ...) up to one zone into anyone's land, with no threat check:
@@ -62,7 +20,7 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     Discovery termination cancels at that share whatever else holds. Refusal rows carry `sr` (supply share now, x100) and `ar`
     (on arrival, 0 before the check); each launch the gate lets through logs `disc` act=launch (tgt, army, sr).
     Refusal = no order (the result is unused; vanilla still stamps lastResolvedWorldEventTime and retries later).
-    Also refused when vanilla's slot search beside the event finds nothing (`_slot_test`: such an order is cancelled in
+    Also refused when vanilla's slot search beside the event finds nothing (`common._slot_test`: such an order is cancelled in
     Waiting with InvalidMoveSlots inside the addOrder call; the relic east of its army did that every DISC_RELAUNCH s):
     logs `disc` act=noslot (tgt, army; once per 30 s per event), no dlaunch stamp. DISC_RELAUNCH stays for the trips
     that end at once for other reasons (vanilla's Discovery termination cancels at supply < 50% of max).
@@ -143,7 +101,7 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     fb.op('JAlways', offset='done')
     fb.label('dsup')
     fb.op('Mov', dst=dl, src=b.const('f64', 0))  # logged dl > 0 only for a FAR refusal
-    _slot_test(fb, b, cx, u, tgt, noslot)
+    _slot_test(fb, b, cx, b.field(u, 'posx'), b.field(u, 'posy'), tgt, noslot)
     fb.op('JTrue', cond=noslot, offset='done')
     fb.op('JSLte', a=h, b=b.const('f64', 0), offset='done')
     fb.op('Call1', dst=m, fun=pw, arg0=u)
