@@ -92,6 +92,15 @@ class ParserTests(unittest.TestCase):
         campaign = logfeedback.analyze(events)['campaigns'][0]
         self.assertEqual(campaign['min_hp'], 76)
 
+    def test_the_base_series_reads_structure_life_and_ignores_a_skip_rows_army_hp(self):
+        tgt = {'id': 2122, 'k': 'Arrakeen', 'o': 'Atreides'}
+        events = [event('bcamp', 10, act='bcp', tgt=tgt, life=40000, lifemax=40000),
+                  event('bcamp', 20, act='skip', tgt=tgt, hp=2),
+                  event('bcamp', 30, act='bcp', tgt=tgt, life=10000, lifemax=40000),
+                  event('bcamp', 40, act='skip', tgt=tgt, hp=90)]
+        campaign = logfeedback.analyze(events)['campaigns'][0]
+        self.assertEqual((campaign['first_hp'], campaign['last_hp'], campaign['min_hp']), (100, 25, 25))
+
     def test_a_zero_game_clock_is_not_replaced_by_app_time(self):
         self.assertEqual(aireport.when({'g': 0, 't': 100}, 10), 0)
 
