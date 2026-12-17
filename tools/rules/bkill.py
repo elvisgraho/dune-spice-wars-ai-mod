@@ -22,6 +22,8 @@ order, every BK_T s per faction, and share their state through global maps (rule
    Leader (shared, keyed by the State: maps `bkl` leader, `bkcand` / `bkct` candidate since; leader detection is the
    coalition's and does not choose a response): with none, the best ETA qualifies when late, <= ETA_Q (not for the
    hegemony top at >= LATE_HEG: its position, not its days, makes it a threat) and <= LEAD_RATIO x the next best; a sitting leader stays while late and <= ETA_Q x KEEP_K, unless another's ETA <= SWITCH_RATIO x its own.
+   A sitting hegemony leader that another faction has overtaken (the top, >= LATE_HEG, more hegemony, real finish no later) is
+   replaced by that faction after the same hold; the position band keeps it only while it is the top or the top's finish is later.
    A changed candidate must hold LEAD_CONFIRM s before it becomes the leader (log `bkill` act leader). An IMMINENT finish
    (real days <= IMMINENT_D, the strictly nearest) is examined here: it qualifies without the clear-holder / ratio gate
    and confirms on the next pass. A tie of imminent finishes crowns nobody.
@@ -369,6 +371,25 @@ def build_bkill_tick(cx, helpers):
     fb.op('JNull', reg=hl1, offset='s_eta')
     fb.op('Mov', dst=v2, src=b.call('ent.Faction.getResource', cur, b.const('i32', 7)))
     fb.op('JSLt', a=v2, b=b.const('f64', LATE_HEG * LATE_KEEP), offset='s_eta')
+    # overtaken: another faction holds the late hegemony top with more hegemony AND a real finish no later than the sitting
+    # leader's: it is the leader candidate (LEAD_CONFIRM s hold below). The position band below only keeps a leader that is
+    # still the top or whose rival is not yet nearer to the win (killplan 20261217-173548: Fremen passed Atreides at g4680,
+    # real finishes tied 17 / 17 -> 13 / 13 -> 9 / 9, the band kept Atreides to g5120 and the members fed and attacked the wrong
+    # faction; Fremen won at g5250)
+    fb.op('JEq', a=hl1, b=cur, offset='ot_k')
+    fb.op('JSLt', a=hb1, b=b.const('f64', LATE_HEG), offset='ot_k')
+    fb.op('JSLte', a=hb1, b=v2, offset='ot_k')
+    otr, otc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    otv = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(hl1))
+    fb.op('JNull', reg=otv, offset='ot_k')
+    fb.op('SafeCast', dst=otr, src=otv)
+    otv = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(cur))
+    fb.op('JNull', reg=otv, offset='ot_k')
+    fb.op('SafeCast', dst=otc, src=otv)
+    fb.op('JSGt', a=otr, b=otc, offset='ot_k')
+    fb.op('Mov', dst=cand, src=hl1)
+    fb.op('JAlways', offset='cand_d')
+    fb.label('ot_k')
     fb.op('Sub', dst=q, a=hb1, b=v2)
     fb.op('JSGte', a=q, b=b.const('f64', LEAD_HEG * LEAD_KEEP), offset='s_eta')
     fb.op('Mov', dst=cand, src=cur)
