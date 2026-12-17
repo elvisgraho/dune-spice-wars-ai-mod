@@ -77,7 +77,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     hand, a VANILLA_FACTIONS faction keeps vanilla) has one. From victory.py's response (`vobj`, `vtgt`) and the route
     map `bkrt`: deny on a leader whose route is the Governor -> `deny`; deny on a CHOAM-route leader while our own CHOAM
     share is under CN_DIL_OWN and our route is not CHOAM -> `dilute` (the CHOAMDilution vote); lead / accelerate with our own route the Governor
-    -> `hold` (we sit on the charter) or `pursue` (eligible, not yet governor). Publishes CN_OBJ / CN_RESERVE (absent when
+    -> `hold` (we sit on the charter) or `pursue` (eligible, not yet governor); also with no leader (response `none`) while
+    our own best route is the Governor and we are eligible. Publishes CN_OBJ / CN_RESERVE (absent when
     none), a `cnobj` row on a change, and while `pursue` and the charter is not the next council's one investment click per
     pass (`LandsraadManager.investOnCharter`, the call a human's click makes; the engine refuses it in a council, near the
     opening, without Influence, ineligible: its EReason is the row's `res`). The slot goes to the highest eligible
@@ -139,7 +140,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     fb.op('JAlways', offset=setd)
     fb.label(own)
     _ne(fb, b, xr, 'gov', clear)
-    fb.op('JEq', a=b.call('String.__compare', rs, fb.dyn(fb.string('lead'))), b=zi, offset=okr)
+    for lit in ('lead', 'none'):  # `none`: no leader yet, the faction's own best route is the Governor (its own opportunity)
+        fb.op('JEq', a=b.call('String.__compare', rs, fb.dyn(fb.string(lit))), b=zi, offset=okr)
     _ne(fb, b, rs, 'accelerate', clear)
     fb.label(okr)
     fb.op('JSLt', a=hold, b=one, offset=pch)

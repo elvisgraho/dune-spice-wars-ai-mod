@@ -252,6 +252,9 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=q, src=zero)
     fb.label('ge_pos')
     b.call('haxe.ds.ObjectMap.set', bkdg, fb.dyn(x), fb.dyn(q))
+    fb.op('JSGt', a=q, b=b.const('f64', ETA_Q), offset='ge_nl')
+    fb.op('Bool', dst=late, value=True)  # an eligible Governor candidate (cnfin) within ETA_Q days is a threat the others see
+    fb.label('ge_nl')
     fb.op('JSGte', a=q, b=rd, offset='ge_r')
     fb.op('Mov', dst=rd, src=q)
     fb.op('Mov', dst=rr, src=fb.string('gov'))

@@ -540,13 +540,17 @@ def _live_diplomacy(ev):
     sent = [e for e in ds if _n(e.get('r')) == 1]
     conf = [e for e in da if e.get('act') == 'confirm']
     acc = [e for e in conf if _n(e.get('r')) == 1]
-    bad = [e for e in conf if _n(e.get('r')) != 1]
+    # TradeExpired = no request was pending: vanilla's answer alert re-confirms an offer already answered (our refusal of a
+    # failed confirm, or the expiry) every AI tick until the alert dies; it changes nothing (no escrow, no blocked pair)
+    stale = [e for e in conf if _er(e.get('r')) == 'TradeExpired']
+    bad = [e for e in conf if _n(e.get('r')) != 1 and e not in stale]
     offers = {(e.get('f'), e.get('from'), e.get('ot')) for e in bad}  # one offer is retried every tick until answered
     ref = [e for e in da if e.get('act') == 'refuse' and e.get('why') != 'confirm']
     exp = [e for e in ref if _true(e.get('exp'))]
     wars = [e for e in dw if _n(e.get('r')) == 1]
     return [f'diplomacy: dsend {len(ds)} (sent {len(sent)}, refused locally {_cnt(_er(e.get("r")) for e in ds if _n(e.get("r")) != 1)}) '
             f'| dans {len(da)}: accepted {len(acc)}, confirm failed {len(offers)} offers ({len(bad)} rows, {_cnt(_er(e.get("r")) for e in bad)}), '
+            f'stale re-confirm {len(stale)} rows (TradeExpired, no request pending: noise), '
             f'refused {len(ref) - len(exp)}, expired {len(exp)}, refused after a failed confirm {sum(1 for e in da if e.get("why") == "confirm")} '
             f'| dwar {len(dw)} (declared {len(wars)} by {_cnt(e.get("f") for e in wars)}; refused {_cnt(_er(e.get("r")) for e in dw if _n(e.get("r")) != 1)}) '
             f'| treaties started {len(dt)} (kinds {_cnt(e.get("k") for e in dt)}, renewed {sum(1 for e in dt if _n(e.get("re")) == 1)}) '
@@ -781,6 +785,12 @@ def _live_leadfund(ev):
     return out
 
 
+def _pact_offer(e):
+    """A truce / pact (ImproveRelations) or ForcePeace offer: the ones `pairs.py` holds a war for (PD_HOLD). A vanilla
+    resource or trade-agreement offer is not one (`Trading.doTrade` offers start on their own)."""
+    return 'ImproveRelations' in f"{e.get('stre')}{e.get('rtre')}" or e.get('stl') == 'ForcePeace'
+
+
 def _live_pdec(ev):
     pd, dw = ev['pdec'], ev['dwar']
     if not (pd or dw):
@@ -793,7 +803,8 @@ def _live_pdec(ev):
     bad = []
     for e in dw:
         pair, g = {e.get('f'), e.get('to')}, _g(e)
-        recent = any(d.get('f') == e.get('f') and d.get('to') == e.get('to') and 0 <= g - _g(d) <= 120 for d in ev['dsend'])
+        recent = any(_pact_offer(d) and d.get('f') == e.get('f') and d.get('to') == e.get('to') and 0 <= g - _g(d) <= 120
+                     for d in ev['dsend'])
         started = [d for d in ev['dtrt'] if {d.get('f'), d.get('to')} == pair and _g(d) <= g]
         ended = [d for d in ev['dtend'] if {d.get('f'), d.get('to')} == pair and _g(d) <= g]
         partner = len(started) > len(ended) or any(
@@ -823,8 +834,7 @@ def _live_consistency(ev):
     def pair(a, b):
         return frozenset((a, b))
 
-    def treaty(e):
-        return bool(e.get('stre') or e.get('rtre')) or e.get('stl') == 'ForcePeace'
+    treaty = _pact_offer  # the offers `pairs.py` holds a war for; a vanilla trade-agreement offer is not one
 
     # open treaty intervals per pair: dtrt starts one, dtend or a declared war ends it
     marks = sorted([(_g(e), 0, pair(e.get('f'), e.get('to'))) for e in ev['dtrt']] +
@@ -892,8 +902,9 @@ def _live_consistency(ev):
 
     # stale offensive command
     stops = {}
-    for e in ev['stop']:
-        stops.setdefault(e.get('oid'), _g(e))
+    for e in sorted(ev['stop'] + ev['end'], key=_g):  # `stop` rows and the `end` row of an order whose units died or left (no `stop`)
+        if e.get('oid') is not None:
+            stops.setdefault(e.get('oid'), _g(e))
     kept, issued = [], []
     for e in ev['order']:
         tgt = e.get('tgt')

@@ -167,8 +167,16 @@ Where death or survival cannot be established, report unknowns.
   scenario key `allowVictories` (boot patch `allow-victory-*` on the console closure's blocked list) and `govlead`
   (Political allowed, Influence cap 1200, Harkonnen Standing 450 + `charter CouncilSpeaker Harkonnen`). First run
   `010514` (build 038c84a, 114 game min, clean): allowVictories works (`cnest lim inel`, was `off`), Influence 1200
-  reached, but no faction ever became eligible (`el 0` throughout; CouncilSpeaker went to Atreides at council 7), so
-  no `cnobj pursue` and no `cnact`. Being diagnosed; expect Harkonnen `cnest el 1`, `cnobj pursue`, `cnact` after it.
+  reached, Harkonnen eligible (`cnest el 1 lim charter`) g300 until Atreides won CouncilSpeaker at council 7. The
+  route never ran: pursuit needed a `lead`/`accelerate` response, which needs a leader, and an eligible candidate
+  ~40 days out is never `late` in bkill. Coded (batch 9, unchecked): council `_objective` pursues with response
+  `none` or `lead` when the own route is gov (no leader needed); bkill counts an eligible Governor candidate within
+  ETA_Q as late, so rivals can name it leader and deny. New `govhold` (Harkonnen granted DuneGovernor): hold, deny,
+  LossOfRights, tenure win. Live: govlead `cnobj pursue` + `cnact invest`, others `deny`; no sole candidate crowned
+  far from its finish. The run's three consistency flags were check false positives (a vanilla TradeAgreement offer
+  before a dmz war; an order ended by an `end` row; 42 TradeExpired re-confirms from vanilla's answer alert, which
+  cost nothing): scorecard counts only truce/pact/force offers, ends an order at `stop` or `end`, and reports
+  TradeExpired as `stale re-confirm` noise (batch 9).
   CHOAMDilution needs `allowVictories: ["Economy"]` without a CHOAM win inside the match: open.
 - [ ] Trade funding coded, unchecked (batch 5): dipobs `_leader_gate` refuses sending / accepting a deal that gives
   the leader our response targets its route's resource (heg Spice + Influence, gov Influence, choam Solari), except

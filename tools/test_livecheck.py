@@ -91,7 +91,7 @@ class LiveCheck(unittest.TestCase):
     def test_batch_lines(self):
         ev = [{'e': 'snap', 'f': 'Atreides', 'sol': 1000, 'spi': 100, 'g': 600.0},
               {'e': 'snap', 'f': 'Atreides', 'sol': 10, 'spi': 100, 'g': 660.0},
-              {'e': 'dsend', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'stl': 'Normal', 'g': 630.0,
+              {'e': 'dsend', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'stl': 'Normal', 'g': 630.0, 'stre': '[ImproveRelations]',
                'sres': [{'qty': 800.0, 'res': 'Solari'}, {'qty': 40.0, 'res': 'Spice'}]},
               {'e': 'dwar', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'g': 700.0},
               {'e': 'pdec', 'f': 'Atreides', 'to': 'Fremen', 'act': 'war', 'why': 'x', 'g': 700.0},
@@ -147,6 +147,32 @@ class LiveCheck(unittest.TestCase):
                      'stale offensive command 3 (order kept after peace 1, issued under peace 1, strike under peace 1)'):
             self.assertIn(word, out)
         self.assertNotIn('plan consistency', '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}])))
+
+    def test_vanilla_offer_and_ended_order_are_not_contradictions(self):
+        pair = {'f': 'Harkonnen', 'to': 'Atreides'}
+        trade = {'e': 'dsend', **pair, 'r': 1, 'stl': None, 'stre': '[TradeAgreement,PoliticalAgreement]', 'rtre': '[TradeAgreement,PoliticalAgreement]', 'g': 100.0}
+        war = [{'e': 'dwar', **pair, 'r': 1, 'st0': 'Peace', 'bk': 0, 'g': 200.0},
+               {'e': 'pdec', **pair, 'act': 'war', 'why': 'dmz', 'st': 0, 'g': 200.0}]
+        # a refused vanilla trade-agreement offer 100 s before a decided war is no contradiction; our own pact offer is
+        out = '\n'.join(scorecard.livecheck([trade] + war))
+        self.assertIn('contradictory declaration 0 (after an offer sent/accepted 0', out)
+        self.assertIn('within 120 s of our dsend 0', out)
+        out = '\n'.join(scorecard.livecheck([{**trade, 'stre': '[ImproveRelations]', 'rtre': '[ImproveRelations]'}] + war))
+        self.assertIn('contradictory declaration 1 (after an offer sent/accepted 1', out)
+        self.assertIn('within 120 s of our dsend 1', out)
+        # an order that ended with an `end` row (units dead) before a later treaty is not kept after it
+        tgt = {'id': 1, 'k': 'Village', 'o': 'Atreides'}
+        order = {'e': 'order', 'oid': 7, 'f': 'Harkonnen', 'tgt': tgt, 'act': 'ArmySiege', 'g': 50.0}
+        peace = {'e': 'dtrt', **pair, 'k': 'ImproveRelations', 'g': 150.0}
+        self.assertIn('order kept after peace 1', '\n'.join(scorecard.livecheck([order, peace])))
+        self.assertIn('order kept after peace 0', '\n'.join(scorecard.livecheck([order, {'e': 'end', 'oid': 7, 'f': 'Harkonnen', 'g': 120.0}, peace])))
+
+    def test_stale_reconfirm_is_noise_not_a_failed_confirm(self):
+        row = lambda r, ot, g: {'e': 'dans', 'f': 'Atreides', 'from': 'Fremen', 'act': 'confirm', 'why': 'orig', 'r': r, 'ot': ot, 'g': g}
+        ev = [row(2, 9.0, 10.0)] + [row(64, None, 11.0 + i) for i in range(5)]
+        out = '\n'.join(scorecard.livecheck(ev))
+        self.assertIn('confirm failed 1 offers (1 rows, Invalid 1)', out)
+        self.assertIn('stale re-confirm 5 rows', out)
 
     def test_unrouted_war_counts_from_dstat_and_falls_back_to_dbrk(self):
         war = lambda f, to, g: {'e': 'dwar', 'f': f, 'to': to, 'r': 1, 'st0': 'Peace', 'g': g}

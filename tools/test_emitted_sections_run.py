@@ -407,6 +407,24 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertAlmostEqual(p.maps[ids['bkdh']][lead], 30.0, delta=0.1)
         self.assertTrue([r for r in p.logs if r.get('e') == 'vheg'])
 
+    def _governor_candidate_world(self, days):
+        """The observation with nobody late by hegemony (10000), CHOAM (no market) or an imminent finish, and our Governor
+        estimate (cnfin) at `days`: (the candidate the pass names or None)."""
+        p, us, lead, state, ids = self._victory_world('build_bkill_tick')
+        lead['h'] = 10000.0
+        p.maps[ids['cnfin']][us] = days
+        self.reaches(p, 0, {'end'})
+        return p.maps[ids['bkcand']].get(state), us
+
+    def test_governor_candidate_within_eta_q_is_late(self):
+        # 6 days: above IMMINENT_D (5), so only the Governor late rule can make it late; ETA 7 <= LEAD_RATIO x the CHOAM leader's 21
+        cand, us = self._governor_candidate_world(6.0)
+        self.assertIs(cand, us)  # late by the candidate's own finish: leader detection can name it
+
+    def test_governor_candidate_beyond_eta_q_is_not_late(self):
+        cand, _ = self._governor_candidate_world(90.0)
+        self.assertIsNone(cand)  # nothing is late: no candidate
+
     def test_victory_decision_runs(self):
         p, us, lead, state, ids = self._victory_world('build_victory_tick')
         p.maps[ids['bkl']][state] = lead
@@ -1168,6 +1186,12 @@ class EmittedSectionsRun(unittest.TestCase):
     # council steering (rules/council.py `_objective`, `build_council_vote`): the objective / reserve maps, one investment
     # click and the ballot move. No assertion on whether the objective is a good idea.
     def test_council_objective_reserves_and_invests(self):
+        self._council_pursue('lead')
+
+    def test_council_pursues_without_a_leader(self):
+        self._council_pursue('none')  # leaderless: the faction's own best route is the Governor and it is eligible
+
+    def _council_pursue(self, response):
         p = self.p
         frame = p.frames['build_council_tick']
         us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
@@ -1191,7 +1215,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'ent.Faction.get_mainBase': lambda f: f['mainBase']}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
-        p.maps[p.map_ids['vobj']][us] = 'lead'  # our response leads, our nearest finish is the Governor
+        p.maps[p.map_ids['vobj']][us] = response  # our nearest finish is the Governor
         p.maps[p.map_ids['bkrt']][us] = 'gov'
         p.setup('build_council_tick')
         p.regs.update({0: Obj(), 1: 1.0})
