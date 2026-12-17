@@ -129,8 +129,9 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
   as land (`shared._nodrain_zone` reads the army owner's `cacheData.alliedZones`): the staging pick and `_arrive_gate`'s
   off-land leg (`aimod_ndland`) share it, so a Smugglers UHQ zone stages and spares the drain but never refills
   (Smugglers.md). Live (killplan, Smugglers in the coalition): a `muster` staging on a UHQ structure 139-151 from Tabr;
-  Smugglers `pmx` `nostg` / `gate` lower. Open: go.py's strike point treats a UHQ staging as our land (unchecked); who
-  grants attr 1320; fall back to the leader's villages when its base is out of reach for most of P.
+  Smugglers `pmx` `nostg` / `gate` lower. The raze's column wait uses `_nodrain_zone` too (d8b870e); go.py's strike-point
+  sampling stays owner-based (vanilla's rally needs owned cells). Live: `wfail` InvalidRallyPoint / Slots for a wave from a
+  UHQ staging (then the strike point needs another anchor). Open: who grants attr 1320; fall back to the leader's villages when its base is out of reach for most of P.
 - [ ] Commit gate: `shared._ready_gate` (on the ring point, not busy/dying/refill/held/claimed); at 300 s only a ring >=
   0.5 x the Da bar commits, else `kabort` and regroup (`bcsgu`). Live: `bcamp act skip` why per army, `gather` ring vs
   `sup`/`arr`, `kstrike` why, `kabort`; `wave` hp%/since, `direct` age/ns/nw. Check the 45-unit ready radius is not too
