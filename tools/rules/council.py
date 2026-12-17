@@ -802,6 +802,8 @@ def build_council_vote(cx, helpers, new_ids):
         fb.op('Null', dst=reg)
     cng = fb.reg(i32)  # 1: the ballot is the Diplomatic Congresses one (no council objective, a war plan on a leader)
     fb.op('Mov', dst=cng, src=zi)
+    pl = fb.reg(i32)  # the other plan members that may still vote this ballot: the votes they can still cast
+    fb.op('Mov', dst=pl, src=zi)
     j = fb.reg(i32)
     fb.op('Mov', dst=j, src=zi)
     b.loop_head('cv_f')
@@ -1007,7 +1009,25 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JEq', a=z, b=fac, offset='cvs_z')
     fb.op('JEq', a=z, b=ldf, offset='cvs_z')
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, z), offset='cvs_z')
-    fb.op('JNotEq', a=cng, b=zi, offset='cvs_z')  # the Diplomatic Congresses ballot is ours alone: no denier shares it, no vanilla term
+    fb.op('JEq', a=cng, b=zi, offset='cvs_zn')
+    # Diplomatic Congresses: the plan members that have not voted (same leader, a plan level >= 1, no council objective, the
+    # ones that take this branch too) cover the margin together: their votes still to cast are `pl`
+    pv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(z))
+    fb.op('JNull', reg=pv_, offset='cvs_z')
+    pli = fb.reg(i32)
+    fb.op('SafeCast', dst=pli, src=pv_)
+    fb.op('JSLt', a=pli, b=one, offset='cvs_z')
+    pt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(z))
+    fb.op('JNull', reg=pt, offset='cvs_z')
+    fb.op('JNotEq', a=b.cast(pt, 'ent.Faction'), b=ldf, offset='cvs_z')
+    po = b.call('haxe.ds.ObjectMap.get', omap, fb.dyn(z))
+    fb.op('JNull', reg=po, offset='cvs_zq')
+    _ne(fb, b, b.cast(po, 'String'), 'none', 'cvs_z')
+    fb.label('cvs_zq')
+    fb.op('Add', dst=pl, a=pl, b=b.call(LM + 'getFactionVotesLeft', lm, tr, z,
+                                        _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    fb.op('JAlways', offset='cvs_z')
+    fb.label('cvs_zn')
     zo = b.call('haxe.ds.ObjectMap.get', omap, fb.dyn(z))
     fb.op('JNull', reg=zo, offset='cvs_zv')
     _ne(fb, b, b.cast(zo, 'String'), 'deny', 'cvs_z')
@@ -1019,6 +1039,26 @@ def build_council_vote(cx, helpers, new_ids):
                                           _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
     fb.op('JAlways', offset='cvs_z')
     fb.label('cvs_zm')
+    # Diplomatic Congresses: one ballot of the whole plan. Alone no member may reach the leader's votes, together they may:
+    # the margin is covered when it fits our votes plus the others' still to cast, each pays its share by votes it can take
+    # (the last one the remainder); not coverable together, nobody spends (the Influence stays for the war chest)
+    fb.op('JEq', a=cng, b=zi, offset='cvs_zs')
+    cap2 = fb.reg(i32)
+    fb.op('Add', dst=cap2, a=want, b=pl)
+    fb.op('JSGt', a=need, b=cap2, offset='cvs_zx')
+    fb.op('JSLte', a=pl, b=zi, offset='cvs_nsh')
+    qa, qb = fb.reg(f64), fb.reg(f64)
+    fb.op('ToSFloat', dst=qa, src=need)
+    fb.op('ToSFloat', dst=qb, src=want)
+    fb.op('Mul', dst=qa, a=qa, b=qb)
+    fb.op('ToSFloat', dst=qb, src=cap2)
+    fb.op('SDiv', dst=qa, a=qa, b=qb)
+    fb.op('Mov', dst=need, src=b.to_int(qa))
+    fb.op('JAlways', offset='cvs_nsh')
+    fb.label('cvs_zx')
+    fb.op('Mov', dst=want, src=zi)
+    fb.op('JAlways', offset='cvs_end')
+    fb.label('cvs_zs')
     fb.op('JSLte', a=sumi, b=mine, offset='cvs_nsh')  # no other denier to come: the whole margin
     fb.op('JSLte', a=mine, b=zf2, offset='cvs_nsh')
     fb.op('ToSFloat', dst=sh, src=need)
@@ -1068,7 +1108,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Add', dst=ldt, a=lside, b=ldr)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),
-             ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('inf', inf0),
+             ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('pl', pl), ('inf', inf0),
              ('inf2', pi), ('obj', obj), ('res', ok)])
     fb.op('JAlways', offset='cv_end')
     # the objective's resolution is not on the agenda: vanilla's ballot stands, but the Influence it pays must leave the
