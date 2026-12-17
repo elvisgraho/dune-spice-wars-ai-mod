@@ -28,7 +28,7 @@ def _flux(fb, b, cx, a, sc, mxm, fids, ffrm, fto, fmore):
     fb.op('JEq', a=prev, b=sc, offset=u + 'd')
     b.call('haxe.ds.ObjectMap.set', mxm, fb.dyn(a), fb.dyn(sc))
     fb.op('JSGte', a=b.field(fids, 'length'), b=b.const('i32', FLUX_MAX), offset=u + 'm')
-    b.call('hl.types.ArrayObj.push', fids, fb.dyn(b.field(a, 'id')))
+    b.call('hl.types.ArrayObj.push', fids, fb.dyn(fb.get(a, '__uid')))
     b.call('hl.types.ArrayObj.push', ffrm, fb.dyn(prev))
     b.call('hl.types.ArrayObj.push', fto, fb.dyn(sc))
     fb.op('JAlways', offset=u + 'd')
