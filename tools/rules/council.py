@@ -67,6 +67,25 @@ def inf_reserve(fb, b, cx, fac, dst):
     return dst
 
 
+def _pair_map(fb, b, cx, name, fac):
+    """ObjectMap key -> value for faction `fac` under global map `name` (created when missing). Lives here because
+    rules/pairs.py imports this module (and re-exports it for dmz / strat / peace)."""
+    outer = _global_map(fb, b, cx, name)
+    got = b.call('haxe.ds.ObjectMap.get', outer, fb.dyn(fac))
+    inner = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    have, done = _uid('pmh'), _uid('pmd')
+    fb.op('JNotNull', reg=got, offset=have)
+    fb.op('New', dst=inner)
+    v = fb.reg(cx.t('void'))
+    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=inner)
+    b.call('haxe.ds.ObjectMap.set', outer, fb.dyn(fac), fb.dyn(inner))
+    fb.op('JAlways', offset=done)
+    fb.label(have)
+    fb.op('Mov', dst=inner, src=b.cast(got, 'haxe.ds.ObjectMap'))
+    fb.label(done)
+    return inner
+
+
 def _mstr(fb, b, m, key, dst, missing):
     """dst (String register) = map `m`[key]; jump to `missing` when absent."""
     v = b.call('haxe.ds.ObjectMap.get', m, fb.dyn(key))
@@ -99,8 +118,9 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, n
     The reserve (CN_RESERVE, row `rsv`) is sized by the contest: the usable votes (`getFactionSpendableVotes`, the engine's
     own floor(vote income + Influence)) of the side we must beat, less our own vote income, plus the clicks the charter still
     needs, never above our stock. The side: `deny` / `dilute` -> the leader the response is about (one faction); `pursue` /
-    `hold` -> the SUM of the factions whose own objective is `deny` (they vote one choice together, so their votes add up;
-    the largest bloc would undercount a coalition). `build_council_vote` enforces it on vanilla's ballot."""
+    `hold` -> the SUM of the factions publicly at war with us, all the others while we are the State's public leader
+    (public facts only: another faction's own objective `cnobj` is its private plan and is never read; they are not known to
+    vote one choice together, so this is the worst case of the open opposition, not a forecast of who denies). `build_council_vote` enforces it on vanilla's ballot."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     zero, onef = b.const('f64', 0), b.const('f64', 1)
@@ -174,6 +194,17 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, n
     fb.op('Mov', dst=opp, src=zero)
     fb.op('Mov', dst=oi, src=zi)
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
+    # pursue / hold: the opposition is read from public facts, never from another faction's own objective (`cnobj` is that
+    # faction's private plan): the factions publicly at war with us, and every other faction while we are the public
+    # leader (the State-wide `bkl`, one reading for all: the faction the race is about is the one the others deny)
+    stp = _state(fb, b, cx)
+    isl = fb.reg(i32)
+    fb.op('Mov', dst=isl, src=zi)
+    fb.op('JNull', reg=stp, offset='cnyd')
+    lcn = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(stp)), 'ent.Faction')
+    fb.op('JNotEq', a=lcn, b=x, offset='cnyl0')
+    fb.op('Mov', dst=isl, src=one)
+    fb.label('cnyl0')
     b.loop_head('cnyl')
     fb.op('JSGte', a=oi, b=nf, offset='cnyd')
     fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, oi), 'ent.Faction'))
@@ -184,9 +215,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, n
     fb.op('JNotEq', a=y, b=tgf, offset='cnyl')
     fb.op('JAlways', offset='cnyu')
     fb.label('cnyo')
-    yo = b.call('haxe.ds.ObjectMap.get', objm, fb.dyn(y))
-    fb.op('JNull', reg=yo, offset='cnyl')
-    _ne(fb, b, b.cast(yo, 'String'), 'deny', 'cnyl')
+    fb.op('JNotEq', a=isl, b=zi, offset='cnyu')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', stp, x, y), offset='cnyl')
     fb.label('cnyu')
     fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
     fb.op('Add', dst=opp, a=opp, b=ut)
@@ -785,7 +815,8 @@ def build_council_vote(cx, helpers, new_ids):
     readable live (`getPlayerVoteDetails` per faction, the `EFaction("MinorHouses")` key for the minor houses), so the
     faction asks for (the votes on the leader's choice now + the leader's `getFactionVotesLeft` while it has not
     committed + 1) - the votes already on our choice, rounded up to CN_VOTE_STEP, never above every vote the engine
-    still takes; the first denier covers what it can, the next the shortfall, the rest nothing. Rival votes on any
+    still takes; it pays that margin itself (no share is assumed paid by another faction: only votes already on our
+    choice count, the next voter sees them and asks the rest). Rival votes on any
     other choice are not counted (deniers on different candidates each size alone, as before). deny: LossOfRights yes while another faction governs, else the
     Governor charter's `no` choice (or our own candidacy, else another candidate than the leader when the leader is on the ballot); dilute: CHOAMDilution yes; hold: LossOfRights no; pursue: our own candidacy on the Governor
     charter. The votes vanilla spread over the other resolutions are zeroed first (only where above the free votes), else
@@ -956,6 +987,11 @@ def build_council_vote(cx, helpers, new_ids):
         fb.op('Mov', dst=reg, src=zi)
     sk = fb.string('')  # the factions whose observed votes sit on our choice, the row's `sk`
     sep = fb.string(',')
+    abn, dfn = fb.reg(i32), fb.reg(i32)  # apparent allies (publicly at war with the leader) that voted elsewhere / that did before
+    fb.op('Mov', dst=abn, src=zi)
+    fb.op('Mov', dst=dfn, src=zi)
+    abk = fb.reg(cx.t('String'))  # their kinds, the row's `ak`
+    fb.op('Mov', dst=abk, src=fb.string(''))
     fb.op('JNotEq', a=cng, b=zi, offset='cvs_dn')
     _ne(fb, b, obj, 'deny', 'cvs_end')
     fb.label('cvs_dn')
@@ -994,9 +1030,23 @@ def build_council_vote(cx, helpers, new_ids):
     d0 = fb.reg(i32)
     fb.op('Mov', dst=d0, src=dside)
     _tally(fb, b, cx, b.call(CR + 'getPlayerVoteDetails', tr, y), ch, lch, dside, lside)
-    fb.op('JSLte', a=dside, b=d0, offset='cvs_y')  # votes of y landed on our choice: y is a named supporter
+    fb.op('JSLte', a=dside, b=d0, offset='cvs_yn')  # votes of y landed on our choice: y is a named supporter
     fb.op('Mov', dst=sk, src=b.call('$String.__add__', sk, b.cast(fb.get(y, 'kind'), 'String')))
     fb.op('Mov', dst=sk, src=b.call('$String.__add__', sk, sep))
+    fb.op('JAlways', offset='cvs_y')
+    # observed conduct (ours to read only, pair map CN_CONDUCT `cncd`: faction -> time): a faction publicly at war with the
+    # leader that has already voted and put nothing on our choice (it abstained, or backed the leader or a rival). Sparse: one
+    # entry per such voter, rewritten at each of our ballots
+    fb.label('cvs_yn')
+    fb.op('JNull', reg=ldf, offset='cvs_y')
+    fb.op('JFalse', cond=b.call(LM + 'hasCommited', lm, y), offset='cvs_y')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, y, ldf), offset='cvs_y')
+    fb.op('Incr', dst=abn)
+    fb.op('Mov', dst=abk, src=b.call('$String.__add__', abk, b.cast(fb.get(y, 'kind'), 'String')))
+    fb.op('Mov', dst=abk, src=b.call('$String.__add__', abk, sep))
+    tcd = fb.reg(f64)
+    fb.op('Mov', dst=tcd, src=b.field(st, 'time'))
+    b.call('haxe.ds.ObjectMap.set', _pair_map(fb, b, cx, CN_CONDUCT, fac), fb.dyn(y), fb.dyn(tcd))
     fb.op('JAlways', offset='cvs_y')
     fb.label('cvs_ym')
     # the minor houses' ballot (`votes.map` key EFaction("MinorHouses"), placed when the Votes phase opens)
@@ -1030,15 +1080,13 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=want, src=zi)
     fb.op('JAlways', offset='cvs_end')
     fb.label('cvs_ask')
-    # the deniers that have not voted yet (objective `deny`, not committed, not the leader): the missing votes are shared
-    # by the Influence stocks (this faction's stock / the stocks of all of them), so the first to vote does not carry the
-    # cost alone; the last one has the whole remainder. The factions with no council objective are vanilla voters: what
-    # they may still cast (`getFactionVotesLeft`) is `van`, the votes that could still land on the leader's choice.
-    zf2 = b.const('f64', 0)
-    mine, sumi, sh = fb.reg(f64), fb.reg(f64), fb.reg(f64)
-    fb.op('Mov', dst=mine, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
-    fb.op('Mov', dst=sumi, src=mine)
-    omap = _global_map(fb, b, cx, CN_OBJ)
+    # the factions that have not voted yet (not committed, not the leader): the ones publicly at war with the leader may
+    # add votes where they decide (logged, `pl` / `nd`, never counted: another faction's objective is its private plan, so
+    # no share of the margin is assumed to be paid by it; the next voter sees the votes that landed and pays the rest).
+    # The others may still put what they can cast (`getFactionVotesLeft`) on the leader's choice: `van`, covered by this ballot.
+    cdm = _pair_map(fb, b, cx, CN_CONDUCT, fac)
+    tnow, cage = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=tnow, src=b.field(st, 'time'))
     iz = fb.reg(i32)
     z = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=iz, src=zi)
@@ -1055,14 +1103,21 @@ def build_council_vote(cx, helpers, new_ids):
     # they will put them is theirs to decide: those votes are only the logged `pl` (assumed, unconfirmed), never counted. A
     # partner's votes count when they are on our choice (`dside`, read from the open ballot above)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, z, ldf), offset='cvs_z')
+    # an apparent ally that voted elsewhere at one of our recent ballots (conduct record, CN_DEF_TTL s): its votes to come are
+    # not even plausible support (`df` counts it; the margin never counted them)
+    _age(fb, b, cx, cdm, z, tnow, 'cvs_zk', dst=cage)
+    fb.op('JSGte', a=cage, b=b.const('f64', CN_DEF_TTL), offset='cvs_zk')
+    fb.op('Incr', dst=dfn)
+    fb.op('JAlways', offset='cvs_z')
+    fb.label('cvs_zk')
     fb.op('Add', dst=pl, a=pl, b=b.call(LM + 'getFactionVotesLeft', lm, tr, z,
                                         _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
     fb.op('JAlways', offset='cvs_z')
     fb.label('cvs_zn')
-    zo = b.call('haxe.ds.ObjectMap.get', omap, fb.dyn(z))
-    fb.op('JNull', reg=zo, offset='cvs_zv')
-    _ne(fb, b, b.cast(zo, 'String'), 'deny', 'cvs_z')
-    fb.op('Add', dst=sumi, a=sumi, b=b.call('ent.Faction.getResource', z, b.const('i32', RES_INFLUENCE)))
+    fb.op('JNull', reg=ldf, offset='cvs_zv')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, z, ldf), offset='cvs_zv')
+    fb.op('Add', dst=pl, a=pl, b=b.call(LM + 'getFactionVotesLeft', lm, tr, z,
+                                        _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
     fb.op('Incr', dst=ndn)
     fb.op('JAlways', offset='cvs_z')
     fb.label('cvs_zv')
@@ -1080,13 +1135,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.label('cvs_zx')
     fb.op('Mov', dst=want, src=zi)
     fb.op('JAlways', offset='cvs_end')
-    fb.label('cvs_zs')
-    fb.op('JSLte', a=sumi, b=mine, offset='cvs_nsh')  # no other denier to come: the whole margin
-    fb.op('JSLte', a=mine, b=zf2, offset='cvs_nsh')
-    fb.op('ToSFloat', dst=sh, src=need)
-    fb.op('Mul', dst=sh, a=sh, b=mine)
-    fb.op('SDiv', dst=sh, a=sh, b=sumi)
-    fb.op('Mov', dst=need, src=b.to_int(sh))
+    fb.label('cvs_zs')  # deny: the whole margin (no cost is shared with a faction whose votes are not on our choice yet)
     fb.label('cvs_nsh')
     nq = fb.reg(f64)
     w2 = fb.reg(i32)
@@ -1099,9 +1148,8 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=want, src=zi)  # ... but a lost Diplomatic Congresses ballot keeps the Influence (the war chest)
     fb.op('JAlways', offset='cvs_end')
     fb.label('cvs_cov')
-    # the last denier has the final word on what the ballot looks like: it also covers the votes the vanilla voters
-    # that have not committed may still cast on the leader's choice, when the stock affords it
-    fb.op('JSGt', a=ndn, b=zi, offset='cvs_fin')
+    # it also covers the votes the factions that have not committed (and are not publicly at war with the leader) may
+    # still cast on the leader's choice, when the stock affords it
     fb.op('JSLte', a=van, b=zi, offset='cvs_fin')
     w3 = fb.reg(i32)
     fb.op('Add', dst=w3, a=need, b=van)
@@ -1142,7 +1190,7 @@ def build_council_vote(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),
              ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('pl', pl), ('inf', inf0),
-             ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls)])
+             ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('ab', abn), ('ak', abk), ('df', dfn)])
     fb.op('JAlways', offset='cv_end')
     # the objective's resolution is not on the agenda: vanilla's ballot stands, but the Influence it pays must leave the
     # reserve (CN_RESERVE, the contest-sized stock the objective needs at its next council) in the stock. Whole ballots of
