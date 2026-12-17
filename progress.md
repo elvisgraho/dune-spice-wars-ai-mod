@@ -36,9 +36,19 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    route forcing uses the same band and yields to another route's real finish within ETA_Q; `SELF_RACE` 1.0
    (accelerate only at es <= el). Live: `bkill act leader` Atreides ~g900 and no other faction named while it holds;
    no `peace accept why coalition` from Atreides; `vplan` intervene / disrupt `rl heg`; no `dstat` War->Peace between
-   Atreides and a plan faction before g2000. Open: the `bkr` window rate reads the opening's jumps (el 32 vs real 86
-   at g1030) and steps when its baseline rotates; `emit_heg_finish` 999 until g1720; unit deaths cancel a column before Action; Atreides' forced truce restarts a 10-day grace.
-2. Audit batch (merge-batch, unseen). Live checks: victory.py unknown own finish no longer races (9998414): no
+   Atreides and a plan faction before g2000. The `bkr` window rate read the opening's jumps (el 32 vs real 86 at
+   g1030) and stepped when its baseline rotated: hegemony finish now continues taxes as a rate of 1000 / 25 per day
+   past the next three and the window rate is gone (caf21e9; replay over 16 archives: MAE 0.25-0.33 at 17-25k vs
+   0.55-1.28; live: `vheg` fin < 999 and smooth, `bthreat` d with no 30-day jumps); open: the capture scan counts
+   captures that never happen (25-30k error); unit deaths cancel a column before Action; Atreides' forced truce restarts a 10-day grace.
+2. Killplan `114800` (main cdf8a87: the first audit batch, safe_heal, annex focus, hunt start; not the containment,
+   estimate, spos, raid supply or bkcamp fixes): `end: win Hegemony Atreides g3751`, 11.4 min. No `trap` rows at all;
+   `heal` noslot 9; `fskip` 130; `sdem` 1. Leader flipped again Atreides g1140 -> Fremen g1720 -> Atreides g2090
+   (the fixed-since pattern). Diplomatic Congresses at g3002 went to Atreides 293 to 48: Smugglers, Harkonnen and Fremen
+   each judged the margin alone and voted 0 (caps 224 + 150 + 105), so the leader got peace with all until g3320 and
+   won at 28.1k (agent on it). bcamp never left phase 0 (`nowar` rows). Next: the same scenario on main with
+   everything merged since.
+   Audit batch (merge-batch, unseen). Live checks: victory.py unknown own finish no longer races (9998414): no
    `vplan` accelerate with el = es >= 999. strat.py `slow` spares a press with a live Military order (aa0bf1f): no
    `strat drop why slow` while it stands. micro.py Flee Move owner (53e694e): no alternating `dact` Move points per
    army, `fskip` rows. econ.py bres stall per village and kind (61e0eed): `bstall` for main-base kinds. build.py
