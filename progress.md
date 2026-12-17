@@ -25,7 +25,10 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 ## Roadmap: autonomous strategy and diplomacy
 
-- [ ] Step 9 `forbidDeclaration` (batch 10, unchecked): owner `rules/roleplay.py` (`parse_roleplay` admits the
+- [ ] Step 9 `forbidDeclaration` (batch 10). First run `20261217-024424` (roleplay, build 7966171, 107 game min,
+  clean): Atreides->Fremen (all match) `ok`, 2 dmz war asks blocked (`rpblk`), 1 `dtru`, no war; Fremen->Atreides
+  (until 2400) `inconclusive` (never bit), `expired at g 2400`, Fremen declared on Atreides at g3310 (allowed). Left
+  for the sidecar step: expose the ban. Owner `rules/roleplay.py` (`parse_roleplay` admits the
   policy as one unit in `testbed on`; scenario key `roleplay` reaches the boot like `campaignTarget`; always-emitted
   `aimod_rpban(fac, victim|null)`, `aimod_rpon` logs `rpon` once). Report `_live_roleplay`: per banned pair
   violations (`dwar` before `until`, `dstat` Peace->War without `dwar`), blocked choices (`rpblk` by src, `dtru`),
@@ -227,7 +230,11 @@ Where death or survival cannot be established, report unknowns.
   act detour` for 0.6-0.9 armies of a member in phase 1-2; muster time lengthens. Batch 11 (unchecked): the go's
   decide / plateau / gather-max clock runs from the base's latest member dispatch (`bcapt`), not the go time, so a
   late member (Fremen's 175 s foothold wait) is no longer counted out; ring, arrivals and `kabort` stay base-wide.
-  Live: no `kabort` within 150 s of an `approach`. Open: one wave can't kill 40000 hp at 12-24 hp/s;
+  Live: no `kabort` within 150 s of an `approach`. Killplan `20261217-022227` (build 7966171): no strike, base 100 ->
+  98%: the go (g2015) dispatched 14 / 10 / 5 armies, then 80 `skip why refill` at 230-390 from the base pulled them
+  out mid-approach (mustered at supply 0.5, they fell under it crossing enemy land); ring 212k >= need 192k once at
+  g2105 (75 s after dispatch, no strike), ring 0 and `kabort` at g2185; no second go in 4000 s (plan mostly
+  `disrupt`). Being coded: dispatch on projected arrival supply, no refill pull of a dispatched army. Open: one wave can't kill 40000 hp at 12-24 hp/s;
   the base-zone Supply Drop never cast; Smugglers' staging 640-970 out.
 - [ ] Not built from the kill plan: the switching rule's "kill close" test, and
   the anvil (Plan B: strike when the defender's army `Da` stays under half its median for 60 s; `window` rows are the
@@ -236,7 +243,9 @@ Where death or survival cannot be established, report unknowns.
 
 ## Open: commands and ownership
 
-- [ ] Memory per match (batch 10, unchecked): match.ps1 samples D4X.exe WorkingSet64 / PrivateMemorySize64 about once
+- [ ] Memory: two batch-11 matches grew working set 2.1 -> 5.8 / 6.0 GB (private 3.7 -> 7.3 / 7.6 GB) over 118 / 107
+  game min, +1860 / +2180 MB per game hour, still rising at the end. Next: a baseline with all four factions in
+  `VANILLA_FACTIONS` (our tick chain off, hooks and data pack on) to split game growth from ours. Memory per match: match.ps1 samples D4X.exe WorkingSet64 / PrivateMemorySize64 about once
   a real minute into `game.memory.json`; `mod log` copies it into the archive meta (`memory`) and prints `memory: ws
   start/peak/last ..., growth MB per game hour`. Why: `013103` grew ~3.0 -> 5.4 GB between 5 and 20 real minutes.
   Compare the line across builds: growth that rises on a build adding log hooks points at a leak.

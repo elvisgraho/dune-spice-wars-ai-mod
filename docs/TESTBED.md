@@ -138,7 +138,8 @@ records it, so switching scenarios re-patches). Without the key, both boots stay
   faction, so a vanilla faction still writes `snap`, `order`, `end`, `fight`. An unknown kind, a duplicate or a
   non-list stops `testbed on`. The data pack (16 data edits) stays global: a listed faction is vanilla code on our data pack. `vsvanilla.json` is fast.json
   with Atreides listed (not the humanSlot faction, whose slot reads Medium after `ai true`); change the one name to
-  rotate the arm. It is not yet a pure vanilla baseline (layer D and the data pack remain).
+  rotate the arm. It is not yet a pure vanilla baseline (layer D and the data pack remain). `vanilla4.json` lists all four factions: the
+  memory baseline (compare `mod log`'s `memory:` line with a fast-based match of the same length).
 - `"grantDevelopments": {"Fremen": ["SupportStructures"]}` lays a development's attributes on that faction's own
   trait from the first second (hidden; the development itself stays unresearched, so researching it later stacks).
   Unknown faction or development ids stop the build. For testing the base-kill kit without waiting for research;
