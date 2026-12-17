@@ -71,7 +71,25 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   g2195; Harkonnen `kabort` `arr` 205k of `need` 209k), go 3 g2495-2940 (`krdv` plateau g2660 ring 317k nm 1, ring 40k
   at g2680). Skips in the goes: `refill` 228, `busy` bo 4 (Resupply) 89, bo 1 51 (Fremen go 2). Footholds:
   Harkonnen `footann` g1085 (a step; still `gfar`), Smugglers `footann` g2000 (190306: g3140) after `gofoot`. No
-  `spare`, `wchase` or `kstrike` rows (no wave). Agents on: the ring does not hold; the leader's Hegemony g1800-2100.
+  `spare`, `wchase` or `kstrike` rows (no wave).
+  Ring: go 2's rendezvous stayed at 250 (no own ground on the bearing); 8 Smugglers armies waited g2145-2190 with ring
+  535k over the floor 171k but under the mass bar (0.65 sqrt(life) M = 752k; M counts `refill` / Resupply armies); the
+  plateau / decide clock (150 s from the latest dispatch, Harkonnen's first `approach` g2195) outlasted their supply
+  (~0.5 % a g, `skip refill` at 41-43 %, vanilla Resupply home: ring 42k g2195). Go 3: floor met g2595, `krdv` g2660,
+  Fremen at 245 out fought by Atreides (130 `fightb`), ring 182k then 52k. Built (f033980, unrun): a ring at the floor
+  commits at once when a ready army off our land is within `BC_KS_DRAIN` 0.05 of the starving floor (`why drain`;
+  `_arrive_gate` `reserve`) or the released pack stands on the ring with nothing arriving (`why pack`); `gather` `dr`.
+  Check: `dr` > 0 then `krdv` / `kstrike` `why drain` / `pack` before `skip refill`, base hp falls. Agent on: a late
+  member's first dispatch resetting the clocks, the rendezvous in the defenders' reach, M counting refill / busy armies.
+  Hegemony jumps (`hadd`): +1800 Za-iel (neutral special, Atreides Annex g2324), +1800 Qafwan (Fremen's special, taken
+  g2996 while Fremen retreated), `ImperialTaxPaid` +1000 g1500 / 2250 / 3001, quest +300; Crafts ~1k total; Landsraad 0.
+  Fremen's Ulval Liberate (g1713) cost Atreides 1800, the one denial. 0 raids on Atreides villages (249 `refuse`: ready
+  177, armies held by goes ~1100 s with no strike); `spare` never fired (quota 2.25 Da over `Pm` outside phase 1);
+  nobody contested Za-iel (Smugglers scored it 34-38). The tax cannot be cut (user; engine: `SpiceReport` pays or skips
+  the contract) and no resolution touches it (`TerritoryContest` / `PortfolioScrutiny` only add Hegemony, not on the
+  ballot). Built (904bc85, unrun): a level >= 1 member scores the leader's counted neutral captures (`vhu` / `vhs` 1, 3)
+  x `DEN_CAP_W` 1.5 (guess) in its Annex picks, before the denial drop. Check: `acand` / `ascore` up on a village in the
+  leader's `vheg` c1-c3, a member Annex on it before the leader.
   Go 1's 300 s: the entry counted Fremen's Ulval foothold siege (829k of `Pm`, `_takeable`) while the `go_raze` foothold
   hold (user rule 2026-10-25, matches 60 / 62 / 69: kept) sent those armies to the muster; the siege ended g1745 (village
   ownerless) but the g1690 pack's `BC_FF_GO_T` grace held to g1840. Built (0245d09, unrun): `_takeable` excludes a siege
