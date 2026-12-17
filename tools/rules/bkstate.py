@@ -70,6 +70,8 @@ KS_HP0 = 'bcsh0'       # B -> B's life ratio at the strike commit
 KS_BAD = 'bcsbd'       # B -> since when the trade (base life lost per wave army lost) has read bad
 KS_ARR_PK = 'bcsap'    # B -> the most ring + arriving power the coalition had in this go (the arrival plateau's baseline)
 KS_ARR_T = 'bcsat'     # B -> when that power last grew by BC_KS_GROW x the floor (the plateau timer; reset with the go)
+KS_DMG_HP = 'bcsdh'   # B -> B's life ratio at the strike's last damage reading (phase.py `kspent`: the strike is spent when it stops dropping)
+KS_DMG_T = 'bcsdt'    # B -> when that reading was taken (reset with the go)
 GO_APPR = 'bcapt'     # faction -> time its armies were first sent on the ring march this go (go.py `approach`; the gather clock starts there; older than the go time = not yet)
 KS_GIVEUP = 'bcsgu'   # B -> time a member found the ring plus the arriving power under the floor: the phase regroups the go (read at p2)
 
