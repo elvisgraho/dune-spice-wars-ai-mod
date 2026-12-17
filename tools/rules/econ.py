@@ -399,6 +399,17 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('noreq')
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
+    # passive Hegemony (killplan 590cda3d: the Crafts Workshop pick sat refused at a full special village for 1000-1800 s,
+    # `bstall` r 157, g2532-4240 on three factions; vanilla replaces the lowest-scored building only when the pick beats it):
+    # while the faction races its own Hegemony route, + CRAFTS_BONUS, like the Water Extractor's
+    from rules.research import PASSIVE_BUILDING, route_objective   # local: research imports the build rules
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(PASSIVE_BUILDING))), b=b.const('i32', 0),
+          offset='ncraft')
+    route_objective(fb, b, cx, 1, 'ncraft')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', CRAFTS_BONUS))
+    fb.op('Mov', dst=why, src=fb.string('passive'))
+    fb.op('JAlways', offset='log')
+    fb.label('ncraft')
     vt = value_table()
     vids = sorted(vt)
     # the village's zone before the jump table (fetched after it, it was never set: per-wind output counted wind 1

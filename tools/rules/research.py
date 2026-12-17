@@ -14,6 +14,9 @@ a new key its `Key`. A key is typed:
 - `Key('effect', attribute id)`: any development that grants the attribute (resolved on the faction's EFFECTIVE tree: a
   replacement that lacks the effect, e.g. Atreides' Proud Liberator for Siege Incentives, is not a source; why `tree`);
   once any source is researched the effect counts as had (why `have`: bonuses are never stacked from a second source);
+- `Key('unlock', building id)`: any development that unlocks the building (`Unlock_TBuilding`, resolved on the faction's
+  effective tree like an effect: Harkonnen's Symbols of Authority replaces Wonders of the Desert as the Crafts Workshop
+  source, its replaced Valuable Trinkets no longer unlocks it); a source researched counts as had;
 - `Key('dev', development id)`: a tree slot (the original id); a faction that replaces it researches its replacement.
 priority 1-100 (higher wins; RR_P_*); deadline = absolute game second by which the development must be done (0: none).
 
@@ -36,6 +39,13 @@ rest unchanged. Research costs Knowledge speed only (no Authority, Solari or Inf
 The base-kill campaign is the first owner: while its plan level is 2 (intervene) and the leader is another faction, it
 requests the development that grants Unit_DamageVsMainBases_ARatio (Siege Incentives) at the leader's REAL finish minus
 the faction's kill days (rules/victory.py `VK_RAW`) / gain (gain 1 + the attribute), RR_P_CAMPAIGN; at any other level it withdraws.
+
+The passive owner asks for the development that unlocks the Crafts Workshop (`PASSIVE_BUILDING`; the data names the
+source per faction: Valuable Trinkets, Harkonnen's Symbols of Authority behind Instill Fear and Monitoring Networks)
+while the faction races its own Hegemony route (`route_objective`), at RR_P_PASSIVE (under the campaign, over the
+cheaper-Annex route request: workshops yield Hegemony without Authority), no deadline (killplan 590cda3d: Harkonnen
+researched Symbols of Authority only from g4559, `vheg` `p` 0 all game, flat 21-23k g3300-5100, while Fremen's workshops
+gave `p` 1140-1368).
 
 Log `rsteer` once per pick change per faction (f, why, pick, req, n, eta%, dl%): why none / tree / have / nospeed / late /
 pick, pick the development id raised ('-' none), req the served owners' bit mask (OWNERS order, bit 1 first), n the
@@ -65,10 +75,12 @@ Key = namedtuple('Key', 'kind ref')
 ANNEX_COST = 'Outpost_NumberCost_MRatio'   # Outpost Logistics: the owned-village term of every Annex cost x0.7
 ANNEX_ALL = 'Faction_Outpost_Cost_MRatio'   # Local Dialect Studies (T0, not replaced for Atreides): every Annex cost x0.85
 ANNEX_PEACE = 'Outpost_PeacefulAnnex_TRes_Cost_MRatio'   # Atreides' Embrace Culture (replaces Outpost Logistics): PeacefullyAnnex x0.8
-KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE))   # every key a request may carry (index = the stored key id)
+PASSIVE_BUILDING = 'CraftsWorkshop'   # the passive-Hegemony building (GENERAL: 8 / day each, special regions only)
+KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE),
+        Key('unlock', PASSIVE_BUILDING))   # every key a request may carry (index = the stored key id)
 ROUTE_ORDER = (2, 1, 3)   # the route owner's keys in the order it asks for them (cheapest tier first); see `_route_key`
-OWNERS = ('campaign', 'route')   # every owner (bit 1 << index in the `req` mask)
-CAMPAIGN, ROUTE = OWNERS
+OWNERS = ('campaign', 'route', 'passive')   # every owner (bit 1 << index in the `req` mask)
+CAMPAIGN, ROUTE, PASSIVE = OWNERS
 RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
 WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')   # the code of a pick state: the highest reached wins
 
@@ -99,6 +111,11 @@ def _grants(row, ref):
                for a in row.get('attributes', []))
 
 
+def _unlocks(row, building):
+    return any(a.get('ref') == 'Unlock_TBuilding' and (a.get('target') or {}).get('building') == building
+               for a in row.get('attributes', []))
+
+
 def effect_gain(ref):
     """1 + the largest value the effect has in any development row (the damage factor of Siege Incentives: 1.5)."""
     rows, _ = _tree()
@@ -119,6 +136,8 @@ def candidates(fac, key):
     steps = [v['val'] for v in _const('Development_StepsPerTier')['values']]
     if key.kind == 'effect':
         slots = [s for s, r in rows.items() if not r.get('faction') and _grants(rows[rp.get(s, s)], key.ref)]
+    elif key.kind == 'unlock':
+        slots = [s for s, r in rows.items() if not r.get('faction') and _unlocks(rows[rp.get(s, s)], key.ref)]
     elif key.kind == 'dev':
         slots = [rows[key.ref].get('replaces') or key.ref]
     else:
@@ -247,6 +266,18 @@ def _route_request(fb, b, cx, fac, now, res):
     fb.op('JAlways', offset=done)   # no development rows for this faction kind: no request
     fb.label(wd)
     withdraw_research_request(fb, b, cx, fac, ROUTE)
+    fb.label(done)
+
+
+def _passive_request(fb, b, cx, fac, now):
+    """The passive owner: while the faction races its own Hegemony route, the development that unlocks the Crafts Workshop
+    (no deadline: workshops pay from the day they stand); else withdraw. A faction that has it reads why `have`."""
+    wd, done = _uid('rpw'), _uid('rpd')
+    route_objective(fb, b, cx, fac, wd)
+    post_research_request(fb, b, cx, fac, PASSIVE, Key('unlock', PASSIVE_BUILDING), b.const('f64', RR_P_PASSIVE), None, now)
+    fb.op('JAlways', offset=done)
+    fb.label(wd)
+    withdraw_research_request(fb, b, cx, fac, PASSIVE)
     fb.label(done)
 
 
@@ -426,6 +457,7 @@ def build_research_steer(cx, helpers, new_ids):
     now = b.field(_state(fb, b, cx), 'time')
     _campaign_request(fb, b, cx, 1, now, gain)
     _route_request(fb, b, cx, 1, now, res)
+    _passive_request(fb, b, cx, 1, now)
     owners = [_load_owner(fb, b, cx, 1, now, o) for o in OWNERS]
     dvl = b.call('ent.Faction.get_developments', 1)
     fb.op('JNull', reg=dvl, offset='end')

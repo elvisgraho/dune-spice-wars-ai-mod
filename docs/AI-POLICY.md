@@ -539,6 +539,12 @@ Annex cost x0.85, T0; replaced without it for Smugglers, Corrino, Vernius), Outp
 owned-village term x0.7; replaced for Atreides and Smugglers), Atreides' Embrace Culture (PeacefulAnnex cost x0.8). Smugglers have
 no generic Annex discount (Aegis of the Underworld only zeroes the Pillaged penalty): `tree`. Atreides have no main-base
 damage development (Proud Liberator replaces Siege Incentives): the campaign request reads `tree`; that is the data, not a resolver gap.
+A third owner, `passive`, under the same route predicate asks for the development that unlocks the Crafts Workshop (`Key('unlock', ...)`,
+`Unlock_TBuilding` in the faction's effective tree: Valuable Trinkets; Harkonnen's Symbols of Authority behind Instill Fear and
+Monitoring Networks), priority RR_P_PASSIVE (under the campaign's, over the route's), no deadline: workshops pay Hegemony without Authority
+(590cda3d: Harkonnen's Symbols of Authority started g4559, `vheg` `p` 0 all game, while Fremen's workshops gave `p` 1140-1368). The
+econ score adds CRAFTS_BONUS to a Crafts Workshop pick under the same predicate (`esteer` why `passive`): the pick sat refused at a full
+special village for 1000-1800 s (`bstall` r 157) until it beat the building vanilla would replace.
 No request: vanilla's choice stands. Research costs Knowledge speed only, so a capture waiting for Authority never holds it. `rsteer` logs one
 row per pick change (f, why none/tree/have/nospeed/late/pick, pick, req owners mask, n chain left, eta%, dl%). `rdev` (observer, every
 faction) logs the engine's own research start and completion (act start / done): see docs/TESTBED.md "Research request row".

@@ -43,5 +43,16 @@ class ResearchTree(unittest.TestCase):
         self.assertEqual(target, 'HighCommand')
 
 
+    def test_craft_unlock_source_follows_each_faction_tree(self):
+        """Data fact: the Crafts Workshop unlock is Valuable Trinkets, Harkonnen's replacement Symbols of Authority (behind
+        Instill Fear and Monitoring Networks); every faction has one source."""
+        key = Key('unlock', 'CraftsWorkshop')
+        (target, chain), = candidates('Harkonnen', key)
+        self.assertEqual((target, [i for i, _ in chain][-3:]), ('SymbolsOfAuthority', ['InstillFear', 'MonitoringNetworks', 'SymbolsOfAuthority']))
+        for fac in factions():
+            self.assertEqual(len(candidates(fac, key)), 1, fac)
+
+
 if __name__ == '__main__':
     unittest.main()
+

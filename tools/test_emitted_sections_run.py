@@ -2408,6 +2408,12 @@ class EmittedSectionsRun(unittest.TestCase):
         self._rsteer(0, p=p, fac=fac)
         self.assertNotIn(fac, p.maps[p.map_ids['rrt_route']])   # response and route gone: withdrawn
 
+    def test_passive_request_follows_the_hegemony_race(self):
+        p, fac, _ = self._rsteer(0, race=True)
+        self.assertIn(fac, p.maps[p.map_ids['rrt_passive']])
+        self._rsteer(0, p=p, fac=fac)
+        self.assertNotIn(fac, p.maps[p.map_ids['rrt_passive']])
+
     # start / completion observers (rules/research.py `rdev`, rules/econ.py `bstart`): the wrapper reaches its end, calls the
     # original once with its own arguments and logs one row (none when the engine refused); no assertion on a decision
     def _obs_fixture(self, section, by_name, orig_result):
