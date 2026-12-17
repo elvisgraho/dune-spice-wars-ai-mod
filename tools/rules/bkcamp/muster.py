@@ -788,7 +788,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffv, offset='muw_g')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='muw_ok')
     fb.label('muw_g')
-    _arrive_gate(fb, b, cx, helpers, x, mgt, 'mu', 'muw_ok')
+    _arrive_gate(fb, b, cx, helpers, x, mgt, 'mu', 'muw_ok', route=True)
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset='mu_ok')
     # an army the kit wait release freed (stamp within BC_KS_KIT_WAIT s) is taken back once the release is over, out of the Annex /

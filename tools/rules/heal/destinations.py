@@ -10,8 +10,9 @@ def build_unsafe(cx, threat, own, pw, terrain):
     (sticky ? STICKY : 1), 2 overwhelming: threat > (own + power of self) * OVERWHELM, or within RALLY_MIN of the
     owner's running rally's danger structure (map `rly`, `rlyt` within RALLY_HOLD: no heal / flee trip next to it),
     or when self's straight walk to s passes within CROSS_R of the owner's structure under at-war siege (besieger or
-    occupier at war with the owner, threat within LOCAL >= RALLY_MIN_H) or of the rally's danger structure (_crosses; not one self stands within
-    CROSS_R of: that fight is the retreat logic's)."""
+    occupier at war with the owner, threat within LOCAL >= RALLY_MIN_H), of an at-war faction's village with that much
+    power around it (the walk past an enemy village's militia and guns), or of the rally's danger structure (_crosses; not one
+    self stands within CROSS_R of: that fight is the retreat logic's)."""
     fb = FB(cx, [cx.t('ent.Structure'), cx.t('ent.Army'), cx.t('bool'), cx.t('ent.Faction')], cx.t('i32'))
     b = B(fb)
     from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
@@ -93,6 +94,46 @@ def build_unsafe(cx, threat, own, pw, terrain):
     _crosses(fb, b, cx, ax, ay, sx, sy, px, py, CROSS_R, 'cross')
     fb.op('JAlways', offset='cl')
     fb.label('crly')
+    # ... or an enemy village with real power around it (an at-war faction's structure with a siege component, threat within LOCAL
+    # >= RALLY_MIN_H: its militia, turrets and the armies at it): the walk to a supply point past it is a gauntlet whatever the
+    # supply point itself reads (killplan 20261217-203635: Fremen's starving stack at 620,886 took the nearest sietch, Arslulah
+    # 833,713, 47 from Ulval, over Arn-Al'nit 411 away on a clear line; both read contested). Not one self already stands within
+    # CROSS_R of (that fight is the retreat logic's), nor s itself
+    xfs = b.cast(fb.get(_state(fb, b, cx), 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=xfs, offset='xvd')
+    xfi, xfn, xsi, xsn = (fb.reg(cx.t('i32')) for _ in range(4))
+    xf = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=xfn, src=b.field(xfs, 'length'))
+    fb.op('Mov', dst=xfi, src=b.const('i32', 0))
+    b.loop_head('xvf')
+    fb.op('JSGte', a=xfi, b=xfn, offset='xvd')
+    fb.op('Mov', dst=xf, src=b.cast(b.call('hl.types.ArrayObj.getDyn', xfs, xfi), 'ent.Faction'))
+    fb.op('Incr', dst=xfi)
+    fb.op('JNull', reg=xf, offset='xvf')
+    fb.op('JEq', a=xf, b=owner, offset='xvf')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), owner, xf), offset='xvf')
+    xss = b.cast(fb.get(xf, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=xss, offset='xvf')
+    fb.op('Mov', dst=xsn, src=b.field(xss, 'length'))
+    fb.op('Mov', dst=xsi, src=b.const('i32', 0))
+    b.loop_head('xvs')
+    fb.op('JSGte', a=xsi, b=xsn, offset='xvf')
+    c = b.cast(b.call('hl.types.ArrayObj.getDyn', xss, xsi), 'ent.Structure')
+    fb.op('Incr', dst=xsi)
+    fb.op('JNull', reg=c, offset='xvs')
+    fb.op('JNull', reg=b.field(c, 'siege'), offset='xvs')
+    fb.op('Mov', dst=ce, src=c)
+    fb.op('JEq', a=ce, b=s, offset='xvs')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', 1, ce), b=cr, offset='xvs')
+    fb.op('Mov', dst=px, src=b.field(ce, 'posx'))
+    fb.op('Mov', dst=py, src=b.field(ce, 'posy'))
+    _crosses(fb, b, cx, ax, ay, sx, sy, px, py, CROSS_R, 'xvh')
+    fb.op('JAlways', offset='xvs')
+    fb.label('xvh')
+    fb.op('Call3', dst=cq, fun=threat, arg0=owner, arg1=ce, arg2=b.const('f64', LOCAL))
+    fb.op('JSLt', a=cq, b=ch, offset='xvs')
+    fb.op('JAlways', offset='cross')
+    fb.label('xvd')
     rd2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(owner))
     fb.op('JNull', reg=rd2, offset='nocross')
     fb.op('Mov', dst=ce, src=b.cast(rd2, 'ent.Entity'))

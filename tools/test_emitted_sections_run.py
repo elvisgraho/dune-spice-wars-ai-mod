@@ -22,6 +22,11 @@ class Arr(list):
         return self if name == 'array' else None
 
 
+def _rlen(a, e, near):
+    """aimod_rlen stub: the straight line (the zone route is the helper's own test)."""
+    return ((a.posx - e.posx) ** 2 + (a.posy - e.posy) ** 2) ** 0.5
+
+
 class EmittedSectionsRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -35,7 +40,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}
         hp = self.p.frames['_emit_numbers']['helpers']
         # aimod_land / aimod_ndland (the arrival projection's): on our land
-        self.p.handlers = {hp['land']: lambda fac, e: 0.0, hp['ndland']: lambda fac, e: 0.0}
+        self.p.handlers = {hp['land']: lambda fac, e: 0.0, hp['ndland']: lambda fac, e: 0.0, hp['rlen']: _rlen}
         self.p.logs = []
         self.p.wars = set()
 
@@ -714,6 +719,44 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 0, {'end'})
                 self.assertEqual(p.regs[p.frame['best']], want)
 
+    def test_route_length_follows_the_zone_hops(self):
+        """`build_rlen` (aimod_rlen, the base-kill supply projection's leg): the walk through the zone route's hop centres
+        is longer than the straight line when the route bends; no path, a missing zone or a hop already near the target
+        leave the straight distance (never shorter than the line)."""
+        za, zh, zt = Obj(n=1), Obj(n=2), Obj(n=3)  # distinct contents: Obj compares by value
+        cases = (('bent route', {id(za): zh, id(zh): zt}, 100.0, 2 * (200 ** 2 + 200 ** 2) ** 0.5),
+                 ('no path', {id(za): None}, 100.0, 400.0),
+                 ('hop within near of the target', {id(za): zh, id(zh): zt}, 300.0, 400.0))
+        for why, nxt, near, want in cases:
+            with self.subTest(why=why):
+                p = self.p.setup('build_rlen')
+                cx = p.frame['cx']
+                p.handlers = {p.frame['route']: lambda cur, to: nxt.get(id(cur)),
+                              cx.fn('ent.Zone.getCenter').findex.value: lambda z: Obj(x=200, y=200)}
+                p.regs[0], p.regs[1], p.regs[2] = Obj(posx=0, posy=0, zone=za), Obj(posx=400, posy=0, zone=zt), near
+                self.reaches(p, 0, {'end'})
+                self.assertAlmostEqual(p.regs[p.frame['tot']], want, places=3)
+
+    def test_heal_walk_past_an_enemy_village_is_overwhelming(self):
+        """`build_unsafe` (aimod_unsafe, the heal / resupply destination judge): a walk that passes an at-war faction's village
+        with real power around it reads overwhelming (2) whatever the destination reads; with no power there, or no village on
+        the way, the judge goes on to the destination's own threat reading (label `ncr`)."""
+        for why, vx, vy, heat, want in (('past a defended village', 200, 60, 200000.0, 2),
+                                        ('village without power', 200, 60, 0.0, 0),
+                                        ('village off the line', 200, 600, 200000.0, 0)):
+            with self.subTest(why=why):
+                us, foe = Obj(kind='Fremen', structures=Obj(array=[])), Obj(kind='Atreides')
+                foe.update(structures=Obj(array=[Obj(posx=vx, posy=vy, siege=Obj(), owner=foe)]))
+                p = self.p.setup('build_unsafe')
+                cx = p.frame['cx']
+                p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, factions=Obj(array=[us, foe]))))
+                p.handlers = {cx.fn('logic.state.State.areAtWar').findex.value: lambda st, a, b: True,
+                              p.frame['threat']: lambda fac, e, r: heat}
+                p.regs[0] = Obj(posx=400, posy=0, owner=us)
+                p.regs[1], p.regs[2], p.regs[3] = Obj(posx=0, posy=0), False, us
+                self.reaches(p, 0, {'end', 'ncr'})
+                self.assertEqual(p.regs[p.frame['res']], want)
+
     def test_village_hegemony_weight_runs(self):
         """`build_vheg` (aimod_vheg, the leader-village press / steer / row weight): a special region's level plus each working
         Crafts Workshop of the village; a plain village, other buildings and a workshop not working add nothing."""
@@ -763,7 +806,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p.handlers = {helpers['striking']: lambda army: why == 'hold',
                               helpers['wormonly']: lambda army: why == 'worm',
                               helpers['land']: lambda fac, e: e.get('land', 0.0),
-                              helpers['ndland']: lambda fac, e: e.get('land', 0.0)}
+                              helpers['ndland']: lambda fac, e: e.get('land', 0.0), helpers['rlen']: _rlen}
                 if why == 'claim':
                     p.maps[p.map_ids['tkp']][a] = P_RAZE + 1
                     p.maps[p.map_ids['tkt']][a] = 100
@@ -789,7 +832,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 helpers, cx = p.frame['helpers'], p.frame['cx']
                 p.logs.clear()  # the probe's log is shared by every subtest: a `take` row of an earlier case is not this one's
                 p.handlers = {helpers['striking']: lambda army: False, helpers['wormonly']: lambda army: False,
-                              helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0,
+                              helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen,
                               cx.fn('hl.types.ArrayObj.remove').findex.value: lambda arr, x: arr.remove(x) is None,
                               cx.fn('logic.ai.AIOrder.removeAbilitiesOfUnit').findex.value: lambda o, x: None}
                 p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))

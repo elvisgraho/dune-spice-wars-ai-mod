@@ -272,3 +272,71 @@ def build_route(cx, worm=True):
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     return fb.build()
+
+
+RLEN_HOPS = 40  # aimod_rlen follows at most this many hops (the zone graph's diameter is far smaller; a loop bound, not a limit)
+
+
+def build_rlen(cx, route):
+    """aimod_rlen(a, to, near) -> f64: the length of the walk the base-kill marches send army `a` on toward entity `to`:
+    a's position -> the centre of each zone hop of `aimod_route` (the next zone of a desert-free zone path, taken again
+    from every hop reached) -> `to`. The march ends its hops where a hop centre lies within `near` of `to` (straight on
+    from there: go.py `gz_dir`) or the next hop is `to`'s own zone (`_route_move` goes direct). The straight distance
+    when a or `to` has no zone, no path exists or on error, so a projection built on it never reads shorter than the
+    straight line. Same helper as the movers' (`route`), so the supply projection and the march cannot disagree."""
+    fb = FB(cx, [cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    tot, run, px, py, dx, dy = (fb.reg(cx.t('f64')) for _ in range(6))
+    k = fb.reg(cx.t('i32'))
+    cur, tz, hop = (fb.reg(cx.t('ent.Zone')) for _ in range(3))
+    fb.op('Mov', dst=tot, src=b.const('f64', 0))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('Mov', dst=tot, src=b.call('ent.Entity.getDistTo', 0, 1))
+    fb.op('Mov', dst=cur, src=b.call('ent.Entity.get_zone', 0))
+    fb.op('JNull', reg=cur, offset='end')
+    fb.op('Mov', dst=tz, src=b.call('ent.Entity.get_zone', 1))
+    fb.op('JNull', reg=tz, offset='end')
+    fb.op('Mov', dst=px, src=b.field(0, 'posx'))
+    fb.op('Mov', dst=py, src=b.field(0, 'posy'))
+    fb.op('Mov', dst=run, src=b.const('f64', 0))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head('h')
+    fb.op('JSGte', a=k, b=b.const('i32', RLEN_HOPS), offset='fin')
+    fb.op('Incr', dst=k)
+    fb.op('JEq', a=cur, b=tz, offset='fin')
+    fb.op('Call2', dst=hop, fun=route, arg0=cur, arg1=tz)
+    fb.op('JNull', reg=hop, offset='end')  # no path: the straight distance stays
+    fb.op('JEq', a=hop, b=tz, offset='fin')
+    hc = b.call('ent.Zone.getCenter', hop)
+    fb.op('JNull', reg=hc, offset='end')
+    fb.op('Sub', dst=dx, a=b.field(hc, 'x'), b=b.field(1, 'posx'))
+    fb.op('Sub', dst=dy, a=b.field(hc, 'y'), b=b.field(1, 'posy'))
+    fb.op('Mul', dst=dx, a=dx, b=dx)
+    fb.op('Mul', dst=dy, a=dy, b=dy)
+    fb.op('Add', dst=dx, a=dx, b=dy)
+    fb.op('Mul', dst=dy, a=2, b=2)
+    fb.op('JSLte', a=dx, b=dy, offset='fin')  # the hop lies within `near` of the target: straight on from here
+    fb.op('Sub', dst=dx, a=b.field(hc, 'x'), b=px)
+    fb.op('Sub', dst=dy, a=b.field(hc, 'y'), b=py)
+    fb.op('Mul', dst=dx, a=dx, b=dx)
+    fb.op('Mul', dst=dy, a=dy, b=dy)
+    fb.op('Add', dst=dx, a=dx, b=dy)
+    fb.op('Add', dst=run, a=run, b=b.call('hxd.$Math.sqrt', dx))
+    fb.op('Mov', dst=px, src=b.field(hc, 'x'))
+    fb.op('Mov', dst=py, src=b.field(hc, 'y'))
+    fb.op('Mov', dst=cur, src=hop)
+    fb.op('JAlways', offset='h')
+    fb.label('fin')
+    fb.op('Sub', dst=dx, a=b.field(1, 'posx'), b=px)
+    fb.op('Sub', dst=dy, a=b.field(1, 'posy'), b=py)
+    fb.op('Mul', dst=dx, a=dx, b=dx)
+    fb.op('Mul', dst=dy, a=dy, b=dy)
+    fb.op('Add', dst=dx, a=dx, b=dy)
+    fb.op('Add', dst=run, a=run, b=b.call('hxd.$Math.sqrt', dx))
+    fb.op('Mov', dst=tot, src=run)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=tot)
+    return fb.build()
