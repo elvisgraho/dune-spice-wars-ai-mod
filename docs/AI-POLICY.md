@@ -218,6 +218,12 @@ justify proposing an action. It cannot grant permission to move another mission'
   (`aimod_mission`) never count or take a marcher for a village rescue (a rebellion included); `_rallying` never reads a
   member as a rally walk. Own main-base Defense (`P_MAINBASE` 100) and every emergency owner (rotation, operation-zone exit,
   fight retreat, worm escape) outrank it: the owner takes the unit at once and `_march_sweep` / the dispatch skip delete
+  Own main-base Defense (the vanilla query at priority >= 10) takes a marcher unless it cannot get home before the base falls:
+  `bkstate.own_base_sample` (every member pass, maps `bcol` `bcot` `bco0` `bcot0` `bcor`) keeps the base's life ratio and its
+  loss rate since the drop began (a base heals only outside combat, REVERSING "Base regen window", so a drop is damage taken;
+  a sample that does not drop clears the rate), and `home_late` drops the marcher from that pick when its `aimod_rlen` walk
+  over `CONTEST_SPD` exceeds life / rate (sample under `CLAIM_TTL` old). No observed loss: Defense keeps first call. The
+  marcher stays on the attack, `bcmem` act `keep` why `late` (home, fall in s).
   the record (`bcmem` act `loss`, why emergency / flee / worm / hold / busy / dying / starved / claim / crossing). The
   campaign's own ends are `release` (why base, target, peace, go). The sweep runs every member pass in every phase. A
   released army rejoins only through the next accepted send, and in the same go only when `_arrive_gate` (the route's supply
