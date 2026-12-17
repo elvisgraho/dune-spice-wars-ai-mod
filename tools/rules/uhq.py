@@ -265,8 +265,7 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     fb.op('JSGte', a=cap, b=b.const('i32', UHQ_MIN), offset='capok')
     fb.op('Mov', dst=cap, src=b.const('i32', UHQ_MIN))
     fb.label('capok')
-    why, best = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=why, src=b.const('i32', 0))
+    best = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=best, src=b.const('f64', 0))
     fb.op('JSGte', a=n, b=cap, offset='capped0')
     # Annex reserve: the next HQ costs UHQ_AUTH x (HQs + 1) Authority; no install that leaves less than our cheapest
@@ -305,21 +304,18 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     near = fb.reg(cx.t('f64'))
     fb.op('Add', dst=near, a=au, b=b.const('f64', UHQ_NEAR_AU))
     fb.op('JSLt', a=near, b=cmf, offset='end')  # the Annex is far off: build
-    fb.label('strict')
-    fb.op('Mov', dst=why, src=b.const('i32', 2))
-    fb.op('JAlways', offset='scan')
-    fb.label('capped0')
-    fb.op('Mov', dst=why, src=b.const('i32', 1))
-    fb.label('scan')
-    # the cap or the reserve binds: an HQ that pays still goes. A foothold in the base-kill target's land (pay >=
-    # UHQ_LEAD_PAY) passes both; an income HQ passes the reserve when its gain / day reaches UHQ_PAY_PER_AU x its
-    # Authority cost (aimod_uhqpay); the placement then keeps only paying hosts (flag `uhqpf`)
-    _pay_scan(fb, b, cx, fac, pay, best)
-    fb.op('JSLt', a=best, b=b.const('f64', UHQ_LEAD_PAY), offset='nolead')
-    _flag_pay(fb, b, cx, fac)
-    fb.op('JAlways', offset='end')
-    fb.label('nolead')
-    fb.op('JEq', a=why, b=b.const('i32', 1), offset='capped')
+    def pay_lift(tag):
+        # the cap or the reserve binds: an HQ that pays still goes. A foothold in the base-kill target's land (pay >=
+        # UHQ_LEAD_PAY) passes both; an income HQ passes the reserve (not the cap) when its gain / day reaches
+        # UHQ_PAY_PER_AU x its Authority cost (aimod_uhqpay); the placement then keeps only paying hosts (flag `uhqpf`)
+        _pay_scan(fb, b, cx, fac, pay, best)
+        fb.op('JSLt', a=best, b=b.const('f64', UHQ_LEAD_PAY), offset=tag + 'nl')
+        _flag_pay(fb, b, cx, fac)
+        fb.op('JAlways', offset='end')
+        fb.label(tag + 'nl')
+
+    fb.label('strict')  # the reserve binds: au, nxt, cmf are set on every path here
+    pay_lift('rs')
     flr = fb.reg(cx.t('f64'))
     _pay_floor(fb, b, cx, n, flr)
     fb.op('JSLt', a=best, b=flr, offset='bind')
@@ -333,6 +329,8 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     _log_ev(fb, b, cx, helpers, 'uhqres', [('f', fb.get(fac, 'kind')), ('n', nf2), ('au', au), ('left', nxt),
                                            ('cmin', cmf), ('pay', best), ('floor', flr)])
     fb.op('JAlways', offset='end')
+    fb.label('capped0')  # the cap binds (Smugglers: only they hold HQs); only a foothold lifts it
+    pay_lift('cp')
     fb.label('capped')
     fb.op('Bool', dst=stop, value=True)
     _throttle(fb, b, cx, 'uhqcap', fac, 120, 'end')
