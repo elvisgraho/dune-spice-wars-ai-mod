@@ -7,7 +7,8 @@ one try (phase 2) from its go time `GO` on. Times are game seconds (State.time).
 level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by common
 `_bk_target`) are not campaign state; only the two the campaign and the ops brain read are named here (PLAN_LEVEL,
 PLAN_ETA). The victory observation / decision maps are named below."""
-from rules.common import _bk_target, _global_map, _map_val, _uid
+from rules.common import _age, _bk_target, _global_map, _map_val, _state, _uid
+from rules.thresholds import DEN_FRESH
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -128,6 +129,22 @@ REBIND_RESET = ('bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt
 
 # ---- per order
 FIGHT_ORDER = 'bcfo'   # order -> B: never written since the order-Raze path was removed (hunt/running.py and tasks.py still read it)
+
+
+# ---- the denial reading (AI-POLICY "Denial reading"): the member's foothold / step capture is bound by Authority, so the
+# leader's territory is the denial it can still afford. Written by bkcamp/muster.py every pass, read by annex/scoring.py,
+# annex/valuation.py, strat.py and sdrop.py through `denial_need`
+DENY = 'bcden'         # faction -> game time of its last denial reading (absent or older than DEN_FRESH: none)
+DENY_NEED = 'bcdnk'    # faction -> the Authority cost of the capture the campaign wants (the cheapest refused candidate, or the running one)
+
+
+def denial_need(fb, b, cx, fac, none):
+    """f64 register: the Authority cost of faction `fac`'s fresh denial reading (map DENY within DEN_FRESH); jump to `none`
+    when there is no fresh reading. Read-only: only the campaign's muster pass writes the two maps."""
+    t = b.field(_state(fb, b, cx), 'time')
+    _age_r = _age(fb, b, cx, _global_map(fb, b, cx, DENY), fac, t, none)
+    fb.op('JSGt', a=_age_r, b=b.const('f64', DEN_FRESH), offset=none)
+    return _map_val(fb, b, cx, _global_map(fb, b, cx, DENY_NEED), fac, none)
 
 
 def plan_level_below(fb, b, cx, fac, level, skip):

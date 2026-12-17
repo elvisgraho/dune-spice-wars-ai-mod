@@ -174,6 +174,9 @@ def _emit_muster(c):
     ffnc, ffnk, ffnl = (fb.reg(cx.t('f64')) for _ in range(3))
     for r_ in (ffnc, ffnk, ffnl):
         fb.op('Mov', dst=r_, src=zero)
+    ffcc, ffcm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # a candidate's Annex cost / the cheapest one refused on it (denial reading)
+    fb.op('Mov', dst=ffcc, src=zero)
+    fb.op('Mov', dst=ffcm, src=b.const('f64', 1 << 20))
     pinned = parse_campaign_target(helpers['campaign_target']) if helpers.get('campaign_target') is not None else None
     ffpk = ffpin = ffpa = pn = None
     if pinned:
@@ -301,9 +304,11 @@ def _emit_muster(c):
         fb.op('JAlways', offset='ffl')
     else:
         fb.op('Add', dst=ffnc, a=ffnc, b=b.const('f64', 1))
-        fb.op('JSLte', a=_annex_cost(fb, b, cx, ffs, fac),
-              b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset='ffl_pay')
+        fb.op('Mov', dst=ffcc, src=_annex_cost(fb, b, cx, ffs, fac))
+        fb.op('JSLte', a=ffcc, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset='ffl_pay')
         fb.op('Add', dst=ffnk, a=ffnk, b=b.const('f64', 1))
+        fb.op('JSGte', a=ffcc, b=ffcm, offset='ffl')
+        fb.op('Mov', dst=ffcm, src=ffcc)
         fb.op('JAlways', offset='ffl')
     fb.label('ffl_pay')
     ffcv = b.call('haxe.ds.ObjectMap.get', ffbv, fb.dyn(ffc))  # another member's claim, fresh
@@ -430,6 +435,47 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footcap'), ('tgt', ffv), ('P', ffp),
                                           ('H', ffh), ('step', ffbs)])
     fb.label('ff_d')
+    # denial reading (AI-POLICY "Denial reading"; maps `bcden` / `bcdnk`, read by annex/scoring + valuation, strat, sdrop):
+    # our foothold / step capture is bound by Authority (the pick ended with every candidate refused on the Annex cost, why 4)
+    # or runs and needs its cost kept: the leader's territory is then the denial we can still afford, so neutral Annexes
+    # that would delay the capture are held back and the Supply Drop stays for leader / foothold targets. No reading when
+    # the capture is dearer than the Authority cap (never affordable), the leader's finish is nearer than DEN_MIN_D days
+    # (no time left for the Annex and the walk), or the pick ended on the power test / a claim (more Authority does not help)
+    ffdn = fb.reg(cx.t('f64'))
+    fb.op('JNotNull', reg=ffv, offset='dn_run')
+    fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='dn_d')   # no scan this pass: the last reading stands until it lapses
+    fb.op('JNotEq', a=ffwy, b=b.const('i32', 4), offset='dn_no')
+    fb.op('JSLte', a=ffnc, b=zero, offset='dn_no')
+    fb.op('JSLt', a=ffnk, b=ffnc, offset='dn_no')
+    fb.op('Mov', dst=ffdn, src=ffcm)
+    fb.op('JAlways', offset='dn_chk')
+    fb.label('dn_run')
+    fb.op('Mov', dst=ffdn, src=_annex_cost(fb, b, cx, b.cast(fb.dyn(ffv), 'ent.Structure'), fac))
+    fb.label('dn_chk')
+    fb.op('JSGt', a=ffdn, b=b.const('f64', DEN_AUTH_CAP), offset='dn_no')
+    dnd = fb.reg(cx.t('f64'))  # the leader's days to its finish (absent: none known)
+    fb.op('Mov', dst=dnd, src=b.const('f64', bks.ETA_MAX))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ld, 'dn_eta', dst=dnd)
+    fb.label('dn_eta')
+    fb.op('JSLt', a=dnd, b=b.const('f64', DEN_MIN_D), offset='dn_no')
+    # the saving fits the time left: the missing Authority at its production (per day, REVERSING "How Hegemony is gained"
+    # reads `getCachedResNetProd` the same way) within DEN_SAVE_FRAC of the days to the leader's finish; none produced, none saved
+    dng, dnp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=dng, a=ffdn, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSLte', a=dng, b=zero, offset='dn_set')   # affordable now: kept for the capture
+    fb.op('Mov', dst=dnp, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSLte', a=dnp, b=zero, offset='dn_no')
+    fb.op('SDiv', dst=dng, a=dng, b=dnp)
+    fb.op('Mul', dst=dnp, a=dnd, b=b.const('f64', DEN_SAVE_FRAC))
+    fb.op('JSGt', a=dng, b=dnp, offset='dn_no')
+    fb.label('dn_set')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.DENY), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.DENY_NEED), fb.dyn(fac), fb.dyn(ffdn))
+    fb.op('JAlways', offset='dn_d')
+    fb.label('dn_no')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.DENY), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.DENY_NEED), fb.dyn(fac))
+    fb.label('dn_d')
     # `footx`: the pick ended without a village and says why (code above; au = our Authority); once per BC_PINX_T per faction
     fb.op('JNotNull', reg=ffv, offset='ff_xd')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='ff_xd')

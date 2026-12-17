@@ -4,6 +4,7 @@ Emits the Annex-only valuation stage into the scoring wrapper's function builder
 Scoring owns the candidate list, registers and enclosing trap.
 """
 from rules.common import *  # noqa: F401,F403
+from rules import bkstate as bks
 
 
 def _annex_value(fb, b, cx, helpers, res, mine, mn):
@@ -1118,6 +1119,29 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
         gh = fb.reg(cx.t('bool'))
         fb.op('Call3', dst=gh, fun=helpers['goalhold'], arg0=fac, arg1=t1, arg2=miss1)
         fb.op('JTrue', cond=gh, offset='an_lgb0')
+    # denial hold (bkstate `denial_need`: our foothold capture is bound by Authority and the base is out of our reach): the
+    # best is the leader's own village, unaffordable by under DEN_HOLD_GAP of its cost, and the missing Authority comes in
+    # within DEN_SAVE_FRAC of the days to the leader's finish at our production: it stands like the pressed village (no
+    # swap to a cheaper neutral). Its capture takes 600 Hegemony off the leader and puts it on us; the swap spent it elsewhere
+    dnl = _uid('dnh')
+    fb.op('JNull', reg=miss1, offset=dnl)
+    fb.op('JSLte', a=b.field(miss1, 'length'), b=zi, offset=dnl)
+    bks.denial_need(fb, b, cx, fac, dnl)
+    dnb = _bk_target(fb, b, cx, fac, dnl)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', t1), b=dnb, offset=dnl)
+    dnq, dnc, dnp, dnd = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('DynGet', dst=dnq, obj=b.call('hl.types.ArrayObj.getDyn', miss1, zi), field=cx.s('qty'))
+    fb.op('Mul', dst=dnc, a=_annex_cost(fb, b, cx, b.cast(fb.dyn(t1), 'ent.Structure'), fac), b=_ratio(fb, b, DEN_HOLD_GAP))
+    fb.op('JSGt', a=dnq, b=dnc, offset=dnl)
+    fb.op('Mov', dst=dnp, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSLte', a=dnp, b=zero, offset=dnl)
+    fb.op('Mov', dst=dnd, src=b.const('f64', bks.ETA_MAX))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), dnb, dnl + 'e', dst=dnd)
+    fb.label(dnl + 'e')
+    fb.op('SDiv', dst=dnq, a=dnq, b=dnp)
+    fb.op('Mul', dst=dnd, a=dnd, b=b.const('f64', DEN_SAVE_FRAC))
+    fb.op('JSLte', a=dnq, b=dnd, offset='an_lgb0')
+    fb.label(dnl)
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', aswt, fb.dyn(fac)), offset='aswt_ok')
     b.call('haxe.ds.ObjectMap.set', aswt, fb.dyn(fac), fb.dyn(now))
     fb.label('aswt_ok')

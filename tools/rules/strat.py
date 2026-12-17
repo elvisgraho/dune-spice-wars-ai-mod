@@ -1041,6 +1041,12 @@ def strat_levers(cx, new_ids):
     # own scan: `rscan`); the first far order locks it (sdrop-trip) and the reach shrinks back
     now_t = b.field(_state(fb, b, cx), 'time')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rscan'), fb.dyn(owner)), offset='sdmil')
+    # denial reading (bkstate `denial_need`: our foothold capture is bound by Authority, the base is out of our reach): the
+    # drop's reach goes to raid.py's scan (the leader's villages; `rscan` above) and the campaign, not to vanilla's Annex /
+    # Pillage pickers, whose far trips went to neutral villages (killplan 132825: `sdrop lock sa` Annex / Pillage)
+    bks.denial_need(fb, b, cx, owner, 'sd_nd')
+    fb.op('JAlways', offset='nosd')
+    fb.label('sd_nd')
     for mp in ('mscan', 'ascan'):
         mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp), fb.dyn(owner))
         nx = mp + '_no'

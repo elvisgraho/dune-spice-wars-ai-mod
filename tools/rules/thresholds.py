@@ -854,6 +854,16 @@ RR_ROUTE_FRAC = 0.5   # the route request is due after this share of our own rea
 AFOC_TTL = 300        # s the autonomous Annex focus (rules/annex/focus.py) lives without a refresh while its objective stands
 AFOC_W = 1.5          # its Annex score weight (the external goal's is GOAL_W 3 / 10): a lean, not a command
 
+# ---- denial: Authority and Supply Drop for the leader's territory while the base is out of reach (AI-POLICY "Denial reading";
+# written by rules/bkcamp/muster.py `bcden`, read by rules/annex/scoring.py + valuation.py, rules/strat.py, rules/sdrop.py)
+DEN_FRESH = 60        # s a denial reading lives without a refresh (the muster pass posts it every BK_T = 10 s; 6 passes)
+DEN_SAVE_FRAC = 0.5   # the missing Authority must be saved within this share of the days to the leader's finish (the rest is the Annex, the walk, the strike)
+DEN_MIN_D = 10        # days: a leader finish nearer than this leaves no time for a foothold (Annex 6 days, GENERAL, + the walk)
+DEN_AUTH_CAP = 500    # the Authority stock cap (GENERAL): a capture dearer than the cap can never be saved for
+DEN_CHEAP = 0.35      # a neutral Annex under this share of the capture's cost delays it by that little (not held back)
+DEN_LEAD_W = 1.6      # the leader's own village: its Annex score x this under the reading (instead of BK_ANX 1.3)
+DEN_HOLD_GAP = 0.4    # the leader's village is saved for (no swap to a cheaper neutral) while its missing Authority is under this share of its cost
+
 # ---- CHOAM market observation and finish estimate (rules/choam.py; REVERSING "CHOAM market")
 RES_SHARE = 46        # resource sheet row CHOAMShare: a faction's shares are `getResource(46)`; ratio = that / market.totalShares
 CH_T = 5              # s: market pass pace (one pass for all factions, whichever controller ticks)

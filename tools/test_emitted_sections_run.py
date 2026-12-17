@@ -67,6 +67,23 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p.setup('_emit_muster', ffc=active, oce=active, ocap=True, ffq=200, ffbd=10, ffv=nearer, ffst=False)
         self.reaches(p, 'ffl_pick', {'ffl', 'ffl_d'})
 
+    def test_muster_denial_reading_is_posted_whole_or_not_at_all(self):
+        """The foothold pick's denial reading (maps `bcden` time / `bcdnk` need) reaches its end whatever the pick's outcome;
+        the two maps always agree (both set or both absent) and the need never exceeds the Authority cap."""
+        by_name = {'ent.Faction.getResource': lambda f, i: 100.0, 'ent.Faction.getCachedResNetProd': lambda f, i: 5.0}
+        fac, ld = Obj(), Obj()
+        for why, nk, cm in ((4, 3.0, 150.0), (4, 1.0, 150.0), (4, 3.0, 9999.0), (5, 3.0, 150.0), (0, 0.0, 150.0)):
+            with self.subTest(why=why, nk=nk, cm=cm):
+                p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
+                                 zero=0.0)
+                p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
+                self.reaches(p, 'ff_d', {'dn_d'})
+                den, need = p.maps[p.map_ids['bcden']], p.maps[p.map_ids['bcdnk']]
+                self.assertEqual(fac in den, fac in need)
+                if fac in need:
+                    from rules.thresholds import DEN_AUTH_CAP
+                    self.assertLessEqual(need[fac], DEN_AUTH_CAP)
+
     # raze
     def test_raze_column_wait_runs(self):
         a, fac = Obj(), Obj()

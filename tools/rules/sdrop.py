@@ -304,6 +304,16 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JSGt', a=ph, b=b.const('i32', ACTION), offset='lo')
     struct_target(o, 'lo')
     fb.op('JEq', a=b.field(z, 'owner'), b=fac, offset='lo')
+    # denial reading (bkstate `denial_need`: our foothold capture is bound by Authority, the base is out of our reach): the
+    # drop is for the leader's village or our foothold capture, not for a neutral trip; the order stays unlocked and the
+    # drop stays free (`sdfree`) for the raid / the campaign
+    bks.denial_need(fb, b, cx, fac, 'lo_dn')
+    dnl = _bk_target(fb, b, cx, fac, 'lo_dn')
+    fb.op('JEq', a=b.field(z, 'owner'), b=dnl, offset='lo_dn')
+    fb.op('JEq', a=fb.dyn(ve), b=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac)),
+          offset='lo_dn')
+    fb.op('JAlways', offset='lo')
+    fb.label('lo_dn')
     # need = what an army must still hold at the target: the militia fight (RAID_ARRIVE) and the walk home from it
     tneed = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=tneed, fun=land, arg0=fac, arg1=ve)

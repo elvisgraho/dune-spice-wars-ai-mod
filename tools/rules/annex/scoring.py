@@ -160,6 +160,13 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='bkf_go')
     fb.op('JAlways', offset='bkf_d')
     fb.label('bkf_go')
+    # denial reading (bkstate `denial_need`: our foothold capture is bound by Authority, the base is out of our reach): the
+    # leader's village Annexed is the denial we can afford (its Hegemony level drops by the village's 600 at the capture and we gain it:
+    # REVERSING "How Hegemony is gained"), so it leads the neutral ones: DEN_LEAD_W instead of BK_ANX
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='bkd_n')
+    bks.denial_need(fb, b, cx, 1, 'bkd_n')
+    fb.op('Mov', dst=bkf, src=_ratio(fb, b, DEN_LEAD_W))
+    fb.label('bkd_n')
     bksc = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bki, src=b.const('i32', 0))
     b.loop_head('bkf')
@@ -226,6 +233,40 @@ def build_scoring(cx, new_ids, helpers):
     _log_ev(fb, b, cx, helpers, 'bfoot', [('f', fb.get(1, 'kind')), ('base', ftbe), ('n', fb.dyn(ftn)),
                                           ('auth', b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)))])
     fb.label('bft_d')
+    # denial reading: the Authority of a faction whose foothold capture it binds is kept for the capture. A neutral Annex
+    # candidate dearer than DEN_CHEAP x the capture's cost (it would delay the capture by more than that share) and beyond
+    # BUNKER_R of our main base (the bunker keeps its own defense and economy) is no target while the reading is fresh;
+    # the leader's villages and the cheap ones stay. Gone with the reading: it lapses when the capture is affordable and
+    # picked, taken, or out of reach (cost over the Authority cap, leader finish under DEN_MIN_D). Logs `bkden` (f, need, n)
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='dnv_d')
+    dnn = bks.denial_need(fb, b, cx, 1, 'dnv_d')
+    dnth = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=dnth, a=dnn, b=_ratio(fb, b, DEN_CHEAP))
+    dnmb = b.call('ent.Faction.get_mainBase', 1)
+    fb.op('JNull', reg=dnmb, offset='dnv_d')
+    dnme = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=dnme, src=dnmb)
+    dnk, dnc = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=dnk, src=b.const('i32', 0))
+    fb.op('Mov', dst=dnc, src=b.const('i32', 0))
+    dne = fb.reg(cx.t('ent.Entity'))
+    b.loop_head('dnv')
+    fb.op('JSGte', a=dnk, b=n, offset='dnv_l')
+    dns = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, dnk), 'ent.Structure')
+    fb.op('Incr', dst=dnk)
+    fb.op('JNull', reg=dns, offset='dnv')
+    fb.op('Mov', dst=dne, src=dns)
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', dne), offset='dnv')   # the leader's / another's: stays
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset='dnv')
+    fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnth, offset='dnv')
+    b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(dne))
+    fb.op('Incr', dst=dnc)
+    fb.op('JAlways', offset='dnv')
+    fb.label('dnv_l')
+    fb.op('JSLte', a=dnc, b=b.const('i32', 0), offset='dnv_d')
+    _throttle(fb, b, cx, 'bkden', 1, 60, 'dnv_d')
+    _log_ev(fb, b, cx, helpers, 'bkden', [('f', fb.get(1, 'kind')), ('need', dnn), ('n', fb.dyn(dnc))])
+    fb.label('dnv_d')
     fb.op('JSLte', a=bkn, b=b.const('i32', 0), offset='bk_d')
     _throttle(fb, b, cx, 'bkpart', 1, 60, 'bk_d')
     _log_ev(fb, b, cx, helpers, 'bkpart', [('f', fb.get(1, 'kind')), ('vs', fb.get(bkt, 'kind')), ('n', fb.dyn(bkn))])
