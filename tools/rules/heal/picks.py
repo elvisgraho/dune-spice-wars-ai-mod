@@ -217,7 +217,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     fb.op('Sub', dst=lk, a=lk, b=b.const('i32', 1))
     lu = b.as_a(b.call('hl.types.ArrayObj.getDyn', lcand, lk), 'ent.Army', 'rl')
     # force-fled by a fight retreat (no order: flee-stamp map `fled`) within RLOCK_FLEE_T, or in a Defense vanilla
-    # cancelled in Waiting (orders.py heal-dead map `dwf`) within DWF_T
+    # cancelled in Waiting (orders.py stop stamps, map `dwf`) within DWF_T
     lfq = fb.reg(cx.t('f64'))
     # both stamps also at an active main base (a lone Atreides army lost at its capital, retreated and was re-sent by the
     # prio-10 all-in Defense every 0.5 s, x21 from 14:21, match 2026-10-05 04:38): it rejoins after RLOCK_FLEE_T

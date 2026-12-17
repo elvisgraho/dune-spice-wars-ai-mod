@@ -10,7 +10,7 @@ with a target: map `rsgd` army -> best (smallest) distance to the target seen, `
 updates both (map `rsgo` army -> that target, `rsgq` army -> that order: a re-targeted Resupply or a new Resupply order
 starts a new best). When the army is in a hostile zone (Army.isInHostileZone: it loses supply), its best is RSG_T s old
 and it now stands >= RSG_GROW farther than that best: the army leaves its order and walks (Move) to
-our nearest structure not marked dead (common._heal_dead; also not an unsafe one). The army is taken out of its
+our nearest structure with a free cell beside it for the army (strand._nearest_home, common._slot_test; also not an unsafe one). The army is taken out of its
 Resupply (commands._take_army: the other armies keep their order; the last one stops it); the maps forget it. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
 Fails safe: in a trap."""
 from rules.commands import _move_to, _take_army

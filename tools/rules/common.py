@@ -205,18 +205,6 @@ def _unreach(fb, b, cx, s_e, t, yes, fac=None):
     fb.label(no)
 
 
-def _heal_dead(fb, b, cx, s, skip):
-    """Jump to `skip` when structure s (entity reg) is a dead heal / home target (map `hbad` s -> until, set by
-    rules/orders.build_heal_dead: Move orders to it keep being cancelled in Waiting)."""
-    hv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'hbad'), fb.dyn(s))
-    no = _uid('hdn')
-    fb.op('JNull', reg=hv, offset=no)
-    hq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=hq, src=hv)
-    fb.op('JSGt', a=hq, b=b.field(_state(fb, b, cx), 'time'), offset=skip)
-    fb.label(no)
-
-
 def _box_true(fb, cx, dst):
     """dst (a Null<Bool> register, e.g. Zone.getDistanceToPlayerTerritory's considerAirfields) = boxed true. A raw
     Bool op into a Null<Bool> register leaves a non-pointer the callee dereferences: it threw inside our traps, and
@@ -1380,7 +1368,7 @@ def _vfield(fb, b, obj, name):
 def _slot_test(fb, b, cx, ux, uy, tgt, noslot, count=1):
     """Sets `noslot` when vanilla's own slot search for a trip of an army standing at (ux, uy) to `tgt` comes up empty: the point on the army's
     side of the event at radius + 5 (AIOrders.getPosNextToTarget), then AIOrders.findPositions(pos, null, n, 0, null)
-    with n = `count` = the order's armies (fillMoveSteps; an empty first slot ends the order at once with InvalidMoveSlots).
+    with n = `count` (an int or an i32 reg) = the order's armies (fillMoveSteps; an empty first slot ends the order at once with InvalidMoveSlots).
     Discovery and the rally's per-army Patrol: one army, n = 1. A null result is the no-slot case (PathGrid.findPositions
     f10011 returns null when it found fewer than `count` positions; fillMoveSteps tests exactly that null). Before this
     it read null as "fail open" and so never refused: Fremen's CrashedHarvester trip was cancelled in Waiting 24 times."""
@@ -1414,8 +1402,22 @@ def _slot_test(fb, b, cx, ux, uy, tgt, noslot, count=1):
     fb.op('Null', dst=nref)
     fb.op('Null', dst=nmargin)
     slots = fb.reg(cx.code.types[fp.type.value].definition.ret.value)
-    fb.op('CallN', dst=slots, fun=fp.findex.value, args=[0, pt, nref, b.const('i32', count), b.const('i32', 0), nmargin])
+    fb.op('CallN', dst=slots, fun=fp.findex.value, args=[0, pt, nref, b.const('i32', count) if isinstance(count, int) else count, b.const('i32', 0), nmargin])
     fb.op('JNotNull', reg=slots, offset=sle)  # PathGrid.findPositions returns null unless it found all `count` positions
     fb.op('Bool', dst=noslot, value=True)
     fb.label(sle)
 
+
+def _slot_test_units(fb, b, cx, units, tgt, noslot):
+    """Sets `noslot` (the caller starts it False) when `_slot_test` fails for any live army of the order's `units`
+    (ArrayObj reg), each from its own position, with n = units.length: fillMoveSteps asks vanilla's slot search for
+    all of them at once and cancels the order with InvalidMoveSlots (Waiting) when it finds fewer than n free cells
+    beside `tgt` (ent.Entity reg). Resupply / heal / strand / muster destinations skip such a target before the order is sent."""
+    u = _uid('slu')
+    n, i = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=n, src=b.field(units, 'length'))
+    a = _army_loop(fb, b, units, n, i, u + 'l', u + 'd')
+    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), tgt, noslot, n)
+    fb.op('JTrue', cond=noslot, offset=u + 'd')
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')

@@ -1096,7 +1096,7 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
             helpers['dact_w'] = w  # the micro doAction tracer: rules/micro.py redirects its Flee site past it
     import aware  # enemy army awareness scan (event `aw`)
     import behave  # behaviour on top of it: safe-heal + hunt (event `hunt`)
-    helpers['log_ids'] = set(new_ids)  # the ai-log wrappers: rules/orders.py heal-dead tells them from rule functions
+    helpers['log_ids'] = set(new_ids)  # the ai-log wrappers: rules/orders.py stop stamps tell them from rule functions
     helpers['wormtest'] = wormtest
     helpers['optest'] = optest
     helpers['campaign_target'] = campaign_target

@@ -395,9 +395,9 @@ def _install(cx, helpers, new_ids):
     report['raid'] = 1
     report['bunker-split'] = 1
     report['annex-wait'] = build_annex_wait(cx, helpers, new_ids)
-    report.update(build_heal_dead(cx, helpers, new_ids))
+    report.update(build_stop_stamps(cx, helpers, new_ids))
     report.update(build_empty_resupply(cx, helpers, new_ids))  # rules/orders.py: no empty retreat Resupply orders
-    report.update(build_dead_resupply(cx, helpers, new_ids))  # rules/orders.py: no Resupply to a dead heal target
+    report.update(build_noslot_resupply(cx, helpers, new_ids))  # rules/orders.py: no Resupply to a target with no slot beside it
     report['strat'] = 1
     report.update(install_sweep(cx, helpers, new_ids, chain, sweep))  # last: sees every added map; its stub is in the chain
     report.update(build_demo_gate(cx, helpers, new_ids))  # rules/econ.py: vanilla surplus demolition only when it lasts

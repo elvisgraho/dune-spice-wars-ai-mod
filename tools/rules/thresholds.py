@@ -493,12 +493,6 @@ ROT_T = 1          # s: the rotation scan (rows, release, Move re-send) runs thi
 ROT_RESEND_T = 2   # s: an army still walking home gets its Move again this often (micro waits OUR_HOLD_T 4 s after one)
 LIFE_CRIT = 0.25   # an army in a fight with others of ours leaves alone to heal only below this life (heal.py `stay`)
 RS_GAP = 15        # s: vanilla's checkUnits Resupply for an army in a fight at most once per this (no 2 s re-issue loop)
-HDEAD_N = 5        # heal-dead (rules/orders.py): this many Resupply / Patrol orders to one structure cancelled in Waiting ...
-HDEAD_W = 60       # ... within this many s mark it dead (was 30: a jammed army re-ordered every 5-7 s
-                   # made 4-5 per 30 s, Atreides x14-21 regroup loops, matches 2026-10-05 01:24 / 01:45) ...
-HDEAD_T = 300      # ... for this long: heal keys and strand skip it (Fremen's Sha-dad: 745 cancels, armies stuck at Wallon)
-HDEAD_REPEAT_W = 1800  # s: ... within this long after the previous mark ran out (an older mark is a fresh start)
-HDEAD_T_MAX = 2400     # s: the repeat marks double (300, 600, 1200, 2400) up to this
 BSPLIT_PRIO = 4    # ... split order priority: above the capture's (Annex 3), so addOrder moves the armies itself
 BSPLIT_KEEP_MIN = 4   # = orders.KEEP_MIN: before Action a split needs an order this big ...
 BSPLIT_KEEP_SHARE = 4 # = orders.KEEP_SHARE: ... and takes at most 1 / this of it (take-keep; more cancels the capture)

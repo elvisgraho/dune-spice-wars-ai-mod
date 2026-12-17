@@ -592,9 +592,13 @@ def _emit_muster(c):
     # the deep desert, not running around it)
     _route_move(x, stg, 'mu_pat', 'mu')
     fb.label('mu_pat')
-    # staging structure marked dead (`hbad`): vanilla cancels its Patrol in Waiting 0.5 s after each issue (Fremen
-    # -> Tuo-Al'mah x33, match 2026-12-16 13:16), so the army walks there by a plain move and no order is added
-    _heal_dead(fb, b, cx, stg, 'mu_mv')
+    # no free cell beside the staging structure for this army (common._slot_test): vanilla cancels its Patrol in
+    # Waiting 0.5 s after each issue (Fremen -> Tuo-Al'mah x33, match 2026-12-16 13:16), so the army walks there by a
+    # plain move and no order is added
+    mns = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=mns, value=False)
+    _slot_test(fb, b, cx, b.field(x, 'posx'), b.field(x, 'posy'), stg, mns)
+    fb.op('JTrue', cond=mns, offset='mu_mv')
     parr = _new_array(fb, b, cx)
     b.call('hl.types.ArrayObj.push', parr, fb.dyn(x))
     pk = fb.reg(cx.t('logic.ai.AIOrderType'))
@@ -611,7 +615,7 @@ def _emit_muster(c):
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mu_mv')
-    # one `mudead` row (f, s = the dead staging structure, a = the army walked there) per structure per 30 s
+    # one `mudead` row (f, s = the staging structure without a free cell, a = the army walked there) per structure per 30 s
     mdl = _uid('mdl')
     _throttle(fb, b, cx, 'mudead', stg, 30, mdl)
     _log_ev(fb, b, cx, helpers, 'mudead', [('f', fb.get(fac, 'kind')), ('s', stg), ('a', x)])

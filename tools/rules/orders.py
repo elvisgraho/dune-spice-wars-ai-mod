@@ -586,20 +586,23 @@ def build_empty_resupply(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'rsfull', [('a', a), ('n', b.field(3, 'length'))])
     fb.op('JAlways', offset='skip')
     fb.label('go')
-    # dead target (hbad): the retreat's [0] ignores the dead mark when every structure is penalised, and its Resupply
-    # dies in Waiting at once, every ~0.5 s (Fremen -> neutral Sand-mara x24 in 12 s, 37:55-38:06, 5 of them re-marked
-    # it dead; match 2026-12-16 12:26). The army still flees by micro (forceFlee is set from the retreat's own
-    # structure list), so no order is the only change: it leaves its capture as the real retreat does
+    # no slot beside the target (common._slot_test_units: vanilla's slot search for these armies finds fewer free cells
+    # than armies): the Resupply would die in Waiting with InvalidMoveSlots at once, every ~0.5 s (Fremen -> neutral
+    # Sand-mara x24 in 12 s, 37:55-38:06, match 2026-12-16 12:26). The army still flees by micro (forceFlee is set from
+    # the retreat's own structure list), so no order is the only change: it leaves its capture as the real retreat does
     rte = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=rte, src=4)
     fb.op('JNull', reg=rte, offset='rd_ok')
-    _heal_dead(fb, b, cx, rte, 'rd_dead')
+    rns = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=rns, value=False)
+    _slot_test_units(fb, b, cx, 3, rte, rns)
+    fb.op('JTrue', cond=rns, offset='rd_dead')
     fb.op('JAlways', offset='rd_ok')
     fb.label('rd_dead')
     rdn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=rdn, src=b.field(3, 'length'))
-    _throttle(fb, b, cx, 'rsdead', rte, 30, 'rd_rel')
-    _log_ev(fb, b, cx, helpers, 'rsdead', [('s', rte), ('n', rdn)])
+    _throttle(fb, b, cx, 'rsnoslot', rte, 30, 'rd_rel')
+    _log_ev(fb, b, cx, helpers, 'rsnoslot', [('s', rte), ('n', rdn)])
     fb.label('rd_rel')
     fb.op('JAlways', offset='rd_m')
     fb.label('rd_ok')
@@ -670,19 +673,19 @@ def build_empty_resupply(cx, helpers, new_ids):
     return {'empty-resupply': 1}
 
 
-def build_dead_resupply(cx, helpers, new_ids):
-    """dead-resupply: checkUnits sends each army needing supply / life to healingStructures[0] by the safe-heal key;
-    when every candidate carries a penalty a dead heal target (map `hbad`, build_heal_dead) can still win, and its
-    Resupply dies in Waiting again (Harkonnen -> neutral sietch Aynrekh x40 cancels in Waiting, 16:28-18:29, while
-    marked dead 7 times, match 2026-10-05 05:48). The checkUnits addOrder call goes through a wrapper returning null
-    for a dead target (the army waits for the next check); log `rsdead` (s, n) once per structure per 30 s. Our check
-    and log sit in a trap: on error vanilla's call runs."""
+def build_noslot_resupply(cx, helpers, new_ids):
+    """noslot-resupply: checkUnits sends each army needing supply / life to healingStructures[0] by the safe-heal key;
+    a target with no free cell beside it for these armies (common._slot_test_units) can still win when every candidate
+    carries a penalty, and its Resupply dies in Waiting with InvalidMoveSlots again (Harkonnen -> neutral sietch
+    Aynrekh x40 cancels in Waiting, 16:28-18:29, match 2026-10-05 05:48). The checkUnits addOrder call goes through a
+    wrapper returning null for such a target (the army waits for the next check); log `rsnoslot` (s, n) once per
+    structure per 30 s. Our check and log sit in a trap: on error vanilla's call runs."""
     add = cx.fn('logic.ai.AIOrders.addOrder')
     ids = {add.findex.value, helpers.get('addOrder', add.findex.value)}
     sites = [op for op in cx.fn('logic.ai.AIUnits.checkUnits').ops
              if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value in ids]
     if len(sites) != 1:
-        raise ValueError(f'dead-resupply: expected 1 addOrder call in checkUnits, found {len(sites)}')
+        raise ValueError(f'noslot-resupply: expected 1 addOrder call in checkUnits, found {len(sites)}')
     at = cx.code.types[add.type.value].definition
     fb = FB(cx, [a.value for a in at.args], at.ret.value, fun_type=add.type.value)
     b = B(fb)
@@ -694,17 +697,21 @@ def build_dead_resupply(cx, helpers, new_ids):
     guard = fb.try_()  # our check and log: an error leaves `dead` false, so vanilla's addOrder runs
     fb.op('Mov', dst=te, src=4)
     fb.op('JNull', reg=te, offset='tend')
-    _heal_dead(fb, b, cx, te, 'dead')
+    fb.op('JNull', reg=3, offset='tend')
+    nsl = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=nsl, value=False)
+    _slot_test_units(fb, b, cx, 3, te, nsl)
+    fb.op('JTrue', cond=nsl, offset='dead')
     fb.op('JAlways', offset='tend')
     fb.label('dead')
     fb.op('Bool', dst=dead, value=True)
-    _throttle(fb, b, cx, 'rsdead', te, 30, 'tend')
+    _throttle(fb, b, cx, 'rsnoslot', te, 30, 'tend')
     n = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n, src=b.const('i32', 0))
     fb.op('JNull', reg=3, offset='lg')
     fb.op('Mov', dst=n, src=b.field(3, 'length'))
     fb.label('lg')
-    _log_ev(fb, b, cx, helpers, 'rsdead', [('s', te), ('n', n)])
+    _log_ev(fb, b, cx, helpers, 'rsnoslot', [('s', te), ('n', n)])
     fb.label('tend')
     fb.end_try(guard)
     fb.op('JTrue', cond=dead, offset='end')
@@ -714,16 +721,14 @@ def build_dead_resupply(cx, helpers, new_ids):
     w = fb.build()
     gate_site(cx, sites[0], w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
-    return {'dead-resupply': 1}
+    return {'noslot-resupply': 1}
 
 
-def build_heal_dead(cx, helpers, new_ids):
-    """Heal-dead: every AIOrder.stop call -> wrapper. A Resupply / Patrol order on a structure stopped with Cancel in
-    Waiting (phase 1: it never got going) or Regroup (3: a jammed walk, the stalled-army cancel) counts against that structure (maps `hdc` s -> count, `hdt` s -> window
-    start); HDEAD_N of them within HDEAD_W s mark it dead for HDEAD_T s (map `hbad` s -> until; read by
-    common._heal_dead in the safe-heal keys and strand). Fremen's Resupply / Patrol orders to the sietch Sha-dad were
-    cancelled in Waiting 868 times in one match (1 success) while 9 armies stood 320 away at Wallon. Logs `hdead`
-    (s, n). A Defense cancelled in Waiting stamps its armies in map `dwf` (retreat lock). In a trap; the original stop
+def build_stop_stamps(cx, helpers, new_ids):
+    """Stop stamps: every AIOrder.stop call -> wrapper. A Defense stopped with Cancel in Waiting (phase 1: vanilla's walk
+    check, e.g. the supply estimate, refused it at once) stamps its armies in map `dwf` (army -> now; the retreat lock
+    keeps them out of Defense picks for DWF_T s). Resupply / Patrol cancels are no longer counted: a destination with
+    no free cell beside it is skipped before the order is sent (common._slot_test_units). In a trap; the original stop
     always runs."""
     orig = cx.fn('logic.ai.AIOrder.stop')
     args = [a.value for a in cx.code.types[orig.type.value].definition.args]
@@ -737,87 +742,11 @@ def build_heal_dead(cx, helpers, new_ids):
     ri, ti = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=1)
     fb.op('JNotEq', a=ri, b=b.const('i32', CANCEL), offset='orig')
-    # Waiting (1) or Regroup (3, checkRegroupOrder's stalled-army cancel / rsguard: the walk there jams; vanilla
-    # re-issued the same Resupply x14-24 per faction a match, match 2026-10-04 23:14); a Defense: Waiting only
-    phv = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=phv, src=b.field(0, 'phase'))
-    fb.op('JSLt', a=phv, b=b.const('i32', 1), offset='orig')
-    fb.op('JSGt', a=phv, b=b.const('i32', REGROUP), offset='orig')
+    fb.op('JNotEq', a=b.field(0, 'phase'), b=b.const('i32', 1), offset='orig')
     fb.op('EnumIndex', dst=ti, value=b.field(0, 'type'))
-    fb.op('JNotEq', a=ti, b=b.const('i32', DEFENSE), offset='hd_nd')
-    fb.op('JEq', a=phv, b=b.const('i32', 1), offset='dfw')
-    fb.op('JAlways', offset='orig')
-    fb.label('hd_nd')
-    fb.op('JEq', a=ti, b=b.const('i32', RESUPPLY), offset='rp')
-    fb.op('JNotEq', a=ti, b=b.const('i32', PATROL), offset='orig')
-    fb.label('rp')
-    # only orders that had armies: vanilla's fight retreat re-issues an empty Resupply (n 0) every tick, cancelled at
-    # once (REVERSING "Fight retreat order spam"): counting those marked Harkonnen's own Qad-Al'nit / Sand-bat dead
-    hu = b.field(0, 'units')
-    fb.op('JNull', reg=hu, offset='orig')
-    fb.op('JSLte', a=b.field(hu, 'length'), b=b.const('i32', 0), offset='orig')
-    tg = b.as_a(b.call('logic.ai.AIOrder.getTarget', 0), 'ent.Structure', 'orig')
-    # an active main base only for Waiting cancels (no path at all: one Harkonnen army's Resupply to Carthag was cancelled
-    # in Waiting 860 times, 10:28-18:40, match 2026-10-05 03:55); a Regroup jam never marks it (Carthag was marked by
-    # jams and its armies healed elsewhere, match 2026-10-04 23:58)
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', tg), offset='hd_mbok')
-    fb.op('JNotEq', a=phv, b=b.const('i32', 1), offset='orig')
-    fb.label('hd_mbok')
-    te = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=te, src=tg)
-    now = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
-    hdc, hdt = _global_map(fb, b, cx, 'hdc'), _global_map(fb, b, cx, 'hdt')
-    n, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=n, src=b.const('f64', 0))
-    tv = b.call('haxe.ds.ObjectMap.get', hdt, fb.dyn(te))
-    fb.op('JNull', reg=tv, offset='fresh')
-    fb.op('SafeCast', dst=q, src=tv)
-    fb.op('Sub', dst=q, a=now, b=q)
-    fb.op('JSGt', a=q, b=b.const('f64', HDEAD_W), offset='fresh')
-    cv = b.call('haxe.ds.ObjectMap.get', hdc, fb.dyn(te))
-    fb.op('JNull', reg=cv, offset='cnt')
-    fb.op('SafeCast', dst=n, src=cv)
-    fb.op('JAlways', offset='cnt')
-    fb.label('fresh')
-    b.call('haxe.ds.ObjectMap.set', hdt, fb.dyn(te), fb.dyn(now))
-    fb.label('cnt')
-    fb.op('Add', dst=n, a=n, b=b.const('f64', 1))
-    b.call('haxe.ds.ObjectMap.set', hdc, fb.dyn(te), fb.dyn(n))
-    # a repeat mark (the structure's last mark ran out less than HDEAD_REPEAT_W s ago): the first cancel marks it,
-    # for twice the previous time; a mark still running is left alone (`hbad` keeps its entry after it expires)
-    dur, nm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=dur, src=b.const('f64', HDEAD_T))
-    fb.op('Mov', dst=nm, src=n)
-    hbm, hdl = _global_map(fb, b, cx, 'hbad'), _global_map(fb, b, cx, 'hdl')
-    pv = b.call('haxe.ds.ObjectMap.get', hbm, fb.dyn(te))
-    fb.op('JNull', reg=pv, offset='hd_cmp')
-    fb.op('SafeCast', dst=q, src=pv)
-    fb.op('JSGt', a=q, b=now, offset='orig')
-    fb.op('Add', dst=q, a=q, b=b.const('f64', HDEAD_REPEAT_W))
-    fb.op('JSLt', a=q, b=now, offset='hd_cmp')
-    fb.op('Mov', dst=nm, src=b.const('f64', HDEAD_N))
-    lv = b.call('haxe.ds.ObjectMap.get', hdl, fb.dyn(te))
-    fb.op('JNull', reg=lv, offset='hd_cmp')
-    fb.op('SafeCast', dst=dur, src=lv)
-    fb.op('Add', dst=dur, a=dur, b=dur)
-    fb.op('JSLt', a=dur, b=b.const('f64', HDEAD_T_MAX), offset='hd_cmp')
-    fb.op('Mov', dst=dur, src=b.const('f64', HDEAD_T_MAX))
-    fb.label('hd_cmp')
-    fb.op('JSLt', a=nm, b=b.const('f64', HDEAD_N), offset='orig')
-    b.call('haxe.ds.ObjectMap.set', hdl, fb.dyn(te), fb.dyn(dur))
-    fb.op('Add', dst=q, a=now, b=dur)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'hbad'), fb.dyn(te), fb.dyn(q))
-    hdd = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=hdd, a=q, b=now)
-    b.call('haxe.ds.ObjectMap.remove', hdc, fb.dyn(te))
-    b.call('haxe.ds.ObjectMap.remove', hdt, fb.dyn(te))
-    _log_ev(fb, b, cx, helpers, 'hdead', [('f', fb.get(b.call('ent.Entity.get_owner', b.cast(fb.dyn(b.call('hl.types.ArrayObj.getDyn', hu, b.const('i32', 0))), 'ent.Entity')), 'kind')), ('s', te), ('n', n), ('d', hdd), ('ot', ti), ('ph', phv)])  # d: the mark's length in s; ot / ph: the cancelled order's type / phase
-    fb.op('JAlways', offset='orig')
-    # a Defense cancelled in Waiting (vanilla's walk check, e.g. the supply estimate, refused it at once): its armies
-    # are stamped in map `dwf` (army -> now); the retreat lock keeps them out of Defense picks for DWF_T s (Fremen
-    # 47:01 / Atreides 52:33, match 2026-10-04 20:00: re-picked and cancelled every ~0.5 s)
-    fb.label('dfw')
+    fb.op('JNotEq', a=ti, b=b.const('i32', DEFENSE), offset='orig')
+    # the armies are stamped in map `dwf` (army -> now); the retreat lock keeps them out of Defense picks for DWF_T s
+    # (Fremen 47:01 / Atreides 52:33, match 2026-10-04 20:00: re-picked and cancelled every ~0.5 s)
     dwu = b.field(0, 'units')
     fb.op('JNull', reg=dwu, offset='orig')
     dwm = _global_map(fb, b, cx, 'dwf')
@@ -906,8 +835,8 @@ def build_heal_dead(cx, helpers, new_ids):
                 gate_site(cx, op, w, new_ids, 0, ('orders', 'controller', 'owner'))  # rules/vgate.py
                 nred += 1
     if nred == 0:
-        raise ValueError('heal-dead: no AIOrder.stop call sites')
-    return {'heal-dead': nred, 'retreat-stamp': nret}
+        raise ValueError('stop-stamp: no AIOrder.stop call sites')
+    return {'dwf-stamp': nred, 'retreat-stamp': nret}
 
 
 def fix_shuttle_null(cx):
