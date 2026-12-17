@@ -292,6 +292,15 @@ our, allied and neutral armies there lose; a besieged village of ours, or a Mili
 90-150 s away; never on a zone already carrying the trait.
 Do not reuse a mission cancelled earlier in the pass.
 
+**Rebels / raiders occupying our village (contest, hunt).** The contest's floor (`cfloor`) and force size (`goal`) read the battle
+forecast's their side only when the besieger is a faction. A raider-only occupation (`pf` null: rebels, a raid) is sized on `h`
+(armies within LOCAL, movers, raiders there, cover), the measure the abort pass keeps judging at the group's core. The forecast counts
+every at-war army within REACT_R's walk as able to join; Fremen held in a fight at Alifin 250-400 from Rabnah set floors of 330-780k against
+rebels worth 75-280k (`hunt nogo cfloor`, 8 rows 2026-12-17 match) and the village stayed occupied (-100% production) for 150 s of real time.
+Not fixed here (open): vanilla Defense prio 10 of a home-front village takes a gathering contest's armies within seconds (Rabnah contest g3390 ->
+Alifin Defense g3402); a hunt `abort supply` fires for one short member of nine (g3570, 3 s after `engage`); armies next to occupied
+villages can only resupply 130-390 away (Resupply orders to Alif-Al'nah / Burval / Sha-dud mid-fight, `aw` nty/ntgt).
+
 ### 5b. Strategic director
 
 `strat.py` evaluates defense, an existing press, recovery and spare force before selecting
