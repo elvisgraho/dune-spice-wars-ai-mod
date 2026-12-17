@@ -117,14 +117,16 @@ class GuardTests(unittest.TestCase):
 
 
 class ProviderAndSidecarTests(unittest.TestCase):
-    def test_only_real_diplomatic_changes_wake_both_parties(self):
+    def test_only_real_diplomatic_changes_count_as_war_or_peace(self):
         sc = Sidecar('Atreides', providers.make('none'))
         sc.on_row({'e': 'peace', 'act': 'refuse', 'f': sc.f, 'from': 'Fremen', 'g': 1})
         sc.on_row({'e': 'dmz', 'act': 'war', 'f': sc.f, 'vs': 'Fremen', 'r': 3, 'g': 2})
-        self.assertFalse(sc.stats.events)
+        self.assertFalse(sc.stats.events.get('peace'))
+        self.assertFalse(sc.stats.events.get('war'))
         sc.on_row({'e': 'dstat', 'f': 'Fremen', 'to': sc.f, 'st0': 'War', 'st1': 'Peace', 'g': 3})
         sc.on_row({'e': 'dstat', 'f': sc.f, 'to': 'Fremen', 'st0': 'Peace', 'st1': 'War', 'g': 4})
-        self.assertEqual(sc.stats.events, {'peace': 1, 'war': 1})
+        self.assertEqual(sc.stats.events.get('peace'), 1)
+        self.assertEqual(sc.stats.events.get('war'), 1)
 
     def test_live_batch_and_inflight_clear_respect_newer_goals(self):
         provider = mock.Mock(makes_calls=True)

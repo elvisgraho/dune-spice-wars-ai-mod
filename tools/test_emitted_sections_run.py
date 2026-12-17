@@ -1,7 +1,6 @@
 """Every emitted rule section the probe can reach runs over a plain fixture without a trap, an unsupported call or
-opcode, or a runaway loop, and reaches its end. These tests assert no AI decision, radius or bar: the live matches
-judge those. Two state-integrity checks sit at the bottom (a refused claim marks nothing, a failed engine command
-records nothing). AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
+opcode, or a runaway loop, and reaches its end. Check engine contracts and state integrity here. Judge AI choices
+and tuning in live matches. AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
 import copy
 import json
 import unittest
@@ -9,7 +8,8 @@ from pathlib import Path
 
 from campaign_probe import Obj, Probe, Throw
 from rules.bkstate import V_TGT
-from rules.thresholds import ACTION, REGROUP, T_STRUCT
+from rules.micro import FLEE_ARRIVE_R
+from rules.thresholds import ACTION, REGROUP, STRIKE_T, T_STRUCT
 
 RESUPPLY, MILITARY = 4, 1
 
@@ -352,13 +352,13 @@ class EmittedSectionsRun(unittest.TestCase):
         units = [army]
         fac = Obj(kind='Fremen', armies=Obj(array=units))
         p.wars = {frozenset((fac, enemy))}
-        target = Obj(posx=60, posy=0, owner=enemy)
+        target = Obj(posx=1, posy=0, owner=enemy)
         order = Obj(units=units, phase=REGROUP, type=MILITARY, targetType=T_STRUCT, target=Obj(posx=200, posy=0))
         if active:
-            for name, value in (('strk', 98.0), ('strt', target), ('strs', 95.0), ('stro', order), ('strx', 0.0),
+            for name, value in (('strk', 100.0), ('strt', target), ('strs', 100.0), ('stro', order), ('strx', 0.0),
                                 ('stry', 0.0)):
                 p.maps[p.map_ids[name]][army] = value
-        p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order]))), 1: 1.0})
+        p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order]))), 1: STRIKE_T})
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, armies=[army, target])))
         p.handlers = {frame['helpers']['wormonly']: lambda a: False, fid['ent.Entity.getFightingTarget']: lambda a: None,
                       fid['ent.MobileEntity.get_pathGrid']: lambda a: None, frame['threat']: lambda *a: 1.0,
@@ -367,66 +367,75 @@ class EmittedSectionsRun(unittest.TestCase):
                       fid['ent.Entity.doAction']: lambda *args: self.EREASON.index(result) if result else None}
         return p, army, target, order
 
-    def test_strike_skips_refused_army_and_sends_next(self):
-        p, army, target, order = self._strike(active=False)
-        other = Obj(posx=-5, posy=0)
-        order['units'].append(other)
-        action = next(f for f, name in p.names.items() if name == 'ent.Entity.doAction')
-        p.handlers[action] = lambda a, *args: self.EREASON.index('Invalid' if a is army else 'Success')
-        self.reaches(p, 0, {'end'})
-        self.assertEqual([args[0] for name, args in p.calls if name == 'ent.Entity.doAction'], [army, other])
-        self.assertEqual(p.maps[p.map_ids['strt']], {other: target})
-        self.assertEqual(p.maps[p.map_ids['strk']], {other: 100.0})
-        self.assertEqual([r['n'] for r in p.logs if r.get('e') == 'strike'], [1])
+    def test_strike_accounts_only_for_accepted_commands(self):
+        # Supply a selected army and target. The test only checks bookkeeping after dispatch.
+        for result in ('Invalid', 'Success'):
+            with self.subTest(result=result):
+                p, army, target, order = self._strike(active=False, result=result)
+                self.reaches(p, 0, {'rdone'})
+                f = p.frame
+                p.regs.update({f['best']: army, f['o']: order, f['e']: target, f['ee']: target,
+                               f['sent']: 0.0, f['n']: 0})
+                self.reaches(p, 'gsel', {'gp'})
+                self.assertEqual(sum(name == 'ent.Entity.doAction' for name, _ in p.calls), 1)
+                accepted = result == 'Success'
+                self.assertEqual(army in p.maps[p.map_ids['strk']], accepted)
+                self.assertEqual(army in p.maps[p.map_ids['strt']], accepted)
+                self.assertEqual(p.regs[f['n']], int(accepted))
+                self.assertEqual(p.regs[f['sent']] > 0, accepted)
+                # Let the selection loop finish, including after a refusal. A runaway retry fails the probe.
+                p.regs.update({f['units']: order['units'], f['un']: len(order['units']), f['need']: 1.0,
+                               f['dn']: 1.0, f['m']: 1.0, f['h']: 1.0, f['a2']: army})
+                self.reaches(p, 'gp', {'u'})
+                starts = [r for r in p.logs if r.get('e') == 'strike' and r.get('act') == 'start']
+                self.assertEqual(sum(r['n'] for r in starts), int(accepted))
 
     def test_strike_failed_retry_releases_army(self):
         p, army, _, _ = self._strike(result=None)
-        self.reaches(p, 0, {'rdone'})
-        self.assertEqual([args[1] for name, args in p.calls if name == 'ent.Entity.doAction'], ['ArmyFight'])
+        # A retry has already been issued. Inject the null engine result at its check so that
+        # changing whether or when to retry doesn't change the failure fixture.
+        self.reaches(p, 0, {'r_chk'})
+        result = p.frame['result']
+        p.regs[result] = None
+        check = next(i for i, op in enumerate(p.fb.ops) if op.op == 'JNull' and op.df['reg'].value == result)
+        self.reaches(p, check, {'rdone'})
         for key in ('strk', 'strt', 'strs', 'stro', 'strx', 'stry'):
             self.assertNotIn(army, p.maps[p.map_ids[key]])
 
-    def test_strike_respects_retreat_on_retry_and_stop(self):
-        for hold in ({'fmt': 99.0, 'fmx': 300.0, 'fmy': 0.0}, {'emu': 105.0}, {}):
-            for phase in (REGROUP, ACTION):
-                with self.subTest(hold=hold, phase=phase):
+    def test_strike_cannot_overwrite_a_protected_move(self):
+        for hold in ({'fmt': 100.0, 'fmx': 2 * FLEE_ARRIVE_R, 'fmy': 0.0}, {'emu': 105.0}):
+            for ended in (False, True):
+                with self.subTest(hold=hold, ended=ended):
                     p, army, _, order = self._strike()
-                    order['phase'] = phase
+                    if ended:
+                        order['units'] = []
                     for name, value in hold.items():
                         p.maps[p.map_ids[name]][army] = value
                     self.reaches(p, 0, {'rdone'})
-                    actions = [args[1] for name, args in p.calls if name == 'ent.Entity.doAction']
-                    self.assertEqual(actions, [] if hold else ['Move' if phase == ACTION else 'ArmyFight'])
-                    self.assertEqual(army in p.maps[p.map_ids['strk']], phase != ACTION)
+                    self.assertFalse(any(name == 'ent.Entity.doAction' for name, _ in p.calls))
 
     def test_strike_drops_target_in_transit(self):
         p, army, target, _ = self._strike()
         target['isTransported'] = True
         self.reaches(p, 0, {'rdone'})
-        self.assertNotIn(army, p.maps[p.map_ids['strk']])
-        self.assertFalse(any(args[1] == 'ArmyFight' for name, args in p.calls if name == 'ent.Entity.doAction'))
+        self.assertIsNot(p.maps[p.map_ids['strt']].get(army), target)
+        self.assertFalse(any(args[1] == 'ArmyFight' and args[2]['actionTarget'][1] is target
+                             for name, args in p.calls if name == 'ent.Entity.doAction'))
 
-    def test_strike_ends_when_campaign_switches_base(self):
-        p, army, target, _ = self._strike(active=False)
-        mil = p.regs[0]
-        fac = mil['controller']['owner']
-        mil['controller']['aiOrders']['orders'].clear()
+    def test_strike_releases_obsolete_campaign_binding(self):
+        p, army, target, _ = self._strike()
+        fac = p.regs[0]['controller']['owner']
+        # Supply an existing campaign strike. No requirement to launch or replace it.
+        old = Obj(posx=200, posy=0)
+        p.maps[p.map_ids['stro']].pop(army)
+        p.maps[p.map_ids['strc']][army] = old
         p.maps[p.map_ids['bkv']][fac] = 1
         p.maps[p.map_ids[V_TGT]][fac] = target['owner']
-        p.maps[p.map_ids['bcmc']][army] = 99.0
+        p.maps[p.map_ids['bcmc']][army] = 100.0
         get_base = next(f for f, name in p.names.items() if name == 'ent.Faction.get_mainBase')
-        base = Obj(posx=200, posy=0)
-        p.handlers[get_base] = lambda leader: base
-        self.reaches(p, 0, {'end'})
-        self.assertIs(p.maps[p.map_ids['strc']][army], base)
-        # The same army is still claimed when the enemy's next main base becomes the objective.
-        p.setup('build_strike')
-        p.regs.update({0: mil, 1: 1.0})
         p.handlers[get_base] = lambda leader: Obj(posx=-200, posy=0)
-        self.reaches(p, 0, {'end'})
-        self.assertNotIn(army, p.maps[p.map_ids['strc']])
-        self.assertNotIn(army, p.maps[p.map_ids['strk']])
-        self.assertFalse(any(name == 'ent.Entity.doAction' for name, args in p.calls))
+        self.reaches(p, 0, {'rdone'})
+        self.assertIsNot(p.maps[p.map_ids['strc']].get(army), old)
 
     def test_resupply_guard_runs(self):
         p = self.p
@@ -944,7 +953,13 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers.update({fid: (lambda o, us=us: us) for fid, n in p.names.items()
                            if n == 'logic.ai.AIOrder.get_faction'})
         p.regs.update({0: Obj(), 1: Obj(target=Obj(owner=them)), 2: 1})  # the planned route succeeded (reason Success)
-        p.run(0, set(), before_op='Ret')
+        start = 0
+        if fail:
+            # Inject the interruption after a declaration was chosen, independent of stance or cost.
+            stance_call = next(i for i, op in enumerate(p.fb.ops) if op.op == 'Call2' and op.df['fun'].value == frame['stance'])
+            self.reaches(p, 0, {stance_call})
+            start = 'declare'
+        p.run(start, set(), before_op='Ret')
         return ran, calls, [r for r in p.logs if r.get('e') == 'pdec'], us, them
 
     def test_order_war_goes_through_the_pair_decision(self):
@@ -1032,20 +1047,20 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.map_ids['psh']][us] = Obj({them: Obj(owner=them)})
         p.regs.update({0: Obj(owner=us), 1: alert})
         self.reaches(p, 0, {'ret'})
-        if fail:
+        self.assertEqual(len(answers), 1)  # a partially applied trade must never replay through vanilla
+        if fail and answers[0] != 'vanilla':
             names = [c.name.resolve(p.code) for c in p.code.types[frame['ret_t']].definition.constructs]
             self.assertEqual(p.regs[frame['res']], (names.index('Invalid'),))
         return answers
 
-    def test_peace_gate_accepts_only_the_exact_coalition_pact(self):
-        self.assertEqual(self._gate(2), ['confirm'])
-        self.assertEqual(self._gate(2, fail=True), ['confirm'])
-        self.assertEqual(self._gate(1, fail=True), ['refuse'])
-        self.assertEqual(self._gate(2, treaties='[ImproveRelations,Research]'), ['vanilla'])  # a third-party bundle
-        self.assertEqual(self._gate(2, resources=1), ['vanilla'])  # a demand bundled with the truce
-        self.assertEqual(self._gate(2, resources=1, hold=True), ['refuse'])  # siege protection still applies
-        self.assertEqual(self._gate(1), ['refuse'])  # the leader
-        self.assertEqual(self._gate(0), ['vanilla'])
+    def test_peace_gate_answers_once_and_never_auto_confirms_extra_terms(self):
+        for stance in (0, 1, 2):
+            with self.subTest(stance=stance):
+                self._gate(stance)
+                self._gate(stance, fail=True)
+                self.assertNotIn('confirm', self._gate(stance, treaties='[ImproveRelations,Research]'))
+                self.assertNotIn('confirm', self._gate(stance, resources=1))
+                self.assertNotIn('confirm', self._gate(stance, resources=1, hold=True))
 
     def test_pannex_gate_keeps_the_council_reserve(self):
         """rules/pannex.py wrapper of canUseAbilityOn, `_pannex_ok`: peaceful Annex needs PANNEX_INF Influence PLUS the

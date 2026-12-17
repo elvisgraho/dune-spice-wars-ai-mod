@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 
 from campaign_probe import Obj, Probe
+from rules.micro import FLEE_ARRIVE_R, FLEE_OWN_MAX, FLEE_RESEND_T
 
 
 class MicroInputTests(unittest.TestCase):
@@ -61,38 +62,37 @@ class MicroInputTests(unittest.TestCase):
         self.issue('flee', point, self.ok)
         self.assertEqual(self.sent, [point, point, enemy, point])
 
-    def test_flee_owns_the_army_until_it_arrives(self):
-        # The Flee site isn't called while the army walks to its point: the owner is the accepted Move, not a send-time window.
-        far, enemy = Obj(x=500, y=400), Obj()
-        self.army.update(posx=0.0, posy=0.0)
-        self.assertEqual(self.issue('flee', far, self.ok), self.ok)
-        self.state['time'] = 110.0  # 10 s on: the old 4 s window had expired and let an ArmyFight through
-        self.issue('attack', enemy, self.ok)
-        self.assertEqual(self.sent, [far])
-        self.army.update(posx=495.0, posy=395.0)  # arrived
-        self.issue('attack', enemy, self.ok)
-        self.assertEqual(self.sent, [far, enemy])
-        # Following the enemy away from the destination must not revive the finished retreat.
-        self.army.update(posx=550.0, posy=400.0)
-        self.state['time'] = 120.0
-        self.issue('attack', enemy, self.ok)
-        self.assertEqual(self.sent, [far, enemy, enemy])
-        # A new accepted retreat to the same point owns the army again.
-        self.issue('flee', far, self.ok)
-        self.state['time'] = 127.0
-        self.issue('attack', enemy, self.ok)
-        self.assertEqual(self.sent, [far, enemy, enemy, far])
-
-    def test_arrival_preserves_the_flee_resend_cooldown(self):
-        point, enemy = Obj(x=50, y=40), Obj()
-        self.army.update(posx=25.0, posy=40.0)
-        self.issue('flee', point, self.ok)
-        self.state['time'] += 1.0
-        self.army.update(posx=35.0)
-        self.issue('attack', enemy, self.ok)
-        self.issue('flee', point, self.ok)
-        self.assertEqual(self.sent, [point, enemy])
+    def test_arrival_ends_retreat_ownership_without_losing_the_last_send(self):
+        # Supply orders directly. The wrapper must release the completed Move even if the army
+        # subsequently leaves the arrival area. No requirement to attack or select a specific target.
+        point = Obj(x=0.0, y=0.0)
+        away = 2 * FLEE_ARRIVE_R
+        self.army.update(posx=away, posy=0.0)
+        self.assertEqual(self.issue('flee', point, self.ok), self.ok)
+        sent = self.state['time']
+        self.state['time'] += min(FLEE_OWN_MAX, FLEE_RESEND_T) / 2
+        self.issue('attack', Obj(), self.ok)
+        self.assertEqual(self.sent, [point])  # the unfinished retreat still owns movement
+        self.army.update(posx=point['x'], posy=point['y'])
+        self.issue('attack', Obj(), self.failed)  # arrival holds even if the next command fails
         self.assertNotIn(self.army, self.mapping('fmt'))
+        self.assertEqual(self.mapping('fmsent')[self.army], sent)
+        if FLEE_RESEND_T > 0:
+            count = len(self.sent)
+            self.issue('flee', point, self.ok)
+            self.assertEqual(len(self.sent), count)
+        self.army['posx'] = away
+        self.issue('attack', Obj(), self.failed)
+        self.assertNotIn(self.army, self.mapping('fmt'))
+
+        # A later accepted Move to the same point starts a new retreat.
+        self.state['time'] += FLEE_RESEND_T
+        self.assertEqual(self.issue('flee', point, self.ok), self.ok)
+        self.assertEqual(self.mapping('fmt')[self.army], self.state['time'])
+        self.state['time'] += FLEE_OWN_MAX / 2
+        count = len(self.sent)
+        self.issue('attack', Obj(), self.ok)
+        self.assertEqual(len(self.sent), count)  # ownership can outlast the resend cooldown
 
     def test_rejected_attack_neither_claims_focus_nor_sticks(self):
         first, second = Obj(), Obj()

@@ -77,6 +77,9 @@ gear tables counts as a behavior change.
   baselined): a wrong count crashes D4X.exe at load, which no AI-behavior test would show.
 - Check tooling against malformed input, repeated events, missing data and session boundaries.
   Keep fixtures independent of preferred targets, transient phase choices, tuned thresholds and exact prose.
+- For a decision with several valid answers, supply the choice as test input and check its consequences.
+  For example, a rejected attack must contribute no committed power. Which army tries next, or whether
+  to try again, belongs in live evaluation. Keep explicit player constraints and engine rules enforceable.
 - Investigate a failure first. Fix a regression if the contract still applies. If a check encoded an
   obsolete preference, replace that assertion with the invariant it was meant to protect and explain the
   change. Retain independent coverage. A passing smoke test establishes execution only.
