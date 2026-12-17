@@ -78,6 +78,12 @@ VP_DUTY = 0.11       # the share of a go's days it hits (175800); a go pauses to
 VP_ASM_D = 11 / KILL_DAYS_DIV  # days from the decision to the first strike: median of 11 / 6 / 10 / 40 / 41 (the five first strikes of the 3 matches); the test lever divides it too (else a fresh kd stays >= 11 x VP_SAFE)
 VP_OBS_D = 10        # days a running campaign must have run before its own measured rate may replace the prior
 VP_FULL_D = VP_BASE_HP / (VP_HPS * DAY * VP_DUTY) / KILL_DAYS_DIV  # days of one whole base (527; a scenario's test lever divides it)
+VP_CLOSE = 0.25      # a leader's base at or below this life ratio is a kill close to done: it outranks switching to a new consensus leader
+                     # while the remaining kill (prior pace x VP_KEEP) still ends before that leader's real finish. A guess: no archive base fell
+                     # under 0.66, so it has never fired; docs/AI-POLICY.md "Campaign target" (kill close)
+VP_REACH_MIN = 0.5   # the campaign's reachable power under this share of its entry bar (map `bcrr`) ...
+VP_REACH_T = 600     # ... for this long in attrition (map `bcrrs`; BC_COMMIT, the campaign's own commit time) = the kill can't be reached: rej reach
+VP_REACH_HOLD = 1200  # s the rejection holds whatever the campaign posts (level 1 runs no campaign pass, so no post can end it); then a fresh try
 VK_RAW = 'vkdy'      # faction -> the kill days it needs now, without the safety / keep factors (rules/research.py reads it)
 VK_T0 = 'vkt0'       # faction -> game time its intervene started on this leader (the observed progress is measured from here)
 VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
@@ -145,6 +151,8 @@ def build_victory_tick(cx, helpers):
         fb.op('Mov', dst=r_, src=fb.string(s_))
     imm = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=imm, src=b.const('i32', 0))
+    rcr = fb.reg(cx.t('f64'))  # logged `rch`: the campaign's posted reach (-1: not read)
+    fb.op('Mov', dst=rcr, src=b.const('f64', -1))
     fb.op('JNull', reg=cur, offset='v_set')
     ev = b.call('haxe.ds.ObjectMap.get', bke, fb.dyn(cur))
     fb.op('JNull', reg=ev, offset='v_noldr')  # the leader is gone
@@ -204,6 +212,34 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('accelerate'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_nrace')
+    # ---- kill close outranks switching (docs/AI-POLICY.md "Campaign target"): our incumbent intervene is on another faction than the
+    # leader the consensus names now, its base is at or below VP_CLOSE life, we are still at war with it and the rest of the kill (prior
+    # pace x VP_KEEP) ends before the leader's real finish: finish it. `cur` becomes that target for the kill test below; el / elr / rl stay
+    # the consensus leader's (the deadline the kill must beat). Rejected there: `cur` goes back to the leader (restored at v_rej)
+    ldr = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=ldr, src=cur)
+    clo = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=clo, value=False)
+    ovr = b.call('haxe.ds.ObjectMap.get', vobj, fb.dyn(fac))
+    fb.op('JNull', reg=ovr, offset='v_nc')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(ovr, 'String'), fb.dyn(fb.string('intervene'))), b=b.const('i32', 0),
+          offset='v_nc')
+    otg2 = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=otg2, src=b.cast(b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac)), 'ent.Faction'))
+    fb.op('JNull', reg=otg2, offset='v_nc')
+    fb.op('JEq', a=otg2, b=cur, offset='v_nc')
+    fb.op('JEq', a=otg2, b=fac, offset='v_nc')
+    obe2 = b.call('ent.Faction.get_mainBase', otg2)
+    fb.op('JNull', reg=obe2, offset='v_nc')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, otg2), offset='v_nc')
+    fb.op('Mov', dst=q, src=b.call('ent.Entity.get_lifeRatio', obe2))
+    fb.op('JSGt', a=q, b=_ratio(fb, b, VP_CLOSE), offset='v_nc')
+    fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, VP_FULL_D * VP_KEEP))
+    fb.op('JSGt', a=q, b=elr, offset='v_nc')
+    fb.op('Mov', dst=cur, src=otg2)
+    fb.op('Bool', dst=clo, value=True)
+    fb.op('Mov', dst=inc, src=fb.string('intervene'))
+    fb.label('v_nc')
     # ---- intervene: the kill days still needed against the leader's real finish
     be = b.call('ent.Faction.get_mainBase', cur)
     fb.op('JNull', reg=be, offset='v_lr')
@@ -274,11 +310,54 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=mode, src=fb.string('finish'))
     fb.label('v_need')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_RAW), fb.dyn(fac), fb.dyn(raw))
+    fb.op('JFalse', cond=clo, offset='v_ncm')
+    fb.op('Mov', dst=mode, src=fb.string('close'))
+    fb.label('v_ncm')
+    # ---- the campaign's reach (map `bcrr`, posted by rules/bkcamp/phase.py): a kill its members can't reach is not counted on. Only a
+    # running intervene (our incumbent) is judged, on a fresh post whose shortfall (`bcrrs`, attrition, reach under 1) has lasted
+    # VP_REACH_T s with the reach under VP_REACH_MIN; a rejection holds VP_REACH_HOLD s (the level-1 plan runs no campaign pass, so
+    # nothing could end it earlier), then the kill is tried again and the campaign posts anew. A close kill (`clo`) is never judged:
+    # its base is nearly down and the campaign's reach was the leader's, not this one's
+    fb.op('JTrue', cond=clo, offset='v_rcd')
+    rjt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH_REJ), fb.dyn(fac))
+    fb.op('JNull', reg=rjt, offset='v_rcl')
+    fb.op('SafeCast', dst=xs, src=rjt)
+    fb.op('Sub', dst=xs, a=t, b=xs)
+    fb.op('JSGte', a=xs, b=b.const('f64', VP_REACH_HOLD), offset='v_rcl')
+    fb.op('JNotEq', a=b.call('String.__compare', inc, fb.dyn(fb.string('none'))), b=b.const('i32', 0), offset='v_rch')  # same target as the rejection
+    fb.label('v_rcl')
+    fb.op('Mov', dst=rcr, src=b.const('f64', -1))
+    _ne(fb, b, inc, 'intervene', 'v_rcd')
+    rtv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH_T), fb.dyn(fac))
+    fb.op('JNull', reg=rtv2, offset='v_rcd')
+    fb.op('SafeCast', dst=xs, src=rtv2)
+    fb.op('Sub', dst=xs, a=t, b=xs)
+    fb.op('JSGt', a=xs, b=b.const('f64', bks.REACH_FRESH), offset='v_rcd')
+    rrv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH), fb.dyn(fac))
+    fb.op('JNull', reg=rrv, offset='v_rcd')
+    fb.op('SafeCast', dst=rcr, src=rrv)
+    fb.op('JSGte', a=rcr, b=_ratio(fb, b, VP_REACH_MIN), offset='v_rcd')
+    rsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH_S), fb.dyn(fac))
+    fb.op('JNull', reg=rsv, offset='v_rcd')
+    fb.op('SafeCast', dst=xs, src=rsv)
+    fb.op('Sub', dst=xs, a=t, b=xs)
+    fb.op('JSLt', a=xs, b=b.const('f64', VP_REACH_T), offset='v_rcd')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.REACH_REJ), fb.dyn(fac), fb.dyn(t))
+    fb.label('v_rch')
+    fb.op('Mov', dst=rj, src=fb.string('reach'))
+    fb.op('Mov', dst=mode, src=fb.string('reach'))
+    fb.op('JAlways', offset='v_rej2')
+    fb.label('v_rcd')
     fb.op('JSGt', a=need, b=elr, offset='v_rej')
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_rej')
     fb.op('Mov', dst=rj, src=fb.string('kill'))
+    fb.label('v_rej2')
+    fb.op('JFalse', cond=clo, offset='v_nrs')  # a close kill that does not fit: the plan is about the consensus leader again
+    fb.op('Mov', dst=cur, src=ldr)
+    fb.op('Bool', dst=clo, value=False)
+    fb.label('v_nrs')
     _ne(fb, b, rl, 'heg', 'v_nhg')
     fb.op('Mov', dst=resp, src=fb.string('disrupt'))
     fb.op('JAlways', offset='v_set')
@@ -497,7 +576,7 @@ def build_victory_tick(cx, helpers):
            ('es', es), ('kd', need), ('hp%', lr), ('mode', fb.dyn(mode)), ('rej', fb.dyn(rj)),
            ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)), ('elr', elr), ('en', fb.dyn(en)), ('need', fb.dyn(nd)),
            ('gap', fb.dyn(gap)), ('fb', fb.dyn(fbk)), ('imm', fb.dyn(imm)), ('rev', rev), ('soon', fb.get(soon, 'kind')),
-           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('did', did)]
+           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('rch', rcr), ('did', did)]
     fb.op('JNull', reg=cur, offset='v_nolead')
     _log_ev(fb, b, cx, helpers, 'vplan', row[:1] + [('lead', fb.get(cur, 'kind'))] + row[1:])
     fb.op('JAlways', offset='v_end')

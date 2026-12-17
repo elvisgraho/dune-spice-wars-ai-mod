@@ -7,6 +7,7 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.member import BC_GUN_R
+from rules.bkcamp.numbers import BC_D_FRESH
 
 BC_AP_STEP = 25      # strike point: the staging -> base line sampled this often (our land's edge, deep desert)
 BC_APPROACH = 250    # go: the strike point this far from the base (outside its guns, range 80), on our staging side;
@@ -684,6 +685,11 @@ def _emit_go(c):
     ksring, ksnm, rsarr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ksnm, src=zero)
     fb.op('Mov', dst=rsarr, src=zero)
+    # `Ms` (logged, never a bar): the members' fresh posted M summed (maps `bcmm` / `bcmmt`), each already arrival-tested at its own
+    # post (numbers.py: the refill / arrival gate). The commit bar stays the STRONGEST M (`gm`): see docs/AI-POLICY.md "Base-kill
+    # campaign" (commit bar). This sum lets a killplan read what a sum bar would have asked of the same pass.
+    rms = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rms, src=zero)
     ksq = fb.reg(cx.t('f64'))  # the latest first dispatch of this base's members this go (0: none yet; read at `pl_d`)
     fb.op('Mov', dst=ksq, src=zero)
     rfs2 =b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
@@ -695,6 +701,16 @@ def _emit_go(c):
     rfx2 = b.call('hl.types.ArrayObj.getDyn', rfs2, rk2)
     fb.op('Incr', dst=rk2)
     bks.same_base(fb, b, cx, rfx2, be, 'rsl')  # only the members of this base's campaign are on its ring
+    rmt2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.M_POST_T), rfx2)
+    fb.op('JNull', reg=rmt2, offset='rsl_ms')
+    fb.op('SafeCast', dst=rq2, src=rmt2)
+    fb.op('Sub', dst=rq2, a=t, b=rq2)
+    fb.op('JSGt', a=rq2, b=b.const('f64', BC_D_FRESH), offset='rsl_ms')
+    rmv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.M_POST), rfx2)
+    fb.op('JNull', reg=rmv2, offset='rsl_ms')
+    fb.op('SafeCast', dst=rq2, src=rmv2)
+    fb.op('Add', dst=rms, a=rms, b=rq2)
+    fb.label('rsl_ms')
     rap2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), rfx2)
     fb.op('JNull', reg=rap2, offset='rsl_ap')
     fb.op('SafeCast', dst=rq2, src=rap2)
@@ -804,7 +820,7 @@ def _emit_go(c):
     _throttle(fb, b, cx, 'bcgat', fac, 30, 'gap')
     # what the bar needs judged: Da / Dg, M / Mn, this member's armies on the ring and inside 80
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'gather'), ('tgt', be), ('ring', rsum), ('D', dd),
-                                          ('Da', kda), ('Dg', dg), ('M', gm), ('Mn', mn), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80)),
+                                          ('Da', kda), ('Dg', dg), ('M', gm), ('Ms', rms), ('Mn', mn), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80)),
                                           ('arr', rsarr), ('sup', gsup), ('hold', ghold), ('need', kneed)])
     fb.op('JAlways', offset='gap')
     fb.label('go_nr')
@@ -825,7 +841,7 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be), fb.dyn(t))
     _throttle(fb, b, cx, 'bcgu', fac, 30, 'gap')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kabort'), ('tgt', be), ('s', q), ('ring', rsum),
-                                          ('arr', rsarr), ('need', kneed), ('D', dd), ('Da', kda), ('nm', ksnm), ('sup', gsup),
+                                          ('arr', rsarr), ('need', kneed), ('D', dd), ('Da', kda), ('M', gm), ('Ms', rms), ('nm', ksnm), ('sup', gsup),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='gap')
     # arrival sync: the ring holds the bar, but a member's armies are still on their way in (within BC_KS_ARR_R of the ring point,
@@ -851,7 +867,7 @@ def _emit_go(c):
     fb.label('ks_nw')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_HP0), fb.dyn(be), fb.dyn(b.call('ent.Entity.get_lifeRatio', be)))
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kstrike'), ('tgt', be), ('why', ksw),
-                                          ('s', q), ('D', dd), ('M', gm), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),
+                                          ('s', q), ('D', dd), ('M', gm), ('Ms', rms), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),
                                           ('sup', gsup), ('hold', ghold), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be))
     fb.label('go_r')
