@@ -41,9 +41,18 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Next, in order
 
-0. `docs/COMBAT-PUSH.md` (user 2026-12-17, keeping a decisive attack together): agents on items 1 (protect marchers)
-   and 3 (focus the next kill); item 4 (decisive village / field battles) waits for a killplan match showing 1-3 work,
-   as the doc orders. Judge per the doc's last section.
+0. `docs/COMBAT-PUSH.md` (user 2026-12-17, keeping a decisive attack together): agent on item 3 (focus the next kill);
+   item 4 (decisive village / field battles) waits for a killplan match showing 1-3 work, as the doc orders. Judge per
+   the doc's last section.
+   Item 1 built (756544f, unrun): march membership (maps `bcmg` / `bcmb` / `bcmo`, row `bcmem` admit / release / loss
+   with why): an army admitted at its accepted approach Move or wave send (or already at the approach point) is held at
+   `P_RAZE` through `_claimed` (so `aimod_free`, hunts, raids, defense / siege picks, joins and `aimod_mission` all see it)
+   for the go's life; a refused Move or a skip releases it; the per-pass sweep ends a record on go over / new go / base
+   change / dying. The staging radius stays at 65 (`_campaign_owned` / `aimod_mission` kept broad: narrowing them lets
+   the rally and the campaign ping-pong 65 claims); vanilla's recruits are not ours to command. Agent on: own-base
+   Defense (100) not taking a marcher whose route home outlasts the base's observed time to fall.
+   Check: `bcmem admit` per army at departure, `claimx held 90` against 80 / 65 asks, a rebellion during approach and
+   during base damage with and without spare armies (no marcher taken; the stack goes on), `skip refill` count.
    Item 2 built (89912eb, unrun): `rules/leave.py` `aimod_leave` is the one contact decision for strike (start, join,
    refresh), micro (first, focus-substituted and sticky target) and the raze's return to siege; the siege owns wave
    members within BC_DR_AT 300 of the base; strike's "on the way" slack (STRIKE_R / 2, baseline 9c4f928) is now none, with
