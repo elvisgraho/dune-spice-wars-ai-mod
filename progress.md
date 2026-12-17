@@ -71,8 +71,13 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   g2195; Harkonnen `kabort` `arr` 205k of `need` 209k), go 3 g2495-2940 (`krdv` plateau g2660 ring 317k nm 1, ring 40k
   at g2680). Skips in the goes: `refill` 228, `busy` bo 4 (Resupply) 89, bo 1 51 (Fremen go 2). Footholds:
   Harkonnen `footann` g1085 (a step; still `gfar`), Smugglers `footann` g2000 (190306: g3140) after `gofoot`. No
-  `spare`, `wchase` or `kstrike` rows (no wave). Agents on: a member in reach on its foothold through the go; the ring
-  does not hold; the leader's Hegemony g1800-2100.
+  `spare`, `wchase` or `kstrike` rows (no wave). Agents on: the ring does not hold; the leader's Hegemony g1800-2100.
+  Go 1's 300 s: the entry counted Fremen's Ulval foothold siege (829k of `Pm`, `_takeable`) while the `go_raze` foothold
+  hold (user rule 2026-10-25, matches 60 / 62 / 69: kept) sent those armies to the muster; the siege ended g1745 (village
+  ownerless) but the g1690 pack's `BC_FF_GO_T` grace held to g1840. Built (0245d09, unrun): `_takeable` excludes a siege
+  of the army's own `bcfan` village from M / Pm and the dispatch take; the hold ends when a siege seen live (`bcffsn`) is
+  gone. Check: no `Pm` jump from a held member at `phase` 1 -> 2, `foothold` rows end within ~30 s of the siege, then
+  `approach`. Open (live): why no `footann` after the Ulval siege (village ownerless g1745).
 - Killplan 190306 (build 323a7e2: kit ETA, go cap, rendezvous on land, spare armies): lost, Atreides Hegemony g3365
   (h 24.6k g1800 -> 26.1k g2700 -> 28.2k g3000, `p` 3360). Leader named g1010, `phase` 0 -> 1 only g2140 (182854: g1255).
   Strikes: Fremen alone g2295 (`krdv` bar 629k nm 1, `wave` K 518k vs A 550k) left hp 99; Smugglers g2980 (`krdv` nm 2,
