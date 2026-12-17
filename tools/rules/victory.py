@@ -193,6 +193,9 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE * LVL_HYST))
     fb.label('v_rq')
     fb.op('Mul', dst=q, a=el, b=rq)
+    # our own finish unknown (ETA_MAX: no estimate): there is no race to run, whatever the leader's days read (an unknown
+    # leader finish too made es <= 1.25 x el and the whole coalition 'accelerate' instead of containing a clear leader)
+    fb.op('JSGte', a=es, b=b.const('f64', ETA_MAX), offset='v_nrace')
     fb.op('JSGt', a=es, b=q, offset='v_nrace')
     fb.op('Mov', dst=resp, src=fb.string('accelerate'))
     fb.op('JAlways', offset='v_set')
