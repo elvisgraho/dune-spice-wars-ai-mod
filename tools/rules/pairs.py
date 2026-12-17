@@ -54,7 +54,7 @@ kind k), n / cap / oa the dmz observation and its age, s the proposal's village,
 the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
-from rules.bkstate import DAY, T_BUSY, V_TGT, plan_did
+from rules.bkstate import DAY, T_BUSY, V_TGT, heg_contender, plan_did
 from rules.council import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 from rules.commands import HOSTILE_ACTIONS, _treason_target, _treason_log
 
@@ -258,6 +258,9 @@ def build_pair_stance(cx, defend):
     # level (`bkv`) is its private decision: it does not say whom it targets (it may name another leader, or us), so it is
     # no evidence of a common target and is never read here
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, bkt), offset='nobk')
+    # ... but not a hegemony contender of that leader (rules/bkstate.py `heg_contender`: the other half of the race to 30k is no
+    # partner, the same reading as the coalition truce proposal in rules/bkill.py)
+    heg_contender(fb, b, cx, 1, bkt, 'nobk')
     fb.op('Mov', dst=res, src=b.const('i32', ST_PARTNER))
     fb.label('nobk')
     # a pact we offered keeps its partner while the plan it was against still names that leader: record `ppt` (e -> the
