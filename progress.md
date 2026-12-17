@@ -208,8 +208,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
   1.2 x Da bar while 1.3-1.6M sat `gfar`; Harkonnen `footx why 4`, Authority spent on Hal-Al'fir / Gdak; Smugglers
-  `why 5`, a 14-army Pillage of Run-riyah g3870); nobody sieged an Atreides village after g3510. Agents on: far
-  members' reach (foothold cost / power, Supply Drop), armies and Authority in the race.
+  `why 5`, a 14-army Pillage of Run-riyah g3870); nobody sieged an Atreides village after g3510. Agent on: the
+  `strat.py` press falling back to Pillage on leader villages.
   Arrival by life (a3108ff, cd6f526, unrun): `_arrive_gate` projects the dry walk (supply - SUP_U x leg - BC_ARR_FIGHT_S
   ring drain; each 50 short costs a day's max health) against BC_DEP_LIFE (BC_ARR_LIFE_DMG on a damaged base), and the
   go's marcher test, the raze wave and the sweep's `starved` read the same projection (count / send / pull agree;
@@ -227,6 +227,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   it blocks partners' Annex 20 days). Open: `strat.py` press falls back to Pillage on leader villages out of Annex range
   (Harkonnen Tuo-Al'mah x4, dropped weak); RACE_REF should follow a persistent foothold-cost reading. Check: `bkden`
   rd 0, `raid skip why race`, Harkonnen `au` growing toward `footx` cm.
+  Foothold reach (b9811a5, unrun): muster posts a persistent foothold cost (`bks.FOOT_COST`, `bcfco`) wherever it
+  prices one; the annex race need reads it (RACE_REF only until first priced). Heal / retreat (`bc_go`, `dk_hold`, the
+  short loop) read the march record for a protected marcher instead of DR_HOLD_SUP. Findings, no change: `footx why
+  5` `pn` = BC_FF_K x (hostile armies within 250 + 150k), located right (Smugglers g3800-3970 pb 75-722k with 3-14 of 15
+  armies busy vs pn 0.79-1.5M; Harkonnen g2650 pb 289k vs pn 291k); Supply Drop is bought / cast / credited but cuts
+  only ~75 supply of the dry leg. Open (needs the race fix live first: Smugglers' armies were busy pillaging): count
+  coalition partners' power at the foothold village in `pb`. Check: `bkden` rd 1 through the lapse, no Annex paid
+  under the foothold cost, no heal pull on a marcher the sweep holds.
   Leader flip (277d06e, unrun): at g3040 a tax put Fremen 314 ahead (23714 vs 23400; finish 73 vs 97 d, Atreides'
   inflated by our Birnin Annex) and `ot_k` (c0aa06b: no margin) crowned it after the 90 s hold; b303022's cap never
   bound. The coalition truced Atreides; its war on Fremen was blocked by its own g1060 truce until g3240. Now an
