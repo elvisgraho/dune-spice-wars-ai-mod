@@ -245,8 +245,13 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
   (7.8x -> 4.5x), ours ~20-25% slower late. `cost` row (75dac6b, rules/cost.py, switch `COST_LOG`): per-section real
   time of our code (chain rules, `tick`, `aware.scan`, `vanilla.updateBlockers`, `obs.*`, `log`, `redir.*`) every 60
   game s; `mod log` prints the top sections. Same commit: `aw` computes power only for our own and listed armies;
-  `aimod_pw` memoized per game time (map `pwc`). Suspects to confirm: sighting pass `intel` (INTEL_T 1 s), the
-  `aimod_threat` family (O(all armies) per query), the disc gate and rally floods, `aw` row building, per-row log flush.
+  `aimod_pw` memoized per game time (map `pwc`). Measured (live fast8, 111 `cost` rows): our code is ~2.6% of wall time
+  early, ~3% late (`tick` 2.0%, `log` 0.25% flat at 20 us/call, `obs.*` + `aware.scan` ~0.6%); the match ran at vanilla
+  speed (minutes 14-18: 4.1-5.1x vs `033510` 4.4-4.7x), so the slowdown is the game at speed 8, not our rules. Growing
+  sections (army loops, each < 0.4%): rally 24 -> 97 us, intel 36 -> 82, aware.scan 38 -> 74. Largest: the wrapped
+  `AIUnits.unitMicroManagement` 170 -> 1293 us/call (5% late), vanilla's time plus our heal-sort hooks. eafd056 adds
+  `vanilla.<fn>` slots inside redirected wrappers and `hook.unsafe` / `hook.threat*` / `hook.own` laps. Next fast8:
+  `redir.X - vanilla.X` = ours; if the hooks pass 1-2% late, memoize threat / own per game time like `pwc`.
 ## Open: other behavior
 
 - [ ] Construction (econ.py): VillageUpgradesLimitReached (157) twice at one village capacity state scores NaN there
