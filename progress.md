@@ -83,14 +83,11 @@ Last checked against archives: `20261217-161849` (build 74148a1, killplan), `151
   wait` there, then 97%); `keepact` / `opz` never arose. Check: did `keepact` sieges complete or did an owner army arrive; `opz` pause then resume; `cfire choice wait`
   `ph` 5 (does Action fail by itself under Cease Fire?). Open: the Aldalus stall (g3485-3730, `dn` 0, ended by a Cease
   Fire cast), read from the new `sfire` rows.
-- Full-village ban (769663e, unrun): vanilla's replace path (demolish the lowest building, re-request the pick) changed
-  the capacity signature and wiped the ban (348 `bstall` r 157 over 40 pairs in 134810). Now a 2nd refusal within 900 s
-  bans (village, kind) while `_village_full`; a freed slot lifts it. A pick on a structure with a pending build request
-  for another kind scores NaN (`esteer why req`, 37f57f4), so the freed slot goes to the request it was demolished for.
-  151125: the pair ban held (792 r 157 over 364 pairs, none above 2 per 900 s; the summary had counted villages), but a
-  full village queued ~11 kinds, two refusals each, per 900 s. Built (1c1e56c, unrun): the 2nd refusal also bans every
-  kind there (`bstc` key `*`, while full, ended by any Success); the summary counts (village, kind) pairs (9631dc3).
-  Check: `max per village per 900 s` <= 2; no village loses two buildings to one pick (no demolition row exists).
+- Full-village ban (769663e, 1c1e56c, e1d460e unrun): a 2nd refusal within 900 s bans (village, kind) and every kind
+  there (`bstc` `*`) while full, ended by any Success. 161849: village 661 refused 3 kinds in 34 s, 3 cycles (the ban's
+  district-slot recount read "not full" after vanilla's replace demolition while the engine still answered r 157). Now
+  the test is the engine's own: `getEmptyOutpostSlots(s) <= 0` (REVERSING). Check: `bstall` r 157 <= 2 per village per
+  900 s; `esteer why full` keeps coming while refused. A 3rd refusal again: log both slot counts at the check.
 - Hegemony per tax interval: the tax is 1000 x 1.2 with a Research Center, plus level sources (`setProd`: villages,
   regions, buildings) moving with captures; the planner already reads the modified tax. New `hadd` row (every discrete
   `HegemonyData.addValue`, not the per-tick site); `econjoin.heg` splits passive / payments / level change. Check: `hadd`
