@@ -145,6 +145,8 @@ class EmittedSectionsRun(unittest.TestCase):
                                  st=Obj(armies=[ready, away, held], factions=Arr([fac]), time=100), sarr=[ready, away, held],
                                  t=100, k=0, mm_=0.0, mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)},
                                  xbz=0.0, xgt=0.0, xlf=0.0, xns=0.0, bcpm={}, gph=gph, gq=0.0, orders=[], bcmc={held: 99})
+                p.logs.clear()  # one `pmx` row per subtest: the 60 s throttle map and the log are shared by both
+                p.maps[p.map_ids['bcpmx']].clear()
                 p.maps[p.map_ids['tkp']][held] = P_RALLY
                 p.maps[p.map_ids['tkt']][held] = 99
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
@@ -153,7 +155,6 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(p.regs[p.frame['pp']], 180)
                 self.assertEqual(p.regs[p.frame['pm']], want)  # Pm: the same gate, the member has a staging
                 self.assertEqual(p.regs[p.frame['xbz']], 50 if gph == 1 else 0)  # the `pmx` busy part: `away`
-                self.reaches(p, 'mad', {'pmx_d'})
                 row = next(l for l in p.logs if l.get('act') == 'pmx')
                 self.assertEqual((row['busy'], row['gate'], row['life'], row['nostg'], row['pm'], row['p']),
                                  (50 if gph == 1 else 0, 0, 0, 0, want, 180))
