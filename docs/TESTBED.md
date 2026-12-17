@@ -597,8 +597,19 @@ charter's `cs` + 1 when that is higher); the next council's agenda then holds Du
 case (needs another eligible charter with an invested score; seen as `cnest` `cs` >= 50 and `ch` another charter while a
 faction is `pursue`): `cnobj` carries `cs` and `tg` > 50; Influence >= the clicks to `tg`: invest rows continue until `ch` =
 DuneGovernor; Influence short: `cnobj` obj `pursue/wait`, no `cnact` invest, `rsv` 0, and the agenda then holds the rival
-charter (`cnr` r = the rival), not DuneGovernor. A match with no Governor-route faction cannot exercise it. Before each council's close: `cnact` act `vote` rows with `n` = `want` = the
-usable votes in steps of 10 (`cnf` `us`, floored to 10), `res` 1, and `cnv` showing the same votes on that resolution only;
+charter (`cnr` r = the rival), not DuneGovernor. A match with no Governor-route faction cannot exercise it. Before each council's close: `cnact` act `vote` rows with `n` = `want`, `res` 1: for `pursue` / `hold` / `dilute` the
+usable votes in steps of 10 (`cnf` `us`, floored to 10), and `cnv` showing the same votes on that resolution only; for `deny` the margin only (`cap` = every vote the engine takes
+= the old `want`; `ld` the leader's bound = the votes on its choice at that moment + its `getFactionVotesLeft` while it has not
+committed; `sd` the votes already on our choice; `want` = (`ld` + 1 - `sd`) up to 10, 0 when `sd` > `ld`, at most `cap`).
+**Deny split live check (govlead, `20261217-031317` was the failing run: three deniers voted 600 + 1080 + 1200 against a
+leader's 1400, then 240 + 230 + 280 against 110).** Per council with 2+ `deny` factions and a leader on the ballot: in the
+order of the `cnact` rows only the first rows have `want` > 0 and the later `sd` already covers `ld` (`want` 0); the deny
+side's `cnv` votes in total are within ~1.3x of the leader's `cnv` votes (the old run's was 2x), the leader still loses
+(`cnr` `wi` / `wk` not the leader; `v0` > `v1`) and the deniers' `cnf` `inf` - `pi` after the close is higher than the old
+run's (Influence left over, not 21-180 at the next council). A faction whose `want` is `cap` with `sd` + `cap` <= `ld` cannot
+cover the margin alone: a later denier's row then shows the shortfall in `want` (`sd` = what the first put there). A loss while
+the totals were enough points at the compile factors (attributes 1104 / 1105 scale a vote when the choice is another faction's)
+or the leader casting more than `getFactionVotesLeft` (free votes);
 `deny` against a sitting governor: `cnr` r LossOfRights with `wk` true. `res` 0 means the engine took fewer votes than asked
 (read `n` against `want`). Unverified until run: that the `placeVotes` call site was found (the build refuses otherwise), that
 vanilla places its ballot only once per Votes phase (repeated calls make repeated `cnact` rows with the same `n`), the cost of

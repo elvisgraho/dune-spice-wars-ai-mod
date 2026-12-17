@@ -162,9 +162,12 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   bid all 1400 at council 2 and 110 at council 4 and lost both: the deniers paid 2880 and 750, about twice what
   beating it took, because each denier sizes its vote to the leader alone and ignores the other deniers'. Council 8
   (two candidates) the deniers backed Fremen (batch 12 `other` choice), Fremen took the seat 1852 to 192 and
-  LossOfRights removed it at council 9 by 622 to 616. Open: deniers split the needed margin (read the ballot's live
-  tallies, if the game exposes them, or the sum of the other deniers' usable votes) instead of each paying the whole
-  margin; backing a second rival into the seat is legal but hands it a Governor clock, so weigh that candidate's own
+  LossOfRights removed it at council 9 by 622 to 616. Coded (batch 15c): a `deny` ballot is sized to the margin from
+  the live open ballot (votes are readable per holder as cast, `CouncilResolution.votes`; vanilla AIs cast once and
+  commit): the leader's choice votes + its `getFactionVotesLeft` while uncommitted + 1, less the votes already on our
+  choice (minor houses included), so the side pays it once (`cnact` `cap` / `ld` / `sd`). Live (TESTBED "Deny split
+  live check"): later deniers `want` 0, deny total within ~1.3x of the leader's, the leader still loses. Open:
+  deniers on different candidates size alone; `rsv` still per denier (may over-reserve); backing a second rival into the seat is legal but hands it a Governor clock, so weigh that candidate's own
   finish first. Still to run: `govhold` (Harkonnen granted the seat: hold, deny, tenure win).
 - `.\mod.cmd check-worm` (scenario `wormtest`). Exit 0 confirms coverage of three warned episodes per
   order kind. Check that Resupply survives, release moves occur only in Regroup and nobody is eaten while

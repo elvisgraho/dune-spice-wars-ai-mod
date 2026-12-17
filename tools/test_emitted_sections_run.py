@@ -1486,17 +1486,23 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(maps[self.p.map_ids['cnres']][us], 30.0)
         self.assertEqual([r['tg'] for r in logs if r.get('e') == 'cnobj'], [50])
 
-    def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0):
+    def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
+                        committed=False):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
-        index of `choices`): (the setVotes calls, the logged rows)."""
+        index of `choices`): (the setVotes calls, the logged rows). `side` (faction kind -> [(choice, votes)]) makes the
+        open ballot readable: the other factions' votes, `minors` the minor houses', `left` what the leader may still cast
+        (`getFactionVotesLeft`), `committed` whether it already did."""
         p = self.p
         frame = p.frames['build_council_vote']
         us, rival = Obj(kind='Atreides'), Obj(kind='Harkonnen')
         self._ballot_rival, self._ballot_third = rival, Obj(kind='Fremen')
-        props = [Obj(kind=k, possibleChoices=Obj(array=Arr(c(us) if callable(c) else c)), pv=pv if k == 'Other' else 0)
+        props = [Obj(kind=k, possibleChoices=Obj(array=Arr(c(us) if callable(c) else c)), pv=pv if k == 'Other' else 0,
+                     votes=Obj(map=Obj()))
                  for k, c in zip(kinds, choices)]
         state = Obj(time=100.0, resolutions=Obj(),
                     landsraad=Obj(data=Obj(resolutionProposals=Obj(array=Arr(props)))))
+        if side is not None:
+            state['factions'] = Arr([us, rival, self._ballot_third])
         sets = []
 
         def set_votes(pol, r, c, n):
@@ -1507,7 +1513,11 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: rival,
                    'logic.state.CouncilResolution.getPlayerVotes': lambda r, f: r['pv'],
                    'logic.state.CouncilResolution.getFreeVotes': lambda r, f: 0,
-                   'logic.state.LandsraadManager.getFactionVotesLeft': lambda lm, r, f, c: 80,
+                   'logic.state.LandsraadManager.getFactionVotesLeft': lambda lm, r, f, c: 80 if f is us else left,
+                   'logic.state.LandsraadManager.hasCommited': lambda lm, f: committed,
+                   'logic.state.CouncilResolution.getPlayerVoteDetails':
+                       lambda r, f: Arr([Obj(voteOption=c, voteCount=n) for c, n in (side or {}).get(f['kind'], [])]),
+                   'haxe.ds.BalancedTree.get': lambda m, k: Arr([Obj(voteOption=c, voteCount=n) for c, n in minors or []]),
                    'logic.state.LandsraadManager.getFactionPlacedInfluence': lambda lm, f, c: 40,
                    'logic.ai.Politics.setVotes': set_votes,
                    'ent.Faction.getResource': lambda f, i: 100.0}
@@ -1529,6 +1539,32 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(sets, [('Other', (1, True), 0), ('LossOfRights', (1, True), 80)])  # room first, then the ballot
         self.assertEqual([(r['act'], r['r'], r['n'], r['want'], r['res']) for r in rows],
                          [('vote', 'LossOfRights', 80, 80, 1)])
+
+    def _deny_margin(self, side=None, minors=None, left=0, committed=False):
+        """The deny ballot on LossOfRights (no = (1, False), yes = (1, True)) with the open ballot readable: the
+        (votes asked, cap, leader bound, side already on our choice) of the vote row."""
+        self.p.logs = []
+        sets, rows, _ = self._council_ballot('deny', ['Other', 'LossOfRights'],
+                                             [[(1, True)], [(1, False), (1, True)]], side=side or {}, minors=minors,
+                                             left=left, committed=committed)
+        self.assertEqual(sets[0], ('Other', (1, True), 0))
+        self.assertEqual(sets[1][:2], ('LossOfRights', (1, True)))
+        self.assertEqual(sets[1][2], rows[0]['want'])
+        return rows[0]['want'], rows[0]['cap'], rows[0]['ld'], rows[0]['sd']
+
+    def test_council_vote_deny_pays_the_margin_once(self):
+        no, yes = (1, False), (1, True)
+        # the leader (Harkonnen) has 20 on no and may cast 10 more: it takes 31, asked in steps of 10
+        self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)]}, left=10), (40, 80, 30, 0))
+        # a faction before us put 40 on yes already: nothing is left to pay; 10 on yes and the minor houses' 5 on no / 5
+        # on yes: (20 + 5 + 10 + 1) - (10 + 5) = 21 -> 30
+        self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)], 'Fremen': [(yes, 40)]}, left=10)[0], 0)
+        self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)], 'Fremen': [(yes, 10)]}, left=10,
+                                           minors=[(no, 5), (yes, 5)]), (30, 80, 35, 15))
+        # the leader already committed: nothing more to come (21 -> 30)
+        self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 20)]}, left=10, committed=True), (30, 80, 20, 0))
+        # a margin above every vote we can take: all of them, as before
+        self.assertEqual(self._deny_margin(side={'Harkonnen': [(no, 200)]})[:2], (80, 80))
 
     def test_council_vote_deny_backs_another_candidate_when_the_ballot_has_no_no(self):
         # a Governor vote with two candidates (neither ours) offers no `no`: the leader's rival gets the votes

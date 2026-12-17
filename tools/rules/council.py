@@ -625,11 +625,82 @@ def _pick_choice(fb, b, cx, tr, mode, fkd, dst):
     fb.label(done)
 
 
+def _same_choice(fb, b, cx, x, y, no):
+    """Fall through when EResolutionChoice registers `x` and `y` are the same choice, else jump to `no`: the same object,
+    or the same constructor with the same parameter (RCFaction the same faction, RCSupport the same flag), the compare the
+    engine's own vote map makes (`EnumValueMap.compare`)."""
+    i32 = cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    mb = cx.code.types[cx.t('EResolutionChoice')].definition
+    names = [k.name.resolve(cx.code) for k in mb.constructs]
+    fi, si = names.index('RCFaction'), names.index('RCSupport')
+    same, nxt, t1 = _uid('cvsa'), _uid('cvsb'), _uid('cvsc')
+    fb.op('JEq', a=x, b=y, offset=same)
+    ix, iy = fb.reg(i32), fb.reg(i32)
+    fb.op('EnumIndex', dst=ix, value=x)
+    fb.op('EnumIndex', dst=iy, value=y)
+    fb.op('JNotEq', a=ix, b=iy, offset=no)
+    fb.op('JNotEq', a=ix, b=zi, offset=nxt)
+    fx, fy = (fb.reg(mb.constructs[fi].params[0].value) for _ in range(2))
+    fb.op('EnumField', dst=fx, value=x, construct=fi, field=0)
+    fb.op('EnumField', dst=fy, value=y, construct=fi, field=0)
+    fb.op('JEq', a=fx, b=fy, offset=same)
+    fb.op('JAlways', offset=no)
+    fb.label(nxt)
+    fb.op('JNotEq', a=ix, b=one, offset=no)
+    bx, by = (fb.reg(mb.constructs[si].params[0].value) for _ in range(2))
+    fb.op('EnumField', dst=bx, value=x, construct=si, field=0)
+    fb.op('EnumField', dst=by, value=y, construct=si, field=0)
+    fb.op('JTrue', cond=bx, offset=t1)
+    fb.op('JTrue', cond=by, offset=no)
+    fb.op('JAlways', offset=same)
+    fb.label(t1)
+    fb.op('JFalse', cond=by, offset=no)
+    fb.label(same)
+
+
+def _tally(fb, b, cx, det, c1, c2, acc1, acc2):
+    """Add one holder's ballot `det` (the ArrayObj of `{voteOption, voteCount}` of `CouncilResolution.votes`, null = none)
+    to the i32 registers: the votes on choice `c1` to `acc1`, on choice `c2` to `acc2`."""
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    skip, lp, n1, n2 = _uid('cvtd'), _uid('cvtl'), _uid('cvtn'), _uid('cvtm')
+    fb.op('JNull', reg=det, offset=skip)
+    n = b.field(det, 'length')
+    k, cnt = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=k, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=k, b=n, offset=skip)
+    e = b.call('hl.types.ArrayObj.getDyn', det, k)
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=e, offset=lp)
+    o, c = fb.get(e, 'voteOption'), fb.get(e, 'voteCount')
+    fb.op('JNull', reg=o, offset=lp)
+    fb.op('JNull', reg=c, offset=lp)
+    fb.op('SafeCast', dst=cnt, src=c)
+    oc = b.cast(o, 'EResolutionChoice')
+    _same_choice(fb, b, cx, oc, c1, n1)
+    fb.op('Add', dst=acc1, a=acc1, b=cnt)
+    fb.label(n1)
+    fb.op('JNull', reg=c2, offset=lp)
+    _same_choice(fb, b, cx, oc, c2, n2)
+    fb.op('Add', dst=acc2, a=acc2, b=cnt)
+    fb.label(n2)
+    fb.op('JAlways', offset=lp)
+    fb.label(skip)
+
+
 def build_council_vote(cx, helpers, new_ids):
     """Wrapper of `Politics.placeVotes` (the vanilla AI's ballot, once per Votes phase before it commits): vanilla places its
     ballot first, then a faction with a council objective (map CN_OBJ, written by the estimate pass) puts every usable vote
     on one choice through `Politics.setVotes`, the call vanilla's own placeVotes makes (it checks the ballot against
-    `getFactionVotesLeft`; `closeVotes` pays the Influence). deny: LossOfRights yes while another faction governs, else the
+    `getFactionVotesLeft`; `closeVotes` pays the Influence). A `deny` ballot is sized to the margin, not to the stock:
+    the deniers vote one after the other (each faction's placeVotes + commit is one call) and `CouncilResolution.votes` is
+    readable live (`getPlayerVoteDetails` per faction, the `EFaction("MinorHouses")` key for the minor houses), so the
+    faction asks for (the votes on the leader's choice now + the leader's `getFactionVotesLeft` while it has not
+    committed + 1) - the votes already on our choice, rounded up to CN_VOTE_STEP, never above every vote the engine
+    still takes; the first denier covers what it can, the next the shortfall, the rest nothing. Rival votes on any
+    other choice are not counted (deniers on different candidates each size alone, as before). deny: LossOfRights yes while another faction governs, else the
     Governor charter's `no` choice (or our own candidacy, else another candidate than the leader when the leader is on the ballot); dilute: CHOAMDilution yes; hold: LossOfRights no; pursue: our own candidacy on the Governor
     charter. The votes vanilla spread over the other resolutions are zeroed first (only where above the free votes), else
     the ballot would have no room. No resolution or choice of the objective on the agenda: vanilla's ballot stands.
@@ -760,7 +831,84 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('SDiv', dst=q, a=q, b=step)
     want = fb.reg(i32)
     fb.op('Mul', dst=want, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
+    # deny: the side pays the margin once. `want` (every vote the engine still takes) is the cap; the ask is the votes the
+    # leader can still reach (its choice's votes on the open ballot now + what it may still cast) + 1 less what the
+    # others already put on our choice (`votes` is readable live, minor houses included). The deniers' ballots come one
+    # after the other (placeVotes + commit in one call per faction), so the next sees the ones before it.
+    isd, dside, lside, ldr = (fb.reg(i32) for _ in range(4))
+    for reg in (isd, dside, lside, ldr):
+        fb.op('Mov', dst=reg, src=zi)
+    _ne(fb, b, obj, 'deny', 'cvs_end')
+    fb.op('Mov', dst=isd, src=one)
+    lch = _nul(fb, cx.t('EResolutionChoice'))
+    ldf = _nul(fb, cx.t('ent.Faction'))
+    tv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=tv2, offset='cvs_l0')
+    fb.op('Mov', dst=ldf, src=b.cast(tv2, 'ent.Faction'))
+    fb.label('cvs_l0')
+    fb.op('JNotNull', reg=ldf, offset='cvs_l1')
+    fb.op('Mov', dst=ldf, src=gov)
+    fb.label('cvs_l1')
+    fb.op('JEq', a=tr, b=lor, offset='cvs_lno')
+    fb.op('JNull', reg=ldf, offset='cvs_end')
+    _pick_choice(fb, b, cx, tr, 'self', fb.dyn(b.cast(fb.get(ldf, 'kind'), 'String')), lch)
+    fb.op('JAlways', offset='cvs_lgo')
+    fb.label('cvs_lno')
+    _pick_choice(fb, b, cx, tr, 'no', fkd, lch)
+    fb.label('cvs_lgo')
+    fb.op('JNull', reg=lch, offset='cvs_end')  # the leader's choice is not on the ballot: nothing to measure
+    facs2, nf2 = _faction_list(fb, b, st, 'cvs_end')
+    iy = fb.reg(i32)
+    y = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=iy, src=zi)
+    b.loop_head('cvs_y')
+    fb.op('JSGte', a=iy, b=nf2, offset='cvs_ym')
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs2, iy), 'ent.Faction'))
+    fb.op('Incr', dst=iy)
+    fb.op('JNull', reg=y, offset='cvs_y')
+    fb.op('JEq', a=y, b=fac, offset='cvs_y')
+    _tally(fb, b, cx, b.call(CR + 'getPlayerVoteDetails', tr, y), ch, lch, dside, lside)
+    fb.op('JAlways', offset='cvs_y')
+    fb.label('cvs_ym')
+    # the minor houses' ballot (`votes.map` key EFaction("MinorHouses"), placed when the Votes phase opens)
+    vh = cx.t('logic.state.VoteHolder')
+    vnames = [k.name.resolve(cx.code) for k in cx.code.types[vh].definition.constructs]
+    vts = b.field(tr, 'votes')
+    fb.op('JNull', reg=vts, offset='cvs_ld')
+    vmap = b.field(vts, 'map')
+    fb.op('JNull', reg=vmap, offset='cvs_ld')
+    key = fb.reg(vh)
+    fb.op('MakeEnum', dst=key, construct=vnames.index('EFaction'), args=[fb.string('MinorHouses')])
+    mdet = b.cast(b.call('haxe.ds.BalancedTree.get', b.cast(vmap, 'haxe.ds.EnumValueMap'), fb.dyn(key)),
+                  'hl.types.ArrayObj')
+    _tally(fb, b, cx, mdet, ch, lch, dside, lside)
+    fb.label('cvs_ld')
+    # what the leader may still cast on its choice: nothing once it committed
+    fb.op('JNull', reg=ldf, offset='cvs_ln')
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, ldf), offset='cvs_ln')
+    fb.op('Mov', dst=ldr, src=b.call(LM + 'getFactionVotesLeft', lm, tr, ldf,
+                                     _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    fb.label('cvs_ln')
+    need = fb.reg(i32)
+    fb.op('Add', dst=need, a=lside, b=ldr)
+    fb.op('Add', dst=need, a=need, b=one)
+    fb.op('Sub', dst=need, a=need, b=dside)
+    fb.op('JSGt', a=need, b=zi, offset='cvs_ask')
+    fb.op('Mov', dst=want, src=zi)
+    fb.op('JAlways', offset='cvs_end')
+    fb.label('cvs_ask')
+    nq = fb.reg(f64)
+    w2 = fb.reg(i32)
+    fb.op('ToSFloat', dst=nq, src=need)
+    fb.op('Add', dst=nq, a=nq, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=nq, a=nq, b=step)
+    fb.op('Mul', dst=w2, a=b.to_int(nq), b=b.const('i32', CN_VOTE_STEP))
+    fb.op('JSGte', a=w2, b=want, offset='cvs_end')  # the margin is not coverable: every vote there is
+    fb.op('Mov', dst=want, src=w2)
+    fb.label('cvs_end')
+    fb.op('JNotEq', a=isd, b=zi, offset='cvs_set')  # deny replaces vanilla's ballot on the resolution, even by fewer votes
     fb.op('JSLte', a=want, b=cur, offset='cv_end')
+    fb.label('cvs_set')
     inf0 = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
     b.call('logic.ai.Politics.setVotes', 0, tr, ch, want)
     now = b.call(CR + 'getPlayerVotes', tr, fac)
@@ -770,9 +918,12 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSLt', a=now, b=want, offset='cv_log')
     fb.op('Mov', dst=ok, src=one)
     fb.label('cv_log')
+    ldt = fb.reg(i32)
+    fb.op('Add', dst=ldt, a=lside, b=ldr)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),
-             ('want', want), ('inf', inf0), ('inf2', pi), ('obj', obj), ('res', ok)])
+             ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('inf', inf0), ('inf2', pi), ('obj', obj),
+             ('res', ok)])
     fb.op('JAlways', offset='cv_end')
     # the objective's resolution is not on the agenda: vanilla's ballot stands, but the Influence it pays must leave the
     # reserve (CN_RESERVE, the contest-sized stock the objective needs at its next council) in the stock. Whole ballots of
