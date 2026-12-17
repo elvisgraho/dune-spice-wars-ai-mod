@@ -279,7 +279,11 @@ For example, `mod.cmd log --events-jsonl --entity 7729 --event dact --strict` ex
 Press rows (AI-POLICY 5b): a `strat` act `drop` carries `rw`, raid's last verdict on the pressed village (`gap`, `def`,
 `dfn`, `gauge`, `await` = faction gates; `annex`, `nolist`, `pre`, `far`, `ready`, `weak`, `home` = candidate stage;
 `late` = passed the candidate tests, see raid's `refuse` row; `start`; `-` = none). A `raid` act `start` carries `pr`
-(the launched village is the press) and `pa` (press age in game s, the press-to-order lag). Ownership counts per
+(the launched village is the press) and `pa` (press age in game s, the press-to-order lag). Joint press (AI-POLICY 5b,
+rules/joint.py): `strat` rows (and the drop row) carry `jp`, the other plan members' power credited at the pressed
+village (0 = none); `bkpress` carries `jn` (leader villages with a credit this scan) and `jp` (the largest). Live: two or
+more members' `strat` `tgt` / `raid` `start` on one leader village within ~60 s, `jp` > 0 on them, `weak` drops down.
+Ownership counts per
 faction and minute: `.venv\Scripts\python.exe tools\ownership_report.py LOG [--by-minute] [--json]`
 (`tools/ownership_report.py`).
 

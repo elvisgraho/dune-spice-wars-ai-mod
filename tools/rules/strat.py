@@ -32,6 +32,7 @@ from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.vgate import gate_site
+from rules.joint import joint_clear, joint_post, JCN
 from rules.intel import _rec_get, _rec_of, _seen_map
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
@@ -235,6 +236,13 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     for _r in (hn, kpr, tf):
         fb.op('Mov', dst=_r, src=zero)
     fb.op('Mov', dst=krem, src=b.const('f64', -1))
+    # joint press (rules/joint.py): the other plan members' power credited at the target (logged `jp`), the credit of
+    # the village being scanned, and for `bkpress` how many leader villages had one and the largest
+    jpw, jq, kjm, bj = (fb.reg(cx.t('f64')) for _ in range(4))
+    for _r in (jpw, jq, kjm, bj):
+        fb.op('Mov', dst=_r, src=zero)
+    kjn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kjn, src=zi)
 
     def cover_at(dst, at, own, atk=False):
         """atk: our cover at a press target counts x OWN_COVER_ATK."""
@@ -252,6 +260,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     def clear_press():
         for mp in (spv, spf, spa, spt, _global_map(fb, b, cx, 'prw')):
             b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
+        joint_clear(fb, b, cx, fac)  # the press is over: its power is not on offer
 
     # ---- picture: spare power (free for an offensive, minus the home need) and our total
     fb.op('Mov', dst=S, src=zero)
@@ -400,6 +409,11 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     _fc_sides(fb, b, cx, fac, reach, hold, 'pressing')
     fb.op('Call3', dst=hn, fun=neutral, arg0=fac, arg1=ve, arg2=local)
     fb.op('Add', dst=hold, a=hold, b=hn)
+    # joint press: what we hold there goes on offer to the other members; theirs pressing the same village counts here
+    joint_post(fb, b, cx, fac, ve, reach, t)
+    fb.op('Call3', dst=jq, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=t_true)
+    fb.op('Add', dst=reach, a=reach, b=jq)
+    fb.op('Mov', dst=jpw, src=jq)
     fb.op('Mov', dst=q, src=reach)
     fb.op('Mul', dst=r, a=hold, b=keep)
     fb.op('Mov', dst=why, src=fb.string('weak'))
@@ -438,10 +452,11 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     clear_press()
     _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('act', 'drop'), ('why', why), ('tgt', ve),
                                           ('age', age), ('hold', hold), ('reach', reach), ('hn', hn), ('pr%', kpr),
-                                          ('rem', krem), ('rw', rw)])
+                                          ('rem', krem), ('rw', rw), ('jp', jpw)])
     fb.op('Null', dst=tgt)
     fb.op('Mov', dst=hold, src=zero)
     fb.op('Mov', dst=reach, src=zero)
+    fb.op('Mov', dst=jpw, src=zero)
 
     # find: the nearest soft enemy village on the front, with spare force only (2 hold: none)
     fb.label('find')
@@ -460,6 +475,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=post, src=b.const('i32', 2))
     fb.op('JSLte', a=S, b=zero, offset='nopress')
     fb.op('Mov', dst=post, src=b.const('i32', 3))
+    joint_clear(fb, b, cx, fac)  # this pass posts anew for every leader village in reach
     best = fb.reg(cx.t('ent.Structure'))
     best_f = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=best)
@@ -551,6 +567,18 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     their_side(h, v)
     fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', ve))
     fb.op('Mul', dst=q, a=m, b=tf)
+    # joint press (rules/joint.py): a leader village's power in reach goes on offer to the other plan members, and theirs
+    # (pressing nothing or this village, fresh) counts here: the softness no longer rests on one member's armies
+    fb.op('Mov', dst=jq, src=zero)
+    fb.op('JFalse', cond=bkp, offset='jn_x')
+    joint_post(fb, b, cx, fac, ve, q, t)
+    fb.op('Call3', dst=jq, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=t_false)
+    fb.op('Add', dst=q, a=q, b=jq)
+    fb.op('JSLte', a=jq, b=zero, offset='jn_x')
+    fb.op('Incr', dst=kjn)
+    fb.op('JSLte', a=jq, b=kjm, offset='jn_x')
+    fb.op('Mov', dst=kjm, src=jq)
+    fb.label('jn_x')
     # contact tension (AI-POLICY §5c step 2): softness PRESS -> ENTER as T goes 0 -> 1
     prx, tq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Call2', dst=tq, fun=helpers['tension'], arg0=fac, arg1=ve)
@@ -573,20 +601,30 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Incr', dst=ks)
     fb.op('JAlways', offset='v')
     fb.label('softok')
+    # an ally already pressing it: this village is JOINT_PREF x nearer, so the members converge on one village
+    fb.op('JFalse', cond=bkp, offset='jp_n')
+    jcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, JCN), fb.dyn(fac))
+    fb.op('JNull', reg=jcv, offset='jp_n')
+    jcc = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=jcc, src=jcv)
+    fb.op('JSLte', a=jcc, b=zero, offset='jp_n')
+    fb.op('Mul', dst=dm, a=dm, b=_ratio(fb, b, JOINT_PREF))
+    fb.label('jp_n')
     # DMZ (rules/dmz.py): a border village of an at-war neighbour holding >= DMZ_WAR of them ranks first
     fb.op('Call2', dst=ok, fun=helpers['dmzv'], arg0=fac, arg1=v)
     fb.op('JFalse', cond=ok, offset='nodmz')
     fb.op('Mul', dst=dm, a=dm, b=_ratio(fb, b, DMZ_PREF))
     fb.label('nodmz')
     fb.op('JSGte', a=dm, b=best_d, offset='v')
-    for dst, src in ((best, v), (best_f, vo), (best_d, dm), (best_h, h), (best_m, m)):
+    for dst, src in ((best, v), (best_f, vo), (best_d, dm), (best_h, h), (best_m, m), (bj, jq)):
         fb.op('Mov', dst=dst, src=src)
     fb.op('JAlways', offset='v')
     fb.label('vdone')
     fb.op('JSLte', a=kn, b=zi, offset='kb_nolog')
     _throttle(fb, b, cx, 'bkpress', fac, 60, 'kb_nolog')
     _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
-                                            ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('rr', krr), ('S', S)])
+                                            ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('rr', krr), ('S', S),
+                                            ('jn', fb.dyn(kjn)), ('jp', kjm)])
     fb.label('kb_nolog')
     fb.op('JNull', reg=best, offset='nopress')
     # mode: annex if in supply range, Annex available and affordable; else pillage if available; else skip it
@@ -649,6 +687,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=tgt, src=best)
     fb.op('Mov', dst=hold, src=best_h)
     fb.op('Mov', dst=reach, src=best_m)
+    fb.op('Mov', dst=jpw, src=bj)
 
     # pressing: annex mode lifts the Annexation gauge so vanilla tries the (score-boosted) village now
     fb.label('pressing')
@@ -757,7 +796,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.label('mset')
     _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('post', ps), ('S', S), ('need', need), ('cv', cvc),
                                           ('T', T), ('tgt', tgt), ('mode', mode), ('hold', hold),
-                                          ('reach', reach), ('war', war)])
+                                          ('reach', reach), ('jp', jpw), ('war', war)])
     fb.label('end')
     _crumb_end(fb, b, cx, 'strat')
     fb.end_try(guard)

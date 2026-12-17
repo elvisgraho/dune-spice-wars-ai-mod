@@ -651,6 +651,15 @@ BK_PRESS_R = 2 * PRESS_R  # ... with our spare armies within this (a short walk;
 # reach) the leader's villages are the denial and take spare armies from this far (killplan 090152: 5-9 of 10 Fremen villages had
 # none within BK_PRESS_R for 1600 s; `_launch_ready`'s supply budget still bounds the walk)
 BK_ATT_PRESS_R = 4 * PRESS_R
+# joint press (rules/joint.py): a plan member's own power at a leader village counts the other members' power posted for it
+# (maps jpv / jpt: each member's reach-in-range power per village, refreshed every strat pass) x JOINT_W, in the pick, the
+# keep, raid's launch and the siege forecast gate; each member still sends only its own armies. An ally already pressing
+# the village makes it JOINT_PREF x nearer in the pick, so members converge on one village. Posts older than JOINT_TTL
+# are ignored. Armies of an ally already within LOCAL of the leader's village are also taken off its side by the
+# forecast (PARTNER_W 0.7), so JOINT_W stays under that: the overlap is a small overcount, never a double.
+JOINT_W = 0.5
+JOINT_PREF = 0.5
+JOINT_TTL = 3 * START
 PRESS_MAX = 240    # s: a press not finished by then is dropped (`slow`); enemy Annex ~ walk + militia + 6 days
 PRESS_RETRY = 120  # s: a dropped press target isn't pressed again this soon
 ANNEX_SPECIAL = 30  # Annex score + this for a village in a special region (region aiWeight >= 20, vanilla adds that
