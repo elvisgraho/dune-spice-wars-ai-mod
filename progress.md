@@ -32,6 +32,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   cast no longer spends it while the base is losing life; row `opcfb` (l, H, fc, lpm, ttf). Check: `opbuy` intel >= 500
   once Cease Fire is a candidate, `ophold` MCeaseFire, `opcfb` ttf falling then `opcast why base`, base life flat 90 s;
   how many fewer other ops Atreides casts (the reserve's cost). Open: Harkonnen Toxic Vapors' Intel (no reserve: bought last).
+  Stack reach (221e6fd, 46b2f0d, 12b58c4, unrun): Harkonnen's 15 armies sat at Hal-Al'fir (628 from Arrakeen) with
+  `footx` why 4 nc 0 for ~2700 s. Facts: drain 50 / day (0.28 per unit at ~6 u/s), fight drain ratio 1, at 0 supply an
+  army loses up to its max health per day, max supply is per faction (Harkonnen 125 -> 250), so the base refill skip
+  was right and a village hop is the only reach. `muster.py`: step / foothold radius = max(BC_STEP_R 450, (max supply -
+  BC_VIL_ARR 67) / SUP_U); a village target is gated on arriving with BC_VIL_ARR left (not the base fight's 0.5 x max);
+  at-war non-leader villages rank last (BC_THIRD_KEY; did not fire here: Fremen / Smugglers were Peace partners from
+  g1601); the denial reading (`bkden`) also holds on why 5 (power-bound, here Atreides' home army 564-802k near
+  Tuo-Al'mah, not our own claims), at the cheapest cost: a Tuoin Annex ordered g2772 had taken 131 Authority from the
+  capture. Check: `footx` nc > 0 for far members, `footann` on a step, no stack dry on arrival, `bkden` through why 5
+  rows. Open: Tab-lab 468 / Za-iel 462 marginal at Harkonnen's 230 max supply.
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
@@ -383,7 +393,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Cancelling an unpaid neutral Annex when the denial reading comes up: ruled out, not recurring (of the 4 archives with
   `bkden`, only 161849 Harkonnen Tuoin is clear; 165117 / 173548 were charged before the first `bkden`). Engine: Authority
   is charged when the occupation starts (`implStartOccupationAction` -> `useResources`), a cancel after it refunds
-  `sunkCost`. Reopen on a 2nd archive with an Annex ordered before `bkden` and charged after it, then `footx` why 4.
+  `sunkCost`. Reopened by 221611 (Status, stack reach): the reading now holds through why 5.
   The `bcgo` refill-loop check (927 rows, all `age` >= 8, 764 at hp and supply >= 90%, no re-send cycle) fits the muster
   dropping the army (capture ended, `gfar` refusing the base walk), not a loop. Check: Fremen `footcap` ~100 s after
   g850 (was g1695), `gfar` 0 soon after each `footann`, phase 0 -> 1 once Pm reaches 1.65 x Da.
