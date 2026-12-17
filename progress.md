@@ -167,8 +167,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    the archive cannot tell a lost press from an effectless line); the wars and grant are in P now
    (driver-confirmed, re-pressed), `lateMinutes` 0, `mod match 9`; `pilotcheck` row `scenario charter grant` must read
    ok, else probe the `charter` console path (govlead / govhold keep `charter` in L: check their rows too).
-   choamcouncil grant 15000 (19000 ended it at g1566); `mod match 9`; check leader `vheg` `h` < 28000 at g1800 and a
-   `cnact` row at g1800. choamcouncil-nomil `lateMinutes` 6 (its wars began g480).
+   choamcouncil-nomil `lateMinutes` 6 (its wars began g480). choamcouncil `233212` (3f11def, grant 15000): L confirmed
+   (driver 'L confirmed', all 4 lines); leader h 27284 at g1800, win g2413 (2 taxes + 3 Annexes: Sha-dud g1584,
+   Birnin g2286, Tab-Al'nun g2412); `cnv` / `cnasm` at g1800 is the council check (`cnact` logs only objective
+   actions, none on that agenda). Fremen read 3900 at g1350 (seed variance vs the `_doc`'s 8.8k). Leader named g1630
+   (lead 2060 < LEAD_HEG, `fin` ratio 0.73 until the g1501 tax + Sha-dud). Findings: the coalition did nothing for
+   783 s (`vplan disrupt`, `rej kill`, `rch` -1, `bkpress` front / soft 0, no `bkden` / `bklv` rows) while Atreides
+   took two neutrals next to its base; Fremen re-ordered the Annex of Rab-mur 3x (`wfail InsufficientSupply` 84 vs 99)
+   at its 500 Authority cap; Harkonnen paid no tax at g2251 (Solari 855 -> 250). Agents on: the Rab-mur repeat, the
+   missed tax; next: the coalition's inaction in `disrupt`.
    L press confirmed by its lines (655f10d, unrun): `h2d.Console.runCommand` trace rows (`call` fn Console.runCommand,
    `a1` the line), `match.ps1` re-presses L when none of its lines ran (WARN on a partial run: a grant would double),
    `launch.match.driver_log` keeps the driver's lines, pilotcheck row `scenario L macro lines`. Check on the next
