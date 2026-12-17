@@ -643,6 +643,22 @@ Annex is a new saving, not a stall).
 
 The campaign uses direct commands and a shared strike against the main base.
 
+- **Contact on the march (`rules/leave.py`, `aimod_leave(a, e, d)`).** One decision whether contact warrants leaving the route
+  or the siege; the campaign sets the destination, the existing owners dispatch. Callers: the en-route strike (start, each
+  joiner or recruit on its own route, every refresh: a negative verdict ends it `why route`, stopped to the march unless a flee
+  or emergency Move holds it, the siege's `bcds` / `bcdsb` and the move throttles cleared so the next pass resends), micro's final
+  ArmyFight target (after the focus substitution, and the old-target stickiness), and the raze's return to the siege (a wave
+  member's fight target is judged by the same call; a structure target keeps the attacker's distance test). Verdicts: fire from
+  where it stands (within `LV_FIRE_R` or shooting that army), block (the enemy is no farther from the destination than the army
+  and the detour still reaches the go's strike window, due + `BC_KS_GATHER_MAX`), wave engage / chase (`BK_ENGAGE_R`, unchanged),
+  behind (refused: a scout at the tail does not pull the front back), late. The siege owns a wave member within `BC_DR_AT` of the
+  base: the strike never recruits it. Tightens the old `STRIKE_R / 2` slack of the strike's "on the way" test (Harrekh, 12 armies
+  lost) to none, with the fire exception. A rotated army released to rejoin waits (`skip why crossing`) while `aimod_unsafe`
+  reads its walk to the base as 2 (past an at-war village with power: killplan 203635, Fremen 25096 at Arslulah). Arrival by power
+  (`go.py gr_ar`, `arr`): an army through the gate counts only if its remaining zone route at `CONTEST_SPD` ends before the strike is
+  decided and its remaining route shrank within `BC_ARR_PROG_T` (maps `bcgrl` / `bcgrp` / `bcgrs`); before a due exists the old
+  600 radius stands. Rows `divert` (f, a, act refuse / start / end / back, src strike / micro / focus / stick / raze, go, tgt, k verdict, why).
+
 - `bkcamp/numbers.py` combines fresh readings for the same base. Before the go, mustered power M
   leaves out armies the dispatch would refill first (below `BC_DEP_LIFE` / `BC_DEP_SUP`), the same refill test the
   ring march uses,

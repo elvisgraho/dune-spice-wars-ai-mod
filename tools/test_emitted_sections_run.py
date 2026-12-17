@@ -757,6 +757,21 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 0, {'end'})
                 self.assertAlmostEqual(p.regs[p.frame['tot']], want, places=3)
 
+    def test_leave_refuses_nothing_it_does_not_own(self):
+        """`build_leave` (aimod_leave, the one contact decision): no target, or an army that is no campaign marcher with no
+        destination given, is left to its callers (verdict 0, never a refusal)."""
+        fac = Obj(kind='Fremen')
+        for why, enemy in (('no enemy', None), ('a free army far off', Obj(posx=500, posy=0, owner=Obj(kind='Atreides')))):
+            with self.subTest(why=why):
+                p = self.p.setup('build_leave')
+                cx = p.frame['cx']
+                fid = {name: f for f, name in p.names.items()}
+                p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.handlers.update({fid['ent.Entity.getFightingTarget']: lambda a: None})
+                p.regs[0], p.regs[1], p.regs[2] = Obj(posx=0, posy=0, owner=fac), enemy, None
+                self.reaches(p, 0, {'end'})
+                self.assertEqual(p.regs[p.frame['res']], 0)
+
     def test_heal_walk_past_an_enemy_village_is_overwhelming(self):
         """`build_unsafe` (aimod_unsafe, the heal / resupply destination judge): a walk that passes an at-war faction's village
         with real power around it reads overwhelming (2) whatever the destination reads; with no power there, or no village on
@@ -900,7 +915,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p.maps[p.map_ids[name]][army] = value
         p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order]))), 1: STRIKE_T})
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, armies=[army, target])))
-        p.handlers = {frame['helpers']['wormonly']: lambda a: False, fid['ent.Entity.getFightingTarget']: lambda a: None,
+        p.handlers = {frame['helpers']['wormonly']: lambda a: False, frame['helpers']['leave']: lambda *a: 2, fid['ent.Entity.getFightingTarget']: lambda a: None,
                       fid['ent.MobileEntity.get_pathGrid']: lambda a: None, frame['threat']: lambda *a: 1.0,
                       frame['cover']: lambda *a: 0.0, frame['pw']: lambda a: 100.0,
                       frame['striking']: lambda a: a in p.maps[p.map_ids['strk']],

@@ -182,6 +182,25 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr_in')
     # ---- not in a wave yet: the strike point
     fb.label('dr_wv')
+    # a rotated army healed and released (rotate.py phase 2) walks back alone: not past a defended enemy village (killplan
+    # 203635: Fremen 25096, healed at (901,680), died at (800,679) to Militia_Heavy beside Arslulah's MissileBattery). The same
+    # crossing read the heal / strand destinations use (aimod_unsafe: 2 = the walk passes an at-war village with real power
+    # around it); it waits where it stands, off the column's count, until the walk is clear or its release tracking ends
+    from rules.rotate import ROT_PHASE  # lazy: rotate.py imports the campaign state
+    rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ROT_PHASE), fb.dyn(dx_))
+    fb.op('JNull', reg=rpv, offset='dr_wv_ok')
+    rpq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rpq, src=rpv)
+    fb.op('JSLt', a=rpq, b=b.const('f64', 2), offset='dr_wv_ok')
+    rps = b.as_a(be, 'ent.Structure', 'dr_wv_ok')
+    rpf = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=rpf, value=False)
+    rpu = fb.reg(cx.t('i32'))
+    fb.op('Call4', dst=rpu, fun=helpers['unsafe'], arg0=rps, arg1=dx_, arg2=rpf, arg3=fac)
+    fb.op('JSLt', a=rpu, b=b.const('i32', 2), offset='dr_wv_ok')
+    fb.op('Mov', dst=dwhy, src=fb.string('crossing'))
+    fb.op('JAlways', offset='dr_sk')
+    fb.label('dr_wv_ok')
     _dist2(fb, b, dx_, apx, apy, dpq, dwm)
     fb.op('JSLte', a=dpq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='dr_sp')
     _throttle(fb, b, cx, 'bcdm', dx_, BC_MOVE_T, 'dr_actn')
