@@ -16,7 +16,12 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   last-minus-first rates off the load sample; `mod log` now prints a least-squares slope, aab7f8e). Whether that is the
   game: an equal-length vanilla4quiet killplan against the current build. Atreides won by hegemony g4987 with its base at 18% (~600 s
   short); Fremen liberated Ulval, Arn-Al'nit, Sha-dud. Agents on: the base damage gap g2640-g4065, the ~1400 s from
-  coalition to go, the CHOAM stake spend (`shares_no_route` 24.7k / 12.9k Solari).
+  coalition to go. CHOAM stake (c191387, unrun): the data puts +15% army power at the 30% level
+  (`CMarket_Bonus_2`) and only Mercenaries + 2 Influence at 10%; Smugglers / Harkonnen spent 17.8k / 5.2k of 24.7k /
+  12.9k Solari above 10% on a 30% target the pool never allowed, with Smugglers' plan at `need kit` and Solari at the
+  400 floor. Now stake mode (not Corrino) aims at 10%, and at 30% only when the whole block is open, under `CH_STAKE_PX`
+  and paid; `shares_no_route` counts only lots above 10%. Check: `chbuy m stake` `bp1` plateaus ~1000; Smugglers' Solari
+  above 400 after g1224 going to units. Unverified: the bonus-to-level order.
 - Weakest part: armies. No AI has killed an enemy base; Atreides still wins by hegemony (g3002 in 132825, g3973 in
   134810, g4501 in 125641, g4987 in 151125). 134810 sieges: Liberate 0 of 5 (28 of 198 before), Pillage 17 of 22, Annex 30 of 36.
 - Unknown: play against a human; the release gate (several seeds per revision) has not run.
