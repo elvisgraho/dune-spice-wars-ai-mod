@@ -1143,7 +1143,9 @@ class EmittedSectionsRun(unittest.TestCase):
         # (a Basic order's Success) from the doc's numbering and never saw a Cease Fire cancel (live `tcan` w 6, cba 0)
         from rules.cfire import CF_SITE
         from rules.orders import _closure
-        cx = self.p.frames['build_cfire']['cx']
+        import inject
+        from campaign_probe import pristine
+        cx = inject.Ctx(pristine())  # the vanilla closure: the patched boot's order closure is rewritten by other emitters
         f = _closure(cx)
         funs = {g.findex.value: g for g in cx.code.functions}
         order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
