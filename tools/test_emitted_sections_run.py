@@ -254,8 +254,9 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual((row['pm'], row['p']), (r[p.frame['pm']], r[p.frame['pp']]))
 
     def test_numbers_judge_an_army_by_its_owners_orders(self):
-        """`free` reads the OWNER's controller orders, never the reporter's: an ally's busy army must read the same for
-        every reporting faction."""
+        """`free` reads the OWNER's controller orders, never the reporter's, and only for the reporter's own armies: an ally's
+        army (at war with the leader, not with us) counts in M by where it stands and is never judged by `free`
+        (fd5a8e9: no pass reads another AI's orders or plan; its P / Pm arrive as its own posts)."""
         mine, theirs = Obj(), Obj()
         fac, ally, ld = Obj(kind='F', aiController=Obj(aiOrders=Obj(orders=mine))), Obj(
             kind='S', aiController=Obj(aiOrders=Obj(orders=theirs))), Obj(kind='L')
@@ -263,42 +264,37 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.wars = {frozenset({ally, ld})}
         ai = next(i for i, n in self.p.names.items() if n.endswith('get_isAIPlayer'))
         self.p.handlers[ai] = lambda e: e.get('ai', True)
-        armies = [Obj(posx=300, posy=0, power=70, owner=ally)]
+        armies = [Obj(posx=300, posy=0, power=70, owner=fac), Obj(posx=300, posy=0, power=70, owner=ally)]
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={ally: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
+                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
                          bcmc={})
         seen = []
         p.handlers[p.frame['free']] = lambda a, orders: seen.append(orders) or True
-        m = lambda n: p.maps[p.map_ids[n]]
-        m('bkv')[ally] = 2
-        m('vtgt')[ally] = ld
-        m('bcb')[ally] = base
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
-        self.assertEqual(seen, [theirs])
+        self.assertEqual(seen, [mine])
 
     def test_numbers_count_only_members_of_the_same_campaign_base(self):
-        """State integrity (docs/AI-POLICY.md "Campaign target"): a faction at level 2 against the same leader counts in P only
-        when it is bound to this base; one bound to another base or aimed at another leader does not."""
+        """State integrity (docs/AI-POLICY.md "Campaign target"): P is our own armies plus the FRESH posts (`bcpo`, when `bcpot`,
+        base `bcpob`) of the factions at war with the leader and not with us; a post for another base or a stale one does not
+        count (fd5a8e9: no plan level, target or base binding of another AI is read)."""
         fac, ld, same, other, away = (Obj(kind='F'), Obj(kind='L'), Obj(kind='S'), Obj(kind='O'), Obj(kind='A'))
         base, elsewhere = Obj(posx=0, posy=0), Obj(posx=999, posy=0)
         self.p.wars = {frozenset({f, ld}) for f in (same, other, away)}
         ai = next(i for i, n in self.p.names.items() if n.endswith('get_isAIPlayer'))
         self.p.handlers[ai] = lambda e: e.get('ai', True)
-        armies = [Obj(posx=300, posy=0, power=p_, owner=o) for p_, o in ((100, fac), (70, same), (30, other), (20, away))]
+        armies = [Obj(posx=300, posy=0, power=100, owner=fac)]
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
-                         st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
+                         st=Obj(armies=armies, factions=Arr([fac, same, other, away]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
                          mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
                          orders=[], bcmc={})
         m = lambda n: p.maps[p.map_ids[n]]
-        for f in (same, other, away):
-            m('bkv')[f] = 2
-        m('vtgt').update({same: ld, other: ld, away: Obj(kind='X')})
-        m('bcb').update({same: base, other: elsewhere, away: base})
+        for f, power, when, where in ((same, 70, 100, base), (other, 30, 100, elsewhere), (away, 20, 0, base)):
+            m('bcpo')[f], m('bcpq')[f], m('bcpot')[f], m('bcpob')[f] = power, power, when, where
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
-        self.assertEqual(p.regs[p.frame['pp']], 170)  # fac 100 + the member bound to this base 70
+        self.assertEqual(p.regs[p.frame['pp']], 170)  # fac 100 + the fresh post for this base 70
 
     def test_member_state_row_runs(self):
         p = self.p.setup('_emit_member', fac=Obj(kind='Fremen'), ld=Obj(kind='Atreides'), be=Obj(life=1.0, posx=0, posy=0),
@@ -581,6 +577,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p = self.p.setup('_emit_go', t=100, garr=[a], orders=[order], bcmc={},
                                  be=Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader))
                 helpers, cx = p.frame['helpers'], p.frame['cx']
+                p.logs.clear()  # the probe's log is shared by every subtest: a `take` row of an earlier case is not this one's
                 p.handlers = {helpers['striking']: lambda army: False, helpers['wormonly']: lambda army: False,
                               helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0,
                               cx.fn('hl.types.ArrayObj.remove').findex.value: lambda arr, x: arr.remove(x) is None,
