@@ -129,3 +129,22 @@ All rows exact (every field present, null when it could not be read); `f` is a f
 `join` rows (siege-join) carry `win` (s): the forecast window the sizing used (an owned village: the siege gate's `siege_window`; else 90); fields in TESTBED.md "Siege launch forecast row".
 
 Maps (ObjectMap, not saved): `cnfin` faction -> f64 days (`hold`: the engine's remaining governor time; eligible: days to the next council + the tenure 30 / 25: a lower bound that assumes the Governor charter is on that council's agenda and the faction wins it; absent when `inel` / `off` / no main base) and `cnlim` faction -> String. `rules.council.gov_finish(fb, b, cx, fac, dst, missing)` loads `cnfin`.
+
+## Assassination rows (rules/opsbrain/assassin.py, slots.py, buying.py, agents.py, ops.py)
+
+Observer rows on change, from the engine's own reads (no decision rerun, no randomness). Attacker: `opatg` (f, to, was, lv, ag, cia: the
+assassination target changed; `cia` is the target's counter-intel agent count read from the engine, not what the attacker knew),
+`opatk` (f, ev start / det / prog / cancel / done, to, pc x100, det, ic cells, dc detection threshold x100, uin / uso running Intel /
+Solari upkeep, intel, sol; `cancel` with ic 0 is vanilla's cells-lost withdrawal, ic > 0 a treaty effect / defeat / player; `prog` once per
+fifth of the cap), `opag` (f, top, ag: the category our ranking offered first for an unassigned agent, per change), `opbuy` gains sol, as
+(the Assassination candidate's target), aqi / aqs (`MissionManager.getMissionCost` Intel / Solari quote, 0 = not a candidate). Defense:
+`opsurv` keeps m / p (mask 1 detected, 2 search started, 4 held), now one row per mask or detection-count change, with `bys` / `pcs` (every
+attacker's kind and progress x100, engine order; `by` / `pc` = the first) and `ci` (our counter-intel agents); `opcell` / `opcfail` gain
+fb (1: the response took a protected op because every held one was) and sol; `opvan` gains cf / cn (a cell in the searched zone / the number of
+neighbouring zones of the searcher with one: the inputs of the engine's Found / Maybe / Failed result); `opinv` (f, v, nc, by: an
+Investigate order ended on village v and destroyed nc cells); `opcsf` (f, n, drop: the Cell Search candidate filter left out `drop` located
+villages of `n`). Joins: a detection episode = `opsurv` rows of one f between m 0 transitions; its searches = `opvan` CellSearch of f between them
+(zid, cf, cn), the clearing = `opinv` of f; the attacker side joins by `to` = f (`opatk` pc against `opsurv` pcs). Not observed: the SendAssassin
+arrival (read the order rows), the per-agent assignment (`opag` is the offered top, the pick is vanilla's random), a Guarantee of Safety cancel
+apart from `opatk` cancel with ic > 0.
+

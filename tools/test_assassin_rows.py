@@ -1,0 +1,97 @@
+"""Smoke test of the assassination rows (rules/opsbrain/assassin.py): every wrapper runs over a simulated spy manager,
+reaches its end without a trap and writes its row from the fixture's inputs. Nothing here judges what the AI should do."""
+import unittest
+
+from campaign_probe import Obj, Probe
+
+
+class AssassinRows(unittest.TestCase):
+    def setUp(self):
+        self.us = Obj(kind='Atreides')
+        self.target = Obj(kind='Harkonnen')
+
+    def _p(self, section, handlers, **regs):
+        p = Probe.shared().setup(section)
+        cx = p.frame['cx']
+        p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
+        for name, fn in handlers.items():
+            p.handlers[cx.fn(name).findex.value] = fn
+        p.regs.update(regs)
+        return p
+
+    def _spy(self, pc=0.5, det=False, cells=2):
+        return {'logic.faction.SpyManager.getAssassinationTarget': lambda s: self.target,
+                'logic.faction.SpyManager.getAssassinationPercent': lambda s, t: pc,
+                'logic.faction.SpyManager.isAssassinatingTargetDetected': lambda s, t: det,
+                'logic.faction.SpyManager.getAssassinationInfiltrationCellCount': lambda s: cells,
+                'logic.faction.SpyManager.getTargetDetectionChances': lambda s: 0.3,
+                'logic.faction.SpyManager.getAssassinationResUpkeep': lambda s, r, ref: 4.0,
+                'logic.faction.SpyManager.isAssassinating': lambda s: False,
+                'ent.Faction.getResource': lambda f, r: 700.0}
+
+    def rows(self, p, kind):
+        return [r for r in p.logs if r['e'] == kind]
+
+    def test_start_logs_one_row_with_the_engine_reads(self):
+        p = self._p('build_asn_start', self._spy(), **{0: Obj(owner=self.us)})
+        p.run(0, {'end'})
+        self.assertFalse(self.rows(p, 'trap'))
+        (row,) = self.rows(p, 'opatk')
+        self.assertEqual((row['ev'], row['to'], row['pc'], row['ic'], row['uin'], row['sol']), ('start', 'Harkonnen', 50, 2, 4, 700))
+
+    def test_update_logs_detection_once_then_only_a_new_band(self):
+        for det, pc, evs in ((True, 0.5, ['det', 'prog']), (False, 0.1, []), (False, 0.25, ['prog'])):
+            with self.subTest(det=det, pc=pc):
+                p = self._p('build_asn_update', self._spy(pc=pc, det=det), **{0: Obj(owner=self.us)})
+                p.run(0, {'end'})
+                self.assertFalse(self.rows(p, 'trap'))
+                self.assertEqual([r['ev'] for r in self.rows(p, 'opatk')], evs)
+
+    def test_done_reads_before_vanilla_ends_it(self):
+        p = self._p('build_asn_end', self._spy(pc=1.1), **{0: Obj(owner=self.us)})
+        p.handlers[p.frame['orig'].findex.value] = lambda *a: None
+        p.run(0, {'end'})
+        self.assertFalse(self.rows(p, 'trap'))
+        (row,) = self.rows(p, 'opatk')
+        self.assertEqual((row['ev'], row['pc']), ('done', 110))
+
+    def test_target_row_on_change_only(self):
+        spy = self._spy()
+        spy.update({'ent.Faction.get_spyManager': lambda f: Obj(), 'logic.faction.SpyManager.getCurrentAgentsNb': lambda s: 7,
+                    '$HSpying.getAssignmentFromInfiltration': lambda c, f: 3,
+                    'logic.faction.SpyManager.getCurrentLevel': lambda s, c, r: 3,
+                    'logic.faction.SpyManager.getNbCounterIntelAgents': lambda s: 1})
+        for prev, cur, n in ((None, self.target, 1), (self.target, self.target, 0)):
+            p = self._p('build_asn_target', spy, **{0: Obj(f=self.us, assassinationTarget=prev)})
+            p.handlers[p.frame['orig'].findex.value] = lambda *a, p=p, cur=cur: p.regs[0].update(assassinationTarget=cur)
+            p.run(0, {'end'})
+            self.assertFalse(self.rows(p, 'trap'))
+            self.assertEqual(len(self.rows(p, 'opatg')), n)
+
+    def test_investigation_counts_the_cells_it_destroys(self):
+        cell = Obj(owner=self.target)
+        names = {'ent.Entity.get_zone': lambda e: Obj(), 'ent.Zone.getAllStructuresKind': lambda z, k: [cell],
+                 'ent.Entity.get_owner': lambda e: e['owner']}
+        p = self._p('build_asn_investigate', names, **{0: Obj(kind='Village'), 1: self.us})
+        p.handlers[p.frame['orig'].findex.value] = lambda *a: None
+        p.run(0, {'end'})
+        self.assertFalse(self.rows(p, 'trap'))
+        (row,) = self.rows(p, 'opinv')
+        self.assertEqual((row['f'], row['nc'], row['by']), ('Atreides', 1, 'Harkonnen'))
+
+    def test_cell_filter_drops_located_villages_unless_all_are(self):
+        for located, left in (([True, False], 1), ([True, True], 2), ([False, False], 2)):
+            villages = [Obj(i=i) for i in range(len(located))]
+            p = self._p('build_cell_filter', {}, **{0: villages, 1: self.us})
+            cx, cf = p.frame['cx'], p.frame['cf']
+            state = {id(v): (cf if loc else 0) for v, loc in zip(villages, located)}
+            p.handlers[cx.fn('hl.types.ArrayObj.copy').findex.value] = list
+            p.handlers[cx.fn('hl.types.ArrayObj.splice').findex.value] = lambda a, i, n: a.pop(i)
+            p.handlers[cx.fn('ent.Structure.getFactionInfiltrationState').findex.value] = lambda s, f, state=state: state[id(s)]
+            p.run(0, {'end'})
+            self.assertFalse(self.rows(p, 'trap'))
+            self.assertEqual(len(p.regs[p.frame['use']]), left)
+
+
+if __name__ == '__main__':
+    unittest.main()

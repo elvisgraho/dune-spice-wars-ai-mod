@@ -16,10 +16,12 @@ cast what is held, and the arbiter runs before them, so a cancelled op is out of
 
 A cancellation counts only once verified: the complete-mission list is read again and the cancelled mission must be
 gone from it (the engine cancels by id and target, so an identical twin can go instead). `lst` is replaced by that
-fresh copy either way. Verified: row `opcell` (f, why, drop, n slots used, sl slots, det detections). Not verified: row
+fresh copy either way. Verified: row `opcell` (f, why, drop, n slots used, sl slots, det detections, fb 1 = a protected op was taken because every
+held one was protected, sol). Not verified: row
 `opcfail` (the same plus er, the EReason index of the refusal).
 
-Row `opsurv` is the survival state, one row per change of the faction's mask: m / p = new / previous mask (1 an
+Row `opsurv` is the survival state, one row per change of the faction's mask or detection count (bys / pcs = every attacker's kind and progress x100, ci = our
+counter-intel agents): m / p = new / previous mask (1 an
 assassination against us is detected, 2 a Cell Search is started, 4 a Cell Search is held), det detections, by the
 first detecting faction's kind, pc its progress x100 (over 100 we lose), n / sl slots used / total, sol Solari. With the
 vanilla launches (`opvan`) the rows tell detected -> searched -> cleared; a match lost to the assassination ends after
@@ -106,8 +108,17 @@ def _surv_row(fb, b, cx, helpers, fac, det, ndet, cs_s, cs_h, n, sl):
     fb.op('JNull', reg=pv, offset='sv4')
     fb.op('SafeCast', dst=prev, src=pv)
     fb.label('sv4')
-    fb.op('JEq', a=prev, b=mask, offset='sv_end')
+    mpn = _global_map(fb, b, cx, 'opsurvn')  # detections at the last row: a second attacker changes no mask bit
+    pvn, prevn = b.call('haxe.ds.ObjectMap.get', mpn, fb.dyn(fac)), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=prevn, src=b.const('i32', 0))
+    fb.op('JNull', reg=pvn, offset='sv6')
+    fb.op('SafeCast', dst=prevn, src=pvn)
+    fb.label('sv6')
+    fb.op('JNotEq', a=prev, b=mask, offset='sv_chg')
+    fb.op('JEq', a=prevn, b=ndet, offset='sv_end')
+    fb.label('sv_chg')
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(fac), fb.dyn(mask))
+    b.call('haxe.ds.ObjectMap.set', mpn, fb.dyn(fac), fb.dyn(ndet))
     att, pcr = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('f64'))
     fb.op('Null', dst=att)
     fb.op('Mov', dst=pcr, src=b.const('f64', 0))
@@ -118,14 +129,40 @@ def _surv_row(fb, b, cx, helpers, fac, det, ndet, cs_s, cs_h, n, sl):
     fb.op('JNull', reg=spm, offset='sv5')
     fb.op('Mov', dst=pcr, src=b.call('logic.faction.SpyManager.getAssassinationPercent', spm, fac))
     fb.label('sv5')
+    # every attacker apart: kinds and progress x100 in the order of the engine's detection list (by / pc = the first)
+    bys, pcs = _new_array(fb, b, cx), _new_array(fb, b, cx)
+    j = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    fb.op('JNull', reg=det, offset='sv9')
+    b.loop_head('sv7')
+    fb.op('JSGte', a=j, b=ndet, offset='sv9')
+    ai = fb.reg(cx.t('ent.Faction'))
+    fb.op('SafeCast', dst=ai, src=b.call('hl.types.ArrayObj.getDyn', det, j))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=ai, offset='sv7')
+    b.call('hl.types.ArrayObj.push', bys, fb.get(ai, 'kind'))
+    asp = b.call('ent.Faction.get_spyManager', ai)
+    fb.op('JNull', reg=asp, offset='sv7')
+    px = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=px, a=b.call('logic.faction.SpyManager.getAssassinationPercent', asp, fac), b=b.const('f64', 100))
+    b.call('hl.types.ArrayObj.push', pcs, fb.dyn(b.to_int(px)))
+    fb.op('JAlways', offset='sv7')
+    fb.label('sv9')
+    osp = b.call('ent.Faction.get_spyManager', fac)  # our counter-intelligence agents: the engine's detection lever
+    nci = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nci, src=b.const('i32', 0))
+    fb.op('JNull', reg=osp, offset='sv10')
+    fb.op('Mov', dst=nci, src=b.call('logic.faction.SpyManager.getNbCounterIntelAgents', osp))
+    fb.label('sv10')
     _log_ev(fb, b, cx, helpers, 'opsurv', [
         ('f', fb.get(fac, 'kind')), ('p', fb.dyn(prev)), ('m', fb.dyn(mask)), ('det', fb.dyn(ndet)),
-        ('by', fb.get(att, 'kind')), ('pc%', pcr), ('n', fb.dyn(n)), ('sl', fb.dyn(sl)),
+        ('by', fb.get(att, 'kind')), ('pc%', pcr), ('bys', bys), ('pcs', pcs), ('ci', fb.dyn(nci)),
+        ('n', fb.dyn(n)), ('sl', fb.dyn(sl)),
         ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))])
     fb.label('sv_end')
 
 
-def _cancel(fb, b, cx, helpers, fac, mm, lst, m, why, n, sl, ndet, done):
+def _cancel(fb, b, cx, helpers, fac, mm, lst, m, why, n, sl, ndet, done, fbk):
     """Cancel held mission m for request `why`, verify it is gone (module doc), `lst` = the engine's list afterwards;
     n is one lower when verified. Falls through to `done`."""
     u = _uid('sac')
@@ -150,11 +187,13 @@ def _cancel(fb, b, cx, helpers, fac, mm, lst, m, why, n, sl, ndet, done):
     fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', fresh, fb.dyn(m)), offset=u + 'f')
     fb.op('Sub', dst=n, a=n, b=b.const('i32', 1))
     _log_ev(fb, b, cx, helpers, 'opcell', [('f', fb.get(fac, 'kind')), ('why', why), ('drop', mid),
-                                           ('n', fb.dyn(n)), ('sl', fb.dyn(sl)), ('det', fb.dyn(ndet))])
+                                           ('n', fb.dyn(n)), ('sl', fb.dyn(sl)), ('det', fb.dyn(ndet)),
+                                           ('fb', fb.dyn(fbk)), ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))])
     fb.op('JAlways', offset=done)
     fb.label(u + 'f')
     _log_ev(fb, b, cx, helpers, 'opcfail', [('f', fb.get(fac, 'kind')), ('why', why), ('drop', mid), ('er', fb.dyn(er)),
-                                            ('n', fb.dyn(n)), ('sl', fb.dyn(sl)), ('det', fb.dyn(ndet))])
+                                            ('n', fb.dyn(n)), ('sl', fb.dyn(sl)), ('det', fb.dyn(ndet)),
+                                            ('fb', fb.dyn(fbk)), ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))])
 
 
 def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
@@ -169,12 +208,15 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.label('sa_nd')
     sl = b.call('logic.faction.MissionManager.getOperationNbSlots', mm)
     n, cs_s, cs_h, cs_m, sd, low, lbk = _scan(fb, b, cx, mm, lst)
+    nofb, fbk = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # fbk 1: the response took a protected op (every held one was)
+    fb.op('Mov', dst=nofb, src=b.const('i32', 0))
+    fb.op('Mov', dst=fbk, src=b.const('i32', 0))
     _surv_row(fb, b, cx, helpers, fac, det, ndet, cs_s, cs_h, n, sl)
     # 1 release: no assassination detected, a Cell Search held
     fb.op('JSGt', a=ndet, b=b.const('i32', 0), offset='sa_det')
     fb.op('JSLte', a=cs_h, b=b.const('i32', 0), offset='sa_det')
     _throttle(fb, b, cx, 'opcell', fac, SURV_T, 'sa_det')
-    _cancel(fb, b, cx, helpers, fac, mm, lst, cs_m, 'end', n, sl, ndet, 'sa_det')
+    _cancel(fb, b, cx, helpers, fac, mm, lst, cs_m, 'end', n, sl, ndet, 'sa_det', nofb)
     # 2 assassination response; while it is pending (no Cell Search yet) nothing else takes a slot
     fb.label('sa_det')
     fb.op('JSLte', a=ndet, b=b.const('i32', 0), offset='sa_bk')
@@ -185,10 +227,11 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.op('Mov', dst=victim, src=lbk)
     fb.op('JNotNull', reg=victim, offset='sa_v')
     fb.op('Mov', dst=victim, src=low)
+    fb.op('Mov', dst=fbk, src=b.const('i32', 1))
     fb.label('sa_v')
     fb.op('JNull', reg=victim, offset='sa_end')
     _throttle(fb, b, cx, 'opcell', fac, SURV_T, 'sa_end')
-    _cancel(fb, b, cx, helpers, fac, mm, lst, victim, 'det', n, sl, ndet, 'sa_end')
+    _cancel(fb, b, cx, helpers, fac, mm, lst, victim, 'det', n, sl, ndet, 'sa_end', fbk)
     fb.op('JAlways', offset='sa_end')
     # 3 campaign: a base-kill member without a Supply Drop
     fb.label('sa_bk')
@@ -197,6 +240,6 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.op('JSLt', a=n, b=sl, offset='sa_end')
     fb.op('JNull', reg=lbk, offset='sa_end')
     _throttle(fb, b, cx, 'opbkd', fac, BKD_T, 'sa_end')
-    _cancel(fb, b, cx, helpers, fac, mm, lst, lbk, 'bkdrop', n, sl, ndet, 'sa_end')
+    _cancel(fb, b, cx, helpers, fac, mm, lst, lbk, 'bkdrop', n, sl, ndet, 'sa_end', nofb)
     fb.label('sa_end')
     fb.end_try(g)

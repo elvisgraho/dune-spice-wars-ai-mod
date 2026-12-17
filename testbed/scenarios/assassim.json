@@ -1,0 +1,153 @@
+{
+  "_doc": "Assassination detection and campaign demand on a full operation bar (docs/STRATEGY-EVIDENCE.md section 6 case 3), the `killplan` setup (fast at speed 8, KILL_DAYS_DIV 200: level-2 base-kill members buy a Supply Drop) with a narrow operation bar and unequal Solari. Levers, none of which picks an operation: `Operation_NbSlotsBase` / `Operation_NbSlotsMax` 2 (data 3 / 5; traits may add slots, so check `opsurv` sl) so held ops fill the bar early and a Cell Search request (`opcell` why det) meets a campaign Supply Drop request (`opcell` why bkdrop) over the same slots; `factionResources` Solari: Atreides and Fremen 25000 (liquid), Harkonnen 2500, Smugglers 1200 (a Cell Search costs 200, Assassination 1000 plus 500 Intel, upkeep 2 per day more each day) so liquidity differs per faction; coverage differs by nature (Fremen / Vernius villages are spread, Harkonnen's compact: more searches to cover). Start Intel 1500 and 12 agents as in fast. Nothing forces an assassination: whether one starts depends on the Statecraft AI picking a target (`opatg`), reaching level 3 and affording it (`opbuy` aqi / aqs). Read per faction: `opatg` -> `opatk` start / det / prog / cancel / done (attacker), `opsurv` m / bys / pcs / ci -> `opcell` why det / bkdrop (fb, sol) -> `opvan` CellSearch (zid, cf, cn) -> `opinv` nc -> `opsurv` cleared (defender), `opcsf` (a located village left out of the search), `vplan` / `bcamp` for the delayed campaign cost. Expected rows are not fixed: a run without any `opatk` start exercised nothing and says only that no assassination began; rerun with another seed or a longer match before judging. Unverified: that the slot constants bind (the log shows `sl`), and that any AI starts an assassination within a 20 minute match.",
+  "startResources": {
+    "Solari": 25000,
+    "Plascrete": 6000,
+    "Manpower": 1500,
+    "Authority": 1500,
+    "Influence": 1200,
+    "Intel": 1500,
+    "Agent": 12,
+    "GuildFavor": 300
+  },
+  "armies": {
+    "Atreides": [
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier"
+    ],
+    "Harkonnen": [
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Demo",
+      "H_Demo",
+      "H_Demo",
+      "H_Elite",
+      "H_Elite"
+    ],
+    "Smugglers": [
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Demo",
+      "S_Demo",
+      "S_Elite",
+      "S_Elite"
+    ],
+    "Fremen": [
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Special",
+      "F_Special",
+      "F_Demo",
+      "F_Elite",
+      "F_Elite"
+    ],
+    "Corrino": [
+      "C_Trooper",
+      "C_Trooper",
+      "C_Trooper",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Special",
+      "C_Elite"
+    ],
+    "Ecaz": [
+      "E_Trooper",
+      "E_Trooper",
+      "E_Trooper",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Special",
+      "E_Elite"
+    ],
+    "Vernius": [
+      "V_Soldier",
+      "V_Soldier",
+      "V_Soldier",
+      "V_Trooper",
+      "V_Trooper",
+      "V_Special",
+      "V_Elite",
+      "V_Elite"
+    ]
+  },
+  "humanSlot": 1,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "resAll Hegemony 8000",
+      "res Hegemony 4000",
+      "relationship Atreides Harkonnen War",
+      "relationship Atreides Smugglers War",
+      "relationship Atreides Fremen War",
+      "speed 4"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "lateMinutes": 1,
+  "grantDevelopments": {
+    "Harkonnen": [
+      "SupportStructures"
+    ],
+    "Smugglers": [
+      "SupportStructures"
+    ],
+    "Fremen": [
+      "SupportStructures"
+    ]
+  },
+  "speed": 8,
+  "switches": {
+    "KILL_DAYS_DIV": 200
+  },
+  "constants": {
+    "Operation_NbSlotsBase": 2,
+    "Operation_NbSlotsMax": 2
+  },
+  "factionResources": {
+    "Harkonnen": {
+      "Solari": 2500
+    },
+    "Smugglers": {
+      "Solari": 1200
+    }
+  }
+}

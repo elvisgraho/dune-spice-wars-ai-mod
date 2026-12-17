@@ -838,6 +838,7 @@ detection together: exactly one `opcell` why det first, `bkdrop` only after m ha
 `opcell` (drop only, no why = the assassination response) and `opvan`; they carry no detection time (read `ophold` held / started).
 
 Live check line (`_live_survival`): `survival ops:` detection episodes per faction, seconds from the first m 1 to a started search, `opcell` by `why`, `opcfail` count (must be 0), and a held search not released after the detection cleared.
+Scenario `assassim` (STRATEGY-EVIDENCE case 3): killplan with a 2-slot bar and unequal Solari, no forced operation; see its `_doc` for the rows to read. An absent `opatk` start means nothing was exercised.
 Live check line (`_live_opvan`): `launches:` `opvan` count by `op`, and CellSearch launches with / without `s` (a null `s` = the launch reported no target).
 
 

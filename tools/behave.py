@@ -69,7 +69,7 @@ from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
 from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP  # noqa: E402
 from rules.micro import fix_micro_inputs  # noqa: E402
-from rules.opsbrain import build_ops, build_ops_buy, build_agent_steer
+from rules.opsbrain import build_ops, build_ops_buy, build_agent_steer, build_assassin_rows
 from rules.drain import build_drain
 from rules.sqlaw import build_sqr
 from rules.orni import build_orni
@@ -326,6 +326,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_ops_gate(cx, helpers, new_ids))  # rules/ops.py: siege orders carry no op lists
     report.update(build_ops_buy(cx, helpers, new_ids))  # rules/opsbrain/buying.py: buy candidates = loadout wants
     report.update(build_agent_steer(cx, helpers, new_ids))  # rules/opsbrain/agents.py: agents fill the loadout infiltrations
+    report.update(build_assassin_rows(cx, helpers, new_ids))  # rules/opsbrain/assassin.py: assassination rows, Cell Search filter
     report.update(build_isai_guard(cx, helpers, new_ids))  # rules/isai.py: `ai true` leaves running AIs alone
     sdrop = build_sdrop(cx, helpers, pw, land, supok, threat)  # rules/sdrop.py: our Supply Drop use (task lock, emergency)
     report.update(build_sdrop_buy(cx, helpers, new_ids))  # rules/sdrop.py: no second unlocked drop bought

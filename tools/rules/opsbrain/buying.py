@@ -187,8 +187,35 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', ids, fb.get(el2, 'inf', 'id'))
     fb.op('JAlways', offset='lg')
     fb.label('lgd')
+    # the engine's quote of the Assassination candidate (`MissionManager.getMissionCost`: data cost with the
+    # replacements, e.g. Nefarious Contacts) and its target: 0 / null when it is not a candidate
+    aqi, aqs = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    atf = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=aqi, src=b.const('f64', 0))
+    fb.op('Mov', dst=aqs, src=b.const('f64', 0))
+    fb.op('Null', dst=atf)
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('aq')
+    fb.op('JSGte', a=i, b=b.field(res, 'length'), offset='aqd')
+    elq = b.call('hl.types.ArrayObj.getDyn', res, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=elq, offset='aq')
+    idq = b.cast(fb.get(elq, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=idq, offset='aq')
+    fb.op('JNotEq', a=b.call('String.__compare', idq, fb.dyn(fb.string('Assassination'))), b=b.const('i32', 0),
+          offset='aq')
+    mmq = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=mmq, offset='aqd')
+    fb.op('Mov', dst=atf, src=b.cast(fb.get(elq, 'targetFaction'), 'ent.Faction'))
+    cq = b.call('logic.faction.MissionManager.getMissionCost', mmq, fb.get(elq, 'inf'), atf)
+    fb.op('JNull', reg=cq, offset='aqd')
+    fb.op('Mov', dst=aqi, src=b.call('$HTools.getResAmount', fb.string('Intel'), cq))
+    fb.op('Mov', dst=aqs, src=b.call('$HTools.getResAmount', fb.string('Solari'), cq))
+    fb.label('aqd')
     _log_ev(fb, b, cx, helpers, 'opbuy', [('f', fb.get(fac, 'kind')), ('cand', ids), ('drop', dids),
-                                          ('intel', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))])
+                                          ('intel', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))),
+                                          ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))),
+                                          ('as', fb.get(atf, 'kind')), ('aqi', aqi), ('aqs', aqs)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)

@@ -29,6 +29,7 @@ class OperationSlots(unittest.TestCase):
             ('ent.Faction.get_spyManager', lambda f: Obj()),
             ('logic.faction.SpyManager.getAssassinationPercent', lambda s, f: 0.25),
             ('ent.Faction.getResource', lambda f, r: 1000.0),
+            ('logic.faction.SpyManager.getNbCounterIntelAgents', lambda s: 2),
         ):
             p.handlers[cx.fn(name).findex.value] = handler
         p.run('sa_start', {'sa_end'})
