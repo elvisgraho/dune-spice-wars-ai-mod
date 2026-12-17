@@ -367,6 +367,37 @@ Events:
   counts, outcome done / held / expired / invalid / holdend / rejected; `done` = a capture whose village was not the
   faction's at the ack and is at the last row naming it).
 
+### Requests (v3)
+
+A request is one exact action the faction's game-side owner executes once or explains (design:
+[AUTONOMOUS-DIPLOMACY.md](AUTONOMOUS-DIPLOMACY.md) section 4). It is not desired state: the capture goal (`goal` slot) and
+the adviser bans (`rules` slot) stay versioned state; a request lives in its own `request` slot. Code: `rules/goals.py`
+"Requests", `goalfeed.py`, `steer/requests.py`.
+
+- Update (v 3, op `request`): `match` (the `gsess` token, required), `observedGameS` (within `GOAL_STALE_MAX` of game time),
+  `expiresGameS` (ahead of game time, at most `REQUEST_MAX_S` 600), `baseRevision` (exactly the request slot's last accepted
+  revision), `requestId` (positive integer, rising per faction), `action` (`kind` in `REQUEST_KINDS`, keys from `ACTION`).
+  Only `request` is v 3. Admission is the `gack` (op request, kind = the action's kind); a refusal's `why` adds `request`
+  (id below the last), `action`, `busy` (one in flight per faction), `unsupported` (no owner executes the kind in this build).
+- The same id again with the same action gets `duplicate` and the recorded phase as `why`, and nothing runs; another action
+  under the id is `rejected changed`. The publisher numbers ids, so a retry cannot happen by accident.
+- `gcap` (rq, v), logged with `gsess`: bit i of `rq` = `REQUEST_KINDS[i]` has an owner in this build. `probe` (bit 2) is
+  the hook's own: it is taken and settled with no game effect, to check the whole path live. `proposeTrade` and
+  `allocateBallot` are rejected `unsupported` until their owner lists the kind in `helpers['request_executors']` before
+  `build_goals` runs and calls `request_take` / `request_report` (rules/goals.py).
+- `greq` (f, rid, rev, st, why, owner, eng, link, cost, nx, late), one per stage: `attempt` (recorded before the engine
+  call; a request is taken once, so a crash can only leave it `unknown`, never run twice), `sent`, `settled`, `refused`,
+  `failed`, `blocked` (why `control`: the faction stopped being mod-controlled AI), `expired` (lapsed before an owner took
+  it: nothing was done), `unknown` (taken, no report by its expiry), `effect` (what the owner later observed).
+  Stages only advance: a stage behind one already seen is logged `late` 1 and changes nothing, so a synchronous answer
+  seen before `sent` is reconciled. Expiry withdraws only future work: nothing sent is cancelled, no treaty revoked.
+- Publisher: one request per faction is in flight (it stays in `goals.json` through unrelated writes); later ones queue in
+  `goals.state.json` (at most `MAX_QUEUE`) and are cut on game time. `ack_request` / `finish_request` / `new_session` move it.
+  A file over 4,096 bytes is refused before any state advances; a failed replacement restores the previous state file.
+- Live check: `mod.cmd goal request FACTION --match TOKEN --observed G --expires G` (kind `probe`), then
+  `mod.cmd log --raw --event greq`: `attempt` then `settled`. Through the sidecar: `mod.cmd steer --faction Atreides
+  --provider scripted --probe-menu --plan plan.json --live` with a step `{"at": 0, "request": {"kind": "probe"}}`.
+
 The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
 later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per
 real s of a `wormtest` match). Live (2026-12-15): the path resolves from the game, and each ack came 0.0-0.7 real s

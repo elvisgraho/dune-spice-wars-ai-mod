@@ -5,7 +5,12 @@
     replay(...)           feeds on_row from an archived log, no waiting, nothing written (dry run)
 
 One steered faction per run; every other faction is the control. Output goes through `publish`: tools/goalfeed.py in a
-live run, a list in a dry run. The sidecar never decides alone: the provider proposes, Guards dispose."""
+live run, a list in a dry run. The sidecar never decides alone: the provider proposes, Guards dispose.
+
+v3 requests (docs/TESTBED.md "Requests (v3)"): a provider may choose one entry of the digest's request menu; the sidecar
+publishes the entry's own action (never provider text) and then only watches. `feed` is the publisher's side of the
+request lifecycle (tools/goalfeed.py ack_request / finish_request / new_session): the game's admission and terminal rows
+free the faction's slot there and send the next queued request. A request is never sent again, whatever the result."""
 import json
 import time
 from collections import Counter
@@ -14,8 +19,10 @@ from pathlib import Path
 from steer import guards as G
 from steer.digest import DigestBuilder, content_hash, size
 from steer.world import Ownership
-from steer.events import EventDetector, EventQueue
-from steer.model import OP_NOOP, OP_RULES, OP_SET, P0, P1, RULE_KIND, SRC_ADV, Event, Limits, Rule, resolve_rules
+from steer.events import EventDetector, EventQueue, menu_events, request_events
+from steer.model import (OP_NOOP, OP_REQUEST, OP_RULES, OP_SET, P0, P1, RULE_KIND, SRC_ADV, Event, Limits, Rule,
+                         resolve_rules)
+from steer.requests import MenuItem, RequestBook
 
 TOOLS = Path(__file__).resolve().parents[1]
 GAME = TOOLS.parents[1]
@@ -35,6 +42,7 @@ class Stats:
         self.accepted = self.forced = 0
         self.digest_bytes = []
         self.reviews = Counter()
+        self.feed_errors = 0
         self.ack_latency_g = []      # game s from a write to its gack
         self.g_first = self.g_last = None
         self.done_s = 0.0            # game s of earlier matches in this run
@@ -54,15 +62,20 @@ class Stats:
                              'mean': round(sum(db) / len(db)) if db else 0},
             'reviews': dict(self.reviews), 'ack_latency_game_s': self.ack_latency_g,
             'locked': sc.guards.budget_view(self.g_last or 0)['locked'],
+            'requests': dict(sc.book.count), 'feed_errors': self.feed_errors,
+            'requests_unresolved': sum(1 for r in sc.book.by_rid.values() if not r.ended),
         }
 
 
 class Sidecar:
     def __init__(self, faction, provider, limits=None, publish=None, ledger_path=None, digest_log=None,
-                 sim_latency=30.0, drain=None):
+                 sim_latency=30.0, drain=None, feed=None, menu_sources=()):
         """publish(update dict) -> the update as written (with its revision), or None in a dry run.
-        drain(): live only, feeds the rows the game wrote while the provider was thinking (so `now` is real)."""
+        drain(): live only, feeds the rows the game wrote while the provider was thinking (so `now` is real).
+        feed: the publisher's request lifecycle (module doc), None in a dry run. menu_sources: objects with
+        items(game_s) -> [MenuItem], the request menu's only origin."""
         self.f, self.provider, self.lim = faction, provider, limits or Limits()
+        self.feed, self.menu_sources, self.req_entry = feed, tuple(menu_sources), {}
         self.ledger = G.Ledger(ledger_path)
         self._fresh_match_state()
         self.publish, self.drain, self.sim_latency = publish, drain, sim_latency
@@ -76,7 +89,10 @@ class Sidecar:
         (last_call_g above all: `ready` needs g - last_call_g >= gap) leaves the sidecar silent until the new clock
         passes the old one."""
         self.world = Ownership()
-        self.builder = DigestBuilder(self.f, self.lim, self.world)
+        self.book = RequestBook(self.f, self.lim)
+        self.builder = DigestBuilder(self.f, self.lim, self.world, self.book)
+        self.req_entry = {}  # request id -> (LedgerEntry, game s of the write), closed when the game reports it over
+        self.offered = set()  # menu ids the digest showed at the last row: a new one is an `opportunity`
         self.detector = EventDetector(self.f, self.lim, self._goal_target)
         self.queue = EventQueue(self.lim)
         rejects = getattr(getattr(self, 'guards', None), 'rejects', {})
@@ -114,7 +130,9 @@ class Sidecar:
             st.g_first = g if st.g_first is None else st.g_first
             st.g_last = max(st.g_last or 0, g)
         if row.get('e') == 'gsess':
-            self.match = row.get('tok')
+            self.match = self.book.match = row.get('tok')
+            self._feed('new_session', self.f, self.match)  # a new session voids what the publisher still holds
+            self._restore_requests()
         if row.get('e') == 'gack' and row.get('f') == self.f:
             self._ack(row)
         if row.get('f') == self.f:
@@ -137,6 +155,7 @@ class Sidecar:
             st.events[ev.kind] += 1
             self.queue.push(ev)
         self._review(now)
+        self._requests(row, now)
         if not defer_call:
             self.call_if_ready()
 
@@ -156,6 +175,76 @@ class Sidecar:
             return False
         self.ended.add(rev)
         return True
+
+    def _feed(self, name, *args, **kw):
+        """A call into the publisher. A publisher fault (a locked file, a refused payload) is counted and never stops the
+        sidecar or the game: the request stays where the game has it."""
+        fn = getattr(self.feed, name, None)
+        if fn is None:
+            return None
+        try:
+            return fn(*args, **kw)
+        except (OSError, TimeoutError, ValueError):
+            self.stats.feed_errors += 1
+            return None
+
+    def _restore_requests(self):
+        """A sidecar restarted mid-match finds the publisher's record of this faction: the last accepted request revision (the
+        next baseRevision), the last id used, and a request still in flight, which it adopts so the game's report frees it."""
+        st = self._feed('request_state', self.f)
+        if not st:
+            return
+        self.book.next_rid = max(self.book.next_rid, st.get('last_rid', 0) + 1)
+        self.book.rev_acc = max(self.book.rev_acc, st.get('acc', 0))
+        if st.get('flight') and st['match'] == self.match:
+            self.book.adopt(st['flight'], self.builder.g)
+
+    def _requests(self, row, now):
+        """Fold request rows into the book, free the publisher's slot when the game ended a request, wake on the news."""
+        book = self.book
+        for name, req in (notices := book.observe(row, now)):
+            if name == 'admitted':
+                self._feed('ack_request', self.f, req.rev, 'accepted', now=now)
+            elif name == 'rejected':
+                self._promoted(self._feed('ack_request', self.f, req.rev, 'rejected', now=now), now)
+                self._close_request(req)
+            elif name.startswith('stage:') and req.ended:
+                self._promoted(self._feed('finish_request', self.f, req.rid, now=now), now)
+                self._close_request(req)
+        gone = book.unresolved(now)  # the game's own report is the truth; this only frees a slot nobody will report on
+        if gone is not None:
+            self._promoted(self._feed('finish_request', self.f, gone.rid, now=now), now)
+            self._close_request(gone)
+            notices = [*notices, ('stage:unknown', gone)]
+        for ev in request_events(notices, now):
+            self.stats.events[ev.kind] += 1
+            self.queue.push(ev)
+        if self.menu_sources:
+            book.set_menu([m for src in self.menu_sources for m in src.items(now)])
+        offered = {m['id']: m for m in book.menu_view(now)}  # what the digest would show now, for whatever reason it changed
+        fresh = [m for m in book.menu if m.id in offered and m.id not in self.offered]
+        self.offered = set(offered)
+        for ev in menu_events(fresh, now):
+            self.stats.events[ev.kind] += 1
+            self.queue.push(ev)
+
+    def _promoted(self, result, now):
+        """`result` = (update the publisher sent from its queue | None, rids it dropped), or None."""
+        if result is None:
+            return
+        update, dropped = result
+        self.book.promoted(update, dropped, now)
+        for rid in dropped:
+            self._close_request(self.book.by_rid.get(rid))
+        if update is not None and update.get('requestId') in self.req_entry:
+            self.pending[update['revision']] = (self.req_entry[update['requestId']][0], now)
+
+    def _close_request(self, req):
+        """The ledger entry of a request that is over: status closed, reason = how it ended."""
+        hit = self.req_entry.pop(req.rid, None) if req is not None else None
+        if hit is not None and hit[0].status == 'active':
+            hit[0].status, hit[0].reason = 'closed', req.state if req.state != 'rejected' else f'game:{req.why}'
+            self.ledger._write(hit[0])
 
     def _ack(self, row):
         hit = self.pending.pop(row.get('rev'), None)
@@ -178,7 +267,7 @@ class Sidecar:
     # ---- one call
     def _call(self, now):
         events = self.queue.drain()
-        digest = self.builder.build(self.guards.budget_view(now), self.ledger.tail(self.lim.ledger_tail))
+        digest = self.builder.build(self.guards.budget_view(now), self.ledger.tail(self.lim.ledger_tail), events)
         digest_hash = content_hash(digest)
         if (not any(e.prio <= P1 for e in events) and digest_hash == self.last_hash
                 and not getattr(self.provider, 'always_call', False)):
@@ -210,6 +299,8 @@ class Sidecar:
         now_digest = dict(digest, goal=self.builder.goal_view())
         if self.lim.rules_on:
             now_digest['rules'] = self.builder.rules_view()  # a rules edit must still fit the table and revision as they are now
+        if self.lim.req_on:
+            now_digest['req'] = self.book.view(decided)  # a request must still be on the menu, with the same slot revision
         verdict = self.guards.check(edit, decided, now_digest, events, {t['id'] for t in self.builder.targets()},
                                     goal_changed=goal_rev != self.builder.goal.get('rev'))
         base = self.builder.metrics().get(edit.expect.metric) if edit.expect else None
@@ -233,6 +324,8 @@ class Sidecar:
     def _write(self, edit, entry, now, digest):
         if edit.op == OP_RULES:
             return self._write_rules(edit, entry, now, digest)
+        if edit.op == OP_REQUEST:
+            return self._write_request(edit, entry, now, digest)
         update = {'faction': self.f, 'op': edit.op, 'observedGameS': digest['g']}
         if self.match:
             update['match'] = self.match
@@ -269,6 +362,46 @@ class Sidecar:
             rev = len(self.written)
             self.builder.expect_rules(rev, rules)
             self.builder.observe({'e': 'gack', 'f': self.f, 'rev': rev, 'status': 'accepted', 'g': now})
+
+    def _write_request(self, edit, entry, now, digest):
+        """Publish the menu entry the provider chose as a v3 request. The action is the sidecar's own (MenuItem.action):
+        nothing the provider wrote reaches the update. Publishing is the last thing this sidecar does for it."""
+        import goalfeed
+        item = self.book.item(edit.menu_id)
+        st = self._feed('request_state', self.f)
+        if st:
+            self.book.next_rid = max(self.book.next_rid, st.get('last_rid', 0) + 1)
+        req = self.book.new(item, digest['g'], now)
+        try:
+            update = goalfeed.request_update(self.f, req.action, edit.base_req_rev, digest['g'], req.expires, self.match,
+                                             req.rid)
+            self.req_entry[req.rid] = (entry, now)
+            written = self._publish_request(update)
+        except (ValueError, OSError, TimeoutError):  # the payload was refused or the file is locked: nothing was written
+            self.stats.feed_errors += 1
+            self.req_entry.pop(req.rid, None)
+            self.book.by_rid.pop(req.rid, None)
+            entry.status, entry.reason = 'rejected', 'publish'
+            self.guards.release(entry.domain, now)
+            self.ledger._write(entry)
+            return
+        self.written.append(update)
+        if written is None:  # dry run: nothing was written, so the game answers nothing
+            self.book.written(req, {'revision': len(self.written), 'observedGameS': digest['g']}, now)
+            self._requests({'e': 'gack', 'f': self.f, 'rev': len(self.written), 'op': 'request', 'status': 'accepted'}, now)
+            self._requests({'e': 'greq', 'f': self.f, 'rid': req.rid, 'rev': len(self.written), 'st': 'settled',
+                            'owner': 'dry'}, now)
+            return
+        self.book.written(req, written, now)
+        if 'queued' not in written:
+            self.pending[written['revision']] = (entry, now)
+
+    def _publish_request(self, update):
+        """The publisher's answer for a request: the update as written, {'queued': n, ...}, or None (dry run). A refused
+        payload is an error of this call, not of the sidecar: the request simply never existed."""
+        if not self.publish:
+            return None
+        return self.publish(update)
 
     def _fake_ack(self, update, now):
         """Dry run: the ack the game would log for an accepted edit, so the digest shows the goal."""
@@ -320,9 +453,45 @@ class Follower:
         return [c.decode('utf-8', errors='replace') for c in complete]
 
 
+def session_rows(path, max_bytes=4_000_000):
+    """The newest gsess and gcap rows in the last `max_bytes` of the log: a sidecar started mid-match has not seen them and
+    a request cannot be written without the session token. Missing from that tail = no session known = no menu."""
+    from aireport import parse_lines
+    p = Path(path)
+    if not p.exists():
+        return []
+    with open(p, 'rb') as fh:
+        size = fh.seek(0, 2)
+        fh.seek(max(0, size - max_bytes))
+        data = fh.read()
+    last = {}
+    for line in data.split(b'\n'):
+        if b'AIMOD {' in line and (b'gsess' in line or b'gcap' in line):
+            for row in parse_lines([line.decode('utf-8', errors='replace')]):
+                if row.get('e') in ('gsess', 'gcap'):
+                    last[row['e']] = row
+    return [last[k] for k in ('gsess', 'gcap') if k in last]
+
+
+class ProbeMenu:
+    """A request menu with one `probe` entry: the live check of the whole request path (nothing is executed in the
+    game). Offered to the scripted provider only (steer/__main__.py), never to a model."""
+
+    def items(self, now):
+        return [MenuItem(1, 'probe', {'kind': 'probe'}, {'what': 'probe'})]
+
+
+def live_feed():
+    import goalfeed
+    return goalfeed
+
+
 def follow(sc, path=GAME_LOG, from_start=False, poll=0.5, max_real_s=None, idle_exit=None):
     from aireport import parse_lines
     fol = Follower(path, from_start)
+    if not from_start:
+        for row in session_rows(path):
+            sc.on_row(row, defer_call=True)
 
     def pump():
         got = 0

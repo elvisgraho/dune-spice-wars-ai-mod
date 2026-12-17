@@ -35,6 +35,23 @@ rules update never reads or writes `goalfx`, and a capture update never touches 
 Before a record exists: an update that isn't an object (shape), an unknown faction (faction, f absent) or a revision
 that isn't a positive integer (revision) is rejected on every read.
 
+Requests (op `request`, v 3 only; one-shot, never desired state): record map `goalrq` Faction -> the slot record plus the
+request in flight {rid, rv (its revision), afp (the action's Std.string), act (the parsed action), rx (expiry), ph (phase
+word), rk (its rank, PHASE_RANK), busy 1 while it is in flight}. Checks of a new revision after the common ones: v 3 (set /
+clear refuse v 3: version), match present (match), observedGameS present (observed), expires present and at most
+REQUEST_MAX_S ahead (expires), no goal / rules (goal, rule), requestId a positive integer (request) not below the faction's
+last, action an object (action) with keys from ACTION (field) and a kind in REQUEST_KINDS (kind). The SAME id again: the same
+action gets status `duplicate` with the recorded phase as why and nothing runs; another action is `rejected` changed. A
+new id: baseRevision exactly the slot's last accepted revision (stale), no request still in flight (busy), a kind with an
+executor in this build (unsupported: `probe` plus helpers['request_executors'], see `request_kinds`). Accepted = phase
+`admitted`. From there the OWNER of the kind calls `request_take` (phase `attempt`, recorded before its engine call, so the
+request is never taken twice) and reports through `request_report` (`greq` rows: attempt, sent, settled, refused, failed,
+blocked, expired, unknown, effect; stages only advance, an earlier stage observed late is logged `late`). Each poll
+`_sweep_requests` ends what lapsed: `admitted` -> `expired` (nothing was done); taken but unreported -> `unknown` (never
+run again, nothing sent is cancelled), and runs the `probe` kind (taken and settled, no game effect). A new session has
+new Faction objects, so no old request survives, and a request must name the session (`match`). `gcap` (rq bit mask of
+executor kinds, v highest file version) is logged with `gsess`.
+
 Kind: capture only (a village; GOAL's targetId, one the faction doesn't already own) weights / leads / holds the Annex
 scan. A target under a truce or not attackable passes here and shows as `nocand` in the weight. goalspec.KINDS lists
 the kinds with an executor; any other kind is rejected (kind).
@@ -46,13 +63,17 @@ a separate outcome).
 
 Focus: an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> {k, tgt, w, hi, exp, rev},
 w from GOAL_W by priority, hi 1 for a high one), an accepted `clear` removes it. A rejected update leaves it as it was."""
-from goalspec import ACCEPTED_VERSIONS, GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, RULES_VERSION, UPDATE
+from goalspec import (ACCEPTED_VERSIONS, ACTION, GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, REQUEST_KINDS, REQUEST_MAX_S,
+                      REQUEST_VERSION, RULES_VERSION, UPDATE)
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate
 
 T_INT, T_FLOAT, T_OBJECT = 1, 2, 4  # Type.ValueType indices: TNull, TInt, TFloat, TBool, TObject, ...
-if set(OPS) != {'set', 'clear', 'rules'} or set(ACCEPTED_VERSIONS) != {1, 2}:  # each op is its own branch of _validate
-    raise ValueError(f'rules/goals.py checks set, clear and rules (v 1, 2), goalspec has {OPS}, {ACCEPTED_VERSIONS}')
+if set(OPS) != {'set', 'clear', 'rules', 'request'} or set(ACCEPTED_VERSIONS) != {1, 2, 3}:  # each op is its own branch of _validate
+    raise ValueError(f'rules/goals.py checks set, clear, rules and request (v 1, 2, 3), goalspec has {OPS}, {ACCEPTED_VERSIONS}')
+PHASE_RANK = {'admitted': 1, 'attempt': 2, 'sent': 3, 'settled': 4, 'refused': 4, 'failed': 4, 'blocked': 4, 'expired': 4,
+              'unknown': 4, 'effect': 5}  # a request's stages; 4 ends it (rules/goals.py request_report)
+PHASE_OF = {'attempt': 'attempted'}  # the record's phase word where it differs from the stage
 
 
 def build_goals(cx, helpers, new_ids):
@@ -60,12 +81,14 @@ def build_goals(cx, helpers, new_ids):
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
+    execs = request_kinds(helpers)
     guard = fb.try_()
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset='end')
     t = b.field(st, 'time')
-    sess = _session(fb, b, cx, helpers, st, t)
+    sess = _session(fb, b, cx, helpers, st, t, execs)
     _sweep(fb, b, cx, helpers, st, t)
+    _sweep_requests(fb, b, cx, helpers, st, t)
     text = _read(fb, b, cx, helpers, sess)
     ups = _parse(fb, b, cx, helpers, text)
     tok = fb.reg(cx.t('String'))
@@ -78,7 +101,7 @@ def build_goals(cx, helpers, new_ids):
     u = b.call('hl.types.ArrayDyn.getDyn', ups, i)
     fb.op('Incr', dst=i)
     one = fb.try_()  # a throwing update skips to the next one
-    _update(fb, b, cx, helpers, st, t, tok, u)
+    _update(fb, b, cx, helpers, st, t, tok, u, execs)
     fb.label('gu_next')
     fb.end_try(one)
     fb.op('JAlways', offset='gu')
@@ -90,8 +113,17 @@ def build_goals(cx, helpers, new_ids):
     return [fid]
 
 
-def _session(fb, b, cx, helpers, st, t):
-    """The poll gate: this State's session record (dyn), or a jump to 'end' while no poll is due."""
+def request_kinds(helpers):
+    """The request kinds this build executes: `probe` (the hook itself) plus the kinds whose owner put its name in
+    helpers['request_executors'] before build_goals ran (docs/TESTBED.md "Requests (v3)"). Any other kind is rejected
+    `unsupported` at admission."""
+    return tuple(k for k in REQUEST_KINDS if k == 'probe' or k in helpers.get('request_executors', ()))
+
+
+def _session(fb, b, cx, helpers, st, t, execs):
+    """The poll gate: this State's session record (dyn), or a jump to 'end' while no poll is due. A new session logs
+    `gsess` (tok) and `gcap` (rq: bit i set = REQUEST_KINDS[i] has an executor in this build; v: the highest file version
+    read): the sidecar advertises only what `gcap` says."""
     sessions = _global_map(fb, b, cx, 'goalsess')
     sess = fb.reg(cx.t('dyn'))
     fb.op('Mov', dst=sess, src=b.call('haxe.ds.ObjectMap.get', sessions, fb.dyn(st)))
@@ -111,6 +143,8 @@ def _session(fb, b, cx, helpers, st, t):
     fb.op('Mov', dst=sess, src=fb.dyn(rec))
     b.call('haxe.ds.ObjectMap.set', sessions, fb.dyn(st), sess)
     _log_ev(fb, b, cx, helpers, 'gsess', [('tok', tok)])
+    mask = sum(1 << i for i, k in enumerate(REQUEST_KINDS) if k in execs)
+    _log_ev(fb, b, cx, helpers, 'gcap', [('rq', b.const('i32', mask)), ('v', b.const('i32', max(ACCEPTED_VERSIONS)))])
     fb.label('gs_due')
     b.put(sess, 't', t)
     return sess
@@ -196,11 +230,11 @@ def _parse(fb, b, cx, helpers, text):
     return ups
 
 
-def _update(fb, b, cx, helpers, st, t, tok, u):
+def _update(fb, b, cx, helpers, st, t, tok, u, execs):
     """Acknowledge update `u` (dyn) once (module doc); every exit goes to 'gu_next'."""
     zero = b.const('i32', 0)
-    fname, revd, exp, tgt, kind, opn = (fb.reg(cx.t('dyn')) for _ in range(6))
-    for r in (fname, revd, exp, tgt, kind, opn):
+    fname, revd, exp, tgt, kind, opn, ridd = (fb.reg(cx.t('dyn')) for _ in range(7))
+    for r in (fname, revd, exp, tgt, kind, opn, ridd):
         fb.op('Null', dst=r)
     rarr = fb.reg(cx.t('hl.types.ArrayDyn'))  # the `rules` list once it passed the shape checks of _validate
     fb.op('Null', dst=rarr)
@@ -221,6 +255,15 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
         fb.op('Mov', dst=kind, src=fb.dyn(fb.string(name)))
         fb.label(other)
     fb.label('gu_seen')
+    _if_type(fb, b, fb.get(u, 'requestId'), (T_INT,), ridd)
+    act = fb.get(u, 'action')  # a request's action: its kind (a literal of REQUEST_KINDS) fills `kind` like a goal's
+    fb.op('JNotEq', a=_typeof(fb, b, act), b=b.const('i32', T_OBJECT), offset='gu_noact')
+    for name in REQUEST_KINDS:
+        other = _uid('guq')
+        fb.op('JNotEq', a=b.call('String.__compare', fb.string(name), fb.get(act, 'kind')), b=zero, offset=other)
+        fb.op('Mov', dst=kind, src=fb.dyn(fb.string(name)))
+        fb.label(other)
+    fb.label('gu_noact')
     for name in OPS:  # the op as this module's literal
         other = _uid('guo')
         fb.op('JNotEq', a=b.call('String.__compare', fb.string(name), fb.get(u, 'op')), b=zero, offset=other)
@@ -239,6 +282,10 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
     _record(fb, b, cx, fac, 'goalrr', rec)
     fb.op('JAlways', offset='gu_rr')
     fb.label('gu_rg')
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('request'), fb.get(u, 'op')), b=zero, offset='gu_rq')
+    _record(fb, b, cx, fac, 'goalrq', rec)  # the request slot's record also holds the request in flight (see _admit)
+    fb.op('JAlways', offset='gu_rr')
+    fb.label('gu_rq')
     _record(fb, b, cx, fac, 'goalrec', rec)
     fb.label('gu_rr')
     seen = fb.reg(cx.t('i32'))
@@ -257,18 +304,38 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
     fb.op('DynGet', dst=why, obj=rec, field=cx.s('st'))
     fb.op('JAlways', offset='gu_ack')
     fb.label('gu_new')
-    _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr)
+    _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr, act, ridd, execs)
     b.put(rec, 'rev', rev)
     b.put(rec, 'fp', fp)
     nothing = fb.reg(cx.t('dyn'))
     fb.op('Null', dst=nothing)
     b.put(rec, 'lfp', nothing)
-    fb.op('JNotNull', reg=why, offset='gu_rejected')
+    fb.op('JNull', reg=why, offset='gu_pass')
+    # a repeated request id with the same content is not a refusal: it gets the recorded phase and nothing runs again
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('dupreq'), why), b=zero, offset='gu_rejected')
+    fb.op('Mov', dst=status, src=fb.string('duplicate'))
+    fb.op('DynGet', dst=why, obj=rec, field=cx.s('ph'))
+    fb.op('JAlways', offset='gu_ack')
+    fb.label('gu_pass')
     _one_of(fb, b, fb.get(u, 'op'), ('rules',), 'gu_rules')
+    _one_of(fb, b, fb.get(u, 'op'), ('request',), 'gu_request')
     fb.op('Mov', dst=status, src=fb.string('accepted'))
     b.put(rec, 'acc', rev)
     b.put(rec, 'st', status)
     _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp)
+    fb.op('JAlways', offset='gu_ack')
+    fb.label('gu_request')  # admitted: the request is held until its owner takes it (request_take) or it lapses
+    fb.op('Mov', dst=status, src=fb.string('accepted'))
+    b.put(rec, 'acc', rev)
+    b.put(rec, 'st', status)
+    b.put(rec, 'rid', b.cast(ridd, 'i32'))
+    b.put(rec, 'rv', rev)
+    b.put(rec, 'afp', b.call('$Std.string', act))
+    b.put(rec, 'act', act)
+    b.put(rec, 'rx', b.cast(exp, 'f64'))
+    b.put(rec, 'ph', fb.string('admitted'))
+    b.put(rec, 'rk', b.const('i32', PHASE_RANK['admitted']))
+    b.put(rec, 'busy', b.const('i32', 1))
     fb.op('JAlways', offset='gu_ack')
     fb.label('gu_rules')  # the roleplay table owns the adviser list: it answers null (applied) or its reject why
     fb.op('Call2', dst=why, fun=helpers['rpadv'], arg0=fac, arg1=rarr)
@@ -284,7 +351,7 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
                                          ('op', opn), ('kind', kind), ('tgt', tgt), ('exp', exp)])
 
 
-def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr):
+def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr, act, ridd, execs):
     """why = the first failed check of a new revision (module doc), or null when it is accepted."""
     def check(name):
         fb.op('Mov', dst=why, src=fb.string(name))
@@ -324,10 +391,66 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     _one_of(fb, b, op, ('set',), 'gv_set')
     _one_of(fb, b, op, ('clear',), 'gv_clear')
     _one_of(fb, b, op, ('rules',), 'gv_rules')
+    _one_of(fb, b, op, ('request',), 'gv_request')
+    fb.op('JAlways', offset='gv_no')
+    fb.label('gv_request')  # the v 3 one-shot (module doc "Requests")
+    check('version')
+    fb.op('JNotEq', a=vn, b=b.const('i32', REQUEST_VERSION), offset='gv_no')
+    check('match')  # a request must name its session: absent is not fine here
+    fb.op('JNull', reg=match, offset='gv_no')
+    check('observed')
+    fb.op('JNull', reg=fb.get(u, 'observedGameS'), offset='gv_no')  # a number within GOAL_STALE_MAX was checked above
+    check('expires')
+    fb.op('JNull', reg=exp, offset='gv_no')  # a number above game time was checked above
+    lead = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=lead, a=b.cast(exp, 'f64'), b=t)
+    fb.op('JSGt', a=lead, b=b.const('f64', REQUEST_MAX_S), offset='gv_no')
+    check('goal')
+    fb.op('JNotNull', reg=goal, offset='gv_no')
+    check('rule')
+    fb.op('JNotNull', reg=fb.get(u, 'rules'), offset='gv_no')
+    check('request')  # an id: a positive integer, not below the last one of this faction
+    fb.op('JNull', reg=ridd, offset='gv_no')
+    ridn, last = b.cast(ridd, 'i32'), fb.reg(cx.t('i32'))
+    fb.op('JSLte', a=ridn, b=zero, offset='gv_no')
+    check('action')
+    fb.op('JNotEq', a=_typeof(fb, b, act), b=b.const('i32', T_OBJECT), offset='gv_no')
+    check('field')
+    _only_fields(fb, b, cx, act, ACTION, 'gv_no')
+    check('kind')
+    fb.op('JNull', reg=kind, offset='gv_no')  # `kind` holds the action's kind only when it is a literal of REQUEST_KINDS
+    check('request')
+    fb.op('DynGet', dst=last, obj=rec, field=cx.s('rid'))
+    fb.op('JSLt', a=ridn, b=last, offset='gv_no')
+    fb.op('JSGt', a=ridn, b=last, offset='gv_rnew')
+    check('changed')  # the same id again: the same content gets its recorded phase, another content is refused
+    afp, seen_afp = b.call('$Std.string', act), fb.reg(cx.t('dyn'))
+    fb.op('DynGet', dst=seen_afp, obj=rec, field=cx.s('afp'))
+    fb.op('JNotEq', a=b.call('String.__compare', afp, seen_afp), b=zero, offset='gv_no')
+    check('dupreq')
+    fb.op('JAlways', offset='gv_no')
+    fb.label('gv_rnew')
+    check('stale')  # the writer's view of the request slot must be exact: no revision accepted since it looked
+    base = fb.get(u, 'baseRevision')
+    fb.op('JNotEq', a=_typeof(fb, b, base), b=b.const('i32', T_INT), offset='gv_no')
+    fb.op('JNotEq', a=b.cast(base, 'i32'), b=acc, offset='gv_no')
+    check('busy')  # one request at a time per faction: a phase short of its end whose expiry has not passed
+    busy, rx = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
+    fb.op('DynGet', dst=busy, obj=rec, field=cx.s('busy'))
+    fb.op('JSLte', a=busy, b=zero, offset='gv_free')
+    fb.op('DynGet', dst=rx, obj=rec, field=cx.s('rx'))
+    fb.op('JSGt', a=rx, b=t, offset='gv_no')
+    fb.label('gv_free')
+    check('unsupported')  # no owner can execute this kind in this build
+    for name in execs:
+        fb.op('JEq', a=b.call('String.__compare', fb.string(name), kind), b=zero, offset='gv_ok')
     fb.op('JAlways', offset='gv_no')
     fb.label('gv_rules')  # a v2 op; the list's elements are checked by aimod_rpadv, which owns them
     check('version')
     fb.op('JNotEq', a=vn, b=b.const('i32', RULES_VERSION), offset='gv_no')
+    check('field')
+    fb.op('JNotNull', reg=fb.get(u, 'action'), offset='gv_no')
+    fb.op('JNotNull', reg=fb.get(u, 'requestId'), offset='gv_no')
     check('goal')
     fb.op('JNotNull', reg=goal, offset='gv_no')
     check('base')  # the last rules revision the writer saw accepted: an int >= 0, and not behind the game's
@@ -345,10 +468,20 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     fb.op('JNull', reg=rarr, offset='gv_no')
     fb.op('JAlways', offset='gv_ok')
     fb.label('gv_clear')
+    check('version')  # v 3 is the request's alone
+    fb.op('JEq', a=vn, b=b.const('i32', REQUEST_VERSION), offset='gv_no')
+    check('field')  # and only a request carries an action or an id
+    fb.op('JNotNull', reg=fb.get(u, 'action'), offset='gv_no')
+    fb.op('JNotNull', reg=fb.get(u, 'requestId'), offset='gv_no')
     check('goal')
     fb.op('JNotNull', reg=goal, offset='gv_no')
     fb.op('JAlways', offset='gv_ok')
     fb.label('gv_set')
+    check('version')
+    fb.op('JEq', a=vn, b=b.const('i32', REQUEST_VERSION), offset='gv_no')
+    check('field')
+    fb.op('JNotNull', reg=fb.get(u, 'action'), offset='gv_no')
+    fb.op('JNotNull', reg=fb.get(u, 'requestId'), offset='gv_no')
     check('expires')
     fb.op('JNull', reg=exp, offset='gv_no')
     check('goal')
@@ -419,6 +552,120 @@ def _sweep(fb, b, cx, helpers, st, t):
     b.call('haxe.ds.ObjectMap.remove', fx, fb.dyn(fac))
     _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(fac, 'kind')), ('st', 'expired'), ('rev', rev), ('tgt', tgt),
                                         ('age', age)])
+    fb.op('JAlways', offset=head)
+    fb.label(done)
+
+
+def request_report(fb, b, cx, helpers, fac, rec, stage, why='ok', owner='hook', eng='', link=None, cost=None, nxt=None):
+    """Report a stage of the request held in `rec` (dyn: the faction's `goalrq` record) as one `greq` row (f, rid, rev, st,
+    why, owner, eng, link, cost, nx, late). THE call an executor reports through: `stage` one of goalspec.REQUEST_STAGES,
+    `why` / `owner` / `eng` literals (`eng`: the engine's refusal or result, a String register is also fine), `link` an i32
+    register (the offer or ballot id), `cost` an f64 register (what the engine took: committed cost), `nxt` an f64
+    register (game s of the next review, 0 = none). Stages only advance (PHASE_RANK): a stage the request is already past
+    (a synchronous answer observed before `sent`, a second refusal) is logged with late 1 and changes nothing, so the
+    order the callbacks arrive in cannot move a request backwards. A stage of rank 4 (settled, refused, failed, blocked,
+    expired, unknown) ends the request: the faction may be sent the next one. `effect` (rank 5) is logged on its own
+    after settlement and never changes the record."""
+    rank = PHASE_RANK[stage]
+    late = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=late, src=b.const('i32', 0))
+    if stage != 'effect':
+        cur = fb.reg(cx.t('i32'))
+        done, upd = _uid('rrd'), _uid('rru')
+        fb.op('DynGet', dst=cur, obj=rec, field=cx.s('rk'))
+        fb.op('JSLt', a=cur, b=b.const('i32', rank), offset=upd)
+        fb.op('Mov', dst=late, src=b.const('i32', 1))
+        fb.op('JAlways', offset=done)
+        fb.label(upd)
+        b.put(rec, 'rk', b.const('i32', rank))
+        b.put(rec, 'ph', fb.string(PHASE_OF.get(stage, stage)))
+        if rank >= 4:
+            b.put(rec, 'busy', b.const('i32', 0))
+        fb.label(done)
+    rid, rv = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=rid, obj=rec, field=cx.s('rid'))
+    fb.op('DynGet', dst=rv, obj=rec, field=cx.s('rv'))
+    link = link if link is not None else b.const('i32', 0)
+    cost = cost if cost is not None else b.const('f64', 0)
+    nxt = nxt if nxt is not None else b.const('f64', 0)
+    _log_ev(fb, b, cx, helpers, 'greq', [('f', fb.get(fac, 'kind')), ('rid', rid), ('rev', rv), ('st', stage), ('why', why),
+                                         ('owner', owner), ('eng', eng), ('link', link), ('cost', cost), ('nx', nxt),
+                                         ('late', late)])
+
+
+def request_take(fb, b, cx, helpers, fac, kind, none):
+    """An executor's entry: faction register `fac`'s admitted request of action kind `kind` (a REQUEST_KINDS literal), or a
+    jump to label `none`. Returns (rec, act): the `goalrq` record (pass it to request_report) and the action (dyn: the
+    parsed object, `kind` and the kind's fields; the executor validates its terms against the live game, never trusts
+    them). The request is taken once: its phase moves to `attempt` here, BEFORE the executor calls the engine, so a trap or
+    a restart after this point can only leave it `attempted` (reported `unknown` when it lapses), never run it twice.
+    Jumps to `none` without taking when there is no such request, it already left `admitted`, it lapsed, or the
+    faction is no longer mod-controlled AI (a human took over: reported `blocked`, why `control`)."""
+    zero = b.const('i32', 0)
+    rec = fb.reg(cx.t('dyn'))
+    fb.op('Mov', dst=rec, src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'goalrq'), fb.dyn(fac)))
+    fb.op('JNull', reg=rec, offset=none)
+    busy, rx, ph = fb.reg(cx.t('i32')), fb.reg(cx.t('f64')), fb.reg(cx.t('String'))
+    fb.op('DynGet', dst=busy, obj=rec, field=cx.s('busy'))
+    fb.op('JSLte', a=busy, b=zero, offset=none)
+    fb.op('DynGet', dst=ph, obj=rec, field=cx.s('ph'))
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('admitted'), ph), b=zero, offset=none)
+    fb.op('DynGet', dst=rx, obj=rec, field=cx.s('rx'))
+    fb.op('JSLte', a=rx, b=b.field(_state(fb, b, cx), 'time'), offset=none)
+    act = fb.get(rec, 'act')
+    fb.op('JNull', reg=act, offset=none)
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string(kind), fb.get(act, 'kind')), b=zero, offset=none)
+    ours, lost = _uid('rtk'), _uid('rtl')
+    fb.op('JFalse', cond=b.field(fac, 'isAI'), offset=lost)
+    fb.op('JNull', reg=b.field(fac, 'aiController'), offset=lost)
+    vanilla_gate(fb, b, fac, lost)
+    fb.op('JAlways', offset=ours)
+    fb.label(lost)
+    request_report(fb, b, cx, helpers, fac, rec, 'blocked', why='control')
+    fb.op('JAlways', offset=none)
+    fb.label(ours)
+    request_report(fb, b, cx, helpers, fac, rec, 'attempt')
+    return rec, act
+
+
+def _sweep_requests(fb, b, cx, helpers, st, t):
+    """Each poll, for every faction with a request in flight (module doc "Requests"): one past its expiry ends. An `admitted`
+    one lapses (`greq` st expired: future voluntary work withdrawn, nothing was done); one an owner took (`attempted`,
+    `sent`) becomes `unknown` (why lapsed): the engine call may have happened, so it is never run again and nothing
+    already sent is cancelled. A live `probe` request is executed here: taken, then settled, with no game effect (the owner
+    that proves the whole path)."""
+    zero = b.const('i32', 0)
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    done, head, live, unk = _uid('gqd'), _uid('gqh'), _uid('gql'), _uid('gqu')
+    fb.op('JNull', reg=facs, offset=done)
+    rq = _global_map(fb, b, cx, 'goalrq')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fac = fb.reg(cx.t('ent.Faction'))
+    rec = fb.reg(cx.t('dyn'))
+    busy, rx, ph = fb.reg(cx.t('i32')), fb.reg(cx.t('f64')), fb.reg(cx.t('String'))
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=b.field(facs, 'length'), offset=done)
+    fb.op('Mov', dst=fac, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, k), 'ent.Faction'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=fac, offset=head)
+    fb.op('Mov', dst=rec, src=b.call('haxe.ds.ObjectMap.get', rq, fb.dyn(fac)))
+    fb.op('JNull', reg=rec, offset=head)
+    fb.op('DynGet', dst=busy, obj=rec, field=cx.s('busy'))
+    fb.op('JSLte', a=busy, b=zero, offset=head)
+    fb.op('DynGet', dst=rx, obj=rec, field=cx.s('rx'))
+    fb.op('DynGet', dst=ph, obj=rec, field=cx.s('ph'))
+    fb.op('JSGt', a=rx, b=t, offset=live)
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('admitted'), ph), b=zero, offset=unk)
+    request_report(fb, b, cx, helpers, fac, rec, 'expired', why='lapsed')
+    fb.op('JAlways', offset=head)
+    fb.label(unk)
+    request_report(fb, b, cx, helpers, fac, rec, 'unknown', why='lapsed')
+    fb.op('JAlways', offset=head)
+    fb.label(live)
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('admitted'), ph), b=zero, offset=head)
+    taken, _ = request_take(fb, b, cx, helpers, fac, 'probe', head)
+    request_report(fb, b, cx, helpers, fac, taken, 'settled')
     fb.op('JAlways', offset=head)
     fb.label(done)
 
@@ -702,7 +949,7 @@ def _capture_focus(fb, b, cx, fac, none):
 
 
 def _record(fb, b, cx, fac, name, rec):
-    """Faction `fac`'s acknowledgment record of slot map `name` (`goalrec`: set / clear, `goalrr`: rules) into dyn
+    """Faction `fac`'s acknowledgment record of slot map `name` (`goalrec`: set / clear, `goalrr`: rules, `goalrq`: request) into dyn
     register `rec`, created as {rev 0, acc 0}: revisions start at 1."""
     recs = _global_map(fb, b, cx, name)
     have = _uid('gch')
@@ -712,6 +959,15 @@ def _record(fb, b, cx, fac, name, rec):
     fb.op('New', dst=new)
     b.put(new, 'rev', b.const('i32', 0))
     b.put(new, 'acc', b.const('i32', 0))
+    b.put(new, 'rid', b.const('i32', 0))  # the request slot's (docs/TESTBED.md "Requests (v3)"): id, revision, expiry,
+    b.put(new, 'rv', b.const('i32', 0))   # phase and its rank, 1 while a request is in flight (busy), content + fingerprint
+    b.put(new, 'rk', b.const('i32', 0))
+    b.put(new, 'busy', b.const('i32', 0))
+    b.put(new, 'rx', b.const('f64', 0))
+    nothing = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=nothing)
+    for key in ('afp', 'ph', 'act'):
+        b.put(new, key, nothing)
     fb.op('Mov', dst=rec, src=fb.dyn(new))
     b.call('haxe.ds.ObjectMap.set', recs, fb.dyn(fac), rec)
     fb.label(have)
