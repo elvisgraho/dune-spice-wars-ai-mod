@@ -45,6 +45,18 @@ class ResourceCapsTests(unittest.TestCase):
                      if e['res'] == 'Authority' and not e.get('gameMode'))
         self.assertGreaterEqual(db.row('resource', 'Authority')['stats'][0]['baseStock'], start)
 
+    def test_every_capped_scenario_resource_ends_with_its_cap_in_the_patched_data(self):
+        """Authority takes the same path as Influence (`DataCache.getMaxResStock` reads `stats[0].baseStock`, no
+        per-resource special case), so the cap row of each `resourceCaps` key must hold the scenario's value."""
+        for name in ('lardah', 'govlead', 'govhold', 'diplocase'):
+            sc = self.mod.load_scenario(name)
+            db = self.mod.Db(self.raw)
+            self.mod.apply_scenario(db, sc)
+            for res, cap in sc['resourceCaps'].items():
+                with self.subTest(scenario=name, resource=res):
+                    self.assertEqual(db.row('resource', res)['stats'][0]['baseStock'], cap)
+                    self.assertGreaterEqual(cap, sc['startResources'].get(res, 0))
+
     def test_an_unknown_cap_resource_is_refused(self):
         db = self.mod.Db(self.raw)
         sc = self.mod.load_scenario('lardah')
