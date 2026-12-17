@@ -39,6 +39,7 @@ Beats Corrino, Ecaz, Vernius; even with Harkonnen; Fremen beats sniper comps (me
 
 **Overrides / edge cases:**
 - A base kill of a UHQ host costs its own UHQ income: weigh the kill against the UHQs there (UHQ count per host faction: structure `UWHeadquarters` in its zones).
+- **UHQ supply (engine, `Army.isInHostileZone` f@7338, `Faction.computeCacheData` f@3444, `Army.updateSupply` f@7339):** a Smugglers army does not drain in the zone of its own UHQ / Major UHQ: attribute 1320 `Region_HasUWHQ_AlliedTerritory` puts that zone in the faction's `cacheData.alliedZones`, the same cache that holds its own and its team's zones. The zone is not a refill point: a UHQ lacks the default-supply-zone flag (cdb flags 1088, bit 14 clear; Village 49157), so `canSupply` fails for it. `Headquarter.canSupplyFaction` (f@9498) resupplies units near the UHQ only with attribute 1352 (extension Back-Alley Doctor, 100 Solari: the owner and its allies) or 1353 (hero Bannerjee, owner only, host village not fighting). An allied faction's army gets neither the no-drain (its own cache holds only its own UHQs) nor a refill without the Back-Alley Doctor. Open: who grants attribute 1320 (no cdb `ref` to it; REVERSING says Smugglers).
 - Far captures stretch defense: a far village without turrets is cheap for enemies; bunker / cover terms still apply.
 - Comms Jam cancels our ops too if cast in a region where we have some (R1).
 
