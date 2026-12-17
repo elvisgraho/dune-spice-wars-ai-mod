@@ -181,7 +181,24 @@ def _emit_numbers(c):
     # (claimed within CLAIM_TTL by the march, the ring or the wave: `bcmc`) is the wave itself and counts as it is: a hurt wave
     # must not end its go by shrinking M. The near-power sum below still takes it.
     fb.op('JSLt', a=gph, b=b.const('i32', 2), offset='m_pre')
-    _campaign_owned(fb, b, cx, a, t, 'm_ng', 'm_pre')
+    _campaign_owned(fb, b, cx, a, t, 'm_own', 'm_pre')
+    # the wave counts as it is, but not an army that has since taken a foreign order (a Resupply after a flee, a Defense, a
+    # strike of another plan): the dispatch skips it `busy`, so counting it overstated the force the go could ever bring
+    # (killplan 122247: strikes of 183k, 18-36k against a 1.14M defense while M read 845k)
+    fb.label('m_own')
+    fb.op('Null', dst=orders)
+    octl0 = b.field(ao, 'aiController')
+    fb.op('JNull', reg=octl0, offset='m_ng')
+    oaio0 = b.field(octl0, 'aiOrders')
+    fb.op('JNull', reg=oaio0, offset='m_ng')
+    fb.op('Mov', dst=orders, src=b.field(oaio0, 'orders'))
+    _foreign_order(fb, b, cx, orders, a, 'm_bz')
+    # ... nor one still far from the base that cannot arrive (a claimed army waiting at a far staging: the dispatch skips it
+    # `refill`, so counting it kept the ring's mass bar out of reach); the wave and the ring march stay as they are
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_MUSTER_R), offset='m_ng')
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_ngo')
+    fb.label('m_ngo')
+    fb.op('JAlways', offset='m_ng')
     fb.label('m_pre')
     _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_rok')
     # ... and the muster must be able to take it (muster.py's entry: `free`, or one the campaign already claimed): an army in a

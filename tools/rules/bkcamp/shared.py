@@ -224,6 +224,29 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
     fb.label(ok)
 
 
+def _foreign_order(fb, b, cx, orders, army, yes):
+    """Jump to `yes` when `army` is in an order of `orders` other than Patrol (the idle order vanilla and the muster leave an
+    army in: `aimod_free` and the muster's entry already read it as free, so the strike's ready test must too; killplan
+    122247: Harkonnen's 82 `skip busy` rows at its staging while its M counted them, the go sent one army at a time); falls
+    through otherwise, also for null `orders`."""
+    u = _uid('fo')
+    k = fb.reg(cx.t('i32'))
+    fb.op('JNull', reg=orders, offset=u + 'd')
+    fb.op('Mov', dst=k, src=b.field(orders, 'length'))
+    b.loop_head(u + 'o')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset=u + 'd')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, k), 'logic.ai.AIOrder', u + 'o')
+    idx = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=idx, value=b.field(o, 'type'))
+    fb.op('JEq', a=idx, b=b.const('i32', PATROL), offset=u + 'o')
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset=u + 'o')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(army)), offset=u + 'o')
+    fb.op('JAlways', offset=yes)
+    fb.label(u + 'd')
+
+
 def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=None, be=None):
     """The one eligibility of the base-kill strike, for the commit (go.py counts the ready attackers) and the dispatch
     (go.py's march to the ring point, raze.py's waves): the same army ids, the same checks. Jump to `skip` with the reason
@@ -231,15 +254,9 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     or a worm: hold / worm, to `worm` when given; a claim above the raze's P_RAZE: claim) is not available; fall through
     when it is. A non-mutating test: the claims themselves stay with `_claim_member`."""
     u = _uid('rg')
-    k = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k, src=b.field(orders, 'length'))
-    b.loop_head(u + 'o')
-    fb.op('JSLte', a=k, b=b.const('i32', 0), offset=u + 'od')
-    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
-    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, k), 'logic.ai.AIOrder', u + 'o')
-    ou = b.field(o, 'units')
-    fb.op('JNull', reg=ou, offset=u + 'o')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(army)), offset=u + 'o')
+    _foreign_order(fb, b, cx, orders, army, u + 'bz')
+    fb.op('JAlways', offset=u + 'od')
+    fb.label(u + 'bz')
     fb.op('Mov', dst=why, src=fb.string('busy'))  # in a strike, a Resupply after a flee, a heal trip: not ours to send
     fb.op('JAlways', offset=skip)
     fb.label(u + 'od')

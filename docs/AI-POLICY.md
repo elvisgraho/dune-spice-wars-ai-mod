@@ -520,7 +520,7 @@ The campaign uses direct commands and a shared strike against the main base.
   `BC_SD_N` armies off our land stand within `BC_SD_R` of the base, at any supply (the zone effect lasts 90 s: it serves the
   strike and its step-in, not the walk). A plain 0.5 share would let armies leave just above it and
   fall under it crossing enemy land. A staging whose walk off our land costs more than the army's supply (Smugglers 600+, max supply 155-200)
-  never counts. A plateau commit waits `BC_KS_DECIDE_T` s from the dispatch even with the ring at the floor: the arrivals still
+  never counts. Every commit (bar, plateau, timeout) needs the ring at BC_KS_RING_M x the strongest M or more (a plateau or timeout under it is `kabort`, the go restages); M itself counts a claimed army in the go only while no foreign order holds it (Patrol is not one, as for `aimod_free`) and, when it stands beyond BC_MUSTER_R, only if it passes the arrival gate (killplan 122247: strikes of 183k and 18-36k against 1.14M with M 845k, Harkonnen 82 `skip busy` at its staging, Smugglers' armies 800 out `skip busy` / `refill`). A plateau commit waits `BC_KS_DECIDE_T` s from the dispatch even with the ring at the floor: the arrivals still
   on the way size the wave (only the 0.6 x Da bar commits earlier). These clocks (`BC_KS_DECIDE_T`, the plateau read,
   `BC_KS_GATHER_MAX`) count from the base's latest member dispatch (map `bcapt`, a member's first `approach` pass of this go), not
   from the go time: a member whose armies left late (e.g. a foothold wait) is not counted out. The ring, arriving power and floor are already sums over every member

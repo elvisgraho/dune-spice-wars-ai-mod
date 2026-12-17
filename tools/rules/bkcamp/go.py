@@ -728,6 +728,14 @@ def _emit_go(c):
     kda = _emit_da(fb, b, cx, dd, dg, 'ks_da')  # Da = D - Dg, floored at BC_KS_DA_MIN x D
     kneed = fb.reg(cx.t('f64'))  # the floor: BC_KS_TO_K x the Da bar
     fb.op('Mul', dst=kneed, a=kda, b=_ratio(fb, b, BC_KS_DA_K * BC_KS_TO_K))
+    # the strike's floor is the documented mass bar too (BC_KS_RING_M x the strongest M, above): the plateau and the timeout
+    # used to commit at the Da floor alone, a ring of 0.22 x M against 1.14M of defense (killplan 122247), which the bar's own
+    # arithmetic says spends the armies for a quarter of the base. Arrivals stopped below the mass: the go restages
+    kfl = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=kfl, a=gm, b=_ratio(fb, b, BC_KS_RING_M))
+    fb.op('JSGte', a=kfl, b=kneed, offset='kfl_d')
+    fb.op('Mov', dst=kfl, src=kneed)
+    fb.label('kfl_d')
     # the arrival plateau: ring + arriving power (`rtot`) against its peak this go (maps `bcsap` / `bcsat`, dropped with the go by
     # phase.py): a growth of BC_KS_GROW x the floor restarts the timer, `plq` = s since. Armies still marching out of the
     # BC_KS_ARR_R reach add nothing, so the decision waits for BC_KS_DECIDE_T (the far march) before the plateau is read
@@ -759,7 +767,7 @@ def _emit_go(c):
     fb.label('ks_qd')
     fb.op('JSGte', a=q, b=b.const('f64', BC_KS_GATHER_MAX), offset='ks_to')
     fb.op('JSLt', a=q, b=b.const('f64', BC_KS_DECIDE_T), offset='go_ef')
-    fb.op('JSGte', a=rtot, b=kneed, offset='go_ef')
+    fb.op('JSGte', a=rtot, b=kfl, offset='go_ef')
     fb.op('JSLt', a=plq, b=b.const('f64', BC_KS_PLATEAU), offset='go_ef')  # still arriving: wait
     fb.op('JAlways', offset='ks_ab')  # the plateau under the floor: the go restages (no wait-out of the max)
     fb.label('go_ef')
@@ -783,7 +791,7 @@ def _emit_go(c):
     fb.label('ks_rs')
     # ... or the arrivals stopped: the ring holds the floor and has not grown for BC_KS_PLATEAU s (from BC_KS_DECIDE_T on)
     fb.op('JSLt', a=q, b=b.const('f64', BC_KS_DECIDE_T), offset='ks_gl')
-    fb.op('JSLt', a=rsum, b=kneed, offset='ks_gl')
+    fb.op('JSLt', a=rsum, b=kfl, offset='ks_gl')
     fb.op('JSLt', a=plq, b=b.const('f64', BC_KS_PLATEAU), offset='ks_gl')
     fb.op('Mov', dst=ksw, src=fb.string('plateau'))
     fb.op('JAlways', offset='ks_go')
@@ -803,7 +811,7 @@ def _emit_go(c):
     # the strike commit by the ring's bar or the timeout (log `kstrike` why, the ring's power, D, M); B's life now is
     # the trade's baseline (`bcsh0`)
     fb.label('ks_to')
-    fb.op('JSLt', a=rsum, b=kneed, offset='ks_ab')  # a ring under the floor does not strike: the go restages
+    fb.op('JSLt', a=rsum, b=kfl, offset='ks_ab')  # a ring under the floor does not strike: the go restages
     fb.op('Mov', dst=ksw, src=fb.string('timeout'))
     fb.op('JAlways', offset='ks_go')
     fb.label('ks_ab')
