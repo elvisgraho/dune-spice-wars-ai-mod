@@ -18,13 +18,13 @@ Landsraad resolutions, revolts) and it must not panic over it).
 - `bres` / `bstall`: the checkAddUpgrade call in BuildingManager.checkBuildings (the picked pair) -> wrapper: per
   village (Upgrades) the picked k and since when it has been refused (maps `bstk` village -> kind -> since; Success or a full
   village ends that kind's timed streak).
-  Full village (VillageUpgradesLimitReached: the village's buildings incl. pending >= its district slot count, k not
-  built yet; vanilla then demolishes the lowest-scored building if it scores below the pick, else nothing happens):
+  Full village (VillageUpgradesLimitReached: the engine's own test at all 18 return sites of Upgrades.implInlineAddUpgrade is
+  `inf.group != 0 && extensionSlots != null && Structure.getEmptyOutpostSlots() <= 0`, not the district slot count; vanilla then demolishes the lowest-scored building if it scores below the pick, else nothing happens):
   two refusals of k within FULL_BAN s (`bstgt` first one, per village and kind) ban that pair for FULL_BAN s (`bstc` = ban
   end; `econ-score` NaN, why `full`; the 2nd refusal also bans EVERY kind there, key `*`: vanilla picks the best kind first, so
   once that one failed the replace test no lower pick will pass it, yet the pair ban alone let ~11 kinds queue up two
   refusals each per village per 900 s, match 2026-12-17 15:11, 792 `bstall` r 157 = 364 pairs, none above 2 per 900 s)
-  WHILE the village is full (buildings + pending >= district slots, read at scoring
+  WHILE the village is full (`getEmptyOutpostSlots` <= 0, read at scoring
   time: a freed slot lifts the ban at once, so a pick that can really go up is never blocked). A capacity change does
   not reset it (it did: vanilla's replace path demolishes a building on every refusal, the freed slot went to another
   kind, the reset let the same pair be refused and demolish again: 348 `bstall` r 157 over 40 pairs, up to 20 each,
@@ -141,37 +141,6 @@ def _can_add(fb, b, cx, up, ks, extra=()):
     fb.op('Bool', dst=ok, value=False)
     fb.label(u)
     return ok
-
-
-def _village_full(fb, b, cx, up):
-    """Bool register: the village's buildings (built + pending) fill its district slots, the state in which
-    checkAddUpgrade answers VillageUpgradesLimitReached for a kind not built there."""
-    u = _uid('vs')
-    ac = cx.fn('logic.Upgrades.allContainedUpgrades')
-    rt = cx.code.types[ac.type.value].definition.args[1].value
-    nr = fb.reg(rt)
-    fb.op('Null', dst=nr)
-    cnt = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=cnt, src=b.field(b.call('logic.Upgrades.allContainedUpgrades', up, nr), 'length'))
-    slots = b.call('logic.Upgrades.getAllDistrictSlotTypes', up)
-    tot, i, n, v = (fb.reg(cx.t('i32')) for _ in range(4))
-    fb.op('Mov', dst=tot, src=b.const('i32', 0))
-    fb.op('Mov', dst=i, src=b.const('i32', 0))
-    fb.op('JNull', reg=slots, offset=u + 'd')
-    fb.op('Mov', dst=n, src=b.field(slots, 'length'))
-    b.loop_head(u + 'l')
-    fb.op('JSGte', a=i, b=n, offset=u + 'd')
-    fb.op('SafeCast', dst=v, src=b.call('hl.types.ArrayBytes_Int.getDyn', slots, i))
-    fb.op('Add', dst=tot, a=tot, b=v)
-    fb.op('Incr', dst=i)
-    fb.op('JAlways', offset=u + 'l')
-    fb.label(u + 'd')
-    full = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=full, value=False)
-    fb.op('JSLt', a=cnt, b=tot, offset=u + 'f')
-    fb.op('Bool', dst=full, value=True)
-    fb.label(u + 'f')
-    return full
 
 
 def _wind(fb, b, cx, z, dst):
@@ -382,7 +351,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('stall'))
     fb.op('JAlways', offset='nan')
     fb.label('noban')
-    # a pair refused twice for a full village stays out while the village is full, until its ban ends
+    # a pair refused twice for a full village stays out while the village is full (no empty outpost slot), until its ban ends
     fb.op('JNull', reg=up, offset='nocap')
     fbm = _sub_map(fb, b, cx, 'bstc', up)
     banned = b.call('haxe.ds.StringMap.get', fbm, ks)
@@ -393,7 +362,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     funtil = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=funtil, src=banned)
     fb.op('JSGte', a=t, b=funtil, offset='nocap')
-    fb.op('JFalse', cond=_village_full(fb, b, cx, up), offset='nocap')
+    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset='nocap')   # the engine's own full test
     fb.op('Mov', dst=why, src=fb.string('full'))
     fb.op('JAlways', offset='nan')
     fb.label('nocap')
