@@ -41,9 +41,16 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Next, in order
 
-0. `docs/COMBAT-PUSH.md` (user 2026-12-17, keeping a decisive attack together): agents on items 1 (protect marchers),
-   2 (march and fight agree), 3 (focus the next kill); item 4 (decisive village / field battles) waits for a killplan
-   match showing 1-3 work, as the doc orders. Judge per the doc's last section.
+0. `docs/COMBAT-PUSH.md` (user 2026-12-17, keeping a decisive attack together): agents on items 1 (protect marchers)
+   and 3 (focus the next kill); item 4 (decisive village / field battles) waits for a killplan match showing 1-3 work,
+   as the doc orders. Judge per the doc's last section.
+   Item 2 built (89912eb, unrun): `rules/leave.py` `aimod_leave` is the one contact decision for strike (start, join,
+   refresh), micro (first, focus-substituted and sticky target) and the raze's return to siege; the siege owns wave
+   members within BC_DR_AT 300 of the base; strike's "on the way" slack (STRIKE_R / 2, baseline 9c4f928) is now none, with
+   fire-in-place (`LV_FIRE_R` 35, a guess); the go's arrival estimate counts an army only when its remaining route
+   (`aimod_rlen` at CONTEST_SPD) fits the strike window and it progressed within BC_ARR_PROG_T; a released rotated army
+   waits while its walk to the base reads overwhelming. Check: `divert` rows (act / src / why), strike end `why route` /
+   `owner`, `skip why crossing`, `arr` against real arrivals, no front turning back for a tail scout, `divert back`.
 1. Run the unseen batch (scenarios below): `killplan` after the agents above (`footx` / `opz` / `keepact` were not
    exercised in 151125), `pivot4` / `pivot4-b`, `choamcouncil`, `spiceshort` / `spicenone`, `assassim`, `diplocase`, `govhold`, a
    fast8 with a goal request. One match each, one at a time.
@@ -100,8 +107,8 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   19805a6 for rotation only): rotation walks only to a safe structure (`_nearest_home` strict), starts none with no safe
   home, and releases an army whose home turns unsafe (`rot back why nohome`). Check: no `rot dead` at `ph` 1 / `age` > 15,
   `rot back why life` hp >= 70 then `in`, `nohome` followed by retreat / heal rows, not `hold`. Six exits dying within 30 s
-  next to the base at hp 23-39 (`kl` null, melee) are not a rotation fault. Agent on (combat push 2): the released army's
-  walk back passed Arslulah (25096 died at 800,679).
+  next to the base at hp 23-39 (`kl` null, melee) are not a rotation fault. The released army's walk back passed Arslulah
+  (25096 died at 800,679): built in 89912eb below (`skip why crossing`).
 - Killplan 201717 (build 41a6316: drain / pack commits, leader capture contest, on-ring clocks, M via refill gate;
   before the one-stack go): lost, Atreides Hegemony g3752 (h 21.7k g1200, 26.7k g2400, 29.1k g3000; `ImperialTaxPaid`
   +1000 g750 / 1500 / 2250 / 3001 / 3751). Leader g1270, `phase` 0 until g2930: P 1.27-1.92M (2.5-3.5x Da) but Pm
