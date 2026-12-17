@@ -611,6 +611,14 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=kbr, src=b.const('f64', 0))
     krr = fb.reg(cx.t('f64'))  # the reach in effect for the leader's villages (logged `rr`)
     fb.op('Mov', dst=krr, src=b.const('f64', 0))
+    # which gate empties the reach (`bkpress` `ar` / `ay`: our armies within the reach of a leader village, then those passing
+    # `_launch_ready`, summed over the leader's villages) and what the best village read (`bq` ours x terrain + joint, `bh` their side)
+    kar, kay = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kar, src=zi)
+    fb.op('Mov', dst=kay, src=zi)
+    kbq, kbh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=kbq, src=b.const('f64', 0))
+    fb.op('Mov', dst=kbh, src=b.const('f64', 0))
     b.loop_head('v')
     fb.op('JSGte', a=i, b=vn, offset='vdone')
     v = b.cast(b.call('hl.types.ArrayObj.getDyn', villages, i), 'ent.Structure')
@@ -672,7 +680,13 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='rc')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', y, ve))
     fb.op('JSGt', a=d, b=prr, offset='rc')
+    fb.op('JFalse', cond=bkp, offset='kar_n')
+    fb.op('Incr', dst=kar)
+    fb.label('kar_n')
     _army_ready(fb, b, cx, helpers, y, ve, psd, orders, raidable, 'rc')
+    fb.op('JFalse', cond=bkp, offset='kay_n')
+    fb.op('Incr', dst=kay)
+    fb.label('kay_n')
     fb.op('Call1', dst=p, fun=pw, arg0=y)
     fb.op('Add', dst=m, a=m, b=p)
     fb.op('JSGte', a=d, b=dm, offset='rc')
@@ -719,6 +733,8 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('SDiv', dst=kq, a=q, b=h)
     fb.op('JSLte', a=kq, b=kbr, offset='kb_n')
     fb.op('Mov', dst=kbr, src=kq)
+    fb.op('Mov', dst=kbq, src=q)
+    fb.op('Mov', dst=kbh, src=h)
     fb.label('kb_n')
     fb.op('JSGte', a=q, b=r, offset='softok')  # not soft: not worth the time
     fb.op('JFalse', cond=bkp, offset='v')
@@ -751,7 +767,8 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     _throttle(fb, b, cx, 'bkpress', fac, 60, 'kb_nolog')
     _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
                                             ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('rr', krr), ('S', S),
-                                            ('jn', fb.dyn(kjn)), ('jp', kjm)])
+                                            ('jn', fb.dyn(kjn)), ('jp', kjm), ('ar', fb.dyn(kar)),
+                                            ('ay', fb.dyn(kay)), ('bq', kbq), ('bh', kbh)])
     fb.label('kb_nolog')
     fb.op('JNull', reg=best, offset='nopress')
     # mode: annex if in supply range, Annex available and affordable; else pillage if available; else skip it
