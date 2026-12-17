@@ -163,11 +163,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    exercised in 151125), `pivot4` / `pivot4-b`, `choamcouncil`, `spiceshort` / `spicenone`, `assassim`, `diplocase`, `govhold`, a
    fast8 with a goal request. One match each, one at a time.
    Scenario fixes (93721ee): pivot4's L-macro `charter CouncilSpeaker Harkonnen` never applied (Harkonnen `el` 0 g0-4840,
-   Standing 450 with no +20, no +2000 Solari; why the L press failed is unknown); the wars and grant are in P now
+   Standing 450 with no +20, no +2000 Solari; govlead's L `charter` applied: Solari +2000 g270-300, `cnest` el 1 g300;
+   the archive cannot tell a lost press from an effectless line); the wars and grant are in P now
    (driver-confirmed, re-pressed), `lateMinutes` 0, `mod match 9`; `pilotcheck` row `scenario charter grant` must read
    ok, else probe the `charter` console path (govlead / govhold keep `charter` in L: check their rows too).
    choamcouncil grant 15000 (19000 ended it at g1566); `mod match 9`; check leader `vheg` `h` < 28000 at g1800 and a
    `cnact` row at g1800. choamcouncil-nomil `lateMinutes` 6 (its wars began g480).
+   L press confirmed by its lines (655f10d, unrun): `h2d.Console.runCommand` trace rows (`call` fn Console.runCommand,
+   `a1` the line), `match.ps1` re-presses L when none of its lines ran (WARN on a partial run: a grant would double),
+   `launch.match.driver_log` keeps the driver's lines, pilotcheck row `scenario L macro lines`. Check on the next
+   govlead / pivot4: driver 'console trace on' and 'L confirmed'; L rows all present with `cnest` el 0 means the
+   `charter` line itself has no effect there.
    Reports (bc5b989, 005ea1c): the push / ledger judge each row against the consensus `bkill act leader` in force (the
    winner only as a labelled hindsight fallback); a siege cancel by `tcan` w 5-7 or a `dstop` from raid / drain / disc /
    ops is no bad action; tax times, scenario name and the `%`-scaled keys (`d`, `grem`, `cv`, `hp`, `age`, `pc`: the
