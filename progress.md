@@ -46,7 +46,6 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   per pair, `esteer why full` 527: the ban per (village, kind, capacity state) is not holding.
 - Forecast: `sact` Pillage `fo` median 0 over 19 rows (max 1.01), Liberate median 0 over 3 (raid.py has no `sfc`, or
   `fo` reads late armies as 0); compare H with `ftm`, M with `fo`.
-- `mod log --score` `treatycases` fails (`TypeError: '<' not supported between 'str' and 'NoneType'`).
 - `vplan kr` reads 0 / 1 / 2 in 134810 (expected ~538 on a whole base): recheck the field against `bkill.py`;
   `VP_KILL_D` / `VP_KEEP` / `VP_DAMAGED` untuned. `vheg` `td` is 0 within 60 s of a tax time in 8 of 32 rows (`fin` is
   smooth). `bkill.py` line 441 comment still names an "observed rate" that caf21e9 removed (check the fallback too).
