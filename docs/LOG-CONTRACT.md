@@ -1,7 +1,7 @@
 # Log contract
 
 The build declares every AIMOD row it can write, and the reader checks every row against that declaration.
-A log mistake now fails the build in seconds. Before, it failed a strict check after a 10-minute match.
+A log mistake fails the build, not a strict check after a match.
 Code: `tools/logschema.py`; test: `tools/test_log_schema.py`.
 
 ## Why
@@ -35,22 +35,16 @@ leave every archive unreadable for no measured gain.
    carry the same schema. `logdata.prepare` checks each row against it. An unknown kind, a missing field (exact
    variants), an unexpected field or a wrong tag is a validation error that names the kind and the emitting source.
    In `--strict` it exits 2.
-6. Archives without a schema keep the old 16-kind checks. This covers every log before 2026-12-15 and every boot
-   installed before this change.
+6. Archives without a schema (logs before 2026-12-15, boots installed before the schema existed) keep the old 16-kind checks.
 
 ## Checks
 
-- `test_log_schema.py` reuses the shared test build (`Probe.shared()`, so no extra build; 35 s).
-  - The number of declarations equals the number of `build_log` Call ops in the built code (517 on 2026-12-15).
+- `test_log_schema.py` reuses the shared test build (`Probe.shared()`, so no extra build).
+  - The number of declarations equals the number of `build_log` Call ops in the built code.
   - For every declared variant, it renders a row in the game's format, parses it with `aireport` and validates it.
   - A reserved key, a repeated key, an undeclared kind, a missing field, an extra field, a wrong tag and an
     overwritten kind each fail. A hook row that lacks one field passes.
-- Mutations, each caught: renaming pguard's field back to `e` (the build fails with the source line), dropping the
-  declaration of the `call` hook row (count mismatch), and making `check` accept everything (5 failures).
-- Offline proof: the 21:03 `wormtest` log (52,759 rows), checked against the current build with the wormtest
-  config, leaves 1 invalid row. It is the old `pguard` row (kind `60835`). The first try flagged 13,768 rows, all
-  integral floats under an `int` tag. That is why `int` accepts them (rule 4). The build must use the match's
-  scenario. Without `wormTest`, the 36 `wtest` rows are unknown kinds.
+- A log checked offline needs a build with the match's scenario config (without `wormTest`, the `wtest` rows are unknown kinds).
 
 ## Diplomacy rows (rules/dipobs.py; observer only, nothing reads them)
 
@@ -59,9 +53,9 @@ One row per transition (and per `breakTreaty` attempt), from the engine's own tr
 | kind | when | state it says |
 |---|---|---|
 | `dsend` | `sendTrade` returned | r = EReason (tools/ereason.json): 1 Success = **sent**; else the draft was refused locally (MissingResources, WarGracePeriod, AlreadyPendingTrade, ...; CannotProposeToFaction with a `dlead` row at the same second = our funding rule) and nothing left. `cost` = the propose cost. `sres` = what the sender gives (the quantities `rules/offercap.py` caps: <= ceil(0.5 x stock) per resource for an AI-generated offer); no separate row for the cap. |
-| `dans` act `confirm` | `confirmTrade` returned | r 1 = **accepted and settled** by the engine; TradeExpired = no request was pending: after our refusal of a failed confirm (or the expiry) vanilla's answer alert keeps re-confirming the sender every AI tick until it dies (20261217-010514: 42 rows, `ot` null, over one trade duration). It changes nothing (no escrow, no blocked pair), so `mod log` counts it as `stale re-confirm` noise, never as a failed confirm. |
+| `dans` act `confirm` | `confirmTrade` returned | r 1 = **accepted and settled** by the engine; TradeExpired = no request was pending: after our refusal of a failed confirm (or the expiry) vanilla's answer alert keeps re-confirming the sender every AI tick until it dies (rows with `ot` null, over one trade duration). It changes nothing (no escrow, no blocked pair), so `mod log` counts it as `stale re-confirm` noise, never as a failed confirm. |
 | `dans` act `refuse` | `refuseTrade` returned | **refused**; `exp` 1 = **expired** (age >= the trade duration, the engine's own `regularUpdate` refusal). |
-| `dans` act `refuse`, `why` `confirm` | the wrapper refused a request whose confirm failed | `fr` = the failed confirm's EReason (Invalid, MissingResources); `r` = the refusal's. Logged right after the failed `dans confirm` row of the same offer; the sender's escrow is refunded and vanilla stops re-confirming it every tick (before: one agent offer was confirmed 43 times until it expired at 60 s). Every `dans` row has `why` (`orig` the original's answer, `lead` the leader gate, `confirm` this) and `fr` (-1 unless `why` confirm). |
+| `dans` act `refuse`, `why` `confirm` | the wrapper refused a request whose confirm failed | `fr` = the failed confirm's EReason (Invalid, MissingResources); `r` = the refusal's. Logged right after the failed `dans confirm` row of the same offer; the sender's escrow is refunded and vanilla stops re-confirming it every tick. Every `dans` row has `why` (`orig` the original's answer, `lead` the leader gate, `confirm` this) and `fr` (-1 unless `why` confirm). |
 | `dans` act `cancel` | `cancelTrade` returned | the request `from` sent was **removed without an answer** (a spy stole an agent in it, or the network rpc); the engine refunds nothing. `exp` is 0. |
 | `dlead` | right after the `dsend` / `dans` row of a deal that would fund the leader our response targets (`rules/dipobs.py` `_leader_gate`) | `act` send (the offer was ours: `dsend` r = CannotProposeToFaction when refused) or answer (the offer was theirs: the `dans` row says `refuse` when refused); `f` us, `to` the leader; `dn` bool refused; `dfc` bool allowed because what we get is Spice against our own tax shortage; `fed` the resource the leader gets (Spice / Influence / Solari); `rt` the leader's route (`bkrt`: heg / choam / gov); `rsp` our response (intervene / disrupt / deny); `ot` the offer id. One row per deal that feeds; no row when the gate does not apply. |
 | `dwar` | `declareWar` returned | r 1 = war declared; else the engine's refusal (PeaceGracePeriod, MissingResources, ...). |
@@ -74,10 +68,10 @@ Fields (`f` / `to` or `from` = the directed pair, acting side first): `r` EReaso
 
 Reading rules (the reader derives these, no row says them): **draft** = the `dsend` arguments (a draft that never reaches `sendTrade` is invisible); **sent** = `dsend` r 1; **accepted** = `dans confirm` r 1 (settled by the same call: the engine moves the resources and starts the treaty inside it; `dtrt` is the separate observation of the pact); **refused** = `dans refuse` with exp 0; **expired** = `dans refuse` with exp 1; **uncertain** = a `dsend` r 1 with no `dans` for the same `ot` once `HTrade.getTradeDuration` (days) has passed, or `dans` r other than 1 / TradeExpired. Match offer ids on (`f`/`to` pair, `ot`).
 
-Reconstruction (step 1 exit check, 20261216-215326; everything below comes from rows, the marked parts from the rule that fixes the reading):
+Reconstruction (everything below comes from rows, the marked parts from the rule that fixes the reading):
 - **Resource exchange**: `dsend` (r 1, terms) -> `dans confirm` r 1 with the same pair and `ot`. What moved is the terms: settlement is escrow (the sender's list leaves its stock at the `dsend`; at the confirm the sender gets `rres`, the receiver gets `sres`; a refused or cancelled offer refunds the sender). `snap` rows (30 game s, no Intel, mixed with income and other trades of the same window) can only roughly confirm it; no row repeats the stocks per transfer. `sres` is the quantity after `rules/offercap.py` (it trims inside `doTrade`, before `sendTrade`); the uncapped quantity is not logged.
-- **Bilateral pact**: `dsend` with `stre` / `rtre` = [ImproveRelations] -> `dans confirm` -> `dtrt` (the pact exists, logged before the `dans` row of its own confirm) -> `treaty` rows (orders narrowed). A `dtrt` with no `dans confirm` of the same pair after it at that game second was not made by a trade: the three at one second in the 21:53 log follow a council resolution (`cnr` rows at that second). Its end is a `dtend` whose `dwar` of the same pair follows at the same game second with `st0` Peace: all 6 `dtend` of that log (ages 300 to 509 s) read so, i.e. the war declaration ended the treaty inside its own call (inferred from that order and `st0`; the closure of `implDeclareWar` that does it was not decompiled). A `dtend` with no `dwar` would be the duration expiry in `DiplomacyManager.regularUpdate` or a `dbrk`.
-- **Refused / expired offer**: `dans refuse` with `exp` 0 = refused, `exp` 1 = expired. In the 21:53 log every one of the 38 sent offers was answered inside its `proposeTrade` (the receivers are AIs); one refusal (Smugglers -> Harkonnen, age 1.41 s) and no expiry. Who refused is read from the `peace` row of the same game second (our gate) or its absence (vanilla's judgement); why from `sw` vs `rw`.
+- **Bilateral pact**: `dsend` with `stre` / `rtre` = [ImproveRelations] -> `dans confirm` -> `dtrt` (the pact exists, logged before the `dans` row of its own confirm) -> `treaty` rows (orders narrowed). A `dtrt` with no `dans confirm` of the same pair after it at that game second was not made by a trade: it follows a council resolution (`cnr` rows at that second). Its end is a `dtend` whose `dwar` of the same pair follows at the same game second with `st0` Peace: the war declaration ended the treaty inside its own call (inferred from that order and `st0`; the `implDeclareWar` closure that does it was not decompiled). A `dtend` with no `dwar` would be the duration expiry in `DiplomacyManager.regularUpdate` or a `dbrk`.
+- **Refused / expired offer**: `dans refuse` with `exp` 0 = refused, `exp` 1 = expired. Offers to AI receivers are answered inside their `proposeTrade`. Who refused is read from the `peace` row of the same game second (our gate) or its absence (vanilla's judgement); why from `sw` vs `rw`.
 - **Forced truce during occupation**: `pdec act force` (`s` = our occupied structure, `hold` the occupation we keep) -> `dans confirm` stl ForcePeace (the receiver's auto-confirm, before the `dsend` row, `cost` = the Influence) -> `dtrt` -> `stop` rows `src AIOrders.onEvent why Cancel` of the occupier's siege orders (target our structure) at the same game second. `fpeace` carries the same `s` and the refusal reason (r 16 / 29) of the attempts that did not run.
 - **Not needed**: a session id (one log = one match; an offer is (pair, `ot`), a treaty (pair, `k`, `dtrt` game second); every case above matched on these) and an objective id beyond `gr` / `gt` / `bk` on the rows.
 
@@ -93,15 +87,13 @@ Not observed: the Influence a forced treaty cost beyond `cost`, the orders a new
 each new or changed adviser entry. Fields are `f` (actor), `to` (victim), `until` (integer part of the end time in
 game seconds, null for the whole match), `rule` (scenario list index or -1 for an adviser entry) and `src` (`scn` or `adv`).
 
-`rpoff` closes the entry for actor `f`, victim `to` and source `src` (`scn` or `adv`, omitted in older logs).
+`rpoff` closes the entry for actor `f`, victim `to` and source `src` (`scn` or `adv`).
 Its `why` is `expired` on the first sweep after expiry, `removed` when the adviser drops a victim, or `replaced`
 when the expiry changes. A replacement's new `rpon` follows at the same game time.
 
 `rpblk`: a voluntary war the policy refused, instead of the `pdec` wait / blocked row of that decision (the refused pair never reaches `checkDeclareWar`: no engine refusal, no wake record, no `dwar`). `f` actor kind, `to` victim kind, `src` the writer (`dmz`, `pguard`, `bk` = the pair decision's proposal; `order` = vanilla's order completion, which then ends with reason Invalid; `op` = a vanilla hostile operation vetoed for an actor that holds any ban), `by` the ban entry's source (`scn` / `adv`; null for the `op` variant), `rule` / `until` those of the table entry that refused (`rule` -1 for an `adv` entry), `s` the structure the opportunity is about (null for `op`), `M` / `E` army powers, `st` the stance (0 none, 1 leader, 2 coalition member), `live` the proposal bit mask of the pass (as in `pdec`), `inf` our Influence. Throttled per pair and `src`. The `src` `op` variant has no `to` (the target is unknown before launch): `f`, `src` op, `op` (the vetoed operation, e.g. MMaraudersRaid); the report counts it per actor, not per pair.
 
 `dtru`: an army of a faction at Peace with `f` that `f`'s defense logic would have taken for an enemy and dropped (rules/army.py defense-truce / peace-targets). `f` the faction whose logic dropped it, `a` the army, `to` the army's owner, `src` `defense` (checkStructures' Defense group), `defworm` (addOrder's Defense worm test) or `action` (checkActionOrder's ArmyFight). At most once per faction per 30 s. It is the "treason avoided" record of a banned pair.
-
-Changes to older rows: `dmz` act `on` also carries `cap`; `pguard` act war no longer carries `m` / `el`; `peace` act refuse for a held siege carries `tgt`, `sa` (the held order's siege action), `ph` (its phase, -1 / `sa` null when the order was not found) and `nt`; `dsend` / `dans` carry `sw` / `rw`; `dans` has act `cancel`; new row `dbrk`.
 
 `goalfx` rows: `gfx` `st` `done` (f, rev, tgt, age) = the held capture goal's village is owned by the faction (any way); it ends the goal for good.
 
