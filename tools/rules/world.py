@@ -660,7 +660,7 @@ def build_raidsup(cx, vcore):
     rown = b.call('ent.Entity.get_owner', rae)
     fb.op('JNull', reg=rown, offset='rleg_no')
     fb.op('JFalse', cond=3, offset='rleg_no')  # a neutral village: raids walk there (ride.py `npil`)
-    _ride_leg(fb, b, cx, rown, b.field(_state(fb, b, cx), 'time'), dto)
+    _ride_leg(fb, b, cx, rown, b.field(_state(fb, b, cx), 'time'), dto, s=4)  # s: no ride credit where the engine refuses the plan
     fb.label('rleg_no')
     fb.op('Mul', dst=q, a=dto, b=su)
     fb.op('Sub', dst=arrive, a=b.call('ent.Army.get_supply', 0), b=q)
@@ -792,7 +792,7 @@ def build_vsup(cx, land, trip, vcore):
     fb.label('vl')
     lg0, rid = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=lg0, src=leg)
-    _ride_leg(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), leg)
+    _ride_leg(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), leg, s=2)  # s: no ride credit where the engine refuses the plan
     fb.op('Bool', dst=rid, value=False)
     fb.op('JSGte', a=leg, b=lg0, offset='vrd')
     fb.op('Bool', dst=rid, value=True)  # a ride credited: the walk plan is only its fallback
