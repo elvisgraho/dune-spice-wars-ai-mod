@@ -609,13 +609,22 @@ def _emit_muster(c):
     # or runs and needs its cost kept: the leader's territory is then the denial we can still afford, so neutral Annexes
     # that would delay the capture are held back and the Supply Drop stays for leader / foothold targets. No reading when
     # the capture is dearer than the Authority cap (never affordable), the leader's finish is nearer than DEN_MIN_D days
-    # (no time left for the Annex and the walk), or the pick ended on the power test / a claim (more Authority does not help)
+    # (no time left for the Annex and the walk), or the pick ended on a claim (more Authority does not help; the power test holds it, below)
     ffdn = fb.reg(cx.t('f64'))
     ffdp = fb.reg(cx.t('f64'))  # 1: this pass posted the reading (logged by `footx`)
     fb.op('Mov', dst=ffdp, src=zero)
     fb.op('JNotNull', reg=ffv, offset='dn_run')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='dn_d')   # no scan this pass: the last reading stands until it lapses
-    fb.op('JNotEq', a=ffwy, b=b.const('i32', 4), offset='dn_no')
+    # the pick ended on the power test (why 5): the capture is only waiting for armies, and it needs its cost when they come. The reading
+    # held through it too (the cheapest candidate's cost `ffca`): killplan 20261217-221611 Harkonnen, Tuo-Al'mah why 5 g2765-2800 with au
+    # 292-301 vs cost 202, the reading dropped, Tuoin (1259 from the base) Annexed g2772 and charged -131 g2826, then cost-bound (au 171
+    # vs 218, why 4) until g3015. Overturns 6c0e8e9's "more Authority does not help" for why 5
+    fb.op('JEq', a=ffwy, b=b.const('i32', 4), offset='dn_w4')
+    fb.op('JNotEq', a=ffwy, b=b.const('i32', 5), offset='dn_no')
+    fb.op('JSLte', a=ffnc, b=zero, offset='dn_no')
+    fb.op('Mov', dst=ffdn, src=ffca)
+    fb.op('JAlways', offset='dn_chk')
+    fb.label('dn_w4')
     fb.op('JSLte', a=ffnc, b=zero, offset='dn_no')
     fb.op('JSLt', a=ffnk, b=ffnc, offset='dn_no')
     fb.op('Mov', dst=ffdn, src=ffcm)
