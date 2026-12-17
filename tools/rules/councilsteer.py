@@ -1,0 +1,192 @@
+"""Council Influence discipline, split from rules/council.py (the 1,300-line rule limit). Three emitters, each called once by
+council.py (docs/AI-POLICY.md "Council steering"):
+
+- `emit_watch` (estimate pass, `_objective`): the reserve of a faction with no council objective of its own while another
+  faction is publicly eligible for the Governor charter (`CN_FINISH` holds an entry only for an eligible faction): the
+  usable votes of the strongest such rival less our vote income, never above the stock. Published in CN_RESERVE only
+  (no CN_OBJ entry: the faction's ballot logic is unchanged); the `cnobj` row says `watch`.
+- `emit_outbid` (estimate pass, `_objective`): a `deny` objective answers the Governor charter's agenda slot by investing
+  in the strongest other eligible charter (`investOnCharter`, the click a human makes) when that costs less than the
+  reserve the ballot would need. Row `cnact` act `block`.
+- `emit_lost_drop` (placeVotes wrapper, `cv_trim`): vanilla's paid ballots that cannot win any more are removed. Row `cnact`
+  act `lost`."""
+from rules.common import *  # noqa: F401,F403
+from rules.ballotviews import _faction_list, _null_arg, _open_votes, _same_choice
+
+LM = 'logic.state.LandsraadManager.'
+CR = 'logic.state.CouncilResolution.'
+CN_TIE_VOTES = 9  # Landsraad_MinorHouses_MaxTieBreaker_Votes: a tie adds up to this many random minor-house votes
+
+
+def emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag):
+    """f64 register `rsv` = the Influence faction `x` keeps for a Governor vote it has no objective for yet, and String
+    register `tag` = `watch` when that is above 0 (else unchanged). Publishes / removes CN_RESERVE[x]. The side to beat is
+    the strongest other faction that is publicly eligible now (an entry in CN_FINISH, the estimate pass's own public map):
+    its usable votes (`getFactionSpendableVotes`) less our vote income, as the `deny` reserve is sized. A faction with
+    no main base casts nothing."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi, zero = b.const('i32', 0), b.const('f64', 0)
+    resm, fin = _global_map(fb, b, cx, CN_RESERVE), _global_map(fb, b, cx, CN_FINISH)
+    opp, ut, stock = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    oi = fb.reg(i32)
+    y = fb.reg(cx.t('ent.Faction'))
+    lp, dn, within, nope, fin_ = (_uid(p) for p in ('cnwl', 'cnwd', 'cnww', 'cnwn', 'cnwf'))
+    fb.op('Mov', dst=opp, src=zero)
+    fb.op('Mov', dst=oi, src=zi)
+    nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
+    b.loop_head(lp)
+    fb.op('JSGte', a=oi, b=nf, offset=dn)
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, oi), 'ent.Faction'))
+    fb.op('Incr', dst=oi)
+    fb.op('JNull', reg=y, offset=lp)
+    fb.op('JEq', a=y, b=x, offset=lp)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=lp)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', fin, fb.dyn(y)), offset=lp)  # not publicly eligible
+    fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
+    fb.op('JSLte', a=ut, b=opp, offset=lp)
+    fb.op('Mov', dst=opp, src=ut)
+    fb.op('JAlways', offset=lp)
+    fb.label(dn)
+    fb.op('Mov', dst=rsv, src=zero)
+    fb.op('JSLte', a=opp, b=zero, offset=nope)
+    fb.op('Sub', dst=rsv, a=opp, b=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', CN_RES_VOTE)))
+    fb.op('JSLte', a=rsv, b=zero, offset=nope)
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('JSLte', a=rsv, b=stock, offset=within)  # never reserve more than the stock
+    fb.op('Mov', dst=rsv, src=stock)
+    fb.label(within)
+    fb.op('JSLte', a=rsv, b=zero, offset=nope)
+    b.call('haxe.ds.ObjectMap.set', resm, fb.dyn(x), fb.dyn(rsv))
+    fb.op('Mov', dst=tag, src=fb.string('watch'))
+    fb.op('JAlways', offset=fin_)
+    fb.label(nope)
+    fb.op('Mov', dst=rsv, src=zero)
+    b.call('haxe.ds.ObjectMap.remove', resm, fb.dyn(x))
+    fb.label(fin_)
+
+
+def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv):
+    """The cheaper deny. While `obj` is `deny` and the Governor charter (id `gk`) is on course for the next agenda (score at
+    least CN_CHARTER_MIN and not below the best other eligible charter's, id `csk`; String, null when the estimate found no
+    other eligible charter; both scores are read now, so a click of another denier in the same pass counts), invest in `csk`
+    until its score is above the Governor charter's: `chooseNextCharter` takes the highest score and a tie goes to the
+    charter invested earlier, so the target is the Governor charter's score + 1. Each click costs
+    CN_INV_COST and adds `getInvestmentIncrement` (ceil of the days left to the next opening, scaled by the issuer's
+    attributes), read from the engine. Done only when the clicks to the target cost less than the ballot's own reserve
+    `rsv` (the leader's usable votes less our income: what denying at the council would take) and the stock pays them all;
+    one click per estimate pass (the engine refuses one in a council, near the opening, without Influence). Another
+    denier's click past the Governor charter's score ends it for everybody."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    done = _uid('cnbd')
+    inc, need, er, sc2, sc, cs = (fb.reg(i32) for _ in range(6))
+    fneed, finc, cost, inf0, inf1 = (fb.reg(f64) for _ in range(5))
+    fb.op('Mov', dst=er, src=zi)
+    fb.op('Mov', dst=sc2, src=zi)
+    fb.op('JNotEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('deny'))), b=zi, offset=done)
+    fb.op('JNull', reg=csk, offset=done)
+    fb.op('Mov', dst=sc, src=b.call(LM + 'getCharterPriority', lm, gk))
+    fb.op('Mov', dst=cs, src=b.call(LM + 'getCharterPriority', lm, csk))
+    fb.op('JSLt', a=sc, b=b.const('i32', CN_CHARTER_MIN), offset=done)  # below the minimum it is not chosen at all
+    fb.op('JSGt', a=cs, b=sc, offset=done)  # another charter already leads
+    fb.op('Mov', dst=inc, src=b.call(LM + 'getInvestmentIncrement', lm, x))
+    fb.op('JSLte', a=inc, b=zi, offset=done)
+    fb.op('Sub', dst=need, a=sc, b=cs)
+    fb.op('Add', dst=need, a=need, b=one)  # strictly above the Governor charter's score
+    fb.op('ToSFloat', dst=fneed, src=need)
+    fb.op('ToSFloat', dst=finc, src=inc)
+    fb.op('Add', dst=fneed, a=fneed, b=finc)
+    fb.op('Sub', dst=fneed, a=fneed, b=b.const('f64', 1))
+    fb.op('SDiv', dst=fneed, a=fneed, b=finc)  # clicks = ceil(need / inc)
+    fb.op('ToSFloat', dst=cost, src=b.to_int(fneed))
+    fb.op('Mul', dst=cost, a=cost, b=b.const('f64', CN_INV_COST))
+    fb.op('JSGte', a=cost, b=rsv, offset=done)  # the ballot is not dearer than the clicks
+    fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('JSLt', a=inf0, b=cost, offset=done)  # the stock does not pay every click to the target
+    fb.op('JTrue', cond=b.call(LM + 'isInCouncil', lm), offset=done)
+    fb.op('JFalse', cond=b.call(LM + 'canInvestOnCharter', lm, x, csk), offset=done)
+    fb.op('EnumIndex', dst=er, value=b.call(LM + 'investOnCharter', lm, x, csk))
+    fb.op('Mov', dst=inf1, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('Mov', dst=sc2, src=b.call(LM + 'getCharterPriority', lm, csk))
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(x, 'kind')), ('act', 'block'), ('r', csk), ('n', sc2), ('want', sc), ('inf', inf0),
+             ('inf2', inf1), ('obj', obj), ('cs', cs), ('tg', cost), ('res', er)])
+    fb.label(done)
+
+
+def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
+    """Each resolution of the agenda (`arr`, `np_` entries) where `fac` holds votes (vanilla's ballot: one choice) and the
+    open ballot already decides against it is zeroed, so the Influence those votes would cost stays. Decided: the votes
+    on our choice (every holder, minor houses included) plus everything the factions that have not committed may still
+    cast there (`getFactionVotesLeft`, all of it on our side) plus the tie-breaker's CN_TIE_VOTES is below the best other
+    choice. Only readable public votes enter. Jumps to `end` when done; row `cnact` act `lost` per ballot dropped."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    facs, nf = _faction_list(fb, b, st, end)
+    crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
+    r, mine_c, c = fb.reg(crt), fb.reg(ect), fb.reg(ect)
+    y = fb.reg(cx.t('ent.Faction'))
+    j, k, iy, ours, best, cv, pot, mine, pi0 = (fb.reg(i32) for _ in range(9))
+    stock = fb.reg(f64)
+    nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
+    nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
+    lp, ck, cd, diff, yl, yd = (_uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldy', 'cldz'))
+    fb.op('Mov', dst=j, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=j, b=np_, offset=end)
+    fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=r, offset=lp)
+    fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
+    fb.op('JSLte', a=mine, b=zi, offset=lp)
+    det = b.call(CR + 'getPlayerVoteDetails', r, fac)  # our ballot: its choice is the first (only) entry
+    fb.op('JNull', reg=det, offset=lp)
+    fb.op('JSLte', a=b.field(det, 'length'), b=zi, offset=lp)
+    e0 = b.call('hl.types.ArrayObj.getDyn', det, zi)
+    fb.op('JNull', reg=e0, offset=lp)
+    o0 = fb.get(e0, 'voteOption')
+    fb.op('JNull', reg=o0, offset=lp)
+    fb.op('Mov', dst=mine_c, src=b.cast(o0, 'EResolutionChoice'))
+    _open_votes(fb, b, cx, r, facs, nf, mine_c, ours)
+    # the best other choice on the open ballot
+    ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ca, offset=lp)
+    fb.op('Mov', dst=best, src=zi)
+    fb.op('Mov', dst=k, src=zi)
+    b.loop_head(ck)
+    fb.op('JSGte', a=k, b=b.field(ca, 'length'), offset=cd)
+    fb.op('Mov', dst=c, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, k), 'EResolutionChoice'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=c, offset=ck)
+    _same_choice(fb, b, cx, c, mine_c, diff)
+    fb.op('JAlways', offset=ck)  # our own choice
+    fb.label(diff)
+    _open_votes(fb, b, cx, r, facs, nf, c, cv)
+    fb.op('JSLte', a=cv, b=best, offset=ck)
+    fb.op('Mov', dst=best, src=cv)
+    fb.op('JAlways', offset=ck)
+    fb.label(cd)
+    # everything the factions that have not committed may still add to our choice
+    fb.op('Mov', dst=pot, src=zi)
+    fb.op('Mov', dst=iy, src=zi)
+    b.loop_head(yl)
+    fb.op('JSGte', a=iy, b=nf, offset=yd)
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, iy), 'ent.Faction'))
+    fb.op('Incr', dst=iy)
+    fb.op('JNull', reg=y, offset=yl)
+    fb.op('JEq', a=y, b=fac, offset=yl)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=yl)
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, y), offset=yl)
+    fb.op('Add', dst=pot, a=pot, b=b.call(LM + 'getFactionVotesLeft', lm, r, y, nl3))
+    fb.op('JAlways', offset=yl)
+    fb.label(yd)
+    fb.op('Add', dst=pot, a=pot, b=ours)
+    fb.op('Add', dst=pot, a=pot, b=b.const('i32', CN_TIE_VOTES))
+    fb.op('JSGte', a=pot, b=best, offset=lp)  # still winnable
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    b.call('logic.ai.Politics.setVotes', 0, r, mine_c, zi)
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', 'lost'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', mine),
+             ('want', best), ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one)])
+    fb.op('JAlways', offset=lp)

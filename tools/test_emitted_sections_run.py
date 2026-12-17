@@ -2580,6 +2580,77 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertTrue(0.0 <= maps[self.p.map_ids['cnres']].get(us, 0.0) <= inf)
                 self.assertEqual(len([r for r in logs if r.get('e') == 'cnobj']), 1)
 
+    def _council_estimate(self, response, scores, factions=2, gov_score=None, tgt_route='gov', rival_ai=False, votes=300,
+                          inf=100.0, increment=7):
+        """The estimate pass with a rival (Harkonnen; processed first so its public eligibility is known when ours runs) and
+        a faction of ours (Atreides) whose response is `response` (None: no response yet): (the clicks made, the maps, the
+        log rows, us, rival). `scores` maps the charters offered to their investment scores."""
+        p = self.p
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.logs = []
+        frame = p.frames['build_council_tick']
+        us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
+        rival = Obj(kind='Harkonnen', mainBase=Obj())
+        state = Obj(time=100.0, factions=Arr([rival, us]), resolutions=Obj(), landsraad=Obj(data=Obj(choosenCharter=None)))
+        invested = []
+        by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor', 'Game.get_gameType': lambda g: 'Default',
+                   'logic.state.ResolutionManager.getAvailableCharters':
+                       lambda rm: Arr([Obj(id=k) for k in scores]),
+                   'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: Obj(kind='Corrino'),
+                   'logic.state.ResolutionManager.getGovernorRemainingTime': lambda rm: 600.0,
+                   'logic.state.ResolutionManager.isEligible': lambda rm, f, row: True,
+                   'logic.state.LandsraadManager.isCharterEligible': lambda lm, row: True,
+                   'logic.state.LandsraadManager.isInCouncil': lambda lm: False,
+                   'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0,
+                   'logic.state.LandsraadManager.getCharterPriority': lambda lm, k: scores[k],
+                   'logic.state.LandsraadManager.getInvestmentIncrement': lambda lm, f: increment,
+                   'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: votes,
+                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
+                   'logic.state.LandsraadManager.canInvestOnCharter': lambda lm, f, k: True,
+                   'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
+                   'ent.Faction.getResource': lambda f, i: inf,
+                   'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        if response is not None:
+            p.maps[p.map_ids['vobj']][us] = response
+            p.maps[p.map_ids['bkrt']][us] = 'heg'
+            p.maps[p.map_ids['bkrt']][rival] = tgt_route
+            p.maps[p.map_ids['vtgt']][us] = rival
+        p.setup('build_council_tick')
+        p.regs.update({0: Obj(), 1: 1.0})
+        self.reaches(p, 0, {'end'})
+        return invested, p.maps, p.logs, us, rival
+
+    def test_council_watch_reserve_stays_within_the_stock_and_makes_no_objective(self):
+        # no response yet and a rival publicly eligible: what is kept back is the AI's choice (live); the contracts: no
+        # objective is published (the ballot logic is unchanged), the reserve is within the stock, one `cnobj` row
+        for inf in (100.0, 0.0):
+            with self.subTest(inf=inf):
+                invested, maps, logs, us, rival = self._council_estimate(None, {'DuneGovernor': 20}, inf=inf)
+                self.assertNotIn(us, maps[self.p.map_ids['cnobj']])
+                self.assertTrue(0.0 <= maps[self.p.map_ids['cnres']].get(us, 0.0) <= inf)
+                self.assertNotIn(rival, maps[self.p.map_ids['cnres']])
+                self.assertEqual(invested, [])
+                rows = [r for r in logs if r.get('e') == 'cnobj' and r['f'] == 'Atreides']
+                self.assertEqual(len(rows), 1)
+                self.assertIn(rows[0]['obj'], ('watch', 'none'))
+
+    def test_council_deny_may_outbid_the_governor_charter_but_only_on_another_charter_of_ours(self):
+        # whether out-investing is cheaper than the ballot is the AI's choice (live); the contracts: a click is ours, on the
+        # other eligible charter (never the Governor's), logged once as `block`, and the stock pays what it asked
+        for gov, other in ((60, 50), (60, 70), (40, 0), (60, 0)):
+            for inf in (100.0, 5.0):
+                with self.subTest(gov=gov, other=other, inf=inf):
+                    invested, maps, logs, us, _ = self._council_estimate(
+                        'deny', {'DuneGovernor': gov, 'Rival': other}, inf=inf)
+                    self.assertTrue(all(f is us and k == 'Rival' for f, k in invested))
+                    blocks = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'block']
+                    self.assertEqual(len(blocks), len(invested))
+                    self.assertTrue(all(r['r'] == 'Rival' for r in blocks))
+                    self.assertTrue(0.0 <= maps[self.p.map_ids['cnres']].get(us, 0.0) <= inf)
+
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
                         committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
@@ -2620,6 +2691,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 2,
                    'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: 60,
                    '$String.__add__': lambda a, b: a + b,
+                   'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
                    'ent.Faction.getResource': lambda f, i: 100.0}
         p.setup('build_council_vote')
         if third_war:  # the third faction is publicly at war with the leader (a possible partner, its choice unknown)
@@ -2755,6 +2827,20 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.logs = []
         sets, rows, _ = self._council_ballot('deny', ['DuneGovernor'], [two], pv=0, target=False)
         self._assert_ballot(sets, ['DuneGovernor'], rows)
+
+    def test_council_vote_drops_only_a_ballot_the_open_ballot_decides_against(self):
+        # an agenda resolution where the others' committed votes lead ours: a removal is a zero ballot on an agenda
+        # resolution with a `lost` row naming it; whether to drop is the AI's choice (live)
+        no, yes = (1, False), (1, True)
+        for rival_votes, committed in ((100, True), (100, False), (10, True)):
+            with self.subTest(rival_votes=rival_votes, committed=committed):
+                self.p.logs = []
+                sets, rows, _ = self._council_ballot(None, ['Other'], [[yes, no]], pv=30, left=80, committed=committed,
+                                                     side={'Atreides': [(yes, 30)], 'Harkonnen': [(no, rival_votes)]})
+                self._assert_ballot(sets, ['Other'], rows)
+                for r in rows:
+                    if r['act'] == 'lost':
+                        self.assertIn((r['r'], 0), [(k, n) for k, _, n in sets])
 
     def _vapors_run(self, own_army):
         """Toxic Vapors value / cost decision (rules/opsbrain/vapors.py `_vapors`) on a zone with one standing enemy army

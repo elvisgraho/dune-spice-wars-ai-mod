@@ -2,7 +2,8 @@
 half: the observation, the per-faction objective, the Influence reserve, one charter-investment click per pass and the
 ballot wrapper of `Politics.placeVotes` (`_objective`, `build_council_vote`; docs/AI-POLICY.md "Council steering", rows
 `cnobj` / `cnact`, maps CN_OBJ / CN_RESERVE, reader `inf_reserve`); docs/REVERSING.md "Landsraad council" has the engine
-trace behind every number here).
+trace behind every number here). The Influence discipline (reserve for a publicly eligible rival, lost ballots dropped,
+the charter outbid of a deny) is emitted by rules/councilsteer.py.
 
 Rows (docs/LOG-CONTRACT.md "Council rows"; nothing reads them):
 
@@ -44,6 +45,7 @@ from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _pick_sacrifice  # noqa: F401
 from rules.dipobs import _shell, _call_orig, _nul
+from rules.councilsteer import emit_watch, emit_outbid, emit_lost_drop
 from rules.vgate import vanilla_gate
 
 CLOSE = 'logic.state.LandsraadManager.closeVotes'
@@ -110,7 +112,7 @@ def _ne(fb, b, s, lit, skip):
     fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(lit))), b=b.const('i32', 0), offset=skip)
 
 
-def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, nf):
+def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, facs, nf):
     """Faction register `x`'s council objective, its Influence reserve and the charter investment (docs/AI-POLICY.md
     council paragraph), emitted in the estimate pass after the faction's `cnest` row. Only an AI of ours (a human buys by
     hand, a VANILLA_FACTIONS faction keeps vanilla) has one. From victory.py's response (`vobj`, `vtgt`) and the route
@@ -132,15 +134,17 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, n
     needs, never above our stock. The side: `deny` / `dilute` -> the leader the response is about (one faction); `pursue` /
     `hold` -> the SUM of the factions publicly at war with us, all the others while we are the State's public leader
     (public facts only: another faction's own objective `cnobj` is its private plan and is never read; they are not known to
-    vote one choice together, so this is the worst case of the open opposition, not a forecast of who denies). `build_council_vote` enforces it on vanilla's ballot."""
+    vote one choice together, so this is the worst case of the open opposition, not a forecast of who denies). `build_council_vote` enforces it on vanilla's ballot.
+    No objective of its own (`clear`): `emit_watch` keeps the reserve against a rival publicly eligible for the Governor (row obj `watch`, no CN_OBJ entry);
+    `deny` also calls `emit_outbid` (the cheaper deny: out-invest the Governor charter on the best other charter)."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     zero, onef = b.const('f64', 0), b.const('f64', 1)
     objm, resm, olast = (_global_map(fb, b, cx, n) for n in (CN_OBJ, CN_RESERVE, 'cnol'))
     vobj, vtgt, bkrt = (_global_map(fb, b, cx, n) for n in (bks.V_RESP, bks.V_TGT, bks.ROUTE_NAME))
-    clear, own, setd, okr, pch, noinv, perok, skipi, pubd, logit, norow, idone, tgok, afok, tagd = (
+    clear, own, setd, okr, pch, noinv, perok, skipi, pubd, logit, norow, idone, tgok, afok, tagd, off = (
         _uid(p) for p in ('cnoc', 'cnow', 'cnos', 'cnok', 'cnop', 'cnoi', 'cnoe', 'cnoj', 'cnou', 'cnoa', 'cnob', 'cnod',
-                          'cnog', 'cnof', 'cnot'))
+                          'cnog', 'cnof', 'cnot', 'cnox'))
     obj, rs, xr, tag = fb.reg(string), fb.reg(string), fb.reg(string), fb.reg(string)
     rsv, rem, per, cv, tgt, inf0, inf1 = (fb.reg(f64) for _ in range(7))
     afd = fb.reg(i32)
@@ -155,8 +159,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, n
     fb.op('Mov', dst=obj, src=fb.string('none'))
     fb.op('Mov', dst=rs, src=fb.string('none'))
     fb.op('Mov', dst=rsv, src=zero)
-    fb.op('JNull', reg=b.field(x, 'aiController'), offset=clear)
-    vanilla_gate(fb, b, x, clear)
+    fb.op('JNull', reg=b.field(x, 'aiController'), offset=off)  # a human / a VANILLA_FACTIONS faction: nothing at all
+    vanilla_gate(fb, b, x, off)
     _mstr(fb, b, vobj, x, rs, clear)
     _mstr(fb, b, bkrt, x, xr, clear)
     _ne(fb, b, rs, 'deny', own)
@@ -279,7 +283,12 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, n
     b.call('haxe.ds.ObjectMap.set', objm, fb.dyn(x), fb.dyn(obj))
     b.call('haxe.ds.ObjectMap.set', resm, fb.dyn(x), fb.dyn(rsv))
     fb.op('JAlways', offset=pubd)
+    # no objective of its own: no CN_OBJ entry, but a rival publicly eligible for the Governor keeps its reserve (`watch`)
     fb.label(clear)
+    b.call('haxe.ds.ObjectMap.remove', objm, fb.dyn(x))
+    emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag)
+    fb.op('JAlways', offset=pubd)
+    fb.label(off)
     b.call('haxe.ds.ObjectMap.remove', objm, fb.dyn(x))
     b.call('haxe.ds.ObjectMap.remove', resm, fb.dyn(x))
     fb.label(pubd)
@@ -309,6 +318,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, n
             [('f', fb.get(x, 'kind')), ('act', 'invest'), ('r', gk), ('n', sc2), ('want', b.to_int(tgt)),
              ('inf', inf0), ('inf2', inf1), ('obj', obj), ('cs', cs), ('tg', tgt), ('res', er)])
     fb.label(idone)
+    # ---- deny: keep the Governor charter off the next agenda by out-investing it, when that is cheaper than the ballot
+    emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv)
 
 
 def gov_finish(fb, b, cx, fac, dst, missing):
@@ -360,6 +371,7 @@ def build_council_tick(cx, helpers):
     row = _nul(fb, dyn)
     cs = fb.reg(i32)
     fb.op('Mov', dst=cs, src=zi)
+    csk = _nul(fb, string)  # the id of that best other charter (the first eligible one while all score 0): the deny outbid's target
     av = b.call(RM + 'getAvailableCharters', res)
     fb.op('JNull', reg=av, offset='cn_nrow')
     i, n = fb.reg(i32), fb.reg(i32)
@@ -375,8 +387,11 @@ def build_council_tick(cx, helpers):
     fb.op('JEq', a=b.call('String.__compare', gk, eid), b=zi, offset='cn_gv')
     fb.op('JFalse', cond=b.call(LM + 'isCharterEligible', lm, e), offset='cn_av')
     ps = b.call(LM + 'getCharterPriority', lm, b.cast(eid, 'String'))
+    fb.op('JNull', reg=csk, offset='cn_ck')
     fb.op('JSLte', a=ps, b=cs, offset='cn_av')
+    fb.label('cn_ck')
     fb.op('Mov', dst=cs, src=ps)
+    fb.op('Mov', dst=csk, src=b.cast(eid, 'String'))
     fb.op('JAlways', offset='cn_av')
     fb.label('cn_gv')
     fb.op('Mov', dst=row, src=e)
@@ -498,7 +513,7 @@ def build_council_tick(cx, helpers):
              ('us', ust), ('rv', rsvq)])
     fb.label('cn_nl')
     b.call('haxe.ds.ObjectMap.set', cnll, fb.dyn(x), fb.dyn(lim))
-    _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, nf)
+    _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, facs, nf)
     fb.op('JAlways', offset='cn_l')
     fb.label('end')
     fb.end_try(guard)
@@ -925,8 +940,8 @@ def build_council_vote(cx, helpers, new_ids):
     # leader can still reach (its choice's votes on the open ballot now + what it may still cast) + 1 less what the
     # others already put on our choice (`votes` is readable live, minor houses included). The deniers' ballots come one
     # after the other (placeVotes + commit in one call per faction), so the next sees the ones before it.
-    isd, dside, lside, ldr, van, ndn = (fb.reg(i32) for _ in range(6))
-    for reg in (isd, dside, lside, ldr, van, ndn):
+    isd, dside, lside, ldr, van, ndn, fre = (fb.reg(i32) for _ in range(7))
+    for reg in (isd, dside, lside, ldr, van, ndn, fre):  # fre: 1 when a deny ballot that cannot be covered casts only the free votes
         fb.op('Mov', dst=reg, src=zi)
     sk = fb.string('')  # the factions whose observed votes sit on our choice, the row's `sk`
     sep = fb.string(',')
@@ -1088,8 +1103,26 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('SDiv', dst=nq, a=nq, b=step)
     fb.op('Mul', dst=w2, a=b.to_int(nq), b=b.const('i32', CN_VOTE_STEP))
     fb.op('JSLte', a=w2, b=want, offset='cvs_cov')  # (equal: the ask is every vote there is, also coverable for a Diplomatic Congresses ballot)
-    fb.op('JEq', a=cng, b=zi, offset='cvs_end')  # the margin is not coverable: every vote there is (deny) ...
-    fb.op('Mov', dst=want, src=zi)  # ... but a lost Diplomatic Congresses ballot keeps the Influence (the war chest)
+    fb.op('JEq', a=cng, b=zi, offset='cvs_fre')
+    fb.op('Mov', dst=want, src=zi)  # a lost Diplomatic Congresses ballot keeps the Influence (the war chest)
+    fb.op('JAlways', offset='cvs_end')
+    # deny, margin not coverable by our votes plus the ones already on our choice: only the votes that cost no Influence (the
+    # vote income, `getFactionPlacedInfluence` charges the cast votes beyond it) go on our choice, so the next denier sees
+    # them and pays only what is still uncovered when it votes (docs/AI-POLICY.md; pivot4 council 8: the first voter paid
+    # 190 of 190 Influence for a margin its own votes could not cover, the later ones' income votes alone would have)
+    fb.label('cvs_fre')
+    fq = fb.reg(f64)
+    fw = fb.reg(i32)
+    fb.op('Mov', dst=fw, src=zi)
+    fb.op('Mov', dst=fq, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CN_RES_VOTE)))
+    fb.op('JSLte', a=fq, b=b.const('f64', 0), offset='cvs_frz')
+    fb.op('SDiv', dst=fq, a=fq, b=step)
+    fb.op('Mul', dst=fw, a=b.to_int(fq), b=b.const('i32', CN_VOTE_STEP))
+    fb.op('JSLte', a=fw, b=want, offset='cvs_frz')
+    fb.op('Mov', dst=fw, src=want)  # never above every vote the engine still takes
+    fb.label('cvs_frz')
+    fb.op('Mov', dst=want, src=fw)
+    fb.op('Mov', dst=fre, src=one)
     fb.op('JAlways', offset='cvs_end')
     fb.label('cvs_cov')
     # it also covers the votes the factions that have not committed (and are not publicly at war with the leader) may
@@ -1131,6 +1164,10 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSGt', a=want, b=zi, offset=flk)
     fb.op('Mov', dst=fls, src=fb.string('keep'))
     fb.label(flk)
+    flf = _uid('cvff')
+    fb.op('JEq', a=fre, b=zi, offset=flf)
+    fb.op('Mov', dst=fls, src=fb.string('free'))
+    fb.label(flf)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),
              ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('pl', pl), ('inf', inf0),
@@ -1164,6 +1201,9 @@ def build_council_vote(cx, helpers, new_ids):
     # vanilla's are dropped, in agenda order, until the paid part fits: the engine's `setVotes` replaces a ballot and the
     # choice voted is not readable, so a ballot cannot be scaled down.
     fb.label('cv_trim')
+    # vanilla's paid ballots that the open ballot already decides against are removed first (`cnact` act `lost`)
+    emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_tl')
+    fb.label('cv_tl')
     zf = b.const('f64', 0)
     rv = fb.reg(f64)
     inf_reserve(fb, b, cx, fac, rv)
