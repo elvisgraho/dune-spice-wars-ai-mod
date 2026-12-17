@@ -93,8 +93,8 @@ def _emit_muster(c):
     """Muster / regroup / attrition: partner foothold backing, our own foothold / stepping-stone capture (as one
     pack), the staging walk. A scenario `campaignTarget` {faction: village} pins that faction's capture to the village
     (see the foothold capture below); without it nothing here is emitted."""
-    (_ours_claimed, _route_move, add, at, att, b, bcmc, be, ctrl, cx, fac, fb, ffcap, ffneed, ffsp, free, helpers,
-     j, ld, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
+    (_ours_claimed, _route_move, add, at, att, b, bcmc, be, cfh, ctrl, cx, fac, fb, ffcap, ffneed, ffsp, free, helpers,
+     j, ld, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
         'mlen my n ok orders ph pw relo relq spo spq st stg t zero')
     fb.label('mu_start')  # (also a go member with no campaign armies: it musters / takes its foothold or step)
     # muster / regroup: free armies to our staging structure (found above)
@@ -783,6 +783,16 @@ def _emit_muster(c):
     fb.op('Mov', dst=nsp, src=b.const('i32', 0))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
+    # a Cease Fire on the base's zone holds the go (cfhold.py): a protected marcher of this go (`cfm`) is pulled off enemy ground by
+    # this pass. Its record is the go's, so its claim renews at the assault's priority (below) and the gates that would leave it
+    # standing there (refill, kit release, spare, a stale stamp) do not apply: the walk to staging is the refill
+    cfm = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=cfm, value=False)
+    fb.op('JFalse', cond=cfh, offset='mcf_d')
+    bks.march_member(fb, b, cx, x, 'mcf_y', 'mcf_d', be=be, fac=fac)
+    fb.label('mcf_y')
+    fb.op('Bool', dst=cfm, value=True)
+    fb.label('mcf_d')
     # A fight at our capture suspends commands, not ownership. Only renew an existing
     # campaign member with a live P_RALLY claim. Never recruit by proximity alone.
     fighting = b.call('ent.Entity.isFighting', x)
@@ -797,6 +807,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffv, offset='muw_g')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='muw_ok')
     fb.label('muw_g')
+    fb.op('JTrue', cond=cfm, offset='muw_ok')  # held marcher: no refill gate, it walks to staging
     _arrive_gate(fb, b, cx, helpers, x, mgt, 'mu', 'muw_ok', route=True)
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset='mu_ok')
@@ -828,12 +839,14 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(fac, 'kind')), ('a', x), ('why', 'refill')])
     fb.op('JAlways', offset='mu')
     fb.label('mu_nrs')
+    fb.op('JTrue', cond=cfm, offset='mu_ok')  # held marcher: ours whatever its stamp says
     _ours_claimed(x, 'mu_ok', 'mu')
     fb.label('mu_ok')
     fb.op('JFalse', cond=att, offset='mu_att')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_ATT_R), offset='mu')  # far: vanilla's
     fb.op('JSGte', a=ffsp, b=ffcap, offset='mu')  # enough sent: the rest stays vanilla's
     fb.label('mu_att')
+    fb.op('JTrue', cond=cfm, offset='mu_nsp')  # held marcher: no kit-wait release, no spare (it would stay on enemy ground)
     fb.op('JFalse', cond=relo, offset='mu_nrel')
     fb.op('JNotNull', reg=ffv, offset='mu_nrel')
     fb.op('JNotNull', reg=fsv, offset='mu_nrel')
@@ -856,7 +869,12 @@ def _emit_muster(c):
     fb.label('mu_nsp')
     # every free army belongs to the muster (P_RALLY, refreshed each pass: vanilla's siege picks leave it), on its way
     # or already there
+    fb.op('JFalse', cond=cfm, offset='mcf_n')
+    _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', march=(fac, be))  # a held marcher renews at P_RAZE (its claim, not a rally's); a refusal ends its membership
+    fb.op('JAlways', offset='mcf_c')
+    fb.label('mcf_n')
     _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', capture=ffv)
+    fb.label('mcf_c')
     muhq = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=muhq, fun=pw, arg0=x)
     fb.op('Add', dst=rhd, a=rhd, b=muhq)

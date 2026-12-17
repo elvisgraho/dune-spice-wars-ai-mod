@@ -1966,7 +1966,7 @@ class EmittedSectionsRun(unittest.TestCase):
         base['zone'] = Obj(traits=Obj({'TCeaseFire': 1, 'applications': Obj(array=Arr([Obj(id='TCeaseFire', style=(2, 90.0))]))}))
         for left, walk in ((80.0, 20.0), (10.0, 20.0)):
             with self.subTest(left=left):
-                p = self.p.setup('_emit_cfhold', fac=fac, be=base, t=100.0)
+                p = self.p.setup('_emit_cfhold', fac=fac, be=base, stg=Obj(), t=100.0)
                 p.handlers.update({fid: (lambda tm, app, end=100.0 + left: end) for fid, n in p.names.items()
                                    if n == 'logic.TraitsManager.getAppEndTime'})
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
@@ -1984,10 +1984,47 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(p.maps[ids['bcsat']][base], 100.0)
                 self.assertEqual(p.maps[ids['bcsdt']][base], 100.0)
                 self.assertEqual(bool(p.regs[p.frame['cfh']]), left > walk)  # holds only while the block outlasts the walk
-        p = self.p.setup('_emit_cfhold', fac=fac, be=Obj(zone=Obj(traits=Obj({'applications': Obj(array=Arr())}))), t=100.0)
+        p = self.p.setup('_emit_cfhold', fac=fac, be=Obj(zone=Obj(traits=Obj({'applications': Obj(array=Arr())}))), stg=Obj(), t=100.0)
         p.maps[p.map_ids['bcp']][p.regs[p.frame['be']]] = 2
         self.reaches(p, 'cf_s', {'cf_d'})
         self.assertFalse(p.regs[p.frame['cfh']])  # no Cease Fire: the go runs as before
+
+    def test_cfhold_without_a_staging_structure_does_not_hold(self):
+        """Nowhere to pull back to: the clocks stand still but the go runs."""
+        fac, base = Obj(kind='Smugglers'), Obj()
+        base['zone'] = Obj(traits=Obj({'TCeaseFire': 1, 'applications': Obj(array=Arr([Obj(id='TCeaseFire', style=(2, 90.0))]))}))
+        p = self.p.setup('_emit_cfhold', fac=fac, be=base, stg=None, t=100.0)
+        p.handlers.update({fid: (lambda tm, app: 180.0) for fid, n in p.names.items() if n == 'logic.TraitsManager.getAppEndTime'})
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.maps[p.map_ids['bcp']][base] = 2
+        p.maps[p.map_ids['bcget']][fac] = 20.0
+        self.reaches(p, 'cf_s', {'cf_d'})
+        self.assertFalse(p.regs[p.frame['cfh']])
+        self.assertEqual(p.maps[p.map_ids['bcgdu']][base], 180.0)
+
+    def test_cfhold_member_is_pulled_to_staging_and_stays_a_member(self):
+        """Under a hold the muster renews a protected marcher at the assault's priority (a rally-priority ask is held off it) and
+        sends it on to staging; its march record is untouched, so the resume finds it a member of the same go."""
+        from rules.bkstate import GO, MARCH_BASE, MARCH_GO, MARCH_OUT, PHASE
+        from rules.thresholds import P_RAZE
+        fac, leader = Obj(kind='F'), Obj(kind='L')
+        be = Obj(posx=0, posy=0, owner=leader, mainBase=True)
+        stg = Obj(posx=900, posy=0)
+        a = Obj(isMilitia=False, owner=fac, life=1.0, posx=100, posy=0, isFighting=False, free=False)
+        asked = []
+        p = self.p.setup('_emit_muster', my=[a], mlen=1, fac=fac, be=be, stg=stg, ffv=None, cfh=True, bcmc={a: 99.0}, t=100.0,
+                         orders=[], att=False, zero=0.0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0)
+        p.handlers[p.frame['helpers']['claim']] = lambda army, rank: (asked.append(rank), True)[1]
+        p.maps[p.map_ids[MARCH_GO]][a] = 50.0
+        p.maps[p.map_ids[MARCH_BASE]][a] = be
+        p.maps[p.map_ids[GO]][be] = 50.0
+        p.maps[p.map_ids[PHASE]][be] = 2
+        p.maps[p.map_ids['tkp']][a] = P_RAZE
+        p.maps[p.map_ids['tkt']][a] = 99.0
+        self.reaches(p, p.fb.labels['mu'] - 1, {'mu_st', 'mud'})
+        self.assertEqual(asked, [P_RAZE])  # renewed as the go's own, not refused as a rally ask
+        self.assertEqual(p.maps[p.map_ids[MARCH_GO]].get(a), 50.0)
+        self.assertNotIn(a, p.maps[p.map_ids[MARCH_OUT]])
 
     def test_cfire_cancel_wrapper_runs(self):
         p = self.p

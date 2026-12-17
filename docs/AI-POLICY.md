@@ -755,8 +755,16 @@ The campaign uses direct commands and a shared strike against the main base.
   again. Smugglers with Communication Jamming held jam the base's zone once the go is live (`opcast` op MCommunicationJamming why `cfbase`):
   the jam removes the trait, the next pass finds none and the go runs; the defender cannot recast for the jam's block. Row `cfhold` (f, tgt,
   left, walk, choice hold / resume, st = strike committed), once per member per 20 s. Nothing here ends or weakens the campaign.
-  Unverified live: that armies on a direct ArmySiege give way to the muster's Patrol walk, that claims at the ring (P_RAZE, CLAIM_TTL) lapse
-  quickly enough for the pull-back, and that the jam is accepted on a main-base zone.
+  The pull-back: a marcher holds P_RAZE (`_claimed`: no ask under P_RAZE takes it, whatever its claim stamp), so the muster's own P_RALLY
+  claim was refused and the army would have stood on enemy ground for the whole block. Under the hold the muster (`muster.py`, `cfm`) renews
+  a protected marcher of this go at P_RAZE (`_claim_member march=`: the assault's priority, a tie to free; a refusal ends the membership as at
+  the ring) and walks it to staging by the Patrol (a new doAction replaces the idle ArmySiege, REVERSING "ArmySiege ends"); the refill gate,
+  kit release, spare and stamp tests, which would leave it standing, do not apply to it (the walk to our staging is the refill). Its march
+  record (`bcmg` / `bcmb`) is never touched (the go's time does not change under the hold), so at the resume it is still a member of the same
+  go: the ring march only renews it, and `_march_admit`'s route gate applies only to an army that lost its membership. Nothing else sends it
+  back: the direct raze / waves / strike commit sit in the go's part, which a held pass does not run (the muster ends the pass). No staging
+  structure: no hold, the go runs. Unverified live: the walk's length against `left` (the walk `bcget` is frozen at the departure) and that
+  the jam is accepted on a main-base zone.
 - `bkcamp/numbers.py` combines fresh readings for the same base. Before the go, mustered power M
   leaves out armies the dispatch would refill first (below `BC_DEP_LIFE` / `BC_DEP_SUP`), the same refill test the
   ring march uses,
