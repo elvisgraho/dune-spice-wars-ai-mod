@@ -18,7 +18,7 @@ def main(argv=None):
     if str(TOOLS) not in sys.path:  # run as a script, sys.path[0] is tools/steer: its modules would shadow others
         sys.path.insert(0, str(TOOLS))
     sys.path[:] = [p for p in sys.path if Path(p or '.').resolve() != Path(__file__).resolve().parent]
-    from steer import providers, sidecar
+    from steer import menus, providers, sidecar
     from steer.model import Limits
 
     p = argparse.ArgumentParser(prog='steer', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -45,6 +45,7 @@ def main(argv=None):
     p.add_argument('--heartbeat', type=float, help='override Limits.heartbeat (game s between idle calls)')
     p.add_argument('--no-rules', action='store_true', help='no adviser rule menu: every rule edit is refused')
     p.add_argument('--no-requests', action='store_true', help='no request menu: every request edit is refused')
+    p.add_argument('--no-ballot-menu', action='store_true', help='no `allocateBallot` entries in the request menu')
     p.add_argument('--probe-menu', action='store_true',
                    help="scripted provider only: offer the `probe` request, the live check of the v3 request path")
     a = p.parse_args(argv)
@@ -68,6 +69,8 @@ def main(argv=None):
     publish = sidecar.live_publish() if a.live and prov.makes_calls else None
     feed = sidecar.live_feed() if a.live and prov.makes_calls else None
     menu = [sidecar.ProbeMenu()] if a.probe_menu else []
+    if not a.no_requests and not a.no_ballot_menu:
+        menu.append(menus.BallotMenu(a.faction))  # `allocateBallot` entries, offered only while the build advertises the kind (gcap)
     sc = sidecar.Sidecar(a.faction, prov, lim, publish, ledger, a.digest_log, a.sim_latency, feed=feed, menu_sources=menu)
     if a.live:
         try:

@@ -954,6 +954,7 @@ CN_RES_VOTE = 12      # resource sheet row CouncilVote: LandsraadManager.getFact
 CN_T = 30             # s: estimate pass pace (one pass for all factions, whichever controller ticks)
 CN_BEAT = 300         # s: a faction's `cnest` row at least this often while nothing changed (10 game days)
 CN_DAY_S = 30         # s per game day
+CN_SOON_S = 270        # s before a council opens at which each faction's `cnest` row says `soon` (once per council): the adviser's ballot menu (steer/menus.py) and its `council_soon` wake
 CN_GOV_DAYS = 30      # Game_Victory_GovernorDuration, default game (read from the engine for a sitting governor)
 CN_GOV_DAYS_KANLY = 25  # ... Kanly (Game.get_gameType "Kanly")
 CN_CHARTER_MIN = 50   # Landsraad_MinimumCharterInvestment: a charter needs this score to be the next council's charter

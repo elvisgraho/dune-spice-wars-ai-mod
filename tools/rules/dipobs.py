@@ -60,7 +60,7 @@ each side (a bilateral treaty is on both sides: TradeManager.addTreaty pushes it
 HDiplomacy.isTreatyOneWay, so one pact counts twice in `peace` nt). `st0` / `st1`: the acting faction's diplomatic
 status with the other (Faction.getSelfDiplomaticStatus String: War, ...) before / after the call. `gr` / `gt`: the
 acting faction's capture goal (map `goalfx`: revision, target id), null
-when it has none (the base-kill level is not logged: private plan state). `cost` (dsend): Std.string(getProposeCost): the Influence a ForcePeace costs, [] for Normal. `age`:
+when it has none (the base-kill level is not logged: private plan state). `cost` (dsend): Std.string(getProposeCost): the Influence a ForcePeace costs, [] for Normal; `tc` (dsend): Std.string of `HDiplomacy.getTreatyCosts("ImproveRelations", sender, receiver)`, the pact's own cost the engine adds on top of `cost` when the offer carries a pact (read for every send). `age`:
 game s the request waited. Not logged: a settlement row of the resources that moved (settlement is escrow, so
 the terms of a `dans` confirm with r 1 are the transfer: docs/REVERSING.md "Settlement is instant and escrowed"), the
 cause of a treaty that no trade made (a `dtrt` with no `dans` confirm after it at that game second: council
@@ -432,7 +432,7 @@ def build_dip_send(cx, helpers, new_ids):
     sf, rf = _nul(fb, cx.t('ent.Faction')), _nul(fb, cx.t('ent.Faction'))
     st0, st1 = _nul(fb, cx.t('String')), _nul(fb, cx.t('String'))
     hold = _holders(fb, cx)
-    cost = _nul(fb, cx.t('dyn'))
+    cost, tcost = _nul(fb, cx.t('dyn')), _nul(fb, cx.t('dyn'))
     res = fb.reg(ret_t)
     g = fb.try_()
     fb.op('Mov', dst=sf, src=_faction(fb, b, fb.get(1, 'sendRes', 'object')))
@@ -442,6 +442,11 @@ def build_dip_send(cx, helpers, new_ids):
     _context(fb, b, cx, hold, sf)
     fb.op('JNull', reg=2, offset='ds_nc')
     fb.op('Mov', dst=cost, src=_text(fb, helpers, b.call('logic.TradeManager.getProposeCost', 0, 1, 2)))
+    # the pact's own treaty cost, charged on top of the force cost when the offer carries a Non-aggression Pact (the engine
+    # adds it to the total, rules/pairs.py `_pact_quote`): the Influence a review needs to read the whole price
+    fb.op('JNull', reg=sf, offset='ds_nc')
+    fb.op('JNull', reg=rf, offset='ds_nc')
+    fb.op('Mov', dst=tcost, src=_text(fb, helpers, b.call('$HDiplomacy.getTreatyCosts', fb.string('ImproveRelations'), sf, rf)))
     fb.label('ds_nc')
     fb.end_try(g)
     ck = {k: _nul(fb, cx.t('dyn')) for k in CHK_KEYS}  # `dchk` facts, read before the original (module doc)
@@ -464,7 +469,7 @@ def build_dip_send(cx, helpers, new_ids):
     ri = _result(fb, cx, res)
     _log_ev(fb, b, cx, helpers, 'dsend', [('f', fb.get(sf, 'kind')), ('to', fb.get(rf, 'kind')), ('r', ri),
                                           ('stl', 2), ('ot', fb.get(1, 'time')),
-                                          *((k, hold[k]) for k in TERMS), ('cost', cost), ('st0', st0), ('st1', st1),
+                                          *((k, hold[k]) for k in TERMS), ('cost', cost), ('tc', tcost), ('st0', st0), ('st1', st1),
                                           ('gr', hold['gr']), ('gt', hold['gt'])])
     _log_lead(fb, b, cx, helpers, 'send', sf, rf, lead, fb.get(1, 'time'))
     fb.op('JFalse', cond=ht, offset='ds_nochk')  # a send that carries a treaty: why a local refusal could happen

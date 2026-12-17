@@ -1753,6 +1753,8 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0,
                    'logic.state.LandsraadManager.getCharterPriority': lambda lm, k: 20,
                    'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
+                   'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: 60,
+                   'ent.Faction.getResource': lambda f, i: 100.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase']}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
@@ -1879,6 +1881,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.isInCouncil': lambda lm: False,
                    'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0,
                    'logic.state.LandsraadManager.getCharterPriority': lambda lm, k: scores[k],
+                   'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: 60,
                    'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
                    'logic.state.LandsraadManager.canInvestOnCharter': lambda lm, f, k: True,
                    'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
@@ -1912,7 +1915,7 @@ class EmittedSectionsRun(unittest.TestCase):
         (`getFactionVotesLeft`), `committed` whether it already did."""
         p = self.p
         frame = p.frames['build_council_vote']
-        us, rival = Obj(kind='Atreides'), Obj(kind='Harkonnen')
+        us, rival = Obj(kind='Atreides', isAI=True, aiController=Obj()), Obj(kind='Harkonnen')
         self._ballot_rival, self._ballot_third = rival, Obj(kind='Fremen')
         props = [Obj(kind=k, possibleChoices=Obj(array=Arr(c(us) if callable(c) else c)), pv=pv if k == 'Other' else cg_pv if k == 'DiplomaticCongresses' else 0,
                      votes=Obj(map=Obj()))
@@ -1921,7 +1924,8 @@ class EmittedSectionsRun(unittest.TestCase):
                     landsraad=Obj(data=Obj(resolutionProposals=Obj(array=Arr(props)))))
         if side is not None:
             state['factions'] = Arr([us, rival, self._ballot_third])
-        sets = []
+        sets, restored = [], []
+        self._ballot_restored = restored
 
         def set_votes(pol, r, c, n):
             sets.append((r['kind'], c, n))
@@ -1938,6 +1942,10 @@ class EmittedSectionsRun(unittest.TestCase):
                    'haxe.ds.BalancedTree.get': lambda m, k: Arr([Obj(voteOption=c, voteCount=n) for c, n in minors or []]),
                    'logic.state.LandsraadManager.getFactionPlacedInfluence': lambda lm, f, c: 40,
                    'logic.ai.Politics.setVotes': set_votes,
+                   'logic.state.CouncilResolution.setVotes': lambda r, key, det: restored.append(r['kind']),
+                   '$Type.typeof': lambda v: 1 if isinstance(v, int) and not isinstance(v, bool) else 6,
+                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 2,
+                   'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: 60,
                    '$String.__add__': lambda a, b: a + b,
                    'ent.Faction.getResource': lambda f, i: 100.0}
         p.setup('build_council_vote')
@@ -1946,6 +1954,8 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
         p.maps[p.map_ids['cnobj']][us] = obj
+        if getattr(self, '_request_record', None) is not None:
+            p.maps[p.map_ids['goalrq']][us] = self._request_record
         if third_obj:  # another faction with a council objective (a denier to come when `third_obj` is deny)
             p.maps[p.map_ids['cnobj']][self._ballot_third] = third_obj
         p.maps[p.map_ids['vtgt']][us] = rival if target else None
@@ -1993,6 +2003,11 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.logs = []
         sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1)
         self.assertEqual([(r['act'], r['ch']) for r in rows], [('vote', 'Fremen')])
+        # the assessment row: one per agenda resolution, before the ballot, from public facts (which side leads is live)
+        asm = [r for r in self.p.logs if r.get('e') == 'cnasm']
+        self.assertEqual([(r['f'], r['r'], r['n']) for r in asm], [('Atreides', 'DiplomaticCongresses', 3)])
+        for key in ('nc', 'ld', 'lv', 'sv', 'my', 'xus', 'xl', 'xw', 'wl', 'inf', 'rv', 'pi', 'us'):
+            self.assertIn(key, asm[0])
         self.p.logs = []
         sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1,
                                              third_war=True, cg_pv=40)
@@ -2002,6 +2017,37 @@ class EmittedSectionsRun(unittest.TestCase):
         sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1,
                                              third_war=True)
         self.assertEqual((sets, rows), ([], []))
+
+    def _ballot_request(self, **act):
+        """The `goalrq` record of an admitted `allocateBallot` request for the faction of `_council_ballot` (set by the
+        `request` hook below), run through the placeVotes wrapper: (the setVotes calls, the greq stages, the cnact rows)."""
+        self.p.logs = []
+        action = Obj(kind='allocateBallot', council=3, resolution='DiplomaticCongresses', choice='Fremen', votes=40,
+                     maxInfluence=100)
+        action.update(act)
+        self._request_record = Obj(rid=1, rv=1, ph='admitted', rk=1, busy=1, rx=400.0, act=action)
+        sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [lambda f: [(0, self._ballot_rival), (0, self._ballot_third), (0, f)]],
+                                             pv=0, side={}, left=80, level=1)
+        greq = [(r['st'], r['why']) for r in self.p.logs if r.get('e') == 'greq']
+        return sets, greq, rows
+
+    def test_an_allocate_ballot_request_places_exactly_the_requested_ballot_once(self):
+        sets, greq, rows = self._ballot_request()
+        self.assertEqual([(k, n) for k, _, n in sets], [('DiplomaticCongresses', 40)])  # the final count, one replacement
+        self.assertEqual([s for s, _ in greq], ['attempt', 'sent', 'settled'])
+        self.assertEqual([(r['act'], r['want']) for r in rows], [('request', 40)])  # the ordinary vote logic did not run
+        self.assertEqual(self._request_record['ph'], 'settled')  # taken once: the record is over, no second run
+
+    def test_an_allocate_ballot_request_that_does_not_fit_is_blocked_and_local_play_goes_on(self):
+        for why, act in (('council', {'council': 9}), ('resolution', {'resolution': 'Nope'}), ('choice', {'choice': 'Nobody'}),
+                         ('votes', {'votes': -10}), ('cap', {'maxInfluence': -1}), ('room', {'votes': 500})):
+            with self.subTest(why=why):
+                sets, greq, rows = self._ballot_request(**act)
+                self.assertEqual(greq, [('attempt', 'ok'), ('blocked', why)])
+                self.assertEqual([r['act'] for r in rows], ['vote'])  # the faction's own ballot is made as without a request
+        sets, greq, rows = self._ballot_request(maxInfluence=10)  # the placed Influence (40) is over the cap: restored
+        self.assertEqual(greq, [('attempt', 'ok'), ('sent', 'ok'), ('blocked', 'cost')])
+        self.assertEqual(self._ballot_restored, ['DiplomaticCongresses'])
 
     def test_council_ballot_never_reads_another_factions_objective(self):
         # information source, not a choice: the ballot of one faction is the same whatever another faction's private council

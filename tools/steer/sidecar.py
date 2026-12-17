@@ -93,6 +93,9 @@ class Sidecar:
         self.builder = DigestBuilder(self.f, self.lim, self.world, self.book)
         self.req_entry = {}  # request id -> (LedgerEntry, game s of the write), closed when the game reports it over
         self.offered = set()  # menu ids the digest showed at the last row: a new one is an `opportunity`
+        for src in self.menu_sources:  # a new match restarts the game clock: row-built entries belong to the old one
+            if hasattr(src, 'reset'):
+                src.reset()
         self.detector = EventDetector(self.f, self.lim, self._goal_target)
         self.queue = EventQueue(self.lim)
         rejects = getattr(getattr(self, 'guards', None), 'rejects', {})
@@ -219,6 +222,9 @@ class Sidecar:
         for ev in request_events(notices, now):
             self.stats.events[ev.kind] += 1
             self.queue.push(ev)
+        for src in self.menu_sources:  # sources built from game rows read them here (steer/menus.py)
+            if hasattr(src, 'observe'):
+                src.observe(row)
         if self.menu_sources:
             book.set_menu([m for src in self.menu_sources for m in src.items(now)])
         offered = {m['id']: m for m in book.menu_view(now)}  # what the digest would show now, for whatever reason it changed

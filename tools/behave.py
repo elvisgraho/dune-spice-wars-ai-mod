@@ -381,6 +381,7 @@ def _install(cx, helpers, new_ids):
     new_ids.add(choam)
     council = build_council_tick(cx, helpers)  # rules/council.py: Governor finish estimate (maps cnfin / cnlim) + `cnest` row
     new_ids.add(council)
+    helpers['request_executors'] = (*helpers.get('request_executors', ()), 'allocateBallot')  # rules/ballotreq.py runs it in the placeVotes wrapper (before build_goals reads the kinds)
     bkill = build_bkill_tick(cx, helpers)  # rules/bkill.py: victory observation (routes, ETAs, leader)
     victory = build_victory_tick(cx, helpers)  # rules/victory.py: the one victory decision, level = its projection
     bkprop = build_bkill_propose(cx, helpers)  # rules/bkill.py: proposals: war on the leader, coalition truce offers

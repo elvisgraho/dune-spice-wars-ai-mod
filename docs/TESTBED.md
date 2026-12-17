@@ -383,9 +383,10 @@ the adviser bans (`rules` slot) stay versioned state; a request lives in its own
 - The same id again with the same action gets `duplicate` and the recorded phase as `why`, and nothing runs; another action
   under the id is `rejected changed`. The publisher numbers ids, so a retry cannot happen by accident.
 - `gcap` (rq, v), logged with `gsess`: bit i of `rq` = `REQUEST_KINDS[i]` has an owner in this build. `probe` (bit 2) is
-  the hook's own: it is taken and settled with no game effect, to check the whole path live. `proposeTrade` and
-  `allocateBallot` are rejected `unsupported` until their owner lists the kind in `helpers['request_executors']` before
-  `build_goals` runs and calls `request_take` / `request_report` (rules/goals.py).
+  the hook's own: it is taken and settled with no game effect, to check the whole path live. `allocateBallot` (bit 1) is
+  executed by `rules/ballotreq.py` inside the `placeVotes` wrapper; `proposeTrade` is rejected `unsupported` until its owner
+  lists the kind in `helpers['request_executors']` before `build_goals` runs and calls `request_take` / `request_report`
+  (rules/goals.py).
 - `greq` (f, rid, rev, st, why, owner, eng, link, cost, nx, late), one per stage: `attempt` (recorded before the engine
   call; a request is taken once, so a crash can only leave it `unknown`, never run twice), `sent`, `settled`, `refused`,
   `failed`, `blocked` (why `control`: the faction stopped being mod-controlled AI), `expired` (lapsed before an owner took
@@ -398,6 +399,21 @@ the adviser bans (`rules` slot) stay versioned state; a request lives in its own
 - Live check: `mod.cmd goal request FACTION --match TOKEN --observed G --expires G` (kind `probe`), then
   `mod.cmd log --raw --event greq`: `attempt` then `settled`. Through the sidecar: `mod.cmd steer --faction Atreides
   --provider scripted --probe-menu --plan plan.json --live` with a step `{"at": 0, "request": {"kind": "probe"}}`.
+- `allocateBallot` (`rules/ballotreq.py`, rows `greq` + `cnact` act `request`): action `{"kind": "allocateBallot", "council": N,
+  "resolution": KIND, "choice": FACTION or yes / no, "votes": V, "maxInfluence": M}` (exact shape: `goalspec.check_action`).
+  `council` = the `n` of `cnf` / `cnasm` / `cnest` + 1 (the council that closes next). The executor runs once, when the
+  faction's own Votes phase starts, so the request must be ADMITTED before the council opens (the council clock pauses the
+  game clock). The game logs `cnest` why `soon` once per council 270 s before it opens (`CN_SOON_S`) and the sidecar's
+  `BallotMenu` (`steer/menus.py`, on by default, `--no-ballot-menu` removes it) offers one entry per eligible candidate from
+  then until 60 s before the opening. `greq`: `attempt`, `sent`, `settled` (cost = the Influence the whole ballot pays,
+  link = the council) or `blocked` why `council` / `resolution` / `choice` / `votes` / `cap` / `room` / `cost` (the live
+  ballot is restored) or `failed` why `engine`; a blocked request leaves the faction's own ballot to its objective. Live
+  check: scenario `pivot4` (`ai-mod/docs/TESTBED.md` scenarios), after the first `cnest` why `soon` of the match:
+  `mod.cmd goal request FACTION --kind allocateBallot --match TOKEN --observed G --expires G+300 --action '{"council": N,
+  "resolution": "DuneGovernor", "choice": "Fremen", "votes": 40, "maxInfluence": 40}'`, then `greq` `attempt` `sent` `settled`
+  and the `cnv` row of that council: `v` 40 for FACTION. Unverified live: whether the file poll runs while the council
+  pauses the game clock (an admission inside a council is only seen after it) and what the engine charges per vote
+  beyond the free ones (`cnact` `inf2` of the request row).
 
 The game reads the file when its size or whole-second mtime changed; `goalfeed` makes every write's mtime a second
 later than the last. Latency is up to `GOAL_POLL_T` game seconds after the write (1.3 real s at the 3.78 game s per

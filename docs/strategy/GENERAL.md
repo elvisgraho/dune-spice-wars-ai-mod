@@ -90,7 +90,7 @@ Mechanics every faction plays by; the faction files list only deviations.
 | Imperial Mandate | Corrino, 5k | 500 Solari | 2 Sardaukar lent for 2 months; Corrino +50 Solari per kill by the receiver |
 | Harmless Gadget | Vernius | 100 Solari | receiver loses 10 standing, gets an Analytical Machine agent (Vernius +1 info level on it) |
 | Tributary (`MilitaryPressure`) | – | 100 Influence, 30-day cooldown, not to Corrino | cancels a NAP; relationship -50 (other effects unread) |
-| Guarantee of Safety (`AssassinationTreaty`) | any status | force cost 500 Influence | cancels an assassination |
+| Guarantee of Safety (`AssassinationTreaty`) | any status | force cost 500 Influence | one-way: the faction that lists it on its own side GIVES (its running assassination of the other side ends, once, at the start); the other side is protected (REVERSING) |
 
 AI relevance: every economic treaty costs 10% of Authority income, so a faction with several treaties expands slower (check the treaty count when an AI is Authority-starved, e.g. the Atreides 28-minute Annex gap); a NAP cancels running sieges between the two (built: treaty scope); Guarantee of Safety is a paid answer to an assassination whose cells we can't find.
 
