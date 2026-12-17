@@ -109,8 +109,8 @@ def build_joint(cx):
 
 def build_jsync(cx):
     """aimod_jsync(fac, ve, arr) -> f64 seconds: how much later than now fac's press force `arr` should leave for leader
-    village ve so that it arrives with the partners already on their way there (0: go now). A partner = another member of
-    fac's plan (same target, not at war with fac) whose press launched on ve (map `jlv`) and whose armies are still due
+    village ve so that it arrives with the partners already on their way there (0: go now). A partner = another faction (not
+    the target, not at war with fac; no plan state is read) whose press launched on ve (map `jlv`) and whose armies are still due
     there later than now (map `jla`, written by joint_launch): the wait is its due time - JOINT_SLACK - ours. It ends by
     itself when that time passes, so the farthest member leaves first and the nearer ones follow, instead of each arriving
     alone against the leader's stack. 0 for a faction with no plan."""
