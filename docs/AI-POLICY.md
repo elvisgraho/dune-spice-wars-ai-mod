@@ -222,7 +222,9 @@ Compare chasing a wounded enemy with completing an occupation.
 Neutral raiders may be fighting a rival. For raids, account for loot and refill, devastation,
 future Annex cost, faction traits and protected expansion targets. A Liberate creates a neutral
 buffer with a recovery window. Ownership requires a later capture. The first strike pass ends at
-Action, when the capture leash (`spos.py`, `capl`) takes over the occupiers.
+Action, when the capture leash (`spos.py`, `capl`) takes over the occupiers. Count only accepted
+attacks toward a strike. A refused retry releases the army. End a campaign strike when its
+base changes, and drop targets in transport from strikes and cached focus fire.
 
 **Expansion and target value.** Follow `annex/`, `siege.py`, `join.py`, `gather.py`, `spos.py`,
 `drain.py` and `release.py` from candidate to occupation. Preserve the value of spice access,
@@ -236,7 +238,8 @@ our power there is at or under `RETREAT` x theirs the balance is 0 whatever orde
 act `neutral`), so they leave before vanilla's Resupply pull at ~5% life; a stronger side keeps the old holds and finishes the fight.
 Micro's fight retreat owns an army on an accepted Flee Move until it reaches the
 point (`micro.flee_owned`: maps `fmt`/`fmx`/`fmy`, within `FLEE_ARRIVE_R`, at most `FLEE_OWN_MAX` s): another fight's
-Attack (attack-resend) and the en-route strike (start, join and the ArmyFight re-send) leave it alone. Let order phases and `micro.py` handle local targeting, including focus
+Attack (attack-resend) and the en-route strike (including its stop move) leave it alone.
+Let order phases and `micro.py` handle local targeting, including focus
 fire. Check time on target and losses, especially when strike and micro disagree. Preserve the
 player's choice to let temporary armies leave lost fights. For a stalled heal, compare progress
 within the same order and destination. Check the danger of the replacement route and avoid

@@ -14,15 +14,17 @@ the way, not a chase) starts a strike when the order's armies within STRIKE_JOIN
 harvester: Harkonnen sent 14 of 15 Annex armies at a Fremen harvester with Fremen armies near it). Order armies within
 STRIKE_JOIN_R of it join nearest first until their power >= STRIKE_TO x that side; each gets doAction("ArmyFight",
 EEntity(it)) (vanilla micro's attack call) without leaving the order (maps `strk`
-army -> last refresh, `strt` -> target, `strs` -> start time, `strx` / `stry` -> start position).
+army -> last refresh, `strt` -> target, `strs` -> start time, `strx` / `stry` -> start position). Only accepted
+attacks count. A refusal rests that army for STRIKE_REST_T and lets the next nearest army try.
 Pass 1 re-judges every striking army of ours (map `stro` army -> its order), also one whose order ended: it ends
 (log `strike` act end, why) when it left its order or the order ended / reached Action (`order`: no endless
-chase; an occupier is spos's capture leash's), the target is dead or no longer at war (`done`), STRIKE_MAX s passed while not fighting (`time`: a fight under way is vanilla micro's), the army is
+chase; an occupier is spos's capture leash's), the target died, boarded transport or left the war (`done`),
+STRIKE_MAX s passed while not fighting (`time`: a fight under way is vanilla micro's), the army is
 STRIKE_LEASH from where it started or the target 2 x STRIKE_R from it (`ran`: no chase across the map), or the
 balance there fell below STRIKE_END_K x STRIKE_RATIO (`weak`; start at STRIKE_RATIO: hysteresis). Ending stops the army (Move to its own position: idle, so vanilla
 re-sends the march at once), except a `done` / `time` / `weak` end of an army still fighting: that fight stays
-vanilla micro's (its fight retreat judges it) and the march resumes after it; `ran` always stops it. An
-army a worm flee holds (aimod_wormonly) is neither sent at its target again nor stopped: the
+vanilla micro's (its fight retreat judges it) and the march resumes after it. A refused retry releases the strike
+without a stop. A fight retreat, emergency move or worm flee blocks both retries and stops, even on `ran`. The
 flee's Move to rock stands (Fremen 2677 was sent back onto the sand after 4 flees in 13 s and eaten). While a strike is fresh (aimod_striking: refreshed within 2 x STRIKE_T) vanilla's march calls
 (the doAction of checkRegroupOrder / checkEngageOrder) and our gather / stage / desert-step / spos moves skip the
 army; an
@@ -30,7 +32,7 @@ army knocked off its target meanwhile is sent at it again. Logs `strike` act sta
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules import bkstate as bks
-from rules.commands import _move_to, _do_on
+from rules.commands import _move_to, _do_on, _if_rejected
 from rules.micro import flee_owned
 from rules.worm import worm_free_log
 
@@ -250,10 +252,22 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     a = _army_loop(fb, b, my_armies, mlen, j, 'r', 'rdone')
     fb.op('Mov', dst=ae, src=a)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', strk, fb.dyn(a)), offset='r')
+    # Both re-attacking and stopping at our current position would overwrite a retreat or emergency move.
+    leave_move = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=leave_move, fun=helpers['wormonly'], arg0=ae)
+    fb.op('JTrue', cond=leave_move, offset='r_check')
+    _emerg_held(fb, b, cx, a, leave_move, 'r_flee')
+    fb.op('JAlways', offset='r_check')
+    fb.label('r_flee')
+    flee_owned(fb, b, cx, a, t, 'r_check')
+    fb.op('Bool', dst=leave_move, value=True)
+    fb.label('r_check')
     fb.op('Bool', dst=mv, value=False)
     fb.op('Mov', dst=why, src=fb.string('order'))
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', strc, fb.dyn(a)), offset='r_ord')
-    # a campaign strike: still one of the campaign's marchers
+    bound = b.call('haxe.ds.ObjectMap.get', strc, fb.dyn(a))
+    fb.op('JNull', reg=bound, offset='r_ord')
+    # A recent claim can outlive a campaign change. The strike belongs to the original base.
+    fb.op('JNotEq', a=b.cast(bound, 'ent.Entity'), b=cbase, offset='stop')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', camp, fb.dyn(a)), offset='stop')
     fb.op('Mov', dst=units, src=camp)
     fb.op('Mov', dst=un, src=b.field(camp, 'length'))
@@ -277,6 +291,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=e, src=b.cast(tv, 'ent.Army'))
     fb.op('JNull', reg=e, offset='stop')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', e), offset='stop')
+    fb.op('JTrue', cond=b.call('ent.Entity.isTransported', e), offset='stop')
     eo = b.call('ent.Entity.get_owner', e)
     fb.op('JNull', reg=eo, offset='stop')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, eo), offset='stop')
@@ -310,28 +325,25 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     # every 2-4 s at 666k vs 630-660k: Fremen's 11 armies re-sent 6 times in 25 s, match 2026-10-05 02:50)
     fb.op('Mul', dst=h, a=h, b=_ratio(fb, b, STRIKE_END_K))
     fb.op('JSLt', a=m, b=h, offset='stop')
-    # keep: refresh, and send it at the target again if something else took it off
+    # Keep the strike listed while micro retreats. The end tests still apply.
+    fb.op('JTrue', cond=leave_move, offset='refresh')
+    fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', ae), b=ee, offset='refresh')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='refresh')
+    result = _do_on(fb, b, cx, ae, 'ArmyFight', ee, fac)
+    _if_rejected(fb, b, cx, result, 'refused')
+    fb.label('refresh')
     b.call('haxe.ds.ObjectMap.set', strk, fb.dyn(a), fb.dyn(t))
-    fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', ae), b=ee, offset='r')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='r')
-    # not off a worm flee's rock: the flee took it off the sand
-    fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ae)
-    fb.op('JTrue', cond=st, offset='r')
-    # not off micro's fight retreat either: ArmyFight every STRIKE_T s against its Flee Move every 3 s (Fremen 40164,
-    # 113080: 18 Move / ArmyFight pairs within 0.5 s, match 2026-12-17 00:41). The strike stays listed; its end tests judge it
-    nfl = _uid('rfl')
-    flee_owned(fb, b, cx, b.as_a(ae, 'ent.Army', nfl), t, nfl)
     fb.op('JAlways', offset='r')
-    fb.label(nfl)
-    _do_on(fb, b, cx, ae, 'ArmyFight', ee, fac)
-    fb.op('JAlways', offset='r')
+    fb.label('refused')
+    fb.op('Mov', dst=why, src=fb.string('refused'))
+    fb.op('Bool', dst=leave_move, value=True)
     fb.label('stop')
     # a campaign strike (pass 3: `strc` army -> the campaign base): no order re-sends its march, so the campaign's
     # move throttles for it are cleared (its next pass, <= BC_T s, sends it on) and it isn't stopped unless it ran
     # (match 72: the whole-column strikes ended every 2-20 s and each end froze the column up to BC_MOVE_T 20 s)
     scamp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=scamp, value=False)
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', strc, fb.dyn(a)), offset='sc_n')
+    fb.op('JNull', reg=bound, offset='sc_n')
     fb.op('Bool', dst=scamp, value=True)
     for thr_ in ('bcdm', 'bcmv', 'bcap'):  # rules/bkcamp: the raze / muster / approach move throttles
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, thr_), fb.dyn(a))
@@ -345,14 +357,30 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JTrue', cond=scamp, offset='slog')  # a campaign marcher: the campaign sends it on
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='slog')
     fb.label('smv')
-    # a worm flee's walk to rock isn't stopped on the sand
-    fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ae)
-    fb.op('JTrue', cond=st, offset='slog')
+    fb.op('JTrue', cond=leave_move, offset='slog')
     _move_to(fb, b, cx, a, b.field(a, 'posx'), b.field(a, 'posy'), fac)
     fb.label('slog')
     _log_ev(fb, b, cx, helpers, 'strike', [('f', fb.get(fac, 'kind')), ('act', 'end'), ('why', why), ('a', a)])
     fb.op('JAlways', offset='r')
     fb.label('rdone')
+
+    def send(army, entity, owner_map, owner, total, count, retry):
+        """Only an accepted attack takes the army off its march and contributes to the strike."""
+        refused = _uid('strike_refused')
+        fb.op('Mov', dst=entity, src=army)
+        result = _do_on(fb, b, cx, entity, 'ArmyFight', ee, fac)
+        _if_rejected(fb, b, cx, result, refused)
+        for mp, value in ((strt, e), (strs, t), (owner_map, owner), (strx, b.field(army, 'posx')),
+                          (stry, b.field(army, 'posy')), (strk, t)):
+            b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(army), fb.dyn(value))
+        fb.op('Call1', dst=q, fun=pw, arg0=army)
+        fb.op('Add', dst=total, a=total, b=q)
+        fb.op('Incr', dst=count)
+        fb.op('JAlways', offset=retry)
+        fb.label(refused)
+        # _strike_free must skip this army on the next iteration or we pick it forever.
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'strend'), fb.dyn(army), fb.dyn(t))
+        fb.op('JAlways', offset=retry)
 
     # ---- pass 2: order armies on the march, not striking: the nearest visible at-war army within STRIKE_R
     fb.op('Mov', dst=i, src=b.field(orders, 'length'))
@@ -433,18 +461,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JAlways', offset='g')
     fb.label('gsel')
     fb.op('JNull', reg=best, offset='gd')
-    fb.op('Mov', dst=ye, src=best)
-    _do_on(fb, b, cx, ye, 'ArmyFight', ee, fac)
-    b.call('haxe.ds.ObjectMap.set', strk, fb.dyn(best), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', strt, fb.dyn(best), fb.dyn(e))
-    b.call('haxe.ds.ObjectMap.set', strs, fb.dyn(best), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', stro, fb.dyn(best), fb.dyn(o))
-    b.call('haxe.ds.ObjectMap.set', strx, fb.dyn(best), fb.dyn(b.field(best, 'posx')))
-    b.call('haxe.ds.ObjectMap.set', stry, fb.dyn(best), fb.dyn(b.field(best, 'posy')))
-    fb.op('Call1', dst=q, fun=pw, arg0=best)
-    fb.op('Add', dst=sent, a=sent, b=q)
-    fb.op('Incr', dst=n)
-    fb.op('JAlways', offset='gp')
+    send(best, ye, stro, o, sent, n, 'gp')
     fb.label('gd')
     fb.op('JSLte', a=n, b=zi, offset='u')  # nobody new sent (all already striking): no row
     nf = fb.reg(cx.t('f64'))
@@ -524,18 +541,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JAlways', offset='cgl')
     fb.label('cgsel')
     fb.op('JNull', reg=cbest, offset='cgd')
-    fb.op('Mov', dst=cye, src=cbest)
-    _do_on(fb, b, cx, cye, 'ArmyFight', ee, fac)
-    b.call('haxe.ds.ObjectMap.set', strk, fb.dyn(cbest), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', strt, fb.dyn(cbest), fb.dyn(e))
-    b.call('haxe.ds.ObjectMap.set', strs, fb.dyn(cbest), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', strc, fb.dyn(cbest), fb.dyn(cbase))
-    b.call('haxe.ds.ObjectMap.set', strx, fb.dyn(cbest), fb.dyn(b.field(cbest, 'posx')))
-    b.call('haxe.ds.ObjectMap.set', stry, fb.dyn(cbest), fb.dyn(b.field(cbest, 'posy')))
-    fb.op('Call1', dst=q, fun=pw, arg0=cbest)
-    fb.op('Add', dst=csent, a=csent, b=q)
-    fb.op('Incr', dst=cnn)
-    fb.op('JAlways', offset='cgp')
+    send(cbest, cye, strc, cbase, csent, cnn, 'cgp')
     fb.label('cgd')
     fb.op('JSLte', a=cnn, b=zi, offset='cu')
     cnf = fb.reg(cx.t('f64'))

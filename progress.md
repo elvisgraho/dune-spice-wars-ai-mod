@@ -302,6 +302,8 @@ Where death or survival cannot be established, report unknowns.
 
 ## Open: commands and ownership
 
+- [ ] Next live match, compare strike starts (`n`) against successful `dact` ArmyFight rows. Check that a
+  refused retry releases the march and that a strike ending during a retreat or emergency exit sends no stop Move.
 - [ ] Memory: two batch-11 matches grew working set 2.1 -> 5.8 / 6.0 GB (private 3.7 -> 7.3 / 7.6 GB) over 118 / 107
   game min, +1860 / +2180 MB per game hour, still rising at the end; govlead `031317` +2003. Baseline `vanilla4`
   (`033510`, all four factions vanilla, 116 game min, clean): +2456 MB per game hour (ws 2.1 -> 6.9 GB), so our AI's

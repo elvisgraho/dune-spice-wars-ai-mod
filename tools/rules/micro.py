@@ -160,6 +160,7 @@ def _check_cached_target(fb, b, cx, fac, target, invalid):
     valid = _uid('cached_target')
     fb.op('JNull', reg=fac, offset=invalid)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', target), offset=invalid)
+    fb.op('JTrue', cond=b.call('ent.Entity.isTransported', target), offset=invalid)
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', target, fac), offset=invalid)
     owner = b.call('ent.Entity.get_owner', target)
     fb.op('JNull', reg=owner, offset=valid)

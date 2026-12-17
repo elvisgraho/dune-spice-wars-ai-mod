@@ -86,7 +86,8 @@ class MicroInputTests(unittest.TestCase):
 
     def test_invalid_cached_target_cannot_override_a_new_order(self):
         # Supply stale state directly. How the AI chose its last target is outside this check.
-        for reason, stale in (('truce', Obj(owner=Obj())), ('lost sight', Obj(visible=False))):
+        for reason, stale in (('truce', Obj(owner=Obj())), ('lost sight', Obj(visible=False)),
+                              ('boarded transport', Obj(isTransported=True))):
             with self.subTest(reason=reason):
                 self.focus[self.zone] = stale
                 for key, value in (('amg', stale), ('amk', 'ArmyFight'), ('amt', 99.0), ('ams', 99.0)):

@@ -344,65 +344,89 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers[p.frame['helpers']['wormonly']] = lambda army: False
         self.reaches(p, p.fb.labels['a'] - 1, {'end', 'resume_walk'})
 
-    def test_strike_pass_runs(self):
-        class Moved(Exception):
-            pass
-
-        def grid(army):
-            raise Moved
-        p = self.p
-        frame = p.frames['build_strike']
+    def _strike(self, *, active=True, result='Success'):
+        p = self.p.setup('build_strike')
+        frame = p.frame
         fid = {name: f for f, name in p.names.items()}
-        fac, enemy, army = Obj(kind='Fremen'), Obj(kind='Atreides'), Obj(posx=0, posy=0)
+        army, enemy = Obj(posx=0, posy=0), Obj(kind='Atreides')
+        units = [army]
+        fac = Obj(kind='Fremen', armies=Obj(array=units))
         p.wars = {frozenset((fac, enemy))}
-        fac['armies'] = Obj(array=[army])
-        target, order = Obj(posx=60, posy=0, owner=enemy), Obj(units=[army], phase=REGROUP)
-        for name, value in (('strk', 98.0), ('strt', target), ('strs', 95.0), ('stro', order), ('strx', 0.0),
-                            ('stry', 0.0)):
-            p.maps[p.map_ids[name]][army] = value
-        mil = Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order])))
-        p.setup('build_strike')
-        p.regs.update({0: mil, 1: 1.0})
-        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, armies=[army, target])))
-        p.handlers = {frame['helpers']['wormonly']: lambda a: False, fid['ent.Entity.getFightingTarget']: lambda a: None,
-                      fid['ent.MobileEntity.get_pathGrid']: grid, frame['threat']: lambda *a: 0.0,
-                      frame['cover']: lambda *a: 0.0}
-        try:
-            self.assertIn(p.run(0, {'rdone'}, before_op='MakeEnum'), {'rdone', 'MakeEnum'})
-        except Moved:
-            pass
-
-    def test_strike_leaves_a_fleeing_army_to_micro(self):
-        """Pass 1's keep step re-sends ArmyFight to a striking army that nothing else took off its target; one on micro's
-        accepted Flee Move to a point it hasn't reached (maps fmt / fmx / fmy) gets none (rules.micro.flee_owned)."""
-        p = self.p
-        frame = p.frames['build_strike']
-        fid = {name: f for f, name in p.names.items()}
-        for fleeing in (False, True):
-            fac, enemy, army = Obj(kind='Fremen'), Obj(kind='Atreides'), Obj(posx=0, posy=0)
-            p.wars = {frozenset((fac, enemy))}
-            fac['armies'] = Obj(array=[army])
-            target, order = Obj(posx=60, posy=0, owner=enemy), Obj(units=[army], phase=REGROUP)
+        target = Obj(posx=60, posy=0, owner=enemy)
+        order = Obj(units=units, phase=REGROUP, type=MILITARY, targetType=T_STRUCT, target=Obj(posx=200, posy=0))
+        if active:
             for name, value in (('strk', 98.0), ('strt', target), ('strs', 95.0), ('stro', order), ('strx', 0.0),
                                 ('stry', 0.0)):
                 p.maps[p.map_ids[name]][army] = value
-            for name, value in (('fmt', 99.0), ('fmx', 300.0), ('fmy', 0.0)):
-                if fleeing:
-                    p.maps[p.map_ids[name]][army] = value
-                else:
-                    p.maps[p.map_ids[name]].pop(army, None)
-            mil = Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order])))
-            p.setup('build_strike')
-            p.regs.update({0: mil, 1: 1.0})
-            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, armies=[army, target])))
-            p.handlers = {frame['helpers']['wormonly']: lambda a: False, fid['ent.Entity.getFightingTarget']: lambda a: None,
-                          fid['ent.MobileEntity.get_pathGrid']: lambda a: None, frame['threat']: lambda *a: 0.0,
-                          frame['cover']: lambda *a: 0.0}
-            stop = p.run(0, {'rdone'}, before_op='MakeEnum')
-            if fleeing:
-                self.assertEqual(stop, 'rdone')  # no ArmyFight built for it
-            else:
-                self.assertIn(stop, {'rdone', 'MakeEnum'})
+        p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order]))), 1: 1.0})
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, armies=[army, target])))
+        p.handlers = {frame['helpers']['wormonly']: lambda a: False, fid['ent.Entity.getFightingTarget']: lambda a: None,
+                      fid['ent.MobileEntity.get_pathGrid']: lambda a: None, frame['threat']: lambda *a: 1.0,
+                      frame['cover']: lambda *a: 0.0, frame['pw']: lambda a: 100.0,
+                      frame['striking']: lambda a: a in p.maps[p.map_ids['strk']],
+                      fid['ent.Entity.doAction']: lambda *args: self.EREASON.index(result) if result else None}
+        return p, army, target, order
+
+    def test_strike_skips_refused_army_and_sends_next(self):
+        p, army, target, order = self._strike(active=False)
+        other = Obj(posx=-5, posy=0)
+        order['units'].append(other)
+        action = next(f for f, name in p.names.items() if name == 'ent.Entity.doAction')
+        p.handlers[action] = lambda a, *args: self.EREASON.index('Invalid' if a is army else 'Success')
+        self.reaches(p, 0, {'end'})
+        self.assertEqual([args[0] for name, args in p.calls if name == 'ent.Entity.doAction'], [army, other])
+        self.assertEqual(p.maps[p.map_ids['strt']], {other: target})
+        self.assertEqual(p.maps[p.map_ids['strk']], {other: 100.0})
+        self.assertEqual([r['n'] for r in p.logs if r.get('e') == 'strike'], [1])
+
+    def test_strike_failed_retry_releases_army(self):
+        p, army, _, _ = self._strike(result=None)
+        self.reaches(p, 0, {'rdone'})
+        self.assertEqual([args[1] for name, args in p.calls if name == 'ent.Entity.doAction'], ['ArmyFight'])
+        for key in ('strk', 'strt', 'strs', 'stro', 'strx', 'stry'):
+            self.assertNotIn(army, p.maps[p.map_ids[key]])
+
+    def test_strike_respects_retreat_on_retry_and_stop(self):
+        for hold in ({'fmt': 99.0, 'fmx': 300.0, 'fmy': 0.0}, {'emu': 105.0}, {}):
+            for phase in (REGROUP, ACTION):
+                with self.subTest(hold=hold, phase=phase):
+                    p, army, _, order = self._strike()
+                    order['phase'] = phase
+                    for name, value in hold.items():
+                        p.maps[p.map_ids[name]][army] = value
+                    self.reaches(p, 0, {'rdone'})
+                    actions = [args[1] for name, args in p.calls if name == 'ent.Entity.doAction']
+                    self.assertEqual(actions, [] if hold else ['Move' if phase == ACTION else 'ArmyFight'])
+                    self.assertEqual(army in p.maps[p.map_ids['strk']], phase != ACTION)
+
+    def test_strike_drops_target_in_transit(self):
+        p, army, target, _ = self._strike()
+        target['isTransported'] = True
+        self.reaches(p, 0, {'rdone'})
+        self.assertNotIn(army, p.maps[p.map_ids['strk']])
+        self.assertFalse(any(args[1] == 'ArmyFight' for name, args in p.calls if name == 'ent.Entity.doAction'))
+
+    def test_strike_ends_when_campaign_switches_base(self):
+        p, army, target, _ = self._strike(active=False)
+        mil = p.regs[0]
+        fac = mil['controller']['owner']
+        mil['controller']['aiOrders']['orders'].clear()
+        p.maps[p.map_ids['bkv']][fac] = 1
+        p.maps[p.map_ids[V_TGT]][fac] = target['owner']
+        p.maps[p.map_ids['bcmc']][army] = 99.0
+        get_base = next(f for f, name in p.names.items() if name == 'ent.Faction.get_mainBase')
+        base = Obj(posx=200, posy=0)
+        p.handlers[get_base] = lambda leader: base
+        self.reaches(p, 0, {'end'})
+        self.assertIs(p.maps[p.map_ids['strc']][army], base)
+        # The same army is still claimed when the enemy's next main base becomes the objective.
+        p.setup('build_strike')
+        p.regs.update({0: mil, 1: 1.0})
+        p.handlers[get_base] = lambda leader: Obj(posx=-200, posy=0)
+        self.reaches(p, 0, {'end'})
+        self.assertNotIn(army, p.maps[p.map_ids['strc']])
+        self.assertNotIn(army, p.maps[p.map_ids['strk']])
+        self.assertFalse(any(name == 'ent.Entity.doAction' for name, args in p.calls))
 
     def test_resupply_guard_runs(self):
         p = self.p
