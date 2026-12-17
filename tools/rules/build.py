@@ -420,7 +420,9 @@ def build_spice_first(cx, helpers, new_ids, inner):
     scores max(score, 0) + SPICE_FIRST_W, every other pair on that village NaN (dropped), so vanilla's weighted pick
     (Insane: best 2) can't put a Marketplace or a battery first and the village saves for its harvester. Vanilla gave
     the Refinery base + aiWeight 10, below village-bonus buildings (upgrade factor x 10) and under-produced resources.
-    Refinery not buildable (notForFactions Fremen / Vernius, full, occupied): untouched. A remote village that wants
+    Refinery not buildable (notForFactions Fremen / Vernius, locked, occupied): untouched. Full village without one
+    (VillageUpgradesLimitReached): when the Refinery is affordable now the first of TURRET_DEMOLISH present is demolished
+    (log `sdem` f, s, k; map `sres` village -> when), and for TRES_T s every other pair there is NaN. A remote village that wants
     an Airfield (airfield-steer's test) builds that first: untouched until its Airfield stands or goes up (log `rfaf`
     s). Log `rfirst` (s, sc vanilla) once per village per 60 s. Fails safe: inner's score on error."""
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
@@ -485,6 +487,67 @@ def build_spice_first(cx, helpers, new_ids, inner):
     # transient (a building going up, a fight at the village): the next scoring after it lifts it; not logged
     for nm in ('ConstructionInProgress', 'IsInCombat', 'UpgradeInProgress'):
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(nm)), offset='end')
+    # a FULL spice village (it filled up while the Refinery was still locked, or came full of an earlier owner's
+    # buildings): vanilla picks the Refinery, finds no slot and demolishes nothing (checkBuildings' replace path only
+    # removes a building scoring below the pick on vanilla's own score, 8 here); `bres` then bans the pair as full and
+    # the village stays without a harvester for the rest of the match (logs: Walgah 2753-5300 g, Tuo-Al'mah 866-5472 g).
+    # Same remedy as turret-steer: when the Refinery is affordable now, demolish the first of TURRET_DEMOLISH present
+    # (log `sdem`), and for TRES_T s every other pair there is dropped so vanilla can't refill the slot.
+    fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='rnl')
+    kf = fb.get(0, 'k')
+    fb.op('JNull', reg=kf, offset='end')
+    isref_f = b.call('String.__compare', b.cast(kf, 'String'), fb.dyn(refinery))
+    sres = _global_map(fb, b, cx, 'sres')   # village -> when we demolished a building there for its Refinery
+    snow = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=snow, src=b.field(_state(fb, b, cx), 'time'))
+    sv = b.call('haxe.ds.ObjectMap.get', sres, fb.dyn(s))
+    fb.op('JNull', reg=sv, offset='sfree')
+    sq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sq, src=sv)
+    fb.op('Sub', dst=sq, a=snow, b=sq)
+    fb.op('JSGt', a=sq, b=b.const('f64', TRES_T), offset='sfree')
+    fb.op('JEq', a=isref_f, b=b.const('i32', 0), offset='end')   # its slot is being freed: the Refinery waits for it
+    fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))                   # everything else is dropped meanwhile
+    fb.op('JAlways', offset='end')
+    fb.label('sfree')
+    fb.op('JNotEq', a=isref_f, b=b.const('i32', 0), offset='rnl')  # only the Refinery pair starts the demolition
+    ctl = b.field(1, 'aiController')
+    fb.op('JNull', reg=ctl, offset='rnl')
+    gc = cx.fn('logic.Upgrades.getCost')
+    gcn = []
+    for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        gcn.append(r_)
+    cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
+    fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, refinery] + gcn)
+    fb.op('JNull', reg=cost, offset='rnl')
+    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
+    fb.op('JNull', reg=miss, offset='safford')
+    fb.op('JSGt', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='rnl')  # not affordable now: keep what stands
+    fb.label('safford')
+    rm = cx.fn('logic.Upgrades.removeUpgrade')
+    rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
+    rmret = cx.code.types[rm.type.value].definition.ret.value
+    rmnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[rmret].definition.constructs]
+    inst = fb.reg(rmt[2])
+    fb.op('Null', dst=inst)
+    rr2, ri2, uid = fb.reg(rmret), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    for kind in TURRET_DEMOLISH:
+        nxt = _uid('sd')
+        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, fb.string(kind)] + gkn)
+        fb.op('JNull', reg=ku, offset=nxt)
+        fb.op('SafeCast', dst=uid, src=fb.get(ku, 'uid'))
+        fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, uid, inst])
+        fb.op('EnumIndex', dst=ri2, value=rr2)
+        fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='rnl')
+        b.call('haxe.ds.ObjectMap.set', sres, fb.dyn(s), fb.dyn(snow))
+        sde = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=sde, src=s)
+        _log_ev(fb, b, cx, helpers, 'sdem', [('f', fb.get(1, 'kind')), ('s', sde), ('k', fb.string(kind))])
+        fb.op('JAlways', offset='end')
+        fb.label(nxt)
+    fb.label('rnl')
     rse = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=rse, src=s)
     _throttle(fb, b, cx, 'rnot', rse, 300, 'end')
