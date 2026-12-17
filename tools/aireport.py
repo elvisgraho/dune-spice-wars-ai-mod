@@ -568,7 +568,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
         elif k in ('wplan', 'wreq', 'wride', 'wstall', 'tstk'):
             rides.append(e)
         elif k in ('treaty', 'patrol', 'turret', 'tveto', 'aring', 'pkeep', 'odead', 'okeep', 'fpeace', 'pannex', 'pagate', 'sdrop', 'airpick', 'rejoin', 'dall', 'uhqcap',
-                   'uhqres', 'uhqp', 'uhqx', 'dmz', 'wsteer', 'wveto', 'afield', 'afveto', 'aagate', 'undeploy', 'bkeep', 'tkeep', 'tdem',
+                   'uhqres', 'uhqhold', 'uhqp', 'uhqx', 'dmz', 'wsteer', 'wveto', 'afield', 'afveto', 'aagate', 'undeploy', 'bkeep', 'tkeep', 'tdem',
                    'rpoint', 'rfaf', 'bpick', 'trippick', 'wrank'):
             standoff.append(e)
         elif k in ('wflee', 'weaten', 'dstep', 'whold', 'hrun', 'hpick', 'spos', 'unstick', 'keepcap', 'tension', 'hride', 'rride'):
@@ -838,7 +838,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                    'pannex = an Annex done by the Atreides PeacefullyAnnex ability instead of armies (inf = Influence before); '
                    'dmz on = at war, the neighbour holds n villages in regions next to ours (taken, not pillaged), dmz war = '
                    'truce broken by declareWar (cap = border villages it was capturing, r 1 = Success); '
-                   'uhqcap = no new Underworld HQ (n ours >= cap); uhqres = no new HQ: Authority left after it < cheapest Annex (au, left, cmin) and nothing pays (pay best host pay, floor the income it needs); uhqp = HQ placement (cand candidates, kept, newf in factions '
+                   'uhqhold = no new Underworld HQ: it would leave less Authority (left) than the foothold Annex needs (need); uhqcap = no new Underworld HQ (n ours >= cap); uhqres = no new HQ: Authority left after it < cheapest Annex (au, left, cmin) and nothing pays (pay best host pay, floor the income it needs); uhqp = HQ placement (cand candidates, kept, newf in factions '
                    'hosting none of ours, pay best candidate pay, thr pay kept: 1000 = a foothold in the base-kill target land, else the income floor of a lifted install); uhqx = HQ extension score (k, sc ours (NaN = skip), van vanilla); '
                    'afield = Airfield lifted on a remote village (d from our base, hops); afveto = vanilla Airfield dropped '
                    '(behind our base / spaced: another of ours within AF_SPACING); aagate = Fremen AA turret install refused '
@@ -854,6 +854,8 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} fpeace -> {e.get('to')} at {ent(e.get('s'))[:22]} r{e.get('r')}")
             elif e['e'] == 'uhqcap':
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} uhqcap n{e.get('n')} cap{e.get('cap')}")
+            elif e['e'] == 'uhqhold':
+                out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} uhqhold n{num(e.get('n'), 0)} left{num(e.get('left'), 0)} need{num(e.get('need'), 0)}")
             elif e['e'] == 'uhqres':
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} uhqres n{e.get('n')} au{num(e.get('au'), 0)} left{num(e.get('left'), 0)} cmin{num(e.get('cmin'), 0)} pay{num(e.get('pay'), 0)} floor{num(e.get('floor'), 0)}")
             elif e['e'] == 'uhqp':

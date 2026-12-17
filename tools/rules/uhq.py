@@ -23,13 +23,21 @@ host-gain extensions were built.
 - **Pay** (`aimod_uhqpay(v, f)`, read by the cap wrapper and the placement): what an HQ of ours in village v pays: its best
   production-extension gain per day (income) + UHQ_LEAD_PAY when v belongs to the base-kill target (`_bk_target`) within
   UHQ_LEAD_R of its main base and none of the target's villages there hosts an HQ of ours yet (a foothold: its zone is
-  no-drain ground for the campaign's staging). The cap and the Annex reserve exist to keep filler HQs from eating the
+  no-drain ground for the campaign's staging), **only for a faction that holds attribute 1320** (`Region_HasUWHQ_AlliedTerritory`,
+  the engine's own condition for an HQ zone in `alliedZones`): no trait or development of the data grants it (killplan 134810: HQs
+  at 107-326 from Arrakeen from game second 1110 on, nearest no-drain ground 780), so the lead pay is inert until one does.
+  The cap and the Annex reserve exist to keep filler HQs from eating the
   Authority; when either binds, a scan of every other faction's villages lets the install through if one pays (a foothold
   passes both; income passes the reserve at gain >= UHQ_PAY_PER_AU x the install's Authority) and the placement keeps only
   paying hosts then (flag map `uhqpf`, UHQ_PAY_FRESH). A foothold candidate also wins the placement whenever one is
   offered, reserve or not. Logs: `uhqres` pay / floor, `uhqp` pay / thr.
+- **Foothold hold** (cap wrapper): while the campaign's foothold Annex is bound by Authority (a fresh denial reading, `bkstate.denial_need`:
+  the cost of the cheapest refused candidate or of the running capture), no install that leaves less Authority than that cost. The
+  reading used to steer only the Annex scoring; income HQs (pay >= floor) took the Authority first (killplan 134810: Authority
+  63 -> 116 against the cost, then an HQ took 40-50, five times). Log `uhqhold` (n, left, need).
 Fails safe: every wrapper runs vanilla on error (trap), and the score wrappers keep vanilla's value."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
 
 
 def _nan(fb, b, cx):
@@ -155,6 +163,16 @@ def build_uhq_pay(cx, gain):
     fb.op('JNull', reg=1, offset='end')
     fb.op('JTrue', cond=b.call('ent.Structure.hasUWHeadquarters', 0, 1), offset='end')
     fb.op('Call1', dst=res, fun=gain, arg0=0)
+    # the lead pay is for a zone that really is no-drain ground: the faction holds attribute 1320 (Faction.computeCacheData)
+    has = cx.fn('ent.Object.hasAttribute')
+    hat = [a_.value for a_ in cx.code.types[has.type.value].definition.args]
+    hobj, href, hfac = fb.reg(hat[0]), fb.reg(hat[2]), fb.reg(hat[3])
+    fb.op('Mov', dst=hobj, src=1)
+    fb.op('Null', dst=href)
+    fb.op('Null', dst=hfac)
+    hres = fb.reg(cx.t('bool'))
+    fb.op('Call4', dst=hres, fun=has.findex.value, arg0=hobj, arg1=b.const('i32', UHQ_ZONE_ATB), arg2=href, arg3=hfac)
+    fb.op('JFalse', cond=hres, offset='end')
     ld = _bk_target(fb, b, cx, 1, 'end')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', 0), b=ld, offset='end')
     md = fb.reg(cx.t('f64'))
@@ -279,6 +297,21 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     fb.op('JNull', reg=ukd, offset='end')
     fb.op('JNotEq', a=b.call('String.__compare', ukd, fb.dyn(fb.string('Smugglers'))), b=b.const('i32', 0),
           offset='end')
+    # foothold hold (module doc): a fresh denial reading wants Authority for the campaign's foothold Annex; an HQ that leaves
+    # less than its cost waits (the reading lapses when the capture is made, or when saving no longer fits the time left)
+    hnd = bks.denial_need(fb, b, cx, fac, 'nohold')
+    hau, hcs, hnn = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Call2', dst=hau, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac, arg1=b.const('i32', RES_AUTHORITY))
+    fb.op('ToSFloat', dst=hnn, src=n)
+    fb.op('Add', dst=hcs, a=hnn, b=b.const('f64', 1))
+    fb.op('Mul', dst=hcs, a=hcs, b=b.const('f64', UHQ_AUTH))
+    fb.op('Sub', dst=hau, a=hau, b=hcs)  # Authority left after the install
+    fb.op('JSGte', a=hau, b=hnd, offset='nohold')
+    fb.op('Bool', dst=stop, value=True)
+    _throttle(fb, b, cx, 'uhqhold', fac, 120, 'end')
+    _log_ev(fb, b, cx, helpers, 'uhqhold', [('f', fb.get(fac, 'kind')), ('n', hnn), ('left', hau), ('need', hnd)])
+    fb.op('JAlways', offset='end')
+    fb.label('nohold')
     cmv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmin'), fb.dyn(fac))
     fb.op('JNull', reg=cmv, offset='end')
     cmt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmt'), fb.dyn(fac))
