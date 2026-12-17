@@ -18,8 +18,13 @@ Rule (phase 2 only, every pass, before the phase machine): B's zone carries TCea
    at once): the stack stands at the ring when the block lifts. A recast raises `left` and holds again. Comms Jam (Smugglers) removes
    the trait: opsbrain/bkjam.py.
 Row `cfhold` (f, tgt, left s, walk s, choice hold / resume, st = strike committed), once per member per CF_LOG_T s.
-UNVERIFIED live: that armies on a direct ArmySiege give way to the muster's Patrol walk (they are `free`), and what a ring army does when the
-muster pulls it from the ring to staging."""
+Pull-back (muster.py): a held member's armies that are protected marchers (`bks.march_member`: they hold P_RAZE, so no rally-priority ask
+   takes them) renew their claim at P_RAZE (`_claim_member march=`: the assault's own priority, a tie to free) and walk to staging by the
+   muster's Patrol (a doAction replaces the idle ArmySiege, REVERSING "ArmySiege ends"); the refill gate, kit release, spare and stamp tests
+   that would leave one standing on enemy ground are off for them. The march records (`bcmg` / `bcmb`) are untouched (the go's time does not
+   change), so at the resume they are still members: the ring march only renews them, no route gate (`_march_admit` gates only a lost one).
+   No staging structure (`stg` null): no hold, the go runs.
+UNVERIFIED live: what a ring army does when the muster pulls it from the ring to staging, and the walk's length against `left`."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
@@ -31,7 +36,7 @@ CF_LOG_T = 20   # s: one `cfhold` row per member this often
 
 def _emit_cfhold(c):
     """Emit the section before the phase machine; hands `cfh` (bool) on to member.py."""
-    (b, be, cx, fac, fb, helpers, t,) = _take(c, 'b be cx fac fb helpers t')
+    (b, be, cx, fac, fb, helpers, stg, t,) = _take(c, 'b be cx fac fb helpers stg t')
     fb.label('cf_s')
     cfh = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=cfh, value=False)
@@ -76,6 +81,7 @@ def _emit_cfhold(c):
     ch = fb.reg(cx.t('String'))
     fb.op('Mov', dst=ch, src=fb.string('resume'))
     fb.op('JSLte', a=left, b=walk, offset='cf_l')
+    fb.op('JNull', reg=stg, offset='cf_l')  # no staging structure: nowhere to pull back to, the go runs
     fb.op('Bool', dst=cfh, value=True)
     fb.op('Mov', dst=ch, src=fb.string('hold'))
     fb.label('cf_l')
