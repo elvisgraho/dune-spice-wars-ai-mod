@@ -63,6 +63,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Leader runaway (182854, build 0efd095): Atreides won by Hegemony at g3337 (25.4k g1500, passive `p` 400 -> 3760 from
+  Crafts g1586-2120). Kit wait the full 600 s on a preparer at 367-399 Intel (0.13/s; Harkonnen at 449-486 had no
+  MDefenseSabotage `cand`); one strike g2200 (`krdv` -> `kstrike` worked, hp 99 -> 53), then 750 s with no second wave
+  (`nogo` low / busy, Smugglers to Run-riyah, one `krdv` nm 1); 0 member orders on Atreides villages. Agents on each.
+  Seen working: `krdv` before `kstrike`, `sdrop` casts after `krdv`, `release` nf 2, `opbuy` `kr` 500, Harkonnen's
+  passive request (`rsteer` req 6, Symbols of Authority chain from g2235). Not seen: `esteer` why `passive`, `raid` `fz`.
 - Foothold chain (161849): Pm stayed ~0 g850-2255 (`pmx` `gfar` = all of every member's P): a member's armies count only
   once it holds a village in walking range of the base. Fremen's pick ended on the power test for ~850 s with 4-5
   affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`
