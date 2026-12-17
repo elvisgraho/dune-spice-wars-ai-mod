@@ -48,6 +48,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   permanent application. `muster._untarget_left`: with nc 0 and a temporarily blocked candidate whose block ends within
   DEN_SAVE_FRAC of the leader's finish days, the denial reading posts at its cost. Check: `footx` `up` / `ul`, `bkden`
   while `ub` > 0, no far neutral Annex charge in the window.
+  Pacts we keep (c00386c, ce85588, unrun): the 4 s ForcePeace in 221611 (Atreides on Smugglers g3210) was our own
+  `focus.build_focus`: 0.05 s after the peace it released army 54026 with an ArmySiege on Arrakeen, the hit was treason
+  (`Faction.onHostileAction` -> War g3214, no `dwar`). The release siege now needs a neutral, own or at-war owner.
+  `dsend` `tc` is the ImproveRelations quote, not a charge: an agreement costs 10 Authority plus 10% Authority
+  production per party while active. `rules/pactkeep.py` `war_intent` (our live war proposal on the pair, or the WAR
+  wake record): no agreement offered (`tdec` why war) or accepted (`tin` refuse why war) from a faction we hold a war
+  decision on. Check: no `dact` ArmySiege on a Peace partner's structure, ForcePeace `dtend` age ~300 s, the war rows.
+  Agent on: the other order builders' missing status test.
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
