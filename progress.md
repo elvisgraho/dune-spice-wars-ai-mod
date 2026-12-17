@@ -56,6 +56,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   wake record): no agreement offered (`tdec` why war) or accepted (`tin` refuse why war) from a faction we hold a war
   decision on. Check: no `dact` ArmySiege on a Peace partner's structure, ForcePeace `dtend` age ~300 s, the war rows.
   Agent on: the other order builders' missing status test.
+  Diplomatic Congresses judged per candidate (01b1003, unrun): pivot4 g3002 nobody voted (the gate needed a named leader)
+  and Harkonnen won 29-28 on Minor Houses' votes, truce with the three at war with it; killplan 221611 g3002 Fremen paid
+  190 of 208 to back itself (the open-ballot pick, e4ffaa8), ending its own war on Atreides (re-declared 36 s later).
+  Engine: `Faction_ForceTruce` ends every war of the winner (`HEffect.fireEffect`). Now every AI with no council objective
+  scores each candidate by the wars its win ends (`rules/cgwar.py` `aimod_cgwar`: keep a plan war, a siege we hold or a
+  war we out-power; end one where we are besieged or out-powered; a coalition war on our plan target counts too) and
+  casts the cheapest sufficient ballot against a worse rival that can reach votes, within free votes + Influence above
+  the reserves. Row `cnact` obj diplomatic_congresses `ag` / `fl` / `cgs` / `cgr` / `ch` / `want`. Check: nobody backs a
+  winner that ends its own plan war; `ag 3` (nothing at stake) not the norm.
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
@@ -730,8 +739,8 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 - Coalition retakes of the leader's villages are not in the leader's `fin`: a siege on another faction's village shows
   only with vision (REVERSING "Is a siege ... public"); `fin` is one value for every reader. Captures stay in (45-archive
   replay: `fin` median error ~0 at 20-60 d).
-- Diplomatic Congresses: with every candidate at war with the leader, back the member leading the open ballot; do not
-  abstain, no per-voter first-other fallback (6b3db14's abstain let the leader win in 151125).
+- Diplomatic Congresses: never back a winner whose forced truce ends a war our plan keeps (01b1003 replaced the
+  open-ballot pick, e4ffaa8); never abstain while the leader can win (151125); never read a rival's private plan.
 - One owner per army per order stage: spos stamps its step and micro yields; the Flee Move owner ends at arrival; the
   leash owns its occupier. Do not add another writer; fix the owner.
 - A captured leader village cuts its hegemony once (600 medium map, +1000 special region; a level, about 15 days of tax).
