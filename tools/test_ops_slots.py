@@ -26,6 +26,11 @@ class OperationSlots(unittest.TestCase):
             ('logic.faction.MissionManager.getCompleteMissions', lambda mm, target: held),
             ('logic.faction.MissionManager.getOperationNbSlots', lambda mm: slots),
             ('logic.faction.MissionManager.cancelMission', cancel),
+            # the engine's Solari quote of the Cell Search offer (`_cs_quote`): 200 against the fixture's 1000 Solari
+            ('logic.faction.MissionManager.getAvailableMissions',
+             lambda mm: [Obj(inf=Obj(id='CellSearch'), targetFaction=None)]),
+            ('logic.faction.MissionManager.getMissionCost', lambda mm, inf, target: Obj(cost=200.0)),
+            ('$HTools.getResAmount', lambda res, cost: cost['cost']),
             ('ent.Faction.get_spyManager', lambda f: Obj()),
             ('logic.faction.SpyManager.getAssassinationPercent', lambda s, f: 0.25),
             ('ent.Faction.getResource', lambda f, r: 1000.0),
