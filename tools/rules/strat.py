@@ -548,6 +548,14 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=kas, src=zi)
     fb.op('Mov', dst=kam, src=zi)
     fb.op('Mov', dst=kah, src=zi)  # armies in reach the live campaign holds (admitted by its gate, not spare)
+    # why the supply budget refuses (live check of the leader-village press): `sdm` = the nearest leader village's distance to our land
+    # (the leg the engine prices off our land), `ad` = the refused armies a free Supply Drop would carry at max supply (cap max supply -
+    # SUP_RESERVE against the straight leg x SUP_U x VSUP_PATH; an upper bound: it needs a free drop and a target beyond the engine's reach)
+    kad = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kad, src=zi)
+    ksd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ksd, src=b.const('f64', 100000))
+    kdu = _uid('ksd')
     kbq, kbh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kbq, src=b.const('f64', 0))
     fb.op('Mov', dst=kbh, src=b.const('f64', 0))
@@ -612,6 +620,10 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.label('krr_n')
     psd = fb.reg(cx.t('f64'))  # our land's distance to it: the launch's supply budget
     fb.op('Call2', dst=psd, fun=land, arg0=fac, arg1=ve)
+    fb.op('JFalse', cond=bkp, offset=kdu + 'n')
+    fb.op('JSGte', a=psd, b=ksd, offset=kdu + 'n')
+    fb.op('Mov', dst=ksd, src=psd)
+    fb.label(kdu + 'n')
     y = _army_loop(fb, b, my_armies, mlen, j, 'rc', 'rcdone')
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='rc')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', y, ve))
@@ -637,6 +649,11 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Incr', dst=kas)
     fb.op('Mul', dst=q, a=psd, b=_ratio(fb, b, SUP_U * VSUP_PATH))
     fb.op('Mul', dst=p, a=b.call('ent.Army.get_maxSupply', y), b=_ratio(fb, b, SD_VAN_K))
+    kdp = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=kdp, a=b.call('ent.Army.get_maxSupply', y), b=_ratio(fb, b, SUP_RESERVE))
+    fb.op('JSLt', a=kdp, b=q, offset=kdu + 'a')
+    fb.op('Incr', dst=kad)
+    fb.label(kdu + 'a')
     fb.op('JSLt', a=p, b=q, offset='rc')
     fb.op('Incr', dst=kam)
     fb.op('JAlways', offset='rc')
@@ -726,7 +743,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
                                             ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('rr', krr), ('S', S),
                                             ('jn', fb.dyn(kjn)), ('jp', kjm), ('ar', fb.dyn(kar)),
-                                            ('ay', fb.dyn(kay)), ('as', fb.dyn(kas)), ('am', fb.dyn(kam)), ('ah', fb.dyn(kah)), ('bq', kbq), ('bh', kbh), ('hw', best_hw)])
+                                            ('ay', fb.dyn(kay)), ('as', fb.dyn(kas)), ('am', fb.dyn(kam)), ('ad', fb.dyn(kad)), ('sdm', ksd), ('ah', fb.dyn(kah)), ('bq', kbq), ('bh', kbh), ('hw', best_hw)])
     fb.label('kb_nolog')
     fb.op('JNull', reg=best, offset='nopress')
     # mode: annex if in supply range, Annex available and affordable; else pillage if available; else skip it
