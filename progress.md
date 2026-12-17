@@ -56,9 +56,13 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    (`_bk_target` reads level >= 1), so the `fb disrupt` fallback would only change spending. The unpinned foothold pick
    had a flat FF_AUTH 150 floor Authority met in 24% of Smugglers' / 36% of Fremen's samples: removed, each village's
    Annex cost is the gate; new row `bcamp footx` (why 1 partner / 3 staging near / 4 no candidate / 5 power; nc, ncost,
-   nclaim, au) (770fe9e, unseen; live: `footx` why, more `footcap` / `footgo`). Open: Smugglers' foothold should be a
-   UHQ in a leader village (`uhqres` shows the Annex reserve refusing installs at Authority 27-136); the `intervene`
-   decision does not read campaign reach. Agent running: raids / presses on the leader's villages mostly `refuse` weak
+   nclaim, au) (770fe9e, unseen; live: `footx` why, more `footcap` / `footgo`). Smugglers UHQ (20 logs): the Annex
+   reserve held HQs back a mean 5 days (up to 47) after the Annex was affordable; the first host near Arrakeen came day
+   34-150. Fix (3cd5420, unseen): `aimod_uhqpay` = income gain + UHQ_LEAD_PAY for the first foothold (a `_bk_target`
+   leader village within UHQ_LEAD_R of its base), which passes cap and reserve and wins the placement; income passes
+   the reserve at gain >= UHQ_PAY_PER_AU x the Authority cost. Live: `uhqres` pay / floor, `uhqp` pay / thr (leak:
+   pay >= 1000 with thr 0), `tools/uhqsum.py` hosts within 250 of the leader's base; watch the scan's cost while
+   blocked. Open: the `intervene` decision does not read campaign reach. Agent running: raids / presses on the leader's villages mostly `refuse` weak
    / ready, `bkpress` best% 50-90 against 120 (the live disrupt). `heal` noslot 84 (114800: 9). Diplomatic
    Killplan `122247` (main decf974, pushed: + ballot, CHOAM, worm reach; not the drop credit / foothold):
    `end: win Hegemony Atreides g3398`, 8.9 min, green. CHOAM: `chbuy` only Smugglers / Harkonnen (m stake), `choam`
