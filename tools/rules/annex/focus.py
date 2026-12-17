@@ -4,7 +4,7 @@ Hegemony route, through the hooks the external capture goal already uses (rules/
 
 `aimod_afocus(structures, faction, k, scores)` runs in the Annex target scores right before `goalw` (rules/annex/scoring.py).
 The objective is `rules/research.py route_objective` (the same predicate as the cheaper-Annex research request): the
-faction's response is lead or accelerate on the Hegemony route. Then, in an Annex scan of a faction without a focus, the
+faction has a victory response (lead, accelerate, or a member's intervene / disrupt / deny) and its own finish route is heg. Then, in an Annex scan of a faction without a focus, the
 best valid candidate (score above 0: 0 is vanilla's invalid target) becomes its focus: a `goalfx` record with rev 0 (an
 external goal's revision is 1 or more), weight AFOC_W, expiry AFOC_TTL s. Each later scan:
 - an external focus (rev > 0) is never touched;

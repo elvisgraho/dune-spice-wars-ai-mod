@@ -523,7 +523,7 @@ same chain are served with it, the rest stay live. An effect any researched deve
 (bonuses are not stacked). Withdrawing or lapsing (RR_TTL) one request changes nothing for the others. Vanilla's queued
 chain is never touched and with no feasible request vanilla picks alone. The first owner is the base-kill campaign: at
 plan level 2 it requests Siege Incentives due the faction's kill days (`vkdy`) / 1.5 before the leader's real finish (`bkd`), priority
-RR_P_CAMPAIGN. A second owner, `route`, is the faction's own objective: while its victory response is lead or accelerate on the Hegemony route
+RR_P_CAMPAIGN. A second owner, `route`, is the faction's own objective: while it has a victory response (lead, accelerate, or a coalition member's intervene / disrupt / deny; 590cda3d: Harkonnen sat flat at 21-23k for 1800 s under intervene while its route request and Annex focus were off) and its own finish route is Hegemony
 (`vobj`, `bkrt`) it requests cheaper Annex due after RR_ROUTE_FRAC of its real finish ETA, priority RR_P_ROUTE, from the faction's OWN
 source in this order (`ROUTE_ORDER`, each only while not yet had): Local Dialect Studies (Faction_Outpost_Cost_MRatio, every
 Annex cost x0.85, T0; replaced without it for Smugglers, Corrino, Vernius), Outpost Logistics (Outpost_NumberCost_MRatio,
