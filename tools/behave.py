@@ -95,6 +95,7 @@ from rules.fopen import *  # noqa: F401,F403
 from rules.isai import *  # noqa: F401,F403
 from rules.vgate import gate_tick
 from rules.dmz import *  # noqa: F401,F403
+from rules.vheg import build_vheg
 from rules.claim import *  # noqa: F401,F403
 from rules.strike import *  # noqa: F401,F403
 from rules.sweep import *  # noqa: F401,F403
@@ -233,6 +234,8 @@ def _install(cx, helpers, new_ids):
     helpers['dmzin'] = build_dmzin(cx)  # DMZ village inside our side (rules/dmz.py): annex, else liberate
     helpers['encl'] = build_encl(cx)  # enclave test (rules/dmz.py): dmzv, strat press
     new_ids.add(helpers['dmzv'])
+    helpers['vheg'] = build_vheg(cx)  # Hegemony weight of a village (rules/vheg.py): press pick, village-reach steer, rows
+    new_ids.add(helpers['vheg'])
     helpers['fclaim'] = build_fclaim(cx, forecast)  # free Annex gate (rules/claim.py): scoring
     new_ids.add(helpers['fclaim'])
     helpers['threat'] = threat  # Annex value: a missing ring village under at-war threat (rules/annex/valuation.py)

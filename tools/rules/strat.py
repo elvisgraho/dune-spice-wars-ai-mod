@@ -551,6 +551,10 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     kbq, kbh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kbq, src=b.const('f64', 0))
     fb.op('Mov', dst=kbh, src=b.const('f64', 0))
+    # Hegemony weight of the leader village (rules/vheg.py: special region, working Crafts Workshops), its divisor and the best one's (`hw`)
+    vhw, vhd, best_hw = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=vhw, src=zero)
+    fb.op('Mov', dst=best_hw, src=zero)
     b.loop_head('v')
     fb.op('JSGte', a=i, b=vn, offset='vdone')
     v = b.cast(b.call('hl.types.ArrayObj.getDyn', villages, i), 'ent.Structure')
@@ -697,13 +701,23 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Add', dst=dm, a=jtot, b=b.const('f64', 1))
     fb.op('SDiv', dst=dm, a=_ratio(fb, b, JOINT_PREF), b=dm)  # in (0, 1): under any distance
     fb.label('jp_n')
+    # the leader's village that feeds its Hegemony most ranks first (rules/vheg.py: a special region's level, a working Crafts
+    # Workshop's passive 8 / day: an Annex / Liberate ends them for the leader): its distance (or shared rank) / (1 + HEG_PREF x
+    # weight). A function of the village's own state, so members reading alike still converge; the gates above are unchanged
+    fb.op('Mov', dst=vhw, src=zero)
+    fb.op('JFalse', cond=bkp, offset='hw_n')
+    fb.op('Call1', dst=vhw, fun=helpers['vheg'], arg0=v)
+    fb.op('Mul', dst=vhd, a=vhw, b=_ratio(fb, b, HEG_PREF))
+    fb.op('Add', dst=vhd, a=vhd, b=b.const('f64', 1))
+    fb.op('SDiv', dst=dm, a=dm, b=vhd)
+    fb.label('hw_n')
     # DMZ (rules/dmz.py): a border village of an at-war neighbour holding >= DMZ_WAR of them ranks first
     fb.op('Call2', dst=ok, fun=helpers['dmzv'], arg0=fac, arg1=v)
     fb.op('JFalse', cond=ok, offset='nodmz')
     fb.op('Mul', dst=dm, a=dm, b=_ratio(fb, b, DMZ_PREF))
     fb.label('nodmz')
     fb.op('JSGte', a=dm, b=best_d, offset='v')
-    for dst, src in ((best, v), (best_f, vo), (best_d, dm), (best_h, h), (best_m, m), (bj, jq)):
+    for dst, src in ((best, v), (best_f, vo), (best_d, dm), (best_h, h), (best_m, m), (bj, jq), (best_hw, vhw)):
         fb.op('Mov', dst=dst, src=src)
     fb.op('JAlways', offset='v')
     fb.label('vdone')
@@ -712,7 +726,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
                                             ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('rr', krr), ('S', S),
                                             ('jn', fb.dyn(kjn)), ('jp', kjm), ('ar', fb.dyn(kar)),
-                                            ('ay', fb.dyn(kay)), ('as', fb.dyn(kas)), ('am', fb.dyn(kam)), ('ah', fb.dyn(kah)), ('bq', kbq), ('bh', kbh)])
+                                            ('ay', fb.dyn(kay)), ('as', fb.dyn(kas)), ('am', fb.dyn(kam)), ('ah', fb.dyn(kah)), ('bq', kbq), ('bh', kbh), ('hw', best_hw)])
     fb.label('kb_nolog')
     fb.op('JNull', reg=best, offset='nopress')
     # mode: annex if in supply range, Annex available and affordable; else pillage if available; else skip it
@@ -882,9 +896,14 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JFalse', cond=annex, offset='mset')
     fb.op('Mov', dst=mode, src=fb.string('annex'))
     fb.label('mset')
+    shw = fb.reg(cx.t('f64'))  # the Hegemony weight of the target village (rules/vheg.py)
+    fb.op('Mov', dst=shw, src=zero)
+    fb.op('JNull', reg=tgt, offset='shw_n')
+    fb.op('Call1', dst=shw, fun=helpers['vheg'], arg0=b.cast(tgt, 'ent.Structure'))
+    fb.label('shw_n')
     _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('post', ps), ('S', S), ('need', need), ('cv', cvc),
                                           ('T', T), ('tgt', tgt), ('mode', mode), ('hold', hold),
-                                          ('reach', reach), ('jp', jpw), ('war', war)])
+                                          ('reach', reach), ('jp', jpw), ('war', war), ('hw', shw)])
     fb.label('end')
     _crumb_end(fb, b, cx, 'strat')
     fb.end_try(guard)

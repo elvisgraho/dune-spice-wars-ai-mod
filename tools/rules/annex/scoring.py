@@ -316,6 +316,10 @@ def build_scoring(cx, new_ids, helpers):
     lvm = fb.reg(cx.t('f64'))  # the nearest listed neutral candidate to a leader village
     lvcm = fb.reg(cx.t('f64'))  # this candidate's nearest leader village at or beyond LV_MIN
     lvnc = fb.reg(cx.t('i32'))
+    lvcv = fb.reg(cx.t('ent.Entity'))  # the leader village that gives lvcm
+    lvh, lvhm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # its Hegemony weight (rules/vheg.py), the largest one boosted (`hw`)
+    fb.op('Null', dst=lvcv)
+    fb.op('Mov', dst=lvhm, src=b.const('f64', 0))
     fb.op('Mov', dst=lvn, src=b.const('i32', 0))
     fb.op('Mov', dst=lvnc, src=b.const('i32', 0))
     fb.op('Mov', dst=lvm, src=b.const('f64', 1 << 30))
@@ -345,6 +349,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JSLt', a=lvx, b=b.const('f64', LV_MIN), offset='lv_i')
     fb.op('JSGte', a=lvx, b=lvcm, offset='lv_i')
     fb.op('Mov', dst=lvcm, src=lvx)
+    fb.op('Mov', dst=lvcv, src=lve)
     fb.op('JAlways', offset='lv_i')
     fb.label('lv_ie')
     fb.op('JSGt', a=lvcm, b=lvw2, offset='lv_c')  # beyond the next ring (or none at or beyond LV_MIN)
@@ -355,6 +360,17 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JSGte', a=lvcm, b=lvr, offset='lv_c')  # no step toward the village: not a stone
     fb.op('Mul', dst=bksc, a=bksc, b=_ratio(fb, b, LV_W2))
     fb.label('lv_bs')
+    # a stone toward a leader village that feeds its Hegemony (special region, working Crafts Workshop) scores higher: the reach
+    # steer's first village is the one worth most (HEG_STEER x its weight; the walk / ring tests above are geometry only)
+    fb.op('Mov', dst=lvh, src=b.const('f64', 0))
+    fb.op('JNull', reg=lvcv, offset='lv_hn')
+    fb.op('Call1', dst=lvh, fun=helpers['vheg'], arg0=b.cast(lvcv, 'ent.Structure'))
+    fb.op('Mul', dst=lvf, a=lvh, b=_ratio(fb, b, HEG_STEER))
+    fb.op('Add', dst=lvf, a=lvf, b=b.const('f64', 1))
+    fb.op('Mul', dst=bksc, a=bksc, b=lvf)
+    fb.op('JSLte', a=lvh, b=lvhm, offset='lv_hn')
+    fb.op('Mov', dst=lvhm, src=lvh)
+    fb.label('lv_hn')
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(bke_), fb.dyn(bksc))
     fb.op('Incr', dst=lvn)
     fb.op('JAlways', offset='lv_c')  # one boost per candidate
@@ -362,7 +378,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=lvon, src=b.const('i32', 1))
     _throttle(fb, b, cx, 'bklv', 1, 60, 'lv_d')
     _log_ev(fb, b, cx, helpers, 'bklv', [('f', fb.get(1, 'kind')), ('lead', fb.get(bkt, 'kind')), ('n', fb.dyn(lvn)), ('r', lvr),
-                                         ('w', lvw), ('nc', fb.dyn(lvnc)), ('dm', lvm)])
+                                         ('w', lvw), ('nc', fb.dyn(lvnc)), ('dm', lvm), ('hw', lvhm)])
     fb.label('lv_d')
     # denial reading: the Authority of a faction whose foothold capture it binds is kept for the capture. A neutral Annex
     # candidate dearer than DEN_CHEAP x the capture's cost (it would delay the capture by more than that share) and beyond

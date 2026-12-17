@@ -372,8 +372,14 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    Hegemony (engine: GENERAL.md, REVERSING "How Hegemony is gained"): the `ControlledRegions` level (600 / 1000, +1000 special) is
    set from the owner's current villages, so an Annex or Liberate of an Atreides village drops it at once; the Crafts Workshop
    (`CraftsWorkshop`, 8 / day, `THegemony_BaseGain_Flat`, special regions only) accumulates for the owner of its village, so a
-   captured or liberated workshop village stops feeding the old owner. A Pillage keeps the village owned: whether the workshop
-   keeps running on a Devastated village is unverified (no `vheg` `p` drop after a Pillage was found).
+   captured or liberated workshop village stops feeding the old owner. A Pillage keeps the village owned and does NOT stop the workshop (engine, decompiled 2026-12-17: REVERSING "Crafts Workshop
+reading"; the village is Devastated, which also makes it untargetable for 20 days, so a pillaged leader village cannot be Annexed /
+Liberated meanwhile: raid keeps its order, leader villages are DMZ villages and never pillaged). Village weight (`rules/vheg.py`
+`aimod_vheg`: `HEG_SPEC_W` per special region + `HEG_CRAFT_W` per working Crafts Workshop; built, unrun): the leader-village press
+pick counts the village's distance / (1 + `HEG_PREF` x weight) (after the joint rank, before the DMZ factor; only the leader's
+villages; every gate and the spare quota unchanged), the village-reach steer scores a stepping stone x (1 + `HEG_STEER` x the weight
+of the leader village it steps toward). Rows: `bkpress` / `strat` / `raid` start `hw` (the picked / target village's weight), `bklv` `hw`
+(the largest weight boosted).
    Joint press: members of one plan (same `vtgt`, at peace with each other) judge a leader village together. Each posts its own
    power in reach of every leader village (`rules/joint.py`, maps `jpv` / `jpt`, refreshed each strat pass) and the pick, the
    keep, raid's launch and the siege gate (`sfc`) add `JOINT_W` x the fresh posts of the others (in the pick those pressing

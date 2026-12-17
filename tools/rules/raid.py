@@ -1171,11 +1171,14 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     _press_why(fb, b, cx, fac, 'start')
     joint_launch(fb, b, cx, fac, best, arr)  # where and when this press is due, for the partners' jsync
     fb.label('fail')
+    rhw = fb.reg(cx.t('f64'))  # the target's Hegemony weight (rules/vheg.py; the press pick ranks by it, raid's own order does not)
+    fb.op('Mov', dst=rhw, src=zero)
+    fb.op('Call1', dst=rhw, fun=helpers['vheg'], arg0=b.cast(best, 'ent.Structure'))
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'start'), ('tgt', best), ('H', best_h),
                                          ('M', m), ('n', b.field(arr, 'length')), ('dm', best_d),
                                          ('sd', best_sd), ('hh', best_hh), ('ms', best_ms), ('ax', ax),
                                          ('nc', vn), ('ok', ok), ('rec', rec), ('bh', nbh), ('lib', best_lib),
-                                         ('pr', prs), ('pa', pag), ('fz', fzo), ('fd', fzd)])
+                                         ('pr', prs), ('pa', pag), ('fz', fzo), ('fd', fzd), ('hw', rhw)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

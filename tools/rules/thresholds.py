@@ -785,6 +785,13 @@ BK_AB_MIN = 300000  # ... a peak at least this (a small army's losses are no wip
 BK_URG_ETA = 10    # days: the base-kill leader this close to winning makes the plan urgent (rules/bkill.py BC_URG_ETA)
 BK_RAID_LEADER = 0.5   # urgent plan: a raid candidate of the leader's counts this x nearer ...
 BK_RAID_NEUTRAL = 3.0  # ... a neutral one this x farther (bleed the leader, not the map)
+# Hegemony weight of a leader village (rules/vheg.py `aimod_vheg`, killplan 182854: Atreides' passive `p` 400 -> 3760 from Crafts
+# Workshops g1586-2120, no member order on its villages): HEG_SPEC_W per special region (its +1000 ControlledRegions level, the
+# unit) + HEG_CRAFT_W per working Crafts Workshop (8 / day, special regions only: ~60 days x 8 = ~0.5 of a special; guess).
+# The press pick counts a leader village's distance / (1 + HEG_PREF x weight), the village-reach steer scores a stepping
+# stone x (1 + HEG_STEER x weight of the village it steps toward) (guesses: HEG_PREF, HEG_STEER)
+HEG_SPEC_W, HEG_CRAFT_W = 1.0, 0.5
+HEG_PREF, HEG_STEER = 1.0, 0.5
 BK_LIVE_T = 30  # s: base-kill ops are cast only while a member ran the campaign this recently (rules/bkill.py `bcseen`)
 # spare armies of a live campaign (killplan 20261217-182854: Atreides won by Hegemony g3337; the three members held every army
 # the arrival gate admits in muster / go for 1600 s with no strike committed, `bkpress` ar 60-105 ay 0, and placed no order on

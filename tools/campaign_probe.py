@@ -90,7 +90,7 @@ ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 
 
 class Probe:
     # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
-    WANTED = frozenset({'build_uhq_cap', 'build_ndland', '_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
+    WANTED = frozenset({'build_uhq_cap', 'build_ndland', 'build_vheg', '_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', '_emit_npstage', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_micro_site',
                         'build_retreat', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
@@ -249,6 +249,8 @@ class Probe:
             return (args[0] > args[1]) - (args[0] < args[1])
         if name.endswith('get_lifeRatio'):
             return args[0].get('life', 1)
+        if name.endswith('BaseBuilding.get_isWorking'):  # a fixture building works unless it says otherwise
+            return args[0].get('working', True)
         if name.endswith('get_isActiveMainBase'):  # a fixture structure is a main base only when it says so
             return args[0].get('mainBase', False)
         if name.endswith('get_maxSupply'):

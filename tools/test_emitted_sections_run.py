@@ -627,6 +627,27 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 0, {'end'})
                 self.assertEqual(p.regs[p.frame['best']], want)
 
+    def test_village_hegemony_weight_runs(self):
+        """`build_vheg` (aimod_vheg, the leader-village press / steer / row weight): a special region's level plus each working
+        Crafts Workshop of the village; a plain village, other buildings and a workshop not working add nothing."""
+        from rules.thresholds import HEG_CRAFT_W, HEG_SPEC_W
+        craft, other = 'CraftsWorkshop', 'Bunker'
+        for why, aiw, blds, want in (('plain village', 0, [], 0.0),
+                                     ('special, no building', 20, [], HEG_SPEC_W),
+                                     ('workshop on a plain zone', 0, [Obj(kind=craft)], HEG_CRAFT_W),
+                                     ('special, two workshops, one other, one idle', 20,
+                                      [Obj(kind=craft), Obj(kind=other), Obj(kind=craft), Obj(kind=craft, working=False)],
+                                      HEG_SPEC_W + 2 * HEG_CRAFT_W),
+                                     ('no buildings array', 20, None, HEG_SPEC_W)):
+            with self.subTest(why=why):
+                s = Obj(zone=Obj(inf=Obj(props=Obj(aiWeight=aiw))))
+                if blds is not None:
+                    s['buildings'] = Obj(array=blds)
+                p = self.p.setup('build_vheg')
+                p.regs[0] = s
+                self.reaches(p, 0, {'end'})
+                self.assertEqual(p.regs[p.frame['res']], want)
+
     def test_ready_gate_runs(self):
         """`_ready_gate` (the go's approach loop, refill=True): each skip reason it emits lands on the skip label with its
         reason string, and an available army falls through to the campaign's own claim and the next label. The supply
