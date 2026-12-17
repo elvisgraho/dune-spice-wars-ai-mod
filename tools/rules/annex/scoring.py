@@ -251,6 +251,10 @@ def build_scoring(cx, new_ids, helpers):
     # land, w the walk, nc neutral candidates listed, dm the nearest of them to a leader village)
     lvon = fb.reg(cx.t('i32'))  # 1 once the steer ran: its stepping stones (LV_MIN..w from a leader village) escape the denial drop below
     fb.op('Mov', dst=lvon, src=b.const('i32', 0))
+    lvs = fb.reg(cx.t('hl.types.ArrayObj'))  # read by the denial drop's stone test below: preset on every path (bcheck)
+    fb.op('Null', dst=lvs)
+    lvw = fb.reg(cx.t('f64'))  # the walk
+    fb.op('Mov', dst=lvw, src=b.const('f64', 0))
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='lv_d')
     lvl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(1))
     fb.op('JNull', reg=lvl, offset='lv_d')
@@ -258,13 +262,12 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('SafeCast', dst=lvi, src=lvl)
     fb.op('JSLt', a=lvi, b=b.const('i32', 2), offset='lv_d')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, bkt), offset='lv_d')
-    lvs = b.call('ent.Faction.getVillages', bkt)
+    fb.op('Mov', dst=lvs, src=b.call('ent.Faction.getVillages', bkt))
     fb.op('JNull', reg=lvs, offset='lv_d')
     # the walk W: mean max supply of our armies
     lva, lvl_ = _my_armies(fb, b, 1, 'lv_d')
     lvj, lvc = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=lvc, src=b.const('i32', 0))
-    lvw = fb.reg(cx.t('f64'))  # the walk
     fb.op('Mov', dst=lvw, src=b.const('f64', 0))
     lvy = _army_loop(fb, b, lva, lvl_, lvj, 'lv_a', 'lv_ad')
     fb.op('JNotNull', reg=b.field(lvy, 'harvestComponent'), offset='lv_a')
