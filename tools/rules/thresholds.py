@@ -410,6 +410,14 @@ UHQ_PLACE_W = 1.0  # placement: + this x the best production-extension gain at t
 UHQ_EXT_BASE = 10  # extension score = this (vanilla AI_BuildingScore_BaseValue) + gain (Solari-equivalent / day), only
                    # when the host produces at least one listed resource's minimum; else no score: the slot waits
 UHQ_HU = 40        # Harvesters' Union (id TraffickingStation, +2% spice for us and allies): first everywhere
+# pay (rules/uhq.py `aimod_uhqpay`): the Annex reserve and the HQ cap protect Authority from filler HQs, not from one that
+# pays. A village of the base-kill target within UHQ_LEAD_R of its main base is a foothold (no-drain staging ground; one is
+# enough) and passes both; any other host passes the reserve when its best production-extension gain per day reaches
+# UHQ_PAY_PER_AU x the Authority the install costs (escalating cost: income HQs stop on their own around the 12th).
+UHQ_LEAD_R = 450      # foothold: host within this of the target's main base (Arrakeen 107-312 to its villages in the logs)
+UHQ_LEAD_PAY = 1000   # pay of a foothold (far above any production gain, so footholds sort first)
+UHQ_PAY_PER_AU = 0.25  # income pay needed per Authority of the install (gain / day; extension gains run 2-15)
+UHQ_PAY_FRESH = 1     # s: the placement honours the cap wrapper's pay flag this long (same tick)
 RES_SOLARI, RES_PLASCRETE, RES_FUEL, RES_WATER, RES_KNOWLEDGE, RES_INTEL = 1, 2, 4, 5, 9, 54  # resource sheet rows
 # extension id -> flat score, or [(resource row, share of the host's production, Solari-equivalent weight, minimum host
 # production / day for the extension to qualify: any one listed resource at its minimum)]; an id not

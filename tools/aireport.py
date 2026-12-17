@@ -837,8 +837,8 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                    'pannex = an Annex done by the Atreides PeacefullyAnnex ability instead of armies (inf = Influence before); '
                    'dmz on = at war, the neighbour holds n villages in regions next to ours (taken, not pillaged), dmz war = '
                    'truce broken by declareWar (cap = border villages it was capturing, r 1 = Success); '
-                   'uhqcap = no new Underworld HQ (n ours >= cap); uhqres = no new HQ: Authority left after it < cheapest Annex (au, left, cmin); uhqp = HQ placement (cand candidates, kept, newf in factions '
-                   'hosting none of ours); uhqx = HQ extension score (k, sc ours (NaN = skip), van vanilla); '
+                   'uhqcap = no new Underworld HQ (n ours >= cap); uhqres = no new HQ: Authority left after it < cheapest Annex (au, left, cmin) and nothing pays (pay best host pay, floor the income it needs); uhqp = HQ placement (cand candidates, kept, newf in factions '
+                   'hosting none of ours, pay best candidate pay, thr pay kept: 1000 = a foothold in the base-kill target land, else the income floor of a lifted install); uhqx = HQ extension score (k, sc ours (NaN = skip), van vanilla); '
                    'afield = Airfield lifted on a remote village (d from our base, hops); afveto = vanilla Airfield dropped '
                    '(behind our base / spaced: another of ours within AF_SPACING); aagate = Fremen AA turret install refused '
                    '(nothing flying in reach); undeploy = installed AA turret uninstalled (air = flyers in reach); '
@@ -854,9 +854,9 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
             elif e['e'] == 'uhqcap':
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} uhqcap n{e.get('n')} cap{e.get('cap')}")
             elif e['e'] == 'uhqres':
-                out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} uhqres n{e.get('n')} au{num(e.get('au'), 0)} left{num(e.get('left'), 0)} cmin{num(e.get('cmin'), 0)}")
+                out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} uhqres n{e.get('n')} au{num(e.get('au'), 0)} left{num(e.get('left'), 0)} cmin{num(e.get('cmin'), 0)} pay{num(e.get('pay'), 0)} floor{num(e.get('floor'), 0)}")
             elif e['e'] == 'uhqp':
-                out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} uhqp cand{e.get('cand')} kept{e.get('kept')} newf{e.get('newf')}")
+                out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} uhqp cand{e.get('cand')} kept{e.get('kept')} newf{e.get('newf')} pay{num(e.get('pay'), 0)} thr{num(e.get('thr'), 0)}")
             elif e['e'] == 'uhqx':
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} uhqx {ent(e.get('s'))[:22]:<22} {e.get('k')} sc{e.get('sc')} van{e.get('van')}")
             elif e['e'] == 'dmz':

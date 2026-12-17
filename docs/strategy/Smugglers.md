@@ -48,4 +48,6 @@ Beats Corrino, Ecaz, Vernius; even with Harkonnen; Fremen beats sniper comps (me
 - Its army can leave via Extraction Network: a hunt on it can end with the prey gone (hunt target-invalid trigger covers it).
 - UHQs in our villages feed it (vision, hegemony, resources): retaking / defending villages has extra value against a Smugglers leader (C6).
 
+- **UHQ vs Annex Authority (logs 2026-12-17, 20 Smugglers matches):** an HQ costs 5 x (n + 1) Authority (+ 50 x (n + 1) Solari; D ability), linear, while the Annex costs 123-500 and rises 50% per owned village; Smugglers earn about 6.5-8.4 Authority a day. The Annex reserve held HQs back 5 days on average after the Annex was affordable (up to 47) and the leader's villages hosted our HQs late and far (Arrakeen's nearest at 70-107 units, first install day 34-150, most 220-310). A human Smugglers plays many HQs and few villages (Macro line), so the reserve may not outrank an HQ that pays: a foothold near the base-kill target's main base, or a host whose extension gain justifies its Authority (`uhq.py` pay).
+
 **Already covered:** far annex, UWHeadquarters excluded from our land, UHQ cap / placement / extensions (`uhq`, AI-POLICY §5a).
