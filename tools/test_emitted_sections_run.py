@@ -155,7 +155,7 @@ class EmittedSectionsRun(unittest.TestCase):
                          thr=0.0)
         self.reaches(p, 'p2k', {'p_none', 'p_cond'})
         p = self.p.setup('_emit_phase', fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0, mn=0.0,
-                         thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0)
+                         thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, anv=False, anq=-1)
         self.reaches(p, 'p1', {'p_none', 'p_cond'})
         # a new go (phase -> 2) drops the last go's arrival plateau (peak + timer): it must not read a plateau at once
         base2 = Obj()
@@ -167,7 +167,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertNotIn(base2, p.maps[p.map_ids['bcsat']])
         # the base's regen / armor window (resolution SpacingGuildRessources) holds the muster instead of sending the go
         p = self.p.setup('_emit_phase', fac=Obj(kind='F'), be=Obj(atb={523: 0.05}), ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0,
-                         mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, t=100.0)
+                         mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, t=100.0, anv=False, anq=-1)
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the log throttle reads the game clock
         self.reaches(p, 'p1', {'p_none'})
 
@@ -221,7 +221,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.handlers[ai] = lambda e: e.get('ai', True)
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=Obj(posx=0, posy=0),
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, bcpm={}, gph=1, gq=0.0,
+                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
                          orders=[], bcmc={})
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the arrival gate's drop credit reads the clock
         self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
@@ -238,7 +238,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
                                  st=Obj(armies=[ready, away, held], factions=Arr([fac]), time=100), sarr=[ready, away, held],
                                  t=100, k=0, mm_=0.0, mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)},
-                                 xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, bcpm={}, gph=gph, gq=0.0, orders=[], bcmc={held: 99})
+                                 xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=gph, gq=0.0, orders=[], bcmc={held: 99})
                 p.logs.clear()  # one `pmx` row per subtest: the 60 s throttle map and the log are shared by both
                 p.maps[p.map_ids['bcpmx']].clear()
                 p.maps[p.map_ids['tkp']][held] = P_RALLY
@@ -265,7 +265,7 @@ class EmittedSectionsRun(unittest.TestCase):
         armies = [Obj(posx=300, posy=0, power=70, owner=ally)]
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={ally: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, bcpm={}, gph=1, gq=0.0,
+                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={ally: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
                          bcmc={})
         seen = []
         p.handlers[p.frame['free']] = lambda a, orders: seen.append(orders) or True
@@ -288,7 +288,7 @@ class EmittedSectionsRun(unittest.TestCase):
         armies = [Obj(posx=300, posy=0, power=p_, owner=o) for p_, o in ((100, fac), (70, same), (30, other), (20, away))]
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, bcpm={}, gph=1, gq=0.0,
+                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
                          orders=[], bcmc={})
         m = lambda n: p.maps[p.map_ids[n]]
         for f in (same, other, away):
