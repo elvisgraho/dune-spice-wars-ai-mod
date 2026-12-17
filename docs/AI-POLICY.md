@@ -921,6 +921,19 @@ The campaign uses direct commands and a shared strike against the main base.
   unchanged for the ranking. Churn cost read in 231522 g3860-4390: none beyond rows: the doomed press held no army (no order, raid
   refused), blocked only its own village for PRESS_RETRY, and was the only soft village in the pass (`bkpress` soft 1); the credit
   came from Fremen's posted 615k (jp 249702 = JOINT_W x), whose own press never started (its top Annex choice was Tuo-Al'mah, akeep).
+  Level-1 disrupt window (choamcouncil 20261217-233212, Atreides 24.5k -> 30k g1630-2413; no `KILL_DAYS_DIV`, `vplan` kd 672 / kr 538: the kill
+  is rejected, plan `disrupt` need villages, level 1): the three members did nothing for 783 s because (1) `annex/scoring.py`'s village-reach
+  steer and the denial / race reading are level-2 only (`lvi < 2`), so at level 1 no `bklv` / `bkden` row exists and no stepping stone is
+  scored (OPEN, annex owner: the "kill rejected, take villages" plan is the one that needs the steer); (2) `bkpress` front 0 / soft 0 /
+  `ay` 0: every army in reach fails `raidsup` (`as` = `ar` 99 / 99, `am` 0: out of reach even at full supply, `sdm` Fremen 231, Harkonnen
+  494, Smugglers 687); (3) Fremen's Annex scans did pick leader villages (Ulval s 44 c 69, g1753) and `sfc` refused them: ours 413k vs
+  theirs 736k (right: the stack is at home); its focus boosted neutral Lambu (sc 255) and its Annex of Rab-mur died 3 x on
+  InsufficientSupply (`wfail` sup 84 vs min 99, g1813 / 2235); Authority sat at the 500 cap. The `ArmyFight` orders g1770-2410 were local
+  Defense / Military fights on armies of no owner (`tgt` k null, x 1540-1557 beside Harkonnen's land: renegade raiders), not on Atreides.
+  Built (raid.py, `CAP_RAID_W` 0.5): a neutral village among the leader's counted captures (`vhu` / `vhs` verdict 1 or 3) ranks 0.5 x nearer
+  in a plan member's (level >= 1) raid pick at any leader ETA; its Pillage leaves it Devastated = Untargetable 20 days, so the leader cannot
+  siege it (Birnin / Tab-Al'nun would have been denied if a member's ready armies reached them: Smugglers pillaged Run-riyah g1960-2068,
+  ~280 away, 10 armies). Reach is still the supply budget; nothing here touches the base campaign's holds.
   Consequence: the first mover needs its own ready force (the joint credit no longer starts a raid-press alone); overturns the pick half of
   ad53a48 (joint reach) for out-of-range villages: its evidence (killplan 090152, solo presses dropped `weak`) is the same failure.
   (2) `annex/valuation.py` holds the best candidate when it is the leader's village, short of Authority by under `DEN_HOLD_GAP` of its

@@ -66,6 +66,7 @@ from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
+from rules.victory import VH_STAT, VH_UIDS
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
 RAID_FC_ENTER = 1.2  # forecast entry for a raid (abort ABORT): bolder than ENTER (user: raids on enemies were too
@@ -1012,6 +1013,30 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JNotEq', a=rvo, b=rul, offset='ru_d')
     fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, BK_RAID_LEADER))
     fb.label('ru_d')
+    # the leader's next captures (victory.py `vhu1`-`vhu3` with verdict 1 / 3, the forecast of the villages its Hegemony will land): a
+    # neutral one a plan member (level >= 1) can pillage ranks CAP_RAID_W x nearer, at any leader ETA. A Pillage leaves it Devastated =
+    # Untargetable 20 days (REVERSING), so the leader cannot siege it meanwhile: the denial a member too weak for the base can still
+    # make (killplan 20261217-233212: Atreides took Birnin g2286 and Tab-Al'nun g2412, neutral, 150 from its villages, nobody went)
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', ve), offset='cc_d')
+    ccl = _bk_target(fb, b, cx, fac, 'cc_d')
+    ccid = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ccid, src=b.cast(fb.get(ve, '__uid'), 'i32'))
+    for k in range(3):
+        nx = _uid('ccs')
+        ccs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STAT[k]), fb.dyn(ccl))
+        fb.op('JNull', reg=ccs, offset=nx)
+        ccq = fb.reg(cx.t('i32'))
+        fb.op('SafeCast', dst=ccq, src=ccs)
+        fb.op('JEq', a=ccq, b=b.const('i32', 2), offset=nx)   # lands after its finish: not a contest
+        ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[k]), fb.dyn(ccl))
+        fb.op('JNull', reg=ccu, offset=nx)
+        ccw = fb.reg(cx.t('i32'))
+        fb.op('SafeCast', dst=ccw, src=ccu)
+        fb.op('JNotEq', a=ccw, b=ccid, offset=nx)
+        fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, CAP_RAID_W))
+        fb.op('JAlways', offset='cc_d')
+        fb.label(nx)
+    fb.label('cc_d')
     fb.op('JFalse', cond=pref, offset='noeff')
     fb.op('Mov', dst=eff, src=zero)
     fb.label('noeff')

@@ -906,6 +906,7 @@ DEN_AUTH_CAP = 500    # the Authority stock cap (GENERAL): a capture dearer than
 DEN_CHEAP = 0.35      # a neutral Annex under this share of the capture's cost delays it by that little (not held back)
 DEN_LEAD_W = 1.6      # the leader's own village: its Annex score x this under the reading (instead of BK_ANX 1.3)
 DEN_CAP_W = 1.5       # a neutral village among the leader's counted captures (`vhu` / `vhs`): its Annex score x this (annex/scoring.py leader capture contest; a guess)
+CAP_RAID_W = 0.5      # raid: a neutral village among the leader's counted captures (`vhu` / `vhs`) ranks this x nearer for a plan member (a guess)
 RACE_REF = 275        # Authority a level-2 member keeps for the foothold while no denial reading is fresh AND the muster never priced a foothold (bks.foot_cost wins; annex/scoring.py race reading; killplan 20261217-231522 `footx` cm 241-309, why-4 cost 275-280)
 DEN_HOLD_GAP = 0.4   # the leader's village is saved for (no swap to a cheaper neutral) while its missing Authority is under this share of its cost
 
