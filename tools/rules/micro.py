@@ -13,6 +13,7 @@ from rules.commands import _if_rejected
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
 from rules.leave import divert_log, LV_CHASE
+from rules.focus import focus_assigned, focus_held
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
@@ -278,6 +279,39 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('JNull', reg=te, offset='chk_d')
     q = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    # group focus (rules/focus.py, COMBAT-PUSH 3: which enemy the group on this mission fights, chosen among the fights aimod_leave
+    # lets through): an army the pass assigned gets its ArmyFight on the group's target (not micro's pick or the zone focus; the
+    # old-target stickiness `fgok` does not hold it), an army it stamped as holding its siege gets no ArmyFight at an army
+    fgok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fgok, value=False)
+    fb.op('JNull', reg=3, offset='gf_no')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='gf_no')
+    fge = fb.reg(cx.t('ent.Entity'))
+    focus_assigned(fb, b, cx, 3, army, t, fge, 'gf_h')
+    gnul = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=gnul)
+    glv = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=glv, fun=helpers['leave'], arg0=army, arg1=fge, arg2=gnul)
+    fb.op('JSLt', a=glv, b=b.const('i32', 0), offset='gf_no')  # no longer worth it: the usual decisions below
+    gfo = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=gfo)
+    gft = fb.reg(et_t)
+    fb.op('MakeEnum', dst=gft, construct=ei, args=[fge])
+    fb.op('DynSet', obj=gfo, field=cx.s('actionTarget'), src=fb.dyn(gft))
+    fb.op('ToVirtual', dst=opt2, src=gfo)
+    fb.op('Mov', dst=te, src=fge)
+    fb.op('Bool', dst=fgok, value=True)
+    fb.op('JAlways', offset='fc_d')
+    fb.label('gf_h')
+    focus_held(fb, b, cx, army, t, 'gf_no')
+    b.as_a(te, 'ent.Army', 'gf_no')  # a fight with an army only
+    fb.op('Bool', dst=skip, value=True)
+    _throttle(fb, b, cx, 'fhold', army, FSKIP_T, 'chk_d')
+    gfa = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=gfa, src=army)
+    _log_ev(fb, b, cx, helpers, 'fhold', [('f', fb.get(3, 'kind')), ('a', gfa), ('tgt', te)])
+    fb.op('JAlways', offset='chk_d')
+    fb.label('gf_no')
     # one decision whether this contact warrants leaving the route or the siege (rules/leave.py aimod_leave: the campaign
     # marchers' fire / block / behind test, the wave member's chase test). A refusal skips the call: a committed wave army
     # keeps its ArmySiege on the base (the raze re-sends it to one that already walked out), a marcher its march. Logs `wchase`
@@ -404,6 +438,7 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     # between two militia every 1-2 s): another target while the last one we sent is still valid, within STICK_R and was
     # first sent less than STICK_MAX s ago -> skip. Logs `astick` (f, a, n) per army per FSKIP_T s
     fb.label('stick')
+    fb.op('JTrue', cond=fgok, offset='send')  # the group's focus is the group pass's, not the old pick's stickiness
     lga = b.as_a(lg, 'ent.Army', 'send')  # armies only: away from a structure (a turret) to an army is a real switch
     lge = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=lge, src=lga)

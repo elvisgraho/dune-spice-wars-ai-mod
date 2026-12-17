@@ -37,6 +37,7 @@ from rules.commands import _move_to, _do_on, _if_rejected
 from rules.micro import flee_owned
 from rules.worm import worm_free_log
 from rules.leave import divert_log
+from rules.focus import focus_pref
 
 
 STRIKE_BC_T = 20  # s: an army the base-kill campaign claimed this recently marches with the campaign (pass 3)
@@ -468,6 +469,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Call1', dst=q, fun=pw, arg0=x)
     fb.op('JSLte', a=q, b=zero, offset='x')
     fb.op('Mov', dst=dn, src=d)
+    focus_pref(fb, b, cx, fac, otg, x, dn, zero)  # the group's focus wins (rules/focus.py)
     fb.op('Mov', dst=e, src=x)
     fb.op('JAlways', offset='x')
     fb.label('xd')
@@ -548,6 +550,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Call1', dst=q, fun=pw, arg0=cx_)
     fb.op('JSLte', a=q, b=zero, offset='cx')
     fb.op('Mov', dst=dn, src=d)
+    focus_pref(fb, b, cx, fac, cbase, cx_, dn, zero)  # the group's focus wins (rules/focus.py)
     fb.op('Mov', dst=e, src=cx_)
     fb.op('JAlways', offset='cx')
     fb.label('cxd')

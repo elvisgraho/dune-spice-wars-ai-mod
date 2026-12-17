@@ -276,8 +276,32 @@ point (`micro.flee_owned`: maps `fmt`/`fmx`/`fmy`, within `FLEE_ARRIVE_R`, at mo
 Attack (attack-resend) and the en-route strike (including its stop move) leave it alone.
 Once arrival is observed, clear `fmt` so leaving the point cannot revive the retreat. Keep
 the last accepted send time (`fmsent`) for duplicate Move suppression.
-Let order phases and `micro.py` handle local targeting, including focus
-fire. Check time on target and losses, especially when strike and micro disagree. Preserve the
+Let order phases and `micro.py` handle local targeting; the group focus below chooses
+WHICH enemy a group on one mission fights, `aimod_leave` whether to leave the route or siege for it at all. Check time on target
+and losses, especially when strike and micro disagree.
+
+**Group focus** (`rules/focus.py`, COMBAT-PUSH item 3). Every `FGRP_T` s a pass gives each local group on one mission one primary
+enemy across zone boundaries: the base-kill campaign's armies (claimed within `FGRP_CAMP_T`) around its base, and each Military
+order on a structure in Engage / Action around its target (armies within `FGRP_MEM_R`). Another fight stays independent: an army in
+no group keeps micro's per-zone focus (`ffoc`). Candidates: visible, attackable, at war (or a raider aimed at us), armed, within
+LOCAL of the structure, passed by `aimod_leave` for the member and by the engine's `Entity.canFightWith` (reach, visibility,
+attackable). The estimate is the engine's own `HPowerScore.offensivePotential` against the enemy's health-weighted armor
+(`$HCombatStats.unitCombatStats`: health, armor, power, attack speed, damage modifier) plus each member's walk to its range
+(`get_attackRange`, `getSpeed`). The detachment takes the best army-killers first (damage against the enemy over damage against the
+structure's armor: siege specialists last), a member only if it shortens the kill by `FGRP_GAIN`, until the kill takes
+`FGRP_QUICK_T`: units that cannot connect in time and excess damage stay on the structure. The enemy is killed first only if the
+damage it deals before the structure falls (siege goes on) exceeds the damage it deals during its kill plus the structure's guns for
+the siege delay: a nearly dead base is finished, a blocker that would hurt the group first is killed. Ranked by benefit per kill
+second; the standing focus is kept unless a challenger is `FGRP_STICK_K` x better, it left the list (dead, hidden, unattackable, out
+of reach, or refused by `aimod_leave`: a retreat past the wave guard ends the chase) or lost no health for `FGRP_STALL_T` s (observed
+loss replaces the estimate when they differ by `FGRP_OBS_K`; the structure's fall time likewise, from a window the group sieged
+alone). An enemy that comes back and hurts again is simply a candidate again. The pass sends the detachment ArmyFight itself; the rest
+of the group is stamped to hold its siege (micro refuses its ArmyFight at an army), raze.py counts an assigned army as fighting
+(never ArmySiege over it: killplan g1580) and strike.py prefers the group's focus as its target. An army released from an assignment
+is sent ArmySiege on its structure at once. Occupiers of a neutralised village (within `CAPL_R`) and armies held by a flee, an
+emergency owner, a worm flee or the capture leash are never taken. Rows `fgrp` (f, act set / keep / end, why, tgt, M, n, na, ttk,
+dc, dk, T), `fhit` (the first observed health loss of the focus: tf, dl) and `fhold` (micro refused a held army's fight). Numbers
+are provisional; judge by the rows. Preserve the
 player's choice to let temporary armies leave lost fights. For a stalled heal, compare progress
 within the same order and destination. Check the danger of the replacement route and avoid
 sending the army straight back. See `heal/`, `rsguard.py`, `strand.py` and `rotate.py`.

@@ -1027,6 +1027,20 @@ CN_CONDUCT = 'cncd'   # pair map: faction -> (faction -> game time): a faction p
 CN_DEF_TTL = 900      # s (30 game days): how long such a record discounts that faction's votes still to come from the plausible support (`pl`; the margin never counted them)
 
 # ---- mixed play (rules/vgate.py)
+# Group focus (rules/focus.py, COMBAT-PUSH item 3): which enemy a local group on one mission fights. Provisional, first build.
+FGRP_T = 2          # s: pass period (one `aimod_focus` pass per faction)
+FGRP_FRESH_T = 5    # s: a pass's assignment / hold stamp is trusted this long (two passes and a little)
+FGRP_MEM_R = 300    # a group member is an order / campaign army within this of the mission's structure (the column's reach, = STRIKE_CAMP_R)
+FGRP_CAMP_T = 20    # s: an army the base-kill campaign claimed this recently is one of its group (= STRIKE_BC_T)
+FGRP_QUICK_T = 8    # s: a kill this quick needs no more attackers: the rest (excess damage) stays on the structure
+FGRP_GAIN = 0.15    # an attacker joins the detachment only if it shortens the kill by this share (a late arrival does not)
+FGRP_STICK_K = 1.5  # a challenger replaces the standing focus only above this x its benefit rate (materially better)
+FGRP_OBS_T = 6      # s: a focus / structure is observed this long before its health loss may stand in for the estimate
+FGRP_OBS_K = 3      # ... and does when the estimated and the observed rates differ by more than this factor
+FGRP_STALL_T = 10   # s: a focus whose health has not dropped this long is unproductive and dropped
+FGRP_BAN_T = 10     # s: a dropped (unproductive) focus is not picked again this soon
+FGRP_RESEND_T = 4   # s: the pass re-sends a member's ArmyFight at most this often (not while it already fights the focus)
+FGRP_LOG_T = 10     # s: one `fgrp keep` row per group at most this often (set / end rows always)
 VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: the tick chain returns at once for them and every
                        # wrapper that calls vanilla_gate passes through to vanilla. Crash / null fixes and the ai-log rows stay on.
                        # Set by a scenario's `"switches": {"VANILLA_FACTIONS": ["Atreides"]}` (a list of strings, no bool).
