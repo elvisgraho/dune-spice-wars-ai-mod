@@ -50,7 +50,7 @@ evidence named here; each was changed back and forth before it settled.
 - **One reach for the campaign: max(Pm, M).** Muster entry, exit and go read the same reach against the go bar; a
   separate exit bar left a dead band where a muster could neither go nor leave (`050843`, `d5ed795` -> `d06315d`).
 - **The base outranks the village.** Leader-village presses yield to a live campaign past attrition; only armies the
-  arrival gate refuses take a leader village (user). The strike mass bar scales with the base's remaining life
+  arrival gate refuses, or the spare ones (§5b "Spare armies"), take a leader village (user). The strike mass bar scales with the base's remaining life
   (damage ~ N^2, REVERSING), so do not retune it as a flat ratio.
 - **One owner per army per order stage.** spos stamps its step and micro yields; the Flee Move owner ends at arrival;
   the leash owns its occupier. A conflict is fixed in the owner, never with another command writer.
@@ -355,6 +355,25 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    FC_REACT_T, and in killplan 125641 the leader's visible armies stood 93-98% within 300 of Arrakeen in every phase
    (attrition, muster, strike, regroup), so the villages beyond ~480 of it (Marnit, Run-riyah, Qal-ur) are the undefended
    ones in every phase. The supply budget still bounds each walk.
+   Spare armies (killplan 20261217-182854, Atreides won by Hegemony g3337: phase 1-2 held every admitted army of the three
+   members for ~1600 s with one strike committed (g2200, spent by g2260); `bkpress` `ar` 60-105, `ay` 0, 0 orders on an Atreides
+   village; reach was not it: `raid` `refuse ready` stood 28-149 from the village with `nr` 3-14 armies in reach). The user's rule:
+   take the leader's territory while the base kill is not striking, never at the base attack's cost. While no strike is committed
+   (map `bcsk` empty; phase 1-3, level 2) `bkcamp/phase.py` posts a per-member quota (`spo` / `spq`): its share (reachable power
+   `pmo` / `pm`) of `BC_SPARE_K` 1.5 x the go bar (`Da` x `BC_KILL`), 2.25 `Da` coalition-wide (wider than the kit release's 1.2:
+   a go can commit within a minute). `muster.py` (phase 1, 3) and `go.py`'s re-claim (phase 2) claim armies only up to it; the
+   rest are left unclaimed and stamped (map `bcsa`, army -> time; `bcamp` act `spare`: `rq` quota, `rh` held, `nf` freed) and the
+   go's gather leaves a stamped army out of its armies. `_launch_ready` (pick, keep forecast, raid) treats an army with a stamp
+   under `SPARE_FRESH` 20 s (or a kit wait release stamp, `bcrl`) as free of the campaign's hold. A strike commit ends the quota
+   the next pass (stamps lapse, the muster / go claim everything again) and the keep's `camp` drop fires only with the strike
+   committed, so a walking press is never recalled by the quota's own moves; an occupation under way still finishes. A member
+   below its share, or with no reachable power, holds everything. `M` still counts spare armies (as with the kit release); the
+   held mass is what the go bars read. `bkpress` `ah` = armies in reach the campaign holds (admitted, not spare).
+   Hegemony (engine: GENERAL.md, REVERSING "How Hegemony is gained"): the `ControlledRegions` level (600 / 1000, +1000 special) is
+   set from the owner's current villages, so an Annex or Liberate of an Atreides village drops it at once; the Crafts Workshop
+   (`CraftsWorkshop`, 8 / day, `THegemony_BaseGain_Flat`, special regions only) accumulates for the owner of its village, so a
+   captured or liberated workshop village stops feeding the old owner. A Pillage keeps the village owned: whether the workshop
+   keeps running on a Devastated village is unverified (no `vheg` `p` drop after a Pillage was found).
    Joint press: members of one plan (same `vtgt`, at peace with each other) judge a leader village together. Each posts its own
    power in reach of every leader village (`rules/joint.py`, maps `jpv` / `jpt`, refreshed each strat pass) and the pick, the
    keep, raid's launch and the siege gate (`sfc`) add `JOINT_W` x the fresh posts of the others (in the pick those pressing

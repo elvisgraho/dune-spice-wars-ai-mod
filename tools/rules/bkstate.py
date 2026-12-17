@@ -90,6 +90,7 @@ KS_GIVEUP = 'bcsgu'   # B -> time a member found the ring plus the arriving powe
 KIT_TO = 'bckto'      # B -> time a member's kit wait ran out (phase.py kit_gate): the wait is over for the whole muster (the phase start <= this), whatever the l2 / kit posts read on later passes
 KIT_CAN = 'bckc'      # faction -> last pass it posted Landsraad 2 AND Intel >= BC_KIT_INTEL (phase.py: it can buy Defense Breaches within the kit wait); the kit gate's `l2` reads it, the preparer ranking still reads bcl2
 REL_ARMY = 'bcrl'    # army -> last time the kit wait release left it unclaimed (muster.py): once the release ends the muster takes it back out of its own order (a siege / raid) for the go
+SPARE_ARMY = 'bcsa'   # army -> last time the campaign left it unclaimed as spare (member.py quota `spo` / `spq`, muster.py and go.py): strat `_launch_ready` takes it for a leader village while the stamp is fresh (SPARE_FRESH)
 
 # ---- maps of other rules the campaign, sdrop and the ops brain read (the strings stay as stored: logs and docs name them)
 PLAN_LEVEL = 'bkv'     # faction -> its military level, the one projection of the victory decision (0 none, 1 disrupt, 2 intervene;

@@ -96,11 +96,12 @@ def _press_reach(fb, b, cx, fac, ve, prr):
     fb.label(u + 'nb')
 
 
-def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None):
+def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None):
     """Jump to `skip` unless army y is one a siege launch on village ve can take: not fighting, raidable (no order of
     another kind) and within the supply budget of the walk (aimod_raidsup; sd = our land's distance to ve). One test
     for the press pick, the keep (`_press_force`) and raid's count and selection (rules/raid.py). `sup_skip`: where an army
-    that fails only the supply budget goes (the `bkpress` diagnostic counts those apart), else `skip`."""
+    that fails only the supply budget goes (the `bkpress` diagnostic counts those apart), else `skip`; `hold_skip`: likewise for an army
+    the live campaign holds (admitted by its gate and not spare)."""
     u = _uid('lrd')
     ok = fb.reg(cx.t('bool'))
     # a live campaign past attrition keeps every army its arrival gate admits (the muster counts and claims it): only an army the
@@ -111,8 +112,17 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_ski
     fb.op('Mov', dst=cho, src=b.call('ent.Entity.get_owner', y))
     _camp_holds(fb, b, cx, cho, ve, chd, chb)
     fb.op('JFalse', cond=chd, offset=u + 'nh')
+    # an army the campaign left unclaimed as spare (member.py quota `spo` / `spq`: beyond this member's share of BC_SPARE_K x the go
+    # bar, no strike committed) or the kit wait release freed (muster.py) is free for the leader's villages while its stamp is fresh
+    tnow = b.field(_state(fb, b, cx), 'time')
+    spa = _age(fb, b, cx, _global_map(fb, b, cx, bks.SPARE_ARMY), y, tnow, u + 'ns')
+    fb.op('JSLte', a=spa, b=b.const('f64', SPARE_FRESH), offset=u + 'nh')
+    fb.label(u + 'ns')
+    rla = _age(fb, b, cx, _global_map(fb, b, cx, bks.REL_ARMY), y, tnow, u + 'nr')
+    fb.op('JSLte', a=rla, b=b.const('f64', SPARE_FRESH), offset=u + 'nh')
+    fb.label(u + 'nr')
     _arrive_gate(fb, b, cx, helpers, y, chb, u + 'nh', u + 'ag')
-    fb.op('JAlways', offset=skip)
+    fb.op('JAlways', offset=hold_skip or skip)
     fb.label(u + 'nh')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset=skip)
     fb.op('Call2', dst=ok, fun=raidable, arg0=y, arg1=orders)
@@ -128,9 +138,9 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_ski
     fb.op('JFalse', cond=ok, offset=sup_skip or skip)
 
 
-def _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None):
+def _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None):
     """The press's test for a spare army (pick and keep): the launch's (`_launch_ready`)."""
-    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip)
+    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip, hold_skip)
 
 
 def _press_why(fb, b, cx, fac, why):
@@ -468,6 +478,9 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     _camp_holds(fb, b, cx, fac, ve, kch, kcb)
     fb.op('JTrue', cond=kocc, offset='kcamp_ok')
     fb.op('JFalse', cond=kch, offset='kcamp_ok')
+    # ... only once the base's strike is committed: before it, the campaign's spare armies (muster.py / go.py) are the press's, and a
+    # walking press must not be recalled by the quota moving with `M` (the launch took the army when it was spare)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(kcb)), offset='kcamp_ok')
     ku = _uid('kcm')
     ki, kj = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     kix = fb.reg(cx.t('i32'))
@@ -620,9 +633,10 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     # of the armies in reach that fail only the supply budget now (`as`), those whose max supply would walk the leg from our
     # land at the engine's cost (`am`: SD_VAN_K x max supply >= sd x SUP_U x VSUP_PATH, the filters' own lower bound): a refill,
     # not the geometry, is their gate; `as` - `am` are out of reach even full
-    kas, kam = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    kas, kam, kah = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kas, src=zi)
     fb.op('Mov', dst=kam, src=zi)
+    fb.op('Mov', dst=kah, src=zi)  # armies in reach the live campaign holds (admitted by its gate, not spare)
     kbq, kbh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kbq, src=b.const('f64', 0))
     fb.op('Mov', dst=kbh, src=b.const('f64', 0))
@@ -690,7 +704,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JFalse', cond=bkp, offset='kar_n')
     fb.op('Incr', dst=kar)
     fb.label('kar_n')
-    _army_ready(fb, b, cx, helpers, y, ve, psd, orders, raidable, 'rc', 'kas')
+    _army_ready(fb, b, cx, helpers, y, ve, psd, orders, raidable, 'rc', 'kas', 'kah')
     fb.op('JFalse', cond=bkp, offset='kay_n')
     fb.op('Incr', dst=kay)
     fb.label('kay_n')
@@ -699,7 +713,11 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JSGte', a=d, b=dm, offset='rc')
     fb.op('Mov', dst=dm, src=d)
     fb.op('JAlways', offset='rc')
-    fb.label('kas')  # the supply budget refused it (the other gates are `ar` - `ay` - `as`)
+    fb.label('kah')  # the live campaign holds it (`ah`)
+    fb.op('JFalse', cond=bkp, offset='rc')
+    fb.op('Incr', dst=kah)
+    fb.op('JAlways', offset='rc')
+    fb.label('kas')  # the supply budget refused it (the other gates are `ar` - `ay` - `as` - `ah`)
     fb.op('JFalse', cond=bkp, offset='rc')
     fb.op('Incr', dst=kas)
     fb.op('Mul', dst=q, a=psd, b=_ratio(fb, b, SUP_U * VSUP_PATH))
@@ -783,7 +801,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
                                             ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('rr', krr), ('S', S),
                                             ('jn', fb.dyn(kjn)), ('jp', kjm), ('ar', fb.dyn(kar)),
-                                            ('ay', fb.dyn(kay)), ('as', fb.dyn(kas)), ('am', fb.dyn(kam)), ('bq', kbq), ('bh', kbh)])
+                                            ('ay', fb.dyn(kay)), ('as', fb.dyn(kas)), ('am', fb.dyn(kam)), ('ah', fb.dyn(kah)), ('bq', kbq), ('bh', kbh)])
     fb.label('kb_nolog')
     fb.op('JNull', reg=best, offset='nopress')
     # mode: annex if in supply range, Annex available and affordable; else pillage if available; else skip it

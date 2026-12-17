@@ -786,6 +786,14 @@ BK_URG_ETA = 10    # days: the base-kill leader this close to winning makes the 
 BK_RAID_LEADER = 0.5   # urgent plan: a raid candidate of the leader's counts this x nearer ...
 BK_RAID_NEUTRAL = 3.0  # ... a neutral one this x farther (bleed the leader, not the map)
 BK_LIVE_T = 30  # s: base-kill ops are cast only while a member ran the campaign this recently (rules/bkill.py `bcseen`)
+# spare armies of a live campaign (killplan 20261217-182854: Atreides won by Hegemony g3337; the three members held every army
+# the arrival gate admits in muster / go for 1600 s with no strike committed, `bkpress` ar 60-105 ay 0, and placed no order on
+# a leader village): while no strike is committed the campaign claims only this member's share of BC_SPARE_K x the go bar
+# (Da x BC_KILL, split by reachable power like the kit wait release BC_REL_K); the armies beyond it are left unclaimed and
+# strat takes them for a leader village (SPARE_FRESH s after the campaign last left one spare). Over BC_REL_K 1.2: the go may
+# commit within a minute, so the held mass keeps a wider margin than in a kit wait (a guess)
+BC_SPARE_K = 1.5
+SPARE_FRESH = 20    # s: a spare stamp counts this long (campaign pass BC_T 5 + CLAIM_TTL 8: the old claim lapses before the press launches)
 BC_BREACH_R = 250   # Defense Breaches: cast once a wave army of the member's current go is this close to the leader's base (main base range 80)
 BC_M_R = 450        # a member's armies this close to the base count in the near M (the muster ring BC_MUSTER_R; match 074636: of
                     # Fremen's M 1.55M only 0.59M stood within 250)

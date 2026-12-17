@@ -118,10 +118,13 @@ def main():
     bp = collections.defaultdict(list)
     for r in rows['bkpress']:
         if float(field(r, 'g')) >= g0:
-            bp[field(r, 'f')].append((int(field(r, 'n')), int(field(r, 'reach')), int(field(r, 'soft')), int(field(r, 'jn'))))
+            bp[field(r, 'f')].append((int(field(r, 'n')), int(field(r, 'reach')), int(field(r, 'soft')), int(field(r, 'jn')),
+                                   int(field(r, 'ar') or 0), int(field(r, 'ay') or 0), int(field(r, 'ah') or 0)))
     for f, v in sorted(bp.items()):
         print(f'  {f}: rows {len(v)}  mean n {statistics.mean(x[0] for x in v):.1f}  out of reach {statistics.mean(x[1] for x in v):.1f}'
-              f'  soft {statistics.mean(x[2] for x in v):.1f}  jn>0 {sum(1 for x in v if x[3] > 0)}')
+              f'  soft {statistics.mean(x[2] for x in v):.1f}  jn>0 {sum(1 for x in v if x[3] > 0)}'
+              f'  armies in reach ar {statistics.mean(x[4] for x in v):.0f} ready ay {statistics.mean(x[5] for x in v):.0f}'
+              f' campaign-held ah {statistics.mean(x[6] for x in v):.0f}')
 
     print('\n4. raid starts on leader villages and how they ended')
     orders = {}

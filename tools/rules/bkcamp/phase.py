@@ -355,6 +355,23 @@ def _emit_phase(c):
     fb.label('ko_d')
     # the defender power the P / M bars compare with: Da = D - Dg as the ring bar reads it
     dda = _emit_da(fb, b, cx, dd, dg, _uid('pda'))
+    # spare armies (thresholds BC_SPARE_K, strat `_launch_ready`): while no strike is committed the campaign claims only this
+    # member's share of BC_SPARE_K x the go bar (Da x BC_KILL, split by reachable power: pmo / pm, like the kit wait release); the
+    # armies beyond it (spo / spq, read by muster.py and go.py) are left unclaimed for a leader village. Never in attrition (phase
+    # 0: every army is the press's already) nor with a strike out (the base outranks the village)
+    spo, spq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
+    fb.op('Bool', dst=spo, value=False)
+    fb.op('Mov', dst=spq, src=zero)
+    fb.op('JSLt', a=ph, b=b.const('i32', 1), offset='sp_d')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='sp_d')
+    fb.op('JSLte', a=pm, b=zero, offset='sp_d')
+    fb.op('JSLte', a=pmo, b=zero, offset='sp_d')
+    fb.op('JSLte', a=dd, b=zero, offset='sp_d')
+    fb.op('Mul', dst=spq, a=dda, b=_ratio(fb, b, BC_KILL * BC_SPARE_K))
+    fb.op('Mul', dst=spq, a=spq, b=pmo)
+    fb.op('SDiv', dst=spq, a=spq, b=pm)
+    fb.op('Bool', dst=spo, value=True)
+    fb.label('sp_d')
     # the campaign's reach map (docs/AI-POLICY.md "Campaign reach"): the reachable power's share of the entry bar, posted every
     # pass; REACH_S = since when it has read under 1 while the campaign sat in attrition (victory.py judges a kill on it)
     fb.op('JSLte', a=dd, b=zero, offset='rr_d')
@@ -619,3 +636,4 @@ def _emit_phase(c):
     fb.op('Mov', dst=ph, src=nph)
     # this member's part
     _give(c, bcgo=bcgo, ph=ph, relo=relo, relq=relq)
+    _give(c, spo=spo, spq=spq)

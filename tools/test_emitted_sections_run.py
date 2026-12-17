@@ -47,7 +47,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_muster_member_loop_runs(self):
         a, target = Obj(posx=100, posy=0, isFighting=True, free=False), Obj(posx=100, posy=0)
         p = self.p.setup('_emit_muster', my=[a], mlen=1, ffv=target, bcmc={a: 99}, t=100, orders=[], att=False,
-                         fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0)
+                         fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0)
         p.maps[p.map_ids['tkp']][a] = 65
         p.maps[p.map_ids['tkt']][a] = 99
         p.maps[p.map_ids['bccap']][a] = target
@@ -2326,7 +2326,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_a_refused_muster_claim_marks_nothing(self):
         a, owned = Obj(), {}
         p = self.p.setup('_emit_muster', my=[a], mlen=1, ffv=Obj(), bcmc=owned, t=100, orders=[], att=True, ffsp=0,
-                         ffcap=50000, fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0)
+                         ffcap=50000, fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0)
         p.handlers[p.frame['helpers']['claim']] = lambda army, rank: False
         self.reaches(p, p.fb.labels['mu'] - 1, {'mud'})
         self.assertFalse(owned)

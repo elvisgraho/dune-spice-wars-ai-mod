@@ -94,8 +94,8 @@ def _emit_muster(c):
     pack), the staging walk. A scenario `campaignTarget` {faction: village} pins that faction's capture to the village
     (see the foothold capture below); without it nothing here is emitted."""
     (_ours_claimed, _route_move, add, at, att, b, bcmc, be, ctrl, cx, fac, fb, ffcap, ffneed, ffsp, free, helpers,
-     j, ld, mlen, my, n, ok, orders, ph, pw, relo, relq, st, stg, t, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
-        'mlen my n ok orders ph pw relo relq st stg t zero')
+     j, ld, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
+        'mlen my n ok orders ph pw relo relq spo spq st stg t zero')
     fb.label('mu_start')  # (also a go member with no campaign armies: it musters / takes its foothold or step)
     # muster / regroup: free armies to our staging structure (found above)
     # a foothold siege (user 2026-10-24: try to take a foothold near the base): a leader village within BC_FOOT_NEAR of
@@ -706,6 +706,8 @@ def _emit_muster(c):
     rhd, nrl = fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=rhd, src=zero)
     fb.op('Mov', dst=nrl, src=b.const('i32', 0))
+    nsp = fb.reg(cx.t('i32'))  # armies left unclaimed as spare this pass (member.py `spo` / `spq`)
+    fb.op('Mov', dst=nsp, src=b.const('i32', 0))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
     # A fight at our capture suspends commands, not ownership. Only renew an existing
@@ -767,6 +769,18 @@ def _emit_muster(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.REL_ARMY), fb.dyn(x), fb.dyn(t))
     fb.op('JAlways', offset='mu')
     fb.label('mu_nrel')
+    # spare (member.py `spo` / `spq`, thresholds BC_SPARE_K): no strike is committed, so the muster claims only this member's share
+    # of BC_SPARE_K x the go bar; an army beyond it is left unclaimed and stamped for strat's leader-village press (`_launch_ready`
+    # reads the stamp); it is claimed again on a later pass when the share is short or a strike commits. A capture / foothold-backing
+    # muster keeps every army, as in the kit release
+    fb.op('JFalse', cond=spo, offset='mu_nsp')
+    fb.op('JNotNull', reg=ffv, offset='mu_nsp')
+    fb.op('JNotNull', reg=fsv, offset='mu_nsp')
+    fb.op('JSLt', a=rhd, b=spq, offset='mu_nsp')
+    fb.op('Incr', dst=nsp)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SPARE_ARMY), fb.dyn(x), fb.dyn(t))
+    fb.op('JAlways', offset='mu')
+    fb.label('mu_nsp')
     # every free army belongs to the muster (P_RALLY, refreshed each pass: vanilla's siege picks leave it), on its way
     # or already there
     _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', capture=ffv)
@@ -871,6 +885,11 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'release'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
                                           ('rq', relq), ('rh', rhd), ('nf', fb.dyn(nrl)), ('n', fb.dyn(n))])
     fb.label('mu_nrl')
+    fb.op('JSLte', a=nsp, b=b.const('i32', 0), offset='mu_nsl')
+    _throttle(fb, b, cx, 'bcspr', fac, 30, 'mu_nsl')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'spare'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
+                                          ('rq', spq), ('rh', rhd), ('nf', fb.dyn(nsp)), ('n', fb.dyn(n))])
+    fb.label('mu_nsl')
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
     _throttle(fb, b, cx, 'bcmu', fac, 30, 'end')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'muster'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('s', stg),
