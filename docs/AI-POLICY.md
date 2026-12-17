@@ -364,9 +364,9 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    a go can commit within a minute). `muster.py` claims armies only up to it; the
    rest are left unclaimed and stamped (map `bcsa`, army -> time; `bcamp` act `spare`: `rq` quota, `rh` held, `nf` freed) and
    `_launch_ready` (pick, keep forecast, raid) treats an army with a stamp
-   under `SPARE_FRESH` 20 s (or a kit wait release stamp, `bcrl`) as free of the campaign's hold. A strike commit ends the quota
-   the next pass (stamps lapse, the muster / go claim everything again) and the keep's `camp` drop fires only with the strike
-   committed, so a walking press is never recalled by the quota's own moves; an occupation under way still finishes. A member
+   under `SPARE_FRESH` 20 s (or a kit wait release stamp, `bcrl`) as free of the campaign's hold, but not once the go is on
+   (phase 2). The go starting or a strike ends the quota the next pass (stamps lapse, everything is claimed again) and the keep's
+   `camp` drop fires only once the go is on or a strike is committed, so a walking press is never recalled by the quota's own moves; an occupation under way still finishes. A member
    below its share, or with no reachable power, holds everything. `M` still counts spare armies (as with the kit release); the
    held mass is what the go bars read. `bkpress` `ah` = armies in reach the campaign holds (admitted, not spare).
    Hegemony (engine: GENERAL.md, REVERSING "How Hegemony is gained"): the `ControlledRegions` level (600 / 1000, +1000 special) is
