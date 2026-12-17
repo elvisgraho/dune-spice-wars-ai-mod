@@ -249,6 +249,8 @@ def build_scoring(cx, new_ids, helpers):
     # never a candidate (killplan 165117: 83 of 89 rows n 0). A village annexed there brings the others into reach. Reads our
     # armies and land and the leader's villages (public). Logs `bklv` (f, lead, n scored, r nearest leader village from our
     # land, w the walk, nc neutral candidates listed, dm the nearest of them to a leader village)
+    lvon = fb.reg(cx.t('i32'))  # 1 once the steer ran: its stepping stones (LV_MIN..w from a leader village) escape the denial drop below
+    fb.op('Mov', dst=lvon, src=b.const('i32', 0))
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='lv_d')
     lvl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(1))
     fb.op('JNull', reg=lvl, offset='lv_d')
@@ -329,6 +331,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Incr', dst=lvn)
     fb.op('JAlways', offset='lv_c')  # one boost per candidate
     fb.label('lv_cd')
+    fb.op('Mov', dst=lvon, src=b.const('i32', 1))
     _throttle(fb, b, cx, 'bklv', 1, 60, 'lv_d')
     _log_ev(fb, b, cx, helpers, 'bklv', [('f', fb.get(1, 'kind')), ('lead', fb.get(bkt, 'kind')), ('n', fb.dyn(lvn)), ('r', lvr),
                                          ('w', lvw), ('nc', fb.dyn(lvnc)), ('dm', lvm)])
@@ -341,6 +344,8 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='dnv_d')
     dnn = bks.denial_need(fb, b, cx, 1, 'dnv_d')
     dnth = fb.reg(cx.t('f64'))
+    dnaf = fb.reg(cx.t('f64'))  # Authority we hold above the capture's need: what a stepping stone may cost
+    fb.op('Sub', dst=dnaf, a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)), b=dnn)
     fb.op('Mul', dst=dnth, a=dnn, b=_ratio(fb, b, DEN_CHEAP))
     dnmb = b.call('ent.Faction.get_mainBase', 1)
     fb.op('JNull', reg=dnmb, offset='dnv_d')
@@ -359,6 +364,23 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', dne), offset='dnv')   # the leader's / another's: stays
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset='dnv')
     fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnth, offset='dnv')
+    # a stepping stone of the village reach steer (LV_MIN..w from a leader village) stays only when it does not delay the
+    # foothold capture the reading keeps Authority for (muster.py: the foothold near the leader's base, bound by Authority):
+    # our Authority after paying it still covers the capture's `need`. Smugglers' foothold came at g3140 with the reading
+    # up g1420-2300, so a stone that took that Authority would have held the base attack back (killplan 20261217-173548)
+    fb.op('JSLte', a=lvon, b=b.const('i32', 0), offset='dnv_x')
+    fb.op('JSGt', a=_annex_cost(fb, b, cx, dns, 1), b=dnaf, offset='dnv_x')   # the stone would eat the capture's Authority: dropped
+    fb.op('Mov', dst=lvk, src=b.const('i32', 0))
+    b.loop_head('dnv_s')
+    fb.op('JSGte', a=lvk, b=b.field(lvs, 'length'), offset='dnv_x')
+    fb.op('Mov', dst=lve, src=b.cast(b.call('hl.types.ArrayObj.getDyn', lvs, lvk), 'ent.Entity'))
+    fb.op('Incr', dst=lvk)
+    fb.op('JNull', reg=lve, offset='dnv_s')
+    fb.op('Mov', dst=lvx, src=b.call('ent.Entity.getDistTo', dne, lve))
+    fb.op('JSLt', a=lvx, b=b.const('f64', LV_MIN), offset='dnv_s')
+    fb.op('JSLte', a=lvx, b=lvw, offset='dnv')   # in the steer's band: stays
+    fb.op('JAlways', offset='dnv_s')
+    fb.label('dnv_x')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(dne))
     fb.op('Incr', dst=dnc)
     fb.op('JAlways', offset='dnv')
