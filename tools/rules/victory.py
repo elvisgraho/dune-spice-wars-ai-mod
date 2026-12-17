@@ -274,6 +274,14 @@ def build_victory_tick(cx, helpers):
     _map_str(fb, b, _global_map(fb, b, cx, CH_LIMIT), cur, cl, 'v_cl')
     fb.label('v_cl')
     _ne(fb, b, cl, 'money', 'v_deny')
+    # the block by buying (rules/choam.py chblc: what the shares the other holders still need cost) stops the win without a war when
+    # our own Solari pays all of it; a war is for a leader we cannot out-buy
+    cbk, sbk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK_COST), cur, 'v_war', dst=cbk)
+    fb.op('Mov', dst=sbk, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
+    fb.op('JSGt', a=cbk, b=sbk, offset='v_war')
+    fb.op('JAlways', offset='v_deny')
+    fb.label('v_war')
     fb.op('Mov', dst=resp, src=fb.string('disrupt'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_deny')

@@ -866,6 +866,11 @@ CH_STAKE_PX = 200
 CH_ROUTE_PX = 450
 CH_BID_PX = 1000
 CH_BID = 'chbid'       # map: faction -> 1 while its bid is on (hysteresis latch)
+# the block purchase (rules/choam.py; AI-POLICY "CHOAM block"): the shares the OTHER holders together still need so that faction X cannot
+# pass half of the total within CH_NONE days (its shares only come from the pool; REVERSING "CHOAM market"), and what that costs
+CH_BLOCK = 'chblk'     # map: faction -> shares the others must still add (absent: nothing to add = already held, or no estimate)
+CH_BLOCK_COST = 'chblc'  # map: faction -> Solari those shares cost at the quote with the price impact
+CH_BLOCK_PX = 600      # most a share may cost on average for a block (first value: between the route ceiling and the bid's)
 CH_BUY_LOT = 5         # shares per purchase (CMarket_Transaction_Options 5, the engine's small option)
 CH_KEEP_SOL = 400      # Solari a purchase never takes below, on top of vanilla's reserve (sres)
 CH_KEEP_D = 3          # days of a Solari deficit (negative net rate) kept in stock as well

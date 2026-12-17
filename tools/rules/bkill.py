@@ -242,6 +242,10 @@ def build_bkill_tick(cx, helpers):
     fb.op('SafeCast', dst=c, src=b.call('haxe.ds.ObjectMap.get', bkc, fb.dyn(x)))
     fb.op('JFalse', cond=ec, offset='ce_d')
     choam_finish(fb, b, cx, x, d, 'ce_d')  # rules/choam.py: its plausible days (absent: no CHOAM route for it)
+    fb.op('JSLt', a=d, b=b.const('f64', CH_NONE), offset='ce_k')
+    b.call('haxe.ds.ObjectMap.remove', bkdc, fb.dyn(x))  # no finish in sight (or held off by the other holders): no CHOAM route
+    fb.op('JAlways', offset='ce_d')
+    fb.label('ce_k')
     fb.op('JSGte', a=d, b=zero, offset='ce_pos')
     fb.op('Mov', dst=d, src=zero)
     fb.label('ce_pos')
