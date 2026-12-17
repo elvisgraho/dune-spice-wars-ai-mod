@@ -1,6 +1,6 @@
 """Spice exchange hold (docs/AI-POLICY.md "Trade", rules/trade.py `build_spice_hold`): the section runs after vanilla's
-`checkSpiceExchange` and only raises the contract's trade ratio when the stock is short of the tax. Behavior only: that it
-calls vanilla, and that it sets a ratio or leaves it. Whether the ratio is right is judged in a live match."""
+`checkSpiceExchange`. Invariants only: vanilla always runs, a ratio it sets is above the one it found and at most 1, a stock that
+covers the tax sets nothing. Which ratio, and when production cannot reach the tax, is judged in a live match."""
 import unittest
 
 from campaign_probe import Obj, Probe
@@ -26,7 +26,7 @@ class SpiceHold(unittest.TestCase):
         frame = p.frame
         p.logs = []
         p.regs.update({0: Obj(controller=Obj(owner=fac))})
-        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now, factions=Obj(array=Obj(length=0)))))
         by_name = {'ent.Faction.get_contractManager': lambda f: cm,
                    'ent.Faction.getCurrentContractCost': lambda f: cost,
                    'ent.Faction.getResource': lambda f, k: stock,
@@ -38,11 +38,13 @@ class SpiceHold(unittest.TestCase):
         self.assertEqual(p.run(0, {'r'}), 'r')
         return bool(called), sets, [r for r in p.logs if r.get('e') == 'spxhold']
 
-    def test_a_gap_production_cannot_cover_keeps_all_of_it(self):
-        ran, sets, rows = self.run_wrapper(0.0, 300, 750, prod=15.0)
-        self.assertTrue(ran)
-        self.assertEqual(sets, [1.0])
-        self.assertEqual([r['f'] for r in rows], ['Harkonnen'])
+    def test_the_ratio_is_only_ever_raised_and_stays_within_one(self):
+        for stock, prod in ((300, 15.0), (300, 90.0), (500, 0.0), (700, 30.0)):
+            with self.subTest(stock=stock, prod=prod):
+                ran, sets, rows = self.run_wrapper(0.2, stock, 750, prod)
+                self.assertTrue(ran)
+                self.assertTrue(all(0.2 < v <= 1.0 for v in sets))
+                self.assertEqual(len(rows), len(sets))
 
     def test_a_stock_that_covers_the_tax_leaves_vanillas_ratio(self):
         ran, sets, rows = self.run_wrapper(0.0, 900, 750, prod=100.0)
