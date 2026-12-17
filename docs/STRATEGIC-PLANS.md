@@ -48,8 +48,5 @@ changing targets); keep roleplay adherence apart from competitive evaluation.
 
 ## Unverified design points from the first audit
 
-- `tools/rules/peace.py` now limits the coalition shortcut to exactly one ImproveRelations on each side and no
-  resources or agents either way. Check whether the assumed partner still shares the objective. Evaluate a Guarantee
-  of Safety separately from a non-aggression pact.
 - Default Conflict is weak evidence of a diversion (`common._bk_split`); compare visible engagement and arrival windows
   before discounting a leader's forces.

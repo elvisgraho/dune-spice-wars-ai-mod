@@ -59,7 +59,7 @@ For each payment date project stock after confirmed inflows, credible production
 
 ### C. Answer incoming requests using the same reasoning
 
-Evaluate the exact bundle with roles reversed and current stock. Check the recipient's deadlines, defense, treaty upkeep, escrow, policy and the opponent's likely use. A generous deal can finance the winner. A costly deal can avert immediate elimination. Preserve protections for a winning siege and distinguish a plain truce from a bundle. Review the current coalition shortcut for stale alignment.
+Evaluate the exact bundle with roles reversed and current stock. Check the recipient's deadlines, defense, treaty upkeep, escrow, policy and the opponent's likely use. A generous deal can finance the winner. A costly deal can avert immediate elimination. Preserve protections for a winning siege and distinguish a plain truce from a bundle. (Built: the coalition shortcut drops a partner no longer publicly at war with the leader; a pure Guarantee of Safety and any offer during a siege on our structure go to vanilla.)
 
 If a different bundle works, refuse the original through the engine and consider a fresh proposal after the pair becomes eligible. Keep the two offer IDs linked for analysis. Do not edit the other party's request or assume a native counteroffer. Let the recipient decide independently, even when both sides use the mod.
 
@@ -74,13 +74,13 @@ Add pure candidate generation and evaluation in a proposed `tools/rules/trade.py
 
 ## 3. Connect trade, politics and changing loyalties
 
-Before each council, assess eligibility, agenda probability, actual candidates, spendable votes, locked ballots, Minor Houses, charter tenure and what each outcome changes. Recompute after deals, Standing changes, betrayals and agenda changes. Let the council owner compare investing, voting, saving Influence and pursuing a competing resolution. Preserve legal fallback choices if a preferred candidate disappears.
+The council owner already reads eligibility, agenda readiness, candidates, spendable votes, locked ballots, Minor Houses and charter tenure every 30 s. Left: a per-council assessment of what each outcome changes, and letting the owner compare investing, voting, saving Influence and pursuing a competing resolution. Preserve legal fallback choices if a preferred candidate disappears.
 
-Track each partner's **specific expected action**. A truce closes one front. It gives no assurance of a shared ballot, joint attack or durable loyalty. In Diplomatic Congresses, compute support per candidate. Two opponents of the leader can split their votes. Compare votes already locked, plausible support and a case where an apparent ally abstains or supports a rival. Use observed conduct and public incentives. Audit internal reads of other factions' `bkv`, `vtgt` and council objectives before treating them as credible forecasts.
+Track each partner's **specific expected action**. A truce closes one front. It gives no assurance of a shared ballot, joint attack or durable loyalty. In Diplomatic Congresses, compute support per candidate. Two opponents of the leader can split their votes. Compare votes already locked, plausible support and a case where an apparent ally abstains or supports a rival. Use observed conduct and public incentives. Built: truce offers, the council reserve, the deny ballot and the pact record read public wars only; an apparent ally that voted elsewhere is recorded (`cncd`) and leaves plausible support. Left: partner `bkv` / campaign reads in `bkcamp/numbers.py` and `opsbrain/{agents,buying,casting}.py`.
 
 A trailing faction can still control the outcome. It might be preserving a comeback, retaliating for a betrayal, extracting payment or choosing whom to help. Keep these explanations provisional. Consider whether a deal exposes us to a switch, whether we can recover without a partner, and whether a previous betrayal cost us a decisive vote. Keep trying to win unless an explicit roleplay policy narrows our options.
 
-**Case to review.** In archive 094555, Harkonnen transferred 750 Influence to Atreides in a resource exchange before Governor was denied 922–921. Review both sides' alternatives at the trade time. Neither the final margin nor the nominal deal weight proves that the exchange caused the result. See [mechanics evidence](STRATEGY-EVIDENCE.md).
+**Reviewed: 094555.** Harkonnen (pursuing Governor) sold 750 Influence to Atreides (denying) at g836 by vanilla judgement with a 0.7% weight margin; no council reserve entered either answer. The deniers size their ballots to the leader's bound + 1, so the 922–921 margin is an artifact of that sizing; the sale cheapened the denial of Harkonnen's own bid by about 750 votes, but the log does not show it decided the result. Lesson for the trade owner: an incoming bundle that asks for Influence must be judged against our own council objective.
 
 ## 4. Give the LLM a narrow, reliable interface
 
