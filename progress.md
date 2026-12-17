@@ -136,6 +136,13 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
   0.5 x the Da bar commits, else `kabort` and regroup (`bcsgu`). Live: `bcamp act skip` why per army, `gather` ring vs
   `sup`/`arr`, `kstrike` why, `kabort`; `wave` hp%/since, `direct` age/ns/nw. Check the 45-unit ready radius is not too
   strict.
+- [ ] Denial while the base is out of reach (a183df7, unseen): killplan `090152` g2720-4300 had `intervene` with Pm under
+  the entry bar, and 5-9 of the leader's 10 villages had no spare army within `BK_PRESS_R` 900 (only Smugglers pressed,
+  ~10 times, every press dropped `weak` / `nolist`; Atreides `refuse ready`). The leader's villages now use
+  `BK_ATT_PRESS_R` (4 x `PRESS_R`, 1800) while the bound base is in attrition (phase 0), `BK_PRESS_R` from muster on.
+  Live (killplan): `bkpress` `rr` 1800 in phase 0 and 900 after `phase` 0->1, `reach` count down, `strat` press and
+  `raid` starts on leader villages from several members, home villages held (`home` race gate). Open: a joint press by
+  several members on one village (each judges softness alone), `rw nolist`, Atreides `refuse ready`.
 - [ ] Arrival supply (batch 14): `shared._arrive_gate` projects arrival supply (supply - 0.35 x the off-land leg); before
   dispatch an army must arrive with 0.5 of max, once marching only an arrival under 0.15 or life under 0.6 pulls it.
   Muster claim at refill floors (life 0.6, supply 0.5, `bkfree`); go clock from the base's latest member dispatch
