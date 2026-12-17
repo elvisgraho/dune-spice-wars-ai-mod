@@ -32,7 +32,9 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def setUp(self):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}
-        self.p.handlers = {self.p.frames['_emit_numbers']['helpers']['land']: lambda fac, e: 0.0}  # aimod_land: on our land
+        hp = self.p.frames['_emit_numbers']['helpers']
+        # aimod_land / aimod_ndland (the arrival projection's): on our land
+        self.p.handlers = {hp['land']: lambda fac, e: 0.0, hp['ndland']: lambda fac, e: 0.0}
         self.p.logs = []
         self.p.wars = set()
 
@@ -318,6 +320,28 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
             self.reaches(p, 'ks_go', {stop})
 
+    def test_nodrain_land_runs(self):
+        """`build_ndland` (the arrival projection's land) and `_nodrain_zone` (also the staging pick's test): the distance to
+        the faction's nearest structure on a zone it owns or the game's `alliedZones` hold (Smugglers: the zone of its UHQ in
+        an enemy village, attr 1320); a UHQ zone missing from the cache (another faction's) does not count."""
+        for why, zones, want in (('own land only', [], 800.0),
+                                 ('uhq zone in the cache', 'uhq', 150.0),
+                                 ('uhq zone not in the cache', [], 800.0),
+                                 ('cache shorter than the zone id', [None], 800.0),
+                                 ('no cache', None, 800.0)):
+            with self.subTest(why=why):
+                fac, foe = Obj(kind='Smugglers'), Obj(kind='Fremen')
+                uz = Obj(owner=foe, id=2)
+                structs = [Obj(zone=Obj(owner=fac, id=0), posx=800, posy=0), Obj(zone=uz, posx=150, posy=0),
+                           Obj(zone=Obj(owner=foe, id=1), posx=50, posy=0)]  # an enemy village without a UHQ: never land
+                fac.update(structures=structs)
+                if zones is not None:
+                    fac['cacheData'] = Obj(alliedZones=[None, None, uz] if zones == 'uhq' else zones)
+                p = self.p.setup('build_ndland')
+                p.regs[0], p.regs[1] = fac, Obj(posx=0, posy=0)
+                self.reaches(p, 0, {'end'})
+                self.assertEqual(p.regs[p.frame['best']], want)
+
     def test_ready_gate_runs(self):
         """`_ready_gate` (the go's approach loop, refill=True): each skip reason it emits lands on the skip label with its
         reason string, and an available army falls through to the campaign's own claim and the next label."""
@@ -349,7 +373,8 @@ class EmittedSectionsRun(unittest.TestCase):
                 helpers = p.frame['helpers']
                 p.handlers = {helpers['striking']: lambda army: why == 'hold',
                               helpers['wormonly']: lambda army: why == 'worm',
-                              helpers['land']: lambda fac, e: e.get('land', 0.0)}
+                              helpers['land']: lambda fac, e: e.get('land', 0.0),
+                              helpers['ndland']: lambda fac, e: e.get('land', 0.0)}
                 if why == 'claim':
                     p.maps[p.map_ids['tkp']][a] = P_RAZE + 1
                     p.maps[p.map_ids['tkt']][a] = 100

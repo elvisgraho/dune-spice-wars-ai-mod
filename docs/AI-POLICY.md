@@ -466,6 +466,10 @@ The campaign uses direct commands and a shared strike against the main base.
   base's life, not on Da, so no bar before the go credits them; the Breaches gate (`kit_gate`) already holds the go for them. Supply Drop
   credits only the arrival projection. The late parity check uses full D. Check urgency, kit availability,
   the commitment period and timed exits before attributing a transition to a ratio.
+- Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
+  and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
+  `cacheData.alliedZones` (own zone, team zones, and for Smugglers its UHQ zones, attr 1320). A UHQ zone can stage an army and
+  spares its walk the drain, but never refills it: refill stays at villages (docs/strategy/Smugglers.md, UHQ supply).
 - `muster.py` stages on friendly land and can seek a foothold. In `go.py` the ring can commit
   against D, against the strongest fresh M, or against both Da and a share of M. The ring
   counts only ready attackers: armies on the ring point that pass `shared._ready_gate` (no

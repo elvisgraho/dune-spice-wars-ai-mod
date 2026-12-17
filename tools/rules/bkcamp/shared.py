@@ -106,11 +106,62 @@ def _drop_credit(fb, b, cx, fac, be, yes):
     fb.label(u + 'n')
 
 
+def _nodrain_zone(fb, b, cx, fac, z, no):
+    """Jump to `no` unless zone `z` is ground where faction `fac`'s armies lose no supply; falls through when it is. The
+    one test of both the staging pick (bkcamp/__init__.py) and the arrival projection (`_arrive_gate` through `build_ndland`),
+    so they cannot disagree. Mirrors the engine's `Army.isInHostileZone` (f@7338): the zone is in `fac.cacheData.alliedZones`
+    (`Faction.computeCacheData`: the zones of every player of our team, and with attribute 1320 the zones of our own
+    UWHeadquarters / MBUWHeadquarters: Smugglers), or we own it. Not a refill point: only a village (or a UHQ with the
+    Back-Alley Doctor, attr 1352) resupplies (docs/strategy/Smugglers.md)."""
+    u = _uid('nz')
+    fb.op('JEq', a=b.field(z, 'owner'), b=fac, offset=u + 'y')
+    cd = b.field(fac, 'cacheData')
+    fb.op('JNull', reg=cd, offset=no)
+    az = b.cast(b.field(cd, 'alliedZones'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=az, offset=no)
+    zi = b.field(z, 'id')
+    fb.op('JSLt', a=zi, b=b.const('i32', 0), offset=no)
+    fb.op('JSGte', a=zi, b=b.field(az, 'length'), offset=no)  # the cache is indexed by zone id: a short array is no
+    fb.op('JNull', reg=b.call('hl.types.ArrayObj.getDyn', az, zi), offset=no)
+    fb.label(u + 'y')
+
+
+def build_ndland(cx):
+    """aimod_ndland(fac, e) -> distance from e to fac's nearest structure standing on a no-drain zone of fac
+    (`_nodrain_zone`; 2^30 if none): `aimod_land` (rules/world.py build_land: zones fac owns) widened to the engine's
+    allied zones, which add a Smugglers UHQ's zone in an enemy village. The arrival projection's `land`."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('f64'))
+    b = B(fb)
+    best = b.const('f64', 1 << 30)
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    structs = b.cast(fb.get(0, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=structs, offset='end')
+    n = b.field(structs, 'length')
+    i = b.const('i32', 0)
+    b.loop_head('loop')
+    fb.op('JSGte', a=i, b=n, offset='end')
+    s = b.cast(b.call('hl.types.ArrayObj.getDyn', structs, i), 'ent.Entity')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=s, offset='loop')
+    z = b.call('ent.Entity.get_zone', s)
+    fb.op('JNull', reg=z, offset='loop')
+    _nodrain_zone(fb, b, cx, 0, z, 'loop')
+    d = b.call('ent.Entity.getDistTo', 1, s)
+    fb.op('JSGte', a=d, b=best, offset='loop')
+    fb.op('Mov', dst=best, src=d)
+    fb.op('JAlways', offset='loop')
+    fb.label('end')
+    fb.op('Ret', ret=best)
+    return fb.build()
+
+
 def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
     """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring with
     enough supply; label `ok` is placed after the test (an army without supply passes). Arrival supply = supply - SUP_U x
     the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit);
-    `aimod_land` = the distance to our nearest structure on our own zone. An army on our land (within BC_STAGE_AT of one:
+    `aimod_ndland` (build_ndland) = the distance to the army's faction's nearest structure on a zone where its armies don't
+    drain (`_nodrain_zone`: the game's own `alliedZones`, which holds a Smugglers UHQ's zone too). An army on our land (within BC_STAGE_AT of one:
     not dispatched yet) walks the part of the way from the base's distance to our land, and must arrive with BC_DEP_SUP of its
     max; one already off our land is on the march (the wave's, whole way off our land) and stays unless it can no longer
     arrive above DR_HOLD_SUP (the starving floor the raze keeps its armies down to). Replaces the plain supply share, which let
@@ -136,8 +187,8 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
     fb.op('Bool', dst=cr, value=True)
     fb.op('Mov', dst=rr, src=b.const('f64', BC_DROP_IN))
     fb.label(u + 'nc')
-    fb.op('Call2', dst=la, fun=helpers['land'], arg0=fac, arg1=e)
-    fb.op('Call2', dst=lb, fun=helpers['land'], arg0=fac, arg1=bb)
+    fb.op('Call2', dst=la, fun=helpers['ndland'], arg0=fac, arg1=e)
+    fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=bb)
     fb.op('Sub', dst=leg, a=b.call('ent.Entity.getDistTo', e, bb), b=rr)
     fb.op('JSGte', a=leg, b=b.const('f64', 0), offset=u + 'p')
     fb.op('Mov', dst=leg, src=b.const('f64', 0))

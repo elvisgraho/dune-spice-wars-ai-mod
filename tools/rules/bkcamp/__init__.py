@@ -39,7 +39,7 @@ def build_bk_campaign(cx, helpers, pw, free):
       else 0; 1 -> 0 at P < BC_POT_OUT x D after BC_COMMIT;
       2 -> 3 regroup when the strike's trade reads bad (_emit_trade) or after BC_GO_MAX s (one try); 3 -> 1 after BC_REGROUP s. A change needs its condition for BC_HOLD s;
     - this member's part (no movement code of its own, 7c): muster / regroup: each free army (aimod_free) farther than
-      BC_STAGE_AT from our staging structure (ours, nearest B, BC_STAGE_MIN..BC_STAGE_MAX from it) gets a Patrol order
+      BC_STAGE_AT from our staging structure (ours on a no-drain zone, nearest B, BC_STAGE_MIN..BC_STAGE_MAX from it) gets a Patrol order
       there, at most every BC_MOVE_T s; every free army is claimed P_RALLY each pass (on its way or there); go: no
       orders. Every member's free armies (claimed P_RALLY) march to the strike point (our land's edge on the line from
       the staging structure to B, never nearer B than BC_APPROACH; log act approach) and, once the gathered force
@@ -51,6 +51,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     Emitted as one function by the section emitters below the prologue, in order: _emit_numbers, _emit_phase,
     _emit_member, _emit_muster, _emit_go, _emit_raze. They share the context `c` (this function's locals): each takes
     the names it reads from earlier sections (`_take`) and hands on the ones later sections read (`_give`)."""
+    helpers['ndland'] = build_ndland(cx)  # the arrival projection's land (shared `_arrive_gate`; its zone test is the staging pick's)
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -113,7 +114,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('JNull', reg=s2, offset='sg')
     sz = b.call('ent.Entity.get_zone', s2)
     fb.op('JNull', reg=sz, offset='sg')
-    fb.op('JNotEq', a=b.field(sz, 'owner'), b=fac, offset='sg')
+    _nodrain_zone(fb, b, cx, fac, sz, 'sg')  # our land or a zone the game gives us no drain on (Smugglers: its UHQ zones)
     fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', s2, be))
     fb.op('JSLt', a=sd, b=b.const('f64', BC_STAGE_MIN), offset='sg')
     fb.op('JSGte', a=sd, b=sbd, offset='sg')
