@@ -27,8 +27,9 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 - [ ] Step 9 `forbidDeclaration` (batch 10). First run `20261217-024424` (roleplay, build 7966171, 107 game min,
   clean): Atreides->Fremen (all match) `ok`, 2 dmz war asks blocked (`rpblk`), 1 `dtru`, no war; Fremen->Atreides
-  (until 2400) `inconclusive` (never bit), `expired at g 2400`, Fremen declared on Atreides at g3310 (allowed). Next,
-  adviser edits (batch 15, unchecked): (A) `roleplay.py` table `rptab` (Faction -> entries {to, until, src scn|adv,
+  (until 2400) `inconclusive` (never bit), `expired at g 2400`, Fremen declared on Atreides at g3310 (allowed). Second run
+  `20261217-041712` (build df1c106, runtime table, 92 game min, clean): `rpon` src scn x2, `rpoff` expired g2400,
+  Atreides->Fremen `ok` (1 `dtru`, no war), plan consistency all 0. Adviser edits (batch 15; A live, B/C unrun): (A) `roleplay.py` table `rptab` (Faction -> entries {to, until, src scn|adv,
   off}) seeded by `aimod_rpon` (sweeps lapsed: `rpoff` expired), read by `aimod_rpban`, adviser lists through
   `aimod_rpadv(fac, ArrayDyn) -> why|null` (`scoped` / `rule` rejects; `rpon` src adv, `rpoff` removed / replaced);
   (B) goals file v2 (op `rules` = the faction's complete list with `kind`, `baseRevision`; one entry per faction and
