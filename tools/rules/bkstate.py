@@ -4,7 +4,7 @@ and typed accessors for the reads other rules make (rules/heal.py, strike.py, ..
 The map names are the strings the maps are stored under (logs, docs and the bcheck baseline refer to them), so the
 strings stay as they are; the constants carry their meaning. B = the leader's main base (the campaign target), go =
 one try (phase 2) from its go time `GO` on. Times are game seconds (State.time). The base-kill plan's own maps (`bkv`
-level, `bkl` leader, `bke` / `bkc` / `bkh0` / `bkt0` / `bkr`: rules/bkill.py `build_bkill_tick`, read by common
+level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by common
 `_bk_target`) are not campaign state; only the two the campaign and the ops brain read are named here (PLAN_LEVEL,
 PLAN_ETA). The victory observation / decision maps are named below."""
 from rules.common import _bk_target, _global_map, _map_val, _uid

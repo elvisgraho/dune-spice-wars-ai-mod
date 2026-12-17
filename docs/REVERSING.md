@@ -485,6 +485,19 @@ Function ids are hlboot.dat's; resolve by name. Signatures read from the functio
 
 ## Victory readers and vanilla's base-attack path
 
+- **How Hegemony is gained (`Faction.updateResource` f@3457, `ent.HegemonyData` f@23858-23893; sheet `hegemony`).** Total = the sum of
+  per-source stocks. A source with flag `NoStock` (bit 1: villages `ControlledRegions`, `SpecialRegions`, `ActiveBuildings`, agents,
+  developments, sietches, standing, `WaterProduction`, ...) is SET every refresh from the current state (`setProd`, after `resetProd`):
+  it is a level, it falls when a village is lost. Every other source accumulates `val x dt / DAY_DURATION` per tick (passive: Craft
+  Workshops, Recycling Vat, Corrino wonder, ...) or is added once by its event (`addValue`: `ImperialTaxPaid` 1000 per spice report in
+  which the contract is paid, events, resolutions). `getCachedResNetProd(7)` = the sum of only the accumulating per-day sources
+  (`resNetProd[7] = stocksProd`), so it is 0 for most mid-game factions (Atreides 0 until g1850, then 17.6 / day; log key `p` shows it x100): villages and
+  taxes are NOT in it. Consequence for any finish estimate: income = passive per day + 1000 per 25 days of paid tax + village / special
+  steps; the past gain of a faction is mostly steps, so a window rate over 25-50 days measures the last step (killplan 0a798807). Replay over
+  16 archives of 2026-12-17 (factions that reached 30k after g2500; log-ratio error of estimate / real days, MAE): old finish with 3 taxes only
+  and window-rate fallback 0.55-1.28 (116 of 284 rows at 17-20k and 182 of 572 at 20-25k had no estimate), tail taxes 0.33 (17-20k), 0.25
+  (20-25k), 0.66 (25-30k; stale 'lands in 1 day' captures that never land are the remaining error), no estimate in 6 of 6078 rows.
+
 - Vanilla never attacks a base over win conditions. `$HScoring.diplomaticTarget` 41301 (closure f41304) scores a
   faction +inf past 0.7 x 30000 hegemony or 40% CHOAM (Insane) and adds best victory advancement x 9, so desiredStatus
   reaches 1 toward a leader. The Raze gauge (`AIMilitary.increaseGauges` 8382) grows only when the target's main base is

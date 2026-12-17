@@ -5,9 +5,11 @@ order, every BK_T s per faction, and share their state through global maps (rule
    AI (public numbers): per alive faction X its win ETA in game days (DAY s each) on each ENABLED route
    (`Game.isVictoryAvailable`; with none enabled, as in the testbed where victories are blocked so a match never ends,
    all three read as on, or no leader would ever form there; mask in map `bken`):
-   - hegemony: rules/victory.py `emit_heg_finish` (the cached net production + the next payable spice taxes + the neutral
-     captures that land in time; log `vheg`); only when it fails, (H_WIN - h) / rate, rate = hegemony gained per day over a sliding window from RATE_START, 1-2 x RATE_WIN (map `bkh0` / `bkt0` / `bkh1` / `bkt1` / `bkr`; the cached
-     net production until a window closes, at least that: spice taxes are steps), map `bkdh`;
+   - hegemony: rules/victory.py `emit_heg_finish` (the cached net production + the spice taxes, the next three as steps and
+     every report after them as a rate + the neutral captures that land in time; log `vheg`), map `bkdh`. No observed-rate
+     window: a total that gains in jumps (villages, taxes) has no rate to read off its past (killplan 0a798807: a window
+     rate of 216 / day at a flat 21.4k, el 32 -> 103 when the jump left the window). A faction with no payable tax and no
+     passive production has no hegemony finish (999, route none) and is the leader by position only (LEAD_HEG);
    - CHOAM rules/choam.py `chfin` for every faction that has an estimate, map `bkdc`;
    - Governor: rules/council.py `cnfin` (holder countdown, next election or charter hold), map `bkdg`;
    Each faction keeps its real days to the nearest enabled finish (`bkd`, clamped at 0, the deadline) and its route
@@ -24,8 +26,7 @@ order, every BK_T s per faction, and share their state through global maps (rule
    (real days <= IMMINENT_D, the strictly nearest) is examined here: it qualifies without the clear-holder / ratio gate
    and confirms on the next pass. A tie of imminent finishes crowns nobody.
    A clear LATE hegemony lead (the top faction >= LATE_HEG and >= LEAD_HEG ahead of the second, kept down to LEAD_KEEP x) is
-   the third qualifier, whatever the ETAs say (GENERAL "Leader containment": ~3-4k ahead). A hegemony finish that
-   the estimate cannot find (999: passive rate ~0, a faction that gains in jumps) falls back to the observed rate, as it does on failure.
+   the third qualifier, whatever the ETAs say (GENERAL "Leader containment": ~3-4k ahead).
 2. `rules/victory.py` `build_victory_tick` DECIDES: the one owner of the response, target, reason, needs and the level
    (map `bkv`: 0 none, 1 disrupt, 2 intervene, a projection of the response). Rows `bkill` act level and `vplan`.
 3. `build_bkill_propose` (`aimod_bkprop`) PROPOSES (stage 2, level >= 1, so disrupt or intervene; a `deny` label alone
@@ -42,12 +43,10 @@ from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 from rules.pairs import propose, _war_cost, PK_BKWAR, PK_TRUCE
 from rules.choam import choam_finish
 from rules.council import gov_finish
-from rules.victory import emit_heg_finish, VH_PERIOD
+from rules.victory import emit_heg_finish
 
 H_WIN = 30000      # const Game_Victory_HegemonyScore
 LATE_HEG = 20000   # const 9 (near victory): nobody is a threat before someone reaches it (or a governor / CHOAM threat)
-RATE_WIN = VH_PERIOD * DAY  # s: the hegemony rate window's rotation (one spice report period, 750 s): its span is 1-2 x this, always a tax cycle
-RATE_START = 2500  # hegemony from which the rate window starts (the opening's land grab, 0 -> 14k in 300 s, is no rate)
 CHOAM_MIN = 0.38   # user: one faction above ~38% CHOAM ... (the coalition's clear top holder)
 CHOAM_RIVAL = 0.30  # ... while nobody else is close
 ETA_Q = 80         # days: a leader's ETA at most this
@@ -60,7 +59,7 @@ LEAD_HEG = 3500    # GENERAL "Leader containment": whoever leads hegemony by ~3-
 #                    with no finish estimate, 30k at g3130)
 LEAD_KEEP = 0.7    # the sitting leader keeps that role down to this x LEAD_HEG (no drop and re-crown at the edge)
 KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= ETA_Q; review: the rate steps every
-                   # RATE_WIN, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
+                   # a rate step, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
 THREAT_LOG = 60    # s
 
 
@@ -184,8 +183,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=best2, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=bi1, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=bi2, src=b.const('f64', ETA_MAX))
-    bkh0, bkt0, bkr, bke = (_global_map(fb, b, cx, n) for n in ('bkh0', 'bkt0', 'bkr', bks.PLAN_ETA))
-    bkh1, bkt1 = (_global_map(fb, b, cx, n) for n in ('bkh1', 'bkt1'))
+    bke = _global_map(fb, b, cx, bks.PLAN_ETA)
     bkd, bkrt = (_global_map(fb, b, cx, n) for n in (bks.REAL_ETA, bks.ROUTE_NAME))
     bkdh, bkdc, bkdg = (_global_map(fb, b, cx, n) for n in (bks.ROUTE_HEG, bks.ROUTE_CHOAM, bks.ROUTE_GOV))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
@@ -206,45 +204,9 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=hb2, src=h)
     fb.label('hh_d')
     fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 7)))
-    # hegemony rate per day (map bkr), at least the cached production. The window starts at RATE_START (the opening's land grab
-    # is no rate) and slides in two baselines (old bkh0 / bkt0, mid bkh1 / bkt1, rotated every RATE_WIN): its span is RATE_WIN to
-    # twice that, so it always holds a spice tax cycle (VH_PERIOD days); taxes and captures land in jumps a short window misses
+    # r: the cached passive production per day (logged `bthreat` r). Not an observed rate: a Hegemony total that gains in jumps
+    # (villages, taxes) has no rate to read off its past; the finish is rules/victory.py's structural estimate
     fb.op('Mov', dst=r, src=prod)
-    fb.op('JSLt', a=h, b=b.const('f64', RATE_START), offset='rw_old')
-    _age(fb, b, cx, bkt0, x, t, 'rw_first', dst=d)
-    _age(fb, b, cx, bkt1, x, t, 'rw_nomid', dst=q)
-    fb.op('JSLt', a=q, b=b.const('f64', RATE_WIN), offset='rw_rate')
-    fb.op('SafeCast', dst=v2, src=b.call('haxe.ds.ObjectMap.get', bkh1, fb.dyn(x)))
-    b.call('haxe.ds.ObjectMap.set', bkh0, fb.dyn(x), fb.dyn(v2))
-    fb.op('SafeCast', dst=v2, src=b.call('haxe.ds.ObjectMap.get', bkt1, fb.dyn(x)))
-    b.call('haxe.ds.ObjectMap.set', bkt0, fb.dyn(x), fb.dyn(v2))
-    b.call('haxe.ds.ObjectMap.set', bkh1, fb.dyn(x), fb.dyn(h))
-    b.call('haxe.ds.ObjectMap.set', bkt1, fb.dyn(x), fb.dyn(t))
-    fb.op('Mov', dst=d, src=q)  # the age of the new old baseline
-    fb.op('JAlways', offset='rw_rate')
-    fb.label('rw_nomid')
-    fb.op('JSLt', a=d, b=b.const('f64', RATE_WIN), offset='rw_old')
-    b.call('haxe.ds.ObjectMap.set', bkh1, fb.dyn(x), fb.dyn(h))
-    b.call('haxe.ds.ObjectMap.set', bkt1, fb.dyn(x), fb.dyn(t))
-    fb.op('JAlways', offset='rw_rate')
-    fb.label('rw_first')
-    b.call('haxe.ds.ObjectMap.set', bkh0, fb.dyn(x), fb.dyn(h))
-    b.call('haxe.ds.ObjectMap.set', bkt0, fb.dyn(x), fb.dyn(t))
-    fb.op('JAlways', offset='rw_old')
-    fb.label('rw_rate')
-    fb.op('JSLt', a=d, b=b.const('f64', RATE_WIN), offset='rw_old')
-    fb.op('SafeCast', dst=q, src=b.call('haxe.ds.ObjectMap.get', bkh0, fb.dyn(x)))
-    fb.op('Sub', dst=q, a=h, b=q)
-    fb.op('SDiv', dst=d, a=d, b=b.const('f64', DAY))
-    fb.op('SDiv', dst=q, a=q, b=d)
-    b.call('haxe.ds.ObjectMap.set', bkr, fb.dyn(x), fb.dyn(q))
-    fb.label('rw_old')
-    rv = b.call('haxe.ds.ObjectMap.get', bkr, fb.dyn(x))
-    fb.op('JNull', reg=rv, offset='rw_d')
-    fb.op('SafeCast', dst=q, src=rv)
-    fb.op('JSLte', a=q, b=r, offset='rw_d')
-    fb.op('Mov', dst=r, src=q)
-    fb.label('rw_d')
     fb.op('Mov', dst=eta, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=rd, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=rr, src=fb.string('none'))
@@ -258,14 +220,11 @@ def build_bkill_tick(cx, helpers):
     # rules/victory.py: passive production + the next payable spice taxes + the captures that land in time (-1: failed)
     fb.op('Mov', dst=q, src=b.const('f64', -1))
     emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, q, H_WIN)
-    # the estimate fails (-1) or finds no finish in ETA_MAX days (a passive rate near 0 and too few taxes / captures counted: a
-    # faction that gains in jumps): the observed rate decides, not 'no finish' (killplan: 999 until g1910 at 21-23k)
-    fb.op('JSLt', a=q, b=zero, offset='he_fb')
+    # the estimate fails (-1) or finds no finish in ETA_MAX days (no payable tax and no passive production: nothing recurs): the
+    # faction has no hegemony finish here; the leader's own days, if it is the leader, come from the position below (hv_far)
+    fb.op('JSLt', a=q, b=zero, offset='he_d')
     fb.op('JSLt', a=q, b=b.const('f64', ETA_MAX), offset='he_q')
-    fb.label('he_fb')
-    fb.op('JSLte', a=r, b=b.const('f64', 1), offset='he_d')  # fallback: the observed rate
-    fb.op('Sub', dst=q, a=b.const('f64', H_WIN), b=h)
-    fb.op('SDiv', dst=q, a=q, b=r)
+    fb.op('JAlways', offset='he_d')
     fb.label('he_q')
     fb.op('Mov', dst=d, src=q)
     fb.op('JSGte', a=d, b=zero, offset='he_pos')
@@ -496,25 +455,9 @@ def build_bkill_tick(cx, helpers):
     fb.label('hv_far')
     fb.op('Mov', dst=d, src=b.const('f64', ETA_MAX))
     dhv = b.call('haxe.ds.ObjectMap.get', bkdh, fb.dyn(cur))
-    fb.op('JNull', reg=dhv, offset='hv_est')
+    fb.op('JNull', reg=dhv, offset='hv_put')
     fb.op('SafeCast', dst=d, src=dhv)
     fb.op('JAlways', offset='hv_put')
-    fb.label('hv_est')
-    fb.op('Mov', dst=q, src=b.call('ent.Faction.getCachedResNetProd', cur, b.const('i32', 7)))
-    rov = b.call('haxe.ds.ObjectMap.get', bkr, fb.dyn(cur))
-    fb.op('JNull', reg=rov, offset='hv_np')
-    fb.op('SafeCast', dst=v2, src=rov)
-    fb.op('JSLte', a=v2, b=q, offset='hv_np')
-    fb.op('Mov', dst=q, src=v2)
-    fb.label('hv_np')
-    fb.op('JSLte', a=q, b=b.const('f64', 1), offset='hv_put')
-    fb.op('Sub', dst=d, a=b.const('f64', H_WIN), b=hc)
-    fb.op('SDiv', dst=d, a=d, b=q)
-    fb.op('JSGte', a=d, b=zero, offset='hv_pos')
-    fb.op('Mov', dst=d, src=zero)
-    fb.label('hv_pos')
-    fb.op('JSLt', a=d, b=b.const('f64', ETA_MAX), offset='hv_put')
-    fb.op('Mov', dst=d, src=b.const('f64', ETA_MAX))
     fb.label('hv_put')
     b.call('haxe.ds.ObjectMap.set', bkd, fb.dyn(cur), fb.dyn(d))
     b.call('haxe.ds.ObjectMap.set', bkrt, fb.dyn(cur), fb.dyn(fb.string('heg')))
