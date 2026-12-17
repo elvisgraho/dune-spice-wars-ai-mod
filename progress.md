@@ -65,6 +65,12 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   Annex sieges of neutral villages 578-1259 from Arrakeen; the go's dispatch now takes such an army (`bcamp take`,
   f7323b2), never from a leader-village siege; M / Pm count such an army available (`shared._takeable`, 91ac76e).
   Check live: Harkonnen `state` `M`, `pmx` `busy`, `take` `vil` neutral only, whether vanilla re-picks the freed army.
+  151125 gap g2640-4065 (no go): Fremen `kabort` g2635 on supply (sup 52k after a 300 s go), `kitwait` g2760-2860 (no
+  member ever held a Defense Breaches kit), Pm 1.1M -> 0.1M while armies resupplied, phase 0 g2880 (before the forced
+  truce), then Fremen's 12 armies (692-807k) sat in Atreides-village sieges that Pm excluded, under the ~1.0M entry bar
+  until `urg` g4035. Built (c6c27ad, unrun): Pm in phases 0-1 counts a leader-village press (`_leader_press`; M and the
+  dispatch unchanged). Check: `phase 0 -> 1` near g3550-3650, `strat drop why camp` after it, no earlier `skip` /
+  `wave`. Open: the kit wait with no kit held; the supply collapse after a go.
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
   keep `weak` (59 in Action, 42 with no owner army within 130), `drain` ~81, fight retreat 53, worm flee 21, `raid` `weak`
