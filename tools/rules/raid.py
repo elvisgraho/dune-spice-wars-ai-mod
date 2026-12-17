@@ -329,7 +329,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JSLt', a=wfc, b=abort, offset='ab_weak')
     fb.op('JAlways', offset='ord')
     rel = fb.reg(cx.t('i32'))
-    for why, hr, mr in (('defend', h, r), ('home', hh, ms), ('weak', h, r)):
+    for why, hr, mr in (('defend', h, r), ('home', hh, ms), ('weak', wfc, abort)):  # weak: the forecast and ABORT it fell below
         fb.label(f'ab_{why}')
         if why != 'weak':  # weak is tested while walking only
             # Action, occupation under way: split instead of cancel (aimod_relunits: armies needing the refill stay,
