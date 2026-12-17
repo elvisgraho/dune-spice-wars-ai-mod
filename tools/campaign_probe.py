@@ -227,6 +227,8 @@ class Probe:
         if name.endswith('getDistTo'):
             return math.hypot(args[0].get('posx', 0)-args[1].get('posx', 0),
                               args[0].get('posy', 0)-args[1].get('posy', 0))
+        if name.endswith('Unit.getSpeed'):  # (unit, ref): a fixture army walks at its `speed` (default the plan's 6)
+            return args[0].get('speed', 6.0)
         if name.endswith(('isDead', 'isTransported', 'isFighting', 'isMoving', 'isWormTarget', 'canBeWormTarget')):
             return args[0].get(name.split('.')[-1], False)
         if name.endswith('getCurrentPathLength'):

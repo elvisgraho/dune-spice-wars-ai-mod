@@ -33,7 +33,9 @@ BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
 BC_DMG_LIFE = 0.6    # a base below this life share is a damaged one (no regen, REVERSING 'Main-base Raze'; a guess, killplan 590cda3d: hp 29 waited 555 s for a kit): the go waits for no kit
                      # (phase.py kit_gate) and its arrival gate asks only the starving floor of an army on our land (`_arrive_gate`): the mass a kill needs shrinks with sqrt(life)
 BC_KS_AT = 45        # go.py's ring: an army this close to the ring point is on the ring (ready, and stays); here for the route length's end
-BC_ARR_RING = 100    # the assembly ring's radius from the base (go.py BC_KS_RING): the march's supply projection ends there
+BC_ARR_RING = 130    # the assembly ring's radius from the base (go.py BC_KS_RING): the march's supply projection ends there. Gun range 80 + the on-point
+                     # tolerance BC_KS_AT 45 + 5: an army 'on the ring' stands up to BC_KS_AT nearer the base than its point and must still be outside the guns
+                     # (was 100: killplan 20261217-221611, 26 `in80` rows before the strike, every one at 55-79 from the base, the ring point at 100)
 BC_DROP_IN = 60      # with a drop credited (`_drop_credit`) the projection ends this far from the base: inside its zone (unverified
                      # radius; the raze steps the wave into the zone while the drop runs)
 BC_AT_RING = 120    # an army this close to the strike point is ready to strike

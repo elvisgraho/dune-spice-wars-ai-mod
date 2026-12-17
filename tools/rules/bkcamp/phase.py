@@ -496,6 +496,7 @@ def _emit_phase(c):
     fb.op('Mul', dst=thr, a=dda, b=kkill)
     fb.op('JSLt', a=rch, b=thr, offset='p1b')
     fb.op('Mul', dst=thr, a=dda, b=_ratio(fb, b, BC_GO_NEAR))
+    fb.op('Mul', dst=thr, a=thr, b=bsc)  # scaled with the base's life like the go bar (kkill): a nearly dead base needs no ring's worth near
     fb.op('JSLt', a=mm_, b=thr, offset='p1b')
     kit_gate('1')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
@@ -607,6 +608,7 @@ def _emit_phase(c):
     fb.op('Mul', dst=rgt, a=dda, b=kkill)
     fb.op('JSLt', a=rgr, b=rgt, offset='rg_m')
     fb.op('Mul', dst=rgt, a=dda, b=_ratio(fb, b, BC_GO_NEAR))
+    fb.op('Mul', dst=rgt, a=rgt, b=bsc)
     fb.op('JSGte', a=mm_, b=rgt, offset='p_set')  # nph is 2 (set by the caller)
     fb.label('rg_m')
     fb.op('Mov', dst=nph, src=b.const('i32', 1))

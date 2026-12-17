@@ -946,8 +946,16 @@ The campaign uses direct commands and a shared strike against the main base.
   keeps its claimed armies at staging until `kdue` less its own walk (`gdep`), so a shorter walk leaves later and the stacks reach the ring together;
   `bcapt` stamps the departure and releases late armies at once. Rows: `approach` (`n` armies sent, `walk` s, `left` s to the planned arrival, `wait` s
   held after the go time), `onring` (a stack's ready power `p` on the ring, `since` its departure), `gather` / `nogo` carry `due`. The walk speed
-  is the mod's CONTEST_SPD (6 u/s, aw `spd` 6-8.4), not the engine's per-army speed (the `MobileEntity.moveSpeed` writer is not traced): check `walk`
-  against `onring` `since` (a faster army idles at the door, a slower one arrives after `kdue`). The commit tests are unchanged except for the
+  is each army's own `Unit.getSpeed` (null ref, clamped to `BC_KS_SPD_MIN`..`BC_KS_SPD_MAX` x CONTEST_SPD = 0.5-2 x 6 u/s; a reading under the clamp reads CONTEST_SPD): the
+  stack's `walk` is the longest of its armies' (route length to the ring less `BC_KS_RING`) / speed. Under a flat CONTEST_SPD the Fremen stack (killplan 20261217-221611,
+  `due` 3673) stood on the ring from g3650 while Smugglers' first armies came at g3695, and bled to the defenders alone (hp 100 -> 4-24 % before any `kstrike`): check `walk`
+  against `onring` `since` (a faster army idles at the door, a slower one arrives after `kdue`).
+  Ring distance (`BC_ARR_RING` = `BC_KS_RING` 130, was 100): gun range 80 + the on-point tolerance `BC_KS_AT` 45 + 5. An army within 45 of the ring point is on the
+  ring and stays, so with the point at 100 the stack stood 55-100 from the base; the same log has 26 `in80` rows before the strike, every one at d 55-79. The ring bearing's
+  turret-village distance `BC_KS_SAFE` is 125 for the same reason. Cost: the stack's step-in is 30 longer (about 5 s); no gate.
+  Finisher: the strike floor (`kneed`, the plateau / decide-time / timeout commits and `kabort`) and the muster's near-power bar (`BC_GO_NEAR`, muster -> go and the in-place re-arm) scale with
+  sqrt(base life ratio) like the mass bar (`kmk`) and the phase bars (`bsc`), so a base at 4 % is finished by what reaches it (floor 0.2 x the Da floor; 1593 hp = ~4 armies by 9 x sqrt(1593 / 9535)). The floor
+  of 206-247k at hp 3-4 (`kabort` Fremen g4110 ring 103k need 247k) did not move with the life. Not changed: `VP_CLOSE` only keeps the target (the leader stayed the same, so `mode close` is not what decides a strike). The commit tests are unchanged except for the
   wait: the stack due on the ring (`q` = now - `kdue` >= 0) with the ring at the floor and nothing arriving commits at once (`kstrike` `why arrive`);
   the mass bars, `melt`, `plateau` and `timeout` stand; the ring under the floor `BC_KS_DECIDE_T` after the arrival ends the go (`kabort`). The go's
   time caps in phase.py (`BC_GO_MAX` / `BC_GO_CAP`) count from `kdue` too. Where the walk would starve the stack (`gfar`: its armies cannot reach the
