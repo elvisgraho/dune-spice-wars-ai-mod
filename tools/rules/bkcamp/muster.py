@@ -473,7 +473,8 @@ def _emit_muster(c):
     # `footsg` (diagnostic, same cadence): the capture's siege as the engine holds it, and what our armies near the village do. Smugglers'
     # 10 armies stood 7-9 from Za-iel for 365 s (killplan 161849 g1090-1455: ArmySiege re-sent every pass, idle each time, no fight, no
     # occupation) and the village life never showed; `vl` village life, `oc` occupied, `bs` its besieger, `n` our armies within BC_DR_AT,
-    # `ni` of them without an action, `nf` fighting
+    # `ni` of them without an action, `nf` fighting; `dd` village isDead, `nt` isNeutralised (life 0 and no militia), `us` isUnderSiege,
+    # `ba` canBeAttacked(us): the engine's ArmySiege ends at once (idle) on a dead / unattackable / occupied target (REVERSING `ArmySiege ends`)
     fb.op('JNull', reg=ffv, offset='ff_d')
     sgs = b.field(b.cast(fb.dyn(ffv), 'ent.Structure'), 'siege')
     fb.op('JNull', reg=sgs, offset='ff_d')
@@ -502,7 +503,9 @@ def _emit_muster(c):
     fb.label('sgld')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footsg'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv),
                                           ('vl%', b.call('ent.Entity.get_lifeRatio', ffv)), ('oc', sgo), ('bs', sgb), ('n', fb.dyn(sgn)),
-                                          ('ni', fb.dyn(sgi)), ('nf', fb.dyn(sgx))])
+                                          ('ni', fb.dyn(sgi)), ('nf', fb.dyn(sgx)), ('dd', b.call('ent.Entity.isDead', ffv)),
+                                          ('nt', b.call('ent.Structure.isNeutralised', b.cast(fb.dyn(ffv), 'ent.Structure'))),
+                                          ('us', b.field(sgs, 'isUnderSiege')), ('ba', b.call('ent.Entity.canBeAttacked', ffv, fac))])
     fb.label('ff_d')
     # denial reading (AI-POLICY "Denial reading"; maps `bcden` / `bcdnk`, read by annex/scoring + valuation, strat, sdrop):
     # our foothold / step capture is bound by Authority (the pick ended with every candidate refused on the Annex cost, why 4)
