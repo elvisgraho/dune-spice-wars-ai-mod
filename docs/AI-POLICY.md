@@ -855,6 +855,10 @@ The campaign uses direct commands and a shared strike against the main base.
   at the base; the old stamp let a cap-released army at 25-70% life walk in above LIFE_CRIT alone); a member that has not launched
   `BC_WAVE_JOIN` s after the commit is a late member (`shared._late_member_wave`, called at `go_dr`): its armies wait for the second
   wave's pack bar (BC_WAVE2_K x the ring + arrival peak) instead of leaving one by one (Harkonnen `wave` K 26k / 26k / 58k).
+  Rotation walks only to a SAFE structure (`rotate.py`, strand._nearest_home strict: aimod_unsafe level 0; a contested one is no
+  home, not merely a detour farther): killplan 203635 lost 11 of ~15 dead rotated armies at the Arslulah sietch (contested; an Atreides
+  MissileBattery and militia beside it, our trickling armies inflating its `own`), held there by the rotation's emergency hold. No safe
+  structure: no rotation, the army stays with the retreat / micro logic; a rotation whose way turns unsafe is released (`rot back` why `nohome`).
   Busy Annex sieges (settled): Harkonnen's 57 + 41 busy rows (134810 / 125641) were all Annex sieges of neutral villages (Hal-Al'fir 628,
   Sand-fir 665, Qadwaz 578, Hultah 807 from Arrakeen; 3 Pillage), none of the leader's, by armies at 310-550 supply that pass the arrival
   gate. The dispatch (`_ready_gate` with the refill gate on and no worm label: ring march, first-wave dispatch) now takes such an army
