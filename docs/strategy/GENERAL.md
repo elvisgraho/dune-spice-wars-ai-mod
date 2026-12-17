@@ -180,6 +180,7 @@ Smugglers S (no weak phase, best army micro, Comms Jam), Atreides ≈ Corrino A 
 - Own turrets / nodes multiply a defender; attacking under enemy turrets needs margin, a flagship to tank, or artillery (built: cover sizing). Under O1 a bunker attack can still be right.
 - Kill the airfield first when attacking a region: it cuts reinforcement (tactical, out of scope).
 - Worms: walk on rock; thumpers / decoy thumpers lock regions (built: worm reaction).
+- Supply does not drain only on ground the game puts in the army owner's `alliedZones` (own and team zones; never neutral or enemy ground; a Peace partner's zone only for Corrino with Imperial Command, attr 456; `Army.isInHostileZone`, also false while harvesting deployed or occupying in range, or with Army_Supply_Protected). Gathering or waiting anywhere else drains.
 - Supply drop keeps an army in the field; running out of water wipes armies (built: supply budget).
 - Attacks (user 2026-12-17): gathering and waiting on enemy territory is usually inefficient (supply drains, defenders engage the waiting armies). Players move one big stack (all units) and plow through: Annexing villages on the way (each one extends own, no-drain ground) or pushing straight at the main base.
 - Stealth units (Fremen on own land, Smugglers Free Company, Vernius engineers via Satar) need a probe / scan. D: `MProbeSetup` is `aiProhibited` for every AI type and weighted -10, so no AI scans (R1).
