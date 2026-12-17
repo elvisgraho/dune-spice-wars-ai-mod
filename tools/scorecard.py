@@ -266,7 +266,7 @@ def scorecard(events):
                                                           for e in bk_lead) or 'never'))
         for f, e in sorted(bk_thr.items()):
             out.append(f"  {f}: hegemony {float(e.get('h') or 0):.0f} (+{float(e.get('r') or 0):.0f}/day) CHOAM "
-                       f"{e.get('c')}% governor {e.get('gov')} ETA {float(e.get('eta') or 0):.0f} days | levels "
+                       f"{e.get('c')}% governor {_gov_threat(e.get('gov'))} ETA {float(e.get('eta') or 0):.0f} days | levels "
                        + (', '.join(bk_lvl.get(f, [])) or '-'))
     # stage 3 campaign (rules/bkill.py `bcamp`): phase changes with their numbers, muster sends and go launches
     names = {0: 'attrition', 1: 'muster', 2: 'go', 3: 'regroup'}
@@ -546,6 +546,12 @@ def _g(e):
     return _n(e.get('g')) or 0
 
 
+def _gov_threat(v):
+    """`bthreat` `gov`: days to the faction's Governor win, negative when it has none."""
+    v = _n(v)
+    return 'none' if v is None or v < 0 else f'{v:g} d'
+
+
 def _live_diplomacy(ev):
     ds, da, dw, dt, de = ev['dsend'], ev['dans'], ev['dwar'], ev['dtrt'], ev['dtend']
     if not (ds or da or dw or dt or de):
@@ -614,6 +620,12 @@ def _r0(v):
     return '-' if v is None else f'{v:.0f}'
 
 
+def _gov_days(e):
+    """`cnest` `d` (contract `d%`: days x100 to the faction's earliest Governor win, 0 none)."""
+    d = _n(e.get('d'))
+    return 'no Governor win forecast' if not d else f'Governor win in {d / 100:g} days'
+
+
 def _live_council(ev):
     cf, cr, cv, ce = ev['cnf'], ev['cnr'], ev['cnv'], ev['cnest']
     if not (cf or cr or cv or ce):
@@ -621,7 +633,7 @@ def _live_council(ev):
     import math
     bad = under = 0
     for e in cf:
-        us, inf, c = _n(e.get('us')), _n(e.get('inf')), _n(e.get('cv%'))
+        us, inf, c = _n(e.get('us')), _n(e.get('inf')), _n(e.get('cv'))   # the contract's `cv%` is the x100 scale of the logged key `cv`
         if us is None or inf is None or c is None:
             continue
         if us != math.floor(c / 100 + inf + 1e-6):
@@ -641,12 +653,14 @@ def _live_council(ev):
     out.extend('  ' + r for r in res[:12])
     lastr = max(cr, key=_g, default=None)
     if lastr:
-        out.append(f"  governor {lastr.get('gov')} grem% {lastr.get('grem%')} (last cnr)")
+        gov, grem = lastr.get('gov'), _n(lastr.get('grem'))   # logged keys `gov` / `grem` (contract `grem%`: days x100, -100 none)
+        out.append(f"  governor {gov} ({grem / 100:g} days left)" if gov and grem is not None and grem >= 0
+                   else f"  governor {gov or 'none elected'} (last cnr, grem {lastr.get('grem')})")
     est = {}
     for e in sorted(ce, key=_g):
         est[e.get('f')] = e
     if est:
-        out.append('  cnest lim: ' + '; '.join(f"{f} {e.get('lim')} d% {e.get('d%')}" for f, e in sorted(est.items(), key=lambda kv: str(kv[0]))))
+        out.append('  cnest lim: ' + '; '.join(f"{f} {e.get('lim')} {_gov_days(e)}" for f, e in sorted(est.items(), key=lambda kv: str(kv[0]))))
     return out
 
 
@@ -761,11 +775,29 @@ def _live_hegfinish(ev):
     rows = ev['vheg']
     if not rows:
         return ['hegemony finish: vheg 0 rows']
-    tax = [e for e in rows if any(abs(_g(e) - t) <= 60 for t in range(1530, 12000, 750)) and (_n(e.get('td')) is not None)]
+    times, basis = _tax_times(ev)
+    tax = [e for e in rows if any(abs(_g(e) - t) <= 60 for t in times) and (_n(e.get('td')) is not None)]
     zero = [e for e in tax if _n(e.get('td')) <= 1e-6]
+    when = (f'tax times from the rows ({basis}): ' + ', '.join(f'g{t:.0f}' for t in times)) if times else 'no tax time in the rows (no ImperialTaxPaid hadd, tpay or afocus tx row)'
     return [f'hegemony finish: vheg {len(rows)} rows, factions {len(set(e.get("f") for e in rows))} | fin {_rng(_vals(rows, "fin"), 1)} '
             f'fin0 {_rng(_vals(rows, "fin0"), 1)} | rows cn>0 {sum(v > 0 for v in _vals(rows, "cn"))} cm>0 {sum(v > 0 for v in _vals(rows, "cm"))} '
-            f'sv>0 {sum(v > 0 for v in _vals(rows, "sv"))} | td 0 within 60 s of a tax time (1530 + 750 k): {len(zero)} of {len(tax)} rows']
+            f'sv>0 {sum(v > 0 for v in _vals(rows, "sv"))} | td 0 within 60 s of a tax time ({when}): {len(zero)} of {len(tax)} rows']
+
+
+def _tax_times(ev):
+    """Game times of the Imperial tax settlements, read from the rows (never a constant: the schedule is the scenario's): the
+    `hadd src ImperialTaxPaid` rows, else the `tpay` rows, else the `tx` (next tax time) of `afocus` rows; times within 60 s are one."""
+    sources = (('hadd ImperialTaxPaid', [_g(e) for e in ev.get('hadd', ()) if e.get('src') == 'ImperialTaxPaid']),
+               ('tpay', [_g(e) for e in ev.get('tpay', ())]),
+               ('afocus tx', [_n(e.get('tx')) for e in ev.get('afocus', ()) if _n(e.get('tx')) is not None]))
+    for name, gs in sources:
+        if gs:
+            out = []
+            for g in sorted(gs):
+                if not out or g - out[-1] > 60:
+                    out.append(g)
+            return out, name
+    return [], None
 
 
 def _live_afocus(ev):
@@ -1136,7 +1168,7 @@ def _live_roleplay(ev):
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
               'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
               'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'cfhold', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
-              'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat', 'rpon', 'rpoff', 'rpblk', 'dtru')
+              'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat', 'rpon', 'rpoff', 'rpblk', 'dtru', 'hadd', 'tpay')
 
 
 def livecheck(events):
