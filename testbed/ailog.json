@@ -12,10 +12,12 @@
     "logic.ai.Politics.placeVotes",
     "logic.ai.AIController.tradeRequestReceived",
     "logic.ai.AIController.requestTrade",
-    "logic.ai.Trading.doTrade"
+    "logic.ai.Trading.doTrade",
+    "h2d.Console.runCommand"
   ],
   "trace_per_caller": [
     "ent.Faction.set_isAI"
   ],
+  "_console": "h2d.Console.runCommand logs row `call` fn `Console.runCommand` a1 = the line, after the line ran (a hotkey macro runs each line through it; an exception inside the line leaves no row): tools/match.ps1 confirms the P and L presses from these rows, tools/pilotcheck.py reads them. Few rows (one per macro line, F10 once a minute).",
   "_avoid": "Per-tick/per-frame (flood the log): AIMilitary.checkStructures, Politics.checkAction, Spying.checkAssassinationTarget, AIMilitary.changeAggressiveness (via updateAggressiveness)., AIBattles.checkPeacefulAnnexation (~186/min), Spying.tryLaunchOperationFromOrder (~109/min, always False), Spying.tryLaunchOperation (~104/min, always False). `mod log` flags any fn logged >30x per game-minute. AIMilitary.tryAction: 1:1 with tryGauge, args unparseable."
 }

@@ -113,8 +113,40 @@ def check(rows, launch, installed_boots=None, source_map_matches=None):
             status, detail = 'mismatch', (f'{fac} reads el 0 in all {len(early)} cnest rows up to g {CHARTER_BY_G:g}: the macro `charter {charter} {fac}` '
                                           'did not take (no charter owned, or Standing below 450); read cnest el / hold / lim and cnf sd')
         out.append(_c(f'scenario charter grant {charter} {fac}', status, detail))
+    out.append(_late_macro_check(rows, launch))
     out.append(_c('starting positions, army composition, human input', 'unknown', 'not in the rows (read the first-army `seat` rows)'))
     return out
+
+
+def _late_macro_check(rows, launch):
+    """The scenario's L macro (pressed `lateMinutes` after the start): every line but `speed N` must have a
+    `call` row fn `Console.runCommand` a1 = the line (testbed/ailog.json traces it; match.ps1 presses L again when none
+    ran). A row proves the line ran without throwing, not that it changed anything: the effect has its own check
+    (`scenario charter grant`, the hegemony judgement). No such rows at all = the trace is not in this boot = unknown."""
+    sc = launch.get('scenario') or {}
+    if not sc.get('lateMinutes'):
+        return _c('scenario L macro lines', 'unknown', 'the scenario has no lateMinutes: L was not pressed')
+    factions = sc.get('factions') or []
+    want = []
+    for c in (sc.get('macros') or {}).get('L') or []:
+        want += ([f'relationship {a} {b} War' for i, a in enumerate(factions) for b in factions[i + 1:]] if c == '{WAR_ALL}'
+                 else [str(c).replace('{humanSlot}', str(sc.get('humanSlot')))])
+    want = [c.strip() for c in want if not c.strip().startswith('speed ')]
+    ran = [str(r.get('a1')).strip() for r in rows if r.get('e') == 'call' and r.get('fn') == 'Console.runCommand']
+    if not want:
+        return _c('scenario L macro lines', 'unknown', 'the L macro holds only `speed` lines (the F10 press repeats those: no row says L ran)')
+    if not ran:
+        return _c('scenario L macro lines', 'unknown', 'no Console.runCommand row: the console trace is not in this boot (testbed/ailog.json)')
+    pool, miss = list(ran), []
+    for c in want:
+        if c in pool:
+            pool.remove(c)
+        else:
+            miss.append(c)
+    if miss:
+        return _c('scenario L macro lines', 'mismatch', f'no Console.runCommand row for {len(miss)} of {len(want)} L lines: {"; ".join(miss)} '
+                  '(L not pressed / lost, or the line threw; the driver_log of launch.match says which)')
+    return _c('scenario L macro lines', 'ok', f'all {len(want)} L lines have a Console.runCommand row')
 
 
 def format_check(checks):
