@@ -9,12 +9,16 @@ The diplomatic producers no longer call the engine themselves. Each only reads i
             (`pps`: the village);
 - PK_BKWAR  rules/bkill.py `aimod_bkprop`: war on the leader our victory response names;
 - PK_TRUCE  rules/bkill.py `aimod_bkprop`: a Non-aggression Pact offer to a coalition member at war with us;
-- PK_FORCE  rules/peace.py `aimod_fpeace`: ForcePeace over a structure we gave up (`pps`: the structure).
+- PK_FORCE  rules/peace.py `aimod_fpeace`: ForcePeace over a structure we gave up (`pps`: the structure), or over the
+            attacker of our besieged main base once a Normal offer to it went unanswered (a force-capable faction);
+- PK_BREAK  rules/peace.py `aimod_fpeace`: a Normal Non-aggression Pact offer to the cheapest, least threatening faction
+            besieging our main base (the coalition break, AI-POLICY "Own base under a coalition"); no stance condition
+            but the leader we target (we are the besieged one, usually the leader itself).
 
 `aimod_pdec` (build_pair_decide, last in the chain after every producer, every PD_T s per faction) takes every other
 living faction in turn: our facts (at war, outstanding offer of ours, the pair's wake records), the proposals no older
 than PD_TTL (a dead one is simply not read), the stance (`aimod_pstance`), then ONE action: the first proposal in
-priority BKWAR > TRUCE > FORCE > GUARD > DMZ that is legal now. A proposal is consumed whatever happens; a producer
+priority BKWAR > TRUCE > BREAK > FORCE > GUARD > DMZ that is legal now. A proposal is consumed whatever happens; a producer
 that still holds writes it again. Only one engine mutation per pair per pass: declareWar, or one sendTrade. The other
 live proposals are the forgone ones (`lost`). Vanilla's own war on a new order's peace target (`build_order_war`) is decided the same way. Every decision reads only public state and our own maps: another
 faction's proposals, plans and wake records are never read (every map is `faction -> pair map`).
@@ -53,8 +57,8 @@ from rules.armyclaims import _bk_target
 from rules.bkstate import DAY, T_BUSY, V_TGT, plan_did
 from rules.council import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 
-PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE = 1, 2, 3, 4, 5
-PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force'}
+PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK = 1, 2, 3, 4, 5, 6
+PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force', PK_BREAK: 'break'}
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
 ST_NONE, ST_LEADER, ST_PARTNER = 0, 1, 2
 ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
@@ -431,7 +435,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     mp = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
     rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))  # the council reserve (0: none), read once per pass
-    kinds =(PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE)
+    kinds = (PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK)
     pp = {k: _pair_map(fb, b, cx, f'pp{k}', fac) for k in kinds}
     pwk = {c: _pair_map(fb, b, cx, f'pw{c}', fac) for c in (WAR, TRUCE, FORCE)}
     pfn = {c: _pair_map(fb, b, cx, f'pf{c}', fac) for c in (WAR, TRUCE, FORCE)}
@@ -525,6 +529,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'war'), ('tgt', to_), ('r', fb.dyn(ri))])
         elif k == PK_TRUCE:
             _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'truce'), ('to', to_), ('r', fb.dyn(ri))])
+        elif k == PK_BREAK:
+            pass  # the `pdec` row (act truce, why break) is the record
         else:
             _log_ev(fb, b, cx, helpers, 'fpeace', [('f', f_), ('to', to_), ('s', sv), ('r', ri)])
 
@@ -671,9 +677,9 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         if k == PK_TRUCE:
             fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset=nxt)  # members only (stance re-read now)
         else:
-            fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # never peace with the plan's target
+            fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # never peace with the plan's target (force, break)
         wake_ok(cls, nxt)
-        if k == PK_TRUCE:
+        if k in (PK_TRUCE, PK_BREAK):
             # an equivalent offer of theirs is already waiting in our requests (sendRes.object = them): the peace gate
             # answers it (accepts a member's exact pact), so a second offer of ours would be a double response
             il, idn = _uid('inl'), _uid('ind')
@@ -741,7 +747,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             fb.op('JNull', reg=sv, offset=nos)  # the peace's purpose: the structure we gave up, kept while ours
             b.call('haxe.ds.ObjectMap.set', pbk, fb.dyn(x), fb.dyn(sv))
             fb.label(nos)
-        else:
+        elif k == PK_TRUCE:
             nol = _uid('pkl')
             ld = _bk_target(fb, b, cx, fac, nol)  # the pact's purpose: the leader our plan targets now
             b.call('haxe.ds.ObjectMap.set', ppt, fb.dyn(x), fb.dyn(ld))
@@ -749,11 +755,12 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.label(done)
         fb.op('Mov', dst=acted, src=b.const('i32', k))
         action_row(k)
-        row('truce' if k == PK_TRUCE else 'force', PK_NAME[k], k)
+        row('force' if k == PK_FORCE else 'truce', PK_NAME[k], k)
         fb.op('JAlways', offset='pdone')
 
     plan = [(PK_BKWAR, lambda nx: war(PK_BKWAR, nx)),
             (PK_TRUCE, lambda nx: offer_pact(PK_TRUCE, TRUCE, normal, nx)),
+            (PK_BREAK, lambda nx: offer_pact(PK_BREAK, TRUCE, normal, nx)),
             (PK_FORCE, lambda nx: offer_pact(PK_FORCE, FORCE, force, nx)),
             (PK_GUARD, lambda nx: war(PK_GUARD, nx)),
             (PK_DMZ, lambda nx: war(PK_DMZ, nx))]

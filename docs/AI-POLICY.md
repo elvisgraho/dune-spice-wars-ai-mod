@@ -149,6 +149,35 @@ never another faction's proposals or wake records.
 
 An attack on a faction at Peace (a truce, tribute) is treason and changes the status outside the pair decision, so no producer of ours or vanilla's may put such a faction's armies or structures in a fight target. Vanilla's Defense (`checkStructures`) builds its enemy group from every army near the attacked structure that is not a team ally, truce partners included; `rules/army.py` `build_defense_truce` drops an army whose owner is at Peace with the defender, and `build_peace_targets` does the same for addOrder's Defense worm test and for the Action-phase `isEnemy` of an ArmyFight order (row `dtru`, field `src` names the site). A war on a partner is declared only by `aimod_pdec`.
 
+**Own base under a coalition** (user: "when my base is attacked by both factions ... standing still can bring me to a loss";
+killplan 211827: Fremen, Harkonnen and Smugglers made peace among themselves at g1080 and razed Atreides' Arrakeen from g1530
+to g2316; Atreides sent no `dsend`, no `pdec`, no offer all match). Causes: vanilla's offer initiation is retired for mod factions
+(`_no_start`) and the vanilla AI never forces (`nextPossibleForceTreaty` is never read), the only pact producers were the coalition pact for
+our own plan's members and our last-resort `aimod_fpeace` only
+covered a conceded village (`aimod_defend` never calls a main base hopeless), so a besieged main base proposed nothing; the
+members' peace gate refused every offer of the leader our response names; Atreides' Influence (50-122 over g1530-1800) was
+below the forced price (~135) and a council ballot took 106 of it at g1800. Design (`rules/peace.py`, `rules/pairs.py`):
+- Trigger: one of our structures that is our MAIN BASE has an at-war besieger (`structure.siege.besiegingFaction`, the engine's
+  public siege record; no read of a member's plan). Of the besiegers (never FP_SKIP: Fremen break treaties free), the one with
+  the cheapest pact quote (`pairs._pact_quote`; a gap under 1 Influence is a tie) and, on a tie, the farthest real finish
+  (`bkd`: least likely to win itself) is the pick. `aimod_fpeace` writes PK_BREAK for it (a Normal pact offer, priority after
+  the coalition pact, before ForcePeace); a force-capable faction (attribute Allow_PeaceForce, Jessica) whose Normal offer went
+  unanswered for PD_HOLD s writes PK_FORCE (unrefusable, quote + 100) instead; while a Normal offer is young it writes nothing.
+- Influence first: the proposal's whole price is kept in map `brsv` (BREAK_RESERVE, rewritten each pass), which
+  `council.inf_reserve` reads with the council and war-chest reserves, so the council ballot (vanilla's ballots are dropped
+  until the paid part fits), the Annex floor, trades and wars other than the plan's wait behind it. The one ballot spared by
+  that trim is the Diplomatic Congresses one: its winner is forced into peace with every faction it is at war with (REVERSING),
+  which beats one pact, and the vanilla ballot of the leader is its own vote.
+- The members' side: the gate still refuses the leader's offers, except the exact pact (one ImproveRelations a side, no
+  resources, no agents) when all hold: we hold no siege on it (`psh`: a started base attack is finished, GENERAL "Kill vs
+  keep"), another faction is still publicly at war with it (the coalition goes on without us) and its real finish (`bkd`) is
+  farther than PEEL_ETA days (= ETA_Q; with no estimate it counts as a threat). A member that sieges it, or a leader about to win
+  by days, is refused as before; peace for the leader against a siege a member holds comes only from the forced pact or the
+  Congress, never from a purchase. The war on the leader the plan names (`PK_BKWAR`) keeps first call and is not touched.
+- Bribes (engine: ImproveRelations flags 20 allow resources in the bundle): not built. A pact bundled with Solari or Spice is
+  never confirmed on the leader path (exact pact only), so a payment cannot buy a siege off; a member that gains from peace
+  accepts the plain pact.
+
 Vanilla resource offers give at most their own intended quantity (`rules/offercap.py`). `Trading.doTrade` computes
 `min(ceil(requestedWeight / unitWeight), ceil(0.5 x stock))` (Spice also stops at the next contract's cost within 10
 days) per offered resource and gates on it, but vanilla passes the whole stock to `addResource`; the wrapper passes the

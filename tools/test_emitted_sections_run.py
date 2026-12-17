@@ -1682,11 +1682,15 @@ class EmittedSectionsRun(unittest.TestCase):
         war = self._order_nowar(marked=True)  # a Move / SendAssassin order at a peace partner: nothing declared
         self.assertEqual(war, [])
 
-    def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False, fail=False):
+    def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False, fail=False, days=None, third=True):
         """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
         whether it goes on to vanilla (tid)."""
         p, frame, us, them, state, calls, _ = self._pair_world('build_peace_gate')
         answers = []
+        other = Obj(kind='Harkonnen', mainBase=Obj())  # a third faction; at war with `them` when `third`
+        state['factions'] = Arr([us, them, other])
+        if days is not None:  # the sender's real finish in days (map bkd)
+            p.maps[p.map_ids['bkd']][them] = days
         _cancel, refuse, confirm = self._wrappers(p, 'build_dip_answer')  # dipobs wrappers of cancelTrade / refuseTrade / confirmTrade
         def answer(action):
             answers.append(action)
@@ -1705,7 +1709,7 @@ class EmittedSectionsRun(unittest.TestCase):
         side = lambda f: Obj(object=f, list=Obj(length=resources), agents=Obj(length=0),
                              treaties=Obj(length=1, text=treaties))
         alert = Obj(fkind=[Obj(sendRes=side(them), receiveRes=side(us))])
-        p.wars = {frozenset({us, them})}
+        p.wars = {frozenset({us, them})} | ({frozenset({other, them})} if third else set())
         if hold:
             p.maps[p.map_ids['psh']][us] = Obj({them: Obj(owner=them)})
         p.regs.update({0: Obj(owner=us), 1: alert})
@@ -1724,6 +1728,61 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertNotIn('confirm', self._gate(stance, treaties='[ImproveRelations,Research]'))
                 self.assertNotIn('confirm', self._gate(stance, resources=1))
                 self.assertNotIn('confirm', self._gate(stance, resources=1, hold=True))
+
+    def test_peace_gate_lets_a_besieged_leader_peel_a_member_off_only_when_the_coalition_goes_on(self):
+        """The leader's exact pact is confirmed by a member that holds no siege on it, while another faction is still at war
+        with it and its finish is far; any other case keeps the refusal (the leader never buys its way out of a kill it is
+        about to win by days, nor out of a siege a member holds, nor with extra terms)."""
+        self.assertEqual(self._gate(1, days=300.0), ['confirm'])
+        self.assertEqual(self._gate(1, days=300.0, third=False), ['refuse'])  # nobody else fights it: the coalition would end
+        self.assertEqual(self._gate(1, days=300.0, hold=True), ['refuse'])  # a started siege is finished
+        self.assertEqual(self._gate(1, days=2.0), ['refuse'])  # a leader about to win is no peel
+        self.assertEqual(self._gate(1), ['refuse'])  # no finish estimate: a threat
+        self.assertEqual(self._gate(1, days=300.0, resources=1), ['refuse'])  # only the exact pact
+        self.assertEqual(self._gate(1, days=300.0, treaties='[ImproveRelations,Research]'), ['refuse'])
+
+    def test_pair_decision_sends_the_coalition_break_offer_to_a_faction_that_is_not_our_target(self):
+        p, us, them, calls, rows = self._decide([6], stance=0, at_war=True)
+        self.assertEqual(len(calls['send']), 1)
+        self.assertEqual([(r['act'], r['why']) for r in rows], [('truce', 'break')])
+        p, us, them, calls, rows = self._decide([6], stance=1, at_war=True)  # the leader our plan targets never gets one
+        self.assertEqual(calls['send'], [])
+        p, us, them, calls, rows = self._decide([6], stance=0, at_war=True, incoming=True)
+        self.assertEqual(calls['send'], [])  # their offer waits in our requests: the gate answers it
+
+    def _break_producer(self, force, tried=None, siege=True, main=True):
+        """aimod_fpeace on a faction (force-capable or not) whose structure `them` besieges: (maps, us, them)."""
+        self.p.maps = {i: {} for i in self.p.map_ids.values()}
+        p, frame, us, them, state, calls, reason = self._pair_world(
+            'build_force_peace', **{'ent.Object.hasAttribute': lambda o, i, a, b: force,
+                                    'ent.Structure.get_isMainBase': lambda s: main,
+                                    'ent.Entity.get_zone': lambda e: e['zone']})
+        base = Obj(zone=Obj(owner=us), siege=Obj(besiegingFaction=them) if siege else None)
+        us['structures'] = Obj(array=[base])
+        p.wars = {frozenset({us, them})}
+        if tried is not None:  # the game time of our last pact offer to `them` (map pto)
+            p.maps[p.map_ids['pto']][us] = Obj({them: tried})
+        p.regs.update({0: Obj(controller=Obj(owner=us)), 1: 1.0})
+        self.reaches(p, 0, {'end'})
+        return p, us, them
+
+    def test_force_peace_producer_proposes_the_coalition_break_for_a_besieged_main_base(self):
+        ids = lambda p: p.map_ids
+        p, us, them = self._break_producer(force=False)
+        self.assertIn(them, p.maps[ids(p)['pp6']][us])  # a Normal offer to its attacker
+        self.assertNotIn(them, p.maps[ids(p)['pp5']].get(us, {}))
+        self.assertGreater(p.maps[ids(p)['brsv']][us], 0)  # the price is kept back from the other Influence spenders
+        p, us, them = self._break_producer(force=True)  # force-capable: Normal first ...
+        self.assertIn(them, p.maps[ids(p)['pp6']][us])
+        p, us, them = self._break_producer(force=True, tried=-100.0)  # ... then the unrefusable one once the offer went unanswered
+        self.assertIn(them, p.maps[ids(p)['pp5']][us])
+        self.assertNotIn(them, p.maps[ids(p)['pp6']].get(us, {}))
+        p, us, them = self._break_producer(force=True, tried=95.0)  # our offer still waits for its answer
+        self.assertNotIn(us, p.maps[ids(p)['pp5']])
+        self.assertNotIn(us, p.maps[ids(p)['pp6']])
+        p, us, them = self._break_producer(force=False, siege=False)  # nobody besieges the base: no proposal, no reserve
+        self.assertNotIn(us, p.maps[ids(p)['pp6']])
+        self.assertNotIn(us, p.maps[ids(p)['brsv']])
 
     def test_pannex_gate_is_monotone_in_the_council_reserve(self):
         """rules/pannex.py wrapper of canUseAbilityOn, `_pannex_ok`: peaceful Annex is weighed against the council reserve
