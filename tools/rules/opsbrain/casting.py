@@ -219,8 +219,8 @@ class Ops:
 def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end):
     """Base-kill ops: loop the armies and fall through with (army, distance) of one at war with leader `bkl`, within
     BC_BREACH_R of its base `blbe`, of its owner's current go's wave (`bcdpa` >= `bcgt`, an army idling near B does not
-    time the cast) and with the owner's plan level >= 1. Jumps to `miss` when none, `end` when state has no armies."""
-    bkv0 = _global_map(fb, b, cx, bks.PLAN_LEVEL)
+    time the cast; the campaign's own maps, no plan level is read: the owner is publicly at war with the leader). Jumps
+    to `miss` when none, `end` when state has no armies."""
     bsa = b.field(state, 'armies')
     fb.op('JNull', reg=bsa, offset=end)
     bak = fb.reg(cx.t('i32'))
@@ -237,11 +237,6 @@ def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end):
     bgq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=bgq, src=bgt)
     fb.op('JSLt', a=bwl, b=bgq, offset=loop)
-    bav = b.call('haxe.ds.ObjectMap.get', bkv0, fb.dyn(bao))
-    fb.op('JNull', reg=bav, offset=loop)
-    bai = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=bai, src=bav)
-    fb.op('JSLt', a=bai, b=b.const('i32', 1), offset=loop)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, bao, bkl), offset=loop)
     return bax, bdd
 

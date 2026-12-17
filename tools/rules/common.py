@@ -671,36 +671,6 @@ def _fc_theirs(fb, b, cx, helpers, fac, place, dst, T=FC_REACT_T, contest=False,
     fb.label(skip)
 
 
-def _has_op(fb, b, cx, fac, mid, yes):
-    """Jump to `yes` when faction fac has mission `mid` in preparation (started) or complete and unused (any
-    target). Each getMissions result is a shared static array: scanned before the next mission call."""
-    no = _uid('hop')
-    mm = b.call('ent.Faction.get_missionManager', fac)
-    fb.op('JNull', reg=mm, offset=no)
-    for getter, held in (('getStartedMissions', False), ('getCompleteMissions', True)):
-        gf = cx.fn('logic.faction.MissionManager.' + getter)
-        nul = fb.reg(cx.code.types[gf.type.value].definition.args[1].value)
-        fb.op('Null', dst=nul)
-        arr = b.call('logic.faction.MissionManager.' + getter, mm, nul)
-        u = _uid('hopl')
-        fb.op('JNull', reg=arr, offset=u + 'd')
-        i = fb.reg(cx.t('i32'))
-        fb.op('Mov', dst=i, src=b.const('i32', 0))
-        b.loop_head(u)
-        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=u + 'd')
-        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
-        fb.op('Incr', dst=i)
-        fb.op('JNull', reg=m, offset=u)
-        mi = b.field(m, 'id')
-        fb.op('JNull', reg=mi, offset=u)
-        fb.op('JNotEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(mid))), b=b.const('i32', 0), offset=u)
-        if held:
-            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=u)
-        fb.op('JAlways', offset=yes)
-        fb.label(u + 'd')
-    fb.label(no)
-
-
 def _bk_partner(fb, b, cx, fac, e, yes):
     """Jump to `yes` when fac and e are both in a base-kill plan (rules/victory.py, level >= 1) against the same target and e
     isn't that target: partners (no war between them; user: the coalition broke its own truces over border villages). Two
