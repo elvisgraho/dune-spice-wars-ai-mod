@@ -300,7 +300,8 @@ def _takeable(fb, b, cx, army, ot, oo, be, no):
     through when it is a Military order of priority under BC_PRIO on a structure whose owner is not the base `be`'s owner (a
     neutral or third-party village, never the leader's own, and not the army's own faction's running foothold capture, the
     village in map `bcfan`: go.py holds that member out of the go, so the siege is not available to the base: killplan
-    20261217-194621, Fremen's 829k of Pm sat in its Ulval siege and started the go), else jumps to `no`."""
+    20261217-194621, Fremen's 829k of Pm sat in its Ulval siege and started the go; nor a neutral village within
+    BC_FOOT_NEAR of the base: a foothold Annex vanilla picked by the FOOT_W weight), else jumps to `no`."""
     u_ok = _uid('tk')
     fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=no)
     fb.op('JSGte', a=b.field(oo, 'priority'), b=b.const('i32', BC_PRIO), offset=no)
@@ -310,6 +311,13 @@ def _takeable(fb, b, cx, army, ot, oo, be, no):
     bl = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=bl, src=be)
     fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=no)
+    # a neutral village within BC_FOOT_NEAR of the base is a foothold / stepping stone (annex/scoring.py FOOT_W weights vanilla's
+    # Annex of it toward the base): its Annex is the campaign's own ground-taking, so the dispatch never breaks it (killplan
+    # 20261217-203635: the go took Fremen's 10 armies out of the Tuo-Al'mah Annex 104 s in, 313 from Arrakeen, left them on neutral
+    # land 45 s, marched them out starving and they ended piecemeal at Ulval). `bcfan` only knows the muster's own picks.
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', ve), offset=u_ok + 'f')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ve, bl), b=b.const('f64', BC_FOOT_NEAR), offset=no)
+    fb.label(u_ok + 'f')
     fan = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(b.call('ent.Entity.get_owner', army)))
     fb.op('JNull', reg=fan, offset=u_ok)
     fas = b.cast(fan, 'ent.Structure')
