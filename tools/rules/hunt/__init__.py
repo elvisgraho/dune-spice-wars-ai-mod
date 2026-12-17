@@ -645,10 +645,13 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     b.call('hl.types.ArrayObj.push', garr, fb.dyn(x))
     fb.op('JAlways', offset='grp')
     fb.label('grpdone')
-    # contest: the abort pass judges the group at its core (the member nearest our land) incl. enemy turret cover
-    # there, the start only at our village: Fremen's contest of Sandmur started (T 0) and aborted `turret` 3 s later,
-    # the core standing by Harkonnen's Fa-lulah (T 100k). Same measure here: under cover at the core -> no start
-    fb.op('JNotEq', a=best_mode, b=one, offset='ct_ok')
+    # the abort pass judges the group at its core (the member nearest our land) incl. enemy turret cover there; the
+    # start judged only the anchor (the village of a contest, the nearest prey of a chase). Fremen's contest of Sandmur
+    # started (T 0) and aborted `turret` 3 s later, the core standing by Harkonnen's Fa-lulah (T 100k); Fremen's chase of
+    # H_Trooper 2001 started (T 0, 4 armies 265k vs 94k) and aborted `turret` 19 s later at the group's core 1889 (T 8.8k,
+    # the nearest army 209 away: the abort wants contact), log 20261217-105315 g1970 / g1989. Same measure here: a
+    # contest under cover at the core doesn't start; a chase only as the restricted case (our nearest army in contact,
+    # KILL x (threat + cover) held), the abort's own turret test
     cco = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=cco)
     csd, cq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -664,6 +667,16 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JNull', reg=cco, offset='ct_ok')
     cover_at(cq, cco, no_ent, False)
     fb.op('JSLte', a=cq, b=zero, offset='ct_ok')
+    fb.op('JEq', a=best_mode, b=one, offset='ct_no')
+    fb.op('JSGt', a=best_t, b=zero, offset='ct_ok')  # the anchor is covered too: the restricted tests already ran there
+    fb.op('JSGt', a=best_d, b=contact, offset='ct_no')
+    cth, ctf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=ctf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', best_anc))
+    fb.op('Add', dst=cth, a=best_h, b=cq)
+    fb.op('Mul', dst=cth, a=cth, b=kill)
+    fb.op('SDiv', dst=cth, a=cth, b=ctf)
+    fb.op('JSGte', a=best_m, b=cth, offset='ct_ok')
+    fb.label('ct_no')
     _throttle(fb, b, cx, 'hturt', best_anc, 30, 'end')
     _log_hunt(fb, b, cx, helpers, fac, 'nogo', 'turret', best_anc, best_h, best_m, {'T': cq})
     fb.op('JAlways', offset='end')
@@ -784,11 +797,11 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('fc_go')
     sae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=sae, src=best_anc)
-    # a contest is judged where the abort pass judges it: at the group's core (the member nearest our land, `cco`
-    # above), not at the village. The core can stand ~190 from the village with other armies within its 250, which the
-    # village-centred forecast never saw (Fremen's Zay-dak contests, log 20261217-105315 g2130 / g2170: started at
-    # H 224k / 243k, aborted `weak` 12 s / 5 s later at the core, H 577k / 590k)
-    fb.op('JNotEq', a=best_mode, b=one, offset='fc_at')
+    # judged where the abort pass judges it: at the group's core (the member nearest our land, `cco` above), not at
+    # the anchor. The core can stand ~190 from the village with other armies within its 250, which the anchor-centred
+    # forecast never saw (Fremen's Zay-dak contests, log 20261217-105315 g2130 / g2170: started at H 224k / 243k,
+    # aborted `weak` 12 s / 5 s later at the core, H 577k / 590k; their side at the village itself doubled within
+    # 5 s too (dhope H 449k at g2135), so part of that may have been real reinforcement)
     fb.op('JNull', reg=cco, offset='fc_at')
     fb.op('Mov', dst=sae, src=cco)
     fb.label('fc_at')
