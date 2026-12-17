@@ -85,7 +85,7 @@ Report partner forecasts only when recorded before the event. Separate support t
 
 ### 5. Instrument only the decisions the replay cannot explain
 
-First measure which recurring questions lack evidence. Add a sparse decision row at the owning rule on a material change or review. Prioritize ballot choice (built: `cnact` `ch` / `sk` / `pl` / `fl` for rule ballots), actual research completion, contract settlement and assassination outcomes where the existing reader cannot reconstruct them. Link downstream commitments by a stable decision ID independent of `vplan.rev`. Capture existing inputs and calculations only.
+First measure which recurring questions lack evidence. Add a sparse decision row at the owning rule on a material change or review. Prioritize ballot choice (built: `cnact` `ch` / `sk` / `pl` / `fl` for rule ballots), actual research completion (built: `rdev`), contract settlement and assassination outcomes where the existing reader cannot reconstruct them. Link downstream commitments by a stable decision ID independent of `vplan.rev`. Capture existing inputs and calculations only.
 
 - Record actor, target, objective, trigger, chosen option, best considered alternative including waiting, why rejected, binding constraint, expected effect and deadline. Distinguish never evaluated from evaluated and rejected.
 - For joint plans record required support, expected contributor and arrival, evidence for that expectation, fallback and what would invalidate the plan. If the policy makes no such estimate, leave it null. That absence is a useful finding.

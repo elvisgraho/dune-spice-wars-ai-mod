@@ -120,14 +120,23 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    InsufficientSupply deaths, no `trap` from `_ride_reach`; open: slot packing for many armies); the `muster n` re-send in 050843 is the first wave back from vanilla Resupply trips after backing a
    partner foothold off our land (DR_HOLD_SUP 0.15 floor there; source of the Resupply orders unproven; check
    `selfsup` / `stay` near the foothold).
-3. Strategy specs (user, `docs/STRATEGY-FEEDBACK.md`, `docs/STRATEGY-EVIDENCE.md`): 8 agents running. Feedback:
-   outcome classes + launch metadata + enabled-victory bench arm (logarchive / bench / mod.py, `tools/matchoutcome.py`);
-   `tools/strategyreview.py` race / episodes + logfeedback `strategy` section; `tools/strategypairs.py` pair
-   histories (done, efa6797: 122247 g3370 and 125641 g4190 forced peace by Atreides on Smugglers, 120610 g850 truces
-   voluntary; strategyreview should call `pair_histories` / `format_pairs`); the first experiment (vplan assault forecast vs assembly) + hegemony village value per map size
-   (victory.py). Evidence: Landsraad coalition votes (pairs.py, council.py); CHOAM lots and transaction rows
-   (choam.py); research / construction completion (research.py); assassination and counterintelligence (opsbrain/).
-   Trim each spec item once done.
+3. Strategy specs (user, `docs/STRATEGY-FEEDBACK.md`, `docs/STRATEGY-EVIDENCE.md`; built items trimmed there).
+   Merged, unseen live: `tools/matchoutcome.py` (win / milestone / censored per session, cut row, flags per revision),
+   `launch` record bound by `mod log`, `bench-enabled` + `--focal` + per-run `outcome`, stop line `blk0/1`;
+   `tools/strategypairs.py` pair histories; victory.py `mode=asm` until the campaign leaves attrition and the engine's
+   village / tax value (`AllFactions` pays 800); coalition partner = publicly at war with our leader, Diplomatic
+   Congresses counts only votes on its choice (`cnact` `ch sk ag fl`), scenarios `pivot4(-b)`; CHOAM `min(5, open)`
+   lot, `can5`, `chtx` rows and `choam` deltas, scenarios `choamcouncil(-nomil)`; research route key per faction,
+   `rdev` start / done, `bstart`, `snap kn`. Live checks: `bench.py new X --tier enabled --focal` one-seed pilot
+   (launch block, `LAUNCH DIFFERS`, `win`); `pivot4` / `pivot4-b` (`cnact`, `pdec` st 2 only at war with the leader);
+   `choamcouncil` (`chtx` src, `dk`); a Harkonnen campaign match (`rdev` dur vs done gap); killplan `vplan mode=asm`
+   in ph 0. Running: `strategyreview.py` (race / episodes; then wire `session_record` / `cut_rows` and
+   `pair_histories`), assassination and counterintelligence (opsbrain/). Open: planner reads no campaign reach (needs a
+   bkcamp reach map); construction completion needs an entry patch of virtual `onFinishConstruction`.
+   Diplomacy (user, `docs/AUTONOMOUS-DIPLOMACY.md`), 4 agents running: trade observation + attempt ledger (dipobs, the
+   `Invalid` cause); Spice-shortfall trading + incoming valuation (`rules/trade.py`); credible partners and councils
+   (peace / pairs / council / bkill: private reads, coalition shortcut, bkill `soon` sd 99); adviser v3 interface
+   (goalspec / goalfeed / steer / goals).
 4. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 5. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
