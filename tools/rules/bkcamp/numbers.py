@@ -196,8 +196,7 @@ def _emit_numbers(c):
     # ... nor one still far from the base that cannot arrive (a claimed army waiting at a far staging: the dispatch skips it
     # `refill`, so counting it kept the ring's mass bar out of reach); the wave and the ring march stay as they are
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_MUSTER_R), offset='m_ng')
-    _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_ngo')
-    fb.label('m_ngo')
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_ngo')  # places 'm_ngo' itself, after its test: a pass falls through
     fb.op('JAlways', offset='m_ng')
     fb.label('m_pre')
     _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_rok')
