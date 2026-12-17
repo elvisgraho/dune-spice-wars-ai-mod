@@ -24,10 +24,13 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
 2. Base kill, `134810` (hp 99 -> 48 over g3030-3970, no regen). Causes: our council voted Harkonnen the Diplomatic
    Congresses winner at g3001, so its forced truce took it out of the war until g3320; Fremen struck alone 3 times
    (the bar read the strongest single M while 179k of allies were arriving); waves rot out after ~40 s and take 150-190 s
-   to return (base under fire ~450 of 1000 s); Smugglers' Pm 962k never dispatched (`skip refill`). Built (0baa899,
-   unrun): the go waits for arrivals (`ks_bw`) while `rsarr` > BC_KS_GROW x floor (a solo strike stays possible); `vd`
-   on `bcamp` / `raid` / `strat` / `bkpress`. Agents: ballot fallback (council), dispatch / sustain / forced-peace
-   staging, commit bar / kill close / anvil / reach map.
+   to return (base under fire ~450 of 1000 s); Smugglers never came: its nearest no-drain ground is ~780 from Arrakeen,
+   the walk costs more supply than its armies carry (`skip refill` 145; Pm and dispatch agree, `pmx` p / pm are coalition
+   totals), no foothold (`uhqp` lead pay 0, `footx` why 4 Authority). Built, unrun: the go waits for arrivals (`ks_bw`,
+   0baa899); a member at peace with the target holds its staged armies (`bcamp nowar` `n` / `s`, fd5a8e9); P / Pm =
+   own armies + fresh partner posts (`bcpo` / `bcpq`), M by army position, `pmx` `po` / `pmo`; `rot` `hp0%`; `vd` on
+   campaign rows. Supply Drop `opveto` is vanilla's own attempt (by design). Agents: ballot fallback (council), commit
+   bar / kill close / anvil / reach map, Smugglers foothold, mass at the base.
 3. Fix the rows-contradict items below (Open: seen live and wrong).
 4. A winnable campaign strike, the step 4 release gate (`STRATEGIC-PLANS.md`), then a human-vs-AI match.
 
@@ -140,7 +143,9 @@ Base kill and armies:
   cancel them; rally `dstop` on Patrol (x65) / Resupply (x37); Regroup jams and a target with no path (Carthag) not
   routed around; `_take_army` (whole.rally 0, Regroup losing an army still reaches Engage); rally give-up per D
   neighbourhood; a Defense / Patrol pick tying an owned member (`claimx` held == ask).
-- Rotation (ROT_CAP 150 a guess): 24 exits, 16 survived, 8 dead in 134810; no A/B, repeat across seeds. Wave hold vs
+- Rotation (ROT_CAP 150 a guess): 24 exits, 16 survived, 8 dead in 134810 (out at 26-39% life, `in` 50-150 s after
+  release, each alone; the base is under pressure ~25% of a cycle); 76a1614 all-on lost 9.26 armies per 1% of base vs
+  4.67 all-off. Never A/B'd: run one killplan on a build without rotation (a revert commit) against the same seed. Wave hold vs
   losses: `retreat.adj` is sampled before the hold; trace a member between `kring` and `kstrike` before adding a hold.
 - Kit ops: held Defense Sabotage past 430 s (`ophold`), zone target, a 90 s drop vs a spread column, `BC_DROP_IN` 60,
   the `bkdrop` row. Campaign binding still reads `get_mainBase` in annex/scoring:187, opsbrain/casting:558, heal/retreat,
