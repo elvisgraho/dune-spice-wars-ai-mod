@@ -92,6 +92,11 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `DR_HOLD_SUP` of an army on our land when the target is a damaged main base (Fremen's four full armies 450-480 out were
   `skip refill` 300 s). Ring geometry checked: guns range 80, ring 100, no army crossed them. Check: no `kitwait` at `hp%`
   under 60; `kittimeout` never followed by `kitwait` in one muster; fewer full-supply `skip refill`.
+  Second kit: the preparer role fell to the first in order (Harkonnen at 200-270 Intel) while Fremen (462) bought
+  100-Intel ops (Gear Sabotage, Supply Drop, Sand Cloak) as a non-preparer. Built (30c9fd9, unrun; overturns 11184dc's
+  first-in-order): the preparer is the Landsraad 2 member with the most Intel (`bcin`), and while Defense Breaches is on
+  offer it buys no op that leaves its Intel under the kit's quote (`opbuy` `kr`; Supply Drop, Assassination, Cell Search
+  stay). Check: the preparer's `intel` climbs to 500 within the wait, `kr` ~500, no `cand` MDefenseSabotage flips.
   Pm (173548, phase 0 g1440-2860 with P 1.47-1.57M, Pm 0.3-0.76M): Harkonnen (0.3-0.38M) and Smugglers (0.42-0.5M) were
   100% `gfar` until their footholds in reach (Za-iel g3140, Zay-dak g2865-3180; Smugglers' first foothold Run-riyah, g1805,
   changed nothing): a foothold reach problem (foothold agent), not a Pm bug. Fremen alone gave 0.44-0.76M vs 1.5 x Da.
