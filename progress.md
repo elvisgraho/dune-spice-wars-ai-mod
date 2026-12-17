@@ -55,9 +55,13 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   coalition's village cuts; `LATE_HEG` 20000 and the 0.7 x `LEAD_HEG` keep dropped it and every member sat at level 0
   g1170-1600. Now the sitting leader stays late down to `LATE_KEEP` 0.9 x `LATE_HEG`, keep `LEAD_KEEP` 0.5. Check: no
   leader drop g1000-1600, `vplan` lvl 2 throughout.
-- Kit wait (151125): the muster met its bars at g1635 and waited ~540 s for Defense Breaches (`kitwait`), again
-  g2760-2860; the designated preparer (Harkonnen, first in state order, `designate.py`) had Landsraad 0 g858-1906 (10
-  agents elsewhere) while Fremen held Landsraad 2 g738-1168. Agent on it.
+- Kit wait (151125; built 11184dc, unrun): the muster met its bars at g1635 and waited ~540 s (`kitwait`); the
+  preparer (Harkonnen, first in state order) had Landsraad 0 g858-1906 with all 10 agents placed (`agent-steer` moves
+  only a new agent) while Fremen held Landsraad 2 g738-1168. `designate.kit_preparer` now ranks a fresh kit post
+  (`bckb`), then a fresh Landsraad-2 post (`bcl2`), then state order; `kit_gate` waits `BC_KS_KIT_WAIT` only while a
+  member holds / started the kit or posts Landsraad 2, else `BC_KS_NOPREP` 120 s (guess). Check: `kitwait` `l2`,
+  muster-to-go ~150 s without a kit or Fremen buys it. Left: no known way to move a placed agent
+  (`rerollAgentAssignments` unconfirmed); `bcl2` posts only in a level-2 campaign pass.
 - Foothold launch (151125): Smugglers `footcap` Za-iel g850, order g1222, taken g1395; Harkonnen `footcap` Zay-dak
   x10 g850-1140, never `footgo`: the muster's refill gate projected the walk to the base (`skip refill` 308 / 216), so
   no army was claimed. Built (9f021e7, unrun): it projects to the capture village or the backed partner foothold.
@@ -89,7 +93,7 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   `kitwait` g2760-2860, Pm 1.1M -> 0.1M while armies healed, phase 0 g2880 (before the forced truce), then Fremen's 12 armies (692-807k) sat in Atreides-village sieges that Pm excluded, under the ~1.0M entry bar
   until `urg` g4035. Built (c6c27ad, unrun): Pm in phases 0-1 counts a leader-village press (`_leader_press`; M and the
   dispatch unchanged). Check: `phase 0 -> 1` near g3550-3650, `strat drop why camp` after it, no earlier `skip` /
-  `wave`. Open: the kit wait (agent on it).
+  `wave`.
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
   keep `weak` (59 in Action, 42 with no owner army within 130), `drain` ~81, fight retreat 53, worm flee 21, `raid` `weak`
@@ -269,7 +273,8 @@ Base kill and armies:
   check the same `retreat` / `sbal` / `bkbal` / `bkdr` / `wzb` rows), `micro._micro_site` one wrapper per
   `unitMicroManagement` doAction site (0ca64b9; same `fskip` `askip` `astick` `ohold` `rot act=hold` rates, no micro
   `trap` rows), `common.py` / `world.py` split (954bef8). One raze match judges them.
-- bcheck `argtype` (ed3e3dc, first run pending): flags a call argument whose pointer type the callee parameter does
+- bcheck `argtype` (ed3e3dc; first run: 5 sites per boot, all typing only, fixed 26239d4: hunt `isMoving(core)` casts
+  to `ent.Army`, rsguard / leash / opzone pass the Army register to `_move_to`): flags a call argument whose pointer type the callee parameter does
   not accept (dynobj / obj / Dyn into a Virtual without `ToVirtual`, parent into a subclass parameter, bare bytes / Ref
   into Dyn); it catches the tradegoods `compareGoals` fault. Not judged: Dyn into a class parameter, Dyn closures.
 
