@@ -37,10 +37,7 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    (accelerate only at es <= el). Live: `bkill act leader` Atreides ~g900 and no other faction named while it holds;
    no `peace accept why coalition` from Atreides; `vplan` intervene / disrupt `rl heg`; no `dstat` War->Peace between
    Atreides and a plan faction before g2000. Open: the `bkr` window rate reads the opening's jumps (el 32 vs real 86
-   at g1030) and steps when its baseline rotates; `emit_heg_finish` 999 until g1720; the base-kill strike after the go (agent running: M counts
-   armies the dispatch cannot send, 112322 M 1.6M vs ring + arr 0.65M, strike only on the plateau 195 g after the go);
-   unit deaths cancel a column before Action; raid launch vs
-   walk-plan supply (agent running); Atreides' forced truce restarts a 10-day grace.
+   at g1030) and steps when its baseline rotates; `emit_heg_finish` 999 until g1720; unit deaths cancel a column before Action; Atreides' forced truce restarts a 10-day grace.
 2. Audit batch (merge-batch, unseen). Live checks: victory.py unknown own finish no longer races (9998414): no
    `vplan` accelerate with el = es >= 999. strat.py `slow` spares a press with a live Military order (aa0bf1f): no
    `strat drop why slow` while it stands. micro.py Flee Move owner (53e694e): no alternating `dact` Move points per
@@ -68,6 +65,17 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    bkcamp muster exit = the go bar on the same reach max(Pm, M) (d06315d; was Pm < 1.3 Da under a 1.5 Da go bar, a
    dead band where a muster could neither go nor leave; `050843`'s 1100 s muster predates d5ed795 / 75b39db /
    cfaf60f): `phase` rows log Da; 1->0 only with max(Pm, M) < 1.5 Da after BC_COMMIT, no 0->1->0 within ~600 g.
+   bkcamp M from the go on counts what the dispatch can send (a622e76; a campaign-held army counts as it is, others
+   pass the dispatch's refill / free tests; 112322 had 150 Smugglers / 111 Harkonnen `skip refill` rows while M read
+   1.6-1.8M vs ring + arr 0.25-0.75M): `gather` / `kstrike` M near ring + arr + sup, `kstrike why bar` before the
+   plateau. BC_STALE reset logs `phase why stale` (e5c8391). Raid launch vs walk-plan supply (828d7fd): a free Supply
+   Drop is credited only where `sdrop-trip` lifts the engine's read (`_vreach`, duplicates sdrop.py 545-558), and an
+   army beyond `AI_Army_MaxDistNoRally` 150 with no ride is priced at the target's land distance (vanilla rallies on
+   our land): fewer `raid start` -> `wfail` InsufficientSupply (Fremen / Smugglers Pillages). Open: worm rides refused
+   InvalidThumperSlots 57 of 139 in 8 logs (more with many armies / long trips; ~20 Fremen orders die per 8 matches;
+   agent running); the `muster n` re-send in 050843 is the first wave back from vanilla Resupply trips after backing a
+   partner foothold off our land (DR_HOLD_SUP 0.15 floor there; source of the Resupply orders unproven; check
+   `selfsup` / `stay` near the foothold).
 3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 4. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
