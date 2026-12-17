@@ -62,14 +62,13 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   and total per game hour, retention / missed / losses / capture tempo / decision overlap. 222507 vs 225407: overlap
   73%; Atreides focus 64 re-sets/h with 104 `drop late` (the stale `best`, fixed in batch 5); `disc` refusals x3.5.
   Open: no `afocus done` row and no campaign rows in those logs, so their retention is a proxy.
-- [ ] Step 2 exit check (rerun needed): the first `closerace` run (`20261217-025138`) ended in a Harkonnen Hegemony win
-  16 game s after the L press: `resAll` / `res` ADD to the natural score (3200 + 27300 + 600 > 30000); now `resAll`
-  24000. Found with it: `bkill._routes_enabled` built `EndReason` with `MakeEnum`, which `Game.isVictoryAvailable`
-  never matches (it compares the game's singleton objects by reference), so every route read enabled in every match
-  (`en` 7) including partly enabled real games; it now reads the game's own globals (`boot.enum_singletons`, batch
-  15b). Live (TESTBED "Close race, no leader"): `vplan en 1` from g 10, `vheg h` ~26400-27800 after the press, no
-  `chbuy` / `cnobj` / `cnact`, no leader unless the 0.7 ratio holds, `td` 0 at g 1530 if Spice is payable. Open:
-  match.ps1's 15 s poll lets the L press drift ~120 g at speed 8; a `resAll Spice` grant if `tx` stays 0.
+- [ ] Step 2 exit check (rerun needed). Both `closerace` runs ended on a Harkonnen Hegemony win before any tax
+  (`025138` 16 game s after the press; `042108`, grant 24000, at g514 on early captures): `resAll` / `res` ADD to the
+  natural score. The second run showed the batch 15b route fix live (`vplan en 1` from g10; it read 7 in every match
+  before, since `MakeEnum` never matches the game's singleton `EndReason` objects). Batch 16 retune from 48 natural
+  `vheg` series (median 7100 at g1350, +3.15 per game s): L at g1350 (`lateMinutes` 6), `resAll Hegemony 19000`,
+  totals ~26100-27700, finish expected g2200-2800. Live (TESTBED "Close race, no leader"): the match lasts past g1530,
+  `vheg tx 1` rows before any finish, no `chbuy` / `cnobj` / `cnact`, no leader unless the 0.7 ratio holds.
 - [ ] Step 3 exit check (batch 13, unchecked): `mod log --score` adds `diplomacy cases:` (counts per case: was each
   exercised) beside `plan consistency:` (verdicts, all 0). Nine archives (202515-015705): both-sides truce 30
   clusters (22 neither could pay, 8 one sent, 0 both sent); sender-side unaffordable pact 90 (37 signed by the other
