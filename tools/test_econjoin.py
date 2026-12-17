@@ -82,6 +82,26 @@ class Heg(unittest.TestCase):
         self.assertIn('days_after_payment', iv[1])
 
 
+class HegPayments(unittest.TestCase):
+    def test_payments_split_the_residual(self):
+        rows = [row('vheg', 0, f='A', h=1000, p=0, tx=0, td=100), row('hadd', 30, f='A', src='ImperialTaxPaid', v=120000),
+                row('hadd', 40, f='A', src='QuestsCompleted', v=30000),
+                row('vheg', 60, f='A', h=2230, p=0, tx=0, td=2000), row('vheg', 120, f='A', h=2230, p=0, tx=0, td=1000)]
+        iv = ej.heg(rows)['A']['intervals']
+        self.assertEqual(iv[0]['kind'], 'tax')
+        self.assertEqual(iv[0]['payments'], {'ImperialTaxPaid': 1200.0, 'QuestsCompleted': 300.0})
+        self.assertAlmostEqual(iv[0]['level_change'], -270.0)
+        self.assertEqual(iv[1]['kind'], 'passive')
+
+    def test_capture_interval_has_no_unexplained_without_village_value(self):
+        rows = [row('vheg', 0, f='A', h=1000, p=0, td=5000), row('hadd', 1, f='B', src='X', v=100),
+                row('gfx', 20, f='A', st='done'), row('vheg', 60, f='A', h=1600, p=0, td=3000)]
+        i = ej.heg(rows)['A']['intervals'][0]
+        self.assertAlmostEqual(i['level_change'], 600.0)
+        self.assertIsNone(i['unexplained'])
+        self.assertAlmostEqual(ej.heg(rows, village=600)['A']['intervals'][0]['unexplained'], 0.0)
+
+
 class Gear(unittest.TestCase):
     def test_gear_pairs_next_fight(self):
         rows = [row('snap', 0, f='A', sol=1000), row('gear', 5, f='A', u='U', gr='G', r=1), row('snap', 30, f='A', sol=500),

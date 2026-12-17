@@ -2180,6 +2180,15 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(called, [(bd,)])
         self.assertEqual([(r['e'], r['f'], r['k']) for r in p.logs], [('bdone', 'Fremen', 'Refinery')])
 
+    def test_hegemony_payment_row(self):
+        fac = Obj(kind='Atreides')
+        p, called = self._obs_fixture('build_heg_add', {}, None)
+        hd = Obj(faction=fac)
+        p.regs.update({0: hd, 1: 'ImperialTaxPaid', 2: 1200.0, 3: None})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(called, [(hd, 'ImperialTaxPaid', 1200.0, None)])
+        self.assertEqual([(r['e'], r['f'], r['src'], r['v']) for r in p.logs], [('hadd', 'Atreides', 'ImperialTaxPaid', 120000)])
+
     def test_research_cut_rows(self):
         # rules/research.py `build_research_cut`: the state is read before the engine's own handler, one row for a hit
         fac, rival = Obj(kind='Harkonnen'), Obj(kind='Atreides')
