@@ -878,6 +878,11 @@ CH_LIMIT = 'chlim'    # map: faction -> String, what bounds that finish: "now" /
 # checkCHOAMShares makes), for a faction with a stake target
 CH_STAKE = (('Corrino', 0.30), ('Harkonnen', 0.30), ('Smugglers', 0.30))  # kind -> standing stake (share of the total): 30% is the vote /
                        # Corrino-buff line (GENERAL "CHOAM"), Harkonnen / Smugglers are the best CHOAM factions. Others hold none.
+CH_LINE_1 = 0.10       # the first CHOAM level line (CMarket_Bonus_Thresholds 0.1; data CMarket_Bonus_1 "Prime Investor": Mercenaries, +2 Influence
+                       # production; the 15% army power and +200 max Influence are CMarket_Bonus_2 at 0.3 = CH_STAKE). A stake between the lines
+                       # returns nothing, so the stake of Harkonnen / Smugglers climbs to 0.3 only while the whole remaining block is in the pool,
+                       # under CH_STAKE_PX on average and inside the free Solari; otherwise it holds the first line (rules/choam.py `_stake_buy`).
+                       # Corrino is not line-bound: CHOAM Manipulation pays per 1% held.
 CH_ROUTE_STAKE = 0.45  # a faction whose nearest finish is CHOAM (map bkrt) aims at this until it can bid
 CH_BID_D = 6           # days: a CHOAM-route faction whose own finish estimate (`chfin`) is within this bids: buys on to > 50% (strict)
 CH_BID_HYST = 1.5      # the bid, once on (map CH_BID), holds while the estimate stays within CH_BID_D x this (the lots' own price impact
