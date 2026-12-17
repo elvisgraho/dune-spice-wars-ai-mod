@@ -181,6 +181,7 @@ Smugglers S (no weak phase, best army micro, Comms Jam), Atreides ≈ Corrino A 
 - Kill the airfield first when attacking a region: it cuts reinforcement (tactical, out of scope).
 - Worms: walk on rock; thumpers / decoy thumpers lock regions (built: worm reaction).
 - Supply drop keeps an army in the field; running out of water wipes armies (built: supply budget).
+- Attacks (user 2026-12-17): gathering and waiting on enemy territory is usually inefficient (supply drains, defenders engage the waiting armies). Players move one big stack (all units) and plow through: Annexing villages on the way (each one extends own, no-drain ground) or pushing straight at the main base.
 - Stealth units (Fremen on own land, Smugglers Free Company, Vernius engineers via Satar) need a probe / scan. D: `MProbeSetup` is `aiProhibited` for every AI type and weighted -10, so no AI scans (R1).
 - Nuke: D: `NukeTargeting` is aiProhibited for Economy / Military / Statecraft AI types; whether an Expansion-type AI nukes is unchecked.
 
