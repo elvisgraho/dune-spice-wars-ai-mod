@@ -608,7 +608,7 @@ The campaign uses direct commands and a shared strike against the main base.
   only lowers the floor to `DR_HOLD_SUP` and ends the leg 60 out, which does not make a 700-unit walk affordable. Only the
   Fremen (staging within 350, `footx` why 3) arrive. What brings the others in is a foothold, and every candidate of the
   Harkonnen / Smugglers pick was refused on the Annex cost (`footx` why 4 with `ncost` = `nc`, 84 of 87 rows: Authority
-  16-270 spent on neutral Annexes first; the Annex scoring owner, `rules/annex/`, not the campaign). `pmx` `gfar` is the part of
+  16-270 spent on neutral Annexes first; the Annex scoring owner, `rules/annex/`, not the campaign). `pmx` `gfar` is the part of Pm counts an army that fails only the current-supply arrival gate (passes at max supply, life >= BC_DEP_LIFE; `pmx` `sh`): it arrives once resupplied, and the go's dispatch / arrival sync still send only what is ready (M unchanged). Killplan 165117: with those armies out, one member's Pm share swung 31k-460k (Smugglers) / 0-312k (Harkonnen) between rows 60 s apart at a steady P of 1.46M, under a 1.5 x Da go bar whose 20 s hold every dip reset; d5ed795 introduced Pm through M's gate.
   `gate` refused even at max supply; the rest is supply short now. A base the coalition cannot reach stays in attrition by
   design and the leader's villages are the denial (§5b); the denial's refusals were right there too (Fremen `weak`: ready
   power 0.62 of the bar at the median, the leader's stack at Ulval answers in ~65 s; `ready`: no army within 1.54 x supply).
