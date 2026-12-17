@@ -18,6 +18,11 @@ call sites (vanilla's, ours, the UI's), the original called outside any trap:
 
 - `TradeManager.sendTrade(trade, style)`  -> `dsend`  the offer left the sender's side (r = EReason of the send; Success
   = sent, anything else = the draft was refused locally and nothing was sent).
+  A send whose either side lists a treaty also logs `dchk` right after its `dsend` (`_chk_facts`, read before the original
+  runs, nothing written): the item count per side, the sender's / receiver's unlock mask over the agreements and the pact,
+  the resources each may trade with the other, whether the sender's `activeTrade` is the trade sent and whether the manager
+  is the sender's. They name which `implSendTrade` check refused (docs/REVERSING.md "Send refusals"); tools/tradeledger.py
+  reads them.
 - `TradeManager.confirmTrade(from)` / `refuseTrade(from)` -> `dans` (act confirm | refuse) the receiver answered the
   request `from` sent. The terms are read from the pending request before the call (it is gone after). An expired
   offer is `refuse` with exp = 1: `TradeManager.regularUpdate` calls refuseTrade itself once now - trade.time >=
@@ -80,6 +85,10 @@ FEED = (('Spice', ('heg',)), ('Influence', ('heg', 'gov')), ('Solari', ('choam',
 LEAD_RESP = ('intervene', 'disrupt', 'deny')  # our responses that target a leader (map `vobj`; lead / accelerate / none do not)
 LEAD_REFUSE = 'CannotProposeToFaction'        # the EReason a refused send returns (vanilla's doTrade ignores it)
 LEAD_TAX_D = 10                               # days before our Spice contract that count as a dated shortage
+# Send-refusal facts (`dchk`, docs/LOG-CONTRACT.md): masks over fixed names, bit i = the i-th name below
+CHK_TREATIES = ('ResearchAgreement', 'TradeAgreement', 'PoliticalAgreement', 'ImproveRelations')
+CHK_RES = ('Spice', 'Solari', 'Plascrete', 'Intel', 'Influence', 'Water')
+CHK_KEYS = ('ic', 'ir', 'uks', 'ukr', 'tds', 'tdr', 'ad', 'mo')
 TERMS = ('sres', 'rres', 'sag', 'rag', 'stre', 'rtre', 'sw', 'rw')  # the term fields of a trade, in row order
 
 
@@ -307,6 +316,117 @@ def _log_lead(fb, b, cx, helpers, act, us, they, st, ot):
     fb.label(skip)
 
 
+def _chk_items(fb, b, cx, side, dst):
+    """dst (Dyn) = HTrade.getItemCount of side `side` of the trade (register 1), the count implSendTrade compares with
+    constant 236; left null when the side is null."""
+    skip = _uid('cki')
+    r = fb.get(1, side)
+    fb.op('JNull', reg=r, offset=skip)
+    fb.op('Mov', dst=dst, src=fb.dyn(b.call('$HTrade.getItemCount', r)))
+    fb.label(skip)
+
+
+def _chk_unlock(fb, b, cx, fac, dst):
+    """dst (Dyn) = mask of CHK_TREATIES that faction `fac` has unlocked (Entity.hasUnlocked(ETTreaty(id)), the check
+    implSendTrade makes on the sender); left null when fac is null."""
+    no = _uid('cku')
+    fb.op('JNull', reg=fac, offset=no)
+    ent = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ent, src=fac)
+    et = cx.code.types[cx.fn('ent.Entity.hasUnlocked').type.value].definition.args[1].value
+    cons = cx.code.types[et].definition.constructs
+    k = [c.name.resolve(cx.code) for c in cons].index('ETTreaty')
+    if [p.value for p in cons[k].params] != [cx.t('String')]:
+        raise ValueError('dipobs: ETTreaty takes one String')
+    m = _const_i32(fb, cx, 0)
+    for i, nm in enumerate(CHK_TREATIES):
+        skip = _uid('ckv')
+        kind = fb.reg(et)
+        fb.op('MakeEnum', dst=kind, construct=k, args=[fb.string(nm)])
+        fb.op('JFalse', cond=b.call('ent.Entity.hasUnlocked', ent, kind), offset=skip)
+        fb.op('Add', dst=m, a=m, b=_const_i32(fb, cx, 1 << i))
+        fb.label(skip)
+    fb.op('Mov', dst=dst, src=fb.dyn(m))
+    fb.label(no)
+
+
+def _chk_tradable(fb, b, cx, fac, other, dst):
+    """dst (Dyn) = mask of CHK_RES that `fac` may trade with `other` (the ids in Faction.getTradableResources, which
+    implSendTrade matches every listed resource against: a miss is Invalid); left null when either is null. The result
+    array is the faction's scratch array, scanned at once."""
+    no, lp = _uid('ckt'), _uid('ckl')
+    for r_ in (fac, other):
+        fb.op('JNull', reg=r_, offset=no)
+    arr = b.call('ent.Faction.getTradableResources', fac, other)
+    fb.op('JNull', reg=arr, offset=no)
+    n = b.field(arr, 'length')
+    m = _const_i32(fb, cx, 0)
+    i = _const_i32(fb, cx, 0)
+    b.loop_head(lp)
+    fb.op('JSGte', a=i, b=n, offset='%s_e' % lp)
+    e = b.call('hl.types.ArrayObj.getDyn', arr, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=lp)
+    idr = fb.get(e, 'id')
+    fb.op('JNull', reg=idr, offset=lp)
+    s = b.call('$Std.string', idr)
+    for j, nm in enumerate(CHK_RES):
+        nx = _uid('ckn')
+        fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(nm))), b=b.const('i32', 0), offset=nx)
+        fb.op('Add', dst=m, a=m, b=_const_i32(fb, cx, 1 << j))
+        fb.op('JAlways', offset=lp)
+        fb.label(nx)
+    fb.op('JAlways', offset=lp)
+    fb.label('%s_e' % lp)
+    fb.op('Mov', dst=dst, src=fb.dyn(m))
+    fb.label(no)
+
+
+def _chk_facts(fb, b, cx, sf, rf, ck, ht):
+    """Facts behind a local refusal of a send that carries a treaty (row `dchk`; run in its own trap, before the
+    original). ht (bool) = either side lists a treaty (the row is logged only then); ck[ic / ir] = item count per side,
+    uks / ukr = treaties the sender / receiver has unlocked, tds / tdr = resources the sender / receiver may trade with
+    the other, ad = the sender's active draft (reg 0 `activeTrade`) is this trade's own object: -1 none, 0 another
+    draft, 1 this one (compared by the identity of the sender's give list), mo = 1 when the TradeManager (reg 0) belongs
+    to the sending faction. Nothing here writes game state."""
+    end = _uid('ckx')
+    zero = b.const('i32', 0)
+    k = fb.reg(cx.t('i32'))
+    for side in ('sendRes', 'receiveRes'):
+        tl, skip = fb.get(1, side, 'treaties', 'length'), _uid('ckh')
+        fb.op('JNull', reg=tl, offset=skip)
+        fb.op('SafeCast', dst=k, src=tl)
+        fb.op('JSLte', a=k, b=zero, offset=skip)
+        fb.op('Bool', dst=ht, value=True)
+        fb.label(skip)
+    fb.op('JFalse', cond=ht, offset=end)
+    _chk_items(fb, b, cx, 'sendRes', ck['ic'])
+    _chk_items(fb, b, cx, 'receiveRes', ck['ir'])
+    _chk_unlock(fb, b, cx, sf, ck['uks'])
+    _chk_unlock(fb, b, cx, rf, ck['ukr'])
+    _chk_tradable(fb, b, cx, sf, rf, ck['tds'])
+    _chk_tradable(fb, b, cx, rf, sf, ck['tdr'])
+    ad = _const_i32(fb, cx, -1)
+    act, nad = fb.get(0, 'activeTrade'), _uid('cka')
+    fb.op('JNull', reg=act, offset=nad)
+    fb.op('Mov', dst=ad, src=zero)
+    mine, own = fb.get(1, 'sendRes', 'list'), fb.get(act, 'sendRes', 'list')
+    fb.op('JNull', reg=mine, offset=nad)
+    fb.op('JNull', reg=own, offset=nad)
+    fb.op('JNotEq', a=b.cast(mine, 'hl.types.ArrayObj'), b=b.cast(own, 'hl.types.ArrayObj'), offset=nad)
+    fb.op('Mov', dst=ad, src=_const_i32(fb, cx, 1))
+    fb.label(nad)
+    fb.op('Mov', dst=ck['ad'], src=fb.dyn(ad))
+    mo, nmo = _const_i32(fb, cx, 0), _uid('ckm')
+    ow = _faction(fb, b, fb.get(0, 'owner'))
+    fb.op('JNull', reg=ow, offset=nmo)
+    fb.op('JNotEq', a=ow, b=sf, offset=nmo)
+    fb.op('Mov', dst=mo, src=_const_i32(fb, cx, 1))
+    fb.label(nmo)
+    fb.op('Mov', dst=ck['mo'], src=fb.dyn(mo))
+    fb.label(end)
+
+
 def build_dip_send(cx, helpers, new_ids):
     """Wrapper of TradeManager.sendTrade(trade, style) -> `dsend` (module doc)."""
     tid, args, ret_t, fb, b = _shell(cx, SEND)
@@ -325,6 +445,11 @@ def build_dip_send(cx, helpers, new_ids):
     fb.op('Mov', dst=cost, src=_text(fb, helpers, b.call('logic.TradeManager.getProposeCost', 0, 1, 2)))
     fb.label('ds_nc')
     fb.end_try(g)
+    ck = {k: _nul(fb, cx.t('dyn')) for k in CHK_KEYS}  # `dchk` facts, read before the original (module doc)
+    ht = _false(fb, cx)
+    g5 = fb.try_()
+    _chk_facts(fb, b, cx, sf, rf, ck, ht)
+    fb.end_try(g5)
     lead = _lead_state(fb, cx)  # the offer would fund the leader our response targets: not sent (module doc)
     g3 = fb.try_()
     _leader_gate(fb, b, cx, sf, rf, 1, 'sendRes', 'receiveRes', lead[0], lead[2], lead[3], lead[4], lead[1])
@@ -343,6 +468,10 @@ def build_dip_send(cx, helpers, new_ids):
                                           *((k, hold[k]) for k in TERMS), ('cost', cost), ('st0', st0), ('st1', st1),
                                           ('gr', hold['gr']), ('gt', hold['gt']), ('bk', hold['bk'])])
     _log_lead(fb, b, cx, helpers, 'send', sf, rf, lead, fb.get(1, 'time'))
+    fb.op('JFalse', cond=ht, offset='ds_nochk')  # a send that carries a treaty: why a local refusal could happen
+    _log_ev(fb, b, cx, helpers, 'dchk', [('f', fb.get(sf, 'kind')), ('to', fb.get(rf, 'kind')), ('r', ri),
+                                         ('ot', fb.get(1, 'time')), *((k, ck[k], 'int') for k in CHK_KEYS)])
+    fb.label('ds_nochk')
     fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)
