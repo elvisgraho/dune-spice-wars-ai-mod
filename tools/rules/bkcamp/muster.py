@@ -369,6 +369,10 @@ def _emit_muster(c):
     # candidate, not the end of the pick. The pin is judged after the loop (`pinx` why power).
     if pinned:
         fb.op('JTrue', cond=ffpin, offset='ffl_pw')
+    # a village we already occupy (its Annex running) is not re-tested on power: killplan 173548 Zay-dak, the threat bar rose to
+    # 286710 while our free power read 285471 right after `footann` (g2865), the pick ended (`footx` why 5), the claims lapsed,
+    # vanilla's Resupply took all 11 armies home and the Annex (Authority already paid) was abandoned; the re-siege cost ~300 s
+    fb.op('JEq', a=ffof, b=fac, offset='ffl_pw')
     _ff_power(ffc, 'c')
     fb.op('JSGte', a=ffp, b=ffq, offset='ffl_pw')
     fb.op('Add', dst=ffnp, a=ffnp, b=b.const('f64', 1))
@@ -418,6 +422,10 @@ def _emit_muster(c):
     # strong enough: our free muster power vs the at-war armies near it + a militia (the candidate loop's test, for the pick:
     # `ffh` feeds the attrition send cap and the pack's bar below)
     _ff_power(ffv, '')
+    ffo3s = b.field(b.cast(fb.dyn(ffv), 'ent.Structure'), 'siege')  # occupied by us: kept whatever the power reads (see the loop)
+    fb.op('JNull', reg=ffo3s, offset='ff_pt')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', ffo3s), b=fac, offset='ff_ok')
+    fb.label('ff_pt')
     fb.op('JSGte', a=ffp, b=ffq, offset='ff_ok')
     if pinned:
         fb.op('JFalse', cond=ffpk, offset='ff_pwn')  # the pin was the pick: the power test drops it
