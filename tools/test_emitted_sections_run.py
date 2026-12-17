@@ -128,6 +128,7 @@ class EmittedSectionsRun(unittest.TestCase):
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
                          mn=0.0, pp=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, bcpm={}, gph=1, gq=0.0,
                          orders=[], bcmc={})
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the arrival gate's drop credit reads the clock
         self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
 
     def test_mustered_power_counts_only_armies_the_muster_can_take(self):
@@ -146,6 +147,7 @@ class EmittedSectionsRun(unittest.TestCase):
                                  bcpm={}, gph=gph, gq=0.0, orders=[], bcmc={held: 99})
                 p.maps[p.map_ids['tkp']][held] = P_RALLY
                 p.maps[p.map_ids['tkt']][held] = 99
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
                 self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
                 self.assertEqual(p.regs[p.frame['mm_']], want)
                 self.assertEqual(p.regs[p.frame['pp']], 180)
@@ -168,6 +170,7 @@ class EmittedSectionsRun(unittest.TestCase):
             m('bkv')[f] = 2
         m('vtgt').update({same: ld, other: ld, away: Obj(kind='X')})
         m('bcb').update({same: base, other: elsewhere, away: base})
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
         self.assertEqual(p.regs[p.frame['pp']], 170)  # fac 100 + the member bound to this base 70
 
