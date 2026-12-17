@@ -540,7 +540,12 @@ Function ids are hlboot.dat's; resolve by name. Signatures read from the functio
   `ChoamMarket.onEvent` `retractShares` (its shares back to the open pool). NOT touched: resources (its Influence stays), diplomatic
   statuses (`State.areAtWar` stays true), Landsraad placed votes. `AIController.regularUpdate` returns at `owner.hasGameEnded`, so a dead
   faction's AI ticks no rule; `Faction.get_mainBase` is null (`mainBases` empty) for it, `Structure.get_isActiveMainBase` is false for a
-  dead base (state Dead). After `checkWin` the vanilla game ends the match unless the driver keeps playing.
+  dead base (state Dead). `checkWin` ends the match only at one team left. `loseGame`'s
+  `loseGameFeedback__impl` (f@6172) = `GameUI.displayLoseOutro` -> `ResultScreen` (`get_partialPause` true after one update;
+  `canStayInGame` only with `Const.flags.publicSpectator`); `Game.update` (f@12427) calls `gameTick` only while `get_paused()`
+  (`get_pauseReason`: disconnected, loading, user pause, Landsraad council, a pausing window in solo) and `get_partialPaused()`
+  are false, so an open result screen is the likely stop of game time after a kill (the AI seat's `networkAllow(2,54)` gate,
+  f@2815, is undecoded). No console command or hook switches `Game.me`; testbed builds skip the screen (rules/elim.py).
 - **Readers:** hegemony `Faction.getResource(7)`, rate `getCachedResNetProd(7)`, win 30000 (const 8), near 20000 (const
   9). CHOAM `state.choamMarket.getFactionSharesRatio(f)` 14263 (win > 0.5, shown 0.4). Governor
   `state.resolutions.getCharterOwner("DuneGovernor")`, `ResolutionManager.getGovernorRemainingTime()` 15056 (null without

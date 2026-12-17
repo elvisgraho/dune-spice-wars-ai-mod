@@ -49,6 +49,7 @@ from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide, b
 from rules.worm import *  # noqa: F401,F403
 from rules.optest import build_op_test
 from rules.winend import build_win_end
+from rules.elim import build_elim
 from rules.roleplay import build_roleplay_adv, build_roleplay_ban, build_roleplay_on
 from rules.wormtest import build_worm_test
 from rules.goals import build_goal_hold, build_goal_lead, build_goal_weight, build_goals
@@ -329,6 +330,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_siege_keep(cx, helpers, new_ids))  # rules/orders.py: a dead lone besieger doesn't scrap the siege (before order-keep: it finds the closure by its removeUnits call)
     report.update(build_order_keep(cx, helpers, new_ids))  # rules/orders.py: one dead unit doesn't scrap a siege before Action
     report.update(build_win_end(cx, helpers, new_ids))  # rules/winend.py: the `win` row at the first victory the game would have given (match.ps1 ends the match there)
+    report.update(build_elim(cx, helpers, new_ids))  # rules/elim.py: the `elim` row at a faction's elimination, no result screen (it stops game time), so the match plays on
     report.update(build_take_keep(cx, helpers, new_ids))  # rules/orders.py: one army taken by another order doesn't scrap it
     strand = build_strand(cx, helpers, idle, unsafe)
     report.update(build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids))
