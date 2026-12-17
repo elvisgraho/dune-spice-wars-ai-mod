@@ -579,9 +579,10 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_go_rendezvous_moves_onto_own_land_runs(self):
         """The rendezvous (`rv_mv`) is the BC_KS_RDV point of the ring's bearing, or the first sample outward from it (every
         BC_AP_STEP, to BC_KS_RDV_MAX) on our own no-drain ground; none in reach keeps the BC_KS_RDV point. Never the distances."""
-        from rules.bkcamp.go import BC_KS_RDV
+        from rules.bkcamp.go import BC_KS_RDV, BC_KS_RDV_MAX
         fid = lambda suffix: next(i for i, n in self.p.names.items() if n.endswith(suffix))
-        for why, edge, want in (('own ground out at 325', 325, 325.0), ('own ground at the point', 0, BC_KS_RDV),
+        mid = (BC_KS_RDV + BC_KS_RDV_MAX) / 2
+        for why, edge, want in (('own ground farther out', mid, None), ('own ground at the point', 0, BC_KS_RDV),
                                 ('none in reach', 10000, BC_KS_RDV)):
             with self.subTest(why=why):
                 fac = Obj(kind='F')
@@ -590,7 +591,11 @@ class EmittedSectionsRun(unittest.TestCase):
                 p = self.p.setup('_emit_go', fac=fac, be=Obj(posx=0.0, posy=0.0), apx=100.0, apy=0.0)
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(world=Obj()))
                 self.reaches(p, 'rv_mv', {'rv_d'})
-                self.assertEqual(p.regs[p.frame['apx']], want)
+                got = p.regs[p.frame['apx']]
+                if want is None:  # on that ground, within reach; the sampling step is a tuning, not pinned
+                    self.assertTrue(edge <= got <= BC_KS_RDV_MAX, got)
+                else:
+                    self.assertEqual(got, want)
 
     def test_go_melt_commit_runs(self):
         """A ring that holds the Da bar, is under the mass bar and has shrunk far under its peak this go commits (`ks_mt` falls

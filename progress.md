@@ -79,6 +79,11 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   310) and the phase cap (`BC_GO_MAX + shift` 450 from the go time) regrouped it at g3030 mid ring leg. Built (4300bd4,
   unrun): the cap counts from the latest member dispatch (`bcapt`) and the release (`bcsrd`), like go.py's strike
   clocks. Check: no `phase` 2 -> 3 between `krdv` and `kstrike`; a late `krdv` on a re-armed go strikes.
+  Rendezvous drain: armies at 230-300 out lost ~0.6 % of max supply a second and were `refill`-pulled ~50 s after
+  arrival; in go 2 ~14 Smugglers armies bled, several died walking home before the 310 s release. Built (89af93c,
+  unrun; extends c2c2752): the rendezvous samples the bearing from 250 to `BC_KS_RDV_MAX` 450 and takes the first own
+  no-drain zone, else 250. Check: `rdv` point past 250 where land exists, supply flat while waiting, no `skip refill`
+  before `krdv`. Not built: a Supply Drop on the rendezvous (90 s against a wait up to 300 s).
 - Foothold chain (161849): Pm stayed ~0 g850-2255 (`pmx` `gfar` = all of every member's P): a member's armies count only
   once it holds a village in walking range of the base. Fremen's pick ended on the power test for ~850 s with 4-5
   affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`
