@@ -151,15 +151,15 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
 - Trade observation: `dchk` after each treaty send, `uks` lacks the treaty bit when `r` 2, `tradeledger <log> --attempts`
   -> `treaty_not_unlocked`; ImproveRelations on an agreement with no pact is unobserved.
 - Trading (1c1cd79; 151125: the Influence-need goods path sent 2 and settled 2; the goal-band path trapped, fixed
-  1f92484; check `goodsshort` `tneed res Solari|Plascrete|Intel`, a treaty-only `tdec own income`, and whether
-  `compareGoals("Knowledge")` with no `prodGoals` faults): `rules/trade.py` (Spice-tax need and offer, `aimod_texec` with treaty-only and
+  1f92484; check `goodsshort` `tneed res Solari|Plascrete|Intel`, a treaty-only `tdec own income`): `rules/trade.py` (Spice-tax need and offer, `aimod_texec` with treaty-only and
   second-give terms, incoming valuation) and `rules/tradegoods.py` (goods pass `aimod_tgood` on other owners' needs,
   adviser `proposeTrade` `aimod_treq`, `_no_start` retires vanilla's three initiation checks for mod factions). Rows `tneed
   tcand tdec tsend tsettle tpay tin tquote tlink`; `tdec` / `tsend` carry `vd`. Check: `spiceshort`, `spicenone`, new
   `goodsshort`, an agreement, a counteroffer, a `proposeTrade` request (AUTONOMOUS-DIPLOMACY §2). Engine (REVERSING): the
   contract cost is the amount paid; `getResource` has no fog of war. The goods pass takes each short need in turn (`tna`,
   no repeat inside `TR_RETRY`); `pairs.py` skips a pair while `tbusy`; `tquote` reaches the steer menu (`QuoteMenu`).
-  Open: TR_* untuned; whether the need order (Influence, Solari, Plascrete, Intel) loses a decisive purchase.
+  `compareGoals` on a goal-less resource returns 0 (no fault), so the Research Agreement goal path never fired: agent
+  on it. Open: TR_* untuned; whether the need order (Influence, Solari, Plascrete, Intel) loses a decisive purchase.
 - Adviser v3 requests (unrun): `gcap` (`rq` 7: `proposeTrade`, `allocateBallot`, probe; `v` 3); `mod.cmd goal request
   FACTION --match TOKEN --observed G --expires G+300` -> `gack` accepted, `greq attempt` + `settled`; same rid
   `duplicate`. `allocateBallot` (`rules/ballotreq.py`, ballot menu `steer/menus.py` from `cnest why soon`): after the
@@ -169,7 +169,7 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   rejected, `rpon` src adv, `rpoff`, `rpblk` only while active; vanilla actor updates rejected; then a real provider.
 - Decision record (fdebb8d): `vdec` (did trg prev why alt iv bind est), `did` on `vplan` / bkill level, `vd` on
   `pdec` / `cnact` vote / `chbuy` / `bcamp` / `raid` / `strat`. `order` rows stay unstamped (the inject hook has no rules
-  builder; the review joins them on `f` and the latest `vdec`). Pending: `vd` on trade rows.
+  builder; the review joins them on `f` and the latest `vdec`). Built (6ecbf7f, unrun): `vd` on every trade row.
 - Strategy review (75db530): per-faction push-to-victory lines and bad-action ledger (`tools/strategypush.py`),
   binding-obstacle `next:`, window list, `strategyagg` (`summarize_cache`, `--by`), `strategyexp` history store. A
   refused `dsend ForcePeace` (`r` != 1) is no longer counted as bought: Atreides' four g3440-3800 attempts in 134810 all
@@ -193,7 +193,8 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   (`pdec act wait why plan`), `dtru` src defense|defworm|action, `dstat` before every `dwar r 1`; `pdec why order` seen
   once (103134); `pdec` why `armies` (r 74); `reserve` can starve a dmz war. Open: `bcamp` rows have no target faction.
 - Trade funding / reserve readers (TESTBED checks; `dlead` 3 rows, refused 3). Open: accelerate responses, Plascrete,
-  deficit exception beyond Spice, Influence below the council reserve; agreements never settle (12 refused Invalid).
+  deficit exception beyond Spice, Influence below the council reserve. Invalid agreement sends were vanilla `doTrade`
+  (no `hasUnlocked` check), retired for mod factions (151125: 0 `doTrade`, 0 agreement attempts, 0 Invalid).
 
 Base kill and armies:
 - Denial reading (6c0e8e9): `bkden` rows, `footx` why 4 -> `footcap`, `au` climbing, `sdrop lock` on leader / foothold
