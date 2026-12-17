@@ -33,7 +33,7 @@ class AssassinRows(unittest.TestCase):
         return [r for r in p.logs if r['e'] == kind]
 
     def test_start_logs_one_row_with_the_engine_reads(self):
-        p = self._p('build_asn_start', self._spy(), {0: Obj(owner=self.us)})
+        p = self._p('build_asn_start', self._spy(), {0: Obj(owner=self.us), 1: self.target, 2: 0, 3: 0})
         p.run(0, {'end'})
         self.assertFalse(self.rows(p, 'trap'))
         (row,) = self.rows(p, 'opatk')
@@ -42,7 +42,7 @@ class AssassinRows(unittest.TestCase):
     def test_update_logs_detection_once_then_only_a_new_band(self):
         for det, pc, evs in ((True, 0.5, ['det', 'prog']), (False, 0.1, []), (False, 0.25, ['prog'])):
             with self.subTest(det=det, pc=pc):
-                p = self._p('build_asn_update', self._spy(pc=pc, det=det), {0: Obj(owner=self.us)})
+                p = self._p('build_asn_update', self._spy(pc=pc, det=det), {0: Obj(owner=self.us), 1: 0.0})
                 p.run(0, {'end'})
                 self.assertFalse(self.rows(p, 'trap'))
                 self.assertEqual([r['ev'] for r in self.rows(p, 'opatk')], evs)

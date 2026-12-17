@@ -166,16 +166,14 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    Assassination evidence merged, unseen live: rows `opatg` `opatk` `opag` `opinv` `opcsf`, `opsurv` per attacker,
    `opcell` `fb` / `sol`, `opvan` `cf` / `cn`, `opbuy` quote; Cell Search wrapper drops villages whose cell was already
    found (103134: Harkonnen searched 864 twice). Check: `mod testbed on --scenario assassim`, rows above, no repeat
-   `opvan` on a village after `cf` 1 while others exist, no `trap`. Open: is a held op cancelled for a search Solari
-   can't cover (`opcell sol`); partner agent-level / held-op reads in `opsbrain/agents.py` / `buying.py` (plan level
-   and go time are campaign coordination; those two are private state). Open: planner reads no campaign reach (needs a
+   `opvan` on a village after `cf` 1 while others exist, no `trap`. Built, unseen live: the held op is cancelled for a Cell Search only while Solari covers the engine quote (`opsurv` `cq`; no `opcell why det` with `sol` < `cq`), and base-kill kit preparation (Landsraad 2 agents, Defense Breaches / Burden purchase) goes to the first faction publicly at war with the leader (`opsbrain/designate.py`; rows `bklandx why notme`), with no partner plan level, agents or held ops read in `opsbrain/`. Open: planner reads no campaign reach (needs a
    bkcamp reach map); construction completion needs an entry patch of virtual `onFinishConstruction`.
    Diplomacy (user, `docs/AUTONOMOUS-DIPLOMACY.md`). Merged, unseen live: public-only partner forecasts (bkill truce
    offers, council pursue/hold reserve = open opposition, deny ballot, `ppt` pact record read public wars only, never
    another faction's `bkv` / `vtgt` / `cnobj`); peace gate passes a pure Guarantee of Safety and any offer during a siege
    on our structure (`pbs`) to vanilla; `nt` counts a pact once; apparent allies that voted elsewhere -> `cncd`, `cnact`
    `ab ak df`. Check live (pivot4 / pivot4-b): those rows, `rsv`. The `sd 99 soon` flag was a stale build (guard since
-   0ef758e). Open: partner `bkv` reads in `bkcamp/numbers.py`, `opsbrain/{agents,buying,casting}.py`; per-council
+   0ef758e). Open: partner `bkv` reads in `bkcamp/numbers.py`, `bkcamp/member.py`, `common._bk_partner` (annex / dmz / hunt / retreat / muster callers); per-council
    assessment row; Guarantee engine direction. Trade observation merged, unseen live: `Invalid` = sender lacks the
    treaty unlock (code + logs; all 13 are agreements, no other send is Invalid); `dchk` row after each treaty send;
    `tools/tradeledger.py` replays 456 sends / 34 agreements / 12 TradeMaxItems / 13 Invalid / 9 settled. Engine adds
@@ -270,7 +268,7 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
   at the tax times, `cn`/`sv` > 0 with a cheap neutral near base, `fin` vs `bthreat d`, `afocus` swap rows, `lt` <=
   `tx`, `gfx done`, `holdend` only after 300 s of flat `wait` qty. Rate is cached production only.
 - [ ] Survival (step 6): `opsbrain/slots.py` `_slot_arbiter` answers release (`why end`), assassination response (`det`),
-  campaign Supply Drop (`bkdrop`), one verified cancel each (`opcell`, `opcfail`); Cell Search scores 145 while
+  campaign Supply Drop (`bkdrop`), one verified cancel each (`opcell`, `opcfail`); `det` only when Solari covers the search quote (`opsurv cq`); Cell Search scores 145 while
   wanted; row `opsurv`. Evidence: Harkonnen held a search 400+ s after 7 launches (~1400 Solari) in 20261004-2314.
 - [ ] Roleplay (step 9): `forbidDeclaration` ran live twice, 0 violations; adviser A (runtime table `rptab`,
   `aimod_rpadv`) live, B (goals file v2 `rules`, `mod.cmd goal rules FACTION --ban VICTIM[:UNTIL]`) and C (`steer` op
@@ -464,8 +462,7 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
   `fco_t`; committed stays full for the Fremen Ashmon case (447 away read 0 vs 0).
 - [ ] Economy: compare `econ` cover with actual stock at obligations in normal starts; separate one-off spending and
   temporary modifiers from persistent shortages; count existing reserves before proposing one.
-- [ ] Operation reactions (unbuilt): retreat bias vs Sleeper Agent (OPS_SLEEPER_K 0.1), Probe Setup vs Fremen, a launch
-  waiting for an op about to finish. Verify base-kill op timing and loadout purchase failures first.
+- [ ] Operation reactions: decided. Sleeper Agent bias: not built (its zone trait `TSleeperAgents` is `displayed false`, only the owner's `TSleeperAgents_Owner` shows, so the victim cannot read it as public; the effect is a 100 hp / power 12 temporary unit on half the deaths). Probe Setup vs Fremen: not built (`aiProhibited`; no log shows a fight lost to unseen Fremen, and no observable says when one is unseen). Open, bkcamp owner: the go waits `BC_KS_KIT_WAIT` only for a Defense Breaches already held (`bkcamp/phase.py _kit_held`); counting one started (`getStartedMissions`, same id) would let it wait for an op about to finish. Verify base-kill op timing first (no `opcast` MDefenseSabotage in the 12 newest logs).
 - [ ] Task board is observational: match each proposed displacement to the armies both tasks need and their deadlines;
   verify the better task could use the released force and holding both was infeasible.
 - [ ] Other questions: [CANDIDATES.md](docs/strategy/CANDIDATES.md); also veteran Militia / Border Defense research
