@@ -129,6 +129,25 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 'ks_tr', {'p_set'})
                 self.assertIsNotNone(p.regs[p.frame['nph']])
 
+    def test_spent_strike_rearms_through_p_set(self):
+        """`_emit_spent` (phase.py): a committed strike whose base life stopped dropping reaches `p_set` with phase 2 (the go
+        re-arms in place); one that still takes damage, or with no strike committed, falls through to the go's own tests."""
+        from rules import bkstate as bks
+        for why, strike, last_t, last_hp, want in (('stalled', 100.0, 100.0, 0.9, 'p_set'), ('damaged', 100.0, 100.0, 1.0, 'p2k'),
+                                                   ('recent', 100.0, 190.0, 0.9, 'p2k'), ('no strike', None, 100.0, 0.9, 'p2k')):
+            with self.subTest(why=why):
+                base, fac = Obj(life=0.9), Obj(kind='F')
+                p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=3, t=200.0, el=10.0,
+                                 st=Obj(factions=Arr([]), time=200.0))
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
+                if strike is not None:
+                    p.maps[p.map_ids[bks.STRIKE]][base] = strike
+                p.maps[p.map_ids[bks.KS_DMG_HP]][base] = last_hp
+                p.maps[p.map_ids[bks.KS_DMG_T]][base] = last_t
+                self.assertEqual(p.run('p2_ng', {'p_set', 'p2k'}), want)
+                if want == 'p_set':
+                    self.assertEqual(p.regs[p.frame['nph']], 2)
+
     def test_numbers_defense_and_army_loops_run(self):
         fac, partner, base = Obj(), Obj(), Obj()
         p = self.p.setup('_emit_numbers', fac=fac, dfx=partner, be=base, bcd={partner: 999000}, bcdt={partner: 99},

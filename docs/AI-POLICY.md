@@ -557,6 +557,16 @@ The campaign uses direct commands and a shared strike against the main base.
   a new go time, and the survivors and reinforcements regather; a ring under the floor ends it in
   `kabort`. No war, a plan level under 2 and the regen window are the entry checks that stop it.
   `kitend.dhp` is the base's share taken since the strike.
+  A spent strike re-arms the go (`phase._emit_spent`, log `kspent` age / hp): a committed strike whose base life has not dropped
+  by BC_KS_DROP for BC_KS_STALL s (maps `bcsdh` / `bcsdt`) ends in place like a re-arm (phase 2 -> 2, new go time: the wave stamps are
+  old, so survivors, the healed and the late members regather at the ring and the next strike commits on the ring's own bar; a ring
+  under the floor is `kabort`). Damage is permanent (no regen outside the Landsraad window), so it is built on, not restarted from
+  the muster, and the time caps of the go no longer decide a go that is still striking. Killplan 125641 (Atreides leads): one strike
+  (g3420, ring 307k of D 1.2M), base 100 -> 85 by g3570 (the wave's armies rotated out at 25% life and healed 300 off), 66 by g3920 (a
+  second 165k wave), then only single armies walked in (the wave stamp sent each healed army straight at the base, where
+  Atreides' field armies and `hunt` killed or turned it) and held the go to g4225 with M 1.0-1.27M and the marker of the first strike
+  blocking any second ring. `skip busy` there is real orders, not a leak: Harkonnen's vanilla Annex siege of village 1141 (prio 3,
+  4 armies), Fremen armies on heal / Resupply trips, Smugglers armies in worm escapes and a village fight at their staging.
 
 ### External capture goal
 

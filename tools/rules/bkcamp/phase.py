@@ -31,6 +31,8 @@ BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs
 BC_KS_LOST_MIN = 3   # kit strike: the trade is read once this many wave armies are gone from the campaign area ...
 BC_KS_TRADE = 0.6    # ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
 BC_KS_BAD_T = 60     # s the trade reads bad before the go ends
+BC_KS_STALL = 60     # s: a strike whose base life has not dropped by BC_KS_DROP for this long is spent (the go re-arms in place)
+BC_KS_DROP = 0.001   # a life ratio drop that counts as damage (40 of 40000 hp)
 
 
 def _kit_held(fb, b, cx, fac, mid, yes):
@@ -174,6 +176,38 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg):
     fb.label('ks_good')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KS_BAD), fb.dyn(be))
     fb.op('JAlways', offset='p_none')
+
+
+def _emit_spent(fb, b, cx, helpers, fac, be, t, nph):
+    """A spent strike re-arms the go in place. Falls through while the strike goes on (no strike committed, or B's life dropped
+    by BC_KS_DROP within BC_KS_STALL s); once it has stood that long without damage it sets `nph` 2 and jumps `p_set` (phase 2 -> 2:
+    a new go time, so every wave stamp is old and the survivors, the healed and the late members regather at the ring; the strike
+    markers, the ring and the damage clock are dropped). Maps `bcsdh` / `bcsdt` (B -> its life ratio / the time of the last
+    damage reading) start at the first pass after the commit. Damage is permanent (REVERSING "Base death": no regen outside the
+    Landsraad window), so a spent strike must neither hold the go nor send the muster back to the start: killplan 125641 struck
+    once (g3420, base 100 -> 66), then single armies walking in held the go 900 g with M at 1.0-1.27M and no second ring.
+    Log `bcamp` act kspent (age = s since the last damage)."""
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='ss_ok')
+    sh, st_, sq, hnow = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Mov', dst=hnow, src=b.call('ent.Entity.get_lifeRatio', be))
+    bdh, bdt = _global_map(fb, b, cx, bks.KS_DMG_HP), _global_map(fb, b, cx, bks.KS_DMG_T)
+    sv = b.call('haxe.ds.ObjectMap.get', bdh, fb.dyn(be))
+    fb.op('JNull', reg=sv, offset='ss_new')
+    fb.op('SafeCast', dst=sh, src=sv)
+    fb.op('Sub', dst=sq, a=sh, b=hnow)
+    fb.op('JSGt', a=sq, b=_ratio(fb, b, BC_KS_DROP), offset='ss_new')  # damaged since the last reading: the clock restarts
+    stv = b.call('haxe.ds.ObjectMap.get', bdt, fb.dyn(be))
+    fb.op('JNull', reg=stv, offset='ss_new')
+    fb.op('SafeCast', dst=st_, src=stv)
+    fb.op('Sub', dst=sq, a=t, b=st_)
+    fb.op('JSLt', a=sq, b=b.const('f64', BC_KS_STALL), offset='ss_ok')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kspent'), ('tgt', be), ('age', sq), ('hp%', hnow)])
+    fb.op('Mov', dst=nph, src=b.const('i32', 2))
+    fb.op('JAlways', offset='p_set')
+    fb.label('ss_new')
+    b.call('haxe.ds.ObjectMap.set', bdh, fb.dyn(be), fb.dyn(hnow))
+    b.call('haxe.ds.ObjectMap.set', bdt, fb.dyn(be), fb.dyn(t))
+    fb.label('ss_ok')
 
 
 def _emit_phase(c):
@@ -343,6 +377,7 @@ def _emit_phase(c):
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='p2_ng')
     fb.op('JAlways', offset='p_set')
     fb.label('p2_ng')
+    _emit_spent(fb, b, cx, helpers, fac, be, t, nph)  # a spent strike re-arms the go (below the time caps: they bound a go, not a campaign)
     fb.op('JSLt', a=el, b=b.const('f64', BC_GO_MAX + shift), offset='p2k')
     gcap = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP + shift))
@@ -421,7 +456,7 @@ def _emit_phase(c):
     fb.op('JNotEq', a=nph, b=b.const('i32', 2), offset='p_log')
     b.call('haxe.ds.ObjectMap.set', bcgo, fb.dyn(be), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))  # a new go: the strike starts over
-    for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD, bks.KS_ARR_PK, bks.KS_ARR_T):  # ... the ring, the wave count's peak, the strike life, the trade timer and the arrival plateau (peak + timer)
+    for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD, bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_DMG_HP, bks.KS_DMG_T):  # ... the ring, the wave count's peak, the strike life, the trade timer, the arrival plateau (peak + timer) and the damage clock
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
