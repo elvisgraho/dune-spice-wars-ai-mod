@@ -852,7 +852,7 @@ The campaign uses direct commands and a shared strike against the main base.
   `leaderpress.py` takes the leader from the `bkill act leader` rows (it named the most raided owner, Fremen, before).
 - Denial reading (`bcden` time / `bcdnk` need, posted by `bkcamp/muster.py` every pass; read through `bkstate.denial_need`, fresh within
   `DEN_FRESH`). Posted when the member's foothold / step pick ended with every candidate refused on the Annex cost (`footx` why 4,
-  nc = ncost), or its capture runs, and the cost fits `DEN_AUTH_CAP`, the leader's finish is `DEN_MIN_D` days or more away and
+  nc = ncost), or its capture runs, and the cost fits `DEN_AUTH_CAP`, the leader's finish is `DEN_MIN_D` days or more away and Also posted when the pick ended on the power test (`footx` why 5, `nc` > 0), for the cheapest candidate's cost `ca` (killplan 221611, Harkonnen: Tuo-Al'mah why 5 g2765-2800 at au 292-301 vs cost 202, the reading was dropped, a vanilla Annex of Tuoin (g2772) was charged -131 at g2826 and the capture was cost-bound (why 4, au 171 vs 218) until g3015; the same run's Qadlulah Annex, ordered g2649 at au 500 while the only candidate was untargetable (`ub` 1, Tuo-Al'mah Just Freed g2130-2730 after Fremen's Liberate), was charged -215 g2704-2734; no reading is posted for an untargetable candidate: a permanently unattackable village would hold it for good, Marnit 203635). The why 5 rows' `nf` was 1-3 of 15 armies and `rf` 0: the refusal is the bar (`pn` 394-802k: Atreides' home armies within 250 of a village 313 from Arrakeen) against our free power (`pb` 372-449k), not our own claims.
   the missing Authority comes in at our production within `DEN_SAVE_FRAC` of the days to that finish. Supply Drop: both the step-2 lock and the `sdrop-trip` lock take only the leader's village or the foothold capture while it stands. It never touches the muster, go
   or strike: no phase, bar, gate, ring or claim reads it, so a base attack is exactly as reachable with or without it. What it changes
   is where the scarce means go while the base is out of reach (user: take the leader's territory when the base can't be attacked, never
@@ -895,6 +895,26 @@ The campaign uses direct commands and a shared strike against the main base.
   was tested alone; Harkonnen / Smugglers lost the same way). `footx` `np` / `pb` / `pn` say how many it refused and by how much.
   The first capture is what makes a member's armies count in Pm at all (`gfar`), so a pick that ends without one keeps the
   campaign in attrition.
+- Third-party villages as footholds / steps (a village whose owner is at war with us: not ours, not the leader's, never a Peace partner:
+  `State.areAtWar`): ranked after every neutral / leader candidate (`BC_THIRD_KEY`), held against our raids (`FOOT_CAND`), `footcap` `tp`.
+  It does not fire in killplan 20261217-221611: the coalition truce put Harkonnen at Peace with Fremen and Smugglers (`dstat` g1600-1601),
+  whose villages were all that stood within reach; a Peace partner's zone drains like any foreign one (REVERSING "Supply drain vs truce")
+  and attacking it is Betrayal, so it stays out.
+- The stack's reach (killplan 221611, Harkonnen: 15 armies at Hal-Al'fir 628 from Arrakeen, `footx` why 4 `nc` 0 g1840-4310 with `au` up to
+  500, `skip refill` su 88 = the arrival projection, raid `refuse ready` = `aimod_raidsup`). Facts: drain is 50 / day (30 s) = 0.28 per unit
+  at ~6 u/s (SUP_U 0.35 with the path margin); `Army_Supply_DrainCombatRatio` is 1 (a fight drains no faster); an army at 0 supply loses up
+  to its whole max health a day (`Army_Supply_NoSupplies_MaxHealthDamageRatio` 1); max supply is per faction, not per stack: Harkonnen
+  125 -> 250 over the game (`selfsup` `ms`), Fremen 155-340, Smugglers 200-420. So a 628 walk (176-220) leaves a 230-supply army at 0.05-0.2
+  of max with no drain stop before the base fight: the refill skip is right for the base, and a bigger stack does not change it. A village
+  is different: its occupation range stops the drain (`isInHostileZone` false in `isInOccupationRange`), and Annex / Pillage resupply. So
+  for a foothold / step the army only has to arrive with the walk paid plus `BC_VIL_ARR` (30 s of drain + the reserve = 67): the step radius
+  is `(max supply - BC_VIL_ARR) / SUP_U` from staging (230 -> 465, 150 -> 237, 300 -> 665), never under `BC_STEP_R` 450 (baseline
+  9c4f928, never retuned; it matched max supply ~235, so Tab-lab 468 / Za-iel 462 from Hal-Al'fir fell just outside), and the muster's
+  claim loop gates a village target on the same arrival (`mu_vl`: route leg off our land x SUP_U <= supply - BC_VIL_ARR) instead of
+  `_arrive_gate`'s BC_DEP_SUP x max, which is the base fight's share. The base keeps `_arrive_gate`. The order is a direct `doAction`
+  (ArmySiege), not an `AIOrders` one, so vanilla's 0.7 x supply InsufficientSupply cancel does not apply; raids (vanilla Pillage orders)
+  keep `aimod_raidsup` and that cancel by design: the chain, not a longer raid, brings the leader's villages in range. Unbuilt: a Harkonnen-
+  type faction (max supply ~230) at 628 still has no one-hop village in some maps: its remedy is the Supply Drop (reach rule in `sdrop`).
 - Foothold candidates are held against raids: a neutral village the scan counted as a candidate (past owner / siege /
   Devastated, before the Annex cost test) is stamped (`bcffc`, `FOOT_CAND`) and `raid.py` skips it for `FOOT_HOLD` 30 s
   (`raid skip` why `foot`). Killplan 190306: Smugglers' own `raid start` on Run-riyah (Pillage as the siege action) was

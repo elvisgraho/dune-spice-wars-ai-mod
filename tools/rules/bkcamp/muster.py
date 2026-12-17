@@ -10,9 +10,13 @@ from rules.bkcamp.phase import BC_KS_KIT_WAIT
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
 BC_STEP_GAIN = 150   # ... or a stepping stone: this much nearer the base than our staging ...
-BC_STEP_R = 450      # ... and within this of our staging (reachable from our land)
+BC_STEP_R = 450      # ... and within this of our staging (reachable from our land); the floor of `ffsr`, which grows with max supply
+BC_VIL_ARR = 30 * SUP_DRAIN_S + SUP_RESERVE  # supply an army must still hold on reaching a village it will besiege: ~30 s of drain (the
+                     # militia fight until the occupation range is entered, where the drain stops: `isInHostileZone` false in `isInOccupationRange`)
+                     # + the reserve (50 + 17 = 67). Not BC_DEP_SUP x max: that share is for the base fight, with no drain stop
 BC_STEP_KEY = 4000   # (pick order: every foothold before any step)
 BC_REACH_KEY = 8000  # (pick order: after every candidate whose capture puts the base in the march's reach; above any key)
+BC_THIRD_KEY = 16000  # (pick order: a third party's village (at war with us, not the leader's) after every neutral / leader candidate)
 FF_AUTH = 150        # ... with this much Authority (an Annex costs it) ...
 FF_CLAIM_T = 60      # ... not claimed by another member within this many s ...
 BC_ATT_R = 900       # attrition: our capture takes free armies within this of the village ...
@@ -290,6 +294,11 @@ def _emit_muster(c):
     fb.label('ffsd_d')
     ffst, ffbs = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))  # this candidate is a step / the pick is one
     fb.op('Bool', dst=ffbs, value=False)
+    # a third party's village (owner at war with us, neither neutral nor the leader): the same pick, ranked after every neutral / leader
+    # candidate (BC_THIRD_KEY); `ffth` this candidate, `fftp` the pick (`tp` on footcap)
+    ffth, fftp = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ffth, value=False)
+    fb.op('Bool', dst=fftp, value=False)
     ffbv = _global_map(fb, b, cx, bks.FOOT_CLAIM)
     ffbt = _global_map(fb, b, cx, bks.FOOT_CLAIM_T)
     # our armies' largest max supply: the reach projection of `_foot_reach` (shared.py) uses it, as `_arrive_gate(full=True)` does
@@ -302,6 +311,15 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffms, src=b.call('ent.Army.get_maxSupply', ffma))
     fb.op('JAlways', offset='ffm')
     fb.label('ffmd')
+    # the stack's own reach from our land: (max supply - BC_VIL_ARR) / SUP_U (230 -> 465, 150 -> 237, 300 -> 665), never under BC_STEP_R.
+    # A dry army loses up to its whole max health a day (data Army_Supply_NoSupplies_MaxHealthDamageRatio 1) and max supply is per
+    # faction (125 -> 250 over a game, Smugglers 200-420), not per stack, so the reach is the supply's and the fixed 450 was only right at ~235
+    ffsr = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=ffsr, a=ffms, b=b.const('f64', BC_VIL_ARR))
+    fb.op('Mul', dst=ffsr, a=ffsr, b=b.const('f64', 1 / SUP_U))
+    fb.op('JSGte', a=ffsr, b=b.const('f64', BC_STEP_R), offset='ffsr_d')
+    fb.op('Mov', dst=ffsr, src=b.const('f64', BC_STEP_R))
+    fb.label('ffsr_d')
     ffrc = fb.reg(cx.t('bool'))  # the candidate's capture puts the base in reach
     b.loop_head('ffl')
     fb.op('JSGte', a=ffk, b=b.field(ffvl, 'length'), offset='ffl_d')
@@ -310,6 +328,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffs, offset='ffl')
     fb.op('Mov', dst=ffc, src=ffs)
     fb.op('Mov', dst=ffdb, src=b.call('ent.Entity.getDistTo', ffc, be))
+    fb.op('Bool', dst=ffth, value=False)
     if pinned:
         fb.label('ffl_pin')
         fb.op('Bool', dst=ffpin, value=False)
@@ -327,18 +346,24 @@ def _emit_muster(c):
     fb.op('JNull', reg=stg, offset='ffl')
     fb.op('Sub', dst=ffq, a=ffsd, b=b.const('f64', BC_STEP_GAIN))
     fb.op('JSGt', a=ffdb, b=ffq, offset='ffl')  # not nearer the base
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffc, ffse), b=b.const('f64', BC_STEP_R), offset='ffl')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffc, ffse), b=ffsr, offset='ffl')
     fb.op('Bool', dst=ffst, value=True)
     fb.op('JAlways', offset='ffl_k')
     # a foothold within reach too (BC_STEP_R of our staging; user 2026-10-25, match 67: Harkonnen walked from Hayras
     # 850 through enemy land toward Lamtah next to Arrakeen and turned back starving): else a step gets us closer
     fb.label('ffl_ft')
     fb.op('JNull', reg=stg, offset='ffl_k')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffc, ffse), b=b.const('f64', BC_STEP_R), offset='ffl')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffc, ffse), b=ffsr, offset='ffl')
     fb.label('ffl_k')
     ffo = b.call('ent.Entity.get_owner', ffc)
     fb.op('JNull', reg=ffo, offset='ffl_own')
-    fb.op('JNotEq', a=ffo, b=ld, offset='ffl')  # neutral or the leader's only
+    fb.op('JEq', a=ffo, b=ld, offset='ffl_own')
+    # a third party's village: ground between our land and the base that only members / bystanders hold (killplan 20261217-221611: Harkonnen,
+    # staging Hal-Al'fir 628 out, `footx` why 4 `nc` 0 for ~2500 s at Authority up to the 500 cap: every village within BC_STEP_R of it
+    # belonged to Fremen / Smugglers, none neutral or the leader's), so only a faction at war with us qualifies, ranked last
+    fb.op('JEq', a=ffo, b=fac, offset='ffl')  # ours already
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, ffo), offset='ffl')
+    fb.op('Bool', dst=ffth, value=True)
     fb.label('ffl_own')
     ffz = b.call('ent.Entity.get_zone', ffc)
     fb.op('JNull', reg=ffz, offset='ffl')
@@ -370,7 +395,10 @@ def _emit_muster(c):
     # a neutral candidate is held against every faction's raid (map `bcffc`, FOOT_HOLD in rules/raid.py): killplan 190306 Smugglers'
     # own raid pillaged Run-riyah under both its `footgo`s (the raid's Pillage was the siege action, so no `footann`), Fremen / Harkonnen
     # pillaged Za-iel / Zay-dak: Devastated 20 days, the pick found no candidate (`footx` why 4 nc 0) from g1445 to g2150
-    fb.op('JNotNull', reg=ffo, offset='ffl_nc')
+    # (a third party's village too: our own raid would Pillage it and Devastate it under the pack; the leader's stays raidable)
+    fb.op('JNull', reg=ffo, offset='ffl_hd')
+    fb.op('JEq', a=ffo, b=ld, offset='ffl_nc')
+    fb.label('ffl_hd')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_CAND), fb.dyn(ffc), fb.dyn(t))
     fb.label('ffl_nc')
     if pinned:
@@ -440,6 +468,9 @@ def _emit_muster(c):
     fb.label('ffl_st')
     fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_STEP_KEY))
     fb.label('ffl_pick')
+    fb.op('JFalse', cond=ffth, offset='ffl_tk')
+    fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_THIRD_KEY))
+    fb.label('ffl_tk')
     # reach first (killplan 173548: Smugglers took Run-riyah, 610 from the base, out of the march's reach: `pmx` `gfar` = `po` for
     # 1300 s, while the guarded Tab-Al'nun / Birnin ranked ahead of Za-iel 447 and Zay-dak 533, whose capture put the armies in
     # reach; progress.md "Foothold chain"): a candidate that does not bring the base in reach ranks after every one that does; among
@@ -452,6 +483,7 @@ def _emit_muster(c):
         fb.op('JFalse', cond=ffpin, offset='ffl_npk')
         fb.op('Mov', dst=ffv, src=ffc)
         fb.op('Mov', dst=ffbs, src=ffst)
+        fb.op('Mov', dst=fftp, src=ffth)
         fb.op('Bool', dst=ffpk, value=True)
         fb.op('JAlways', offset='ffl_d')
         fb.label('ffl_npk')
@@ -464,6 +496,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffbd, src=ffq)
     fb.op('Mov', dst=ffv, src=ffc)
     fb.op('Mov', dst=ffbs, src=ffst)
+    fb.op('Mov', dst=fftp, src=ffth)
     fb.op('JFalse', cond=ocap, offset='ffl')
     fb.op('JEq', a=ffc, b=oce, offset='ffl_d')
     fb.op('JAlways', offset='ffl')
@@ -533,7 +566,7 @@ def _emit_muster(c):
     _throttle(fb, b, cx, 'bcffl', fac, 30, 'ff_d')
     _foot_reach(fb, b, cx, helpers, fac, ffv, be, ffms, ffrc)  # `rch`: the pick's capture puts the base in reach
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footcap'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('P', ffp),
-                                          ('H', ffh), ('step', ffbs), ('rch', ffrc)])
+                                          ('H', ffh), ('step', ffbs), ('rch', ffrc), ('tp', fftp)])
     # `footsg` (diagnostic, same cadence): the capture's siege as the engine holds it, and what our armies near the village do. Smugglers'
     # 10 armies stood 7-9 from Za-iel for 365 s (killplan 161849 g1090-1455: ArmySiege re-sent every pass, idle each time, no fight, no
     # occupation) and the village life never showed; `vl` village life, `oc` occupied, `bs` its besieger, `n` our armies within BC_DR_AT,
@@ -576,13 +609,22 @@ def _emit_muster(c):
     # or runs and needs its cost kept: the leader's territory is then the denial we can still afford, so neutral Annexes
     # that would delay the capture are held back and the Supply Drop stays for leader / foothold targets. No reading when
     # the capture is dearer than the Authority cap (never affordable), the leader's finish is nearer than DEN_MIN_D days
-    # (no time left for the Annex and the walk), or the pick ended on the power test / a claim (more Authority does not help)
+    # (no time left for the Annex and the walk), or the pick ended on a claim (more Authority does not help; the power test holds it, below)
     ffdn = fb.reg(cx.t('f64'))
     ffdp = fb.reg(cx.t('f64'))  # 1: this pass posted the reading (logged by `footx`)
     fb.op('Mov', dst=ffdp, src=zero)
     fb.op('JNotNull', reg=ffv, offset='dn_run')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='dn_d')   # no scan this pass: the last reading stands until it lapses
-    fb.op('JNotEq', a=ffwy, b=b.const('i32', 4), offset='dn_no')
+    # the pick ended on the power test (why 5): the capture is only waiting for armies, and it needs its cost when they come. The reading
+    # held through it too (the cheapest candidate's cost `ffca`): killplan 20261217-221611 Harkonnen, Tuo-Al'mah why 5 g2765-2800 with au
+    # 292-301 vs cost 202, the reading dropped, Tuoin (1259 from the base) Annexed g2772 and charged -131 g2826, then cost-bound (au 171
+    # vs 218, why 4) until g3015. Overturns 6c0e8e9's "more Authority does not help" for why 5
+    fb.op('JEq', a=ffwy, b=b.const('i32', 4), offset='dn_w4')
+    fb.op('JNotEq', a=ffwy, b=b.const('i32', 5), offset='dn_no')
+    fb.op('JSLte', a=ffnc, b=zero, offset='dn_no')
+    fb.op('Mov', dst=ffdn, src=ffca)
+    fb.op('JAlways', offset='dn_chk')
+    fb.label('dn_w4')
     fb.op('JSLte', a=ffnc, b=zero, offset='dn_no')
     fb.op('JSLt', a=ffnk, b=ffnc, offset='dn_no')
     fb.op('Mov', dst=ffdn, src=ffcm)
@@ -808,6 +850,27 @@ def _emit_muster(c):
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='muw_ok')
     fb.label('muw_g')
     fb.op('JTrue', cond=cfm, offset='muw_ok')  # held marcher: no refill gate, it walks to staging
+    fb.op('JEq', a=mgt, b=be, offset='muw_bs')
+    # a village (our capture / the partner's foothold): the army must arrive with the walk paid and BC_VIL_ARR left, not the base
+    # fight's BC_DEP_SUP share (the village's occupation range stops the drain; Annex / Pillage then resupply it). Off our land the
+    # leg is the route to the village, from our land the village's own distance to our no-drain ground when that is shorter
+    muv = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=muv, src=x)
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=_ratio(fb, b, BC_DEP_LIFE), offset='mu')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', x), b=b.const('f64', 0), offset='muw_ok')
+    muleg, mulb = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=muleg, fun=helpers['rlen'], arg0=muv, arg1=mgt, arg2=b.const('f64', 0))
+    fb.op('Call2', dst=mulb, fun=helpers['ndland'], arg0=fac, arg1=muv)
+    fb.op('JSGt', a=mulb, b=b.const('f64', BC_STAGE_AT), offset='mu_vl')  # already off our land: the whole route is walked off it
+    fb.op('Call2', dst=mulb, fun=helpers['ndland'], arg0=fac, arg1=mgt)
+    fb.op('JSLte', a=muleg, b=mulb, offset='mu_vl')
+    fb.op('Mov', dst=muleg, src=mulb)
+    fb.label('mu_vl')
+    fb.op('Mul', dst=muleg, a=muleg, b=_ratio(fb, b, SUP_U))
+    fb.op('Sub', dst=muleg, a=b.call('ent.Army.get_supply', x), b=muleg)
+    fb.op('JSLt', a=muleg, b=b.const('f64', BC_VIL_ARR), offset='mu')
+    fb.op('JAlways', offset='muw_ok')
+    fb.label('muw_bs')
     _arrive_gate(fb, b, cx, helpers, x, mgt, 'mu', 'muw_ok', route=True)
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset='mu_ok')
