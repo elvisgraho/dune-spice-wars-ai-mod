@@ -293,6 +293,8 @@ def _emit_raze(c):
     _log_skip(fb, b, cx, helpers, fac, be, dx_, dwhy, 'dr')
     fb.op('JAlways', offset='dr')
     fb.label('drd')
+    dnf = fb.reg(cx.t('i32'))  # `direct` nf: ours fighting near the base (dfg before n / ns join it); n counts walkers only
+    fb.op('Mov', dst=dnf, src=dfg)
     # the go holds only while this raze does something: armies walking in, sent to siege or fighting at the base
     # (review 2026-10-25: reaching the label held the go up to 1200 s with every army skipped)
     fb.op('Add', dst=dfg, a=dfg, b=n)
@@ -321,6 +323,6 @@ def _emit_raze(c):
     _age(fb, b, cx, _global_map(fb, b, cx, bks.WAVE_GONE), fac, t, 'dr_nwa', dst=dwa)
     fb.label('dr_nwa')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'direct'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
-                                          ('n', fb.dyn(n)), ('ns', fb.dyn(dns)), ('dmin', dmn), ('age', dwa),
+                                          ('n', fb.dyn(n)), ('ns', fb.dyn(dns)), ('nf', fb.dyn(dnf)), ('dmin', dmn), ('age', dwa),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='end')
