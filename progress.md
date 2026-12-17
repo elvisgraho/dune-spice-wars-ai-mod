@@ -62,7 +62,11 @@ Last checked against archives: `20261217-161849` (build 74148a1, killplan), `151
   affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`
   / `pn` (`pb` < `pn`: our free power is short; else armies near the villages). Smugglers' Za-iel siege sat idle 365 s
   (`dact` ArmySiege Success every 5 s, no fight, army 7 from the village), cause unknown: row `bcamp footsg` (`vl%` `oc`
-  `bs` `n` `ni` `nf`); check `ni` = `n`, `nf` 0, `bs` `-`. Harkonnen's Qadwaz took 965 s on Authority (`footx` why 4).
+  `bs` `n` `ni` `nf`); check `ni` = `n`, `nf` 0, `bs` `-`. Harkonnen's Qadwaz waited ~400 s on Authority (`footx` why 4 g940-1330): a pre-plan
+  vanilla Annex (Tuoin, ordered g818, 145) was charged ~g930 after `footgo` at au 223 (cm 176); then only ~0.3/s
+  income, no spend, `bkden` holding neutral Annexes (checked, no misallocation; Smugglers likewise, Fremen power-bound).
+  Not built: cancelling an unpaid in-flight neutral Annex once the denial reading is up (one instance; build if it
+  recurs in 2+ archives: `footx` why 4 right after a neutral Annex `end` Success).
   The `bcgo` refill-loop check (927 rows, all `age` >= 8, 764 at hp and supply >= 90%, no re-send cycle) fits the muster
   dropping the army (capture ended, `gfar` refusing the base walk), not a loop. Check: Fremen `footcap` ~100 s after
   g850 (was g1695), `gfar` 0 soon after each `footann`, phase 0 -> 1 once Pm reaches 1.65 x Da.
