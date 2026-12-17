@@ -14,8 +14,13 @@ refusal reason changes (chk), the faction is first seen (seed), or CH_BEAT s pas
 basis points, `qb` / `qs` the buy / sell quote per share x 100, `cd` the buy cooldown left in game seconds, `can` the
 `EReason` index of the CH_LOT buy check (tools/ereason.json; 1 = Success), `sres` the Solari the vanilla AI has
 reserved (0 for a human), `need` the shares still to buy, `eta` the estimate in days (CH_NONE = none in sight), `lim`
-what bounds it. The actual buy / sell attempts and their results are the `call` rows of `ChoamMarket.buyShares` /
-`sellShares` (testbed/ailog.json `trace`).
+what bounds it. `can` is the refusal reason of a CH_LOT (20) buy, the lot vanilla tries; `can5` the same check for the lot WE buy
+(CH_BUY_LOT, the pool when it holds fewer; a refusal of 20 says nothing about 5). Realized changes since the faction's previous pass:
+`dsh` shares, `dtot` total, `dopn` pool, `dsol` Solari, `dk` their kind (buy / sale / dil = CHOAMDilution: shares and total both down /
+tot = only the total moved / none); a Portfolio Scrutiny council trait shows as can / can5 BlockedBy (EReason 8) and `qs` 0 (a sale
+then pays Hegemony, not Solari: `dsol` stays 0). Row `chtx` (see `_txn_rows`): one per settled transaction from the engine's own
+record, with the lot, price and source (mod / ai / human). The `call` rows of `buyShares` / `sellShares` (testbed/ailog.json) cannot
+carry this: vanilla's checkCHOAMShares reaches them through virtual dispatch (no direct call site, `trace` skips them).
 
 The estimate is the faction's CAPABILITY, not its intent (vanilla's AI buys 20 shares only from a Solari surplus and
 never aims at 50%): days = max of three limits for the shares k still needed to pass 0.5 x the diluted total:
@@ -68,7 +73,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     nb = _uid('chnb')
     zero, one, zi = b.const('f64', 0), b.const('f64', 1), b.const('i32', 0)
-    lot_i, lot_f = b.const('i32', CH_BUY_LOT), b.const('f64', CH_BUY_LOT)
+    lot_f = b.const('f64', CH_BUY_LOT)
     c_imp, c_route = _ratio(fb, b, CH_IMPACT), _ratio(fb, b, CH_ROUTE_STAKE)
     c_ksol, c_kd, bpk = b.const('f64', CH_KEEP_SOL), b.const('f64', CH_KEEP_D), b.const('f64', 10000)
     c_bd, c_bh = b.const('f64', CH_BID_D), _ratio(fb, b, CH_BID_HYST)
@@ -76,6 +81,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     stakes = [(name, _ratio(fb, b, v)) for name, v in CH_STAKE]
     hitm, bidm = _global_map(fb, b, cx, CH_HIT), _global_map(fb, b, cx, CH_BID)
     bkrt = _global_map(fb, b, cx, bks.ROUTE_NAME)
+    minem = _global_map(fb, b, cx, CH_MINE)
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=nb)  # a human buys by hand
     vanilla_gate(fb, b, x, nb)
     # ---- the target share of the total
@@ -178,13 +184,24 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('JNull', reg=hv, offset=nh)
     fb.op('Mov', dst=why, src=fb.string('keep'))
     fb.label(nh)
+    # ---- the lot: CH_BUY_LOT, or the whole pool when it holds fewer (`implInlineBuyShares` takes any amount; a fixed 5-lot was
+    # refused NotEnoughSharesToBuy while 1-4 shares were open, so a bid could never take the last ones). Read now: an earlier
+    # faction of this pass may have bought
+    po, lv, li = fb.reg(f64), fb.reg(f64), fb.reg(i32)
+    fb.op('ToSFloat', dst=po, src=b.field(market, 'openShares'))
+    fb.op('Mov', dst=lv, src=po)
+    lk = _uid('chlk')
+    fb.op('JSLte', a=po, b=lot_f, offset=lk)
+    fb.op('Mov', dst=lv, src=lot_f)
+    fb.label(lk)
+    fb.op('ToInt', dst=li, src=lv)
     # ---- the budget
     cost, keep, q, px = (fb.reg(f64) for _ in range(4))
-    fb.op('SDiv', dst=q, a=lot_f, b=tot)
+    fb.op('SDiv', dst=q, a=lv, b=tot)
     fb.op('Mul', dst=q, a=q, b=c_imp)
     fb.op('Add', dst=q, a=q, b=one)
     fb.op('Mul', dst=px, a=qb, b=q)  # the lot's average price per share
-    fb.op('Mul', dst=cost, a=lot_f, b=px)
+    fb.op('Mul', dst=cost, a=lv, b=px)
     fb.op('Mov', dst=keep, src=zero)
     nk = _uid('chd')
     fb.op('JNotEq', a=bid, b=zi, offset=nk)  # the bid keeps no deficit days: the win ends the match
@@ -198,7 +215,11 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     note, buy, ok, lg = _uid('chn'), _uid('chy'), _uid('chok'), _uid('chlg')
     fb.op('Mov', dst=ri, src=zi)
     fb.op('Mov', dst=nlog, src=zero)
-    px_ok = _uid('chpx')
+    pool_ok, px_ok = _uid('chpo'), _uid('chpx')
+    fb.op('JSGte', a=lv, b=one, offset=pool_ok)  # an empty pool: nothing to buy, nothing called
+    fb.op('Mov', dst=why, src=fb.string('pool'))
+    fb.op('JAlways', offset=note)
+    fb.label(pool_ok)
     fb.op('JSLte', a=px, b=ceil, offset=px_ok)  # value: a lot dearer than the objective's ceiling is not bought, nothing spent
     fb.op('Mov', dst=why, src=fb.string('price'))
     fb.op('JAlways', offset=note)
@@ -207,7 +228,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=why, src=fb.string('budget'))
     fb.op('JAlways', offset=note)
     fb.label(buy)
-    fb.op('EnumIndex', dst=ri, value=b.call('logic.state.ChoamMarket.buyShares', market, lot_i, x,
+    fb.op('EnumIndex', dst=ri, value=b.call('logic.state.ChoamMarket.buyShares', market, li, x,
                                             _null_arg(fb, cx, 'logic.state.ChoamMarket.buyShares', 3)))
     fb.op('JEq', a=ri, b=b.const('i32', 1), offset=ok)
     fb.op('Mov', dst=why, src=fb.string('refused'))
@@ -219,7 +240,8 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=sol1, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_SOLARI)))
     fb.op('Sub', dst=cost, a=sol, b=sol1)
     fb.op('Mul', dst=bp1, a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', market, x), b=bpk)
-    fb.op('Mov', dst=nlog, src=lot_f)
+    fb.op('Mov', dst=nlog, src=lv)
+    b.call('haxe.ds.ObjectMap.set', minem, fb.dyn(x), fb.dyn(t))  # the settlement record of this tick is ours (`chtx` src mod)
     fb.op('JAlways', offset=lg)
     fb.label(note)
     # ---- not bought (budget / refused): one row per CH_REFUSE_LOG s
@@ -230,8 +252,79 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.label(lg)
     _log_ev(fb, b, cx, helpers, 'chbuy',
             [('f', fb.get(x, 'kind')), ('why', why), ('m', mode), ('px', px), ('ceil', ceil), ('eta', d), ('n', nlog), ('cost', cost), ('sh', s), ('sh1', s1), ('bp', bp),
-             ('bp1', bp1), ('tgt%', tgt), ('can', ri), ('tot', tot), ('free', free)])
+             ('bp1', bp1), ('tgt%', tgt), ('can', ri), ('tot', tot), ('open', po), ('free', free)])
     fb.label(nb)
+
+
+def _txn_rows(fb, b, cx, helpers, market, x):
+    """Row `chtx` for every settlement record of faction register `x` not yet written (the engine's own record,
+    `ChoamMarket.transactionHistories[holder]`: time, price, signed qty, written by `implInlineBuyShares` / `implInlineSellShares`
+    when the purchase or sale succeeds, whoever calls it: our `_stake_buy`, vanilla's checkCHOAMShares through virtual dispatch
+    (which `trace` cannot wrap), the market window). Read-only: no call to the market, no decision re-run, no random draw.
+    Fields: f, src (`mod` = a buy at the game time of our own purchase, map CH_MINE; `ai` = the faction's vanilla logic or its
+    auto-transaction; `human`), q signed lot, px% settled price per share (x100), cost = q x px, tt the record's game time. A
+    record of an unknown source is `ai`, not a guess about which vanilla routine. The cursor map CH_TXN holds how many records
+    were written."""
+    f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
+    done, fin, head, nm, nc, hs, pos, skp = (_uid(n) for n in ('chxd', 'chxf', 'chxh', 'chxm', 'chxc', 'chxa', 'chxp', 'chxs'))
+    zero, half = b.const('f64', 0), b.const('f64', 0.5)
+    hist = b.field(market, 'transactionHistories')
+    fb.op('JNull', reg=hist, offset=done)
+    arr = b.cast(b.call('haxe.ds.BalancedTree.get', hist, fb.dyn(b.call('logic.state.ChoamMarket.getHolder', market, x))),
+                 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=done)
+    n = b.field(arr, 'length')
+    txm, minem = _global_map(fb, b, cx, CH_TXN), _global_map(fb, b, cx, CH_MINE)
+    cur = fb.reg(i32)
+    fb.op('Mov', dst=cur, src=b.const('i32', 0))
+    v = b.call('haxe.ds.ObjectMap.get', txm, fb.dyn(x))
+    fb.op('JNull', reg=v, offset=nc)
+    fb.op('SafeCast', dst=cur, src=v)
+    fb.label(nc)
+    fb.op('JSLte', a=cur, b=n, offset=head)
+    fb.op('Mov', dst=cur, src=n)  # the record list shrank: start again from its end
+    b.loop_head(head)
+    fb.op('JSGte', a=cur, b=n, offset=fin)
+    rec = b.call('hl.types.ArrayObj.getDyn', arr, cur)
+    fb.op('Incr', dst=cur)
+    fb.op('JNull', reg=rec, offset=head)
+    qd = fb.get(rec, 'qty')
+    fb.op('JNull', reg=qd, offset=head)
+    q, pr, tm, mt, dd, cost = (fb.reg(f64) for _ in range(6))
+    fb.op('SafeCast', dst=q, src=qd)
+    fb.op('Mov', dst=pr, src=zero)
+    v = fb.get(rec, 'price')
+    fb.op('JNull', reg=v, offset=skp)
+    fb.op('SafeCast', dst=pr, src=v)
+    fb.label(skp)
+    skt = _uid('chxt')
+    fb.op('Mov', dst=tm, src=zero)
+    v = fb.get(rec, 'time')
+    fb.op('JNull', reg=v, offset=skt)
+    fb.op('SafeCast', dst=tm, src=v)
+    fb.label(skt)
+    src = fb.reg(string)
+    fb.op('Mov', dst=src, src=fb.string('ai'))
+    fb.op('JNotNull', reg=b.field(x, 'aiController'), offset=hs)
+    fb.op('Mov', dst=src, src=fb.string('human'))
+    fb.label(hs)
+    fb.op('JSLte', a=q, b=zero, offset=nm)  # a sale is never ours
+    v = b.call('haxe.ds.ObjectMap.get', minem, fb.dyn(x))
+    fb.op('JNull', reg=v, offset=nm)
+    fb.op('SafeCast', dst=mt, src=v)
+    fb.op('Sub', dst=dd, a=tm, b=mt)
+    fb.op('JSGte', a=dd, b=zero, offset=pos)
+    fb.op('Sub', dst=dd, a=zero, b=dd)
+    fb.label(pos)
+    fb.op('JSGte', a=dd, b=half, offset=nm)
+    fb.op('Mov', dst=src, src=fb.string('mod'))
+    fb.label(nm)
+    fb.op('Mul', dst=cost, a=q, b=pr)
+    _log_ev(fb, b, cx, helpers, 'chtx', [('f', fb.get(x, 'kind')), ('src', src), ('q', q), ('px%', pr), ('cost', cost), ('tt', tm)])
+    fb.op('JAlways', offset=head)
+    fb.label(fin)
+    b.call('haxe.ds.ObjectMap.set', txm, fb.dyn(x), fb.dyn(n))
+    fb.label(done)
 
 
 def build_choam_tick(cx, helpers):
@@ -268,8 +361,9 @@ def build_choam_tick(cx, helpers):
     i = fb.reg(i32)
     x = fb.reg(cx.t('ent.Faction'))
     s, bp, qb, qs, cd, sol, net, sres, free, kf, d = (fb.reg(f64) for _ in range(11))
-    can = fb.reg(i32)
+    can, can5, cc = fb.reg(i32), fb.reg(i32), fb.reg(i32)
     lim, why = fb.reg(string), fb.reg(string)
+    chop, chsl = _global_map(fb, b, cx, CH_LAST_OPEN), _global_map(fb, b, cx, CH_LAST_SOL)
     s_held = fb.string('held')
     blkm, blcm = _global_map(fb, b, cx, CH_BLOCK), _global_map(fb, b, cx, CH_BLOCK_COST)
     # shares held by every shareholder (a player that is no shareholder / has no main base is not counted)
@@ -330,6 +424,7 @@ def build_choam_tick(cx, helpers):
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='ch_l')  # eliminated: no estimate, no row
     # a faction that is no shareholder (not in startPlayers) has no transaction history: the cooldown read would throw
     fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', market, x), offset='ch_l')
+    fb.op('ToSFloat', dst=opn, src=b.field(market, 'openShares'))  # fresh: an earlier faction of this pass may have bought
     fb.op('Mov', dst=s, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_SHARE)))
     fb.op('Mul', dst=bp, a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', market, x), b=bpk)
     fb.op('Mov', dst=qb, src=b.call('logic.state.ChoamMarket.getShareBuyPrice', market, x))
@@ -338,6 +433,23 @@ def build_choam_tick(cx, helpers):
                                     _null_arg(fb, cx, 'logic.state.ChoamMarket.getTimeToNextTransaction', 2)))
     fb.op('EnumIndex', dst=can, value=b.call('logic.state.ChoamMarket.checkBuyShares', market, lot, x,
                                              _null_arg(fb, cx, 'logic.state.ChoamMarket.checkBuyShares', 3)))
+    # the same refusal check for the lot WE buy (CH_BUY_LOT, or the pool when it holds fewer; at least 1 so an empty pool reads
+    # NotEnoughSharesToBuy): `can` is the 20-lot vanilla tries, and a refusal of 20 says nothing about 5
+    l5, l5i = fb.reg(f64), fb.reg(i32)
+    k5 = _uid('chk5')
+    fb.op('Mov', dst=l5, src=b.const('f64', CH_BUY_LOT))
+    fb.op('JSGte', a=opn, b=l5, offset=k5)
+    fb.op('Mov', dst=l5, src=opn)
+    fb.label(k5)
+    k6 = _uid('chk6')
+    fb.op('JSGte', a=l5, b=one, offset=k6)
+    fb.op('Mov', dst=l5, src=one)
+    fb.label(k6)
+    fb.op('ToInt', dst=l5i, src=l5)
+    fb.op('EnumIndex', dst=can5, value=b.call('logic.state.ChoamMarket.checkBuyShares', market, l5i, x,
+                                              _null_arg(fb, cx, 'logic.state.ChoamMarket.checkBuyShares', 3)))
+    fb.op('Mul', dst=cc, a=can, b=b.const('i32', CH_CHECK_MUL))
+    fb.op('Add', dst=cc, a=cc, b=can5)
     fb.op('Mov', dst=sol, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_SOLARI)))
     fb.op('Mov', dst=net, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_SOLARI)))
     fb.op('Mov', dst=sres, src=zero)
@@ -474,6 +586,34 @@ def build_choam_tick(cx, helpers):
     fb.label('ch_set')
     b.call('haxe.ds.ObjectMap.set', fin, fb.dyn(x), fb.dyn(d))
     b.call('haxe.ds.ObjectMap.set', limm, fb.dyn(x), fb.dyn(lim))
+    # what changed since this faction's previous pass (0 at its first sight): shares, total, pool, Solari, and the kind of change
+    # (`dk`): buy / sale (shares up / down, the total unchanged) / dil (shares AND the total down: CHOAMDilution, which retracts a
+    # holder's shares and removes them from the pool) / tot (only the total moved: a generation or a defeat)
+    dsh, dtt, dop, dsl, pv = (fb.reg(f64) for _ in range(5))
+    dk = fb.reg(string)
+    for r in (dsh, dtt, dop, dsl):
+        fb.op('Mov', dst=r, src=zero)
+    dend, dk1, dk2, dkd = _uid('chde'), _uid('chd1'), _uid('chd2'), _uid('chdk')
+    for mp, cur, dst in ((chsh, s, dsh), (chtt, tot, dtt), (chop, opn, dop), (chsl, sol, dsl)):
+        v = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(x))
+        fb.op('JNull', reg=v, offset=dend)
+        fb.op('SafeCast', dst=pv, src=v)
+        fb.op('Sub', dst=dst, a=cur, b=pv)
+    fb.label(dend)
+    fb.op('Mov', dst=dk, src=fb.string('none'))
+    fb.op('JSLte', a=dsh, b=zero, offset=dk1)
+    fb.op('Mov', dst=dk, src=fb.string('buy'))
+    fb.op('JAlways', offset=dkd)
+    fb.label(dk1)
+    fb.op('JSGte', a=dsh, b=zero, offset=dk2)
+    fb.op('Mov', dst=dk, src=fb.string('sale'))
+    fb.op('JSGte', a=dtt, b=zero, offset=dkd)
+    fb.op('Mov', dst=dk, src=fb.string('dil'))
+    fb.op('JAlways', offset=dkd)
+    fb.label(dk2)
+    fb.op('JEq', a=dtt, b=zero, offset=dkd)
+    fb.op('Mov', dst=dk, src=fb.string('tot'))
+    fb.label(dkd)
     # transition: why this faction's row is written now (none: it is not)
     fb.op('Mov', dst=why, src=fb.string('none'))
     ls, lt, age = fb.reg(f64), fb.reg(f64), fb.reg(f64)
@@ -499,7 +639,7 @@ def build_choam_tick(cx, helpers):
     v = b.call('haxe.ds.ObjectMap.get', chrs, fb.dyn(x))
     fb.op('JNull', reg=v, offset='ch_seed')
     fb.op('SafeCast', dst=lr, src=v)
-    fb.op('JEq', a=can, b=lr, offset='ch_n4')
+    fb.op('JEq', a=cc, b=lr, offset='ch_n4')
     fb.op('Mov', dst=why, src=fb.string('chk'))
     fb.op('JAlways', offset='ch_dec')
     fb.label('ch_n4')
@@ -513,12 +653,15 @@ def build_choam_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', chlr, fb.dyn(x), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'choam',
             [('f', fb.get(x, 'kind')), ('why', why), ('sh', s), ('bp', bp), ('tot', tot), ('open', opn), ('mh', mh),
-             ('qb%', qb), ('qs%', qs), ('cd', cd), ('can', can), ('sol', sol), ('sres', sres), ('soln', net),
-             ('need', kf), ('eta', d), ('lim', lim)])
+             ('qb%', qb), ('qs%', qs), ('cd', cd), ('can', can), ('can5', can5), ('sol', sol), ('sres', sres), ('soln', net),
+             ('need', kf), ('eta', d), ('lim', lim), ('dk', dk), ('dsh', dsh), ('dtot', dtt), ('dopn', dop), ('dsol', dsl)])
     fb.label('ch_nl')
     b.call('haxe.ds.ObjectMap.set', chsh, fb.dyn(x), fb.dyn(s))
     b.call('haxe.ds.ObjectMap.set', chtt, fb.dyn(x), fb.dyn(tot))
-    b.call('haxe.ds.ObjectMap.set', chrs, fb.dyn(x), fb.dyn(can))
+    b.call('haxe.ds.ObjectMap.set', chrs, fb.dyn(x), fb.dyn(cc))
+    b.call('haxe.ds.ObjectMap.set', chop, fb.dyn(x), fb.dyn(opn))
+    b.call('haxe.ds.ObjectMap.set', chsl, fb.dyn(x), fb.dyn(sol))
+    _txn_rows(fb, b, cx, helpers, market, x)  # the settled transactions since the last pass (before our own buy of this pass)
     _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free, d)  # after the stores: the next pass logs `buy`
     fb.op('JAlways', offset='ch_l')
     fb.label('end')

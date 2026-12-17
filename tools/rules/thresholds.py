@@ -858,7 +858,7 @@ AFOC_W = 1.5          # its Annex score weight (the external goal's is GOAL_W 3 
 RES_SHARE = 46        # resource sheet row CHOAMShare: a faction's shares are `getResource(46)`; ratio = that / market.totalShares
 CH_T = 5              # s: market pass pace (one pass for all factions, whichever controller ticks)
 CH_BEAT = 90          # s: a faction's `choam` row at least this often while nothing changed (3 game days)
-CH_LOT = 20           # shares: the lot the quote, cost and refusal check use (max of CMarket_Transaction_Options 5 / 20)
+CH_LOT = 20           # shares: the lot of the `can` refusal check = vanilla's own lot (its checkCHOAMShares tries only the 20-lot); the lot WE buy is CH_BUY_LOT (row field `can5` checks that one)
 CH_SAME_CD_D = 25     # days: CMarket_Transaction_Same_Cooldown, a same-direction cooldown is this x qty / totalShares days
 CH_GEN_D = 0.002      # share of totalShares added per day on average (generateShares: 0.2 x days since last, in %, +-3 %)
 CH_IMPACT = 0.75      # price rise per share bought / totalShares averaged over a purchase (CMarket_Share_Price_IncreasePerShareTransaction 1.5 / 2)
@@ -890,12 +890,18 @@ CH_RIVAL_MIN = 0.10    # share of the total at which a holder counts as a CHOAM 
 CH_CAP = 'chcap'       # map: faction -> shares its Solari stock + net rate x CH_NONE days buy at its own quote (0: not a buyer)
 CH_TAKE = 'chtake'     # map: faction -> shares the OTHER buyers take from the pool by the horizon (their money, at most the supply)
 CH_BLOCK_PX = 600      # most a share may cost on average for a block (first value: between the route ceiling and the bid's)
-CH_BUY_LOT = 5         # shares per purchase (CMarket_Transaction_Options 5, the engine's small option)
+CH_BUY_LOT = 5         # shares per purchase at most (CMarket_Transaction_Options 5, the engine's small option); a pool under it is bought whole (`implInlineBuyShares` takes any amount)
 CH_KEEP_SOL = 400      # Solari a purchase never takes below, on top of vanilla's reserve (sres)
 CH_KEEP_D = 3          # days of a Solari deficit (negative net rate) kept in stock as well
 CH_REFUSE_LOG = 60     # s between `chbuy` rows of one faction that did not buy (budget / refused)
 CH_HIT = 'chhit'       # map: faction -> 1 once it reached its stake (later purchases are maintenance, why `keep`)
 CH_REFUSED = 'chbr'    # map: faction -> time of its last unbought `chbuy` row (throttle)
+# share-change attribution (rules/choam.py; LOG-CONTRACT "CHOAM stake row"): who bought, what lot, what the stock did. Read-only observation
+CH_MINE = 'chmine'     # map: faction -> game time of the last purchase WE made for it (a settlement record with that time is ours: `chtx` src mod)
+CH_TXN = 'chtn'        # map: faction -> number of its settlement records (ChoamMarket.transactionHistories) already written as `chtx` rows
+CH_LAST_OPEN = 'chop'  # map: faction -> the pool (openShares) at its last pass (the `dopn` delta of a `choam` row)
+CH_LAST_SOL = 'chsl'   # map: faction -> its Solari at its last pass (the `dsol` delta)
+CH_CHECK_MUL = 1000    # the `choam` refusal-change key is can x this + can5 (EReason has 354 constructors)
 
 # ---- pair decision (rules/pairs.py, docs/AI-POLICY.md): producers propose, one dispatcher decides
 PD_T = 5           # s: dispatcher pass per faction (the producers' own ticks are DMZ_T 5 / BK_T 10 / START 10)

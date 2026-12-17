@@ -1377,6 +1377,51 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(len(calls), len([r for r in rows if r['why'] == 'build']))
         self.assertTrue(all(r['why'] != 'price' for r in rows if r.get('n', 0) > 0))
 
+    def test_choam_transaction_rows_and_small_pool_lot_run(self):
+        """rules/choam.py: a settlement record of the engine's own history is written once as `chtx` (ours when its time is the
+        game time of our own purchase, else `ai`); a pool holding fewer shares than a lot is bought whole. Code path only."""
+        p = self.p
+        frame = p.frames['build_choam_tick']
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=120.0, sol=9000.0, net=40.0,
+                 aiController=Obj(resourceManager=Obj()))
+        market = Obj(totalShares=1000, openShares=100, minorHousesShares=500, transactionHistories=Obj())
+        state = Obj(time=100.0, factions=Arr([us]), choamMarket=market)
+        history, calls = Arr(), []
+
+        def buy(m, n, f, ref):
+            calls.append(n)
+            f['shares'] += n
+            history.append(Obj(qty=n, price=40.0, time=state['time']))
+            return 1
+        by_name = {'logic.state.ChoamMarket.isMarketOpen': lambda m: True,
+                   'logic.state.ChoamMarket.getHolder': lambda m, f: f,
+                   'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: f['shares'] / 1000,
+                   'logic.state.ChoamMarket.getShareBuyPrice': lambda m, f: 40.0,
+                   'logic.state.ChoamMarket.getShareSellPrice': lambda m, f: 25.0,
+                   'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
+                   'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
+                   'logic.state.ChoamMarket.buyShares': buy,
+                   'haxe.ds.BalancedTree.get': lambda m, key: history,
+                   'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+                   'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
+                   'ent.Faction.getCachedResNetProd': lambda f, i: f['net']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        for t in (100.0, 110.0, 120.0):
+            state['time'] = t
+            if t == 110.0:
+                history.append(Obj(qty=20, price=41.0, time=105.0))  # a record some other routine settled
+            if t == 120.0:
+                market['openShares'] = 3  # fewer than a lot are open
+            p.setup('build_choam_tick')
+            p.regs.update({0: Obj(), 1: 1.0})
+            self.reaches(p, 0, {'end'})
+        rows = [r for r in p.logs if r.get('e') == 'chtx']
+        self.assertEqual(sorted(r['src'] for r in rows), ['ai', 'mod', 'mod'])  # each record written once
+        self.assertTrue(calls and all(n <= 5 for n in calls))
+        self.assertTrue(all(n <= 3 for n in calls[-1:]))
+
     def test_cfire_cancel_wrapper_runs(self):
         p = self.p
         frame = p.frames['build_cfire']
