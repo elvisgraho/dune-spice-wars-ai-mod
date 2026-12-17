@@ -63,6 +63,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Killplan 190306 (build 323a7e2: kit ETA, go cap, rendezvous on land, spare armies): lost, Atreides Hegemony g3365
+  (h 24.6k g1800 -> 26.1k g2700 -> 28.2k g3000, `p` 3360). Leader named g1010, `phase` 0 -> 1 only g2140 (182854: g1255).
+  Strikes: Fremen alone g2295 (`krdv` bar 629k nm 1, `wave` K 518k vs A 550k) left hp 99; Smugglers g2980 (`krdv` nm 2,
+  `kstrike` melt 510k nm 1) hp 99 -> 86; Harkonnen `kabort` g2685 (ring 0, arr 47k of 140k). `kitwait` `eta` 1e9 with `sab`
+  true at g2820 (el 15-19). No `spare` rows (phase 1 / 3 lasted ~25 / 120 s); phase 0 press: Smugglers / Harkonnen
+  `bkpress` `ay` 0 with `as` 48-84 of `ar` 72-96 (supply budget), 2 `raid start` on Atreides, 64 `refuse` ready, 22 weak.
 - Leader runaway (182854, build 0efd095): Atreides won by Hegemony at g3337 (25.4k g1500, passive `p` 400 -> 3760 from
   Crafts g1586-2120). Kit wait the full 600 s on a preparer at 367-399 Intel (0.13/s; Harkonnen at 449-486 had no
   MDefenseSabotage `cand`); one strike g2200 (`krdv` -> `kstrike` worked, hp 99 -> 53), then 750 s with no second wave
