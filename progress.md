@@ -50,6 +50,13 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    votes the other members still cast; share by votes; nobody spends when even together it can't be covered); live:
    `cnact` r DiplomaticCongresses `want` > 0 summing to `ld` - `sd`, `cnr` wk not the leader. bcamp never left phase 0 (`nowar` rows). Next: the same scenario on main with
    everything merged since.
+   CHOAM (0ef758e, unseen; engine: shares move only pool -> buyer and holder -> pool, a buy shrinks `openShares`, so
+   what other holders keep caps a leader's reach without lowering its ratio; win = > 0.5 after `sendShares`). 114800:
+   Atreides 7 and Fremen 16 `chbuy` m route, peaks 20.6 / 17.8 / 13.8 / 13.5%, nobody near 50%; `chfin` 99 read as a
+   route. Now: `chlim` held, no CHOAM route at `chfin` >= CH_NONE, route / bid buys only for Corrino / Harkonnen /
+   Smugglers, `_stake_buy` m block against a CHOAM-route leader, deny instead of war when the block fits our Solari.
+   Live: `chbuy` m route / bid only for those kinds, `rl choam` only while `chfin` < 99. Agent running: the
+   competition for the pool (rivals still buying), own-route choice vs buying, the `gap` column under a block.
    Audit batch (merge-batch, unseen). Live checks: victory.py unknown own finish no longer races (9998414): no
    `vplan` accelerate with el = es >= 999. strat.py `slow` spares a press with a live Military order (aa0bf1f): no
    `strat drop why slow` while it stands. micro.py Flee Move owner (53e694e): no alternating `dact` Move points per
