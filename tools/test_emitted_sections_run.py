@@ -335,7 +335,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 uz = Obj(owner=foe, id=2)
                 structs = [Obj(zone=Obj(owner=fac, id=0), posx=800, posy=0), Obj(zone=uz, posx=150, posy=0),
                            Obj(zone=Obj(owner=foe, id=1), posx=50, posy=0)]  # an enemy village without a UHQ: never land
-                fac.update(structures=structs)
+                fac.update(structures=Obj(array=structs))  # an ArrayProxyData: the code reads its `array`
                 if zones is not None:
                     fac['cacheData'] = Obj(alliedZones=[None, None, uz] if zones == 'uhq' else zones)
                 p = self.p.setup('build_ndland')
