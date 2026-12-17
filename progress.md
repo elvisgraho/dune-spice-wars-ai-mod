@@ -168,6 +168,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    ok, else probe the `charter` console path (govlead / govhold keep `charter` in L: check their rows too).
    choamcouncil grant 15000 (19000 ended it at g1566); `mod match 9`; check leader `vheg` `h` < 28000 at g1800 and a
    `cnact` row at g1800. choamcouncil-nomil `lateMinutes` 6 (its wars began g480).
+   Reports (bc5b989, 005ea1c): the push / ledger judge each row against the consensus `bkill act leader` in force (the
+   winner only as a labelled hindsight fallback); a siege cancel by `tcan` w 5-7 or a `dstop` from raid / drain / disc /
+   ops is no bad action; tax times, scenario name and the `%`-scaled keys (`d`, `grem`, `cv`, `hp`, `age`, `pc`: the
+   logger strips `%`) are read as logged; a ForcePeace is never the target's `truce_with_leader`.
 2. Base kill, `134810` (hp 99 -> 48 over g3030-3970, no regen). Causes: our council voted Harkonnen the Diplomatic
    Congresses winner at g3001, so its forced truce took it out of the war until g3320; Fremen struck alone 3 times
    (the bar read the strongest single M while 179k of allies were arriving); waves rot out after ~40 s and take 150-190 s
