@@ -724,10 +724,15 @@ def build_rdem(cx, helpers, new_ids):
     b = B(fb)
     slf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=slf, src=b.const('f64', -1))
-    st = b.call('logic.Upgrades.get_structure', 0)
+    gs = cx.fn('logic.Upgrades.get_structure')
+    st = fb.reg(cx.code.types[gs.type.value].definition.ret.value)
+    fb.op('Null', dst=st)
+    g0 = fb.try_()   # the slot read runs before vanilla: trapped, so a throw here never skips the demolition
+    fb.op('Mov', dst=st, src=b.call('logic.Upgrades.get_structure', 0))
     fb.op('JNull', reg=st, offset='go')
     fb.op('ToSFloat', dst=slf, src=b.call('ent.Structure.getEmptyOutpostSlots', st))
     fb.label('go')
+    fb.end_try(g0)
     r = fb.reg(rret)
     fb.op('CallN', dst=r, fun=rm.findex.value, args=list(range(len(rt))))  # vanilla, outside the trap
     guard = fb.try_()
