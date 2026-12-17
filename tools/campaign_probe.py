@@ -382,6 +382,12 @@ class Probe:
                 r[d['obj']][self.field_name(d['obj'], d['field'])] = r[d['src']]
             elif name == 'Incr':
                 r[d['dst']] += 1
+            elif name == 'Decr':
+                r[d['dst']] -= 1
+            elif name == 'Neg':
+                r[d['dst']] = -r[d['src']]
+            elif name == 'Ref':  # a Ref's value stands in for the Ref (the fixture handlers read it as the value)
+                r[d['dst']] = r[d['src']]
             elif name in ('Add', 'Sub', 'Mul', 'SDiv'):
                 a, b = r[d['a']], r[d['b']]
                 r[d['dst']] = {'Add': lambda: a+b, 'Sub': lambda: a-b,

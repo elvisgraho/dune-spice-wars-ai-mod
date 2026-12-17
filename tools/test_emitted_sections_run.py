@@ -419,6 +419,32 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertEqual(res['nolift'], res['none'])
             self.assertGreaterEqual(res['lift'], res['none'])
 
+    def test_vanilla_supply_check_prices_the_path_once_per_target(self):
+        """With a target and a path grid the check runs its path pricing (a path over one zone of ours and one not,
+        per-zone supply change and speed reads) to its end and answers a bool; two armies on the same target within
+        VSUP_WALK_T share one path query (the memo). Never the verdict or the cost."""
+        names = self.p.names
+        fid = lambda suffix: next(i for i, n in names.items() if n.endswith(suffix))
+        fac = Obj(pathGrid=Obj())
+        ours, theirs = Obj(owner=fac, cells=[Obj()]), Obj(owner=Obj(), cells=[Obj()])
+        self.p.handlers[fid('Unit.isMechanical')] = lambda a: False
+        self.p.handlers[fid('PathGrid.findNearest')] = lambda pg, q: Obj(x=0.0, y=0.0)
+        self.p.handlers[fid('PathGrid.getFullPath')] = lambda *a: [Obj(x=0.0, y=0.0), Obj(x=60.0, y=0.0), Obj(x=120.0, y=0.0)]
+        self.p.handlers[fid('World.getZoneAt')] = lambda wd, x, y: ours if x < 50 else theirs
+        self.p.handlers[fid('Army.getSupplyChanges')] = lambda a, st, rf: -3.0
+        self.p.handlers[fid('Unit.getSpeed')] = lambda a, rf: 10.0
+        self.p.handlers[fid('Object.clearSelfAtbCache')] = lambda a, rf: None
+        p = self.p.setup('build_vsup_core')
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0), world=Obj()))
+        target = Obj(posx=120.0, posy=0.0)
+        for _ in range(2):
+            army = Obj(maxSupply=300, supply=200, owner=fac, posx=0, posy=0, cell=Obj())
+            p.regs = {0: army, 1: 120.0, 2: False, 3: target}
+            self.reaches(p, 0, {'end'})
+            self.assertIn(p.regs[p.frame['res']], (True, False))
+        queries = [n for n, _ in p.calls if n.endswith('PathGrid.getFullPath')]
+        self.assertEqual(len(queries), 1)
+
     def test_vanilla_supply_check_target_runs(self):
         p = self.p.setup('build_vsup')
         p.handlers[p.frame['land']] = lambda fac, e: 0.0
