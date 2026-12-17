@@ -158,8 +158,12 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    on our structure (`pbs`) to vanilla; `nt` counts a pact once; apparent allies that voted elsewhere -> `cncd`, `cnact`
    `ab ak df`. Check live (pivot4 / pivot4-b): those rows, `rsv`. The `sd 99 soon` flag was a stale build (guard since
    0ef758e). Open: partner `bkv` reads in `bkcamp/numbers.py`, `opsbrain/{agents,buying,casting}.py`; per-council
-   assessment row; Guarantee engine direction. Running: trade observation + ledger, Spice-shortfall trading
-   (`rules/trade.py`), adviser v3 interface.
+   assessment row; Guarantee engine direction. Trade observation merged, unseen live: `Invalid` = sender lacks the
+   treaty unlock (code + logs; all 13 are agreements, no other send is Invalid); `dchk` row after each treaty send;
+   `tools/tradeledger.py` replays 456 sends / 34 agreements / 12 TradeMaxItems / 13 Invalid / 9 settled. Engine adds
+   ImproveRelations to an agreement when the pair has no pact (unobserved). Check: a match with agreements, `dchk`
+   `uks` lacks the treaty bit when `r` 2; `tradeledger <log> --attempts` -> `treaty_not_unlocked`. Running:
+   Spice-shortfall trading (`rules/trade.py`), adviser v3 interface, forward territory vs the leader.
 4. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 5. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
