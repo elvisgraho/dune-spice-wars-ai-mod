@@ -467,6 +467,42 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertAlmostEqual(p.maps[ids['bkdh']][lead], 30.0, delta=0.1)
         self.assertTrue([r for r in p.logs if r.get('e') == 'vheg'])
 
+    def _enabled_routes_run(self, enabled):
+        """The observation when the game enables only the victories named in `enabled` (Game.isVictoryAvailable by EndReason name)."""
+        p = self.p
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.logs = []
+        p, us, lead, state, ids = self._victory_world('build_bkill_tick')
+        cx = p.frames['build_bkill_tick']['cx']
+        et = cx.code.types[cx.fn('Game.isVictoryAvailable').type.value].definition.args[1].value
+        names = [c_.name.resolve(cx.code) for c_ in cx.code.types[et].definition.constructs]
+        for fid, n in p.names.items():
+            if n == 'Game.isVictoryAvailable':
+                p.handlers[fid] = lambda g, v: names[v[0] if isinstance(v, tuple) else v] in enabled
+        self.reaches(p, 0, {'end'})
+        return p, us, lead, state, ids
+
+    def test_only_the_enabled_routes_make_candidates(self):
+        # scenario allowVictories ["Hegemony"]: Economy (CHOAM) and Political (Governor) read blocked
+        p, us, lead, state, ids = self._enabled_routes_run({'Hegemony'})
+        self.assertEqual(p.maps[ids['bken']][state], 1)
+        self.assertIn(lead, p.maps[ids['bkdh']])
+        self.assertNotIn(lead, p.maps[ids['bkdc']])  # chfin is set for the leader, the route is off: no finish read from it
+        self.assertNotIn(us, p.maps[ids['bkdg']])  # cnfin is set for us, the route is off
+        self.assertEqual(p.maps[ids['bkrt']][lead], 'heg')
+        self.assertEqual(p.maps[ids['bkrt']][us], 'heg')
+        p, us, lead, state, ids = self._enabled_routes_run({'Political'})  # govlead: the Governor route alone
+        self.assertEqual(p.maps[ids['bken']][state], 4)
+        self.assertNotIn(lead, p.maps[ids['bkdh']])
+        self.assertEqual(p.maps[ids['bkdg']][us], 6.0)
+        p, us, lead, state, ids = self._enabled_routes_run({'Hegemony', 'Economy'})
+        self.assertEqual(p.maps[ids['bken']][state], 3)
+
+    def test_no_enabled_route_reads_as_all_on(self):
+        # the testbed's default (all three blocked): deliberate fallback, or the late / raze / killplan scenarios would never form a leader
+        p, us, lead, state, ids = self._enabled_routes_run(set())
+        self.assertEqual(p.maps[ids['bken']][state], 7)
+
     def _governor_candidate_world(self, days):
         """The observation with nobody late by hegemony (10000), CHOAM (no market) or an imminent finish, and our Governor
         estimate (cnfin) at `days`: (the candidate the pass names or None)."""
@@ -1288,10 +1324,13 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_council_objective_reserves_and_invests(self):
         self._council_pursue('lead')
 
+    def test_council_reserve_is_sized_by_the_denying_rivals_votes(self):
+        self._council_pursue('lead', deny_rival=True)
+
     def test_council_pursues_without_a_leader(self):
         self._council_pursue('none')  # leaderless: the faction's own best route is the Governor and it is eligible
 
-    def _council_pursue(self, response):
+    def _council_pursue(self, response, deny_rival=False):
         p = self.p
         frame = p.frames['build_council_tick']
         us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
@@ -1310,11 +1349,14 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
                    'logic.state.LandsraadManager.canInvestOnCharter': lambda lm, f, k: True,
                    'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
+                   'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: 200,
                    'ent.Faction.getResource': lambda f, i: 100.0,
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase']}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        if deny_rival:  # a rival that denies us (its objective from an earlier pass) casts 200 usable votes
+            p.maps[p.map_ids['cnobj']][rival] = 'deny'
         p.maps[p.map_ids['vobj']][us] = response  # our nearest finish is the Governor
         p.maps[p.map_ids['bkrt']][us] = 'gov'
         p.setup('build_council_tick')
@@ -1322,8 +1364,9 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 0, {'end'})
         self.assertEqual(p.maps[p.map_ids['cnobj']][us], 'pursue')
         self.assertNotIn(rival, p.maps[p.map_ids['cnobj']])  # not an AI of ours
-        # 100 more votes than the income of 50 buy 150 votes, plus 3 clicks (30 left to 50, 10 per click at 10 days left)
-        self.assertEqual(p.maps[p.map_ids['cnres']][us], 130.0)
+        # nobody opposes: only the 3 clicks (30 left to 50, 10 per click at 10 days left); a denying rival's 200 usable
+        # votes less our income 50 would reserve 150 + 30, never above our stock of 100
+        self.assertEqual(p.maps[p.map_ids['cnres']][us], 100.0 if deny_rival else 30.0)
         self.assertEqual(invested, [(us, 'DuneGovernor')])
         acts = [r for r in p.logs if r.get('e') == 'cnact']
         self.assertEqual([(r['act'], r['res']) for r in acts], [('invest', 1)])
@@ -1367,10 +1410,10 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_council_pursue_beats_a_rival_charter_or_holds_the_influence(self):
         # rival score 80: the target is 81 (61 more at 10 per click and 10 score per click at 10 days left = 7 clicks, 70
-        # Influence). Paid by 100: invest and reserve the votes (100) plus the clicks (70)
+        # Influence). Paid by 100: invest and reserve the clicks (70; nobody opposes)
         invested, maps, logs, us = self._council_rival_charter(80, 100.0, chosen='Rival')
         self.assertEqual(invested, [(us, 'DuneGovernor')])
-        self.assertEqual(maps[self.p.map_ids['cnres']][us], 170.0)
+        self.assertEqual(maps[self.p.map_ids['cnres']][us], 70.0)
         row = [r for r in logs if r.get('e') == 'cnobj'][0]
         self.assertEqual((row['obj'], row['cs'], row['tg']), ('pursue', 80, 81))
         # 60 Influence does not pay 7 clicks: no click, nothing reserved, the row says so
@@ -1380,15 +1423,16 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual([r['obj'] for r in logs if r.get('e') == 'cnobj'], ['pursue/wait'])
         # a rival below the minimum changes nothing: the target stays 50
         invested, maps, logs, us = self._council_rival_charter(30, 100.0)
-        self.assertEqual(maps[self.p.map_ids['cnres']][us], 130.0)
+        self.assertEqual(maps[self.p.map_ids['cnres']][us], 30.0)
         self.assertEqual([r['tg'] for r in logs if r.get('e') == 'cnobj'], [50])
 
-    def _council_ballot(self, obj, kinds, choices, pv=30):
+    def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
         index of `choices`): (the setVotes calls, the logged rows)."""
         p = self.p
         frame = p.frames['build_council_vote']
         us, rival = Obj(kind='Atreides'), Obj(kind='Harkonnen')
+        self._ballot_rival, self._ballot_third = rival, Obj(kind='Fremen')
         props = [Obj(kind=k, possibleChoices=Obj(array=Arr(c(us) if callable(c) else c)), pv=pv if k == 'Other' else 0)
                  for k, c in zip(kinds, choices)]
         state = Obj(time=100.0, resolutions=Obj(),
@@ -1411,6 +1455,8 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
         p.maps[p.map_ids['cnobj']][us] = obj
+        p.maps[p.map_ids['vtgt']][us] = rival if target else None
+        p.maps[p.map_ids['cnres']][us] = reserve
         called = []
         p.handlers[frame['tid']] = lambda *a: called.append(a)
         p.regs.update({0: Obj()})
@@ -1423,6 +1469,26 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(sets, [('Other', (1, True), 0), ('LossOfRights', (1, True), 80)])  # room first, then the ballot
         self.assertEqual([(r['act'], r['r'], r['n'], r['want'], r['res']) for r in rows],
                          [('vote', 'LossOfRights', 80, 80, 1)])
+
+    def test_council_vote_deny_backs_another_candidate_when_the_ballot_has_no_no(self):
+        # a Governor vote with two candidates (neither ours) offers no `no`: the leader's rival gets the votes
+        two = lambda f: [(0, self._ballot_rival), (0, self._ballot_third)]
+        sets, rows, _ = self._council_ballot('deny', ['DuneGovernor'], [two], pv=0)
+        self.assertEqual(sets, [('DuneGovernor', (0, self._ballot_third), 80)])
+        self.assertEqual([(r['act'], r['r']) for r in rows], [('vote', 'DuneGovernor')])
+        self.p.logs = []
+        sets, rows, _ = self._council_ballot('deny', ['DuneGovernor'], [two], pv=0, target=False)  # leader not on the ballot
+        self.assertEqual((sets, rows), ([], []))
+
+    def test_council_vote_trims_vanillas_ballot_to_the_reserve(self):
+        # the objective's resolution is not on the agenda: vanilla's paid votes (40 Influence of the stub's 100) must leave
+        # the reserve in the stock; a reserve the stock already covers changes nothing
+        sets, rows, _ = self._council_ballot('deny', ['Other'], [[(1, True)]], reserve=80.0)
+        self.assertEqual(sets, [('Other', (1, True), 0)])
+        self.assertEqual([(r['act'], r['want']) for r in rows], [('trim', 80)])
+        self.p.logs = []
+        sets, rows, _ = self._council_ballot('deny', ['Other'], [[(1, True)]], reserve=50.0)
+        self.assertEqual((sets, rows), ([], []))
 
     def test_council_vote_dilute_votes_choam_dilution_yes(self):
         sets, rows, _ = self._council_ballot('dilute', ['Other', 'LossOfRights', 'CHOAMDilution'],
@@ -1454,6 +1520,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.getCharterPriority': lambda lm, k: 20,
                    'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
                    'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: ratio,
+                   'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: 200,
                    'ent.Faction.getResource': lambda f, i: 100.0,
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase']}

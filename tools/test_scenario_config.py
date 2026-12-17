@@ -137,9 +137,15 @@ class AllowVictoriesTests(unittest.TestCase):
         self.assertEqual(self.mod.testbed_patch_ids({}), self.mod.TESTBED_BOOT_PATCHES)
 
     def test_unknown_or_malformed_names_are_refused(self):
-        for bad in (['Hegemony'], ['Politicl'], 'Political', ['Political', 'Political']):
+        for bad in (['Hegemon'], ['Politicl'], 'Political', ['Political', 'Political']):
             with self.assertRaises(SystemExit):
                 self.mod.check_fast_keys({'allowVictories': bad})
+        self.mod.check_fast_keys({'allowVictories': ['Hegemony']})
+
+    def test_every_shipped_scenario_passes_the_key_check(self):
+        for path in SCENARIOS.glob('*.json'):
+            sc = json.loads(path.read_text(encoding='utf-8'))
+            self.mod.check_fast_keys(dict(speed=4, **{k: v for k, v in sc.items() if k == 'allowVictories'}))
 
 
 class RoleplayConfigTests(unittest.TestCase):

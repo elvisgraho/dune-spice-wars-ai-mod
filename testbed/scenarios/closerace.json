@@ -1,0 +1,132 @@
+{
+  "_doc": "Close Hegemony race, no leader, a spice tax due (step 2 exit check of docs/STRATEGIC-PLANS.md), on the `fast` setup (speed 8, noRender3d, seed 5705907). `allowVictories: [\"Hegemony\"]` leaves only the Hegemony victory unblocked (boot patch allow-victory-Hegemony), so rules/bkill.py reads the route mask 1 (heg only: no CHOAM / Governor candidate, `en` 1 in `vplan`). Two factions only (Atreides, Harkonnen), so the race is exactly two AIs. The L macro (pressed after lateMinutes 1, game s ~225) gives every faction 27300 Hegemony (`resAll`) and the faction in view (`res`, follows Tab: which of the two it is must be read from `bthreat`) +600 = 27900. Why these numbers: rules/bkill.py crowns a leader only when its padded ETA is <= ETA_Q 80 days and <= LEAD_RATIO 0.7 x the next best (or the strictly nearest real finish is within IMMINENT_D 5 days); spice taxes (1000 each, the first at game s 1530, then every 750) make the finish a step, so only the tax a faction finishes on matters: 27300 and 27900 both need the same tax with no capture (tax 3: 27900 + 2000 = 29900 < 30000, 27300 + 3000 = 30300) and with the 3 nearest village captures the estimate counts (+1800: both tax 1, 600 + 1000 + 1800 clears 30000 for both), so the two real finishes tie or sit within the 0.7 ratio. A gap of 'a few thousand' points would be 3 taxes = a ratio under 0.7 = a leader. No forced wars.",
+  "startResources": {
+    "Solari": 25000,
+    "Plascrete": 6000,
+    "Manpower": 1500,
+    "Authority": 1500,
+    "Influence": 1200,
+    "Intel": 1500,
+    "Agent": 12,
+    "GuildFavor": 300
+  },
+  "armies": {
+    "Atreides": [
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier"
+    ],
+    "Harkonnen": [
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Demo",
+      "H_Demo",
+      "H_Demo",
+      "H_Elite",
+      "H_Elite"
+    ],
+    "Smugglers": [
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Demo",
+      "S_Demo",
+      "S_Elite",
+      "S_Elite"
+    ],
+    "Fremen": [
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Special",
+      "F_Special",
+      "F_Demo",
+      "F_Elite",
+      "F_Elite"
+    ],
+    "Corrino": [
+      "C_Trooper",
+      "C_Trooper",
+      "C_Trooper",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Special",
+      "C_Elite"
+    ],
+    "Ecaz": [
+      "E_Trooper",
+      "E_Trooper",
+      "E_Trooper",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Special",
+      "E_Elite"
+    ],
+    "Vernius": [
+      "V_Soldier",
+      "V_Soldier",
+      "V_Soldier",
+      "V_Trooper",
+      "V_Trooper",
+      "V_Special",
+      "V_Elite",
+      "V_Elite"
+    ]
+  },
+  "humanSlot": 1,
+  "factions": [
+    "Atreides",
+    "Harkonnen"
+  ],
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "resAll Hegemony 27300",
+      "res Hegemony 600",
+      "speed 4"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "lateMinutes": 1,
+  "speed": 8,
+  "noRender3d": true,
+  "allowVictories": [
+    "Hegemony"
+  ]
+}

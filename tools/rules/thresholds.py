@@ -895,8 +895,6 @@ CN_RESERVE = 'cnres'  # map: faction -> f64 Influence the objective needs by the
                       # spender keeps its stock above it (council.inf_reserve is the reader)
 CN_INV_COST = 10      # Landsraad_CharterInvestmentCost: Influence a charter investment click costs (attributes 833 / 834 may change it)
 CN_VOTE_STEP = 10     # Landsraad_VotesStep: ballots move in steps of this many votes
-CN_VOTE_WANT = 150    # votes (income + Influence) a steered ballot is worth reserving for; a tuning guess, not measured: the Minor
-                      # Houses spread 300 votes over a council, one resolution's rival total is read from `cnr` v0 / v1
 
 # ---- mixed play (rules/vgate.py)
 VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: the tick chain returns at once for them and every

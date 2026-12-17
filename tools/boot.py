@@ -111,20 +111,23 @@ def _no_render3d(code, wormtest=None, campaign_target=None, optest=None, rolepla
     return {'skipped_calls': len(hits)}
 
 
-ALLOWABLE_VICTORIES = ('Political', 'Economy')  # Hegemony stays blocked (the L boost grants far over its win value)
+ALLOWABLE_VICTORIES = ('Hegemony', 'Political', 'Economy')  # a boosted Hegemony (late / raze L macro) ends the match at once
 
 
-def _blocked_victory_slots(code):
-    """(function, {EndReason name: index of its GetGlobal op}) in the `allFactionsNewGame` console closure: it builds
+def _blocked_victory_slot(code, name):
+    """(function, op index of the `name` slot, filler global) in the `allFactionsNewGame` console closure: it builds
     `gameplay.blockedVictories = [Hegemony, Political, Economy]` from three `GetGlobal` + `SetArray` ops, one global per
     EndReason constructor (the globals are filled in one static init from `Int k; GetArray; SafeCast; SetGlobal`, k = the
-    constructor index of `logic.state.EndReason`). Names are resolved through that init, never by global number."""
-    names = {}
-    for t in code.types:
+    constructor index of `logic.state.EndReason`; only globals of that enum type count). Names are resolved through that
+    init, never by global number. The filler is the global of an EndReason constructor that is none of the three (a
+    victory name nobody blocks), so any set of the three slots can be patched in any order."""
+    names, etype = {}, None
+    for ti, t in enumerate(code.types):
         d = getattr(t, 'definition', None)
         try:
             if d is not None and d.name.resolve(code) == 'logic.state.EndReason':
                 names = {i: c.name.resolve(code) for i, c in enumerate(d.constructs)}
+                etype = ti
         except Exception:
             continue
     if not names:
@@ -135,32 +138,39 @@ def _blocked_victory_slots(code):
     if len(hits) != 1:
         raise ValueError(f'allow-victory: expected one function setting blockedVictories, found {len(hits)}')
     f = hits[0]
-    wanted = {op.df['global'].value for op in f.ops if op.op == 'GetGlobal'}
-    by_global = {}
+    by_name = {}
     for g in code.functions:
         for i, op in enumerate(g.ops):
-            if op.op == 'SetGlobal' and op.df['global'].value in wanted and i >= 3 and g.ops[i - 3].op == 'Int':
+            if op.op == 'SetGlobal' and i >= 3 and g.ops[i - 3].op == 'Int' \
+                    and code.global_types[op.df['global'].value].value == etype:
                 k = code.ints[g.ops[i - 3].df['ptr'].value]
-                by_global[op.df['global'].value] = names[getattr(k, 'value', k)]
-    slots = {}
-    for i, op in enumerate(f.ops):
-        if op.op == 'GetGlobal' and op.df['global'].value in by_global and f.ops[i + 2].op == 'SetArray':
-            slots[by_global[op.df['global'].value]] = i
-    if sorted(slots) != ['Economy', 'Hegemony', 'Political']:
-        raise ValueError(f'allow-victory: blockedVictories slots read {sorted(slots)}')
-    return f, slots
+                nm = names.get(getattr(k, 'value', k))
+                if nm is not None:
+                    by_name.setdefault(nm, op.df['global'].value)
+    three = ('Hegemony', 'Political', 'Economy')
+    if any(n not in by_name for n in three):
+        raise ValueError(f'allow-victory: EndReason globals found for {sorted(by_name)}')
+    filler = next((g for n, g in by_name.items() if n not in three), None)
+    if filler is None:
+        raise ValueError('allow-victory: no EndReason constructor outside Hegemony / Political / Economy to read instead')
+    slots = [i for i, op in enumerate(f.ops) if op.op == 'GetGlobal' and i + 2 < len(f.ops) and f.ops[i + 2].op == 'SetArray'
+             and code.global_types[op.df['global'].value].value == etype]
+    if len(slots) != 3:
+        raise ValueError(f'allow-victory: blockedVictories has {len(slots)} slots, expected 3')
+    mine = [i for i in slots if f.ops[i].df['global'].value == by_name[name]]
+    if len(mine) != 1:
+        raise ValueError(f'allow-victory: slot of {name} not found (already allowed?)')
+    return f, mine[0], filler
 
 
 def _allow_victory(name):
     """Testbed only (scenario `allowVictories`): `allFactionsNewGame` blocks Hegemony, Political and Economy, so a match
-    never ends by them. The array keeps its length: the slot of `name` reads Hegemony's global instead (still blocked),
-    so `Game.isVictoryAvailable(name)` is true and nothing else changes."""
+    never ends by them. The array keeps its length: the slot of `name` reads another EndReason constructor instead
+    (one that is not a victory), so `Game.isVictoryAvailable(name)` is true and nothing else changes."""
     def patch(code, wormtest=None, campaign_target=None, optest=None, roleplay=None):
-        f, slots = _blocked_victory_slots(code)
-        src = f.ops[slots['Hegemony']].df['global'].value
-        slot = f.ops[slots[name]].df['global']
-        slot.value = src
-        return {'slot': slots[name], 'now': 'Hegemony'}
+        f, slot, filler = _blocked_victory_slot(code, name)
+        f.ops[slot].df['global'].value = filler
+        return {'slot': slot, 'now': filler}
     return patch
 
 

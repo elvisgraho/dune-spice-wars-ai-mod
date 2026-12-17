@@ -71,7 +71,7 @@ def _ne(fb, b, s, lit, skip):
     fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(lit))), b=b.const('i32', 0), offset=skip)
 
 
-def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
+def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, nf):
     """Faction register `x`'s council objective, its Influence reserve and the charter investment (docs/AI-POLICY.md
     council paragraph), emitted in the estimate pass after the faction's `cnest` row. Only an AI of ours (a human buys by
     hand, a VANILLA_FACTIONS faction keeps vanilla) has one. From victory.py's response (`vobj`, `vtgt`) and the route
@@ -86,7 +86,13 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     (`cs`, read by the estimate pass; it only grows at a council's end, so it is fixed for the wait). The clicks to
     the target cost CN_INV_COST each: when the Influence stock does not pay them all, the charter cannot make the
     agenda and the Influence is held (no click, no click or vote reserve; `cnobj` obj `pursue/wait`), re-read every
-    pass. A tie is not modelled (target cs + 1: one extra click at worst)."""
+    pass. A tie is not modelled (target cs + 1: one extra click at worst).
+
+    The reserve (CN_RESERVE, row `rsv`) is sized by the contest: the usable votes (`getFactionSpendableVotes`, the engine's
+    own floor(vote income + Influence)) of the side we must beat, less our own vote income, plus the clicks the charter still
+    needs, never above our stock. The side: `deny` / `dilute` -> the leader the response is about (one faction); `pursue` /
+    `hold` -> the SUM of the factions whose own objective is `deny` (they vote one choice together, so their votes add up;
+    the largest bloc would undercount a coalition). `build_council_vote` enforces it on vanilla's ballot."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     zero, onef = b.const('f64', 0), b.const('f64', 1)
@@ -99,6 +105,7 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     rsv, rem, per, cv, tgt, inf0, inf1 = (fb.reg(f64) for _ in range(7))
     afd = fb.reg(i32)
     fb.op('Mov', dst=afd, src=one)
+    tgf = _nul(fb, cx.t('ent.Faction'))  # the leader we deny (set on the deny / dilute path only)
     fb.op('Mov', dst=tag, src=fb.string('none'))
     for r64 in (tgt, rem, per, cv, inf0, inf1):  # every register is written on every path before it is read
         fb.op('Mov', dst=r64, src=zero)
@@ -118,6 +125,7 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     fb.op('JNull', reg=tv, offset=clear)
     tg = b.cast(tv, 'ent.Faction')
     fb.op('JEq', a=tg, b=x, offset=clear)
+    fb.op('Mov', dst=tgf, src=tg)
     lrt = fb.reg(string)
     _mstr(fb, b, bkrt, tg, lrt, clear)
     _ne(fb, b, lrt, 'gov', 'cnodc')
@@ -151,9 +159,32 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     fb.op('JSLt', a=el, b=one, offset=clear)
     fb.op('Mov', dst=obj, src=fb.string('pursue'))
     fb.label(setd)
-    # ---- the reserve: the paid votes (the want less the vote income) and the clicks the charter still needs
-    fb.op('Sub', dst=rsv, a=b.const('f64', CN_VOTE_WANT),
-          b=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', CN_RES_VOTE)))
+    # ---- the reserve: the usable votes of the side we must beat, less our own vote income, plus the clicks the charter needs
+    opp, ut = fb.reg(f64), fb.reg(f64)
+    oi = fb.reg(i32)
+    y = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=opp, src=zero)
+    fb.op('Mov', dst=oi, src=zi)
+    nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
+    b.loop_head('cnyl')
+    fb.op('JSGte', a=oi, b=nf, offset='cnyd')
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, oi), 'ent.Faction'))
+    fb.op('Incr', dst=oi)
+    fb.op('JNull', reg=y, offset='cnyl')
+    fb.op('JEq', a=y, b=x, offset='cnyl')
+    fb.op('JNull', reg=tgf, offset='cnyo')
+    fb.op('JNotEq', a=y, b=tgf, offset='cnyl')
+    fb.op('JAlways', offset='cnyu')
+    fb.label('cnyo')
+    yo = b.call('haxe.ds.ObjectMap.get', objm, fb.dyn(y))
+    fb.op('JNull', reg=yo, offset='cnyl')
+    _ne(fb, b, b.cast(yo, 'String'), 'deny', 'cnyl')
+    fb.label('cnyu')
+    fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
+    fb.op('Add', dst=opp, a=opp, b=ut)
+    fb.op('JAlways', offset='cnyl')
+    fb.label('cnyd')
+    fb.op('Sub', dst=rsv, a=opp, b=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', CN_RES_VOTE)))
     fb.op('JSGte', a=rsv, b=zero, offset=noinv)
     fb.op('Mov', dst=rsv, src=zero)
     fb.label(noinv)
@@ -185,6 +216,10 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs):
     fb.label(afok)
     fb.op('Add', dst=rsv, a=rsv, b=cv)
     fb.label(skipi)
+    fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('JSLte', a=rsv, b=inf0, offset='cnrc')  # never reserve more than the stock
+    fb.op('Mov', dst=rsv, src=inf0)
+    fb.label('cnrc')
     fb.op('Mov', dst=tag, src=obj)  # the row's objective: pursue without the Influence for it is `pursue/wait`
     fb.op('JNotEq', a=afd, b=zi, offset=tagd)
     fb.op('Mov', dst=tag, src=fb.string('pursue/wait'))
@@ -405,7 +440,7 @@ def build_council_tick(cx, helpers):
              ('ch', chosen), ('cs', cs), ('nx%', nx), ('gov', gkind), ('grem%', grem), ('n', cn)])
     fb.label('cn_nl')
     b.call('haxe.ds.ObjectMap.set', cnll, fb.dyn(x), fb.dyn(lim))
-    _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs)
+    _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, nf)
     fb.op('JAlways', offset='cn_l')
     fb.label('end')
     fb.end_try(guard)
@@ -554,7 +589,8 @@ def build_council_close(cx, helpers, new_ids):
 
 def _pick_choice(fb, b, cx, tr, mode, fkd, dst):
     """`dst` (EResolutionChoice, null on entry) = the first possible choice of resolution `tr` that fits `mode`: `yes` /
-    `no` (RCSupport true / false) or `self` (RCFaction of the faction whose kind is the dyn String register `fkd`)."""
+    `no` (RCSupport true / false), `self` (RCFaction of the faction whose kind is the dyn String register `fkd`) or
+    `other` (the first RCFaction of a faction whose kind is not `fkd`)."""
     i32 = cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     mb = cx.code.types[cx.t('EResolutionChoice')].definition
@@ -573,12 +609,13 @@ def _pick_choice(fb, b, cx, tr, mode, fkd, dst):
     fb.op('JNull', reg=e, offset=lp)
     ix = fb.reg(i32)
     fb.op('EnumIndex', dst=ix, value=e)
-    if mode == 'self':
+    if mode in ('self', 'other'):
         fb.op('JNotEq', a=ix, b=zi, offset=lp)
         te = fb.reg(mb.constructs[fi].params[0].value)
         fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
         fb.op('JNull', reg=te, offset=lp)
-        fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(te, 'kind'), 'String'), fkd), b=zi, offset=lp)
+        fb.op('JNotEq' if mode == 'self' else 'JEq',
+              a=b.call('String.__compare', b.cast(fb.get(te, 'kind'), 'String'), fkd), b=zi, offset=lp)
     else:
         fb.op('JNotEq', a=ix, b=one, offset=lp)
         tb = fb.reg(mb.constructs[si].params[0].value)
@@ -593,7 +630,7 @@ def build_council_vote(cx, helpers, new_ids):
     ballot first, then a faction with a council objective (map CN_OBJ, written by the estimate pass) puts every usable vote
     on one choice through `Politics.setVotes`, the call vanilla's own placeVotes makes (it checks the ballot against
     `getFactionVotesLeft`; `closeVotes` pays the Influence). deny: LossOfRights yes while another faction governs, else the
-    Governor charter's `no` choice (or our own candidacy); dilute: CHOAMDilution yes; hold: LossOfRights no; pursue: our own candidacy on the Governor
+    Governor charter's `no` choice (or our own candidacy, else another candidate than the leader when the leader is on the ballot); dilute: CHOAMDilution yes; hold: LossOfRights no; pursue: our own candidacy on the Governor
     charter. The votes vanilla spread over the other resolutions are zeroed first (only where above the free votes), else
     the ballot would have no room. No resolution or choice of the objective on the agenda: vanilla's ballot stands.
     Row `cnact` act vote."""
@@ -651,7 +688,7 @@ def build_council_vote(cx, helpers, new_ids):
     ch = _nul(fb, cx.t('EResolutionChoice'))
     fkd = fb.dyn(b.cast(fb.get(fac, 'kind'), 'String'))
     _ne(fb, b, obj, 'dilute', 'cv_deny')
-    fb.op('JNull', reg=dil, offset='cv_end')
+    fb.op('JNull', reg=dil, offset='cv_trim')
     fb.op('Mov', dst=tr, src=dil)
     _pick_choice(fb, b, cx, tr, 'yes', fkd, ch)
     fb.op('JAlways', offset='cv_go')
@@ -664,26 +701,36 @@ def build_council_vote(cx, helpers, new_ids):
     _pick_choice(fb, b, cx, tr, 'yes', fkd, ch)
     fb.op('JAlways', offset='cv_go')
     fb.label('cv_dgv')
-    fb.op('JNull', reg=gv, offset='cv_end')
+    fb.op('JNull', reg=gv, offset='cv_trim')
     fb.op('Mov', dst=tr, src=gv)
     _pick_choice(fb, b, cx, tr, 'no', fkd, ch)
     fb.op('JNotNull', reg=ch, offset='cv_go')
     _pick_choice(fb, b, cx, tr, 'self', fkd, ch)
+    fb.op('JNotNull', reg=ch, offset='cv_go')
+    # a faction vote with several candidates has no `no` choice (REVERSING "Candidates and votes"): the Governor cannot be
+    # refused, only given to another candidate. The leader must be on the ballot, else nothing to deny.
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=tv, offset='cv_trim')
+    tkd = fb.dyn(b.cast(fb.get(b.cast(tv, 'ent.Faction'), 'kind'), 'String'))
+    tch = _nul(fb, cx.t('EResolutionChoice'))
+    _pick_choice(fb, b, cx, tr, 'self', tkd, tch)
+    fb.op('JNull', reg=tch, offset='cv_trim')
+    _pick_choice(fb, b, cx, tr, 'other', tkd, ch)
     fb.op('JAlways', offset='cv_go')
     fb.label('cv_hold')
     _ne(fb, b, obj, 'hold', 'cv_pur')
-    fb.op('JNull', reg=lor, offset='cv_end')
+    fb.op('JNull', reg=lor, offset='cv_trim')
     fb.op('Mov', dst=tr, src=lor)
     _pick_choice(fb, b, cx, tr, 'no', fkd, ch)
     fb.op('JAlways', offset='cv_go')
     fb.label('cv_pur')
     _ne(fb, b, obj, 'pursue', 'cv_end')
-    fb.op('JNull', reg=gv, offset='cv_end')
+    fb.op('JNull', reg=gv, offset='cv_trim')
     fb.op('Mov', dst=tr, src=gv)
     _pick_choice(fb, b, cx, tr, 'self', fkd, ch)
     fb.label('cv_go')
-    fb.op('JNull', reg=ch, offset='cv_end')
-    fb.op('JNull', reg=tr, offset='cv_end')
+    fb.op('JNull', reg=ch, offset='cv_trim')
+    fb.op('JNull', reg=tr, offset='cv_trim')
     # room: zero the paid votes vanilla put on the other resolutions
     fb.op('Mov', dst=j, src=zi)
     b.loop_head('cv_z')
@@ -726,6 +773,43 @@ def build_council_vote(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),
              ('want', want), ('inf', inf0), ('inf2', pi), ('obj', obj), ('res', ok)])
+    fb.op('JAlways', offset='cv_end')
+    # the objective's resolution is not on the agenda: vanilla's ballot stands, but the Influence it pays must leave the
+    # reserve (CN_RESERVE, the contest-sized stock the objective needs at its next council) in the stock. Whole ballots of
+    # vanilla's are dropped, in agenda order, until the paid part fits: the engine's `setVotes` replaces a ballot and the
+    # choice voted is not readable, so a ballot cannot be scaled down.
+    fb.label('cv_trim')
+    zf = b.const('f64', 0)
+    rv = fb.reg(f64)
+    inf_reserve(fb, b, cx, fac, rv)
+    fb.op('JSLte', a=rv, b=zf, offset='cv_end')
+    allow, pif = fb.reg(f64), fb.reg(f64)
+    stock = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
+    fb.op('Sub', dst=allow, a=stock, b=rv)
+    nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
+    pi0 = fb.reg(i32)
+    fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('ToSFloat', dst=pif, src=pi0)
+    fb.op('JSLte', a=pif, b=allow, offset='cv_end')
+    fb.op('Mov', dst=j, src=zi)
+    b.loop_head('cv_t')
+    fb.op('JSGte', a=j, b=np_, offset='cv_td')
+    fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=r, offset='cv_t')
+    fb.op('JSLte', a=b.call(CR + 'getPlayerVotes', r, fac), b=b.call(CR + 'getFreeVotes', r, fac), offset='cv_t')
+    ca2 = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ca2, offset='cv_t')
+    fb.op('JSLte', a=b.field(ca2, 'length'), b=zi, offset='cv_t')
+    c1 = b.cast(b.call('hl.types.ArrayObj.getDyn', ca2, zi), 'EResolutionChoice')
+    fb.op('JNull', reg=c1, offset='cv_t')
+    b.call('logic.ai.Politics.setVotes', 0, r, c1, zi)
+    fb.op('ToSFloat', dst=pif, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('JSGt', a=pif, b=allow, offset='cv_t')
+    fb.label('cv_td')
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', 'trim'), ('r', 'none'), ('n', b.to_int(pif)), ('want', b.to_int(rv)),
+             ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one)])
     fb.label('cv_end')
     fb.end_try(g)
     fb.label('ret')

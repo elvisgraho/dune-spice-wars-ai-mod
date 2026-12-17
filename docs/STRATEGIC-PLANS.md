@@ -301,9 +301,10 @@ buying cannot dilute it); one limited by the pool or cooldown stays `deny` with 
 `CHOAMDilution` is voted yes (`dilute`) by a faction under 25% own shares and off the CHOAM route. A `deny` label
 alone never triggers war. Open: no CHOAM or Governor leader has appeared in a match yet, so all of it is unjudged.
 
-**Exit check.** In a partly enabled skirmish, judge live the 12/10 example, a close race without a leader
-and an imminent tax. The testbed blocks every victory, so it reads none enabled as all enabled and cannot
-show the real change.
+**Exit check.** Judge live `closerace` (Hegemony the only enabled route, two factions 600 apart, the first tax at
+g1530): no leader, no deny or disrupt without one, `en` 1, the response naming the nearest finish; `govlead` for the
+Governor route. `allowVictories` now takes any subset including Hegemony (batch 12, unrun); with every victory
+blocked the reader still reads all routes on, which the boosted scenarios rely on.
 
 ### 3. Coordinate peace, conflict and coalition decisions
 
@@ -374,9 +375,10 @@ Governor pursuit and denial (ballot, charter investment) and the Influence reser
 "Council steering"); wars (priced by the engine's own quote) and the peaceful-Annex gate keep the reserve,
 resolution actions stay vanilla (bounded, REVERSING); pursuit targets the best rival charter + 1 and holds the
 Influence when the clicks don't fit. First live run (govlead, 015705): pursuit and a three-way denial both ran;
-denial failed once (two deny factions cast no vote at council 4) and LossOfRights removed the seat at council 5.
-Open: the missed deny votes, an all-Influence charter investment before the vote, Influence given in trades below
-the reserve (step 5), and the `govhold` tenure run.
+denial failed once (a two-candidate ballot has no `no`, so the deniers fell to vanilla's ballot) and vanilla's
+LossOfRights removed the seat at council 5. Batch 12: a denier backs the other candidate, and the reserve is sized to
+the contest and caps vanilla's ballot (council 1 had spent 1250 Influence on unrelated resolutions). Open: judge
+both live, Influence given in trades below the reserve (step 5), and the `govhold` tenure run.
 
 **Exit check.** A diluted maintenance goal wakes while a completed one-shot
 goal stays closed. A blocked market cannot consume the operating budget. Check a missed ballot, a faction

@@ -48,6 +48,12 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   and total per game hour, retention / missed / losses / capture tempo / decision overlap. 222507 vs 225407: overlap
   73%; Atreides focus 64 re-sets/h with 104 `drop late` (the stale `best`, fixed in batch 5); `disc` refusals x3.5.
   Open: no `afocus done` row and no campaign rows in those logs, so their retention is a proxy.
+- [ ] Step 2 exit check (batch 12, unchecked): `allowVictories` takes any subset including Hegemony (boot.py
+  `_blocked_victory_slot`: each allowed slot reads a non-victory EndReason global; was Political / Economy only, and
+  two names raised). `bkill._routes_enabled` already honours a partial set (mask `bken`: heg 1, choam 2, gov 4; all
+  blocked reads 7 on purpose for the boosted scenarios). Scenario `closerace`: Atreides vs Harkonnen only, Hegemony
+  only, 27900 vs 27300 at the L boost, first tax g1530. Live (TESTBED "Close race, no leader"): `vplan en 1`, no
+  `chbuy` / `cnobj` / `cnact`, no leader, no deny / disrupt, `td` 0 at g1530; a two-faction start is itself untried.
 - [ ] Step 3 exit check (batch 6): `mod log` line `plan consistency:` counts double responses, contradictory
   declarations and stale offensive orders. 225407 / 222507: 0 double, 0 stale; 3 / 1 wars on a peace partner
   (`dtend` and `dwar` st0 Peace in the same second; judge each by its `pdec` why). Open: `bcamp` rows have no
@@ -131,9 +137,16 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   `cnobj pursue rs lead` from g330 and `cnact invest` DuneGovernor with ~1250 Influence before council 1 (12 left;
   230 votes at council 2); the other three `deny` outvoted it at councils 2 and 3 (1480 vs 230). Fremen (`pursue rs
   accelerate` from g1954) took the seat at council 4 (g2400) while Atreides and Smugglers, both `deny`, cast no
-  DuneGovernor vote; council 5 passed LossOfRights and Fremen lost the seat after 600 of 900 s. Being looked at: the
-  missing deny votes at council 4, and whether investing all Influence before the vote is the right spend.
-  `CN_VOTE_WANT` 150 is a guess. Still to run: `govhold` (Harkonnen granted the seat: hold, deny, tenure win).
+  DuneGovernor vote; council 5 passed LossOfRights (vanilla's own ballot, not our deny path) and Fremen lost the seat
+  after 600 of 900 s. Cause of the missed votes: with two candidates the ballot has no `no` choice and the deny path
+  fell through to vanilla's ballot. Coded (batch 12): a denier backs another candidate than the leader (that only
+  redirects the seat; LossOfRights stays the real counter). Harkonnen's Influence went to vanilla's council-1
+  ballot (1250 on two unrelated resolutions), not to investing (60): the reserve was never enforced on vanilla's
+  ballot. Coded (batch 12): the reserve (`cnobj rsv`) is the usable votes of the side to beat (pursue / hold: the
+  sum of the deniers; deny / dilute: the leader) less our vote income, capped at our stock; while our resolution is
+  absent vanilla's ballot is cut to it, whole ballots in agenda order (`cnact act trim`); `CN_VOTE_WANT` removed.
+  Live (govlead): `trim` at council 1, `cnf pi` far below 1250, deniers' full votes at councils 2 and 4; watch wars
+  and Annex starving under a reserve near the whole stock. Still to run: `govhold` (Harkonnen granted the seat: hold, deny, tenure win).
 - `.\mod.cmd check-worm` (scenario `wormtest`). Exit 0 confirms coverage of three warned episodes per
   order kind. Check that Resupply survives, release moves occur only in Regroup and nobody is eaten while
   held. New: a standing army is re-sent, never `wlet` (`wflee` still); `wsafe` closes each surviving episode
