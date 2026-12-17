@@ -57,6 +57,15 @@ Last checked against archives: `20261217-161849` (build 74148a1, killplan), `151
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Foothold chain (161849): Pm stayed ~0 g850-2255 (`pmx` `gfar` = all of every member's P): a member's armies count only
+  once it holds a village in walking range of the base. Fremen's pick ended on the power test for ~850 s with 4-5
+  affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`
+  / `pn` (`pb` < `pn`: our free power is short; else armies near the villages). Smugglers' Za-iel siege sat idle 365 s
+  (`dact` ArmySiege Success every 5 s, no fight, army 7 from the village), cause unknown: row `bcamp footsg` (`vl%` `oc`
+  `bs` `n` `ni` `nf`); check `ni` = `n`, `nf` 0, `bs` `-`. Harkonnen's Qadwaz took 965 s on Authority (`footx` why 4).
+  The `bcgo` refill-loop check (927 rows, all `age` >= 8, 764 at hp and supply >= 90%, no re-send cycle) fits the muster
+  dropping the army (capture ended, `gfar` refusing the base walk), not a loop. Check: Fremen `footcap` ~100 s after
+  g850 (was g1695), `gfar` 0 soon after each `footann`, phase 0 -> 1 once Pm reaches 1.65 x Da.
 - Mass (1254e8b, unrun): only Fremen reached the base (7-8 of 15-18 armies inside 80); Harkonnen was at peace until
   g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
@@ -66,6 +75,9 @@ Last checked against archives: `20261217-161849` (build 74148a1, killplan), `151
   Annex sieges of neutral villages 578-1259 from Arrakeen; the go's dispatch now takes such an army (`bcamp take`,
   f7323b2), never from a leader-village siege; M / Pm count such an army available (`shared._takeable`, 91ac76e).
   Check live: Harkonnen `state` `M`, `pmx` `busy`, `take` `vil` neutral only, whether vanilla re-picks the freed army.
+  161849: the one go (g2390-2555) never struck: Fremen's ring 596k passed 0.7 x M at g2485 but waited on 133k `arr`
+  (`ks_bw`), then all 10 armies hit `skip refill` g2510-2555 and `kabort` read ring 0. `skip` rows now carry `hp%` /
+  `su%` (35d0d4f): read which floor refused them before bounding the arrival wait.
   151125 gap g2640-4065 (no go): the first wave died in combat (K 314k vs D 1.2M, `stranded` / `doomed`; `sup` on
   `kabort` is support power, not supply), the next go failed to regather (`kabort` g2635: ring 147k vs floor 170k),
   `kitwait` g2760-2860, Pm 1.1M -> 0.1M while armies healed, phase 0 g2880 (before the forced truce), then Fremen's 12 armies (692-807k) sat in Atreides-village sieges that Pm excluded, under the ~1.0M entry bar
@@ -204,12 +216,7 @@ Base kill and armies:
 - spos / micro ownership: no micro Move / battery ArmyFight within SPOS_OWN_T 20 g of a spos step; `capconflict` fell
   47 / 5 / 17 / 3 / 0 (114800 ... 134810). Built (4f98ca9, unrun): `spos_owned` refuses an army
   target beyond SPOS_FIGHT_R (6 of 24 spos steps in 151125 were followed by one); check no vanilla `ArmyFight` > 60 away
-  within 20 g of a spos step. The Flee site does not clash (0 in 151125). Muster refill loop (050843 g1740-2030; 151125
-  Smugglers g1955-2055, 5 of 5 armies, 3 cycles): claimed muster armies at 95-100% supply get vanilla Resupply(1,1)
-  mid-march (checkUnits' second `getUnits`, which `no_regen_heal` wraps, so the campaign hold at `bc_go` is
-  reached), go home, and are re-sent. Release is one of: `CLAIMED` older than CLAIM_TTL 8 s (muster exits before
-  `_claim_member`: `_arrive_gate`, `ffcap`, BC_ATT_R), life < 0.25, supply < 0.15. Built (b5f3e31, unrun): `bcgo` row
-  (`age` `hp%` `sup%`). Check: `age` > 8 -> fix the muster exits; `age` <= 8 above both floors -> another path.
+  within 20 g of a spos step. The Flee site does not clash (0 in 151125).
 - Worm rides: `InvalidThumperSlots` 4 in the four 2026-12-17 logs (n 10-13, 283-373 out): the thumper point
   (the flooded cell nearest the armies) had no n own-sand cells within 30. Built (209cbc5, unrun): `_ride_slots`
   replays the engine's four queries; a refusal walks (`wplan` why `slots`). Check: no `wstall` `InvalidThumperSlots`,
