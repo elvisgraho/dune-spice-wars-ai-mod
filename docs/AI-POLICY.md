@@ -372,6 +372,20 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    a launched partner's minus `JOINT_SLACK` waits (`aimod_jsync`, raid `refuse` why `sync`, `dly` s) and leaves when its
    arrival matches, so the farthest member leaves first. The wait ends at the partner's due time (no cap); an abort of the
    partner's press clears the record. Supply stays the other bound (Supply Drop, rides: sdrop.py / ride.py).
+   Village reach (killplan 20261217-161849, Atreides leader g850-4239): Harkonnen and Smugglers placed no order on a leader
+   village in 3400 s. `bkpress` (131 rows): Smugglers 0 soft villages in 46 rows (4 with no army in reach at all), Harkonnen
+   soft in 11 of 49, Fremen in 22 of 38 (its S went negative in a third of its `strat` rows: the leader's stack within HOME_R of
+   its land). Nearest leader village from their land (`raid` `sd`): Harkonnen 267-403, Smugglers 449-579, Fremen 142-377;
+   `raid` refusals on them were `ready` (`n` 0 of `nr` 2-13 armies within the reach: the supply budget, `aimod_raidsup`) or `weak`
+   (H 0.5-1.4M against M 30-740k). The campaign did not hold the armies: phase 0 until g2255 (Smugglers) / g2330 (Harkonnen), where
+   `_camp_holds` is off and `S` was 270-800k; and `Pm` was 10-89k of a 1.2M `D` through every later phase, so the base was never
+   struck either. The geometry is the cause: no spare army can be sent where vanilla's siege check refuses the walk, so
+   the leader's side is judged only on the few villages with an army in reach. Village reach (`annex/scoring.py`
+   `LV_R` / `LV_MIN` / `LV_W`, guesses): a level-2 member at war with the leader whose land is farther than `LV_R` from every leader
+   village scores the neutral Annex candidates `LV_MIN`..`LV_R` from one of them x `LV_W` (it rides along `FOOT_*` and the denial
+   reading; no army, claim or Supply Drop moves, so the base campaign's muster and go are untouched; public data only: our land,
+   the leader's village positions). It does not cut a press's softness bar (BK_PRESS 1.2 stays: no new evidence to retune it).
+   `bkpress` `ar` / `ay` / `bq` / `bh` name the gate when reach is still empty (TESTBED).
 2. **Launch.** Annex and raid use different paths. The director's pillage mode can produce a
    Liberate. Inspect the actual action. Vanilla's enemy-village gate in `siege.py` uses an
    ETA-based forecast over walk and siege before final selection. The `sfc` log is throttled.
