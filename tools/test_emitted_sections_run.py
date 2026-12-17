@@ -942,6 +942,36 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual((calls['war'], calls['wake'], rows, ran), ([], [], [], [invalid]))
         self.assertEqual([r['src'] for r in self.p.logs if r.get('e') == 'rpblk'], ['order'])
 
+    def _assassin_gate(self, stance=0, peace=True, check=1, ban=False):
+        """checkAssassins' addOrder call for a village of `them`: (whether vanilla's addOrder ran, the `pdec` rows)."""
+        self.p.maps = {i: {} for i in self.p.map_ids.values()}
+        self.p.logs = []
+        p, frame, us, them, state, calls, reason = self._pair_world(
+            'build_assassin_gate', **{'logic.state.State.areAtPeace': lambda st, a, b: peace})
+        reason['check'] = check
+        ran = []
+        p.handlers[frame['helpers']['rpban']] = lambda f, e: ban
+        p.handlers[frame['fpow']] = lambda a, b: 100.0
+        p.handlers[frame['stance']] = lambda f, e: stance
+        p.handlers[frame['wake']] = lambda f, e, c, r: calls['wake'].append((c, r))
+        p.handlers[frame['callee']] = lambda *a: ran.append(a) or Obj()
+        p.regs.update({0: Obj(controller=Obj(owner=us)), 4: Obj(owner=them)})
+        p.run(0, set(), before_op='Ret')
+        return bool(ran), calls, [r for r in p.logs if r.get('e') == 'pdec']
+
+    def test_assassin_gate_makes_no_order_at_a_refused_peace_partner(self):
+        ran, calls, rows = self._assassin_gate()  # the decision allows it: vanilla's order, nothing declared here
+        self.assertEqual((ran, calls['war'], rows), (True, [], []))
+        ran, calls, rows = self._assassin_gate(stance=2)  # a coalition partner: no order, one `blocked assassin` row
+        self.assertEqual((ran, calls['war']), (False, []))
+        self.assertEqual([(r['act'], r['why']) for r in rows], [('blocked', 'assassin')])
+        ran, calls, rows = self._assassin_gate(check=self.EREASON.index('PeaceGracePeriod'))  # the engine refuses
+        self.assertEqual((ran, len(calls['wake'])), (False, 1))
+        ran, calls, rows = self._assassin_gate(peace=False)  # at war already: vanilla's order, no row
+        self.assertEqual((ran, rows), (True, []))
+        ran, calls, rows = self._assassin_gate(ban=True)  # the roleplay ban refuses it too
+        self.assertEqual((ran, calls['war']), (False, []))
+
     def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False):
         """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
         whether it goes on to vanilla (tid)."""

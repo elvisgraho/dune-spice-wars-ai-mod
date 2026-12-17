@@ -728,6 +728,61 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     return fb.build()
 
 
+def _order_row(fb, b, cx, helpers, fpow, fac, victim, tgt, stc, ri, inf, rsv, psh, act, why):
+    """One `pdec` row of an order's war on `victim` (rows `order` and `assassin`; `tgt` the order's target structure)."""
+    mp, ep, lv, nn, oa = (fb.reg(cx.t(x)) for x in ('f64', 'f64', 'i32', 'i32', 'f64'))
+    fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
+    fb.op('Call2', dst=ep, fun=fpow, arg0=victim, arg1=fac)
+    fb.op('Mov', dst=lv, src=b.const('i32', 0))
+    fb.op('Mov', dst=nn, src=b.const('i32', -1))
+    fb.op('Mov', dst=oa, src=b.const('f64', -1))
+    hv = b.cast(b.call('haxe.ds.ObjectMap.get', psh, fb.dyn(victim)), 'ent.Structure')
+    _log_ev(fb, b, cx, helpers, 'pdec', [('f', fb.get(fac, 'kind')), ('to', fb.get(victim, 'kind')), ('act', act),
+                                         ('why', why), ('r', ri), ('st', stc), ('live', lv), ('lost', lv),
+                                         ('n', nn), ('cap', nn), ('oa', oa), ('s', tgt), ('hold', hv),
+                                         ('M', mp), ('E', ep), ('inf', inf), ('res', rsv)])
+
+
+def _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0, refuse, banned, allow, end):
+    """What `pdec` asks of a war on `victim` (a peace target of `fac`) for an order: stance, roleplay ban, plan, bought
+    peace, our offer window, council reserve, WAR wake record, army wait, the engine's checkDeclareWar. Jumps to `banned`
+    (roleplay ban), `refuse` (any wait or refusal; the wake record is set for an engine refusal) or `allow` (the engine
+    allows it; nothing is declared here), `end` on a null answer. Returns (the army wait map, a void register)."""
+    fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset=refuse)  # a partner is never a war target
+    ban = fb.reg(cx.t('bool'))  # roleplay ban (rules/roleplay.py): first, ahead of the plan / reserve / wake checks
+    fb.op('Call2', dst=ban, fun=helpers['rpban'], arg0=fac, arg1=victim)
+    fb.op('JTrue', cond=ban, offset=banned)
+    _plan_hold(fb, b, cx, fac, victim, refuse)  # our plan targets another faction
+    _bought_hold(fb, b, cx, _pair_map(fb, b, cx, 'pbk', fac), fac, victim, refuse)  # a peace we bought keeps its purpose
+    off = _uid('oo')
+    _age(fb, b, cx, pto, victim, t, off, dst=q)  # our own offer to the pair is waiting for its answer
+    fb.op('JSLte', a=q, b=b.const('f64', PD_HOLD), offset=refuse)
+    fb.label(off)
+    rok = _uid('orv')  # the council reserve (read above) is Influence this war must not spend
+    fb.op('JSLte', a=rsv, b=b.const('f64', 0), offset=rok)
+    need = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=need, a=rsv, b=_war_cost(fb, b, cx, fac, victim))
+    fb.op('JSLt', a=inf, b=need, offset=refuse)
+    fb.label(rok)
+    a1, a2 = _uid('ow'), _uid('of')
+    _map_val(fb, b, cx, pw0, victim, a1, dst=q)  # the WAR wake record
+    fb.op('JSLt', a=t, b=q, offset=refuse)
+    fb.label(a1)
+    _map_val(fb, b, cx, pf0, victim, a2, dst=q)
+    fb.op('JSLt', a=inf, b=q, offset=refuse)
+    fb.label(a2)
+    pa0 = _pair_map(fb, b, cx, 'pa0', fac)
+    _armies_hold(fb, b, cx, pa0, fac, victim, refuse)  # UnitsInEnemyTerritory: ask again once our armies left their land
+    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, victim)
+    fb.op('JNull', reg=ck, offset=end)
+    fb.op('EnumIndex', dst=ri, value=ck)
+    fb.op('JEq', a=ri, b=b.const('i32', succ), offset=allow)
+    v = fb.reg(cx.t('void'))
+    fb.op('Call4', dst=v, fun=wake, arg0=fac, arg1=victim, arg2=b.const('i32', WAR), arg3=ri)
+    fb.op('JAlways', offset=refuse)
+    return pa0, v
+
+
 def build_order_war(cx, helpers, fpow, stance, wake):
     """The war vanilla declares when an order it creates targets a faction at peace, decided by the pair decision.
 
@@ -798,17 +853,7 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
 
     def row(act):
-        mp, ep, lv, nn, oa = (fb.reg(cx.t(x)) for x in ('f64', 'f64', 'i32', 'i32', 'f64'))
-        fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
-        fb.op('Call2', dst=ep, fun=fpow, arg0=victim, arg1=fac)
-        fb.op('Mov', dst=lv, src=b.const('i32', 0))
-        fb.op('Mov', dst=nn, src=b.const('i32', -1))
-        fb.op('Mov', dst=oa, src=b.const('f64', -1))
-        hv = b.cast(b.call('haxe.ds.ObjectMap.get', psh, fb.dyn(victim)), 'ent.Structure')
-        _log_ev(fb, b, cx, helpers, 'pdec', [('f', fb.get(fac, 'kind')), ('to', fb.get(victim, 'kind')), ('act', act),
-                                             ('why', 'order'), ('r', ri), ('st', stc), ('live', lv), ('lost', lv),
-                                             ('n', nn), ('cap', nn), ('oa', oa), ('s', tgt), ('hold', hv),
-                                             ('M', mp), ('E', ep), ('inf', inf), ('res', rsv)])
+        _order_row(fb, b, cx, helpers, fpow, fac, victim, tgt, stc, ri, inf, rsv, psh, act, 'order')
 
     def blocked(why_logged):
         """Refused: the order ends through vanilla's failure path (row throttled per pair)."""
@@ -822,38 +867,7 @@ def build_order_war(cx, helpers, fpow, stance, wake):
         row('blocked')
         fb.op('JAlways', offset='end')
 
-    fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset='gated')  # a partner is never a war target
-    ban = fb.reg(cx.t('bool'))  # roleplay ban (rules/roleplay.py): first, ahead of the plan / reserve / wake checks
-    fb.op('Call2', dst=ban, fun=helpers['rpban'], arg0=fac, arg1=victim)
-    fb.op('JTrue', cond=ban, offset='banned')
-    _plan_hold(fb, b, cx, fac, victim, 'gated')  # our plan targets another faction
-    _bought_hold(fb, b, cx, _pair_map(fb, b, cx, 'pbk', fac), fac, victim, 'gated')  # a peace we bought keeps its purpose
-    off = _uid('oo')
-    _age(fb, b, cx, pto, victim, t, off, dst=q)  # our own offer to the pair is waiting for its answer
-    fb.op('JSLte', a=q, b=b.const('f64', PD_HOLD), offset='gated')
-    fb.label(off)
-    rok = _uid('orv')  # the council reserve (read above) is Influence this war must not spend
-    fb.op('JSLte', a=rsv, b=b.const('f64', 0), offset=rok)
-    need = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=need, a=rsv, b=_war_cost(fb, b, cx, fac, victim))
-    fb.op('JSLt', a=inf, b=need, offset='gated')
-    fb.label(rok)
-    a1, a2 = _uid('ow'), _uid('of')
-    _map_val(fb, b, cx, pw0, victim, a1, dst=q)  # the WAR wake record
-    fb.op('JSLt', a=t, b=q, offset='gated')
-    fb.label(a1)
-    _map_val(fb, b, cx, pf0, victim, a2, dst=q)
-    fb.op('JSLt', a=inf, b=q, offset='gated')
-    fb.label(a2)
-    pa0 = _pair_map(fb, b, cx, 'pa0', fac)
-    _armies_hold(fb, b, cx, pa0, fac, victim, 'gated')  # UnitsInEnemyTerritory: ask again once our armies left their land
-    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, victim)
-    fb.op('JNull', reg=ck, offset='end')
-    fb.op('EnumIndex', dst=ri, value=ck)
-    fb.op('JEq', a=ri, b=b.const('i32', succ), offset='declare')
-    v = fb.reg(cx.t('void'))
-    fb.op('Call4', dst=v, fun=wake, arg0=fac, arg1=victim, arg2=b.const('i32', WAR), arg3=ri)
-    fb.op('JAlways', offset='gated')
+    pa0, v = _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0, 'gated', 'banned', 'declare', 'end')
     fb.label('declare')
     rr = b.call('logic.state.DiplomacyManager.declareWar', dm, fac, victim)
     fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
@@ -892,3 +906,71 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     w = fb.build()
     sites[0].df['fun'].value = w
     return w
+
+
+def build_assassin_gate(cx, helpers, fpow, stance, wake, new_ids):
+    """`Spying.checkAssassins` re-issues `addOrder(SendAssassin(v))` every tick (no cooldown, no diplomacy check) at a
+    village of the assassination target where we hold a cell. At a peace partner's village the order ends in Cancel
+    through `build_order_war`'s refusal and is made again 0.04 s later (744 orders on one village in one match).
+
+    The wrapper (same signature as addOrder, installed on the call in checkAssassins) asks the order war's decision
+    (`_war_ask`) when the target's owner is at peace with us. Refused (or roleplay-banned): no order is made, `pdec` act
+    blocked why assassin is logged (throttled PD_LOG s per pair, the order war's own record `pdlo`). Allowed: the order
+    is made as vanilla does and its closure declares the war through `build_order_war`. Vanilla factions, a war or any
+    null link pass through. The `buyUnit("Assassin")` call before the order stays: it needs the village, chosen after."""
+    from rules.vgate import vanilla_gate_path
+    succ = _reasons(cx).index('Success')
+    add = cx.fn('logic.ai.AIOrders.addOrder')
+    ids = {add.findex.value, helpers.get('addOrder', add.findex.value)}
+    sites = [op for op in cx.fn('logic.ai.Spying.checkAssassins').ops if op.op.startswith('Call')
+             and op.df.get('fun') is not None and op.df['fun'].value in ids]
+    if len(sites) != 1:
+        raise ValueError(f'assassin-gate: expected 1 addOrder call in checkAssassins, found {len(sites)}')
+    callee = sites[0].df['fun'].value
+    ft = cx.code.types[add.type.value].definition
+    args = [a.value for a in ft.args]  # 0 AIOrders, 1 type, 2 prio, 3 armies, 4 target
+    fb = FB(cx, args, ft.ret.value, fun_type=add.type.value)
+    b = B(fb)
+    res, skip = fb.reg(ft.ret.value), fb.reg(cx.t('bool'))
+    fb.op('Null', dst=res)
+    fb.op('Bool', dst=skip, value=False)
+    guard = fb.try_()
+    vanilla_gate_path(fb, b, 0, ('controller', 'owner'), 'end')
+    fb.op('JNull', reg=4, offset='end')
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    victim = b.call('ent.Entity.get_owner', 4)
+    fb.op('JNull', reg=victim, offset='end')
+    fb.op('JEq', a=victim, b=fac, offset='end')
+    st = _state(fb, b, cx)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, victim), offset='end')  # war or other: vanilla
+    dm = b.field(st, 'diplomacy')
+    fb.op('JNull', reg=dm, offset='end')
+    t, q, ri, stc = (fb.reg(cx.t(x)) for x in ('f64', 'f64', 'i32', 'i32'))
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    pto, pw0, pf0, psh = (_pair_map(fb, b, cx, n, fac) for n in ('pto', 'pw0', 'pf0', 'psh'))
+    lgm = _pair_map(fb, b, cx, 'pdlo', fac)
+    inf = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
+    rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))
+    fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=victim)
+    fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
+    _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0,
+             'refused', 'refused', 'end', 'end')
+    fb.label('refused')  # no order: the producer reads the refusal (row throttled per pair)
+    fb.op('Bool', dst=skip, value=True)
+    go = _uid('asg')
+    _age(fb, b, cx, lgm, victim, t, go, dst=q)
+    fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset='end')
+    fb.label(go)
+    b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(victim), fb.dyn(t))
+    _order_row(fb, b, cx, helpers, fpow, fac, victim, 4, stc, ri, inf, rsv, psh, 'blocked', 'assassin')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('JTrue', cond=skip, offset='ret')
+    fb.op('CallN', dst=res, fun=callee, args=list(range(len(args))))
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    sites[0].df['fun'].value = w
+    return {'assassin-gate': 1}

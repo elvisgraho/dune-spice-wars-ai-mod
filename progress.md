@@ -222,8 +222,10 @@ Where death or survival cannot be established, report unknowns.
   (2) Smugglers SendAssassin x745 at Aswmur in 6 game min: vanilla `Spying.checkAssassins` re-issues every tick (no
   cooldown, no diplomacy test); the target's owner Fremen was at peace, our `order-war` refused the war, the order
   ended in Cancel and came back 0.04 s later (all-vanilla `033510`: 6 orders, no loop). The refusal is right; the
-  producer must read it: a wrapper on checkAssassins' addOrder site (peace target + refused stance -> no order,
-  `pdec why assassin`) is in progress. Also check whether its `buyUnit("Assassin")` spends each tick.
+  producer must read it: `build_assassin_gate` (pairs.py, unchecked) wraps checkAssassins' addOrder site and skips the
+  order when order-war's decision (now shared as `_war_ask` / `_order_row`) refuses at a peace partner's village,
+  logging `pdec blocked why assassin`. Live: Smugglers SendAssassin at a peace partner ~0, `pdec why order` rows
+  unchanged. Open: `buyUnit("Assassin")` still runs each tick at peace (has no target at its site).
 - [ ] Campaign muster that cannot reach the go holds its armies: killplan `20261217-050843` (build c315149, clean,
   118 game min; the batch 16 lever works: `kd` 2-3, intervene lvl 2 from g1740 until `elr` 1 at g2960). All three
   members mustered on Arrakeen ~1200 s with no go: the bar `M >= 1.5 x Da` (phase.py p1, `BC_KILL`) was 0.84-1.3M,
