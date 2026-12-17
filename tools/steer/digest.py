@@ -7,7 +7,16 @@ odead, gack, gfx, rpon, rpoff. Everything else is ignored, so a new row kind can
 The `rules` block (adviser roleplay rules): `rev` the faction's last accepted rules revision (the baseRevision a rules
 edit must carry), `victims` the other factions still alive (a bthreat row within ALIVE_AGE: an eliminated faction has no
 main base and logs none), `items` the active rules of this faction, `src` adv (editable) or scn (the scenario's, read
-only), each with a stable id (never reused in a match), `max` the adviser list bound. `fit` never trims it."""
+only), each with a stable id (never reused in a match), `max` the adviser list bound. `fit` never trims it.
+
+v3 blocks. `ops`: what the adviser may do in THIS build, the kinds the game's `gcap` row reported; an operation with no
+game-side owner is not listed at all. `req` (steer/requests.py RequestBook.view): `rev` the request slot's last accepted
+revision (the baseRevision of a request), `caps` the executed kinds, `menu` the exact actions it may pick by id, `inflight`
+the request being executed (stages apart: admitted, attempt, sent, settled, effect), `queued`, `last` the finished ones, and
+`withheld` why the menu is empty (no session token, no executor, slot busy, cut to fit). `focus`: one small view per event
+of this call (a request's stages, the bans in force when a war or peace began, the goal) so the provider sees the facts
+the event is about. Trimming, in order: `focus`, the request history, the long lists, the menu (withheld, never shown
+without the context its entries need), then campaign / doctrine / losses."""
 import json
 from collections import deque
 
@@ -19,6 +28,7 @@ LOSS_WINDOW = 300.0  # odead rows counted
 NO_ETA = 999.0       # bthreat's eta when no faction is near a win
 ALIVE_AGE = 900.0    # a faction with no bthreat row for this long is treated as eliminated
 TREND_SNAPS = 5      # snap rows (one per game day) the net-rate trend looks at
+FOCUS_MAX = 3        # event views per digest
 
 
 def _name(ent):
@@ -37,8 +47,9 @@ def _sign(v):
 
 
 class DigestBuilder:
-    def __init__(self, faction, limits, ownership):
+    def __init__(self, faction, limits, ownership, book=None):
         self.f, self.lim, self.world = faction, limits, ownership
+        self.book = book             # steer/requests.py RequestBook, or None (no v3)
         self.g = 0.0
         self.snap, self.snaps = {}, deque(maxlen=TREND_SNAPS)
         self.strat, self.camp, self.dmode = {}, {}, None
@@ -209,7 +220,31 @@ class DigestBuilder:
             self.deaths.popleft()
         return len(self.deaths)
 
-    def build(self, budget, ledger_tail):
+    def ops_view(self):
+        """What may be asked in this build. Only operations with a game-side owner appear (docs: CAPABILITIES)."""
+        ops = ['noop', 'set', 'clear']
+        if self.lim.rules_on:
+            ops.append('rules')
+        caps = sorted(self.book.caps or ()) if self.book is not None and self.lim.req_on else []
+        return {'ops': ops, 'request': caps}
+
+    def focus(self, events):
+        """One small view per event of the call (module docstring), at most FOCUS_MAX. Facts only: no provider text."""
+        out = {}
+        for e in events:
+            view = None
+            if e.kind.startswith('req_') and self.book is not None:
+                req = self.book.by_rid.get(int(e.subject)) if e.subject.isdigit() else None
+                view = req.brief() if req is not None else None
+            elif e.kind in ('war', 'peace'):
+                view = {'with': e.subject, 'banned': e.subject in self.scn or e.subject in self.adv}
+            elif e.kind.startswith('goal_') or e.kind == 'target_invalid':
+                view = {'tgt': self.goal.get('tgt'), 'st': self.goal.get('st')}
+            if view is not None and len(out) < FOCUS_MAX:
+                out[f'{e.kind}:{e.subject}'] = view
+        return out
+
+    def build(self, budget, ledger_tail, events=()):
         """The digest dict, trimmed under limits.digest_hard (soft target digest_soft). budget: {left, locked}."""
         s, st, c = self.snap, self.strat, self.camp
         net = {}
@@ -233,6 +268,9 @@ class DigestBuilder:
              'losses': self.losses(),
              'goal': self.goal_view(),
              **({'rules': self.rules_view()} if self.lim.rules_on else {}),
+             'ops': self.ops_view(),
+             **({'req': self.book.view(self.g)} if self.book is not None and self.lim.req_on else {}),
+             **({'focus': f} if (f := self.focus(events)) else {}),
              'budget': budget,
              'ledger': ledger_tail}
         return self.fit(d)
@@ -241,6 +279,12 @@ class DigestBuilder:
         """Shrink `d` until it serializes under digest_hard: lists first (missions, targets, ledger), then optional
         blocks. Records what was cut in d['cut'] so the reader knows."""
         cut = []
+        if size(d) > self.lim.digest_soft:
+            if d.pop('focus', None) is not None:
+                cut.append('focus')
+        if size(d) > self.lim.digest_soft and 'req' in d:
+            d['req'] = self.book.view(self.g, trim=1)  # the history of finished requests goes first
+            cut.append('req.last')
         order = (('missions', 3), ('targets', 3), ('ledger', 4), ('missions', 0), ('ledger', 2), ('targets', 2))
         for key, n in order:
             if size(d) <= self.lim.digest_soft:
@@ -248,6 +292,9 @@ class DigestBuilder:
             if len(d[key]) > n:
                 d[key] = d[key][:n] if key != 'ledger' else d[key][-n:] if n else []
                 cut.append(key)
+        if size(d) > self.lim.digest_soft and d.get('req', {}).get('menu'):
+            d['req'] = self.book.view(self.g, trim=2)  # essential context for the menu no longer fits: withhold the actions
+            cut.append('req.menu')
         for key in ('campaign', 'doctrine', 'losses'):
             if size(d) <= self.lim.digest_hard:
                 break
@@ -273,7 +320,9 @@ def content_hash(d):
     core = [d['posture']['post'], d['posture']['tgt'], (d.get('campaign') or {}).get('ph'), d['threat']['leader'],
             d.get('doctrine'), len(d['missions']), [t['id'] for t in d['targets']], econ.get('structs'),
             econ.get('armies'), goal['tgt'], goal['st'], goal['active'], goal['progressing'], d['budget']['left'],
-            d.get('rules'), d['budget'].get('rleft')]
+            d.get('rules'), d['budget'].get('rleft'), d.get('ops'), d['budget'].get('qleft'),
+            [d['req'].get('rev'), (d['req'].get('inflight') or {}).get('st'), [m['id'] for m in d['req']['menu']],
+             d['req'].get('queued')] if 'req' in d else None]
     return hash(dump(core))
 
 

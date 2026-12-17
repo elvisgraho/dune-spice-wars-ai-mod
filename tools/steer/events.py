@@ -2,7 +2,13 @@
 
 EventDetector reads the steered faction's own rows plus the public `bthreat`. EventQueue applies the queue rules:
 events keyed by (kind, subject) replace each other, a call waits `wake` s after the first event, calls are `min_gap`
-apart (`p0_gap` with a P0 queued), the queue holds `queue_cap` events (oldest P2, then P1, then P0 are dropped)."""
+apart (`p0_gap` with a P0 queued), the queue holds `queue_cap` events (oldest P2, then P1, then P0 are dropped).
+
+v3: `request_events` turns what the RequestBook learned from a row into events: a request's result that changes what the
+faction can do next (req_done, req_failed, req_blocked: P0; req_rejected, req_effect: P1) and a new menu entry
+(`opportunity`, P1: a newly legal partner, a quote, a ballot). Being admitted or an attempt in progress is not news; a late
+report is counted, never woken on. Events about one subject replace each other in the queue (coalescing), so a burst of
+rows is one wake."""
 from collections import deque
 
 from steer.model import Event, P0, P1, P2
@@ -170,6 +176,31 @@ class EventDetector:
         if not self.buyx_fired and g - self.buyx_start >= BUYX_SPAN:
             self.buyx_fired = True
             return [Event('buyx_stall', '', P1, g)]
+
+
+def request_events(notices, g):
+    """Events for the notices [(name, Req)] of RequestBook.observe (module docstring)."""
+    out = []
+    for name, req in notices:
+        subject = str(req.rid)
+        if name == 'rejected':
+            out.append(Event('req_rejected', subject, P1, g, {'why': req.why}))
+        elif name.startswith('stage:'):
+            stage = name[6:]
+            if stage == 'settled':
+                out.append(Event('req_done', subject, P0, g))
+            elif stage in ('refused', 'failed'):
+                out.append(Event('req_failed', subject, P0, g, {'st': stage}))
+            elif stage in ('blocked', 'expired', 'unknown'):
+                out.append(Event('req_blocked', subject, P0, g, {'st': stage, 'why': req.why}))
+            elif stage == 'effect':
+                out.append(Event('req_effect', subject, P1, g))
+    return out
+
+
+def menu_events(new_items, g):
+    """One `opportunity` event per kind of menu entry that was not offered before."""
+    return [Event('opportunity', kind, P1, g) for kind in sorted({m.kind for m in new_items})]
 
 
 class EventQueue:

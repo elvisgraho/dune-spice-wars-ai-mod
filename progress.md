@@ -150,7 +150,12 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    2.p<pairs>.m<outcome>` (bump it on any change to what the review returns), `mod log` passes `source_sha256` and
    `launch`. Checked on 120610 / 122247 / 125641 / 132825 (cut lines equal matchoutcome; g3370 / g4190 forced peaces
    named). Open: live AI-off span > 60 s; a truce turning point on a real match; cache ignores a changed launch sidecar.
-   Running: assassination and counterintelligence (opsbrain/). Open: planner reads no campaign reach (needs a
+   Assassination evidence merged, unseen live: rows `opatg` `opatk` `opag` `opinv` `opcsf`, `opsurv` per attacker,
+   `opcell` `fb` / `sol`, `opvan` `cf` / `cn`, `opbuy` quote; Cell Search wrapper drops villages whose cell was already
+   found (103134: Harkonnen searched 864 twice). Check: `mod testbed on --scenario assassim`, rows above, no repeat
+   `opvan` on a village after `cf` 1 while others exist, no `trap`. Open: is a held op cancelled for a search Solari
+   can't cover (`opcell sol`); partner agent-level / held-op reads in `opsbrain/agents.py` / `buying.py` (plan level
+   and go time are campaign coordination; those two are private state). Open: planner reads no campaign reach (needs a
    bkcamp reach map); construction completion needs an entry patch of virtual `onFinishConstruction`.
    Diplomacy (user, `docs/AUTONOMOUS-DIPLOMACY.md`). Merged, unseen live: public-only partner forecasts (bkill truce
    offers, council pursue/hold reserve = open opposition, deny ballot, `ppt` pact record read public wars only, never
@@ -162,8 +167,14 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    treaty unlock (code + logs; all 13 are agreements, no other send is Invalid); `dchk` row after each treaty send;
    `tools/tradeledger.py` replays 456 sends / 34 agreements / 12 TradeMaxItems / 13 Invalid / 9 settled. Engine adds
    ImproveRelations to an agreement when the pair has no pact (unobserved). Check: a match with agreements, `dchk`
-   `uks` lacks the treaty bit when `r` 2; `tradeledger <log> --attempts` -> `treaty_not_unlocked`. Running:
-   Spice-shortfall trading (`rules/trade.py`), adviser v3 interface, forward territory vs the leader.
+   `uks` lacks the treaty bit when `r` 2; `tradeledger <log> --attempts` -> `treaty_not_unlocked`. Adviser v3 request
+   transport merged, unrun: `goalspec` v3 `op request` + `CAPABILITIES`, `goalfeed` one-shot publisher, game admission and
+   `gcap` / `greq` rows, `request_take` / `request_report` for owners, `probe` kind, sidecar request book / menu /
+   digest. Check live: `gcap` (`rq` 4, `v` 3), then `mod.cmd goal request FACTION --match TOKEN --observed G --expires
+   G+300` -> `gack` accepted, `greq attempt` + `settled` (`owner hook`); same rid -> `duplicate`; `proposeTrade` ->
+   `rejected unsupported`. Next: trade and council owners register `proposeTrade` / `allocateBallot`. Any new
+   declaration writer must call `aimod_rpban`. Running: Spice-shortfall trading (`rules/trade.py`), forward territory
+   vs the leader, Atreides rebel defense at Rabnah.
 4. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 5. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).

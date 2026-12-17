@@ -44,13 +44,19 @@ def main(argv=None):
     p.add_argument('--budget-rule', type=int, help='override Limits.budget_rule (changed rules per window)')
     p.add_argument('--heartbeat', type=float, help='override Limits.heartbeat (game s between idle calls)')
     p.add_argument('--no-rules', action='store_true', help='no adviser rule menu: every rule edit is refused')
+    p.add_argument('--no-requests', action='store_true', help='no request menu: every request edit is refused')
+    p.add_argument('--probe-menu', action='store_true',
+                   help="scripted provider only: offer the `probe` request, the live check of the v3 request path")
     a = p.parse_args(argv)
     if (a.provider == 'scripted') != (a.plan is not None):
         p.error('--plan goes with --provider scripted, and only with it')
+    if a.probe_menu and a.provider != 'scripted':
+        p.error('--probe-menu is for the scripted provider: a model is never offered the probe')
 
     over = {k: v for k, v in (('dwell', a.dwell), ('window', a.window), ('stale_s', a.stale_s),
                               ('budget_goal', a.budget_goal), ('budget_rule', a.budget_rule),
-                              ('heartbeat', a.heartbeat), ('rules_on', False if a.no_rules else None)) if v is not None}
+                              ('heartbeat', a.heartbeat), ('rules_on', False if a.no_rules else None),
+                              ('req_on', False if a.no_requests else None)) if v is not None}
     lim = Limits(**over)
     ledger = a.ledger
     if ledger is None and a.live:
@@ -60,7 +66,9 @@ def main(argv=None):
         a.digest_log.write_text('', encoding='utf-8')
     prov = providers.make(a.provider, a.seed, a.model, a.plan)
     publish = sidecar.live_publish() if a.live and prov.makes_calls else None
-    sc = sidecar.Sidecar(a.faction, prov, lim, publish, ledger, a.digest_log, a.sim_latency)
+    feed = sidecar.live_feed() if a.live and prov.makes_calls else None
+    menu = [sidecar.ProbeMenu()] if a.probe_menu else []
+    sc = sidecar.Sidecar(a.faction, prov, lim, publish, ledger, a.digest_log, a.sim_latency, feed=feed, menu_sources=menu)
     if a.live:
         try:
             why = sidecar.follow(sc, a.log, a.from_start, max_real_s=a.max_real_s, idle_exit=a.idle_exit)
