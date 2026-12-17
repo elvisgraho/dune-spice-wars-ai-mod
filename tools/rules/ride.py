@@ -29,6 +29,8 @@ the order waits in Regroup for good). Fremen armies were in transit 5 times in 3
   and fits one slot per army there (REVERSING "Worm ride thumper slots"); `common._ride_reach` runs the first half
   (two PathGrid.findNearest queries, verdict per target for RIDE_REACH_T in map `wrch`): the plan gate walks (why
   reach) and the supply filters (`_ride_leg` with the target) credit no ride for a target the engine would refuse.
+  `_ride_slots` replays the rest of the plan's queries (landing toward the centroid, flood into a private marker buffer,
+  thumper point, findPositions for n armies): a refusal InvalidThumperSlots walks (why slots).
 - `wride` (the requestRide call in checkRegroupOrder -> wrapper with the order as an extra argument): Success
   releases the claim (log `wride`: d, stock left) and the order asks no more (map `wdone`: vanilla re-asks every
   tick until the riders land; an army still on its Worm step after RIDE_PICKUP_T walks: landed outside the step's arrival tolerance (vanilla would
@@ -49,6 +51,7 @@ from crashlink.opcodes import opcodes
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site, gated
 from rules.stage import _virtual, _vidx
+from inject import _fun_type
 
 RIDE_CLAIM_T = 180  # s: a worm plan's thumper claim lapses after this (its order still waiting: the stall fallback walks it)
 RIDE_PICKUP_T = 15  # s: after a granted ride, an order army still at its Worm step (landed off its landing point, or not picked up) walks the rest
@@ -113,7 +116,116 @@ def _otgt(fb, b, cx, o):
     return tg
 
 
-def _build_decide(cx, helpers):
+def _build_wmark(cx):
+    """(Bytes, cell, o, done) -> Bool: the engine's flood filter (f@41185, `validWormCells.set(cell, 1)`, never accepts) on
+    a buffer of ours, so `_ride_slots` can re-run the plan's flood without touching the order's own `validWormCells`."""
+    fb = FB(cx, [cx.t('haxe.io.Bytes'), cx.t('i32'), cx.t('f64'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    b.call('haxe.io.Bytes.set', 0, 1, b.const('i32', 1))
+    r = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=r, value=False)
+    fb.op('Ret', ret=r)
+    return fb.build()
+
+
+def _build_wcell(cx):
+    """(Bytes, cell, o, done) -> Bool: the thumper-point filter (f@41187): a cell the flood marked."""
+    fb = FB(cx, [cx.t('haxe.io.Bytes'), cx.t('i32'), cx.t('f64'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    r = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=r, value=True)
+    fb.op('JNotEq', a=b.call('haxe.io.Bytes.get', 0, 1), b=b.const('i32', 0), offset='ok')
+    fb.op('Bool', dst=r, value=False)
+    fb.label('ok')
+    fb.op('Ret', ret=r)
+    return fb.build()
+
+
+def _ride_slots(fb, b, cx, marks, cells, ao, o, fac, ux, uy, n, units, no):
+    """Jump to `no` when the engine's worm plan for order o would end InvalidThumperSlots (or find no landing / thumper
+    point): the plan's own queries on the faction's PathGrid, in its order (REVERSING "Worm ride thumper slots"):
+    landing point (from the order's position toward the armies' centroid (ux, uy), weight 0.2, walk 128, stop 190,
+    flag 16), a flood from it within getMaxTravelDist that marks every reached cell (our buffer, filter `marks`),
+    thumper point (from the centroid toward the landing, weight 0.4, walk 142, stop 190, only marked cells: `cells`),
+    then findPositions(thumper point, WormRiding_Embark_Radius, n armies, 1.5 x the first army's radius, margin 0,
+    maxCost 100, flags 1 | 16 | 4096). Any error or missing grid: no verdict (the ride stays planned)."""
+    u = _uid('rsl')
+    refuse = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=refuse, value=False)
+    g = fb.try_()
+    pg = b.field(fac, 'pathGrid')
+    fb.op('JNull', reg=pg, offset=u + 'e')
+    pp = b.call('logic.ai.AIOrder.getPosPoint', o)
+    fb.op('JNull', reg=pp, offset=u + 'e')
+    wr = b.call('ent.Faction.get_wormRiding', fac)
+    fb.op('JNull', reg=wr, offset=u + 'e')
+    vc = b.field(ao, 'validWormCells')  # only its length: the buffer to mark is ours
+    fb.op('JNull', reg=vc, offset=u + 'e')
+    fb.op('JSLte', a=n, b=b.const('i32', 0), offset=u + 'e')
+    fn = cx.fn('world.PathGrid.findNearest')
+    pt_t = cx.code.types[fn.type.value].definition.ret.value
+    f64 = cx.t('f64')
+    # the order's position and the armies' centroid as fresh points (the engine copies them too)
+    pos, start = fb.reg(pt_t), fb.reg(pt_t)
+    fb.op('New', dst=pos)
+    fb.op('SetField', obj=pos, field=cx.field(pt_t, 'x'), src=b.field(pp, 'x'))
+    fb.op('SetField', obj=pos, field=cx.field(pt_t, 'y'), src=b.field(pp, 'y'))
+    fb.op('New', dst=start)
+    fb.op('SetField', obj=start, field=cx.field(pt_t, 'x'), src=ux)
+    fb.op('SetField', obj=start, field=cx.field(pt_t, 'y'), src=uy)
+    q1 = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=q1)
+    b.put(q1, 'from', pos)
+    b.put(q1, 'to', start)
+    b.put(q1, 'toWeight', b.const('f64', 0.2))
+    b.put(q1, 'walkCollision', b.const('i32', 128))
+    b.put(q1, 'stopCollision', b.const('i32', 158 | 32))
+    b.put(q1, 'gameFlags', b.const('i32', 16))
+    land = b.call('world.PathGrid.findNearest', pg, fb.dyn(q1))
+    fb.op('JNull', reg=land, offset=u + 'x')  # no landing point: the plan fails
+    # the flood: every cell reached within the worm range is marked, none accepted
+    buf = b.call('haxe.io.$Bytes.alloc', b.field(vc, 'length'))
+    clo_t = _fun_type(cx.code, [cx.t('i32'), f64, f64], cx.t('bool'))
+    clo = fb.reg(clo_t)
+    fb.op('InstanceClosure', dst=clo, fun=marks, obj=buf)
+    q2 = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=q2)
+    b.put(q2, 'from', land)
+    b.put(q2, 'walkCollision', b.const('i32', 222 | 32))
+    b.put(q2, 'maxCost', b.call('logic.faction.WormRiding.getMaxTravelDist', wr))
+    b.put(q2, 'filter', clo)
+    b.call('world.PathGrid.findNearest', pg, fb.dyn(q2))
+    # the thumper point: the marked cell nearest the armies
+    clo2 = fb.reg(clo_t)
+    fb.op('InstanceClosure', dst=clo2, fun=cells, obj=buf)
+    q3 = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=q3)
+    b.put(q3, 'from', start)
+    b.put(q3, 'to', land)
+    b.put(q3, 'toWeight', b.const('f64', 0.4))
+    b.put(q3, 'walkCollision', b.const('i32', 158 ^ 16))
+    b.put(q3, 'stopCollision', b.const('i32', 158 | 32))
+    b.put(q3, 'filter', clo2)
+    thumper = b.call('world.PathGrid.findNearest', pg, fb.dyn(q3))
+    fb.op('JNull', reg=thumper, offset=u + 'x')
+    # the slots: n cells of our own sand within the embark radius of it
+    a0 = b.cast(b.call('hl.types.ArrayObj.getDyn', units, b.const('i32', 0)), 'ent.Unit')
+    fb.op('JNull', reg=a0, offset=u + 'e')
+    a0e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=a0e, src=a0)
+    space = fb.reg(f64)
+    fb.op('Mul', dst=space, a=b.call('ent.Entity.get_radius', a0e), b=b.const('f64', RIDE_SLOT_SPACE))
+    slots = b.call('world.PathGrid.findPositions', pg, thumper, fb.dyn(b.const('f64', RIDE_EMBARK_R)), n, space,
+                   b.const('f64', 0), b.const('f64', RIDE_SLOT_COST), b.const('i32', 1 | 16 | 4096))
+    fb.op('JNotNull', reg=slots, offset=u + 'e')
+    fb.label(u + 'x')
+    fb.op('Bool', dst=refuse, value=True)
+    fb.label(u + 'e')
+    fb.end_try(g)
+    fb.op('JTrue', cond=refuse, offset=no)
+
+
+def _build_decide(cx, helpers, marks, cells):
     """aimod_wplan(aiOrders, o, van) -> Bool: worm plan for o (see module doc); van = vanilla's choice."""
     fb = FB(cx, [cx.t('logic.ai.AIOrders'), cx.t('logic.ai.AIOrder'), cx.t('bool')], cx.t('bool'))
     b = B(fb)
@@ -227,6 +339,10 @@ def _build_decide(cx, helpers):
     # the same verdict the supply filters read). Group targets (contests, chases) have no structure: no verdict.
     fb.op('Mov', dst=why, src=fb.string('reach'))
     _ride_reach(fb, b, cx, fac, _otgt(fb, b, cx, 1), 'walk')
+    # the engine's thumper slots for these armies (n cells of our sand around the thumper point): a ride the plan would
+    # refuse InvalidThumperSlots walks from the start (the order's own gates priced the walk, not a refused ride)
+    fb.op('Mov', dst=why, src=fb.string('slots'))
+    _ride_slots(fb, b, cx, marks, cells, 0, 1, fac, cx_, cy_, n, units, 'walk')
     fb.op('Mov', dst=why, src=fb.string('stock'))
     # the last free thumper only for reach or time (thumpers don't come back before 5k hegemony: 3 short early
     # Annex rides spent the whole stock by 6 min): a far trip (>= RIDE_FAR), a contest or a Defense; a shorter
@@ -260,7 +376,9 @@ def build_wplan(cx, helpers, new_ids):
     add = cx.fn('logic.ai.AIOrders.addOrder')
     worm = cx.fn('logic.ai.AIOrders.fillWormAttackSteps')
     walk = cx.fn('logic.ai.AIOrders.fillAttackSteps')
-    decide = _build_decide(cx, helpers)
+    marks, cells = _build_wmark(cx), _build_wcell(cx)
+    new_ids.update((marks, cells))
+    decide = _build_decide(cx, helpers, marks, cells)
     new_ids.add(decide)
     # the worm plan's completion: any failure (no thumper / rally point or slots: vanilla falls back to walking only on
     # InvalidThumperSlots, else the order is cancelled in Waiting: Fremen's Annex of Alno died 7 times, Defenses were
