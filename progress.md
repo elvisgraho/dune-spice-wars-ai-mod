@@ -60,8 +60,11 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   only a new agent) while Fremen held Landsraad 2 g738-1168. `designate.kit_preparer` now ranks a fresh kit post
   (`bckb`), then a fresh Landsraad-2 post (`bcl2`), then state order; `kit_gate` waits `BC_KS_KIT_WAIT` only while a
   member holds / started the kit or posts Landsraad 2, else `BC_KS_NOPREP` 120 s (guess). Check: `kitwait` `l2`,
-  muster-to-go ~150 s without a kit or Fremen buys it. Left: no known way to move a placed agent
-  (`rerollAgentAssignments` unconfirmed); `bcl2` posts only in a level-2 campaign pass.
+  muster-to-go ~150 s without a kit or Fremen buys it. A placed agent moves only in vanilla's all-agent reroll
+  (every 20 days = 600 s on Medium, free); 151125 Harkonnen waited the plan-level gate plus the next reroll. Built
+  (949e117, unrun): `agent-kick` zeroes `rerollAgentsTime` for the preparer at level >= 2 with no Landsraad agent, a
+  free slot and no unassigned agent. Check: `agkick`, then `opag ILandsraad+bk` / `bkland`, Landsraad 2 soon after.
+  `bcl2` stays level-2 only: only a level-2 member prepares.
 - Foothold launch (151125): Smugglers `footcap` Za-iel g850, order g1222, taken g1395; Harkonnen `footcap` Zay-dak
   x10 g850-1140, never `footgo`: the muster's refill gate projected the walk to the base (`skip refill` 308 / 216), so
   no army was claimed. Built (9f021e7, unrun): it projects to the capture village or the backed partner foothold.
