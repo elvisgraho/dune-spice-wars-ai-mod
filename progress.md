@@ -204,6 +204,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
+  (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
+  at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
+  1.2 x Da bar while 1.3-1.6M sat `gfar`; Harkonnen `footx why 4`, Authority spent on Hal-Al'fir / Gdak; Smugglers
+  `why 5`, a 14-army Pillage of Run-riyah g3870); nobody sieged an Atreides village after g3510. Agents on: the leader
+  flip, the idle campaign and foothold departure, armies and Authority in the race.
+
 - Elimination adaptation (8d1d326; user: "we need to see how factions addapt to new reality of 3 players left
   standing"). `State.losePlayer`: the dead faction stays in `State.factions`, `get_mainBase` null, its statuses and
   Influence kept, its AI no longer ticks (REVERSING "Elimination"). `bkill` drops its finish / route readings and empties
