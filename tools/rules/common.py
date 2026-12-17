@@ -1462,7 +1462,8 @@ def _slot_test(fb, b, cx, ux, uy, tgt, noslot, count=1, orders=0):
     it read null as "fail open" and so never refused: Fremen's CrashedHarvester trip was cancelled in Waiting 24 times.
     `orders` = the register of the AIOrders (an AIModule) the search runs on, default reg 0: findPositions reads
     this.get_aiOwner().pathGrid, so a function whose reg 0 is not an AIModule (the heal key's army) must pass the
-    faction's `aiController.aiOrders` (trap rows `Null access .pathGrid` / `Access violation`, 2026-12-17)."""
+    faction's `aiController.aiOrders` (trap rows `Null access .pathGrid` / `Access violation`, 2026-12-17). Callers
+    outside an AIModule / AIOrders method: heal key (destinations.py), strand._nearest_home (rotate's Warzone reg 0)."""
     slk, sle = _uid('slk'), _uid('sle')
     fp = cx.fn('logic.ai.AIOrders.findPositions')
     fpa = [a.value for a in cx.code.types[fp.type.value].definition.args]  # this, around, radius, count, flags, margin
