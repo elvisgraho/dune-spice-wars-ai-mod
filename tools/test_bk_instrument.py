@@ -36,7 +36,7 @@ class InstrumentRowsRun(unittest.TestCase):
         fac, ld = Obj(kind='Fremen'), Obj(kind='Atreides')
         armies = [Obj(posx=10, posy=0, owner=fac), Obj(posx=300, posy=0, owner=ld)]
         p = self.p.setup('_emit_member', fac=fac, ld=ld, be=Obj(life=500.0, posx=0, posy=0), dd=1000.0, dg=400.0,
-                         mm_=1500.0, mn=600.0, pp=1600.0, pm=1600.0, ph=ph, t=100.0, zero=0.0,
+                         mm_=1500.0, mn=600.0, pp=1600.0, pm=1600.0, ph=ph, t=100.0, zero=0.0, kpot=1.65, kkill=1.5,
                          st=Obj(armies=armies, time=100.0))
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.assertIn(p.run('act', {'bki_end'}), {'bki_end'})

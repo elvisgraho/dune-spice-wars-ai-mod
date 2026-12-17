@@ -62,7 +62,7 @@ def main(path, g0):
             if da:
                 ratio[f].append(pm / da)
                 if num(row, 'P'):
-                    need[f].append(pbar * da / num(row, 'P'))
+                    need[f].append((num(row, 'kp') or pbar) * da / num(row, 'P'))  # `kp`: the entry bar in force (the late-race pair), else the normal one
         elif 'act : pmx' in row and num(row, 'p'):
             p = num(row, 'p')
             pmx[f].append([num(row, k) / p for k in ('busy', 'gate', 'life', 'nostg', 'pm')])
