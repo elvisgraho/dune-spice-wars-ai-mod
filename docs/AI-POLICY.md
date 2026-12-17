@@ -280,6 +280,9 @@ launcher reads it. For the village under pressure, trace these distinct checks.
 2. **Launch.** Annex and raid use different paths. The director's pillage mode can produce a
    Liberate. Inspect the actual action. Vanilla's enemy-village gate in `siege.py` uses an
    ETA-based forecast over walk and siege before final selection. The `sfc` log is throttled.
+   `siege-join` sizes the order over the same window (`siege_window`: walk + action per kind, map
+   `sfw`) for an owned village, so the joined force meets the side the gate judged; other targets keep
+   `JOIN_FC_T`. A force that cannot reach `JOIN_TO` x their side still launches as picked (no new gate).
    Raid checks its selected group. Neither a press nor a passing gate proves an order was created.
 3. **Keep.** `_press_force` includes Military orders on the target plus eligible spares. This
    addresses the old zero-power drop after assignment. It still uses the full-array forecast.

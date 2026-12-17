@@ -327,8 +327,11 @@ Where death or survival cannot be established, report unknowns.
   vanilla-only `033510`), `drain` 8, owner's Peace 8, ops 2; no order of ours replaced a Liberating army's order, and
   each class but Cease Fire judges a battle already lost (force at the drop 30-60% of `sact` M; owners' reachable
   armies `fta` 100-650k on top of militia). Liberate is simply what the AIs pick against enemy villages (enemy-village
-  success: Annex 8/32, Pillage 15/42). Open: size the siege launch against the owner's reachable armies (`fta`), not
-  the militia alone (live tuning). Vanilla's cost
+  success: Annex 8/32, Pillage 15/42). Cause: gate 1d already counts the owner's armies over walk + action (280 s),
+  but siege-join sized the order over `JOIN_FC_T` 90 s (~66% of that side), so the force at contact was a median 58%
+  of the gate's `ours` and below its `theirs` in 24 of 34 failed Liberates. Batch 16 (unchecked): `siege_window`
+  (siege.py) is shared by gate 1d and the join for owned villages (map `sfw`, `join` field `win`). Live: owned-village
+  `join` `win` 280 (Pillage 160), `sact` M >= the gate's `theirs` in most launches, Liberate success above 28/198. Vanilla's cost
   (`AIOrders.estimateSupplyCost`, a coroutine) is zone- and wind-based, so `VSUP_PATH` 1.3 stays an estimate.
 - [ ] Construction (econ.py): a building refused with VillageUpgradesLimitReached (157) twice at the same village
   capacity state is scored NaN there (`esteer` why `full`) until buildings or slots change. The ban is per (village,

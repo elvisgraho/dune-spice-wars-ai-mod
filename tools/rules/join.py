@@ -5,7 +5,9 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 
 
-JOIN_FC_T = 90  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture)
+JOIN_FC_T = 90  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture) for every target the
+                # launch gate 1d doesn't judge (neutral village, sietch, renegade base, main base) and the task board's
+                # forecast; an owned village is sized over the gate's own window (rules/siege.py siege_window, map `sfw`)
 
 
 def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, new_ids, neutral, sqr):
@@ -27,7 +29,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
        JOIN_R of the target with supok(a, land(target), SUP_ENTER) and a walk there within vanilla's siege supply check
        (SUP_U x distance <= SD_VAN_K x supply) are appended one by one until our power there
        (+ our turret cover x OWN_COVER_ATK; a sietch / renegade base: armies only, terrain 1) reaches JOIN_TO x (the battle forecast's
-       their side at the target within JOIN_FC_T + neutral raiders at it) / terrain
+       their side at the target within JOIN_FC_T, or an owned village's gate window (siege_window) + neutral raiders at it) / terrain
        (a sietch / renegade base: and the army floor of 3.):
        a short militia fight, while the rest stays free for parallel captures (joining everyone sent 8 armies to a
        33k militia at match start and made captures sequential).
@@ -238,8 +240,18 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     # their side: the battle forecast's (rules/forecast.py) at the target within
     # JOIN_FC_T (walk, militia fight, capture): armies that can be there (the owner's as we know them), turrets,
     # militia; the power we want there: JOIN_TO x that / terrain
+    # an owned village (targetFaction set) the launch gate judged: the gate's own window (rules/siege.py siege_window: walk +
+    # action per kind, recorded in map `sfw`), so the sizing sees the side the gate saw; any other target: JOIN_FC_T
     fcq, fco_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('CallN', dst=fcq, fun=helpers['forecast'], args=[fac, s, b.const('f64', JOIN_FC_T), t_true, res])
+    win = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=win, src=b.const('f64', JOIN_FC_T))
+    tfw, _ = _vfield(fb, b, 1, 'targetFaction')
+    fb.op('JNull', reg=tfw, offset='win_done')
+    wv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfw'), fb.dyn(s))
+    fb.op('JNull', reg=wv, offset='win_done')
+    fb.op('SafeCast', dst=win, src=wv)
+    fb.label('win_done')
+    fb.op('CallN', dst=fcq, fun=helpers['forecast'], args=[fac, s, win, t_true, res])
     _fc_sides(fb, b, cx, fac, fco_, h, 'done')
     # neutral raiders at it working for themselves (renegades taking it over, another faction's raiders): they
     # fight whoever contests the village (threat counts only raiders aimed at us)
@@ -339,7 +351,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.label('jlog')
     fb.op('JSLte', a=added, b=b.const('i32', 0), offset='done')
     _log_ev(fb, b, cx, helpers, 'join', [('f', fb.get(fac, 'kind')), ('tgt', s), ('sel', n0), ('add', added),
-                                         ('req%', req), ('H', h), ('M', m), ('tf%', tf)])
+                                         ('req%', req), ('H', h), ('M', m), ('tf%', tf), ('win', win)])
     fb.label('done')
     fb.end_try(guard2)
     # 3. army floor: a sietch / renegade base always spawns its whole garrison (SIETCH_ARMIES 8 / RENEGADE_ARMIES 10

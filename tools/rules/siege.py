@@ -15,6 +15,20 @@ SIEGE_ATR_LIB = 1.1
 SIEGE_WALK_S = 100        # s: the walk to the village: match 152618's enemy Annex / Liberate took 261-351 s from order to success, 81-171 s
                           # over the 180 s action (aimod_forecast's armies arrive within the window, so the window is walk + action)
 SIEGE_FC_ENTER = 1.2      # launch bar on the forecast ratio (RAID_FC_ENTER: bolder than ENTER; ours is every army that can be there)
+
+
+def siege_window(kind, atreides=False):
+    """The action window (s) a siege of an owned village is judged over: the walk + the action (Pillage SIEGE_PILLAGE_S;
+    an Atreides Liberate SIEGE_ATR_LIB x longer; every other kind SIEGE_ANNEX_S). The one reader of the three: launch gate 1d
+    (judges the forecast over it, records it per target in map `sfw`) and siege-join (rules/join.py: sizes the force over the
+    same window, so the order is sized against the side the gate saw)."""
+    if kind == 'Pillage':
+        return SIEGE_WALK_S + SIEGE_PILLAGE_S
+    if kind == 'Liberate' and atreides:
+        return SIEGE_WALK_S + SIEGE_ANNEX_S * SIEGE_ATR_LIB
+    return SIEGE_WALK_S + SIEGE_ANNEX_S
+
+
 OWNER_F = (1, 0.5, 0.25, 0.1, 0, 0)   # an owner's army by zones away (data AI_PowerScore_EnemyAdditionalArmy_Factor
 # 1 / .75 / .5 / .25 / .1 / 0: user, an army zones away gets seen coming and the capture retreats if it returns; Fremen
 # never started on Zayur with Harkonnen's stack 360 away, match 2026-10-04 21:4x); main bases keep vanilla's table
@@ -558,17 +572,19 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', 2), offset='fc_skip')
     fb.op('Mov', dst=s_e, src=2)
     fct = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=fct, src=b.const('f64', SIEGE_WALK_S + SIEGE_ANNEX_S))
+    fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Pillage'))), b=zi, offset='fc_nopil')
-    fb.op('Mov', dst=fct, src=b.const('f64', SIEGE_WALK_S + SIEGE_PILLAGE_S))
+    fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Pillage')))
     fb.op('JAlways', offset='fc_t')
     fb.label('fc_nopil')
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Liberate'))), b=zi, offset='fc_t')
     fck = b.cast(fb.get(fcow, 'kind'), 'String')
     fb.op('JNull', reg=fck, offset='fc_t')
     fb.op('JNotEq', a=b.call('String.__compare', fck, fb.dyn(fb.string('Atreides'))), b=zi, offset='fc_t')
-    fb.op('Mov', dst=fct, src=_ratio(fb, b, SIEGE_WALK_S + SIEGE_ANNEX_S * SIEGE_ATR_LIB))
+    fb.op('Mov', dst=fct, src=_ratio(fb, b, siege_window('Liberate', True)))
     fb.label('fc_t')
+    # the window per target: siege-join (rules/join.py) sizes the order's force over the same one
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfw'), fb.dyn(s_e), fb.dyn(fct))
     fcn, fcr = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('f64'))
     fb.op('Null', dst=fcn)
     fct_true = fb.reg(cx.t('bool'))

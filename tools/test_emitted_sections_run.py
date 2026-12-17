@@ -198,6 +198,18 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p2, 'nojoint', {'end'})
         self.assertEqual(p.maps[p.map_ids['sfo']][place], 1)  # the first record within FC_KEEP stays
 
+    def test_siege_window_per_kind_is_shared_by_gate_and_join(self):
+        from rules.siege import siege_window, SIEGE_WALK_S, SIEGE_ANNEX_S, SIEGE_PILLAGE_S
+        from rules.join import JOIN_FC_T
+        self.assertEqual(siege_window('Annex'), SIEGE_WALK_S + SIEGE_ANNEX_S)
+        self.assertEqual(siege_window('Liberate'), SIEGE_WALK_S + SIEGE_ANNEX_S)
+        self.assertEqual(siege_window('Pillage'), SIEGE_WALK_S + SIEGE_PILLAGE_S)
+        self.assertGreater(siege_window('Liberate', True), siege_window('Liberate'))
+        self.assertGreater(siege_window('Annex'), JOIN_FC_T)
+        src = Path(__file__).parent / 'rules'
+        for name in ('siege.py', 'join.py'):  # the gate writes the window per target, the join reads it
+            self.assertIn("'sfw'", (src / name).read_text(encoding='utf-8'))
+
     def test_vanilla_supply_check_runs(self):
         mech = next(i for i, n in self.p.names.items() if n.endswith('Unit.isMechanical'))
         self.p.handlers[mech] = lambda a: False
