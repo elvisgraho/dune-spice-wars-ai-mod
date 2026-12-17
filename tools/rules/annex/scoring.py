@@ -376,6 +376,13 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JAlways', offset='lv_c')  # one boost per candidate
     fb.label('lv_cd')
     fb.op('Mov', dst=lvon, src=b.const('i32', 1))
+    # stamp (map `lvst`, faction -> game time) while a stone stands: the Underworld HQ cap keeps its Annex reserve fresh for UHQ_LV_T
+    # and lets no income HQ pass it (rules/uhq.py; killplan 190306: 3 installs took 44-86 Authority 0-40 short of a stone's cost)
+    fb.op('JSLte', a=lvn, b=b.const('i32', 0), offset='lv_sn')
+    lvt = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=lvt, src=b.field(_state(fb, b, cx), 'time'))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'lvst'), fb.dyn(1), fb.dyn(lvt))
+    fb.label('lv_sn')
     _throttle(fb, b, cx, 'bklv', 1, 60, 'lv_d')
     _log_ev(fb, b, cx, helpers, 'bklv', [('f', fb.get(1, 'kind')), ('lead', fb.get(bkt, 'kind')), ('n', fb.dyn(lvn)), ('r', lvr),
                                          ('w', lvw), ('nc', fb.dyn(lvnc)), ('dm', lvm), ('hw', lvhm)])
