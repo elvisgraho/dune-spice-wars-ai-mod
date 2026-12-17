@@ -59,7 +59,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_muster_foothold_pack_launch_runs(self):
         p = self.p.setup('_emit_muster', my=[Obj(posx=500, posy=0, power=300000, free=True)], mlen=1,
                          ffv=Obj(posx=500, posy=0), gpx=320, gpy=0, zero=0, ffneed=225000, ffgo=True, orders=[],
-                         t=100, bcmc={}, ffgm={}, fac=Obj(kind='Fremen'))
+                         t=100, bcmc={}, ffgm={}, fac=Obj(kind='Fremen'), be=None)
         self.reaches(p, 'ffg_k', {'ffg_d'}, before_op='New')
 
     def test_muster_foothold_scan_runs(self):
