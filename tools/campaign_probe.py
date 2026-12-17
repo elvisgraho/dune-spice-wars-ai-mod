@@ -249,6 +249,8 @@ class Probe:
             return (args[0] > args[1]) - (args[0] < args[1])
         if name.endswith('get_lifeRatio'):
             return args[0].get('life', 1)
+        if name.endswith('get_isActiveMainBase'):  # a fixture structure is a main base only when it says so
+            return args[0].get('mainBase', False)
         if name.endswith('get_maxSupply'):
             return args[0].get('maxSupply', 100)
         if name.endswith('get_supply'):

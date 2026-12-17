@@ -65,7 +65,8 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_muster_foothold_scan_runs(self):
         active, nearer = Obj(), Obj()
-        p = self.p.setup('_emit_muster', ffc=active, oce=active, ocap=True, ffq=200, ffbd=10, ffv=nearer, ffst=False)
+        p = self.p.setup('_emit_muster', ffc=active, oce=active, ocap=True, ffq=200, ffbd=10, ffv=nearer, ffst=False,
+                         fac=Obj(), be=Obj(posx=900, posy=0), ffms=235.0, ffrc=False)
         self.reaches(p, 'ffl_pick', {'ffl', 'ffl_d'})
 
     def test_muster_power_test_runs_per_candidate(self):
@@ -77,7 +78,8 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(threat=threat):
                 army = Obj(posx=450, posy=0, power=power, free=True)
                 p = self.p.setup('_emit_muster', ffc=Obj(posx=500, posy=0), my=[army], mlen=1, orders=[], att=False,
-                                 fac=Obj(kind='Fremen'), zero=0.0, t=100.0, ffnp=0.0, ffpb=0.0, ffpn=float(1 << 30))
+                                 fac=Obj(kind='Fremen'), zero=0.0, t=100.0, ffnp=0.0, ffpb=0.0, ffpn=float(1 << 30),
+                                 ffof=None)
                 p.handlers[p.frame['helpers']['threat']] = lambda fac, e, r, th=threat: th
                 stop = p.run('ffl_cl', {'ffl_pw', 'ffl'})
                 self.assertEqual(stop, 'ffl_pw' if holds else 'ffl')
