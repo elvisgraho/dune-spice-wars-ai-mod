@@ -191,7 +191,8 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   second rival hands it a Governor clock; CHOAM bid ceilings are guesses (bid affordable only on an early stake).
 - Step 3 / pairs: `diplocase` (Influence cap 1200, Fremen 0) for `both sent`. Coded unchecked: `pbk`, plan hold
   (`pdec act wait why plan`), `dtru` src defense|defworm|action, `dstat` before every `dwar r 1`; `pdec why order` seen
-  once (103134); `pdec` why `armies` (r 74); `reserve` can starve a dmz war. Open: `bcamp` rows have no target faction.
+  once (103134); `pdec` why `armies` (r 74); `reserve` can starve a dmz war. Built (9d9c61b, unrun): every `bcamp` row carries `tf`, the
+  owner kind of the pass's base (`bks.tgt_kind`, `-` when none); check it equals the `vplan` `lead` of its `f`.
 - Trade funding / reserve readers (TESTBED checks; `dlead` 3 rows, refused 3). Open: accelerate responses, Plascrete,
   deficit exception beyond Spice, Influence below the council reserve. Invalid agreement sends were vanilla `doTrade`
   (no `hasUnlocked` check), retired for mod factions (151125: 0 `doTrade`, 0 agreement attempts, 0 Invalid).
