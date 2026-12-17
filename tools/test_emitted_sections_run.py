@@ -2067,6 +2067,51 @@ class EmittedSectionsRun(unittest.TestCase):
         self._rsteer(0, p=p, fac=fac)
         self.assertNotIn(fac, p.maps[p.map_ids['rrt_route']])   # response and route gone: withdrawn
 
+    # start / completion observers (rules/research.py `rdev`, rules/econ.py `bstart`): the wrapper reaches its end, calls the
+    # original once with its own arguments and logs one row (none when the engine refused); no assertion on a decision
+    def _obs_fixture(self, section, by_name, orig_result):
+        p = self.p
+        frame = p.frames[section]
+        p.setup(section)
+        p.logs = []
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.handlers[frame['helpers']['str']] = lambda x: None if x is None else str(x)
+        called = []
+        p.handlers[frame['tid']] = lambda *a: called.append(a) or orig_result
+        return p, called
+
+    def test_research_start_and_done_rows(self):
+        fac = Obj(kind='Harkonnen')
+        dvl = Obj(owner=fac, researchQueue=Obj(array=[1, 2]))
+        names = {'logic.faction.Developments.getDevelopmentCostById': lambda d, k: 80.0,
+                 'logic.faction.Developments.getDevelopmentDuration': lambda d, k: 12.5,
+                 'logic.faction.Developments.get_totalResearchedSteps': lambda d: 14.0}
+        p, called = self._obs_fixture('build_research_start', names, None)
+        p.maps[p.map_ids['rrpk']], p.maps[p.map_ids['rrsv']] = {fac: 'SupportStructures'}, {fac: 1.0}
+        p.regs.update({0: dvl, 1: 'GroundCommand'})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(called, [(dvl, 'GroundCommand')])
+        self.assertEqual([(r['e'], r['act'], r['f'], r['dev']) for r in p.logs],
+                         [('rdev', 'start', 'Harkonnen', 'GroundCommand')])
+        for ok, rows in ((Obj(), 1), (None, 0)):   # addDevelopment returned null: nothing was acquired, no row
+            p, called = self._obs_fixture('build_research_done', names, ok)
+            dev = Obj(kind='GroundCommand')
+            p.regs.update({0: dvl, 1: dev, 2: None})
+            self.reaches(p, 0, {'ret'})
+            self.assertEqual(len(called), 1)
+            self.assertEqual([(r['e'], r['act'], r['dev']) for r in p.logs], [('rdev', 'done', 'GroundCommand')][:rows])
+
+    def test_building_start_row(self):
+        fac, st = Obj(kind='Fremen'), Obj(kind='Village')
+        names = {'logic.Upgrades.get_structure': lambda u: st, 'logic.Upgrades.get_factionOwner': lambda u: fac}
+        p, called = self._obs_fixture('build_build_start', names, Obj())
+        up = Obj()
+        p.regs.update({0: up, 1: 7, 2: 'Refinery', 3: 0, 4: None, 5: None})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 1)
+        self.assertEqual([(r['e'], r['f'], r['k']) for r in p.logs], [('bstart', 'Fremen', 'Refinery')])
+
     # autonomous Annex focus (rules/annex/focus.py `build_annex_focus`): record plumbing only, no pick is judged
     def _afocus(self, p=None, fac=None, race=True, cands=None, scores=None, now=100.0, verdict=None, launch=None, tax=None):
         """tax: the faction's next payable tax game time (map `vhtx`). launch: (candidate index, launch time) in map `alaunch`. verdict: {slot 1-3: (status, village uid, landing time)}, the victory pass's maps `vhsK` / `vhuK` / `vhcK`."""

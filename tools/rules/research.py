@@ -40,12 +40,18 @@ the faction's kill days (rules/victory.py `VK_RAW`) / gain (gain 1 + the attribu
 Log `rsteer` once per pick change per faction (f, why, pick, req, n, eta%, dl%): why none / tree / have / nospeed / late /
 pick, pick the development id raised ('-' none), req the served owners' bit mask (OWNERS order, bit 1 first), n the
 unresearched chain items left of the pick, eta% its chain time T in days x100, dl% the days left to the deadline x100
-(0: none). Fails safe: vanilla's score map is returned unchanged from a trap."""
+(0: none). Fails safe: vanilla's score map is returned unchanged from a trap.
+
+The route owner asks for the faction's own cheaper-Annex source (`_route_key`, order ROUTE_ORDER: Local Dialect Studies,
+Outpost Logistics, Atreides' Embrace Culture), the first not yet had; a faction with none (Smugglers) reads why `tree`.
+`rdev` (observer, every faction): the engine's own research start / completion (`build_research_start` / `_done`), with the
+last pick (maps `rrpk` / `rrsv`, written at every pick call, not only on a change); see docs/TESTBED.md."""
 from collections import namedtuple
 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, plan_level_below
 from rules.common import _age, _bk_target, _global_map, _log_ev, _map_val, _ratio, _state, _uid
+from rules.dipobs import _call_orig, _shell
 from rules.doctrine import _is_fac
 from rules.game_data import game_rows
 from rules.victory import VK_RAW
@@ -54,9 +60,13 @@ from rules.vgate import gate_site
 BONUS = 'Unit_DamageVsMainBases_ARatio'
 Key = namedtuple('Key', 'kind ref')
 ANNEX_COST = 'Outpost_NumberCost_MRatio'   # Outpost Logistics: the owned-village term of every Annex cost x0.7
-KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST))   # every key a request may carry (index = the stored key id)
+ANNEX_ALL = 'Faction_Outpost_Cost_MRatio'   # Local Dialect Studies (T0, not replaced for Atreides): every Annex cost x0.85
+ANNEX_PEACE = 'Outpost_PeacefulAnnex_TRes_Cost_MRatio'   # Atreides' Embrace Culture (replaces Outpost Logistics): PeacefullyAnnex x0.8
+KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE))   # every key a request may carry (index = the stored key id)
+ROUTE_ORDER = (2, 1, 3)   # the route owner's keys in the order it asks for them (cheapest tier first); see `_route_key`
 OWNERS = ('campaign', 'route')   # every owner (bit 1 << index in the `req` mask)
 CAMPAIGN, ROUTE = OWNERS
+RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
 WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')   # the code of a pick state: the highest reached wins
 
 
@@ -190,9 +200,30 @@ def route_objective(fb, b, cx, fac, no):
           offset=no)
 
 
-def _route_request(fb, b, cx, fac, now):
-    """The route owner: while the faction races its own Hegemony route, cheaper Annex (Outpost Logistics) is due after
-    RR_ROUTE_FRAC of its real finish ETA; else withdraw. A faction whose tree has no such source reads why `tree`."""
+def _route_key(fb, b, cx, fac, name, res, pri, dl, now, done):
+    """The route owner's post for faction `name` (inside its `_is_fac` branch): the first key of ROUTE_ORDER that the
+    faction's tree has a source for and does not have yet (a source researched = absent from the score map `res`); the
+    last such key even when had (the pick then reads why `have`); a faction with no source at all posts the first key
+    and reads why `tree` (Smugglers: Local Dialect Studies and Outpost Logistics are both replaced without an Annex
+    cost effect). Jumps to `done`."""
+    ks = [k for k in ROUTE_ORDER if candidates(name, KEYS[k])]
+    if not ks:
+        post_research_request(fb, b, cx, fac, ROUTE, KEYS[ROUTE_ORDER[0]], pri, dl, now)
+        fb.op('JAlways', offset=done)
+        return
+    for i, k in enumerate(ks):
+        nxt = _uid('rrn')
+        if i < len(ks) - 1:
+            for t, _ in candidates(name, KEYS[k]):
+                fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t)), offset=nxt)
+        post_research_request(fb, b, cx, fac, ROUTE, KEYS[k], pri, dl, now)
+        fb.op('JAlways', offset=done)
+        fb.label(nxt)
+
+
+def _route_request(fb, b, cx, fac, now, res):
+    """The route owner: while the faction races its own Hegemony route, cheaper Annex is due after RR_ROUTE_FRAC of its
+    real finish ETA; else withdraw. The key is the faction's own source (`_route_key`)."""
     wd, done = _uid('rrw'), _uid('rrd')
     route_objective(fb, b, cx, fac, wd)
     days = _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), fac, wd)
@@ -200,8 +231,13 @@ def _route_request(fb, b, cx, fac, now):
     fb.op('Mul', dst=dl, a=days, b=_ratio(fb, b, RR_ROUTE_FRAC))
     fb.op('Mul', dst=dl, a=dl, b=b.const('f64', DAY))
     fb.op('Add', dst=dl, a=dl, b=now)
-    post_research_request(fb, b, cx, fac, ROUTE, KEYS[1], b.const('f64', RR_P_ROUTE), dl, now)
-    fb.op('JAlways', offset=done)
+    pri = b.const('f64', RR_P_ROUTE)
+    for name in factions():
+        nf = _uid('rrf')
+        _is_fac(fb, b, cx, fac, name, nf)
+        _route_key(fb, b, cx, fac, name, res, pri, dl, now, done)
+        fb.label(nf)
+    fb.op('JAlways', offset=done)   # no development rows for this faction kind: no request
     fb.label(wd)
     withdraw_research_request(fb, b, cx, fac, ROUTE)
     fb.label(done)
@@ -382,7 +418,7 @@ def build_research_steer(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='end')
     now = b.field(_state(fb, b, cx), 'time')
     _campaign_request(fb, b, cx, 1, now, gain)
-    _route_request(fb, b, cx, 1, now)
+    _route_request(fb, b, cx, 1, now, res)
     owners = [_load_owner(fb, b, cx, 1, now, o) for o in OWNERS]
     dvl = b.call('ent.Faction.get_developments', 1)
     fb.op('JNull', reg=dvl, offset='end')
@@ -402,6 +438,8 @@ def build_research_steer(cx, helpers, new_ids):
         fb.op('JNotEq', a=r, b=b.const('i32', 1), offset=nx)
         fb.op('Add', dst=mask, a=mask, b=b.const('f64', 1 << o))
         fb.label(nx)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, RR_PICK), fb.dyn(1), fb.dyn(s.pick))   # for the `rdev` rows
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, RR_SERVED), fb.dyn(1), fb.dyn(mask))
     fb.op('ToSFloat', dst=kf, src=s.k)
     fb.op('ToSFloat', dst=wf, src=s.why)
     fb.op('Mul', dst=sig, a=kf, b=b.const('f64', 1000))
@@ -437,4 +475,81 @@ def build_research_steer(cx, helpers, new_ids):
     wf = fb.build()
     gate_site(cx, sites[0], wf, new_ids, 1, ())  # rules/vgate.py: a VANILLA_FACTIONS faction keeps vanilla's map
     new_ids.add(wf)
-    return {'rsteer': 1}
+    return {'rsteer': 1, **build_research_obs(cx, helpers, new_ids)}
+
+
+# ---- `rdev`: the engine's own research start / completion (observer only; nothing reads it back)
+
+DEV_START = 'logic.faction.Developments.doStartResearch'
+DEV_DONE = 'logic.faction.Developments.doAcquireDevelopment'
+
+
+def _rdev_pick(fb, b, cx, fac):
+    """(pk, req) Dyn registers: the faction's last rsteer pick id ('-': none, vanilla's own choice; null: rsteer never
+    ran for it) and the owner mask it served, as `rsteer` stored them at that pick."""
+    return (b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, RR_PICK), fb.dyn(fac)),
+            b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, RR_SERVED), fb.dyn(fac)))
+
+
+def build_research_start(cx, helpers, new_ids):
+    """Wrapper of Developments.doStartResearch(dev): vanilla first, then `rdev` act start (f, dev, q the queue left, pk /
+    req the last rsteer pick and the owners it served, cost the Knowledge it needs now, dur% its days at today's net
+    speed). Every faction, the vanilla ones too (no decision here)."""
+    tid, args, ret_t, fb, b = _shell(cx, DEV_START)
+    res = fb.reg(ret_t)
+    _call_orig(fb, res, tid, len(args))
+    guard = fb.try_()
+    fac = b.field(0, 'owner')
+    pk, req = _rdev_pick(fb, b, cx, fac)
+    cost = b.call('logic.faction.Developments.getDevelopmentCostById', 0, 1)
+    dur = b.call('logic.faction.Developments.getDevelopmentDuration', 0, 1)
+    _log_ev(fb, b, cx, helpers, 'rdev', [('f', fb.get(fac, 'kind')), ('dev', 1), ('act', 'start'),
+                                         ('q', fb.get(0, 'researchQueue', 'array', 'length')), ('pk', pk), ('req', req),
+                                         ('cost', cost), ('dur%', dur)])
+    fb.end_try(guard)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    return tid, w
+
+
+def build_research_done(cx, helpers, new_ids):
+    """Wrapper of Developments.doAcquireDevelopment(dev, ?): vanilla first, then `rdev` act done when the development was
+    really added (f, dev, q the queue left, pk / req as at the start, st% the faction's total researched steps after it,
+    the S of the cost formula). The same wrapper sees every grant path (queue, progress, patents)."""
+    tid, args, ret_t, fb, b = _shell(cx, DEV_DONE)
+    res = fb.reg(ret_t)
+    _call_orig(fb, res, tid, len(args))
+    guard = fb.try_()
+    fb.op('JNull', reg=res, offset='end')   # addDevelopment refused it: nothing was acquired
+    fb.op('JNull', reg=1, offset='end')
+    fac = b.field(0, 'owner')
+    pk, req = _rdev_pick(fb, b, cx, fac)
+    steps = b.call('logic.faction.Developments.get_totalResearchedSteps', 0)
+    _log_ev(fb, b, cx, helpers, 'rdev', [('f', fb.get(fac, 'kind')), ('dev', b.field(1, 'kind')), ('act', 'done'),
+                                         ('q', fb.get(0, 'researchQueue', 'array', 'length')), ('pk', pk), ('req', req),
+                                         ('st%', steps)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    return tid, w
+
+
+def build_research_obs(cx, helpers, new_ids):
+    """Build both `rdev` wrappers and point every direct call site of the two engine functions at them."""
+    from inject import _sites   # local: inject imports the rules
+    out = {}
+    for tid, w in (build_research_start(cx, helpers, new_ids), build_research_done(cx, helpers, new_ids)):
+        n = 0
+        for refs in _sites(cx.code, tid, new_ids).values():
+            for ref in refs:
+                ref.value = w
+                n += 1
+        if not n:
+            raise ValueError(f'rdev: no direct call site of function {tid}')
+        out[f'rdev:{tid}'] = n
+    return out

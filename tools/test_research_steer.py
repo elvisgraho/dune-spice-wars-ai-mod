@@ -2,7 +2,7 @@
 built by bcheck / every boot build and smoke-run in test_emitted_sections_run.py; no AI choice is tested here."""
 import unittest
 
-from rules.research import BONUS, KEYS, Key, candidates, effect_gain, factions, plan
+from rules.research import BONUS, KEYS, ROUTE_ORDER, Key, candidates, effect_gain, factions, plan
 
 
 class ResearchTree(unittest.TestCase):
@@ -24,6 +24,16 @@ class ResearchTree(unittest.TestCase):
         self.assertEqual(candidates('Atreides', KEYS[1]), [])
         self.assertEqual(candidates('Smugglers', KEYS[1]), [])
         self.assertTrue(plan('Fremen'))
+
+    def test_route_sources_follow_each_faction_tree(self):
+        """Data facts only: Atreides keep Local Dialect Studies and have Embrace Culture (peaceful Annex) in place of
+        Outpost Logistics; Smugglers have none of the three (their Local Dialect and Outpost Logistics replacements carry
+        no Annex cost effect); Corrino and Vernius lose Local Dialect Studies only."""
+        self.assertTrue(candidates('Atreides', KEYS[2]))
+        self.assertEqual([t for t, _ in candidates('Atreides', KEYS[3])], ['EmbraceCulture'])
+        self.assertEqual([k for k in ROUTE_ORDER if candidates('Smugglers', KEYS[k])], [])
+        for fac in ('Corrino', 'Vernius'):
+            self.assertEqual([k for k in ROUTE_ORDER if candidates(fac, KEYS[k])], [1], fac)
 
     def test_dev_key_maps_the_slot_to_the_faction_row(self):
         (target, chain), = candidates('Vernius', Key('dev', 'HighCommand'))

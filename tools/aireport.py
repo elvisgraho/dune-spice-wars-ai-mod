@@ -255,7 +255,7 @@ def _salvage(s):
     if not m:
         return None
     e = {'e': m.group(1), 'f': m.group(2)}
-    for key, val in re.findall(r'(?:^|[{,] )(aggr|armies|structs|au|aup|inf|sol|mp|cp|cpf|wat|pc|spi|fc|watn|pcn|soln|fcn|mpn|ts|tsp|g|t) : (-?[\d.]+(?:e[+-]?\d+)?)', s):
+    for key, val in re.findall(r'(?:^|[{,] )(aggr|armies|structs|au|aup|inf|sol|mp|cp|cpf|wat|pc|spi|fc|watn|pcn|soln|fcn|mpn|ts|tsp|kn|g|t) : (-?[\d.]+(?:e[+-]?\d+)?)', s):
         e[key] = float(val)
     return e if 'g' in e else None
 

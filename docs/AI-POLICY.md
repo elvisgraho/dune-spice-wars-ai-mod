@@ -439,10 +439,15 @@ same chain are served with it, the rest stay live. An effect any researched deve
 chain is never touched and with no feasible request vanilla picks alone. The first owner is the base-kill campaign: at
 plan level 2 it requests Siege Incentives due the faction's kill days (`vkdy`) / 1.5 before the leader's real finish (`bkd`), priority
 RR_P_CAMPAIGN. A second owner, `route`, is the faction's own objective: while its victory response is lead or accelerate on the Hegemony route
-(`vobj`, `bkrt`) it requests cheaper Annex (the effect Outpost_NumberCost_MRatio, Outpost Logistics) due after RR_ROUTE_FRAC of its
-real finish ETA, priority RR_P_ROUTE; Atreides and Smugglers replace that development with one without the effect (`tree`).
+(`vobj`, `bkrt`) it requests cheaper Annex due after RR_ROUTE_FRAC of its real finish ETA, priority RR_P_ROUTE, from the faction's OWN
+source in this order (`ROUTE_ORDER`, each only while not yet had): Local Dialect Studies (Faction_Outpost_Cost_MRatio, every
+Annex cost x0.85, T0; replaced without it for Smugglers, Corrino, Vernius), Outpost Logistics (Outpost_NumberCost_MRatio,
+owned-village term x0.7; replaced for Atreides and Smugglers), Atreides' Embrace Culture (PeacefulAnnex cost x0.8). Smugglers have
+no generic Annex discount (Aegis of the Underworld only zeroes the Pillaged penalty): `tree`. Atreides have no main-base
+damage development (Proud Liberator replaces Siege Incentives): the campaign request reads `tree`; that is the data, not a resolver gap.
 No request: vanilla's choice stands. Research costs Knowledge speed only, so a capture waiting for Authority never holds it. `rsteer` logs one
-row per pick change (f, why none/tree/have/nospeed/late/pick, pick, req owners mask, n chain left, eta%, dl%).
+row per pick change (f, why none/tree/have/nospeed/late/pick, pick, req owners mask, n chain left, eta%, dl%). `rdev` (observer, every
+faction) logs the engine's own research start and completion (act start / done): see docs/TESTBED.md "Research request row".
 
 ### Campaign target
 
