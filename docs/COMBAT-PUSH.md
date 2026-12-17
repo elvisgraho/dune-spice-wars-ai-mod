@@ -49,7 +49,7 @@ fix. Recheck on the merged build. A better target selector cannot fix a march th
 
 ### 1. Protect actual marchers and leave the rest available
 
-Built: march membership (`bkstate.march_member` / `march_admit` / `march_release`, `bkcamp/shared.py` `_march_admit` / `_march_sweep` / `_claim_member`, go.py approach, raze.py wave, `armyclaims._claimed` / `_rallying`); see AI-POLICY "March membership" (commit on branch `worktree-agent-af7e7580ea6ddf27a`). Not built: an ETA gate on the own-main-base call (no time-to-fall measure exists), the recruit response to a rebellion (vanilla recruits; nothing to command).
+Built: march membership (`bkstate.march_member` / `march_admit` / `march_release`, `bkcamp/shared.py` `_march_admit` / `_march_sweep` / `_claim_member`, go.py approach, raze.py wave, `armyclaims._claimed` / `_rallying`); see AI-POLICY "March membership" (commit on branch `worktree-agent-af7e7580ea6ddf27a`). Own-base call: marchers that cannot get home before the observed time to fall stay on the attack (`bkstate.home_late`). Not built: the recruit response to a rebellion (vanilla recruits; nothing to command).
 
 ### 2. Make the march and the fight agree
 

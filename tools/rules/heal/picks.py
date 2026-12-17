@@ -461,6 +461,20 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('Mov', dst=rlq, src=b.field(_state(fb, b, cx), 'time'))
         _rallying(fb, b, cx, a, rlq, 'nwh', 'nrl')  # walking to the rally point
         fb.label('nrl')
+        # our own main base's Defense (priority >= 10) keeps first call over a marcher (P_MAINBASE above P_RAZE), except one
+        # that cannot get home before the base falls (bkstate `home_late`: its walk over the base's observed time to fall; no
+        # observed loss: it keeps first call): that marcher stays on the attack
+        fb.op('JSLt', a=prio, b=b.const('i32', 10), offset='nmbh')
+        bks.march_member(fb, b, cx, a, 'mbh_m', 'nmbh')
+        fb.label('mbh_m')
+        mhf = b.field(b.field(0, 'controller'), 'owner')
+        fb.op('JNull', reg=mhf, offset='nmbh')
+        bks.home_late(fb, b, cx, helpers, a, mhf, rlq, 'mbh_l')
+        fb.op('JAlways', offset='nmbh')
+        fb.label('mbh_l')
+        b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+        fb.op('JAlways', offset='l')
+        fb.label('nmbh')
     whr = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=whr, fun=helpers['wormheld'], arg0=a)
     fb.op('JFalse', cond=whr, offset='nwh')

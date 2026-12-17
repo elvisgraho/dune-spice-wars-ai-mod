@@ -122,6 +122,7 @@ def _march_sweep(fb, b, cx, helpers, my, mlen, fac, be, ph, t):
     refused claim ends it at the dispatch (`_ready_gate` skip, `_claim_member`). Never a timer: the go's lifetime is the bound."""
     u = 'msw_'  # one sweep per member pass: fixed labels (the smoke test starts at `msw`)
     fb.label('msw')
+    bks.own_base_sample(fb, b, cx, fac, t)  # our own base's life and observed loss rate (the main-base Defense's time to fall)
     st = _state(fb, b, cx)
     mg, mbm = _global_map(fb, b, cx, bks.MARCH_GO), _global_map(fb, b, cx, bks.MARCH_BASE)
     k = fb.reg(cx.t('i32'))
