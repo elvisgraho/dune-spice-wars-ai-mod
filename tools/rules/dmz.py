@@ -336,9 +336,9 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JSLte', a=cap, b=b.const('i32', 0), offset='f')
     fb.label('trig')
     # never against a base-kill partner (the plan's truce outranks the border rule: Smugglers declared war on
-    # Harkonnen over 2 border villages mid-campaign, match 2026-10-24 16:05)
-    _bk_partner(fb, b, cx, fac, e, 'f')
-    _stance_partner(fb, b, cx, stance, fac, e, 'f')  # the decision's own partner reading (it also holds a pact we offered)
+    # Harkonnen over 2 border villages mid-campaign, match 2026-10-24 16:05); the pair stance reads the partner from
+    # public war status only (it also holds a pact we offered)
+    _stance_partner(fb, b, cx, stance, fac, e, 'f')
     dfs = fb.reg(cx.t('ent.Structure'))
     fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
     fb.op('JNotNull', reg=dfs, offset='f')
@@ -461,8 +461,7 @@ def build_pguard(cx, helpers, fpow, defend, pw, stance):
     fb.label('mad')
     fb.op('Mul', dst=q, a=el, b=_ratio(fb, b, PG_LOCAL))
     fb.op('JSLt', a=ml, b=q, offset='v')
-    _bk_partner(fb, b, cx, fac, e, 'v')  # never against a base-kill partner
-    _stance_partner(fb, b, cx, stance, fac, e, 'v')
+    _stance_partner(fb, b, cx, stance, fac, e, 'v')  # never against a base-kill partner
     # a PROPOSAL (rules/pairs.py PK_GUARD, with the village): the pair decision checks the engine's legality (peace
     # grace, tribute, resources, units in E's land, shuttle), the wake records and the other proposals for the pair
     propose(fb, b, cx, fac, e, PK_GUARD, t, village=ve)
