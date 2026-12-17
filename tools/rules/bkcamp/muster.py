@@ -442,6 +442,8 @@ def _emit_muster(c):
     # the capture is dearer than the Authority cap (never affordable), the leader's finish is nearer than DEN_MIN_D days
     # (no time left for the Annex and the walk), or the pick ended on the power test / a claim (more Authority does not help)
     ffdn = fb.reg(cx.t('f64'))
+    ffdp = fb.reg(cx.t('f64'))  # 1: this pass posted the reading (logged by `footx`)
+    fb.op('Mov', dst=ffdp, src=zero)
     fb.op('JNotNull', reg=ffv, offset='dn_run')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='dn_d')   # no scan this pass: the last reading stands until it lapses
     fb.op('JNotEq', a=ffwy, b=b.const('i32', 4), offset='dn_no')
@@ -469,6 +471,7 @@ def _emit_muster(c):
     fb.op('Mul', dst=dnp, a=dnd, b=b.const('f64', DEN_SAVE_FRAC))
     fb.op('JSGt', a=dng, b=dnp, offset='dn_no')
     fb.label('dn_set')
+    fb.op('Mov', dst=ffdp, src=b.const('f64', 1))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.DENY), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.DENY_NEED), fb.dyn(fac), fb.dyn(ffdn))
     fb.op('JAlways', offset='dn_d')
@@ -480,9 +483,26 @@ def _emit_muster(c):
     fb.op('JNotNull', reg=ffv, offset='ff_xd')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='ff_xd')
     _throttle(fb, b, cx, 'bcffxx', fac, BC_PINX_T, 'ff_xd')
+    # why no forward base, in numbers: cm = the cheapest candidate refused on the Annex cost (0: none refused on it), sv = days
+    # to save it at our Authority production (-1: none produced, 0: affordable), den = the pass posted the denial reading
+    # (bkstate DENY: it holds neutral Annexes and the Underworld HQs back); the HQs / villages we hold are in `uhqhold` / `uhqx`
+    ffxc, ffxs, ffxp = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=ffxc, src=zero)
+    fb.op('JSLte', a=ffnk, b=zero, offset='ffx_c')
+    fb.op('Mov', dst=ffxc, src=ffcm)
+    fb.label('ffx_c')
+    fb.op('Mov', dst=ffxs, src=b.const('f64', -1))
+    fb.op('Mov', dst=ffxp, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSLte', a=ffxp, b=zero, offset='ffx_s')
+    fb.op('Sub', dst=ffxs, a=ffxc, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('SDiv', dst=ffxs, a=ffxs, b=ffxp)
+    fb.op('JSGte', a=ffxs, b=zero, offset='ffx_s')
+    fb.op('Mov', dst=ffxs, src=zero)
+    fb.label('ffx_s')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
                                           ('ncost', ffnk), ('nclaim', ffnl),
-                                          ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
+                                          ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
+                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp)])
     fb.label('ff_xd')
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, ffv, ffpa, ffpk, ffpw, pxa, pxb)

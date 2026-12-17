@@ -84,6 +84,45 @@ class EmittedSectionsRun(unittest.TestCase):
                     from rules.thresholds import DEN_AUTH_CAP
                     self.assertLessEqual(need[fac], DEN_AUTH_CAP)
 
+    def test_muster_footx_row_carries_the_numbers_of_the_refusal(self):
+        """`footx` (the pick ended without a village) logs the cheapest refused cost `cm`, the days to save it `sv` and whether
+        the pass posted the denial reading `den`; a refusal with no candidate refused on cost logs cm 0."""
+        by_name = {'ent.Faction.getResource': lambda f, i: 100.0, 'ent.Faction.getCachedResNetProd': lambda f, i: 5.0}
+        fac, ld = Obj(kind='Smugglers'), Obj()
+        for why, nk, cm in ((4, 3.0, 150.0), (4, 0.0, 1048576.0)):
+            with self.subTest(why=why, nk=nk):
+                p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
+                                 zero=0.0, be=Obj(posx=0, posy=0))
+                p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.logs = []
+                self.reaches(p, 'ff_d', {'ff_xd'})
+                row = next(r for r in p.logs if r.get('act') == 'footx')
+                self.assertEqual(row['cm'], 150 if nk else 0)
+                self.assertIn('sv', row)
+                self.assertIn(row['den'], (0, 1))
+
+    def test_uhq_hold_keeps_the_authority_of_a_fresh_foothold_reading(self):
+        """The Underworld HQ cap wrapper stops an install that leaves less Authority than the campaign's fresh denial reading
+        (`bcden` / `bcdnk`) asks for, logs one `uhqhold` row, and does not stop one when there is no reading or the stock covers
+        it. (Whether holding is right is judged live.)"""
+        p0 = self.p
+        by_name = {n: f for f, n in p0.names.items()}
+        for why, need, held in (('reading, short', 200.0, True), ('reading, covered', 20.0, False), ('no reading', None, False)):
+            with self.subTest(why=why):
+                fac = Obj(kind='Smugglers', structures=Obj(array=[]))
+                p = self.p.setup('build_uhq_cap')
+                p.regs[0] = Obj(owner=fac)
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                if need is not None:
+                    p.maps[p.map_ids['bcden']][fac] = 100.0
+                    p.maps[p.map_ids['bcdnk']][fac] = need
+                p.handlers = {by_name['ent.Faction.getVillages']: lambda f: [Obj()], by_name['ent.Faction.getResource']: lambda f, i: 100.0}
+                p.logs = []
+                self.reaches(p, 0, {'ret'})
+                self.assertEqual(bool(p.regs[p.frame['stop']]), held)
+                self.assertEqual(len([r for r in p.logs if r.get('e') == 'uhqhold']), int(held))
+
     # raze
     def test_raze_column_wait_runs(self):
         a, fac = Obj(), Obj()

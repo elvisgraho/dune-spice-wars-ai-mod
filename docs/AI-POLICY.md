@@ -606,8 +606,9 @@ The campaign uses direct commands and a shared strike against the main base.
   `vheg` drop was found after a Pillage). The cut is a level, not a rate: the leader's accrual (taxes, craft workshops) is unchanged.
 - Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
-  `cacheData.alliedZones` (own zone, team zones, and for Smugglers its UHQ zones, attr 1320). A UHQ zone can stage an army and
-  spares its walk the drain, but never refills it: refill stays at villages (docs/strategy/Smugglers.md, UHQ supply).
+  `cacheData.alliedZones` (own zone, team zones, and its UHQ zones only for a faction holding attr 1320, which no trait or
+  development grants: no Smugglers UHQ zone is no-drain ground, docs/strategy/Smugglers.md "UHQ supply"). A zone that is no-drain
+  never refills the army either: refill stays at villages.
 - `muster.py` stages on friendly land and can seek a foothold. In `go.py` the ring can commit
   against D, against the strongest fresh M, or against both Da and a share of M. The ring
   counts only ready attackers: armies on the ring point that pass `shared._ready_gate` (no
@@ -683,9 +684,14 @@ The campaign uses direct commands and a shared strike against the main base.
   at the staging when the war returns. `pmx` carries `po` / `pmo`, the reporter's own share of `p` / `pm` (those two are the coalition's,
   the same for every reporter, so a member that sends nothing was invisible in them: killplan 134810 Smugglers' `gate` 0.4-1.2M
   is its whole force, refused by the arrival projection: a 700-800 walk off its land costs more supply than its armies carry, and
-  dispatch (`skip refill`, d 560-800) refuses the same armies; Pm and dispatch agree). The one remedy is a nearer no-drain ground: a UHQ
-  foothold (`uhq.py` pay, `UHQ_LEAD_PAY`: the log shows pay 12-27, never the lead pay, so no candidate village within `UHQ_LEAD_R`
-  was offered) or an Annex foothold (`footx` why 4: the Annex cost). The Supply Drop's `opveto` rows are vanilla's own launch being
+  dispatch (`skip refill`, d 560-800) refuses the same armies; Pm and dispatch agree). The one remedy is a nearer no-drain ground, and
+  that is an owned village: an Annex foothold (`footx` why 4: the Annex cost). The UHQ foothold (`uhq.py` pay, `UHQ_LEAD_PAY`) never
+  was one: Smugglers HQs stood at 107-326 from Arrakeen from game second 920 (so "pay 12-27, never the lead pay" was right: one foothold
+  is enough) and the nearest no-drain ground stayed 743-781, because no trait grants attribute 1320 (the engine's condition for an
+  HQ zone in `alliedZones`); the lead pay now needs that attribute (inert today). Authority is the real limit: 17 HQs took ~680
+  (5 x (n+1) each, 40-50 at the 8th-11th) while the foothold's cost stood at 175-230 and income is ~7 a day, and the denial reading
+  held back only neutral Annexes. The cap wrapper now also holds an HQ that would leave less than a fresh denial reading's cost
+  (`uhqhold`); `footx` carries `cm` (cheapest refused cost), `sv` (days to save it) and `den` (reading posted). The Supply Drop's `opveto` rows are vanilla's own launch being
   vetoed by design (`ops.py`: vanilla never launches military ops; the drop is cast by `sdrop.py`); casts follow the drops held
   (Fremen 3 in 1000 s, the others' `see` n 0: their armies stay home), and the wave stood at 71-99% supply, so a drop was never
   what limited the siege (it gives supply, not life).
