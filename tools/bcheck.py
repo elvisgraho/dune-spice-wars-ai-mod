@@ -31,6 +31,12 @@ Add --scenario NAME to lint the scenario's AI build (switches, roleplay, wormTes
 - enum: a MakeEnum whose argument count or register kinds differ from the construct's parameters, an EnumField past the
   construct's parameters, a construct index out of range. The JIT compiles the whole module at load and a wrong count
   crashes D4X.exe before game.log opens (0xc0000005 at +0x13d05, 2026-12-17). Never baselined.
+- argtype: a call op (Call0-4, CallN, CallMethod, CallThis, CallClosure on a fun-typed register) whose pointer
+  argument has a type the callee's parameter does not accept (arg_type_issue; README "Argument types"): a dynobj /
+  obj / Dyn register into a Virtual parameter without ToVirtual (tradegoods compareGoals, 2026-12-17), a parent class
+  into a subclass parameter, a bare bytes / ref into Dyn, unrelated classes. Names function, op, source line,
+  argument position and both types. Accepted in the baseline like unassigned (a Dyn register into a class parameter
+  is not judged).
 - dead trap: a try_() whose body holds only ops that cannot throw. Not baselinable: drop the try_().
 Not a load test: the JIT can still reject what this passes; only a Steam launch proves a build loads."""
 import re
@@ -201,6 +207,150 @@ def _unguarded_downcast(code, f, i, R, T):
     if names == ('hl.types.ArrayDyn', 'hl.types.ArrayObj'):  # an array unwrap, not a class test
         return None
     return names
+
+
+# HL type kinds used by the argument-type rule.
+_K_BYTES, _K_DYN, _K_FUN, _K_OBJ, _K_ARRAY, _K_TYPE, _K_REF, _K_VIRTUAL, _K_DYNOBJ, _K_ABSTRACT, _K_ENUM, _K_NULL, \
+    _K_STRUCT = 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21
+# Pointer kinds that are themselves a vdynamic (the first word is the type): they enter a Dyn parameter as they are.
+# Bytes, hl.Type, abstract values and Ref are bare pointers: the Haxe compiler (and inject.FB.dyn) boxes them with
+# ToDyn, so a bare one in a Dyn parameter is read as a vdynamic and faults.
+_VDYN = frozenset((_K_DYN, _K_FUN, _K_OBJ, _K_ARRAY, _K_VIRTUAL, _K_DYNOBJ, _K_ENUM, _K_NULL, _K_STRUCT))
+_KIND_NAME = {8: 'bytes', 9: 'Dyn', 10: 'fun', 11: 'obj', 12: 'array', 13: 'type', 14: 'ref', 15: 'virtual',
+              16: 'dynobj', 17: 'abstract', 18: 'enum', 19: 'Null', 20: 'method', 21: 'struct', 22: 'packed'}
+
+
+def _tname(code, T, t, depth=0):
+    """A readable name of type t: a class / enum name, Virtual[fields], Null<T>, fun(n args)."""
+    d, k = T[t].definition, T[t].kind.value
+    try:
+        if k in (_K_OBJ, _K_STRUCT, _K_ENUM, _K_ABSTRACT):
+            return f'{_KIND_NAME[k]} {d.name.resolve(code)}'
+        if k == _K_VIRTUAL:
+            return 'virtual{' + ', '.join(f.name.resolve(code) for f in d.fields) + '}'
+        if k in (_K_NULL, _K_REF) and depth < 3:
+            return f'{_KIND_NAME[k]}<{_tname(code, T, d.type.value, depth + 1)}>'
+        if k == _K_FUN:
+            return f'fun({len(d.args)} args)'
+    except Exception:  # a type the resolver can't name: the kind is still shown
+        pass
+    return _KIND_NAME.get(k, f'kind{k}')
+
+
+def _ptr_same(code, T, a, p, cls):
+    """Type a and type p are one type for a pointer argument: the same index, or the same layout (a Virtual with the
+    same fields in order, same class / enum / abstract name, a Null / Ref of one type, a fun with the same arity and
+    register kinds)."""
+    if a == p:
+        return True
+    ka, kp = T[a].kind.value, T[p].kind.value
+    if ka != kp:
+        return False
+    da, dp = T[a].definition, T[p].definition
+    if ka in (_K_ARRAY, _K_TYPE, _K_BYTES):
+        return True
+    if ka in (_K_OBJ, _K_STRUCT, _K_ENUM, _K_ABSTRACT):
+        return da.name.resolve(code) == dp.name.resolve(code)
+    if ka in (_K_NULL, _K_REF):
+        return _ptr_same(code, T, da.type.value, dp.type.value, cls) if cls(da.type.value) == 'ptr' \
+            else da.type.value == dp.type.value
+    if ka == _K_VIRTUAL:  # a field's position is its slot: names and types in order
+        return len(da.fields) == len(dp.fields) and all(
+            x.name.resolve(code) == y.name.resolve(code) and x.type.value == y.type.value
+            for x, y in zip(da.fields, dp.fields))
+    if ka == _K_FUN:
+        return len(da.args) == len(dp.args) and all(
+            cls(x.value) == cls(y.value) for x, y in zip(da.args + [da.ret], dp.args + [dp.ret]))
+    return False
+
+
+def arg_type_issue(code, T, have, want, cls):
+    """Why a register of type `have` cannot be a call argument of parameter type `want`, else None. Only pointer-class
+    pairs are judged here (a pointer against an int / float / bool is the `args` kind rule's). HashLink does not
+    convert a call argument: the JIT moves the register into the callee's slot as it is, so the callee reads a
+    layout the value does not have. Rules (README "Argument types"):
+    - same type, or the same layout (_ptr_same): fine. An obj to a parent class parameter: fine (an upcast).
+    - a Dyn parameter takes any vdynamic pointer (obj, enum, fun, array, virtual, dynobj, Null<T>, Dyn). Bytes, hl.Type,
+      abstract and Ref need ToDyn / are no vdynamic.
+    - a Virtual parameter takes only a Virtual of the same layout. An obj, a dynobj or a Dyn-typed register needs
+      ToVirtual first: the callee's SetField / Field read the Virtual's value / field-table slots (the tradegoods
+      compareGoals Access violation).
+    - a Dyn register into a class / enum / fun / array / Null<T> parameter is fine when it holds that value; it is
+      not judged (the HL compiler would insert a cast, which no op here shows). Into a Virtual, bytes, type or Ref
+      parameter it is flagged.
+    - everything else (a parent class into a subclass parameter, a class into an enum, a fun of another arity, ...)
+      is a different layout."""
+    if have == want or cls(have) != 'ptr' or cls(want) != 'ptr':
+        return None
+    kh, kw = T[have].kind.value, T[want].kind.value
+    if kw == _K_DYN:
+        return None if kh in _VDYN else f'{_KIND_NAME.get(kh, kh)} is no vdynamic: box it with ToDyn'
+    if kh == _K_DYN:
+        if kw in (_K_VIRTUAL, _K_BYTES, _K_TYPE, _K_REF, _K_ABSTRACT):
+            return f'a Dyn register into a {_KIND_NAME[kw]} parameter' + (': ToVirtual it' if kw == _K_VIRTUAL else '')
+        return None
+    if kw == _K_VIRTUAL:
+        if kh == _K_VIRTUAL and _ptr_same(code, T, have, want, cls):
+            return None
+        return 'not a virtual of that layout: emit ToVirtual first'
+    if kh in (_K_OBJ, _K_STRUCT) and kw in (_K_OBJ, _K_STRUCT):
+        return None if _is_sub(T, have, want) or _ptr_same(code, T, have, want, cls) else 'not a subclass of the parameter class'
+    if kh == kw and _ptr_same(code, T, have, want, cls):
+        return None
+    return 'a different layout'
+
+
+def _callee_params(code, T, f, op, R, funs):
+    """(callee function-type definition, index of the first checked argument, callee name) for a call op whose callee
+    is statically known, else None. Call0-4 / CallN: the function itself. CallThis / CallMethod: the method of the
+    receiver's class found by its proto index (vtable slot), searched up the super chain; the receiver is not checked
+    for CallThis (reg 0) and, for CallMethod, is argument 0. CallClosure: the parameters of the closure register's
+    function type; a Dyn closure is dynamic and not judged."""
+    o, d = op.op, {k: v.value for k, v in op.df.items()}
+    if 'fun' in d and o != 'CallClosure':
+        fn = funs.get(d['fun'])
+        return (T[fn.type.value].definition, 0, boot._name(code, fn)) if fn is not None else None
+    if o == 'CallClosure':
+        ft = T[R[d['fun']]]
+        return (ft.definition, 0, 'closure r%d' % d['fun']) if ft.kind.value == _K_FUN else None
+    if o in ('CallMethod', 'CallThis'):
+        t = R[0] if o == 'CallThis' else R[d['args'][0].value] if d['args'] else None
+        while t is not None and t >= 0 and T[t].kind.value == _K_OBJ:
+            for pr in T[t].definition.protos:
+                if pr.pindex.value == d['field']:
+                    fn = funs.get(pr.findex.value)
+                    return (T[fn.type.value].definition, 1, boot._name(code, fn)) if fn is not None else None
+            sup = T[t].definition.super
+            t = sup.value if sup.value >= 0 else None
+    return None
+
+
+def call_arg_issues(code, T, f, funs, cls, srcs=()):
+    """[(op index, message)] for each call argument of f whose pointer type the callee's parameter does not accept
+    (arg_type_issue). Message: `argtype <op> arg <j> <have> -> parameter <want> of <callee>: <why>`. Arguments of CallMethod
+    /CallThis are numbered as the callee's parameters (this = 0)."""
+    R = [r.value for r in f.regs]
+    out, memo = [], {}
+    for i, op in enumerate(f.ops):
+        if not op.op.startswith('Call'):
+            continue
+        got = _callee_params(code, T, f, op, R, funs)
+        if got is None:
+            continue
+        ft, first, name = got
+        d = {k: v.value for k, v in op.df.items()}
+        args = [x.value for x in d['args']] if 'args' in d else [d[f'arg{j}'] for j in range(int(op.op[4:]))]
+        want = [a.value for a in ft.args]
+        if op.op == 'CallThis':
+            args = [0] + args
+        for j in range(first, min(len(args), len(want))):
+            key = (R[args[j]], want[j])
+            if key not in memo:
+                memo[key] = arg_type_issue(code, T, key[0], key[1], cls)
+            if memo[key]:
+                out.append((i, f'argtype {op.op} arg {j} {_tname(code, T, key[0])} -> parameter {_tname(code, T, key[1])} '
+                               f'of {name}: {memo[key]}'))
+    return out
 
 
 def _enum_issue(code, f, i, R, T, cls):
@@ -478,6 +628,10 @@ def lint(code, n0, n1, built):
                             issues.append(f'f@{f.findex.value} op{j} {q.op} leaves trap@{i}')
             if msg:
                 issues.append(f'f@{f.findex.value} op{i} {o} {msg}')
+        srcs_ = built.get(f.findex.value, ('?', {}, []))[2]
+        for i, why in call_arg_issues(code, T, f, funs, cls):
+            issues.append(f'f@{f.findex.value} {built.get(f.findex.value, ("?",))[0]} op{i} '
+                          f'[{srcs_[i] if i < len(srcs_) else "?"}] {why}')
         for i, t, name in backward_non_label(f):
             issues.append(f'f@{f.findex.value} op{i} backward jump lands on {name} at op{t}, not a Label')
         nargs = len(T[f.type.value].definition.args)
@@ -512,7 +666,7 @@ def lint(code, n0, n1, built):
         m = re.search(r'\[([^\]]*)\]', x)
         chain = ' <- '.join(line_text(r) for r in m.group(1).split(' <- ')) if m else ''
         return re.sub(r'f@\d+ | op\d+| reads r\d+|\[[^\]]*\]', '', x) + ' | ' + chain
-    reviewed = ('unassigned', 'untrapped')  # kinds a reviewer can accept in BASELINE
+    reviewed = ('unassigned', 'untrapped', 'argtype')  # kinds a reviewer can accept in BASELINE
     flow = [x for x in issues if any(k in x for k in reviewed)]
     other = [x for x in issues if not any(k in x for k in reviewed)]
     n_ops = sum(len(f.ops) for f in code.functions[n0:n1])
