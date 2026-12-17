@@ -30,7 +30,8 @@ the order waits in Regroup for good). Fremen armies were in transit 5 times in 3
   (two PathGrid.findNearest queries, verdict per target for RIDE_REACH_T in map `wrch`): the plan gate walks (why
   reach) and the supply filters (`_ride_leg` with the target) credit no ride for a target the engine would refuse.
   `_ride_slots` replays the rest of the plan's queries (landing toward the centroid, flood into a private marker buffer,
-  thumper point, findPositions for n armies): a refusal InvalidThumperSlots walks (why slots).
+  thumper point, findPositions for n armies): a refusal InvalidThumperSlots walks (why slots) and sets map `wslot` target -> now:
+  `_ride_reach` then refuses the target for RIDE_SLOT_T, so the supply filters stop crediting the ride the gate just refused.
 - `wride` (the requestRide call in checkRegroupOrder -> wrapper with the order as an extra argument): Success
   releases the claim (log `wride`: d, stock left) and the order asks no more (map `wdone`: vanilla re-asks every
   tick until the riders land; an army still on its Worm step after RIDE_PICKUP_T walks: landed outside the step's arrival tolerance (vanilla would
@@ -342,7 +343,7 @@ def _build_decide(cx, helpers, marks, cells):
     # the engine's thumper slots for these armies (n cells of our sand around the thumper point): a ride the plan would
     # refuse InvalidThumperSlots walks from the start (the order's own gates priced the walk, not a refused ride)
     fb.op('Mov', dst=why, src=fb.string('slots'))
-    _ride_slots(fb, b, cx, marks, cells, 0, 1, fac, cx_, cy_, n, units, 'walk')
+    _ride_slots(fb, b, cx, marks, cells, 0, 1, fac, cx_, cy_, n, units, 'noslot')
     fb.op('Mov', dst=why, src=fb.string('stock'))
     # the last free thumper only for reach or time (thumpers don't come back before 5k hegemony: 3 short early
     # Annex rides spent the whole stock by 6 min): a far trip (>= RIDE_FAR), a contest or a Defense; a shorter
@@ -358,6 +359,11 @@ def _build_decide(cx, helpers, marks, cells):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wres'), fb.dyn(1), fb.dyn(t))  # claimed now
     fb.op('Mov', dst=why, src=fb.string('ride'))
     fb.op('JAlways', offset='log')
+    # a slot refusal: the supply filters (common._ride_reach reads map `wslot`) credit no ride to this target for RIDE_SLOT_T
+    fb.label('noslot')
+    wst = _otgt(fb, b, cx, 1)
+    fb.op('JNull', reg=wst, offset='walk')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wslot'), fb.dyn(wst), fb.dyn(t))
     fb.label('walk')
     fb.op('Bool', dst=res, value=False)
     fb.label('log')

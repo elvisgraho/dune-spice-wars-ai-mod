@@ -372,7 +372,7 @@ SD_CAST_FIGHT = SUP_DRAIN_S * 20  # a locked drop is cast when an order army los
 SD_EMERG = SUP_DRAIN_S * 20  # emergency drop: an army off our land with less supply than ~20 s of drain ...
 SD_EMERG_LAND = 150  # ... at least this far from our land (and short for the walk home), staying in its zone
 SD_FRESH = SD_CHECK * 2 + 1  # s: raid supply budget counts on a free (unlocked) drop seen this recently
-VSUP_PATH = 1.3    # vanilla prices the real path: its cost exceeded SUP_U x the straight leg by 1.07-1.3 in 3 of 7 Waiting InsufficientSupply cancels (20261216-190930)
+VSUP_PATH = 1.5    # vanilla prices the real path: its cost exceeded SUP_U x the straight leg by 1.07-1.3 in 3 of 7 Waiting InsufficientSupply cancels (20261216-190930; was 1.3, 7f52b93); 3 more passed the 1.3 filter at 1.31-1.33 (match 125641 20261217: Fremen Pillage Zay-dak est 121 vs cap 124 twice, Liberate Aegnih est 260 vs cap 262), so the real factor is above 1.33; a lower bound only, the cost is not constant (wind, deep desert)
 RALLY_NONE_R = 150  # engine constant AI_Army_MaxDistNoRally (1084): an army farther than this from the target of a siege walk
                    # gathers at a rally point ON OUR LAND first, and vanilla's supply check prices the walk from there
                    # (REVERSING "Siege order supply check"): the leg off our land is the target's distance to our land
@@ -560,6 +560,7 @@ RIDE_FRESH = RIDE_CHECK * 2 + 1  # s: `wfree` counts this long
 RIDE_ZONES = 1     # extra zones of military target reach while a ride is available (like SD_ZONES)
 RIDE_LOG_T = 60    # s: `tstk` thumper stock row per faction
 RIDE_REACH_T = 20  # s: a worm-ride reach verdict for one target (common._ride_reach, map `wrch`) is reused this long
+RIDE_SLOT_T = 60   # s: after the plan gate refused a ride's thumper slots (ride.py `_ride_slots`) the supply filters credit no ride to that target (map `wslot`)
 RIDE_EMBARK_R = 30  # WormRiding_Embark_Radius (valueCache[184]): the thumper slots lie within this of the thumper point
 RIDE_SLOT_SPACE = 1.5  # slot spacing in radii of the first order army (fillWormAttackSteps closure f@41182)
 RIDE_SLOT_COST = 100  # maxCost of the engine's thumper-slot search (PathGrid.findPositions)
