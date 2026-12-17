@@ -608,7 +608,10 @@ The campaign uses direct commands and a shared strike against the main base.
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
   `cacheData.alliedZones` (own zone, team zones, and its UHQ zones only for a faction holding attr 1320, which no trait or
   development grants: no Smugglers UHQ zone is no-drain ground, docs/strategy/Smugglers.md "UHQ supply"). A zone that is no-drain
-  never refills the army either: refill stays at villages.
+  never refills the army either: refill stays at villages. The muster's claim loop (`muster.py`) runs the same refill gate
+  against the place it sends the army: our capture village (or the partner foothold it backs), the base only without one.
+  Projected to the base, a member whose base walk costs more supply than its armies carry (Harkonnen / Smugglers, killplan
+  151125: `skip refill` 308 / 216) claimed no army, so the foothold pack never formed (`footcap` x10 on Zay-dak, no `footgo`).
 - `muster.py` stages on friendly land and can seek a foothold. In `go.py` the ring can commit
   against D, against the strongest fresh M, or against both Da and a share of M. The ring
   counts only ready attackers: armies on the ring point that pass `shared._ready_gate` (no
