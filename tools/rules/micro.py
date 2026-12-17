@@ -79,6 +79,21 @@ def _flee_move(cx, helpers, new_ids, flee):
     # matched here: the Move's stored Target isn't the point as given, match 2026-10-25 1028)
     # Arrival ends ownership (fmt), but the last accepted destination still throttles duplicate Moves.
     sent, fmx, fmy = (_global_map(fb, b, cx, key) for key in ('fmsent', 'fmx', 'fmy'))
+    # One owner across fights: an army in two fights is dispatched a Flee per fight each tick, each to its own point
+    # (Atreides 32054, match 105315 g6401: two Moves per tick alternating 357,704 / 833,877, 23 reversals). While the
+    # first accepted Flee Move is fresh and unreached, a Flee to another point is skipped; the same point re-sends
+    # below as before.
+    flee_owned(fb, b, cx, army, t, 'fo_no')
+    ox = b.call('haxe.ds.ObjectMap.get', fmx, fb.dyn(army))
+    oy = b.call('haxe.ds.ObjectMap.get', fmy, fb.dyn(army))
+    fb.op('JNull', reg=ox, offset='fo_no')
+    fb.op('JNull', reg=oy, offset='fo_no')
+    oq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=oq, src=ox)
+    fb.op('JNotEq', a=oq, b=px, offset='fo_skip')
+    fb.op('SafeCast', dst=oq, src=oy)
+    fb.op('JNotEq', a=oq, b=py, offset='fo_skip')
+    fb.label('fo_no')
     lt = b.call('haxe.ds.ObjectMap.get', sent, fb.dyn(army))
     fb.op('JNull', reg=lt, offset='send')
     lx = b.call('haxe.ds.ObjectMap.get', fmx, fb.dyn(army))
@@ -92,6 +107,7 @@ def _flee_move(cx, helpers, new_ids, flee):
     fb.op('SafeCast', dst=q, src=lt)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSGte', a=q, b=b.const('f64', FLEE_RESEND_T), offset='send')
+    fb.label('fo_skip')
     fb.op('Bool', dst=skip, value=True)
     # count it; log per army per FSKIP_T s
     fsk = _global_map(fb, b, cx, 'fskn')
