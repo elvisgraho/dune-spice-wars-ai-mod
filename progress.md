@@ -96,6 +96,13 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Killplan 211827 (build 1bfa15c: late bars, chain reading, unattackable picks, foothold Annex kept, route-length supply,
+  heal crossings, re-arm gate, safe rotation homes): **first base kill**. Arrakeen 40000 -> 13139 (g1540 Fremen `kstrike why
+  bar`, ring 589k; waves to g1900), held g1900-2140, then `kstrike why plateau` g2165 (205k) -> 293 at g2315, dead ~g2316;
+  Atreides (`humanSlot` 1) eliminated, the end screen froze game time at g2318.68 (driver: match exit 4). User: "good first
+  base kill". Agents on: the driver continuing after an elimination; how well Atreides defended; the survivors' adaptation
+  to a 3-player race; staging on neutral land (user: Fremen gathered on neutral ground; supply holds only on own ground,
+  Corrino also on truce ground).
 - Killplan 203635 (build 4c3f656: one-stack go; before cd03fbf): lost, Atreides Hegemony g3230 (h 20.4k g1200, 25.9k
   g2400, 28.0k g2700, 30.1k g3000). Base hp 100 -> 76 -> 48 (best yet): go 1 `phase` 2 g1515, `approach` `walk` 42-50 /
   `wait` 0-8, `kstrike why melt` g1570 (Fremen ring 296k), waves to g1850 (hp 76); go 2 g2135, `kstrike why bar` g2230
