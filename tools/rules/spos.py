@@ -13,7 +13,8 @@ target): still in the occupation range,
 farther from E's guns. Not if P is no farther from E than the army already is. Map `sposm` army -> time (desert-step
 leaves such an army alone for SPOS_T x 2). Logs `spos` (a, tgt, es, d to P) once per army per 15 s. In a trap.
 
-An army within SPOS_FIGHT_R of an at-war army is left alone (its fight and the fight retreat decide): the step
+An army within SPOS_FIGHT_R of an at-war army, or of a live militia of the target village (`siege.activeMilitia`; `_army_loop`
+skips militia), is left alone (its fight and the fight retreat decide): the step
 every 2-4 s against micro's attack kept Fremen's 15 armies at Arkkhelon in a tug-of-war under Arrakeen's guns.
 
 Capture leash ownership: an accepted leash Move stamps maps `clt` / `clx` / `cly` (as micro's Flee Move does with `fmt` /
@@ -189,6 +190,29 @@ def build_spos(cx, helpers, cover):
     fb.op('JAlways', offset='a')
     fb.label('nol')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'clt'), fb.dyn(a))  # no runner to chase any more: leash released
+    # the village's own militia is a fight too: `_army_loop` leaves militia out (and State.armies scans skip it), so the
+    # loop below never saw it as contact. The army reached P within ~3 game s, micro's ArmyFight on the militia walked it
+    # back, the next send came SPOS_T later (8 newest logs, Move to the same P twice within 8 game s: 125 of 332 pairs
+    # left the army where it was, 56 with a militia fight on it in between, Smugglers at Tab-Al'nun 12 re-sends).
+    # `isFighting` (combatInfos non-empty) would also hold under turret fire, the very case spos is for
+    mil_e = fb.reg(cx.t('ent.Entity'))
+    tst = b.as_a(tgt, 'ent.Structure', 'mdone')
+    tsg = b.field(tst, 'siege')
+    fb.op('JNull', reg=tsg, offset='mdone')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', tsg), offset='mdone')
+    mil = b.cast(fb.get(tsg, 'activeMilitia', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=mil, offset='mdone')
+    mi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=mi, src=zi)
+    b.loop_head('mil')
+    fb.op('JSGte', a=mi, b=b.field(mil, 'length'), offset='mdone')
+    fb.op('Mov', dst=mil_e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', mil, mi), 'ent.Army'))
+    fb.op('Incr', dst=mi)
+    fb.op('JNull', reg=mil_e, offset='mil')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', mil_e), offset='mil')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', mil_e, ae), b=b.const('f64', SPOS_FIGHT_R), offset='mil')
+    fb.op('JAlways', offset='a')  # its militia fight: left to the fight (and the fight retreat)
+    fb.label('mdone')
     # an army in contact with an at-war army (within SPOS_FIGHT_R) stays in its fight: stepping away every 2-4 s
     # while micro sent it back in left Fremen's 15 armies at Arkkhelon (under Arrakeen's guns) neither fighting nor
     # leaving, 5 dead, 86% of their power lost (user: "clicked to back off a lot of times, the army wasn't listening")
