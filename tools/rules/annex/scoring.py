@@ -200,6 +200,21 @@ def build_scoring(cx, new_ids, helpers):
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(bke_), fb.dyn(bksc))
     fb.op('JAlways', offset='bkf')
     fb.label('bkf_d')
+    # no Pillage of the leader's village (was x BK_PIL: "still possible when it's the only choice"): a Pillage keeps it owned with its
+    # Crafts Workshop running (REVERSING "Crafts Workshop reading", 2026-12-17), so it is no denial, and the Devastation blocks the
+    # partners' Annex / Liberate for 20 days; Annex / Liberate stay. Logs nothing (counted in `annempty` bp)
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset='bkp_d')
+    fb.op('Mov', dst=bki, src=b.const('i32', 0))
+    b.loop_head('bkp')
+    fb.op('JSGte', a=bki, b=n, offset='bkp_d')
+    fb.op('Mov', dst=bke_, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, bki), 'ent.Entity'))
+    fb.op('Incr', dst=bki)
+    fb.op('JNull', reg=bke_, offset='bkp')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', bke_), b=bkt, offset='bkp')
+    b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(bke_))
+    fb.op('Incr', dst=bkn)
+    fb.op('JAlways', offset='bkp')
+    fb.label('bkp_d')
     # leader capture contest (killplan 194621: Atreides' Hegemony jumped +1800 at each special-region Annex, Za-iel neutral g2324
     # and Qafwan g2996, +1000 at each tax; Za-iel scored 34 for Smugglers, no member contested it): a neutral Annex candidate
     # that is one of the leader's counted captures (victory.py `vhu1`-`vhu3` with verdict `vhs` 1 or 3, the leader's next
