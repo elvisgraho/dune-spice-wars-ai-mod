@@ -79,13 +79,13 @@ Built: the council owner ([council](../tools/rules/council.py)) reads eligibilit
 
 Built: a partner's expected action is its public conduct only. Truce offers, the council reserve, the deny ballot and the pact record read public wars; an apparent ally that voted elsewhere is recorded (`cncd`) and leaves plausible support. No file reads another faction's `bkv`, `vtgt`, `cnobj`, agent level or held operations (checked 17 Dec 2026 by listing every read of those maps: all keyed by the acting faction). The coalition numbers a member posts for a base (`P_POST`, `PM_POST`, `D_OWN` in [bkcamp](../tools/rules/bkcamp/numbers.py)) are campaign coordination, fresh-checked and bound to the base; replacing them by what the fog shows is the siege owner's call.
 
-Built: the Diplomatic Congresses ballot. The winner gets `Faction_ForceTruce`: peace with every faction it is not at peace with, unrefusable ([REVERSING](REVERSING.md), "Diplomatic Congresses result"). A faction whose plan has a war on the leader backs a candidate not at war with the leader; with none, the one member leading the open ballot (`_pick_sacrifice`, public votes only), so the leader's win, which ends every coalition war, is outbid by one member's win, which ends one. The abstain of 6b3db14 let the leader win in 20261217-151125 g3001 and is only the exit with no member candidate.
+Built: the Diplomatic Congresses ballot (AI-POLICY "Diplomatic Congresses"): every AI without a council objective scores each candidate by the wars its win ends (`Faction_ForceTruce`, [REVERSING](REVERSING.md) "Diplomatic Congresses result"), its own wars by `aimod_cgwar` ([cgwar](../tools/rules/cgwar.py)) and the coalition wars on its plan's target, with or without a named leader, and casts the cheapest sufficient vote for the best one only against a worse rival that can reach votes and only within its free votes and the Influence above its reserves.
 
 Constraint kept: a trailing faction might be preserving a comeback, retaliating, extracting payment or choosing whom to help, and a deal can expose us to a switch. These stay provisional and never override the aim to win unless an explicit roleplay policy narrows the options.
 
 Built: the lesson of archive 094555 (Harkonnen sold Atreides 750 Influence while Atreides denied Harkonnen's Governor bid): an incoming bundle that asks for Influence is judged against our own council reserve by the trade owner's incoming valuation.
 
-Left, live (`pivot4`, `pivot4-b`): rows `cnasm`, `cnact` `abstain` / `vote`, `cncd` and `cnr` / `cnv` in a match where an ally switches sides at a Diplomatic Congresses ballot, to see that the leader does not win the ballot and only one member's war ends (`cnr` `wk` is a member, `dstat` shows one pair War -> Peace).
+Left, live: rows `cnasm`, `cnact` (`ag`, `fl`, `cgs`, `cgr`), `cnr` / `cnv` and `dstat` at a Diplomatic Congresses ballot with two or more wars open, with and without a named leader: no voter pays to win a vote that ends a war its plan keeps, a vote that ends only wars it wants ended is bought, and nobody pays when every winner is the same to it.
 
 ## 4. Give the LLM a narrow, reliable interface
 
