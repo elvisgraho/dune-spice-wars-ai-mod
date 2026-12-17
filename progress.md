@@ -198,9 +198,14 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
 Base kill and armies:
 - Denial reading (6c0e8e9): `bkden` rows, `footx` why 4 -> `footcap`, `au` climbing, `sdrop lock` on leader / foothold
   targets (failure: `bkden` with no `footcap` for long); `pmx` `gfar` mostly = the walk is unaffordable (footholds help),
-  small = count refillable armies in Pm. Open: DEN_* untuned; `sdrop-trip` lock has no denial filter.
-- Joint press: `jp` > 0 seen (13 of 65 `bkpress`); want two members on one leader village within ~60 s. Open: members
-  picking different villages in one window, `rw nolist`, Atreides `refuse ready`.
+  small = count refillable armies in Pm. Open: DEN_* untuned. Built (06c3614, unrun): the
+  trip lock takes step 2's denial filter (leader village or `FOOT_ANNEX` only while `denial_need` is fresh); check no
+  `sdrop lock why trip` on a neutral target during a fresh `bcden`. `sdrop` reserve / emergency key PHASE / SEEN by
+  `camp_base`.
+- Joint press: `jp` > 0 seen (13 of 65 `bkpress`); want two members on one leader village within ~60 s. 151125 g3330:
+  Smugglers on Tab-Al'nun, Fremen on Arn-Al'nit (`jp` 0): `JOINT_PREF` applied only once an ally pressed. Built
+  (06c3614, unrun): `jcn` also counts allies with power posted in reach. Agent on: a common public order over shared
+  candidates, `rw nolist`, Atreides `refuse ready`.
 - Retreat ownership: after arrival the old Flee Move must not block attacks; no stop Move after a strike ends in a
   retreat; no army alternating Flee and ArmySiege; compare strike starts (`n`) with successful `dact` ArmyFight rows;
   a lower `ring` bar on a second `kstrike` at hp < 100 (`kspent` re-arm itself is seen). Open: `rot back` releases at
@@ -243,7 +248,7 @@ Base kill and armies:
 - Kit ops: held Defense Sabotage past 430 s (`ophold`), zone target, a 90 s drop vs a spread column, `BC_DROP_IN` 60,
   the `bkdrop` row. Campaign binding: annex / casting / doctrine / dmz / peace
   read their own base or `camp_base`; left with their agents: `sdrop.py` 191 / 347 (PHASE / SEEN keyed on the leader's
-  main base), retreat 908 (`get_mainBase(owner) == s`, not `isMainBase`). Research requests: next owner is an opportunity
+  main base, fixed 06c3614), retreat 908 (`get_mainBase(owner) == s`, not `isMainBase`). Research requests: next owner is an opportunity
   request (campaign owner seen). Read the 33 `removeUnit` leaves in `102437` (`arm`,
   `uleave`).
 
