@@ -25,6 +25,7 @@ def _emit_raze(c):
         'helpers ld mm_ n orders pw st stg t zero')
     fb.label('go_dr')
     b.call('haxe.ds.ObjectMap.set', bcl, fb.dyn(fac), fb.dyn(t))
+    _late_member_wave(fb, b, cx, fac, be, t, gt, BC_WAVE_JOIN)  # a member late to the committed strike waits for the pack bar (shared.py)
     # no walk timers: the wave leaves the ring together
     dwq, dwm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # scratch below
     fb.label('dw_go')

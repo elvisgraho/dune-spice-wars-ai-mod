@@ -25,8 +25,12 @@ back at the gun (Smuggler 2493: 4 ArmyFight and 5 ArmySiege after crossing 100, 
 The emergency escape stays: a worm flee (worm.py) sends its Move from its own rule, not through the micro sites, and
 the scan sends no Move while the army waits out a worm flee (aimod_wormonly). The scan (every ROT_T s per faction, while
 any fight of the faction runs) re-sends the Move every ROT_RESEND_T s until the army is within ROT_HOME_R of the
-structure, releases the army at ROT_BACK life or ROT_CAP s (phase 2: the raze sends it back in on its next pass), and
-follows it ROT_TRACK_T s.
+structure, releases the army at ROT_BACK life or ROT_CAP s (phase 2), and follows it ROT_TRACK_T s. The release clears the army's
+wave stamp (map `bcdpa`), so it is no wave member of this go any more: before, the raze sent it straight at the base on its
+next pass, alone and (released at ROT_CAP with little life) above LIFE_CRIT only (killplan 134810: `in` 80-150 s after `back`,
+singly, `direct` n 1-2 every ~25 s). Now it goes through the ring like any army: the refill gate (life, supply), the ring point,
+then the wave join (BC_WAVE_JOIN s after a wave left) or the second-wave pack bar (raze.py), and the next ring commit takes it
+with the others.
 
 Rows `rot` (f, act, a, hp%, hp0, d, age, why, ph; hp0 = life at exit, hp% - hp0 = health regained): `out`, `safe`
 (alive beyond ROT_SAFE_D), `back` (released; why life | cap), `in` (within ROT_R of B again), `end` (still alive and
@@ -88,6 +92,7 @@ def _scan(fb, b, cx, helpers, arr, be, now, nxt):
     removal of an army that is done (`in`, dead, tracked ROT_TRACK_T s, or no state). Throttled to ROT_T s per faction:
     a throttled call jumps to `nxt`."""
     mt, mp, mo = (_global_map(fb, b, cx, n) for n in (ROT_MOVED, ROT_PHASE, 'ourmv'))
+    mw = _global_map(fb, b, cx, bks.WAVE_LEFT)  # army -> wave stamp (cleared at release: the army re-enters through the ring)
     zero, neg, one_f, two_f = (b.const('f64', v) for v in (0, -1, 1, 2))
     half = _ratio(fb, b, 0.5)
     zi, one = b.const('i32', 0), b.const('i32', 1)
@@ -133,12 +138,14 @@ def _scan(fb, b, cx, helpers, arr, be, now, nxt):
     fb.label(rl)
     fb.op('Mov', dst=ph, src=two_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
+    b.call('haxe.ds.ObjectMap.remove', mw, fb.dyn(e))
     _emerg_clear(fb, b, cx, e)
     _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'life')
     fb.op('JAlways', offset=head)
     fb.label(rc)
     fb.op('Mov', dst=ph, src=two_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
+    b.call('haxe.ds.ObjectMap.remove', mw, fb.dyn(e))
     _emerg_clear(fb, b, cx, e)
     _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'cap')
     fb.op('JAlways', offset=head)

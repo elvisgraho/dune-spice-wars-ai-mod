@@ -61,6 +61,7 @@ CAPTURE_TARGET = 'bccap'  # army -> village at accepted muster claim, for owners
 SENT = 'bcdk'          # army -> last time the direct raze sent / kept it (heal.py: the resupply hold)
 WAVE_LEFT = 'bcdpa'    # army -> time it left with a wave (in this go when >= GO_TIME)
 COH_WAIT = 'bccw'      # army -> since when it waits for the column
+BUSY_ORD = 'bcbo'      # army -> AIOrderType index of the foreign order that made `_ready_gate` call it busy (shared `_log_skip` row field `bo`)
 
 # ---- kit strike (rules/bkcamp; every member posts, every member reads)
 KIT_BREACH = 'bckb'    # faction -> last pass it held Defense Breaches (MDefenseSabotage) unused: the go waits for one

@@ -227,11 +227,12 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     fb.label(ok)
 
 
-def _foreign_order(fb, b, cx, orders, army, yes):
+def _foreign_order(fb, b, cx, orders, army, yes, ot=None):
     """Jump to `yes` when `army` is in an order of `orders` other than Patrol (the idle order vanilla and the muster leave an
     army in: `aimod_free` and the muster's entry already read it as free, so the strike's ready test must too; killplan
     122247: Harkonnen's 82 `skip busy` rows at its staging while its M counted them, the go sent one army at a time); falls
-    through otherwise, also for null `orders`."""
+    through otherwise, also for null `orders`. `ot` (an i32 register, optional): the AIOrderType index of the order that
+    holds the army (thresholds MILITARY 1, DEFENSE 2, RESUPPLY 4, DISCOVERY 5), set before the jump to `yes`."""
     u = _uid('fo')
     k = fb.reg(cx.t('i32'))
     fb.op('JNull', reg=orders, offset=u + 'd')
@@ -246,6 +247,8 @@ def _foreign_order(fb, b, cx, orders, army, yes):
     ou = b.field(o, 'units')
     fb.op('JNull', reg=ou, offset=u + 'o')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(army)), offset=u + 'o')
+    if ot is not None:
+        fb.op('Mov', dst=ot, src=idx)
     fb.op('JAlways', offset=yes)
     fb.label(u + 'd')
 
@@ -255,11 +258,17 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     (go.py's march to the ring point, raze.py's waves): the same army ids, the same checks. Jump to `skip` with the reason
     in String register `why` when the army (any order holds it: busy; dying; refilling when `refill`; waiting out a strike
     or a worm: hold / worm, to `worm` when given; a claim above the raze's P_RAZE: claim) is not available; fall through
-    when it is. A non-mutating test: the claims themselves stay with `_claim_member`."""
+    when it is. A non-mutating test: the claims themselves stay with `_claim_member` (the one write is the diagnostic map
+    `bcbo` army -> AIOrderType index of the order that made it busy, cleared at each call, read by `_log_skip`)."""
     u = _uid('rg')
-    _foreign_order(fb, b, cx, orders, army, u + 'bz')
+    bom = _global_map(fb, b, cx, bks.BUSY_ORD)
+    b.call('haxe.ds.ObjectMap.remove', bom, fb.dyn(army))
+    ot = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ot, src=b.const('i32', -1))
+    _foreign_order(fb, b, cx, orders, army, u + 'bz', ot)
     fb.op('JAlways', offset=u + 'od')
     fb.label(u + 'bz')
+    b.call('haxe.ds.ObjectMap.set', bom, fb.dyn(army), fb.dyn(ot))
     fb.op('Mov', dst=why, src=fb.string('busy'))  # in a strike, a Resupply after a flee, a heal trip: not ours to send
     fb.op('JAlways', offset=skip)
     fb.label(u + 'od')
@@ -290,13 +299,58 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
 
 
 def _log_skip(fb, b, cx, helpers, fac, be, army, why, done):
-    """`bcamp` act skip: this army is not sent / counted, and why (one row per army and 20 s; `done` when throttled)."""
+    """`bcamp` act skip: this army is not sent / counted, and why (one row per army and 20 s; `done` when throttled).
+    `bo` = the AIOrderType index of the order behind a `busy` (1 Military, 2 Defense, 4 Resupply, 5 Discovery; -1: no
+    order read this pass, any other why): the live answer to which vanilla order holds the army out of the wave."""
     _throttle(fb, b, cx, 'bcskp', army, BC_SKIP_T, done)
     e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=e, src=army)
     d = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', e, be))
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'skip'), ('tgt', be), ('a', e), ('why', why), ('d', d)])
+    bo = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=bo, src=b.const('i32', -1))
+    bov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.BUSY_ORD), fb.dyn(army))
+    bon = _uid('lsb')
+    fb.op('JNull', reg=bov, offset=bon)
+    fb.op('SafeCast', dst=bo, src=bov)
+    fb.label(bon)
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'skip'), ('tgt', be), ('a', e), ('why', why), ('d', d),
+                                          ('bo', bo)])
+
+
+def _late_member_wave(fb, b, cx, fac, be, t, gt, join):
+    """A member that has not launched in this go `join` s after the strike commit is a late member (a far member whose
+    armies walk in one by one: killplan 134810, Harkonnen's three `wave` rows K 26k / 26k / 58k, each one army alone into the
+    guns 40-130 s after Fremen's 358k wave, nw 0 on the first): it joins the coalition's wave like a second wave of the
+    committing member. Stamps its wave gone time with the commit time (raze.py's `dgone`: an army reaching the ring after
+    `join` s waits for the pack bar, BC_WAVE2_K x the first wave's power) and its first wave power (`bcdepw`) with the
+    coalition's ring + arriving peak of this go (`bcsap`, an upper bound of the first wave). Nothing happens before the
+    commit, for a member that already launched or joined (its stamp is from this go), or without a peak. Called at the
+    entry of the direct raze (raze.py `go_dr`); the rest of the raze is unchanged."""
+    u = _uid('lw')
+    done = u + 'd'
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))
+    fb.op('JNull', reg=sv, offset=done)
+    sq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sq, src=sv)
+    fb.op('JSLt', a=sq, b=gt, offset=done)  # an older go's commit
+    wm = _global_map(fb, b, cx, bks.WAVE_GONE)
+    gv = b.call('haxe.ds.ObjectMap.get', wm, fb.dyn(fac))
+    fb.op('JNull', reg=gv, offset=u + 'n')
+    gq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gq, src=gv)
+    fb.op('JSGte', a=gq, b=gt, offset=done)  # this member's wave of this go left already
+    fb.label(u + 'n')
+    ag = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=ag, a=t, b=sq)
+    fb.op('JSLt', a=ag, b=b.const('f64', join), offset=done)  # the commit's own pass: the armies on the ring leave with it
+    pk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_ARR_PK), fb.dyn(be))
+    fb.op('JNull', reg=pk, offset=done)
+    pq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=pq, src=pk)
+    b.call('haxe.ds.ObjectMap.set', wm, fb.dyn(fac), fb.dyn(sq))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_PW), fb.dyn(fac), fb.dyn(pq))
+    fb.label(done)
 
 
 BC_ATB_REGEN = 523   # attribute Entity_HealthRegenPerDay_Flat (base life share regained per day while not fighting)
