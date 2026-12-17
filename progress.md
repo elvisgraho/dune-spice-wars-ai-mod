@@ -158,8 +158,8 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   `goodsshort`, an agreement, a counteroffer, a `proposeTrade` request (AUTONOMOUS-DIPLOMACY §2). Engine (REVERSING): the
   contract cost is the amount paid; `getResource` has no fog of war. The goods pass takes each short need in turn (`tna`,
   no repeat inside `TR_RETRY`); `pairs.py` skips a pair while `tbusy`; `tquote` reaches the steer menu (`QuoteMenu`).
-  `compareGoals` on a goal-less resource returns 0 (no fault), so the Research Agreement goal path never fired: agent
-  on it. Open: TR_* untuned; whether the need order (Influence, Solari, Plascrete, Intel) loses a decisive purchase.
+  `compareGoals` on a goal-less resource returns 0 (no fault); the Research Agreement goal path (never fired: Knowledge
+  has no goals; worth 0 to +30 a day vs the 300 gift) is removed (ab3822c). Open: TR_* untuned; whether the need order (Influence, Solari, Plascrete, Intel) loses a decisive purchase.
 - Adviser v3 requests (unrun): `gcap` (`rq` 7: `proposeTrade`, `allocateBallot`, probe; `v` 3); `mod.cmd goal request
   FACTION --match TOKEN --observed G --expires G+300` -> `gack` accepted, `greq attempt` + `settled`; same rid
   `duplicate`. `allocateBallot` (`rules/ballotreq.py`, ballot menu `steer/menus.py` from `cnest why soon`): after the
