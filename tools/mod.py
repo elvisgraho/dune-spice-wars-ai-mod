@@ -1130,17 +1130,20 @@ CALL_OPS = ('Call0', 'Call1', 'Call2', 'Call3', 'Call4', 'CallN')
 CLOSURE_OPS = ('StaticClosure', 'InstanceClosure')
 
 
-def find_callers(code, rx, prefixes=()):
-    """[(caller findex, caller name, callee name)] for every call op whose callee name matches `rx`, one pass over the
-    ops, no decompiling. Direct calls name the callee function. CallMethod/CallThis name the method the static type of
-    the object resolves to (its vtable slot; a subclass override is not listed). A call that cannot be resolved (a
-    structural Virtual type, a Dynamic object) is listed as `?.method (virtual)`. CallClosure is listed when the register
-    holds exactly one StaticClosure/InstanceClosure; others are skipped. A closure created in a function is named
-    `owner [closure fNNN]`."""
+def find_uses(code, rx, kinds=('call',), prefixes=()):
+    """[(findex, caller name, kind, target)] for every op use whose target text matches `rx`, one pass over the ops, no
+    decompiling. kind `call`: Call*, CallMethod/CallThis (named by the static type's vtable slot; a subclass override is
+    not listed), CallClosure (only when the register holds one StaticClosure/InstanceClosure; a call that cannot be
+    resolved is `?.method (virtual)`). `read`/`write`: Field/GetThis and SetField/SetThis, target `Type.field` with
+    Type the object register's static type (inherited fields resolved through the superclass chain), and DynGet/DynSet,
+    target `?.name`. `string`: the String op's text. `global`: GetGlobal/SetGlobal, target the global's type name.
+    A closure created in a function is named `owner [closure fNNN]`."""
     import boot
     from crashlink.core import Obj, Virtual
+    from crashlink.disasm import type_name
     names = {}
     owner = {}  # unnamed closure findex -> findex of the function that creates it
+    fields = {}  # type index -> resolved field list
 
     def base(idx):
         if idx not in names:
@@ -1169,39 +1172,68 @@ def find_callers(code, rx, prefixes=()):
             return f'?.{defn.fields[field].name.resolve(code)} (virtual)'
         return f'?.field{field} (virtual)'
 
+    def field_of(f, reg, field):
+        tid = f.regs[reg].value
+        defn = code.types[tid].definition
+        if not isinstance(defn, (Obj, Virtual)):
+            return f'?.field{field}'
+        if tid not in fields:
+            fields[tid] = defn.resolve_fields(code)
+        tname = defn.name.resolve(code) if isinstance(defn, Obj) else '?'
+        return f'{tname}.{fields[tid][field].name.resolve(code)}' if field < len(fields[tid]) else f'{tname}.field{field}'
+
     def closure_target(f, reg):
         writes = [op for op in f.ops if 'dst' in op.df and op.df['dst'].value == reg]
         if reg < f.resolve_nargs(code) or len(writes) != 1 or writes[0].op not in CLOSURE_OPS:
             return None
         return writes[0].df['fun'].value
 
-    raw = []  # (caller findex, callee: findex | name); closures are named once every creator is known
+    want = set(kinds)
+    raw = []  # (caller findex, kind, target: findex | text); closures are named once every creator is known
     for f in code.functions:
         fid = f.findex.value
         for op in f.ops:
-            kind = op.op
-            if kind in CLOSURE_OPS:
+            o = op.op
+            if o in CLOSURE_OPS:
                 target = op.df['fun'].value
                 if base(target) == '<none>' and target != fid:
                     owner.setdefault(target, fid)
-            elif kind in CALL_OPS:
-                raw.append((fid, op.df['fun'].value))
-            elif kind == 'CallMethod' and op.df['args'].value:
-                raw.append((fid, method(f, op.df['args'].value[0].value, op.df['field'].value)))
-            elif kind == 'CallThis':
-                raw.append((fid, method(f, 0, op.df['field'].value)))
-            elif kind == 'CallClosure':
+            elif 'call' in want and o in CALL_OPS:
+                raw.append((fid, 'call', op.df['fun'].value))
+            elif 'call' in want and o == 'CallMethod' and op.df['args'].value:
+                raw.append((fid, 'call', method(f, op.df['args'].value[0].value, op.df['field'].value)))
+            elif 'call' in want and o == 'CallThis':
+                raw.append((fid, 'call', method(f, 0, op.df['field'].value)))
+            elif 'call' in want and o == 'CallClosure':
                 target = closure_target(f, op.df['fun'].value)
                 if target is not None:
-                    raw.append((fid, target))
+                    raw.append((fid, 'call', target))
+            elif o in ('Field', 'SetField', 'GetThis', 'SetThis') and want & {'read', 'write'}:
+                kind = 'read' if o in ('Field', 'GetThis') else 'write'
+                if kind in want:
+                    reg = 0 if o.endswith('This') else op.df['obj'].value
+                    raw.append((fid, kind, field_of(f, reg, op.df['field'].value)))
+            elif o in ('DynGet', 'DynSet'):
+                kind = 'read' if o == 'DynGet' else 'write'
+                if kind in want:
+                    raw.append((fid, kind, '?.' + op.df['field'].resolve(code)))
+            elif 'string' in want and o == 'String':
+                raw.append((fid, 'string', op.df['ptr'].resolve(code)))
+            elif 'global' in want and o in ('GetGlobal', 'SetGlobal'):
+                raw.append((fid, 'global', type_name(code, op.df['global'].resolve(code))))
     out = set()
-    for fid, callee in raw:
-        callee = label(callee) if isinstance(callee, int) else callee
-        if rx.search(callee):
+    for fid, kind, target in raw:
+        target = label(target) if isinstance(target, int) else target
+        if rx.search(target):
             caller = label(fid)
             if not prefixes or caller.startswith(tuple(prefixes)):
-                out.add((fid, caller, callee))
+                out.add((fid, caller, kind, target))
     return sorted(out)
+
+
+def find_callers(code, rx, prefixes=()):
+    """[(caller findex, caller name, callee name)]: the `call` rows of find_uses."""
+    return [(fid, caller, callee) for fid, caller, _, callee in find_uses(code, rx, ('call',), prefixes)]
 
 
 def cmd_callers(args):
@@ -1211,6 +1243,19 @@ def cmd_callers(args):
     path = BACKUP / name if (BACKUP / name).exists() else GAME / name
     for fid, caller, callee in find_callers(boot.load(path), rx, args.prefix):
         print(f'{fid}\t{caller}\t{callee}')
+
+
+def cmd_uses(args):
+    import boot
+    kinds = args.kind.split(',')
+    bad = set(kinds) - {'call', 'read', 'write', 'string', 'global'}
+    if bad:
+        sys.exit(f'unknown --kind {sorted(bad)}')
+    rx = re.compile(args.pattern, re.I)
+    name = 'hlbootdx.dat' if args.boot == 'dx' else 'hlboot.dat'
+    path = BACKUP / name if (BACKUP / name).exists() else GAME / name
+    for row in find_uses(boot.load(path), rx, kinds, args.prefix):
+        print('\t'.join(map(str, row)))
 
 
 def main():
@@ -1236,6 +1281,11 @@ def main():
     c.add_argument('pattern', help='regex on the callee full name, e.g. "isAlly|areAtPeace"')
     c.add_argument('--in', dest='prefix', nargs='+', default=[], metavar='PREFIX', help='only callers whose name starts with one of these')
     c.add_argument('--boot', choices=['hl', 'dx'], default='hl', help='hlboot.dat (default) or hlbootdx.dat, from backup/')
+    u = sub.add_parser('uses', help='where field reads/writes, string constants, globals or calls matching a regex occur, read from the bytecode ops (no decompiling)')
+    u.add_argument('pattern', help='regex on the target: callee name, Type.field, string text or global type name, e.g. "garrison|siegeTarget"')
+    u.add_argument('--kind', default='call,read,write,string,global', help='comma list of call,read,write,string,global (default all)')
+    u.add_argument('--in', dest='prefix', nargs='+', default=[], metavar='PREFIX', help='only callers whose name starts with one of these')
+    u.add_argument('--boot', choices=['hl', 'dx'], default='hl', help='hlboot.dat (default) or hlbootdx.dat, from backup/')
     lg = sub.add_parser('log', help='summarize AI decisions from game.log (testbed ai-log); archives to work/logs/')
     lg.add_argument('file', nargs='?', help='a work/logs/*.log file instead of game.log')
     lg.add_argument('--faction')
@@ -1286,7 +1336,7 @@ def main():
         return run_match(a.minutes, a.fg)
     {'verify': lambda _: verify(), 'build': lambda _: build(False) or print('No AI data changes'),
      'install': cmd_install, 'uninstall': cmd_uninstall, 'testbed': cmd_testbed, 'index': cmd_index,
-     'find': cmd_find, 'dec': cmd_dec, 'callers': cmd_callers, 'log': cmd_log, 'launch': cmd_launch}[a.cmd](a)
+     'find': cmd_find, 'dec': cmd_dec, 'callers': cmd_callers, 'uses': cmd_uses, 'log': cmd_log, 'launch': cmd_launch}[a.cmd](a)
 
 
 if __name__ == '__main__':

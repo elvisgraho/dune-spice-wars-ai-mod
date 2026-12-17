@@ -13,6 +13,11 @@ class CallersTests(unittest.TestCase):
         rows = mod.find_callers(code, re.compile(r'isAlly', re.I), ['logic.state.Raid.'])
         self.assertIn('logic.state.Raid.isAlly', {caller for _, caller, _ in rows})
 
+    def test_raid_is_ally_reads_owner(self):
+        code = boot.load(mod.BACKUP / 'hlboot.dat')
+        rows = mod.find_uses(code, re.compile(r'owner', re.I), {'read'}, ['logic.state.Raid.isAlly'])
+        self.assertTrue(any(caller == 'logic.state.Raid.isAlly' and kind == 'read' for _, caller, kind, _ in rows))
+
 
 if __name__ == '__main__':
     unittest.main()

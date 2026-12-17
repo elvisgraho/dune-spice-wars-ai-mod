@@ -53,7 +53,7 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
    a reproducible code defect or a requested capability. Use a focused scenario when the relevant case is missing.
    Check the scenario's key bindings before using L. It can change the match.
 2. Identify the first failed decision and the owner responsible. Read the current emitter and its callers.
-   Use `mod find`, `mod dec` and `mod callers` (who calls X, from the bytecode ops) for unresolved engine behavior. Check [REVERSING](docs/REVERSING.md) first.
+   Use `mod find`, `mod dec`, `mod callers` and `mod uses` (who calls X, who reads/writes a field, uses a string or global, from the bytecode ops) for unresolved engine behavior. Check [REVERSING](docs/REVERSING.md) first.
 3. Edit `patches/data.json` only for a verified data reader and an intended global effect. Per-faction rules
    belong in `tools/rules/` with wiring in `tools/behave.py`. Check mixed play and unknown mod content.
 4. Run `.venv\Scripts\python.exe tools\bcheck.py`; it must report zero issues.
