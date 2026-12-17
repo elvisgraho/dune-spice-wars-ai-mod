@@ -44,6 +44,7 @@ safe: each section in a trap."""
 from rules.common import *  # noqa: F401,F403
 from rules.pairs import _pair_map, _reasons, ST_LEADER
 from rules.council import inf_reserve
+from rules.pactkeep import war_intent
 from rules.bkstate import (T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
                          _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked)
@@ -339,6 +340,8 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     xo = fb.reg(cx.t('ent.Object'))
     i, ri, stc = _i(fb, cx), _i(fb, cx), _i(fb, cx)
     fb.op('Mov', dst=i, src=b.const('i32', 0))
+    wskip = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=wskip, value=False)
     b.loop_head('gpl')
     fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='gpe')
     fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
@@ -365,6 +368,11 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JAlways', offset='gpsc')
     fb.label('gptr')
     fb.op('JTrue', cond=b.call('logic.state.DiplomacyManager.hasTreatyWith', dm, tname, fac, x), offset='gpl')
+    gwi = _uid('gwi')
+    war_intent(fb, b, cx, fac, x, gwi, t)  # rules/pactkeep.py: no agreement with a faction we mean to fight (tdec why war)
+    fb.op('Bool', dst=wskip, value=True)
+    fb.op('JAlways', offset='gpl')
+    fb.label(gwi)
     fb.op('Mov', dst=cap, src=one)
     fb.label('gpsc')
     _accept(fb, b, cx, fac, x, acc)
@@ -380,6 +388,11 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JAlways', offset='gpl')
     fb.label('gpe')
     fb.op('JNotNull', reg=bx, offset='hasp')
+    gnw = _uid('gnw')
+    fb.op('JFalse', cond=wskip, offset=gnw)
+    decide(6, 'none', 'war')  # every candidate agreement partner is one we mean to fight
+    fb.op('JAlways', offset='end')
+    fb.label(gnw)
     decide(1, 'none', 'nopartner')
     fb.op('JAlways', offset='end')
     fb.label('hasp')

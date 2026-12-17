@@ -45,6 +45,7 @@ from rules.game_data import game_rows
 from rules.vgate import vanilla_gate
 from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
 from rules.council import inf_reserve
+from rules.pactkeep import war_intent
 from rules.bkstate import (DAY, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK,
                            T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN, T_NEEDS, T_SETTLED,
                            T_CTR, T_CTRO, T_GDKEY, T_FIN, denial_need, plan_did)
@@ -465,12 +466,23 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     trade = b.call('hl.types.ArrayDyn.getDyn', params, b.const('i32', 0))
     fb.op('JNull', reg=trade, offset='end')
     k = _i(fb, cx)
-    for side in ('sendRes', 'receiveRes'):  # a treaty bundle is peace.py's and vanilla's
+    # an Agreement (Trade / Research / Political) bundle is read below against our war decision on its sender
+    agr, ndy, atx = fb.reg(cx.t('bool')), _nul(fb, cx.t('dyn')), _uid('tag')
+    fb.op('Bool', dst=agr, value=False)
+    for side in ('sendRes', 'receiveRes'):
+        ax, askip = b.call('$Std.string', fb.get(trade, side, 'treaties')), _uid('tas')
+        fb.op('JNull', reg=ax, offset=askip)
+        fb.op('JSLt', a=b.call('String.indexOf', ax, fb.string('Agreement'), ndy), b=b.const('i32', 0), offset=askip)
+        fb.op('Bool', dst=agr, value=True)
+        fb.label(askip)
+    fb.op('JTrue', cond=agr, offset=atx)
+    for side in ('sendRes', 'receiveRes'):  # any other treaty bundle is peace.py's and vanilla's
         tl, skip = fb.get(trade, side, 'treaties', 'length'), _uid('tit')
         fb.op('JNull', reg=tl, offset=skip)
         fb.op('SafeCast', dst=k, src=tl)
         fb.op('JSGt', a=k, b=b.const('i32', 0), offset='end')
         fb.label(skip)
+    fb.label(atx)
     so = fb.get(trade, 'sendRes', 'object')
     fb.op('JNull', reg=so, offset='end')
     fb.op('JFalse', cond=b.call('hl.BaseType.check', _faction_class_of(fb, cx), so), offset='end')
@@ -495,6 +507,14 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     fb.op('Mov', dst=rem, src=zero)
     _map_val(fb, b, cx, _global_map(fb, b, cx, T_REM), fac, 'nrem', dst=rem)
     fb.label('nrem')
+    # an Agreement offered by a faction we mean to fight: the pact would end with that war (rules/pactkeep.py), so it is refused
+    nag = _uid('tnag')
+    fb.op('JFalse', cond=agr, offset=nag)
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, sender), offset='end')
+    war_intent(fb, b, cx, fac, sender, 'end')
+    fb.op('Mov', dst=why, src=fb.string('war'))
+    fb.op('JAlways', offset='act')
+    fb.label(nag)
     # a deal that deepens (or opens) a shortfall within the window, by more than the slack
     fb.op('JSGt', a=rem, b=b.const('f64', TR_IN_WIN), offset='inf')
     fb.op('JSLte', a=rem, b=zero, offset='inf')

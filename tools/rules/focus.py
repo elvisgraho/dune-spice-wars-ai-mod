@@ -26,7 +26,7 @@ leash holds is no member. Per group:
   - the winner's detachment gets the target (maps `fgt` army -> enemy, `fgs` -> pass time, `fgg` -> M) and an ArmyFight from
     this pass (re-sent every FGRP_RESEND_T s unless it already fights it); the rest of the group is stamped `fgm` (holds its
     siege: micro refuses their ArmyFight at an army). A group whose enemies do not matter before M falls is stamped `fgm` whole.
-    An army that was assigned last pass and is not now gets ArmySiege on M at once.
+    An army that was assigned last pass and is not now gets ArmySiege on M at once (only while M's owner is neutral, ours or at war with us: a peace is not broken by it).
 Readers: micro.py (`focus_assigned` / `focus_held`: the assigned army's ArmyFight goes to the focus, a holder's is refused),
 raze.py (an assigned army is fighting, never re-sent ArmySiege), strike.py (`focus_pref`: the group's focus is the strike's
 target). Rows: `fgrp` (f, act set / keep / end, why, tgt, M, n members, na assigned, ttk, dc, dk, T = M's fall time) and
@@ -648,6 +648,13 @@ def build_focus(cx, helpers):
     flee_owned(fb, b, cx, ra, t, 'rl2')
     fb.op('JAlways', offset='rl')
     fb.label('rl2')
+    # a siege on a structure of a faction we are not at war with is treason (Faction.onHostileAction): the peace that ended
+    # the group (ForcePeace, truce) must not be followed by the released army's siege (killplan 221611, g3210 -> war g3214)
+    rto = b.call('ent.Entity.get_owner', rtge)
+    fb.op('JNull', reg=rto, offset='rl3')  # neutral: no status
+    fb.op('JEq', a=rto, b=fac, offset='rl3')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, rto), offset='rl')
+    fb.label('rl3')
     _do_on(fb, b, cx, rae, 'ArmySiege', rtge, fac)
     b.call('haxe.ds.ObjectMap.remove', fgsn, fb.dyn(ra))
     fb.op('JAlways', offset='rl')
