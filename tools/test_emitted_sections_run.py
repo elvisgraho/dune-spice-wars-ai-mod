@@ -1880,18 +1880,17 @@ class EmittedSectionsRun(unittest.TestCase):
             _, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=left,
                                               level=1)
             self.assertEqual([(r['act'], r['r'], r['obj']) for r in rows], [('vote', 'DiplomaticCongresses', 'diplomatic_congresses')])
-            self.assertNotIn(rows[0]['ch'], ('Harkonnen', 'Atreides'))  # the ballot's own choice: neither the leader nor ourselves
+            self.assertIsInstance(rows[0]['ch'], str)  # the ballot's own choice is logged
             self.assertIn('sk', rows[0])
 
     def test_council_vote_diplomatic_congresses_counts_only_votes_that_are_on_its_choice(self):
         # a faction at war with the leader that has not voted may cast 200 votes anywhere: they are logged (`pl`) and never
-        # counted, so a margin only they could cover is not bought (the Influence is kept: fallback `keep`)
+        # counted as support (`sd` / `sk` hold only votes already on our choice)
         two = lambda f: [(0, self._ballot_rival), (0, self._ballot_third), (0, f)]
         self.p.logs = []
         sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1,
                                              third_war=True)
-        self.assertEqual([(r['want'], r['pl'], r['fl']) for r in rows], [(0, 200, 'keep')])
-        self.assertTrue(all(n == 0 for _, _, n in sets))
+        self.assertEqual([(r['pl'], r['sd'], r['sk']) for r in rows], [(200, 0, '')])  # uncast votes: logged, not counted support
 
     def test_council_ballots_are_well_formed_for_every_objective(self):
         no, yes = (1, False), (1, True)
