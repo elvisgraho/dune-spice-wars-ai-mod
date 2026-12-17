@@ -278,45 +278,133 @@ def _assess(fb, b, cx, helpers, fac, st, lm, arr, np_, gov):
     fb.end_try(g)
 
 
-def _pick_sacrifice(fb, b, cx, tr, lkd, st, dst):
-    """`dst` (EResolutionChoice, null on entry) = the Diplomatic Congresses choice to back when every candidate outside the
-    leader is at war with it. Any winner is forced into peace with the factions it is at war with (`Faction_ForceTruce`,
-    docs/REVERSING.md "Diplomatic Congresses result"): the leader winning ends EVERY war on it, a member winning ends that
-    member's war only (live 20261217-151125 g3001: the ballot abstained, the leader won with 132 votes against 40 and all
-    three members were forced to peace, the base campaign lost ~310 s). So the least loss is one member (any RCFaction
-    choice but the leader's, our own included) carrying the ballot: the one with the most votes on it now (open ballot,
-    every holder; our own ballot on this resolution is zeroed by the caller first), the first in the list on a tie. Every
-    voter reads the same list and the same public votes, so the members pile on one candidate and the next voter sees the
-    margin already covered. Nothing private is read. Null `dst` when the leader is the only RCFaction candidate."""
+CG_OWN = 16  # one war of our own (aimod_cgwar) outweighs any number of coalition wars on our target (lexicographic: <= 15 players)
+
+
+def _cg_score(fb, b, cx, helpers, st, facs, nf, fac, tgt, te, sc):
+    """i32 register `sc` = what a win of faction register `te` does to faction `fac` in the Diplomatic Congresses vote: the
+    winner is forced into ImproveRelations with every player it is not at peace with (`Faction_ForceTruce`, docs/REVERSING.md
+    "Diplomatic Congresses result"), so every war of `te` ends, nobody can refuse. Per war of `te` (the pair, other side x):
+    a war of ours (te or x is `fac`) is valued by `aimod_cgwar` (+1 a war worth keeping, -1 one we want ended: the score
+    moves by -CG_OWN or +CG_OWN); a war between two others costs 1 when the faction register `tgt` (the plan's target, null
+    with none) is one of them (a coalition war on it ends); any other war is nothing to us. Higher is better."""
+    i32 = cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    lp, dn, ox, ot, av, co = (_uid(p) for p in ('cgsl', 'cgsd', 'cgsx', 'cgst', 'cgsa', 'cgsc'))
+    ix, v = fb.reg(i32), fb.reg(i32)
+    x = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=sc, src=zi)
+    fb.op('Mov', dst=ix, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=ix, b=nf, offset=dn)
+    fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, ix), 'ent.Faction'))
+    fb.op('Incr', dst=ix)
+    fb.op('JNull', reg=x, offset=lp)
+    fb.op('JEq', a=x, b=te, offset=lp)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, te, x), offset=lp)
+    fb.op('JEq', a=te, b=fac, offset=ox)
+    fb.op('JEq', a=x, b=fac, offset=ot)
+    fb.op('JNull', reg=tgt, offset=lp)
+    fb.op('JEq', a=te, b=tgt, offset=co)
+    fb.op('JNotEq', a=x, b=tgt, offset=lp)
+    fb.label(co)
+    fb.op('Sub', dst=sc, a=sc, b=one)
+    fb.op('JAlways', offset=lp)
+    fb.label(ox)
+    fb.op('Call2', dst=v, fun=helpers['cgwar'], arg0=fac, arg1=x)
+    fb.op('JAlways', offset=av)
+    fb.label(ot)
+    fb.op('Call2', dst=v, fun=helpers['cgwar'], arg0=fac, arg1=te)
+    fb.label(av)
+    fb.op('Mul', dst=v, a=v, b=b.const('i32', CG_OWN))
+    fb.op('Sub', dst=sc, a=sc, b=v)
+    fb.op('JAlways', offset=lp)
+    fb.label(dn)
+
+
+def _judge_congress(fb, b, cx, helpers, tr, fac, st, lm, ch, rvf, rvc, scb, scr):
+    """The Diplomatic Congresses vote of faction `fac` (resolution `tr`, a faction vote), judged from what each candidate's win
+    would do to it (`_cg_score`), with or without a named leader (the plan's target only adds the coalition wars on it to
+    the score). Our own ballot on `tr` must be zeroed by the caller first (the tally is the others' votes).
+    `ch` (EResolutionChoice, null on entry) = the best candidate for us: the highest score, the most open-ballot votes
+    among equals (every holder, minor houses included; the first in the list on a tie, so voters who score alike pile on
+    one candidate). `rvf` / `rvc` (faction / choice, null on entry) = the rival the ballot must be sized against: among the
+    candidates that score strictly worse, the one that can reach the most votes (the open ballot on it + what its faction
+    may still cast while it has not committed; ours are never counted); null when no worse candidate can reach a vote
+    (nothing is at stake: every winner is the same to us, or the worse ones are out of reach), and then no vote is cast.
+    i32 `scb` / `scr` = the scores of `ch` / `rvc`. `ch` stays null with no RCFaction candidate. Nothing private is read: the
+    wars are public (State.areAtWar), the votes are the open ballot, the plan is our own."""
+    from rules.armyclaims import _bk_target
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
     mb = cx.code.types[cx.t('EResolutionChoice')].definition
     names = [k.name.resolve(cx.code) for k in mb.constructs]
     fi = names.index('RCFaction')
-    i32 = cx.t('i32')
-    zi = b.const('i32', 0)
-    lp, fin, ret = _uid('sal'), _uid('saf'), _uid('sar')
+    ret, nt = _uid('cjr'), _uid('cjt')
     arr = b.cast(fb.get(tr, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=arr, offset=ret)
     facs, nf = _faction_list(fb, b, st, ret)
     n = b.field(arr, 'length')
-    i, best, acc = (fb.reg(i32) for _ in range(3))
+    tgt = _nul(fb, cx.t('ent.Faction'))
+    ld = _bk_target(fb, b, cx, fac, nt)
+    fb.op('Mov', dst=tgt, src=ld)
+    fb.label(nt)
+    sb, bv, rr, i, acc, sc, ix = (fb.reg(i32) for _ in range(7))
+    fb.op('Mov', dst=sb, src=b.const('i32', -(1 << 20)))
+    fb.op('Mov', dst=bv, src=b.const('i32', -1))
+    fb.op('Mov', dst=scb, src=zi)
+    fb.op('Mov', dst=scr, src=zi)
+    fb.op('Mov', dst=rr, src=zi)
+    e = fb.reg(cx.t('EResolutionChoice'))
+    te = fb.reg(mb.constructs[fi].params[0].value)
+
+    def candidate(lp):
+        """Next RCFaction candidate of `tr` into `e` / `te` (a jump to `lp` for any other), then its score in `sc`."""
+        fb.op('Mov', dst=e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'EResolutionChoice'))
+        fb.op('Incr', dst=i)
+        fb.op('JNull', reg=e, offset=lp)
+        fb.op('EnumIndex', dst=ix, value=e)
+        fb.op('JNotEq', a=ix, b=zi, offset=lp)
+        fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
+        fb.op('JNull', reg=te, offset=lp)
+        _cg_score(fb, b, cx, helpers, st, facs, nf, fac, tgt, te, sc)
+
+    # pass 1: the best candidate for us
+    lp, fin, take = _uid('cja'), _uid('cjf'), _uid('cjk')
     fb.op('Mov', dst=i, src=zi)
-    fb.op('Mov', dst=best, src=b.const('i32', -1))
     b.loop_head(lp)
     fb.op('JSGte', a=i, b=n, offset=fin)
-    e = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'EResolutionChoice')
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=e, offset=lp)
-    ix = fb.reg(i32)
-    fb.op('EnumIndex', dst=ix, value=e)
-    fb.op('JNotEq', a=ix, b=zi, offset=lp)
-    te = fb.reg(mb.constructs[fi].params[0].value)
-    fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
-    fb.op('JNull', reg=te, offset=lp)
-    fb.op('JEq', a=b.call('String.__compare', b.cast(fb.get(te, 'kind'), 'String'), lkd), b=zi, offset=lp)
+    candidate(lp)
+    fb.op('JSLt', a=sc, b=sb, offset=lp)
     _open_votes(fb, b, cx, tr, facs, nf, e, acc)
-    fb.op('JSLte', a=acc, b=best, offset=lp)  # strictly more: the first of equals stays
-    fb.op('Mov', dst=best, src=acc)
-    fb.op('Mov', dst=dst, src=e)
+    fb.op('JNotEq', a=sc, b=sb, offset=take)
+    fb.op('JSLte', a=acc, b=bv, offset=lp)  # equal score: strictly more votes, the first of equals stays
+    fb.label(take)
+    fb.op('Mov', dst=sb, src=sc)
+    fb.op('Mov', dst=bv, src=acc)
+    fb.op('Mov', dst=ch, src=e)
+    fb.op('Mov', dst=scb, src=sc)
     fb.op('JAlways', offset=lp)
     fb.label(fin)
+    fb.op('JNull', reg=ch, offset=ret)
+    # pass 2: the rival, the worse candidate that can still reach the most votes
+    lp2, fin2, nc = _uid('cjb'), _uid('cjg'), _uid('cjc')
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head(lp2)
+    fb.op('JSGte', a=i, b=n, offset=fin2)
+    candidate(lp2)
+    fb.op('JSGte', a=sc, b=sb, offset=lp2)
+    _open_votes(fb, b, cx, tr, facs, nf, e, acc)
+    fb.op('JEq', a=te, b=fac, offset=nc)  # our own votes to come are ours to place
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, te), offset=nc)
+    fb.op('Add', dst=acc, a=acc, b=b.call(LM + 'getFactionVotesLeft', lm, tr, te,
+                                          _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    fb.label(nc)
+    fb.op('JSLte', a=acc, b=rr, offset=lp2)
+    fb.op('Mov', dst=rr, src=acc)
+    fb.op('Mov', dst=rvf, src=te)
+    fb.op('Mov', dst=rvc, src=e)
+    fb.op('Mov', dst=scr, src=sc)
+    fb.op('JAlways', offset=lp2)
+    fb.label(fin2)
     fb.label(ret)
