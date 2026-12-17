@@ -118,11 +118,15 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   wait` there, then 97%); `keepact` / `opz` never arose. Check: did `keepact` sieges complete or did an owner army arrive; `opz` pause then resume; `cfire choice wait`
   `ph` 5 (does Action fail by itself under Cease Fire?). Open: the Aldalus stall (g3485-3730, `dn` 0, ended by a Cease
   Fire cast), read from the new `sfire` rows.
-- Full-village ban (769663e, 1c1e56c, e1d460e unrun): a 2nd refusal within 900 s bans (village, kind) and every kind
-  there (`bstc` `*`) while full, ended by any Success. 161849: village 661 refused 3 kinds in 34 s, 3 cycles (the ban's
-  district-slot recount read "not full" after vanilla's replace demolition while the engine still answered r 157). Now
-  the test is the engine's own: `getEmptyOutpostSlots(s) <= 0` (REVERSING). Check: `bstall` r 157 <= 2 per village per
-  900 s; `esteer why full` keeps coming while refused. A 3rd refusal again: log both slot counts at the check.
+- Full-village ban (769663e, 1c1e56c, e1d460e, a8fa801 unrun): a 2nd refusal of k bans (village, k) and every kind
+  there (`bstc` `*`) for 900 s while `getEmptyOutpostSlots <= 0`. 165117 had two holes: the scorer read k's own entry
+  first and skipped `*` once that entry had expired (87 of 92 refusals inside a running ban were such kinds; village
+  894 MilitaryFactory g2014 / g2029 / g3289), and any Success removed `*` though its slot made the village full again
+  (894: 4 kinds in 620 s). Now either entry running bans; Success keeps `*`. Check: `bstall` r 157 <= 2 per village
+  per 900 s, none inside a running ban, none right after a `bstart` at that village; `esteer why full` for every kind.
+  Open: the 900 s expiry lets a full village be refused, and a building demolished by vanilla's replace, once per
+  900 s with no capacity change (130 cycles over 39 villages in 165117); whether to hold the ban per fullness episode
+  needs what those replaces swapped (agent adding a demolition row).
 - Hegemony per tax interval: the tax is 1000 x 1.2 with a Research Center, plus level sources (`setProd`: villages,
   regions, buildings) moving with captures; the planner already reads the modified tax. New `hadd` row (every discrete
   `HegemonyData.addValue`, not the per-tick site); `econjoin.heg` splits passive / payments / level change. Check: `hadd`
