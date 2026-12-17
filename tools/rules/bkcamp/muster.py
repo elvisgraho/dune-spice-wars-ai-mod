@@ -178,6 +178,15 @@ def _emit_muster(c):
     ffcc, ffcm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # a candidate's Annex cost / the cheapest one refused on it (denial reading)
     fb.op('Mov', dst=ffcc, src=zero)
     fb.op('Mov', dst=ffcm, src=b.const('f64', 1 << 20))
+    # candidates the power test refused one by one (`np`), the largest free power (`pb`) and the lowest bar (`pn`) among them: `pb` under
+    # `pn` = too few free armies for any candidate, `pb` over it = the strong ones were refused on the at-war armies near them
+    ffnp, ffpb, ffpn = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=ffnp, src=zero)
+    fb.op('Mov', dst=ffpb, src=zero)
+    fb.op('Mov', dst=ffpn, src=b.const('f64', 1 << 30))
+    ffp, ffh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # free muster power for a capture there / the at-war armies near it + a militia (`_ff_power`)
+    fb.op('Mov', dst=ffp, src=zero)
+    fb.op('Mov', dst=ffh, src=zero)
     pinned = parse_campaign_target(helpers['campaign_target']) if helpers.get('campaign_target') is not None else None
     ffpk = ffpin = ffpa = pn = None
     if pinned:
@@ -226,6 +235,34 @@ def _emit_muster(c):
     ffbd, ffq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffbd, src=b.const('f64', 1 << 20))
     ffc = fb.reg(cx.t('ent.Entity'))
+
+    def _ff_power(tgt, tag):
+        """Sets `ffp` (our free muster power for a capture at `tgt`: free or already ours, in attrition within BC_ATT_R of it, above
+        the refill floors away from it), `ffh` (the at-war armies within BC_FF_R of it + BC_FF_MIL militia) and `ffq` (BC_FF_K x
+        `ffh`, the bar). `tag` suffixes the labels so the candidate loop's test and the pick's own run apart."""
+        lp, lpd = 'ffp' + tag, 'ffpd' + tag
+        fb.op('Mov', dst=ffp, src=zero)
+        ffj = fb.reg(cx.t('i32'))
+        ffa = _army_loop(fb, b, my, mlen, ffj, lp, lpd)
+        fb.op('JNotNull', reg=b.field(ffa, 'harvestComponent'), offset=lp)
+        fb.op('Call2', dst=ok, fun=free, arg0=ffa, arg1=orders)
+        fb.op('JTrue', cond=ok, offset=lp + '_ok')
+        _ours_claimed(ffa, lp + '_ok', lp)
+        fb.label(lp + '_ok')
+        fb.op('JFalse', cond=att, offset=lp + '_c')  # attrition: only the armies it would take (within BC_ATT_R)
+        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffa, tgt), b=b.const('f64', BC_ATT_R), offset=lp)
+        fb.label(lp + '_c')
+        # one the muster would refill first (BC_DEP_LIFE / BC_DEP_SUP, away from the village) isn't counted
+        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffa, tgt), b=b.const('f64', BC_DR_AT), offset=lp + '_w')
+        _refill_gate(fb, b, cx, ffa, lp, lp + '_w', q=ffq)
+        fb.op('Call1', dst=ffq, fun=pw, arg0=ffa)
+        fb.op('Add', dst=ffp, a=ffp, b=ffq)
+        fb.op('JAlways', offset=lp)
+        fb.label(lpd)
+        fb.op('Call3', dst=ffh, fun=helpers['threat'], arg0=fac, arg1=tgt, arg2=b.const('f64', BC_FF_R))
+        fb.op('Add', dst=ffh, a=ffh, b=b.const('f64', BC_FF_MIL))
+        fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K))
+
     # stepping stones (user 2026-10-25, match 61: Fremen, far from Arrakeen, did nothing for 17 min; it could have
     # taken villages to extend its reach): with no foothold candidate, a village >= BC_STEP_GAIN nearer B than our
     # staging and within BC_STEP_R of it (reachable from our land) qualifies too; footholds come first
@@ -326,6 +363,22 @@ def _emit_muster(c):
         fb.op('Add', dst=ffnl, a=ffnl, b=b.const('f64', 1))
         fb.op('JAlways', offset='ffl')
     fb.label('ffl_cl')
+    # the power test per candidate (killplan 20261217-161849: Fremen's pick ended `footx` why 5 with 4-5 candidates, none refused
+    # on cost, for ~850 s: the one best-ranked village (the nearest to staging, or the step that gains most) failed the test
+    # and no other was tried, while Smugglers / Harkonnen lost the same way): a village our free power can't hold is next
+    # candidate, not the end of the pick. The pin is judged after the loop (`pinx` why power).
+    if pinned:
+        fb.op('JTrue', cond=ffpin, offset='ffl_pw')
+    _ff_power(ffc, 'c')
+    fb.op('JSGte', a=ffp, b=ffq, offset='ffl_pw')
+    fb.op('Add', dst=ffnp, a=ffnp, b=b.const('f64', 1))
+    fb.op('JSLte', a=ffp, b=ffpb, offset='ffl_pb')
+    fb.op('Mov', dst=ffpb, src=ffp)
+    fb.label('ffl_pb')
+    fb.op('JSGte', a=ffq, b=ffpn, offset='ffl')
+    fb.op('Mov', dst=ffpn, src=ffq)
+    fb.op('JAlways', offset='ffl')
+    fb.label('ffl_pw')
     # a foothold: nearest to our staging (our side), else to the base; a step: BC_STEP_KEY + its distance to B (any
     # foothold first, then the step that gains most)
     fb.op('Mov', dst=ffq, src=ffdb)
@@ -358,31 +411,13 @@ def _emit_muster(c):
     fb.label('ffl_d')
     fb.op('JNotNull', reg=ffv, offset='ffl_h')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 4))
+    fb.op('JSLte', a=ffnp, b=zero, offset='ff_d')
+    fb.op('Mov', dst=ffwy, src=b.const('i32', 5))  # a candidate the power test refused: the pick ended on power
     fb.op('JAlways', offset='ff_d')
     fb.label('ffl_h')
-    # strong enough: our free muster power vs the at-war armies near it + a militia
-    ffp, ffh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ffp, src=zero)
-    ffj = fb.reg(cx.t('i32'))
-    ffa = _army_loop(fb, b, my, mlen, ffj, 'ffp', 'ffpd')
-    fb.op('JNotNull', reg=b.field(ffa, 'harvestComponent'), offset='ffp')
-    fb.op('Call2', dst=ok, fun=free, arg0=ffa, arg1=orders)
-    fb.op('JTrue', cond=ok, offset='ffp_ok')
-    _ours_claimed(ffa, 'ffp_ok', 'ffp')
-    fb.label('ffp_ok')
-    fb.op('JFalse', cond=att, offset='ffp_c')  # attrition: only the armies it would take (within BC_ATT_R)
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffa, ffv), b=b.const('f64', BC_ATT_R), offset='ffp')
-    fb.label('ffp_c')
-    # one the muster would refill first (BC_DEP_LIFE / BC_DEP_SUP, away from the village) isn't counted
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffa, ffv), b=b.const('f64', BC_DR_AT), offset='ffp_w')
-    _refill_gate(fb, b, cx, ffa, 'ffp', 'ffp_w', q=ffq)
-    fb.op('Call1', dst=ffq, fun=pw, arg0=ffa)
-    fb.op('Add', dst=ffp, a=ffp, b=ffq)
-    fb.op('JAlways', offset='ffp')
-    fb.label('ffpd')
-    fb.op('Call3', dst=ffh, fun=helpers['threat'], arg0=fac, arg1=ffv, arg2=b.const('f64', BC_FF_R))
-    fb.op('Add', dst=ffh, a=ffh, b=b.const('f64', BC_FF_MIL))
-    fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K))
+    # strong enough: our free muster power vs the at-war armies near it + a militia (the candidate loop's test, for the pick:
+    # `ffh` feeds the attrition send cap and the pack's bar below)
+    _ff_power(ffv, '')
     fb.op('JSGte', a=ffp, b=ffq, offset='ff_ok')
     if pinned:
         fb.op('JFalse', cond=ffpk, offset='ff_pwn')  # the pin was the pick: the power test drops it
@@ -435,6 +470,39 @@ def _emit_muster(c):
     _throttle(fb, b, cx, 'bcffl', fac, 30, 'ff_d')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footcap'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('P', ffp),
                                           ('H', ffh), ('step', ffbs)])
+    # `footsg` (diagnostic, same cadence): the capture's siege as the engine holds it, and what our armies near the village do. Smugglers'
+    # 10 armies stood 7-9 from Za-iel for 365 s (killplan 161849 g1090-1455: ArmySiege re-sent every pass, idle each time, no fight, no
+    # occupation) and the village life never showed; `vl` village life, `oc` occupied, `bs` its besieger, `n` our armies within BC_DR_AT,
+    # `ni` of them without an action, `nf` fighting
+    fb.op('JNull', reg=ffv, offset='ff_d')
+    sgs = b.field(b.cast(fb.dyn(ffv), 'ent.Structure'), 'siege')
+    fb.op('JNull', reg=sgs, offset='ff_d')
+    sgo = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=sgo, src=b.call('ent.comp.SiegeComponent.isOccupied', sgs))
+    sgb = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=sgb, src=fb.string('-'))
+    sgf = b.field(sgs, 'besiegingFaction')
+    fb.op('JNull', reg=sgf, offset='sg_bd')
+    fb.op('Mov', dst=sgb, src=fb.get(sgf, 'kind'))
+    fb.label('sg_bd')
+    sgn, sgi, sgx = (fb.reg(cx.t('i32')) for _ in range(3))
+    for r_ in (sgn, sgi, sgx):
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
+    sgj = fb.reg(cx.t('i32'))
+    sga = _army_loop(fb, b, my, mlen, sgj, 'sgl', 'sgld')
+    fb.op('JNotNull', reg=b.field(sga, 'harvestComponent'), offset='sgl')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', sga, ffv), b=b.const('f64', BC_DR_AT), offset='sgl')
+    fb.op('Incr', dst=sgn)
+    fb.op('JNotNull', reg=b.call('ent.Entity.getActionDesc', sga), offset='sg_f')
+    fb.op('Incr', dst=sgi)
+    fb.label('sg_f')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', sga), offset='sgl')
+    fb.op('Incr', dst=sgx)
+    fb.op('JAlways', offset='sgl')
+    fb.label('sgld')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footsg'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv),
+                                          ('vl%', b.call('ent.Entity.get_lifeRatio', ffv)), ('oc', sgo), ('bs', sgb), ('n', fb.dyn(sgn)),
+                                          ('ni', fb.dyn(sgi)), ('nf', fb.dyn(sgx))])
     fb.label('ff_d')
     # denial reading (AI-POLICY "Denial reading"; maps `bcden` / `bcdnk`, read by annex/scoring + valuation, strat, sdrop):
     # our foothold / step capture is bound by Authority (the pick ended with every candidate refused on the Annex cost, why 4)
@@ -500,8 +568,13 @@ def _emit_muster(c):
     fb.op('JSGte', a=ffxs, b=zero, offset='ffx_s')
     fb.op('Mov', dst=ffxs, src=zero)
     fb.label('ffx_s')
+    ffxn = fb.reg(cx.t('f64'))  # the lowest bar among the candidates the power test refused (0: none refused on it)
+    fb.op('Mov', dst=ffxn, src=zero)
+    fb.op('JSLte', a=ffnp, b=zero, offset='ffx_n')
+    fb.op('Mov', dst=ffxn, src=ffpn)
+    fb.label('ffx_n')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
-                                          ('ncost', ffnk), ('nclaim', ffnl),
+                                          ('ncost', ffnk), ('nclaim', ffnl), ('np', ffnp), ('pb', ffpb), ('pn', ffxn),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
                                           ('cm', ffxc), ('sv', ffxs), ('den', ffdp)])
     fb.label('ff_xd')

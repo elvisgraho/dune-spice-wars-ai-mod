@@ -629,6 +629,12 @@ The campaign uses direct commands and a shared strike against the main base.
   against the place it sends the army: our capture village (or the partner foothold it backs), the base only without one.
   Projected to the base, a member whose base walk costs more supply than its armies carry (Harkonnen / Smugglers, killplan
   151125: `skip refill` 308 / 216) claimed no army, so the foothold pack never formed (`footcap` x10 on Zay-dak, no `footgo`).
+- Foothold pick: the power test (free muster power >= `BC_FF_K` x (at-war armies within `BC_FF_R` + `BC_FF_MIL`)) runs per
+  candidate in the scan, so the best-ranked village failing it passes the turn to the next (killplan 20261217-161849: Fremen's
+  pick ended `footx` why 5 for ~850 s with 4-5 affordable candidates while the one nearest to staging, or the step gaining most,
+  was tested alone; Harkonnen / Smugglers lost the same way). `footx` `np` / `pb` / `pn` say how many it refused and by how much.
+  The first capture is what makes a member's armies count in Pm at all (`gfar`), so a pick that ends without one keeps the
+  campaign in attrition.
 - `muster.py` stages on friendly land and can seek a foothold. In `go.py` the ring can commit
   against D, against the strongest fresh M, or against both Da and a share of M. The ring
   counts only ready attackers: armies on the ring point that pass `shared._ready_gate` (no
