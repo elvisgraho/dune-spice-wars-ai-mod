@@ -109,8 +109,8 @@ def _emit_numbers(c):
     # army, where the reporter's own orders showed an ally's busy army as free), the campaign's claim map and the scratch registers
     orders = fb.reg(cx.t('hl.types.ArrayObj'))
     # power the muster can't reach this pass, by reason (the `pmx` row): busy, gate, life, nostg
-    xbz, xgt, xlf, xns, xgf = (fb.reg(cx.t('f64')) for _ in range(5))
-    for xr in (xbz, xgt, xlf, xns, xgf):
+    xbz, xgt, xlf, xns, xgf, xsh = (fb.reg(cx.t('f64')) for _ in range(6))
+    for xr in (xbz, xgt, xlf, xns, xgf, xsh):
         fb.op('Mov', dst=xr, src=zero)
     # this member's own share of P / Pm (the `pmx` row's po / pmo: `p` and `pm` are the coalition's, equal for every reporter, so
     # a member that sends nothing (Smugglers, killplan 134810) was invisible in them)
@@ -288,12 +288,19 @@ def _emit_numbers(c):
     fb.op('JAlways', offset='m_nn')
     fb.label('m_rf')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset='m_lf')
-    fb.op('Add', dst=xgt, a=xgt, b=q)
     # `gfar`, a part of `gate`: refused even at max supply (the walk off our land costs more than the army carries, a Supply
-    # Drop's credit included); the rest of `gate` is an army that is only short now and arrives once it is resupplied
+    # Drop's credit included). An army that passes at max supply and is only short now arrives once it is resupplied: it is
+    # reachable power, so Pm counts it (`sh` on the `pmx` row; M still does not: the go sends what is ready). Killplan 165117:
+    # Smugglers' Pm share swung 31k - 460k and Harkonnen's 0 - 312k between rows 60 s apart with P steady at ~1.46M, `gate`
+    # minus `gfar` up to 323k / 277k: armies cross the supply floor as they resupply and walk, and every swing under the 1.5 x Da
+    # go bar reset the phase's 20 s hold
     _arrive_gate(fb, b, cx, helpers, a, be, 'm_gf', 'm_gp', full=True)
+    fb.op('Add', dst=xsh, a=xsh, b=q)
+    fb.op('Add', dst=pm, a=pm, b=q)
+    fb.op('Add', dst=pmo, a=pmo, b=q)
     fb.op('JAlways', offset='m_nn')
     fb.label('m_gf')
+    fb.op('Add', dst=xgt, a=xgt, b=q)
     fb.op('Add', dst=xgf, a=xgf, b=q)
     fb.op('JAlways', offset='m_nn')
     fb.label('m_lf')
@@ -337,7 +344,7 @@ def _emit_numbers(c):
     fb.label('pq_d')
     _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pmx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('busy', xbz), ('gate', xgt),
-                                          ('gfar', xgf), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
+                                          ('gfar', xgf), ('sh', xsh), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
     fb.label('pmx_d')
     # the go ends on the strongest member's M (maps `bcmm` / `bcmmt` faction -> M / when, fresh <= BC_D_FRESH s; match
     # 65: Harkonnen, at war with Fremen, counted only its own 313k and ended the shared go 30 s in, while Fremen's 857k
