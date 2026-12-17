@@ -93,8 +93,11 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   floor as they walk and resupply, Resupply / heal trips, static `gfar`; no M bug. Built (d1b167c, unrun; overturns the
   Pm part of d5ed795): Pm / `pmo` count an army short of supply only now (passes at max supply, life >= BC_DEP_LIFE;
   `pmx` `sh`); M and the hold unchanged. Check: `pmx` `sh` > 0, `gate` = `gfar`, Pm / Da above 1.5 for 20 s once
-  mustered, the go within ~60 s of `kittimeout` or a started kit. Open (agent on it): `busy` (Smugglers up to 538k)
-  still moves Pm; no per-army record of M entry / exit. Ring armies' `skip refill`: read `hp%` / `su%` (35d0d4f).
+  mustered, the go within ~60 s of `kittimeout` or a started kit. Built (e633ce6, unrun): `pmx` `busy` split
+  `br` (Resupply) / `bh` (heal trip) / `bm` (vanilla siege or annex) / `bo` (other); row `mflux` (`a` / `from` / `to`
+  state codes, <= 12 per member pass, `more`; codes in LOG-CONTRACT). Open (needs the rows): whether Resupply / heal-trip
+  armies count in Pm: `mflux` `to` 7 / 8 back to 1-3 within ~120 s with `muster` `n` rising -> count them (life >=
+  BC_DEP_LIFE, max-supply projection); away for minutes or back 400+ out -> not (ring-0 goes, 013103 / 202515). Ring armies' `skip refill`: read `hp%` / `su%` (35d0d4f).
 - Mass (1254e8b, unrun): only Fremen reached the base (7-8 of 15-18 armies inside 80); Harkonnen was at peace until
   g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
