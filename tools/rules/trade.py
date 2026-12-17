@@ -16,7 +16,7 @@ from value: the prior is vanilla's weight rule (the draft is checked with the en
 refusals this pair gave us (`trf`; since the goods pass: the pair's own history over an AI / human prior, `_accept`). The partner with the largest acceptance-weighted surplus wins. We give the resource with
 the lowest opportunity cost: the largest stock over its keep (TR_KEEP_*), above the council Influence reserve for Influence,
 sized to the ask by the vanilla unit weights x a premium learned from the engine's own weights (`tpm`). The concession is
-bounded by TR_PEN_W (what a missed tax costs). Nothing is sent when no partner or give fits (`tdec` why).
+bounded by TR_PEN_W (what a missed tax costs). A partner that cannot cover the credible gap alone is asked for its share when all partners together can; an offer that settled at the send frees its pair at once (no TR_RETRY wait), so the next tick asks for the rest. Nothing is sent when no partner or give fits (`tdec` why).
 
 **Executor** (`aimod_texec(fac, x, give, gq, ask, aq, treaty, wmin, askIdx, give2, gq2) -> code`; a treaty-only offer has no give and ask): the one path to the engine
 (`checkStartTrade`, `startTrade`, `addResource`, `addTreaty`, `sendTrade`); the tick and any later caller (adviser exact
@@ -142,7 +142,9 @@ def _ctr_link(fb, b, cx, helpers, fac, x, t):
 
 def build_trade_gap(cx):
     """aimod_tgap(fac, dSpice, harvest) -> f64: tax cost - (stock + dSpice + harvest x production x time to the tax); NONE
-    without a tax. Sets maps trem / tcst / tstk / tprd for `fac` (module doc)."""
+    without a tax. The production is the NET Spice rate (`getCachedResNetProd`, what the stock really does per day), not the
+    raw one (`getCachedResProd`, before consumption; choamcouncil 20261217-233212: Harkonnen's
+    stock sat flat at 309-353 from g2040 to the g2251 tax while the raw rate projected ~3.8 / s). Sets maps trem / tcst / tstk / tprd for `fac` (module doc)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('f64'), cx.t('f64')], cx.t('f64'))
     b = B(fb)
     res, zero = _f(fb, cx), b.const('f64', 0)
@@ -158,7 +160,7 @@ def build_trade_gap(cx):
     fb.op('JSLte', a=rem, b=zero, offset='end')
     stock = b.call('ent.Faction.getResource', 0, b.const('i32', 0))
     prod = _f(fb, cx)
-    fb.op('SDiv', dst=prod, a=b.call('ent.Faction.getCachedResProd', 0, b.const('i32', 0)), b=b.const('f64', DAY))
+    fb.op('SDiv', dst=prod, a=b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', 0)), b=b.const('f64', DAY))
     fb.op('JSGte', a=prod, b=zero, offset='pok')
     fb.op('Mov', dst=prod, src=zero)
     fb.label('pok')
@@ -783,6 +785,8 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     xo = fb.reg(cx.t('ent.Object'))
     i, ri, stc = _i(fb, cx), _i(fb, cx), _i(fb, cx)
     sp, cp, sur, q, acc, sc, rc2 = (_f(fb, cx) for _ in range(7))
+    ptot = _f(fb, cx)  # what every eligible partner can spare together (a share of each one's Spice above its own tax)
+    fb.op('Mov', dst=ptot, src=zero)
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('tpl')
     fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='tpe')
@@ -811,6 +815,8 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     fb.op('JSLte', a=sur, b=zero, offset='tpl')
     _accept(fb, b, cx, fac, x, acc)  # the pair's own history over the vanilla-weight prior (module doc)
     fb.op('Mul', dst=sc, a=sur, b=acc)
+    fb.op('Mul', dst=q, a=sur, b=_ratio(fb, b, TR_SHARE))
+    fb.op('Add', dst=ptot, a=ptot, b=q)
     nl = _uid('tpn')
     fb.op('JFalse', cond=emit, offset=nl)
     _log_ev(fb, b, cx, helpers, 'tcand', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('sp', sp), ('cp', cp),
@@ -834,6 +840,11 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     fb.op('Mul', dst=ask, a=ask, b=b.const('f64', TR_UNIT))
     fb.label('asz')
     fb.op('JSGte', a=ask, b=ask2, offset='askok')
+    fb.op('JSGte', a=ask, b=b.const('f64', TR_UNIT), offset='askpart')  # one partner cannot cover the credible gap: a part
+    decide(3, 'none', 'nopartner', bx)
+    fb.op('JAlways', offset='end')
+    fb.label('askpart')
+    fb.op('JSGte', a=ptot, b=ask2, offset='askok')  # ... is sent when all partners together can (the next tick asks the next)
     decide(3, 'none', 'nopartner', bx)
     fb.op('JAlways', offset='end')
     fb.label('askok')
@@ -890,6 +901,11 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     decide(6, 'offer', 'tax', bx)
     fb.op('JNotEq', a=code, b=b.const('i32', succ), offset='nsent')
     _ctr_link(fb, b, cx, helpers, fac, bx, t)
+    # a deal that settled at the send is not an attempt to wait out: the partner may be asked again for the rest of the gap
+    stl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, T_SETTLE), fb.dyn(fac))
+    fb.op('JNull', reg=stl, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(stl, 'String'), fb.dyn(fb.string('settled'))), b=b.const('i32', 0), offset='end')
+    b.call('haxe.ds.ObjectMap.remove', att, fb.dyn(bx))
     fb.op('JAlways', offset='end')
     fb.label('nsent')
     b.call('haxe.ds.ObjectMap.remove', att, fb.dyn(bx))
