@@ -886,17 +886,26 @@ The campaign uses direct commands and a shared strike against the main base.
   was tested alone; Harkonnen / Smugglers lost the same way). `footx` `np` / `pb` / `pn` say how many it refused and by how much.
   The first capture is what makes a member's armies count in Pm at all (`gfar`), so a pick that ends without one keeps the
   campaign in attrition.
-- Third-party villages as footholds / steps (killplan 20261217-221611, Harkonnen: 15 armies at staging Hal-Al'fir 628 from Arrakeen,
-  `footx` why 4 `nc` 0 for ~2500 s with Authority up to the 500 cap, `skip refill` = the arrival gate's walk, every raid `refuse`
-  `ready` = the raid supply budget: all villages within `BC_STEP_R` of staging belonged to Fremen / Smugglers, none neutral or the
-  leader's, so the scan, which took only those two owners, found nothing and the pack never formed). The scan now also takes a
-  village whose owner is at war with us (not ours, not the leader's: `State.areAtWar`; a Peace partner never), ranked after every
-  neutral / leader candidate (`BC_THIRD_KEY`): base damage and the leader's own villages stay first, a member crosses another
-  faction's ground only when nothing else extends its land. Same distance gates, cost test (the engine's Annex cost counts the
-  enemy-village term), claim and power tests; a capture occupying the village stops the drain and an Annex adds it to our no-drain
-  ground, which is the chain GENERAL describes ("annexing on the way"). Third-party candidates are also stamped in `FOOT_CAND`
-  (our raid would Devastate them under the pack). `footcap` `tp` marks such a pick. Unbuilt for lack of evidence: raiding the
-  leader's villages from beyond the raid supply budget (the chain brings them in range instead).
+- Third-party villages as footholds / steps (a village whose owner is at war with us: not ours, not the leader's, never a Peace partner:
+  `State.areAtWar`): ranked after every neutral / leader candidate (`BC_THIRD_KEY`), held against our raids (`FOOT_CAND`), `footcap` `tp`.
+  It does not fire in killplan 20261217-221611: the coalition truce put Harkonnen at Peace with Fremen and Smugglers (`dstat` g1600-1601),
+  whose villages were all that stood within reach; a Peace partner's zone drains like any foreign one (REVERSING "Supply drain vs truce")
+  and attacking it is Betrayal, so it stays out.
+- The stack's reach (killplan 221611, Harkonnen: 15 armies at Hal-Al'fir 628 from Arrakeen, `footx` why 4 `nc` 0 g1840-4310 with `au` up to
+  500, `skip refill` su 88 = the arrival projection, raid `refuse ready` = `aimod_raidsup`). Facts: drain is 50 / day (30 s) = 0.28 per unit
+  at ~6 u/s (SUP_U 0.35 with the path margin); `Army_Supply_DrainCombatRatio` is 1 (a fight drains no faster); an army at 0 supply loses up
+  to its whole max health a day (`Army_Supply_NoSupplies_MaxHealthDamageRatio` 1); max supply is per faction, not per stack: Harkonnen
+  125 -> 250 over the game (`selfsup` `ms`), Fremen 155-340, Smugglers 200-420. So a 628 walk (176-220) leaves a 230-supply army at 0.05-0.2
+  of max with no drain stop before the base fight: the refill skip is right for the base, and a bigger stack does not change it. A village
+  is different: its occupation range stops the drain (`isInHostileZone` false in `isInOccupationRange`), and Annex / Pillage resupply. So
+  for a foothold / step the army only has to arrive with the walk paid plus `BC_VIL_ARR` (30 s of drain + the reserve = 67): the step radius
+  is `(max supply - BC_VIL_ARR) / SUP_U` from staging (230 -> 465, 150 -> 237, 300 -> 665), never under `BC_STEP_R` 450 (baseline
+  9c4f928, never retuned; it matched max supply ~235, so Tab-lab 468 / Za-iel 462 from Hal-Al'fir fell just outside), and the muster's
+  claim loop gates a village target on the same arrival (`mu_vl`: route leg off our land x SUP_U <= supply - BC_VIL_ARR) instead of
+  `_arrive_gate`'s BC_DEP_SUP x max, which is the base fight's share. The base keeps `_arrive_gate`. The order is a direct `doAction`
+  (ArmySiege), not an `AIOrders` one, so vanilla's 0.7 x supply InsufficientSupply cancel does not apply; raids (vanilla Pillage orders)
+  keep `aimod_raidsup` and that cancel by design: the chain, not a longer raid, brings the leader's villages in range. Unbuilt: a Harkonnen-
+  type faction (max supply ~230) at 628 still has no one-hop village in some maps: its remedy is the Supply Drop (reach rule in `sdrop`).
 - Foothold candidates are held against raids: a neutral village the scan counted as a candidate (past owner / siege /
   Devastated, before the Annex cost test) is stamped (`bcffc`, `FOOT_CAND`) and `raid.py` skips it for `FOOT_HOLD` 30 s
   (`raid skip` why `foot`). Killplan 190306: Smugglers' own `raid start` on Run-riyah (Pillage as the siege action) was
