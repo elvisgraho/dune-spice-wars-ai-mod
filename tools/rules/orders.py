@@ -245,7 +245,7 @@ def build_term_cancel(cx, helpers, new_ids):
 
 def _build_steal_cancel(cx, helpers, new_ids):
     """Diagnostic (no decision): the other `stop src <none>` cancel of a Military siege order. addOrder's completion
-    closure (f41113 in hlboot: the only one calling DiplomacyManager.declareWar and AIOrder.removeUnits next to it)
+    closure (f41113 in hlboot, f41060 in hlbootdx: found by shape, see below)
     on Success of a NEW order (a Defense taking armies, planning done ~0.3 s after its `order` row) cancels every other
     order before Action that still holds one of that order's units (`var6.stop(Cancel)`, no caller name, no `tcan`:
     tcan wraps checkOrderTerminations' closure only). Hal-Al'fir g1961.8 (105315, Harkonnen Annex of 4 left after a
@@ -255,8 +255,6 @@ def _build_steal_cancel(cx, helpers, new_ids):
     other order sharing a unit with it (the completing one, -1 none found), bt (its AIOrderType index), bp (priority),
     bn (its units), sh (units shared with it). Locator: the cancel calls of that closure whose order is not its
     completed order (arg 1)."""
-    rid = cx.fn('logic.ai.AIOrder.removeUnits').findex.value
-    dwid = cx.fn('logic.state.DiplomacyManager.declareWar').findex.value
     order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
     funs = {g.findex.value: g for g in cx.code.functions}
 
@@ -268,13 +266,18 @@ def _build_steal_cancel(cx, helpers, new_ids):
         return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t \
             and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
 
+    # by shape, not by the calls earlier installers redirect (removeUnits, declareWar): (ctx, AIOrder, reason) -> Void
+    # with two cancels of its own order (reg 1) and one of another order
     hits = []
     for f in cx.code.functions:
-        calls = {op.df['fun'].value for op in f.ops if op.op.startswith('Call') and op.df.get('fun') is not None}
-        if rid in calls and dwid in calls:
+        d = cx.code.types[f.type.value].definition
+        if len(d.args) != 3 or d.ret.value != void_t or d.args[1].value != order_t:
+            continue
+        cs = [op for op in f.ops if is_cancel(op)]
+        if sum(1 for op in cs if op.df['arg0'].value == 1) == 2 and sum(1 for op in cs if op.df['arg0'].value != 1) == 1:
             hits.append(f)
     if len(hits) != 1:
-        raise ValueError(f'steal-cancel: expected 1 function calling removeUnits and declareWar, found {len(hits)}')
+        raise ValueError(f'steal-cancel: expected 1 completion closure (3 args, 2 own + 1 other cancel), found {len(hits)}')
     sites = [op for op in hits[0].ops if is_cancel(op) and op.df['arg0'].value != 1]
     if len(sites) != 1:
         raise ValueError(f'steal-cancel: expected 1 cancel of another order in the completion closure, found {len(sites)}')
