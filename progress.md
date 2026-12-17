@@ -41,15 +41,15 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    past the next three and the window rate is gone (caf21e9; replay over 16 archives: MAE 0.25-0.33 at 17-25k vs
    0.55-1.28; live: `vheg` fin < 999 and smooth, `bthreat` d with no 30-day jumps); open: the capture scan counts
    captures that never happen (25-30k error); unit deaths cancel a column before Action; Atreides' forced truce restarts a 10-day grace.
-2. Killplan `114800` (main cdf8a87: the first audit batch, safe_heal, annex focus, hunt start; not the containment,
-   estimate, spos, raid supply or bkcamp fixes): `end: win Hegemony Atreides g3751`, 11.4 min. No `trap` rows at all;
-   `heal` noslot 9; `fskip` 130; `sdem` 1. Leader flipped again Atreides g1140 -> Fremen g1720 -> Atreides g2090
-   (the fixed-since pattern). Diplomatic Congresses at g3002 went to Atreides 293 to 48: Smugglers, Harkonnen and Fremen
-   each judged the margin alone and voted 0 (caps 224 + 150 + 105), so the leader got peace with all until g3320 and
-   won at 28.1k. Fixed (57769f9, unseen): plan members cover the leader's margin together (`cnact` `pl` = the
-   votes the other members still cast; share by votes; nobody spends when even together it can't be covered); live:
-   `cnact` r DiplomaticCongresses `want` > 0 summing to `ld` - `sd`, `cnr` wk not the leader. bcamp never left phase 0 (`nowar` rows). Next: the same scenario on main with
-   everything merged since.
+2. Killplan `120610` (main 19ba6e2, pushed: audit batch, containment, estimate, spos, raid supply, bkcamp; not the
+   ballot, CHOAM or worm-ride fixes): `end: win Hegemony Atreides g3615`, 9.7 min; bcheck / opzone / suite green.
+   No `trap` rows; no leader flip (Atreides named at g840 and kept); `vheg` 14.4k g310 -> 25.9k g2700 -> 29.4k g3310
+   (fin 37 / 40 / 4, smooth). Failure: Smugglers, Harkonnen and Fremen truced each other at g850 and stayed at level 2
+   `intervene` (need kit, fb disrupt) on Atreides g840-g3390, yet no campaign ever left phase 0 (`bcamp` state ph 0,
+   Fremen P 1.5-1.7M vs D 1.1-1.5M, M 0-0.5M, `footcap` 10) and every `raid` was `refuse` weak / ready (372): 85 days
+   of nothing while the leader went 14k -> 30k (agent running). `heal` noslot 84 (114800: 9). Diplomatic
+   Congresses ballot fix (57769f9, unseen): live `cnact` r DiplomaticCongresses `want` > 0 summing to `ld` - `sd`,
+   `cnr` wk not the leader.
    CHOAM (0ef758e, unseen; engine: shares move only pool -> buyer and holder -> pool, a buy shrinks `openShares`, so
    what other holders keep caps a leader's reach without lowering its ratio; win = > 0.5 after `sendShares`). 114800:
    Atreides 7 and Fremen 16 `chbuy` m route, peaks 20.6 / 17.8 / 13.8 / 13.5%, nobody near 50%; `chfin` 99 read as a
