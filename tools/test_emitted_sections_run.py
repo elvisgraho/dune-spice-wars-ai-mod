@@ -563,15 +563,29 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.map_ids['bcsat']][base] = 100.0
         self.reaches(p, 'ks_pl', {'go_ef'})
         self.assertEqual(p.regs[p.frame['q']], 50.0)
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, q=200.0, plq=100.0)
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, q=200.0, plq=100.0, gdrn=0, rdl=False)
         self.reaches(p, 'ks_rs', {'ks_go'})
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, q=200.0, plq=10.0)
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, q=200.0, plq=10.0, gdrn=0, rdl=False)
         self.reaches(p, 'ks_rs', {'ks_gl'})
         for atb, stop in (({523: 0.05}, 'gap'), ({}, 'ks_nw')):
             p = self.p.setup('_emit_go', t=200.0, fac=Obj(kind='F'), be=Obj(posx=0, posy=0, atb=atb), zero=0.0, q=200.0,
                              ksring=0.0)
             p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
             self.reaches(p, 'ks_go', {stop})
+
+    def test_go_drain_and_pack_commit_runs(self):
+        """A ring at the floor commits at once when a ready army off our land is draining (`ks_dr`, `ksw` drain) or the pack released
+        from the rendezvous stands on the ring with nothing arriving (`ks_rs` -> `ks_go`, `ksw` pack); a ring under the floor, or a
+        rendezvous pack with no draining army, or a released one with arrivals, keeps waiting (`ks_gl`)."""
+        base = Obj(posx=0, posy=0)
+        for rsum, gdrn, rdl, rsarr, why in ((150.0, 1, False, 0.0, 'drain'), (150.0, 0, True, 0.0, 'pack'), (50.0, 1, False, 0.0, None),
+                                            (150.0, 0, False, 0.0, None), (150.0, 0, True, 50.0, None)):
+            with self.subTest(rsum=rsum, gdrn=gdrn, rdl=rdl, rsarr=rsarr):
+                p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=rsum, rsarr=rsarr, kneed=100.0, kfl=100.0, zero=0.0, q=10.0, plq=10.0,
+                                 gdrn=gdrn, rdl=rdl)
+                self.reaches(p, 'ks_rs', {'ks_go'} if why else {'ks_gl'})
+                if why:
+                    self.assertEqual(p.regs[p.frame['ksw']], why)
 
     def test_go_rendezvous_release_runs(self):
         """The commit at the rendezvous (go.py `ks_nw`) releases the pack (`gap`, map `bcsrd` set, the ring peaks dropped); the
