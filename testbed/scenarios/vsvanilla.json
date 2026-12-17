@@ -137,6 +137,5 @@
       "SupportStructures"
     ]
   },
-  "speed": 8,
-  "noRender3d": true
+  "speed": 8
 }

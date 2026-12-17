@@ -1,5 +1,5 @@
 {
-  "_doc": "Operation-zone test on the fast setup (seed 5705907, speed 8, no 3D render). opTest forces a Toxic Vapors zone trait onto a zone holding an AI army every 30 game s, 12 times (rules/optest.py), so rules/opzone.py (row opz) acts on it. Run mod check-opzone, or testbed on --scenario opzone, mod match 10, then mod log --event optest --event opz",
+  "_doc": "Operation-zone test on the fast setup (seed 5705907, speed 8). opTest forces a Toxic Vapors zone trait onto a zone holding an AI army every 30 game s, 12 times (rules/optest.py), so rules/opzone.py (row opz) acts on it. Run mod check-opzone, or testbed on --scenario opzone, mod match 10, then mod log --event optest --event opz",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,
@@ -124,7 +124,6 @@
   },
   "lateMinutes": 1,
   "speed": 8,
-  "noRender3d": true,
   "opTest": {
     "every": 30,
     "max": 12,

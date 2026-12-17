@@ -1,5 +1,5 @@
 {
-  "_doc": "Benchmark, normal resources (docs/TESTBED.md Benchmark): the game's own start as `faction.startResources` sets it (Solari 1000, Plascrete 500, Manpower 160, Authority 60; Influence 50 for Atreides, Harkonnen and Smugglers, none for Fremen; Kanly rows unused) plus the Insane bonus of `faction.startResourcesByDifficulty` (data.original.cdb: +1000 Solari, +400 Plascrete listed; whether it adds to or replaces the base is unverified), because every bench run is Insane (`allFactionsNewGame` hard-codes the difficulty, REVERSING.md:50) and the slot faction's AI reads Medium after `ai true`, each main base's own start units only (`armies` empty: no extra armies and, because testbed applies start stock inside that loop, no stockpile either), no granted developments, no forced wars, no L boost (lateMinutes 0, so `mod match` never presses L), no config values (the arm's come from tools/bench.py). Map 130 cells on the testbed map, not the real Dune Medium map; hegemony, political and economy victory are blocked, so a match runs to military supremacy; speed x8 without 3D render as fast.json. The seed in the O macro is the default for a hand run; tools/bench.py rewrites seed, faction order, humanSlot and switches per run into bench_run.json. Run about 90 game min.",
+  "_doc": "Benchmark, normal resources (docs/TESTBED.md Benchmark): the game's own start as `faction.startResources` sets it (Solari 1000, Plascrete 500, Manpower 160, Authority 60; Influence 50 for Atreides, Harkonnen and Smugglers, none for Fremen; Kanly rows unused) plus the Insane bonus of `faction.startResourcesByDifficulty` (data.original.cdb: +1000 Solari, +400 Plascrete listed; whether it adds to or replaces the base is unverified), because every bench run is Insane (`allFactionsNewGame` hard-codes the difficulty, REVERSING.md:50) and the slot faction's AI reads Medium after `ai true`, each main base's own start units only (`armies` empty: no extra armies and, because testbed applies start stock inside that loop, no stockpile either), no granted developments, no forced wars, no L boost (lateMinutes 0, so `mod match` never presses L), no config values (the arm's come from tools/bench.py). Map 130 cells on the testbed map, not the real Dune Medium map; hegemony, political and economy victory are blocked, so a match runs to military supremacy; speed x8 as fast.json. The seed in the O macro is the default for a hand run; tools/bench.py rewrites seed, faction order, humanSlot and switches per run into bench_run.json. Run about 90 game min.",
   "startResources": {},
   "armies": {},
   "factions": [
@@ -36,6 +36,5 @@
   "constants": {},
   "lateMinutes": 0,
   "speed": 8,
-  "noRender3d": true,
   "grantDevelopments": {}
 }

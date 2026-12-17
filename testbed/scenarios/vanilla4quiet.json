@@ -1,5 +1,5 @@
 {
-  "_doc": "Memory experiment: vanilla4 with the AIMOD log off (switch LOG_OFF: `aimod_log` returns at once, no row is built or written; the game's own log stays). Run as long as a vanilla4 match (`mod match 21`, a fixed real-minute cap: there are no AIMOD rows for the match to read game time or end from) and compare the `memory:` ws growth per real minute (match.ps1's samples; game time comes from the game log) with vanilla4's +237 MB per real minute (2.1 -> 6.9 GB in 20 real min). Growth that stays: rows are not the source (next arms: noRender3d false, then an unmodded game).",
+  "_doc": "Memory experiment: vanilla4 with the AIMOD log off (switch LOG_OFF: `aimod_log` returns at once, no row is built or written; the game's own log stays). Run as long as a vanilla4 match (`mod match 21`, a fixed real-minute cap: there are no AIMOD rows for the match to read game time or end from) and compare the `memory:` ws growth per real minute (match.ps1's samples; game time comes from the game log) with vanilla4's +237 MB per real minute (2.1 -> 6.9 GB in 20 real min). Growth that stays: rows are not the source (next arm: an unmodded game).",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,
@@ -135,7 +135,6 @@
     ]
   },
   "speed": 8,
-  "noRender3d": true,
   "switches": {
     "VANILLA_FACTIONS": [
       "Atreides",

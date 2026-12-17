@@ -1,11 +1,9 @@
-"""Fast-testing levers: scenario `speed`, `noRender3d`, match.ps1 arguments.
-Breakage only (README "What offline tests may check"): a key left off changes nothing, a bad value is refused, the
-boot patch finds its calls on this boot. No match, no boot file is written."""
+"""Fast-testing levers: scenario `speed`, match.ps1 arguments.
+Breakage only (README "What offline tests may check"): a key left off changes nothing, a bad value is refused.
+No match, no boot file is written."""
 import unittest
 
-import boot
 import mod
-from campaign_probe import pristine
 
 
 def scenario(**over):
@@ -42,27 +40,6 @@ class SpeedKey(unittest.TestCase):
         self.assertIn('-LateGame', fast)
         self.assertNotIn('-InputMode', fast)
         self.assertEqual(mod.match_args(scenario(), 10, fg=True)[-2:], ['-InputMode', 'fg'])
-
-
-class RenderKey(unittest.TestCase):
-    def test_off_adds_no_patch(self):
-        self.assertEqual(mod.testbed_patch_ids(scenario()), mod.TESTBED_BOOT_PATCHES)
-        self.assertEqual(mod.testbed_patch_ids(scenario(noRender3d=False)), mod.TESTBED_BOOT_PATCHES)
-        self.assertEqual(mod.testbed_patch_ids(scenario(noRender3d=True)), mod.TESTBED_BOOT_PATCHES + ['no-render3d'])
-
-    def test_non_bool_refused(self):
-        for bad in (1, 'true', None):
-            with self.assertRaises(SystemExit, msg=repr(bad)):
-                mod.check_fast_keys(scenario(noRender3d=bad))
-
-    def test_patch_skips_both_world_renders(self):
-        code = pristine()
-        before = len(boot._render3d_calls(code)[1])
-        self.assertEqual(before, 2)
-        boot._no_render3d(code)
-        f, left = boot._render3d_calls(code)
-        self.assertEqual(left, [])
-        self.assertTrue(any(op.op == 'Call2' for op in f.ops))  # s2d.render and the rest of the function stay
 
 
 if __name__ == '__main__':

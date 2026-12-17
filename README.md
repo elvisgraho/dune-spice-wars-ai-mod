@@ -43,7 +43,7 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - Worm escapes and rides live in `rules/worm.py` and `rules/ride.py`. See AI-POLICY under field decisions.
 - Mission ownership, command funnel (`dstop`), goals transport and weights: `rules/commands.py`, `claim.py`,
   `rules/goals.py`, `tools/goalfeed.py`; TESTBED "Goal transport".
-- LLM steering sidecar: `tools/steer/` (TESTBED "Steered match"). Fast testing keys `speed`, `noRender3d`: TESTBED.
+- LLM steering sidecar: `tools/steer/` (TESTBED "Steered match"). Fast testing key `speed`: TESTBED.
   Mixed play with vanilla AIs: `VANILLA_FACTIONS`, `rules/vgate.py`. Mod compatibility: `rules/opsbrain/kinds.py`,
   `pack_check` in `tools/mod.py`.
 

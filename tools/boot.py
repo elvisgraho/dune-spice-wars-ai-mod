@@ -6,7 +6,6 @@ then re-serialize, re-parse and confirm only the intended bytes changed.
 import gc
 
 from crashlink import Bytecode
-from crashlink.core import Opcode
 
 
 def load(path):
@@ -73,42 +72,6 @@ def _ai_log(code, wormtest=None, campaign_target=None, optest=None, roleplay=Non
         raise ValueError('ailog.json micro_repeats must be true or false')
     return inject.apply(code, cfg.get('trace', []), cfg.get('trace_per_caller', []), micro_repeats=micro_repeats,
                         wormtest=wormtest, campaign_target=campaign_target, optest=optest, roleplay=roleplay)
-
-
-def _inherited_field_name(code, func, reg, index):
-    """field_name for a Field op index, which counts the fields of the super classes too (AppBase.s3d is inherited)."""
-    t = code.types[func.regs[reg].value]
-    return t.definition.resolve_fields(code)[index].name.resolve(code)
-
-
-def _render3d_calls(code):
-    """(AppBase.render, [index of each `this.s3d.render(e)` call]): the world render, in the debugging branch and in
-    the try. `s2d.render` (h2d.Scene.render, the UI) is another function and stays."""
-    f = func_by_name(code, 'AppBase.render')
-    target = func_by_name(code, 'h3d.scene.Scene.render').findex.value
-    hits = []
-    for i, op in enumerate(f.ops):
-        if op.op == 'Call2' and op.df['fun'].value == target:
-            src = f.ops[i - 2]  # reg = this.s3d ; NullCheck ; Call2
-            if not (src.op == 'Field' and src.df['dst'].value == op.df['arg0'].value
-                    and _inherited_field_name(code, f, src.df['obj'].value, src.df['field'].value) == 's3d'):
-                raise ValueError(f'no-render3d: call at op {i} is not on this.s3d')
-            hits.append(i)
-    return f, hits
-
-
-def _no_render3d(code, wormtest=None, campaign_target=None, optest=None, roleplay=None):
-    """Testbed only (scenario `noRender3d`): AppBase.render skips the 3D world render, so the GPU and the main thread
-    do no scene draw, while `s2d.render` (the UI) and the game update (hxd.App.mainLoop runs update first) stay.
-    Each `s3d.render(e)` call becomes `Null` on its scene register (one op for one op, no jump moves; not Nop, which the
-    HashLink JIT may not take). Scene.render also runs `syncRec` (scene objects' per-frame sync): that
-    is skipped too, so a match must be checked against a normal one."""
-    f, hits = _render3d_calls(code)
-    if len(hits) != 2:
-        raise ValueError(f'no-render3d: expected 2 s3d.render calls in AppBase.render, found {len(hits)}')
-    for i in hits:
-        f.ops[i] = Opcode('Null', {'dst': f.ops[i].df['arg0']})
-    return {'skipped_calls': len(hits)}
 
 
 ALLOWABLE_VICTORIES = ('Hegemony', 'Political', 'Economy')  # a boosted Hegemony (late / raze L macro) ends the match at once
@@ -189,7 +152,6 @@ def _allow_victory(name):
 # Structural patches: id -> fn(code, wormtest, campaign_target) -> report dict (must raise if anything isn't found)
 STRUCTURAL = {
     'ai-log': _ai_log,
-    'no-render3d': _no_render3d,
     **{f'allow-victory-{n}': _allow_victory(n) for n in ALLOWABLE_VICTORIES},
 }
 
@@ -220,8 +182,6 @@ def apply(raw_path, patch_ids, wormtest=None, campaign_target=None, optest=None,
     for pid in patch_ids:
         if pid in FLIPS and FLIPS[pid][0](check)[1] != FLIPS[pid][2]:
             raise ValueError(f'{pid}: not present after re-parse')
-    if 'no-render3d' in patch_ids and _render3d_calls(check)[1]:
-        raise ValueError('no-render3d: s3d.render call still present after re-parse')
     if 'ai-log' in patch_ids and len(check.functions) <= n_funcs:
         raise ValueError('ai-log: no functions added')
     if not [p for p in patch_ids if p not in FLIPS]:
