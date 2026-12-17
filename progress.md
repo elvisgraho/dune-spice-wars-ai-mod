@@ -95,8 +95,9 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   adviser `proposeTrade` `aimod_treq`, `_no_start` retires vanilla's three initiation checks for mod factions). Rows `tneed
   tcand tdec tsend tsettle tpay tin tquote tlink`; `tdec` / `tsend` carry `vd`. Check: `spiceshort`, `spicenone`, new
   `goodsshort`, an agreement, a counteroffer, a `proposeTrade` request (AUTONOMOUS-DIPLOMACY §2). Engine (REVERSING): the
-  contract cost is the amount paid; `getResource` has no fog of war. TR_* untuned. Agent on: `quote_item` menu wiring,
-  `pairs.py` `tbusy`, one need per pass, the tax-need test.
+  contract cost is the amount paid; `getResource` has no fog of war. The goods pass takes each short need in turn (`tna`,
+  no repeat inside `TR_RETRY`); `pairs.py` skips a pair while `tbusy`; `tquote` reaches the steer menu (`QuoteMenu`).
+  Open: TR_* untuned; whether the need order (Influence, Solari, Plascrete, Intel) loses a decisive purchase.
 - Adviser v3 requests (unrun): `gcap` (`rq` 5 with `proposeTrade`, `v` 3); `mod.cmd goal request FACTION --match TOKEN
   --observed G --expires G+300` -> `gack` accepted, `greq attempt` + `settled`; same rid `duplicate`. Next: the council
   owner registers `allocateBallot`. A new declaration writer calls `aimod_rpban`.
