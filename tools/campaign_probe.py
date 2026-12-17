@@ -328,6 +328,8 @@ class Probe:
                 r[d['dst']] = (d['construct'], *(r[x.value] for x in d['args']))
             elif name == 'String':
                 r[d['dst']] = self.code.strings.value[d['ptr']]
+            elif name == 'Float':
+                r[d['dst']] = self.code.floats[d['ptr']].value
             elif name == 'Type':
                 r[d['dst']] = d['ty']
             elif name == 'Bool':

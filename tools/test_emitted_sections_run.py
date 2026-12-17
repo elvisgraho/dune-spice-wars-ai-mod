@@ -243,7 +243,7 @@ class EmittedSectionsRun(unittest.TestCase):
             p = self.p.setup('build_joint', t=100.0)
             p.regs.update({0: us, 1: ve, 2: pressing})
             p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, factions=Arr([us, ally, rival, lead]))))
-            self.reaches(p, 'ret', {'ret'})
+            self.assertEqual(p.run(0, {'ret'}), 'ret')
             return p.regs[p.frame['res']], m('jcn').get(us)
 
         w = 0.5  # JOINT_W
