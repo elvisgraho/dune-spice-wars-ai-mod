@@ -51,7 +51,8 @@ def build_bk_campaign(cx, helpers, pw, free):
     Emitted as one function by the section emitters below the prologue, in order: _emit_numbers, _emit_phase,
     _emit_member, _emit_muster, _emit_go, _emit_raze. They share the context `c` (this function's locals): each takes
     the names it reads from earlier sections (`_take`) and hands on the ones later sections read (`_give`)."""
-    helpers['ndland'] = build_ndland(cx)  # the arrival projection's land (shared `_arrive_gate`; its zone test is the staging pick's)
+    if 'ndland' not in helpers:  # behave.py builds it first for strat `_launch_ready`: one emitted function
+        helpers['ndland'] = build_ndland(cx)  # the arrival projection's land (shared `_arrive_gate`; its zone test is the staging pick's)
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))

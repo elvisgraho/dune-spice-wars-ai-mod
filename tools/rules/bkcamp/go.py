@@ -732,7 +732,12 @@ def _emit_go(c):
     # used to commit at the Da floor alone, a ring of 0.22 x M against 1.14M of defense (killplan 122247), which the bar's own
     # arithmetic says spends the armies for a quarter of the base. Arrivals stopped below the mass: the go restages
     kfl = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=kfl, a=gm, b=_ratio(fb, b, BC_KS_RING_M))
+    # the mass a kill needs shrinks with the base's remaining life: damage ~ N^2 (REVERSING "Base-kill arithmetic"), so the armies
+    # needed to shoot the rest off scale with sqrt(life ratio); damage is permanent, so a struck base needs a smaller ring
+    kmk = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=kmk, src=b.call('hxd.$Math.sqrt', b.call('ent.Entity.get_lifeRatio', be)))
+    fb.op('Mul', dst=kmk, a=kmk, b=_ratio(fb, b, BC_KS_RING_M))
+    fb.op('Mul', dst=kfl, a=gm, b=kmk)
     fb.op('JSGte', a=kfl, b=kneed, offset='kfl_d')
     fb.op('Mov', dst=kfl, src=kneed)
     fb.label('kfl_d')
@@ -786,7 +791,7 @@ def _emit_go(c):
     fb.op('Mul', dst=rq2, a=kda, b=_ratio(fb, b, BC_KS_DA_K))
     # ... and the ring holds BC_KS_RING_M x M too (the commit is the coalition's, not one near member's)
     fb.op('JSLt', a=rsum, b=rq2, offset='ks_rs')
-    fb.op('Mul', dst=rq2, a=gm, b=_ratio(fb, b, BC_KS_RING_M))
+    fb.op('Mul', dst=rq2, a=gm, b=kmk)
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bar')
     fb.label('ks_rs')
     # ... or the arrivals stopped: the ring holds the floor and has not grown for BC_KS_PLATEAU s (from BC_KS_DECIDE_T on)
