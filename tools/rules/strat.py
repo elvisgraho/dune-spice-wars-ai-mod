@@ -689,9 +689,13 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     # joint press (rules/joint.py): a leader village's power in reach goes on offer to the other plan members, and theirs
     # (pressing nothing or this village, fresh) counts here: the softness no longer rests on one member's armies
     fb.op('Mov', dst=jq, src=zero)
+    jtot = fb.reg(cx.t('f64'))  # the coalition's posted power at this village, unweighted: every member reads the same sum
+    fb.op('Mov', dst=jtot, src=zero)
     fb.op('JFalse', cond=bkp, offset='jn_x')
     joint_post(fb, b, cx, fac, ve, q, t)
     fb.op('Call3', dst=jq, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=t_false)
+    fb.op('SDiv', dst=jtot, a=jq, b=b.const('f64', JOINT_W))
+    fb.op('Add', dst=jtot, a=jtot, b=q)  # own post + the others' (joint returns JOINT_W x their sum)
     fb.op('Add', dst=q, a=q, b=jq)
     fb.op('JSLte', a=jq, b=zero, offset='jn_x')
     fb.op('Incr', dst=kjn)
@@ -720,14 +724,17 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Incr', dst=ks)
     fb.op('JAlways', offset='v')
     fb.label('softok')
-    # an ally already pressing it: this village is JOINT_PREF x nearer, so the members converge on one village
+    # a village an ally presses or has power posted in reach of (jcn > 0) is in the shared set: it ranks before every other
+    # village, in the order every member reads alike (the highest posted total first; the leader's village list order breaks a
+    # tie), so members picking in one window converge; own nearest army / softness rank only outside the shared set
     fb.op('JFalse', cond=bkp, offset='jp_n')
     jcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, JCN), fb.dyn(fac))
     fb.op('JNull', reg=jcv, offset='jp_n')
     jcc = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=jcc, src=jcv)
     fb.op('JSLte', a=jcc, b=zero, offset='jp_n')
-    fb.op('Mul', dst=dm, a=dm, b=_ratio(fb, b, JOINT_PREF))
+    fb.op('Add', dst=dm, a=jtot, b=b.const('f64', 1))
+    fb.op('SDiv', dst=dm, a=_ratio(fb, b, JOINT_PREF), b=dm)  # in (0, 1): under any distance
     fb.label('jp_n')
     # DMZ (rules/dmz.py): a border village of an at-war neighbour holding >= DMZ_WAR of them ranks first
     fb.op('Call2', dst=ok, fun=helpers['dmzv'], arg0=fac, arg1=v)
