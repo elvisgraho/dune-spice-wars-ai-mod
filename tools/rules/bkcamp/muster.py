@@ -5,6 +5,7 @@ from rules.armyclaims import _bk_partner
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.bkcamp.phase import BC_KS_KIT_WAIT
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
@@ -93,8 +94,8 @@ def _emit_muster(c):
     pack), the staging walk. A scenario `campaignTarget` {faction: village} pins that faction's capture to the village
     (see the foothold capture below); without it nothing here is emitted."""
     (_ours_claimed, _route_move, add, at, att, b, bcmc, be, ctrl, cx, fac, fb, ffcap, ffneed, ffsp, free, helpers,
-     j, ld, mlen, my, n, ok, orders, ph, pw, st, stg, t, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
-        'mlen my n ok orders ph pw st stg t zero')
+     j, ld, mlen, my, n, ok, orders, ph, pw, relo, relq, st, stg, t, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
+        'mlen my n ok orders ph pw relo relq st stg t zero')
     fb.label('mu_start')  # (also a go member with no campaign armies: it musters / takes its foothold or step)
     # muster / regroup: free armies to our staging structure (found above)
     # a foothold siege (user 2026-10-24: try to take a foothold near the base): a leader village within BC_FOOT_NEAR of
@@ -698,6 +699,13 @@ def _emit_muster(c):
     fb.label('mgt_f')
     fb.op('Mov', dst=mgt, src=ffv)
     fb.label('mgt_d')
+    # kit wait release (phase.py `kit_gate`, relo / relq): the staging muster holds armies up to this member's share of the go bar
+    # (relq, power; the member's array order, stable pass to pass); the rest are not claimed, so vanilla's Annex / raid / discovery /
+    # defense picks take them. They are claimed again once the release ends (the next pass without relo), and a free one near the
+    # base still counts in M. A capture / foothold-backing muster keeps all its armies. `rhd` = power held, `nrl` = armies freed
+    rhd, nrl = fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=rhd, src=zero)
+    fb.op('Mov', dst=nrl, src=b.const('i32', 0))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
     # A fight at our capture suspends commands, not ownership. Only renew an existing
@@ -717,6 +725,14 @@ def _emit_muster(c):
     _arrive_gate(fb, b, cx, helpers, x, mgt, 'mu', 'muw_ok')
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset='mu_ok')
+    # an army the kit wait release freed (stamp within BC_KS_KIT_WAIT s) is taken back once the release is over, out of the Annex /
+    # raid / discovery order it took meanwhile (the claim outranks them; the gate above kept the hurt ones): the go needs it
+    fb.op('JTrue', cond=relo, offset='mu_nrc')
+    fb.op('JSLt', a=ph, b=b.const('i32', 1), offset='mu_nrc')
+    murl = _age(fb, b, cx, _global_map(fb, b, cx, bks.REL_ARMY), x, t, 'mu_nrc')
+    fb.op('JSGt', a=murl, b=b.const('f64', BC_KS_KIT_WAIT), offset='mu_nrc')
+    fb.op('JAlways', offset='mu_ok')
+    fb.label('mu_nrc')
     # a member in a live Resupply order refills first: not renewed, its claim lapses and vanilla's Resupply(1, 1)
     # runs to full. Renewing it walked the army off its heal point and `rsguard` turned it around: Smugglers at
     # Hay-ur, 63 stops in 206 s for 9 armies (match 2026-12-15 16:30, wormtest). At our capture (within BC_DR_AT)
@@ -743,9 +759,20 @@ def _emit_muster(c):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_ATT_R), offset='mu')  # far: vanilla's
     fb.op('JSGte', a=ffsp, b=ffcap, offset='mu')  # enough sent: the rest stays vanilla's
     fb.label('mu_att')
+    fb.op('JFalse', cond=relo, offset='mu_nrel')
+    fb.op('JNotNull', reg=ffv, offset='mu_nrel')
+    fb.op('JNotNull', reg=fsv, offset='mu_nrel')
+    fb.op('JSLt', a=rhd, b=relq, offset='mu_nrel')  # this member's share is not held yet: the army is held
+    fb.op('Incr', dst=nrl)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.REL_ARMY), fb.dyn(x), fb.dyn(t))
+    fb.op('JAlways', offset='mu')
+    fb.label('mu_nrel')
     # every free army belongs to the muster (P_RALLY, refreshed each pass: vanilla's siege picks leave it), on its way
     # or already there
     _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', capture=ffv)
+    muhq = fb.reg(cx.t('f64'))
+    fb.op('Call1', dst=muhq, fun=pw, arg0=x)
+    fb.op('Add', dst=rhd, a=rhd, b=muhq)
     fb.op('JFalse', cond=att, offset='mu_owned')
     muap = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=muap, fun=pw, arg0=x)
@@ -839,6 +866,11 @@ def _emit_muster(c):
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mud')
+    fb.op('JSLte', a=nrl, b=b.const('i32', 0), offset='mu_nrl')
+    _throttle(fb, b, cx, 'bcrel', fac, 30, 'mu_nrl')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'release'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
+                                          ('rq', relq), ('rh', rhd), ('nf', fb.dyn(nrl)), ('n', fb.dyn(n))])
+    fb.label('mu_nrl')
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
     _throttle(fb, b, cx, 'bcmu', fac, 30, 'end')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'muster'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('s', stg),

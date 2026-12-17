@@ -484,4 +484,4 @@ def _emit_numbers(c):
     fb.op('Mov', dst=gm, src=gmq)
     fb.op('JAlways', offset='gml')
     fb.label('gm_d')
-    _give(c, dd=dd, dg=dg, dk=dk, gm=gm, mm_=mm_, mn=mn, pm=pm, pp=pp, q=q, sarr=sarr)
+    _give(c, dd=dd, dg=dg, dk=dk, gm=gm, mm_=mm_, mn=mn, pm=pm, pmo=pmo, pp=pp, q=q, sarr=sarr)

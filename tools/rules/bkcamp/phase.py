@@ -32,6 +32,9 @@ BC_KS_NOPREP = 120   # s: with no member holding / starting Defense Breaches and
                      # (151125: ~540 s wait for a kit the designated member, at Landsraad 0 with every agent placed, could not start; a guess)
 BC_KIT_INTEL = 300   # Intel a Landsraad 2 member needs for the kit wait to count it as able to buy Defense Breaches (500 Intel): 500 minus the ~0.37 Intel/s
                      # Fremen earned in killplan 590cda3d (120 at g4044, 462 at g4956) x BC_KS_KIT_WAIT. A guess for the income; it was 120-312 all the 555 s wait
+BC_REL_K = 1.2       # kit wait release: the muster holds this x the go bar (BC_KILL x Da) across the coalition, split by each member's Pm share; its other armies are free for its own asks
+BC_REL_BACK = 150    # ... and only while the wait has this many s left (the march back from a far Annex / raid: ~130 s) ...
+BC_REL_INTEL = 400   # ... and the best Landsraad 2 member's Intel is under this (the kit costs 500 at ~0.37/s: 100 Intel ~ 270 s before the buy, the same lead). Guesses, one run (killplan 590cda3d)
 BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs every BC_T)
 BC_KS_LOST_MIN = 3   # kit strike: the trade is read once this many wave armies are gone from the campaign area ...
 BC_KS_TRADE = 0.6    # ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
@@ -72,6 +75,32 @@ def _kit_held(fb, b, cx, fac, mid, yes):
         fb.op('JAlways', offset=yes)
         fb.label(nx)
     fb.label(no)
+
+
+def _rel_intel(fb, b, cx, st, t, mx):
+    """mx = the highest Intel among the members that post Landsraad 2 (map `bcl2` fresh within BC_KS_FRESH; Intel from `bcin`)."""
+    u = _uid('ri')
+    q, k = fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=mx, src=b.const('f64', 0))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=fs, offset=u + 'd')
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset=u + 'd')
+    fx = b.call('hl.types.ArrayObj.getDyn', fs, k)
+    fb.op('Incr', dst=k)
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LAND_L2), fx)
+    fb.op('JNull', reg=pv, offset=u + 'l')
+    fb.op('SafeCast', dst=q, src=pv)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', BC_KS_FRESH), offset=u + 'l')
+    iv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_INTEL), fx)
+    fb.op('JNull', reg=iv, offset=u + 'l')
+    fb.op('SafeCast', dst=q, src=iv)
+    fb.op('JSLte', a=q, b=mx, offset=u + 'l')
+    fb.op('Mov', dst=mx, src=q)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
 
 
 def _emit_kit_posts(fb, b, cx, fac, be, st, t):
@@ -255,7 +284,11 @@ def _emit_spent(fb, b, cx, helpers, fac, be, t, nph):
 
 def _emit_phase(c):
     """The shared phase machine per base B (attrition / muster / go / regroup) and its change log."""
-    (b, be, cx, dd, fac, fb, helpers, ld, mm_, mn, pm, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mm_ mn pm pp q st t zero')
+    (b, be, cx, dd, fac, fb, helpers, ld, mm_, mn, pm, pmo, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mm_ mn pm pmo pp q st t zero')
+    # kit wait release (`kit_gate`): relo = this pass lets the muster free the armies beyond relq (this member's share of the go bar)
+    relo, relq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
+    fb.op('Bool', dst=relo, value=False)
+    fb.op('Mov', dst=relq, src=zero)
     dg = c.dg
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
@@ -397,9 +430,25 @@ def _emit_phase(c):
         fb.op('Mov', dst=lim, src=b.const('f64', BC_KS_NOPREP))
         fb.label(f'kg_l{tag}')
         fb.op('JSGte', a=el, b=lim, offset=to_)
+        # the wait goes on: the muster holds only this member's share of the go bar while the kit is still far (BC_REL_*), the
+        # rest of its armies serve its own Annex / raid / discovery / defense asks and come back when the release ends
+        rnr = f'kg_nr{tag}'
+        rwl = fb.reg(cx.t('f64'))
+        fb.op('Sub', dst=rwl, a=lim, b=b.const('f64', BC_REL_BACK))
+        fb.op('JSGte', a=el, b=rwl, offset=rnr)
+        rmx = fb.reg(cx.t('f64'))
+        _rel_intel(fb, b, cx, st, t, rmx)
+        fb.op('JSGte', a=rmx, b=b.const('f64', BC_REL_INTEL), offset=rnr)
+        fb.op('JSLte', a=pm, b=zero, offset=rnr)
+        fb.op('Mul', dst=relq, a=dda, b=kkill)
+        fb.op('Mul', dst=relq, a=relq, b=_ratio(fb, b, BC_REL_K))
+        fb.op('Mul', dst=relq, a=relq, b=pmo)
+        fb.op('SDiv', dst=relq, a=relq, b=pm)
+        fb.op('Bool', dst=relo, value=True)
+        fb.label(rnr)
         _throttle(fb, b, cx, 'bckw', fac, 30, 'p_none')
         _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kitwait'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
-                                              ('M', mm_), ('D', dd), ('sab', ksab), ('l2', kl2)])
+                                              ('M', mm_), ('D', dd), ('sab', ksab), ('l2', kl2), ('rel', relo), ('rq', relq)])
         fb.op('JAlways', offset='p_none')
         fb.label(to_)
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_TO), fb.dyn(be), fb.dyn(t))
@@ -569,4 +618,4 @@ def _emit_phase(c):
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('Mov', dst=ph, src=nph)
     # this member's part
-    _give(c, bcgo=bcgo, ph=ph)
+    _give(c, bcgo=bcgo, ph=ph, relo=relo, relq=relq)
