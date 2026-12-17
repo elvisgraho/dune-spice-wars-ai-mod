@@ -448,7 +448,10 @@ supporter Raze orders, field-target selection and turret-village latch have been
   gun cover Dg, estimated field defense Da (floored), potential P, mustered M, nearby Mn and
   power actually on the ring. A partner's report can already include our armies.
 - `phase.py` moves through attrition, muster, go and regroup. Normal potential and muster
-  comparisons use Da. The late parity check uses full D. Check urgency, kit availability,
+  comparisons use Da. The entry bar (BC_POT) and the muster exit bar (BC_POT_OUT) read the reachable
+  potential Pm, not P: the armies of members with a staging point or already within BC_MUSTER_R of the
+  base, through M's refill / free-or-claimed gate (a member without a staging, refilling or busy armies
+  never arrive, so a muster they could not fill returns to attrition). The go bar still reads M. The late parity check uses full D. Check urgency, kit availability,
   the commitment period and timed exits before attributing a transition to a ratio.
 - `muster.py` stages on friendly land and can seek a foothold. In `go.py` the ring can commit
   against D, against the strongest fresh M, or against both Da and a share of M. The ring

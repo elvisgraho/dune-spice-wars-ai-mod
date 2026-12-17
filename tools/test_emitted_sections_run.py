@@ -151,6 +151,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
                 self.assertEqual(p.regs[p.frame['mm_']], want)
                 self.assertEqual(p.regs[p.frame['pp']], 180)
+                self.assertEqual(p.regs[p.frame['pm']], want)  # Pm: the same gate, the member has a staging
 
     def test_numbers_count_only_members_of_the_same_campaign_base(self):
         """State integrity (docs/AI-POLICY.md "Campaign target"): a faction at level 2 against the same leader counts in P only

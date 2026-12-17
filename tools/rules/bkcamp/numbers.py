@@ -94,6 +94,11 @@ def _emit_numbers(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.D_SHARED), fb.dyn(fac), fb.dyn(dd))
     fb.op('Mov', dst=mm_, src=zero)
     fb.op('Mov', dst=pp, src=zero)
+    # Pm = the part of P the muster can reach: armies of members with a staging point or already within BC_MUSTER_R of B,
+    # through the same arrival / free-or-claimed gate as M (the phase's entry and exit bars read it, not P: a member
+    # without a staging counts only what is already at the base, refilling / busy armies never arrive)
+    pm, inm = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=pm, src=zero)
     # the near M: the part of M within BC_M_R of B (logged as `Mn` only)
     mn = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mn, src=zero)
@@ -143,6 +148,7 @@ def _emit_numbers(c):
     fb.label('mcount')
     fb.op('Call1', dst=q, fun=pw, arg0=a)
     fb.op('Add', dst=pp, a=pp, b=q)
+    fb.op('Bool', dst=inm, value=True)  # in M's place: within BC_MUSTER_R, or inside the member's staging circle below
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_MUSTER_R), offset='m_in')
     msg = b.call('haxe.ds.ObjectMap.get', bcsg, fb.dyn(ao))
     fb.op('JNull', reg=msg, offset='ma')
@@ -153,11 +159,13 @@ def _emit_numbers(c):
     msd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=msd, src=b.call('ent.Entity.getDistTo', mse, be))
     fb.op('Add', dst=msd, a=msd, b=b.const('f64', BC_STAGE_AT + 50))
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=msd, offset='ma')
+    fb.op('Bool', dst=inm, value=False)  # a member with a staging: its armies are reachable (Pm), M counts them inside the circle
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=msd, offset='m_in')
     # ... and on the staging side (no farther from the staging point than the base is: else a 1000-far staging made
     # the ring all of the member's land, M = P; review 2026-10-24)
     fb.op('Sub', dst=msd, a=msd, b=b.const('f64', 50))
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, mse), b=msd, offset='ma')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, mse), b=msd, offset='m_in')
+    fb.op('Bool', dst=inm, value=True)
     fb.label('m_in')
     # mustered = can launch: before the go an army the dispatch refills first (BC_DEP_LIFE / BC_DEP_SUP, the muster's and the
     # ring march's `_ready_gate`) is power, not mustered power (match 20261216-202515: M = P = 1.2M at the go while 34
@@ -176,10 +184,13 @@ def _emit_numbers(c):
     _rallying(fb, b, cx, a, t, 'm_fok', 'm_nn')
     fb.label('m_fok')
     fb.label('m_ng')
+    fb.op('Add', dst=pm, a=pm, b=q)
+    fb.op('JFalse', cond=inm, offset='m_nn')
     fb.op('Add', dst=mm_, a=mm_, b=q)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_M_R), offset='m_nn')
     fb.op('Add', dst=mn, a=mn, b=q)
     fb.label('m_nn')
+    fb.op('JFalse', cond=inm, offset='ma')  # outside the circle: reachable (Pm) but not near power
     pmv = b.call('haxe.ds.ObjectMap.get', bcpm, fb.dyn(ao))
     pmq = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pmq, src=zero)
@@ -221,4 +232,4 @@ def _emit_numbers(c):
     fb.op('Mov', dst=gm, src=gmq)
     fb.op('JAlways', offset='gml')
     fb.label('gm_d')
-    _give(c, dd=dd, dg=dg, dk=dk, gm=gm, mm_=mm_, mn=mn, pp=pp, q=q, sarr=sarr)
+    _give(c, dd=dd, dg=dg, dk=dk, gm=gm, mm_=mm_, mn=mn, pm=pm, pp=pp, q=q, sarr=sarr)

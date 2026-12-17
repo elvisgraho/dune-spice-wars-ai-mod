@@ -176,7 +176,7 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg):
 
 def _emit_phase(c):
     """The shared phase machine per base B (attrition / muster / go / regroup) and its change log."""
-    (b, be, cx, dd, fac, fb, helpers, ld, mm_, mn, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mm_ mn pp q st t zero')
+    (b, be, cx, dd, fac, fb, helpers, ld, mm_, mn, pm, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mm_ mn pm pp q st t zero')
     dg = c.dg
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
@@ -264,7 +264,7 @@ def _emit_phase(c):
     fb.label('p0')  # attrition -> muster
     fb.op('JSLte', a=dd, b=zero, offset='p_none')  # the bars need a defense reading: every one would be 0
     fb.op('Mul', dst=thr, a=dda, b=kpot)
-    fb.op('JSLt', a=pp, b=thr, offset='p_none')
+    fb.op('JSLt', a=pm, b=thr, offset='p_none')  # Pm, not P: entry must mean the go is reachable
     fb.op('Mov', dst=nph, src=b.const('i32', 1))
     fb.op('JAlways', offset='p_cond')
     fb.label('p1')  # muster -> go / attrition
@@ -295,7 +295,7 @@ def _emit_phase(c):
     fb.label('p1o')
     fb.op('JSLte', a=dd, b=zero, offset='p1n')  # no reading: the potential bar is skipped (it would read 0)
     fb.op('Mul', dst=thr, a=dda, b=kout)
-    fb.op('JSGte', a=pp, b=thr, offset='p_none')
+    fb.op('JSGte', a=pm, b=thr, offset='p_none')
     fb.label('p1n')
     fb.op('Mov', dst=nph, src=b.const('i32', 0))
     fb.op('JAlways', offset='p_cond')
@@ -396,7 +396,7 @@ def _emit_phase(c):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
-                                          ('to', fb.dyn(nph)), ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('urg', urg),
+                                          ('to', fb.dyn(nph)), ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('urg', urg),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('Mov', dst=ph, src=nph)
     # this member's part
