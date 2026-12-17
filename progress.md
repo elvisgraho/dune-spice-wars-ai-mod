@@ -98,8 +98,10 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   phase 2 (armies all `gfar`). The Authority drops g1245-1280 / g1410-1445 were the Underworld HQ installs (c387c04).
   Built (6053b3f, unrun): the muster stamps neutral foothold candidates (`bcffc`) and every member's `raid.py` skips
   them `FOOT_HOLD` 30 s (`raid skip` why `foot`). Check: no `raid start` on a `footcap` village, `footx` `nc` > 0,
-  `footann` after `footgo`. Open: a go member with every army `gfar` musters no foothold (go.py ~l.606; after the worm
-  agent).
+  `footann` after `footgo`. The go kept Smugglers (8 armies at staging in `garr`, all `gfar`: `pmx` `gfar` = `po` 685k).
+  Built (8b66ae2, unrun): a go member none of whose `garr` armies passes `_arrive_gate(full=True)` runs the muster's part
+  (`mu_start`: foothold capture, else staging) and logs `bcamp gofoot` (`n`, 30 s); one reachable army keeps it in the go.
+  Check: `gofoot` then `footcap` / `footgo` in phase 2, `gofoot` ending once an army is reachable.
 - Leader runaway (182854, build 0efd095): Atreides won by Hegemony at g3337 (25.4k g1500, passive `p` 400 -> 3760 from
   Crafts g1586-2120). Kit wait the full 600 s on a preparer at 367-399 Intel (0.13/s; Harkonnen at 449-486 had no
   MDefenseSabotage `cand`); one strike g2200 (`krdv` -> `kstrike` worked, hp 99 -> 53), then 750 s with no second wave
