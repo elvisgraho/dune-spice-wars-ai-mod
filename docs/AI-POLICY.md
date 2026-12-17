@@ -666,7 +666,11 @@ The campaign uses direct commands and a shared strike against the main base.
   base's life, not on Da, so no bar before the go credits them; the Breaches gate (`kit_gate`) already holds the go for them. Supply Drop
   credits only the arrival projection. The muster exit is the go bar itself on the same reach (max(Pm, M) < BC_KILL x Da, after the
   commit time): an exit bar under the go bar (it was 1.3 Da against 1.5 Da) leaves a reach where the muster can neither go nor leave,
-  and Da moves +-20% inside one muster (killplan 050843). The late parity check uses full D. Check urgency, kit availability,
+  and Da moves +-20% inside one muster (killplan 050843). The late parity check uses full D. A struck base scales the entry, go and exit bars by sqrt(life ratio)
+  (`phase` / `state` rows `kp` / `kk` carry the bars in force): damage ~ N^2 (REVERSING "Base-kill arithmetic"), the law the strike's ring bar
+  already follows (`kmk`, 1ecb7bb), and the damage is permanent, so the second and third go need fewer armies, all three bars by one factor (no band between
+  go and exit, killplan 050843). Killplan 203635: base 48 % after two strikes, Pm 640-880k against a 745k bar (1.25 Da, unscaled) for ~200 s while
+  the wave's survivors healed; the scaled bar (0.87 Da) holds once M stands in the circle. Check urgency, kit availability,
   the commitment period and timed exits before attributing a transition to a ratio.
 - Feasibility reading (`tools/bkreach.py`: `need`, `gfar`, `footx`). The entry bar needs BC_POT x Da of reachable power Pm, so
   `need` = BC_POT x Da / P of the members' total power must pass the arrival gate. Killplan 125641 (Da 0.55M, P 1.73M) needed
@@ -823,7 +827,10 @@ The campaign uses direct commands and a shared strike against the main base.
   by BC_KS_DROP for BC_KS_STALL s (maps `bcsdh` / `bcsdt`) ends in place like a re-arm (phase 2 -> 2, new go time: the wave stamps are
   old, so survivors, the healed and the late members regather at the ring and the next strike commits on the ring's own bar; a ring
   under the floor is `kabort`). Damage is permanent (no regen outside the Landsraad window), so it is built on, not restarted from
-  the muster, and the time caps of the go no longer decide a go that is still striking. Killplan 125641 (Atreides leads): one strike
+  the muster, but a re-arm (this one and the `kitend` one) starts a go only where a go from the muster would: `p_rearm` reads max(M, Pm) >= the go bar
+  and M >= `BC_GO_NEAR` x Da; short of either the campaign musters (phase 2 -> 1, no regroup wait: nothing failed) and the muster's own go test, hold and exit bar decide.
+  Killplan 203635: the re-armed go 3 (g2450) had M 153k against a ring floor of 177k (15 wave armies dead or healing, Pm 438k), marched 1-2 healed armies
+  alone (`approach` n 2 / 1 / 1, `onring` 17k), `kabort` g2585, then 120 s regroup; the next go came g2835 on the 1.5 / 1.65 bars. The time caps of the go no longer decide a go that is still striking. Killplan 125641 (Atreides leads): one strike
   (g3420, ring 307k of D 1.2M), base 100 -> 85 by g3570 (the wave's armies rotated out at 25% life and healed 300 off), 66 by g3920 (a
   second 165k wave), then only single armies walked in (the wave stamp sent each healed army straight at the base, where
   Atreides' field armies and `hunt` killed or turned it) and held the go to g4225 with M 1.0-1.27M and the marker of the first strike
