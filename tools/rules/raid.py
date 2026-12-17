@@ -61,6 +61,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target
 from rules.strat import _has_action, _launch_ready, _press_reach, _press_why
 from rules.joint import joint_launch
+from rules.raidfear import fear_note, fear_pick
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
 RAID_FC_ENTER = 1.2  # forecast entry for a raid (abort ABORT): bolder than ENTER (user: raids on enemies were too
@@ -555,6 +556,11 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JSLte', a=b.field(choices, 'length'), b=zi, offset='noannex')
     fb.op('Mov', dst=ax, src=b.cast(b.call('hl.types.ArrayObj.getDyn', choices, zi), 'ent.Entity'))
     fb.label('noannex')
+    # Instill Fear (rules/raidfear.py): the neutral village our Annex wants next may be pillaged while Authority is short
+    fzt = fb.reg(cx.t('ent.Entity'))
+    fzd, fzk, fzo = (fb.reg(cx.t('f64')) for _ in range(3))
+    fear_pick(fb, b, cx, fac, ax, fzt, fzd, fzk)
+    fb.op('Mov', dst=fzo, src=zero)
 
     need, dmin, dall, mh, ly = (fb.reg(cx.t('f64')) for _ in range(5))
     nr, nready = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
@@ -641,8 +647,10 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     _behind(fb, b, cx, state, fac, ve, nbh, 'v')
     # not what we annex next
     fb.op('JNull', reg=choices, offset='nochoice')
-    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', choices, fb.dyn(ve)), offset='v')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', choices, fb.dyn(ve)), offset='nochoice')
+    fb.op('JNotEq', a=ve, b=fzt, offset='v')  # the fear target is fair game (raidfear.py)
     fb.label('nochoice')
+    fb.op('JEq', a=ve, b=fzt, offset='akok')
     # ... nor what annex-keep listed as one of our Annex choices within AKEEP_T (a village sliding out of the top 3)
     akt = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'akeep', fac), fb.dyn(ve))
     fb.op('JNull', reg=akt, offset='akok')
@@ -1154,6 +1162,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Bool', dst=ok, value=False)
     fb.op('JNull', reg=res, offset='fail')
     fb.op('Bool', dst=ok, value=True)
+    fear_note(fb, b, cx, fac, best, fzt, fzk, fzo)
     b.call('haxe.ds.ObjectMap.set', lastmap, fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', retrymap, fb.dyn(best), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rord'), fb.dyn(res), fb.dyn(t))  # ours: `weak` applies
@@ -1165,7 +1174,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
                                          ('M', m), ('n', b.field(arr, 'length')), ('dm', best_d),
                                          ('sd', best_sd), ('hh', best_hh), ('ms', best_ms), ('ax', ax),
                                          ('nc', vn), ('ok', ok), ('rec', rec), ('bh', nbh), ('lib', best_lib),
-                                         ('pr', prs), ('pa', pag)])
+                                         ('pr', prs), ('pa', pag), ('fz', fzo), ('fd', fzd)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

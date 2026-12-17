@@ -651,6 +651,12 @@ BEHIND_E = 0.25    # raid: a village is behind another faction's main base M (se
                    # M is nearer B than it and d(B,M) + d(M,v) <= d(B,v) x (1 + this): never raided
 RAID_GROW_N = 3    # raid: while we own fewer villages, no neutral village within our Annex reach + RAID_GROW_ZONES (user:
 RAID_GROW_ZONES = 1  # expansion room first; Harkonnen pillaged its 4 neighbours twice and sat at 1 village)
+FEAR_ATB = _attr_index('Outpost_PreviouslyOwned_AnnexCost_MRatio')  # attribute only the Harkonnen development Instill Fear carries (data): its owner may
+                   # pillage its own neutral Annex pick (rules/raidfear.py, C2): no Pillaged +100%, -10% Annex Authority per stack
+FEAR_TRAIT = 'InstillFear'  # the village trait each pillage stacks (stackingLimit 9, no duration)
+FEAR_STACKS = 9    # its stacking limit (data)
+FEAR_MIN_D = 24    # days: a pillage locks the village 22 days (Devastated 20 + the 2-day pillage; no Annex meanwhile), so it only
+                   # helps while the missing Authority at our production takes longer than this; shorter: wait and annex
 RAID_RETRY = 150   # s: a village our raid left (aborted, or cancelled at once by vanilla) isn't raided again this soon
                    # (was 60: Atreides' Tab-Al'tar raid aborted `weak` 62:03 as Harkonnen's 423k came, relaunched 63:30 at
                    # 240k vs 230k and lost it, match 2026-10-04 23:14; a relief stays longer than a minute)

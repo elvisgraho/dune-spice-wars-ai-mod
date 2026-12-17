@@ -33,7 +33,7 @@ Strong vs Smugglers, Ecaz, Fremen, Vernius in the open. Corrino is the hard coun
 
 ## For our AI
 **As Harkonnen (defaults):**
-- Pillage future captures once Instill Fear is researched (C2; D-confirmed effect); sietch strikes valued by Savage Cleansing (C5: +100 Authority first time per sietch).
+- Pillage future captures once Instill Fear is researched (C2, built in raidfear.py; D: -10% Annex Authority per stack, limit 9, permanent, but each pillage locks the village 22 days with no Annex, so ~2 stacks pay when the Authority shortfall is long, e.g. 370 cost at 5.6 / day; the stacks help any later annexer); sietch strikes valued by Savage Cleansing (C5: +100 Authority first time per sietch).
 - Fights near own land / with own ops count stronger (C14), since its units are cheap to replace; the one retreat measure stays.
 - Pressure weak-early neighbors (C7), stay in the CHOAM race.
 
