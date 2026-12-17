@@ -152,6 +152,36 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(p.regs[p.frame['mm_']], want)
                 self.assertEqual(p.regs[p.frame['pp']], 180)
                 self.assertEqual(p.regs[p.frame['pm']], want)  # Pm: the same gate, the member has a staging
+                self.assertEqual(p.regs[p.frame['xbz']], 50 if gph == 1 else 0)  # the `pmx` busy part: `away`
+                self.reaches(p, 'mad', {'pmx_d'})
+                row = next(l for l in p.logs if l.get('act') == 'pmx')
+                self.assertEqual((row['busy'], row['gate'], row['life'], row['nostg'], row['pm'], row['p']),
+                                 (50 if gph == 1 else 0, 0, 0, 0, want, 180))
+
+    def test_numbers_judge_an_army_by_its_owners_orders(self):
+        """`free` reads the OWNER's controller orders, never the reporter's: an ally's busy army must read the same for
+        every reporting faction."""
+        mine, theirs = Obj(), Obj()
+        fac, ally, ld = Obj(kind='F', aiController=Obj(aiOrders=Obj(orders=mine))), Obj(
+            kind='S', aiController=Obj(aiOrders=Obj(orders=theirs))), Obj(kind='L')
+        base = Obj(posx=0, posy=0)
+        self.p.wars = {frozenset({ally, ld})}
+        ai = next(i for i, n in self.p.names.items() if n.endswith('get_isAIPlayer'))
+        self.p.handlers[ai] = lambda e: e.get('ai', True)
+        armies = [Obj(posx=300, posy=0, power=70, owner=ally)]
+        p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
+                         st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
+                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={ally: Obj(posx=700, posy=0)}, bcpm={}, gph=1, gq=0.0,
+                         bcmc={})
+        seen = []
+        p.handlers[p.frame['free']] = lambda a, orders: seen.append(orders) or True
+        m = lambda n: p.maps[p.map_ids[n]]
+        m('bkv')[ally] = 2
+        m('vtgt')[ally] = ld
+        m('bcb')[ally] = base
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
+        self.assertEqual(seen, [theirs])
 
     def test_numbers_count_only_members_of_the_same_campaign_base(self):
         """State integrity (docs/AI-POLICY.md "Campaign target"): a faction at level 2 against the same leader counts in P only

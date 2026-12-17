@@ -9,7 +9,7 @@ BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
 
 def _emit_numbers(c):
     """The numbers: the shared defense reading D, member power P and mustered M, the strongest member's M."""
-    (b, bcsg, be, ctrl, cx, fac, fb, free, helpers, ld, pw, st, t, zero,) = _take(c, 'b bcsg be ctrl cx fac fb free helpers ld pw st t zero')
+    (b, bcsg, be, cx, fac, fb, free, helpers, ld, pw, st, t, zero,) = _take(c, 'b bcsg be cx fac fb free helpers ld pw st t zero')
     # the numbers
     dd, mm_, pp, q, gq = (fb.reg(cx.t('f64')) for _ in range(5))
     _fc_theirs(fb, b, cx, helpers, fac, be, dd, T=BC_FC_T, partner_credit=False)
@@ -102,9 +102,14 @@ def _emit_numbers(c):
     # the near M: the part of M within BC_M_R of B (logged as `Mn` only)
     mn = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mn, src=zero)
-    # the muster's own entry test, read before the go (`m_fok` below): our controller's orders (`free` counts a non-Patrol order
-    # as busy; none: no order test), the campaign's claim map and the scratch registers
-    orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
+    # the muster's own entry test, read before the go (`m_fok` below): the army OWNER's controller orders (`free` counts a
+    # non-Patrol order as busy; none: no order test; read per army below: every reporter gets the same answer for an ally's
+    # army, where the reporter's own orders showed an ally's busy army as free), the campaign's claim map and the scratch registers
+    orders = fb.reg(cx.t('hl.types.ArrayObj'))
+    # power the muster can't reach this pass, by reason (the `pmx` row): busy, gate, life, nostg
+    xbz, xgt, xlf, xns = (fb.reg(cx.t('f64')) for _ in range(4))
+    for xr in (xbz, xgt, xlf, xns):
+        fb.op('Mov', dst=xr, src=zero)
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     mok, mage = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     # per member: its power near the base this pass (map `bcpm`, reset each pass): the lead besieges, the rest fight
@@ -151,7 +156,7 @@ def _emit_numbers(c):
     fb.op('Bool', dst=inm, value=True)  # in M's place: within BC_MUSTER_R, or inside the member's staging circle below
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_MUSTER_R), offset='m_in')
     msg = b.call('haxe.ds.ObjectMap.get', bcsg, fb.dyn(ao))
-    fb.op('JNull', reg=msg, offset='ma')
+    fb.op('JNull', reg=msg, offset='m_ns')
     mse = fb.reg(cx.t('ent.Entity'))
     fb.op('SafeCast', dst=mse, src=msg)
     # at the member's staging point or anywhere nearer the base (armies marching in from it stay mustered: the
@@ -172,16 +177,23 @@ def _emit_numbers(c):
     # armies were skipped `refill`, the ring read 0 and the go aborted at 160 s). From the go on the raze's own gate decides
     # (a hurt wave must not end its go by shrinking M). The near-power sum below still takes it.
     fb.op('JSGte', a=gph, b=b.const('i32', 2), offset='m_ng')
-    _arrive_gate(fb, b, cx, helpers, a, be, 'm_nn', 'm_rok')
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_rok')
     # ... and the muster must be able to take it (muster.py's entry: `free`, or one the campaign already claimed): an army in a
     # Resupply / Defense / Discovery / Military order, or between BC_DEP_* and vanilla's 0.9 resupply trigger with no claim of ours,
     # is on a heal trip (vanilla sends it 400-900 away, `skip busy`), not mustered. Counting it let the go start on M 1.2-1.5M
     # with a ring of 0.1-0.3M (match 20261217-013103: ring / M 0.27 at best, 0 at three aborts)
+    fb.op('Null', dst=orders)
+    octl = b.field(ao, 'aiController')  # null for a human player
+    fb.op('JNull', reg=octl, offset='m_ord')
+    oaio = b.field(octl, 'aiOrders')
+    fb.op('JNull', reg=oaio, offset='m_ord')
+    fb.op('Mov', dst=orders, src=b.field(oaio, 'orders'))
+    fb.label('m_ord')
     fb.op('Call2', dst=mok, fun=free, arg0=a, arg1=orders)
     fb.op('JTrue', cond=mok, offset='m_fok')
-    _age(fb, b, cx, bcmc, a, t, 'm_nn', dst=mage)
-    fb.op('JSGt', a=mage, b=b.const('f64', CLAIM_TTL), offset='m_nn')
-    _rallying(fb, b, cx, a, t, 'm_fok', 'm_nn')
+    _age(fb, b, cx, bcmc, a, t, 'm_bz', dst=mage)
+    fb.op('JSGt', a=mage, b=b.const('f64', CLAIM_TTL), offset='m_bz')
+    _rallying(fb, b, cx, a, t, 'm_fok', 'm_bz')
     fb.label('m_fok')
     fb.label('m_ng')
     fb.op('Add', dst=pm, a=pm, b=q)
@@ -200,7 +212,29 @@ def _emit_numbers(c):
     fb.op('Add', dst=pmq, a=pmq, b=q)
     b.call('haxe.ds.ObjectMap.set', bcpm, fb.dyn(ao), fb.dyn(pmq))
     fb.op('JAlways', offset='ma')
+    # Pm's exclusions (each branch adds the army's power q, then rejoins its old path): no staging structure beyond
+    # BC_MUSTER_R (`nostg`), below the life floor (`life`) or failing the arrival projection (`gate`) at the arrival gate,
+    # not free and not claimed (`busy`: an order, or free's own life / supply floors)
+    fb.label('m_ns')
+    fb.op('Add', dst=xns, a=xns, b=q)
+    fb.op('JAlways', offset='ma')
+    fb.label('m_bz')
+    fb.op('Add', dst=xbz, a=xbz, b=q)
+    fb.op('JAlways', offset='m_nn')
+    fb.label('m_rf')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset='m_lf')
+    fb.op('Add', dst=xgt, a=xgt, b=q)
+    fb.op('JAlways', offset='m_nn')
+    fb.label('m_lf')
+    fb.op('Add', dst=xlf, a=xlf, b=q)
+    fb.op('JAlways', offset='m_nn')
     fb.label('mad')
+    # the `pmx` row (diagnostic, no behavior): why P exceeds Pm, per reason (a pass's armies sum to P - Pm; one row per
+    # faction per 60 s)
+    _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'pmx'), ('tgt', be), ('busy', xbz), ('gate', xgt),
+                                          ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp)])
+    fb.label('pmx_d')
     # the go ends on the strongest member's M (maps `bcmm` / `bcmmt` faction -> M / when, fresh <= BC_D_FRESH s; match
     # 65: Harkonnen, at war with Fremen, counted only its own 313k and ended the shared go 30 s in, while Fremen's 857k
     # walked in: Fremen's 11 armies turned back to muster)
