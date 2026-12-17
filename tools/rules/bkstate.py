@@ -265,7 +265,6 @@ REACH_T = 'bcrrt'      # faction -> when REACH was posted (a post older than REA
 REACH_S = 'bcrrs'      # faction -> since when REACH has read under 1 with the campaign in attrition (removed when met or past phase 0)
 REACH_FRESH = 60       # s: a reach post counts this long (the campaign pass runs every BC_T)
 WIN_NL = 'bcwnl'       # faction -> the leader's armies within its home radius at the last pass (bkcamp/member.py posts it with the window)
-REACH_REJ = 'vrjt'     # faction -> when victory.py rejected its kill on the reach (held VP_REACH_HOLD s whatever the campaign posts)
 
 
 # ---- trade state (rules/trade.py): every map is faction -> value unless noted
