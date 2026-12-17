@@ -22,13 +22,22 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 ## Next, in order
 
-1. Matches stop on the win condition (agent running): the testbed blocks every victory, so `match N` ran on past a
-   win; a match is meaningless after it. The runner must end at the engine's own victory check (`end: win ...`).
+1. Matches stop on the win condition (c4bac01, unseen): `aimod_wavail` lets the engine's own victory tests
+   (`State.checkVictoryConditions`, `ChoamMarket.checkVictory`) run for a blocked victory until the match's `win` row
+   (`v`, `f`, `blk`) is out; `aimod_win` logs it and calls winPlayer only when the victory is allowed (`checkWin`
+   Supremacy always). match.ps1 polls `tools/winrow.py` every 5 s: `end: win <v> <f> g<g>` or `end: time`. Live:
+   killplan ends near the leader's 30000 (`blk 1`); govlead / choamlead end at their real win (`blk 0`). Not hooked:
+   campaign `Objective.onStepEnd` wins.
 2. Leader containment fails (killplan `105315`): Atreides 20.9k at g870 (4-5k lead), 30k at g3130 = a lost game.
    `vplan intervene` only at g1960 (~23.5k, `bkill leader` eta_l 60 days, real 39), and after it nothing cost Atreides
    Hegemony (`vheg` never dips; `raid refuse` weak / ready, `strat` expand, Smugglers `bkpress` soft 0, `bcamp pmx`
-   pm 0). Two agents: the trigger (victory.py) and the response (raid / strat / siege / bkcamp). Live: `vplan
-   intervene` near the lead threshold, leader villages lost, the leader's `vheg` slope down after it.
+   pm 0). Trigger fixed (be06dfa, 73ccef3, 5bc46cf, unseen; bkill.py): a 999 finish counted as an estimate, so
+   the observed-rate fallback never ran, and no lead test existed. Now a faction >= LATE_HEG with >= LEAD_HEG 3500 lead
+   is the leader (kept to 0.7 x), takes route `heg` with its best days; the rate `bkr` is a window from 2.5k spanning
+   1-2 spice periods (750-1500 s; replay: 278 / 185 / 61 / 165 per day at g1100 / 1500 / 2000 / 2600 vs real 52 / 97 /
+   173 / 199). Expected: leader named ~g900, not g1960. Open: unknown days (999) make the others read `accelerate`
+   (victory.py es <= 1.25 x el). The response (raid / strat / siege / bkcamp) has its own agent. Live: `bkill leader`
+   at a 3.5k lead, `vplan` `rl heg` with finite `elr`, leader villages lost, the leader's `vheg` slope down.
 3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 4. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
