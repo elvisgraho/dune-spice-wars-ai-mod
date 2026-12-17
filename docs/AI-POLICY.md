@@ -714,6 +714,9 @@ The campaign uses direct commands and a shared strike against the main base.
   campaign armies) took them into the defenders and they were dead at hp 4 while 20 Smugglers / Harkonnen armies were still `skip refill` /
   `busy` / `worm`: ring 17-71k against 133-183k. The armies that wait are now 150 farther out and the leg in is walked by the whole pack. Not
   built: a stance that stops an idle ring army from answering an attacker (it would die idle; the Attack site stays vanilla's).
+  Kit timing: Defense Breaches / Sabotage (`opsbrain/casting.py` `_bk_wave_arrival`, `BC_BREACH_R` 250) need a wave stamp (`bcdpa`), which only the direct
+  raze sets after the strike commit, so the pack at the rendezvous does not fire them; the base-kill Supply Drop (`sdrop.py` `BC_SD_R` 250, 3 armies, no
+  stamp) waits for `bcsrd` (the release).
 - `raze.py` sends waves at the base. Check `direct`, `in80`, `bcp`, operation timing and
   reinforcements. The wave retreat hold and rotation can change which armies stay exposed.
   In `phase._emit_trade`, `kitend.lost` measures the fall from peak wave presence in the
