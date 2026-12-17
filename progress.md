@@ -79,6 +79,18 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   The `bcgo` refill-loop check (927 rows, all `age` >= 8, 764 at hp and supply >= 90%, no re-send cycle) fits the muster
   dropping the army (capture ended, `gfar` refusing the base walk), not a loop. Check: Fremen `footcap` ~100 s after
   g850 (was g1695), `gfar` 0 soon after each `footann`, phase 0 -> 1 once Pm reaches 1.65 x Da.
+- Go never struck (165117; 161849 alike): the 600 s kit wait was futile: Harkonnen, the only member at Landsraad 2,
+  held 5 of 5 operation slots (Decoy Thumper, Supply Drop, Scavenger Team, Combat Drugs, Gear Sabotage), so the offered
+  Defense Breaches could not start (engine `NoOperationSlot`, REVERSING) until g2152. All six goes `kabort`ed: the
+  floor was the mass bar (0.65 sqrt(life) M = 0.7-1.0M, c4e8166 / 1ecb7bb) against rings of 356k / 429k / 165k / 0 / 0
+  / 0, two of them 2.1-2.5 x `need`; the first ring (872k at g2230, waiting on 154k arrivals) melted to 356k under the
+  defender's 520-740k. Built (2f76ae6, unrun): slot request 4 `opcell why kitdrop` (the kit preparer frees a slot,
+  Gear Sabotage kept); the plateau / decide / timeout floor is `kneed` (0.3 x Da) again, the mass bar only the early
+  commit; `kstrike why melt` (`BC_KS_MELT` 0.1 guess, map `bcsrp`). Check: `kitdrop`, then `ophold` `started`
+  MDefenseSabotage within ~60 s; no `kabort` with `ring` >= `need`; `kstrike` plateau / timeout / melt, then `bcp`
+  `life` falling. If thin strikes only lose armies with no damage: a floor between 0.3 Da and 0.65 M, not the mass bar.
+  Open (agent on it): M / Da swung 0.5-2.0 per pass after `kittimeout`, resetting the 20 s phase hold. Ring armies'
+  `skip refill`: read `hp%` / `su%` (35d0d4f) live.
 - Mass (1254e8b, unrun): only Fremen reached the base (7-8 of 15-18 armies inside 80); Harkonnen was at peace until
   g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
@@ -88,9 +100,6 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   Annex sieges of neutral villages 578-1259 from Arrakeen; the go's dispatch now takes such an army (`bcamp take`,
   f7323b2), never from a leader-village siege; M / Pm count such an army available (`shared._takeable`, 91ac76e).
   Check live: Harkonnen `state` `M`, `pmx` `busy`, `take` `vil` neutral only, whether vanilla re-picks the freed army.
-  161849: the one go (g2390-2555) never struck: Fremen's ring 596k passed 0.7 x M at g2485 but waited on 133k `arr`
-  (`ks_bw`), then all 10 armies hit `skip refill` g2510-2555 and `kabort` read ring 0. `skip` rows now carry `hp%` /
-  `su%` (35d0d4f): read which floor refused them before bounding the arrival wait.
   151125 gap g2640-4065 (no go): the first wave died in combat (K 314k vs D 1.2M, `stranded` / `doomed`; `sup` on
   `kabort` is support power, not supply), the next go failed to regather (`kabort` g2635: ring 147k vs floor 170k),
   `kitwait` g2760-2860, Pm 1.1M -> 0.1M while armies healed, phase 0 g2880 (before the forced truce), then Fremen's 12 armies (692-807k) sat in Atreides-village sieges that Pm excluded, under the ~1.0M entry bar
