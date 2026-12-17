@@ -78,8 +78,10 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   formula is optimistic (drop credit, max supply). Other stalls: `footsg` `dd` / `nt` / `us` / `ba` (c3dd6be). Harkonnen's Qadwaz waited ~400 s on Authority (`footx` why 4 g940-1330): a pre-plan
   vanilla Annex (Tuoin, ordered g818, 145) was charged ~g930 after `footgo` at au 223 (cm 176); then only ~0.3/s
   income, no spend, `bkden` holding neutral Annexes (checked, no misallocation; Smugglers likewise, Fremen power-bound).
-  Not built: cancelling an unpaid in-flight neutral Annex once the denial reading is up (one instance; build if it
-  recurs in 2+ archives: `footx` why 4 right after a neutral Annex `end` Success).
+  Cancelling an unpaid neutral Annex when the denial reading comes up: ruled out, not recurring (of the 4 archives with
+  `bkden`, only 161849 Harkonnen Tuoin is clear; 165117 / 173548 were charged before the first `bkden`). Engine: Authority
+  is charged when the occupation starts (`implStartOccupationAction` -> `useResources`), a cancel after it refunds
+  `sunkCost`. Reopen on a 2nd archive with an Annex ordered before `bkden` and charged after it, then `footx` why 4.
   The `bcgo` refill-loop check (927 rows, all `age` >= 8, 764 at hp and supply >= 90%, no re-send cycle) fits the muster
   dropping the army (capture ended, `gfar` refusing the base walk), not a loop. Check: Fremen `footcap` ~100 s after
   g850 (was g1695), `gfar` 0 soon after each `footann`, phase 0 -> 1 once Pm reaches 1.65 x Da.
