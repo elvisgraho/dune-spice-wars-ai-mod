@@ -62,8 +62,16 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    leader village within UHQ_LEAD_R of its base), which passes cap and reserve and wins the placement; income passes
    the reserve at gain >= UHQ_PAY_PER_AU x the Authority cost. Live: `uhqres` pay / floor, `uhqp` pay / thr (leak:
    pay >= 1000 with thr 0), `tools/uhqsum.py` hosts within 250 of the leader's base; watch the scan's cost while
-   blocked. Open: the `intervene` decision does not read campaign reach. Agent running: raids / presses on the leader's villages mostly `refuse` weak
-   / ready, `bkpress` best% 50-90 against 120 (the live disrupt). `heal` noslot 84 (114800: 9). Diplomatic
+   blocked. Open: the `intervene` decision does not read campaign reach. Raids / presses on the leader's villages
+   (120610): the refusals were mostly right: coalition T 1.4-2.1M vs leader 0.64-1.05M, each member alone below it;
+   the leader's stack on Patrol at Ulval answers a village in ~65 s; Harkonnen / Smugglers have no ready army for
+   6.1-6.5 of 9 leader villages (siege supply: land distance <= 1.54 x supply, villages 314-506 out); Birnin was
+   launched solo by four members at four times and all 10 Liberates failed. Fix (5f7e7b9, unseen): the walking `weak`
+   abort counts the members pressing the village like the launch gate; a press records its due time (`jlv` / `jla`,
+   `aimod_jsync`) and a nearer partner waits (`raid refuse why sync`, `dly`) so members arrive together; tool
+   `tools/leaderpress.py <log>`. Live: `sync` rows, 2+ members' starts on one leader village within a walk time,
+   fewer `abort weak`. Open: Supply Drops for Harkonnen / Smugglers raids; no force that pins the stack; a Pillage
+   leaves village hegemony (a level), only Liberate cuts it, so the base kill is still the real finish. `heal` noslot 84 (114800: 9). Diplomatic
    Killplan `122247` (main decf974, pushed: + ballot, CHOAM, worm reach; not the drop credit / foothold):
    `end: win Hegemony Atreides g3398`, 8.9 min, green. CHOAM: `chbuy` only Smugglers / Harkonnen (m stake), `choam`
    lim held 11, no `rl choam`. Worm: `wplan` reach 3, ride 3; `wstall plan InvalidThumperSlots` 2, Fremen
