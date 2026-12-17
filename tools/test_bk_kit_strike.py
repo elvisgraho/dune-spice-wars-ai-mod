@@ -26,7 +26,7 @@ class KitStrike(unittest.TestCase):
         p = Probe.shared()
         fac, base = Obj(kind='Fremen'), Obj(posx=0, posy=0)
         p.setup('_emit_phase', fac=fac, be=base, ph=1, nph=1, dd=1000.0, dg=600.0, mm_=2000.0, pm=2000.0, mn=0.0,
-                thr=0.0, dda=400.0, kkill=1.5, el=10.0, t=100.0, urg=False, kit=False, ksab=False, zero=0.0)
+                thr=0.0, dda=400.0, kkill=1.5, el=10.0, t=100.0, urg=False, kit=False, ksab=False, zero=0.0, anv=False, anq=-1)
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.reaches(p, 'p1', {'p_none', 'p_cond'})
         p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=2, dd=1000.0, mm_=2000.0, pm=2000.0, thr=0.0,
