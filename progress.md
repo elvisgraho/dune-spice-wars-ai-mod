@@ -79,7 +79,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   elected C6 g3602 (890 vs 158); match cut ~490 s before the tenure win. `fl free` right at C6 (usable 871 < 890, vanilla
   ballots 120 / 100 / 250 refunded); no whole stocks on vanilla ballots; `lost` never fired. Agents on: Atreides -144
   Influence at the C6 count with no row (CHOAMNegotiations / LossOfRights ballots), the C6 CouncilSpeaker `block` race
-  abandoned at 349 of 464 (~205 Influence sunk), Atreides `inel` after winning a charter; no `vheg` rows (Political-only).
+  abandoned at 349 of 464 (~205 Influence sunk), Atreides `inel` after winning a charter. No `vheg` rows is by design
+  (Hegemony victory off: `vplan` `en` 4, bkill skips `emit_heg_finish`; no trap rows; readers treat absent as none).
   Tooling (520385f): namecheck `reg_rebinds` flags a register name rebound by a `for` / `with` / `except` target or a
   non-register assignment and read after (cf4f37e's `for k in range(3)` in `build_raid` turned the launch loop's counter
   into register 2: bcheck `Int void`, fixed 8bfc0c0); bcheck type issues now name the rule and source line.
