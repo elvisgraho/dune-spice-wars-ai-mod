@@ -166,6 +166,14 @@ def _emit_muster(c):
     # vanilla rallies there). Log `bcamp` act footcap (tgt, P, H) / footann (r)
     ffv = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=ffv)
+    # why the pick ended without a village (row `footx`): 0 none of the below (our own capture runs / attrition without a
+    # candidate scan), 1 a partner's foothold is backed, 3 our staging is already within BC_FOOT_NEAR, 4 no candidate passed,
+    # 5 the power test dropped it; nc candidates that reached the Annex cost test, ncost / nclaim those it (the claim) refused
+    ffwy = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ffwy, src=b.const('i32', 0))
+    ffnc, ffnk, ffnl = (fb.reg(cx.t('f64')) for _ in range(3))
+    for r_ in (ffnc, ffnk, ffnl):
+        fb.op('Mov', dst=r_, src=zero)
     pinned = parse_campaign_target(helpers['campaign_target']) if helpers.get('campaign_target') is not None else None
     ffpk = ffpin = ffpa = pn = None
     if pinned:
@@ -187,9 +195,14 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffse, src=stg)  # null without a staging structure (its reads are behind the same test)
     if pinned:
         fb.op('JTrue', cond=ffpa, offset='ff_srch')
-    fb.op('JNotNull', reg=fsv, offset='ff_d')
+    fb.op('JNull', reg=fsv, offset='ff_nf')
+    fb.op('Mov', dst=ffwy, src=b.const('i32', 1))
+    fb.op('JAlways', offset='ff_d')
+    fb.label('ff_nf')
     fb.op('JNull', reg=stg, offset='ff_srch')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffse, be), b=b.const('f64', BC_FOOT_NEAR), offset='ff_d')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffse, be), b=b.const('f64', BC_FOOT_NEAR), offset='ff_srch')
+    fb.op('Mov', dst=ffwy, src=b.const('i32', 3))
+    fb.op('JAlways', offset='ff_d')
     fb.label('ff_srch')
     fb.op('JTrue', cond=ocap, offset='ff_au')  # a capture under way isn't dropped when the Annex cost dips Authority
     if pinned:
@@ -198,9 +211,9 @@ def _emit_muster(c):
         fb.op('Mov', dst=pxb, src=b.const('f64', FF_AUTH))
         fb.op('Mov', dst=ffpw, src=b.const('i32', 1))
         fb.op('JAlways', offset='ff_d')
-    else:
-        fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)),
-              b=b.const('f64', FF_AUTH), offset='ff_d')
+    # (no Authority floor without a pin: the candidate loop tests each village's real Annex cost against the stock; a flat
+    # FF_AUTH 150 refused the pick for 64-76% of Fremen's / Smugglers' game time, killplan 120610, while a cheaper village
+    # was affordable)
     fb.label('ff_au')
     ffvl = b.field(st, 'villages')
     fb.op('JNull', reg=ffvl, offset='ff_d')
@@ -287,8 +300,11 @@ def _emit_muster(c):
         fb.op('Mov', dst=ffpw, src=b.const('i32', 2))
         fb.op('JAlways', offset='ffl')
     else:
-        fb.op('JSGt', a=_annex_cost(fb, b, cx, ffs, fac),
-              b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset='ffl')
+        fb.op('Add', dst=ffnc, a=ffnc, b=b.const('f64', 1))
+        fb.op('JSLte', a=_annex_cost(fb, b, cx, ffs, fac),
+              b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset='ffl_pay')
+        fb.op('Add', dst=ffnk, a=ffnk, b=b.const('f64', 1))
+        fb.op('JAlways', offset='ffl')
     fb.label('ffl_pay')
     ffcv = b.call('haxe.ds.ObjectMap.get', ffbv, fb.dyn(ffc))  # another member's claim, fresh
     fb.op('JNull', reg=ffcv, offset='ffl_cl')
@@ -300,7 +316,9 @@ def _emit_muster(c):
         fb.op('Mov', dst=ffpw, src=b.const('i32', 3))
         fb.op('JAlways', offset='ffl')
     else:
-        fb.op('JSLt', a=ffcq, b=b.const('f64', FF_CLAIM_T), offset='ffl')
+        fb.op('JSGte', a=ffcq, b=b.const('f64', FF_CLAIM_T), offset='ffl_cl')
+        fb.op('Add', dst=ffnl, a=ffnl, b=b.const('f64', 1))
+        fb.op('JAlways', offset='ffl')
     fb.label('ffl_cl')
     # a foothold: nearest to our staging (our side), else to the base; a step: BC_STEP_KEY + its distance to B (any
     # foothold first, then the step that gains most)
@@ -332,7 +350,10 @@ def _emit_muster(c):
     fb.op('JEq', a=ffc, b=oce, offset='ffl_d')
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_d')
-    fb.op('JNull', reg=ffv, offset='ff_d')
+    fb.op('JNotNull', reg=ffv, offset='ffl_h')
+    fb.op('Mov', dst=ffwy, src=b.const('i32', 4))
+    fb.op('JAlways', offset='ff_d')
+    fb.label('ffl_h')
     # strong enough: our free muster power vs the at-war armies near it + a militia
     ffp, ffh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffp, src=zero)
@@ -365,6 +386,7 @@ def _emit_muster(c):
         fb.op('Bool', dst=ffpk, value=False)
         fb.label('ff_pwn')
     fb.op('Null', dst=ffv)  # too strong there: stage as before
+    fb.op('Mov', dst=ffwy, src=b.const('i32', 5))
     fb.op('JAlways', offset='ff_d')
     fb.label('ff_ok')
     fb.op('Mul', dst=ffcap, a=ffh, b=_ratio(fb, b, BC_ATT_K))  # the attrition send cap
@@ -408,6 +430,14 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footcap'), ('tgt', ffv), ('P', ffp),
                                           ('H', ffh), ('step', ffbs)])
     fb.label('ff_d')
+    # `footx`: the pick ended without a village and says why (code above; au = our Authority); once per BC_PINX_T per faction
+    fb.op('JNotNull', reg=ffv, offset='ff_xd')
+    fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='ff_xd')
+    _throttle(fb, b, cx, 'bcffxx', fac, BC_PINX_T, 'ff_xd')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footx'), ('why', fb.dyn(ffwy)), ('nc', ffnc),
+                                          ('ncost', ffnk), ('nclaim', ffnl),
+                                          ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
+    fb.label('ff_xd')
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, ffv, ffpa, ffpk, ffpw, pxa, pxb)
     fb.op('JNotNull', reg=ffv, offset='fs_go')

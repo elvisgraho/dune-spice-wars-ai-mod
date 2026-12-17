@@ -120,6 +120,11 @@ records it, so switching scenarios re-patches). Without the key, both boots stay
   `power` (muster power `P` below the `need`, BC_FF_K x defenders), or `other` (owner, deep desert, siege, occupier,
   Devastated). `tgt` is the village picked instead, null if none. There is no `dist` reason: the pin skips the
   distance gates.
+- The row `bcamp` `act: footx` (no pin needed; once per 30 s per faction) says why the foothold pick ended with no village:
+  `why` 1 a partner's foothold is backed, 3 our staging is already within BC_FOOT_NEAR, 4 no candidate passed, 5 the power
+  test dropped it; `nc` candidates that reached the Annex cost test, `ncost` those whose cost exceeded Authority, `nclaim`
+  those another member claimed, `au` our Authority. The unpinned pick has no flat FF_AUTH floor (killplan 120610: Authority
+  was under 150 for 64-76% of Fremen's / Smugglers' samples): only each village's own Annex cost against the stock.
 - The log row `bcamp` with `act: pmx` (diagnostic only, once per 60 s per faction, every campaign pass) gives the power of P that Pm leaves out, by reason: `busy` (not free and not claimed: an order of its owner's controller, or free's own life / supply floors), `gate` (the arrival-supply projection failed), `life` (below BC_DEP_LIFE), `nostg` (beyond BC_MUSTER_R of the base and the member has no staging structure); `pm` and `p` for reference (`busy + gate + life + nostg` = `p` - `pm` for the pass; from the go on the gates are off, so only `nostg` stays). Every army is judged against its OWNER's controller orders, so the reporters of one coalition read the same `pm` for the same moment (killplan 20261217-090152: Atreides / Harkonnen Pm 609k beside Smugglers 302k at g3095 came from the reporter's own orders being read for an ally's armies).
 - `startResources` above a resource's storage cap never arrives: the game clamps the start stock to
   `resource.stats[0].baseStock` (Authority 500, Influence 200, Manpower 300, Plascrete 5000; lardah `snap` g 0 showed
