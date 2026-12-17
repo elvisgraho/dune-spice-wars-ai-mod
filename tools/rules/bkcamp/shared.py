@@ -376,8 +376,15 @@ def _log_skip(fb, b, cx, helpers, fac, be, army, why, done):
     fb.op('JNull', reg=bov, offset=bon)
     fb.op('SafeCast', dst=bo, src=bov)
     fb.label(bon)
+    # life / supply share now (percent; supply 100 for an army without supply): which floor a `refill` refused it on (killplan
+    # 161849: Fremen's whole ring of 10 went `skip refill` 25-70 s after it formed, g2510-2555, no row said life or supply)
+    sk_hp = b.call('ent.Entity.get_lifeRatio', army)
+    sk_su = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=sk_su, src=_ratio(fb, b, 1))
+    _supply_share(fb, b, cx, army, bon + 's', q=sk_su)
+    fb.label(bon + 's')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'skip'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', e), ('why', why), ('d', d),
-                                          ('bo', bo)])
+                                          ('bo', bo), ('hp%', sk_hp), ('su%', sk_su)])
 
 
 def _late_member_wave(fb, b, cx, fac, be, t, gt, join):

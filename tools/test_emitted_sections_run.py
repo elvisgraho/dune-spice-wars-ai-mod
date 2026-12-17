@@ -67,6 +67,22 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p.setup('_emit_muster', ffc=active, oce=active, ocap=True, ffq=200, ffbd=10, ffv=nearer, ffst=False)
         self.reaches(p, 'ffl_pick', {'ffl', 'ffl_d'})
 
+    def test_muster_power_test_runs_per_candidate(self):
+        """The foothold scan's power test (free muster power >= BC_FF_K x (at-war armies near the village + BC_FF_MIL)) runs on each
+        candidate: one our armies can hold reaches the pick's key, one they can't goes back to the scan (the next candidate) and
+        is counted with the largest free power and the lowest bar seen. Which village is right is judged live."""
+        for threat, holds in ((0.0, True), (400000.0, False)):
+            with self.subTest(threat=threat):
+                army = Obj(posx=450, posy=0, power=300000, free=True)
+                p = self.p.setup('_emit_muster', ffc=Obj(posx=500, posy=0), my=[army], mlen=1, orders=[], att=False,
+                                 fac=Obj(kind='Fremen'), zero=0.0, t=100.0, ffnp=0.0, ffpb=0.0, ffpn=float(1 << 30))
+                p.handlers[p.frame['helpers']['threat']] = lambda fac, e, r, th=threat: th
+                stop = p.run('ffl_cl', {'ffl_pw', 'ffl'})
+                self.assertEqual(stop, 'ffl_pw' if holds else 'ffl')
+                self.assertEqual(p.regs[p.frame['ffnp']], 0.0 if holds else 1.0)
+                if not holds:
+                    self.assertEqual((p.regs[p.frame['ffpb']], p.regs[p.frame['ffpn']]), (300000, (400000 + 150000) * 1.5))
+
     def test_muster_denial_reading_is_posted_whole_or_not_at_all(self):
         """The foothold pick's denial reading (maps `bcden` time / `bcdnk` need) reaches its end whatever the pick's outcome;
         the two maps always agree (both set or both absent) and the need never exceeds the Authority cap."""
@@ -88,11 +104,11 @@ class EmittedSectionsRun(unittest.TestCase):
         """`footx` (the pick ended without a village) logs the cheapest refused cost `cm`, the days to save it `sv` and whether
         the pass posted the denial reading `den`; a refusal with no candidate refused on cost logs cm 0."""
         by_name = {'ent.Faction.getResource': lambda f, i: 100.0, 'ent.Faction.getCachedResNetProd': lambda f, i: 5.0}
-        for why, nk, cm in ((4, 3.0, 150.0), (4, 0.0, 1048576.0)):
-            with self.subTest(why=why, nk=nk):
+        for why, nk, cm, npw in ((4, 3.0, 150.0, 0.0), (4, 0.0, 1048576.0, 0.0), (5, 0.0, 1048576.0, 2.0)):
+            with self.subTest(why=why, nk=nk, npw=npw):
                 fac, ld = Obj(kind='Smugglers'), Obj()  # a faction of its own per case: the row is throttled per faction (BC_PINX_T)
                 p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
-                                 zero=0.0, be=Obj(posx=0, posy=0))
+                                 zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
                 p.logs = []
@@ -101,6 +117,8 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(row['cm'], 150 if nk else 0)
                 self.assertIn('sv', row)
                 self.assertIn(row['den'], (0, 1))
+                # the candidates the power test refused: how many, the largest free power seen, the lowest bar (0 when none)
+                self.assertEqual((row['np'], row['pb'], row['pn']), (int(npw), 120000, 225000 if npw else 0))
 
     def test_uhq_hold_runs_and_its_row_matches_its_stop(self):
         """The Underworld HQ cap wrapper runs to its return with and without a fresh denial reading (`bcden` / `bcdnk`); its
