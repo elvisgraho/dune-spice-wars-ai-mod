@@ -22,7 +22,7 @@ from steer.world import Ownership
 from steer.events import EventDetector, EventQueue, menu_events, request_events
 from steer.model import (OP_NOOP, OP_REQUEST, OP_RULES, OP_SET, P0, P1, RULE_KIND, SRC_ADV, Event, Limits, Rule,
                          resolve_rules)
-from steer.requests import MenuItem, RequestBook
+from steer.requests import MenuItem, RequestBook, quote_item
 
 TOOLS = Path(__file__).resolve().parents[1]
 GAME = TOOLS.parents[1]
@@ -202,6 +202,9 @@ class Sidecar:
     def _requests(self, row, now):
         """Fold request rows into the book, free the publisher's slot when the game ended a request, wake on the news."""
         book = self.book
+        for src in self.menu_sources:  # a source that learns from rows (QuoteMenu: the game's `tquote`)
+            if hasattr(src, 'observe'):
+                src.observe(row)
         for name, req in (notices := book.observe(row, now)):
             if name == 'admitted':
                 self._feed('ack_request', self.f, req.rev, 'accepted', now=now)
@@ -479,6 +482,28 @@ class ProbeMenu:
 
     def items(self, now):
         return [MenuItem(1, 'probe', {'kind': 'probe'}, {'what': 'probe'})]
+
+
+class QuoteMenu:
+    """The `proposeTrade` entries of the game's `tquote` rows (rules/tradegoods.py: a deal the goods pass found but would not send
+    because its concession is over the local bound). One entry per quote of this faction, newest `keep` of them, each lapsing at the
+    row's `until`; the action is built by `steer.requests.quote_item` from the row's numbers, never from provider text. The entry id
+    is the quote's game second, so the same quote keeps its id from one digest to the next."""
+
+    def __init__(self, faction, keep=2):
+        self.f, self.keep, self.quotes = faction, keep, {}
+
+    def observe(self, row):
+        if row.get('e') == 'gsess':
+            self.quotes.clear()
+        item = quote_item(row, int(row.get('qid') or 0), self.f)
+        if item is not None and item.id > 1:  # id 1 is the probe's
+            self.quotes[item.id] = item
+            for old in sorted(self.quotes)[:-self.keep]:
+                del self.quotes[old]
+
+    def items(self, now):
+        return [m for m in self.quotes.values() if m.until is None or m.until > now]
 
 
 def live_feed():

@@ -293,4 +293,5 @@ T_SETTLED = 'tsc'   # pair map: partner -> offers of ours it accepted (acceptanc
 T_CTR = 'tcr'       # pair map: sender -> {ot, t} of the incoming offer we refused (a fresh proposal to it links back, TR_CTR_TTL)
 T_CTRO = 'tco'      # pair map: sender -> the refused offer's id (trade.time, a dyn), read with T_CTR's time
 T_GDKEY = 'tgk'     # the goods pass's last decision row key per faction
+T_NEEDAT = 'tna'    # faction -> dyn object {<resource>: time of the goods pass's last offer for that need} (a need offered for waits TR_RETRY)
 T_FIN = 'tfn'       # faction -> String settled | refused: how the last pending offer ended (the adviser executor reports it)

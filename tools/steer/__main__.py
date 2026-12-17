@@ -68,6 +68,8 @@ def main(argv=None):
     publish = sidecar.live_publish() if a.live and prov.makes_calls else None
     feed = sidecar.live_feed() if a.live and prov.makes_calls else None
     menu = [sidecar.ProbeMenu()] if a.probe_menu else []
+    if not a.no_requests and a.provider != 'none':
+        menu.append(sidecar.QuoteMenu(a.faction))  # `tquote` rows become `proposeTrade` entries (the book still needs the build's gcap)
     sc = sidecar.Sidecar(a.faction, prov, lim, publish, ledger, a.digest_log, a.sim_latency, feed=feed, menu_sources=menu)
     if a.live:
         try:

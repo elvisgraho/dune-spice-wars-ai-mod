@@ -49,7 +49,7 @@ kind k), n / cap / oa the dmz observation and its age, s the proposal's village,
 (the occupation a truce or war would have cost), M / E the army powers, inf our Influence, res the council reserve (rules/council.py `inf_reserve`: a war other than
 the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.bkstate import DAY, V_TGT, plan_did
+from rules.bkstate import DAY, T_BUSY, V_TGT, plan_did
 from rules.council import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE = 1, 2, 3, 4, 5
@@ -706,6 +706,10 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         row('wait', 'quote')
         fb.op('JAlways', offset=nxt)
         fb.label(pq)
+        tbf = _uid('tbf')  # the trade executor (rules/trade.py aimod_texec) marks its attempt before its engine call: its draft is in use
+        tb_ = _age(fb, b, cx, _global_map(fb, b, cx, T_BUSY), fac, t, tbf)
+        fb.op('JSLt', a=tb_, b=b.const('f64', TR_BUSY), offset=nxt)
+        fb.label(tbf)
         fb.op('Mov', dst=xo, src=x)
         fb.op('EnumIndex', dst=tri, value=b.call('logic.TradeManager.checkStartTrade', tm, xo))
         okc, sent, done = _uid('pck'), _uid('psn'), _uid('pdn')

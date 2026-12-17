@@ -307,12 +307,6 @@ class TradeGoods(unittest.TestCase):
             self.assertNotEqual(a[2], a[4])
             self.assertNotEqual(a[9], a[4])
 
-    def test_the_spice_tax_need_holds_the_pass_back(self):
-        p, frame, us, them, sent = self.world('build_trade_goods', goals={'Solari': -1})
-        p.maps[p.map_ids['tneed']][us] = Obj(amt=10.0)
-        self.run_pass(p, us)
-        self.assertEqual(sent, [])
-
     def test_an_agreement_is_offered_alone(self):
         p, frame, us, them, sent = self.world('build_trade_goods', prod={'Solari': -1, 'Influence': -1, 'Knowledge': -1})
         self.run_pass(p, us)
@@ -338,6 +332,7 @@ class TradeGoods(unittest.TestCase):
         a = sent[0]
         self.assertEqual((a[1], a[2], a[3], a[4], a[5], a[6], a[9]), (them, 'Solari', 100.0, 'Spice', 40.0, None, None))
         self.assertEqual(self.greq(p)[:2], [('attempt', 'ok'), ('sent', 'ok')])
+        self.assertEqual(self.greq(p).count(('attempt', 'ok')), 1)  # taken once
 
     def test_a_request_that_fails_a_check_sends_nothing_and_says_why(self):
         for why, act, war in (('shape', {'give': Arr([Obj(res='Solari', qty=1.0)] * 3)}, False), ('target', {'to': 'Nobody'}, False),
@@ -371,6 +366,20 @@ class QuoteMenu(unittest.TestCase):
                          ('proposeTrade', 180, [{'res': 'Solari', 'qty': 300.0}], [{'res': 'Influence', 'qty': 50}], 1))
         for bad in ({'f': 'Harkonnen'}, {'gv': None}, {'aq': 0}, {'until': None}, {'to': ''}, {'e': 'tdec'}):
             self.assertIsNone(quote_item({**row, **bad}, 4, 'Fremen'))
+
+
+class QuoteSource(unittest.TestCase):
+    def test_a_quote_row_reaches_the_menu_until_it_lapses(self):
+        from steer.sidecar import QuoteMenu
+        src = QuoteMenu('Fremen')
+        row = {'e': 'tquote', 'f': 'Fremen', 'to': 'Atreides', 'gv': 'Solari', 'gq': 300.0, 'gv2': None, 'gq2': 0, 'av': 'Influence',
+               'aq': 50, 'qid': 120, 'until': 180}
+        src.observe(row)
+        src.observe({**row, 'f': 'Harkonnen', 'qid': 121})
+        self.assertEqual([m.id for m in src.items(150)], [120])
+        self.assertEqual(src.items(180), [])
+        src.observe({'e': 'gsess', 'tok': 'x'})
+        self.assertEqual(src.items(150), [])
 
 
 if __name__ == '__main__':

@@ -44,7 +44,7 @@ safe: each section in a trap."""
 from rules.common import *  # noqa: F401,F403
 from rules.pairs import _pair_map, _reasons, ST_LEADER
 from rules.council import inf_reserve
-from rules.bkstate import (T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, denial_need, plan_did)
+from rules.bkstate import (T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
                          _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked)
 
@@ -135,7 +135,19 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JNull', reg=rm, offset='end')
     rsv = _f(fb, cx)
     inf_reserve(fb, b, cx, fac, rsv)
-    # ---- needs: the first of NEED_RES (a published reserve, then the faction's own goals) that is short
+    # ---- needs: the first of NEED_RES (a published reserve, then the faction's own goals) that is short and not offered for within
+    # TR_RETRY. The engine allows one send after another (one draft slot per trade manager, one open offer per target), so each short
+    # need gets its offer in turn, one per pass; the stock the next read sees is after the escrow of the last.
+    narec = fb.reg(cx.t('dyn'))
+    fb.op('Mov', dst=narec, src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, T_NEEDAT), fb.dyn(fac)))
+    fb.op('JNotNull', reg=narec, offset='nar')
+    nrr = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=nrr)
+    _mset(fb, b, _global_map(fb, b, cx, T_NEEDAT), fac, nrr)
+    fb.op('Mov', dst=narec, src=fb.dyn(nrr))
+    fb.label('nar')
+    held = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=held, value=False)
     for R in NEED_RES:
         nx = _uid('gnx')
         stock = b.call('ent.Faction.getResource', fac, b.const('i32', TR_RES[R]))
@@ -149,6 +161,15 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
             fb.op('JSGte', a=sg, b=b.const('i32', 0), offset=nx)
             fb.op('Mov', dst=m, src=b.const('f64', TR_NEED_GOAL[R]))
             own, cq = 'goal', 'saving'
+        lastv, nrc = fb.get(narec, R), _uid('gnr')
+        fb.op('JNull', reg=lastv, offset=nrc)
+        lastf = _f(fb, cx)
+        fb.op('SafeCast', dst=lastf, src=lastv)
+        fb.op('Sub', dst=lastf, a=t, b=lastf)
+        fb.op('JSGte', a=lastf, b=b.const('f64', TR_RETRY), offset=nrc)
+        fb.op('Bool', dst=held, value=True)  # short, but offered for lately: the next need is looked at
+        fb.op('JAlways', offset=nx)
+        fb.label(nrc)
         fb.op('Mov', dst=nres, src=fb.string(R))
         fb.op('Mov', dst=nrow, src=b.const('i32', TR_RES[R]))
         fb.op('Mov', dst=nw, src=b.const('f64', TR_WEIGHT[R]))
@@ -182,6 +203,10 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('ToSFloat', dst=sellq, src=b.to_int(q))
     fb.op('Mul', dst=sellq, a=sellq, b=b.const('f64', TR_UNIT))
     fb.label('nosell')
+    fb.op('JNotNull', reg=nres, offset='nheld')  # every short need was offered for lately and nothing is for sale: wait
+    fb.op('JFalse', cond=held, offset='nheld')
+    fb.op('JSLte', a=sellq, b=zero, offset='end')
+    fb.label('nheld')
     # ---- the published record: one per faction, refreshed every pass, logged when its resource changes, cleared when it ends
     nlast = b.call('haxe.ds.ObjectMap.get', nm, fb.dyn(fac))
     fb.op('JNotNull', reg=nres, offset='npub')
@@ -433,6 +458,14 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('CallN', dst=code, fun=execf, args=[fac, bx, gnm, gq, nres, askq, treaty_only, one, askrow, gnm2, gq2])
     fb.label('xdone')
     decide(5, 'offer', 'need', bx, askq)
+    fb.op('JSLt', a=code, b=b.const('i32', 0), offset='nomark')  # an attempt the engine saw puts its need on the wait
+    for R in NEED_RES:
+        nx = _uid('gmk')
+        fb.op('JNull', reg=nres, offset=nx)
+        fb.op('JNotEq', a=b.call('String.__compare', nres, fb.string(R)), b=b.const('i32', 0), offset=nx)
+        b.put(narec, R, t)
+        fb.label(nx)
+    fb.label('nomark')
     fb.op('JNotEq', a=code, b=b.const('i32', succ), offset='gfail')
     _ctr_link(fb, b, cx, helpers, fac, bx, t)
     fb.op('JAlways', offset='end')
