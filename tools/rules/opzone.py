@@ -25,6 +25,10 @@ Decision (first match):
     before the operation kills the army, or the operation ends first with the army alive.
   - otherwise leaves when staying costs more than walking out by OPZ_GAIN: min(life, rate x left) - min(life, rate x ex).
     Else choice stay (the operation is nearly over). No neighbour found: nodest.
+A siege of ours in Action on another owner's structure is not dissolved: its order is paused (phase 0, `checkOrder` ignores it; map
+`opzr`) with its armies, which walk out, and goes back to Action when the target's zone no longer carries the operation's trait
+(134810 g1408: Fremen's 8-army Liberate of Harkonnen's Zay-dak lost 7 armies one by one to Toxic Vapors and ended). Unverified
+live: that vanilla's termination checks leave a paused order alone.
 Leaving: the shared emergency hold (`_emerg_set`, EMERG_OPZ, min(left, OPZ_HOLD_T) s) keeps every other rule off the army (vanilla micro,
 `_skip_striking` rules, strike's march, claims and picks through `_claimed`) while it walks out; then the army leaves its AI order (`_order_of` + `_take_army`: the last army ends the order) and Moves to that neighbour
 zone's centre (`_move_to`, which stamps `ourmv`: vanilla micro waits OUR_HOLD_T s). Row `opz` (f, a, op, left s, hp%, rpm%
@@ -39,6 +43,7 @@ OPZ_MOVED = 'opzm'  # army -> time of this rule's last Move
 OPZ_LIFE = 'opzl'   # army -> life at the last sample
 OPZ_TIME = 'opzt'   # army -> time of the last sample
 OPZ_PROG = 'opzp'   # army -> capture progress at the last sample
+OPZ_HELD = 'opzr'   # AIOrder -> time this rule paused it (siege in Action, its armies walked out of the operation)
 OPZ_FROZEN = 1 << 20  # eta of a capture whose progress did not move
 
 
@@ -92,6 +97,8 @@ def build_opzone(cx, helpers):
     _tick(fb, b, cx, t, OPZ_T, 'end')
     arr, alen = _my_armies(fb, b, fac, 'end')
     mm, ml, mt, mp = (_global_map(fb, b, cx, n) for n in (OPZ_MOVED, OPZ_LIFE, OPZ_TIME, OPZ_PROG))
+    mr = _global_map(fb, b, cx, OPZ_HELD)
+    ox = fb.reg(cx.t('i32'))
     zero, neg, one = b.const('f64', 0), b.const('f64', -1), b.const('f64', 1)
     i, k = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     f64s = [fb.reg(cx.t('f64')) for _ in range(26)]
@@ -107,6 +114,23 @@ def build_opzone(cx, helpers):
     fb.op('Mov', dst=ae, src=a)
     for r_ in f64s:  # every path reads defined registers (a skip path logs the row, the walk reads the destination)
         fb.op('Mov', dst=r_, src=zero)
+    # a siege this rule paused (below): once the operation has left the target's zone (the zone's own traits, no timer of ours) the order
+    # goes back to Action; vanilla then sends its idle armies in again (checkActionOrder, f@8198: an idle order army without
+    # a target gets `doAction(ArmySiege)`)
+    _order_of(fb, b, cx, fac, a, o, 'oz_nrs')
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', 0), offset='oz_nrs')
+    rv0 = b.call('haxe.ds.ObjectMap.get', mr, fb.dyn(o))
+    fb.op('JNull', reg=rv0, offset='oz_nrs')  # not paused by us
+    rtg = b.call('logic.ai.AIOrder.getTarget', o)
+    fb.op('JNull', reg=rtg, offset='oz_rs')
+    rtz = b.call('ent.Entity.get_zone', rtg)
+    fb.op('JNull', reg=rtz, offset='oz_rs')
+    _has_trait(fb, b, cx, rtz, 'TToxicVapors', 'oz_nrs')
+    _has_trait(fb, b, cx, rtz, 'OrbitalStrike', 'oz_nrs')
+    fb.label('oz_rs')
+    b.call('logic.ai.AIOrder.changePhase', o, b.const('i32', ACTION))
+    b.call('haxe.ds.ObjectMap.remove', mr, fb.dyn(o))
+    fb.label('oz_nrs')
     z = b.call('ent.Entity.get_zone', a)
     fb.op('JNull', reg=z, offset='oa')
     # under an operation: the army's own affliction (mechanical units are spared Toxic Vapors) or the zone's missile trait
@@ -276,8 +300,31 @@ def build_opzone(cx, helpers):
     fb.label('oz_go')
     fb.op('Mov', dst=ch, src=fb.string('go'))
     _order_of(fb, b, cx, fac, a, o, 'oz_noo')
+    # a siege of ours in Action on a structure of another owner: the order is paused (phase 0: checkOrder does nothing for it,
+    # f@8193) with its armies, so they don't walk back in as idle order armies; the resume above ends it. Any other order
+    # loses the army as before
+    fb.op('EnumIndex', dst=ox, value=b.field(o, 'type'))
+    fb.op('JNotEq', a=ox, b=b.const('i32', MILITARY), offset='oz_dis')
+    ott = b.field(o, 'targetType')
+    fb.op('JNull', reg=ott, offset='oz_dis')
+    fb.op('EnumIndex', dst=ox, value=ott)
+    fb.op('JNotEq', a=ox, b=b.const('i32', T_STRUCT), offset='oz_dis')
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', 0), offset='oz_act')
+    # already paused by this rule (another army of it walking out): the order stays as it is
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mr, fb.dyn(o)), offset='oz_dis')
+    fb.op('JAlways', offset='oz_mv')
+    fb.label('oz_act')
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='oz_dis')
+    otg = b.call('logic.ai.AIOrder.getTarget', o)
+    fb.op('JNull', reg=otg, offset='oz_dis')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', otg), b=fac, offset='oz_dis')
+    b.call('logic.ai.AIOrder.changePhase', o, b.const('i32', 0))
+    b.call('haxe.ds.ObjectMap.set', mr, fb.dyn(o), fb.dyn(t))
+    fb.op('JAlways', offset='oz_mv')
+    fb.label('oz_dis')
     _take_army(fb, b, cx, o, a)
     fb.label('oz_noo')
+    fb.label('oz_mv')
     _move_to(fb, b, cx, ae, bx, by, fac, rejected='oz_rej')
     b.call('haxe.ds.ObjectMap.set', mm, fb.dyn(a), fb.dyn(t))
     fb.op('Mov', dst=q, src=left)  # held (common `_emerg_set`) for the rest of the operation, at most OPZ_HOLD_T

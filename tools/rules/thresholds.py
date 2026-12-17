@@ -838,6 +838,7 @@ OPZ_RESEND_T = 6      # s: an army this rule moved is not decided again (the Mov
 
 # ---- Cease Fire reaction (rules/cfire.py, AI-POLICY "Cease Fire on a siege target")
 CF_WAIT_T = 40        # s: a siege order whose target is blocked by Cease Fire for at most this much longer keeps its armies (a re-march costs more; a full block is 90 s)
+CF_WAIT_ACT = 100    # s: ... or, with the order in Action, a full block (90 s; the siege stands at the village, the gauge pauses)
 CF_LOG_T = 10         # s: one `cfire` row per order
 
 
