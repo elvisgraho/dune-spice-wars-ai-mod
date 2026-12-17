@@ -113,6 +113,12 @@ when the expiry changes. A replacement's new `rpon` follows at the same game tim
 
 `win`, once per match, exact: `v` the EndReason constructor, `f` the winner's faction kind, `blk` 1 when the testbed blocks that victory (the game goes on), 0 when the game really ends. Details in TESTBED.md.
 
+Reading it (tools/matchoutcome.py `classify`): `blk` 0 with a faction as `f` is a verified win (reward 1 to `f`, 0 to the other participants); `blk` 1 is a milestone: the engine condition was reached under a blocked rule, the review is cut at that row, and the emitter writes only the first crossing, so later silence proves nothing. No row is a null reward for everybody: `timeout`, `missing_hook` (the build's schema has no `win`), `truncated`, `unknown_winner`, `unknown_stop`. The row does not say which victories the engine had enabled: that is the launch record's scenario (`engine_routes`), apart from `vplan.en`, which is the planner's view (`_routes_enabled` reads "none enabled" as all three).
+
+## Archive metadata read by the outcome tools (tools/logarchive.py)
+
+`.meta.json` (format 3, covered by `metadata_sha256`) has, besides `installed_boots`, `crumbs` and `memory`: `launch`, the scenario `mod testbed on` resolved and the facts around it (`status` `bound` when a `mod match` record fits the log, `bound_launch_only` for a hand-played game, `unknown` with a `why` otherwise; fields `at`, `scenario` (resolved), `scenario_sha256`, `git` revision / dirty, `pack`, `boot_sha256`, `goals_sha256_at_launch`, `setup` (factions, slot, seed, controls, difficulty, blocked / enabled victories, fog, speed, levers, `unknown` list), `match` (minutes, time cap, `stop` `win|time|frozen|crash|unreached|error`, `end` line, goals hash at the end)), and `health` (`mod log`'s HEALTH line). Archives made before these fields have none: their launch facts are unknown, never filled from today's scenario.
+
 ## Council rows (rules/council.py; observer only, nothing reads them except the maps below)
 
 All rows exact (every field present, null when it could not be read); `f` is a faction kind, `n` the number of the council that closes (1 = the first).

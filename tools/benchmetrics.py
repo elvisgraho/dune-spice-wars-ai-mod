@@ -242,12 +242,15 @@ def seating(events):
     return out
 
 
-def metrics(events, horizon=None):
+def metrics(events, horizon=None, outcome=None):
     """{'match': {...}, 'factions': {f: {...}}} of one match, read up to `horizon` game minutes (None = the whole log; runs
     of one comparison are read at one horizon, because their game time per real minute differs). Outcome: alive = the faction's last `snap` is within
     ELIM_GAP of the match's last one; out_g = its last snap g if not (a defeated faction's daily update stops: unverified,
     no archive has one); winner = the only faction alive, else None; place = rank by villages at the end (ties by
-    structures, then armies); won / top are 0-1 indicators for the victory rate (won = winner, top = place 1)."""
+    structures, then armies); won / top are 0-1 indicators (won = sole snapshot survivor, top = place 1). Those, `alive`
+    and `place` are DIAGNOSTICS inferred from snapshots: they establish no victory. The result is `win`: from `outcome` (the
+    run's tools/matchoutcome.py record, read from the `win` row) 1 for the verified winner, 0 for each other participant of a
+    verified win, None for every faction when the game was a milestone or censored (a null reward, never a loss)."""
     if horizon:
         events = [e for e in events if _g(e) <= horizon * 60]
     snaps = collections.defaultdict(list)
@@ -289,7 +292,11 @@ def metrics(events, horizon=None):
         out[f]['place'] = i + 1
         out[f]['top'] = int(i == 0 and out[f]['alive'])
         out[f]['won'] = int(len(alive) == 1 and f in alive)
-    return {'match': {'g_end': g_end, 'rate': rate, 'alive': alive, 'winner': alive[0] if len(alive) == 1 else None,
+        reward = (outcome or {}).get('reward')
+        out[f]['win'] = reward.get(f) if isinstance(reward, dict) else None
+    return {'match': {'g_end': g_end, 'rate': rate, 'alive': alive, 'winner_inferred': alive[0] if len(alive) == 1 else None,
+                      'outcome': (outcome or {}).get('category'), 'outcome_reason': (outcome or {}).get('reason'),
+                      'winner': (outcome or {}).get('winner') if (outcome or {}).get('category') == 'win' else None,
                       'out': {f: out[f]['last_g'] for f in facs if not out[f]['alive']}},
             'factions': out}
 
@@ -298,7 +305,7 @@ def metrics(events, horizon=None):
 
 # (key, label, better): better 1 = higher is better, -1 = lower, 0 = no direction
 HEADLINE = (
-    ('won', 'victory (sole survivor)', 1), ('top', 'ends first on villages', 1), ('alive', 'survived', 1),
+    ('win', 'verified win (win row, blk 0)', 1), ('won', 'sole snapshot survivor (diagnostic)', 1), ('top', 'ends first on villages', 1), ('alive', 'survived', 1),
     ('villages_end', 'villages at end', 1), ('villages_peak', 'villages peak', 1), ('retention', 'retention (end / peak)', 1),
     ('lost', 'villages lost', -1), ('lost_enemy', 'villages lost to an enemy', -1), ('village_min', 'village-minutes held', 1),
     ('inc_mean', 'net Solari income, mean', 1), ('inc_end', 'net Solari income, last 6 days', 1),
@@ -405,7 +412,8 @@ def format_one(res):
     if 'error' in mt:
         return mt['error']
     out = [f"match: {mt['g_end'] / 60:.1f} game min, {mt['rate'] or 0:.2f} game s per real s, alive {', '.join(mt['alive'])}"
-           f", winner {mt['winner'] or 'none'}" + (f", out {mt['out']}" if mt['out'] else '')]
+           f", verified winner {mt.get('winner') or 'none'} (outcome {mt.get('outcome') or 'unread'}; sole snapshot survivor "
+           f"{mt['winner_inferred'] or 'none'}, a diagnostic)" + (f", out {mt['out']}" if mt['out'] else '')]
     cols = [('alive', 'alive'), ('place', 'place'), ('villages_end', 'vil'), ('villages_peak', 'peak'), ('gained', 'gain'),
             ('lost', 'lost'), ('retention', 'ret'), ('inc_mean', 'inc mean'), ('inc_end', 'inc end'), ('inc_slope', 'slope/h'),
             ('structs_end', 'structs'), ('dead', 'dead'), ('armies_end', 'armies'), ('siege_launched', 'sieges'),
@@ -429,7 +437,10 @@ def main(argv):
     events, dropped = load(args.log)
     if dropped:
         print('left out: ' + ', '.join(f'{n} {k}' for k, n in sorted(dropped.items())) + ' rows', file=sys.stderr)
-    res = metrics(events)
+    import matchoutcome
+    sessions = matchoutcome.analyze_archive(args.log)['sessions']
+    sid = events[0]['_session'] if events else None
+    res = metrics(events, outcome=next((x for x in sessions if x['session'] == sid), None))
     print(json.dumps(res, indent=1, default=str) if args.json else format_one(res))
     return 0
 

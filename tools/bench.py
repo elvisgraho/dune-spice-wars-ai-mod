@@ -1,7 +1,7 @@
 """Competitive benchmark runner (docs/TESTBED.md "Benchmark"): a matrix of (scenario, seed, seating rotation, arm) runs, the
 exact `mod.cmd` commands for each, and the paired comparison of two arms from the archived logs.
 
-    bench.py new NAME [--tier pilot|standard|late] [--vanilla]  write work/bench/NAME.json
+    bench.py new NAME [--tier pilot|standard|late|enabled] [--vanilla] [--focal]  write work/bench/NAME.json
     bench.py plan NAME [--only ID ...] [--limit N] [--run]                        print the commands (--run: execute, one at a time)
     bench.py prep NAME ID                                                         write testbed/scenarios/bench_run.json for one run
     bench.py finish NAME ID [--archive LOG]                                       attach an archive, write its metrics
@@ -10,7 +10,7 @@ exact `mod.cmd` commands for each, and the paired comparison of two arms from th
 
 A run is one match: seed (`seed N` in the O macro: the map), rotation (the four factions' order and so the slot indexes,
 rotated left by r; humanSlot stays 1), arm (`base`: every faction runs the mod; `mixed`: VANILLA_FACTIONS on the faction at list index
-`vanilla_idx`). One matrix is one build: to compare two builds, run the same matrix at two git revisions and read both reports. Nothing here runs in parallel and nothing runs without --run. Metrics: tools/benchmetrics.py."""
+`vanilla_idx`; `focal`: one mod seat, the human slot, against three vanilla seats). One matrix is one build: to compare two builds, run the same matrix at two git revisions and read both reports. Nothing here runs in parallel and nothing runs without --run. Metrics: tools/benchmetrics.py."""
 import argparse
 import datetime
 import json
@@ -22,6 +22,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import benchmetrics  # noqa: E402
+import matchoutcome  # noqa: E402
 
 MOD = TOOLS.parent
 BENCH = MOD / 'work' / 'bench'
@@ -31,7 +32,8 @@ RUN_SCENARIO = 'bench_run'  # the generated overlay `testbed on --scenario` read
 BASE_FACTIONS = ['Atreides', 'Harkonnen', 'Smugglers', 'Fremen']
 HUMAN_SLOT = 1
 SEEDS = [5705907, 2718281, 3141592, 1618033]  # 5705907 is the map every archive since 2026-10-27 was played on
-SCENARIOS = {'normal': ('bench-normal', 90), 'late': ('bench-late', 150), 'adv': ('bench-late-adv', 90)}  # file, game min
+SCENARIOS = {'normal': ('bench-normal', 90), 'late': ('bench-late', 150), 'adv': ('bench-late-adv', 90),
+             'enabled': ('bench-enabled', 90)}  # file, game min (a cap: an enabled victory ends the match earlier)
 RATE = 4.6        # game s per real s at speed 8 (fast archive 20261216-141526 measured 4.56; 131648 measured 5.5)
 OVERHEAD_MIN = 4  # per run, outside `match N`: testbed on (re-patch), Steam launch + menu + load, close, log, metrics
 EARLY_RATE = 3.75  # mod.py EARLY_RATE: a `lateMinutes` of m means m * 60 * 3.75 game s
@@ -39,6 +41,7 @@ TIERS = {  # scenarios, seeds, rotations, reps
     'pilot': (['normal'], SEEDS[:1], [0, 1, 2, 3], 1),
     'standard': (['normal'], SEEDS[:3], [0, 1, 2, 3], 1),
     'late': (['late'], SEEDS[:2], [0, 1, 2, 3], 1),
+    'enabled': (['enabled'], SEEDS[:1], [0, 1, 2, 3], 1),  # bench-enabled: Hegemony, Political, Economy victories unblocked
 }
 LATE_BOOST_MACRO = ['resAll Hegemony 8000', 'res Hegemony 14000', 'speed 4']  # late.json's L macro
 
@@ -86,7 +89,7 @@ def resolve(m, run):
     sc['macros']['O'] = [f"seed {run['seed']}", 'allFactionsNewGame {humanSlot}']
     sw = {}
     van = [facs[i] for i in arm.get('vanilla_idx', [])]
-    if HUMAN_SLOT in arm.get('vanilla_idx', []):
+    if HUMAN_SLOT in arm.get('vanilla_idx', []):  # the slot seat is the one `ai true` turns on: it stays on the mod (focal arm)
         die(f'arm {run["arm"]}: vanilla_idx {HUMAN_SLOT} is the human slot, whose AI reads Medium after `ai true`')
     if van:
         sw['VANILLA_FACTIONS'] = van
@@ -142,14 +145,19 @@ def cmd_new(a):
     arms = {'base': {}}
     if a.vanilla:
         arms['mixed'] = {'vanilla_idx': [0]}
+    if a.focal:  # one focal mod seat (the human slot) against three vanilla seats
+        arms['focal'] = {'vanilla_idx': [i for i in range(len(BASE_FACTIONS)) if i != HUMAN_SLOT]}
     runs = []
     for sc in scs:
         for arm in arms:
             for seed in seeds:
                 for rot in rots:
                     for rep in range(reps):
-                        runs.append({'id': f'{sc}-s{seed}-r{rot}-{arm}-{rep}', 'scenario': sc, 'seed': seed, 'rotation': rot,
-                                     'arm': arm, 'rep': rep, 'status': 'pending'})
+                        run = {'id': f'{sc}-s{seed}-r{rot}-{arm}-{rep}', 'scenario': sc, 'seed': seed, 'rotation': rot,
+                               'arm': arm, 'rep': rep, 'status': 'pending'}
+                        if a.game_min:
+                            run['game_min'] = a.game_min
+                        runs.append(run)
     if a.interleave:  # the arm alternates every run: every run re-patches the boots
         runs.sort(key=lambda r: (r['scenario'], r['seed'], r['rotation'], r['rep'], r['arm']))
     m = {'name': a.name, 'created': datetime.datetime.now().isoformat(timespec='seconds'), 'speed': 8, 'arms': arms,
@@ -224,20 +232,61 @@ def expected_switches(sc):
     return {k: v for k, v in sc.get('switches', {}).items() if v not in (False, [], None)}
 
 
+def launch_diff(launch, sc, info):
+    """What the archive's bound launch record says against what this run asked for: [] when it agrees, else one text per
+    difference; None when the archive has no launch record (old file or unbound log: unknown, never assumed to agree)."""
+    if not launch:
+        return None
+    setup = launch.get('setup') or {}
+    asked = {'factions': info['factions'], 'slot_faction': info['slot'], 'seed': int(sc['macros']['O'][0].split()[1]),
+             'allow_victories': list(sc.get('allowVictories') or []), 'speed': sc.get('speed'),
+             'controls': {f: ('vanilla' if f in info['vanilla'] else 'mod') for f in info['factions']}}
+    return [f'{k}: launched {setup.get(k)!r}, asked {v!r}' for k, v in asked.items() if setup.get(k) != v]
+
+
+def read_outcome(archive, events, sc, info):
+    """The outcome record of the run's match: the session `benchmetrics.load` read, classified from its `win` row
+    (tools/matchoutcome.py). Keeps what a report needs: category, reason, winner and reward, the cutting row, flags, cohort
+    and the launch check."""
+    rec = matchoutcome.analyze_archive(archive)
+    sid = events[0]['_session'] if events else None
+    s = next((x for x in rec['sessions'] if x['session'] == sid), None)
+    if s is None:
+        return {'category': 'censored', 'reason': 'no_session', 'reward': None, 'flags': ['no_rows'], 'clean': False,
+                'sha256': rec['sha256'], 'launch': rec['launch']}
+    import logarchive
+    launch = logarchive.launch_facts(logarchive.inspect_archive(Path(archive)))
+    return {'category': s['category'], 'reason': s['reason'], 'winner': s['winner'], 'victory': s['victory'], 'blk': s['blk'],
+            'g': s['g'], 'ref': s['ref'], 'cut_ref': s['cut_ref'], 'reward': s['reward'], 'flags': s['flags'], 'clean': s['clean'],
+            'cohort': s['cohort'], 'issues': s['issues'], 'sessions': len(rec['sessions']), 'sha256': rec['sha256'],
+            'launch': rec['launch'], 'build': rec['build'], 'launch_diff': launch_diff(launch, sc, info),
+            'engine_routes': s['engine_routes'], 'planner_routes': s['planner_routes']}
+
+
+def outcome_line(o):
+    why = f' ({o["reason"]})' if o.get('reason') else ''
+    who = f' {o["victory"]} {o["winner"]}' if o.get('winner') else ''
+    diff = o.get('launch_diff')
+    return (f'{o["category"]}{why}{who}; flags {",".join(o["flags"]) or "-"}; launch {o["launch"]}'
+            + ('' if not diff else f'; LAUNCH DIFFERS: {"; ".join(diff)}'))
+
+
 def finish(m, run, archive, health=''):
     """Attach an archive: metrics at full length, and a check that the archived boot record carries the arm's VANILLA_FACTIONS."""
     sc, info = resolve(m, run)
     meta = json.loads(archive.with_suffix('.meta.json').read_text(encoding='utf-8'))
     got = {k: v for k, v in meta['installed_boots']['hlboot.dat'].get('switches', {}).items() if v not in (False, [], None)}
     events, dropped = benchmetrics.load(archive)
-    res = benchmetrics.metrics(events)
+    outcome = read_outcome(archive, events, sc, info)
+    res = benchmetrics.metrics(events, outcome=outcome)
     (BENCH / m['name']).mkdir(parents=True, exist_ok=True)
     (BENCH / m['name'] / f'{run["id"]}.metrics.json').write_text(json.dumps(res, indent=1, default=str), encoding='utf-8')
     seat = {f: v['seat'] for f, v in res['factions'].items() if v.get('seat')}
-    run.update(info, status='done', archive=str(archive), health=health, dropped=dropped,
-               switches_ok=got == expected_switches(sc), g_end=res['match'].get('g_end'), winner=res['match'].get('winner'), rate=res['match'].get('rate'),
+    run.update(info, status='done', archive=str(archive), health=health, dropped=dropped, outcome=outcome,
+               switches_ok=got == expected_switches(sc), g_end=res['match'].get('g_end'), winner_inferred=res['match'].get('winner_inferred'), rate=res['match'].get('rate'),
                seat=seat, finished=datetime.datetime.now().isoformat(timespec='seconds'))
     save_matrix(m)
+    print(f'  outcome: {outcome_line(outcome)}')
     print(f'  done: {res["match"].get("g_end", 0) / 60:.1f} game min, {health or "health not read"}'
           + ('' if run['switches_ok'] else f' | SWITCHES DIFFER: archive {got} vs arm {expected_switches(sc)}'))
     return True
@@ -272,9 +321,12 @@ def cmd_status(a):
     for st in ('done', 'running', 'failed', 'pending'):
         print(f'{st:8} {sum(r["status"] == st for r in m["runs"])}')
     print(f'about {estimate(m, left):.1f} h left')
+    print(outcome_table([r for r in m['runs'] if r['status'] == 'done']))
     for r in m['runs']:
         if r['status'] == 'done' and not r.get('switches_ok', True):
             print(f'SWITCH MISMATCH {r["id"]}')
+        if r['status'] == 'done' and (r.get('outcome') or {}).get('launch_diff'):
+            print(f'LAUNCH DIFFERS {r["id"]}: ' + '; '.join(r['outcome']['launch_diff']))
         if r['status'] == 'failed':
             print(f'FAILED {r["id"]} at {r.get("failed_at")} rc {r.get("rc")}')
 
@@ -290,11 +342,32 @@ def collect(m, scenario, horizon):
     recs = []
     for r in runs:
         events, _ = benchmetrics.load(r['archive'])
-        res = benchmetrics.metrics(events, horizon)
+        res = benchmetrics.metrics(events, horizon, outcome=r.get('outcome'))
         for f, mm in res['factions'].items():
             recs.append({'run': r, 'faction': f, 'slot': f == r['slot'], 'ctrl': 'vanilla' if f in r['vanilla'] else 'mod',
-                         'm': mm, 'winner': res['match'].get('winner')})
+                         'm': mm, 'winner_inferred': res['match'].get('winner_inferred')})
     return recs, horizon, runs
+
+
+def outcome_table(runs):
+    """Per arm: finished runs by outcome category, censor reasons, damage flags and launch checks. Censored runs have no
+    reward; a clean pair needs both runs finished."""
+    per = {}
+    for r in runs:
+        o = r.get('outcome') or {'category': 'unclassified', 'reason': None, 'flags': [], 'launch': 'unknown'}
+        t = per.setdefault(r['arm'], {'runs': 0, 'cat': {}, 'flags': {}, 'differs': 0, 'unbound': 0})
+        t['runs'] += 1
+        key = o['category'] + (f':{o["reason"]}' if o.get('reason') else '')
+        t['cat'][key] = t['cat'].get(key, 0) + 1
+        for f in o.get('flags') or []:
+            t['flags'][f] = t['flags'].get(f, 0) + 1
+        t['differs'] += bool(o.get('launch_diff'))
+        t['unbound'] += o.get('launch') not in ('bound', 'bound_launch_only')
+    lines = ['outcomes per arm (win = verified `win` row blk 0; milestone = blocked condition, review cut there; censored = no reward):']
+    for k, t in sorted(per.items()):
+        lines.append(f"  {k}: {t['runs']} runs; " + ', '.join(f'{c} {n}' for c, n in sorted(t['cat'].items()))
+                     + f"; flags {', '.join(f'{c} {n}' for c, n in sorted(t['flags'].items())) or '-'}; launch differs {t['differs']}, unbound {t['unbound']}")
+    return '\n'.join(lines)
 
 
 def cmd_report(a):
@@ -309,7 +382,9 @@ def cmd_report(a):
         print(f'\n## {sc}: {len(runs)} runs read to game minute {horizon}; slot faction '
               + ('included' if a.include_slot else 'excluded (its AI reads Medium after `ai true`)')
               + (f'; SWITCH MISMATCH in {bad}' if bad else ''))
-        recs = [x for x in recs if a.include_slot or not x['slot']]
+        # the slot seat of a `focal` run IS the mod seat under test: it stays in (its AI reads Medium after `ai true`, the
+        # vanilla seats' Insane: a handicap on the focal side that every focal result carries)
+        recs = [x for x in recs if a.include_slot or not x['slot'] or x['run']['arm'] == 'focal']
         if a.ctrl:
             units = [{'unit': (sc, x['run']['seed'], x['faction']), 'arm': x['ctrl'], 'm': x['m']}
                      for x in recs if x['run']['vanilla']]
@@ -327,12 +402,10 @@ def cmd_report(a):
         if got:
             print('repeat spread (sd of matches with identical seed, seating, arm): '
                   + ', '.join(f'{k} {v:.2f}' for k, v in got.items()))
-        per = {}
-        for r in runs:
-            n = per.setdefault(r['arm'], [0, 0])
-            n[0] += 1
-            n[1] += bool(r.get('winner'))
-        print('matches per arm: ' + ', '.join(f'{k} {v[0]}' for k, v in sorted(per.items())))
+        print(outcome_table(runs))
+        if any(r['arm'] == 'focal' for r in runs):
+            print('focal arm: the focal seat is the human slot (AI reads Medium after `ai true`) against three vanilla Insane seats; '
+                  'report that limitation with every focal result and do not read it as a head-to-head against an old build')
 
 
 def main(argv):
@@ -346,6 +419,8 @@ def main(argv):
     p.add_argument('--rotations')
     p.add_argument('--reps', type=int)
     p.add_argument('--vanilla', action='store_true', help='add arm `mixed`: VANILLA_FACTIONS on list index 0')
+    p.add_argument('--focal', action='store_true', help='add arm `focal`: the human slot on the mod, the three other seats on VANILLA_FACTIONS')
+    p.add_argument('--game-min', type=int, help='game minutes of the time cap per run (default: the scenario\'s)')
     p.add_argument('--interleave', action='store_true')
     p.add_argument('--force', action='store_true')
     p = sub.add_parser('plan')

@@ -7,6 +7,7 @@ hash-checked and backed up to ai-mod/backup/ first. Close the game before those 
 import argparse
 import ast
 import copy
+import datetime
 import hashlib
 import importlib.metadata
 import itertools
@@ -752,6 +753,18 @@ def restore_prefs(state):
 
 # ---------------------------------------------------------------- commands
 
+def capture_launch(state, sc):
+    """The scenario resolved by `testbed on` and the facts around it (tools/logarchive.py `launch_record`); `mod log` binds it
+    to the archive of the match that follows. Replaced by the next `testbed on`, dropped by `testbed off`."""
+    import logarchive
+    from goalspec import GAME_PATH
+    goals = GAME / GAME_PATH
+    return logarchive.launch_record(
+        state.get('scenario'), sc, logarchive.git_state(MOD), state.get('pack'),
+        {name: rec.get('patched') for name, rec in state.get('boot', {}).items()},
+        sha256(goals) if goals.exists() else None, datetime.datetime.now().astimezone())
+
+
 def cmd_testbed(args):
     state = load_state()
     if args.action == 'status':
@@ -774,6 +787,7 @@ def cmd_testbed(args):
         set_prefs(state, sc)
         save_state(state)
         install_pack(state, built)
+        state['launch'] = capture_launch(state, sc)
         save_state(state)
         print(f"Testbed ON{' (scenario ' + args.scenario + ')' if args.scenario else ''}. Menu: press O. In game: press P. "
               'See docs/TESTBED.md')
@@ -802,12 +816,18 @@ def cmd_uninstall(args):
     save_state(state)
     restore_boots(state)
     state.pop('scenario', None)  # a later plain match must not run the old scenario's L macro (review)
+    state.pop('launch', None)  # nothing installed: a later log must not bind this scenario
     save_state(state)
     print('Game restored to vanilla (our files only)')
 
 
 def cmd_launch(args):
     launch_check()
+    launch = load_state().get('launch')
+    if isinstance(launch, dict) and launch.get('match') is not None:  # a hand-played game is no longer the recorded match
+        state = load_state()
+        state['launch']['match'] = None
+        save_state(state)
     os.startfile('steam://rungameid/1605220')
 
 
@@ -902,8 +922,10 @@ def cmd_log(args):
         memory = GAME / 'game.memory.json'  # match.ps1's D4X.exe memory samples; only the match that wrote this log counts
         samples = (json.loads(memory.read_text(encoding='utf-8-sig'))  # PowerShell 5.1 writes a BOM
                    if memory.exists() and memory.stat().st_mtime >= src.stat().st_mtime - 120 else None)
+        launch = logarchive.bind_launch(load_state().get('launch'), src.stat().st_mtime_ns, tools_match)
         archived = logarchive.archive(raw, WORK / 'logs', {'installed_boots': installed, 'crumbs': crumbs,
-                                      'source_map_matches_build': tools_match,
+                                      'source_map_matches_build': tools_match, 'launch': launch,
+                                      'health': health(src, text) if '[Game]' in text else None,
                                       'memory': logarchive.memory_record(samples)})
         provenance = logarchive.inspect_archive(archived, raw)
         crumbs = logarchive.source_map(archived, provenance)
@@ -996,8 +1018,27 @@ def run_match(minutes, fg=False):
     if scenario_speed(sc) != FAST_SPEED:
         print(f'speed x{scenario_speed(sc)}: {minutes} real min = about {minutes * scenario_speed(sc) * 60 * EARLY_RATE / FAST_SPEED / 60:.0f} game min '
               'if the rate keeps up (measure it)')
-    rc = subprocess.call(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                          str(Path(__file__).with_name('match.ps1'))] + match_args(sc, minutes, fg))
+    import logarchive
+    from goalspec import GAME_PATH
+    started = datetime.datetime.now().astimezone()
+    proc = subprocess.Popen(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                             str(Path(__file__).with_name('match.ps1'))] + match_args(sc, minutes, fg),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
+    out = []
+    for line in proc.stdout:  # shown as it comes; the `end:` line is the stop reason the archive records
+        print(line, end='', flush=True)
+        out.append(line)
+    rc = proc.wait()
+    ended = datetime.datetime.now().astimezone()
+    stop, end_line = logarchive.stop_reason(rc, ''.join(out))
+    state = load_state()
+    if isinstance(state.get('launch'), dict):
+        goals = GAME / GAME_PATH
+        state['launch']['match'] = {'minutes': minutes, 'time_cap_real_s': round(minutes * 60), 'started': started.isoformat(timespec='seconds'),
+                                    'started_ns': int(started.timestamp() * 10 ** 9), 'ended_ns': int(ended.timestamp() * 10 ** 9),
+                                    'rc': rc, 'stop': stop, 'end': end_line, 'foreground_input': bool(fg),
+                                    'goals_sha256_at_end': sha256(goals) if goals.exists() else None}
+        save_state(state)
     if rc:
         raise SystemExit(rc)
 
