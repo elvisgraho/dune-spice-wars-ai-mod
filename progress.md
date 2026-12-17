@@ -56,8 +56,11 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    SpacingGuildRessources window). Fix (e2bf2ef, unseen): `bcamp kspent` re-arms the go after BC_KS_STALL without base
    damage (phase 2 -> 2, new go time, ring, next strike on its own bar). Live: `kspent`, a second `kstrike` with hp
    kept, no go held ~900 g by 1-3 walkers. `skip busy` = foreign orders (Harkonnen vanilla Annex siege prio 3, Fremen
-   Resupply trips, Smugglers worm escapes), not a leak. Agent running: bars read base life, one owner for healed wave
-   armies, test derives times from BC_KS_STALL, bkcamp builds `ndland` only once.
+   Resupply trips, Smugglers worm escapes), not a leak. Follow-ups (1ecb7bb, unseen): the ring mass share is
+   BC_KS_RING_M x sqrt(remaining life) (REVERSING base-kill arithmetic, a one-wave N^2 fit); `_ready_gate` holds an army
+   on an accepted micro Flee Move until it arrives (`micro.flee_owned`); bkcamp builds `ndland` once. Live: no army
+   alternating Flee and ArmySiege, a lower `ring` bar on a second `kstrike` at hp < 100. Open: `rot back` releases at
+   ROT_BACK wherever the army stands; numbers.py M can still count a fleeing army.
    Leader-village captures vs the base (b5bc2df, be88d5c, unseen; user: take the leader's territory when the base is
    out of reach or too strong, never at the base attack's cost): past attrition a member of a live campaign keeps every
    army its arrival gate admits; `strat._launch_ready` lets only gate-refused armies take a leader village; the keep
