@@ -231,6 +231,11 @@ justify proposing an action. It cannot grant permission to move another mission'
   `DR_HOLD_SUP`), not the dispatch's refill gate. Nothing offline says who should march: tests check ownership, stale
   cleanup and refused sends only. Live check: rows `bcmem` act `admit` per army at the departure, `claimx` for a rescue
   that found only marchers, a rebellion during the approach and during base damage with and without spare armies.
+  **Own-base fight hold** (`heal/retreat.py` `_rt_homehold`): a fight where one of our armies stands on a main-base Defense (priority >= 10), or a
+  main-base Defense of ours defends a structure within `FLEE_R` of it, is held at RETREAT + 0.01 whatever the balance (row `stay` why `home`),
+  except a deliberate 0 (recall, disengage). `retreat-all` lets a lost fight of stragglers cancel the order of the armies walking in (killplan
+  211827: 36 of 43 Atreides Defense orders died to `unitMicroManagement` 0.5-2 s after their start while the base fell 100 -> 32%). A defender at
+  its own base fights and wears the ring down (the kill rate falls with the square of the attackers' number).
 - Check the claim result before recording membership, stopping an order or issuing a competing
   command. Recheck live membership when control can change between selection and dispatch.
   Use live order groups and the structure's siege component. `Unit.aiOrder` can be empty on a
