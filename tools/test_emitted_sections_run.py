@@ -133,13 +133,17 @@ class EmittedSectionsRun(unittest.TestCase):
         """`_emit_spent` (phase.py): a committed strike whose base life stopped dropping reaches `p_set` with phase 2 (the go
         re-arms in place); one that still takes damage, or with no strike committed, falls through to the go's own tests."""
         from rules import bkstate as bks
-        for why, strike, last_t, last_hp, want in (('stalled', 100.0, 100.0, 0.9, 'p_set'), ('damaged', 100.0, 100.0, 1.0, 'p2k'),
-                                                   ('recent', 100.0, 190.0, 0.9, 'p2k'), ('no strike', None, 100.0, 0.9, 'p2k')):
+        from rules.bkcamp.phase import BC_KS_DROP, BC_KS_STALL
+        now, life = 1000.0, 0.9
+        for why, strike, last_t, last_hp, want in (('stalled', 1.0, now - 2 * BC_KS_STALL, life, 'p_set'),
+                                                   ('damaged', 1.0, now - 2 * BC_KS_STALL, life + 10 * BC_KS_DROP, 'p2k'),
+                                                   ('recent', 1.0, now - BC_KS_STALL / 2, life, 'p2k'),
+                                                   ('no strike', None, now - 2 * BC_KS_STALL, life, 'p2k')):
             with self.subTest(why=why):
-                base, fac = Obj(life=0.9), Obj(kind='F')
-                p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=3, t=200.0, el=10.0,
-                                 st=Obj(factions=Arr([]), time=200.0))
-                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
+                base, fac = Obj(life=life), Obj(kind='F')
+                p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=3, t=now, el=10.0,
+                                 st=Obj(factions=Arr([]), time=now))
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
                 if strike is not None:
                     p.maps[p.map_ids[bks.STRIKE]][base] = strike
                 p.maps[p.map_ids[bks.KS_DMG_HP]][base] = last_hp

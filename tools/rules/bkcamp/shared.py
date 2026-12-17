@@ -4,6 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.tasks import _release_owner
+from rules.micro import flee_owned
 
 
 def __getattr__(name):
@@ -260,6 +261,12 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     fb.op('Mov', dst=why, src=fb.string('busy'))  # in a strike, a Resupply after a flee, a heal trip: not ours to send
     fb.op('JAlways', offset=skip)
     fb.label(u + 'od')
+    # micro's fight retreat owns an army on an accepted Flee Move to a point it hasn't reached (`flee_owned`, the one test every
+    # order giver uses): the campaign neither counts nor sends it until it arrives (killplan 125641: Fremen 2717 was sent at the
+    # base every 5-10 g and fled back to 796,742 each time, g3568-3750). It rejoins through the ring like any army
+    flee_owned(fb, b, cx, army, t, u + 'nf')
+    fb.op('JAlways', offset=u + 'ho')
+    fb.label(u + 'nf')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, LIFE_CRIT), offset=u + 'dy')
     if refill:
         _arrive_gate(fb, b, cx, helpers, army, be, u + 'rf', u + 'rk')

@@ -576,6 +576,11 @@ The campaign uses direct commands and a shared strike against the main base.
   Atreides' field armies and `hunt` killed or turned it) and held the go to g4225 with M 1.0-1.27M and the marker of the first strike
   blocking any second ring. `skip busy` there is real orders, not a leak: Harkonnen's vanilla Annex siege of village 1141 (prio 3,
   4 armies), Fremen armies on heal / Resupply trips, Smugglers armies in worm escapes and a village fight at their staging.
+  The strike's mass bars read the base's remaining life: damage ~ N^2 (REVERSING "Base-kill arithmetic"), so the armies a kill needs
+  scale with sqrt(life ratio) and the ring holds BC_KS_RING_M x sqrt(life) x M (`go.py` `kmk`; the Da floors and the muster bars
+  compare with the defenders, which a damaged base does not change, so they stay). An army on an accepted micro Flee Move to a point
+  it hasn't reached (`micro.flee_owned`) is `hold` in `_ready_gate`: not counted, not sent, until it arrives (one owner: before, the
+  campaign re-sent a healed army at the base every 5-10 g while micro fled it back).
 
 ### External capture goal
 
