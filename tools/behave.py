@@ -75,6 +75,7 @@ from rules.bkcamp import build_bk_campaign  # noqa: E402
 from rules.bkcamp.shared import build_ndland  # noqa: E402
 from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP  # noqa: E402
 from rules.micro import fix_micro_inputs  # noqa: E402
+from rules.leave import build_leave  # noqa: E402
 from rules.opsbrain import build_ops, build_ops_buy, build_agent_steer, build_assassin_rows
 from rules.drain import build_drain
 from rules.sqlaw import build_sqr
@@ -146,6 +147,8 @@ def _install(cx, helpers, new_ids):
     helpers['wormonly'] = build_wormheld(cx, rally=False)  # aimod_wormonly before the micro fixes: our-hold asks it (rules/micro.py)
     helpers['wormnear'] = build_wormheld(cx, rally=False, zone=False)
     new_ids.add(helpers['wormnear'])
+    helpers['leave'] = build_leave(cx)  # rules/leave.py: whether contact warrants leaving the route (micro, strike, raze read it)
+    new_ids.add(helpers['leave'])
     busy.update(fix_micro_inputs(cx, helpers, new_ids))  # rules/micro.py: vanilla micro re-sends every tick
     pw = build_pw(cx)
     threat = build_threat(cx, pw)

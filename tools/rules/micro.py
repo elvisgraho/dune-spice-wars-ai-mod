@@ -8,11 +8,11 @@ ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition
 to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not every 0.5 s tick); otherwise the call it had (the ai-log `dact` tracer
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules import bkstate as bks
-from rules.armyclaims import _emerg_held, _campaign_owned, _bk_target
+from rules.armyclaims import _emerg_held, _campaign_owned
 from rules.commands import _if_rejected
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
+from rules.leave import divert_log, LV_CHASE
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
@@ -232,29 +232,6 @@ def spos_owned(fb, b, cx, army, t, no, te=None):
         fb.label(so + 'ok')
 
 
-def wave_chase(fb, b, cx, army, fac, te, t, no):
-    """Fall through when `army` is a wave member of the base-kill campaign (left with a wave of its faction's current go
-    within DR_WAVE_T s, map WAVE_LEFT >= GO_TIME, still claimed) and `te` is an army farther than BK_ENGAGE_R from the
-    campaign's base: a chase, not a defender that engages the siege at the base. Jump to `no` otherwise. A fight state holds
-    one target (REVERSING "ArmySiege ends"), so an army on a Hawk deals the base nothing (killplan 190306: two Hawks at
-    70-110 out drew Smugglers' wave 60-130 from Arrakeen, base 99 -> 86). `fac` = the faction register, `t` = state time."""
-    u = _uid('wch')
-    b.as_a(te, 'ent.Army', no)
-    wl = bks.wave_left(fb, b, cx, army, no)
-    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(fac))
-    fb.op('JNull', reg=gv, offset=no)
-    gt = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=gt, src=gv)
-    fb.op('JSLt', a=wl, b=gt, offset=no)
-    fb.op('Sub', dst=wl, a=t, b=wl)
-    fb.op('JSGt', a=wl, b=b.const('f64', DR_WAVE_T), offset=no)
-    _campaign_owned(fb, b, cx, army, t, u + 'co', no)
-    fb.label(u + 'co')
-    ld = _bk_target(fb, b, cx, fac, no)
-    be = bks.camp_base(fb, b, cx, fac, ld, no)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', te, be), b=b.const('f64', BK_ENGAGE_R), offset=no)
-
-
 def _check_cached_target(fb, b, cx, fac, target, invalid):
     """Revalidate before overriding micro's current pick. Ownerless militia and raiders can still be targets."""
     valid = _uid('cached_target')
@@ -301,14 +278,23 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('JNull', reg=te, offset='chk_d')
     q = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
-    # wave chase (see wave_chase): a committed wave army keeps its ArmySiege on the base; the fight with an army out beyond
-    # the base's reach is refused (the raze re-sends the siege to one that already walked out). Logs `wchase` (f, a, tgt)
-    wave_chase(fb, b, cx, army, 3, te, t, 'wc_no')
+    # one decision whether this contact warrants leaving the route or the siege (rules/leave.py aimod_leave: the campaign
+    # marchers' fire / block / behind test, the wave member's chase test). A refusal skips the call: a committed wave army
+    # keeps its ArmySiege on the base (the raze re-sends it to one that already walked out), a marcher its march. Logs `wchase`
+    # (f, a, tgt; a wave chase) and `divert` refuse (src micro)
+    nul = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=nul)
+    lv = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=army, arg1=te, arg2=nul)
+    fb.op('JSGte', a=lv, b=b.const('i32', 0), offset='wc_no')
     fb.op('Bool', dst=skip, value=True)
+    fb.op('JNotEq', a=lv, b=b.const('i32', LV_CHASE), offset='wc_dv')
     _throttle(fb, b, cx, 'wchase', army, FSKIP_T, 'chk_d')
     wca = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=wca, src=army)
     _log_ev(fb, b, cx, helpers, 'wchase', [('f', fb.get(3, 'kind')), ('a', wca), ('tgt', te)])
+    fb.label('wc_dv')
+    divert_log(fb, b, cx, helpers, 3, army, 'refuse', 'micro', te, code=lv, throttle=True, skip='chk_d')
     fb.op('JAlways', offset='chk_d')
     fb.label('wc_no')
     # focus fire (user 2026-10-25, match 75: "humans take a stack and bash units one by one for faster kills"; Fremen's
@@ -331,6 +317,13 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fca = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=fca, src=army)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fca, fce), b=b.const('f64', FOCUS_R), offset='fc_set')
+    # the substituted target is the final one: the same decision judges it (the first check judged micro's own pick); a
+    # refused focus leaves micro's pick, which passed
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=army, arg1=fce, arg2=nul)
+    fb.op('JSGte', a=lv, b=b.const('i32', 0), offset='fc_ok')
+    divert_log(fb, b, cx, helpers, 3, army, 'refuse', 'focus', fce, code=lv, throttle=True, skip='fc_set')
+    fb.op('JAlways', offset='fc_set')
+    fb.label('fc_ok')
     # retarget: a new options object {actionTarget: EEntity(focus)} (as rules/sdrop.py builds ability args)
     fco = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=fco)
@@ -415,6 +408,13 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     lge = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=lge, src=lga)
     _check_cached_target(fb, b, cx, 3, lge, 'send')
+    # the old target is no reason to stay on it once the same decision refuses it (it ran back toward its base, the army
+    # walked on): the new target (judged above) goes out
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=army, arg1=lge, arg2=nul)
+    fb.op('JSGte', a=lv, b=b.const('i32', 0), offset='st_ok')
+    divert_log(fb, b, cx, helpers, 3, army, 'refuse', 'stick', lge, code=lv, throttle=True, skip='send')
+    fb.op('JAlways', offset='send')
+    fb.label('st_ok')
     ae2 = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae2, src=army)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae2, lge), b=b.const('f64', STICK_R), offset='send')

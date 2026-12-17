@@ -199,13 +199,19 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 'dr_cc', {'dr_mv', 'dr_actn'})
 
     def test_raze_wave_chase_is_not_a_fight_at_the_base(self):
-        """A wave member of this go (`bcdpa` >= the go time) fighting beyond BK_ENGAGE_R of the base is on a chase: `dr_nf`
-        (ArmySiege re-sent); at the base it is micro's (`dr_fg`); one that never left with a wave is left alone beyond it."""
-        for why, dq, stamp, want in (('chase', BK_ENGAGE_R + 50, 100.0, 'dr_nf'), ('at the base', BK_ENGAGE_R - 30, 100.0, 'dr_fg'),
-                                     ('not a wave member', BK_ENGAGE_R + 50, None, 'dr_fg')):
+        """A wave member of this go (`bcdpa` >= the go time) fighting a target the shared decision refuses (aimod_leave < 0)
+        is on a chase: `dr_nf` (ArmySiege re-sent); one it allows is micro's (`dr_fg`); a fight with no army target keeps
+        the attacker's own distance test (beyond BK_ENGAGE_R: a chase); one that never left with a wave is left alone."""
+        for why, dq, stamp, ft, verdict, want in (('refused', BK_ENGAGE_R + 50, 100.0, Obj(posx=0, posy=0), -1, 'dr_nf'),
+                                                  ('allowed', BK_ENGAGE_R + 50, 100.0, Obj(posx=0, posy=0), 3, 'dr_fg'),
+                                                  ('structure far out', BK_ENGAGE_R + 50, 100.0, None, 0, 'dr_nf'),
+                                                  ('structure at the base', BK_ENGAGE_R - 30, 100.0, None, 0, 'dr_fg'),
+                                                  ('not a wave member', BK_ENGAGE_R + 50, None, Obj(posx=0, posy=0), -1, 'dr_fg')):
             with self.subTest(why=why):
                 a, fac = Obj(posx=0, posy=0, isFighting=True), Obj(kind='Smugglers')
                 p = self.p.setup('_emit_raze', dq=dq, dx_=a, fac=fac, t=230, gt=50)
+                fid = {name: f for f, name in p.names.items()}
+                p.handlers.update({fid['ent.Entity.getFightingTarget']: lambda x: ft, p.frame['helpers']['leave']: lambda *x: verdict})
                 if stamp is not None:
                     p.maps[p.map_ids['bcdpa']][a] = stamp
                 self.assertEqual(p.run('dr_mn', {'dr_nf', 'dr_fg'}), want)
