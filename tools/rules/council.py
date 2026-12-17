@@ -1190,7 +1190,8 @@ def build_council_vote(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),
              ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('pl', pl), ('inf', inf0),
-             ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('ab', abn), ('ak', abk), ('df', dfn)])
+             ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('ab', abn), ('ak', abk), ('df', dfn),
+             ('vd', bks.plan_did(fb, b, cx, fac))])
     fb.op('JAlways', offset='cv_end')
     # the objective's resolution is not on the agenda: vanilla's ballot stands, but the Influence it pays must leave the
     # reserve (CN_RESERVE, the contest-sized stock the objective needs at its next council) in the stock. Whole ballots of

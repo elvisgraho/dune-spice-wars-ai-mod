@@ -127,6 +127,7 @@ def build_victory_tick(cx, helpers):
                                                                      bks.PLAN_LEVEL))
     vobj, vtgt, vfb, vrev, vneed = (_global_map(fb, b, cx, n) for n in (bks.V_RESP, bks.V_TGT, bks.V_FALL, bks.V_REV,
                                                                          bks.V_NEED))
+    vdid = _global_map(fb, b, cx, bks.V_DID)
     # ---- the numbers (padded ETAs for the ratio, the leader's real finish for the deadline)
     cur = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', bkl, sk), 'ent.Faction'))
@@ -365,10 +366,19 @@ def build_victory_tick(cx, helpers):
     fb.op('Bool', dst=rch, value=False)
     fb.label('v_rd2')
     fb.op('Bool', dst=chg, value=True)
+    ndc = fb.reg(cx.t('bool'))  # a new decision (the id changes): the response or the target differs from the stored one
+    trg = fb.reg(cx.t('String'))
+    fb.op('Bool', dst=ndc, value=True)
+    fb.op('Mov', dst=trg, src=fb.string('resp'))
     fb.op('JTrue', cond=rch, offset='v_cd')
     otg = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=otg, src=b.cast(b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac)), 'ent.Faction'))
-    fb.op('JNotEq', a=otg, b=tg, offset='v_cd')
+    fb.op('JEq', a=otg, b=tg, offset='v_stg')
+    fb.op('Mov', dst=trg, src=fb.string('tgt'))
+    fb.op('JAlways', offset='v_cd')
+    fb.label('v_stg')
+    fb.op('Bool', dst=ndc, value=False)
+    fb.op('Mov', dst=trg, src=fb.string('rev'))
     rv2 = b.call('haxe.ds.ObjectMap.get', vrev, fb.dyn(fac))
     fb.op('JNull', reg=rv2, offset='v_cd')
     fb.op('SafeCast', dst=q, src=rv2)
@@ -395,6 +405,19 @@ def build_victory_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_T0), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_L0), fb.dyn(fac))
     fb.label('v_ad')
+    # the decision id: the game second this (response, target) began, kept while it holds; the previous response for the row
+    pv = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=pv, src=fb.string('-'))
+    _map_str(fb, b, vobj, fac, pv, 'v_pv')
+    fb.label('v_pv')
+    did = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=did, src=b.const('i32', 0))
+    _map_val(fb, b, cx, vdid, fac, 'v_dd', dst=did, typ='i32')
+    fb.label('v_dd')
+    fb.op('JFalse', cond=ndc, offset='v_dn')
+    fb.op('Mov', dst=did, src=b.to_int(t))
+    b.call('haxe.ds.ObjectMap.set', vdid, fb.dyn(fac), fb.dyn(did))
+    fb.label('v_dn')
     b.call('haxe.ds.ObjectMap.set', vobj, fb.dyn(fac), fb.dyn(resp))
     b.call('haxe.ds.ObjectMap.set', vneed, fb.dyn(fac), fb.dyn(nd))
     b.call('haxe.ds.ObjectMap.set', vfb, fb.dyn(fac), fb.dyn(fbk))
@@ -417,8 +440,29 @@ def build_victory_tick(cx, helpers):
     fb.op('JFalse', cond=rch, offset='v_nolvl')
     _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'level'), ('lvl', fb.dyn(lvl)),
                                           ('why', fb.dyn(resp)), ('tgt', fb.get(cur, 'kind')), ('eta_l', el),
-                                          ('eta_s', es), ('need', fb.dyn(nd)), ('fb', fb.dyn(fbk))])
+                                          ('eta_s', es), ('need', fb.dyn(nd)), ('fb', fb.dyn(fbk)), ('did', did)])
     fb.label('v_nolvl')
+    # ---- the decision record (docs/STRATEGY-FEEDBACK.md section 5), once per new (response, target); only values the pass
+    # already holds. alt = the fallback the policy names (it names no other alternative and never evaluates waiting);
+    # iv = the one alternative the chain tests: intervene was `chosen`, evaluated and rejected (`rej`, the kill does not fit the
+    # leader's finish) or `never` evaluated (an earlier edge decided: lead / none / accelerate); bind = the constraint that
+    # decided; est = the expected effect the policy computes (kd days against the deadline elr), `none` when it has none
+    # (disrupt / deny / lead: no estimate of the effect exists, that absence is the finding).
+    fb.op('JFalse', cond=ndc, offset='v_nodec')
+    ist, bnd, est = (fb.reg(cx.t('String')) for _ in range(3))
+    fb.op('Mov', dst=ist, src=fb.string('never'))
+    fb.op('Mov', dst=bnd, src=fb.string('-'))
+    fb.op('Mov', dst=est, src=fb.string('none'))
+    _when(fb, b, rj, 'kill', [(ist, 'rej'), (bnd, 'kill')])
+    _when(fb, b, resp, 'intervene', [(ist, 'chosen'), (bnd, 'finish'), (est, 'kill')])
+    _when(fb, b, resp, 'accelerate', [(bnd, 'race'), (est, 'race')])
+    _log_ev(fb, b, cx, helpers, 'vdec', [('f', fb.get(fac, 'kind')), ('did', did), ('trg', fb.dyn(trg)),
+                                         ('prev', fb.dyn(pv)), ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)),
+                                         ('tgt', fb.get(cur, 'kind')), ('rl', fb.dyn(rl)), ('rs', fb.dyn(rs)),
+                                         ('alt', fb.dyn(fbk)), ('iv', fb.dyn(ist)), ('bind', fb.dyn(bnd)),
+                                         ('gap', fb.dyn(gap)), ('est', fb.dyn(est)), ('need', fb.dyn(nd)),
+                                         ('el', el), ('es', es), ('kd', need), ('elr', elr), ('rev', rev)])
+    fb.label('v_nodec')
     # ---- the plan row, after the level is stored
     _throttle(fb, b, cx, 'vplanl', fac, VPLAN_LOG, 'v_end')
     en = fb.reg(cx.t('i32'))
@@ -453,7 +497,7 @@ def build_victory_tick(cx, helpers):
            ('es', es), ('kd', need), ('hp%', lr), ('mode', fb.dyn(mode)), ('rej', fb.dyn(rj)),
            ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)), ('elr', elr), ('en', fb.dyn(en)), ('need', fb.dyn(nd)),
            ('gap', fb.dyn(gap)), ('fb', fb.dyn(fbk)), ('imm', fb.dyn(imm)), ('rev', rev), ('soon', fb.get(soon, 'kind')),
-           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw)]
+           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('did', did)]
     fb.op('JNull', reg=cur, offset='v_nolead')
     _log_ev(fb, b, cx, helpers, 'vplan', row[:1] + [('lead', fb.get(cur, 'kind'))] + row[1:])
     fb.op('JAlways', offset='v_end')
