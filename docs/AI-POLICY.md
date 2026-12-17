@@ -706,6 +706,17 @@ The campaign uses direct commands and a shared strike against the main base.
   route); each wave logs `wave` (base life `hp%`, `since` the previous wave, `nw` surviving
   wave armies); `direct` carries `age`, the time since the wave left. Inspect `kring`,
   `gather`, `kstrike` reason, ring strength and participating members before relaxing the bar.
+  Rendezvous (`go.py` `BC_KS_RDV` 250, map `bcsrd`): until the first commit of a go the point every member marches to, counts its ring on and
+  waits at lies on the ring's bearing 250 from the base; the commit there (bar / plateau / timeout / melt: the same tests) releases the pack
+  (`bcamp krdv`, `why` = the reason: the point becomes the ring, the ring peak / plateau / clocks restart) and the strike commits at the ring.
+  Why (killplan 20261217-173548, re-arm g4035-4335): armies of 450-1000 out reach a ring at 100 staggered by their distances; 3 Fremen armies
+  stood alone on it, vanilla's fight micro (`AIUnits.unitMicroManagement` Attack site, not our rule; micro.py holds only Reposition for
+  campaign armies) took them into the defenders and they were dead at hp 4 while 20 Smugglers / Harkonnen armies were still `skip refill` /
+  `busy` / `worm`: ring 17-71k against 133-183k. The armies that wait are now 150 farther out and the leg in is walked by the whole pack. Not
+  built: a stance that stops an idle ring army from answering an attacker (it would die idle; the Attack site stays vanilla's).
+  Kit timing: Defense Breaches / Sabotage (`opsbrain/casting.py` `_bk_wave_arrival`, `BC_BREACH_R` 250) need a wave stamp (`bcdpa`), which only the direct
+  raze sets after the strike commit, so the pack at the rendezvous does not fire them; the base-kill Supply Drop (`sdrop.py` `BC_SD_R` 250, 3 armies, no
+  stamp) waits for `bcsrd` (the release).
 - `raze.py` sends waves at the base. Check `direct`, `in80`, `bcp`, operation timing and
   reinforcements. The wave retreat hold and rotation can change which armies stay exposed.
   In `phase._emit_trade`, `kitend.lost` measures the fall from peak wave presence in the
