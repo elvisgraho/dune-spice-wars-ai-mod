@@ -413,7 +413,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p.maps[p.map_ids['sdfree']].pop(owner, None)
                 if drop:
                     p.maps[p.map_ids['sdfree']][owner] = 100.0
-                p.regs = {0: army, 1: leg, 2: lift}
+                p.regs = {0: army, 1: leg, 2: lift, 3: None}  # no target: the straight estimate
                 self.reaches(p, 0, {'end'})
                 res[key] = p.regs[p.frame['res']]
             self.assertEqual(res['nolift'], res['none'])
@@ -423,7 +423,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p.setup('build_vsup')
         p.handlers[p.frame['land']] = lambda fac, e: 0.0
         p.handlers[p.frame['trip']] = lambda a, e: 10.0
-        p.handlers[p.frame['vcore']] = lambda a, leg, lift: leg < 100
+        p.handlers[p.frame['vcore']] = lambda a, leg, lift, s: leg < 100
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         p.regs = {0: Obj(), 1: Obj(posx=0, posy=0), 2: Obj(posx=10, posy=0)}
         self.reaches(p, 0, {'end'})
@@ -437,7 +437,7 @@ class EmittedSectionsRun(unittest.TestCase):
         seen = []
         p.handlers[p.frame['land']] = lambda fac, e: 500.0 if e['posx'] > 0 else 0.0
         p.handlers[p.frame['trip']] = lambda a, e: a['dist']
-        p.handlers[p.frame['vcore']] = lambda a, leg, lift: seen.append(leg) or True
+        p.handlers[p.frame['vcore']] = lambda a, leg, lift, s: seen.append(leg) or True
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         for dist in (80.0, 280.0):
             del seen[:]
@@ -457,7 +457,7 @@ class EmittedSectionsRun(unittest.TestCase):
         owner = Obj()
         for leg, ok in ((300.0, False), (30.0, True)):
             p = self.p.setup('build_raidsup')
-            p.handlers[p.frame['vcore']] = lambda a, d, lift: d < 100
+            p.handlers[p.frame['vcore']] = lambda a, d, lift, s: d < 100
             p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
             p.maps[p.map_ids['sdfree']][owner] = 100.0  # a free drop seen now
             p.regs = {0: Obj(maxSupply=300, supply=300, owner=owner, posx=0, posy=0), 1: leg, 2: leg, 3: False,
