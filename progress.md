@@ -96,6 +96,14 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- No-drain ground (user live 1bfa15c: "fremen just gathered at neutral territory for no reason"): the engine's
+  `Army.isInHostileZone` drains everywhere but own / team `alliedZones`, and a Peace partner's zone only with attr 456
+  (Corrino Imperial Command); neutral never. `shared._nodrain_zone` carries the truce clause and now also gates the
+  foothold pack's gathering point (`muster.py`; else it gathers at staging) and the approach walk (`go.py`). `gather.py`
+  holds an army only while `isInHostileZone` is false (Fremen held 12 armies on neutral ground near Ur-Al'gah at g1302:
+  `dact src gather`). Built efbd6e5. Live: no `gather` row off own ground; armies still arrive together (the hold's old
+  reason, a lone army vs the militia); Corrino at truce reads 456 off the faction (unverified). Left: `aimod_land` stays
+  own-zones-only (a safe subset: it only over-estimates drain).
 - Killplan 211827 (build 1bfa15c: late bars, chain reading, unattackable picks, foothold Annex kept, route-length supply,
   heal crossings, re-arm gate, safe rotation homes): **first base kill**. Arrakeen 40000 -> 13139 (g1540 Fremen `kstrike why
   bar`, ring 589k; waves to g1900), held g1900-2140, then `kstrike why plateau` g2165 (205k) -> 293 at g2315, dead ~g2316;
