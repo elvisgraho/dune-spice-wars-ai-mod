@@ -98,6 +98,21 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the log throttle reads the game clock
         self.reaches(p, 'p1', {'p_none'})
 
+    def test_lost_wave_rearms_the_go_in_place(self):
+        """`_emit_trade` (phase.py): a wave the trade reads lost ends in phase 2 -> 2 (re-arm) when a kit is held or the finish is
+        urgent, else in regroup (3); either way through `p_set`."""
+        from rules import bkstate as bks
+        for kit, urg, want in ((True, False, 2), (False, True, 2), (False, False, 3)):
+            with self.subTest(kit=kit, urg=urg):
+                base, fac = Obj(life=0.9), Obj(kind='F')
+                p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=2, t=200.0, kit=kit, urg=urg,
+                                 st=Obj(factions=Arr([]), time=200.0))
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
+                for name, value in ((bks.STRIKE, 100.0), (bks.KS_HP0, 1.0), (bks.KS_PEAK, 14.0), (bks.KS_BAD, 100.0)):
+                    p.maps[p.map_ids[name]][base] = value
+                self.reaches(p, 'ks_tr', {'p_set'})
+                self.assertEqual(p.regs[p.frame['nph']], want)
+
     def test_numbers_defense_and_army_loops_run(self):
         fac, partner, base = Obj(), Obj(), Obj()
         p = self.p.setup('_emit_numbers', fac=fac, dfx=partner, be=base, bcd={partner: 999000}, bcdt={partner: 99},
@@ -1045,6 +1060,20 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 0, {'ret'})
         self.assertEqual(len(called), 1)
         self.assertEqual([r['e'] for r in p.logs], ['dwar'])
+
+    def test_dip_stat_wrapper_runs(self):
+        """The status writer's observer logs one `dstat` for a change of the pair's status, none for a write that changed
+        nothing, and calls the original exactly once (it returns Void, so there is no result to keep)."""
+        us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
+        for changes, rows in ((True, [('dstat', 'Peace', 'War')]), (False, [])):
+            p, called = self._dip_fixture('build_dip_stat', 7)
+            if changes:
+                p.handlers[p.frames['build_dip_stat']['tid']] = lambda *a: called.append(a) or p.wars.add(frozenset({a[1], a[2]}))
+            p.regs.update({0: Obj(), 1: us, 2: them, 3: 'War', 4: None, 5: None, 6: None})
+            self.reaches(p, 0, {'ret'})
+            self.assertEqual(len(called), 1)
+            self.assertEqual([(r['e'], r['st0'], r['st1']) for r in p.logs], rows)
+            self.assertEqual([(r['f'], r['to']) for r in p.logs], [('Atreides', 'Fremen')] * len(rows))
 
     def test_dip_break_wrapper_runs(self):
         us, them = Obj(kind='Atreides'), Obj(kind='Fremen')

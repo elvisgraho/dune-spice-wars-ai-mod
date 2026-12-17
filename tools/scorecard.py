@@ -815,8 +815,8 @@ def _live_consistency(ev):
     decision), or whose `pdec` stance `st` is 2 (a partner). Breaking an open treaty for a war is not one (every declared
     war ends the pair's treaties and has `st0` Peace): it is listed as info, per war the `pdec` why, the treaty's age, the
     declarer's plan level `bk` and whether we bought that treaty (a `pdec` act force on the pair since it started). `unrouted
-    war`: a `dbrk` of st0 War with no `dwar` on the pair within a second (the status changed by a path that declares
-    nothing, e.g. treason). Stale offensive command:
+    war`: a `dstat` of st1 War with no `dwar` on the pair within a second (the status changed by a path that declares
+    nothing, e.g. treason; a log without `dstat` falls back to a `dbrk` of st0 War, which sees only pairs that had a treaty). Stale offensive command:
     an ArmySiege / ArmyFight `order` on a faction whose treaty with the owner started while the order lived and the order
     outlived it by more than 10 s (`stop` row of its oid, none = until the log ends), an order issued while the treaty was open,
     or a `strike` start inside an open treaty. `bcamp` names no target faction, so it is not judged."""
@@ -881,9 +881,13 @@ def _live_consistency(ev):
                          f"bk {e.get('bk')} bought {'y' if bought else 'n'}")
     declared = {(pair(e.get('f'), e.get('to')), int(_g(e))) for e in ev['dwar']}
     unrouted = {}
-    for d in ev['dbrk']:
+    if ev['dstat']:  # every status change: a war (st1 War) with no `dwar` of the pair within a second took another path
+        wars = [(d, 'st1') for d in ev['dstat']]
+    else:  # a log without `dstat`: the treaty breaks that left War (treason on a pair with a treaty)
+        wars = [(d, 'st0') for d in ev['dbrk']]
+    for d, key in wars:
         p, g = pair(d.get('f'), d.get('to')), _g(d)
-        if d.get('st0') == 'War' and not any(q == p and abs(x - g) <= 1 for q, x in declared):
+        if d.get(key) == 'War' and not any(q == p and abs(x - g) <= 1 for q, x in declared):
             unrouted.setdefault((p, int(g)), d)
 
     # stale offensive command
@@ -913,7 +917,7 @@ def _live_consistency(ev):
         f, foe = (a.get('o') if isinstance(a, dict) else None), (en.get('o') if isinstance(en, dict) else None)
         if f and foe and any(x + 1 < _g(e) <= y for x, y in spans.get(pair(f, foe), ())):
             strikes.append(e)
-    rows = (ev['dans'] or ev['pdec'] or ev['dwar'] or ev['order'] or ev['strike'] or ev['dbrk'])
+    rows = (ev['dans'] or ev['pdec'] or ev['dwar'] or ev['order'] or ev['strike'] or ev['dbrk'] or ev['dstat'])
     if not rows:
         return []
 
@@ -950,7 +954,7 @@ def _live_opvan(ev):
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
               'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
               'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
-              'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk')
+              'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat')
 
 
 def livecheck(events):

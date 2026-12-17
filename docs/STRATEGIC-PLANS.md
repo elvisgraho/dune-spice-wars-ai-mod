@@ -335,8 +335,9 @@ instant with the sender's list escrowed for up to 2 days, and the engine has no 
 whole-stock offer is capped (AI-POLICY): a typical offer now gives half the giver's stock, none leaves it under 10%.
 
 1. The Spice tax needs no guard: vanilla's contract guard covers sends and acceptances once the cap closed the
-   whole-stock bypass (0 of 31 accepted offers left a giver short of a tax, AI-POLICY). Open: Influence given below
-   the council reserve (`cnobj` `rsv` vs `dsend` Influence and the next `snap`); guard only if a log shows it.
+   whole-stock bypass (0 of 31 accepted offers left a giver short of a tax, AI-POLICY). Influence below the council
+   reserve: not seen, because no faction held a reserve (`cnobj rsv` 0 in 215326 / 222507 / 225407; 52 Influence gives
+   of 22-58 from stocks of 40-110). Recheck in a `govlead` match with `rsv` > 0; guard only if a give crosses it.
 2. Who is funded: coded (AI-POLICY "Trade funding"): a faction responding to a leader neither sends nor accepts a
    deal giving that leader its route's resource, except against its own Spice tax shortage (`dlead`). Open: accelerate
    responses, Plascrete, a deficit exception beyond Spice.
@@ -387,9 +388,12 @@ base died in 3 campaigns (best 15k of 40k hp); the base is hit 1-11% of a go per
 intervene no longer passes. Measured on `175800`: a go is 44% ring wait (the 10-day timeout; the ring never fills,
 armies stand 310-450 out), 19% hit, the rest travel, gaps and tail; a go ends with the whole wave lost for 1-11% of
 base hp or at the 25-day cap; a member is out of war after the leader's peace 29% of the span; the base heals 5%/day
-with +10 armor only in the `SpacingGuildRessources` resolution window. Coded, judged with the `killplan` scenario:
-arrival-based commit, out-of-war members kept home, no strike in the regen window. Not yet: re-arm in place after a
-lost wave.
+with +10 armor only in the `SpacingGuildRessources` resolution window. Coded: arrival-based commit, out-of-war members
+kept home, no strike in the regen window, and (batch 8, unjudged) re-arm in place after a lost wave. First `killplan`
+run (`004150`): three members on one base, a 140 s strike for 24% of its life, then the wave bled out in fights and
+resupply (`skip busy`) 100-800 out from the base and was lost; the plan then dropped to level 1, because the testbed
+holds the leader 5-7 days from a blocked win against a 21-day kill. Open: a scenario that keeps level 2, and whether
+the second wave can regather while its armies are busy.
 
 **Exit check.** Two factions choose different bases without sharing strength or redirecting each other. Swap
 during muster and after dispatch. Confirm safe release and continued local defense.

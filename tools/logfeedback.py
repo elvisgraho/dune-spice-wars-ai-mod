@@ -424,7 +424,8 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
 
     campaigns = {}
     for e in timed:
-        if e.get('e') != 'bcamp' or not isinstance(e.get('tgt'), dict) or not number(e.get('hp')):
+        # `hp` on a bcamp row is the base's life, except `kitend` (older logs: the wave's lost base share): not the base's
+        if e.get('e') != 'bcamp' or e.get('act') == 'kitend' or not isinstance(e.get('tgt'), dict) or not number(e.get('hp')):
             continue
         key, at = target_key(e['tgt']), time_of(e)
         c = campaigns.setdefault(key, {'target': label(e['tgt']), 'owner': e['tgt'].get('o'), 'first_hp': None,

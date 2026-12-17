@@ -433,7 +433,14 @@ supporter Raze orders, field-target selection and turret-village latch have been
   reinforcements. The wave retreat hold and rotation can change which armies stay exposed.
   In `phase._emit_trade`, `kitend.lost` measures the fall from peak wave presence in the
   campaign area. A withdrawal can look like a death. Compare actual losses, damage retained
-  after healing and time left before victory. Log zero-damage attempts separately.
+  after healing and time left before victory. Log zero-damage attempts separately. The trade
+  ends a go only after the wave is gone from the area (14 of 14 in match 20261217-004150, 460 s
+  after the last hit): `kitend` then re-arms the go in place (phase 2 -> 2) when a member holds
+  Defense Breaches or the leader's finish is urgent, else regroups (the kit is spent; the muster
+  waits for the next one). Re-arm drops the strike markers, the ring and the arrival plateau, sets
+  a new go time, and the survivors and reinforcements regather; a ring under the floor ends it in
+  `kabort`. No war, a plan level under 2 and the regen window are the entry checks that stop it.
+  `kitend.dhp` is the base's share taken since the strike (older logs: `hp`, not the base's life).
 
 ### External capture goal
 

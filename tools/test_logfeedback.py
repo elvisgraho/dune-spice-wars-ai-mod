@@ -84,6 +84,14 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(events[0]['_parse'], 'failed')
         self.assertTrue(logfeedback.analyze(events)['findings'])
 
+    def test_a_kitend_row_hp_is_not_the_bases_life(self):
+        """`kitend` carries the wave's lost base share in `hp` in older logs: the campaign line reads the base's rows only."""
+        tgt = {'id': 2122, 'k': 'Arrakeen', 'o': 'Atreides'}
+        events = [event('bcamp', 10, act='state', tgt=tgt, hp=100), event('bcamp', 20, act='bcp', tgt=tgt, hp=76),
+                  event('bcamp', 30, act='kitend', tgt=tgt, hp=23)]
+        campaign = logfeedback.analyze(events)['campaigns'][0]
+        self.assertEqual(campaign['min_hp'], 76)
+
     def test_a_zero_game_clock_is_not_replaced_by_app_time(self):
         self.assertEqual(aireport.when({'g': 0, 't': 100}, 10), 0)
 

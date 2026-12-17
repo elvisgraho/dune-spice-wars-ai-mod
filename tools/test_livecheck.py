@@ -148,6 +148,22 @@ class LiveCheck(unittest.TestCase):
             self.assertIn(word, out)
         self.assertNotIn('plan consistency', '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}])))
 
+    def test_unrouted_war_counts_from_dstat_and_falls_back_to_dbrk(self):
+        war = lambda f, to, g: {'e': 'dwar', 'f': f, 'to': to, 'r': 1, 'st0': 'Peace', 'g': g}
+        stat = lambda f, to, st0, st1, g: {'e': 'dstat', 'f': f, 'to': to, 'st0': st0, 'st1': st1, 'g': g}
+        brk = {'e': 'dbrk', 'f': 'Fremen', 'to': 'Harkonnen', 'k': 'ImproveRelations', 'r': 2, 'st0': 'War', 'g': 170.0}
+        ev = [war('Atreides', 'Fremen', 150.0), stat('Atreides', 'Fremen', 'Peace', 'War', 150.0),  # routed
+              stat('Fremen', 'Harkonnen', 'Neutral', 'War', 170.0),  # treason with no treaty: only dstat sees it
+              stat('Fremen', 'Smugglers', 'War', 'Peace', 180.0),  # a truce is not a war
+              {'e': 'econ', 'f': 'Atreides', 'g': 1.0}]
+        self.assertIn('unrouted war 1', '\n'.join(scorecard.livecheck(ev)))
+        self.assertIn('unrouted war 1', '\n'.join(scorecard.livecheck([war('Atreides', 'Fremen', 150.0), brk])))
+        self.assertIn('unrouted war 0', '\n'.join(scorecard.livecheck(
+            [war('Atreides', 'Fremen', 150.0), stat('Fremen', 'Atreides', 'Peace', 'War', 150.0)])))
+        # a log with dstat does not also count its dbrk (the same treason would be two)
+        self.assertIn('unrouted war 1', '\n'.join(scorecard.livecheck(
+            [stat('Fremen', 'Harkonnen', 'Peace', 'War', 170.0), brk])))
+
     def test_default_report_carries_the_section(self):
         events = aireport.parse_lines(LINES.splitlines())
         text = logfeedback.format_feedback(logfeedback.analyze(events))

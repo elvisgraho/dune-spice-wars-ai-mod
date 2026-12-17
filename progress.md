@@ -7,26 +7,13 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 - No behavior switches (user, 2026-12-16). A change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
-- Match `20261216-225407` (fast, 101 game min, build f268f14): no exceptions. Offer cap med 0.36 max 0.51, 0 over.
-  Worm: 0 faction armies eaten (2 neutral). CHOAM: price ceilings refused 23 buys; best stake Smugglers 22.1%; no
-  faction near 50% (eta 99 d, limited by money). vplan mismatch 0, kd 670-672 (no fresh intervene, as expected).
-  Council 10 sessions, 40/40 vote counts, no Governor route. Fixed in batch 5: Atreides Annex focus set 120 / drop
-  117 (a focus dropped as `late` was re-picked from a stale `best` every scan; every slot read late because Atreides
-  was past 30000 in the testbed: no verdict once the finish is reached), and `dans` confirm failed 43 rows = one
-  vanilla offer with a no-longer-captured agent re-confirmed each tick (Invalid; now refused at once, `dans refuse
-  why confirm`). Live: afocus set/drop single digits per faction; `confirm failed` a few offers, each refused.
-  Smugglers Discovery at BeneGesseritRelic x20: vanilla `fillMoveSteps` finds no slot (InvalidMoveSlots inside
-  `addOrder`; the "reissue" was the same oid). Coded (batch 6): the gate refuses with `disc act noslot`, and refuses
-  a launch whose arrival supply is under vanilla's 50% Discovery termination (`ar%`); `disc act launch sr%`;
-  logfeedback no longer counts the same oid as a reissue. Live: no Discovery `waiting_cancel`; the Smugglers
-  CrashedHarvester ph-3 cancels (supply < 50% is the only vanilla Cancel that fits, unconfirmed) gone, else compare
-  each cancel with its launch `sr%`.
-- Load crash since 9d71cb6: D4X.exe dies 3 s after launch (0xc0000005 at +0x13d05, before game.log opens) with
-  the killplan build of 9d71cb6 and with a clean dab340c build; vanilla starts. bcheck is clean on both, so bcheck
-  misses whatever crashes the load. Cause (bisect in a removed worktree): `dipobs.build_dip_send`'s refusal
-  `MakeEnum CannotProposeToFaction` with no args; that EReason construct takes 1, and the JIT compiles every
-  function at load. Fixed (batch 7, unchecked): `_make_reason` passes the String parameter and asserts count and
-  types; new bcheck rule `enum` (error, never baselined) and a campaign_probe raise. Check: bcheck, launch.
+- Match `20261217-004150` (killplan, 108 game min, build 038c84a): no exceptions; the load crash is gone. Campaign:
+  Fremen, Harkonnen and Smugglers bound to Atreides' Arrakeen, phase 2 from g1225-1255; base 40000 -> 30465 hp, all of
+  it in g1300-1565 (24%), none after; the whole kit lost by g1900-2010 and no second wave in the last ~4500 s (step 8
+  re-arm, with the campaign agent). The report's "min 23%" is the kit's hp on `kitend` misread as the base's (being
+  fixed). `dtru` 6: 3 Defense groups (each would have attacked a truce partner) and 3 worm tests. `pdec wait why plan` 5 (Harkonnen->Smugglers).
+  plan consistency all 0; offer cap 0 over (max 0.48); afocus set/drop single digits; `confirm failed` 0; dlead 13
+  refused. Batch 6 Discovery rows: no `noslot` and no supply-floor refusal in this seed (unjudged).
 - Match `20261216-222507` (build 6137e0c): Atreides reached 49.4% CHOAM eta 0 d through vanilla buying. Worm: the
   eaten Atreides trooper (Pillage siege, Engage) fled to rock 3 times in 9 s and was back on sand each time with no
   mod row naming the mover; the Engage / Regroup march is skipped inside the flee hold. Coded (batch 5): `wfree`
@@ -60,8 +47,10 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   enemies in a Defense's group (`checkStructures` f41107: silent treason, 225407 Harkonnen->Fremen g5181), in
   addOrder's Defense worm test (f41114) and in `checkActionOrder`'s Action-phase ArmyFight (any producer).
   `army.build_defense_truce` / `build_peace_targets` drop a partner's units (`dtru` src defense|defworm|action).
-  Live: `dtru` rows, `unrouted war` 0, a stalled Action order ends. Open: a pair-status row, so treason on a pair
-  without a treaty (no `dbrk`) can be counted from a log.
+  Live: `dtru` rows, `unrouted war` 0, a stalled Action order ends.
+  Status row coded (batch 8, unchecked): `dstat` wraps the engine's one status writer `State.setDiplomaticStatus`
+  (f@14017; one call per pair), one row per real change whoever causes it; `unrouted war` counts `dstat` st1 War
+  without a same-pair `dwar` within 1 s (old logs: `dbrk`). Live: every `dwar` r 1 has one `dstat` before it.
   Plan hold coded (batch 7, unchecked): with a victory response of level >= 1, dmz / pguard / order wars on a faction
   other than the plan's leader wait (`pdec act wait why plan`, `pairs._plan_hold`); the base-kill war is unaffected.
   Open: the leader's ally or tribute as an exception (no reading yet). Live: no non-leader war under a level >= 1 plan.
@@ -176,17 +165,21 @@ Where death or survival cannot be established, report unknowns.
   `disrupt lim money`) and `choamlead-cd` (25000 Solari: `deny gap cd|pool`, no war); both drop the L macro's
   Hegemony grant. A Governor leader can't occur while the testbed blocks the Political victory (`cnest lim off`):
   scenario key `allowVictories` (boot patch `allow-victory-*` on the console closure's blocked list) and `govlead`
-  (Political allowed, Influence cap 1200, Harkonnen Standing 450 + `charter CouncilSpeaker Harkonnen`), never run:
-  confirm the charter command and the starts (`snap` g 0), expect Harkonnen `cnest el 1`, `cnobj pursue`, `cnact`;
-  a Political win can come 15-25 game min after the election (match.ps1 has no end screen: exit 4 or runs on).
+  (Political allowed, Influence cap 1200, Harkonnen Standing 450 + `charter CouncilSpeaker Harkonnen`). First run
+  `010514` (build 038c84a, 114 game min, clean): allowVictories works (`cnest lim inel`, was `off`), Influence 1200
+  reached, but no faction ever became eligible (`el 0` throughout; CouncilSpeaker went to Atreides at council 7), so
+  no `cnobj pursue` and no `cnact`. Being diagnosed; expect Harkonnen `cnest el 1`, `cnobj pursue`, `cnact` after it.
   CHOAMDilution needs `allowVictories: ["Economy"]` without a CHOAM win inside the match: open.
 - [ ] Trade funding coded, unchecked (batch 5): dipobs `_leader_gate` refuses sending / accepting a deal that gives
   the leader our response targets its route's resource (heg Spice + Influence, gov Influence, choam Solari), except
   against our own Spice tax shortage. Evidence: the leader was party to 23/37 and 12/30 accepted deals, almost all with
   a faction targeting it. Live: TESTBED "Trade funding check" (`dlead`, `leader funding:`; watch refused-send retries).
-- [ ] Campaign go (agent, next batch): arrival-based ring commit instead of the 10-day timeout, out-of-war members
-  kept home, no `kstrike` in the base regen window (`resregen`). Not yet: re-arm in place after a lost wave.
-  Exercise it with the `killplan` scenario (kill days / 40, `kr` ~24): `vplan` lvl 2, `bcamp` phases, `kstrike why`.
+- [ ] Campaign go: arrival-based ring commit, out-of-war members kept home, no `kstrike` in the regen window (004150:
+  one 140 s strike, 24% of the base). Re-arm in place after a lost wave coded (batch 8, unchecked: `kitend` -> `phase`
+  2->2 when a member holds a fresh kit or the finish is urgent; `kitend.dhp` = base share taken). killplan now divides
+  kill days by 200 (004150 dropped at `elr` 5-7 d vs 8-10 d run need; the leader passes 30000 by ~g2330 from captures
+  whatever the boost): expect `vplan` lvl 2 intervene until ~g2210-2330, then disrupt. Live: after `kitend` a 2->2
+  `phase`, a later `kring`, then `kstrike` or `kabort`; never silent while `vplan` stays level 2.
 - [ ] Not built from the kill plan: the switching rule's "kill close" test, and
   the anvil (Plan B: strike when the defender's army `Da` stays under half its median for 60 s; `window` rows are the
   shadow).

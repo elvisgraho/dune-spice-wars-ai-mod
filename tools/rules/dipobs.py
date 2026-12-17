@@ -36,6 +36,14 @@ call sites (vanilla's, ours, the UI's), the original called outside any trap:
 - `DiplomacyManager.startTreaty(k, f1, f2)` -> `dtrt` the treaty exists now (the settled effect, separate from the
   engine result of the confirm that caused it; re = 1: it was already active and only its start time was renewed).
 - `DiplomacyManager.endTreaty(t, ..)` -> `dtend` (k, the parties, the treaty's age).
+- `State.setDiplomaticStatus(f1, f2, k, ..)` -> `dstat` the status of a pair changed, whoever caused it: this is the engine's
+  one writer (it sets f1's side to k and f2's side to the associated state, so one call is one change of the pair; callers:
+  `Faction.changeDiplomaticStatus`, which `declareWar`, `startTreaty`, `implInlineDeclareWar` and treason
+  (`Faction.onHostileAction`) call, `HEffect.fireEffect`, and the console's status command). `f` is f1 (the faction the
+  call names first), `to` f2, `st0` / `st1` f1's status with f2 before / after; a call that changed nothing (st0 == st1:
+  same status, an ally pair or an undiscovered one return early) logs no row, so a pair is one row per change. The
+  caller is not named (no stack walk): read it from the rows around it (`dwar` = declared, `dtrt` = a treaty,
+  a `dstat` st1 War with neither = treason or an effect, the `unrouted war` count of `_live_consistency`).
 
 Common fields. `f` / `to` (or `from`): the directed pair, the acting faction first (sender; receiver for dans;
 instigator for dwar; faction1 / faction2 for dtrt, dtend). `r`: EReason index (tools/ereason.json; 1 Success).
@@ -63,6 +71,7 @@ SEND, CONFIRM, REFUSE = 'logic.TradeManager.sendTrade', 'logic.TradeManager.conf
     'logic.TradeManager.refuseTrade'
 CANCEL = 'logic.TradeManager.cancelTrade'
 BREAK = 'logic.state.DiplomacyManager.breakTreaty'
+STAT = 'logic.state.State.setDiplomaticStatus'
 WAR, START, END = 'logic.state.DiplomacyManager.declareWar', 'logic.state.DiplomacyManager.startTreaty', \
     'logic.state.DiplomacyManager.endTreaty'
 # Funding the leader (docs/AI-POLICY.md "Trade funding"): per resource, the leader routes (map `bkrt`) whose nearest finish
@@ -535,14 +544,40 @@ def build_dip_end(cx, helpers, new_ids):
     return tid, w
 
 
+def build_dip_stat(cx, helpers, new_ids):
+    """Wrapper of State.setDiplomaticStatus(f1, f2, k, ..) -> `dstat`, one row per actual change of f1's status with f2
+    (module doc). Registers 1 / 2 are f1 / f2 (0 is the State)."""
+    tid, args, ret_t, fb, b = _shell(cx, STAT)
+    st0, st1 = _nul(fb, cx.t('String')), _nul(fb, cx.t('String'))
+    res = fb.reg(ret_t)
+    g = fb.try_()
+    _status(fb, b, cx, st0, 1, 2)
+    fb.end_try(g)
+    _call_orig(fb, res, tid, len(args))
+    g2 = fb.try_()
+    _status(fb, b, cx, st1, 1, 2)
+    fb.op('JNull', reg=st1, offset='dt_end')
+    fb.op('JNull', reg=st0, offset='dt_log')
+    fb.op('JEq', a=b.call('String.__compare', st0, fb.dyn(st1)), b=b.const('i32', 0), offset='dt_end')  # unchanged
+    fb.label('dt_log')
+    _log_ev(fb, b, cx, helpers, 'dstat', [('f', fb.get(1, 'kind')), ('to', fb.get(2, 'kind')), ('st0', st0), ('st1', st1)])
+    fb.label('dt_end')
+    fb.end_try(g2)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    return tid, w
+
+
 def build_dip_observer(cx, helpers, new_ids):
-    """Build the eight wrappers and point every direct call site of each original at its wrapper (module doc). Built
+    """Build the nine wrappers and point every direct call site of each original at its wrapper (module doc). Built
     last (like wind-fallback), so our own rules' calls (peace gate, fpeace, dmz, pguard, bkill) are observed too."""
     # confirm last: the campaign probe keeps the last build_dip_answer frame, which the tests read as confirm (the gate)
     pairs = [build_dip_send(cx, helpers, new_ids), build_dip_answer(cx, helpers, new_ids, 'cancel'),
              build_dip_answer(cx, helpers, new_ids, 'refuse'), build_dip_answer(cx, helpers, new_ids, 'confirm'),
              build_dip_war(cx, helpers, new_ids), build_dip_break(cx, helpers, new_ids),
-             build_dip_treaty(cx, helpers, new_ids), build_dip_end(cx, helpers, new_ids)]
+             build_dip_treaty(cx, helpers, new_ids), build_dip_end(cx, helpers, new_ids), build_dip_stat(cx, helpers, new_ids)]
     wrap = dict(pairs)
     mine = set(wrap.values())
     n = dict.fromkeys(wrap, 0)
@@ -556,7 +591,7 @@ def build_dip_observer(cx, helpers, new_ids):
             if fn.value in wrap:
                 n[fn.value] += 1
                 fn.value = wrap[fn.value]
-    names = {cx.fn(nm).findex.value: nm for nm in (SEND, CONFIRM, REFUSE, CANCEL, WAR, BREAK, START, END)}
+    names = {cx.fn(nm).findex.value: nm for nm in (SEND, CONFIRM, REFUSE, CANCEL, WAR, BREAK, START, END, STAT)}
     for core in (SEND, CONFIRM, REFUSE):
         if not n[cx.fn(core).findex.value]:
             raise ValueError(f'dip-observer: no direct call site of {core}')

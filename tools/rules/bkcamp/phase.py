@@ -96,12 +96,13 @@ def _emit_kit_posts(fb, b, cx, fac, be, st, t):
     return kit, sab
 
 
-def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph):
+def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg):
     """Kit strike: the go ends on the measured trade instead of M / D (jumps `p_none` while the go goes on; ends in
     regroup through `p_set` once the trade has read bad BC_KS_BAD_T s). Wave armies gone = the most the coalition
     had in the campaign area this go (`bcspk`) minus those there now (members' `bcsw`, fresh); base life taken =
     B's life ratio at the strike commit (`bcsh0`) minus now. Bad: BC_KS_LOST_MIN gone and more than BC_KS_TRADE per 1%.
-    Nothing before the strike commit. Log `bcamp` act kitend."""
+    Nothing before the strike commit. Log `bcamp` act kitend; the go then re-arms in place (kit held or urgent) or regroups."""
+    fb.label('ks_tr')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='p_none')
     h0v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_HP0), fb.dyn(be))
     fb.op('JNull', reg=h0v, offset='p_none')
@@ -157,8 +158,16 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph):
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSLt', a=q, b=b.const('f64', BC_KS_BAD_T), offset='p_none')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kitend'), ('tgt', be), ('lost', lost),
-                                          ('peak', pk), ('hp%', dhp)])
+                                          ('peak', pk), ('dhp%', dhp)])
+    # the wave is lost: the go re-arms in place (phase 2 -> 2: a new go time, the strike markers and the ring dropped through
+    # p_set, the survivors and reinforcements regather at the ring) while a kit is held or the finish is urgent; else the
+    # kit is spent and the muster waits for the next one (regroup). A ring under the floor ends the go through `kabort`,
+    # the plan, the war and the regen window are the entry checks: nothing here guesses them
     fb.op('Mov', dst=nph, src=b.const('i32', 3))
+    fb.op('JTrue', cond=kit, offset='ks_rearm')
+    fb.op('JFalse', cond=urg, offset='p_set')
+    fb.label('ks_rearm')
+    fb.op('Mov', dst=nph, src=b.const('i32', 2))
     fb.op('JAlways', offset='p_set')
     fb.label('ks_good')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KS_BAD), fb.dyn(be))
@@ -341,7 +350,7 @@ def _emit_phase(c):
     fb.op('JSGt', a=rlq, b=b.const('f64', BK_DR_LIVE), offset='p2r')
     fb.label('p2k')
     fb.op('Mov', dst=nph, src=ph)
-    _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph)  # the go ends on the trade: every path jumps
+    _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg)  # the go ends on the trade: every path jumps
     fb.label('p3')  # regroup -> muster after BC_REGROUP
     fb.op('JSLt', a=el, b=b.const('f64', BC_REGROUP), offset='p_none')
     fb.op('Mov', dst=nph, src=b.const('i32', 1))
