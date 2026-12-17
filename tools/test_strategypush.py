@@ -179,6 +179,13 @@ class Pilot(unittest.TestCase):
         st = self.status(pilotcheck.check(self.rows(), self.LAUNCH, {'a.dat': {'patched': 'h1', 'patches': ['ai-log']}}))
         self.assertEqual((st['boots'], st['start resources'], st['victory handling'], st['controls']), ('ok',) * 4)
 
+    def test_ai_seats_get_the_difficulty_bonus_and_the_slot_does_not(self):
+        launch = json.loads(json.dumps(self.LAUNCH))
+        launch['setup'].update(difficulty='Insane (x)', slot_faction='Fremen')
+        rows = prep({'e': 'snap', 'f': 'Atreides', 'g': 0.0, 'sol': 1100.0, 'au': 500.0}, {'e': 'snap', 'f': 'Fremen', 'g': 0.0, 'sol': 100.0, 'au': 500.0})
+        st = {c['check']: c['status'] for c in pilotcheck.check(rows, launch)}
+        self.assertEqual(st['start resources'], 'ok')
+
     def test_mismatches_and_missing_records_are_named_never_assumed(self):
         st = self.status(pilotcheck.check(self.rows(sol=200.0), self.LAUNCH, {'a.dat': {'patched': 'other', 'patches': ['ai-log']}}))
         self.assertEqual((st['boots'], st['start resources']), ('mismatch', 'mismatch'))
