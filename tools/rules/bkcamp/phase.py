@@ -30,6 +30,8 @@ BC_STALE = 30       # s: a campaign no member ran this long starts over in attri
 BC_KS_KIT_WAIT = 600  # kit strike: a go waits for Defense Breaches held by a member this long into the muster
 BC_KS_NOPREP = 120   # s: with no member holding / starting Defense Breaches and none at Landsraad 2 (nobody can buy it), a go waits only this long
                      # (151125: ~540 s wait for a kit the designated member, at Landsraad 0 with every agent placed, could not start; a guess)
+BC_KIT_INTEL = 300   # Intel a Landsraad 2 member needs for the kit wait to count it as able to buy Defense Breaches (500 Intel): 500 minus the ~0.37 Intel/s
+                     # Fremen earned in killplan 590cda3d (120 at g4044, 462 at g4956) x BC_KS_KIT_WAIT. A guess for the income; it was 120-312 all the 555 s wait
 BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs every BC_T)
 BC_KS_LOST_MIN = 3   # kit strike: the trade is read once this many wave armies are gone from the campaign area ...
 BC_KS_TRADE = 0.6    # ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
@@ -75,9 +77,19 @@ def _kit_held(fb, b, cx, fac, mid, yes):
 def _emit_kit_posts(fb, b, cx, fac, be, st, t):
     """Kit strike: this member posts each pass whether it holds Defense Breaches / Defense Sabotage (maps `bckb` /
     `bckg` faction -> pass time, removed when not held); returns bool registers (kit, sab, l2): some member's post (bound to
-    base `be`: bkstate.same_base) is fresh (BC_KS_FRESH), and l2: some member posts Landsraad level 2 (`bcl2`, fresh: it can
-    buy the kit now; also what opsbrain/designate.py ranks the preparer by)."""
+    base `be`: bkstate.same_base) is fresh (BC_KS_FRESH), and l2: some member posts Landsraad level 2 with the Intel for the kit (`bckc`, fresh; `bcl2` alone is what opsbrain/designate.py ranks the preparer by)."""
     post_land(fb, b, cx, fac, t)
+    # `bckc`: Landsraad 2 and the Intel for the kit within the wait. Killplan 590cda3d: Fremen (Landsraad 2, slots free, nothing held)
+    # sat at 120-312 Intel for the whole wait against the quote's 500 (+0.37/s), so the 600 s wait could never end in a kit
+    kcm = _global_map(fb, b, cx, bks.KIT_CAN)
+    kno, kdn = _uid('kcn'), _uid('kcd')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LAND_L2), fb.dyn(fac)), offset=kno)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)), b=b.const('f64', BC_KIT_INTEL), offset=kno)
+    b.call('haxe.ds.ObjectMap.set', kcm, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset=kdn)
+    fb.label(kno)
+    b.call('haxe.ds.ObjectMap.remove', kcm, fb.dyn(fac))
+    fb.label(kdn)
     for mid, name in (('MDefenseSabotage', bks.KIT_BREACH), ('MGearSabotage', bks.KIT_SAB)):
         mp = _global_map(fb, b, cx, name)
         yes, done = _uid('ksy'), _uid('ksd')
@@ -120,7 +132,7 @@ def _emit_kit_posts(fb, b, cx, fac, be, st, t):
     fb.op('JSGte', a=k2, b=b.field(fs2, 'length'), offset='ks_ld')
     fx2 = b.call('hl.types.ArrayObj.getDyn', fs2, k2)
     fb.op('Incr', dst=k2)
-    pv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LAND_L2), fx2)
+    pv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_CAN), fx2)
     fb.op('JNull', reg=pv2, offset='ks_ll')
     fb.op('SafeCast', dst=q, src=pv2)
     fb.op('Sub', dst=q, a=t, b=q)
@@ -365,6 +377,17 @@ def _emit_phase(c):
                                               ('resregen', kwr), ('M', mm_), ('D', dd)])
         fb.op('JAlways', offset='p_none')
         fb.label(f'kg_nw{tag}')
+        # a damaged base (no regen) is followed up at once: the kit was spent on the first strike and a second one is no reason to
+        # hold the muster (killplan 590cda3d: hp 29, 555 s of `kitwait` with M 1.6M against Da 0.7M)
+        fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=_ratio(fb, b, BC_DMG_LIFE), offset=ok_)
+        # a wait that ran out stays out for this muster (map `bckto`): the Landsraad 2 post flickered false for one pass at el 180,
+        # the timeout row came, and the next pass read `kitwait` again with the lim back at BC_KS_KIT_WAIT
+        tov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_TO), fb.dyn(be))
+        fb.op('JNull', reg=tov, offset=f'kg_nt{tag}')
+        tq = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=tq, src=tov)
+        fb.op('JSGte', a=tq, b=since, offset=ok_)
+        fb.label(f'kg_nt{tag}')
         fb.op('JTrue', cond=anv, offset=ok_)
         fb.op('JTrue', cond=kit, offset=ok_)
         fb.op('JTrue', cond=urg, offset=ok_)
@@ -379,6 +402,7 @@ def _emit_phase(c):
                                               ('M', mm_), ('D', dd), ('sab', ksab), ('l2', kl2)])
         fb.op('JAlways', offset='p_none')
         fb.label(to_)
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_TO), fb.dyn(be), fb.dyn(t))
         _throttle(fb, b, cx, 'bckwt', fac, 30, ok_)
         _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kittimeout'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
                                               ('M', mm_), ('D', dd), ('sab', ksab)])
