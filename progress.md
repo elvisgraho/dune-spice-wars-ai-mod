@@ -214,6 +214,16 @@ Where death or survival cannot be established, report unknowns.
   (`041712`; vanilla alone does the same, 133 at a Black Market in `033510`); null now refuses (`disc noslot`). Live:
   no `waiting_cancel` warning for these; `disc noslot` rows. Open: vanilla's cause of Sietch Move orders dying in
   Waiting (REVERSING), which `hbad` only routes around.
+- [ ] Order loops in fast8 `20261217-053641` (build c315149). (1) Fremen Patrol to Tabr cancelled x49 at ph 1: rally
+  took an army off vanilla's Investigate (`dstop src rally ot 7`), vanilla's re-issued Investigate (prio 4) removed
+  it from the Patrol 0.16 s later, every 2.5-3 s; not `hbad`, not an engine refusal. Fix (unchecked): rally skips
+  armies on an Investigate order (AIOrderType 7, `INVESTIGATE_T`; enum order verified from the hxbit schema). Live:
+  no rally `dstop` `ot 7`, no Patrol-to-Tabr ph 1 Cancel n 0. Open: rally `dstop` on Patrol (x65) / Resupply (x37).
+  (2) Smugglers SendAssassin x745 at Aswmur in 6 game min: vanilla `Spying.checkAssassins` re-issues every tick (no
+  cooldown, no diplomacy test); the target's owner Fremen was at peace, our `order-war` refused the war, the order
+  ended in Cancel and came back 0.04 s later (all-vanilla `033510`: 6 orders, no loop). The refusal is right; the
+  producer must read it: a wrapper on checkAssassins' addOrder site (peace target + refused stance -> no order,
+  `pdec why assassin`) is in progress. Also check whether its `buyUnit("Assassin")` spends each tick.
 - [ ] Campaign muster that cannot reach the go holds its armies: killplan `20261217-050843` (build c315149, clean,
   118 game min; the batch 16 lever works: `kd` 2-3, intervene lvl 2 from g1740 until `elr` 1 at g2960). All three
   members mustered on Arrakeen ~1200 s with no go: the bar `M >= 1.5 x Da` (phase.py p1, `BC_KILL`) was 0.84-1.3M,

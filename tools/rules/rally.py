@@ -15,7 +15,7 @@ defenders' centroid passes within CROSS_R of D, i.e. on the enemy's side, loses 
 RALLY_PT_MAX from D: none = no rally). Each defender not fighting
 (a fight in contact is the retreat logic's), not on a Defense of a structure farther than RALLY_MIN from D (that fight is its own),
 and farther than R's radius + RALLY_AT from R (and, on hostile land, with supply for the walk: SUP_WALK x distance +
-SUP_RESERVE): its order (Resupply / Defense / Patrol) is stopped and it walks to the
+SUP_RESERVE): its order (Resupply / Defense / Patrol; never a vanilla Investigate: vanilla re-issues it at once and takes the army out of our Patrol again) is stopped and it walks to the
 gather point RALLY_OFF outside R's radius on D's side (a Patrol order to R, prio 0, "Move": vanilla plans the path, shuttles included; a plain Move never flies; a
 refused order falls back to doAction Move; every RALLY_MOVE_T s at most, and an army already in our Patrol to R is
 left alone; R's centre is unreachable for a main base: armies were re-sent there every 5 s); a live P_RALLY claim (rules/tasks.py) keeps
@@ -46,6 +46,8 @@ Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
 from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
+
+INVESTIGATE_T = 7  # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
 
 RALLY_FC_T = RALLY_R // CONTEST_SPD  # s: the rally's pick, off and commit tests read the battle forecast at D over this window
 RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fight there is now)
@@ -680,6 +682,13 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     _take_army(fb, b, cx, rao, a)  # the rest of a Defense of several armies keeps running
     fb.op('JAlways', offset='a')
     fb.label('rwalk')
+    # on a vanilla Investigate (village scouting, prio 4): left alone. Vanilla re-issues it the next tick and takes the army
+    # out of our Patrol again (Fremen, Tabr: 49 Patrols cancelled in Waiting, 0.16 s after each order, 7 min), so the walk
+    # never happens; the trip is short, the army is ours once it ends
+    fb.op('JNull', reg=rao, offset='rnoinv')
+    fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
+    fb.op('JEq', a=rix, b=b.const('i32', INVESTIGATE_T), offset='a')
+    fb.label('rnoinv')
     # the walk must be payable: an army on hostile land (it drains) with less supply than SUP_WALK x the walk to the point
     # + SUP_RESERVE is left alone (its heal / strand trip home is vanilla's and ours; the two that starved above had 93
     # for ~700)
