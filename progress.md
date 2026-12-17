@@ -51,6 +51,15 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Leader drop (fba5614, unrun): in 151125 Atreides (20.6k, 2.2-3.0k ahead) fell to 18.8-19.6k at g~1080 under the
+  coalition's village cuts; `LATE_HEG` 20000 and the 0.7 x `LEAD_HEG` keep dropped it and every member sat at level 0
+  g1170-1600. Now the sitting leader stays late down to `LATE_KEEP` 0.9 x `LATE_HEG`, keep `LEAD_KEEP` 0.5. Check: no
+  leader drop g1000-1600, `vplan` lvl 2 throughout.
+- Kit wait (151125): the muster met its bars at g1635 and waited ~540 s for Defense Breaches (`kitwait`), again
+  g2760-2860; the designated preparer (Harkonnen, first in state order, `designate.py`) had Landsraad 0 g858-1906 (10
+  agents elsewhere) while Fremen held Landsraad 2 g738-1168. Agent on it.
+- Foothold launch (151125): Smugglers `footcap` Za-iel g850, order g1222, taken g1395; Harkonnen `footcap` Zay-dak
+  g850-1140, never launched (no `footgo`). Agent on it (with the go's supply abort g2635 and `footx` 0 rows).
 - Leader naming (c194cfb, unrun): in 134810 / 125641 Atreides was the late hegemony top (20.1k / 20.6k, 3.2k ahead, eta
   161 vs 259 = 0.62) from g~800 but named only g2110 / g1870, when its days fell to `ETA_Q` 80 (`LEAD_HEG` 3500 read
   3.2k). Fix: `ETA_Q` no longer bounds the hegemony top at >= `LATE_HEG`; `LEAD_RATIO` names it. Check: `bkill act
@@ -250,12 +259,14 @@ Base kill and armies:
 - Mixed play: one manual human match (no tick row carries the human's faction); `vsvanilla` 1-vs-3 series. Mod
   compatibility: `modded` scenario live; user decisions: ship a whole `data.cdb` or move the 16 value edits into the boot
   patch; whether `launch` auto-uninstalls a stale pack.
-- Remaining `any` log tags (44 of 1818): tag only where a reader needs it. Built, unrun (e16f66f): `build_retreat` as 21 stage
-  emitters `_rt_*` (`_take` / `_give`; offline fb-call trace identical); check the same `retreat` / `sbal` / `bkbal` /
-  `bkdr` / `wzb` rows in the next raze match. Built, unrun (0ca64b9): `micro._micro_site`, one wrapper per `unitMicroManagement` doAction site (hold, then
-  resend / flee, one vanilla call; 5 wrappers -> 3); check `fskip` `askip` `astick` `ohold` `rot act=hold` rates and no
-  new micro `trap` rows. `common.py` / `world.py` split under the 1300-line limit (954bef8: `armyclaims`,
-  `crumbs`, `defend`), unbuilt until the next check.
+- Remaining `any` log tags (44 of 1818): tag only where a reader needs it.
+- Refactors on main 14ada8f (bcheck 0, suite OK, unrun live): `build_retreat` as 21 stage emitters `_rt_*` (e16f66f;
+  check the same `retreat` / `sbal` / `bkbal` / `bkdr` / `wzb` rows), `micro._micro_site` one wrapper per
+  `unitMicroManagement` doAction site (0ca64b9; same `fskip` `askip` `astick` `ohold` `rot act=hold` rates, no micro
+  `trap` rows), `common.py` / `world.py` split (954bef8). One raze match judges them.
+- bcheck `argtype` (ed3e3dc, first run pending): flags a call argument whose pointer type the callee parameter does
+  not accept (dynobj / obj / Dyn into a Virtual without `ToVirtual`, parent into a subclass parameter, bare bytes / Ref
+  into Dyn); it catches the tradegoods `compareGoals` fault. Not judged: Dyn into a class parameter, Dyn closures.
 
 ## Coverage still needed
 
