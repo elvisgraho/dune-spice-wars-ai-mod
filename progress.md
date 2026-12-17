@@ -122,10 +122,11 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
   Killplan `090152`: no go. The coalition targeted Fremen's Tabr; `Pm` 0-750k vs Da 0.3-1.17M from geometry, not a bug
   (nearest land: Smugglers 828, needs max supply >= 510 vs 260-300; Harkonnen 375, Atreides 246 arrive at 0.5 only near
   full supply); phase 1 once at g4075, then Fremen passed 30000 hegemony (~g4300, victories blocked in testbed) and
-  `rej kill` was correct. Open: Smugglers UHQ zones beside Tabr (139-151, no drain, resupply) are neither staging nor
-  own land; `free(a, orders)` reads only the reporter's own orders, so allies' busy armies count as free (Pm/M differ
-  per reporter); a `bcamp pmx` row (excluded power by busy / arrival gate / life / no staging); fall back to the
-  leader's villages when its base is out of reach for most of P.
+  `rej kill` was correct. Unseen (cfaf60f): P/Pm/M judge each army by its owner's controller orders (they read the
+  reporter's own, so an ally's busy armies looked free: Smugglers Pm 302605 vs 609182 for the others at g3100); `bcamp`
+  act `pmx` (60 s per faction) gives power left out of Pm as `busy` / `gate` / `life` / `nostg`. Live (killplan): `pm`
+  equal across reporters at one time; `busy + gate + life + nostg` = `p - pm`. Open: Smugglers UHQ zones beside Tabr
+  (139-151) as staging (agent running); fall back to the leader's villages when its base is out of reach for most of P.
 - [ ] Commit gate: `shared._ready_gate` (on the ring point, not busy/dying/refill/held/claimed); at 300 s only a ring >=
   0.5 x the Da bar commits, else `kabort` and regroup (`bcsgu`). Live: `bcamp act skip` why per army, `gather` ring vs
   `sup`/`arr`, `kstrike` why, `kabort`; `wave` hp%/since, `direct` age/ns/nw. Check the 45-unit ready radius is not too
