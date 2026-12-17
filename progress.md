@@ -217,8 +217,11 @@ Base kill and armies:
 - spos / micro ownership: no micro Move / battery ArmyFight within SPOS_OWN_T 20 g of a spos step; `capconflict` fell
   47 / 5 / 17 / 3 / 0 (114800 ... 134810). Open: fights on armies > 60 away (533), the Flee site; the `050843` muster
   re-send = first wave back from vanilla Resupply trips (DR_HOLD_SUP 0.15; source unproven; `selfsup` / `stay`).
-- Worm rides: `InvalidThumperSlots` 3 in the last three logs (57 of 139 before). Open: slot packing for many armies;
-  Fremen `InsufficientSupply` deaths (`wfail` 4 / 1 / 3). `check-worm` (`wormtest`): three warned episodes per order
+- Worm rides: `InvalidThumperSlots` 4 in the four 2026-12-17 logs (n 10-13, 283-373 out): `findPositions` at the
+  engine's thumper point (the flood cell nearest the armies), which `_ride_reach` does not model; agent on the slot
+  query. Fremen `InsufficientSupply` `wfail`: 1 of 4 follows a slot refusal; 3 are raid launches past the supply filter
+  (Zay-dak Pillage x2, one with an `sdrop lock why trip` at the failure; Aegnih Liberate ld 571, estimate 260 vs cap
+  262): open, for an agent after the sdrop work. Raze of a main base walks on `Structure.get_isMainBase` (878ce78). `check-worm` (`wormtest`): three warned episodes per order
   kind, every `weaten` has `moves`; a walk-back with no `wfree` / `dact` means hook the engine's chase path (`222507`).
 - `check-opzone` (every cast `ok` 1 with an `opz` row; natural `opz` seen: left 89, 60 rows); unverified: Ability id =
   sheet row index, null caster accepted. Toxic Vapors: one natural cast (Harkonnen, L 64759), VAP_* guesses, read
@@ -240,7 +243,7 @@ Base kill and armies:
 - Kit ops: held Defense Sabotage past 430 s (`ophold`), zone target, a 90 s drop vs a spread column, `BC_DROP_IN` 60,
   the `bkdrop` row. Campaign binding: annex / casting / doctrine / dmz / peace
   read their own base or `camp_base`; left with their agents: `sdrop.py` 191 / 347 (PHASE / SEEN keyed on the leader's
-  main base), retreat 908 / ride 165 (`get_mainBase(owner) == s`, not `isMainBase`). Research requests: next owner is an opportunity
+  main base), retreat 908 (`get_mainBase(owner) == s`, not `isMainBase`). Research requests: next owner is an opportunity
   request (campaign owner seen). Read the 33 `removeUnit` leaves in `102437` (`arm`,
   `uleave`).
 
