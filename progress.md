@@ -120,6 +120,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   request and the Annex focus were off for coalition members (`route_objective`: lead / accelerate only, e841bd8, no
   evidence). Built (d90e006, unrun): any response but `none` with the faction's own route `heg`. Check: a member's `rsteer`
   `req` bit 2, `afocus` rows, `vheg h` +800 per capture; `bcamp state Larm` and `kstrike` timing unchanged.
+  Passive Hegemony: Harkonnen's `vheg` `p` stayed 0: its Crafts Workshop source is Symbols of Authority (behind Instill
+  Fear, Monitoring Networks), started g4559, never done; every faction's Crafts pick sat refused at a full special village
+  1000-1800 s (`bstall` r 157, first `bstart` ~3000 s after the unlock). Built (ac46f57, unrun): research owner `passive`
+  (`Key('unlock','CraftsWorkshop')` from the data, RR_P_PASSIVE 40, under the route predicate) and CRAFTS_BONUS 40 in
+  econ-score (`esteer` why `passive`, a guess). Check: `rsteer` `req` bit 4, `rdev` done Symbols of Authority early,
+  `bstart` CraftsWorkshop soon after, `vheg` `p` > 0, no repeated r 157.
 - Leader overtaken (173548): the `LEAD_KEEP` band kept Atreides as leader after Fremen passed it (28818 vs 28598 at
   g4680, real finishes tied 17 / 17 -> 9 / 9) until g5120; members traded with Fremen (`dsend` g4440 / 4880 / 4960) and
   struck Atreides; Fremen won g5250. Trades already follow the plan target (`ST_LEADER`). Built (c0aa06b, unrun): `bkill`
