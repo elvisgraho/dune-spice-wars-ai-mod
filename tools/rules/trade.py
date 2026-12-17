@@ -42,7 +42,8 @@ The goods pass (needs other than the tax, the Spice sale, agreements), the advis
 Rows (docs/LOG-CONTRACT.md): `tneed` `tcand` `tdec` `tsend` `tsettle` `tpay` `tin` `tlink`. Fails safe: each section in a trap."""
 from rules.common import *  # noqa: F401,F403
 from rules.game_data import game_rows
-from rules.vgate import vanilla_gate
+from rules.vgate import vanilla_gate, gate_site
+from rules.army import _one_site
 from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
 from rules.council import inf_reserve
 from rules.pactkeep import war_intent
@@ -958,3 +959,54 @@ def build_trade(cx, helpers, stance, new_ids):
         _no_start(cx, 'logic.ai.Trading.' + name, new_ids)
     new_ids.update({gap, give, execf, tick, goods, treq})
     return [tick, goods, treq]
+
+
+def build_spice_hold(cx, helpers, new_ids):
+    """spice-hold: vanilla `ResourceManager.checkSpiceExchange` (called from `checkResources`) sets the contract's trade ratio,
+    the share of the raw Spice production KEPT as Spice (`Contracts.getOutcoming` = (1 - effectiveTradeRatio) x raw production is
+    sold at the Spice report's rate for Solari). Its floor is the share the tax needs, `missing / (production x time left)`,
+    and when production cannot cover the gap in time it sets the ratio to 0: everything is sold and the tax is given up
+    (choamcouncil 20261217-233212: Harkonnen's net Spice rate was ~0 from g2040, the stock stayed 309-353 against a bill of
+    ~725-800, tax missed at g2251). After vanilla's call the ratio is raised to what the gap needs (x (1 + SPX_MARGIN)),
+    all of the production when it cannot be covered: the unsold Spice also feeds the trade need (`aimod_tgap`). Nothing is
+    lowered: when vanilla already keeps more, or the stock covers the tax, its ratio stands. Row `spxhold` (f, tr vanilla's
+    ratio, want, need, rem, pd raw Spice per day) when it raises, once per SPX_LOG_T s."""
+    site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkSpiceExchange')
+    fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    fb.op('Call1', dst=void, fun=site.df['fun'].value, arg0=0)
+    guard = fb.try_()
+    zero = b.const('f64', 0)
+    fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
+    fb.op('JNull', reg=fac, offset='end')
+    cm = b.call('ent.Faction.get_contractManager', fac)
+    fb.op('JNull', reg=cm, offset='end')
+    need, rem, pd, want, tr = (_f(fb, cx) for _ in range(5))
+    fb.op('Sub', dst=need, a=b.call('ent.Faction.getCurrentContractCost', fac), b=b.call('ent.Faction.getResource', fac, b.const('i32', 0)))
+    fb.op('JSLte', a=need, b=zero, offset='end')  # the stock covers the tax: vanilla's ratio stands
+    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(_state(fb, b, cx), 'time'))
+    fb.op('JSLte', a=rem, b=zero, offset='end')
+    fb.op('SDiv', dst=pd, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', 0)), b=b.const('f64', DAY))
+    fb.op('Mov', dst=want, src=b.const('f64', 1))
+    fb.op('JSLte', a=pd, b=zero, offset='wset')  # no production: keep what comes
+    fb.op('Mul', dst=want, a=need, b=_ratio(fb, b, 1 + SPX_MARGIN))
+    fb.op('SDiv', dst=want, a=want, b=pd)
+    fb.op('SDiv', dst=want, a=want, b=rem)
+    fb.op('JSLte', a=want, b=b.const('f64', 1), offset='wset')
+    fb.op('Mov', dst=want, src=b.const('f64', 1))
+    fb.label('wset')
+    fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
+    fb.op('JSGte', a=tr, b=want, offset='end')
+    b.call('logic.faction.Contracts.setTradeRatio', cm, want)
+    _throttle(fb, b, cx, 'spxhold', fac, SPX_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'spxhold', [('f', fb.get(fac, 'kind')), ('tr%', tr), ('want%', want), ('need', need),
+                                            ('rem', rem), ('pd', pd)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.label('r')
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+    new_ids.add(w)
+    return {'spice-hold': 1}
