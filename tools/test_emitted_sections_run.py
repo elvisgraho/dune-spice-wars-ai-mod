@@ -544,7 +544,7 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_go_approach_runs(self):
         for label, loop, actor in (('gc_ok', 'gcl', 'gca'), ('gz_el', 'gz', 'z')):
-            p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
+            p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, gdep=0.0, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
             self.reaches(p, label, {loop})
 
     def test_go_arrival_plateau_runs(self):
@@ -598,7 +598,8 @@ class EmittedSectionsRun(unittest.TestCase):
 
         def go(own=None, longest=100.0, due=None, left=None):
             self.p.maps = {i: {} for i in self.p.map_ids.values()}
-            p = self.p.setup('_emit_go', t=50.0, gt=10.0, fac=fac, be=base, rsum=0.0, kdm=longest, zero=0.0)
+            p = self.p.setup('_emit_go', t=50.0, gt=10.0, fac=fac, be=base, rsum=0.0, kdm=longest, zero=0.0,
+                             bcet=self.p.maps[self.p.map_ids['bcget']])
             if own is not None:
                 p.maps[p.map_ids['bcget']][fac] = own
             if due is not None:
@@ -626,7 +627,8 @@ class EmittedSectionsRun(unittest.TestCase):
 
         def post(nrch, far, left=None, own=None):
             self.p.maps = {i: {} for i in self.p.map_ids.values()}
-            p = self.p.setup('_emit_go', t=50.0, gt=10.0, fac=fac, be=base, nrch=nrch, gmd=far, zero=0.0)
+            p = self.p.setup('_emit_go', t=50.0, gt=10.0, fac=fac, be=base, nrch=nrch, gmd=far, zero=0.0,
+                             bcet=self.p.maps[self.p.map_ids['bcget']])
             if left is not None:
                 p.maps[p.map_ids['bcapt']][fac] = left
             if own is not None:
