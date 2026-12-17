@@ -1070,13 +1070,15 @@ class EmittedSectionsRun(unittest.TestCase):
         p, frame, us, them, state, calls, _ = self._pair_world('build_pair_stance')
         p.handlers[frame['defend']] = lambda f: None
         ids = p.map_ids
-        lead, mate = them, Obj(kind='Fremen')
-        p.maps[ids['bkv']].update({us: 1, mate: 1})
+        lead, mate, loner = them, Obj(kind='Fremen'), Obj(kind='Corrino')
+        p.maps[ids['bkv']].update({us: 1, mate: 1, loner: 1})  # a rival's own plan level is private: it makes nobody a partner
         p.maps[ids[V_TGT]][us] = lead  # the leader our own response names (map vtgt), not a State-wide reading
+        p.wars = {frozenset({mate, lead})}  # public: the member is at war with that leader, `loner` is not
         village = Obj(owner=mate)
         us['aiController']['aiOrders']['orders'] = [Obj({'type': 1, 'targetType': T_STRUCT, 'phase': ACTION, 'target': village})]
-        for other, want in ((lead, 1), (mate, 2)):
+        for other, want in ((lead, 1), (mate, 2), (loner, 0)):
             p.setup('build_pair_stance')
+            p.wars = {frozenset({mate, lead})}
             p.regs.update({0: us, 1: other})
             self.reaches(p, 0, {'end'})
             self.assertEqual(p.regs[p.frame['res']], want)
@@ -1800,7 +1802,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(len([r for r in logs if r.get('e') == 'cnobj']), 1)
 
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
-                        committed=False, third_obj=None, war=None, level=None):
+                        committed=False, third_obj=None, war=None, level=None, third_war=False):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
         index of `choices`): (the setVotes calls, the logged rows). `side` (faction kind -> [(choice, votes)]) makes the
         open ballot readable: the other factions' votes, `minors` the minor houses', `left` what the leader may still cast
@@ -1833,8 +1835,11 @@ class EmittedSectionsRun(unittest.TestCase):
                    'haxe.ds.BalancedTree.get': lambda m, k: Arr([Obj(voteOption=c, voteCount=n) for c, n in minors or []]),
                    'logic.state.LandsraadManager.getFactionPlacedInfluence': lambda lm, f, c: 40,
                    'logic.ai.Politics.setVotes': set_votes,
+                   '$String.__add__': lambda a, b: a + b,
                    'ent.Faction.getResource': lambda f, i: 100.0}
         p.setup('build_council_vote')
+        if third_war:  # the third faction is publicly at war with the leader (a possible partner, its choice unknown)
+            p.wars = {frozenset({self._ballot_third, rival})}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
         p.maps[p.map_ids['cnobj']][us] = obj
@@ -1875,6 +1880,18 @@ class EmittedSectionsRun(unittest.TestCase):
             _, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=left,
                                               level=1)
             self.assertEqual([(r['act'], r['r'], r['obj']) for r in rows], [('vote', 'DiplomaticCongresses', 'diplomatic_congresses')])
+            self.assertNotIn(rows[0]['ch'], ('Harkonnen', 'Atreides'))  # the ballot's own choice: neither the leader nor ourselves
+            self.assertIn('sk', rows[0])
+
+    def test_council_vote_diplomatic_congresses_counts_only_votes_that_are_on_its_choice(self):
+        # a faction at war with the leader that has not voted may cast 200 votes anywhere: they are logged (`pl`) and never
+        # counted, so a margin only they could cover is not bought (the Influence is kept: fallback `keep`)
+        two = lambda f: [(0, self._ballot_rival), (0, self._ballot_third), (0, f)]
+        self.p.logs = []
+        sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1,
+                                             third_war=True)
+        self.assertEqual([(r['want'], r['pl'], r['fl']) for r in rows], [(0, 200, 'keep')])
+        self.assertTrue(all(n == 0 for _, _, n in sets))
 
     def test_council_ballots_are_well_formed_for_every_objective(self):
         no, yes = (1, False), (1, True)

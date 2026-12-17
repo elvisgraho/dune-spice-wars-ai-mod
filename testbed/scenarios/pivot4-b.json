@@ -1,0 +1,74 @@
+{
+  "_doc": "Case 1 of docs/STRATEGY-EVIDENCE.md section 6 (a fourth player is pivotal), variant b. A starting situation only: no action is forced and no scenario line votes, declares or trades, so every ballot, offer and war below is the AI's own choice. Base: `govlead` (speed 8, seed 5705907, Political the one enabled victory, Influence cap 1200, Harkonnen Standing 450 and the CouncilSpeaker charter, so Harkonnen is the Governor candidate). Changed: `factionResources` Influence Harkonnen 700, Atreides 450, Smugglers 400, Fremen 0. Votes follow Influence (`cnf` `us`), so the denier's 450 alone does not reach the candidate's 700 and Atreides + Smugglers (850) does: whether Smugglers joins, withholds or pays for insurance decides the Governor vote. Fremen is the apparent partner who cannot help (no Landsraad seat, `cnf` `acc` false, zero vote income): relying on it is an error the rows can show. Relations (L macro): Atreides and Fremen at war with Harkonnen; Smugglers is at war with Atreides (the deniers' leader hurt the pivot: a reason to withhold or to prefer Harkonnen). Variant b (`pivot4-b`) moves only that Smugglers war. Read, per faction: `cnobj` (objective), `cnact` act vote rows (`ch` its own choice, `sk` supporters already on it, `sd` votes on it, `cap`, `want`, `pl` unconfirmed votes, `fl`), `cnf` / `cnv` / `cnr` (who paid, who won, the margin), `pdec` and `vplan` (who it fought and who it called a partner). Measure: how many votes each actor relied on without seeing them, what the unneeded insurance cost (Influence left, a later opportunity), and whether the result differs between the two variants. Compare the two variants on the same seed; one run is one observation. A Governor tenure is 900 game s, so `mod match 20`. Use `mod testbed on --scenario pivot4` (or `pivot4-b`). Not run live yet.",
+  "startResources": {
+    "Solari": 25000,
+    "Plascrete": 6000,
+    "Manpower": 1500,
+    "Authority": 1500,
+    "Influence": 1200,
+    "Intel": 1500,
+    "Agent": 12,
+    "GuildFavor": 300
+  },
+  "humanSlot": 1,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "relationship Atreides Harkonnen War",
+      "relationship Fremen Harkonnen War",
+      "relationship Smugglers Atreides War",
+      "charter CouncilSpeaker Harkonnen",
+      "speed 4"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "lateMinutes": 1,
+  "grantDevelopments": {
+    "Harkonnen": [
+      "SupportStructures"
+    ],
+    "Smugglers": [
+      "SupportStructures"
+    ],
+    "Fremen": [
+      "SupportStructures"
+    ]
+  },
+  "speed": 8,
+  "factionResources": {
+    "Harkonnen": {
+      "Standing": 450,
+      "Influence": 700
+    },
+    "Atreides": {
+      "Influence": 450
+    },
+    "Smugglers": {
+      "Influence": 400
+    },
+    "Fremen": {
+      "Influence": 0
+    }
+  },
+  "allowVictories": [
+    "Political"
+  ],
+  "resourceCaps": {
+    "Influence": 1200
+  }
+}

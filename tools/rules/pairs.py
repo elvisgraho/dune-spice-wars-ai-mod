@@ -20,8 +20,8 @@ live proposals are the forgone ones (`lost`). Vanilla's own war on a new order's
 faction's proposals, plans and wake records are never read (every map is `faction -> pair map`).
 
 Stance (`aimod_pstance(fac, e)`, the one directed reading, shared with the peace gate in rules/peace.py): 0 none, 1
-`e` is the leader our own victory response targets (level >= 1), 2 `e` is a coalition member (its own level >= 1 while
-ours names a leader), and, as a side record `psh` (e -> structure), the siege we hold on `e` (one of our Military
+`e` is the leader our own victory response targets (level >= 1), 2 `e` is a coalition member (publicly at war with the
+leader ours names; its own plan level is its private decision and is never read), and, as a side record `psh` (e -> structure), the siege we hold on `e` (one of our Military
 orders on a structure of `e` in Engage / Action, not while one of our structures is besieged: peace may save it).
 Contradictions are removed here, not by ordering: a partner is never a war target, the leader never gets a truce or
 a ForcePeace offer, a war is not declared within PD_HOLD s of our own offer to the pair. A coalition pact is not
@@ -229,11 +229,10 @@ def build_pair_stance(cx, defend):
     fb.op('Mov', dst=res, src=b.const('i32', ST_LEADER))
     fb.op('JAlways', offset='nobk')
     fb.label('notl')
-    ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(1))
-    fb.op('JNull', reg=ev, offset='nobk')  # not in the plan
-    ei = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=ei, src=ev)
-    fb.op('JSLt', a=ei, b=b.const('i32', 1), offset='nobk')
+    # a coalition member is a faction PUBLICLY at war with the leader our plan names (a shared enemy now). Its own plan
+    # level (`bkv`) is its private decision: it does not say whom it targets (it may name another leader, or us), so it is
+    # no evidence of a common target and is never read here
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, bkt), offset='nobk')
     fb.op('Mov', dst=res, src=b.const('i32', ST_PARTNER))
     fb.label('nobk')
     # a pact we offered keeps its partner while the plan it was against still names that leader: record `ppt` (e -> the
