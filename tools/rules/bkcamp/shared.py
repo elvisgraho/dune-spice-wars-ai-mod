@@ -218,6 +218,10 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     fb.label(u + 'o2')
     # a damaged base (no regen) is finished by what arrives, not by what arrives well supplied: killplan 590cda3d, hp 29, Fremen's
     # four armies at 100% supply 450-480 out went `skip refill` for 300 s (projected arrival under 0.5 max) while the ring melted
+    # only for a main base target: the muster's foothold village and the press's village (muster.py `mgt`, strat.py `chb` / `kcb`) are
+    # worn down by sieges and keep the normal floor
+    mbs_ = b.as_a(bb, 'ent.Structure', u + 'o3')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mbs_), offset=u + 'o3')
     fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', bb), b=_ratio(fb, b, BC_DMG_LIFE), offset=u + 'o3')
     fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP))
     fb.label(u + 'o3')
