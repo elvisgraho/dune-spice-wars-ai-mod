@@ -114,30 +114,23 @@ def _no_render3d(code, wormtest=None, campaign_target=None, optest=None, rolepla
 ALLOWABLE_VICTORIES = ('Hegemony', 'Political', 'Economy')  # a boosted Hegemony (late / raze L macro) ends the match at once
 
 
-def _blocked_victory_slot(code, name):
-    """(function, op index of the `name` slot, filler global) in the `allFactionsNewGame` console closure: it builds
-    `gameplay.blockedVictories = [Hegemony, Political, Economy]` from three `GetGlobal` + `SetArray` ops, one global per
-    EndReason constructor (the globals are filled in one static init from `Int k; GetArray; SafeCast; SetGlobal`, k = the
-    constructor index of `logic.state.EndReason`; only globals of that enum type count). Names are resolved through that
-    init, never by global number. The filler is the global of an EndReason constructor that is none of the three (a
-    victory name nobody blocks), so any set of the three slots can be patched in any order."""
+def enum_singletons(code, enum_name):
+    """(enum type index, {constructor name: global}): the one object the game holds for each argument-less constructor of
+    `enum_name` (the globals are filled in one static init from `Int k; GetArray; SafeCast; SetGlobal`, k = the
+    constructor index; only globals of that enum type count). The game compares such enums by reference (e.g.
+    `Game.isVictoryAvailable` over `blockedVictories`), so injected code must read this global: a `MakeEnum` of the same
+    constructor is another object and never equals it."""
     names, etype = {}, None
     for ti, t in enumerate(code.types):
         d = getattr(t, 'definition', None)
         try:
-            if d is not None and d.name.resolve(code) == 'logic.state.EndReason':
+            if d is not None and d.name.resolve(code) == enum_name:
                 names = {i: c.name.resolve(code) for i, c in enumerate(d.constructs)}
                 etype = ti
         except Exception:
             continue
     if not names:
-        raise ValueError('allow-victory: enum logic.state.EndReason not found')
-    field = next(i for i, s in enumerate(code.strings.value) if s == 'blockedVictories')
-    hits = [f for f in code.functions
-            if any(op.op == 'DynSet' and op.df['field'].value == field for op in f.ops)]
-    if len(hits) != 1:
-        raise ValueError(f'allow-victory: expected one function setting blockedVictories, found {len(hits)}')
-    f = hits[0]
+        raise ValueError(f'enum {enum_name} not found')
     by_name = {}
     for g in code.functions:
         for i, op in enumerate(g.ops):
@@ -147,6 +140,25 @@ def _blocked_victory_slot(code, name):
                 nm = names.get(getattr(k, 'value', k))
                 if nm is not None:
                     by_name.setdefault(nm, op.df['global'].value)
+    return etype, by_name
+
+
+def _blocked_victory_slot(code, name):
+    """(function, op index of the `name` slot, filler global) in the `allFactionsNewGame` console closure: it builds
+    `gameplay.blockedVictories = [Hegemony, Political, Economy]` from three `GetGlobal` + `SetArray` ops, one global per
+    EndReason constructor (`enum_singletons`). Names are resolved through the static init, never by global number. The
+    filler is the global of an EndReason constructor that is none of the three (a
+    victory name nobody blocks), so any set of the three slots can be patched in any order."""
+    try:
+        etype, by_name = enum_singletons(code, 'logic.state.EndReason')
+    except ValueError:
+        raise ValueError('allow-victory: enum logic.state.EndReason not found')
+    field = next(i for i, s in enumerate(code.strings.value) if s == 'blockedVictories')
+    hits = [f for f in code.functions
+            if any(op.op == 'DynSet' and op.df['field'].value == field for op in f.ops)]
+    if len(hits) != 1:
+        raise ValueError(f'allow-victory: expected one function setting blockedVictories, found {len(hits)}')
+    f = hits[0]
     three = ('Hegemony', 'Political', 'Economy')
     if any(n not in by_name for n in three):
         raise ValueError(f'allow-victory: EndReason globals found for {sorted(by_name)}')

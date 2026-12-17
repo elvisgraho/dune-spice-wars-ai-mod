@@ -61,12 +61,14 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   and total per game hour, retention / missed / losses / capture tempo / decision overlap. 222507 vs 225407: overlap
   73%; Atreides focus 64 re-sets/h with 104 `drop late` (the stale `best`, fixed in batch 5); `disc` refusals x3.5.
   Open: no `afocus done` row and no campaign rows in those logs, so their retention is a proxy.
-- [ ] Step 2 exit check (batch 12, unchecked): `allowVictories` takes any subset including Hegemony (boot.py
-  `_blocked_victory_slot`: each allowed slot reads a non-victory EndReason global; was Political / Economy only, and
-  two names raised). `bkill._routes_enabled` already honours a partial set (mask `bken`: heg 1, choam 2, gov 4; all
-  blocked reads 7 on purpose for the boosted scenarios). Scenario `closerace`: Atreides vs Harkonnen only, Hegemony
-  only, 27900 vs 27300 at the L boost, first tax g1530. Live (TESTBED "Close race, no leader"): `vplan en 1`, no
-  `chbuy` / `cnobj` / `cnact`, no leader, no deny / disrupt, `td` 0 at g1530; a two-faction start is itself untried.
+- [ ] Step 2 exit check (rerun needed): the first `closerace` run (`20261217-025138`) ended in a Harkonnen Hegemony win
+  16 game s after the L press: `resAll` / `res` ADD to the natural score (3200 + 27300 + 600 > 30000); now `resAll`
+  24000. Found with it: `bkill._routes_enabled` built `EndReason` with `MakeEnum`, which `Game.isVictoryAvailable`
+  never matches (it compares the game's singleton objects by reference), so every route read enabled in every match
+  (`en` 7) including partly enabled real games; it now reads the game's own globals (`boot.enum_singletons`, batch
+  15b). Live (TESTBED "Close race, no leader"): `vplan en 1` from g 10, `vheg h` ~26400-27800 after the press, no
+  `chbuy` / `cnobj` / `cnact`, no leader unless the 0.7 ratio holds, `td` 0 at g 1530 if Spice is payable. Open:
+  match.ps1's 15 s poll lets the L press drift ~120 g at speed 8; a `resAll Spice` grant if `tx` stays 0.
 - [ ] Step 3 exit check (batch 13, unchecked): `mod log --score` adds `diplomacy cases:` (counts per case: was each
   exercised) beside `plan consistency:` (verdicts, all 0). Nine archives (202515-015705): both-sides truce 30
   clusters (22 neither could pay, 8 one sent, 0 both sent); sender-side unaffordable pact 90 (37 signed by the other

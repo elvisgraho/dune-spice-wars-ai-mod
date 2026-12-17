@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import bcheck
 import boot
 import logschema
+from crashlink.core import Enum as HlEnum
 from inject import FB
 from rules import common
 
@@ -163,6 +164,15 @@ class Probe:
             self.regs[self.frame[name]] = value
         self.calls = []
         return self
+
+    def enum_global_index(self, etype, glob):
+        """Constructor index of the argument-less constructor whose game object is global `glob` (boot.enum_singletons)."""
+        cache = self.__dict__.setdefault('_enum_globals', {})
+        if etype not in cache:
+            name = self.code.types[etype].definition.name.resolve(self.code)
+            names = [c.name.resolve(self.code) for c in self.code.types[etype].definition.constructs]
+            cache[etype] = {g: names.index(n) for n, g in boot.enum_singletons(self.code, name)[1].items()}
+        return cache[etype][glob]
 
     def field_name(self, reg, index):
         t = self.code.types[self.fb.regs[reg]]
@@ -324,6 +334,9 @@ class Probe:
             elif name == 'GetGlobal':
                 if d['global'] in self.maps:
                     r[d['dst']] = self.maps[d['global']]
+                elif isinstance(self.code.types[self.fb.regs[d['dst']]].definition, HlEnum):
+                    # the game's object of an argument-less constructor (boot.enum_singletons): (index,), as MakeEnum builds it
+                    r[d['dst']] = (self.enum_global_index(self.fb.regs[d['dst']], d['global']),)
                 else:  # a class object (B.is_a): its name without the `$`, `ent.Army`
                     r[d['dst']] = ClassRef(self.code.types[self.fb.regs[d['dst']]].definition.name.resolve(self.code)
                                            .replace('$', ''))

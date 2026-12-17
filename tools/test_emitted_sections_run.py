@@ -552,6 +552,17 @@ class EmittedSectionsRun(unittest.TestCase):
         p, us, lead, state, ids = self._enabled_routes_run(set())
         self.assertEqual(p.maps[ids['bken']][state], 7)
 
+    def test_route_read_passes_the_games_own_enum_objects(self):
+        # `blockedVictories` is compared by reference: a MakeEnum is another object that is never blocked (live 2026-12-17
+        # closerace: `en` 7 with only Hegemony allowed). The read must take the three constructors' globals (boot.enum_singletons).
+        import boot
+        p, us, lead, state, ids = self._victory_world('build_bkill_tick')
+        glob = boot.enum_singletons(p.code, 'logic.state.EndReason')[1]
+        self.assertEqual(len({glob[n] for n in ('Hegemony', 'Political', 'Economy')}), 3)
+        used = {op.df['global'].value if hasattr(op.df['global'], 'value') else op.df['global']
+                for op in p.fb.ops if op.op == 'GetGlobal'}
+        self.assertTrue({glob[n] for n in ('Hegemony', 'Political', 'Economy')} <= used)
+
     def _governor_candidate_world(self, days):
         """The observation with nobody late by hegemony (10000), CHOAM (no market) or an imminent finish, and our Governor
         estimate (cnfin) at `days`: (the candidate the pass names or None)."""

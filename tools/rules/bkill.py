@@ -68,10 +68,15 @@ def _routes_enabled(fb, b, cx):
     ok = _uid('rtok')
     fb.op('JNull', reg=gi, offset=ok)
     et = cx.code.types[cx.fn('Game.isVictoryAvailable').type.value].definition.args[1].value
-    names = [c_.name.resolve(cx.code) for c_ in cx.code.types[et].definition.constructs]
+    # the game's own constructor objects (`blockedVictories` is compared by reference): a MakeEnum is another object, never
+    # blocked, so every route read as enabled (live 2026-12-17 closerace: `en` 7 with only Hegemony allowed)
+    glob = getattr(cx, 'endreason_globals', None)
+    if glob is None:
+        from boot import enum_singletons
+        glob = cx.endreason_globals = enum_singletons(cx.code, 'logic.state.EndReason')[1]
     er = fb.reg(et)
     for r_, nm in ((eh, 'Hegemony'), (ec, 'Economy'), (eg, 'Political')):
-        fb.op('MakeEnum', dst=er, construct=names.index(nm), args=[])
+        fb.op('GetGlobal', dst=er, **{'global': glob[nm]})
         fb.op('Mov', dst=r_, src=b.call('Game.isVictoryAvailable', gi, er))
     for r_ in (eh, ec, eg):
         fb.op('JTrue', cond=r_, offset=ok)

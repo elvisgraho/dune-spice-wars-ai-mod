@@ -516,6 +516,10 @@ Function ids are hlboot.dat's; resolve by name. Signatures read from the functio
   `gameplay.blockedVictories` the route is enabled unless listed; else with `gameplay.victories` only if listed; else true. The
   `EndReason` constructs read are `Hegemony`, `Political` (Governor) and `Economy` (CHOAM). `Diplomacy.getFactionVictoryAdvancement`
   8469 returns 0 for a route that is not available. The testbed blocks all three, so `rules/bkill.py` reads none enabled as all on.
+  The list is compared by REFERENCE: an argument-less enum constructor is one global object (filled in the static init, found by
+  `boot.enum_singletons`), and a `MakeEnum` of the same constructor is another object that never equals it, so the argument of
+  an injected `isVictoryAvailable` call must be a `GetGlobal` of that global (a `MakeEnum` read every route as enabled: `en` 7
+  with only Hegemony allowed, closerace 2026-12-17).
 - **Diplomacy:** `DiplomacyManager.declareWar` 14781 (Influence 50 x attributes; 10-day grace after a status change),
   accept gate `AIController.tradeRequestReceived` 8283, `Diplomacy.getTargetStatus` 8464.
 
