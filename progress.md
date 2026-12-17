@@ -169,8 +169,17 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   201 of 235 Smugglers / Harkonnen ends before g1400, no `bkden`; later, `Invalid` instead of `MissingResources` is the
   denial reading's intent). Built (4c539c8, unrun): row `annempty` (`n`, `has`, drop counts `bp` / `dn` / `ut` / `sx` /
   `lr` / `re` / `st` per empty pass). Check: `dn` > 0 intended; `n` > 0 with all 0 = vanilla scored <= 0; `ut` / `re` /
-  `st` > 0 ours to review. Open: Harkonnen had no stone within
-  `w` after g1880; a Supply Drop kept for presses (every drop went to `basekill`).
+  `st` > 0 ours to review. Harkonnen after g1880: `w` 206-333 against the
+  nearest listed stone 232-790 from Atreides' villages (Sand-fir ~447), so `bklv` n 0; Atreides' villages never bordered
+  Harkonnen (`ready` refusals at sd 333-617), and Sand-fir's 333-364 Authority stood over `au` 161-361 plus the `bkden` need.
+  Built (140d222, unrun): next ring `LV_RING` 2 x `w`, a step toward the village (`dm` < `r`), x `LV_W2` 1.5, kept by the
+  denial drop under the same surplus rule. Check: `bklv` n > 0 with `dm` in (`w`, 2`w`], an Annex on it only with surplus,
+  `r` falling. Open (live): vanilla never listed Tuo-Al'mah (neutral g2352-4360, 150 from Tab-lab) as a candidate.
+  Supply Drops vs presses: evaluated, not built (173548: 11 of 15 casts `basekill` with 3-10 armies at the base, 4 `lock`
+  casts on trips; the press `lock` rows ended `gone` with no need; Fremen's phase-1 reserved drop idled ~2000 s while its
+  leader-village Annex / Pillage and Harkonnen's Pillage ended Success at supply 8-31; supply 0 hit only at the base with
+  Intel 5-87). Reopen if a leader-village / foothold order cancels at supply ~0 while a drop idles in phase 1 with Intel
+  >= 200: then buy a spare in phase 1 and lift the reserve only at `nd` >= 2.
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
   keep `weak` (59 in Action, 42 with no owner army within 130), `drain` ~81, fight retreat 53, worm flee 21, `raid` `weak`
@@ -273,7 +282,7 @@ Base kill and armies:
   releases in 151125 were `life`, healed 23-37 -> 70-100; the one `cap` army was dying in place). Built (4f98ca9,
   unrun): M skips an emergency-held or Flee-owned wave army; check `pmx` M drops on `rot out` / worm flee.
 - Leader-village captures vs the base: `raid start` there in phases 1-3 only by gate-refused armies, `strat drop why
-  camp` only at a phase change (0 in 134810). Open: Supply Drops for Harkonnen / Smugglers raids; CHOAM: humans below 10% invisible as
+  camp` only at a phase change (0 in 134810). Supply Drops for raids: not needed (no raid refused or lost for supply in 173548). CHOAM: humans below 10% invisible as
   buyers, CH_RIVAL_MIN / CH_BLOCK_PX untuned, no `m block` seen.
 - Audit batch: no `strat drop why slow` while a press has a live Military order; no alternating `dact` Move per army
   (`fskip`); `bstall` main-base kinds; `sdem` then a Refinery `bpick` (1 `sdem` in 114800); `dhope` M/H <= 0.84 within
