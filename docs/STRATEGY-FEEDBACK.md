@@ -29,19 +29,7 @@ Audit trail in local `work/logs/`, using original one-based lines. Game time `g`
 
 ### 1. Establish which matches can answer which questions
 
-Extend [the archive writer](../tools/logarchive.py) and [benchmark runner](../tools/bench.py). Capture the resolved scenario **at launch** and bind it to the resulting archive. Include build and boot hashes, revision and dirty state, data pack, seed, starting positions, faction order, difficulty and slot, controls per faction, fog, victory settings, bonuses, actual macro times, roleplay constraints, steering history, stop reason and time cap. Record unknowns for old files. Never stamp an old log with today's scenario.
-
-Use the full prepared stream from [cmd_log](../tools/mod.py) before display filters. Split by session before indexing. Keep only [usable rows](../tools/logdata.py) for conclusions, preserve coverage and drops, and reference each event by archive SHA-256, session, line and game time. Deduplicate identical archives. Exclude AI-off periods. Separate bad builds, traps, gaps, ambiguous controls and partial sessions from clean strategy comparisons. Report their counts per revision so a crashing build cannot improve its record by dropping games.
-
-Read [winend](../tools/rules/winend.py) directly. [winrow](../tools/winrow.py) prints the same stop message for both flags. [benchmetrics](../tools/benchmetrics.py) currently infers a survivor from snapshots and ranks territory. Preserve those as diagnostics.
-
-Store engine-enabled routes separately from planner-considered routes. [bkill._routes_enabled](../tools/rules/bkill.py) treats all three blocked as all three considered. Thus `vplan.en=7` can also occur in a blocked exercise. Check scenario, boot patches, actual availability and `win.blk` independently. If a blocked condition stops a single-route exercise before the intended route resolves, that exercise is censored too.
-
-- A verified `win.blk=0` with a known winner in a completed four-way free-for-all gives 1 to that player and 0 to each rival. Record route and time. Check that the run settings qualify for the comparison.
-- `blk=1` means the engine condition was reached under a blocked rule. Store a separate milestone. Cut the review at that row. The emitter records only the first crossing, so later silence proves nothing.
-- A timeout, missing hook, truncated session or unknown winner leaves the final reward null for everyone. Report completion and censoring by arm. Never award a win for leading on villages, ETA or survival at cutoff.
-
-**Done when** both examples produce the right result category, no later event affects the review, and a damaged run still exposes its engineering findings.
+Built: [matchoutcome](../tools/matchoutcome.py) classifies each session from its `win` row as win (reward 1/0), blocked milestone (no reward, review cut at the row) or censored (timeout, missing hook, truncated, unknown winner or stop), flags traps, rule failures, gaps, ambiguous controls, bad builds and partial sessions per revision (`tally`), dedupes archives by SHA-256 and keeps engine-enabled routes apart from planner routes (`vplan.en`). `testbed on` / `mod match` record a `launch` block that `mod log` binds to the archive only when boots and time match; old archives stay unknown. The stop line carries `blk0` / `blk1`. Left: starting positions, macro press times and fog in the launch record; steering history beyond the goals hash; the review must apply `ai_off_periods()`.
 
 ### 2. Reconstruct the four-player race from existing rows
 
@@ -97,7 +85,7 @@ Report partner forecasts only when recorded before the event. Separate support t
 
 ### 5. Instrument only the decisions the replay cannot explain
 
-First measure which recurring questions lack evidence. Add a sparse decision row at the owning rule on a material change or review. Prioritize ballot choice, actual research completion, contract settlement and assassination outcomes where the existing reader cannot reconstruct them. Link downstream commitments by a stable decision ID independent of `vplan.rev`. Capture existing inputs and calculations only.
+First measure which recurring questions lack evidence. Add a sparse decision row at the owning rule on a material change or review. Prioritize ballot choice (built: `cnact` `ch` / `sk` / `pl` / `fl` for rule ballots), actual research completion, contract settlement and assassination outcomes where the existing reader cannot reconstruct them. Link downstream commitments by a stable decision ID independent of `vplan.rev`. Capture existing inputs and calculations only.
 
 - Record actor, target, objective, trigger, chosen option, best considered alternative including waiting, why rejected, binding constraint, expected effect and deadline. Distinguish never evaluated from evaluated and rejected.
 - For joint plans record required support, expected contributor and arrival, evidence for that expectation, fallback and what would invalidate the plan. If the policy makes no such estimate, leave it null. That absence is a useful finding.
@@ -140,26 +128,22 @@ Store that history by hypothesis and owner across revisions. Separate observed f
 
 ### 7. Test improvements against opponents that stay comparable
 
-Create a separate benchmark template from [bench-normal](../testbed/scenarios/bench-normal.json) with `allowVictories` set to `["Hegemony","Political","Economy"]`. Verify effective boots, starting resources, controls and observed victory handling. Keep forced exercises such as `killplan` for diagnosing mechanisms. Run autonomous games first, then separate adviser, roleplay and human-opponent cohorts.
+Built: [bench-enabled](../testbed/scenarios/bench-enabled.json) (`allowVictories` all three), `bench.py --tier enabled`, the `--focal` arm (one mod seat in the human slot, three vanilla), `--game-min`, a per-run `outcome` and launch check, and a verified `win` in benchmetrics. Left: a one-seed pilot to verify effective boots, starting resources, controls and victory handling. Keep forced exercises such as `killplan` for diagnosing mechanisms. Run autonomous games first, then separate adviser, roleplay and human-opponent cohorts.
 
 **All four seats running the same revision always average 25% wins in completed games with one winner.** Use those games to study interaction, faction balance, exploitation and route diversity. They cannot measure a global gain in strength.
 
 1. Pilot identical matrices at the baseline and candidate revisions. Rotate the four factions and repeat seeds because identical maps can play differently. Use the existing mixed arm to measure how often its fixed vanilla seat wins against the three mod seats. This is a group comparison. Vanilla shares the data pack, so freeze it and shared fixes.
-2. For individual strength, add a benchmark arm with one focal mod seat and three vanilla opponents via `VANILLA_FACTIONS`. The current runner excludes the human slot from vanilla assignment. Start with the mod in that slot, rotate factions and report the Medium difficulty limitation separately. Validate controls before expanding to other seats. Do not claim a head-to-head against an old build.
-3. Predeclare the focal outcome, relevant mechanism, cost and run budget. Compare by matching seed, rotation, faction, opponent composition and settings. Report wins, losses, unresolved games, failures and paired differences. Show variation by seed and repeat. Resample whole seed groups with their matched games when enough exist. Four players or hundreds of reviews in one game are dependent. Treat a small pilot as directional. Reserve unseen seeds and lineups for confirmation.
-4. Require the predicted decision change and check downstream cost. More launches with unchanged pressure or worse survival do not establish improvement. Record “mechanism improved, strength unknown” when warranted. Test against different opponents before generalizing.
+2. For individual strength use the `--focal` arm. Report the Medium difficulty limitation separately. Validate controls before expanding to other seats. Do not claim a head-to-head against an old build.
 
 Only after enough clean finishes, try an offline model estimating each player's chance to win from information available at a review. Compare with simple faction/seat and current-race baselines on held-out matches, seeds and revisions. Check probability calibration and prediction error. Use surprising changes to find cases to read. A predicted swing cannot price an unchosen action. Validate alternatives through matched policy experiments. Keep the model outside the game.
 
 ## First change to ship
 
-1. Ship outcome classification, the four-player timeline and the enabled-victory pilot first. Start collecting comparable results immediately.
+1. Outcome classification is built. Ship the four-player timeline and run the enabled-victory pilot. Start collecting comparable results immediately.
 2. Build three offline reviews in parallel on that timeline. Follow Influence from trade through council to war, follow tax and market deadlines through spending, and follow campaign requests through research to usable military power. Include the two campaign examples above. Publish the short review from step 6.
 3. Add sparse evidence for unresolved links. Prioritize coalition ballot alignment and assassination start, detection and termination. Exercise offense and defense together. Use [the coverage cases](STRATEGY-EVIDENCE.md) to decide what needs a focused run.
 4. Compare hypotheses on held-out games. Keep a separate result for each opposing lineup. If a change only exploits one predictable set of partners, record that limitation.
 
-First experiment — test whether the planner assumes an assault is underway before anyone assembles. Compare `vplan.mode`, `kr`, `kd` and `elr` with contemporaneous `bcamp` state, projected arrival power and first real commitment. Check [bkreach](../tools/bkreach.py) and [leaderpress](../tools/leaderpress.py) for competing explanations. If the estimate repeatedly drops assembly time while forces are still short, investigate the transition in `victory.py`. If forces were already staged, or correcting the time would leave the same viable plan, deprioritize that theory. For any change, measure timely effects on the threatened route and watch for abandoned winnable assaults and lost progress on the actor's own finish.
-
-The first lead is already visible in 120610. At line 22437 Fremen reported `mode=run`, `kd=2` and `need=kit` while every Fremen campaign state sample stayed at phase 0. At line 23598 the same plan named Atreides with `elr=151` but also flagged Harkonnen on CHOAM at `sd=99`, limited by money. Check whether the shorter rival forecast was credible and whether the plan accounted for it. The exercise compresses kill times, so reproduce this discrepancy under normal settings before tuning anything.
+First experiment, done (victory.py): 120610's `kd=2` / `mode=run` came from the killplan's KILL_DAYS_DIV 200. Under normal settings a fresh intervene needs `elr` above about 672 days, so a 150-day leader gets `disrupt`. The real hole was that `run` dropped assembly days while every campaign stayed in phase 0; a held intervene now reads `mode=asm` and counts assembly until the campaign leaves attrition. The competing explanation held: bkreach gave Pm/Da mean 0.27 against the muster bar 1.65 (gate share 0.68). The `sd=99` CHOAM flag is `CH_NONE` (no finish), not a forecast. Left: feed campaign reach into the planner (needs a reach map posted by bkcamp) and measure timely effects live.
 
 Offline tests cover session isolation, stale observations, duplicate checks, forced versus voluntary effects, missing data, cutoff and attribution. Supply choices as fixture inputs. Never assert a preferred partner, attack, route, timing, win rate or scoring formula. Judge strategy in matches under [AI policy](AI-POLICY.md) and [the testbed procedure](TESTBED.md).
