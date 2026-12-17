@@ -1,0 +1,116 @@
+"""Pilot check of one archived match (docs/STRATEGY-FEEDBACK.md 7): did the run start from the boots, controls, resources and
+victory rules the launch record says? A pure reader of the archive's metadata and prepared rows; no game, no boot.
+
+    python tools/pilotcheck.py work/logs/<archive>.log
+
+Each check is `ok`, `mismatch` or `unknown` (never assumed): launch bound, boots (the launch's boot hashes against the installed
+patched hashes in the metadata, the `ai-log` patch present), controls (the factions whose `set_isAI` the log shows against the
+launch's mod seats), start resources (the first `snap` row of each faction against `start_resources`; only the resources a `snap`
+carries), victory handling (a `win` row's victory and `blk` against the launch's blocked / enabled lists). Starting positions,
+army composition and human input are not in the rows and are listed `unknown`.
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+SNAP_KEYS = {'Solari': 'sol', 'Plascrete': 'pc', 'Manpower': 'mp', 'Authority': 'au', 'Influence': 'inf'}
+# the game clamps a start stock to the resource's storage cap (docs/TESTBED.md: `startResources` above a cap never arrives); a scenario
+# `resourceCaps` raises it
+BASE_CAPS = {'Authority': 500, 'Influence': 200, 'Manpower': 300, 'Plascrete': 5000}
+FIRST_S = 30.0   # a snap row this early is the start stock
+
+
+def _c(name, status, detail):
+    return {'check': name, 'status': status, 'detail': detail}
+
+
+def check(rows, launch, installed_boots=None, source_map_matches=None):
+    """rows: one session's prepared rows. launch: the bound launch record (None when unbound). installed_boots: metadata
+    `installed_boots` ({name: {'patched': sha, 'patches': [...]}}), None when the archive carries none."""
+    out = []
+    if not launch:
+        return [_c('launch record', 'unknown', 'no bound launch record: nothing below can be compared')]
+    setup = launch.get('setup') or {}
+    out.append(_c('launch record', 'ok' if launch.get('status') == 'bound' else 'unknown', f'status {launch.get("status")}, '
+                  f'scenario {launch.get("scenario_name")}, build {((launch.get("git") or {}).get("revision") or "?")[:10]}'
+                  f'{" dirty" if (launch.get("git") or {}).get("dirty") else ""}'))
+    # boots
+    want = launch.get('boot_sha256') or {}
+    if not installed_boots:
+        out.append(_c('boots', 'unknown', 'the archive carries no installed_boots'))
+    else:
+        bad = [f'{n}: launch {str(h)[:10]} vs installed {str((installed_boots.get(n) or {}).get("patched"))[:10]}'
+               for n, h in want.items() if (installed_boots.get(n) or {}).get('patched') != h]
+        noai = [n for n, b in installed_boots.items() if 'ai-log' not in (b.get('patches') or [])]
+        miss = [n for n in installed_boots if n not in want]
+        out.append(_c('boots', 'mismatch' if bad or noai or miss else 'ok',
+                      '; '.join(bad + [f'{n} lacks the ai-log patch' for n in noai] + [f'{n} not in the launch record' for n in miss])
+                      or f'{len(want)} boots match the installed patched hashes, ai-log present'
+                      + ('' if source_map_matches else '; source map does not match the build' if source_map_matches is False else '')))
+    # controls
+    mods = {f for f, c in (setup.get('controls') or {}).items() if c == 'mod'}
+    seen = {r['f'] for r in rows if r.get('e') == 'call' and str(r.get('fn', '')).endswith('set_isAI') and r.get('f')}
+    out.append(_c('controls', 'unknown' if not setup.get('controls') else 'ok' if seen == mods else 'mismatch',
+                  f'launch mod seats {sorted(mods)}, set_isAI seen for {sorted(seen)}'))
+    # start resources
+    res = setup.get('start_resources') or {}
+    first = {}
+    for r in rows:
+        if r.get('e') == 'snap' and r.get('f') and r['f'] not in first and isinstance(r.get('g'), (int, float)) and r['g'] <= FIRST_S:
+            first[r['f']] = r
+    if not res or not first:
+        out.append(_c('start resources', 'unknown', 'no start_resources in the launch record' if not res else f'no snap row within {FIRST_S:g} s'))
+    else:
+        caps = dict(BASE_CAPS, **((launch.get('scenario') or {}).get('resourceCaps') or {}))
+        diffs = [f'{f} {k}: launch {v:g} (cap {caps.get(k, "none")}), snap {first[f].get(SNAP_KEYS[k])}' for f in first for k, v in res.items()
+                 if k in SNAP_KEYS and isinstance(v, (int, float)) and first[f].get(SNAP_KEYS[k]) != min(v, caps.get(k, v))]
+        slot = setup.get('slot_faction')
+        hint = ('; only Solari differs and the slot faction matches: consistent with the Insane startResourcesByDifficulty bonus on the AI seats '
+                '(docs/TESTBED.md, additive vs replace unverified)') if diffs and all(' Solari:' in d and not d.startswith(f'{slot} ') for d in diffs) else ''
+        skipped = sorted(k for k in res if k not in SNAP_KEYS)
+        out.append(_c('start resources', 'mismatch' if diffs else 'ok', 'unexplained by the storage cap: ' + '; '.join(diffs) + hint if diffs else f'{len(first)} factions match (after the storage cap) on {sorted(k for k in res if k in SNAP_KEYS)}; '
+                      f'not in snap: {skipped}'))
+    # victory handling
+    wins = [r for r in rows if r.get('e') == 'win']
+    blocked, enabled = setup.get('blocked_victories'), setup.get('enabled_victories')
+    if blocked is None or enabled is None:
+        out.append(_c('victory handling', 'unknown', 'the launch record has no victory rules'))
+    elif not wins:
+        out.append(_c('victory handling', 'unknown', f'no win row (blocked {blocked}, enabled {enabled}); no victory was exercised'))
+    else:
+        w = wins[0]
+        v, blk = w.get('v'), w.get('blk')
+        ok = (v in blocked) if blk == 1 else (v in enabled)
+        out.append(_c('victory handling', 'ok' if ok else 'mismatch', f'win row {w.get("f")} {v} blk {blk}; launch blocked {blocked}, enabled {enabled}'))
+    out.append(_c('starting positions, army composition, human input', 'unknown', 'not in the rows (read the first-army `seat` rows)'))
+    return out
+
+
+def format_check(checks):
+    return [f'  {c["status"].upper():8} {c["check"]}: {c["detail"]}' for c in checks]
+
+
+def main(argv):
+    if len(argv) != 1:
+        print(__doc__)
+        return 2
+    import aireport
+    import logarchive
+    import logdata
+    src = Path(argv[0])
+    raw = src.read_bytes()
+    prov = logarchive.inspect_archive(src, raw)
+    schema = logarchive.log_schema(src, prov)
+    prepared = logdata.prepare(aireport.parse_lines(raw.decode('utf-8', errors='replace').splitlines()), schema)
+    meta = prov.get('metadata') or {}
+    launch = logarchive.launch_facts(prov)
+    print(f'{src.name}: archive {prov["status"]}')
+    for sid in logdata.sessions(prepared):
+        print(f'session {sid}')
+        print('\n'.join(format_check(check([r for r in prepared if r['_session'] == sid], launch, meta.get('installed_boots'),
+                                           meta.get('source_map_matches_build')))))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv[1:]))

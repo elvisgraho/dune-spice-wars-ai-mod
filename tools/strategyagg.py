@@ -31,7 +31,11 @@ def faction_rows(rev):
         v = d.get('vs_leader') or {}
         ph = v.get('campaign_max_phase')
         kinds = Counter(e['kind'] for e in push['ledger'].get(f, ()))
+        eps = [e for e in rev.get('episodes', ()) if e.get('faction') == f and e.get('objective') != 'lead']
         out.append({
+            'windows': len(eps), 'assessed_windows': sum(e['label'] != 'unknown' for e in eps),
+            'feasible_windows': sum(e['label'] == 'supported' for e in eps), 'blocked_windows': sum(e['label'] == 'blocked' for e in eps),
+            'unknown_windows': sum(e['label'] == 'unknown' for e in eps), 'villages_taken': len(v.get('villages_taken') or ()),
             'session': (rev.get('source_sha256') or '?')[:10] + f'-s{rev.get("session")}',
             'seed': ctx.get('seed'), 'faction': f, 'is_leader': bool(d.get('leader')),
             'scenario': ctx.get('scenario') or 'unknown', 'build': (ctx.get('build') or 'unknown')[:10],
@@ -70,8 +74,17 @@ def aggregate(revs, by=('faction', 'route')):
                 kinds[k]['matches'].add(r['session'])
                 kinds[k]['entries'] += n
         windowed = [r for r in rs if r['window'] and not r['is_leader']]
+        # counterexamples: eligible matches of the group where a recurring pattern did not occur, and matches where the faction
+        # acted against the leader inside the window. They bound a pattern; they are not evidence of better play.
+        counter = {k: sorted(matches - v['matches'])[:3] for k, v in kinds.items() if matches - v['matches']}
+        acted = sorted({r['session'] for r in windowed if (r['useful_window'] or 0) > 0})[:3]
+        took = sorted({r['session'] for r in windowed if r['villages_taken']})[:3]
         out.append({'key': dict(zip(by, key)), 'eligible_matches': len(matches), 'seeds': len({r['seed'] for r in rs if r['seed'] is not None}),
                     'flagged_matches': len({r['session'] for r in rs if r['flags']}),
+                    'windows': {'distinct': sum(r['windows'] for r in rs), 'assessed': sum(r['assessed_windows'] for r in rs),
+                                'feasible': sum(r['feasible_windows'] for r in rs), 'blocked': sum(r['blocked_windows'] for r in rs),
+                                'unknown': sum(r['unknown_windows'] for r in rs)},
+                    'counterexamples': {'bad_action_absent_in': counter, 'acted_against_leader_in_window': acted, 'took_a_leader_village': took},
                     'bad_actions': {k: {'affected_matches': len(v['matches']), 'eligible_matches': len(matches), 'entries': v['entries']}
                                     for k, v in sorted(kinds.items())},
                     'push': {'windowed_matches': len({r['session'] for r in windowed}),
@@ -91,8 +104,9 @@ def format_aggregate(groups):
         bad = '; '.join(f'{n} {v["affected_matches"]}/{v["eligible_matches"]} matches ({v["entries"]} entries)' for n, v in g['bad_actions'].items()) or 'none'
         p = g['push']
         lines.append(f'{k}: {g["eligible_matches"]} matches, {g["seeds"]} seeds | bad actions: {bad} | push: windowed {p["windowed_matches"]}, '
+                     f'windows {g["windows"]["feasible"]} feasible / {g["windows"]["assessed"]} assessed / {g["windows"]["unknown"]} unknown (of {g["windows"]["distinct"]}), '
                      f'no useful action in window {p["matches_with_no_useful_action_window"]}, gain in window {p["gain_window"]}, '
-                     f'base life taken {p["base_life_taken"]}, leader h removed {p["leader_h_removed"]}')
+                     f'base life taken {p["base_life_taken"]}, leader h removed {p["leader_h_removed"]} | counterexamples: {g["counterexamples"]}')
     return lines
 
 
