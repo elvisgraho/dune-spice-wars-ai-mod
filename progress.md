@@ -9,10 +9,12 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - No behavior switches (user, 2026-12-16): a change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
-- `134810`: HEALTH OK, 0 traps, working set +175 MB per game hour. Strategic plan steps 1-3 and 5-9 are built; the
+- `134810`: HEALTH OK, 0 traps. Strategic plan steps 1-3 and 5-9 are built; the
   strategy / diplomacy / trade / adviser / assassination / denial work merged after d3955c2 has never run live.
 - `151125`: HEALTH ERROR, `tradegoods.build_trade_goods` Access violation x125 (the goods pass never ran; agent on
-  it); working set +547 MB per game hour (agent on it). Atreides won by hegemony g4987 with its base at 18% (~600 s
+  it). Memory: 134810 and 151125 both settle at ~+380-410 MB per game hour fitted from g900 (the old +175 / +547 were
+  last-minus-first rates off the load sample; `mod log` now prints a least-squares slope, aab7f8e). Whether that is the
+  game: an equal-length vanilla4quiet killplan against the current build. Atreides won by hegemony g4987 with its base at 18% (~600 s
   short); Fremen liberated Ulval, Arn-Al'nit, Sha-dud. Agents on: the base damage gap g2640-g4065, the ~1400 s from
   coalition to go, the CHOAM stake spend (`shares_no_route` 24.7k / 12.9k Solari), the Diplomatic Congresses vote.
 - Weakest part: armies. No AI has killed an enemy base; Atreides still wins by hegemony (g3002 in 132825, g3973 in
