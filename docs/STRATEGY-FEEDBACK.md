@@ -75,7 +75,7 @@ Start with three questions, each with a way to disprove the concern.
 
 ### 4. Explain diplomacy, surprise and changing incentives
 
-Maintain six pair histories and both perspectives on each. Reconstruct offers with sender, recipient and `ot` per [the log contract](LOG-CONTRACT.md). Confirmations can precede the send row. Separate voluntary deals, forced peace, council effects, expiry, explicit declarations and unattributed changes. Record who paid, who was constrained and when each could act again.
+Built: [strategypairs](../tools/strategypairs.py) (`pair_histories`, `format_pairs`): six pair histories with both perspectives, offers joined on sender, recipient and `ot` in any row order, every status change classified as forced peace, voluntary deal, council effect, explicit declaration or unattributed, with who paid, who is barred until when (PeaceGracePeriod / WarGracePeriod, inferred from `Diplomacy_DiplomaticStatusChange_GracePeriod_Days`, stamps not decompiled) and the other two players' response. The assessments below carry observed values with their age and keep belief unknown. Left: partner forecasts recorded before the event, promised versus delivered support, trade beneficiaries (needs a ledger), reversal sequences, human matches apart.
 
 **Treat support as specific to a decision.** “B will vote against A this council” and “B will protect our flank while we attack A” are different predictions. Even two players who both want A to lose may prefer different winners. For each pivotal actor keep three separate assessments.
 
@@ -94,7 +94,6 @@ Assess two decisions independently. Did the trailing player preserve a plausible
 
 Report partner forecasts only when recorded before the event. Separate support that was impossible, compelled, explicitly declined, partially delivered, redirected, or still unobservable. For repeated comparable forecasts compare expected and observed support by action and incentive. Include how often the AI could still recover after support failed, how much it spent to secure support and what it lost by distrusting a reliable partner. Never use a single permanent loyalty rating.
 
-**Done when** the forced peace above is attributed to Atreides, voluntary and involuntary cases are distinct, and the report can say “belief unknown.”
 
 ### 5. Instrument only the decisions the replay cannot explain
 

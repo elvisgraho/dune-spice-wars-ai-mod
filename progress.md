@@ -123,7 +123,8 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 3. Strategy specs (user, `docs/STRATEGY-FEEDBACK.md`, `docs/STRATEGY-EVIDENCE.md`): 8 agents running. Feedback:
    outcome classes + launch metadata + enabled-victory bench arm (logarchive / bench / mod.py, `tools/matchoutcome.py`);
    `tools/strategyreview.py` race / episodes + logfeedback `strategy` section; `tools/strategypairs.py` pair
-   histories; the first experiment (vplan assault forecast vs assembly) + hegemony village value per map size
+   histories (done, efa6797: 122247 g3370 and 125641 g4190 forced peace by Atreides on Smugglers, 120610 g850 truces
+   voluntary; strategyreview should call `pair_histories` / `format_pairs`); the first experiment (vplan assault forecast vs assembly) + hegemony village value per map size
    (victory.py). Evidence: Landsraad coalition votes (pairs.py, council.py); CHOAM lots and transaction rows
    (choam.py); research / construction completion (research.py); assassination and counterintelligence (opsbrain/).
    Trim each spec item once done.
