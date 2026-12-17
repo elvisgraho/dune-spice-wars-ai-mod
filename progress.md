@@ -14,7 +14,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   finisher at 4%: strike / `kabort` floors stayed 206-247k, `vplan mode close` never logged; (3) Atreides never cast
   Cease Fire on its base (held Gear Sabotage while 74% -> 41%; held MCeaseFire from g3610 at 30% -> 4%, no 2b row);
   (4) Harkonnen's 15 armies idle from g1550 (`skip why refill` d ~720, `footx why 4 nc 0`, ~317 `raid refuse`). Agents
-  on all four, plus the report: `mod.cmd log` read a `skip` row's army hp as base life ("min 2%", "100% at the end").
+  on all four. The report read a `skip` row's army hp as base life ("min 2%", "100% at the end"); fixed 916a755: the
+  campaign series reads `bcp` `life` / `lifemax` (221611 now 100 -> 4%, min 3).
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
