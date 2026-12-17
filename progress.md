@@ -74,6 +74,13 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   refused `weak`. Budget untouched. Built (b3231ce, unrun): `bkpress` `sdm` (nearest leader village's land distance) and
   `ad` (refused armies a free Supply Drop would carry). Distant members' remedy is the `bklv` stepping stones: none
   annexed by g2140 (agent on it).
+  Base kill diagnosed, no code change: phase 0 held by `Pm` < 1.65 Da (Pm 0.24-0.92M, P 1.5-1.8M; Smugglers' 460-660k
+  all `gfar`, `footx` why 4 x33, `footann` only Zay-dak g2775); the g2140 entry was Smugglers' Za-iel raid counted in Pm
+  (gone by g2205). Lone strikes were the full ready force (Fremen ring 518k = 93% of M; Smugglers `nogo` low 8, Harkonnen
+  busy / refill / worm); both waves were scattered by worm flee (17 Fremen `wflee` 170-200 out g2327-2415, `direct` n 3
+  -> 1; 32 Smugglers `wflee` after the g2980 `melt`). `Ms` triple-counts partner armies. Kit `eta` 1e9 = no Landsraad 2
+  post (Fremen lost it g2514, Smugglers g1836, Harkonnen L2 only g2874); `kit_eta` per day is right. Agents on: worm
+  flee dissolving strikes; Smugglers' Authority 166-270 unspent g2056-2669 with no `footcap` g2130-2685.
 - Leader runaway (182854, build 0efd095): Atreides won by Hegemony at g3337 (25.4k g1500, passive `p` 400 -> 3760 from
   Crafts g1586-2120). Kit wait the full 600 s on a preparer at 367-399 Intel (0.13/s; Harkonnen at 449-486 had no
   MDefenseSabotage `cand`); one strike g2200 (`krdv` -> `kstrike` worked, hp 99 -> 53), then 750 s with no second wave
