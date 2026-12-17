@@ -20,9 +20,12 @@ Landsraad resolutions, revolts) and it must not panic over it).
   village ends that kind's timed streak).
   Full village (VillageUpgradesLimitReached: the village's buildings incl. pending >= its district slot count, k not
   built yet; vanilla then demolishes the lowest-scored building if it scores below the pick, else nothing happens):
-  two refusals of k at unchanged capacity (`bstg`, buildings + slots) ban that pair (`econ-score` NaN, why `full`).
-  First refusals (`bstgt`) and bans (`bstc`) are per kind so alternating picks keep their own history. Observing
-  a capacity change retires both maps for the village, even if a freed slot later fills again. Any
+  two refusals of k within FULL_BAN s (`bstgt` first one, per village and kind) ban that pair for FULL_BAN s (`bstc` = ban
+  end; `econ-score` NaN, why `full`) WHILE the village is full (buildings + pending >= district slots, read at scoring
+  time: a freed slot lifts the ban at once, so a pick that can really go up is never blocked). A capacity change does
+  not reset it (it did: vanilla's replace path demolishes a building on every refusal, the freed slot went to another
+  kind, the reset let the same pair be refused and demolish again: 348 `bstall` r 157 over 40 pairs, up to 20 each,
+  134810). Success of k ends both records. Bans are per kind so alternating picks keep their own history. Any
   other refusal (resources, combat, ...): the same k refused for BSTALL_T s (BSTALL_RES_T while only resources are
   missing: saving is fine for a while) is banned there for BSTALL_BAN s (map `bstb` village -> kind -> until). Vanilla
   re-picked one pair every ~30 s for 30-60 min while nothing else went up there (Atreides' Listening Post at Al-mur
@@ -53,12 +56,13 @@ Landsraad resolutions, revolts) and it must not panic over it).
 Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
-from rules.build import _nan_f, _write_names
+from rules.build import _nan_f, _write_names, redirect_all
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
 BSTALL_T = 120      # s: the same picked building refused at a village this long (not a full village) is banned there ...
 BSTALL_RES_T = 300  # ... this long while only resources are missing (saving for it)
 BSTALL_BAN = 300    # s: ban length
+FULL_BAN = 900      # s: a pair refused twice within this at a full village is out of the scoring while the village is full, this long
 DEMO_HOLD = 300     # s: vanilla's surplus demolition only after the surplus held this long, then one per this
 GOAL_TAU = 120      # s: averaging time of the over / under-producing goal readings used by building scores
 PC_BUILD = ('PlascreteFactory', 'SIHiddenPlascreteFactory')  # resource Plascrete aiRelatedBuildings
@@ -134,8 +138,9 @@ def _can_add(fb, b, cx, up, ks, extra=()):
     return ok
 
 
-def _village_sig(fb, b, cx, up):
-    """Building count (built + pending) + 4096 x the sum of district slot counts."""
+def _village_full(fb, b, cx, up):
+    """Bool register: the village's buildings (built + pending) fill its district slots, the state in which
+    checkAddUpgrade answers VillageUpgradesLimitReached for a kind not built there."""
     u = _uid('vs')
     ac = cx.fn('logic.Upgrades.allContainedUpgrades')
     rt = cx.code.types[ac.type.value].definition.args[1].value
@@ -156,26 +161,12 @@ def _village_sig(fb, b, cx, up):
     fb.op('Incr', dst=i)
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'd')
-    fb.op('Mul', dst=tot, a=tot, b=b.const('i32', 4096))
-    fb.op('Add', dst=tot, a=tot, b=cnt)
-    return tot
-
-
-def _check_capacity(fb, b, cx, up, versions, previous, changed=None):
-    """Return current capacity. On change forget every pair and skip any ban the scorer already read."""
-    current = _village_sig(fb, b, cx, up)
-    done = _uid('capacity_done')
-    fb.op('JNull', reg=previous, offset=done)
-    old = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=old, src=previous)
-    fb.op('JEq', a=old, b=current, offset=done)
-    for name in ('bstgt', 'bstc'):
-        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(up))
-    b.call('haxe.ds.ObjectMap.remove', versions, fb.dyn(up))
-    if changed is not None:
-        fb.op('JAlways', offset=changed)
-    fb.label(done)
-    return current
+    full = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=full, value=False)
+    fb.op('JSLt', a=cnt, b=tot, offset=u + 'f')
+    fb.op('Bool', dst=full, value=True)
+    fb.label(u + 'f')
+    return full
 
 
 def _wind(fb, b, cx, z, dst):
@@ -386,19 +377,14 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('stall'))
     fb.op('JAlways', offset='nan')
     fb.label('noban')
-    # a pair refused for a full village, while the village's capacity state is the one it was refused at
+    # a pair refused twice for a full village stays out while the village is full, until its ban ends
     fb.op('JNull', reg=up, offset='nocap')
-    versions = _global_map(fb, b, cx, 'bstg')
-    previous = b.call('haxe.ds.ObjectMap.get', versions, fb.dyn(up))
-    fb.op('JNull', reg=previous, offset='nocap')
-    # Only count slots for a kind with history. Even a single refusal must expire when a slot opens.
     banned = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstc', up), ks)
-    fb.op('JNotNull', reg=banned, offset='capacity')
-    first = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstgt', up), ks)
-    fb.op('JNull', reg=first, offset='nocap')
-    fb.label('capacity')
-    _check_capacity(fb, b, cx, up, versions, previous, changed='nocap')
     fb.op('JNull', reg=banned, offset='nocap')
+    funtil = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=funtil, src=banned)
+    fb.op('JSGte', a=t, b=funtil, offset='nocap')
+    fb.op('JFalse', cond=_village_full(fb, b, cx, up), offset='nocap')
     fb.op('Mov', dst=why, src=fb.string('full'))
     fb.op('JAlways', offset='nan')
     fb.label('nocap')
@@ -597,20 +583,10 @@ def build_bres(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='end')
     ri = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=r)
-    up = fb.dyn(0)
     full = b.const('i32', rnames.index('VillageUpgradesLimitReached'))
-    versions = _global_map(fb, b, cx, 'bstg')
-    previous = b.call('haxe.ds.ObjectMap.get', versions, up)
-    # A different building can take the freed slot. Check before vanilla fills it and restores the old counts.
-    fb.op('JNotNull', reg=previous, offset='capacity')
-    fb.op('JNotEq', a=ri, b=full, offset='result')
-    fb.label('capacity')
-    sig = _check_capacity(fb, b, cx, 0, versions, previous)
-    fb.op('JNotEq', a=ri, b=full, offset='result')
-    b.call('haxe.ds.ObjectMap.set', versions, up, fb.dyn(sig))
-    fb.label('result')
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='fail')
-    b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, 'bstk', 0), 1)   # this kind's streak ends
+    for n_ in ('bstk', 'bstgt', 'bstc'):   # this kind's streak and full-village refusals end
+        b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, n_, 0), 1)
     fb.op('JAlways', offset='end')
     fb.label('fail')
     t = fb.reg(cx.t('f64'))
@@ -633,7 +609,10 @@ def build_bres(cx, helpers, new_ids):
     since, el = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=since, src=sv)
     fb.op('Sub', dst=el, a=t, b=since)
-    b.call('haxe.ds.StringMap.set', sc, 1, fb.dyn(t))
+    fb.op('JSGt', a=el, b=b.const('f64', FULL_BAN), offset='cnew')   # an old first refusal does not count
+    q0 = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=q0, a=t, b=b.const('f64', FULL_BAN))
+    b.call('haxe.ds.StringMap.set', sc, 1, fb.dyn(q0))
     b.call('haxe.ds.StringMap.remove', stm, 1)
     _log_ev(fb, b, cx, helpers, 'bstall', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf), ('for', el)])
     fb.op('JAlways', offset='end')
@@ -669,15 +648,14 @@ def build_bres(cx, helpers, new_ids):
     w = fb.build()
     new_ids.add(w)
     gate_site(cx, sites[0], w, new_ids, 0, ('entity', '@owner'))  # rules/vgate.py
-    return {'bres': 1, **build_build_start(cx, helpers, new_ids)}
+    return {'bres': 1, **build_build_start(cx, helpers, new_ids), **build_build_done(cx, helpers, new_ids)}
 
 
 def build_build_start(cx, helpers, new_ids):
     """`bstart` (observer only): vanilla `Upgrades.doAddUpgrade(uid, k, district, pos, invested)` is the one place a
     construction really begins (the pick was accepted and paid; `bres` logs only refusals, `wrank` / `esteer` only
     scores). Wrapper: vanilla first, then one row per start (f the owner, s the structure, k the kind, d the district
-    slot). Every faction, the vanilla ones too. There is no completion row: `BaseBuilding.onFinishConstruction` is a
-    virtual method (Building / Refinery override it), so no direct call site can be redirected (docs/TESTBED.md)."""
+    slot). Every faction, the vanilla ones too. The completion is `bdone` (`build_build_done`)."""
     orig = cx.fn('logic.Upgrades.doAddUpgrade')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -706,6 +684,39 @@ def build_build_start(cx, helpers, new_ids):
     if not n:
         raise ValueError('bstart: no direct call site of Upgrades.doAddUpgrade')
     return {'bstart': n}
+
+
+def build_build_done(cx, helpers, new_ids):
+    """`bdone` (observer only): a building became active. `BaseBuilding.updateStatus` calls the virtual
+    `onFinishConstruction` only when the status leaves 3 (under construction) or -1 and the building is then working,
+    so the call is both completion and activation (a building that finishes into status 2, conditions not met, is
+    silent until it is working and then still silent: only 3 / -1 -> working calls it). Overrides: `Building` and
+    `Refinery`, each calls `super.onFinishConstruction()` first (a direct call), so one wrapper of
+    `BaseBuilding.onFinishConstruction` covers all three when both its proto entry and the super call sites point at
+    it (`rules/build.py redirect_all`); a second wrapper on an override would log twice. Wrapper: vanilla first, then
+    one row (f the owner, s the structure, k the building kind). Joins `bstart` on (s, k); upkeep and output are read
+    offline from the `snap` net rates around it (tools/econjoin.py)."""
+    orig = cx.fn('ent.BaseBuilding.onFinishConstruction')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    tid = orig.findex.value
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    fb.op('Call1', dst=res, fun=tid, arg0=0)  # vanilla, outside the trap
+    guard = fb.try_()
+    fac = b.call('ent.BaseBuilding.get_owner', 0)
+    fb.op('JNull', reg=fac, offset='end')
+    st = b.field(0, 'structure')
+    fb.op('JNull', reg=st, offset='end')
+    _log_ev(fb, b, cx, helpers, 'bdone', [('f', fb.get(fac, 'kind')), ('s', st), ('k', b.field(0, 'kind'))])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    return {'bdone': redirect_all(cx, tid, w, new_ids, 'bdone')}
 
 
 def _sub_map(fb, b, cx, name, key):
