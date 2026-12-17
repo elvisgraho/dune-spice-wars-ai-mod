@@ -77,6 +77,14 @@ gear tables counts as a behavior change.
   new section with no other coverage. Exercise error and cleanup paths when those contracts change.
   An emitted `MakeEnum` must give exactly the construct's parameter count (bcheck rule `enum`, an error, never
   baselined): a wrong count crashes D4X.exe at load, which no AI-behavior test would show.
+- **Argument types (bcheck rule `argtype`).** HashLink moves a call argument into the callee's slot as it is; it
+  converts nothing. A pointer argument must already have the parameter's layout: the same type, an obj of a
+  subclass for a parent-class parameter, any vdynamic (obj, enum, fun, array, virtual, dynobj, Null<T>, Dyn) for a
+  Dyn parameter (bytes, hl.Type, abstract and Ref need `ToDyn` first), a Virtual of the same field list for a
+  Virtual parameter (an obj, dynobj or Dyn-typed register needs `ToVirtual`). A Dyn register into a class, enum, fun
+  or Null<T> parameter is not judged (no op shows what it holds). `B.call` converts to a Virtual parameter itself;
+  a hand-written `fb.op('CallN', ...)` does not. Covers Call0-4, CallN, CallMethod / CallThis (callee found by proto
+  index up the super chain) and CallClosure on a fun-typed register. Accepted like `unassigned` in the baseline.
 - Check tooling against malformed input, repeated events, missing data and session boundaries.
   Keep fixtures independent of preferred targets, transient phase choices, tuned thresholds and exact prose.
 - For a decision with several valid answers, supply the choice as test input and check its consequences.
