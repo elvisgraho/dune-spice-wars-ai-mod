@@ -37,8 +37,9 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    (accelerate only at es <= el). Live: `bkill act leader` Atreides ~g900 and no other faction named while it holds;
    no `peace accept why coalition` from Atreides; `vplan` intervene / disrupt `rl heg`; no `dstat` War->Peace between
    Atreides and a plan faction before g2000. Open: the `bkr` window rate reads the opening's jumps (el 32 vs real 86
-   at g1030) and steps when its baseline rotates; `emit_heg_finish` 999 until g1720; muster that never goes (agent
-   running; `050843`: Smugglers in muster 1100 s); unit deaths cancel a column before Action; raid launch vs
+   at g1030) and steps when its baseline rotates; `emit_heg_finish` 999 until g1720; the base-kill strike after the go (agent running: M counts
+   armies the dispatch cannot send, 112322 M 1.6M vs ring + arr 0.65M, strike only on the plateau 195 g after the go);
+   unit deaths cancel a column before Action; raid launch vs
    walk-plan supply (agent running); Atreides' forced truce restarts a 10-day grace.
 2. Audit batch (merge-batch, unseen). Live checks: victory.py unknown own finish no longer races (9998414): no
    `vplan` accelerate with el = es >= 999. strat.py `slow` spares a press with a live Military order (aa0bf1f): no
@@ -64,6 +65,9 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    Open (agent running): micro's siegers Reposition vs spos' cover Move on the same army (F_Special 2782 at village
    673, `053641`). Log rows: `t` = real seconds, `g` = game seconds; time with `g`. `cnact` obj of the Diplomatic
    Congresses ballot is now `diplomatic_congresses` (4f526e4, wording only).
+   bkcamp muster exit = the go bar on the same reach max(Pm, M) (d06315d; was Pm < 1.3 Da under a 1.5 Da go bar, a
+   dead band where a muster could neither go nor leave; `050843`'s 1100 s muster predates d5ed795 / 75b39db /
+   cfaf60f): `phase` rows log Da; 1->0 only with max(Pm, M) < 1.5 Da after BC_COMMIT, no 0->1->0 within ~600 g.
 3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 4. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
