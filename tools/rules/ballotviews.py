@@ -276,3 +276,47 @@ def _assess(fb, b, cx, helpers, fac, st, lm, arr, np_, gov):
     fb.label(rd)
     fb.label(endl)
     fb.end_try(g)
+
+
+def _pick_sacrifice(fb, b, cx, tr, lkd, st, dst):
+    """`dst` (EResolutionChoice, null on entry) = the Diplomatic Congresses choice to back when every candidate outside the
+    leader is at war with it. Any winner is forced into peace with the factions it is at war with (`Faction_ForceTruce`,
+    docs/REVERSING.md "Diplomatic Congresses result"): the leader winning ends EVERY war on it, a member winning ends that
+    member's war only (live 20261217-151125 g3001: the ballot abstained, the leader won with 132 votes against 40 and all
+    three members were forced to peace, the base campaign lost ~310 s). So the least loss is one member (any RCFaction
+    choice but the leader's, our own included) carrying the ballot: the one with the most votes on it now (open ballot,
+    every holder; our own ballot on this resolution is zeroed by the caller first), the first in the list on a tie. Every
+    voter reads the same list and the same public votes, so the members pile on one candidate and the next voter sees the
+    margin already covered. Nothing private is read. Null `dst` when the leader is the only RCFaction candidate."""
+    mb = cx.code.types[cx.t('EResolutionChoice')].definition
+    names = [k.name.resolve(cx.code) for k in mb.constructs]
+    fi = names.index('RCFaction')
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    lp, fin, ret = _uid('sal'), _uid('saf'), _uid('sar')
+    arr = b.cast(fb.get(tr, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=ret)
+    facs, nf = _faction_list(fb, b, st, ret)
+    n = b.field(arr, 'length')
+    i, best, acc = (fb.reg(i32) for _ in range(3))
+    fb.op('Mov', dst=i, src=zi)
+    fb.op('Mov', dst=best, src=b.const('i32', -1))
+    b.loop_head(lp)
+    fb.op('JSGte', a=i, b=n, offset=fin)
+    e = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'EResolutionChoice')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=lp)
+    ix = fb.reg(i32)
+    fb.op('EnumIndex', dst=ix, value=e)
+    fb.op('JNotEq', a=ix, b=zi, offset=lp)
+    te = fb.reg(mb.constructs[fi].params[0].value)
+    fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
+    fb.op('JNull', reg=te, offset=lp)
+    fb.op('JEq', a=b.call('String.__compare', b.cast(fb.get(te, 'kind'), 'String'), lkd), b=zi, offset=lp)
+    _open_votes(fb, b, cx, tr, facs, nf, e, acc)
+    fb.op('JSLte', a=acc, b=best, offset=lp)  # strictly more: the first of equals stays
+    fb.op('Mov', dst=best, src=acc)
+    fb.op('Mov', dst=dst, src=e)
+    fb.op('JAlways', offset=lp)
+    fb.label(fin)
+    fb.label(ret)

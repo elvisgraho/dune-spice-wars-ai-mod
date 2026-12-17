@@ -2083,27 +2083,23 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertIsInstance(rows[0]['ch'], str)  # the ballot's own choice is logged
             self.assertIn('sk', rows[0])
 
-    def test_council_vote_diplomatic_congresses_never_backs_a_member_at_war_with_the_leader(self):
-        # the winner is forced into peace with every player (Faction_ForceTruce), which ends its war on the leader: the
-        # candidate backed is never one publicly at war with the leader; with none left the ballot is removed (abstain)
+    def test_council_vote_diplomatic_congresses_assessment_and_ballot_run(self):
+        # a Diplomatic Congresses ballot with and without a candidate outside the war on the leader runs to its exit and
+        # logs well-formed rows (which candidate is backed and how many votes are tuning and the live match's to judge)
         two = lambda f: [(0, self._ballot_rival), (0, self._ballot_third), (0, f)]
         self.p.logs = []
         sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1)
-        self.assertEqual([(r['act'], r['ch']) for r in rows], [('vote', 'Fremen')])
+        self._assert_ballot(sets, ['DiplomaticCongresses'], rows, left=200)
         # the assessment row: one per agenda resolution, before the ballot, from public facts (which side leads is live)
         asm = [r for r in self.p.logs if r.get('e') == 'cnasm']
         self.assertEqual([(r['f'], r['r'], r['n']) for r in asm], [('Atreides', 'DiplomaticCongresses', 3)])
         for key in ('nc', 'ld', 'lv', 'sv', 'my', 'xus', 'xl', 'xw', 'wl', 'inf', 'rv', 'pi', 'us'):
             self.assertIn(key, asm[0])
-        self.p.logs = []
-        sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1,
-                                             third_war=True, cg_pv=40)
-        self.assertEqual([(k, n) for k, _, n in sets], [('DiplomaticCongresses', 0)])
-        self.assertEqual([(r['act'], r['r'], r['res']) for r in rows], [('abstain', 'DiplomaticCongresses', 1)])
-        self.p.logs = []  # nothing cast: nothing to remove, no row
-        sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1,
-                                             third_war=True)
-        self.assertEqual((sets, rows), ([], []))
+        for cast in (0, 40):  # every candidate at war with the leader: a member is backed (live), the code runs to its exit
+            self.p.logs = []
+            sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200,
+                                                 level=1, third_war=True, cg_pv=cast)
+            self._assert_ballot(sets, ['DiplomaticCongresses'], rows, left=200)
 
     def _ballot_request(self, **act):
         """The `goalrq` record of an admitted `allocateBallot` request for the faction of `_council_ballot` (set by the

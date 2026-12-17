@@ -42,7 +42,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
-from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally  # noqa: F401
+from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _pick_sacrifice  # noqa: F401
 from rules.dipobs import _shell, _call_orig, _nul
 from rules.vgate import vanilla_gate
 
@@ -680,10 +680,11 @@ def _pick_diplomatic_congresses(fb, b, cx, tr, fkd, lkd, ldf, st, dst, shr):
     and NOT at war with the leader (State `st`, public: every voter who reads this list picks the same candidate). The
     resolution's effect `Faction_ForceTruce` (HEffect.fireEffect, fired on the winner only) starts ImproveRelations between
     the winner and EVERY player it is not at peace with, and no one can refuse it (docs/REVERSING.md "Diplomatic
-    Congresses"), so a candidate at war with the leader would end that war: a coalition member is never picked. When
-    every candidate is at war with the leader the pick stays null and the caller abstains (zeroes our ballot on it); the
-    leader is no alternative (its win would end every coalition war on it). A rival's plan level is its own private
-    decision and is never read to pick. i32 register `shr` = 1 when a candidate was picked, else 0."""
+    Congresses"), so a candidate at war with the leader would end that war: a candidate outside it is preferred. When
+    every candidate is at war with the leader the pick stays null and the caller backs one member (`_pick_sacrifice`,
+    ballotviews.py: the leader's win would end EVERY coalition war on it, a member's only its own; abstaining let the
+    leader win in 20261217-151125 g3001, overturning 6b3db14's abstain). A rival's plan level is its own private
+    decision and is never read to pick. i32 register `shr` = 1 when a candidate was picked, else 0 (the caller sets 2 for the member backed)."""
     mb = cx.code.types[cx.t('EResolutionChoice')].definition
     names = [k.name.resolve(cx.code) for k in mb.constructs]
     fi = names.index('RCFaction')
@@ -779,7 +780,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=cng, src=zi)
     pl = fb.reg(i32)  # Diplomatic Congresses: the votes others at war with the leader may still cast; logged, never counted
     fb.op('Mov', dst=pl, src=zi)
-    shr = fb.reg(i32)  # Diplomatic Congresses: 1 when the pick came from the public first pass (_pick_diplomatic_congresses)
+    shr = fb.reg(i32)  # Diplomatic Congresses: 1 when the pick came from the public first pass (_pick_diplomatic_congresses), 2 a member backed to keep the leader from winning
     fb.op('Mov', dst=shr, src=zi)
     j = fb.reg(i32)
     fb.op('Mov', dst=j, src=zi)
@@ -858,7 +859,24 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JNull', reg=cg, offset='cv_trim')
     cld = _bk_target(fb, b, cx, fac, 'cv_trim')
     _pick_diplomatic_congresses(fb, b, cx, cg, fkd, fb.dyn(b.cast(fb.get(cld, 'kind'), 'String')), cld, st, ch, shr)
-    fb.op('JNull', reg=ch, offset='cv_abs')  # every candidate is at war with the leader: abstain (zero our ballot on it)
+    fb.op('JNotNull', reg=ch, offset='cv_cgp')
+    # every candidate is at war with the leader: any winner ends its own wars, the leader's win ends all of them. Our own
+    # ballot on it (vanilla's) is zeroed so the tally is the others' votes, then the member leading the open ballot (the
+    # first one on a tie) is backed and the margin sized against the leader below; no candidate at all: abstain
+    cgz = fb.reg(i32)
+    fb.op('Mov', dst=cgz, src=b.call(CR + 'getPlayerVotes', cg, fac))
+    fb.op('JSLte', a=cgz, b=zi, offset='cv_cgs')
+    cgc = b.cast(fb.get(cg, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=cgc, offset='cv_cgs')
+    fb.op('JSLte', a=b.field(cgc, 'length'), b=zi, offset='cv_cgs')
+    cgc0 = b.cast(b.call('hl.types.ArrayObj.getDyn', cgc, zi), 'EResolutionChoice')
+    fb.op('JNull', reg=cgc0, offset='cv_cgs')
+    b.call('logic.ai.Politics.setVotes', 0, cg, cgc0, zi)
+    fb.label('cv_cgs')
+    _pick_sacrifice(fb, b, cx, cg, fb.dyn(b.cast(fb.get(cld, 'kind'), 'String')), st, ch)
+    fb.op('JNull', reg=ch, offset='cv_abs')
+    fb.op('Mov', dst=shr, src=b.const('i32', 2))
+    fb.label('cv_cgp')
     fb.op('Mov', dst=tr, src=cg)
     fb.op('Mov', dst=cng, src=one)
     fb.op('Mov', dst=obj, src=fb.string('diplomatic_congresses'))
@@ -1109,9 +1127,8 @@ def build_council_vote(cx, helpers, new_ids):
              ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('ab', abn), ('ak', abk), ('df', dfn),
              ('vd', bks.plan_did(fb, b, cx, fac))])
     fb.op('JAlways', offset='cv_end')
-    # Diplomatic Congresses with no candidate outside the war on the leader: any winner is forced into peace with the
-    # leader and ends the war our plan paid for (killplan 134810, g3001: Harkonnen), so our ballot on it is removed, the
-    # paid and the free votes alike (vanilla's own ballot, placed before this wrapper, may have backed a member)
+    # Diplomatic Congresses with no candidate at all outside the leader (the member pick found none): our ballot on it is
+    # removed, the paid and the free votes alike (vanilla's own ballot, placed before this wrapper, may have backed the leader)
     fb.label('cv_abs')
     ab0 = fb.reg(i32)
     fb.op('Mov', dst=ab0, src=b.call(CR + 'getPlayerVotes', cg, fac))
