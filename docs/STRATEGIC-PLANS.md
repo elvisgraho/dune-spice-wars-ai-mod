@@ -396,7 +396,7 @@ resupply (`skip busy`) 100-800 out from the base and was lost; the plan then dro
 holds the leader 5-7 days from a blocked win against a 21-day kill. With kill days / 200 the second run (`013103`)
 held level 2 for 45 days and re-armed, but took only 9%: the go started on power the muster could not take
 (unclaimed armies in the 0.5-0.9 band went on vanilla heal trips); batch 10 counts them out and musters at the
-campaign's own refill floor. Open: a per-member go clock, the base-zone Supply Drop, and whether repeated
+campaign's own refill floor; the go clock runs from the latest member dispatch (batch 11). Open: the base-zone Supply Drop, and whether repeated
 waves can outpace 5%/day healing at all.
 
 **Exit check.** Two factions choose different bases without sharing strength or redirecting each other. Swap

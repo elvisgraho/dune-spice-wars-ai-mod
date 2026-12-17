@@ -208,8 +208,10 @@ Where death or survival cannot be established, report unknowns.
   The muster now claims at the campaign's own refill floors (`bkfree` in behave.py: life 0.6, supply 0.5), so an
   army it counts on stays out of vanilla's 0.9 Resupply trip (heal/picks already holds claimed armies); below the
   floor vanilla heals it. Live: first `gather` ring+arr >= 0.5 x M, fewer `skip busy`, no ring-0 `kabort`, no `heal
-  act detour` for 0.6-0.9 armies of a member in phase 1-2; muster time lengthens. Open: the go clock and `KS_GIVEUP` are per
-  base (one late member is counted out, one `kabort` regroups all); one wave can't kill 40000 hp at 12-24 hp/s;
+  act detour` for 0.6-0.9 armies of a member in phase 1-2; muster time lengthens. Batch 11 (unchecked): the go's
+  decide / plateau / gather-max clock runs from the base's latest member dispatch (`bcapt`), not the go time, so a
+  late member (Fremen's 175 s foothold wait) is no longer counted out; ring, arrivals and `kabort` stay base-wide.
+  Live: no `kabort` within 150 s of an `approach`. Open: one wave can't kill 40000 hp at 12-24 hp/s;
   the base-zone Supply Drop never cast; Smugglers' staging 640-970 out.
 - [ ] Not built from the kill plan: the switching rule's "kill close" test, and
   the anvil (Plan B: strike when the defender's army `Da` stays under half its median for 60 s; `window` rows are the

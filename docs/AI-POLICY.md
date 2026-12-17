@@ -433,7 +433,12 @@ supporter Raze orders, field-target selection and turret-village latch have been
   (`BC_KS_TO_K` x the Da bar) commits (`kstrike why plateau`); under the floor it logs
   `kabort`, sets `bcsgu` and the phase regroups at once (reinforce at the muster, restage
   in a new go); growth keeps waiting. `BC_KS_GATHER_MAX` stays the one fixed max (armies idle
-  in enemy land drain supply, and the go cap must leave the wave time to fight): it commits
+  in enemy land drain supply, and the go cap must leave the wave time to fight). These clocks (`BC_KS_DECIDE_T`, the plateau read,
+  `BC_KS_GATHER_MAX`) count from the base's latest member dispatch (map `bcapt`, a member's first `approach` pass of this go), not
+  from the go time: a member whose armies left late (match 20261217-013103: Fremen's foothold wait, 175 s of a 200 s go, then
+  `kabort` 25 s after its `approach`) is not counted out. The ring, arriving power and floor are already sums over every member
+  of the base, so a `kabort` (`bcsgu`) is the whole base's ring under the floor, never one member's; the go cap in phase.py bounds
+  the wait. It commits
   a ring at the floor, else aborts. A member not at war with the target (peace, grace after
   its forced peace) is no member: its pass logs `nowar` and ends, its armies leave P / M and
   the ring. While the base's regen / +10 armor window runs (`resregen` > 0 on `bcp`; REVERSING
