@@ -108,6 +108,10 @@ TURRET_H = 1500    # turret -> army power: offensivePotential x this HP (~one 3-
 BK_BAL_R = 400    # fight retreat: a fight this close to the main base our Raze order (Engage / Action) targets takes at
                   # least that order's live balance (heal.py `bkbal`), when one of its armies is within BK_BAL_NEAR
 BK_BAL_NEAR = 160 # of the fight's centroid (match 39: Smugglers' 5:1 Raze cancelled by a fight 250 out)
+BK_ENGAGE_R = 70  # a wave army of the base kill fights only what engages it at the main base: an army target farther than
+                  # this from the base (siege stand-off ~31 + a Hawk's range 35) is no fight for it (micro.py `wchase`: the
+                  # ArmyFight is refused; raze.py sends it back to ArmySiege). Killplan 190306: two Hawks at 70-110 out drew
+                  # Smugglers' 12 wave armies 60-130 from Arrakeen, base 99 -> 86
 BK_DR_LIVE = 15   # s: a direct raze (bkstate RAZE_ACT) that acted this recently is live: it holds the go (bkill)
                   # and fights near its base read the coalition (heal)
 SITE_WZ_R = 130    # fight retreat: a warzone whose centroid is this close to the sietch / renegade base of our running

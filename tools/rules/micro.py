@@ -8,7 +8,8 @@ ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition
 to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not every 0.5 s tick); otherwise the call it had (the ai-log `dact` tracer
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _emerg_held, _campaign_owned
+from rules import bkstate as bks
+from rules.armyclaims import _emerg_held, _campaign_owned, _bk_target
 from rules.commands import _if_rejected
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
@@ -231,6 +232,29 @@ def spos_owned(fb, b, cx, army, t, no, te=None):
         fb.label(so + 'ok')
 
 
+def wave_chase(fb, b, cx, army, fac, te, t, no):
+    """Fall through when `army` is a wave member of the base-kill campaign (left with a wave of its faction's current go
+    within DR_WAVE_T s, map WAVE_LEFT >= GO_TIME, still claimed) and `te` is an army farther than BK_ENGAGE_R from the
+    campaign's base: a chase, not a defender that engages the siege at the base. Jump to `no` otherwise. A fight state holds
+    one target (REVERSING "ArmySiege ends"), so an army on a Hawk deals the base nothing (killplan 190306: two Hawks at
+    70-110 out drew Smugglers' wave 60-130 from Arrakeen, base 99 -> 86). `fac` = the faction register, `t` = state time."""
+    u = _uid('wch')
+    b.as_a(te, 'ent.Army', no)
+    wl = bks.wave_left(fb, b, cx, army, no)
+    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(fac))
+    fb.op('JNull', reg=gv, offset=no)
+    gt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gt, src=gv)
+    fb.op('JSLt', a=wl, b=gt, offset=no)
+    fb.op('Sub', dst=wl, a=t, b=wl)
+    fb.op('JSGt', a=wl, b=b.const('f64', DR_WAVE_T), offset=no)
+    _campaign_owned(fb, b, cx, army, t, u + 'co', no)
+    fb.label(u + 'co')
+    ld = _bk_target(fb, b, cx, fac, no)
+    be = bks.camp_base(fb, b, cx, fac, ld, no)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', te, be), b=b.const('f64', BK_ENGAGE_R), offset=no)
+
+
 def _check_cached_target(fb, b, cx, fac, target, invalid):
     """Revalidate before overriding micro's current pick. Ownerless militia and raiders can still be targets."""
     valid = _uid('cached_target')
@@ -277,6 +301,16 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('JNull', reg=te, offset='chk_d')
     q = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    # wave chase (see wave_chase): a committed wave army keeps its ArmySiege on the base; the fight with an army out beyond
+    # the base's reach is refused (the raze re-sends the siege to one that already walked out). Logs `wchase` (f, a, tgt)
+    wave_chase(fb, b, cx, army, 3, te, t, 'wc_no')
+    fb.op('Bool', dst=skip, value=True)
+    _throttle(fb, b, cx, 'wchase', army, FSKIP_T, 'chk_d')
+    wca = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=wca, src=army)
+    _log_ev(fb, b, cx, helpers, 'wchase', [('f', fb.get(3, 'kind')), ('a', wca), ('tgt', te)])
+    fb.op('JAlways', offset='chk_d')
+    fb.label('wc_no')
     # focus fire (user 2026-10-25, match 75: "humans take a stack and bash units one by one for faster kills"; Fremen's
     # armies at Qafnit spread over 2-4 targets per 10 s and were wiped): per faction and zone (map `ffoc` per faction:
     # the attacking army's zone -> target), reuse a valid focus within FOCUS_R of the attacking army.
