@@ -55,6 +55,7 @@ Logs `raid` act=start / abort (why defend | home | weak), and once per RAID_GAP 
 refused candidate with our armies within RAID_R when nothing launched or it was nearer than the launched one (alt): why ready (no army passes life / supply budget), weak (H armies, C
 turrets, Mi militia vs M, tf terrain) or home (hh hostile vs ms ours near home). ax = the first excluded Annex choice
 (the top RAID_KEEP 3 by vanilla's Annex scores are excluded, affordable or not), nc = vanilla candidates. Fails safe: in a trap, nothing launched or cancelled on error."""
+from rules.bkstate import plan_did
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
@@ -360,21 +361,21 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
             fb.op('JSGt', a=rel, b=zi, offset=f'ab_{why}_rel')
             # nobody may leave without losing the capture: it is held, the need stays unanswered (visible in the log)
             _throttle(fb, b, cx, 'rkeep', o, 30, 'ord')
-            _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'keep'), ('why', why),
+            _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'keep'), ('why', why),
                                                  ('tgt', ve), ('H', hr), ('M', mr), ('pr%', pr), ('n', un), ('sa', sa),
                                                  ('kp', kp)])
             fb.op('JAlways', offset='ord')
             fb.label(f'ab_{why}_rel')
             relf = fb.reg(cx.t('f64'))
             fb.op('ToSFloat', dst=relf, src=rel)
-            _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'split'), ('why', why),
+            _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'split'), ('why', why),
                                                  ('tgt', ve), ('H', hr), ('M', mr), ('ph', ph), ('pr%', pr),
                                                  ('sd', sd), ('n', un), ('sa', sa), ('rel', relf)])
             fb.op('JAlways', offset='ord')
             fb.label(f'ab_{why}_stop')
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'jlv'), fb.dyn(fac))  # its press is off: no partner waits on it
         _order_change(fb, b, cx, o, 'stop', cancel)
-        _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'abort'), ('why', why),
+        _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'abort'), ('why', why),
                                              ('tgt', ve), ('H', hr), ('M', mr), ('ph', ph), ('pr%', pr),
                                              ('sd', sd), ('n', un), ('sa', sa)])
         fb.op('JAlways', offset='ord')
@@ -423,7 +424,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     _throttle(fb, b, cx, 'rdfn', fac, RAID_GAP, 'end')
     dnf = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=dnf, src=b.field(dou, 'length'))
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', fb.string('refuse')),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('refuse')),
                                          ('why', fb.string('dfn')), ('n', dnf)])
     fb.op('JAlways', offset='end')
     fb.label('dfnok')
@@ -476,7 +477,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JSGt', a=gv, b=b.const('f64', RAID_ANNEX_MAX), offset='gaugeok')
     _press_why(fb, b, cx, fac, 'await')
     _throttle(fb, b, cx, 'rawait', fac, 30, 'end')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'annexwait'),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'annexwait'),
                                          ('st', gv)])
     fb.op('JAlways', offset='end')
     fb.label('gaugeok')
@@ -712,7 +713,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JAlways', offset='rp_g')
     fb.label('rp_keep')
     _throttle(fb, b, cx, 'rring', ve, 60, 'v')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', fb.string('skip')),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
                                          ('why', fb.string('ring')), ('tgt', ve)])
     fb.op('JAlways', offset='v')
     fb.label('noring')
@@ -951,7 +952,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JSGte', a=rej_d, b=best_d, offset='rlogd')
     fb.label('rlog')
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'rlogd')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', rej_why),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', rej_why),
                                          ('tgt', rej), ('H', rej_h), ('C', rej_c), ('Mi', rej_mi), ('M', rej_m),
                                          ('tf%', rej_tf), ('nr', rej_nr), ('n', rej_n), ('dm', rej_d),
                                          ('sd', rej_sd), ('hh', rej_hh), ('ms', rej_ms), ('ax', ax), ('nc', vn),
@@ -1028,7 +1029,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JSGte', a=sqv, b=sqm, offset='sq_ok')
     b.call('haxe.ds.ObjectMap.set', retrymap, fb.dyn(best), fb.dyn(t))  # not this village again for RAID_RETRY
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'sq'), ('tgt', best),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'sq'), ('tgt', best),
                                          ('sq%', sqv), ('M', m), ('H', best_h), ('n', b.field(arr, 'length'))])
     fb.op('JAlways', offset='end')
     fb.label('sq_ok')
@@ -1042,7 +1043,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.label('gnddone')
     fb.op('JSGt', a=ga, b=zi, offset='gndok')
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'air'), ('tgt', best),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'air'), ('tgt', best),
                                          ('n', b.field(arr, 'length'))])
     fb.op('JAlways', offset='end')
     fb.label('gndok')
@@ -1054,7 +1055,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mul', dst=r, a=best_hh, b=enter)
     fb.op('JSGte', a=q, b=r, offset='homeok')
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'home'),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'home'),
                                          ('tgt', best), ('H', best_h), ('M', m), ('n', b.field(arr, 'length')),
                                          ('dm', best_d), ('sd', best_sd), ('hh', best_hh), ('ms', best_ms),
                                          ('ax', ax), ('nc', vn)])
@@ -1067,7 +1068,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Call3', dst=jhold, fun=helpers['jsync'], arg0=fac, arg1=best, arg2=arr)
     fb.op('JSLte', a=jhold, b=zero, offset='syncok')
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'sync'), ('tgt', best),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'sync'), ('tgt', best),
                                          ('dly', jhold), ('n', b.field(arr, 'length'))])
     fb.op('JAlways', offset='end')
     fb.label('syncok')
@@ -1091,7 +1092,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.label('rjf_n')
     fb.op('JSGte', a=rfc, b=_ratio(fb, b, RAID_FC_ENTER), offset='fcok')
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'fc'), ('tgt', best),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'fc'), ('tgt', best),
                                          ('fc%', rfc), ('M', m), ('n', b.field(arr, 'length'))])
     fb.op('JAlways', offset='end')
     fb.label('fcok')
@@ -1110,7 +1111,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('CallN', dst=_bd, fun=helpers['board'], args=[fac, _bk, _be, rfc, _bT, _ba, _bq])
     fb.op('JTrue', cond=_bd, offset='bd_go')  # yields to a better task (live kinds only)
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'board'), ('tgt', best),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'board'), ('tgt', best),
                                          ('fc%', rfc), ('n', b.field(arr, 'length'))])
     fb.op('JAlways', offset='end')
     fb.label('bd_go')
@@ -1143,7 +1144,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     _press_why(fb, b, cx, fac, 'start')
     joint_launch(fb, b, cx, fac, best, arr)  # where and when this press is due, for the partners' jsync
     fb.label('fail')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'start'), ('tgt', best), ('H', best_h),
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'start'), ('tgt', best), ('H', best_h),
                                          ('M', m), ('n', b.field(arr, 'length')), ('dm', best_d),
                                          ('sd', best_sd), ('hh', best_hh), ('ms', best_ms), ('ax', ax),
                                          ('nc', vn), ('ok', ok), ('rec', rec), ('bh', nbh), ('lib', best_lib),

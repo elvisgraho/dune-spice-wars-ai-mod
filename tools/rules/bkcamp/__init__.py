@@ -91,7 +91,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     _throttle(fb, b, cx, 'bcnw', fac, 30, 'end')
     nwb = b.call('ent.Faction.get_mainBase', ld)  # the row's `tgt` is a structure (log contract): the target's main base
     fb.op('JNull', reg=nwb, offset='end')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'nowar'), ('tgt', nwb)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nowar'), ('tgt', nwb)])
     fb.op('JAlways', offset='end')
     fb.label('nw_ok')
     # the exact base this campaign is about (map `bcb`, kept while it is one of ld's active main bases; a Corrino base that

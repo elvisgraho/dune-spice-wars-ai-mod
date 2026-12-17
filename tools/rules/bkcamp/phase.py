@@ -161,7 +161,7 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg):
     fb.op('SafeCast', dst=q, src=bv)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSLt', a=q, b=b.const('f64', BC_KS_BAD_T), offset='p_none')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kitend'), ('tgt', be), ('lost', lost),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kitend'), ('tgt', be), ('lost', lost),
                                           ('peak', pk), ('dhp%', dhp)])
     # the wave is lost: the go re-arms in place (phase 2 -> 2: a new go time, the strike markers and the ring dropped through
     # p_set, the survivors and reinforcements regather at the ring) while a kit is held or the finish is urgent; else the
@@ -201,7 +201,7 @@ def _emit_spent(fb, b, cx, helpers, fac, be, t, nph):
     fb.op('SafeCast', dst=st_, src=stv)
     fb.op('Sub', dst=sq, a=t, b=st_)
     fb.op('JSLt', a=sq, b=b.const('f64', BC_KS_STALL), offset='ss_ok')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kspent'), ('tgt', be), ('age', sq), ('hp%', hnow)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kspent'), ('tgt', be), ('age', sq), ('hp%', hnow)])
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
     fb.op('JAlways', offset='p_set')
     fb.label('ss_new')
@@ -243,7 +243,7 @@ def _emit_phase(c):
     # ph 1 -> 0 across a 295 s gap with no row). Phase 0 resets nothing, so it logs nothing; the first member to see the gap
     # logs, the others read the phase it set
     fb.op('JEq', a=ph, b=b.const('i32', 0), offset='st_nl')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
                                           ('to', fb.dyn(b.const('i32', 0))), ('why', 'stale'), ('age', snq)])
     fb.label('st_nl')
     fb.op('Mov', dst=ph, src=b.const('i32', 0))
@@ -289,7 +289,7 @@ def _emit_phase(c):
         kwr = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
         fb.op('JSLte', a=kwr, b=zero, offset=f'kg_nw{tag}')
         _throttle(fb, b, cx, 'bckwm', fac, 30, 'p_none')
-        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kwindow'), ('tgt', be), ('el', el),
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kwindow'), ('tgt', be), ('el', el),
                                               ('resregen', kwr), ('M', mm_), ('D', dd)])
         fb.op('JAlways', offset='p_none')
         fb.label(f'kg_nw{tag}')
@@ -297,12 +297,12 @@ def _emit_phase(c):
         fb.op('JTrue', cond=urg, offset=ok_)
         fb.op('JSGte', a=el, b=b.const('f64', BC_KS_KIT_WAIT), offset=to_)
         _throttle(fb, b, cx, 'bckw', fac, 30, 'p_none')
-        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kitwait'), ('tgt', be), ('el', el),
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kitwait'), ('tgt', be), ('el', el),
                                               ('M', mm_), ('D', dd), ('sab', ksab)])
         fb.op('JAlways', offset='p_none')
         fb.label(to_)
         _throttle(fb, b, cx, 'bckwt', fac, 30, ok_)
-        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kittimeout'), ('tgt', be), ('el', el),
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kittimeout'), ('tgt', be), ('el', el),
                                               ('M', mm_), ('D', dd), ('sab', ksab)])
         fb.label(ok_)
     for n_ in range(4):
@@ -459,7 +459,7 @@ def _emit_phase(c):
     for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD, bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_DMG_HP, bks.KS_DMG_T):  # ... the ring, the wave count's peak, the strike life, the trade timer, the arrival plateau (peak + timer) and the damage clock
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
                                           ('to', fb.dyn(nph)), ('D', dd), ('Da', dda), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('urg', urg),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('Mov', dst=ph, src=nph)
