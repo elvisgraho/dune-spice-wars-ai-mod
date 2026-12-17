@@ -34,7 +34,7 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
    posts (`bcrr`; `vplan rch` / `ru` mark the `kd` forecast unreliable, never change the level) built 0608494 /
    f2c6cb4, unrun; `_kit_held` counts a started Defense Breaches. Commit bar kept on the strongest arrival-tested M
    (a sum rises for members that never arrive, 122247 `skip busy`); `Ms` on `kstrike` / `gather` / `kabort` shows
-   what a sum would ask. Agents: ballot fallback (council), mass at the base.
+   what a sum would ask. Agent on: village sieges (`strat` keep in Action, Toxic Vapors, Aldalus stall).
 3. Fix the rows-contradict items below (Open: seen live and wrong).
 4. A winnable campaign strike, the step 4 release gate (`STRATEGIC-PLANS.md`), then a human-vs-AI match.
 
@@ -45,9 +45,9 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   3.2k). Fix: `ETA_Q` no longer bounds the hegemony top at >= `LATE_HEG`; `LEAD_RATIO` names it. Check: `bkill act
   leader` ~g900, no re-crown g1400-1700 (margin 0.55k), `vplan` lvl >= 1 from g~900; plans now start ~1000 g earlier.
 - Diplomatic Congresses g3001 (132825, 134810): Smugglers and Fremen voted Harkonnen the winner; its ForceTruce made
-  peace with Atreides (`dstat` War -> Peace, `nowar` g3005-3305, re-declared g3320). Cause:
-  `council._pick_diplomatic_congresses` falls back to the first candidate when all are at war with the leader (2e954bf
-  covered only the case with a non-war candidate).
+  peace with Atreides (`dstat` War -> Peace, `nowar` g3005-3305, re-declared g3320). Fixed (6b3db14, unrun): no
+  first-candidate fallback; when every candidate is at war with the leader the ballot abstains (`cnact act abstain`,
+  REVERSING "Diplomatic Congresses result"). Check `pivot4(-b)`: no forced peace of a member with the leader.
 - Mass (1254e8b, unrun): only Fremen reached the base (7-8 of 15-18 armies inside 80); Harkonnen was at peace until
   g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
@@ -87,9 +87,11 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   (`cnact`, `pdec` st 2 only at war with the leader); `choamcouncil(-nomil)` (`chtx` src, `dk`); killplan `vplan
   mode=asm` in phase 0. Review: a live AI-off span > 60 s; a truce turning point; cache ignores a changed launch sidecar.
 - Public-only partner forecasts (`ppt`, council pursue/hold, deny ballot), peace gate passing a pure Guarantee / any
-  offer during a siege (`pbs`), `nt`, `cncd`, `cnact ab ak df` (pivot4 rows, `rsv`). Open: partner plan reads in
-  `bkcamp/numbers.py` (M/P count, `bkstate.member_of`), `dipobs.py:181` `bk`, `joint.py:83,143`, `strat.py:941` (agents
-  on them); per-council assessment row; Guarantee direction. Built (9be4df0, a9fa70e, unrun): `common._bk_partner` = e publicly at
+  offer during a siege (`pbs`), `nt`, `cncd`, `cnact ab ak df` (pivot4 rows, `rsv`). No private-plan read of another
+  faction remains (`dipobs` `bk` dropped, `joint.py` target reads deleted); `bkcamp/numbers.py` reads partners' own posts
+  (`bcpo` / `bcpq`, fd5a8e9). Guarantee of Safety is one-way, one-shot (REVERSING): `stre` = sender gives. Built (6b3db14,
+  unrun): `cnasm` per council and resolution, `cnest` `inf` / `us` / `rv` and `why soon`; `dsend` `tc` = the pact's
+  treaty cost (whole price `cost` + `tc`). Built (9be4df0, a9fa70e, unrun): `common._bk_partner` = e publicly at
   war with our own target and not with us (humans and non-plan AIs now count), `_bk_split` = another faction publicly
   at war with our target, dmz reads only the pair stance, forecast joint credit for any faction at war with the leader;
   check `bkpart`, `dmz` / `pdec`, `split` / `oa_bk*`, hunt `vp_yes` / `vown`. Built (420c85f, unrun): base-kill kit preparation (Landsraad
@@ -105,9 +107,11 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   contract cost is the amount paid; `getResource` has no fog of war. The goods pass takes each short need in turn (`tna`,
   no repeat inside `TR_RETRY`); `pairs.py` skips a pair while `tbusy`; `tquote` reaches the steer menu (`QuoteMenu`).
   Open: TR_* untuned; whether the need order (Influence, Solari, Plascrete, Intel) loses a decisive purchase.
-- Adviser v3 requests (unrun): `gcap` (`rq` 5 with `proposeTrade`, `v` 3); `mod.cmd goal request FACTION --match TOKEN
-  --observed G --expires G+300` -> `gack` accepted, `greq attempt` + `settled`; same rid `duplicate`. Next: the council
-  owner registers `allocateBallot`. A new declaration writer calls `aimod_rpban`.
+- Adviser v3 requests (unrun): `gcap` (`rq` 7: `proposeTrade`, `allocateBallot`, probe; `v` 3); `mod.cmd goal request
+  FACTION --match TOKEN --observed G --expires G+300` -> `gack` accepted, `greq attempt` + `settled`; same rid
+  `duplicate`. `allocateBallot` (`rules/ballotreq.py`, ballot menu `steer/menus.py` from `cnest why soon`): after the
+  first `soon` row expect `cnact act request` and `cnv` at that count. Open: whether the goal poll runs while the council
+  pauses the clock. A new declaration writer calls `aimod_rpban`.
 - Roleplay / adviser rules (TESTBED "Adviser rules live check", `roleplay_adviser`): `gack` x3 accepted, stale / rule
   rejected, `rpon` src adv, `rpoff`, `rpblk` only while active; vanilla actor updates rejected; then a real provider.
 - Decision record (fdebb8d): `vdec` (did trg prev why alt iv bind est), `did` on `vplan` / bkill level, `vd` on
