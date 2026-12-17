@@ -393,6 +393,9 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    and the steer scores the neutral candidates `LV_MIN`..W from a leader village x `LV_W` while our land is farther than W
    (a village annexed there leaves the leader's villages within the mean army's walk; no army, claim or Supply Drop moves, so
    the base campaign's muster and go are untouched; public data only: our armies and land, the leader's village positions).
+   Next ring (killplan 173548: Harkonnen's only westward stone, Sand-fir, stood 447 from Tab-lab with W 260-330, `bklv` n 0
+   g1880-3450): a neutral candidate in (W, `LV_RING` x W] from a leader village and nearer to it than our land is scores x
+   `LV_W2` (1.5, below the in-W stone's 2.0); the denial drop keeps it the same way (Authority surplus rule unchanged).
    `bklv` `nc` / `dm` say whether vanilla listed any stepping stone; `bkpress` `as` / `am` split the supply refusals into
    out of reach even at full supply and a refill away (the Supply Drop cast for the campaign, `sdrop see why basekill`, is the other
    lever and stays the campaign's). It does not cut a press's softness bar (BK_PRESS 1.2 stays: no new evidence to retune it).

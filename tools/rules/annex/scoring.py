@@ -26,6 +26,10 @@ FOOT_MIN, FOOT_R, FOOT_W, FOOT_AUTH = 90, 350, 3.0, 150  # 90-350: outside the b
 # siege supply check admits SD_VAN_K x supply / (SUP_U x VSUP_PATH) units off our land (Harkonnen max supply 95-265, Smugglers
 # 160-310 in killplan 165117: 233 / 313 at the mean, a fixed 200 fitted neither)
 LV_MIN, LV_W = 90, 2.0
+# next ring (killplan 173548: Harkonnen's nearest stepping stone, Sand-fir, stood 447 from Atreides' Tab-lab with w 260-330, so
+# the steer scored nothing g1880-3450): a neutral candidate in (w, LV_RING x w] from a leader village that stands nearer to it
+# than our land does (a step toward it) is scored x LV_W2, below a stone inside w (a guess: LV_RING, LV_W2)
+LV_RING, LV_W2 = 2.0, 1.5
 TK_BLOCK = 90      # s: ... and after one of its sieges was cancelled before Action because another order took an army
 
 
@@ -260,6 +264,10 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Null', dst=lvs)
     lvw = fb.reg(cx.t('f64'))  # the walk
     fb.op('Mov', dst=lvw, src=b.const('f64', 0))
+    lvw2 = fb.reg(cx.t('f64'))  # the next ring's outer edge (LV_RING x the walk)
+    fb.op('Mov', dst=lvw2, src=b.const('f64', 0))
+    lvr = fb.reg(cx.t('f64'))  # our land's distance to the nearest leader village (the denial drop reads it: preset)
+    fb.op('Mov', dst=lvr, src=b.const('f64', 0))
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='lv_d')
     lvl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(1))
     fb.op('JNull', reg=lvl, offset='lv_d')
@@ -288,7 +296,6 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mul', dst=lvw, a=lvw, b=_ratio(fb, b, SD_VAN_K / (SUP_U * VSUP_PATH)))
     fb.op('JSLte', a=lvw, b=b.const('f64', LV_MIN), offset='lv_d')
     lvk = fb.reg(cx.t('i32'))
-    lvr = fb.reg(cx.t('f64'))  # our land's distance to the nearest leader village
     lvx = fb.reg(cx.t('f64'))
     lve = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=lvk, src=b.const('i32', 0))
@@ -304,8 +311,10 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JAlways', offset='lv_s')
     fb.label('lv_sd')
     fb.op('JSLte', a=lvr, b=lvw, offset='lv_d')  # already within the walk of one of them
+    fb.op('Mul', dst=lvw2, a=lvw, b=_ratio(fb, b, LV_RING))
     lvn = fb.reg(cx.t('i32'))
     lvm = fb.reg(cx.t('f64'))  # the nearest listed neutral candidate to a leader village
+    lvcm = fb.reg(cx.t('f64'))  # this candidate's nearest leader village at or beyond LV_MIN
     lvnc = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=lvn, src=b.const('i32', 0))
     fb.op('Mov', dst=lvnc, src=b.const('i32', 0))
@@ -323,8 +332,9 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JSLte', a=bksc, b=b.const('f64', 0), offset='lv_c')
     fb.op('Incr', dst=lvnc)
     fb.op('Mov', dst=lvk, src=b.const('i32', 0))
+    fb.op('Mov', dst=lvcm, src=b.const('f64', 1 << 30))
     b.loop_head('lv_i')
-    fb.op('JSGte', a=lvk, b=b.field(lvs, 'length'), offset='lv_c')
+    fb.op('JSGte', a=lvk, b=b.field(lvs, 'length'), offset='lv_ie')
     fb.op('Mov', dst=lve, src=b.cast(b.call('hl.types.ArrayObj.getDyn', lvs, lvk), 'ent.Entity'))
     fb.op('Incr', dst=lvk)
     fb.op('JNull', reg=lve, offset='lv_i')
@@ -333,8 +343,18 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=lvm, src=lvx)
     fb.label('lv_m')
     fb.op('JSLt', a=lvx, b=b.const('f64', LV_MIN), offset='lv_i')
-    fb.op('JSGt', a=lvx, b=lvw, offset='lv_i')
+    fb.op('JSGte', a=lvx, b=lvcm, offset='lv_i')
+    fb.op('Mov', dst=lvcm, src=lvx)
+    fb.op('JAlways', offset='lv_i')
+    fb.label('lv_ie')
+    fb.op('JSGt', a=lvcm, b=lvw2, offset='lv_c')  # beyond the next ring (or none at or beyond LV_MIN)
+    fb.op('JSGt', a=lvcm, b=lvw, offset='lv_rg')
     fb.op('Mul', dst=bksc, a=bksc, b=_ratio(fb, b, LV_W))
+    fb.op('JAlways', offset='lv_bs')
+    fb.label('lv_rg')
+    fb.op('JSGte', a=lvcm, b=lvr, offset='lv_c')  # no step toward the village: not a stone
+    fb.op('Mul', dst=bksc, a=bksc, b=_ratio(fb, b, LV_W2))
+    fb.label('lv_bs')
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(bke_), fb.dyn(bksc))
     fb.op('Incr', dst=lvn)
     fb.op('JAlways', offset='lv_c')  # one boost per candidate
@@ -387,6 +407,8 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=lvx, src=b.call('ent.Entity.getDistTo', dne, lve))
     fb.op('JSLt', a=lvx, b=b.const('f64', LV_MIN), offset='dnv_s')
     fb.op('JSLte', a=lvx, b=lvw, offset='dnv')   # in the steer's band: stays
+    fb.op('JSGt', a=lvx, b=lvw2, offset='dnv_s')
+    fb.op('JSLt', a=lvx, b=lvr, offset='dnv')   # the next ring, a step toward the village: stays
     fb.op('JAlways', offset='dnv_s')
     fb.label('dnv_x')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(dne))
