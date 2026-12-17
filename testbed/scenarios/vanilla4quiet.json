@@ -1,0 +1,148 @@
+{
+  "_doc": "Memory experiment: vanilla4 with the AIMOD log off (switch LOG_OFF: `aimod_log` returns at once, no row is built or written; the game's own log stays). Run as long as a vanilla4 match (`mod match 21`, a fixed real-minute cap: there are no AIMOD rows for the match to read game time or end from) and compare the `memory:` ws growth per real minute (match.ps1's samples; game time comes from the game log) with vanilla4's +237 MB per real minute (2.1 -> 6.9 GB in 20 real min). Growth that stays: rows are not the source (next arms: noRender3d false, then an unmodded game).",
+  "startResources": {
+    "Solari": 25000,
+    "Plascrete": 6000,
+    "Manpower": 1500,
+    "Authority": 1500,
+    "Influence": 1200,
+    "Intel": 1500,
+    "Agent": 12,
+    "GuildFavor": 300
+  },
+  "armies": {
+    "Atreides": [
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier"
+    ],
+    "Harkonnen": [
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Demo",
+      "H_Demo",
+      "H_Demo",
+      "H_Elite",
+      "H_Elite"
+    ],
+    "Smugglers": [
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Demo",
+      "S_Demo",
+      "S_Elite",
+      "S_Elite"
+    ],
+    "Fremen": [
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Special",
+      "F_Special",
+      "F_Demo",
+      "F_Elite",
+      "F_Elite"
+    ],
+    "Corrino": [
+      "C_Trooper",
+      "C_Trooper",
+      "C_Trooper",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Special",
+      "C_Elite"
+    ],
+    "Ecaz": [
+      "E_Trooper",
+      "E_Trooper",
+      "E_Trooper",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Special",
+      "E_Elite"
+    ],
+    "Vernius": [
+      "V_Soldier",
+      "V_Soldier",
+      "V_Soldier",
+      "V_Trooper",
+      "V_Trooper",
+      "V_Special",
+      "V_Elite",
+      "V_Elite"
+    ]
+  },
+  "humanSlot": 1,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "resAll Hegemony 8000",
+      "res Hegemony 8000",
+      "relationship Atreides Harkonnen War",
+      "relationship Atreides Smugglers War",
+      "relationship Atreides Fremen War",
+      "speed 4"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "lateMinutes": 1,
+  "grantDevelopments": {
+    "Harkonnen": [
+      "SupportStructures"
+    ],
+    "Smugglers": [
+      "SupportStructures"
+    ],
+    "Fremen": [
+      "SupportStructures"
+    ]
+  },
+  "speed": 8,
+  "noRender3d": true,
+  "switches": {
+    "VANILLA_FACTIONS": [
+      "Atreides",
+      "Harkonnen",
+      "Fremen",
+      "Smugglers"
+    ],
+    "LOG_OFF": true
+  }
+}

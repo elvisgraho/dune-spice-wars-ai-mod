@@ -904,9 +904,12 @@ VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: th
 KILL_DAYS_DIV = 1      # test lever, not behavior: divides victory.py's VP_FULL_D (the damage days of a whole base). 1: the build is
                        # unchanged. Set by a scenario's `"switches": {"KILL_DAYS_DIV": 40}` (a number >= 1) so a level-2 kill plan
                        # starts in a short match (the real estimate, ~538 days, never passes a fresh intervene there)
+LOG_OFF = False        # test lever, not behavior: `aimod_log` (inject.build_log) returns at once, so no AIMOD row is written (memory
+                       # experiment `vanilla4quiet`). False: the build is unchanged. Set by a scenario's `"switches": {"LOG_OFF": true}`
 _FACTION_KINDS = ('Atreides', 'Harkonnen', 'Smugglers', 'Fremen', 'Corrino', 'Ecaz', 'Vernius')
 _LIST_SWITCHES = ('VANILLA_FACTIONS',)
 _NUM_SWITCHES = ('KILL_DAYS_DIV',)
+_FLAG_SWITCHES = ('LOG_OFF',)
 
 
 def _switch_override():
@@ -922,8 +925,13 @@ def _switch_override():
                 raise ValueError(f'AIMOD_SWITCHES: {name}={value!r}: expected a number >= 1')
             globals()[name] = value
             continue
+        if name in _FLAG_SWITCHES:
+            if not isinstance(value, bool):
+                raise ValueError(f'AIMOD_SWITCHES: {name}={value!r}: expected true or false')
+            globals()[name] = value
+            continue
         if name not in _LIST_SWITCHES:
-            raise ValueError(f'AIMOD_SWITCHES: {name}: not a config value of rules/thresholds.py ({_LIST_SWITCHES + _NUM_SWITCHES})')
+            raise ValueError(f'AIMOD_SWITCHES: {name}: not a config value of rules/thresholds.py ({_LIST_SWITCHES + _NUM_SWITCHES + _FLAG_SWITCHES})')
         if (not isinstance(value, list) or len(set(value)) != len(value)
                 or any(k not in _FACTION_KINDS for k in value)):
             raise ValueError(f'AIMOD_SWITCHES: {name}={value!r}: expected a list of distinct faction kinds {_FACTION_KINDS}')

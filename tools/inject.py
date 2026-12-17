@@ -272,6 +272,10 @@ def build_log(cx):
     g = next(op.df['global'].value for op in dolog.ops
              if op.op == 'GetGlobal' and dolog.regs[op.df['dst'].value].value == log_t)
     lg, fl, v = fb.reg(log_t), fb.reg(cx.t('sys.io.FileOutput')), fb.reg(cx.t('void'))
+    from rules.thresholds import LOG_OFF  # test lever (scenario switch): the logger returns at once, no row is built or written
+    if LOG_OFF:
+        fb.op('Ret', ret=v)
+        return fb.build()
     guard = fb.try_()
     fb.op('GetGlobal', dst=lg, **{'global': g})
     fb.op('Field', dst=fl, obj=lg, field=cx.field(log_t, 'fileLog'))

@@ -140,6 +140,7 @@ records it, so switching scenarios re-patches). Without the key, both boots stay
   with Atreides listed (not the humanSlot faction, whose slot reads Medium after `ai true`); change the one name to
   rotate the arm. It is not yet a pure vanilla baseline (layer D and the data pack remain). `vanilla4.json` lists all four factions: the
   memory baseline (compare `mod log`'s `memory:` line with a fast-based match of the same length).
+  `"switches": {"LOG_OFF": true}` (true / false only; test lever, false leaves the build byte-identical) makes `aimod_log` return at once: no AIMOD row is built or written (the game's own log stays, the hooks run on). `vanilla4quiet.json` = vanilla4 with it: the memory experiment's log-off arm. The match then has no `g` / `t` rows, so run it by real minutes (`mod match 21`) and read ws growth per real minute from the `memory:` samples (vanilla4: +237 MB per real minute, 2.1 -> 6.9 GB in 20.1 min).
 - `"grantDevelopments": {"Fremen": ["SupportStructures"]}` lays a development's attributes on that faction's own
   trait from the first second (hidden; the development itself stays unresearched, so researching it later stacks).
   Unknown faction or development ids stop the build. For testing the base-kill kit without waiting for research;
