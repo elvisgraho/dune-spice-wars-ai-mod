@@ -479,7 +479,10 @@ class EmittedSectionsRun(unittest.TestCase):
             p.setup('build_rsguard')
             p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order]))), 1: 1.0})
             p.maps[game] = Obj(inst=Obj(state=Obj(time=t)))
-            p.handlers = {hostile: lambda a: True}
+            by_name = {n_: f for f, n_ in p.names.items()}
+            # the home candidate's slot test (strand._nearest_home -> common._slot_test): a free cell beside it
+            p.handlers = {hostile: lambda a: True, by_name['ent.Entity.get_radius']: lambda e: 10.0,
+                          by_name['logic.ai.AIOrders.findPositions']: lambda *a: [Obj(x=1.0, y=1.0)]}
             self.reaches(p, 0, {'end', 'rhsd'})  # rhsd: _nearest_home's scan done, the army is about to be sent home
 
     def test_discovery_gate_slot_test_runs(self):
