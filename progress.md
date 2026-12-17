@@ -60,8 +60,14 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    leader-village `refuse weak` / `ready` were correct (0.62 of the bar, median). leaderpress named Fremen (most-raided
    owner): fixed, it reads `bkill act leader`. Added `pmx` `gfar` (gate-refused even at full supply), bkreach `need` /
    `gfar` / `footx`. Live: if `gate` is mostly `gfar` the walk is unaffordable (footholds help); if small, counting
-   refillable armies in Pm is the candidate. Open: Authority for footholds vs neutral Annexes; a Drop kept for leader
-   raids (`sdfree` readers); whether Liberate / Pillage cut the leader's Hegemony rate (vheg around a capture).
+   refillable armies in Pm is the candidate. Denial reading merged (unseen): a captured leader village cuts its
+   Hegemony total once by one village (600 medium map, +1000 special region; `ControlledRegions` is NoStock, a level,
+   not a rate, about 15 days of tax); Pillage unverified. Footholds are not vanilla Annex candidates, so muster posts
+   `bcden` / `bcdnk` when the foothold pick is cost-bound (`footx` why 4) or running and the saving fits half the time
+   to the leader's finish; then scoring drops dear neutral Annexes beyond `BUNKER_R` (`bkden`), leader villages score
+   x1.6 and are held while nearly affordable, the Drop's reach and lock go to leader / foothold orders only. Nothing in
+   muster / go / strike reads it. Live: `bkden` rows, `footx` why 4 -> `footcap`, `au` climbing, `sdrop lock` targets;
+   failure = `bkden` with no `footcap` for long. Open: DEN_* untuned; `sdrop-trip` lock has no denial filter.
    Before: `125641` (main 1b0fb5b; every fix through the joint press): `end: win Hegemony Atreides g4501`,
    12.8 min (120610: g3615, 122247: g3398); bcheck / opzone / suite green, no `trap`. Seen: the drop credit (Pm/Da
    mean 1.13-1.19, was 0.27; drops cast 3 / 2 / 2 why basekill), phases up to 3, `footx` why 3 / 4 / 5, `kstrike why
@@ -187,8 +193,10 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    mod-faction valuation between the peace gate and vanilla). Rows `tneed tcand tdec tsend tsettle tpay tin`. Check:
    `spiceshort` (Harkonnen buys the gap, `tsend` r 1, `tpay` ok), `spicenone` (`tdec nopartner`, no offer). Open:
    `getCurrentContractCost` = the paid amount; whether a partner's Spice and tax are visible to a rival; TR_* untuned;
-   adviser `proposeTrade` executor (call `helpers['texec']`); vanilla initiation still runs. Running: forward territory
-   vs the leader, Atreides rebel defense at Rabnah, goals.py build fix (bcheck on 254c502 stopped in `_one_of`).
+   adviser `proposeTrade` executor (call `helpers['texec']`); vanilla initiation still runs. goals.py build crash
+   fixed: a later `from rules.common import *` re-exported `thresholds.ACTION` (5) over goalspec's `ACTION` (now
+   `ACTION_KEYS`). Running: Atreides rebel defense at Rabnah, base siege stall at 48% (134810), namecheck star-import
+   shadowing check.
 4. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 5. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
