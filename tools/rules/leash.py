@@ -154,7 +154,7 @@ def build_leash(cx, helpers, cover, pw):
     fb.op('Mov', dst=last, src=b.const('f64', 1))  # its last army: the chase ends
     fb.label('lk')
     _take_army(fb, b, cx, o, a)
-    _move_to(fb, b, cx, ae, b.field(near, 'posx'), b.field(near, 'posy'), fac)
+    _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), fac)
     hf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hf, src=zero)
     fb.op('JFalse', cond=hero, offset='lg')

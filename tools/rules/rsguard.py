@@ -95,7 +95,7 @@ def build_rsguard(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', mpo, fb.dyn(a))
     b.call('haxe.ds.ObjectMap.remove', mpq, fb.dyn(a))
     _take_army(fb, b, cx, o, a)
-    _move_to(fb, b, cx, ae, b.field(near, 'posx'), b.field(near, 'posy'), fac)
+    _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), fac)
     fb.op('JAlways', offset='end')  # one per tick: the order list changed
     fb.label('best')
     b.call('haxe.ds.ObjectMap.set', mpd, fb.dyn(a), fb.dyn(d))

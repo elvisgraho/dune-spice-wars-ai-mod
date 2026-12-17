@@ -326,7 +326,7 @@ def build_opzone(cx, helpers):
     _take_army(fb, b, cx, o, a)
     fb.label('oz_noo')
     fb.label('oz_mv')
-    _move_to(fb, b, cx, ae, bx, by, fac, rejected='oz_rej')
+    _move_to(fb, b, cx, a, bx, by, fac, rejected='oz_rej')
     b.call('haxe.ds.ObjectMap.set', mm, fb.dyn(a), fb.dyn(t))
     fb.op('Mov', dst=q, src=left)  # held (common `_emerg_set`) for the rest of the operation, at most OPZ_HOLD_T
     fb.op('JSLte', a=q, b=b.const('f64', OPZ_HOLD_T), offset='oz_hd')

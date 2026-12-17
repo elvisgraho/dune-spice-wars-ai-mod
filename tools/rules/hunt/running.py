@@ -291,7 +291,7 @@ def _emit_running(
     # so a prey stopping now and then doesn't reset it): a dying prey that keeps running drags the stack on while
     # supply drains. A prey standing and fighting keeps the waiver until it dies (Atreides crushing Fremen at
     # Bir-rekh at 10-13x were pulled home by a wall-clock cap and lost an army left behind)
-    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', core), offset='supok')
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', b.cast(core, 'ent.Army')), offset='supok')  # core: a group member, Army by the member loop's cast
     crm = _global_map(fb, b, cx, 'hcrush')
     crv = b.call('haxe.ds.ObjectMap.get', crm, fb.dyn(o))
     fb.op('Mov', dst=q, src=b.const('f64', 0))
@@ -412,7 +412,7 @@ def _emit_running(
     kz = b.call('ent.Entity.get_zone', core)
     fb.op('JNull', reg=kz, offset='kdone')
     fb.op('JNotEq', a=b.field(kz, 'owner'), b=pf, offset='kdone')
-    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', core), offset='kdone')  # standing and fighting: finish it
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', b.cast(core, 'ent.Army')), offset='kdone')  # standing and fighting: finish it
     # on it (within CATCH_R) at ENTER x (threat + cover) / terrain: a fight, not a run home (Smugglers' 365k vs 133k
     # in contact at Tabdalus, which Fremen had just annexed: its zone turned theirs mid-fight, aborted `chase` at dn 9)
     fb.op('JSGt', a=need, b=b.const('f64', CATCH_R), offset='krun')
