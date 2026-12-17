@@ -527,6 +527,18 @@ Function ids are hlboot.dat's; resolve by name. Signatures read from the functio
   So a Corrino base that dies while `Faction.mainBases` still holds another is not an elimination: the campaign
   (`bkstate.camp_base`, map `bcb`) keeps its base while it is in the target's active `mainBases` and rebinds to
   `get_mainBase` under a new generation (`bcamp state` `cg`) when it is not.
+- **Elimination (decompiled 2026-12-17, `State.losePlayer` f@14182 -> `__impl` f@14006, `Player.loseGame` f@6171, `State.onFactionLost__impl` f@14009, `ChoamMarket.onEvent` f@14287):**
+  `losePlayer` is a server RPC; `p.loseGame(r)` then `players.remove(p)` (not `startPlayers`, not `State.factions`: the dead faction stays in
+  both arrays), `checkWin`, `onFactionLost`. `loseGame` (die reasons only): its structures are cleared (a Village / VillageFortified first
+  gets trait `Devastated` for `Village_Devastation_Days` = 10 days and `changeOwner(null)`, so its villages stay on the map, neutral; the
+  decompile's nesting of the HQ / LocalSietch / InfiltrationCell exemptions is not read exactly); units `die`; zones `changeOwner(null)` and the
+  faction's zone list empties; sietch alliances end (`endAlliance`) and sietch trades end; `Resolutions.removeActiveCharters(p)` (its
+  charters, the Governor's included); its GhostMarketDiscovery events go; `FactionManager`s with `removeOnLose` (default false) remove
+  themselves; alerts `FactionEliminated` (`FactionAssassinated` / `AssassinationDone`) go to the others; event `OnPlayerDefeat` ->
+  `ChoamMarket.onEvent` `retractShares` (its shares back to the open pool). NOT touched: resources (its Influence stays), diplomatic
+  statuses (`State.areAtWar` stays true), Landsraad placed votes. `AIController.regularUpdate` returns at `owner.hasGameEnded`, so a dead
+  faction's AI ticks no rule; `Faction.get_mainBase` is null (`mainBases` empty) for it, `Structure.get_isActiveMainBase` is false for a
+  dead base (state Dead). After `checkWin` the vanilla game ends the match unless the driver keeps playing.
 - **Readers:** hegemony `Faction.getResource(7)`, rate `getCachedResNetProd(7)`, win 30000 (const 8), near 20000 (const
   9). CHOAM `state.choamMarket.getFactionSharesRatio(f)` 14263 (win > 0.5, shown 0.4). Governor
   `state.resolutions.getCharterOwner("DuneGovernor")`, `ResolutionManager.getGovernorRemainingTime()` 15056 (null without

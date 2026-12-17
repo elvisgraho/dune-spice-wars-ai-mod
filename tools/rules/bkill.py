@@ -198,7 +198,13 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=x, offset='p2')
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='p2')  # eliminated / no base
+    # an eliminated faction (`State.losePlayer`: its main bases, structures and units are gone, it stays in `State.factions`):
+    # it is no contender and keeps no finish, route or ETA of its own: the stale reading would keep it the leader's days
+    fb.op('JNotNull', reg=b.call('ent.Faction.get_mainBase', x), offset='p2l')
+    for m_ in (bke, bkd, bkrt, bkdh, bkdc, bkdg):
+        b.call('haxe.ds.ObjectMap.remove', m_, fb.dyn(x))
+    fb.op('JAlways', offset='p2')
+    fb.label('p2l')
     fb.op('Mov', dst=h, src=b.call('ent.Faction.getResource', x, b.const('i32', 7)))
     fb.op('JSGte', a=hb2, b=h, offset='hh_d')
     fb.op('JSGte', a=hb1, b=h, offset='hh_2')
@@ -342,6 +348,15 @@ def build_bkill_tick(cx, helpers):
     cur, cand = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=cand)
     fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', bkl, sk), 'ent.Faction'))
+    # the sitting leader was eliminated (its base was the kill): there is no leader to keep and nothing to confirm a replacement
+    # against, so the seat is empty at once (the victory decision reads none: level 0, no target) and the next leader is
+    # chosen below by the same rules as at the start of a match, from the factions still standing
+    fb.op('JNull', reg=cur, offset='lg_d')
+    fb.op('JNotNull', reg=b.call('ent.Faction.get_mainBase', cur), offset='lg_d')
+    _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'gone'), ('tgt', fb.get(cur, 'kind'))])
+    b.call('haxe.ds.ObjectMap.remove', bkl, sk)
+    fb.op('Null', dst=cur)
+    fb.label('lg_d')
     # a sitting hegemony leader stays late down to LATE_KEEP x LATE_HEG while it still holds the top (the coalition's own cuts of its
     # villages must not end the plan: killplan 20261217-151125, Atreides 18.8-19.6k from g1080, plan level 0 until g1600)
     fb.op('JFalse', cond=eh, offset='lk_d')
@@ -353,10 +368,9 @@ def build_bkill_tick(cx, helpers):
     fb.op('JFalse', cond=late, offset='cand_d')
     fb.op('JNull', reg=cur, offset='c_new')
     ecv = b.call('haxe.ds.ObjectMap.get', bke, fb.dyn(cur))
-    fb.op('JNull', reg=ecv, offset='c_new')  # the leader is gone (eliminated)
+    fb.op('JNull', reg=ecv, offset='c_new')  # no finish reading for it
     ecur = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=ecur, src=ecv)
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cur), offset='c_new')
     # an imminent finish that is not the sitting leader's is examined first
     fb.op('JEq', a=leadi, b=cur, offset='s_keep')
     fb.op('JSGte', a=bi1, b=bi2, offset='s_keep')
