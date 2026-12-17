@@ -270,6 +270,8 @@ class Probe:
             return args[0].get('supply', 100)
         if name.endswith('get_owner'):
             return args[0].get('owner')
+        if name.endswith('get_diplomaticOwner'):  # the faction answerable for a hostile act on it: the owner unless the fixture says otherwise (a sietch's Fremen player, a militia's village owner)
+            return args[0].get('diplomaticOwner', args[0].get('owner'))
         if name.endswith('isMechanical'):
             return args[0].get('mechanical', False)
         if name.endswith('isFlying'):
