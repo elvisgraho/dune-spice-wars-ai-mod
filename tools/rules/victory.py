@@ -60,7 +60,10 @@ from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 from rules.thresholds import KILL_DAYS_DIV
 
 VPLAN_LOG = 60    # s between `vplan` rows per faction
-SELF_RACE = 1.25  # our own ETA within this x the leader's: we race, we don't join
+SELF_RACE = 1.0   # our own ETA at most this x the leader's: we race, we don't join. 1.0: a faction that finishes AFTER the leader
+#                   loses the race unless the leader is stopped, so it joins (killplan 0a798807: Harkonnen, 5.8k behind, read
+#                   es 108 against the leader's 103 at g1560, took `accelerate`, sent the leader a peace offer that Atreides
+#                   confirmed at g1638, and raced again at g1960-2160; every accelerate row of its had es > el)
 LVL_HYST = 1.3    # the race edge holds while accelerate is the incumbent: up to SELF_RACE x this
 # The days a base kill takes (docs/AI-POLICY.md "Victory planner"): VP_ASM_D (assembly + travel) + the base hp / the hp a campaign
 # really takes off per day. Sources: matches 20261216-141526 / -152618 / -175800 (`bcamp bcp` rows: `life` of the campaign base,
