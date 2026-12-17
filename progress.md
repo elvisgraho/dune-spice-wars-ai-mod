@@ -55,7 +55,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   production per party while active. `rules/pactkeep.py` `war_intent` (our live war proposal on the pair, or the WAR
   wake record): no agreement offered (`tdec` why war) or accepted (`tin` refuse why war) from a faction we hold a war
   decision on. Check: no `dact` ArmySiege on a Peace partner's structure, ForcePeace `dtend` age ~300 s, the war rows.
-  Agent on: the other order builders' missing status test.
+  The other order builders: the treason guard below.
   Diplomatic Congresses judged per candidate (01b1003, unrun): pivot4 g3002 nobody voted (the gate needed a named leader)
   and Harkonnen won 29-28 on Minor Houses' votes, truce with the three at war with it; killplan 221611 g3002 Fremen paid
   190 of 208 to back itself (the open-ballot pick, e4ffaa8), ending its own war on Atreides (re-declared 36 s later).
