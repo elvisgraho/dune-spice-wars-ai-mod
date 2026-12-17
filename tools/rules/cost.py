@@ -62,10 +62,26 @@ def slot(cx, name):
     return s[name]
 
 
+def _clock(cx):
+    """aimod_clock() -> f64: the app clock, read inside its own try_() (0 when it throws). Every measured function (a
+    vanilla-reached wrapper has no trap of its own around its laps) calls this appended function instead of
+    `$Const.get_appTime`, so no clock read sits outside a trap (bcheck untrapped)."""
+    k = cx.__dict__.get('_cost_clock')
+    if k is None:
+        fb = FB(cx, [], cx.t('f64'))
+        t = B(fb).const('f64', 0)
+        guard = fb.try_()
+        fb.op('Call0', dst=t, fun=cx.fn('$Const.get_appTime').findex.value)
+        fb.end_try(guard)
+        fb.op('Ret', ret=t)
+        k = cx.__dict__['_cost_clock'] = fb.build()
+    return k
+
+
 def now(fb, cx):
     """f64 register: the app clock."""
     t = fb.reg(cx.t('f64'))
-    fb.op('Call0', dst=t, fun=cx.fn('$Const.get_appTime').findex.value)
+    fb.op('Call0', dst=t, fun=_clock(cx))
     return t
 
 
@@ -173,5 +189,5 @@ def finish(cx, helpers, new_ids):
         return {}
     f = build_flush(cx, helpers)
     op.df['fun'].value = f
-    new_ids.add(f)
+    new_ids.update({f, _clock(cx)})
     return {'cost': len(_slots(cx))}

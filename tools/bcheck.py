@@ -266,13 +266,13 @@ def _static_calls(f):
 
 
 # Ops that cannot throw: constants, register moves, every jump (a compare of two registers or a null test), plain
-# int / float arithmetic and conversions, returns, a string constant load, a global slot read (`GetGlobal`: a plain load of the module's global table, no null check), and a constructor alloc (HL's
+# int / float arithmetic and conversions, returns, a string constant load, a global slot read or write (`GetGlobal` / `SetGlobal`: a plain load / store in the module's global table, no null check; rules/cost.py's f64 totals), and a constructor alloc (HL's
 # out-of-memory is a fatal abort, not a catchable exception). Calls, field reads, casts, indexing and the integer
 # divisions do not. A DynSet on an object this function built itself (`_fresh`) and the string-box alloc
 # `$String.__alloc__` (`_ALLOC`) cannot throw either: _leaks() excepts them, so a log row can be built before its try_().
 _NO_THROW = frozenset(('Bool', 'Int', 'Float', 'Null', 'Mov', 'Ret', 'Label', 'Not', 'MakeEnum', 'Incr', 'Decr',
                        'Add', 'Sub', 'Mul', 'Neg', 'ToInt', 'ToSFloat', 'ToUFloat', 'New', 'String', 'GetGlobal',
-                       'StaticClosure')) | JUMPS
+                       'SetGlobal', 'StaticClosure')) | JUMPS
 _ALLOC = '$String.__alloc__'
 
 

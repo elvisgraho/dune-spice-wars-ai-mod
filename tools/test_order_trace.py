@@ -39,6 +39,8 @@ class Machine:
             self.helpers['armu']: lambda *a: self.call(self.helpers['armu'], list(a)),
             self.helpers['arm']: lambda *a: self.call(self.helpers['arm'], list(a)),
         }
+        if self.helpers.get('clock') is not None:  # rules/cost.py: the wrapper's laps call the trapped clock helper
+            p.handlers[self.helpers['clock']] = lambda: 0.001
         if original is not None:
             p.handlers[original[0]] = lambda *a: (self.original_calls.append(a), original[1])[1]
         p.array_native = p.array_alloc = -1
@@ -69,6 +71,7 @@ class OrderTraceHelpers(unittest.TestCase):
             cls.targets = cx.fn('logic.ai.AIOrder.removeUnits')
             cls.one = inject.wrapper(cx, cls.target, 'uleave', inject._leave_one, None, cls.helpers)
             cls.many = inject.wrapper(cx, cls.targets, 'uleave', inject._leave_many, None, cls.helpers)
+            cls.helpers['clock'] = cx.__dict__.get('_cost_clock')
         finally:
             FB.build = build
         cls.names = {f.findex.value: boot._name(cls.code, f) for f in cls.code.functions}
