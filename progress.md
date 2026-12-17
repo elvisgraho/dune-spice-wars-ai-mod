@@ -80,6 +80,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   ballots 120 / 100 / 250 refunded); no whole stocks on vanilla ballots; `lost` never fired. Agents on: Atreides -144
   Influence at the C6 count with no row (CHOAMNegotiations / LossOfRights ballots), the C6 CouncilSpeaker `block` race
   abandoned at 349 of 464 (~205 Influence sunk), Atreides `inel` after winning a charter; no `vheg` rows (Political-only).
+  Tooling (520385f): namecheck `reg_rebinds` flags a register name rebound by a `for` / `with` / `except` target or a
+  non-register assignment and read after (cf4f37e's `for k in range(3)` in `build_raid` turned the launch loop's counter
+  into register 2: bcheck `Int void`, fixed 8bfc0c0); bcheck type issues now name the rule and source line.
   Hegemony threat picture (b303022, 01abc23, unrun): choamcouncil 223720 Fremen won g1566 by an Annex (order g1451,
   Action ~g1491) while every `vheg` read it 19 days out (c1-c3 from the nearest villages), and Atreides' `c2` 5 -> 3 had
   no order behind it. Now two pictures in `victory.py`: the published `fin` / `bkd` (vplan, leader, coalition, raids)
