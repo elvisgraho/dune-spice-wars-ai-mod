@@ -63,8 +63,9 @@ a separate outcome).
 
 Focus: an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> {k, tgt, w, hi, exp, rev},
 w from GOAL_W by priority, hi 1 for a high one), an accepted `clear` removes it. A rejected update leaves it as it was."""
-from goalspec import (ACCEPTED_VERSIONS, ACTION, GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, REQUEST_KINDS, REQUEST_MAX_S,
+from goalspec import (ACCEPTED_VERSIONS, ACTION as ACTION_KEYS, GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, REQUEST_KINDS, REQUEST_MAX_S,
                       REQUEST_VERSION, RULES_VERSION, UPDATE)
+# ACTION_KEYS, not ACTION: the star import below brings thresholds.ACTION (the AIOrder phase 5) and would shadow it
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate
 
@@ -416,7 +417,7 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     check('action')
     fb.op('JNotEq', a=_typeof(fb, b, act), b=b.const('i32', T_OBJECT), offset='gv_no')
     check('field')
-    _only_fields(fb, b, cx, act, ACTION, 'gv_no')
+    _only_fields(fb, b, cx, act, ACTION_KEYS, 'gv_no')
     check('kind')
     fb.op('JNull', reg=kind, offset='gv_no')  # `kind` holds the action's kind only when it is a literal of REQUEST_KINDS
     check('request')
