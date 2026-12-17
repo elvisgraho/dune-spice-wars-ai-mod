@@ -817,6 +817,7 @@ class EmittedSectionsRun(unittest.TestCase):
         if level is not None:
             p.maps[ids['bkv']][us] = level
             p.maps[ids['bkl']][state] = lead
+            p.maps[ids['vtgt']][us] = lead  # a level >= 1 faction's own target (rules/victory.py), the one the proposals read
         return p, us, lead, state, ids
 
     def test_victory_observation_runs(self):

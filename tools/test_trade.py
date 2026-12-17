@@ -127,7 +127,8 @@ class TradeExec(unittest.TestCase):
                 if 'check' in knob:
                     self.assertEqual((calls['start'], calls['send'], calls['reset']), ([], [], []))
                 else:
-                    self.assertEqual(calls['send'] == [], len(calls['reset']) == 1)  # unsent: reset; sent: not
+                    sent = any(t['time'] for t in calls['send'])  # a refused send (r 16) leaves the draft unsent
+                    self.assertEqual(not sent, len(calls['reset']) == 1)  # unsent: reset; sent: not
                 self.assertNotIn(us, p.maps[p.map_ids['tbusy']])
 
     def test_a_treaty_only_offer_carries_no_resources_and_a_second_give_is_one_more_item(self):
@@ -171,6 +172,7 @@ class TradeIncoming(unittest.TestCase):
         us = Obj(kind='Smugglers', mainBase=Obj(), tradeManager=Obj())
         them = Obj(kind='Atreides', mainBase=Obj())
         p.setup('build_trade_incoming')
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the refusal stamps the counter-offer candidate
         calls = []
         _cancel, refuse, _confirm = sorted(f for f, v in p.built.items() if v[0].endswith('build_dip_answer'))
 
