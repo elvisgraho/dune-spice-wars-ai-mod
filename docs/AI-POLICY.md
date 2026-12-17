@@ -730,6 +730,12 @@ The campaign uses direct commands and a shared strike against the main base.
   Kit timing: Defense Breaches / Sabotage (`opsbrain/casting.py` `_bk_wave_arrival`, `BC_BREACH_R` 250) need a wave stamp (`bcdpa`), which only the direct
   raze sets after the strike commit, so the pack at the rendezvous does not fire them; the base-kill Supply Drop (`sdrop.py` `BC_SD_R` 250, 3 armies, no
   stamp) waits for `bcsrd` (the release).
+  Where the pack waits (killplan 182854): armies standing at 230-300 out lose ~0.6 % of max supply a second (data `Army_Supply_DailyDrain` 50 / 30 s day),
+  `_arrive_gate` pulls them back to refill ~50 s after arrival and the walk home (own land 330-450 out for Smugglers) killed several at supply 0, while the go
+  waited 300 s for its arrivals. The rendezvous therefore sits on our own no-drain ground on the ring's bearing when there is any from `BC_KS_RDV` out to
+  `BC_KS_RDV_MAX` 450 (go.py `rv_s`, sampled every `BC_AP_STEP`, `_nodrain_zone`); none in reach keeps the 250 point. Each member's own land sets its own
+  point, so members of different land wait apart and the release walks them in from there. Not built: a drop cast on the rendezvous (it lasts 90 s, the
+  wait up to 300).
 - `raze.py` sends waves at the base. Check `direct`, `in80`, `bcp`, operation timing and
   reinforcements. The wave retreat hold and rotation can change which armies stay exposed.
   In `phase._emit_trade`, `kitend.lost` measures the fall from peak wave presence in the
