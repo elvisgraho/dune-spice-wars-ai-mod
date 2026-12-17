@@ -537,7 +537,7 @@ def build_trade_request(cx, helpers, stance, gap, give, execf):
 
     gv1, gv2, av, tr, tos = (fb.reg(cx.t('String')) for _ in range(5))
     gq1, gq2, aq = _f(fb, cx), _f(fb, cx), _f(fb, cx)
-    for r_ in (gv1, gv2, av, tr):
+    for r_ in (gv1, gv2, av, tr, tos):  # `tos` is read after the parse trap on a path that skipped its write
         fb.op('Null', dst=r_)
     for r_ in (gq1, gq2, aq):
         fb.op('Mov', dst=r_, src=zero)
