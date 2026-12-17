@@ -890,7 +890,7 @@ def _live_consistency(ev):
             bought = any(d.get('act') == 'force' and d.get('f') == e.get('f') and d.get('to') == e.get('to') and span - 1 <= _g(d) <= g
                          for d in ev['pdec'])
             broke.append(f"{e.get('f')}->{e.get('to')} g{int(g)} {dec[0].get('why') if dec else 'no pdec'} age {int(age) if age is not None else '?'}s "
-                         f"bk {e.get('bk')} bought {'y' if bought else 'n'}")
+                         f"bought {'y' if bought else 'n'}")
     declared = {(pair(e.get('f'), e.get('to')), int(_g(e))) for e in ev['dwar']}
     unrouted = {}
     if ev['dstat']:  # every status change: a war (st1 War) with no `dwar` of the pair within a second took another path

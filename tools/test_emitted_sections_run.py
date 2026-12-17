@@ -1874,7 +1874,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(len([r for r in logs if r.get('e') == 'cnobj']), 1)
 
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
-                        committed=False, third_obj=None, war=None, level=None, third_war=False):
+                        committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
         index of `choices`): (the setVotes calls, the logged rows). `side` (faction kind -> [(choice, votes)]) makes the
         open ballot readable: the other factions' votes, `minors` the minor houses', `left` what the leader may still cast
@@ -1883,7 +1883,7 @@ class EmittedSectionsRun(unittest.TestCase):
         frame = p.frames['build_council_vote']
         us, rival = Obj(kind='Atreides'), Obj(kind='Harkonnen')
         self._ballot_rival, self._ballot_third = rival, Obj(kind='Fremen')
-        props = [Obj(kind=k, possibleChoices=Obj(array=Arr(c(us) if callable(c) else c)), pv=pv if k == 'Other' else 0,
+        props = [Obj(kind=k, possibleChoices=Obj(array=Arr(c(us) if callable(c) else c)), pv=pv if k == 'Other' else cg_pv if k == 'DiplomaticCongresses' else 0,
                      votes=Obj(map=Obj()))
                  for k, c in zip(kinds, choices)]
         state = Obj(time=100.0, resolutions=Obj(),
@@ -1955,14 +1955,22 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertIsInstance(rows[0]['ch'], str)  # the ballot's own choice is logged
             self.assertIn('sk', rows[0])
 
-    def test_council_vote_diplomatic_congresses_counts_only_votes_that_are_on_its_choice(self):
-        # a faction at war with the leader that has not voted may cast 200 votes anywhere: they are logged (`pl`) and never
-        # counted as support (`sd` / `sk` hold only votes already on our choice)
+    def test_council_vote_diplomatic_congresses_never_backs_a_member_at_war_with_the_leader(self):
+        # the winner is forced into peace with every player (Faction_ForceTruce), which ends its war on the leader: the
+        # candidate backed is never one publicly at war with the leader; with none left the ballot is removed (abstain)
         two = lambda f: [(0, self._ballot_rival), (0, self._ballot_third), (0, f)]
         self.p.logs = []
+        sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1)
+        self.assertEqual([(r['act'], r['ch']) for r in rows], [('vote', 'Fremen')])
+        self.p.logs = []
+        sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1,
+                                             third_war=True, cg_pv=40)
+        self.assertEqual([(k, n) for k, _, n in sets], [('DiplomaticCongresses', 0)])
+        self.assertEqual([(r['act'], r['r'], r['res']) for r in rows], [('abstain', 'DiplomaticCongresses', 1)])
+        self.p.logs = []  # nothing cast: nothing to remove, no row
         sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1,
                                              third_war=True)
-        self.assertEqual([(r['pl'], r['sd'], r['sk']) for r in rows], [(200, 0, '')])  # uncast votes: logged, not counted support
+        self.assertEqual((sets, rows), ([], []))
 
     def test_council_ballot_never_reads_another_factions_objective(self):
         # information source, not a choice: the ballot of one faction is the same whatever another faction's private council
