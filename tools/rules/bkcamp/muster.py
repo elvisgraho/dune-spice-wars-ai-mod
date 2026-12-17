@@ -13,6 +13,7 @@ BC_STEP_GAIN = 150   # ... or a stepping stone: this much nearer the base than o
 BC_STEP_R = 450      # ... and within this of our staging (reachable from our land)
 BC_STEP_KEY = 4000   # (pick order: every foothold before any step)
 BC_REACH_KEY = 8000  # (pick order: after every candidate whose capture puts the base in the march's reach; above any key)
+BC_THIRD_KEY = 16000  # (pick order: a third party's village (at war with us, not the leader's) after every neutral / leader candidate)
 FF_AUTH = 150        # ... with this much Authority (an Annex costs it) ...
 FF_CLAIM_T = 60      # ... not claimed by another member within this many s ...
 BC_ATT_R = 900       # attrition: our capture takes free armies within this of the village ...
@@ -290,6 +291,11 @@ def _emit_muster(c):
     fb.label('ffsd_d')
     ffst, ffbs = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))  # this candidate is a step / the pick is one
     fb.op('Bool', dst=ffbs, value=False)
+    # a third party's village (owner at war with us, neither neutral nor the leader): the same pick, ranked after every neutral / leader
+    # candidate (BC_THIRD_KEY); `ffth` this candidate, `fftp` the pick (`tp` on footcap)
+    ffth, fftp = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ffth, value=False)
+    fb.op('Bool', dst=fftp, value=False)
     ffbv = _global_map(fb, b, cx, bks.FOOT_CLAIM)
     ffbt = _global_map(fb, b, cx, bks.FOOT_CLAIM_T)
     # our armies' largest max supply: the reach projection of `_foot_reach` (shared.py) uses it, as `_arrive_gate(full=True)` does
@@ -310,6 +316,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffs, offset='ffl')
     fb.op('Mov', dst=ffc, src=ffs)
     fb.op('Mov', dst=ffdb, src=b.call('ent.Entity.getDistTo', ffc, be))
+    fb.op('Bool', dst=ffth, value=False)
     if pinned:
         fb.label('ffl_pin')
         fb.op('Bool', dst=ffpin, value=False)
@@ -338,7 +345,13 @@ def _emit_muster(c):
     fb.label('ffl_k')
     ffo = b.call('ent.Entity.get_owner', ffc)
     fb.op('JNull', reg=ffo, offset='ffl_own')
-    fb.op('JNotEq', a=ffo, b=ld, offset='ffl')  # neutral or the leader's only
+    fb.op('JEq', a=ffo, b=ld, offset='ffl_own')
+    # a third party's village: ground between our land and the base that only members / bystanders hold (killplan 20261217-221611: Harkonnen,
+    # staging Hal-Al'fir 628 out, `footx` why 4 `nc` 0 for ~2500 s at Authority up to the 500 cap: every village within BC_STEP_R of it
+    # belonged to Fremen / Smugglers, none neutral or the leader's), so only a faction at war with us qualifies, ranked last
+    fb.op('JEq', a=ffo, b=fac, offset='ffl')  # ours already
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, ffo), offset='ffl')
+    fb.op('Bool', dst=ffth, value=True)
     fb.label('ffl_own')
     ffz = b.call('ent.Entity.get_zone', ffc)
     fb.op('JNull', reg=ffz, offset='ffl')
@@ -370,7 +383,10 @@ def _emit_muster(c):
     # a neutral candidate is held against every faction's raid (map `bcffc`, FOOT_HOLD in rules/raid.py): killplan 190306 Smugglers'
     # own raid pillaged Run-riyah under both its `footgo`s (the raid's Pillage was the siege action, so no `footann`), Fremen / Harkonnen
     # pillaged Za-iel / Zay-dak: Devastated 20 days, the pick found no candidate (`footx` why 4 nc 0) from g1445 to g2150
-    fb.op('JNotNull', reg=ffo, offset='ffl_nc')
+    # (a third party's village too: our own raid would Pillage it and Devastate it under the pack; the leader's stays raidable)
+    fb.op('JNull', reg=ffo, offset='ffl_hd')
+    fb.op('JEq', a=ffo, b=ld, offset='ffl_nc')
+    fb.label('ffl_hd')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_CAND), fb.dyn(ffc), fb.dyn(t))
     fb.label('ffl_nc')
     if pinned:
@@ -440,6 +456,9 @@ def _emit_muster(c):
     fb.label('ffl_st')
     fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_STEP_KEY))
     fb.label('ffl_pick')
+    fb.op('JFalse', cond=ffth, offset='ffl_tk')
+    fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_THIRD_KEY))
+    fb.label('ffl_tk')
     # reach first (killplan 173548: Smugglers took Run-riyah, 610 from the base, out of the march's reach: `pmx` `gfar` = `po` for
     # 1300 s, while the guarded Tab-Al'nun / Birnin ranked ahead of Za-iel 447 and Zay-dak 533, whose capture put the armies in
     # reach; progress.md "Foothold chain"): a candidate that does not bring the base in reach ranks after every one that does; among
@@ -452,6 +471,7 @@ def _emit_muster(c):
         fb.op('JFalse', cond=ffpin, offset='ffl_npk')
         fb.op('Mov', dst=ffv, src=ffc)
         fb.op('Mov', dst=ffbs, src=ffst)
+        fb.op('Mov', dst=fftp, src=ffth)
         fb.op('Bool', dst=ffpk, value=True)
         fb.op('JAlways', offset='ffl_d')
         fb.label('ffl_npk')
@@ -464,6 +484,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffbd, src=ffq)
     fb.op('Mov', dst=ffv, src=ffc)
     fb.op('Mov', dst=ffbs, src=ffst)
+    fb.op('Mov', dst=fftp, src=ffth)
     fb.op('JFalse', cond=ocap, offset='ffl')
     fb.op('JEq', a=ffc, b=oce, offset='ffl_d')
     fb.op('JAlways', offset='ffl')
@@ -533,7 +554,7 @@ def _emit_muster(c):
     _throttle(fb, b, cx, 'bcffl', fac, 30, 'ff_d')
     _foot_reach(fb, b, cx, helpers, fac, ffv, be, ffms, ffrc)  # `rch`: the pick's capture puts the base in reach
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footcap'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('P', ffp),
-                                          ('H', ffh), ('step', ffbs), ('rch', ffrc)])
+                                          ('H', ffh), ('step', ffbs), ('rch', ffrc), ('tp', fftp)])
     # `footsg` (diagnostic, same cadence): the capture's siege as the engine holds it, and what our armies near the village do. Smugglers'
     # 10 armies stood 7-9 from Za-iel for 365 s (killplan 161849 g1090-1455: ArmySiege re-sent every pass, idle each time, no fight, no
     # occupation) and the village life never showed; `vl` village life, `oc` occupied, `bs` its besieger, `n` our armies within BC_DR_AT,

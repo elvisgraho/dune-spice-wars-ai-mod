@@ -886,6 +886,17 @@ The campaign uses direct commands and a shared strike against the main base.
   was tested alone; Harkonnen / Smugglers lost the same way). `footx` `np` / `pb` / `pn` say how many it refused and by how much.
   The first capture is what makes a member's armies count in Pm at all (`gfar`), so a pick that ends without one keeps the
   campaign in attrition.
+- Third-party villages as footholds / steps (killplan 20261217-221611, Harkonnen: 15 armies at staging Hal-Al'fir 628 from Arrakeen,
+  `footx` why 4 `nc` 0 for ~2500 s with Authority up to the 500 cap, `skip refill` = the arrival gate's walk, every raid `refuse`
+  `ready` = the raid supply budget: all villages within `BC_STEP_R` of staging belonged to Fremen / Smugglers, none neutral or the
+  leader's, so the scan, which took only those two owners, found nothing and the pack never formed). The scan now also takes a
+  village whose owner is at war with us (not ours, not the leader's: `State.areAtWar`; a Peace partner never), ranked after every
+  neutral / leader candidate (`BC_THIRD_KEY`): base damage and the leader's own villages stay first, a member crosses another
+  faction's ground only when nothing else extends its land. Same distance gates, cost test (the engine's Annex cost counts the
+  enemy-village term), claim and power tests; a capture occupying the village stops the drain and an Annex adds it to our no-drain
+  ground, which is the chain GENERAL describes ("annexing on the way"). Third-party candidates are also stamped in `FOOT_CAND`
+  (our raid would Devastate them under the pack). `footcap` `tp` marks such a pick. Unbuilt for lack of evidence: raiding the
+  leader's villages from beyond the raid supply budget (the chain brings them in range instead).
 - Foothold candidates are held against raids: a neutral village the scan counted as a candidate (past owner / siege /
   Devastated, before the Annex cost test) is stamped (`bcffc`, `FOOT_CAND`) and `raid.py` skips it for `FOOT_HOLD` 30 s
   (`raid skip` why `foot`). Killplan 190306: Smugglers' own `raid start` on Run-riyah (Pillage as the siege action) was
