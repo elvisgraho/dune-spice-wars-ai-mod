@@ -124,9 +124,12 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   894 MilitaryFactory g2014 / g2029 / g3289), and any Success removed `*` though its slot made the village full again
   (894: 4 kinds in 620 s). Now either entry running bans; Success keeps `*`. Check: `bstall` r 157 <= 2 per village
   per 900 s, none inside a running ban, none right after a `bstart` at that village; `esteer why full` for every kind.
-  Open: the 900 s expiry lets a full village be refused, and a building demolished by vanilla's replace, once per
-  900 s with no capacity change (130 cycles over 39 villages in 165117); whether to hold the ban per fullness episode
-  needs what those replaces swapped (agent adding a demolition row).
+  Open (needs a live match): the 900 s expiry lets a full village be refused once per 900 s with no capacity change
+  (130 cycles over 39 villages in 165117), and each refusal can trigger vanilla's replace (REVERSING: the lowest
+  building whose vanilla score is below the pick's, no margin, pick drawn from the top N, is removed and the pick
+  queued). Built (fb1408f, unrun): row `rdem` (f, s, k demolished, sc%, pk pick, ps%, sl empty slots before). Read:
+  gain `ps` - `sc` per row and whether `pk` gets a `bstart` at that `s` within ~300 s; most rows small gains or no
+  `bstart` -> drop the expiry (ban while `getEmptyOutpostSlots <= 0`); most built upgrades -> keep it.
 - Hegemony per tax interval: the tax is 1000 x 1.2 with a Research Center, plus level sources (`setProd`: villages,
   regions, buildings) moving with captures; the planner already reads the modified tax. New `hadd` row (every discrete
   `HegemonyData.addValue`, not the per-tick site); `econjoin.heg` splits passive / payments / level change. Check: `hadd`
