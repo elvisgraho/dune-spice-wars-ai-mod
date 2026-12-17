@@ -639,6 +639,21 @@ def no_regen_heal(cx, helpers, new_ids):
                                          ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'campaign')])
     fb.op('JAlways', offset='l')
     fb.label('bc_go')
+    # diagnostic `bcgo`: an army the campaign claimed within 60 s reaches vanilla's Resupply (the claim lapsed past CLAIM_TTL,
+    # life < LIFE_CRIT or supply share < DR_HOLD_SUP; read which from age / hp% / sup%). 050843 / 151125: muster armies at
+    # 95-100% supply got Resupply(1,1) on the march and walked home
+    bgt = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bgt, src=b.field(_state(fb, b, cx), 'time'))
+    bga = _age(fb, b, cx, _global_map(fb, b, cx, bks.CLAIMED), a, bgt, 'bcg_d')
+    fb.op('JSGt', a=bga, b=b.const('f64', 60), offset='bcg_d')
+    _throttle(fb, b, cx, 'bcgo', a, 30, 'bcg_d')
+    bgs = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bgs, src=_ratio(fb, b, 1))
+    _supply_share(fb, b, cx, a, 'bcg_ns', q=bgs)
+    fb.label('bcg_ns')
+    _log_ev(fb, b, cx, helpers, 'bcgo', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a), ('age', bga),
+                                         ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('sup%', bgs)])
+    fb.label('bcg_d')
     # a capture member (rules/tasks.py owner map) stays with its owning capture: the
     # muster stops renewing a low one away from the village (its refill gate), so a live owned claim is one it keeps.
     # Only a dying one (< LIFE_CRIT) goes, and its capture releases it first (`ownrel` why heal). Logs `stay` why capture
