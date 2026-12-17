@@ -9,7 +9,9 @@ def _slot_test(fb, b, cx, u, tgt, noslot):
     """Sets `noslot` when vanilla's own slot search for a trip of army `u` to `tgt` comes up empty: the point on the army's
     side of the event at radius + 5 (AIOrders.getPosNextToTarget), then AIOrders.findPositions(pos, null, n, 0, null)
     with n = the order's armies (fillMoveSteps; an empty first slot ends the order at once with InvalidMoveSlots).
-    An order has `u` only (the gate looks at the first army), n = 1. Fails open (noslot stays false) on a null result."""
+    An order has `u` only (the gate looks at the first army), n = 1. A null result is the no-slot case (PathGrid.findPositions
+    f10011 returns null when it found fewer than `count` positions; fillMoveSteps tests exactly that null). Before this
+    it read null as "fail open" and so never refused: Fremen's CrashedHarvester trip was cancelled in Waiting 24 times."""
     fp = cx.fn('logic.ai.AIOrders.findPositions')
     fpa = [a.value for a in cx.code.types[fp.type.value].definition.args]  # this, around, radius, count, flags, margin
     f64 = cx.t('f64')
@@ -40,11 +42,7 @@ def _slot_test(fb, b, cx, u, tgt, noslot):
     fb.op('Null', dst=nmargin)
     slots = fb.reg(cx.code.types[fp.type.value].definition.ret.value)
     fb.op('CallN', dst=slots, fun=fp.findex.value, args=[0, pt, nref, b.const('i32', 1), b.const('i32', 0), nmargin])
-    fb.op('JNull', reg=slots, offset='sl_end')
-    fb.op('JSLte', a=b.field(slots, 'length'), b=b.const('i32', 0), offset='sl_no')
-    first = b.call('hl.types.ArrayObj.getDyn', slots, b.const('i32', 0))
-    fb.op('JNotNull', reg=first, offset='sl_end')
-    fb.label('sl_no')
+    fb.op('JNotNull', reg=slots, offset='sl_end')  # PathGrid.findPositions returns null unless it found all `count` positions
     fb.op('Bool', dst=noslot, value=True)
     fb.label('sl_end')
 

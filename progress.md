@@ -201,6 +201,13 @@ Where death or survival cannot be established, report unknowns.
   structure (`strand._nearest_home`, `ROT_HOME_R` 40, `ROT_CAP` 150 a guess). Live: `rot` hold/out/back/in/end/dead
   with `hp0` (survival, `hp - hp0` regained, return at >= 70%); no `dact` row without `src` on a rotating army before
   `back`; a worm flee still gets its Move. Repeat across seeds before deciding whether rotation helps.
+- [ ] Order loops (batch 16, unchecked): rally.py picked a structure `heal-dead` had marked (`hbad`) as its gather
+  point, so Fremen Patrols to a LocalSietch cancelled in Waiting 56 times in 38 s (`040020`); the rally now skips a
+  marked structure until the mark ends. disc.py `_slot_test` read a null `findPositions` (fewer slots than armies,
+  vanilla cancels with InvalidMoveSlots) as pass, so a CrashedHarvester Discovery was launched and cancelled 24 times
+  (`041712`; vanilla alone does the same, 133 at a Black Market in `033510`); null now refuses (`disc noslot`). Live:
+  no `waiting_cancel` warning for these; `disc noslot` rows. Open: vanilla's cause of Sietch Move orders dying in
+  Waiting (REVERSING), which `hbad` only routes around.
 - [ ] Campaign live check blocked by the scenario: killplan `20261217-040020` (build df1c106, clean, 113 game min) put
   all three on Atreides; Harkonnen reached `kring` at g2190, then the L-macro leader's `elr` fell to 2-3 days, `kd`
   stayed 17 (the lever divided only `VP_FULL_D`, not the 11-day `VP_ASM_D`) and every plan fell to disrupt for 75

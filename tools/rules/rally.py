@@ -542,6 +542,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     zp = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=zp, offset='rnew')
     fb.op('JNotEq', a=b.field(zp, 'owner'), b=fac, offset='rnew')
+    _heal_dead(fb, b, cx, se, 'rnew')  # marked dead (`hbad`): its Patrol orders keep dying in Waiting, the point moves on
     fb.op('JSLt', a=b.call('ent.Entity.getDistTo', se, dz), b=b.const('f64', RALLY_MIN), offset='rnew')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, dz), b=b.const('f64', RALLY_PT_MAX), offset='rnew')
     fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=se, arg2=b.const('f64', RALLY_SAFE))
@@ -565,6 +566,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     z2 = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=z2, offset='r')
     fb.op('JNotEq', a=b.field(z2, 'owner'), b=fac, offset='r')
+    _heal_dead(fb, b, cx, se, 'r')  # a dead structure (heal-dead map `hbad`) is no gather point until its mark runs out
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', se, dz))
     fb.op('JSLt', a=d, b=b.const('f64', RALLY_MIN), offset='r')
     # within reach of D (user: Smugglers' rally for Larbu, every nearer structure under at-war power, took Nun-Al'khelon

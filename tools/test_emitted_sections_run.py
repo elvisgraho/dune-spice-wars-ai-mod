@@ -422,7 +422,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p
         fac = Obj(kind='Smugglers')
         by_name = {n: f for f, n in p.names.items()}
-        for slots, stop in (([], 'nsnolog'), ([Obj(x=1.0, y=1.0)], 'nodl')):  # no slot beside the event: refused, logged
+        for slots, stop in ((None, 'nsnolog'), ([Obj(x=1.0, y=1.0)], 'nodl')):  # findPositions null (no slot beside the event): refused, logged
             p.setup('build_discovery')
             frame = p.frame
             game = frame['cx'].global_of('$Game')
