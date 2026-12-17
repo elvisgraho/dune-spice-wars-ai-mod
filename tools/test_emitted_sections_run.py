@@ -84,7 +84,7 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_muster_foothold_scan_runs(self):
         active, nearer = Obj(), Obj()
-        p = self.p.setup('_emit_muster', ffc=active, oce=active, ocap=True, ffq=200, ffbd=10, ffv=nearer, ffst=False,
+        p = self.p.setup('_emit_muster', ffc=active, oce=active, ocap=True, ffq=200, ffbd=10, ffv=nearer, ffst=False, ffth=False,
                          fac=Obj(), be=Obj(posx=900, posy=0), ffms=235.0, ffrc=False)
         self.reaches(p, 'ffl_pick', {'ffl', 'ffl_d'})
 
@@ -115,7 +115,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for why, nk, cm in ((4, 3.0, 150.0), (4, 1.0, 150.0), (4, 3.0, 9999.0), (5, 3.0, 150.0), (0, 0.0, 150.0)):
             with self.subTest(why=why, nk=nk, cm=cm):
                 p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
-                                 zero=0.0)
+                                 zero=0.0, ffca=cm, ffup=0.0, ffpd=0.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 self.reaches(p, 'ff_d', {'dn_d'})
                 den, need = p.maps[p.map_ids['bcden']], p.maps[p.map_ids['bcdnk']]
@@ -133,7 +133,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac, ld = Obj(kind='Smugglers'), Obj()  # a faction of its own per case: the row is throttled per faction (BC_PINX_T)
                 p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0, ffca=150.0, ffnf=2.0,
-                                 ffrf=1.0, ffub=3.0)
+                                 ffrf=1.0, ffub=3.0, ffup=0.0, ffpd=0.0, fful=0.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
                 p.logs = []
@@ -154,8 +154,9 @@ class EmittedSectionsRun(unittest.TestCase):
         by_name = {n: f for f, n in self.p.names.items()}
         for attackable in (False, True):
             with self.subTest(attackable=attackable):
-                p = self.p.setup('_emit_muster', ffc=Obj(), fac=Obj(), ffub=0.0)
+                p = self.p.setup('_emit_muster', ffc=Obj(), fac=Obj(), ffub=0.0, ffs=Obj(), ffup=0.0)
                 p.handlers[by_name['ent.Entity.canBeAttacked']] = lambda e, f, a=attackable: a
+                p.handlers[by_name['ent.Object.get_traits']] = lambda o: None  # no trait application: a block of unknown end, not waited for
                 stop = p.run('ffl_nb', {'ffl', 'ffl_ba'})
                 self.assertEqual(stop, 'ffl_ba' if attackable else 'ffl')
                 self.assertEqual(p.regs[p.frame['ffub']], 0.0 if attackable else 1.0)
