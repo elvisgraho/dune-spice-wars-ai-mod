@@ -1,9 +1,11 @@
 """Fight-retreat eligibility and terrain, supply and mission balance adjustments."""
+from types import SimpleNamespace
+
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_partner, _bk_target, _campaign_owned
 from rules.vgate import gate_site
 from rules import bkstate as bks
-from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T
+from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T, _take, _give
 from rules.rotate import rotate_block
 
 
@@ -153,54 +155,9 @@ def fix_retreat_all(cx):
     return {'retreat-all': f'op{i} Mov r{r} <- false -> no-op'}
 
 
-
-def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
-    """Fight retreat (unitMicroManagement: retreat when HAI.getWarzonePowerBalance <= RetreatRatio): both calls go
-    through a wrapper returning balance * aimod_terrain(faction, zone at the warzone centroid) * supply factor.
-    Own land: hold to ~0.5 (we heal there); enemy land: leave below ~0.8; open field: RETREAT. Supply factor =
-    1 - SUP_PEN * (power of our armies within FLEE_R of the centroid that are `short`) / (all of ours there): a
-    starving army leaves a fight it isn't clearly winning, and vanilla's retreat then cancels its orders, sends
-    Resupply and force-flees it (the only vanilla path that pulls armies out of a fight; a plain Resupply order
-    stalls in Regroup while micro keeps attacking). Original value on any error.
-    Vanilla returns exactly 1.0 when the warzone holds no enemy power (HPowerScore.compute), e.g. only a neutral
-    unit or a structure left: that value passes unchanged (x terrain x supply made it 0.64 and a winning stack left
-    an enemy village it could pillage), except disengage: one of our armies there has a Resupply order and none a
-    Military one -> 0 (log act `disengage`); not while one of ours there is on a Defense order.
-    Neutral fight: the neutral armies (owner null: Militia, Rebels, Renegades, raiders) fighting within FLEE_R of the
-    centroid are the enemy vanilla doesn't count. Our power there <= RETREAT x theirs -> balance 0 whatever order the
-    armies are on (mission, Defense, campaign: log act `neutral`, with `en` / `my`); a stronger side keeps the rules above.
-    Life sample: every call records the life ratio of our armies near the centroid (map `alr`) for `odead`'s `lr`.
-    Recall: when every one of our armies in the warzone is `short` and none is in a Military order (its hunt / siege
-    ended, e.g. hunt abort `supply` -> Resupply), the balance is 0: vanilla force-flees them home. Otherwise micro keeps
-    attacking whatever is in reach, and a winning stack pursues a fleeing enemy deep into its land (Atreides chased
-    fleeing Smugglers ~170 past Huldad to Sin-Al'no for 40 s after the supply abort, all 5 armies starved to 0). A
-    starving army that isn't on a mission has nothing to win.
-    Stranded: a short army whose supply can't pay the walk to our land (< SUP_WALK x aimod_land) counts as not short
-    (no supply penalty, no recall): fleeing would starve it on the way and get it shot in the back, so the plain
-    terrain-adjusted balance decides and a fight it is winning is finished (log act `stranded` when that held it).
-    Doomed: a stranded army whose dry stretch home (aimod_land - supply / SUP_WALK) >= DRY_DEATH_D x its health ratio
-    would die walking (0 supply costs up to its whole health per day); when doomed armies hold DOOM_SHARE of our power
-    in the fight, the balance is at least DOOM_HOLD: they fight it out (log act `doomed`; user: a far task whose drop
-    ran out must not turn back into death). Trivial / pursuit still end a fight with nothing to win.
-    Pursuit: the at-war power within CONTACT of the centroid lost less than PROGRESS in PURSUIT_T s (per warzone,
-    measured all the time), none of our armies there is on a Military order and the fight is off our zone: balance
-    0. Micro follows a fleeing army at our own speed forever.
-    Trivial: off our zone, the at-war power within CONTACT < TRIVIAL x ours within FLEE_R, none of ours there on a
-    Military order: balance 0 (log act `trivial`; overrides stranded: a stack held in enemy land for a dying army
-    starves under their turrets, which the balance doesn't count)."""
-    orig = cx.fn('$HAI.getWarzonePowerBalance')
-    args = [a.value for a in cx.code.types[orig.type.value].definition.args]
-    fb = FB(cx, args, cx.t('f64'), fun_type=orig.type.value)
-    b = B(fb)
-    bal, raw = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=bal, fun=orig.findex.value, arg0=0, arg1=1, arg2=2)
-    fb.op('Mov', dst=raw, src=bal)
-    sf = b.const('f64', 1)
-    # a deliberate 0 (latch / forced retreat below): the raise-only passes after `end` (bkbal, bkdr) leave it alone
-    # (review 2026-10-25: they raised a latched direct-raze fight back in the same tick)
-    zforce = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=zforce, value=False)
-    guard = fb.try_()
+def _rt_life(rc):
+    """Gather: the life ratio of each of our armies in this fight (map `alr`, read by `odead`)."""
+    (fb, b, cx,) = _take(rc, 'fb b cx')
     # life sample: the last life ratio of each of our armies in this fight (map `alr`: army -> ratio), read by `odead`
     # (rules/orders.py `lr`): a dead army reads 0, so its health before the death is only known from here
     fb.op('JNull', reg=0, offset='lr_d')
@@ -217,6 +174,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'alr'), fb.dyn(la), fb.dyn(b.call('ent.Entity.get_lifeRatio', la)))
     fb.op('JAlways', offset='lrl')
     fb.label('lr_d')
+
+def _rt_latch(rc):
+    """Judge: the forced-retreat latch holds this fight at 0 for RETREAT_LATCH_T s; raw 1.0 (no enemy power) goes to `nopow`."""
+    (fb, b, cx, bal, zforce,) = _take(rc, 'fb b cx bal zforce')
     # latch: a forced retreat of ours (disengage / trespass: balance 0) holds this fight at 0
     # for RETREAT_LATCH_T s for this faction (map `rlatch` per faction: warzone -> time), not flipping back to 1.0 while
     # its armies walk out (the Flee / Attack alternation in two fights followed trespass rows)
@@ -232,6 +193,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('Bool', dst=zforce, value=True)
     fb.op('JAlways', offset='end')
     fb.label('lt_d')
+
+def _rt_zone(rc):
+    """Gather: the warzone centroid and zone, terrain x balance, the `wzbv` / `wzbt` samples, the bold-op hold."""
+    (fb, raw, b, cx, terrain, bal,) = _take(rc, 'fb raw b cx terrain bal')
     fb.op('JEq', a=raw, b=b.const('f64', 1), offset='nopow')  # no enemy power in the warzone
     fb.op('JNull', reg=0, offset='end')
     c = b.call('logic.state.Warzone.get_centroid', 0)
@@ -261,6 +226,11 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('JSLt', a=bq, b=b.field(_state(fb, b, cx), 'time'), offset=bz)
     fb.op('Mul', dst=bal, a=bal, b=_ratio(fb, b, OPS_BOLD_K))
     fb.label(bz)
+    _give(rc, cxp=cxp, cyp=cyp, t=t)
+
+def _rt_supply(rc):
+    """Judge: supply factor over our armies there (short / stranded / doomed power), the recall, the doomed hold."""
+    (fb, cx, b, cxp, cyp, pw, short, land, mission, sf, bal,) = _take(rc, 'fb cx b cxp cyp pw short land mission sf bal')
     # supply factor over our armies in the warzone (same radius as vanilla's balance)
     tot, st, p, dx, dy = (fb.reg(cx.t('f64')) for _ in range(5))
     zero = b.const('f64', 0)
@@ -351,6 +321,11 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('Mov', dst=bal, src=hold)
     fb.label('ndoom')
     r = _ratio(fb, b, RETREAT)
+    _give(rc, dm=dm, doom=doom, dx=dx, dy=dy, ok=ok, p=p, r=r, r2=r2, tot=tot, zero=zero)
+
+def _rt_pursuit(rc):
+    """Judge: the enemy power within CONTACT and the pursuit clock (map `pst` / `psp` / `psl`): balance 0 when we only chase."""
+    (fb, cx, zero, b, dx, cxp, dy, cyp, p, pw, bal, r, t, r2, ok, mission,) = _take(rc, 'fb cx zero b dx cxp dy cyp p pw bal r t r2 ok mission')
     # pursuit: the enemy within CONTACT of the fight loses less than PROGRESS of its power in PURSUIT_T s = we chase an
     # army as fast as we are. Measured per warzone all the time (so the clock keeps running when a hunt ends); acted
     # on only when none of our armies there is on a mission (Military order: its own aborts decide) and the fight is
@@ -432,6 +407,11 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     b.call('haxe.ds.ObjectMap.set', pt_map, fb.dyn(0), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', pp_map, fb.dyn(0), fb.dyn(en))
     fb.label('pdone')
+    _give(rc, en=en, purs=purs, q2=q2)
+
+def _rt_trivial(rc):
+    """Judge: off our zone, the enemy worth < TRIVIAL of our power and none of ours on a mission: balance 0."""
+    (fb, cx, en, zero, bal, r, t, b, q2, tot, dx, cxp, dy, cyp, r2, ok, mission,) = _take(rc, 'fb cx en zero bal r t b q2 tot dx cxp dy cyp r2 ok mission')
     # trivial: off our zone, the enemy within CONTACT is worth < TRIVIAL of our power here and none of ours is on a
     # mission: nothing to win, balance 0 (stranded included). Atreides' 8 stranded armies (296k) followed a dying
     # F_Demo (en 2.6-4.5k: its power bounced, the pursuit clock kept resetting) into Fremen turret cover after the
@@ -459,6 +439,11 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('Mov', dst=bal, src=zero)
     fb.op('Bool', dst=triv, value=True)
     fb.label('tdone')
+    _give(rc, triv=triv)
+
+def _rt_capside(rc):
+    """Pick a refuge: a skirmish beside one of our captures is no retreat (balance RETREAT + 0.01)."""
+    (fb, cx, bal, r, b, cxp, cyp, zero, p, pw, tot, en,) = _take(rc, 'fb cx bal r b cxp cyp zero p pw tot en')
     # capture side fight: a fight CAPS_MIN..LOCAL from the target of one of our Military orders in Action whose
     # armies at the target (within CAPL_R) outweigh ours in this fight is a skirmish beside the capture: no retreat
     # (vanilla's retreat cancels every related order: Fremen's 11-army Annex of Had-fir, winning 12:1, was cancelled
@@ -511,6 +496,11 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('Bool', dst=csd, value=True)
     fb.op('Add', dst=bal, a=r, b=_ratio(fb, b, 0.01))
     fb.label('csdone')
+    _give(rc, csd=csd)
+
+def _rt_approach(rc):
+    """Pick a refuge: armies walking to their siege under fire are no retreat (balance RETREAT + 0.01)."""
+    (fb, cx, bal, r, en, zero, b, dx, cxp, dy, cyp, r2, ok, mission,) = _take(rc, 'fb cx bal r en zero b dx cxp dy cyp r2 ok mission')
     # approach under fire: no at-war army within CONTACT (only structures shoot) and every army of ours within FLEE_R
     # of the fight is on a Military order (walking to its siege): no retreat. Its cancel killed Fremen's split
     # Liberate of Ayn-mara 5 s after it started (raw 0 / en 0: none of ours yet within 80 of the turret's fight)
@@ -534,6 +524,11 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('Bool', dst=apr, value=True)
     fb.op('Add', dst=bal, a=r, b=_ratio(fb, b, 0.01))
     fb.label('apdone')
+    _give(rc, apr=apr)
+
+def _rt_log(rc):
+    """Log: the `retreat` row with the act the adjusted balance came to, then on to `end`."""
+    (fb, raw, r, dm, zero, bal, b, cx, doom, csd, apr, triv, purs, sf, cxp, cyp, helpers, t, en,) = _take(rc, 'fb raw r dm zero bal b cx doom csd apr triv purs sf cxp cyp helpers t en')
     # log `retreat` when either the raw or the adjusted balance is at/below RETREAT (once per warzone per 5 s)
     fb.op('JSLte', a=raw, b=r, offset='lg')
     fb.op('JSGt', a=dm, b=zero, offset='lg')  # stranded armies present: log the hold
@@ -570,6 +565,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
                                             ('sf%', sf), ('adj%', bal), ('dm', dm), ('en', en), ('x', cxp),
                                             ('y', cyp), ('wave', wv), ('dB', wd)])
     fb.op('JAlways', offset='end')
+
+def _rt_neutral(rc):
+    """Gather (no enemy power, raw 1.0): the centroid and the neutral armies fighting there; a lost neutral fight goes to `dgo`."""
+    (fb, b, cx, pw,) = _take(rc, 'fb b cx pw')
     # disengage: nothing with power left to fight (a harvester, an empty structure) and one of our armies there has
     # a Resupply order, none a Military one: balance 0 so vanilla pulls them out. Else micro keeps them shooting the
     # target while the order walks them home: Atreides off their aborted hunt kept attacking the F_Harvester at
@@ -623,6 +622,11 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('JSGt', a=nmy, b=np_, offset='nwin')
     fb.op('Mov', dst=dact, src=fb.string('neutral'))
     fb.op('JAlways', offset='dgo')
+    _give(rc, dact=dact, ex=ex, ey=ey, ncx=ncx, ncy=ncy, nen=nen, nmy=nmy)
+
+def _rt_orders(rc):
+    """Gather: our armies there by order (`rsp` Resupply, `oth` another order, `dfn` Defense); a mission there ends it."""
+    (fb, cx, b, ex, ncx, ey, ncy, ok, mission,) = _take(rc, 'fb cx b ex ncx ey ncy ok mission')
     fb.label('nwin')
     rsp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rsp, value=False)
@@ -657,6 +661,11 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('Bool', dst=rsp, value=True)
     fb.op('JAlways', offset='npl')
     fb.label('npdone')
+    _give(rc, dfn=dfn, oth=oth, rsp=rsp)
+
+def _rt_defense(rc):
+    """Gather: our Defense orders at a structure near the fight, and Military orders engaged there."""
+    (b, fb, cx, ex, ncx, ey, ncy, dfn,) = _take(rc, 'b fb cx ex ncx ey ncy dfn')
     # ... or a Defense order of ours (with armies, wherever they stand: the one walking in is not in the warzone yet)
     # for a structure within FLEE_R of this fight (Smugglers' 1-army Defense cancelled 168 times from 20:51 while
     # retreating armies stood at the fight, match 2026-10-04 20:27)
@@ -712,6 +721,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('JSGt', a=ex, b=b.const('f64', FLEE_R * FLEE_R), offset='dfo')
     fb.op('Bool', dst=dfn, value=True)
     fb.label('dfo_end')
+
+def _rt_campaign(rc):
+    """Pick a refuge: a base-campaign capture or raze of ours there decides by its own rules (`end`)."""
+    (b, fb, cx, ncx, ncy, ex, ey,) = _take(rc, 'b fb cx ncx ncy ex ey')
     # a campaign capture or raze of ours there (rules/bkcamp: its armies have no order, so `mission` / the Military
     # test don't see them): its own rules decide (match 73: Fremen's foothold capture of Sadnih was pulled out twice
     # when vanilla's Resupply took 4 of its armies). Capture: our capture village (bkstate FOOT_ANNEX) within LOCAL of
@@ -735,6 +748,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     cgr = _age(fb, b, cx, _global_map(fb, b, cx, bks.RAZE_ACT), 1, cgt, 'cg_d')
     fb.op('JSLte', a=cgr, b=b.const('f64', BK_DR_LIVE), offset='end')
     fb.label('cg_d')
+
+def _rt_disengage(rc):
+    """Act: disengage / trespass pick the act, balance 0, latch it and log `retreat`; closes the main try."""
+    (fb, dact, dfn, rsp, oth, cx, b, ncx, ncy, bal, zforce, helpers, raw, nen, nmy, guard,) = _take(rc, 'fb dact dfn rsp oth cx b ncx ncy bal zforce helpers raw nen nmy guard')
     fb.op('Mov', dst=dact, src=fb.string('disengage'))
     # a Defense of ours there (vs rebels / raiders: no power counted, raw 1.0) fights on: one healing army there made
     # it retreat every tick, checkStructures re-sent the rest (Harkonnen at Fa-nit vs Rebels, 85 Defense cancel /
@@ -771,6 +788,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
                                             ('en', nen), ('my', nmy)])
     fb.label('end')
     fb.end_try(guard)
+
+def _rt_strike(rc):
+    """Judge: strike cap, a sietch / renegade garrison the warzone doesn't count; logs `sbal`."""
+    (fb, b, cx, bal, helpers, raw,) = _take(rc, 'fb b cx bal helpers raw')
     # strike: the warzone balance doesn't see a sietch / renegade garrison (Harkonnen at Tabmah: raw 1.0 "no enemy"
     # while the order balance read 0.74 and 8 armies fell to 3 in 30 s): within SITE_WZ_R of such a target of our
     # Military order in Action, the balance is at most that order's live balance (vanilla getOrderPowerBalance:
@@ -834,6 +855,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('JAlways', offset='sbl')
     fb.label('sb_end')
     fb.end_try(g1)
+
+def _rt_bkbal(rc):
+    """Judge: a Military siege order of ours near the fight sets the balance to its live balance; logs `bkbal`."""
+    (fb, zforce, b, cx, bal, helpers, raw,) = _take(rc, 'fb zforce b cx bal helpers raw')
     # base Raze (the base-kill campaign): a fight within BK_BAL_R of the main base our Military Raze order in Engage /
     # Action targets, with one of its armies within FLEE_R of the centroid, takes at least that order's live balance
     # (vanilla getOrderPowerBalance: all its armies vs the defenders, the base included), up or down. The first armies
@@ -921,6 +946,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
                                           ('x', kcx), ('y', kcy)])
     fb.label('kb_end')
     fb.end_try(g3)
+
+def _rt_directraze(rc):
+    """Judge: our direct raze on the campaign base reads the coalition's balance there (raise only); logs `bkdr`."""
+    (fb, zforce, b, cx, pw, bal, helpers, raw,) = _take(rc, 'fb zforce b cx pw bal helpers raw')
     # direct raze (rules/bkill.py: no order, so `bkbal` above never saw it): while our raze on the campaign base runs
     # (`bcdr` faction -> last acting pass, within BK_DR_LIVE s) a fight within BK_BAL_R of that base reads the
     # coalition's balance there: our armies + the plan partners' within BK_BAL_R of the base / the campaign's defense
@@ -979,8 +1008,16 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
                                          ('D', dzd)])
     fb.label('dz_end')
     fb.end_try(g4)
+
+def _rt_wave(rc):
+    """Judge: the wave hold and the rotation of wave armies out of the gun."""
+    (fb, b, cx, helpers, bal, zforce,) = _take(rc, 'fb b cx helpers bal zforce')
     _wave_hold(fb, b, cx, helpers, bal, zforce)
     rotate_block(fb, b, cx, helpers, bal, zforce)
+
+def _rt_vlatch(rc):
+    """Act: vanilla's own retreat (balance <= RETREAT) is latched RETREAT_LATCH_T s too."""
+    (fb, zforce, bal, b, cx,) = _take(rc, 'fb zforce bal b cx')
     # vanilla's own retreat (the balance we return is <= RETREAT) is held RETREAT_LATCH_T s like ours (map `rlatch`):
     # a balance hovering at the bar flipped armies Attack / Flee every 0.5 s (user 2026-10-25, match 74: Fremen's
     # armies ran around clicking; F_Hero_1 flipped 43 times in 160 s, F_Sneak 28). Not over a deliberate 0 (already
@@ -994,6 +1031,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
            fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.label('lv_d')
     fb.end_try(g5)
+
+def _rt_wzb(rc):
+    """Log: the `wzb` diagnostic, every fight's balance once per WZB_T s per warzone."""
+    (fb, b, cx, helpers, raw, bal,) = _take(rc, 'fb b cx helpers raw bal')
     # diagnostic `wzb`: every fight's balance once per WZB_T s per warzone (raw = vanilla, adj = what vanilla
     # compares with RETREAT): explains fights that never retreat (a lone army dying to village militia)
     g2 = fb.try_()
@@ -1005,6 +1046,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
                                         ('x', fb.get(c2, 'x')), ('y', fb.get(c2, 'y'))])
     fb.label('wz_end')
     fb.end_try(g2)
+
+def _rt_install(rc):
+    """Return the balance, build the wrapper and put it in both getWarzonePowerBalance calls."""
+    (fb, bal, new_ids, cx, orig,) = _take(rc, 'fb bal new_ids cx orig')
     fb.op('Ret', ret=bal)
     w = fb.build()
     new_ids.add(w)
@@ -1014,4 +1059,81 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
         raise ValueError(f'retreat: expected 2 getWarzonePowerBalance calls in unitMicroManagement, found {len(sites)}')
     for op in sites:
         gate_site(cx, op, w, new_ids, 1, ())  # rules/vgate.py
-    return {'retreat-terrain': len(sites)}
+    _give(rc, report={'retreat-terrain': len(sites)})
+
+
+def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
+    """Fight retreat (unitMicroManagement: retreat when HAI.getWarzonePowerBalance <= RetreatRatio): both calls go
+    through a wrapper returning balance * aimod_terrain(faction, zone at the warzone centroid) * supply factor.
+    Own land: hold to ~0.5 (we heal there); enemy land: leave below ~0.8; open field: RETREAT. Supply factor =
+    1 - SUP_PEN * (power of our armies within FLEE_R of the centroid that are `short`) / (all of ours there): a
+    starving army leaves a fight it isn't clearly winning, and vanilla's retreat then cancels its orders, sends
+    Resupply and force-flees it (the only vanilla path that pulls armies out of a fight; a plain Resupply order
+    stalls in Regroup while micro keeps attacking). Original value on any error.
+    Vanilla returns exactly 1.0 when the warzone holds no enemy power (HPowerScore.compute), e.g. only a neutral
+    unit or a structure left: that value passes unchanged (x terrain x supply made it 0.64 and a winning stack left
+    an enemy village it could pillage), except disengage: one of our armies there has a Resupply order and none a
+    Military one -> 0 (log act `disengage`); not while one of ours there is on a Defense order.
+    Neutral fight: the neutral armies (owner null: Militia, Rebels, Renegades, raiders) fighting within FLEE_R of the
+    centroid are the enemy vanilla doesn't count. Our power there <= RETREAT x theirs -> balance 0 whatever order the
+    armies are on (mission, Defense, campaign: log act `neutral`, with `en` / `my`); a stronger side keeps the rules above.
+    Life sample: every call records the life ratio of our armies near the centroid (map `alr`) for `odead`'s `lr`.
+    Recall: when every one of our armies in the warzone is `short` and none is in a Military order (its hunt / siege
+    ended, e.g. hunt abort `supply` -> Resupply), the balance is 0: vanilla force-flees them home. Otherwise micro keeps
+    attacking whatever is in reach, and a winning stack pursues a fleeing enemy deep into its land (Atreides chased
+    fleeing Smugglers ~170 past Huldad to Sin-Al'no for 40 s after the supply abort, all 5 armies starved to 0). A
+    starving army that isn't on a mission has nothing to win.
+    Stranded: a short army whose supply can't pay the walk to our land (< SUP_WALK x aimod_land) counts as not short
+    (no supply penalty, no recall): fleeing would starve it on the way and get it shot in the back, so the plain
+    terrain-adjusted balance decides and a fight it is winning is finished (log act `stranded` when that held it).
+    Doomed: a stranded army whose dry stretch home (aimod_land - supply / SUP_WALK) >= DRY_DEATH_D x its health ratio
+    would die walking (0 supply costs up to its whole health per day); when doomed armies hold DOOM_SHARE of our power
+    in the fight, the balance is at least DOOM_HOLD: they fight it out (log act `doomed`; user: a far task whose drop
+    ran out must not turn back into death). Trivial / pursuit still end a fight with nothing to win.
+    Pursuit: the at-war power within CONTACT of the centroid lost less than PROGRESS in PURSUIT_T s (per warzone,
+    measured all the time), none of our armies there is on a Military order and the fight is off our zone: balance
+    0. Micro follows a fleeing army at our own speed forever.
+    Trivial: off our zone, the at-war power within CONTACT < TRIVIAL x ours within FLEE_R, none of ours there on a
+    Military order: balance 0 (log act `trivial`; overrides stranded: a stack held in enemy land for a dying army
+    starves under their turrets, which the balance doesn't count).
+    Emitted as one function by the stage emitters `_rt_*` above, in order (life, latch, zone, supply, pursuit, trivial,
+    capside, approach, log; neutral, orders, defense, campaign, disengage; strike, bkbal, directraze, wave, vlatch, wzb,
+    install), which share the prologue's registers through `rc` (`_take` / `_give`, as rules/bkcamp)."""
+    orig = cx.fn('$HAI.getWarzonePowerBalance')
+    args = [a.value for a in cx.code.types[orig.type.value].definition.args]
+    fb = FB(cx, args, cx.t('f64'), fun_type=orig.type.value)
+    b = B(fb)
+    bal, raw = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=bal, fun=orig.findex.value, arg0=0, arg1=1, arg2=2)
+    fb.op('Mov', dst=raw, src=bal)
+    sf = b.const('f64', 1)
+    # a deliberate 0 (latch / forced retreat below): the raise-only passes after `end` (bkbal, bkdr) leave it alone
+    # (review 2026-10-25: they raised a latched direct-raze fight back in the same tick)
+    zforce = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=zforce, value=False)
+    guard = fb.try_()
+    rc = SimpleNamespace(**locals())  # the context the stage emitters share (their locals), as in rules/bkcamp
+    _rt_life(rc)
+    _rt_latch(rc)
+    _rt_zone(rc)
+    _rt_supply(rc)
+    _rt_pursuit(rc)
+    _rt_trivial(rc)
+    _rt_capside(rc)
+    _rt_approach(rc)
+    _rt_log(rc)
+    _rt_neutral(rc)
+    _rt_orders(rc)
+    _rt_defense(rc)
+    _rt_campaign(rc)
+    _rt_disengage(rc)
+    _rt_strike(rc)
+    _rt_bkbal(rc)
+    _rt_directraze(rc)
+    _rt_wave(rc)
+    _rt_vlatch(rc)
+    _rt_wzb(rc)
+    _rt_install(rc)
+    return rc.report
+
+
