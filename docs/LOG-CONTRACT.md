@@ -186,3 +186,5 @@ One decision chain per faction and tax; `f` is the faction, `to` the partner. Sp
 ## Research and construction rows (rules/research.py, rules/econ.py; observer only; read by tools/econjoin.py)
 
 `rdev` `start` / `done` (f, dev, q, pk, req, cost / dur% or st%) and `cut` (f, dev, by, hit 1 researching / 2 queued, prog% progress lost, q, pk, req). `bstart` (f, s, k, d) and `bdone` (f, s, k): `bdone` is the activation of a building (`onFinishConstruction`, one wrapper covers `BaseBuilding` / `Building` / `Refinery`). Both are decided by the engine; no row re-runs a decision. `econ`, `snap`, `vheg`, `gfx`, `cnr` are read as they are. Volume: one row per research / construction event (tens per match).
+
+`bcamp` `act anvil` (rules/bkcamp/phase.py): `nl` is the leader's posted home-army count (`bcwnl`); the register is preset to -1 (no reading) so every path assigns it, but the row logs only when the anvil fired, which needs a reading, so a -1 never appears in a row.
