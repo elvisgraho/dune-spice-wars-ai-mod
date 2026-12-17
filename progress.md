@@ -246,8 +246,8 @@ Where death or survival cannot be established, report unknowns.
   before dispatch an army must arrive with 0.5 of max, once marching only an arrival under 0.15 (the raze's starving
   floor) or life under 0.6 pulls it; M, the muster claim and the raze pre-wave read the same gate. Live: `skip
   refill` near 0 after dispatch, first `gather` ring + `arr` >= 0.5 x M, a `kstrike` within 150 s of dispatch; far
-  stagings (Smugglers 600+ off-land) no longer count. Open: one wave can't kill 40000 hp at 12-24 hp/s;
-  the base-zone Supply Drop never cast; Smugglers' staging 640-970 out.
+  stagings (Smugglers 600+ off-land) count only with a held drop (Supply Drop credit item). Open: one wave can't
+  kill 40000 hp at 12-24 hp/s.
 - [ ] Not built from the kill plan: the switching rule's "kill close" test, and
   the anvil (Plan B: strike when the defender's army `Da` stays under half its median for 60 s; `window` rows are the
   shadow).
