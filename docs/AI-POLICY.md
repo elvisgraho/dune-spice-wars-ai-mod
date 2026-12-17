@@ -423,7 +423,10 @@ net production only, so a past tax jump is not in the rate, plus the next payabl
 `SpiceReport.getNextReportDate`, every 25 days, payable when the Spice stock covers `Contracts.getOutValue`, 1000 each; the next three
 as steps, every report after them as a rate of 1000 / 25 per day, so a finish farther than 75 days is still found)
 and up to three neutral captures (nearest to the main base; landing = max(nearest army's `aimod_eta`, Authority wait for
-the cumulative Annex cost) + 1.5 days). A capture landing after the finish counts for nothing, so a plan that needed it
+the cumulative Annex cost) + 1.5 days). A capture's landing is a lower bound (no defender or retake is modelled): per faction and village (map `vhdue`) the earliest
+landing ever forecast is kept, and once that time has passed with the village still not ours the landing is no nearer than the time
+it is overdue (killplan c98fb6e3: Atreides' 1800 special read 'lands in 7 d' for 60 days, g3140-4800, `vheg` fin 7 vs 31 real; the
+coalition retook what it took). The clock ends when the village is ours. A capture landing after the finish counts for nothing, so a plan that needed it
 is dropped; observation only, no request is posted and nothing reserves Authority here. Row `vheg` (tx payable, td days
 to the tax, tn taxes and cn captures counted, cm captures dropped, c1-c3 landing days, fin / fin0 days with / without
 captures, sv saved; the key `p` is the passive production per day x 100). There is NO observed-rate window: a faction's hegemony gains in jumps (villages, taxes), so a rate read off its past
