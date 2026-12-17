@@ -22,7 +22,7 @@ The response, from the leader's ETA `el` and ours `es` (padded days, the ratio) 
               days and us at 12 logged `deny` at level 0 while a fresh base was open; the two are one function now.
 - intervene   the base kill ends before the leader's real finish (below), level 2.
 - disrupt     the kill cannot finish in time and the leader wins by hegemony: cut its economy (pillage / liberate its
-              villages: a village is 600 / 1000 hegemony, a special +1000, GENERAL sources), level 1.
+              villages: a village is the map size's ControlledRegions amount (800 Small / 600 Medium / 430 Large, read by the engine's own HegemonyData.getValue), a special +1000, GENERAL sources), level 1.
 - deny        the same for a governor leader (the counter is the council ballot: rules/council.py "Council steering" votes
               it from this response, and a CHOAM leader's CHOAMDilution too) and for a CHOAM leader whose finish is not
               limited by money (pool / cd: buying cannot dilute it, no rule counters it). Level 0, no war. The row's `gap` is
@@ -247,9 +247,23 @@ def build_victory_tick(cx, helpers):
     fb.label('v_xd')
     fb.op('Add', dst=dd, a=dd, b=xs)
     _ne(fb, b, inc, 'intervene', 'v_nrun')
+    # the assembly is behind a running campaign only once it left attrition (rules/bkcamp phase >= 1 on its bound base: a muster
+    # formed). In attrition (phase 0, or no phase yet) nothing has assembled or arrived: killplan 120610 held `run` for 1700 s with
+    # every campaign sample in phase 0 (Pm / Da 0.27 against the entry bar 1.65), the assembly days never counted again
+    cbe = bks.camp_base(fb, b, cx, fac, cur, 'v_nrun')
+    cph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cbe))
+    fb.op('JNull', reg=cph, offset='v_att')
+    cpi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=cpi, src=cph)
+    fb.op('JEq', a=cpi, b=b.const('i32', 0), offset='v_att')
     fb.op('Mov', dst=mode, src=fb.string('run'))
     fb.op('Mov', dst=raw, src=dd)  # assembled already
     fb.op('Mul', dst=need, a=dd, b=_ratio(fb, b, VP_KEEP))
+    fb.op('JAlways', offset='v_need')
+    fb.label('v_att')  # held, still assembling: the keep factor stays (no relaunch on jitter), the assembly days count
+    fb.op('Add', dst=raw, a=dd, b=_ratio(fb, b, VP_ASM_D))
+    fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_KEEP))
+    fb.op('Mov', dst=mode, src=fb.string('asm'))
     fb.op('JAlways', offset='v_need')
     fb.label('v_nrun')
     fb.op('Add', dst=raw, a=dd, b=_ratio(fb, b, VP_ASM_D))  # a campaign that starts assembles first
@@ -455,7 +469,10 @@ def build_victory_tick(cx, helpers):
 # ---- the Hegemony finish: passive rate + the next payable spice taxes + the captures that can land in time ----------
 def _heg_data():
     """(hegemony per village, per tax paid, days between spice reports) from this build's data; GENERAL's figures if the
-    rows are unreadable (medium map village 600, `ImperialTaxPaid` 1000, `CCT_Spice_Report_Frequency` 25)."""
+    rows are unreadable (medium map village 600, `ImperialTaxPaid` 1000, `CCT_Spice_Report_Frequency` 25). The village and tax
+    here are only the FALLBACK of `_heg_val`: the amount depends on the match's map size (`ControlledRegions`: Small 800 /
+    Medium 600 / Large 430 / ..., and the engine's own fallback `amount[0]` = 800 for a map type the list lacks: the testbed's
+    `AllFactions`, killplan 125641 read w1 600 where every village landed +800), so the running match's own value is read."""
     try:
         rows = {r['id']: r for r in game_rows('hegemony')}
         vil = next(a['val'] for a in rows['ControlledRegions']['amount'] if a.get('mapType') == 'Medium')
@@ -467,6 +484,23 @@ def _heg_data():
 
 
 VH_VILLAGE, VH_TAX, VH_PERIOD = _heg_data()
+
+
+def _heg_val(fb, b, cx, x, key, fallback):
+    """f64 register = faction `x`'s hegemony amount for source `key` as the engine reads it (`HegemonyData.getValue`: the amount
+    row of the running map size, then the faction's modifiers); `fallback` when the data is unreachable or reads 0."""
+    out = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=out, src=b.const('f64', fallback))
+    ok = _uid('vhq')
+    hd = b.call('ent.Faction.get_hegemonyData', x)
+    fb.op('JNull', reg=hd, offset=ok)
+    nd = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=nd)
+    v = b.call('ent.HegemonyData.getValue', hd, fb.string(key), nd)
+    fb.op('JSLte', a=v, b=b.const('f64', 0), offset=ok)
+    fb.op('Mov', dst=out, src=v)
+    fb.label(ok)
+    return out
 VH_T = 30          # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
 VH_N = 3           # captures kept: the nearest neutral or enemy villages to the main base, in that order
 VH_TAXES = 3       # spice taxes projected (one per report, the next payable one and the two after it)
@@ -485,12 +519,13 @@ VH_VALS = ('vhw1', 'vhw2', 'vhw3')   # faction -> hegemony the k-th capture adds
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
 
 
-def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out):
+def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out, tax):
     """out = the smallest days d in [0, ETA_MAX] with h + pr x d + the taxes and captures landed by d >= win (ETA_MAX when
     none): bisection, the sum is non-decreasing in d. taxes / caps: f64 registers of days (VH_BIG: absent); amts: per
-    capture the f64 register of its hegemony (0 counts none)."""
-    lo, hi, mid, tot = (fb.reg(cx.t('f64')) for _ in range(4))
+    capture the f64 register of its hegemony (0 counts none); tax: the f64 register of one tax's hegemony."""
+    lo, hi, mid, tot, trate = (fb.reg(cx.t('f64')) for _ in range(5))
     it = fb.reg(cx.t('i32'))
+    fb.op('SDiv', dst=trate, a=tax, b=b.const('f64', VH_PERIOD))  # a tax per report as a rate
     fb.op('Mov', dst=lo, src=b.const('f64', 0))
     fb.op('Mov', dst=hi, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=it, src=b.const('i32', 0))
@@ -500,7 +535,7 @@ def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out):
     fb.op('Mul', dst=mid, a=mid, b=_ratio(fb, b, 0.5))
     fb.op('Mul', dst=tot, a=pr, b=mid)
     fb.op('Add', dst=tot, a=tot, b=h)
-    for r_, am in [(r, b.const('f64', VH_TAX)) for r in taxes] + list(zip(caps, amts)):
+    for r_, am in [(r, tax) for r in taxes] + list(zip(caps, amts)):
         skip = _uid('vhs')
         fb.op('JSGt', a=r_, b=mid, offset=skip)
         fb.op('Add', dst=tot, a=tot, b=am)
@@ -510,7 +545,7 @@ def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out):
     tl, tk = _uid('vhtl'), fb.reg(cx.t('f64'))
     fb.op('Sub', dst=tk, a=mid, b=taxes[-1])
     fb.op('JSLte', a=tk, b=b.const('f64', 0), offset=tl)  # (an absent tax is VH_BIG days: never reached)
-    fb.op('Mul', dst=tk, a=tk, b=b.const('f64', VH_TAX / VH_PERIOD))
+    fb.op('Mul', dst=tk, a=tk, b=trate)
     fb.op('Add', dst=tot, a=tot, b=tk)
     fb.label(tl)
     fb.op('JSLt', a=tot, b=b.const('f64', win), offset=below)
@@ -524,7 +559,7 @@ def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out):
     fb.op('Mov', dst=out, src=hi)
 
 
-def _scan_captures(fb, b, cx, helpers, x, st, t, skip):
+def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv):
     """The nearest VH_N neutral or enemy villages (not ours) to x's main base: for each the days until it is ours = max(the nearest army's
     arrival (aimod_eta, walking or by airfield), the Authority wait for the cumulative Annex cost of it and the ones
     before it) + the siege (ANNEX_DAYS neutral, OCCUPY_DAYS enemy). Writes the landing game time into map VH_CAPS[k], its hegemony into VH_VALS[k] (removed when there is no such village).
@@ -604,7 +639,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip):
         fb.op('Add', dst=days, a=days, b=t)
         # what it adds: the village, plus a special region's bonus (its region's aiWeight, as rules/annex/valuation.py)
         val, spd = fb.reg(cx.t('f64')), _uid('vhsp')
-        fb.op('Mov', dst=val, src=b.const('f64', VH_VILLAGE))
+        fb.op('Mov', dst=val, src=vv)
         zb = b.call('ent.Entity.get_zone', ve)
         fb.op('JNull', reg=zb, offset=spd)
         awd = fb.get(zb, 'inf', 'props', 'aiWeight')
@@ -642,8 +677,10 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     guard = fb.try_()
     end = _uid('vhe')
     scan_done = _uid('vhsd')
+    vv = _heg_val(fb, b, cx, x, 'ControlledRegions', VH_VILLAGE)  # the running map's village / tax value, not the Medium figure
+    tax = _heg_val(fb, b, cx, x, 'ImperialTaxPaid', VH_TAX)
     _throttle(fb, b, cx, 'vhscan', x, VH_T, scan_done)
-    _scan_captures(fb, b, cx, helpers, x, st, t, scan_done)
+    _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv)
     fb.label(scan_done)
     pr = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pr, src=prod)
@@ -705,19 +742,19 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     am = [fb.reg(cx.t('f64')) for _ in VH_CAPS]
     for r_, name in zip(am, VH_VALS):
         vdone = _uid('vhv')
-        fb.op('Mov', dst=r_, src=b.const('f64', VH_VILLAGE))
+        fb.op('Mov', dst=r_, src=vv)
         v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name), fb.dyn(x))
         fb.op('JNull', reg=v, offset=vdone)
         fb.op('SafeCast', dst=r_, src=v)
         fb.label(vdone)
     zero = b.const('f64', 0)
     f0, f1 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    _bisect(fb, b, cx, h, pr, tt, cd, [zero] * len(cd), win, f0)  # without any capture
-    _bisect(fb, b, cx, h, pr, tt, cd, am, win, f1)  # with those that land in time
+    _bisect(fb, b, cx, h, pr, tt, cd, [zero] * len(cd), win, f0, tax)  # without any capture
+    _bisect(fb, b, cx, h, pr, tt, cd, am, win, f1, tax)  # with those that land in time
     # the finish without capture k alone: what that capture saves (its verdict below)
     fm = [fb.reg(cx.t('f64')) for _ in cd]
     for k, r_ in enumerate(fm):
-        _bisect(fb, b, cx, h, pr, tt, cd, [zero if j == k else am[j] for j in range(len(cd))], win, r_)
+        _bisect(fb, b, cx, h, pr, tt, cd, [zero if j == k else am[j] for j in range(len(cd))], win, r_, tax)
     fb.op('Mov', dst=fin, src=f1)
     # what the finish depends on: the taxes and captures landed by it, the captures it dropped
     tn, cn, cm_ = (fb.reg(cx.t('i32')) for _ in range(3))

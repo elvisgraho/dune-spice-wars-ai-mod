@@ -400,8 +400,11 @@ per further active main base, Corrino has up to 2) x `VP_FULL_D` (a whole base a
 while hitting x `VP_DUTY` share of a go's days it hits; constants in victory.py);
 assembly `VP_ASM_D` unless the campaign already runs. A running campaign's own measured pace (life ratio taken off since its
 intervene began, after `VP_OBS_D` days; maps `vkt0` / `vkl0`) replaces the prior when faster. Fresh and finish: raw x `VP_SAFE`;
-run (our response already is intervene on that leader): raw without assembly x `VP_KEEP`, lower than the start edge so ETA
-jitter does not drop and relaunch it. Healing of the base is not read. Each faction keeps its incumbent response,
+run (our response already is intervene on that leader AND its campaign left attrition, `bcp` >= 1): raw without assembly x `VP_KEEP`, lower than the start edge so ETA
+jitter does not drop and relaunch it; asm (intervene held, campaign still in attrition / no phase): raw WITH assembly x `VP_KEEP` (nothing
+has assembled or arrived: killplan 120610 held `run` 1700 s in phase 0, Pm / Da 0.27 against BC_POT 1.65). Under normal settings a fresh
+intervene against a whole base needs the leader's real finish past (527 + 11) x 1.25 = 672 days, so it never starts against the
+150-day hegemony finishes seen; the 120610 `kd` 2 is the killplan's KILL_DAYS_DIV 200. Healing of the base is not read. Each faction keeps its incumbent response,
 target, fallback, next review time and the need (`route`, `kit`, `villages`, `market`, `vote`).
 `vplan` is logged after the level is applied, so its `lvl`/`why` match; `kd`, `hp%`, `mode` show
 the days needed and the case; `elr` is the leader's real finish, `imm` 1 within `IMMINENT_D`, `en`
