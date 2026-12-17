@@ -565,6 +565,9 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # a pressed village counts and takes armies within the press reach (strat `_press_reach`), not RAID_R
     rr, best_rr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=best_rr, src=raid_r)
+    jqc, jt_true = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))  # joint press credit (rules/joint.py)
+    fb.op('Mov', dst=jqc, src=zero)
+    fb.op('Bool', dst=jt_true, value=True)
 
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('v')
@@ -846,6 +849,11 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mul', dst=q, a=hloc, b=gate)
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('Mov', dst=rej_why_c, src=why_weak)
+    # joint press (rules/joint.py): the pressed village counts the power of the other plan members pressing it too
+    fb.op('JFalse', cond=pref, offset='rj_n')
+    fb.op('Call3', dst=jqc, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=jt_true)
+    fb.op('Add', dst=m, a=m, b=jqc)
+    fb.label('rj_n')
     fb.op('JSLt', a=m, b=q, offset='refuse')
     # an at-war village: its owner defends it (not "may come"): the whole side at RAID_OWNED_FAR (was ENTER), not RAID_FAR
     # (Smugglers' Liberate of Fremen's Nunesek 46:40 started at 408k vs 355k, lost 3 armies in 15 s when they came)
@@ -954,6 +962,10 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mul', dst=need, a=best_h, b=raid_to)
     fb.op('SDiv', dst=need, a=need, b=best_tf)
     cover_at(m, best, True, atk=True)
+    fb.op('JFalse', cond=prs, offset='rl_n')  # the press: the other members' power there counts toward the force
+    fb.op('Call3', dst=jqc, fun=helpers['joint'], arg0=fac, arg1=best, arg2=jt_true)
+    fb.op('Add', dst=m, a=m, b=jqc)
+    fb.label('rl_n')
     arr = _new_array(fb, b, cx)
     ny = fb.reg(cx.t('ent.Army'))
     nd = fb.reg(cx.t('f64'))
@@ -1043,6 +1055,15 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     t_atk = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=t_atk, value=True)
     fb.op('CallN', dst=rfc, fun=helpers['forecast'], args=[fac, fbe, b.const('f64', RAID_FC_T), t_atk, arr])
+    fb.op('JFalse', cond=prs, offset='rf_n')  # the press: the forecast's our side + the other members' power there
+    fb.op('Call3', dst=jqc, fun=helpers['joint'], arg0=fac, arg1=fbe, arg2=jt_true)
+    fb.op('JSLte', a=jqc, b=zero, offset='rf_n')
+    jfo, jft = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _fc_sides(fb, b, cx, fac, jfo, jft, 'rf_n')
+    fb.op('JSLte', a=jft, b=zero, offset='rf_n')
+    fb.op('Add', dst=jfo, a=jfo, b=jqc)
+    fb.op('SDiv', dst=rfc, a=jfo, b=jft)
+    fb.label('rf_n')
     fb.op('JSGte', a=rfc, b=_ratio(fb, b, RAID_FC_ENTER), offset='fcok')
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'fc'), ('tgt', best),

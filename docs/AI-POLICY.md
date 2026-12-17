@@ -296,6 +296,11 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    Against the base-kill leader the reach is `BK_PRESS_R`; while the campaign's bound base is in attrition (phase 0, `Pm` under
    the muster entry bar, so the base is out of reach) it is `BK_ATT_PRESS_R`, so the leader's villages stay the denial (`bkpress` `rr`);
    from muster on the armies are the campaign's claims and the reach is `BK_PRESS_R` again. The supply budget still bounds each walk.
+   Joint press: members of one plan (same `vtgt`, at peace with each other) judge a leader village together. Each posts its own
+   power in reach of every leader village (`rules/joint.py`, maps `jpv` / `jpt`, refreshed each strat pass) and the pick, the
+   keep, raid's launch and the siege gate (`sfc`) add `JOINT_W` x the fresh posts of the others (in the pick those pressing
+   nothing or this village, later only those pressing it); a village an ally presses ranks `JOINT_PREF` x nearer. Each member
+   still sends only its own armies; `strat` / `bkpress` `jp` log the credit.
 2. **Launch.** Annex and raid use different paths. The director's pillage mode can produce a
    Liberate. Inspect the actual action. Vanilla's enemy-village gate in `siege.py` uses an
    ETA-based forecast over walk and siege before final selection. The `sfc` log is throttled.

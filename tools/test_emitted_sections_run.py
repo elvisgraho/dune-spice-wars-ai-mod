@@ -228,6 +228,32 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.reaches(p, 'act', {'act2'})
 
+    def test_joint_press_credit_counts_fresh_allied_posts(self):
+        us, ally, rival, lead, ve = Obj(kind='Fremen'), Obj(kind='Atreides'), Obj(kind='Smugglers'), Obj(kind='Harkonnen'), Obj()
+        m = lambda n: self.p.maps[self.p.map_ids[n]]
+
+        def credit(pressing, spv=None, age=10.0, ally_plan=lead):
+            self.p.maps = {i: {} for i in self.p.map_ids.values()}
+            self.p.wars = {frozenset({us, lead}), frozenset({ally, lead}), frozenset({rival, lead})}
+            m('bkv').update({us: 1, ally: 1, rival: 1})
+            m(V_TGT).update({us: lead, ally: ally_plan, rival: lead})
+            m('jpt').update({ally: 100.0 - age, rival: 100.0})
+            m('jpv').update({ally: {ve: 1000.0}, rival: {ve: 400.0}})
+            m('spv').update(spv or {})
+            p = self.p.setup('build_joint', t=100.0)
+            p.regs.update({0: us, 1: ve, 2: pressing})
+            p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, factions=Arr([us, ally, rival, lead]))))
+            self.reaches(p, 'ret', {'ret'})
+            return p.regs[p.frame['res']], m('jcn').get(us)
+
+        w = 0.5  # JOINT_W
+        self.assertEqual(credit(False), (w * 1400.0, 0.0))  # the pick: members pressing nothing count
+        self.assertEqual(credit(True), (0.0, 0.0))  # the keep: only members pressing this village
+        self.assertEqual(credit(True, {ally: ve}), (w * 1000.0, 1.0))
+        self.assertEqual(credit(False, {ally: Obj(k=1), rival: ve}), (w * 400.0, 1.0))  # an ally on another village is spent
+        self.assertEqual(credit(False, age=50.0), (w * 400.0, 0.0))  # a stale post is ignored
+        self.assertEqual(credit(False, ally_plan=rival), (w * 400.0, 0.0))  # another plan is no partner
+
     def test_forecast_runs(self):
         fac, place = Obj(), Obj(zone=None)
         p = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=600000,
