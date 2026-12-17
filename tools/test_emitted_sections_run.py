@@ -114,7 +114,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac, ld = Obj(kind='Smugglers'), Obj()  # a faction of its own per case: the row is throttled per faction (BC_PINX_T)
                 p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0, ffca=150.0, ffnf=2.0,
-                                 ffrf=1.0)
+                                 ffrf=1.0, ffub=3.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
                 p.logs = []
@@ -126,8 +126,20 @@ class EmittedSectionsRun(unittest.TestCase):
                 # the candidates the power test refused: how many, the largest free power seen, the lowest bar (0 when none)
                 self.assertEqual((row['np'], row['pb'], row['pn']), (int(npw), 120000, 225000 if npw else 0))
                 # the cheapest candidate's cost whether affordable or not, the chain reading, what the last power test left out
-                self.assertEqual((row['ca'], row['nf'], row['rf']), (150, 2, 1))
+                self.assertEqual((row['ca'], row['nf'], row['rf'], row['ub']), (150, 2, 1, 3))
                 self.assertIn(row['cp'], (0, 1))
+
+    def test_muster_scan_skips_a_village_nobody_can_attack(self):
+        """A candidate the engine says cannot be attacked (`canBeAttacked` false) goes back to the scan and is counted (`ffub`);
+        an attackable one passes on to the cost test."""
+        by_name = {n: f for f, n in self.p.names.items()}
+        for attackable in (False, True):
+            with self.subTest(attackable=attackable):
+                p = self.p.setup('_emit_muster', ffc=Obj(), fac=Obj(), ffub=0.0)
+                p.handlers[by_name['ent.Entity.canBeAttacked']] = lambda e, f, a=attackable: a
+                stop = p.run('ffl_nb', {'ffl', 'ffl_ba'})
+                self.assertEqual(stop, 'ffl_ba' if attackable else 'ffl')
+                self.assertEqual(p.regs[p.frame['ffub']], 0.0 if attackable else 1.0)
 
     def test_muster_chain_reading_is_kept_while_the_pick_waits_for_armies(self):
         """The chain reading (maps `bcfnt` time / `bcfnd` need, read by the Underworld HQ cap) is posted whenever the pick found

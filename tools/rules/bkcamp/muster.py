@@ -188,7 +188,8 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffpn, src=b.const('f64', 1 << 30))
     # the cheapest Annex cost among every candidate that reached the cost test, affordable or not (`ca`; the chain reading below),
     # and what the last power test left out: armies not free (`nf`: an order above a chase, no claim of ours) / sent to refill (`rf`)
-    ffca, ffnf, ffrf = (fb.reg(cx.t('f64')) for _ in range(3))
+    ffca, ffnf, ffrf, ffub = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Mov', dst=ffub, src=zero)  # candidates skipped as unattackable (`ub`)
     fb.op('Mov', dst=ffca, src=b.const('f64', 1 << 20))
     fb.op('Mov', dst=ffnf, src=zero)
     fb.op('Mov', dst=ffrf, src=zero)
@@ -357,6 +358,15 @@ def _emit_muster(c):
     fb.op('JEq', a=ffbf, b=fac, offset='ffl_pay')
     fb.op('JEq', a=ffof, b=fac, offset='ffl_pay')
     _has_trait(fb, b, cx, ffs, 'Devastated', 'ffl')
+    # a village nobody can attack (the engine's `canBeAttacked`: untargetable, dead, NoFight zone) is no candidate whatever its trait
+    # (killplan 20261217-203635: Smugglers' pick held Marnit g2235-3195 with `footsg` `ba` false in 22 of 22 rows and no army ever near;
+    # 201717: Harkonnen's Tuo, `vl` 0 `ba` false g2730-3310): the siege order ends at once on it (REVERSING `ArmySiege ends`), so the
+    # pack gathered for a capture that could not start and the armies it held did nothing
+    fb.label('ffl_nb')
+    fb.op('JTrue', cond=b.call('ent.Entity.canBeAttacked', ffc, fac), offset='ffl_ba')
+    fb.op('Add', dst=ffub, a=ffub, b=b.const('f64', 1))
+    fb.op('JAlways', offset='ffl')
+    fb.label('ffl_ba')
     # a neutral candidate is held against every faction's raid (map `bcffc`, FOOT_HOLD in rules/raid.py): killplan 190306 Smugglers'
     # own raid pillaged Run-riyah under both its `footgo`s (the raid's Pillage was the siege action, so no `footann`), Fremen / Harkonnen
     # pillaged Za-iel / Zay-dak: Devastated 20 days, the pick found no candidate (`footx` why 4 nc 0) from g1445 to g2150
@@ -663,7 +673,7 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
                                           ('ncost', ffnk), ('nclaim', ffnl), ('np', ffnp), ('pb', ffpb), ('pn', ffxn),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
-                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf)])
+                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub)])
     fb.label('ff_xd')
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
