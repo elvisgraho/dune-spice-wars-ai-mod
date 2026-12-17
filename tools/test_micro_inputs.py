@@ -9,7 +9,7 @@ from rules.micro import FLEE_ARRIVE_R, FLEE_OWN_MAX, FLEE_RESEND_T
 class MicroInputTests(unittest.TestCase):
     def setUp(self):
         p = self.p = Probe.shared()
-        p.frame = p.frames['_our_hold']
+        p.frame = p.frames['_micro_site']
         cx, helpers = p.frame['cx'], p.frame['helpers']
         self.state = Obj(time=100.0)
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=self.state))
@@ -37,11 +37,11 @@ class MicroInputTests(unittest.TestCase):
         return self.result
 
     def issue(self, site, target, result):
-        # Probe captures only the last _our_hold. Use the same build's labels to find all three bodies.
+        # Probe captures only the last _micro_site. Use the same build's labels to find the three wrappers.
         p = self.p
         marker = {'flee': 'fm_d', 'reposition': 'rp_d', 'attack': 'stick'}[site]
         (fid, labels), = [(fid, labels) for fid, (_, labels, _) in p.built.items()
-                          if {marker, 'chk_d', 'ret'} <= labels.keys()]
+                          if {marker, 'ret'} <= labels.keys()]
         f = p.code.fn(fid)
         p.fb = SimpleNamespace(ops=f.ops, regs=[r.value for r in f.regs], labels=labels)
         kind, tag = ('ArmyFight', 'EEntity') if site == 'attack' else ('Move', 'EWorldPosition')

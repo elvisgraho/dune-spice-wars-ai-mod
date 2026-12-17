@@ -1,4 +1,4 @@
-"""Vanilla fight-micro input fixes: flee-move and attack-resend (see _attack_resend).
+"""Vanilla fight-micro input fixes: flee-move and attack-resend (see _resend_pre).
 
 flee-move: `AIUnits.unitMicroManagement` dispatches each army's micro at its end (AIUnits.hx:1081 Attack -> doAction
 ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition sends its Move only when the army's
@@ -29,7 +29,7 @@ STICK_MAX = 20    # ... and was first sent less than this many s ago
 
 def fix_micro_inputs(cx, helpers, new_ids):
     """The 3 doAction sites of unitMicroManagement (Attack, Reposition, Flee; the ai-log `dact` tracer's when
-    installed): attack-resend on the first, flee-move on the third."""
+    installed): one wrapper per site (_micro_site): our-hold at all three, attack-resend on the first, flee-move on the third."""
     um = cx.fn('logic.ai.AIUnits.unitMicroManagement')
     da = cx.fn('ent.Entity.doAction')
     tids = {da.findex.value}
@@ -38,16 +38,16 @@ def fix_micro_inputs(cx, helpers, new_ids):
     sites = [op for op in um.ops if op.op == 'Call4' and op.df.get('fun') is not None and op.df['fun'].value in tids]
     if len(sites) != 3:
         raise ValueError(f'micro inputs: expected 3 doAction calls in unitMicroManagement, found {len(sites)}')
-    _attack_resend(cx, helpers, new_ids, sites[0])  # AIUnits.hx:1081 Attack
-    _flee_move(cx, helpers, new_ids, sites[2])  # AIUnits.hx:1114 Flee
-    for i, s_ in enumerate(sites):  # all three (Reposition included), around what they call now
-        _our_hold(cx, helpers, new_ids, s_, strike_hold=i == 1, name=('attack', 'reposition', 'flee')[i])
+    for site, name in zip(sites, ('attack', 'reposition', 'flee')):  # AIUnits.hx:1081 / :1100 / :1114
+        _micro_site(cx, helpers, new_ids, site, name)
     return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3}
 
 
-def _flee_move(cx, helpers, new_ids, flee):
+def _micro_site(cx, helpers, new_ids, site, name):
+    """The one wrapper of a doAction site of unitMicroManagement (name: attack / reposition / flee): our-hold's checks, then
+    the site's own (attack-resend, flee-move), then vanilla's call once, then the site's stamps."""
     da = cx.fn('ent.Entity.doAction')
-    orig = flee.df['fun'].value
+    orig = site.df['fun'].value
     ft = cx.code.types[da.type.value].definition
     args = [a.value for a in ft.args]  # entity, kind, options {actionTarget}, faction
     fb = FB(cx, args, ft.ret.value, fun_type=da.type.value)
@@ -56,6 +56,28 @@ def _flee_move(cx, helpers, new_ids, flee):
     fb.op('Null', dst=res)
     skip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=skip, value=False)
+    _hold_pre(fb, b, cx, helpers, skip, name)
+    fb.op('JTrue', cond=skip, offset='ret')
+    opt2 = 2
+    if name == 'attack':
+        opt2, post = _resend_pre(cx, helpers, fb, b, args, skip)
+    elif name == 'flee':
+        post = _flee_pre(cx, helpers, fb, b, args, skip)
+    else:
+        post = _hold_post
+    if name != 'reposition':
+        fb.op('JTrue', cond=skip, offset='ret')
+    fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=opt2, arg3=3)  # outside the traps: vanilla's call as it was
+    post(fb, b, cx, res, name)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    gate_site(cx, site, w, new_ids, 0, ('@owner',))  # rules/vgate.py
+
+
+def _flee_pre(cx, helpers, fb, b, args, skip):
+    """Flee-move's pre-check (traps its own errors; sets `skip`). Returns its post-call stamp emitter."""
     track = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=track, value=False)
     px, py, t = b.const('f64', 0), b.const('f64', 0), b.const('f64', 0)
@@ -132,20 +154,16 @@ def _flee_move(cx, helpers, new_ids, flee):
     fb.op('Bool', dst=track, value=True)
     fb.label('chk_d')
     fb.end_try(g)
-    fb.op('JTrue', cond=skip, offset='ret')
-    fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap: vanilla's call as it was
-    fb.op('JFalse', cond=track, offset='ret')  # unrecognized input or a trap in the pre-check
-    g2 = fb.try_()
-    _if_rejected(fb, b, cx, res, 'fm_d')
-    for key, value in (('fmx', px), ('fmy', py), ('fmsent', t), ('fmt', t)):
-        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(0), fb.dyn(value))
-    fb.label('fm_d')
-    fb.end_try(g2)
-    fb.label('ret')
-    fb.op('Ret', ret=res)
-    w = fb.build()
-    new_ids.add(w)
-    gate_site(cx, flee, w, new_ids, 0, ('@owner',))  # rules/vgate.py
+
+    def post(fb, b, cx, res, name):
+        fb.op('JFalse', cond=track, offset='ret')  # unrecognized input or a trap in the pre-check
+        g2 = fb.try_()
+        _if_rejected(fb, b, cx, res, 'fm_d')
+        for key, value in (('fmx', px), ('fmy', py), ('fmsent', t), ('fmt', t)):
+            b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(0), fb.dyn(value))
+        fb.label('fm_d')
+        fb.end_try(g2)
+    return post
 
 
 def flee_owned(fb, b, cx, army, t, no, keys=('fmt', 'fmx', 'fmy')):
@@ -219,21 +237,12 @@ def _check_cached_target(fb, b, cx, fac, target, invalid):
     fb.label(valid)
 
 
-def _attack_resend(cx, helpers, new_ids, site):
-    """attack-resend: the Attack site (AIUnits.hx:1081) sends doAction(ArmyFight / ArmySiege, target) whenever the army's
+def _resend_pre(cx, helpers, fb, b, args, skip):
+    """attack-resend (traps its own errors; sets `skip`). Returns the options register to send and its post-call stamp
+    emitter. The check: the Attack site (AIUnits.hx:1081) sends doAction(ArmyFight / ArmySiege, target) whenever the army's
     getFightingTarget() isn't the target, i.e. on every tick while it walks to it (Engage / Fight only set it): about
     1100 of micro's 2025 ArmyFight sends in match 2026-10-25 1041 were the same target again. Skip the same kind on the
     same target sent to this army within ATK_RESEND_T s. Logs `askip` (f, a, n) per army per FSKIP_T s."""
-    da = cx.fn('ent.Entity.doAction')
-    orig = site.df['fun'].value
-    ft = cx.code.types[da.type.value].definition
-    args = [a.value for a in ft.args]  # entity, kind, options {actionTarget}, faction
-    fb = FB(cx, args, ft.ret.value, fun_type=da.type.value)
-    b = B(fb)
-    res = fb.reg(ft.ret.value)
-    fb.op('Null', dst=res)
-    skip = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=skip, value=False)
     opt2 = fb.reg(args[2])  # the options vanilla sends (replaced by the focus retarget below)
     fb.op('Mov', dst=opt2, src=2)
     # Keep these snapshots separate from scratch registers. A failed pre-check passes through without tracking.
@@ -310,7 +319,7 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('ncl')
-    # same for a Reposition Move sent by another fight's micro (map `rpt`, stamped by _our_hold at the Reposition site):
+    # same for a Reposition Move sent by another fight's micro (map `rpt`, stamped by _hold_post at the Reposition site):
     # 18 Move / ArmyFight pairs on one Harkonnen army in 60 min, every one micro's own (no src)
     rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpt'), fb.dyn(army))
     fb.op('JNull', reg=rpv, offset='nrp')
@@ -407,128 +416,111 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('Mov', dst=pending, src=te)
     fb.label('chk_d')
     fb.end_try(g)
-    fb.op('JTrue', cond=skip, offset='ret')
-    fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=opt2, arg3=3)  # outside the trap (the focus retarget, if any)
-    fb.op('JNull', reg=pending, offset='ret')
-    g2 = fb.try_()
-    _if_rejected(fb, b, cx, res, 'am_d')
-    targets = _global_map(fb, b, cx, 'amg')
-    lg2 = b.call('haxe.ds.ObjectMap.get', targets, fb.dyn(0))
-    fb.op('JEq', a=lg2, b=fb.dyn(pending), offset='same_t')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ams'), fb.dyn(0), fb.dyn(t))
-    fb.label('same_t')
-    b.call('haxe.ds.ObjectMap.set', targets, fb.dyn(0), fb.dyn(pending))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amk'), fb.dyn(0), fb.dyn(1))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amt'), fb.dyn(0), fb.dyn(t))
-    fb.op('JNull', reg=focus_zone, offset='am_d')
-    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'ffoc', 3), fb.dyn(focus_zone), fb.dyn(pending))
-    fb.label('am_d')
-    fb.end_try(g2)
-    fb.label('ret')
-    fb.op('Ret', ret=res)
-    w = fb.build()
-    new_ids.add(w)
-    gate_site(cx, site, w, new_ids, 0, ('@owner',))  # rules/vgate.py
+
+    def post(fb, b, cx, res, name):  # the call above is outside the trap (the focus retarget, if any)
+        fb.op('JNull', reg=pending, offset='ret')
+        g2 = fb.try_()
+        _if_rejected(fb, b, cx, res, 'am_d')
+        targets = _global_map(fb, b, cx, 'amg')
+        lg2 = b.call('haxe.ds.ObjectMap.get', targets, fb.dyn(0))
+        fb.op('JEq', a=lg2, b=fb.dyn(pending), offset='same_t')
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ams'), fb.dyn(0), fb.dyn(t))
+        fb.label('same_t')
+        b.call('haxe.ds.ObjectMap.set', targets, fb.dyn(0), fb.dyn(pending))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amk'), fb.dyn(0), fb.dyn(1))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amt'), fb.dyn(0), fb.dyn(t))
+        fb.op('JNull', reg=focus_zone, offset='am_d')
+        b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'ffoc', 3), fb.dyn(focus_zone), fb.dyn(pending))
+        fb.label('am_d')
+        fb.end_try(g2)
+    return opt2, post
 
 
-def _our_hold(cx, helpers, new_ids, site, strike_hold=False, name=''):
+def _hold_pre(fb, b, cx, helpers, skip, name):
     """our-hold: one of our rules moved this army (commands._move_to stamps map `ourmv` army -> time) within OUR_HOLD_T s:
     the micro command at this site is skipped (worm flee, spos, dstep, leash, rsguard and
     the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). With
     Also while a worm flee holds it (aimod_wormonly: WORM_HOLD s at most, a worm within WORM_NEAR).
     In a zone the worm can't strike, only a command whose target lies in one it can (aimod_wormnear, worm_dest_open).
-    Wraps the site's current callee (it chains with flee-move / attack-resend). Logs `ohold` (f, a, n: both holds)
+    The first check of every site's wrapper (_micro_site), before flee-move / attack-resend. Logs `ohold` (f, a, n: both holds)
     per army per FSKIP_T s; a command let through within WORM_HOLD s of a worm flee logs `wfree` (rules/worm.py).
-    strike_hold (the Reposition site): also while the army's strike is fresh (map `strk` refreshed within
+    The Reposition site: also while the army's strike is fresh (map `strk` refreshed within
     2 x STRIKE_T, as aimod_striking; rules/strike.py): strike's ArmyFight and this Move alternated every ~0.5 s; and
     while the base-kill campaign owns the army (armyclaims._campaign_owned: a ring / raze army is not repositioned by
     vanilla micro until its go ends).
     Every site: also while an emergency owner holds the army (common `_emerg_held`: the base-kill rotation, the operation-zone exit): no
     ArmyFight / ArmySiege / Move from micro until the rotation releases it. Logs `rot` act `hold` (k = the site) per
     army per 10 s. A worm flee is not a micro command (worm.py sends its own Move) and is not held by this."""
-    da = cx.fn('ent.Entity.doAction')
-    orig = site.df['fun'].value
-    ft = cx.code.types[da.type.value].definition
-    args = [a.value for a in ft.args]
-    fb = FB(cx, args, ft.ret.value, fun_type=da.type.value)
-    b = B(fb)
-    res = fb.reg(ft.ret.value)
-    fb.op('Null', dst=res)
-    skip = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=skip, value=False)
+    strike_hold = name == 'reposition'
     g = fb.try_()
-    fb.op('JNull', reg=0, offset='chk_d')
+    fb.op('JNull', reg=0, offset='h_chk_d')
     # on a worm flee's rock: an Attack walked Harkonnen 1952 back onto the sand 4 s after each flee
     wh = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=wh, fun=helpers['wormonly'], arg0=0)
-    fb.op('JTrue', cond=wh, offset='held')
+    fb.op('JTrue', cond=wh, offset='h_held')
     fb.op('Call1', dst=wh, fun=helpers['wormnear'], arg0=0)  # waiting in a protected zone: no walk back out
-    fb.op('JFalse', cond=wh, offset='wnd')
-    worm_dest_open(fb, b, cx, 2, 'held')
-    fb.label('wnd')
+    fb.op('JFalse', cond=wh, offset='h_wnd')
+    worm_dest_open(fb, b, cx, 2, 'h_held')
+    fb.label('h_wnd')
     ro = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ro, value=False)
-    _emerg_held(fb, b, cx, 0, ro, 'ro_no')
-    _throttle(fb, b, cx, 'rothold', 0, 10, 'held')
+    _emerg_held(fb, b, cx, 0, ro, 'h_ro_no')
+    _throttle(fb, b, cx, 'rothold', 0, 10, 'h_held')
     _log_ev(fb, b, cx, helpers, 'rot', [('f', fb.get(b.call('ent.Entity.get_owner', 0), 'kind')), ('act', 'hold'),
                                         ('a', 0), ('k', name)])
-    fb.op('JAlways', offset='held')
-    fb.label('ro_no')
+    fb.op('JAlways', offset='h_held')
+    fb.label('h_ro_no')
     if strike_hold:
         sk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(0))
-        fb.op('JNull', reg=sk, offset='sh_no')
+        fb.op('JNull', reg=sk, offset='h_sh_no')
         sq = fb.reg(cx.t('f64'))
         fb.op('SafeCast', dst=sq, src=sk)
         fb.op('Sub', dst=sq, a=b.field(_state(fb, b, cx), 'time'), b=sq)
-        fb.op('JSGt', a=sq, b=b.const('f64', 2 * STRIKE_T), offset='sh_no')
-        fb.op('JAlways', offset='held')
-        fb.label('sh_no')
-        _campaign_owned(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), 'held', 'co_no')
-        fb.label('co_no')
+        fb.op('JSGt', a=sq, b=b.const('f64', 2 * STRIKE_T), offset='h_sh_no')
+        fb.op('JAlways', offset='h_held')
+        fb.label('h_sh_no')
+        _campaign_owned(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), 'h_held', 'h_co_no')
+        fb.label('h_co_no')
     if name == 'reposition':  # the siege position (spos.py) holds the army: micro's walk back to the village waits
         stt = fb.reg(cx.t('f64'))
         fb.op('Mov', dst=stt, src=b.field(_state(fb, b, cx), 'time'))
-        spos_owned(fb, b, cx, 0, stt, 'so_no')
-        fb.op('JAlways', offset='held')
-        fb.label('so_no')
+        spos_owned(fb, b, cx, 0, stt, 'h_so_no')
+        fb.op('JAlways', offset='h_held')
+        fb.label('h_so_no')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(0))
-    fb.op('JNull', reg=mv, offset='chk_d')
+    fb.op('JNull', reg=mv, offset='h_chk_d')
     q = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=q, src=mv)
     fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
-    fb.op('JSGte', a=q, b=b.const('f64', OUR_HOLD_T), offset='chk_d')
-    fb.label('held')
+    fb.op('JSGte', a=q, b=b.const('f64', OUR_HOLD_T), offset='h_chk_d')
+    fb.label('h_held')
     fb.op('Bool', dst=skip, value=True)
     on = _global_map(fb, b, cx, 'ohn')
     cnv = b.call('haxe.ds.ObjectMap.get', on, fb.dyn(0))
     cn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=cn, src=b.const('i32', 0))
-    fb.op('JNull', reg=cnv, offset='cn_d')
+    fb.op('JNull', reg=cnv, offset='h_cn_d')
     fb.op('SafeCast', dst=cn, src=cnv)
-    fb.label('cn_d')
+    fb.label('h_cn_d')
     fb.op('Incr', dst=cn)
     b.call('haxe.ds.ObjectMap.set', on, fb.dyn(0), fb.dyn(cn))
-    _throttle(fb, b, cx, 'ohold', 0, FSKIP_T, 'chk_d')
+    _throttle(fb, b, cx, 'ohold', 0, FSKIP_T, 'h_chk_d')
     _log_ev(fb, b, cx, helpers, 'ohold', [('f', fb.get(b.call('ent.Entity.get_owner', 0), 'kind')), ('a', 0),
                                           ('n', fb.dyn(cn))])
     b.call('haxe.ds.ObjectMap.remove', on, fb.dyn(0))
-    fb.label('chk_d')
+    fb.label('h_chk_d')
     # let through within WORM_HOLD s of a worm flee: say which wormonly test failed
-    fb.op('JTrue', cond=skip, offset='wfd')
+    fb.op('JTrue', cond=skip, offset='h_wfd')
     worm_free_log(fb, b, cx, helpers, 0)
-    fb.label('wfd')
+    fb.label('h_wfd')
     fb.end_try(g)
-    fb.op('JTrue', cond=skip, offset='ret')
-    fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
-    if name == 'reposition':  # an accepted Move owns the army for REPOS_OWN_T s (_attack_resend)
+
+
+def _hold_post(fb, b, cx, res, name):
+    if name == 'reposition':  # an accepted Move owns the army for REPOS_OWN_T s (_resend_pre)
         g2 = fb.try_()  # the stamp's own trap: an error here must not escape into vanilla's micro
         _if_rejected(fb, b, cx, res, 'rp_d')
         fb.op('JNull', reg=0, offset='rp_d')
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rpt'), fb.dyn(0), fb.dyn(b.field(_state(fb, b, cx), 'time')))
         fb.label('rp_d')
         fb.end_try(g2)
-    fb.label('ret')
-    fb.op('Ret', ret=res)
-    w = fb.build()
-    new_ids.add(w)
-    gate_site(cx, site, w, new_ids, 0, ('@owner',))  # rules/vgate.py

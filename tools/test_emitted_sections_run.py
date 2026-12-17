@@ -756,7 +756,7 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertEqual(row['sr'], 30)  # x100 ints, keys without the %
 
     def test_micro_hold_runs(self):
-        p = self.p.setup('_our_hold')
+        p = self.p.setup('_micro_site')
         frame = p.frame
         cx = frame['cx']
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, worms=[]), world=Obj()))

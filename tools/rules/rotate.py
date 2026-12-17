@@ -17,7 +17,7 @@ at exit, and `rotl` faction -> the armies it tracks (the scan walks this list: a
 Owner: while the phase is under 2 and ROT_CAP s have not passed, the rotation is the army's only commander: it writes the
 shared emergency hold (common `_emerg_set` at the exit, `_emerg_clear` at release; one record for every emergency owner, read by
 `_emerg_held`). Every micro
-site of unitMicroManagement (Attack = ArmyFight / ArmySiege, Reposition, Flee; micro.py `_our_hold`, `rot_held`) skips its
+site of unitMicroManagement (Attack = ArmyFight / ArmySiege, Reposition, Flee; micro.py `_hold_pre`, `rot_held`) skips its
 command, and `aimod_striking` (heal strike.py build_striking) reads true so the direct raze, vanilla's march, the
 strike and our gather / stage / desert-step / spos moves leave it alone. Before this the micro sites only waited
 OUR_HOLD_T s after a Move and the rotation stopped sending Moves at a radius: vanilla's Attack site then sent the army
