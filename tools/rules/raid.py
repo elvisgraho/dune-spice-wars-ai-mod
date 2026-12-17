@@ -844,9 +844,17 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # DMZ (rules/dmz.py): a border village of an at-war neighbour holding >= DMZ_WAR of them is liberated, not
     # pillaged (a pillage devastates it and doubles our Annex cost there); unaffordable: wait; Liberate not
     # available at all: left alone, unless the director pressed it for pillage
+    # ... and any village of the base-kill leader (the strat press not in Annex mode, or a plain candidate: Liberate, never Pillage; a
+    # Pillage is no denial and Devastates it for the partners too): Liberate or nothing
     fb.op('Bool', dst=vlib, value=False)
+    rlead = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=rlead, value=False)
     fb.op('Call2', dst=ok, fun=helpers['dmzv'], arg0=fac, arg1=v)
-    fb.op('JFalse', cond=ok, offset='dmz_ok')
+    fb.op('JTrue', cond=ok, offset='dmz_lb')
+    rpl = _bk_target(fb, b, cx, fac, 'dmz_ok')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=rpl, offset='dmz_ok')
+    fb.op('Bool', dst=rlead, value=True)
+    fb.label('dmz_lb')
     _has_action(fb, b, cx, v, fac, 'Liberate', 'dmz_av', 'dmz_no')
     fb.label('dmz_av')
     lcf = cx.fn('ent.comp.SiegeComponent.getOccupationActionCost')
@@ -862,6 +870,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Bool', dst=vlib, value=True)
     fb.op('JAlways', offset='dmz_ok')
     fb.label('dmz_no')
+    fb.op('JTrue', cond=rlead, offset='v')
     fb.op('JFalse', cond=pref, offset='v')
     fb.label('dmz_ok')
     # our raid force there (+ our turret cover), with the supply for the raid and the way home; our armies at home

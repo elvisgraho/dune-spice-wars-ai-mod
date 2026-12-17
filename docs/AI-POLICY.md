@@ -905,6 +905,14 @@ The campaign uses direct commands and a shared strike against the main base.
   land) is dropped, Sand-fir / Run-riyah (365 / 292) stay. A Pillage of a leader village is no denial (it keeps the village owned and its
   Crafts Workshop running, REVERSING "Crafts Workshop reading"; the Devastation blocks the partners' Annex / Liberate 20 days): the brief's
   "Pillage costs it Hegemony" is false, so denial means Annex / Liberate only;
+  Built: the leader's village is never pillaged. `strat.py` press mode: Annex in reach and payable, else Liberate when available and payable
+  (logged `mode pillage`, i.e. not annex), else no press (was Pillage); `raid.py` launches a Liberate on any village of the plan leader
+  (pressed or not; none available: skipped); `annex/scoring.py` drops vanilla Pillage candidates of the leader (was x BK_PIL 0.4). Overturns
+  the baseline's "Pillage still possible when it's the only choice". Killplan 20261217-231522 Harkonnen's four `mode pillage` presses on
+  Tuo-Al'mah (g3860 / 4030 / 4170 / 4370) all ended `raid` refuse / `strat` drop why `weak`: `H` 207k armies + `C` 115k turrets + `Mi` 41k
+  militia against `M` 63-80k, our READY power (`n` 1 of `nr` 13 passed the supply budget `raidsup`; S 374k total). The test compares the
+  force that can actually go, so refusing is right; the press pick should not post a target whose ready power is far under it (it holds
+  nothing, 10 s age, so no cost beyond the churn).
   (2) `annex/valuation.py` holds the best candidate when it is the leader's village, short of Authority by under `DEN_HOLD_GAP` of its
   cost and the shortfall comes in within `DEN_SAVE_FRAC` of the finish (no swap to a cheaper neutral, like the pressed village);
   (3) `strat.py` gives the free Supply Drop's reach (`SD_ZONES`) only to raid.py's scan (`rscan`: leader villages), not to vanilla's

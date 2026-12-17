@@ -794,6 +794,27 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JFalse', cond=ok, offset='pmpil')
     _has_action(fb, b, cx, best, fac, 'Liberate', 'setpress', 'pmpil')
     fb.label('pmpil')
+    # the base-kill leader's village out of Annex reach: Liberate (it leaves the leader's ControlledRegions / SpecialRegions level
+    # and its workshop, REVERSING "How Hegemony is gained"), never Pillage (the village stays owned, its Crafts Workshop keeps
+    # accruing, and the Devastation blocks our partners' Annex / Liberate 20 days: killplan 20261217-231522, Harkonnen pressed
+    # Tuo-Al'mah in `mode pillage` x4, g3860-4370). No Liberate available or payable: no press (`nomode`, look elsewhere)
+    pldr = _bk_target(fb, b, cx, fac, 'pmplp')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=pldr, offset='pmplp')
+    _has_action(fb, b, cx, best, fac, 'Liberate', 'pmlib', 'nomode')
+    fb.label('pmlib')
+    cfl = cx.fn('ent.comp.SiegeComponent.getOccupationActionCost')
+    lcn_ = fb.reg(cx.code.types[cfl.type.value].definition.args[2].value)
+    fb.op('Null', dst=lcn_)
+    lcs_ = fb.reg(cx.code.types[cfl.type.value].definition.ret.value)
+    fb.op('Call4', dst=lcs_, fun=cfl.findex.value, arg0=b.field(best, 'siege'), arg1=fb.string('Liberate'),
+          arg2=lcn_, arg3=fac)
+    hfl = cx.fn('logic.ai.AIController.hasResources')
+    lhn_ = fb.reg(cx.code.types[hfl.type.value].definition.args[2].value)
+    fb.op('Null', dst=lhn_)
+    fb.op('Call3', dst=ok, fun=hfl.findex.value, arg0=ctrl, arg1=lcs_, arg2=lhn_)
+    fb.op('JFalse', cond=ok, offset='nomode')
+    fb.op('JAlways', offset='setpress')
+    fb.label('pmplp')
     _has_action(fb, b, cx, best, fac, 'Pillage', 'setpress', 'nomode')
     fb.label('nomode')
     b.call('haxe.ds.ObjectMap.set', sfail, fb.dyn(ve), fb.dyn(t))  # can't act on it: look elsewhere next scan
