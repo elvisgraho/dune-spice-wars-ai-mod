@@ -241,7 +241,7 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st):
     b.call('haxe.ds.ObjectMap.set', rx, fb.dyn(be), fb.dyn(kx))
     b.call('haxe.ds.ObjectMap.set', ry, fb.dyn(be), fb.dyn(ky))
     b.call('haxe.ds.ObjectMap.set', rt, fb.dyn(be), fb.dyn(gt))
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kring'), ('tgt', be), ('x', kx), ('y', ky), ('tv', b.field(tva, 'length')),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kring'), ('tgt', be), ('x', kx), ('y', ky), ('tv', b.field(tva, 'length')),
                                           ('key%', best), ('pen', bpen)])
     fb.label('ks_rd')
 
@@ -452,7 +452,7 @@ def _emit_go(c):
     _throttle(fb, b, cx, 'bcin8', y, 20, 'gr_d')
     i8e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=i8e, src=y)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'in80'), ('tgt', be), ('a', i8e), ('d', i8d)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'in80'), ('tgt', be), ('a', i8e), ('d', i8d)])
     fb.op('JAlways', offset='gr_d')
     fb.label('gr_ar')  # on its way to the point
     fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_ARR_R * BC_KS_ARR_R), offset='gr_d')
@@ -640,7 +640,7 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.set', apm, fb.dyn(fac), fb.dyn(t))
     fb.label('ad_done')
     _throttle(fb, b, cx, 'bcapl', fac, 30, 'end')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'approach'), ('tgt', be),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'approach'), ('tgt', be),
                                           ('n', fb.dyn(n))])
     fb.op('JAlways', offset='end')
     fb.label('go_raze')
@@ -666,7 +666,7 @@ def _emit_go(c):
     fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', fhg), b=fac, offset='fh_rm')
     fb.label('fh_hold')
     _throttle(fb, b, cx, 'bcfhl', fac, 30, 'mu_start')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'foothold'), ('tgt', fhe)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'foothold'), ('tgt', fhe)])
     fb.op('JAlways', offset='mu_start')  # the muster's part: its capture goes on
     fb.label('fh_rm')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
@@ -787,12 +787,12 @@ def _emit_go(c):
     # ... or most of the mustered force arrived (user 2026-10-24: Smugglers struck alone at the 120 s cap with the
     # ring at 0.45 x D while Fremen's 12 and Harkonnen's 5 armies were still marching; the supporters never fought)
     fb.op('Mul', dst=rq2, a=gm, b=_ratio(fb, b, BC_RING_M))
-    fb.op('JSGte', a=rsum, b=rq2, offset='ks_bar')
+    fb.op('JSGte', a=rsum, b=rq2, offset='ks_bw')
     fb.op('Mul', dst=rq2, a=kda, b=_ratio(fb, b, BC_KS_DA_K))
     # ... and the ring holds BC_KS_RING_M x M too (the commit is the coalition's, not one near member's)
     fb.op('JSLt', a=rsum, b=rq2, offset='ks_rs')
     fb.op('Mul', dst=rq2, a=gm, b=kmk)
-    fb.op('JSGte', a=rsum, b=rq2, offset='ks_bar')
+    fb.op('JSGte', a=rsum, b=rq2, offset='ks_bw')
     fb.label('ks_rs')
     # ... or the arrivals stopped: the ring holds the floor and has not grown for BC_KS_PLATEAU s (from BC_KS_DECIDE_T on)
     fb.op('JSLt', a=q, b=b.const('f64', BC_KS_DECIDE_T), offset='ks_gl')
@@ -803,13 +803,13 @@ def _emit_go(c):
     fb.label('ks_gl')
     _throttle(fb, b, cx, 'bcgat', fac, 30, 'gap')
     # what the bar needs judged: Da / Dg, M / Mn, this member's armies on the ring and inside 80
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'gather'), ('tgt', be), ('ring', rsum), ('D', dd),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'gather'), ('tgt', be), ('ring', rsum), ('D', dd),
                                           ('Da', kda), ('Dg', dg), ('M', gm), ('Mn', mn), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80)),
                                           ('arr', rsarr), ('sup', gsup), ('hold', ghold), ('need', kneed)])
     fb.op('JAlways', offset='gap')
     fb.label('go_nr')
     _throttle(fb, b, cx, 'bcng', fac, 30, 'gap')  # the log only: the march still runs (review 2026-10-25)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'nogo'), ('tgt', be),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nogo'), ('tgt', be),
                                           ('n', b.field(garr, 'length')), ('low', fb.dyn(nlow)), ('busy', fb.dyn(nbusy)),
                                           ('dd', fb.dyn(ndd))])
     fb.op('JAlways', offset='gap')  # its armies approach meanwhile
@@ -824,10 +824,19 @@ def _emit_go(c):
     # timeout with a ring under it): the phase regroups now (reinforce at the muster, a new go restages the ring)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be), fb.dyn(t))
     _throttle(fb, b, cx, 'bcgu', fac, 30, 'gap')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kabort'), ('tgt', be), ('s', q), ('ring', rsum),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kabort'), ('tgt', be), ('s', q), ('ring', rsum),
                                           ('arr', rsarr), ('need', kneed), ('D', dd), ('Da', kda), ('nm', ksnm), ('sup', gsup),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='gap')
+    # arrival sync: the ring holds the bar, but a member's armies are still on their way in (within BC_KS_ARR_R of the ring point,
+    # through the gate): the wave waits for them instead of going in alone (killplan 134810: Fremen struck at ring 389k with 179k
+    # arriving, its own and Harkonnen's reinforcements reached the base 100-300 s after the wave had rotted out and 1-3 at a time).
+    # The wait is bounded by what already bounds the go: the go clock's BC_KS_GATHER_MAX (the timeout commit above), and the plateau
+    # (arrivals stopped growing for BC_KS_PLATEAU s from BC_KS_DECIDE_T on commits through `ks_rs`). No arrivals: the bar strikes at once
+    fb.label('ks_bw')
+    fb.op('Mul', dst=rq2, a=kneed, b=_ratio(fb, b, BC_KS_GROW))
+    fb.op('JSLte', a=rsarr, b=rq2, offset='ks_bar')
+    fb.op('JAlways', offset='ks_rs')
     fb.label('ks_bar')
     fb.op('Mov', dst=ksw, src=fb.string('bar'))
     fb.label('ks_go')
@@ -836,18 +845,18 @@ def _emit_go(c):
     kwr = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
     fb.op('JSLte', a=kwr, b=zero, offset='ks_nw')
     _throttle(fb, b, cx, 'bckwn', fac, 30, 'gap')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kwindow'), ('tgt', be), ('s', q),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kwindow'), ('tgt', be), ('s', q),
                                           ('resregen', kwr), ('ring', ksring)])
     fb.op('JAlways', offset='gap')
     fb.label('ks_nw')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_HP0), fb.dyn(be), fb.dyn(b.call('ent.Entity.get_lifeRatio', be)))
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'kstrike'), ('tgt', be), ('why', ksw),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kstrike'), ('tgt', be), ('why', ksw),
                                           ('s', q), ('D', dd), ('M', gm), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),
                                           ('sup', gsup), ('hold', ghold), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be))
     fb.label('go_r')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be), fb.dyn(t))
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'strike'), ('tgt', be),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'strike'), ('tgt', be),
                                           ('D', dd), ('M', gm), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='go_dr')
     _give(c, apok=apok, apx=apx, apy=apy, apz=apz, bcl=bcl, garr=garr, gt=gt, gprs=gprs, gsup=gsup, ghold=ghold)

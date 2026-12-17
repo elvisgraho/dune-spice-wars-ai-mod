@@ -260,7 +260,7 @@ def _emit_numbers(c):
     # the `pmx` row (diagnostic, no behavior): why P exceeds Pm, per reason (a pass's armies sum to P - Pm; one row per
     # faction per 60 s)
     _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'pmx'), ('tgt', be), ('busy', xbz), ('gate', xgt),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pmx'), ('tgt', be), ('busy', xbz), ('gate', xgt),
                                           ('gfar', xgf), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp)])
     fb.label('pmx_d')
     # the go ends on the strongest member's M (maps `bcmm` / `bcmmt` faction -> M / when, fresh <= BC_D_FRESH s; match

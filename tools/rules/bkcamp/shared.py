@@ -297,7 +297,7 @@ def _log_skip(fb, b, cx, helpers, fac, be, army, why, done):
     fb.op('Mov', dst=e, src=army)
     d = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', e, be))
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'skip'), ('tgt', be), ('a', e), ('why', why), ('d', d)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'skip'), ('tgt', be), ('a', e), ('why', why), ('d', d)])
 
 
 BC_ATB_REGEN = 523   # attribute Entity_HealthRegenPerDay_Flat (base life share regained per day while not fighting)
