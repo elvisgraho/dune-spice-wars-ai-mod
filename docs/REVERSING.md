@@ -210,7 +210,7 @@ Observed by `rules/choam.py` (row `choam`, maps `chfin` / `chlim`; TESTBED "CHOA
   `Game.isVictoryAvailable(Economy)` and `Game_Victory_Economy_ChoamShare` (const 11, 0.5) `< ratio` STRICTLY end the match
   (`State.winPlayer(p, Economy)`). Exactly 50% does not win. `CMarket_Bonus_Thresholds`
   0.1 / 0.3 drive the level traits `CMarket_Bonus_1` / `_2` (Mercenaries unlock; +15% army power, +200 Influence cap; the
-  threshold-to-trait mapping in `updateFactionBonuses` f@14245 is not read; `CMarket_Bonus_3` "Triggers the Economic Victory" is a
+  threshold-to-trait mapping in `updateFactionBonuses` f@14245 is not read; the data names the levels: `CMarket_Bonus_1` "Prime Investor" (10%) = Mercenaries + 2 Influence production, `_2` "Board Member" (30%) = +15% army power (`Army_Power_ARatio`) + 200 max Influence, so the army buff is at 30%, not 10% (order by name, unverified live); `CMarket_Bonus_3` "Triggers the Economic Victory" is a
   custom property no function above reads); Corrino's `CHOAMManipulation` gives
   a trait per 1% held. The 30% "reached once" is the alert record only; nothing else reads it.
 - **Vanilla AI** (`AIController.checkCHOAMShares` f@8257, from `AIController.regularUpdate` f@8233; it calls `buyShares` /

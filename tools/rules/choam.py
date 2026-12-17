@@ -63,7 +63,8 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     deficit must fit in `free` (stock minus vanilla's reserved Solari). Dilution needs no code: the deficit is measured
     against the current total on every pass. Rows `chbuy` for a purchase and, throttled, for a pass that did not buy.
 
-    Mode (row `m`): `stake` CH_STAKE, ceiling CH_STAKE_PX; `route` (bkrt choam) CH_ROUTE_STAKE, ceiling CH_ROUTE_PX; `bid`
+    Mode (row `m`): `stake` CH_STAKE, ceiling CH_STAKE_PX (Harkonnen / Smugglers: the first level line CH_LINE_1, and the CH_STAKE line
+    only while the whole block to it is open, cheap and paid, see "the stake line" below); `route` (bkrt choam) CH_ROUTE_STAKE, ceiling CH_ROUTE_PX; `bid`
     when the route is choam and this pass's own finish estimate `d` is within CH_BID_D days (CH_BID_HYST x that while the
     map CH_BID latch holds): target 0.5, bought while shares <= half of the total (strictly more wins), ceiling
     CH_BID_PX, no deficit-days reserve. A purchase moves pool shares to the buyer (total unchanged), so it never lowers a
@@ -161,6 +162,32 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=ceil, src=b.const('f64', CH_BLOCK_PX))
     fb.op('Mov', dst=mode, src=fb.string('block'))
     fb.label(nbk)
+    # ---- the stake line (mode stake, not Corrino): shares between the level lines return nothing (CMarket_Bonus_1 at 10%: Mercenaries,
+    # +2 Influence; the 15% army power is Bonus_2 at 30%). Below the first line the target is that line; past it the target stays the
+    # second line only while the whole block to it is in the open pool, averages under the stake ceiling and fits the free Solari
+    # (a half block is no stake), else the first line is held (dilution rebought). Corrino's buff is per 1%: no line
+    nln, hold, l1s = _uid('chnln'), _uid('chhold'), fb.reg(f64)
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nln)
+    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=zi, offset=nln)
+    c_l1 = _ratio(fb, b, CH_LINE_1)
+    fb.op('Mul', dst=l1s, a=c_l1, b=tot)
+    fb.op('JSLt', a=s, b=l1s, offset=hold)  # under the first line: that is the target
+    kb, kp, kc, kpo = (fb.reg(f64) for _ in range(4))
+    fb.op('Mul', dst=kb, a=tgt, b=tot)
+    fb.op('Sub', dst=kb, a=kb, b=s)  # shares still short of the second line
+    fb.op('JSLte', a=kb, b=zero, offset=nln)  # at it: maintenance against dilution
+    fb.op('ToSFloat', dst=kpo, src=b.field(market, 'openShares'))
+    fb.op('JSGt', a=kb, b=kpo, offset=hold)
+    fb.op('SDiv', dst=kp, a=kb, b=tot)
+    fb.op('Mul', dst=kp, a=kp, b=c_imp)
+    fb.op('Add', dst=kp, a=kp, b=one)
+    fb.op('Mul', dst=kp, a=kp, b=qb)  # the block's average price per share
+    fb.op('JSGt', a=kp, b=c_spx, offset=hold)
+    fb.op('Mul', dst=kc, a=kp, b=kb)
+    fb.op('JSLte', a=kc, b=free, offset=nln)
+    fb.label(hold)
+    fb.op('Mov', dst=tgt, src=c_l1)
+    fb.label(nln)
     fb.op('JSLte', a=tgt, b=zero, offset=nb)
     # ---- shares short of it; within one lot: the stake is reached (later purchases are maintenance). The bid needs
     # strictly more than half: it buys while the shortfall is not negative

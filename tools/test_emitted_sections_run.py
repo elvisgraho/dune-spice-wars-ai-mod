@@ -1416,7 +1416,7 @@ class EmittedSectionsRun(unittest.TestCase):
         bought for. No assertion on a number beyond the lot."""
         p = self.p
         frame = p.frames['build_choam_tick']
-        us = Obj(kind='Smugglers', mainBase=Obj(), shares=120.0, sol=900.0, net=40.0,
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=50.0, sol=900.0, net=40.0,
                  aiController=Obj(resourceManager=Obj()))
         human = Obj(kind='Harkonnen', mainBase=Obj(), shares=100.0, sol=9000.0, net=40.0)
         state = Obj(time=100.0, factions=Arr([us, human]),
@@ -1458,6 +1458,34 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertTrue(all(r['n'] == 0 for r in rows if r['why'] in ('budget', 'refused')))
         self.assertTrue(all(f is us and n > 0 for n, f in calls))
         self.assertTrue(all(r['f'] == 'Smugglers' for r in rows))
+
+    def test_choam_stake_line_paths_run(self):
+        """rules/choam.py `_stake_buy` stake line: a holder past the first level line (12%), with the block to the second line
+        in and out of the pool, and a Corrino (no line), run to the end of the pass. Code path only: no assertion on a buy."""
+        p = self.p
+        frame = p.frames['build_choam_tick']
+        by_name = {'logic.state.ChoamMarket.isMarketOpen': lambda m: True,
+                   'logic.state.ChoamMarket.getHolder': lambda m, f: f,
+                   'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: f['shares'] / 1000,
+                   'logic.state.ChoamMarket.getShareBuyPrice': lambda m, f: 40.0,
+                   'logic.state.ChoamMarket.getShareSellPrice': lambda m, f: 25.0,
+                   'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
+                   'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
+                   'logic.state.ChoamMarket.buyShares': lambda m, n, f, ref: 1,
+                   'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+                   'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
+                   'ent.Faction.getCachedResNetProd': lambda f, i: f['net']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        for i, (kind, pool) in enumerate((('Smugglers', 100), ('Smugglers', 400), ('Corrino', 100))):
+            us = Obj(kind=kind, mainBase=Obj(), shares=120.0, sol=9000.0, net=40.0,
+                     aiController=Obj(resourceManager=Obj()))
+            state = Obj(time=100.0 + 100.0 * i, factions=Arr([us]),
+                        choamMarket=Obj(totalShares=1000, openShares=pool, minorHousesShares=500))
+            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+            p.setup('build_choam_tick')
+            p.regs.update({0: Obj(), 1: 1.0})
+            self.reaches(p, 0, {'end'})
 
     def test_choam_bid_and_price_ceiling_run(self):
         """rules/choam.py `_stake_buy`: a faction whose route is choam with a finish within the horizon buys on past the
@@ -1508,7 +1536,7 @@ class EmittedSectionsRun(unittest.TestCase):
         game time of our own purchase, else `ai`); a pool holding fewer shares than a lot is bought whole. Code path only."""
         p = self.p
         frame = p.frames['build_choam_tick']
-        us = Obj(kind='Smugglers', mainBase=Obj(), shares=120.0, sol=9000.0, net=40.0,
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=50.0, sol=9000.0, net=40.0,
                  aiController=Obj(resourceManager=Obj()))
         market = Obj(totalShares=1000, openShares=100, minorHousesShares=500, transactionHistories=Obj())
         state = Obj(time=100.0, factions=Arr([us]), choamMarket=market)

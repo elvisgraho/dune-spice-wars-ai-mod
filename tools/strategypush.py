@@ -21,6 +21,7 @@ ACTIVE = ('intervene', 'disrupt', 'deny', 'accelerate')
 SIEGE = ('Annex', 'Liberate', 'Pillage')
 TAKE = ('Annex', 'Liberate')      # sieges that change the village owner
 PACT_S = 120                      # a war declared within this many game s of a pact with the same partner is contradictory
+LINE1_BP, LINE2_BP = 1000, 3000      # CHOAM level lines in basis points (data CMarket_Bonus_Thresholds 0.1 / 0.3; REVERSING "CHOAM market")
 DRAIN_S = 300                     # a leader h drop is attributed to a capture that ended within this many game s before it
 LEDGER_KINDS = {
     'fed_leader_trade': 'a settled trade with the leader while the actor planned against it or the leader was past 20k',
@@ -29,7 +30,7 @@ LEDGER_KINDS = {
     'siege_abandoned': 'a siege order (Annex / Liberate / Pillage) cancelled in phase 5 after it began; cost not in rows',
     'siege_cancelled_early': 'a siege order cancelled before the siege phase (its end row names the phase); cost not in rows',
     'siege_failed': 'a siege walk-plan failure (wfail): the order could not be built',
-    'shares_no_route': 'CHOAM shares bought, no CHOAM finish forecast in any later row of the actor, and the leader not on a CHOAM route',
+    'shares_no_route': 'CHOAM shares bought above the first level line (10%) and held under the second (30%), no CHOAM finish forecast in any later row of the actor, and the leader not on a CHOAM route',
     'declared_war_after_pact': 'a war declared within 120 s of a pact with the same partner',
     'force_peace_refused': 'a ForcePeace purchase the engine refused (dsend r != 1, no charge); the defence it was for did not happen',
     'idle_in_window': 'from the 20k mark to the cut no row shows an action against the leader or a gain of own Hegemony',
@@ -349,11 +350,22 @@ def _ledger(idx, leader, factions, trades, push, window, final_g, force_failed=(
             continue
         later = [r for r in idx.by['choam'] if r['f'] == f and r['g'] >= buys[0]['g'] and _num(r.get('eta')) and r['eta'] < 99]
         if not later and not (route and route[1] == 'choam'):
-            cost = Counter({'Solari': sum(r['cost'] for r in buys)})
-            out[f].append(_entry('shares_no_route', f, buys[-1]['g'], buys[-1]['_line'], cost,
-                                 f'{len(buys)} share purchases g{buys[0]["g"]:.0f}-g{buys[-1]["g"]:.0f}; no CHOAM finish forecast (eta < 99) in any later choam row; '
-                                 f'the leader\'s route at the cut was {route[1] if route else "unobserved"}',
-                                 sorted({buys[0]['_line'], buys[-1]['_line'], buys[len(buys) // 2]['_line']}), idx, leader, vd=buys[-1].get('vd')))
+            # a stake returns something only at a level line (data CMarket_Bonus_Thresholds: 10% Mercenaries + 2 Influence, 30% +15% army
+            # power + 200 max Influence): what was bought up to the first line, or that reached the second, is not flagged; the Solari
+            # of lots bought above the first line while the faction ended under the second paid for nothing
+            held = [r['bp'] for r in idx.by['choam'] if r['f'] == f and _num(r.get('bp'))]
+            end_bp = held[-1] if held else buys[-1].get('bp1')
+            if _num(end_bp) and end_bp >= LINE2_BP:
+                continue
+            idle = [r for r in buys if not _num(r.get('bp')) or r['bp'] >= LINE1_BP]
+            if not idle:
+                continue
+            cost = Counter({'Solari': sum(r['cost'] for r in idle)})
+            out[f].append(_entry('shares_no_route', f, idle[-1]['g'], idle[-1]['_line'], cost,
+                                 f'{len(idle)} of {len(buys)} share purchases (g{idle[0]["g"]:.0f}-g{idle[-1]["g"]:.0f}) bought above the first CHOAM level line '
+                                 f'(10%) and the faction ended at {end_bp if _num(end_bp) else "?"} bp, under the second (30%); no CHOAM finish forecast '
+                                 f'(eta < 99) in any later choam row; the leader\'s route at the cut was {route[1] if route else "unobserved"}',
+                                 sorted({idle[0]['_line'], idle[-1]['_line'], idle[len(idle) // 2]['_line']}), idx, leader, vd=idle[-1].get('vd')))
     for r in idx.by['dwar']:
         if r.get('r') != 1:
             continue
