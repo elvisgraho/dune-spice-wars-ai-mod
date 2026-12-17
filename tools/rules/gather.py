@@ -8,8 +8,8 @@ H_Demo and H_Soldier arrived; Harkonnen Annex of Tuo-lon: one H_Trooper fought t
 Every GATHER_T s per faction: our Military orders in Engage (phase 4); target = getTarget() (village, or hunt
 group). Armies of the order within GATHER_ORD_R of the target count (farther ones are stragglers: not waited for);
 dmax = the farthest of them. An army more than GATHER_GAP closer than dmax, not fighting and more than GATHER_MIN
-from the target (out of contact: never stopped next to the prey or the militia) and not draining in the deep desert
-(desert-step moves that one onto the village's side), on a hunt whose moving prey isn't heading towards it (a
+from the target (out of contact: never stopped next to the prey or the militia) and not draining (`Army.isInHostileZone`:
+only on ground the game gives no drain on, never on neutral / enemy ground or in the deep desert, GENERAL "Attacks"), on a hunt whose moving prey isn't heading towards it (a
 fleeing prey isn't waited for), is held: doAction("Move") to its own
 position, map `ghold` army -> time refreshed every pass. The checkEngageOrder getActionDesc call is wrapped: a held
 army (refreshed within 2 x GATHER_T) reads as busy (a remembered non-null action desc) so vanilla doesn't re-send it;
@@ -107,11 +107,9 @@ def build_gather(cx, helpers):
     fb.op('JSGt', a=d, b=gr, offset='h')
     fb.op('JSLte', a=d, b=gmin, offset='h')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a2), offset='h')
-    fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', a2), offset='gdz')
-    gz = b.call('ent.Entity.get_zone', a2)
-    fb.op('JNull', reg=gz, offset='gdz')
-    fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', gz), offset='h')  # draining x deep desert: desert-step's
-    fb.label('gdz')
+    # never wait where it drains (the engine's own test: GENERAL "Attacks"): neutral, enemy or a partner's ground, deep desert
+    # too (desert-step's); only own / team ground (and a Corrino army on a truce partner's) is held
+    fb.op('JTrue', cond=b.call('ent.Army.isInHostileZone', a2), offset='h')
     fb.op('Add', dst=q, a=d, b=gap)
     fb.op('JSGte', a=q, b=dmax, offset='h')
     fb.op('JNull', reg=prey, offset='pok')

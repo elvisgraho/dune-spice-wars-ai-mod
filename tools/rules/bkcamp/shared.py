@@ -16,6 +16,7 @@ def __getattr__(name):
     raise AttributeError(name)
 
 
+ATB_TRUCE_NODRAIN = 456  # Army_Supply_NoDrain_TruceRegion (Corrino's Imperial Command): no drain in a Peace partner's zone
 BC_T = 5             # s between campaign passes per faction (under CLAIM_TTL: the muster claims hold)
 BC_MUSTER_R = 450    # coalition armies this close to the leader's base are mustered (900 held nearly the whole
                      # coalition on a mid-size map: M = P in every row, match 2026-10-24 14:20)
@@ -222,9 +223,25 @@ def _nodrain_zone(fb, b, cx, fac, z, no):
     one test of both the staging pick (bkcamp/__init__.py) and the arrival projection (`_arrive_gate` through `build_ndland`),
     so they cannot disagree. Mirrors the engine's `Army.isInHostileZone` (f@7338): the zone is in `fac.cacheData.alliedZones`
     (`Faction.computeCacheData`: the zones of every player of our team), or we own it. An Underworld HQ's zone is not in it
-    (attribute 1320 is granted by nothing, docs/strategy/Smugglers.md). Not a refill point: only a village resupplies."""
+    (attribute 1320 is granted by nothing, docs/strategy/Smugglers.md). Not a refill point: only a village resupplies.
+    A neutral zone (no owner) is never in it: the drain there is the same as an enemy's. The one more ground is a truce
+    partner's zone for a faction holding attribute 456 (`Army_Supply_NoDrain_TruceRegion`: Corrino's Imperial Command; the
+    engine reads it on the army, `Faction.hasAttribute` is its owner-level read): at Peace with the zone's owner."""
     u = _uid('nz')
-    fb.op('JEq', a=b.field(z, 'owner'), b=fac, offset=u + 'y')
+    zo = b.field(z, 'owner')
+    fb.op('JEq', a=zo, b=fac, offset=u + 'y')
+    fb.op('JNull', reg=zo, offset=u + 'a')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), fac, zo), offset=u + 'a')
+    has = cx.fn('ent.Object.hasAttribute')
+    ht = [a_.value for a_ in cx.code.types[has.type.value].definition.args]
+    hobj, href, hfac = fb.reg(ht[0]), fb.reg(ht[2]), fb.reg(ht[3])
+    fb.op('Mov', dst=hobj, src=fac)
+    fb.op('Null', dst=href)
+    fb.op('Null', dst=hfac)
+    hres = fb.reg(cx.t('bool'))
+    fb.op('Call4', dst=hres, fun=has.findex.value, arg0=hobj, arg1=b.const('i32', ATB_TRUCE_NODRAIN), arg2=href, arg3=hfac)
+    fb.op('JTrue', cond=hres, offset=u + 'y')
+    fb.label(u + 'a')
     cd = b.field(fac, 'cacheData')
     fb.op('JNull', reg=cd, offset=no)
     az = b.cast(b.field(cd, 'alliedZones'), 'hl.types.ArrayObj')

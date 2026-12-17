@@ -59,9 +59,22 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.map_ids['bccap']][a] = target
         self.reaches(p, p.fb.labels['mu'] - 1, {'mud'})
 
-    def test_muster_gathering_point_runs(self):
-        p = self.p.setup('_emit_muster', ffv=Obj(posx=500, posy=0), stg=Obj(posx=0, posy=0), zero=0, t=100)
-        self.reaches(p, 'fs_go', {'ffg_k', 'ffg_d'})
+    def test_muster_gathering_point_is_no_drain_ground(self):
+        """The foothold pack gathers on the staging's side of the village only where its armies don't drain: a point on neutral
+        or enemy ground is refused and the pack gathers at our staging structure; our own ground is accepted."""
+        for why, owner_of, want in (('own ground', 'fac', 320), ('neutral ground', None, 0), ('enemy ground', 'foe', 0)):
+            with self.subTest(why=why):
+                fac, foe = Obj(kind='Fremen'), Obj(kind='Atreides')
+                owner = {'fac': fac, 'foe': foe, None: None}[owner_of]
+                p = self.p.setup('_emit_muster', ffv=Obj(posx=500, posy=0), stg=Obj(posx=0, posy=0), zero=0, t=100, fac=fac)
+                cx = p.frame['cx']
+                p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0), world=Obj()))
+                by_name = {'world.World.getZoneAt': lambda w, x, y, o=owner: Obj(owner=o, id=0),
+                           'logic.state.State.areAtPeace': lambda st, a, b: False,
+                           'ent.Object.hasAttribute': lambda o, k, f, fa: False}
+                p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
+                self.reaches(p, 'fs_go', {'ffg_k', 'ffg_d'})
+                self.assertEqual(p.regs[p.frame['gpx']], want)
 
     def test_muster_foothold_pack_launch_runs(self):
         p = self.p.setup('_emit_muster', my=[Obj(posx=500, posy=0, power=300000, free=True)], mlen=1,
@@ -761,23 +774,33 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 'ks_mt', {want})
 
     def test_nodrain_land_runs(self):
-        """`build_ndland` (the arrival projection's land) and `_nodrain_zone` (also the staging pick's test): the distance to
-        the faction's nearest structure on a zone it owns or the game's `alliedZones` hold (a team ally's zone); a zone missing
-        from the cache (another faction's) does not count."""
-        for why, zones, want in (('own land only', [], 800.0),
-                                 ('allied zone in the cache', 'uhq', 150.0),
-                                 ('allied zone not in the cache', [], 800.0),
-                                 ('cache shorter than the zone id', [None], 800.0),
-                                 ('no cache', None, 800.0)):
+        """`build_ndland` (the arrival projection's land) and `_nodrain_zone` (also the staging pick's and the foothold gathering
+        point's test): the distance to the faction's nearest structure on a zone it owns or the game's `alliedZones` hold (a
+        team ally's zone); a zone missing from the cache (another faction's, a neutral one) does not count. A Peace partner's
+        zone counts only for a faction holding the truce no-drain attribute (the engine's `Army.isInHostileZone`)."""
+        for why, zones, want, peace, atb in (('own land only', [], 800.0, False, False),
+                                             ('allied zone in the cache', 'uhq', 150.0, False, False),
+                                             ('allied zone not in the cache', [], 800.0, False, False),
+                                             ('cache shorter than the zone id', [None], 800.0, False, False),
+                                             ('no cache', None, 800.0, False, False),
+                                             ('truce partner without the attribute', [], 800.0, True, False),
+                                             ('truce partner with the attribute', [], 50.0, True, True),
+                                             ('attribute without a truce', [], 800.0, False, True)):
             with self.subTest(why=why):
                 fac, foe = Obj(kind='Smugglers'), Obj(kind='Fremen')
                 uz = Obj(owner=foe, id=2)
                 structs = [Obj(zone=Obj(owner=fac, id=0), posx=800, posy=0), Obj(zone=uz, posx=150, posy=0),
-                           Obj(zone=Obj(owner=foe, id=1), posx=50, posy=0)]  # an enemy village without a UHQ: never land
+                           Obj(zone=Obj(owner=foe, id=1), posx=50, posy=0),  # an enemy village without a UHQ: never land
+                           Obj(zone=Obj(owner=None, id=3), posx=20, posy=0)]  # neutral ground: never land
                 fac.update(structures=Obj(array=structs))  # an ArrayProxyData: the code reads its `array`
                 if zones is not None:
                     fac['cacheData'] = Obj(alliedZones=[None, None, uz] if zones == 'uhq' else zones)
                 p = self.p.setup('build_ndland')
+                cx = p.frame['cx']
+                p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                by_name = {'logic.state.State.areAtPeace': lambda st, a, b, peace=peace: peace,
+                           'ent.Object.hasAttribute': lambda o, k, f, fa, atb=atb: atb and k == 456}
+                p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 p.regs[0], p.regs[1] = fac, Obj(posx=0, posy=0)
                 self.reaches(p, 0, {'end'})
                 self.assertEqual(p.regs[p.frame['best']], want)

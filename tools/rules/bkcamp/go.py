@@ -364,7 +364,7 @@ def _emit_go(c):
     azn = b.call('world.World.getZoneAt', awd, asx, asy)
     fb.op('JNull', reg=azn, offset='ap_d')
     fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', azn), offset='ap_d')
-    fb.op('JNotEq', a=b.field(azn, 'owner'), b=fac, offset='ap_d')  # off our land
+    _nodrain_zone(fb, b, cx, fac, azn, 'ap_d')  # off the ground where our armies don't drain (the arrival gate's test)
     fb.op('Mov', dst=apx, src=alx)
     fb.op('Mov', dst=apy, src=aly)
     fb.op('Mov', dst=alx, src=asx)

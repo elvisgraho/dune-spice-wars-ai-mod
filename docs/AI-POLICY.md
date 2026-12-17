@@ -781,7 +781,12 @@ The campaign uses direct commands and a shared strike against the main base.
 - Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
   `cacheData.alliedZones` (own zone, team zones, and its UHQ zones only for a faction holding attr 1320, which no trait or
-  development grants: no Smugglers UHQ zone is no-drain ground, docs/strategy/Smugglers.md "UHQ supply"). A zone that is no-drain
+  development grants: no Smugglers UHQ zone is no-drain ground, docs/strategy/Smugglers.md "UHQ supply"; a Peace partner's zone only for a faction
+  holding attr 456, Corrino's Imperial Command; a neutral zone never). The one test also decides the foothold pack's gathering point
+  (`muster.py`: the point `BC_FF_GATHER_D` from the village on the staging's side is used only where `_nodrain_zone` holds, else the
+  pack gathers at the staging structure), the approach point's walk back from the base (`go.py`: the first zone off no-drain ground ends
+  it), and `gather.py` (a hold only while `Army.isInHostileZone` is false: the engine's own test; user 2026-12-17 live, Fremen held 12
+  armies on neutral ground at Ur-Al'gah for no reason). A zone that is no-drain
   never refills the army either: refill stays at villages. The muster's claim loop (`muster.py`) runs the same refill gate
   against the place it sends the army: our capture village (or the partner foothold it backs), the base only without one.
   Projected to the base, a member whose base walk costs more supply than its armies carry (Harkonnen / Smugglers, killplan
