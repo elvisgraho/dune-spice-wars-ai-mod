@@ -556,7 +556,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # InvalidMoveSlots): the point moves on
     rns = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rns, value=False)
-    _slot_test(fb, b, cx, gx, gy, se, rns)
+    _slot_test(fb, b, cx, gx, gy, se, rns, b.field(ctrl, 'aiOrders'))
     fb.op('JTrue', cond=rns, offset='rnew')
     fb.label('rkeep')
     fb.op('Mov', dst=rp, src=se)
@@ -587,7 +587,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # on the enemy's side of D for the defenders: any point on their side wins
     fb.op('JSLte', a=gc, b=zero, offset='rside')
     fb.op('Bool', dst=rns, value=False)
-    _slot_test(fb, b, cx, gx, gy, se, rns)  # a structure with no Patrol slot beside it is no gather point (see above)
+    _slot_test(fb, b, cx, gx, gy, se, rns, b.field(ctrl, 'aiOrders'))  # a structure with no Patrol slot beside it is no gather point (see above)
     fb.op('JTrue', cond=rns, offset='r')
     fb.op('Mov', dst=rpx, src=b.field(se, 'posx'))
     fb.op('Mov', dst=rpy, src=b.field(se, 'posy'))

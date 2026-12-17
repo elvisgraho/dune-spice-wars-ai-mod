@@ -1453,15 +1453,15 @@ def _vfield(fb, b, obj, name):
 
 
 
-def _slot_test(fb, b, cx, ux, uy, tgt, noslot, count=1, orders=0):
+def _slot_test(fb, b, cx, ux, uy, tgt, noslot, orders, count=1):
     """Sets `noslot` when vanilla's own slot search for a trip of an army standing at (ux, uy) to `tgt` comes up empty: the point on the army's
     side of the event at radius + 5 (AIOrders.getPosNextToTarget), then AIOrders.findPositions(pos, null, n, 0, null)
     with n = `count` (an int or an i32 reg) = the order's armies (fillMoveSteps; an empty first slot ends the order at once with InvalidMoveSlots).
     Discovery and the rally's per-army Patrol: one army, n = 1. A null result is the no-slot case (PathGrid.findPositions
     f10011 returns null when it found fewer than `count` positions; fillMoveSteps tests exactly that null). Before this
     it read null as "fail open" and so never refused: Fremen's CrashedHarvester trip was cancelled in Waiting 24 times.
-    `orders` = the register of the AIOrders (an AIModule) the search runs on, default reg 0: findPositions reads
-    this.get_aiOwner().pathGrid, so a function whose reg 0 is not an AIModule (the heal key's army) must pass the
+    `orders` (required, no default: reg 0 is whatever the emitting function takes) = the register of the AIOrders the
+    search runs on: findPositions reads this.get_aiOwner().pathGrid, so pass the wrapper's own AIOrders `this` or the
     faction's `aiController.aiOrders` (trap rows `Null access .pathGrid` / `Access violation`, 2026-12-17). Callers
     outside an AIModule / AIOrders method: heal key (destinations.py), strand._nearest_home (rotate's Warzone reg 0)."""
     slk, sle = _uid('slk'), _uid('sle')
@@ -1500,7 +1500,7 @@ def _slot_test(fb, b, cx, ux, uy, tgt, noslot, count=1, orders=0):
     fb.label(sle)
 
 
-def _slot_test_units(fb, b, cx, units, tgt, noslot):
+def _slot_test_units(fb, b, cx, units, tgt, noslot, orders):
     """Sets `noslot` (the caller starts it False) when `_slot_test` fails for any live army of the order's `units`
     (ArrayObj reg), each from its own position, with n = units.length: fillMoveSteps asks vanilla's slot search for
     all of them at once and cancels the order with InvalidMoveSlots (Waiting) when it finds fewer than n free cells
@@ -1509,7 +1509,7 @@ def _slot_test_units(fb, b, cx, units, tgt, noslot):
     n, i = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n, src=b.field(units, 'length'))
     a = _army_loop(fb, b, units, n, i, u + 'l', u + 'd')
-    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), tgt, noslot, n)
+    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), tgt, noslot, orders, n)
     fb.op('JTrue', cond=noslot, offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'd')
