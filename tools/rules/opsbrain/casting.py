@@ -7,6 +7,7 @@ from rules import bkstate as bks
 from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
+from rules.opsbrain.ceasefire import _ceasefire
 from rules.opsbrain.kinds import KNOWN_KINDS
 from rules.opsbrain.slots import _slot_arbiter
 from rules.opsbrain.vapors import _vapors
@@ -693,61 +694,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.end_try(g)
     fb.op('JTrue', cond=casted, offset='end')
 
-    # ---- 2 ceasefire (Atreides): our village being captured, no relief that wins
-    g = fb.try_()
-    is_kind('Atreides', 'c_end')
-    mc = o_.held(lst, 'MCeaseFire', 'c_end')
-    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=sts, offset='c_end')
-    fb.op('Mov', dst=k, src=b.field(sts, 'length'))
-    b.loop_head('c_s')
-    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='c_end')
-    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
-    fb.op('Mov', dst=s, src=b.cast(b.call('hl.types.ArrayObj.getDyn', sts, k), 'ent.Structure'))
-    fb.op('JNull', reg=s, offset='c_s')
-    sg = b.field(s, 'siege')
-    fb.op('JNull', reg=sg, offset='c_s')
-    bf = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=bf, src=b.field(sg, 'besiegingFaction'))
-    fb.op('JNotNull', reg=bf, offset='c_bf')
-    fb.op('Mov', dst=bf, src=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg))
-    fb.op('JNull', reg=bf, offset='c_s')
-    fb.label('c_bf')
-    fb.op('JEq', a=bf, b=fac, offset='c_s')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bf), offset='c_s')
-    # only an occupation under way, never a Pillage (user): the militia fight and a pillage aren't worth it; and
-    # delayed to OPS_CF_MIN progress (user): the attacker commits and spends first (both casts of match 2026-10-04
-    # 14:2x went out at progress 0)
-    cak = b.call('ent.comp.SiegeComponent.getOccupationActionKind', sg)
-    fb.op('JNull', reg=cak, offset='c_s')
-    fb.op('JEq', a=b.call('String.__compare', cak, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset='c_s')
-    pr = b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg)
-    fb.op('JSLt', a=pr, b=_ratio(fb, b, OPS_CF_MIN), offset='c_s')
-    fb.op('JSGte', a=pr, b=_ratio(fb, b, OPS_LATE), offset='c_s')
-    fb.op('Mov', dst=se, src=s)
-    fb.op('Mov', dst=z, src=b.call('ent.Entity.get_zone', se))
-    fb.op('JNull', reg=z, offset='c_s')
-    o_.attr(z, ATTR_NOFIGHT, 'c_s')
-    o_.attr(z, ATTR_OPBLOCK, 'c_s')
-    fb.op('Call3', dst=hpow, fun=threat, arg0=fac, arg1=se, arg2=local)
-    # can we hold it: the battle forecast (the shared measure, rules/forecast.py; was aimod_own within RALLY_R +
-    # our cover vs aimod_threat within LOCAL)
-    ofc = fb.reg(cx.t('f64'))
-    ofa = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=ofa, value=False)
-    fb.op('CallN', dst=ofc, fun=helpers['forecast'], args=[fac, se, b.const('f64', OPS_FC_T), ofa, nul_arr])
-    # `opcf` (20 s per village): a capture of ours the trigger judged (why no Cease Fire)
-    _throttle(fb, b, cx, 'opcf', se, 20, 'c_nl')
-    _log_ev(fb, b, cx, helpers, 'opcf', [('f', fb.get(fac, 'kind')), ('s', se), ('pr%', pr), ('fc%', ofc),
-                                         ('H', hpow)])
-    fb.label('c_nl')
-    fb.op('JSLt', a=hpow, b=b.const('f64', RALLY_MIN_H), offset='c_s')
-    fb.op('JSGte', a=ofc, b=_ratio(fb, b, OPS_CF_HOPE), offset='c_s')
-    o_.cast('MCeaseFire', mc, 'defend', 'c_s', zone=z, extra=[('s', se), ('fc%', ofc), ('H', hpow), ('pr%', pr)])
-    fb.op('Bool', dst=casted, value=True)
-    fb.label('c_end')
-    fb.end_try(g)
-    fb.op('JTrue', cond=casted, offset='end')
+    _ceasefire(fb, b, cx, helpers, o_, lst, fac, state, threat, local, nul_arr, casted, is_kind, k, s, se, z, hpow,
+               ATTR_NOFIGHT, ATTR_OPBLOCK, OPS_FC_T)
 
     # ---- 3 thumper: our army on sand targeted by a worm -> worm called next door
     g = fb.try_()

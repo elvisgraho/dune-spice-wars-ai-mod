@@ -102,6 +102,15 @@ def _vapors(fb, b, cx, o_, lst, fac, t, state, pw, orders, casted, opblock):
 
     # b) a Military order's target zone while its armies are still on the way (arrival after the vapors are over)
     fb.label('tv_o')
+    # a2) our main base razed (its life ratio under OPS_CFB_LIFE, the Cease Fire bar): the armies shooting it stand in its zone
+    mbv = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mbv, offset='tv_ob')
+    fb.op('Mov', dst=se, src=mbv)
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', se), b=_ratio(fb, b, OPS_CFB_LIFE), offset='tv_ob')
+    fb.op('Mov', dst=z, src=b.call('ent.Entity.get_zone', se))
+    fb.op('JNull', reg=z, offset='tv_ob')
+    zone_try('tvm', 'base', [('s', se)])
+    fb.label('tv_ob')
     fb.op('Mov', dst=k, src=b.field(orders, 'length'))
     o = fb.reg(cx.t('logic.ai.AIOrder'))
     idx, ph, ju = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
