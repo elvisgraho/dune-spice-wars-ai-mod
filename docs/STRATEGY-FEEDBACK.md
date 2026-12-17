@@ -33,7 +33,7 @@ Built: [matchoutcome](../tools/matchoutcome.py) classifies each session from its
 
 ### 2. Reconstruct the four-player race from existing rows
 
-Add a pure offline `tools/strategyreview.py` consuming prepared rows. Make one chronological pass. At each material change take the latest available observations for all four players, recording their age. Preserve file order inside a tick and resolve linked effects before summarizing it. Sample quiet periods at existing snapshot cadence. Do not fill long gaps or assign exact transition times to throttled rows.
+Built: [strategyreview](../tools/strategyreview.py), one chronological pass over prepared rows with the latest observation per player and its age, forecasts (`el es elr kd rev kr sd`, `eta`, `fin`) kept apart from observations, decision and retrospective views, intent to effect for campaign phases, orders and forced peace, per-faction cost, and a `strategy` section in logfeedback (cached by content hash, never part of `--strict`). Left: ballot, spending and slack joins (below), pending events beyond Hegemony / CHOAM / Governor, assassination effects.
 
 - **Race.** Join `bthreat`, `vheg`, `choam`, `chbuy`, `cnest`, `cnr`, base life and eliminations. Show each player's route, limiting resource, next concrete milestone and change since last review. Include military and assassination threats where observed. Mark unsupported routes unknown. In [victory.py](../tools/rules/victory.py), `el/es` are padded comparison values, `elr` is a forecast deadline, `kd` an estimated kill duration and `rev` a review time. None is a measured outcome. Normalize days and seconds using build-specific timing.
 - **Intent through effect.** Join `vplan` and `bkill` to pair decisions, orders, campaign phases, operations, ballots and spending, then to settlement, damage after recovery, changed ownership, actual votes and route progress. Link by faction, target, order or offer identity. Flag ambiguous links. A launch is not a result. Compare forecast times to realized milestones only where observable.
@@ -45,11 +45,9 @@ For each pending event keep the beneficiary, affected players, prerequisites, ea
 
 At each major commitment link competing uses of the same **remaining** resource. Examples include Influence for war, a ballot or a peaceful annex, Solari for shares or a Cell Search, an agent for infiltration or defense, and the next research slot. Record remaining slack after hard payments and current reservations, taking care to subtract each once. Evaluate the best feasible alternative that would be crowded out, the cost of waiting and any cheaper response a partner can credibly supply. Mark a dependency unknown when the necessary stock, date or promise was never observed.
 
-**Done when** a reader can trace each faction's intended finish, main obstacle and next observed result from a handful of source lines, including a player that never issued an attack.
-
 ### 3. Count opportunities and turning points
 
-Group repeated samples by actor, objective, target and material constraints. Open an episode when a decision becomes relevant, even if the AI does nothing. Close it on resolution, expiry, an incompatible change or cutoff. Split on a genuine change in feasibility. Keep the span, repeated checks and reason changes. Count one shared battle once, with separate participant costs.
+Built in strategyreview: episodes per actor, objective, target and legal state, split on a change in feasibility; supported / blocked / unknown from raw checks (time and legality; affordability, travel and information stay unknown); the stall stage; one shared battle counted once; turning-point chains; the three questions below. Left: effects at the next review (now measured at the cut or window end).
 
 At the decision, record the chosen action or wait and any evidenced alternative. Check legality, affordability after reserves, travel and setup time, information, commitments and deadline. Label feasibility **supported, blocked or unknown**. A logged veto alone cannot prove the gate was correct. A missing candidate cannot prove there was no alternative. Replace the interpretation of [revcompare](../tools/revcompare.py) `miss_*` counts with raw checks, distinct windows, assessed windows, feasible windows and unresolved cases.
 
@@ -93,7 +91,7 @@ First measure which recurring questions lack evidence. Add a sparse decision row
 
 ### 6. Give the patching automation a short, persistent memory
 
-Proposed integration in [logfeedback](../tools/logfeedback.py) and `mod.cmd log --json`: add a versioned `strategy` section per session and a short text summary. Keep health and strategy separate. A strategic hypothesis must never trigger `--strict`. Cache derived reports under `work/reports/strategy/` by content hash, session and analyzer version. Rebuild summaries from those files without reparsing every archive or double-counting reruns.
+Built: the versioned `strategy` section and short review in [logfeedback](../tools/logfeedback.py), cached under `work/reports/strategy/` by content hash, session and analyzer version. Left: aggregation by scenario, build, opposition, faction, seat, phase and route (`summarize_cache` is a stub), and the experiment history store.
 
 Give the agent one result and coverage line, four faction lines, up to three turning points, one successful comparison and one next experiment. Link to full evidence. Aggregate by comparable scenario, build, opposition, faction, seat, phase and route. Show affected matches / eligible matches, independent seeds, feasible windows / assessed windows, unknowns, costs and counterexamples. Prioritize recurring consequential failures with strong evidence. Keep rare decisive events visible. Never rank by log volume.
 
