@@ -131,6 +131,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   development pillages its neutral Annex pick while the Authority shortfall at production is >= `FEAR_MIN_D` 24 days and
   stacks < 9 (`rules/raidfear.py`, map `fvil`); `raid start` `fz` (stack) / `fd` (days). Check: `fz` 1 then 2 ~650 s later
   on the same `ax`, the Annex cost ~10% lower per stack, then the Annex; `fz` stops under 24 days. Smugglers keep `RAID_KEEP`.
+  Kit-wait hold: the muster claimed every free army (Larm 8-12 of Harkonnen's 13-19 at P_RALLY 65, g3300-5100) while the
+  go sat in `kitwait` with M 1.4-1.8M over a 1.05M bar. Built (a813a3a, unrun): on the kit-only wait (bars met, > 150 s left,
+  best Landsraad 2 Intel < 400) the staging muster holds only the member's Pm share of 1.2 x the go bar; the rest go to its
+  own asks and are recalled (map `bcrl`) once the release ends. Check: `kitwait` `rel` / `rq`, `bcamp release` `nf` > 0,
+  `Larm` back before `kstrike`, no release / recall alternation, `claimx` denials fall, ring no thinner than 173548.
+  Guesses: `BC_REL_K` 1.2, `BC_REL_BACK` 150, `BC_REL_INTEL` 400.
 - Leader overtaken (173548): the `LEAD_KEEP` band kept Atreides as leader after Fremen passed it (28818 vs 28598 at
   g4680, real finishes tied 17 / 17 -> 9 / 9) until g5120; members traded with Fremen (`dsend` g4440 / 4880 / 4960) and
   struck Atreides; Fremen won g5250. Trades already follow the plan target (`ST_LEADER`). Built (c0aa06b, unrun): `bkill`
