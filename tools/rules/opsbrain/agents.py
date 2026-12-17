@@ -6,7 +6,7 @@ scores for categories outside the faction's table.
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
-from rules.opsbrain.designate import first_at_war
+from rules.opsbrain.designate import kit_preparer
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
 from rules.vgate import gate_site
 
@@ -101,7 +101,7 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('Mov', dst=bkwhy, src=fb.string('have'))
     fb.op('JSGte', a=bmy, b=b.const('i32', 2), offset='bkl_x')  # ours already
     fb.op('Mov', dst=bkwhy, src=fb.string('notme'))
-    first_at_war(fb, b, cx, _state(fb, b, cx), 1, bkl, 'bkl_x')
+    kit_preparer(fb, b, cx, _state(fb, b, cx), 1, bkl, 'bkl_x')
     b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W + 2 * AG_STEP)))
     fb.op('Mov', dst=top, src=fb.string('ILandsraad+bk'))
     _throttle(fb, b, cx, 'bkland', 1, 60, 'bkl_d')

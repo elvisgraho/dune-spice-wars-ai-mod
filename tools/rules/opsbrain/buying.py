@@ -6,7 +6,7 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.vgate import gate_site
-from rules.opsbrain.designate import first_at_war
+from rules.opsbrain.designate import kit_preparer
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
 
@@ -60,8 +60,8 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('SafeCast', dst=bli, src=blv)
     fb.op('JSLt', a=bli, b=b.const('i32', 2), offset='bko_end')
     # at war with the leader (both ops need War / Hostility: a member whose declaration was refused would hold one
-    # it can't cast); first_at_war also tests it
-    first_at_war(fb, b, cx, state, fac, bkl, 'bko_end')
+    # it can't cast); kit_preparer also tests it
+    kit_preparer(fb, b, cx, state, fac, bkl, 'bko_end')
     for mid in BK_OPS:
         emit(mid, 0)
     fb.label('bko_end')
