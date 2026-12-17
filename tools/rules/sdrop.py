@@ -49,8 +49,7 @@ PREP = 2    # AIOrder.phase Preparation
 BC_SD_R = 250    # base-kill drop: our armies this close to the leader's base count: the attack itself, where they stand
                  # and fight (user 2026-10-25: Fremen dropped 26 s into its walk, just outside its land, a zone it then
                  # left; 600 took walkers in) ...
-BC_SD_N = 3      # ... at least this many ...
-BC_SD_LOW = 0.5  # ... at this mean supply share or below (user: on the attack, when it's low)
+BC_SD_N = 3      # ... at least this many (any supply: the march's arrival floor counts on the drop, shared `_drop_credit`)
 
 
 def _ready_drops(fb, b, cx, fac, none):
@@ -97,6 +96,9 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # A previous free reading must not survive a cast, lock or campaign reservation. Only 'free' renews it.
     free = _global_map(fb, b, cx, bks.DROP_FREE)
     b.call('haxe.ds.ObjectMap.remove', free, fb.dyn(fac))
+    # the campaign's credit (`bks.DROP_CAMP`): written only below, where the ready drop is reserved for the live campaign
+    camp = _global_map(fb, b, cx, bks.DROP_CAMP)
+    b.call('haxe.ds.ObjectMap.remove', camp, fb.dyn(fac))
     lk = _global_map(fb, b, cx, bks.DROP_LOCK)
     nd = _ready_drops(fb, b, cx, fac, 'nodrop')
     zi, zero, one_f = b.const('i32', 0), b.const('f64', 0), b.const('f64', 1)
@@ -161,6 +163,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
         exp = fb.reg(cx.t('f64'))
         fb.op('Add', dst=exp, a=t, b=b.const('f64', SD_DUR))
         b.call('haxe.ds.ObjectMap.set', sdz, fb.dyn(z), fb.dyn(exp))
+        b.call('haxe.ds.ObjectMap.remove', camp, fb.dyn(fac))  # spent: the zone's expiry (`sdz`) is the credit now
 
     def struct_target(order, skip):
         """s / ve / z = the order's structure target and its zone; jump to `skip` when it has none."""
@@ -199,6 +202,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Sub', dst=rsq, a=t, b=rsq)
     fb.op('JSGt', a=rsq, b=b.const('f64', BK_LIVE_T), offset='rsv_d')
     fb.op('Bool', dst=rsv, value=True)
+    b.call('haxe.ds.ObjectMap.set', camp, fb.dyn(fac), fb.dyn(t))  # held and reserved: the march counts on it
     b.call('haxe.ds.ObjectMap.remove', lk, fb.dyn(fac))  # the previous trip can no longer spend this drop
     fb.op('JAlways', offset='emerg')
     fb.label('rsv_d')
@@ -321,7 +325,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.label('emerg')
     # base-kill campaign (rules/bkill.py; user 2026-10-24: the base attack uses ops its members prepare): while the
     # campaign on the leader's base is in go and live, BC_SD_N+ of our non-mech armies within BC_SD_R of the base at
-    # a mean supply <= BC_SD_LOW get our drop on the zone of the strongest of them (outside our land), unless a drop
+    # any mean supply get our drop on the base's zone (outside our land), unless a drop
     # already runs there (supporters walking 500+ through enemy land were recalled at supply 0 next to Arrakeen)
     cbl = _bk_target(fb, b, cx, fac, 'emerg2')
     cbb = b.call('ent.Faction.get_mainBase', cbl)
@@ -381,7 +385,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JNull', reg=cbz, offset='emerg2')
     fb.op('JSLt', a=cn, b=b.const('i32', BC_SD_N), offset='emerg2')
     # the wave at the base gets the drop at any supply (matches 20261216-102437: 9-13 armies stood there at 61-98%, so
-    # a BC_SD_LOW supply gate held every drop)
+    # a supply gate on the cast held every drop)
     fb.label('cb_go')
     # on the base's own zone, where the attack fights (user 2026-10-25: Smugglers dropped on its strongest army's zone
     # mid-walk and ran past it)

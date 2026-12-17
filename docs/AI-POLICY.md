@@ -438,7 +438,12 @@ supporter Raze orders, field-target selection and turret-village latch have been
   army on our land walks only from its edge, the base's `aimod_land` distance less the ring; one more than `BC_STAGE_AT` off our
   land walks the whole distance). It needs `BC_DEP_SUP` of its max on arrival to be dispatched or counted, but only
   `DR_HOLD_SUP` once on the march: a dispatched army belongs to the wave and `refill` pulls it only when it can no longer
-  arrive above the starving floor (life under `BC_DEP_LIFE` still pulls it). A plain 0.5 share let armies leave just above it and
+  arrive above the starving floor (life under `BC_DEP_LIFE` still pulls it). A Supply Drop credited to the campaign
+  (`shared._drop_credit`: `sdrop` holds a ready one reserved for the live campaign, map `sdcamp` seen within `SD_FRESH`, or our drop
+  already runs on the base's zone, `sdz`) ends the projection `BC_DROP_IN` (60) from the base, inside the zone where the drop
+  refills 80 / day and stops the drain, and lets an army arrive down to `DR_HOLD_SUP`; the drop is cast on the base's zone once
+  `BC_SD_N` armies off our land stand within `BC_SD_R` of the base, at any supply (the zone effect lasts 90 s: it serves the
+  strike and its step-in, not the walk). A plain 0.5 share let armies leave just above it and
   fall under it crossing enemy land (match 20261217-022227: 80 `skip refill` at 230-390 out, ring 212k >= need, arrivals
   gone, `kabort`). A staging whose walk off our land costs more than the army's supply (Smugglers 600+, max supply 155-200)
   never counts. A plateau commit waits `BC_KS_DECIDE_T` s from the dispatch even with the ring at the floor: the arrivals still

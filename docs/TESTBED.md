@@ -245,6 +245,11 @@ Base-kill instrumentation (logging only, always on; `rules/bkcamp/member.py`, `n
 - Gather clock from dispatch (live check, killplan): in every go, `kabort` / `kstrike` `s` is at least 150 for a plateau decision and
   counts from the base's latest `approach` row of that go (not from the `phase` 1 -> 2 row); no `kabort` within 150 s of any member's
   first `approach` of the go. Match 20261217-013103 had Fremen's `kabort` at `s` 200 with its `approach` 25 s earlier.
+- Campaign Supply Drop credit (live check, killplan, a member at plan level 2 holding a drop): `sdrop see why basekill` shows `n`
+  >= 3 within 250 of the base before the strike and a `sdrop act cast why basekill` follows within one pass (never `n` 0 for
+  a whole go while armies are `approach`ing); the wave's first `gather` ring comes after the cast and `skip why refill` stays
+  near 0 for armies with 15-50% supply (they were skipped before the credit). Without a held drop (`opbuy` shows none) the old
+  0.5 floor holds: far stagings stay out. If the cast never comes with the drop held, read `n` / `z` in the `see` rows first.
 - Supply projection (live check, killplan): after a go's `approach` rows the `skip why refill` rows of its armies stay near 0 at d under
   450 (batch 11 had 80 at 230-390 in 300 s); a `refill` skip then names an army that cannot arrive above 15% of its max supply or
   is under 60% life. `nogo low` and `phase` 1 -> 2 `M` now drop for armies whose off-land walk exceeds their supply (expect far

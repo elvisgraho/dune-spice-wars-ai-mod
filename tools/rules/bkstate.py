@@ -110,6 +110,8 @@ BURDEN_CAST = 'bcab'   # B -> time the coalition last cast Administrative Burden
 DROP_ZONES = 'sdz'     # per faction (_fac_map): zone -> expiry of its own Supply Drop there (rules/sdrop.py)
 DROP_LOCK = 'sdlk'     # faction -> the order its Supply Drop is locked to (rules/sdrop.py)
 DROP_FREE = 'sdfree'   # faction -> last time it held a free Supply Drop (rules/sdrop.py; raids and hunts read it)
+DROP_CAMP = 'sdcamp'   # faction -> last sdrop pass that held a ready Supply Drop reserved for its live campaign (rules/sdrop.py
+                       # writes it; the campaign's supply projection `shared._drop_credit` reads it within SD_FRESH)
 
 # ---- the per-faction campaign target (docs/AI-POLICY.md "Campaign target"). The enemy faction is the faction's own victory
 # decision (`V_TGT`, read through common `_bk_target`); these two name the exact base and the generation.

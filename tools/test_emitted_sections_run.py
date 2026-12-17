@@ -265,11 +265,25 @@ class EmittedSectionsRun(unittest.TestCase):
                            # the supply projection (shared `_arrive_gate`, SUP_U 0.35 per unit off our land, ring 100 out):
                            # on our land at 700 with the base 500 from our land: 400 off it, 60 - 140 < 0.5 x 100: refill;
                            # already marching (400 from our land), 200 to walk: arrives with 30 >= 0.15 x 100: ready
-                           ('refill', {'supply': 60, 'posx': 700, 'land': 0}), (None, {'posx': 300, 'land': 400})):
+                           ('refill', {'supply': 60, 'posx': 700, 'land': 0}), (None, {'posx': 300, 'land': 400}),
+                           # a Supply Drop held for the campaign (map `sdcamp`, seen 2 s ago) or running on the base's zone
+                           # (`sdz`) ends the projection 60 from the base (440 off our land, 154) and the floor at 0.15:
+                           # 170 - 154 = 16 >= 15 is ready, the same army without a drop (170 - 140 < 50) refills
+                           ('refill', {'supply': 170, 'posx': 700, 'land': 0}),
+                           (None, {'supply': 170, 'posx': 700, 'land': 0, 'drop': 'sdcamp'}),
+                           (None, {'supply': 170, 'posx': 700, 'land': 0, 'drop': 'sdz'})):
             with self.subTest(why=why, state=state):
-                a = Obj(isMilitia=False, **state)
+                state = dict(state)
+                drop = state.pop('drop', None)
+                fac = Obj(kind='F')
+                a = Obj(isMilitia=False, owner=fac, **state)
+                bz = Obj()
                 p = self.p.setup('_emit_go', t=100, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
-                                 bcmc={}, be=Obj(posx=0, posy=0, land=500))
+                                 bcmc={}, be=Obj(posx=0, posy=0, land=500, zone=bz))
+                if drop == 'sdcamp':
+                    p.maps[p.map_ids['sdcamp']][fac] = 98.0
+                elif drop == 'sdz':
+                    p.maps[p.map_ids['sdz']][fac] = {bz: 150.0}
                 helpers = p.frame['helpers']
                 p.handlers = {helpers['striking']: lambda army: why == 'hold',
                               helpers['wormonly']: lambda army: why == 'worm',

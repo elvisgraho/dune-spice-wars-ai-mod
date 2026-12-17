@@ -191,8 +191,13 @@ Where death or survival cannot be established, report unknowns.
   structure (`strand._nearest_home`, `ROT_HOME_R` 40, `ROT_CAP` 150 a guess). Live: `rot` hold/out/back/in/end/dead
   with `hp0` (survival, `hp - hp0` regained, return at >= 70%); no `dact` row without `src` on a rotating army before
   `back`; a worm flee still gets its Move. Repeat across seeds before deciding whether rotation helps.
-- [ ] Kit ops: Defense Sabotage on the base zone under the Breaches arrival condition, and base Supply Drop without
-  the `BC_SD_LOW` gate. Live: `opcast` / `opfail` MGearSabotage why basekill; the zone target is unverified.
+- [ ] Campaign Supply Drop credit (batch 14, unchecked): the drop casts on the base zone once 3 non-mech armies stand
+  within 250 of the base (it did cast in 004150 / 013103 / 022227; `BC_SD_LOW` was dead and is gone), but the march
+  never knew of it. `shared._drop_credit` reads `sdcamp` (written by `sdrop` while a ready drop is reserved for the
+  live campaign) or `sdz` on the base zone: the projection then ends 60 from the base and the pre-dispatch floor falls
+  to 0.15. Live (killplan): `sdrop see basekill` n >= 3 then `cast basekill`; far stagings in `muster` / `approach`
+  when a drop is held. Open: a 90 s drop vs a spread column, the zone radius (`BC_DROP_IN` 60), the `bkdrop` slot row.
+- [ ] Kit ops: Defense Sabotage on the base zone under the Breaches arrival condition. Live: `opcast` / `opfail` MGearSabotage why basekill; the zone target is unverified.
 - [ ] Research requests (`rules/research.py`, coded, unchecked): `post_research_request` / `withdraw_research_request`
   (typed effect or slot key, owner, priority, deadline), resolved on the faction's effective tree (vanilla reads the
   original row's `requires`); the campaign (level 2, deadline from the real `bkd`) is the first owner. Live: first

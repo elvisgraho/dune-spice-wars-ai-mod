@@ -19,7 +19,9 @@ BC_DR_BUSY_T = 20    # ... and this often while it has an action running (its Ar
 BC_DEP_SUP = 0.5     # muster / direct raze before its wave left: below this supply share or BC_DEP_LIFE life an army
 BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
 BC_ARR_RING = 100    # the assembly ring's radius from the base (go.py BC_KS_RING): the march's supply projection ends there
-BC_AT_RING = 120     # an army this close to the strike point is ready to strike
+BC_DROP_IN = 60      # with a drop credited (`_drop_credit`) the projection ends this far from the base: inside its zone (unverified
+                     # radius; the raze steps the wave into the zone while the drop runs)
+BC_AT_RING = 120    # an army this close to the strike point is ready to strike
 BC_FOOT_NEAR = 350   # our staging structure this close to the base is the strike point (a foothold: our land)
 BC_FF_GO_T = 180     # ... and the siege, once out (they hold BC_FF_K x H there), stays out this many s
 BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
@@ -73,6 +75,28 @@ def _refill_gate(fb, b, cx, a, refill, ok, q=None):
     fb.label(ok)
 
 
+def _drop_credit(fb, b, cx, fac, be, yes):
+    """Jump to `yes` when our Supply Drop serves the campaign on base `be`: sdrop holds a ready one reserved for the live
+    campaign (map `sdcamp`, seen within SD_FRESH s) or it already runs on the base's zone (`sdz` expiry still ahead). The
+    one source of truth is rules/sdrop.py, which casts it (campaign trigger) and writes both maps. Falls through otherwise."""
+    u = _uid('dc')
+    t, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_CAMP), fb.dyn(fac))
+    fb.op('JNull', reg=v, offset=u + 'z')
+    fb.op('SafeCast', dst=q, src=v)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSLte', a=q, b=b.const('f64', SD_FRESH), offset=yes)
+    fb.label(u + 'z')
+    z = b.call('ent.Entity.get_zone', be)
+    fb.op('JNull', reg=z, offset=u + 'n')
+    zv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(z))
+    fb.op('JNull', reg=zv, offset=u + 'n')
+    fb.op('SafeCast', dst=q, src=zv)
+    fb.op('JSGt', a=q, b=t, offset=yes)
+    fb.label(u + 'n')
+
+
 def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
     """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring with
     enough supply; label `ok` is placed after the test (an army without supply passes). Arrival supply = supply - SUP_U x
@@ -91,10 +115,21 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
     fb.op('Mov', dst=e, src=a)
     bb = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=bb, src=be)
-    la, lb, leg, fl = (fb.reg(cx.t('f64')) for _ in range(4))
+    la, lb, leg, fl, rr = (fb.reg(cx.t('f64')) for _ in range(5))
+    # a Supply Drop held for the campaign (or running on the base's zone) ends the projection inside the base's zone, where
+    # the drop refills (+80 / day) and stops the drain, and lets an army arrive down to the starving floor
+    cr = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=cr, value=False)
+    fb.op('Mov', dst=rr, src=b.const('f64', BC_ARR_RING))
+    _drop_credit(fb, b, cx, fac, bb, u + 'cr')
+    fb.op('JAlways', offset=u + 'nc')
+    fb.label(u + 'cr')
+    fb.op('Bool', dst=cr, value=True)
+    fb.op('Mov', dst=rr, src=b.const('f64', BC_DROP_IN))
+    fb.label(u + 'nc')
     fb.op('Call2', dst=la, fun=helpers['land'], arg0=fac, arg1=e)
     fb.op('Call2', dst=lb, fun=helpers['land'], arg0=fac, arg1=bb)
-    fb.op('Sub', dst=leg, a=b.call('ent.Entity.getDistTo', e, bb), b=b.const('f64', BC_ARR_RING))
+    fb.op('Sub', dst=leg, a=b.call('ent.Entity.getDistTo', e, bb), b=rr)
     fb.op('JSGte', a=leg, b=b.const('f64', 0), offset=u + 'p')
     fb.op('Mov', dst=leg, src=b.const('f64', 0))
     fb.label(u + 'p')
@@ -103,7 +138,10 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
     fb.op('JAlways', offset=u + 'c')
     fb.label(u + 'on')  # on our land: only the part from its edge to the ring is off it
     fb.op('Mov', dst=fl, src=_ratio(fb, b, BC_DEP_SUP))
-    fb.op('Sub', dst=lb, a=lb, b=b.const('f64', BC_ARR_RING))
+    fb.op('JFalse', cond=cr, offset=u + 'o2')
+    fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP))  # the drop is there: down to the starving floor
+    fb.label(u + 'o2')
+    fb.op('Sub', dst=lb, a=lb, b=rr)
     fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u + 'm')
     fb.op('Mov', dst=lb, src=b.const('f64', 0))
     fb.label(u + 'm')
