@@ -68,7 +68,16 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `wait` 0-8, `kstrike why melt` g1570 (Fremen ring 296k), waves to g1850 (hp 76); go 2 g2135, `kstrike why bar` g2230
   (ring 558k, nm 2, hp 76 -> 48). Then nothing: go 3 g2450 (M 153k after the strike, `onring` 17k, `kabort` g2585),
   `phase` 3 -> 1 -> 0 g2730, go 4 g2835 (`nogo` low 7-12 of 7-12, Fremen `approach` n 11 g2895 but `onring` n 1 /
-  104k g2935 during its Ulval Liberate g2933, ring 30k g3000, `kabort` g3015). Agent on: Fremen's losing Ulval attack.
+  104k g2935, ring 30k g3000, `kabort` g3015).
+  "Fremen attack on Ulval" (user, live): no Ulval order (the g2933 `sfc` Liberate ended `space why fc`). The go's dispatch
+  (`dstop removeUnit src bkcamp.build_bk_campaign` g2850) pulled Fremen's 10 armies off a vanilla foothold Annex of neutral
+  Tuo-Al'mah (313 from Arrakeen) 104 s in; they waited 45 s on neutral land (`nogo low 12`), then marched on a zone route
+  (hop 741,768, 61 from Ulval) ~2x the straight leg `_arrive_gate` projects; the tail went `skip refill` su 36 beside
+  Ulval, vanilla Resupply sent it to Arslulah past Ulval's militia, and it died piecemeal (`retreat` stranded / doomed
+  g2966-2991). Built (919b243, unrun; narrows 91ac76e, whose villages were 578-807 out): `_takeable` never takes a neutral
+  village within `BC_FOOT_NEAR` 350 of the base (M / Pm skip it too); the Annex finishes and the stack marches from it.
+  Check: no `dstop ... build_bk_campaign` on such an Annex, `skip why busy bo 1`, the village turns, then `approach`.
+  Agent on: route-length supply projection in `_arrive_gate`; heal detours past enemy villages.
 - Killplan 201717 (build 41a6316: drain / pack commits, leader capture contest, on-ring clocks, M via refill gate;
   before the one-stack go): lost, Atreides Hegemony g3752 (h 21.7k g1200, 26.7k g2400, 29.1k g3000; `ImperialTaxPaid`
   +1000 g750 / 1500 / 2250 / 3001 / 3751). Leader g1270, `phase` 0 until g2930: P 1.27-1.92M (2.5-3.5x Da) but Pm
