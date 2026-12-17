@@ -502,14 +502,14 @@ exact base is `bkstate.camp_base` (map `bcb`, bound by the campaign pass; genera
 A Corrino base that falls therefore starts a new generation on the next base and the target faction stays alive; the
 faction's own wave state of the old base (`bcdep bcdepw bcpw bcl bcdr bcgt bcsw bcswt`) is dropped at the rebind and no other
 member's state is touched. Readers: rotation (`rotate.py`) and the strike's campaign group (`strike.py`) take the bound base;
-`_bk_partner` and `_bk_split` count only factions aimed at the same target. A shared estimate counts another member only
+`_bk_partner` (fac's own target; e publicly at war with it and not with fac) and `_bk_split` (another faction publicly at war with fac's target) read war status only, never another faction's plan level or target. A shared estimate counts another member only
 when it targets the same faction (`bkstate.member_of`: P, M) and is bound to the same base (`bkstate.same_base`: the ring's
 `bcgpr`/`bcgpa` sums, kit posts, wave counts, the staging-bearing check, the live-raze hold). D and M readings already carry
 their base (`bcdb`, `bcmmb`). One major assault per faction: a faction binds one base at a time. The bound base (`camp_base`, fallback
 the target's main base) is also read by the foothold test in `annex/scoring.py`, the base-kill op casts in `opsbrain/casting.py`
 and the raze retreat holds in `heal/retreat.py`. `get_mainBase` stays where it means a faction's own or an order target's main
 base (`doctrine.py`, scoring's DMZ home distance, retreat's order-target test). `peace.py`/`dmz.py` partner tests go through
-`_bk_target` (per faction).
+the pair stance (`pairs.py`, public war status against our own `_bk_target`).
 
 Annex focus: under the same objective (`route_objective`), rules/annex/focus.py gives the faction one village to lean on in
 its Annex scans, through the external capture goal's hooks (`goalfx` record rev 0, weight AFOC_W, expiry AFOC_TTL, `goalhold`
