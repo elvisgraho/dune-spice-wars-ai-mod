@@ -186,14 +186,18 @@ def _load_owner(fb, b, cx, fac, now, owner):
 
 
 def route_objective(fb, b, cx, fac, no):
-    """Jump to `no` unless faction register `fac` races its own Hegemony route: its victory response (rules/victory.py
-    `vobj`) is lead or accelerate and the route of its real finish (`bkrt`) is heg. The one predicate of the faction's own
-    expansion objective: the research request below and the Annex focus (rules/annex/focus.py) both read it."""
+    """Jump to `no` unless faction register `fac` grows its own Hegemony route: it has a victory response (rules/victory.py
+    `vobj`: lead, accelerate, or a coalition member's intervene / disrupt / deny; only `none` is out) and the route of its
+    own real finish (`bkrt`, per faction) is heg. A member's armies serve the base attack through the campaign claim
+    (priority above every Annex and Annex focus order, RR_P_ROUTE under RR_P_CAMPAIGN), so its Hegemony keeps growing
+    with what the attack leaves free (killplan 590cda3d: Harkonnen 21-23k flat g3300-5100 under intervene while Fremen
+    won at 30k). The one predicate of the faction's own expansion objective: the research request below and the Annex
+    focus (rules/annex/focus.py) both read it."""
     rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(fac))
     fb.op('JNull', reg=rv, offset=no)
     resp = b.cast(rv, 'String')
     yes = _uid('rtl')
-    for lit in ('lead', 'accelerate'):
+    for lit in ('lead', 'accelerate', 'intervene', 'disrupt', 'deny'):
         fb.op('JEq', a=b.call('String.__compare', resp, fb.dyn(fb.string(lit))), b=b.const('i32', 0), offset=yes)
     fb.op('JAlways', offset=no)
     fb.label(yes)
