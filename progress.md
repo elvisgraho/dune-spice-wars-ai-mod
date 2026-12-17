@@ -218,6 +218,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   664-967k (~856 out, ms 200): both walk 1-2 days dry, so the gate still refuses them (needs a foothold: `footx why 4`
   Authority 131 vs ~280, `why 5` pb 165k vs pn 1.5M). Open: heal/picks, heal/retreat read DR_HOLD_SUP; BC_ARR_FIGHT_S
   30 and 0.4 are guesses. Check: `pmx` for near-edge members, no `starved` loss for admitted walkers, `approach` left ~0.
+  Race denial (2d945da, unrun): Harkonnen / Smugglers were level 2 (own finish 84-129 d vs the leader's 36) and spent
+  on own-score picks: vanilla's Annex of Hal-Al'fir (g3264, au 456, while `ascore` favoured Gdak) and Gdak (g3789, after
+  the denial reading lapsed: au 185 vs cm 309, DEN_SAVE_FRAC); Smugglers' `raid.py` pillaged Aldalus (no step toward
+  Atreides). Now with no fresh reading a level-2 member at war with the leader keeps RACE_REF 275 (guess from `footx`
+  cm) as the need in the annex drop (`bkden` rd 0), and `raid.py` skips a neutral Pillage that is no step toward a
+  leader village (`raid skip why race`). Pillage is no denial (a Devastated village stays owned, its workshop runs, and
+  it blocks partners' Annex 20 days). Open: `strat.py` press falls back to Pillage on leader villages out of Annex range
+  (Harkonnen Tuo-Al'mah x4, dropped weak); RACE_REF should follow a persistent foothold-cost reading. Check: `bkden`
+  rd 0, `raid skip why race`, Harkonnen `au` growing toward `footx` cm.
   Leader flip (277d06e, unrun): at g3040 a tax put Fremen 314 ahead (23714 vs 23400; finish 73 vs 97 d, Atreides'
   inflated by our Birnin Annex) and `ot_k` (c0aa06b: no margin) crowned it after the 90 s hold; b303022's cap never
   bound. The coalition truced Atreides; its war on Fremen was blocked by its own g1060 truce until g3240. Now an
