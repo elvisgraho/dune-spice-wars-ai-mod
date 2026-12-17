@@ -1,6 +1,7 @@
 """Vanilla siege and order inputs: turret/third-party-aware power reports, bunker target score, siege launch gate
 (defend / bunker / annex-spacing), discovery gate, busy-siege null fix."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _bk_split
 from rules.vgate import gate_site
 from rules.intel import _seen_map, _rec_get, _rec_of
 

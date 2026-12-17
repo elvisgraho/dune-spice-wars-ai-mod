@@ -1,5 +1,6 @@
 """Fight-retreat eligibility and terrain, supply and mission balance adjustments."""
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import _bk_partner, _bk_target, _campaign_owned
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T
@@ -78,7 +79,7 @@ def _wave_hold(fb, b, cx, helpers, bal, zforce):
 def build_mission(cx):
     """aimod_mission(fac, a) -> a is a unit of one of fac's Military orders (siege, hunt, raid: AIOrderType Military only, a Defense is no
     mission here), or an army
-    the base-kill campaign owns (common._campaign_owned, CLAIM_TTL: marching to the strike point has no
+    the base-kill campaign owns (armyclaims._campaign_owned, CLAIM_TTL: marching to the strike point has no
     order; the low-supply recall pulled such armies home, `recall` x 11 next to Arrakeen) while its supply share is
     at least DR_HOLD_SUP (the short loop's floor): a starving owned army is judged by its orders like any other, so it no longer
     blocks the "all short and none on a mission" recall. Army.aiOrder is unreliable
@@ -284,7 +285,7 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('JSGt', a=dx, b=r2, offset='sfl')
     fb.op('Call1', dst=p, fun=pw, arg0=a)
     fb.op('Add', dst=tot, a=tot, b=p)
-    # a base-campaign army is the campaign's until its go ends (common._campaign_owned): not short here, so neither the
+    # a base-campaign army is the campaign's until its go ends (armyclaims._campaign_owned): not short here, so neither the
     # supply penalty nor the recall pulls it off the ring at full supply (Harkonnen 22908, match 152618). Dying (< LIFE_CRIT)
     # or starving (supply share < DR_HOLD_SUP, raze.py's BC_DR_SUP floor) it is judged like any other army
     _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'sfown', 'sfco')

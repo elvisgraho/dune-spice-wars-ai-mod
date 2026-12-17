@@ -7,7 +7,8 @@ one try (phase 2) from its go time `GO` on. Times are game seconds (State.time).
 level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by common
 `_bk_target`) are not campaign state; only the two the campaign and the ops brain read are named here (PLAN_LEVEL,
 PLAN_ETA). The victory observation / decision maps are named below."""
-from rules.common import _age, _bk_target, _global_map, _map_val, _state, _uid
+from rules.common import _age, _global_map, _map_val, _state, _uid
+from rules.armyclaims import _bk_target
 from rules.thresholds import DEN_FRESH
 
 # ---- per base B: the shared phase

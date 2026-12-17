@@ -4,6 +4,7 @@ OPS_RESTORE adds wanted operations omitted by vanilla's candidate filter.
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import _bk_target
 from rules.vgate import gate_site
 from rules.opsbrain.designate import first_at_war
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for

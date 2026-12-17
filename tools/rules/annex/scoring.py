@@ -4,6 +4,7 @@ Builds the vanilla scoring wrapper and its action-end hook. Annex-specific value
 adjustments are emitted by valuation.py after the shared candidate filters.
 """
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.annex.valuation import _annex_value

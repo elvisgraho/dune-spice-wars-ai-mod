@@ -22,7 +22,9 @@ busy-siege
 Entry and exit conditions of a rule measure the same quantity at the same place and are set apart (hysteresis), so a
 plan can't start and stop on alternate checks."""
 from rules.common import *  # noqa: F401,F403
+from rules.crumbs import CRUMBS, TRAP_LOG, build_traplog, make_trap_hook
 from rules.world import *  # noqa: F401,F403
+from rules.defend import *  # noqa: F401,F403
 from rules.heal import (
     build_mission, fix_retreat_all, build_retreat, build_unsafe,
     safe_heal, build_flee_stamp, pick_life, no_regen_heal,
@@ -103,7 +105,7 @@ from rules.cfire import build_cfire
 
 
 def install(cx, helpers, new_ids):
-    """Rule builds with logging trap handlers (rules.common.make_trap_hook); the hook is cleared after, so the next
+    """Rule builds with logging trap handlers (rules.crumbs.make_trap_hook); the hook is cleared after, so the next
     boot file (other function ids) and inject's own wrappers never get it."""
     FB.trap_hook = None  # aimod_traplog's own trap: no logging handler
     if TRAP_LOG:

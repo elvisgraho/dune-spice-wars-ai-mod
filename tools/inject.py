@@ -127,7 +127,7 @@ class FB:
         self.regs.append(t)
         return len(self.regs) - 1
 
-    # rules.common._crumb_begin: hook(fb) emitted before every Call op (step marker for `rfail`); None = off
+    # rules.crumbs._crumb_begin: hook(fb) emitted before every Call op (step marker for `rfail`); None = off
     crumb = None
     _crumbing = False
 

@@ -18,6 +18,7 @@ Never yields: a task on the base-kill leader (rules/bkill.py; also no main-base 
 the board: heal.py dgate skips them). Live per kind (BOARD_LIVE: the kinds whose yield is real, the answer false); every other kind: shadow, always true
 (launch as today), the rows show what would change (`live`). Fails open: true on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _bk_target
 
 BOARD_LIVE = ()     # kinds whose launches really yield (step 2: ('raid', 'siege')); others: shadow, log only
 BOARD_T = 12        # s an entry stays live without a re-post

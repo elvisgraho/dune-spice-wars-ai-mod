@@ -1,5 +1,6 @@
 """Base-kill campaign section: the numbers (D, P, M, the strongest member's M)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _rallying, _campaign_owned
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 

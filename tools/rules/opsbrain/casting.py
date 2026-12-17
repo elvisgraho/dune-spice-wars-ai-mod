@@ -6,6 +6,7 @@ responses, combat and siege support. Detailed conditions: docs/AI-POLICY.md.
 from rules import bkstate as bks
 from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import _bk_target
 from rules.opsbrain.kinds import KNOWN_KINDS
 from rules.opsbrain.slots import _slot_arbiter
 from rules.opsbrain.vapors import _vapors

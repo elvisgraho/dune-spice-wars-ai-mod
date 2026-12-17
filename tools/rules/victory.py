@@ -3,7 +3,7 @@
 `build_victory_tick` runs in the tick chain right after `aimod_bkill` (the observation) and before `aimod_bkprop` (the
 diplomatic proposals), every BK_T s per faction. It is the one owner of the faction's victory response, its target, its
 reason and the actions it still needs. Nothing else sets a level: the military level every consumer reads (map `bkv`,
-common._bk_target) is the projection of the response, written here and only here:
+armyclaims._bk_target) is the projection of the response, written here and only here:
 
     intervene -> 2 (assault: the base kill that finishes before the leader's win; rules/bkcamp)
     disrupt   -> 1 (war on the leader, its villages are the targets; a hegemony leader whose win a kill cannot beat, or a

@@ -38,6 +38,7 @@ militia fight, a fight off our land, a stranded army.
 Cast = `AbilityManager.canUseAbilityOn` / `useAbilityOn("SupplyDrop", {src: DisplayTarget.Spying(fac), zone})` as
 vanilla's case. Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.opsbrain.loadouts import ops_scores
 from rules.vgate import vanilla_gate

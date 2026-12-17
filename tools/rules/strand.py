@@ -15,6 +15,7 @@ within AT_HOME_R of it (the Patrol would end at once: re-issue loop); there, an 
 for hunts, raids and sieges; once home the army is off hostile land, so it is never re-issued (no loop).
 Logs `strand` (a army, s target, d distance). Fails safe: in a trap, nothing issued on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.vgate import gate_site
 from rules.commands import _move_to
 
@@ -116,7 +117,7 @@ def build_strand(cx, helpers, idle, unsafe):
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
     fb.op('Call2', dst=ok, fun=idle, arg0=a, arg1=orders)
     fb.op('JFalse', cond=ok, offset='army')
-    # a base-kill campaign army (common._campaign_owned, CLAIM_TTL) stays: a Raze cancelled in Waiting left Smugglers'
+    # a base-kill campaign army (armyclaims._campaign_owned, CLAIM_TTL) stays: a Raze cancelled in Waiting left Smugglers'
     # 15 armies orderless next to Arrakeen and this walked them home over the sand (user 2026-10-24: they stepped into
     # the deep desert, froze and retreated)
     _campaign_owned(fb, b, cx, a, t, 'army', 'nobc')

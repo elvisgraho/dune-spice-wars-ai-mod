@@ -1,4 +1,4 @@
-"""Joint press (AI-POLICY §5b step 1): the coalition members aimed at one leader (common._bk_target) press its villages
+"""Joint press (AI-POLICY §5b step 1): the coalition members aimed at one leader (armyclaims._bk_target) press its villages
 together. Each member judged a leader village's softness alone against only its own spare armies (killplan 090152:
 `bkpress` best% 0-103 against the 120 bar, every press dropped `weak`), although the members together had the power near
 it. Now each member posts the power it has in reach of each leader village and counts the others' posts.
@@ -12,6 +12,7 @@ with fac) younger than JOINT_TTL. pressing=False (the pick): a member counts whe
 pressing=True (the keep, raid's launch, the siege gate): only members pressing this very village. 0 for a faction with no
 plan. Each member still sends only its own armies; the credit only lifts the softness / keep / launch tests."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _bk_target
 
 JPV, JPT, JCN, SPV = 'jpv', 'jpt', 'jcn', 'spv'
 JLV, JLA = 'jlv', 'jla'  # faction -> the leader village its press launched on / the game time its armies are due there

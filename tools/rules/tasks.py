@@ -16,8 +16,9 @@ contest's or a capture's army, a rally walk pulled into a Defense). Claims are o
 Consumers: vanilla's mission picks (pick-life wrappers: a siege pick asks SIEGE_P, a Defense DEFENSE_P, a main-base
 Defense MAINBASE_P, a world event DISC_P) and aimod_free (hunts, raids, strand: FREE_P) drop armies held above
 their own priority. Logs `claimx` (a, held prio, asked prio, src) when a pick drops an army, per army per 30 s.
-Replaced: `keepord`, `rallied` (common._rallying). Kept by design: `rlock` (post-retreat cooldown), `take-keep` (share limit)."""
+Replaced: `keepord`, `rallied` (armyclaims._rallying). Kept by design: `rlock` (post-retreat cooldown), `take-keep` (share limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _claimed
 from rules import bkstate as bks
 from rules.commands import _take_army
 from rules.value import _task_record

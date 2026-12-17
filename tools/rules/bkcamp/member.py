@@ -1,6 +1,7 @@
 """Base-kill campaign section: this member's pass setup and the shared move / claim helpers (`_route_move`, 
 `_ours_claimed`), then the dispatch to the go or the muster."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _rallying
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403

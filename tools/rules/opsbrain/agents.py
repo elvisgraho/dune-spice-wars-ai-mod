@@ -5,6 +5,7 @@ scores for categories outside the faction's table.
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import _bk_target
 from rules.opsbrain.designate import first_at_war
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
 from rules.vgate import gate_site

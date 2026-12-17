@@ -30,6 +30,8 @@ dropped press (why done | gone | truce | camp | slow | weak; + hn = raiders at i
 pr = our occupation progress, rem = its remaining s, -1 when not occupying). Fails safe: in a trap."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _bk_target
+from rules.crumbs import _crumb_begin, _crumb_end
 from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.joint import joint_clear, joint_post, JCN

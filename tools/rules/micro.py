@@ -8,6 +8,7 @@ ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition
 to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not every 0.5 s tick); otherwise the call it had (the ai-log `dact` tracer
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _emerg_held, _campaign_owned
 from rules.commands import _if_rejected
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
@@ -440,7 +441,7 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False, name=''):
     per army per FSKIP_T s; a command let through within WORM_HOLD s of a worm flee logs `wfree` (rules/worm.py).
     strike_hold (the Reposition site): also while the army's strike is fresh (map `strk` refreshed within
     2 x STRIKE_T, as aimod_striking; rules/strike.py): strike's ArmyFight and this Move alternated every ~0.5 s; and
-    while the base-kill campaign owns the army (common._campaign_owned: a ring / raze army is not repositioned by
+    while the base-kill campaign owns the army (armyclaims._campaign_owned: a ring / raze army is not repositioned by
     vanilla micro until its go ends).
     Every site: also while an emergency owner holds the army (common `_emerg_held`: the base-kill rotation, the operation-zone exit): no
     ArmyFight / ArmySiege / Move from micro until the rotation releases it. Logs `rot` act `hold` (k = the site) per

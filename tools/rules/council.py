@@ -39,6 +39,7 @@ faction becomes eligible, the vote itself (read `cnf` / `cnv` of earlier council
 Readers (rules/victory.py, rules/bkill.py): ObjectMap CN_FINISH ('cnfin'): faction -> f64 days; CN_LIMIT ('cnlim'):
 faction -> String. `gov_finish` loads one. Fails safe: each in a trap, the original called outside any trap."""
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally  # noqa: F401

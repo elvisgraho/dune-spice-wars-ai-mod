@@ -51,7 +51,8 @@ from collections import namedtuple
 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, plan_level_below
-from rules.common import _age, _bk_target, _global_map, _log_ev, _map_val, _ratio, _state, _uid
+from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _uid
+from rules.armyclaims import _bk_target
 from rules.build import redirect_all
 from rules.dipobs import _call_orig, _shell
 from rules.doctrine import _is_fac

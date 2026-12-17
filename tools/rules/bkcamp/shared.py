@@ -1,6 +1,7 @@
 """Base-kill campaign: what more than one section uses: the emitter context (`_take` / `_give`), the refill gate,
 and the shared constants (docs/AI-POLICY.md, base-kill campaign)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _claimed
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _take_army
 from rules.tasks import _release_owner

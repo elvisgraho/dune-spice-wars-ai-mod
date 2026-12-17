@@ -4,6 +4,7 @@ Emits the Annex-only valuation stage into the scoring wrapper's function builder
 Scoring owns the candidate list, registers and enclosing trap.
 """
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 
 

@@ -39,6 +39,7 @@ skipped for a rotating army: n per army per 10 s) names the owner of the command
 Survival, health regained and a useful return (`in` / `end` hp at or above ROT_BACK) read from these rows whatever
 radius the army crossed. Proven if the armies seen alive at `end` or `in` with hp above ROT_BACK are most of the exits."""
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import EMERG_ROT, _emerg_set, _emerg_clear, _bk_target
 from rules import bkstate as bks
 from rules.commands import _move_to
 from rules.strand import _nearest_home

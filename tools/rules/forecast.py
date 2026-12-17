@@ -17,6 +17,7 @@ our / their side of the last call (logs). `fct_raw` keeps the enemy side before 
 Fails safe: ratio FC_NONE (no decision changes on an error); the maps are cleared to 0 / 0 at entry, so a reader of a
 failed call's sides (_fc_sides / _fc_theirs) sees 0, never the previous call's place (review 2026-10-24)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _bk_split
 
 FC_MAX_R = 900     # their armies counted within at most this (a long T must not pull in the whole map)
 FC_NONE = 1 << 20  # ratio when their side is 0
@@ -162,7 +163,7 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('JNotNull', reg=4, offset='g')
     fb.op('JAlways', offset='a')
     fb.label('adone')
-    # base-kill plan, a joint attack: at the leader's structure (common._bk_split holds), the armies of our partners
+    # base-kill plan, a joint attack: at the leader's structure (armyclaims._bk_split holds), the armies of our partners
     # (factions publicly at war with the leader, not with us) already within LOCAL fight the leader too: x PARTNER_W taken
     # off their side, never below PARTNER_FLOOR of it (one place for every reader: the ratio and every sizing through
     # _fc_theirs; user: the coalition should chip at the leader together, not one by one)

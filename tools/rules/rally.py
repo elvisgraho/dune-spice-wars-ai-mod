@@ -45,6 +45,7 @@ elsewhere would walk an army that stands together at D away and back (Harkonnen 
 Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
 from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _campaign_owned
 from rules.vgate import gate_site
 
 INVESTIGATE_T = 7  # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
@@ -54,7 +55,7 @@ RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fi
 
 
 def _own_mission(fb, b, cx, a, ok, tag):
-    """ok = true when army a is on a Military mission or belongs to the base-kill campaign (common._campaign_owned): a
+    """ok = true when army a is on a Military mission or belongs to the base-kill campaign (armyclaims._campaign_owned): a
     ring / raze army is the campaign's until its go ends, like an army in a Military order: the rally neither counts
     it as a defender nor walks it."""
     u = _uid('om' + tag)
@@ -718,7 +719,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JSLt', a=b.call('ent.Army.get_supply', a), b=rsq, offset='a')
     fb.label('rpay')
     # task claim (rules/tasks.py): every pass while it walks to the point, P_RALLY (its Patrol order alone reads P_IDLE);
-    # the live claim keeps it out of vanilla's Resupply / mission picks (common._rallying; was the `rallied` map)
+    # the live claim keeps it out of vanilla's Resupply / mission picks (armyclaims._rallying; was the `rallied` map)
     rcl = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=rcl, fun=helpers['claim'], arg0=a, arg1=b.const('f64', P_RALLY))
     fb.op('JFalse', cond=rcl, offset='a')  # a higher live claim (capture, contest, raze, Defense) keeps the army

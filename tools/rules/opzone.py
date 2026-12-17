@@ -36,6 +36,7 @@ life per minute, eta s (-1 not occupying, -2 no sample, 1048576 frozen), gain%, 
 centre, ch): ch go (Move sent), fail (Move refused), stay, siege, wait, nodest, rot, worm, strike, camp; go / fail always
 log, the rest once per army per OPZ_LOG_T s. In a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import EMERG_OPZ, _emerg_set, _emerg_held, _campaign_owned
 from rules.commands import _move_to, _take_army
 from rules.strike import strike_fresh
 

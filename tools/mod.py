@@ -869,7 +869,7 @@ def health(path, text=None):
         elif block:
             block.append(line)
     close()
-    # exceptions our rules caught themselves (rules.common.make_trap_hook: `trap` rows, 1 per rule per 30 s)
+    # exceptions our rules caught themselves (rules.crumbs.make_trap_hook: `trap` rows, 1 per rule per 30 s)
     traps = {}
     for m in re.finditer(r'AIMOD \{e : trap, src : ([\w.]+), err : (.{0,80})', text):
         k = f'{m.group(1)} ({m.group(2).split(", t : ")[0]})'

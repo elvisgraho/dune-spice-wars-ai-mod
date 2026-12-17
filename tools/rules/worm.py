@@ -40,6 +40,7 @@ longer a target; `weaten` carries moves (-1: no episode)."""
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _rallying
 from rules.commands import _move_to, _order_change, _take_army
 
 WFREE_T = 5  # game s: one `wfree` row per army this often
@@ -879,7 +880,7 @@ def worm_dest_open(fb, b, cx, opts, held):
 def build_wormheld(cx, rally=True, zone=True):
     """aimod_wormheld(army) -> true while worm-flee moved it less than WORM_HOLD s ago (map `wfled`) and a sandworm
     (State.worms) is within WORM_NEAR of it: it waits on the rock instead of being re-ordered over the sand; also
-    while it walks to a rally point (a live P_RALLY claim, rules/rally.py / common._rallying). Never in a zone the worm can't
+    while it walks to a rally point (a live P_RALLY claim, rules/rally.py / armyclaims._rallying). Never in a zone the worm can't
     strike (_no_worm_zone). rally=False (aimod_wormonly): the worm part only, for the march skips (strike.py
     strike_skip, common._skip_striking): a rally's armies join a contest hunt right at its commit, and skipping their
     march there could leave them standing in Regroup. zone=False (aimod_wormnear): in a protected zone too, for micro's

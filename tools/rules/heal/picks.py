@@ -1,5 +1,6 @@
 """Army selection: protect healing and retreating armies, and reinforce local defenses."""
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import _claimed, _rallying, _campaign_owned, _pick_filter
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.tasks import _release_owner
@@ -256,7 +257,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     ksg = b.field(kst, 'siege')
     fb.op('JNull', reg=ksg, offset='dk_done')
     # a pillage under way (any attacker; user: the distinction is pillaging vs liberating), or raiders only: no faction
-    # besieging / occupying, no at-war army at it, no renegade Takeover (world._renegades_at)
+    # besieging / occupying, no at-war army at it, no renegade Takeover (defend._renegades_at)
     _pillaging(fb, b, cx, kst, 'dk_go')
     fb.op('JNotNull', reg=b.field(ksg, 'besiegingFaction'), offset='dk_done')
     fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', ksg), offset='dk_done')
@@ -265,7 +266,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     ktq = fb.reg(cx.t('f64'))
     fb.op('Call3', dst=ktq, fun=helpers['threat'], arg0=kfac, arg1=kse, arg2=b.const('f64', LOCAL))
     fb.op('JSGt', a=ktq, b=b.const('f64', 0), offset='dk_done')
-    from rules.world import _renegades_at
+    from rules.defend import _renegades_at
     _renegades_at(fb, b, cx, kst, 'dk_done')
     fb.label('dk_go')
     kcv, _ = _vfield(fb, b, 1, 'consideredUnits')
@@ -621,7 +622,7 @@ def no_regen_heal(cx, helpers, new_ids):
                                           ('src', 'resupply')])
     fb.op('JAlways', offset='l')
     fb.label('nwh')
-    # a base-campaign army (common._campaign_owned: ring / raze / strike claim) stays out of this Resupply / pick: its heal
+    # a base-campaign army (armyclaims._campaign_owned: ring / raze / strike claim) stays out of this Resupply / pick: its heal
     # target, the worm flee and this pick each re-Moved Harkonnen's 22908 at full supply (heal at dead Village 1167, g2010-2220,
     # match 152618), undoing the campaign's Moves. It goes only when dying (< LIFE_CRIT) or starving (supply share <
     # DR_HOLD_SUP = raze.py's BC_DR_SUP, the raze's own release floor): attrition from 0 supply is what kills it

@@ -1,6 +1,7 @@
 """Base-kill campaign section: muster / regroup / attrition (partner foothold backing, our foothold / stepping-stone
 capture as one pack, the staging walk)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _bk_partner
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403

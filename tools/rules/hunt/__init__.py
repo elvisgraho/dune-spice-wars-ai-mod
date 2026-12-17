@@ -5,6 +5,8 @@ running emits checks for existing hunts into the same builder using explicit
 keyword inputs. support owns shared logging, base proximity and arrival checks.
 """
 from rules.common import *  # noqa: F401,F403
+from rules.armyclaims import _bk_partner, _bk_target, _rallying
+from rules.crumbs import _crumb_begin, _crumb_end
 from rules import bkstate as bks
 from rules.commands import _move_to
 from rules.hunt.support import HUNT_FC_T, _log_hunt, _near_base, _late

@@ -2241,7 +2241,7 @@ class EmittedSectionsRun(unittest.TestCase):
         }
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=st))
         p.maps[p.map_ids['bkv']] = {fac: level}
-        p.maps[p.map_ids[V_TGT]] = {fac: ld}   # the faction's own campaign target (common._bk_target reads `vtgt`)
+        p.maps[p.map_ids[V_TGT]] = {fac: ld}   # the faction's own campaign target (armyclaims._bk_target reads `vtgt`)
         p.maps[p.map_ids['vtgt']] = {fac: ld}  # `_bk_target` reads the faction's own target
         p.maps[p.map_ids['bkd']] = {ld: 40.0}
         p.maps[p.map_ids['vkdy']] = {fac: 10.0}   # the kill days rules/victory.py posted for the faction

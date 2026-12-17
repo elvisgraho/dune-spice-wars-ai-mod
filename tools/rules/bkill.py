@@ -33,7 +33,7 @@ order, every BK_T s per faction, and share their state through global maps (rule
    never gets here): war on the leader and a Normal Non-aggression Pact to each coalition member (or human) we are at
    war with, as proposals only; `aimod_pdec` (rules/pairs.py) decides per pair, checks legality, waits out refusals and
    acts (`pdec` rows; the `peace` gate accepts a member's offer: `peace` act accept why coalition). Readers of the level
-   (common._bk_target): strat_levers lists the leader's villages in vanilla's siege scans, the target scores drop other
+   (armyclaims._bk_target): strat_levers lists the leader's villages in vanilla's siege scans, the target scores drop other
    at-war owners' villages (partner up), the press picks only the leader's villages (also when it is stronger), the
    peace gate refuses the leader's offers and leaves coalition members' to its exact-pact check.
 Fails safe: each in a trap."""

@@ -520,8 +520,6 @@ def _throttle(fb, b, cx, name, key, period, skip):
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(t))
 
 
-
-
 def _annex_cost(fb, b, cx, st, fac):
     """f64 register: structure `st`'s Annex cost for faction `fac` (sum of the cost entries' qty, as rules/annex.py
     reads it; 0 when it has no siege component or no cost)."""
@@ -645,7 +643,6 @@ def field_name_t(cx, obj_type, index):
     return cx.code.types[obj_type].definition.resolve_fields(cx.code)[index].name.resolve(cx.code)
 
 
-
 def _fc_theirs(fb, b, cx, helpers, fac, place, dst, T=FC_REACT_T, contest=False, partner_credit=True):
     """dst = the battle forecast's their side at entity `place` over T (rules/forecast.py: hostile armies that can be
     there, at least the owner's armies as we know them for another faction's structure, enemy turret cover, the
@@ -671,48 +668,6 @@ def _fc_theirs(fb, b, cx, helpers, fac, place, dst, T=FC_REACT_T, contest=False,
     fb.label(skip)
 
 
-def _bk_partner(fb, b, cx, fac, e, yes):
-    """Jump to `yes` when e is fac's coalition partner: fac's own base-kill target (its own victory decision, rules/victory.py,
-    level >= 1) is not e, and e is publicly at war with that target and not at war with fac (the same public reading as the
-    pair stance, rules/pairs.py `aimod_pstance`; never e's own plan level or target: another AI's private decision). Partners
-    (user: the coalition broke its own truces over border villages). A null e is no partner."""
-    no = _uid('bkpn')
-    bkt = _bk_target(fb, b, cx, fac, no)
-    fb.op('JNull', reg=e, offset=no)
-    fb.op('JEq', a=e, b=bkt, offset=no)
-    fb.op('JEq', a=e, b=fac, offset=no)
-    st = _state(fb, b, cx)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, e, bkt), offset=no)
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, e), offset=no)
-    fb.op('JAlways', offset=yes)
-    fb.label(no)
-
-
-def _bk_split(fb, b, cx, fac, owner, yes, no):
-    """Jump to `yes` when `owner` (a Faction register) is fac's base-kill target (rules/victory.py, fac's own level >= 1)
-    and another faction (not fac, not the target) is publicly at war with it: the army is pulled several ways (BK_SPLIT);
-    else to `no`. Only the war status is read, never another faction's plan (its private decision). Used by the siege
-    sizing (siege.py), the forecast's their side (forecast.py) and the home need (world.aimod_home)."""
-    bkt = _bk_target(fb, b, cx, fac, no)
-    fb.op('JNull', reg=owner, offset=no)
-    fb.op('JNotEq', a=bkt, b=owner, offset=no)
-    pst = _state(fb, b, cx)
-    pfs = b.cast(fb.get(pst, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=pfs, offset=no)
-    pk = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=pk, src=b.const('i32', 0))
-    lp = _uid('bks')
-    b.loop_head(lp)
-    fb.op('JSGte', a=pk, b=b.field(pfs, 'length'), offset=no)
-    pfx = b.cast(b.call('hl.types.ArrayObj.getDyn', pfs, pk), 'ent.Faction')
-    fb.op('Incr', dst=pk)
-    fb.op('JNull', reg=pfx, offset=lp)
-    fb.op('JEq', a=pfx, b=fac, offset=lp)
-    fb.op('JEq', a=pfx, b=owner, offset=lp)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', pst, pfx, owner), offset=lp)
-    fb.op('JAlways', offset=yes)
-
-
 def _fc_sides(fb, b, cx, fac, ours, theirs, missing):
     """ours / theirs registers = the last forecast's sides for fac (maps `fco` / `fct`); jump to `missing` if unset."""
     vo = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fco'), fb.dyn(fac))
@@ -721,149 +676,6 @@ def _fc_sides(fb, b, cx, fac, ours, theirs, missing):
     fb.op('JNull', reg=vt, offset=missing)
     fb.op('SafeCast', dst=ours, src=vo)
     fb.op('SafeCast', dst=theirs, src=vt)
-
-
-EMERG_UNTIL = 'emu'  # army -> game time its emergency owner holds it until (the one record; readers: _emerg_held)
-EMERG_BY = 'emb'     # army -> who holds it (EMERG_ROT / EMERG_OPZ)
-EMERG_ROT, EMERG_OPZ = 1, 2
-EMERG_P = 1000  # the priority an emergency hold reads as in `_claimed` (above every ask, P_MAINBASE 100 included)  # rules/rotate.py base-kill rotation, rules/opzone.py operation-zone exit
-
-
-def _emerg_set(fb, b, cx, army, owner, span):
-    """An emergency owner takes `army` for `span` s (f64 register; `owner` an EMERG_* int): the army's other commanders
-    (vanilla micro, _skip_striking rules, strike's march, every claim / pick) leave it alone until then or `_emerg_clear`.
-    One record for every owner: a hold written again replaces the earlier one."""
-    until = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=until, a=b.field(_state(fb, b, cx), 'time'), b=span)
-    ov = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ov, src=b.const('f64', owner))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, EMERG_UNTIL), fb.dyn(army), fb.dyn(until))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, EMERG_BY), fb.dyn(army), fb.dyn(ov))
-
-
-def _emerg_clear(fb, b, cx, army):
-    """The emergency owner lets `army` go."""
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, EMERG_UNTIL), fb.dyn(army))
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, EMERG_BY), fb.dyn(army))
-
-
-def _emerg_held(fb, b, cx, army, ok, end, not_owner=None):
-    """The one reader of the emergency record: set bool `ok` and fall through when `army` is held by an emergency owner
-    (now before its hold's end); jump to `end` otherwise. not_owner (an EMERG_* int): a hold of that owner doesn't count
-    (the owner asking about its own army)."""
-    u = _uid('emh')
-    uv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, EMERG_UNTIL), fb.dyn(army))
-    fb.op('JNull', reg=uv, offset=end)
-    q = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=q, src=uv)
-    fb.op('JSGte', a=b.field(_state(fb, b, cx), 'time'), b=q, offset=end)
-    if not_owner is not None:
-        bv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, EMERG_BY), fb.dyn(army))
-        fb.op('JNull', reg=bv, offset=u)
-        fb.op('SafeCast', dst=q, src=bv)
-        fb.op('JEq', a=q, b=b.const('f64', not_owner), offset=end)
-        fb.label(u)
-    fb.op('Bool', dst=ok, value=True)
-
-
-def _claimed(fb, b, cx, a, prio, t, held, free):
-    """Jump to `held` if army a is held by an emergency owner (_emerg_held), holds a live claim above register prio at time t,
-    or an equal one owned by a mission (map bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
-    from rules import bkstate as bks  # bkstate imports this module
-    u = _uid('cl')
-    cp, ct = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=cp, src=b.const('f64', EMERG_P))  # an emergency owner's hold outranks every claim and ask
-    eh = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=eh, value=False)
-    _emerg_held(fb, b, cx, a, eh, u + 'ne')
-    fb.op('JAlways', offset=held)
-    fb.label(u + 'ne')
-    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
-    fb.op('JNull', reg=pv, offset=free)
-    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkt'), fb.dyn(a))
-    fb.op('JNull', reg=tv, offset=free)
-    fb.op('SafeCast', dst=cp, src=pv)
-    fb.op('SafeCast', dst=ct, src=tv)
-    fb.op('Sub', dst=ct, a=t, b=ct)
-    fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=free)
-    fb.op('JSGt', a=cp, b=prio, offset=held)
-    fb.op('JNotEq', a=cp, b=prio, offset=free)
-    owner = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a))
-    fb.op('JNotNull', reg=owner, offset=held)
-    fb.op('JAlways', offset=free)
-    return cp
-
-
-def _bk_target(fb, b, cx, fac, no):
-    """The faction's own campaign target (docs/AI-POLICY.md "Campaign target"): the enemy faction register when fac's level is
-    >= 1 (disrupt / intervene), else jump to `no`. The target is fac's victory decision (rules/victory.py: map `vtgt`
-    faction -> the leader its response is about), never a State-wide reading, so another faction's decision cannot move
-    it. A deny, accelerate or lead response is level 0, so a label alone never makes the leader a target. Map `bkv`
-    faction -> level (the projection of the response). The exact base is bkstate.camp_base (map `bcb`)."""
-    from rules import bkstate as bks  # bkstate imports this module
-    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
-    fb.op('JNull', reg=lv, offset=no)
-    li = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=li, src=lv)
-    fb.op('JSLt', a=li, b=b.const('i32', 1), offset=no)
-    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
-    fb.op('JNull', reg=tv, offset=no)
-    ld = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=ld, src=b.cast(tv, 'ent.Faction'))
-    fb.op('JNull', reg=ld, offset=no)
-    fb.op('JEq', a=ld, b=fac, offset=no)
-    return ld
-
-
-def _rallying(fb, b, cx, a, t, yes, no):
-    """Jump to `yes` if army a holds a live rally claim (P_RALLY: walking to a rally point) at time t, else to `no`."""
-    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
-    fb.op('JNull', reg=pv, offset=no)
-    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkt'), fb.dyn(a))
-    fb.op('JNull', reg=tv, offset=no)
-    cp, ct = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=cp, src=pv)
-    fb.op('SafeCast', dst=ct, src=tv)
-    fb.op('Sub', dst=ct, a=t, b=ct)
-    fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=no)
-    fb.op('JEq', a=cp, b=b.const('f64', P_RALLY), offset=yes)
-    fb.op('JAlways', offset=no)
-
-
-def _campaign_owned(fb, b, cx, a, t, yes, no):
-    """Jump to `yes` if army a belongs to the base-kill campaign at time t, else to `no`: the campaign claimed it (map
-    bkstate.CLAIMED: muster, ring march, strike, direct raze; each pass renews it every BC_T s) within CLAIM_TTL s. The one
-    definition of "a ring / raze army is the campaign's until its go ends": a rule that moves armies on its own account
-    (rally, vanilla micro's Reposition, the fight retreat's Resupply) reads this instead of adding its own exception."""
-    from rules import bkstate as bks  # bkstate imports this module
-    cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CLAIMED), fb.dyn(a))
-    fb.op('JNull', reg=cv, offset=no)
-    ct = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=ct, src=cv)
-    fb.op('Sub', dst=ct, a=t, b=ct)
-    fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=no)
-    fb.op('JAlways', offset=yes)
-
-
-def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
-    """In a pick wrapper: remove from array register `res` every army held above `ask` (an f64 register); log
-    `claimx`. Jumps to keep_lbl when done."""
-    u = _uid('pf')
-    t = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
-    i = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=i, src=b.field(res, 'length'))
-    b.loop_head(u)
-    fb.op('JSLte', a=i, b=b.const('i32', 0), offset=keep_lbl)
-    fb.op('Sub', dst=i, a=i, b=b.const('i32', 1))
-    a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', u)
-    cp = _claimed(fb, b, cx, a, ask, t, u + 'h', u)
-    fb.label(u + 'h')
-    b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
-    _throttle(fb, b, cx, 'claimx', a, 30, u)
-    _log_ev(fb, b, cx, helpers, 'claimx', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
-                                           ('held', cp), ('ask', ask), ('src', tag)])
-    fb.op('JAlways', offset=u)
 
 
 def _cap_rem(fb, b, cx, v, t, stalled, unknown=None):
@@ -964,125 +776,6 @@ def _skip_striking(fb, b, cx, helpers, army, skip):
     fb.op('JTrue', cond=r, offset=skip)
     fb.op('Call1', dst=r, fun=helpers['wormonly'], arg0=e)
     fb.op('JTrue', cond=r, offset=skip)
-
-
-
-
-CRUMBS = []        # step id -> 'module.py:line' (_crumb_begin), reset per build, written to work/crumbs.json
-CRUMB_LOG_T = 30   # s: `rfail` at most this often per rule and faction
-
-
-def _crumb_src():
-    import sys
-    from pathlib import Path
-    f = sys._getframe(2)
-    while f is not None:
-        stem = Path(f.f_code.co_filename).stem
-        if stem == '__init__':  # a package (rules/bkcamp/): its name
-            stem = Path(f.f_code.co_filename).parent.name
-        if stem not in ('inject', 'aware', 'common'):
-            return f'{stem}.py:{f.f_lineno}'
-        f = f.f_back
-    return 'unknown'
-
-
-def _crumb_begin(fb, b, cx, helpers, rule):
-    """Step probe for a tick rule (reg 0 = AIMilitary), no exception handler involved (logging trap handlers
-    crashed the game): map `crumb_<rule>` faction module -> step. A run sets 0, then before every Call op the step
-    id of that call (CRUMBS: its source line), and _crumb_end sets -1. A run that finds a step >= 0 knows the last run
-    died there (an exception its trap swallowed) and logs `rfail` {r, f, at = step id; mod log maps it to the line}."""
-    name = 'crumb_' + rule
-    m = _global_map(fb, b, cx, name)
-    prev = b.call('haxe.ds.ObjectMap.get', m, fb.dyn(0))
-    go = _uid('cbg')
-    fb.op('JNull', reg=prev, offset=go)
-    pi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=pi, src=prev)
-    fb.op('JSLt', a=pi, b=b.const('i32', 0), offset=go)
-    _throttle(fb, b, cx, 'rfail_' + rule, 0, CRUMB_LOG_T, go)
-    _log_ev(fb, b, cx, helpers, 'rfail', [('r', rule), ('f', fb.get(0, 'controller', 'owner', 'kind')),
-                                          ('at', fb.dyn(pi))])
-    fb.label(go)
-    b.call('haxe.ds.ObjectMap.set', m, fb.dyn(0), fb.dyn(b.const('i32', 0)))
-    gidx = GLOBALS[name][1]
-    om_t = cx.t('haxe.ds.ObjectMap')
-
-    def hook(fb_):
-        cid = len(CRUMBS)
-        CRUMBS.append(_crumb_src())
-        bb = B(fb_)
-        r = fb_.reg(om_t)
-        fb_.op('GetGlobal', dst=r, **{'global': gidx})
-        bb.call('haxe.ds.ObjectMap.set', r, fb_.dyn(0), fb_.dyn(bb.const('i32', cid)))
-    fb.crumb = hook
-
-
-def _crumb_end(fb, b, cx, rule):
-    """Normal end of the probed run (after the rule's 'end' label, inside its trap): step -1."""
-    fb.crumb = None
-    r = fb.reg(cx.t('haxe.ds.ObjectMap'))
-    fb.op('GetGlobal', dst=r, **{'global': GLOBALS['crumb_' + rule][1]})
-    b.call('haxe.ds.ObjectMap.set', r, fb.dyn(0), fb.dyn(b.const('i32', -1)))
-
-
-TRAP_LOG = True   # rule trap handlers log `trap` (aimod_traplog; the first version crashed the game: see make_trap_hook)
-TRAP_LOG_T = 30    # s: a rule's caught exception is logged (`trap` src, err) at most this often per rule
-
-
-def build_traplog(cx, helpers):
-    """aimod_traplog(src bytes, src length, exc): logs `trap` {src: the rule's building function, err: the exception}
-    at most every TRAP_LOG_T game s per src and match (map `trapm`: the State -> StringMap src -> time), inside its own
-    trap so the log can't throw into vanilla. Built before FB.trap_hook is set: its own trap has no logging handler."""
-    fb = FB(cx, [cx.t('bytes'), cx.t('i32'), cx.t('dyn')], cx.t('void'))
-    b = B(fb)
-    void = fb.reg(cx.t('void'))
-    guard = fb.try_()
-    st = _state(fb, b, cx)
-    t = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=t, src=b.field(st, 'time'))
-    per_match = _global_map(fb, b, cx, 'trapm')
-    sm = fb.reg(cx.t('haxe.ds.StringMap'))
-    fb.op('Mov', dst=sm, src=b.cast(b.call('haxe.ds.ObjectMap.get', per_match, fb.dyn(st)), 'haxe.ds.StringMap'))
-    fb.op('JNotNull', reg=sm, offset='have')
-    fb.op('New', dst=sm)
-    fb.op('Call1', dst=void, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=sm)
-    b.call('haxe.ds.ObjectMap.set', per_match, fb.dyn(st), fb.dyn(sm))
-    fb.label('have')
-    src = fb.reg(cx.t('String'))
-    fb.op('Call2', dst=src, fun=cx.fn('$String.__alloc__').findex.value, arg0=0, arg1=1)
-    last = b.call('haxe.ds.StringMap.get', sm, src)
-    fb.op('JNull', reg=last, offset='log')
-    q = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=q, src=last)
-    fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSLt', a=q, b=b.const('f64', TRAP_LOG_T), offset='end')
-    fb.label('log')
-    b.call('haxe.ds.StringMap.set', sm, src, fb.dyn(t))
-    err = fb.reg(cx.t('String'))
-    fb.op('Call1', dst=err, fun=cx.fn('$Std.string').findex.value, arg0=2)
-    _log_ev(fb, b, cx, helpers, 'trap', [('src', src), ('err', err)])
-    fb.label('end')
-    fb.end_try(guard)
-    fb.op('Ret', ret=void)
-    return fb.build()
-
-
-def make_trap_hook(traplog):
-    """FB.trap_hook for the rule builds (behave.install): a trap's handler calls aimod_traplog(src, exc). Rule traps
-    were silent: Atreides' strat and every rally stopped logging mid-match with no trace. The handler adds no register
-    (three per function, shared by its handlers): the first version inlined the throttle and the log, ~15 registers per
-    handler, and grew the function with 1324 traps from an 82 KB to a 528 KB frame; the game quit at the first AI frame
-    from 209 KB on (148 KB ran; bisect 2026-12-16, a stack overflow by all appearances)."""
-    def hook(fb, exc, src):
-        cx = fb.cx
-        regs = fb.__dict__.get('_traplog_regs')
-        if regs is None:
-            regs = fb._traplog_regs = (fb.reg(cx.t('bytes')), fb.reg(cx.t('i32')), fb.reg(cx.t('void')))
-        sb, sn, v = regs
-        fb.op('String', dst=sb, ptr=cx.s(src))
-        fb.op('Int', dst=sn, ptr=fb.code.add_i32(len(src.encode('utf-16-le')) // 2).value)
-        fb.op('Call3', dst=v, fun=traplog, arg0=sb, arg1=sn, arg2=exc)
-    return hook
 
 
 def _pillaging(fb, b, cx, s, yes):
@@ -1423,7 +1116,6 @@ def _vfield(fb, b, obj, name):
     dst = fb.reg(fields[idx[0]].type.value)
     fb.op('Field', dst=dst, obj=obj, field=idx[0])
     return dst, idx[0]
-
 
 
 def _slot_test(fb, b, cx, ux, uy, tgt, noslot, orders, count=1):
