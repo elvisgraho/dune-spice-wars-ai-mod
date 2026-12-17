@@ -201,6 +201,11 @@ Where death or survival cannot be established, report unknowns.
   structure (`strand._nearest_home`, `ROT_HOME_R` 40, `ROT_CAP` 150 a guess). Live: `rot` hold/out/back/in/end/dead
   with `hp0` (survival, `hp - hp0` regained, return at >= 70%); no `dact` row without `src` on a rotating army before
   `back`; a worm flee still gets its Move. Repeat across seeds before deciding whether rotation helps.
+- [ ] Campaign live check blocked by the scenario: killplan `20261217-040020` (build df1c106, clean, 113 game min) put
+  all three on Atreides; Harkonnen reached `kring` at g2190, then the L-macro leader's `elr` fell to 2-3 days, `kd`
+  stayed 17 (the lever divided only `VP_FULL_D`, not the 11-day `VP_ASM_D`) and every plan fell to disrupt for 75
+  min: no strike. Batch 16: the lever divides both (fresh `kd` 3.3 at 200) and the leader grant is 4000. The same
+  match: neutral retreat live (27 `retreat neutral`, `en` 43-271k), 5 Supply Drop casts, 49 `odead` (lr median 4%).
 - [ ] Campaign Supply Drop credit (batch 14, unchecked): the drop casts on the base zone once 3 non-mech armies stand
   within 250 of the base (it did cast in 004150 / 013103 / 022227; `BC_SD_LOW` was dead and is gone), but the march
   never knew of it. `shared._drop_credit` reads `sdcamp` (written by `sdrop` while a ready drop is reserved for the

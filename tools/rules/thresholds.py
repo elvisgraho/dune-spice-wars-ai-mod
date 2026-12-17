@@ -901,7 +901,7 @@ VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: th
                        # wrapper that calls vanilla_gate passes through to vanilla. Crash / null fixes and the ai-log rows stay on.
                        # Set by a scenario's `"switches": {"VANILLA_FACTIONS": ["Atreides"]}` (a list of strings, no bool).
                        # (): the build is unchanged (the gate emits nothing)
-KILL_DAYS_DIV = 1      # test lever, not behavior: divides victory.py's VP_FULL_D (the damage days of a whole base). 1: the build is
+KILL_DAYS_DIV = 1      # test lever, not behavior: divides victory.py's VP_FULL_D (the damage days of a whole base) and VP_ASM_D (the assembly days: a fresh kd is (full + asm) x 1.25). 1: the build is
                        # unchanged. Set by a scenario's `"switches": {"KILL_DAYS_DIV": 40}` (a number >= 1) so a level-2 kill plan
                        # starts in a short match (the real estimate, ~538 days, never passes a fresh intervene there)
 LOG_OFF = False        # test lever, not behavior: `aimod_log` (inject.build_log) returns at once, so no AIMOD row is written (memory

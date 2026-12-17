@@ -116,6 +116,14 @@ class SwitchesTests(unittest.TestCase):
         self.assertEqual(run({'VANILLA_FACTIONS': ['Atreides']}).stdout.strip(), "('Atreides',)")
         self.assertNotEqual(run({'VANILLA_FACTION': ['Atreides']}).returncode, 0)
         self.assertNotEqual(run({'KILL_DAYS_DIV': 0}).returncode, 0)   # a number >= 1 only
+        kd = [sys.executable, '-c', 'import rules.victory as v; print(v.VP_FULL_D, v.VP_ASM_D)']   # the lever divides both kill-day parts
+        full1, asm1 = map(float, subprocess.run(kd, cwd=tools, env=dict(os.environ, AIMOD_SWITCHES='{}'),
+                                                capture_output=True, text=True).stdout.split())
+        full2, asm2 = map(float, subprocess.run(kd, cwd=tools, env=dict(os.environ, AIMOD_SWITCHES='{"KILL_DAYS_DIV": 10}'),
+                                                capture_output=True, text=True).stdout.split())
+        self.assertAlmostEqual(full1 / full2, 10)
+        self.assertAlmostEqual(asm1 / asm2, 10)
+        self.assertEqual(asm1, 11)                                     # the default build is unchanged
         flag = [sys.executable, '-c', 'import rules.thresholds as t; print(t.LOG_OFF)']
         self.assertEqual(subprocess.run(flag, cwd=tools, env=dict(os.environ, AIMOD_SWITCHES='{"LOG_OFF": true}'),
                                         capture_output=True, text=True).stdout.strip(), 'True')
