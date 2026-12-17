@@ -282,6 +282,123 @@ def build_cp_defense(cx, helpers, new_ids):
     return {'cp-defense': 1}
 
 
+DTRU_LOG_T = 30      # s: `dtru` log throttle per faction
+
+
+def _peace_drop(fb, b, cx, helpers, r, fac, own, ue, src):
+    """Inside a trap with label `end`: when the entity `ue` (owner `own`) is of a faction at Peace with `fac`, set the
+    Bool register `r` false and log `dtru`; otherwise fall through to `end`."""
+    fb.op('JEq', a=own, b=fac, offset='end')  # State calls with one faction twice log a vanilla warning
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), fac, own), offset='end')
+    fb.op('Bool', dst=r, value=False)
+    _throttle(fb, b, cx, 'dtru', fac, DTRU_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'dtru', [('f', fb.get(fac, 'kind')), ('a', ue), ('to', fb.get(own, 'kind')),
+                                         ('src', src)])
+
+
+def _peace_filter(cx, helpers, new_ids, site, src):
+    """Wrap the enemy predicate closure bound at InstanceClosure op `site` (signature (AIModule, ent.Unit) -> Bool, true =
+    an enemy of the AI owner): a unit the original accepts whose owner is at Peace with the faction (State.areAtPeace:
+    Peace / TributeLiege / TributeSubject, the statuses of Combat_Disallowed) is not an enemy. Attacking one is treason
+    (`Faction.onHostileAction` sets War outside the pair decision). Logs `dtru` (f, a = the unit, to = its owner's kind,
+    src = the site) once per faction per DTRU_LOG_T s. Every wrapped site calls this one helper."""
+    by_id = {f.findex.value: f for f in cx.code.functions}
+    orig = by_id[site.df['fun'].value]
+    fid = orig.findex.value
+    ft = cx.code.types[orig.type.value].definition
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    r = fb.reg(ft.ret.value)
+    fb.op('Call2', dst=r, fun=fid, arg0=0, arg1=1)  # vanilla, outside the trap
+    guard = fb.try_()
+    fb.op('JFalse', cond=r, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    ue = b.cast(1, 'ent.Entity')
+    own = b.call('ent.Entity.get_owner', ue)
+    fb.op('JNull', reg=own, offset='end')
+    fac = b.call('logic.ai.AIModule.get_aiOwner', 0)
+    fb.op('JNull', reg=fac, offset='end')
+    _peace_drop(fb, b, cx, helpers, r, fac, own, ue, src)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
+    w = fb.build()
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+    new_ids.add(w)
+
+
+def _unit_closures(cx, caller):
+    """The InstanceClosure ops of `caller` whose function is (context, ent.Unit) -> Bool."""
+    by_id = {f.findex.value: f for f in cx.code.functions}
+    unit_t, bool_t = cx.t('ent.Unit'), cx.t('bool')
+    out = []
+    for op in cx.fn(caller).ops:
+        if op.op == 'InstanceClosure':
+            d = cx.code.types[by_id[op.df['fun'].value].type.value].definition
+            if [a.value for a in d.args][1:] == [unit_t] and d.ret.value == bool_t:
+                out.append(op)
+    return out
+
+
+def build_defense_truce(cx, helpers, new_ids):
+    """defense-truce: AIMilitary.checkStructures builds a Defense's enemy group from every army within 80 of the
+    attacked structure that is `!u.isAlly(owner)` (closure f41107: not dead, not a team ally, an Army). A truce partner's
+    army standing there passed (Team is Alliance only), so the Defense's ArmyFight group included it: Harkonnen's
+    Defense of Qadwaz (match f10f15b1, 86:03) fought a Fremen army at peace with it, `Faction.onHostileAction`
+    ruled that treason and set War with no `pdec` (the group target has no owner, so addOrder's completion closure,
+    the pair decision's gate, never saw a peace owner). The Unit predicate closure of checkStructures goes through
+    `_peace_filter` (src `defense`). Wars stay with the pair decision."""
+    sites = _unit_closures(cx, 'logic.ai.AIMilitary.checkStructures')
+    if len(sites) != 1:
+        raise ValueError(f'defense-truce: expected 1 Unit predicate closure in checkStructures, found {len(sites)}')
+    _peace_filter(cx, helpers, new_ids, sites[0], 'defense')
+    return {'defense-truce': 1}
+
+
+def build_peace_targets(cx, helpers, new_ids):
+    """peace-targets: every other vanilla test that takes a truce partner's army for an enemy (scan of the logic.ai
+    functions and their closures for isAlly / isEnemy / areAtWar / areAtPeace / canBeAttacked, 2026-12-17; the engine's
+    own auto-engage keeps Combat_Disallowed itself and the village pickers go through the pair decision, see
+    docs/REVERSING.md):
+    - `AIOrders.addOrder`'s Defense case: the same `!isAlly` Unit predicate (closure f41114) feeds `hasFactionArmy`, which
+      lets the order plan its route as a worm ride to the enemy armies; a partner's army must not count (src `defworm`).
+    - `AIOrders.checkActionOrder`, "ArmyFight" in the Action phase: the order's first enemy (`getEnemies()[0]`) is attacked
+      when `isEnemy(faction)`, which is `!isAlly`, so ANY ArmyFight order whose target is a partner's unit or group
+      member (a producer of ours or vanilla's) hit a truce partner. The call is wrapped: a target of a faction at Peace
+      is no enemy, the order does nothing in Action and ends through its own termination checks (src `action`).
+    Logs `dtru` like the Defense filter."""
+    sites = _unit_closures(cx, 'logic.ai.AIOrders.addOrder')
+    if len(sites) != 1:
+        raise ValueError(f'peace-targets: expected 1 Unit predicate closure in addOrder, found {len(sites)}')
+    _peace_filter(cx, helpers, new_ids, sites[0], 'defworm')
+    ie = cx.fn('ent.Entity.isEnemy')
+    fid = ie.findex.value
+    hit = [op for op in cx.fn('logic.ai.AIOrders.checkActionOrder').ops if op.op.startswith('Call')
+           and op.df.get('fun') is not None and op.df['fun'].value == fid]
+    if len(hit) != 1:
+        raise ValueError(f'peace-targets: expected 1 isEnemy call in checkActionOrder, found {len(hit)}')
+    ft = cx.code.types[ie.type.value].definition
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=ie.type.value)
+    b = B(fb)
+    r = fb.reg(ft.ret.value)
+    fb.op('Call2', dst=r, fun=fid, arg0=0, arg1=1)  # vanilla, outside the trap
+    guard = fb.try_()
+    fb.op('JFalse', cond=r, offset='end')
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    own = b.call('ent.Entity.get_owner', 0)
+    fb.op('JNull', reg=own, offset='end')
+    fac = b.as_a(1, 'ent.Faction', 'end')
+    _peace_drop(fb, b, cx, helpers, r, fac, own, 0, 'action')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
+    w = fb.build()
+    gate_site(cx, hit[0], w, new_ids, 1, ())  # rules/vgate.py: reg 1 is the faction
+    new_ids.add(w)
+    return {'peace-targets': 2}
+
+
 BUY_LOG_T = 30       # s: `buyx` log throttle per faction
 
 

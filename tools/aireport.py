@@ -71,6 +71,7 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   okeep : f, n, ph (our Military order kept before Action after that removal, n armies left)
   rfail : r, f, at (step probe: the last run of rule r for faction f died at step id `at` = work/crumbs.json source line)
   dfull : f (checkStructures' all-in fallback on full CP blocked; rules/army.py cp-defense)
+  dtru  : f, a, to, src (an army a of a faction at Peace with f taken for an enemy and dropped; src defense = checkStructures' Defense group, defworm = addOrder's Defense worm test, action = checkActionOrder's ArmyFight; once per faction per 30 s; rules/army.py defense-truce / peace-targets)
   cpdis : f, a, cp, free (CP overflow: temporary army a disbanded, cp = its CP upkeep, free = net CP before; rules/army.py)
   mpgate: f, mp (unit pick that vanilla's Manpower goals would have blocked, let through; once per faction per 60 s)
   lowpick: f, a, hp, src (siege|defense|discovery: army under PICK_LIFE removed from vanilla's getUnits result; extra: worn
@@ -577,7 +578,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
             acands.append(e)
         elif k in ('lowpick', 'noregen', 'selfsup'):
             lowpicks.append(e)
-        elif k in ('cpdis', 'mpgate', 'dfull'):
+        elif k in ('cpdis', 'mpgate', 'dfull', 'dtru'):
             armysz.append(e)
         elif k == 'rfail':
             rfails.append(e)

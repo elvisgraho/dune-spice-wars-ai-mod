@@ -25,7 +25,12 @@ ours names a leader), and, as a side record `psh` (e -> structure), the siege we
 orders on a structure of `e` in Engage / Action, not while one of our structures is besieged: peace may save it).
 Contradictions are removed here, not by ordering: a partner is never a war target, the leader never gets a truce or
 a ForcePeace offer, a war is not declared within PD_HOLD s of our own offer to the pair. A coalition pact is not
-offered while their equivalent offer waits in our requests (the peace gate answers it).
+offered while their equivalent offer waits in our requests (the peace gate answers it). A war on a faction other than the leader our response targets (intervene / disrupt / deny, `_bk_target`) waits, `pdec` act wait
+why `plan` (dmz, pguard and the order war; the plan's own war does not ask). A kept peace keeps its purpose:
+the force act records `pbk` (e -> the structure it saved) and a dmz / guard / order war on `e` waits (`pdec` act wait why
+`bought`) while that structure is ours and we are at peace; the base-kill war on the leader does not wait. The pact act
+records `ppt` (e -> the leader our plan targeted); the stance stays 2 for `e` while our `vtgt` is still that leader, until
+war or an unanswered offer older than PD_HOLD s.
 
 Wake conditions instead of retries (`aimod_pwake`, per pair and action class WAR / TRUCE / FORCE, maps `pw<c>` wake
 time and `pf<c>` Influence needed): a refusal is recorded with its EReason and the pair waits for what the reason
@@ -41,7 +46,7 @@ kind k), n / cap / oa the dmz observation and its age, s the proposal's village,
 (the occupation a truce or war would have cost), M / E the army powers, inf our Influence, res the council reserve (rules/council.py `inf_reserve`: a war other than
 the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.bkstate import DAY
+from rules.bkstate import DAY, V_TGT
 from rules.council import inf_reserve
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE = 1, 2, 3, 4, 5
@@ -92,6 +97,30 @@ def _pair_map(fb, b, cx, name, fac):
     return inner
 
 
+def _bought_hold(fb, b, cx, kept, fac, e, hold):
+    """Jump to `hold` while the peace we bought with `e` keeps its purpose: pair map `kept` (`pbk`, e -> the structure our
+    ForcePeace saved) names a structure that is still ours. A record whose structure is gone or taken is removed and
+    the code falls through (the purpose is over). Written by the force act of `aimod_pdec`."""
+    free = _uid('bhf')
+    v = b.call('haxe.ds.ObjectMap.get', kept, fb.dyn(e))
+    fb.op('JNull', reg=v, offset=free)
+    s = b.cast(v, 'ent.Structure')
+    fb.op('JNull', reg=s, offset=free)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', s), b=fac, offset=hold)
+    b.call('haxe.ds.ObjectMap.remove', kept, fb.dyn(e))
+    fb.label(free)
+
+
+def _plan_hold(fb, b, cx, fac, e, hold):
+    """Jump to `hold` when our victory response targets a leader (`_bk_target`: level >= 1) and `e` is not that leader: a war
+    on another faction splits the strength the plan needs (the one reading for dmz, pguard and the order war; the base-kill
+    war on the leader is the plan itself and never asks)."""
+    free = _uid('phf')
+    ld = _bk_target(fb, b, cx, fac, free)
+    fb.op('JNotEq', a=ld, b=e, offset=hold)
+    fb.label(free)
+
+
 def propose(fb, b, cx, fac, e, kind, t, village=None):
     """The producers' one write: faction `fac` proposes action `kind` against / to faction `e` at game time `t`
     (`village`: the structure the proposal is about, read back by the dispatcher's row)."""
@@ -132,6 +161,28 @@ def build_pair_stance(cx, defend):
     fb.op('JSLt', a=ei, b=b.const('i32', 1), offset='nobk')
     fb.op('Mov', dst=res, src=b.const('i32', ST_PARTNER))
     fb.label('nobk')
+    # a pact we offered keeps its partner while the plan it was against still names that leader: record `ppt` (e -> the
+    # leader at the offer, written by aimod_pdec); the war, the plan's leader moving on, or an unanswered offer older than
+    # PD_HOLD s ends it
+    pdone, pdrop = _uid('ptd'), _uid('ptx')
+    fb.op('JNotEq', a=res, b=b.const('i32', ST_NONE), offset=pdone)
+    pact = _pair_map(fb, b, cx, 'ppt', 0)
+    pl = b.cast(b.call('haxe.ds.ObjectMap.get', pact, fb.dyn(1)), 'ent.Faction')
+    fb.op('JNull', reg=pl, offset=pdone)
+    tg = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(0))
+    fb.op('JNull', reg=tg, offset=pdrop)
+    fb.op('JNotEq', a=b.cast(tg, 'ent.Faction'), b=pl, offset=pdrop)
+    sst = _state(fb, b, cx)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', sst, 0, 1), offset=pdone + 'p')
+    pq = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _pair_map(fb, b, cx, 'pto', 0), 1, b.field(sst, 'time'), pdrop, dst=pq)
+    fb.op('JSGt', a=pq, b=b.const('f64', PD_HOLD), offset=pdrop)
+    fb.label(pdone + 'p')
+    fb.op('Mov', dst=res, src=b.const('i32', ST_PARTNER))
+    fb.op('JAlways', offset=pdone)
+    fb.label(pdrop)
+    b.call('haxe.ds.ObjectMap.remove', pact, fb.dyn(1))
+    fb.label(pdone)
     # siege protection (policy §3b): not while one of our structures is besieged (peace may save it); else one of our
     # Military orders on a structure of e in Engage or Action (a losing siege retreats by itself, so one still there
     # is one we hold)
@@ -264,7 +315,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     pp = {k: _pair_map(fb, b, cx, f'pp{k}', fac) for k in kinds}
     pwk = {c: _pair_map(fb, b, cx, f'pw{c}', fac) for c in (WAR, TRUCE, FORCE)}
     pfn = {c: _pair_map(fb, b, cx, f'pf{c}', fac) for c in (WAR, TRUCE, FORCE)}
-    pto, pps, psh, lgm = (_pair_map(fb, b, cx, n, fac) for n in ('pto', 'pps', 'psh', 'pdl'))
+    pto, pps, psh, lgm, pbk, ppt = (_pair_map(fb, b, cx, n, fac) for n in ('pto', 'pps', 'psh', 'pdl', 'pbk', 'ppt'))
     dmn, dmc, dmo = (_pair_map(fb, b, cx, n, fac) for n in ('dmzn', 'dmzc', 'dmzo'))
     fpb = _global_map(fb, b, cx, 'fpeace')  # the force-peace budget: Influence, one send per FP_RETRY s per faction
     normal, force = fb.reg(style_t), fb.reg(style_t)
@@ -299,6 +350,10 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     fb.op('JEq', a=live, b=zero, offset='pf')
     # the pair assessment: engine facts, our evidence (provenance: the dmz observation, its age), our stance
     fb.op('Mov', dst=aw, src=b.call('logic.state.State.areAtWar', st, fac, x))
+    skip_b = _uid('nbk')
+    fb.op('JFalse', cond=aw, offset=skip_b)  # war ended both records: the bought peace and the pact (rules/pairs.py doc)
+    b.call('haxe.ds.ObjectMap.remove', pbk, fb.dyn(x))
+    fb.label(skip_b)
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)
     fb.op('Bool', dst=offer, value=False)
     nof = _uid('nof')
@@ -386,6 +441,37 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('JAlways', offset=nxt)
         fb.label(ok)
 
+    def plan_wait(nxt):
+        """Our response is intervene / disrupt / deny on a leader: a war on any other faction waits (`pdec` act wait why
+        `plan`, throttled PD_LOG s per pair); the proposal is written again while its producer holds."""
+        free, go = _uid('pwf'), _uid('pwg')
+        _plan_hold(fb, b, cx, fac, x, go)
+        fb.op('JAlways', offset=free)
+        fb.label(go)
+        _age(fb, b, cx, lgm, x, t, go + 'l', dst=q)
+        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+        fb.label(go + 'l')
+        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+        row('wait', 'plan')
+        fb.op('JAlways', offset=nxt)
+        fb.label(free)
+
+    def bought_wait(nxt):
+        """A peace we bought (ForcePeace over a structure we gave up) keeps its purpose while that structure is ours:
+        the war waits, `pdec` act wait why `bought` (throttled PD_LOG s per pair). The base-kill war on the leader does
+        not come here."""
+        free, go = _uid('bwf'), _uid('bwg')
+        _bought_hold(fb, b, cx, pbk, fac, x, go)
+        fb.op('JAlways', offset=free)
+        fb.label(go)
+        _age(fb, b, cx, lgm, x, t, go + 'l', dst=q)
+        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+        fb.label(go + 'l')
+        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+        row('wait', 'bought')
+        fb.op('JAlways', offset=nxt)
+        fb.label(free)
+
     def war(k, nxt):
         fb.op('JFalse', cond=has[k], offset=nxt)
         fb.op('JTrue', cond=aw, offset=nxt)  # already at war: the proposal is obsolete
@@ -394,6 +480,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         if k == PK_BKWAR:
             fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # only the leader the plan names
         else:
+            plan_wait(nxt)
+            bought_wait(nxt)
             reserve_wait(nxt)
         wake_ok(WAR, nxt)
         ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, x)
@@ -478,6 +566,15 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         b.call('haxe.ds.ObjectMap.remove', pfn[cls], fb.dyn(x))
         if k == PK_FORCE:
             b.call('haxe.ds.ObjectMap.set', fpb, fb.dyn(fac), fb.dyn(t))
+            nos = _uid('bks')
+            fb.op('JNull', reg=sv, offset=nos)  # the peace's purpose: the structure we gave up, kept while ours
+            b.call('haxe.ds.ObjectMap.set', pbk, fb.dyn(x), fb.dyn(sv))
+            fb.label(nos)
+        else:
+            nol = _uid('pkl')
+            ld = _bk_target(fb, b, cx, fac, nol)  # the pact's purpose: the leader our plan targets now
+            b.call('haxe.ds.ObjectMap.set', ppt, fb.dyn(x), fb.dyn(ld))
+            fb.label(nol)
         fb.label(done)
         fb.op('Mov', dst=acted, src=b.const('i32', k))
         action_row(k)
@@ -605,6 +702,8 @@ def build_order_war(cx, helpers, fpow, stance, wake):
         fb.op('JAlways', offset='end')
 
     fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset='gated')  # a partner is never a war target
+    _plan_hold(fb, b, cx, fac, victim, 'gated')  # our plan targets another faction
+    _bought_hold(fb, b, cx, _pair_map(fb, b, cx, 'pbk', fac), fac, victim, 'gated')  # a peace we bought keeps its purpose
     off = _uid('oo')
     _age(fb, b, cx, pto, victim, t, off, dst=q)  # our own offer to the pair is waiting for its answer
     fb.op('JSLte', a=q, b=b.const('f64', PD_HOLD), offset='gated')

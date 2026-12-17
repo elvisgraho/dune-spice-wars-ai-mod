@@ -28,6 +28,9 @@ Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`
 - untrapped: an appended function reachable from a vanilla call site, over direct calls outside any try_() block,
   with an op outside every try_() that can throw (not in _NO_THROW, not a wrapper's pass-through call of the
   original). A throw in it propagates into vanilla code. Accepted the same way as unassigned reads.
+- enum: a MakeEnum whose argument count or register kinds differ from the construct's parameters, an EnumField past the
+  construct's parameters, a construct index out of range. The JIT compiles the whole module at load and a wrong count
+  crashes D4X.exe before game.log opens (0xc0000005 at +0x13d05, 2026-12-17). Never baselined.
 - dead trap: a try_() whose body holds only ops that cannot throw. Not baselinable: drop the try_().
 Not a load test: the JIT can still reject what this passes; only a Steam launch proves a build loads."""
 import json
@@ -199,6 +202,36 @@ def _unguarded_downcast(code, f, i, R, T):
     if names == ('hl.types.ArrayDyn', 'hl.types.ArrayObj'):  # an array unwrap, not a class test
         return None
     return names
+
+
+def _enum_issue(code, f, i, R, T, cls):
+    """Why enum op i of f is wrong, else None. The JIT compiles the whole module at load: a MakeEnum whose argument
+    count differs from the construct's parameter count reads a register that does not exist and crashes D4X.exe before
+    game.log opens (0xc0000005 at +0x13d05; dipobs 2026-12-17). Not baselinable (not an unassigned / untrapped finding)."""
+    op = f.ops[i]
+    d = {k: v.value for k, v in op.df.items()}
+    et = R[d['dst'] if op.op != 'EnumField' else d['value']]
+    if T[et].kind.value != 18:  # HL type kind ENUM
+        return f'{op.op} on a register that is not an enum (type kind {T[et].kind.value})' if op.op == 'MakeEnum' else None
+    cons = T[et].definition.constructs
+    k = d['construct']
+    if not 0 <= k < len(cons):
+        return f'{op.op} construct {k} out of range ({len(cons)} constructs)'
+    name = f'{T[et].definition.name.resolve(code) or "enum"}.{cons[k].name.resolve(code)}'
+    want = [p.value for p in cons[k].params]
+    if op.op == 'EnumField':
+        if not 0 <= d['field'] < len(want):
+            return f'EnumField {name} field {d["field"]} but it has {len(want)} parameters'
+        if cls(R[d['dst']]) != cls(want[d['field']]):
+            return f'EnumField {name} field {d["field"]} reads into {cls(R[d["dst"]])}, parameter is {cls(want[d["field"]])}'
+        return None
+    if op.op == 'EnumAlloc':
+        return None  # the fields are set after it (SetEnumField); only the construct has to exist
+    args = [a.value for a in d['args']]
+    if len(args) != len(want):
+        return f'MakeEnum {name} gets {len(args)} args, the construct has {len(want)} parameters (JIT crash at load)'
+    bad = [(j, cls(R[a]), cls(w)) for j, (a, w) in enumerate(zip(args, want)) if cls(R[a]) != cls(w)]
+    return f'MakeEnum {name} arg kind mismatch (index, got, parameter) {bad}' if bad else None
 
 
 def frame_bytes(f):
@@ -423,6 +456,8 @@ def lint(code, n0, n1, built):
             elif o == 'SafeCast' and (dc := _unguarded_downcast(code, f, i, R, T)):
                 srcs = built.get(f.findex.value, ('?', {}, []))[2]
                 msg = ('downcast without is_a: use B.as_a', *dc, srcs[i] if i < len(srcs) else '?')
+            elif o in ('MakeEnum', 'EnumAlloc', 'EnumField') and (em := _enum_issue(code, f, i, R, T, cls)):
+                msg = em
             elif o == 'Ret' and fret != 'void' and rc(d['ret']) != fret:
                 msg = (rc(d['ret']), fret)
             elif o == 'Trap':

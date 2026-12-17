@@ -482,7 +482,9 @@ class EmittedSectionsRun(unittest.TestCase):
         """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: cancel, refuse, then confirm)."""
         return sorted(f for f, v in p.built.items() if v[0].endswith(builder))
 
-    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0):
+    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0, bought=None, village=None, plan=None):
+        self.p.maps = {i: {} for i in self.p.map_ids.values()}  # the kept-peace records outlive a case: start empty
+        self.p.logs = []
         p, frame, us, them, state, calls, reason = self._pair_world('build_pair_decide')
         reason['quote'] = quote
         if reserve is not None:  # the council's Influence reserve (map cnres, rules/council.py inf_reserve)
@@ -493,9 +495,17 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers[frame['fpow']] = lambda a, b: 100.0
         p.handlers[frame['stance']] = lambda f, e: stance
         p.handlers[frame['wake']] = lambda f, e, c, r: calls['wake'].append((c, r))
+        p.handlers.update({fid: (lambda o: o.get('owner')) for fid, n in p.names.items() if n == 'ent.Entity.get_owner'})
         ids = p.map_ids
+        if bought is not None:  # the structure our ForcePeace saved (map pbk)
+            p.maps[ids['pbk']][us] = Obj({them: bought(us, them)})
         for kind in proposals:
             p.maps[ids[f'pp{kind}']][us] = Obj({them: 99.0})
+        if village is not None:
+            p.maps[ids['pps']][us] = Obj({them: village})
+        if plan is not None:  # our response is disrupt on the faction plan(us, them) (maps bkv level, vtgt)
+            p.maps[ids['bkv']][us] = 1
+            p.maps[ids[V_TGT]][us] = plan(us, them)
         if at_war:
             p.wars = {frozenset({us, them})}
         p.regs.update({0: Obj(controller=Obj(owner=us)), 1: 1.0})
@@ -525,6 +535,34 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(calls['war'], [(us, them)])
         p, us, them, calls, rows = self._decide([1], reserve=60.0, quote=25.0)
         self.assertEqual(calls['war'], [])
+
+    def test_pair_decision_keeps_a_bought_peace_while_its_structure_is_ours(self):
+        # (proposals, stance, structure still ours, a war is declared): the leader's base-kill war outranks the kept peace
+        for proposals, stance, ours, war in (([1], 0, True, False), ([2], 0, True, False), ([1], 0, False, True), ([3], 1, True, True)):
+            p, us, them, calls, rows = self._decide(proposals, stance=stance, bought=lambda us, them: Obj(owner=us if ours else them))
+            self.assertEqual(len(calls['war']), 1 if war else 0, proposals)
+            if not war:
+                self.assertEqual([(r['act'], r['why']) for r in rows], [('wait', 'bought')])
+            if not ours:
+                self.assertNotIn(them, p.maps[p.map_ids['pbk']].get(us, {}))  # the purpose is over: the record goes
+
+    def test_pair_decision_keeps_the_strength_for_the_plans_leader(self):
+        other = Obj(kind='Fremen')
+        for proposals, stance, target, war in (([1], 0, 'other', False), ([2], 0, 'other', False), ([1], 0, 'them', True),
+                                               ([3], 1, 'other', True), ([1], 0, None, True)):
+            plan = None if target is None else (lambda us, them, t=target: other if t == 'other' else them)
+            p, us, them, calls, rows = self._decide(proposals, stance=stance, plan=plan)
+            self.assertEqual(len(calls['war']), 1 if war else 0, (proposals, target))
+            if not war:
+                self.assertEqual([(r['act'], r['why']) for r in rows], [('wait', 'plan')])
+
+    def test_pair_decision_records_the_peace_it_bought(self):
+        lost = Obj(owner=None)
+        p, us, them, calls, rows = self._decide([5], at_war=True, village=lost)
+        self.assertEqual(len(calls['send']), 1)
+        self.assertIs(p.maps[p.map_ids['pbk']][us][them], lost)  # the structure the force peace saved
+        p, us, them, calls, rows = self._decide([5], at_war=True)  # no structure on the proposal: nothing to keep
+        self.assertNotIn(them, p.maps[p.map_ids['pbk']].get(us, {}))
 
     def test_pair_decision_never_declares_on_a_partner(self):
         p, us, them, calls, rows = self._decide([1, 2], stance=2)
@@ -592,7 +630,23 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertIs(p.maps[ids['psh']][us][mate], village)  # the siege we hold on the member
         self.assertNotIn(lead, p.maps[ids['psh']][us])
 
-    def _order_war(self, stance=0, peace=True, check=1, reserve=None, quote=50.0):
+    def test_pair_stance_keeps_the_pact_we_offered_while_the_plan_names_its_leader(self):
+        self.p.maps = {i: {} for i in self.p.map_ids.values()}
+        p, frame, us, them, state, calls, _ = self._pair_world('build_pair_stance')
+        p.handlers[frame['defend']] = lambda f: None
+        ids = p.map_ids
+        lead, mate = them, Obj(kind='Fremen')
+        for tgt, wars, want in ((lead, set(), 2), (Obj(kind='Corrino'), set(), 0), (lead, {frozenset({us, mate})}, 0)):
+            p.setup('build_pair_stance')
+            p.wars = wars
+            p.maps[ids['ppt']][us] = Obj({mate: lead})  # the pact we offered, against `lead`
+            p.maps[ids[V_TGT]][us] = tgt  # no level in map bkv: only the pact's record can make the member a partner
+            p.regs.update({0: us, 1: mate})
+            self.reaches(p, 0, {'end'})
+            self.assertEqual(p.regs[p.frame['res']], want)
+            self.assertEqual(mate in p.maps[ids['ppt']][us], want == 2)
+
+    def _order_war(self, stance=0, peace=True, check=1, reserve=None, quote=50.0, plan=None):
         """Vanilla's order-completion closure on Success for an order on a structure of `them`: (the reason the original
         closure is finally run with, the engine calls and wake records, the `pdec` rows). One probe serves every case of a
         test, so each case starts from empty maps and an empty log."""
@@ -604,6 +658,9 @@ class EmittedSectionsRun(unittest.TestCase):
         reason['quote'] = quote
         if reserve is not None:
             p.maps[p.map_ids['cnres']][us] = reserve
+        if plan is not None:
+            p.maps[p.map_ids['bkv']][us] = 1
+            p.maps[p.map_ids[V_TGT]][us] = plan
         ran = []
         p.handlers[frame['fpow']] = lambda a, b: 100.0
         p.handlers[frame['stance']] = lambda f, e: stance
@@ -634,6 +691,8 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual([(r['act'], r['why'], r['res']) for r in rows], [('blocked', 'order', 60.0)])
         ran, calls, rows, us, them = self._order_war(reserve=60.0, quote=10.0)  # the engine's quote fits the reserve
         self.assertEqual(calls['war'], [(us, them)])
+        ran, calls, rows, us, them = self._order_war(plan=Obj(kind='Fremen'))  # our plan targets another faction: no war
+        self.assertEqual((calls['war'], ran), ([], [invalid]))
 
     def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False):
         """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
@@ -831,6 +890,39 @@ class EmittedSectionsRun(unittest.TestCase):
             p.handlers[frame['fid']] = lambda *a: called.append(a)
             self.reaches(p, 0, {'ret'})
             self.assertEqual(bool(called), cancelled)
+
+    def test_defense_enemy_group_leaves_out_a_peace_partner(self):
+        p = self.p
+        frame = p.frames['_peace_filter']
+        us, them = Obj(kind='Harkonnen'), Obj(kind='Fremen')
+        for peace, kept in ((True, False), (False, True)):  # at peace: not an enemy; at war: vanilla's answer stays
+            p.logs = []
+            names = {'ent.Entity.get_owner': lambda e: e['owner'], 'logic.ai.AIModule.get_aiOwner': lambda m: us,
+                     'logic.state.State.areAtPeace': lambda st, a, b, peace=peace: peace}
+            p.setup('_peace_filter')
+            p.regs.update({0: Obj(), 1: Obj(owner=them)})
+            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+            p.handlers = {fid: names[n] for fid, n in p.names.items() if n in names}
+            p.handlers[frame['fid']] = lambda *a: True  # vanilla: a live army that is not our ally
+            p.run(0, set(), before_op='Ret')
+            self.assertEqual(p.regs[frame['r']], kept)
+            self.assertEqual([r['to'] for r in p.logs if r.get('e') == 'dtru'], [] if kept else ['Fremen'])
+
+    def test_action_enemy_test_skips_a_peace_partner(self):
+        p = self.p
+        frame = p.frames['build_peace_targets']
+        us, them = Obj(kind='Harkonnen'), Obj(kind='Fremen')
+        for peace, kept in ((True, False), (False, True)):
+            p.logs = []
+            names = {'ent.Entity.get_owner': lambda e: e['owner'], 'logic.state.State.areAtPeace': lambda st, a, b, peace=peace: peace}
+            p.setup('build_peace_targets')
+            p.regs.update({0: Obj(owner=them), 1: us})
+            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+            p.handlers = {fid: names[n] for fid, n in p.names.items() if n in names}
+            p.handlers[frame['fid']] = lambda *a: True  # vanilla: !isAlly
+            p.run(0, set(), before_op='Ret')
+            self.assertEqual(p.regs[frame['r']], kept)
+            self.assertEqual([r['src'] for r in p.logs if r.get('e') == 'dtru'], [] if kept else ['action'])
 
     def test_ops_breach_block_runs(self):
         p = self.p

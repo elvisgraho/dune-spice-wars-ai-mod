@@ -110,10 +110,64 @@ def _no_render3d(code, wormtest=None, campaign_target=None, optest=None):
     return {'skipped_calls': len(hits)}
 
 
+ALLOWABLE_VICTORIES = ('Political', 'Economy')  # Hegemony stays blocked (the L boost grants far over its win value)
+
+
+def _blocked_victory_slots(code):
+    """(function, {EndReason name: index of its GetGlobal op}) in the `allFactionsNewGame` console closure: it builds
+    `gameplay.blockedVictories = [Hegemony, Political, Economy]` from three `GetGlobal` + `SetArray` ops, one global per
+    EndReason constructor (the globals are filled in one static init from `Int k; GetArray; SafeCast; SetGlobal`, k = the
+    constructor index of `logic.state.EndReason`). Names are resolved through that init, never by global number."""
+    names = {}
+    for t in code.types:
+        d = getattr(t, 'definition', None)
+        try:
+            if d is not None and d.name.resolve(code) == 'logic.state.EndReason':
+                names = {i: c.name.resolve(code) for i, c in enumerate(d.constructs)}
+        except Exception:
+            continue
+    if not names:
+        raise ValueError('allow-victory: enum logic.state.EndReason not found')
+    field = next(i for i, s in enumerate(code.strings.value) if s == 'blockedVictories')
+    hits = [f for f in code.functions
+            if any(op.op == 'DynSet' and op.df['field'].value == field for op in f.ops)]
+    if len(hits) != 1:
+        raise ValueError(f'allow-victory: expected one function setting blockedVictories, found {len(hits)}')
+    f = hits[0]
+    wanted = {op.df['global'].value for op in f.ops if op.op == 'GetGlobal'}
+    by_global = {}
+    for g in code.functions:
+        for i, op in enumerate(g.ops):
+            if op.op == 'SetGlobal' and op.df['global'].value in wanted and i >= 3 and g.ops[i - 3].op == 'Int':
+                k = code.ints[g.ops[i - 3].df['ptr'].value]
+                by_global[op.df['global'].value] = names[getattr(k, 'value', k)]
+    slots = {}
+    for i, op in enumerate(f.ops):
+        if op.op == 'GetGlobal' and op.df['global'].value in by_global and f.ops[i + 2].op == 'SetArray':
+            slots[by_global[op.df['global'].value]] = i
+    if sorted(slots) != ['Economy', 'Hegemony', 'Political']:
+        raise ValueError(f'allow-victory: blockedVictories slots read {sorted(slots)}')
+    return f, slots
+
+
+def _allow_victory(name):
+    """Testbed only (scenario `allowVictories`): `allFactionsNewGame` blocks Hegemony, Political and Economy, so a match
+    never ends by them. The array keeps its length: the slot of `name` reads Hegemony's global instead (still blocked),
+    so `Game.isVictoryAvailable(name)` is true and nothing else changes."""
+    def patch(code, wormtest=None, campaign_target=None, optest=None):
+        f, slots = _blocked_victory_slots(code)
+        src = f.ops[slots['Hegemony']].df['global'].value
+        slot = f.ops[slots[name]].df['global']
+        slot.value = src
+        return {'slot': slots[name], 'now': 'Hegemony'}
+    return patch
+
+
 # Structural patches: id -> fn(code, wormtest, campaign_target) -> report dict (must raise if anything isn't found)
 STRUCTURAL = {
     'ai-log': _ai_log,
     'no-render3d': _no_render3d,
+    **{f'allow-victory-{n}': _allow_victory(n) for n in ALLOWABLE_VICTORIES},
 }
 
 

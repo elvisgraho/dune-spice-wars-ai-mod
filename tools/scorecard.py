@@ -810,8 +810,13 @@ def _live_consistency(ev):
     """STRATEGIC-PLANS step 3 exit check, judged from the logged rows only (no plan row exists yet, so the chosen action and the
     forgone gain are not read here). Double response: one offer (receiver, sender, `ot`) answered by two different acts
     (accept, refuse, cancel; a failed confirm and its retry refusal are not answers), or two acting `pdec` rows (war / truce /
-    force) on one pair at one game second. Contradictory declaration: a declared `dwar` on a pair that has an open treaty
-    (`dtrt` without `dtend`, or st0 Peace), or that sent / accepted a treaty offer within 120 s before. Stale offensive command:
+    force) on one pair at one game second. Contradictory declaration: a declared `dwar` that sent / accepted a treaty offer
+    within 120 s before, that has no `pdec` act war of the same pair at the same game second (a path that skips the pair
+    decision), or whose `pdec` stance `st` is 2 (a partner). Breaking an open treaty for a war is not one (every declared
+    war ends the pair's treaties and has `st0` Peace): it is listed as info, per war the `pdec` why, the treaty's age, the
+    declarer's plan level `bk` and whether we bought that treaty (a `pdec` act force on the pair since it started). `unrouted
+    war`: a `dbrk` of st0 War with no `dwar` on the pair within a second (the status changed by a path that declares
+    nothing, e.g. treason). Stale offensive command:
     an ArmySiege / ArmyFight `order` on a faction whose treaty with the owner started while the order lived and the order
     outlived it by more than 10 s (`stop` row of its oid, none = until the log ends), an order issued while the treaty was open,
     or a `strike` start inside an open treaty. `bcamp` names no target faction, so it is not judged."""
@@ -850,7 +855,8 @@ def _live_consistency(ev):
     pass2 = [v for v in acts.values() if len(v) > 1]
 
     # contradictory declaration
-    offer, partner, bad = [], [], []
+    offer, partner, bad, broke = [], [], [], []
+    decs = [d for d in ev['pdec'] if d.get('act') == 'war']
     for e in ev['dwar']:
         if _n(e.get('r')) != 1:
             continue
@@ -859,13 +865,26 @@ def _live_consistency(ev):
                    for d in ev['dsend'])
         got = any(treaty(d) and d.get('act') == 'confirm' and _n(d.get('r')) == 1 and pair(d.get('f'), d.get('from')) == p
                   and 0 <= g - _g(d) <= 120 for d in ev['dans'])
-        held = e.get('st0') == 'Peace' or any(a <= g <= b for a, b in spans.get(p, ()))
+        dec = [d for d in decs if d.get('f') == e.get('f') and d.get('to') == e.get('to') and abs(_g(d) - g) < 1]
+        span = next((a for a, b in spans.get(p, ()) if a <= g <= b), None)
         if sent or got:
             offer.append(e)
-        if held:
+        if dec and any(_n(d.get('st')) == 2 for d in dec):
             partner.append(e)
-        if sent or got or held:
+        if not dec or sent or got or any(_n(d.get('st')) == 2 for d in dec):
             bad.append(e)
+        if span is not None:
+            age = next(((_n(d.get('age')) or 0) / 100 for d in ev['dtend'] if pair(d.get('f'), d.get('to')) == p and abs(_g(d) - g) < 1), None)
+            bought = any(d.get('act') == 'force' and d.get('f') == e.get('f') and d.get('to') == e.get('to') and span - 1 <= _g(d) <= g
+                         for d in ev['pdec'])
+            broke.append(f"{e.get('f')}->{e.get('to')} g{int(g)} {dec[0].get('why') if dec else 'no pdec'} age {int(age) if age is not None else '?'}s "
+                         f"bk {e.get('bk')} bought {'y' if bought else 'n'}")
+    declared = {(pair(e.get('f'), e.get('to')), int(_g(e))) for e in ev['dwar']}
+    unrouted = {}
+    for d in ev['dbrk']:
+        p, g = pair(d.get('f'), d.get('to')), _g(d)
+        if d.get('st0') == 'War' and not any(q == p and abs(x - g) <= 1 for q, x in declared):
+            unrouted.setdefault((p, int(g)), d)
 
     # stale offensive command
     stops = {}
@@ -894,7 +913,7 @@ def _live_consistency(ev):
         f, foe = (a.get('o') if isinstance(a, dict) else None), (en.get('o') if isinstance(en, dict) else None)
         if f and foe and any(x + 1 < _g(e) <= y for x, y in spans.get(pair(f, foe), ())):
             strikes.append(e)
-    rows = (ev['dans'] or ev['pdec'] or ev['dwar'] or ev['order'] or ev['strike'])
+    rows = (ev['dans'] or ev['pdec'] or ev['dwar'] or ev['order'] or ev['strike'] or ev['dbrk'])
     if not rows:
         return []
 
@@ -906,12 +925,15 @@ def _live_consistency(ev):
     first = lambda xs: [eg(e) for e in xs[:1]]
     stale = len(kept) + len(issued) + len(strikes)
     return [f'plan consistency: double response {len(twice) + len(pass2)} (offer answered twice {len(twice)}, pair acted twice in a pass {len(pass2)}) '
-            f'| contradictory declaration {len(bad)} (after an offer sent/accepted {len(offer)}, on a partner {len(partner)}) '
+            f'| contradictory declaration {len(bad)} (after an offer sent/accepted {len(offer)}, on a partner {len(partner)}, no pair decision {len([e for e in bad if e not in offer and e not in partner])}) '
+            f'| unrouted war {len(unrouted)} '
             f'| stale offensive command {stale} (order kept after peace {len(kept)}, issued under peace {len(issued)}, strike under peace {len(strikes)}); '
             f'bcamp not judged, forgone gain only as pdec lost / hold'
             + ex('offer', [f'{k[1]}->{k[0]} ot{int(_n(k[2]) or 0)} {"/".join(a for _, a in v)}' for k, v in twice[:1]])
             + ex('pass', [f"{pp[0].get('f')}->{pp[0].get('to')} g{int(_g(pp[0]))} {'+'.join(str(e.get('act')) for e in pp)}" for pp in pass2[:1]])
             + ex('war', first(bad))
+            + (f'; treaty broken for war {len(broke)} (info) [{"; ".join(broke[:4])}]' if broke else '')
+            + ex('unrouted', [f"{d.get('f')}->{d.get('to')} g{int(_g(d))}" for d in list(unrouted.values())[:2]])
             + ex('kept', [f"{e.get('f')} {e.get('act')} on {e['tgt'].get('o')} g{int(_g(e))} until {int(stops.get(e.get('oid'), -1))}" for e in kept[:1]])
             + ex('issued', first(issued))]
 
@@ -928,7 +950,7 @@ def _live_opvan(ev):
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
               'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
               'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
-              'opvan', 'dlead', 'order', 'stop', 'strike')
+              'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk')
 
 
 def livecheck(events):

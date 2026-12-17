@@ -511,7 +511,8 @@ def tool_hash():
 
 def testbed_patch_ids(sc):
     """The testbed's boot patches: the fixed set, plus `no-render3d` when the scenario has `noRender3d` (never in a plain install)."""
-    return TESTBED_BOOT_PATCHES + (['no-render3d'] if sc.get('noRender3d') else [])
+    return (TESTBED_BOOT_PATCHES + (['no-render3d'] if sc.get('noRender3d') else [])
+            + [f'allow-victory-{n}' for n in sc.get('allowVictories', [])])
 
 
 def build_boots(todo, patch_ids, wormtest=None, campaign_target=None, optest=None):
@@ -642,10 +643,14 @@ def scenario_speed(sc):
 
 
 def check_fast_keys(sc):
-    """Validate the fast-testing keys (`speed`, `noRender3d`) before any build."""
+    """Validate the fast-testing keys (`speed`, `noRender3d`, `allowVictories`) before any build."""
     scenario_speed(sc)
     if not isinstance(sc.get('noRender3d', False), bool):
         raise SystemExit(f'ERROR: scenario noRender3d must be true or false, got {sc["noRender3d"]!r}')
+    import boot  # needs crashlink (.venv)
+    allow = sc.get('allowVictories', [])
+    if not isinstance(allow, list) or len(set(allow)) != len(allow) or any(n not in boot.ALLOWABLE_VICTORIES for n in allow):
+        raise SystemExit(f'ERROR: scenario allowVictories must be a list of distinct names from {list(boot.ALLOWABLE_VICTORIES)}, got {allow!r}')
 
 
 def x4_scale(sc):

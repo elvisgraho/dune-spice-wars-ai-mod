@@ -1,0 +1,149 @@
+{
+  "_doc": "Governor-route test on the `fast` setup (speed 8, noRender3d, seed 5705907, grantDevelopments as fast; same base as choamlead: no Hegemony grant in the L macro). `allowVictories: [\"Political\"]` leaves the Political victory unblocked (boot patch allow-victory-Political; Hegemony and Economy stay blocked), so the DuneGovernor charter exists and `cnest` stops reading `lim off`. With one route enabled rules/bkill.py reads only the Governor route (heg / choam routes off). Harkonnen is set up as the candidate: `factionResources` Standing 450 (the charter's condition; unverified that the start stock is not clamped by a Standing cap), `resourceCaps` Influence 1200 (the start Influence is clamped to 200 otherwise; council votes and charter investment spend it), and the L macro (pressed after lateMinutes 1) runs `charter CouncilSpeaker Harkonnen` so it owns another charter (Me_HasCharterCount >= 1, REVERSING 'Landsraad council'). Expected: Harkonnen `cnest` el 1, `cnfin` set, `vplan` rl / sr gov, `cnobj` pursue, `cnact` invest / vote; the others `vplan` deny, `cnobj` deny, gap -. A Governor tenure is 30 days = 900 game s after the election (first council g 600, 20 days apart), so a Political win can end the match about 15-25 game min after the charter is elected (a few real minutes at x8): use `mod match 20` and read the rows before it. Use `mod testbed on --scenario govlead`.",
+  "startResources": {
+    "Solari": 25000,
+    "Plascrete": 6000,
+    "Manpower": 1500,
+    "Authority": 1500,
+    "Influence": 1200,
+    "Intel": 1500,
+    "Agent": 12,
+    "GuildFavor": 300
+  },
+  "armies": {
+    "Atreides": [
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier"
+    ],
+    "Harkonnen": [
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Demo",
+      "H_Demo",
+      "H_Demo",
+      "H_Elite",
+      "H_Elite"
+    ],
+    "Smugglers": [
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Demo",
+      "S_Demo",
+      "S_Elite",
+      "S_Elite"
+    ],
+    "Fremen": [
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Special",
+      "F_Special",
+      "F_Demo",
+      "F_Elite",
+      "F_Elite"
+    ],
+    "Corrino": [
+      "C_Trooper",
+      "C_Trooper",
+      "C_Trooper",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Special",
+      "C_Elite"
+    ],
+    "Ecaz": [
+      "E_Trooper",
+      "E_Trooper",
+      "E_Trooper",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Special",
+      "E_Elite"
+    ],
+    "Vernius": [
+      "V_Soldier",
+      "V_Soldier",
+      "V_Soldier",
+      "V_Trooper",
+      "V_Trooper",
+      "V_Special",
+      "V_Elite",
+      "V_Elite"
+    ]
+  },
+  "humanSlot": 1,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "relationship Atreides Harkonnen War",
+      "relationship Atreides Smugglers War",
+      "relationship Atreides Fremen War",
+      "charter CouncilSpeaker Harkonnen",
+      "speed 4"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "lateMinutes": 1,
+  "grantDevelopments": {
+    "Harkonnen": [
+      "SupportStructures"
+    ],
+    "Smugglers": [
+      "SupportStructures"
+    ],
+    "Fremen": [
+      "SupportStructures"
+    ]
+  },
+  "speed": 8,
+  "noRender3d": true,
+  "factionResources": {
+    "Harkonnen": {
+      "Standing": 450
+    }
+  },
+  "allowVictories": [
+    "Political"
+  ],
+  "resourceCaps": {
+    "Influence": 1200
+  }
+}

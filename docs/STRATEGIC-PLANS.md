@@ -308,7 +308,11 @@ show the real change.
 ### 3. Coordinate peace, conflict and coalition decisions
 
 Every war goes through the pair decision, vanilla's order-completion war included. Offers stay exclusive by the
-engine's pending-request rule, not by a gate (REVERSING "Voluntary status writers").
+engine's pending-request rule, not by a gate (REVERSING "Voluntary status writers"). Coded in batch 7, unjudged: a
+bought peace holds while the structure it saved is ours, a pact holds while the leader it was made against is still our target, a
+war on a non-target waits under a level >= 1 victory response, and vanilla's structure defense no longer counts a
+truce partner's armies as enemies (that attack broke a truce with no declaration). Open: the leader's ally or
+tribute as an exception to the plan hold.
 
 **Exit check.** Exercise both sides initiating a truce, a partner's unaffordable bundle, a third-party
 treaty, an old offer after a leader change and an enemy becoming a partner. Record the chosen action and
@@ -337,9 +341,11 @@ whole-stock offer is capped (AI-POLICY): a typical offer now gives half the give
    deal giving that leader its route's resource, except against its own Spice tax shortage (`dlead`). Open: accelerate
    responses, Plascrete, a deficit exception beyond Spice.
 3. Extend offer generation only for a gap that remains after the cap and the guard.
-4. Continuing agreements last: vanilla values one at its trade value (300) and ignores the 10 % Authority upkeep per
-   active treaty; no agreement kind appears in the logs. Compare research time saved, Solari or Influence gained
-   against the Annex delayed. Keep sietch relationships separate from faction diplomacy.
+4. Continuing agreements: no change (REVERSING "treaty value"). None settles: 12 proposals in 3 logs, all by
+   Harkonnen, all refused by the engine (Invalid: the sender hasn't unlocked the agreement, which vanilla's proposer
+   never checks; or the 5-item limit). Net of the 10 % Authority upkeep, Trade is worth about +50 weight a day against
+   vanilla's flat 300. Revisit only when a `dtrt` row shows an agreement kind; then raise `treaty.stats.tradeValue` in
+   data rather than adding a valuation.
 
 **Exit check.** A timely exchange closes a real deficit. Repeat with a late settlement, a suddenly affordable
 alternative, a deal funding the leading rival and an agreement delaying an Annex. Measure prevented shortfalls,

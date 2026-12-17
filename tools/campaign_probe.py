@@ -96,7 +96,7 @@ class Probe:
                         'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_research_steer', 'build_annex_focus', 'build_choam_tick',
                         'build_council_tick', 'build_council_close', 'build_council_vote',
                         'build_pair_decide', 'build_pair_stance', 'build_pair_wake', 'build_peace_gate', 'build_order_war',
-                        'build_pannex_gate', 'build_discovery'})
+                        'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets'})
 
     def __init__(self, wormtest=None, wanted=WANTED, optest=None):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /
@@ -304,6 +304,9 @@ class Probe:
             elif name == 'EnumField':
                 r[d['dst']] = r[d['value']][1 + d['field']]
             elif name == 'MakeEnum':  # (index, *params), the shape EnumIndex / EnumField read
+                want = len(self.code.types[self.fb.regs[d['dst']]].definition.constructs[d['construct']].params)
+                if len(d['args']) != want:  # the JIT crashes D4X.exe at load on this (bcheck `enum`)
+                    raise ValueError(f'MakeEnum construct {d["construct"]}: {len(d["args"])} args, {want} parameters')
                 r[d['dst']] = (d['construct'], *(r[x.value] for x in d['args']))
             elif name == 'String':
                 r[d['dst']] = self.code.strings.value[d['ptr']]

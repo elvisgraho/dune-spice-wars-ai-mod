@@ -21,9 +21,12 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
   logfeedback no longer counts the same oid as a reissue. Live: no Discovery `waiting_cancel`; the Smugglers
   CrashedHarvester ph-3 cancels (supply < 50% is the only vanilla Cancel that fits, unconfirmed) gone, else compare
   each cancel with its launch `sr%`.
-- Killplan match on 9d71cb6 never started: D4X.exe crashed 3 s after launch twice (0xc0000005 at +0x13d05, no
-  game.log). The build ran while agents edited victory.py / council.py, so it is not 9d71cb6: rebuild after the
-  batch 6 check before blaming the boot.
+- Load crash since 9d71cb6: D4X.exe dies 3 s after launch (0xc0000005 at +0x13d05, before game.log opens) with
+  the killplan build of 9d71cb6 and with a clean dab340c build; vanilla starts. bcheck is clean on both, so bcheck
+  misses whatever crashes the load. Cause (bisect in a removed worktree): `dipobs.build_dip_send`'s refusal
+  `MakeEnum CannotProposeToFaction` with no args; that EReason construct takes 1, and the JIT compiles every
+  function at load. Fixed (batch 7, unchecked): `_make_reason` passes the String parameter and asserts count and
+  types; new bcheck rule `enum` (error, never baselined) and a campaign_probe raise. Check: bcheck, launch.
 - Match `20261216-222507` (build 6137e0c): Atreides reached 49.4% CHOAM eta 0 d through vanilla buying. Worm: the
   eaten Atreides trooper (Pillage siege, Engage) fled to rock 3 times in 9 s and was back on sand each time with no
   mod row naming the mover; the Engage / Regroup march is skipped inside the flee hold. Coded (batch 5): `wfree`
@@ -48,7 +51,20 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
 - [ ] Step 3 exit check (batch 6): `mod log` line `plan consistency:` counts double responses, contradictory
   declarations and stale offensive orders. 225407 / 222507: 0 double, 0 stale; 3 / 1 wars on a peace partner
   (`dtend` and `dwar` st0 Peace in the same second; judge each by its `pdec` why). Open: `bcamp` rows have no
-  target faction; forgone gain is only `pdec` `lost`/`hold`.
+  target faction; forgone gain is only `pdec` `lost`/`hold`. Kept peace coded (batch 7, unchecked): a peace we
+  bought by force holds while the saved structure is ours (`pbk`; dmz/pguard/order war: `pdec wait why bought`), a
+  pact we offered keeps stance 2 while `vtgt` names its leader (`ppt`); the line now counts offer-then-war, a war
+  with no `pdec` and `unrouted war` (`dbrk` st0 War without `dwar`); broken treaties are an info line. Open: a dmz
+  war on a non-leader while our plan targets the leader (225407 Smugglers->Fremen).
+  Peace-partner targets coded (batch 7, unchecked): vanilla `isEnemy` is `!isAlly`, so truce partners counted as
+  enemies in a Defense's group (`checkStructures` f41107: silent treason, 225407 Harkonnen->Fremen g5181), in
+  addOrder's Defense worm test (f41114) and in `checkActionOrder`'s Action-phase ArmyFight (any producer).
+  `army.build_defense_truce` / `build_peace_targets` drop a partner's units (`dtru` src defense|defworm|action).
+  Live: `dtru` rows, `unrouted war` 0, a stalled Action order ends. Open: a pair-status row, so treason on a pair
+  without a treaty (no `dbrk`) can be counted from a log.
+  Plan hold coded (batch 7, unchecked): with a victory response of level >= 1, dmz / pguard / order wars on a faction
+  other than the plan's leader wait (`pdec act wait why plan`, `pairs._plan_hold`); the base-kill war is unaffected.
+  Open: the leader's ally or tribute as an exception (no reading yet). Live: no non-leader war under a level >= 1 plan.
 - [ ] Step 8 kill time coded, unchecked (batch 4): `VP_KILL_D` 35 is gone; `kr` = (life ratio + 0.75 per further
   main base) x 527 days (23 hp/s while hit x 11% duty, matches 141526/152618/175800, no base died) + 11 days
   assembly; a running campaign's own pace (after 10 days, maps `vkt0`/`vkl0`) can only shorten it; research reads
@@ -159,7 +175,11 @@ Where death or survival cannot be established, report unknowns.
   or Governor leader (none in three matches): scenarios `choamlead` (Smugglers 42% shares, 3000 Solari: others
   `disrupt lim money`) and `choamlead-cd` (25000 Solari: `deny gap cd|pool`, no war); both drop the L macro's
   Hegemony grant. A Governor leader can't occur while the testbed blocks the Political victory (`cnest lim off`):
-  agent adding a scenario key that allows named victories, plus `govlead`.
+  scenario key `allowVictories` (boot patch `allow-victory-*` on the console closure's blocked list) and `govlead`
+  (Political allowed, Influence cap 1200, Harkonnen Standing 450 + `charter CouncilSpeaker Harkonnen`), never run:
+  confirm the charter command and the starts (`snap` g 0), expect Harkonnen `cnest el 1`, `cnobj pursue`, `cnact`;
+  a Political win can come 15-25 game min after the election (match.ps1 has no end screen: exit 4 or runs on).
+  CHOAMDilution needs `allowVictories: ["Economy"]` without a CHOAM win inside the match: open.
 - [ ] Trade funding coded, unchecked (batch 5): dipobs `_leader_gate` refuses sending / accepting a deal that gives
   the leader our response targets its route's resource (heg Spice + Influence, gov Influence, choam Solari), except
   against our own Spice tax shortage. Evidence: the leader was party to 23/37 and 12/30 accepted deals, almost all with

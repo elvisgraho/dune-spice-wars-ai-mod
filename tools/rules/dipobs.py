@@ -5,7 +5,8 @@ the funding decision (below).
 
 Funding the leader (docs/AI-POLICY.md "Trade funding", `_leader_gate`): a faction whose victory response (`vobj`)
 is intervene, disrupt or deny on a leader (`vtgt`) does not send (`sendTrade` wrapper: the original is not called, the
-result is `CannotProposeToFaction`, vanilla's doTrade ignores it) and does not accept (`confirmTrade` wrapper: the
+result is `CannotProposeToFaction("leader")`, vanilla's doTrade ignores it; the construct has one String
+parameter, and a MakeEnum with another argument count crashes the JIT at load) and does not accept (`confirmTrade` wrapper: the
 vanilla refusal `refuseTrade` replaces the confirm) a resource deal with that leader that gives it what its nearest
 finish needs (`bkrt`: Spice and Influence for a Hegemony route, Influence for the Governor route, Solari for CHOAM),
 unless what we get is Spice while a tax is due within `LEAD_TAX_D` days and our stock is under its cost. A deal with
@@ -180,11 +181,19 @@ def _const_i32(fb, cx, v):
     return r
 
 
-def _reason(cx, fn, name):
-    """Index of EReason construct `name` (the enum `fn` returns)."""
+def _make_reason(fb, cx, fn, name, dst, *args):
+    """Build EReason construct `name` (the enum `fn` returns) into `dst`. The argument count and register types must match
+    the construct's parameters: HashLink's JIT compiles the whole module at load, and a MakeEnum with the wrong count
+    crashes D4X.exe there (bcheck rule `MakeEnum`)."""
     f = cx.fn(fn)
     et = cx.code.types[f.type.value].definition.ret.value
-    return [c.name.resolve(cx.code) for c in cx.code.types[et].definition.constructs].index(name)
+    cons = cx.code.types[et].definition.constructs
+    k = [c.name.resolve(cx.code) for c in cons].index(name)
+    want = [p.value for p in cons[k].params]
+    got = [fb.regs[a] for a in args]
+    if got != want:
+        raise ValueError(f'dipobs: EReason {name} takes types {want}, got {got}')
+    fb.op('MakeEnum', dst=dst, construct=k, args=list(args))
 
 
 def _is(fb, b, cx, s, name):
@@ -312,7 +321,7 @@ def build_dip_send(cx, helpers, new_ids):
     _leader_gate(fb, b, cx, sf, rf, 1, 'sendRes', 'receiveRes', lead[0], lead[2], lead[3], lead[4], lead[1])
     fb.end_try(g3)
     fb.op('JFalse', cond=lead[0], offset='ds_orig')
-    fb.op('MakeEnum', dst=res, construct=_reason(cx, SEND, LEAD_REFUSE), args=[])
+    _make_reason(fb, cx, SEND, LEAD_REFUSE, res, fb.string('leader'))  # CannotProposeToFaction(String)
     fb.op('JAlways', offset='ds_log')
     fb.label('ds_orig')
     _call_orig(fb, res, tid, len(args))

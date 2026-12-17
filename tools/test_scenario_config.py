@@ -118,5 +118,29 @@ class SwitchesTests(unittest.TestCase):
         self.assertNotEqual(run({'KILL_DAYS_DIV': 0}).returncode, 0)   # a number >= 1 only
 
 
+class AllowVictoriesTests(unittest.TestCase):
+    """`allowVictories` leaves the named victories unblocked in the scenario's build (boot patch `allow-victory-<name>`)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import mod
+        cls.mod = mod
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.mod = None
+
+    def test_names_become_patch_ids(self):
+        sc = {'allowVictories': ['Political']}
+        self.mod.check_fast_keys(dict(sc, speed=4))
+        self.assertEqual(self.mod.testbed_patch_ids(sc), self.mod.TESTBED_BOOT_PATCHES + ['allow-victory-Political'])
+        self.assertEqual(self.mod.testbed_patch_ids({}), self.mod.TESTBED_BOOT_PATCHES)
+
+    def test_unknown_or_malformed_names_are_refused(self):
+        for bad in (['Hegemony'], ['Politicl'], 'Political', ['Political', 'Political']):
+            with self.assertRaises(SystemExit):
+                self.mod.check_fast_keys({'allowVictories': bad})
+
+
 if __name__ == '__main__':
     unittest.main()

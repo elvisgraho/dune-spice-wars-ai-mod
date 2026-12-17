@@ -73,6 +73,8 @@ gear tables counts as a behavior change.
 - Check engine and data contracts, including valid emitted instructions, wrapper call counts on each
   path, cleanup of claims and dead entities, and readable log rows. Keep a plain execution smoke for a
   new section with no other coverage. Exercise error and cleanup paths when those contracts change.
+  An emitted `MakeEnum` must give exactly the construct's parameter count (bcheck rule `enum`, an error, never
+  baselined): a wrong count crashes D4X.exe at load, which no AI-behavior test would show.
 - Check tooling against malformed input, repeated events, missing data and session boundaries.
   Keep fixtures independent of preferred targets, transient phase choices, tuned thresholds and exact prose.
 - Investigate a failure first. Fix a regression if the contract still applies. If a check encoded an

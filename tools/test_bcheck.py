@@ -90,6 +90,30 @@ class BcheckTests(unittest.TestCase):
             code = SimpleNamespace(functions=[f])
             self.assertEqual(len(bcheck.dead_traps(code, 0, 1, {})), n)
 
+    def test_enum_rule_flags_a_make_enum_with_the_wrong_argument_count_or_kind(self):
+        """The JIT crashes D4X.exe at load on a MakeEnum whose argument count is not the construct's (2026-12-17)."""
+        named = lambda n: SimpleNamespace(resolve=lambda code: n)  # noqa: E731
+        con = lambda n, *ps: SimpleNamespace(name=named(n), params=[SimpleNamespace(value=p) for p in ps])  # noqa: E731
+        enum = SimpleNamespace(kind=SimpleNamespace(value=18), definition=SimpleNamespace(
+            name=named('EReason'), constructs=[con('Success'), con('Refused', 1), con('Pair', 1, 2)]))
+        T = [enum, SimpleNamespace(kind=SimpleNamespace(value=11)), SimpleNamespace(kind=SimpleNamespace(value=3))]
+        cls = lambda t: {11: 'ptr', 3: 'i3'}.get(T[t].kind.value, 'enum')  # noqa: E731
+        R = [0, 1, 2]  # r0 enum, r1 String, r2 i32
+
+        def issue(construct, args, name='MakeEnum', **kw):
+            fb = self._fb()
+            fb.op(name, dst=0, construct=construct, **({'args': args} if name == 'MakeEnum' else {}), **kw)
+            return bcheck._enum_issue(None, SimpleNamespace(ops=fb.ops), 0, R, T, cls)
+
+        self.assertIsNone(issue(0, []))
+        self.assertIsNone(issue(1, [1]))
+        self.assertIsNone(issue(2, [1, 2]))
+        self.assertIn('gets 0 args, the construct has 1', issue(1, []))   # the dipobs crash
+        self.assertIn('Success gets 1 args, the construct has 0', issue(0, [1]))
+        self.assertIn('arg kind mismatch', issue(1, [2]))
+        self.assertIn('out of range', issue(3, []))
+        self.assertIn('field 1 but it has 1 parameters', issue(1, None, 'EnumField', value=0, field=1))
+
 
 if __name__ == '__main__':
     unittest.main()
