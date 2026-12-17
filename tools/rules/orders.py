@@ -239,7 +239,110 @@ def build_term_cancel(cx, helpers, new_ids):
         new_ids.add(w)
         op.df['fun'].value = w
         made[(fid, w_i)] = w
-    return {'term-cancel': len(sites)}
+    return {'term-cancel': len(sites), **_build_steal_cancel(cx, helpers, new_ids)}
+
+
+def _build_steal_cancel(cx, helpers, new_ids):
+    """Diagnostic (no decision): the other `stop src <none>` cancel of a Military siege order. addOrder's completion
+    closure (f41113 in hlboot: the only one calling DiplomacyManager.declareWar and AIOrder.removeUnits next to it)
+    on Success of a NEW order (a Defense taking armies, planning done ~0.3 s after its `order` row) cancels every other
+    order before Action that still holds one of that order's units (`var6.stop(Cancel)`, no caller name, no `tcan`:
+    tcan wraps checkOrderTerminations' closure only). Hal-Al'fir g1961.8 (105315, Harkonnen Annex of 4 left after a
+    `tkeep`) and g1817.6 (9 armies, `tkeep` 0.29 s before) were this: a prio-10 Defense order created 0.25-0.29 s
+    earlier took the first shared army (take-keep kept the order), the next one stayed in both orders, planning
+    finished and the cancel followed. Logs `ocan` before that cancel: f, oid, sa, ph, n (units), tgt, by = the newest
+    other order sharing a unit with it (the completing one, -1 none found), bt (its AIOrderType index), bp (priority),
+    bn (its units), sh (units shared with it). Locator: the cancel calls of that closure whose order is not its
+    completed order (arg 1)."""
+    rid = cx.fn('logic.ai.AIOrder.removeUnits').findex.value
+    dwid = cx.fn('logic.state.DiplomacyManager.declareWar').findex.value
+    order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
+    funs = {g.findex.value: g for g in cx.code.functions}
+
+    def is_cancel(op):
+        g = funs.get(op.df['fun'].value) if op.op == 'Call2' else None
+        if g is None:
+            return False
+        d = cx.code.types[g.type.value].definition
+        return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t \
+            and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
+
+    hits = []
+    for f in cx.code.functions:
+        calls = {op.df['fun'].value for op in f.ops if op.op.startswith('Call') and op.df.get('fun') is not None}
+        if rid in calls and dwid in calls:
+            hits.append(f)
+    if len(hits) != 1:
+        raise ValueError(f'steal-cancel: expected 1 function calling removeUnits and declareWar, found {len(hits)}')
+    sites = [op for op in hits[0].ops if is_cancel(op) and op.df['arg0'].value != 1]
+    if len(sites) != 1:
+        raise ValueError(f'steal-cancel: expected 1 cancel of another order in the completion closure, found {len(sites)}')
+    fid = sites[0].df['fun'].value
+    fn = funs[fid]
+    fb = FB(cx, [a.value for a in cx.code.types[fn.type.value].definition.args], void_t, fun_type=fn.type.value)
+    b = B(fb)
+    void = fb.reg(void_t)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='orig')
+    fb.op('JNull', reg=1, offset='orig')
+    ix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ix, value=1)
+    fb.op('JNotEq', a=ix, b=b.const('i32', CANCEL), offset='orig')
+    fb.op('EnumIndex', dst=ix, value=b.field(0, 'type'))
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY_T), offset='orig')
+    sa = b.cast(fb.get(0, 'siegeAction'), 'String')
+    fb.op('JNull', reg=sa, offset='orig')
+    fac = b.call('logic.ai.AIOrder.get_faction', 0)
+    fb.op('JNull', reg=fac, offset='orig')
+    te = b.call('logic.ai.AIOrder.getTarget', 0)
+    fb.op('JNull', reg=te, offset='orig')
+    u0 = b.field(0, 'units')
+    fb.op('JNull', reg=u0, offset='orig')
+    ords = b.field(b.field(b.field(fac, 'aiController'), 'aiOrders'), 'orders')
+    byid, bt, bp, bn, sh = (fb.reg(cx.t('i32')) for _ in range(5))
+    for r_ in (byid, bt, bp, bn, sh):
+        fb.op('Mov', dst=r_, src=b.const('i32', -1))
+    fb.op('Mov', dst=sh, src=b.const('i32', 0))
+    fb.op('JNull', reg=ords, offset='sc_log')
+    k, j, c = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
+    b.loop_head('sc_lo')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='sc_log')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', 'sc_lo')
+    fb.op('JEq', a=o, b=0, offset='sc_lo')
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset='sc_lo')
+    fb.op('Mov', dst=c, src=b.const('i32', 0))
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    b.loop_head('sc_lj')
+    fb.op('JSGte', a=j, b=b.field(u0, 'length'), offset='sc_cnt')
+    uj = b.call('hl.types.ArrayObj.getDyn', u0, j)
+    fb.op('Incr', dst=j)
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, uj), offset='sc_lj')
+    fb.op('Incr', dst=c)
+    fb.op('JAlways', offset='sc_lj')
+    fb.label('sc_cnt')
+    fb.op('JSLte', a=c, b=b.const('i32', 0), offset='sc_lo')  # shares none: the next older order
+    fb.op('Mov', dst=sh, src=c)
+    fb.op('Mov', dst=byid, src=b.cast(fb.get(o, '__uid'), 'i32'))
+    fb.op('EnumIndex', dst=bt, value=b.field(o, 'type'))
+    fb.op('Mov', dst=bp, src=b.field(o, 'priority'))
+    fb.op('Mov', dst=bn, src=b.field(ou, 'length'))
+    fb.label('sc_log')
+    _log_ev(fb, b, cx, helpers, 'ocan', [('f', fb.get(fac, 'kind')), ('oid', fb.get(0, '__uid')), ('sa', sa),
+                                         ('ph', fb.dyn(b.field(0, 'phase'))), ('n', fb.dyn(b.field(u0, 'length'))),
+                                         ('tgt', te), ('by', fb.dyn(byid)), ('bt', fb.dyn(bt)), ('bp', fb.dyn(bp)),
+                                         ('bn', fb.dyn(bn)), ('sh', fb.dyn(sh))])
+    fb.label('orig')
+    fb.end_try(guard)
+    fb.op('Call2', dst=void, fun=fid, arg0=0, arg1=1)
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    new_ids.add(w)
+    for op in sites:
+        op.df['fun'].value = w
+    return {'steal-cancel': len(sites)}
 
 
 def build_order_keep(cx, helpers, new_ids):
