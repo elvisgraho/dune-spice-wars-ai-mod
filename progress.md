@@ -23,6 +23,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `kabort` / growth) and the muster's `BC_GO_NEAR` bar scale with sqrt(life ratio) like the other bars (1ecb7bb), so a
   4% base asks ~0.2 x the old floor. Check: no `in80` before `kstrike`, `onring` `since` within ~10 s across members,
   `kstrike` not `kabort` below 10% life. Open: the defenders' armies still fight the ring (Da ~1M vs ring 350k).
+  Cease Fire on the own base (ff3cc3d, unrun): in 221611 Cease Fire (500 Intel + 500 Solari, Landsraad 2) opened at 42
+  Intel (100-Intel ops had eaten the start 1000; income ~0.15-0.3 / s), was bought only at g3600, and 2b then judged by
+  the army forecast alone ("we win", aw 1.05M vs 0.86M) while the base lost ~100 hp/s. Now Atreides keeps CF_INTEL
+  (data price) unless a Cease Fire is started or held (other Intel ops that would dip under it are dropped; Cease Fire,
+  Assassination, Cell Search, base-kill kit, a plan member's Supply Drop kept); 2b samples the base's loss rate (OPS_CFB_WIN
+  10 s) and casts when it empties the base within OPS_CFB_FALL 180 s (a guess) or the forecast is < OPS_CF_HOPE; a village
+  cast no longer spends it while the base is losing life; row `opcfb` (l, H, fc, lpm, ttf). Check: `opbuy` intel >= 500
+  once Cease Fire is a candidate, `ophold` MCeaseFire, `opcfb` ttf falling then `opcast why base`, base life flat 90 s;
+  how many fewer other ops Atreides casts (the reserve's cost). Open: Harkonnen Toxic Vapors' Intel (no reserve: bought last).
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
