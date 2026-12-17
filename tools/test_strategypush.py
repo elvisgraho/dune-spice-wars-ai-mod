@@ -198,6 +198,17 @@ class Pilot(unittest.TestCase):
         st = {c['check']: c['status'] for c in pilotcheck.check(rows, launch)}
         self.assertEqual(st['start resources'], 'ok')
 
+    def test_a_macro_charter_grant_must_show_as_eligibility_before_the_first_council_closes(self):
+        launch = json.loads(json.dumps(self.LAUNCH))
+        launch['scenario'] = {'macros': {'P': ['ai true', 'charter CouncilSpeaker Atreides', 'speed 4']}}
+        name = 'scenario charter grant CouncilSpeaker Atreides'
+        none = self.status(pilotcheck.check(self.rows(), launch))
+        self.assertEqual(none[name], 'unknown')
+        no = self.status(pilotcheck.check(self.rows() + prep({'e': 'cnest', 'f': 'Atreides', 'g': 300.0, 'el': 0, 'hold': 0}), launch))
+        self.assertEqual(no[name], 'mismatch')
+        yes = self.status(pilotcheck.check(self.rows() + prep({'e': 'cnest', 'f': 'Atreides', 'g': 300.0, 'el': 1, 'hold': 0}), launch))
+        self.assertEqual(yes[name], 'ok')
+
     def test_mismatches_and_missing_records_are_named_never_assumed(self):
         st = self.status(pilotcheck.check(self.rows(sol=200.0), self.LAUNCH, {'a.dat': {'patched': 'other', 'patches': ['ai-log']}}))
         self.assertEqual((st['boots'], st['start resources']), ('mismatch', 'mismatch'))

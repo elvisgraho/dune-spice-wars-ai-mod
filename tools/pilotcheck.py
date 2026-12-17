@@ -22,6 +22,7 @@ BASE_CAPS = {'Authority': 500, 'Influence': 200, 'Manpower': 300, 'Plascrete': 5
 # are Insane (difficulty 3: data row Solari 1000, Plascrete 400); the human slot is not AI at finalize (it is switched by `ai true` later), so it
 # gets no bonus. The sum is then clamped by the storage cap.
 INSANE_BONUS = {'Solari': 1000, 'Plascrete': 400}
+CHARTER_BY_G = 700.0   # a macro-granted charter must show before the first council has closed (g 600 + margin)
 FIRST_S = 30.0   # a snap row this early is the start stock
 
 
@@ -70,7 +71,10 @@ def check(rows, launch, installed_boots=None, source_map_matches=None):
         insane = str(setup.get('difficulty') or '').startswith('Insane')
         slot = setup.get('slot_faction')
 
+        fres = (launch.get('scenario') or {}).get('factionResources') or {}   # per-faction start stock replaces the shared one
+
         def expected(f, k, v):
+            v = (fres.get(f) or {}).get(k, v)
             v = v + (INSANE_BONUS.get(k, 0) if insane and f != slot else 0)
             return min(v, caps.get(k, v))
         diffs = [f'{f} {k}: expected {expected(f, k, v):g} (launch {v:g}, cap {caps.get(k, "none")}), snap {first[f].get(SNAP_KEYS[k])}' for f in first
@@ -90,6 +94,25 @@ def check(rows, launch, installed_boots=None, source_map_matches=None):
         v, blk = w.get('v'), w.get('blk')
         ok = (v in blocked) if blk == 1 else (v in enabled)
         out.append(_c('victory handling', 'ok' if ok else 'mismatch', f'win row {w.get("f")} {v} blk {blk}; launch blocked {blocked}, enabled {enabled}'))
+    # scenario macro charter grants (`charter <Charter> <Faction>`): the faction must read eligible (`cnest` el 1) or holding (hold 1)
+    # in a row before CHARTER_BY_G (the first council g 600 closes before it); no Governor rows (victory off) = unknown, never assumed
+    grants = []
+    for cmds in ((launch.get('scenario') or {}).get('macros') or {}).values():
+        for c in cmds:
+            parts = str(c).split()
+            if len(parts) == 3 and parts[0] == 'charter' and (parts[1], parts[2]) not in grants:
+                grants.append((parts[1], parts[2]))
+    for charter, fac in grants:
+        early = [r for r in rows if r.get('e') == 'cnest' and r.get('f') == fac and isinstance(r.get('g'), (int, float)) and r['g'] <= CHARTER_BY_G]
+        held = [r for r in early if r.get('el') == 1 or r.get('hold') == 1]
+        if not early:
+            status, detail = 'unknown', f'no cnest row of {fac} up to g {CHARTER_BY_G:g}'
+        elif held:
+            status, detail = 'ok', f'{len(held)} of {len(early)} cnest rows of {fac} up to g {CHARTER_BY_G:g} read el 1 / hold 1'
+        else:
+            status, detail = 'mismatch', (f'{fac} reads el 0 in all {len(early)} cnest rows up to g {CHARTER_BY_G:g}: the macro `charter {charter} {fac}` '
+                                          'did not take (no charter owned, or Standing below 450); read cnest el / hold / lim and cnf sd')
+        out.append(_c(f'scenario charter grant {charter} {fac}', status, detail))
     out.append(_c('starting positions, army composition, human input', 'unknown', 'not in the rows (read the first-army `seat` rows)'))
     return out
 
