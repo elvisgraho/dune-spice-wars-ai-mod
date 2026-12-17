@@ -98,6 +98,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   state codes, <= 12 per member pass, `more`; codes in LOG-CONTRACT). Open (needs the rows): whether Resupply / heal-trip
   armies count in Pm: `mflux` `to` 7 / 8 back to 1-3 within ~120 s with `muster` `n` rising -> count them (life >=
   BC_DEP_LIFE, max-supply projection); away for minutes or back 400+ out -> not (ring-0 goes, 013103 / 202515). Ring armies' `skip refill`: read `hp%` / `su%` (35d0d4f).
+- Leader overtaken (173548): the `LEAD_KEEP` band kept Atreides as leader after Fremen passed it (28818 vs 28598 at
+  g4680, real finishes tied 17 / 17 -> 9 / 9) until g5120; members traded with Fremen (`dsend` g4440 / 4880 / 4960) and
+  struck Atreides; Fremen won g5250. Trades already follow the plan target (`ST_LEADER`). Built (c0aa06b, unrun): `bkill`
+  crowns the late hegemony top when it has more hegemony and a real finish no later than the sitting leader's, after
+  `LEAD_CONFIRM`. Check: `bkill act leader` within ~90 s of such an overtake, `vplan lead` with it, no `dsend` to the new
+  top after it, no leader rows alternating between two factions in a close race.
 - Mass (1254e8b, unrun): only Fremen reached the base (7-8 of 15-18 armies inside 80); Harkonnen was at peace until
   g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
