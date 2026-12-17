@@ -83,7 +83,9 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
 - Strategy review (75db530): per-faction push-to-victory lines and bad-action ledger (`tools/strategypush.py`),
   binding-obstacle `next:`, window list, `strategyagg` (`summarize_cache`, `--by`), `strategyexp` history store. A
   refused `dsend ForcePeace` (`r` != 1) is no longer counted as bought: Atreides' four g3440-3800 attempts in 134810 all
-  failed with MissingResources at `pdec inf` 114 vs quote 100 (agent on it). Open: the one-seed pilot (live).
+  failed with MissingResources at `pdec inf` 114 vs quote 100 (agent on it). `strategyagg` per-group feasible /
+  assessed / unknown windows and counterexamples; `pilotcheck <archive>` (and a review block) compares the launch with
+  effective boots, controls, start stock, victory rules. Open (live): one `bench.py --tier enabled` seed, then pilotcheck.
 - Assassination evidence rows (`opatg` `opatk` `opag` `opinv` `opcsf` `opsurv` `opcell fb/sol` `opvan cf/cn` `opbuy`):
   `testbed on --scenario assassim`; no repeat `opvan` after `cf` 1; no `trap`. At peace (0 `SendAssassin` lines in the
   last three logs): orders reach `phase` and arrival, no loop, no `dwar` after one, no `rpblk src order`. Built (420c85f): `det`
