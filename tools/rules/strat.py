@@ -938,8 +938,8 @@ def strat_levers(cx, new_ids):
     fb.op('JAlways', offset='lift')
     fb.label('press')
     # base-kill plan (rules/bkill.py, level >= 1): the leader's villages are listed when we're at war with it
-    bkt = _bk_target(fb, b, cx, owner, 'bk_no')
-    fb.op('JNotEq', a=bkt, b=1, offset='bk_no')
+    bkt = _bk_target(fb, b, cx, 1, 'bk_no')  # OUR target (its own victory decision), not the owner's: no read of another AI's plan
+    fb.op('JNotEq', a=bkt, b=owner, offset='bk_no')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), owner, 1), offset='lift')
     fb.label('bk_no')
     pf = b.as_a(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spf'), fb.dyn(owner)), 'ent.Faction', 'dmzg')
