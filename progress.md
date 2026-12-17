@@ -162,6 +162,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 1. Run the unseen batch (scenarios below): `killplan` after the agents above (`footx` / `opz` / `keepact` were not
    exercised in 151125), `pivot4` / `pivot4-b`, `choamcouncil`, `spiceshort` / `spicenone`, `assassim`, `diplocase`, `govhold`, a
    fast8 with a goal request. One match each, one at a time.
+   Scenario fixes (93721ee): pivot4's L-macro `charter CouncilSpeaker Harkonnen` never applied (Harkonnen `el` 0 g0-4840,
+   Standing 450 with no +20, no +2000 Solari; why the L press failed is unknown); the wars and grant are in P now
+   (driver-confirmed, re-pressed), `lateMinutes` 0, `mod match 9`; `pilotcheck` row `scenario charter grant` must read
+   ok, else probe the `charter` console path (govlead / govhold keep `charter` in L: check their rows too).
+   choamcouncil grant 15000 (19000 ended it at g1566); `mod match 9`; check leader `vheg` `h` < 28000 at g1800 and a
+   `cnact` row at g1800. choamcouncil-nomil `lateMinutes` 6 (its wars began g480).
 2. Base kill, `134810` (hp 99 -> 48 over g3030-3970, no regen). Causes: our council voted Harkonnen the Diplomatic
    Congresses winner at g3001, so its forced truce took it out of the war until g3320; Fremen struck alone 3 times
    (the bar read the strongest single M while 179k of allies were arriving); waves rot out after ~40 s and take 150-190 s
