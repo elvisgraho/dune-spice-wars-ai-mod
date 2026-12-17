@@ -11,8 +11,6 @@ from rules.annex.valuation import _annex_value
 from rules.victory import VH_STAT, VH_UIDS
 
 
-SUP_BLOCK = 120    # s: after a launch ended InsufficientSupply the faction gets no siege target this long (60: Fremen
-                   # failed again right after, 11 in one match, match 2026-10-24 05:30)
 BK_LIB, BK_ANX, BK_PIL = 1.5, 1.3, 0.4  # base-kill plan: the leader's villages by siege kind (liberate > annex > pillage)
 # base-kill foothold (user: annex a village near the base first, a foothold to heal at, if there is Authority): a
 # level-2 member with Authority >= FOOT_AUTH and no structure within FOOT_R of the leader's base scores the Annex
@@ -37,9 +35,9 @@ TK_BLOCK = 90      # s: ... and after one of its sieges was cancelled before Act
 def build_supply_block(cx, helpers, new_ids):
     """`supblk`: AIMilitary.onActionEnd (every call site outside our wrappers) -> wrapper: an action ended
     InsufficientSupply (vanilla's path supply check at launch: the lowest army supply below the trip's cost) marks map
-    `supf` faction -> now; the scoring wrapper then gives that faction no siege target for SUP_BLOCK, so its armies
-    resupply first. Fremen at ~0 water launched a new Pillage every 30 s, 7 in a row dead at launch, each pulling
-    5-9 armies off their orders (match 2026-10-24 03:40). Logs `supblk` (f, k)."""
+    `supf` faction -> now. The scoring wrapper's supply memory reads it (a target whose last order died in Waiting
+    after that stamp died of supply, not of another cancel); there is no faction-wide block any more (was SUP_BLOCK
+    120 s, dropped: it hid every target, near ones too, and kept no memory of the one that failed). Logs `supblk` (f, k)."""
     oe = cx.fn('logic.ai.AIMilitary.onActionEnd')
     ft = cx.code.types[oe.type.value].definition
     names = [c.name.resolve(cx.code) for c in cx.code.types[ft.args[2].value].definition.constructs]
@@ -52,9 +50,23 @@ def build_supply_block(cx, helpers, new_ids):
     fb.op('JNull', reg=2, offset='end')
     ix = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ix, value=2)
-    fb.op('JNotEq', a=ix, b=b.const('i32', isup), offset='end')
     fac = b.field(b.field(0, 'controller'), 'owner')
     fb.op('JNull', reg=fac, offset='end')
+    # the faction's last gauge end reason by name (map `aend`): rules/siege.py logs it as `nolaunch` when the launch it ended made no
+    # order (NotEnoughArmies / ArmyNotStrongEnough / NoAvailableArmy: Fremen's Arn-Al'nit, 49 `stuck` rows without a cause)
+    rsn = fb.reg(cx.t('String'))
+    fb.op('Null', dst=rsn)
+    for i_, nm_ in enumerate(names):
+        nx_ = _uid('er')
+        fb.op('JNotEq', a=ix, b=b.const('i32', i_), offset=nx_)
+        fb.op('Mov', dst=rsn, src=fb.string(nm_))
+        fb.op('JAlways', offset='er_d')
+        fb.label(nx_)
+    fb.label('er_d')
+    fb.op('JNull', reg=rsn, offset='er_n')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'aend'), fb.dyn(fac), fb.dyn(rsn))
+    fb.label('er_n')
+    fb.op('JNotEq', a=ix, b=b.const('i32', isup), offset='end')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'supf'), fb.dyn(fac), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     _log_ev(fb, b, cx, helpers, 'supblk', [('f', fb.get(fac, 'kind')), ('k', 1)])
     fb.label('end')
@@ -78,9 +90,16 @@ def build_supply_block(cx, helpers, new_ids):
 def build_scoring(cx, new_ids, helpers):
     """Target scores: the single tryAction -> $HScoring.structures(structures, faction, k, ...) call (target
     scores for Annex / Liberate / Pillage / ...) -> wrapper:
-    - supply / busy block: no target at all for SUP_BLOCK after a launch of the faction ended InsufficientSupply
-      (`supblk`), or for TK_BLOCK after one of its sieges was cancelled before Action because another order (a Defense)
-      took one of its armies (map `tkc`, rules/orders.py take-keep);
+    - busy block: no target at all for TK_BLOCK after one of its sieges was cancelled before Action because another
+      order (a Defense) took one of its armies (map `tkc`, rules/orders.py take-keep);
+    - supply memory: a target whose last order of ours died in Waiting of InsufficientSupply (map `aord` order ended
+      before Regroup with no units, a `supblk` stamp of the faction since its launch `alaunch`) is dropped until what
+      decides the check changed since that launch: the target's distance to our land fell (a nearer own village) or
+      the best max supply of our armies rose. No timer: the check is a function of those two (and the route / ride,
+      which move with the land), so waiting longer changes nothing (Fremen re-ordered the Annex of Rab-mur, 348 off
+      our land with armies of max supply 84, every 300 s, three times, each dead in 1 s; match choamcouncil 233212).
+      Snapshot taken at the first scoring pass after the failed launch (maps `sfv` launch time, `sfl` land distance,
+      `sfs` best max supply). Logs `space` why supply;
     - untargetable: a structure Entity.canBeAttacked(faction) refuses (Cease Fire and the like) is dropped (`untgt`);
     - lost lately: a target where one of our captures lost half its armies in Action within SX_MEM (rules/tasks.py
       siege memory, map `sxf`) is dropped (`sxblock`);
@@ -112,11 +131,10 @@ def build_scoring(cx, new_ids, helpers):
     dnc, cut, csx, cre, cst, ldrop = (fb.reg(cx.t('i32')) for _ in range(6))
     for r_ in (dnc, cut, csx, cre, cst, ldrop):
         fb.op('Mov', dst=r_, src=b.const('i32', 0))
-    # supply block (build_supply_block): a launch of this faction ended InsufficientSupply within SUP_BLOCK: no target
     # busy block (orders.py take-keep, map `tkc`): one of our sieges lost an army to another order before Action and
     # was cancelled within TK_BLOCK: no target either
     spq = fb.reg(cx.t('f64'))
-    for mname, lim in (('supf', SUP_BLOCK), ('tkc', TK_BLOCK)):
+    for mname, lim in (('tkc', TK_BLOCK),):
         nx = _uid('spm')
         spv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(1))
         fb.op('JNull', reg=spv, offset=nx)
@@ -309,7 +327,9 @@ def build_scoring(cx, new_ids, helpers):
     _log_ev(fb, b, cx, helpers, 'bfoot', [('f', fb.get(1, 'kind')), ('base', ftbe), ('n', fb.dyn(ftn)),
                                           ('auth', b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)))])
     fb.label('bft_d')
-    # village reach (user: when the base is out of reach, take the leader's territory to refuse it): a level-2 member at war
+    # village reach (user: when the base is out of reach, take the leader's territory to refuse it): a plan member (level >= 1:
+    # level 1 = disrupt, "kill rejected, take villages", the plan that needs it most; the foothold / denial / race reading below stay
+    # level 2, they guard the base campaign's Authority and a level-1 plan has none; choamcouncil 233212 level 1 for 783 s, no `bklv`) at war
     # with the leader whose land is farther than its armies' siege walk W from every leader village scores the neutral Annex
     # candidates LV_MIN..W from one of them x LV_W: W = SD_VAN_K x the mean max supply of our armies / (SUP_U x VSUP_PATH), what
     # vanilla's siege supply check admits off our land (killplan 20261217-161849: the leader's villages stood 267-579 from
@@ -333,7 +353,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNull', reg=lvl, offset='lv_d')
     lvi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=lvi, src=lvl)
-    fb.op('JSLt', a=lvi, b=b.const('i32', 2), offset='lv_d')
+    fb.op('JSLt', a=lvi, b=b.const('i32', 1), offset='lv_d')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, bkt), offset='lv_d')
     fb.op('Mov', dst=lvs, src=b.call('ent.Faction.getVillages', bkt))
     fb.op('JNull', reg=lvs, offset='lv_d')
@@ -561,6 +581,75 @@ def build_scoring(cx, new_ids, helpers):
     _log_ev(fb, b, cx, helpers, 'untgt', [('f', fb.get(1, 'kind')), ('s', use), ('k', 2)])
     fb.op('JAlways', offset='ut')
     fb.label('utd')
+    # supply memory (see the docstring): a target whose last order of ours died in Waiting of InsufficientSupply stays out
+    # until its distance to our land fell or the best max supply of our armies rose since that launch. `supf` (build_supply_block)
+    # says the faction had an InsufficientSupply end since the launch, `aord` / `alaunch` (the launch gate, rules/siege.py) the order
+    mmb = fb.reg(cx.t('f64'))  # the best max supply of our armies
+    fb.op('Mov', dst=mmb, src=b.const('f64', 0))
+    mma, mml = _my_armies(fb, b, 1, 'mm_ad')
+    mmj = fb.reg(cx.t('i32'))
+    mmy = _army_loop(fb, b, mma, mml, mmj, 'mm_a', 'mm_ad')
+    fb.op('JNotNull', reg=b.field(mmy, 'harvestComponent'), offset='mm_a')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', mmy), b=mmb, offset='mm_a')
+    fb.op('Mov', dst=mmb, src=b.call('ent.Army.get_maxSupply', mmy))
+    fb.op('JAlways', offset='mm_a')
+    fb.label('mm_ad')
+    mmsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'supf'), fb.dyn(1))
+    fb.op('JNull', reg=mmsv, offset='mmd')  # no InsufficientSupply end for this faction yet
+    mmsq, mmal, mmld, mmq = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('SafeCast', dst=mmsq, src=mmsv)
+    fb.op('Mov', dst=ui, src=b.const('i32', 0))
+    b.loop_head('mm')
+    fb.op('JSGte', a=ui, b=n, offset='mme')
+    fb.op('Mov', dst=use, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, ui), 'ent.Entity'))
+    fb.op('Incr', dst=ui)
+    fb.op('JNull', reg=use, offset='mm')
+    mmov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aord'), fb.dyn(use))
+    fb.op('JNull', reg=mmov, offset='mm')
+    mmo = b.cast(mmov, 'logic.ai.AIOrder')
+    fb.op('JNull', reg=mmo, offset='mm')
+    mmos = b.field(mmo, 'orders')
+    fb.op('JNull', reg=mmos, offset='mm')
+    mmoc = b.field(mmos, 'controller')
+    fb.op('JNull', reg=mmoc, offset='mm')
+    mmof = b.field(mmoc, 'owner')
+    fb.op('JNull', reg=mmof, offset='mm')
+    fb.op('JNotEq', a=mmof, b=1, offset='mm')  # another faction's order on this village
+    fb.op('JSGte', a=b.field(mmo, 'phase'), b=b.const('i32', REGROUP), offset='mm')  # it lasted
+    mmu = b.field(mmo, 'units')
+    fb.op('JNull', reg=mmu, offset='mm_w')
+    fb.op('JSGt', a=b.field(mmu, 'length'), b=b.const('i32', 0), offset='mm')  # still waiting, alive
+    fb.label('mm_w')
+    mmlv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'alaunch'), fb.dyn(use))
+    fb.op('JNull', reg=mmlv, offset='mm')
+    fb.op('SafeCast', dst=mmal, src=mmlv)
+    fb.op('JSLt', a=mmsq, b=mmal, offset='mm')  # no InsufficientSupply end since that launch: another cancel
+    fb.op('Call2', dst=mmld, fun=helpers['land'], arg0=1, arg1=use)
+    mmsn = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfv'), fb.dyn(use))
+    fb.op('JNull', reg=mmsn, offset='mm_new')
+    fb.op('SafeCast', dst=mmq, src=mmsn)
+    fb.op('JSGt', a=mmal, b=mmq, offset='mm_new')  # a launch after the snapshot: judge it afresh
+    mmlq = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfl'), fb.dyn(use))
+    fb.op('JNull', reg=mmlq, offset='mm_new')
+    fb.op('SafeCast', dst=mmq, src=mmlq)
+    fb.op('JSLt', a=mmld, b=mmq, offset='mm')  # a nearer own village: the trip is shorter, try again
+    mmss = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfs'), fb.dyn(use))
+    fb.op('JNull', reg=mmss, offset='mm_new')
+    fb.op('SafeCast', dst=mmq, src=mmss)
+    fb.op('JSGt', a=mmb, b=mmq, offset='mm')  # stronger armies (more max supply): try again
+    fb.op('JAlways', offset='mm_rm')
+    fb.label('mm_new')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfv'), fb.dyn(use), fb.dyn(mmal))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfl'), fb.dyn(use), fb.dyn(mmld))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfs'), fb.dyn(use), fb.dyn(mmb))
+    fb.label('mm_rm')
+    b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(use))
+    _throttle(fb, b, cx, 'spacesup', use, 30, 'mm')
+    _log_ev(fb, b, cx, helpers, 'space', [('f', fb.get(1, 'kind')), ('k', 2), ('why', 'supply'), ('tgt', use),
+                                          ('ld', mmld), ('sup', mmb)])
+    fb.op('JAlways', offset='mm')
+    fb.label('mme')
+    fb.label('mmd')
     # lost lately (rules/tasks.py siege memory, map `sxf` per faction: target -> when one of our captures there lost
     # half its armies in Action): dropped for SX_MEM (Harkonnen re-ran Waldah / Admara 4 x each). Logs `sxblock`
     sxm = _fac_map(fb, b, cx, 'sxf', 1)

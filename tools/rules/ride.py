@@ -195,7 +195,16 @@ def _ride_slots(fb, b, cx, marks, cells, ao, o, fac, ux, uy, n, units, no):
     b.put(q2, 'walkCollision', b.const('i32', 222 | 32))
     b.put(q2, 'maxCost', b.call('logic.faction.WormRiding.getMaxTravelDist', wr))
     b.put(q2, 'filter', clo)
-    b.call('world.PathGrid.findNearest', pg, fb.dyn(q2))
+    # the engine floods on the WORLD's PathGrid (AIOrders.worldFindNearest: `get_game().world.pathGrid`), not the faction's:
+    # its cell costs carry no sand / outside-territory surcharge, so the flood (maxCost = getMaxTravelDist) runs ~2-4 x farther
+    # and the marked cell nearest the armies lies on its far rim, off our land. The replay flooded the faction's grid (the
+    # REVERSING text said so), marked a smaller area, put the thumper point deep on our side and passed Rab-mur's slots that
+    # the engine refused (InvalidThumperSlots x3, choamcouncil 233212). The two other queries use the faction's grid (`findNearest`)
+    gmw = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gmw, **{'global': cx.global_of('$Game')})
+    wpg = b.field(b.field(b.field(gmw, 'inst'), 'world'), 'pathGrid')
+    fb.op('JNull', reg=wpg, offset=u + 'e')  # no verdict
+    b.call('world.PathGrid.findNearest', wpg, fb.dyn(q2))
     # the thumper point: the marked cell nearest the armies
     clo2 = fb.reg(clo_t)
     fb.op('InstanceClosure', dst=clo2, fun=cells, obj=buf)
