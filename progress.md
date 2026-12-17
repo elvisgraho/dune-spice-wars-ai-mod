@@ -2,13 +2,19 @@
 
 Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](docs/REVERSING.md). Commands and
 log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; git log holds the history.
-Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `134810` / `132825`.
+Last checked against archives: `20261217-161849` (build 74148a1, killplan), `151125`, `134810`.
 
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - No behavior switches (user, 2026-12-16): a change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
+- `161849` (killplan, 74148a1): HEALTH OK, 0 traps, ended on the `win` row (11.3 real min). Atreides won by hegemony
+  g4239 (24.3k at g2400). Arrakeen hp 99 all game: no wave, members in phase 0 g850-2390 with P 1.7M > D 1.2M but
+  M <= 0.6M, Pm <= 0.28M (`skip refill` Smugglers 232). Harkonnen / Smugglers placed no order on an Atreides village in
+  3400 s; Fremen 3. Agents on both. Passed and deleted: leader kept at level 2 g850-4239, leader named g850 (no
+  re-crown), `footcap` -> `footgo` in 15-90 s, kit wait 1 `kitwait` row each, `vheg fin` 54 -> 27 d tracked the
+  g4239 finish, Diplomatic Congresses won by a member (Smugglers, one War -> Peace pair), no ForcePeace `dsend r 16`.
 - `134810`: HEALTH OK, 0 traps. Strategic plan steps 1-3 and 5-9 are built; the
   strategy / diplomacy / trade / adviser / assassination / denial work merged after d3955c2 has never run live.
 - `151125`: HEALTH ERROR, `tradegoods.build_trade_goods` Access violation x125 (`compareGoals`' `ret` is a
@@ -23,7 +29,7 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   and paid; `shares_no_route` counts only lots above 10%. Check: `chbuy m stake` `bp1` plateaus ~1000; Smugglers' Solari
   above 400 after g1224 going to units. Unverified: the bonus-to-level order.
 - Weakest part: armies. No AI has killed an enemy base; Atreides still wins by hegemony (g3002 in 132825, g3973 in
-  134810, g4501 in 125641, g4987 in 151125). 134810 sieges: Liberate 0 of 5 (28 of 198 before), Pillage 17 of 22, Annex 30 of 36.
+  134810, g4501 in 125641, g4987 in 151125, g4239 in 161849). 134810 sieges: Liberate 0 of 5 (28 of 198 before), Pillage 17 of 22, Annex 30 of 36.
 - Unknown: play against a human; the release gate (several seeds per revision) has not run.
 - `testbed off` restores empty macro slots (no clean `prefs` snapshot); the user re-enters macros (`mod.clean_macros`).
 
@@ -51,43 +57,6 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
 
 ## Open: seen live and wrong (rows contradict the fix)
 
-- Leader drop (fba5614, unrun): in 151125 Atreides (20.6k, 2.2-3.0k ahead) fell to 18.8-19.6k at g~1080 under the
-  coalition's village cuts; `LATE_HEG` 20000 and the 0.7 x `LEAD_HEG` keep dropped it and every member sat at level 0
-  g1170-1600. Now the sitting leader stays late down to `LATE_KEEP` 0.9 x `LATE_HEG`, keep `LEAD_KEEP` 0.5. Check: no
-  leader drop g1000-1600, `vplan` lvl 2 throughout.
-- Kit wait (151125; built 11184dc, unrun): the muster met its bars at g1635 and waited ~540 s (`kitwait`); the
-  preparer (Harkonnen, first in state order) had Landsraad 0 g858-1906 with all 10 agents placed (`agent-steer` moves
-  only a new agent) while Fremen held Landsraad 2 g738-1168. `designate.kit_preparer` now ranks a fresh kit post
-  (`bckb`), then a fresh Landsraad-2 post (`bcl2`), then state order; `kit_gate` waits `BC_KS_KIT_WAIT` only while a
-  member holds / started the kit or posts Landsraad 2, else `BC_KS_NOPREP` 120 s (guess). Check: `kitwait` `l2`,
-  muster-to-go ~150 s without a kit or Fremen buys it. A placed agent moves only in vanilla's all-agent reroll
-  (every 20 days = 600 s on Medium, free); 151125 Harkonnen waited the plan-level gate plus the next reroll. Built
-  (949e117, unrun): `agent-kick` zeroes `rerollAgentsTime` for the preparer at level >= 2 with no Landsraad agent, a
-  free slot and no unassigned agent. Check: `agkick`, then `opag ILandsraad+bk` / `bkland`, Landsraad 2 soon after.
-  `bcl2` stays level-2 only: only a level-2 member prepares.
-- Foothold launch (151125): Smugglers `footcap` Za-iel g850, order g1222, taken g1395; Harkonnen `footcap` Zay-dak
-  x10 g850-1140, never `footgo`: the muster's refill gate projected the walk to the base (`skip refill` 308 / 216), so
-  no army was claimed. Built (9f021e7, unrun): it projects to the capture village or the backed partner foothold.
-  Check: `footcap` -> `footgo` within ~60 s, `pmx po` > 0 for both before g1400, fewer `skip refill`; then whether
-  `BC_FF_K` (`footx` why 5, 35 of 38 Harkonnen rows) blocks next. `footx` is `bcamp act footx` (160 rows).
-- Leader finish forecast (151125; built 155b9e6, unrun): `vheg fin` sat at 2-12 d g3140-4800 (real 60 -> 6) on one
-  contested 1800 village whose capture read "7 days" for 60 days (a landing is a lower bound: no defender, no retake).
-  Now `_scan_captures` keeps the earliest forecast landing per village (`vhdue`); once passed with the village not
-  ours, the landing is no nearer than the time it is overdue. The kill-days life ratio reads `camp_base` (b4ed85b).
-  Check: the leader's `fin` stops sticking while `c1` stays 6-12; `vplan elr` / `urg`; `footx` `den` not 0 for long.
-  Constraint: coalition retakes of the leader's villages (-800 / -1800 at g3630 / g4180) are not forecast: a siege on
-  another faction's village shows only with vision (REVERSING "Is a siege ... public"), the only vision-free source is
-  the members' private forecasts, and `fin` is one value for every reader. Constraint: captures stay in (45-archive replay: `fin` median error ~0 at 20-60 d, `fin0` worse).
-- Leader naming (c194cfb, unrun): in 134810 / 125641 Atreides was the late hegemony top (20.1k / 20.6k, 3.2k ahead, eta
-  161 vs 259 = 0.62) from g~800 but named only g2110 / g1870, when its days fell to `ETA_Q` 80 (`LEAD_HEG` 3500 read
-  3.2k). Fix: `ETA_Q` no longer bounds the hegemony top at >= `LATE_HEG`; `LEAD_RATIO` names it. Check: `bkill act
-  leader` ~g900, no re-crown g1400-1700 (margin 0.55k), `vplan` lvl >= 1 from g~900; plans now start ~1000 g earlier.
-- Diplomatic Congresses g3001: 6b3db14's abstain let the leader win in 151125 (132 to 40; Smugglers abstained with
-  90, Fremen 140 / Harkonnen 72 voted elsewhere): all three wars ended until g3310-3320, mid go. The leader's win ends
-  every coalition war, a member's only its own. Built (e4ffaa8, unrun): with every candidate at war with the leader the
-  member leading the open ballot is backed (`_pick_sacrifice`, public votes, list order on a tie), margin-sized; abstain
-  only when the leader is the sole candidate. Check `pivot4` / killplan: `cnact` `vote` `ag` 2, `cnr` `wk` a member,
-  at most one `dstat` War -> Peace pair. Ruled out: abstaining, the per-voter first-other fallback.
 - Mass (1254e8b, unrun): only Fremen reached the base (7-8 of 15-18 armies inside 80); Harkonnen was at peace until
   g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
@@ -126,11 +95,6 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   regions, buildings) moving with captures; the planner already reads the modified tax. New `hadd` row (every discrete
   `HegemonyData.addValue`, not the per-tick site); `econjoin.heg` splits passive / payments / level change. Check: `hadd`
   ImperialTaxPaid 1200 / 1000, log bytes per game minute unchanged (a caller-name miss would flood).
-- ForcePeace / pact price (1bf2fbc, unrun): the engine charges the ImproveRelations treaty cost (30 + 150 x
-  0.9125^(war days - 10), x factors) on top of the 100 force cost; `dsend cost` showed only 100, the wake was +10
-  Influence, so Atreides retried at 105-114 four times. `pairs._pact_quote` now reads the engine price each pass; no send
-  below it (`pdec act wait why quote`). Check: no `dsend r 16` with `stl ForcePeace` or a pact. Left (live): an
-  Influence reserve for the price in `council.py` if Influence never reaches it.
 - `raid` abort `weak` `H` /
   `M` are percent now; `join` `win` 280 = an enemy-faction village (`siege_window`). `VP_KILL_D` / `VP_KEEP` /
   `VP_DAMAGED` untuned (`vplan kr` 0-2 in 134810 was the `KILL_DAYS_DIV` test lever; `vheg td` is floored days).
@@ -347,6 +311,11 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
   speed 8 is the game (all-vanilla 7.8x -> 4.5x), our code is ~2.6-3% of wall time. Memory growth is not our decisions.
 - `hbad` / `heal-dead` are removed: the producer fix is the slot test of heal, Resupply, strand and muster destinations.
   Heal `noslot` with allied sietches (no slot on the army's side) is PENALTY only, not a regression.
+- Coalition retakes of the leader's villages are not in the leader's `fin`: a siege on another faction's village shows
+  only with vision (REVERSING "Is a siege ... public"); `fin` is one value for every reader. Captures stay in (45-archive
+  replay: `fin` median error ~0 at 20-60 d).
+- Diplomatic Congresses: with every candidate at war with the leader, back the member leading the open ballot; do not
+  abstain, no per-voter first-other fallback (6b3db14's abstain let the leader win in 151125).
 - One owner per army per order stage: spos stamps its step and micro yields; the Flee Move owner ends at arrival; the
   leash owns its occupier. Do not add another writer; fix the owner.
 - A captured leader village cuts its hegemony once (600 medium map, +1000 special region; a level, about 15 days of tax).
