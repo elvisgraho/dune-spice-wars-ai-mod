@@ -2433,6 +2433,16 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(called, [(bd,)])
         self.assertEqual([(r['e'], r['f'], r['k']) for r in p.logs], [('bdone', 'Fremen', 'Refinery')])
 
+    def test_replace_demolition_row(self):
+        fac, st = Obj(kind='Harkonnen'), Obj(kind='Village')
+        names = {'logic.Upgrades.get_structure': lambda u: st, 'logic.Upgrades.get_factionOwner': lambda u: fac,
+                 'ent.Structure.getEmptyOutpostSlots': lambda s: 0}
+        p, called = self._obs_fixture('build_rdem', names, Obj())
+        p.regs.update({0: Obj(), 1: 7, 2: None})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 1)   # vanilla ran; no pick / minimum recorded for the village: no row
+        self.assertEqual(p.logs, [])
+
     def test_hegemony_payment_row(self):
         fac = Obj(kind='Atreides')
         p, called = self._obs_fixture('build_heg_add', {}, None)

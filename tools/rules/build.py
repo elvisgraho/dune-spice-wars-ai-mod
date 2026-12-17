@@ -1071,6 +1071,11 @@ def build_bpick(cx, helpers, new_ids):
     fb.op('JNull', reg=s, offset='end')
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=s)
+    # rdem (rules/econ.py): this pick and a cleared minimum for the replace path's scores
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'bdsc'), fb.dyn(se))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bdps'), fb.dyn(se), fb.dyn(res))
+    fb.op('JNull', reg=fb.get(0, 'k'), offset='end')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bdpk'), fb.dyn(se), fb.dyn(b.cast(fb.get(0, 'k'), 'String')))
     _throttle(fb, b, cx, 'bpick', se, 30, 'end')
     wv = fb.reg(cx.t('f64'))  # the village zone's wind (-1: none): water placement by wind
     fb.op('Mov', dst=wv, src=b.const('f64', -1))

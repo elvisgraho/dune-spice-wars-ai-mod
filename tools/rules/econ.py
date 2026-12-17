@@ -36,6 +36,7 @@ Landsraad resolutions, revolts) and it must not panic over it).
   52x 24:02-61:54, Fremen's Plascrete Factory at Tuo-Al'nit 50x, match 2026-10-23 18:17; later logs: 270 of 305
   stalls were full villages, 91 village / building pairs, Research Hub at Rab-mur 16x). Logs `bres` (s, k, r result
   name index) per village per 60 s, `bstall` (s, k, r, for s since the first refusal).
+- `rdem`: vanilla's replace demolition (`build_rdem`, docstring).
 - `demo-gate`: the compareGoals call in BuildingManager.regularUpdate (vanilla demolishes the first aiRelatedBuildings
   building of a resource at a random village every 15 s while its net rate AND stock are above goal (= 2)) ->
   wrapper: 2 only once that has held for DEMO_HOLD s (maps `dsur` ResourceManager -> StringMap res -> since; one
@@ -657,8 +658,102 @@ def build_bres(cx, helpers, new_ids):
     w = fb.build()
     new_ids.add(w)
     gate_site(cx, sites[0], w, new_ids, 0, ('entity', '@owner'))  # rules/vgate.py
-    return {'bres': 1, **build_build_start(cx, helpers, new_ids), **build_build_done(cx, helpers, new_ids),
+    return {'bres': 1, **build_rdem(cx, helpers, new_ids), **build_build_start(cx, helpers, new_ids), **build_build_done(cx, helpers, new_ids),
             **build_heg_add(cx, helpers, new_ids)}
+
+
+def build_rdem_min(cx, new_ids):
+    """`rdem`'s first half: the last getBuildingStructureScore call of checkBuildings (the replace path's minimum loop)
+    keeps the lowest score and its kind per village (maps `bdsc`, `bdkn`; `bpick` clears them)."""
+    sc = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
+    cb = cx.fn('logic.ai.BuildingManager.checkBuildings')
+    sites = [op for op in cb.ops if op.op.startswith('Call') and op.df.get('fun') is not None
+             and op.df['fun'].value == sc.findex.value]
+    if not sites:
+        raise ValueError('rdem: no getBuildingStructureScore call in checkBuildings')
+    ft = cx.code.types[sc.type.value].definition
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=sc.type.value)
+    b = B(fb)
+    res = fb.reg(cx.t('f64'))
+    fb.op('Call4', dst=res, fun=sc.findex.value, arg0=0, arg1=1, arg2=2, arg3=3)  # vanilla, outside the trap
+    guard = fb.try_()
+    so = fb.get(0, 's')
+    fb.op('JNull', reg=so, offset='end')
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=se, src=b.cast(so, 'ent.Structure'))
+    fb.op('JNull', reg=se, offset='end')
+    k = fb.get(0, 'k')
+    fb.op('JNull', reg=k, offset='end')
+    ks = b.cast(k, 'String')
+    msc = _global_map(fb, b, cx, 'bdsc')
+    cur = b.call('haxe.ds.ObjectMap.get', msc, fb.dyn(se))
+    fb.op('JNull', reg=cur, offset='keep')
+    cf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=cf, src=cur)
+    fb.op('JSGte', a=res, b=cf, offset='end')
+    fb.label('keep')
+    b.call('haxe.ds.ObjectMap.set', msc, fb.dyn(se), fb.dyn(res))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bdkn'), fb.dyn(se), fb.dyn(ks))
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    sites[-1].df['fun'].value = w
+    return w
+
+
+def build_rdem(cx, helpers, new_ids):
+    """`rdem` (observer only): vanilla's replace demolition. After a VillageUpgradesLimitReached refusal checkBuildings
+    scores every scored pair of the village whose kind it already holds (not the pick, not a masterpiece) and, when that
+    vanilla score is strictly below the pick's (no margin), removes the lowest with `removeUpgrade(uid, null)` and queues
+    the pick (decompiled 2026-12-17, REVERSING). The removeUpgrade call there is wrapped: one row per demolition: f, s,
+    k the demolished kind, sc% its score, pk the pick, ps% its score, sl the village's empty outpost slots before the
+    call. The lowest score comes from `build_rdem_min`, the pick from `bpick` (rules/build.py)."""
+    rm = cx.fn('logic.Upgrades.removeUpgrade')
+    cb = cx.fn('logic.ai.BuildingManager.checkBuildings')
+    tid = rm.findex.value
+    rsites = [op for op in cb.ops if op.op.startswith('Call') and op.df.get('fun') is not None
+              and op.df['fun'].value == tid]
+    if len(rsites) != 1:
+        raise ValueError(f'rdem: {len(rsites)} removeUpgrade sites in checkBuildings')
+    build_rdem_min(cx, new_ids)
+    rt = [a.value for a in cx.code.types[rm.type.value].definition.args]
+    rret = cx.code.types[rm.type.value].definition.ret.value
+    fb = FB(cx, rt, rret, fun_type=rm.type.value)
+    b = B(fb)
+    slf = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=slf, src=b.const('f64', -1))
+    st = b.call('logic.Upgrades.get_structure', 0)
+    fb.op('JNull', reg=st, offset='go')
+    fb.op('ToSFloat', dst=slf, src=b.call('ent.Structure.getEmptyOutpostSlots', st))
+    fb.label('go')
+    r = fb.reg(rret)
+    fb.op('CallN', dst=r, fun=rm.findex.value, args=list(range(len(rt))))  # vanilla, outside the trap
+    guard = fb.try_()
+    fb.op('JNull', reg=st, offset='end')
+    fac = b.call('logic.Upgrades.get_factionOwner', 0)
+    fb.op('JNull', reg=fac, offset='end')
+    vk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bdkn'), fb.dyn(st))
+    fb.op('JNull', reg=vk, offset='end')
+    vs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bdsc'), fb.dyn(st))
+    fb.op('JNull', reg=vs, offset='end')
+    pk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bdpk'), fb.dyn(st))
+    fb.op('JNull', reg=pk, offset='end')
+    ps = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bdps'), fb.dyn(st))
+    fb.op('JNull', reg=ps, offset='end')
+    vsf, psf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=vsf, src=vs)
+    fb.op('SafeCast', dst=psf, src=ps)
+    _log_ev(fb, b, cx, helpers, 'rdem', [('f', fb.get(fac, 'kind')), ('s', st), ('k', b.cast(vk, 'String')),
+                                         ('sc%', vsf), ('pk', b.cast(pk, 'String')), ('ps%', psf), ('sl', slf)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
+    w2 = fb.build()
+    new_ids.add(w2)
+    rsites[0].df['fun'].value = w2
+    return {'rdem': 1}
 
 
 def build_build_start(cx, helpers, new_ids):
