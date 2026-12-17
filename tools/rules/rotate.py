@@ -61,7 +61,7 @@ def _rot_list(fb, b, cx, fac):
 
 
 def _row(fb, b, cx, helpers, act, ae, hp, d, age, ph, h0, why=''):
-    _log_ev(fb, b, cx, helpers, 'rot', [('f', fb.get(1, 'kind')), ('act', act), ('a', ae), ('hp%', hp), ('hp0', h0),
+    _log_ev(fb, b, cx, helpers, 'rot', [('f', fb.get(1, 'kind')), ('act', act), ('a', ae), ('hp%', hp), ('hp0%', h0),
                                         ('d', d), ('age', age), ('why', why), ('ph', ph)])
 
 

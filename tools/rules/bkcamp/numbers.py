@@ -110,6 +110,11 @@ def _emit_numbers(c):
     xbz, xgt, xlf, xns, xgf = (fb.reg(cx.t('f64')) for _ in range(5))
     for xr in (xbz, xgt, xlf, xns, xgf):
         fb.op('Mov', dst=xr, src=zero)
+    # this member's own share of P / Pm (the `pmx` row's po / pmo: `p` and `pm` are the coalition's, equal for every reporter, so
+    # a member that sends nothing (Smugglers, killplan 134810) was invisible in them)
+    po, pmo = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=po, src=zero)
+    fb.op('Mov', dst=pmo, src=zero)
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     mok, mage = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     # per member: its power near the base this pass (map `bcpm`, reset each pass): the lead besieges, the rest fight
@@ -153,6 +158,9 @@ def _emit_numbers(c):
     fb.label('mcount')
     fb.op('Call1', dst=q, fun=pw, arg0=a)
     fb.op('Add', dst=pp, a=pp, b=q)
+    fb.op('JNotEq', a=ao, b=fac, offset='mc_po')
+    fb.op('Add', dst=po, a=po, b=q)
+    fb.label('mc_po')
     fb.op('Bool', dst=inm, value=True)  # in M's place: within BC_MUSTER_R, or inside the member's staging circle below
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_MUSTER_R), offset='m_in')
     msg = b.call('haxe.ds.ObjectMap.get', bcsg, fb.dyn(ao))
@@ -219,6 +227,9 @@ def _emit_numbers(c):
     fb.label('m_fok')
     fb.label('m_ng')
     fb.op('Add', dst=pm, a=pm, b=q)
+    fb.op('JNotEq', a=ao, b=fac, offset='mg_pmo')
+    fb.op('Add', dst=pmo, a=pmo, b=q)
+    fb.label('mg_pmo')
     fb.op('JFalse', cond=inm, offset='m_nn')
     fb.op('Add', dst=mm_, a=mm_, b=q)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_M_R), offset='m_nn')
@@ -261,7 +272,7 @@ def _emit_numbers(c):
     # faction per 60 s)
     _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pmx'), ('tgt', be), ('busy', xbz), ('gate', xgt),
-                                          ('gfar', xgf), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp)])
+                                          ('gfar', xgf), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
     fb.label('pmx_d')
     # the go ends on the strongest member's M (maps `bcmm` / `bcmmt` faction -> M / when, fresh <= BC_D_FRESH s; match
     # 65: Harkonnen, at war with Fremen, counted only its own 313k and ended the shared go 30 s in, while Fremen's 857k
