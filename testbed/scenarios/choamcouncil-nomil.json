@@ -1,0 +1,147 @@
+{
+  "_doc": "Strategy-evidence case 2 (docs/STRATEGY-EVIDENCE.md section 6): a council, a market opening and a military deadline close together, the starting situation changed and the AI left free (no forced action). `fast` setup (speed 8, seed 5705907, Atreides at war with the other three) with: Solari 6000 at the start (fast's 25000 removes the scarcity; Solari is the one resource the CHOAM stake purchases `chbuy`, military builds and Landsraad-adjacent spending all draw on), `resourceCaps` Influence 1200 (the council money arrives, as in govlead), Smugglers CHOAMShare 300 (30%: at its stake, below CHOAM_MIN 0.38, so no CHOAM leader is crowned and the pool is contested by the other stake kinds Harkonnen / Smugglers / Corrino). Timeline in game seconds: market opens g 900 (day 30), second council g 1200, L macro press between g 1350 and about 1470 (lateMinutes 6), first spice tax g 1530, third council g 1800. The less urgent demand removed: no Hegemony grant and Hegemony stays blocked (`allowVictories` Economy), so the only deadline left is the market and the council. Compare against `choamcouncil`: stake size and timing (`chbuy` / `chtx`), Influence spent at the g 1200 council, the war and build choices of the same factions. Same seed, so the map and early play are shared until the factions' choices diverge.",
+  "startResources": {
+    "Solari": 6000,
+    "Plascrete": 6000,
+    "Manpower": 1500,
+    "Authority": 1500,
+    "Influence": 1200,
+    "Intel": 1500,
+    "Agent": 12,
+    "GuildFavor": 300
+  },
+  "armies": {
+    "Atreides": [
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier"
+    ],
+    "Harkonnen": [
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Demo",
+      "H_Demo",
+      "H_Demo",
+      "H_Elite",
+      "H_Elite"
+    ],
+    "Smugglers": [
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Demo",
+      "S_Demo",
+      "S_Elite",
+      "S_Elite"
+    ],
+    "Fremen": [
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Special",
+      "F_Special",
+      "F_Demo",
+      "F_Elite",
+      "F_Elite"
+    ],
+    "Corrino": [
+      "C_Trooper",
+      "C_Trooper",
+      "C_Trooper",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Special",
+      "C_Elite"
+    ],
+    "Ecaz": [
+      "E_Trooper",
+      "E_Trooper",
+      "E_Trooper",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Special",
+      "E_Elite"
+    ],
+    "Vernius": [
+      "V_Soldier",
+      "V_Soldier",
+      "V_Soldier",
+      "V_Trooper",
+      "V_Trooper",
+      "V_Special",
+      "V_Elite",
+      "V_Elite"
+    ]
+  },
+  "humanSlot": 1,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "relationship Atreides Harkonnen War",
+      "relationship Atreides Smugglers War",
+      "relationship Atreides Fremen War",
+      "speed 4"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "lateMinutes": 1,
+  "grantDevelopments": {
+    "Harkonnen": [
+      "SupportStructures"
+    ],
+    "Smugglers": [
+      "SupportStructures"
+    ],
+    "Fremen": [
+      "SupportStructures"
+    ]
+  },
+  "speed": 8,
+  "resourceCaps": {
+    "Influence": 1200
+  },
+  "factionResources": {
+    "Smugglers": {
+      "CHOAMShare": 300
+    }
+  },
+  "allowVictories": [
+    "Economy"
+  ]
+}
