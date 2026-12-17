@@ -18,7 +18,7 @@ which can be a permanent unit, or nothing at all when only unbuyable kinds carry
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.efc import econ_row
-from rules.commands import HOSTILE_ACTIONS, _action_entity, _treason_target, _treason_log
+from rules.commands import HOSTILE_ACTIONS, _action_entity, _treason_target, _treason_log, _order_change
 
 CP_RES = 13          # resource sheet index of CommandPoint
 MP_RES = 3           # ... of Manpower
@@ -445,7 +445,61 @@ def build_treason_action(cx, helpers, new_ids):
     for site in sites:
         gate_site(cx, site, w, new_ids, 3, ())  # rules/vgate.py: reg 3 is the faction
     new_ids.add(w)
-    return {'treason-action': 3}
+    _treason_order_end(cx, helpers, new_ids)
+    return {'treason-action': 3, 'treason-order-end': 1}
+
+
+def _treason_order_end(cx, helpers, new_ids):
+    """The entry of `AIOrders.checkActionOrder` (one call, in checkOrder): an order whose action is ArmyFight / ArmySiege /
+    ArmySiegeSietch and whose target (`AIOrder.getTarget`) has a diplomatic owner we are not at war with is ended with
+    `AIOrder.stop(order, Cancel)` (logged `dstop` k stop, `dtru` src `orderend`) and checkActionOrder does not run: its armies
+    are free for the next pass, as after vanilla's own cancel. A refused doAction alone would leave them parked on the order
+    (a running siege when a peace lands, a neutral-sietch order made before a pact with the Fremen player; vanilla's
+    termination closure cancels only an owner at Peace by `get_owner`). A group-target order has no `getTarget` entity: the
+    isEnemy filter and the doAction wrapper cover it."""
+    cao = cx.fn('logic.ai.AIOrders.checkActionOrder')
+    sites = [op for op in cx.fn('logic.ai.AIOrders.checkOrder').ops if op.op.startswith('Call')
+             and op.df.get('fun') is not None and op.df['fun'].value == cao.findex.value]
+    if len(sites) != 1:
+        raise ValueError(f'treason-order-end: expected 1 checkActionOrder call in checkOrder, found {len(sites)}')
+    ft = cx.code.types[cao.type.value].definition
+    args = [a.value for a in ft.args]  # AIOrders, AIOrder
+    fb = FB(cx, args, ft.ret.value, fun_type=cao.type.value)
+    b = B(fb)
+    void = fb.reg(ft.ret.value)
+    end = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=end, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=1, offset='fin')
+    act = b.cast(fb.get(1, 'action'), 'String')
+    fb.op('JNull', reg=act, offset='fin')
+    for kind in HOSTILE_ACTIONS:
+        fb.op('JEq', a=b.call('String.__compare', act, fb.dyn(fb.string(kind))), b=b.const('i32', 0), offset='hostile')
+    fb.op('JAlways', offset='fin')
+    fb.label('hostile')
+    tgt = b.call('logic.ai.AIOrder.getTarget', 1)
+    fb.op('JNull', reg=tgt, offset='fin')
+    fac = b.call('logic.ai.AIOrder.get_faction', 1)
+    fb.op('JNull', reg=fac, offset='fin')
+    ow = _treason_target(fb, b, cx, fac, tgt, 'bad')
+    fb.op('JAlways', offset='fin')
+    fb.label('bad')
+    fb.op('Bool', dst=end, value=True)
+    _treason_log(fb, b, cx, helpers, fac, tgt, ow, 'orderend', fac)
+    fb.label('fin')
+    fb.end_try(guard)
+    fb.op('JFalse', cond=end, offset='run')
+    reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
+    cancel = fb.reg(reason)
+    fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
+    _order_change(fb, b, cx, 1, 'stop', cancel)
+    fb.op('Ret', ret=void)
+    fb.label('run')
+    fb.op('Call2', dst=void, fun=cao.findex.value, arg0=0, arg1=1)
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    gate_site(cx, sites[0], w, new_ids, 1, ('orders', 'controller', 'owner'))
+    new_ids.add(w)
 
 
 BUY_LOG_T = 30       # s: `buyx` log throttle per faction

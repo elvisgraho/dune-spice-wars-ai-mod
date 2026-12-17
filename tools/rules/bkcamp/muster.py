@@ -3,7 +3,7 @@ capture as one pack, the staging walk)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_partner
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to
+from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT
 
@@ -911,6 +911,7 @@ def _emit_muster(c):
     fighting = b.call('ent.Entity.isFighting', x)
     fb.op('JFalse', cond=fighting, offset='mu_ready')
     fb.op('JNull', reg=ffv, offset='mu')
+    _treason_target(fb, b, cx, fac, ffv, 'mu')  # a village of a faction we are not at war with (a peace landed): the army is not taken, its ArmySiege would be treason
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='mu')
     _ours_claimed(x, 'mu_att', 'mu')
     fb.label('mu_ready')

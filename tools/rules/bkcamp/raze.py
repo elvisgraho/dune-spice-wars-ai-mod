@@ -2,7 +2,7 @@
 occupation Raze)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to
+from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_AT
 from rules.leave import divert_log
@@ -333,6 +333,7 @@ def _emit_raze(c):
     # the siege target is B
     dstg = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=dstg, src=be)
+    _treason_target(fb, b, cx, fac, dstg, 'dr_tz')  # B's owner is not at war with us any more (a peace landed): no ArmySiege, the army leaves the wave
     fb.op('JFalse', cond=dchase, offset='dr_nch')
     # a chase is not a siege walk: the idle cadence, not BC_DR_BUSY_T; the army returns to its objective (`divert` back)
     divert_log(fb, b, cx, helpers, fac, dx_, 'back', 'raze', dstg, throttle=True, skip='dr_idle')
@@ -359,6 +360,9 @@ def _emit_raze(c):
     bks.march_release(fb, b, cx, helpers, dx_, 'loss', dwhy)  # not available to the wave now (worm, hold, busy, crossing, starved, claim): its owner's
     _log_skip(fb, b, cx, helpers, fac, be, dx_, dwhy, 'dr')
     fb.op('JAlways', offset='dr')
+    fb.label('dr_tz')
+    bks.march_release(fb, b, cx, helpers, dx_, 'release', 'treason')
+    fb.op('JAlways', offset='dr')
     fb.label('dr_mf')  # a refused Move: no membership until an accepted send
     bks.march_release(fb, b, cx, helpers, dx_, 'loss', 'rejected')
     fb.op('JAlways', offset='dr')
@@ -379,6 +383,9 @@ def _emit_raze(c):
     fb.op('JNull', reg=dsg, offset='dr_log')
     fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', dsg), b=fac, offset='dr_log')
     fb.op('JNotNull', reg=b.field(dsg, 'occupationAction'), offset='dr_log')
+    # the Raze action's own hostile kind (Outpost_* / MainBase_Destroy) is treason against a base's owner we are not at war with
+    # (SiegeComponent.onStartOccupationAction): not independent of the 349 send, the occupation can predate a peace
+    _treason_target(fb, b, cx, fac, be, 'dr_log')
     soa = cx.fn('ent.comp.SiegeComponent.startOccupationAction')
     soat = [a_.value for a_ in cx.code.types[soa.type.value].definition.args]
     dfr = fb.reg(soat[3])
