@@ -81,8 +81,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   nearest-village guesses + VH_GUESS_LAG 6 days (one match's order cadence); a faction's own orders feed only its own
   `fr` / `vhs` / annex focus. The leader hold is min(LEAD_CONFIRM, (days - IMMINENT_D) x 30 s); coalition truces skip a
   faction whose finish is within IMMINENT_D or no later than the leader's. `vheg` `lv` / `lq` / `fr`. Check: `lq` > 0
-  only during an occupation, `bkill act leader` the next pass. Open: public warning is ~1.5-2.4 days before a capture;
-  no vision gate on the occupation read.
+  only during an occupation, `bkill act leader` the next pass. Guesses (d752092): Fremen's slots read 40/19/38 from the
+  Authority wait on the three costly enemy villages nearest its base, while it took neutral Rab-mur (cost ~148 < stock
+  173, 3.6 days walk + siege, 3.8 real). Now each slot is the village landing soonest (nearest army's walk + siege);
+  the Authority term is in the own picture only (a rival's Authority is intel-gated: `SpyManager.canSeeInformation`);
+  lag VH_GUESS_LAG_WIN 3 days when the capture reaches 30k (one sample), 6 otherwise. Check: Fremen-type `vheg` c1 = that
+  village's days, `fin` = `fr` + ~3. Open: no vision gate on the occupation or army-position reads; per-pass cost of the
+  army-distance loop unmeasured.
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
