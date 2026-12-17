@@ -391,7 +391,7 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, bkfree)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
-    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, trtick, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
+    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, *trtick, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
     new_ids.update({bunker, drain, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spos,
                     memory, intel, ops, tick})

@@ -70,7 +70,7 @@ CAPABILITIES = {
         'reason': 'buyShares is reached by choam.py _stake_buy and by vanilla checkCHOAMShares (virtual dispatch, no veto)'},
     'preference': {'supported': False, 'owner': None, 'reason': 'no ranking owner reads an adviser preference'},
     'objective': {'supported': False, 'owner': None, 'reason': 'no planner owns deadline objectives yet'},
-    'request.proposeTrade': {'supported': False, 'owner': None, 'reason': 'executor not built: rules/trade.py reports it through helpers'},
+    'request.proposeTrade': {'supported': False, 'owner': 'rules/tradegoods.py (aimod_treq)', 'reason': 'advertised only when the build\'s gcap row lists the kind (an unrun build has no verdict)'},
     'request.allocateBallot': {'supported': False, 'owner': None, 'reason': 'executor not built: council.py reports it through helpers'},
 }
 ECON_SCOPES = ('economic.prefer', 'economic.exclude', 'economic.purchaseBan')  # the three meanings of "avoid economic victory"

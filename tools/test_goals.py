@@ -308,7 +308,7 @@ class GoalTransportTests(unittest.TestCase):
     def test_the_build_reports_which_request_kinds_it_executes(self):
         self.session()
         caps = self.events('gcap')
-        self.assertEqual([(c['rq'], c['v']) for c in caps], [(4, 3)])  # bit 2 = probe, the hook's own kind
+        self.assertEqual([(c['rq'], c['v']) for c in caps], [(5, 3)])  # bit 0 = proposeTrade (rules/tradegoods.py), bit 2 = probe, the hook's own kind
 
     def test_a_probe_request_is_admitted_taken_once_and_settled(self):
         tok = self.session()
@@ -326,7 +326,7 @@ class GoalTransportTests(unittest.TestCase):
 
     def test_requests_that_fail_a_check_say_which_and_never_run(self):
         tok = self.session()
-        cases = {'unsupported': request(1, tok, action={'kind': 'proposeTrade', 'to': 'Fremen'}),
+        cases = {'unsupported': request(1, tok, action={'kind': 'allocateBallot', 'council': 1}),
                  'version': request(1, tok, v=2), 'match': request(1, None), 'observed': request(1, tok, observedGameS=None),
                  'expires': request(1, tok, expiresGameS=1000), 'goal': request(1, tok, goal={'kind': 'capture'}),
                  'rule': request(1, tok, rules=[]), 'request': request(1, tok, rid=0), 'action': request(1, tok, action=5),

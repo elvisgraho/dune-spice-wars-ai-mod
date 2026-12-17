@@ -52,6 +52,11 @@ class TradeExec(unittest.TestCase):
             for _ in range(1 + knobs['extra_items']):
                 s['list'].append(Obj(res=k, qty=q))
 
+        def add_treaty(tm, k, f):  # the engine mirrors a treaty onto both sides
+            trade = tm['activeTrade']
+            for s_ in (trade['sendRes'], trade['receiveRes']):
+                s_['treaties'].append(k)
+
         def recalc(tm, trade):
             trade['sendRes']['weight'], trade['receiveRes']['weight'] = knobs['sw'], knobs['rw']
 
@@ -61,14 +66,15 @@ class TradeExec(unittest.TestCase):
                 trade['time'] = 101.0
             return knobs['send']
 
-        by_name = {'ent.Faction.getTradableResources': lambda f, o: Arr([Obj(id='Solari'), Obj(id='Spice')]),
+        by_name = {'ent.Faction.getTradableResources': lambda f, o: Arr([Obj(id='Solari'), Obj(id='Spice'), Obj(id='Plascrete')]),
                    'ent.Faction.getResource': lambda f, i: 500.0,
                    'logic.TradeManager.checkStartTrade': lambda tm, o: knobs['check'],
                    'logic.TradeManager.startTrade': start, 'logic.TradeManager.addResource': add,
-                   'logic.TradeManager.addTreaty': lambda tm, k, f: None, 'logic.TradeManager.recalcWeights': recalc,
+                   'logic.TradeManager.addTreaty': add_treaty, 'ent.Entity.hasUnlocked': lambda e, k: True, 'logic.TradeManager.recalcWeights': recalc,
                    'logic.TradeManager.sendTrade': send,
                    'logic.TradeManager.resetTrade': lambda tm, t: calls['reset'].append(t),
-                   '$HTrade.getItemCount': lambda r: len(r['list']) + len(r['treaties']), **extra}
+                   '$HTrade.getItemCount': lambda r: len(r['list']) + len(r['treaties']),
+                   '$Std.string': lambda x: str(x), **extra}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         for fid, v in p.built.items():  # dipobs points every direct sendTrade call at its wrapper (same signature)
             if v[0].endswith('build_dip_send'):
@@ -78,7 +84,7 @@ class TradeExec(unittest.TestCase):
     def execute(self, us_args=None, **kw):
         p, frame, us, them, calls, knobs = self.world('build_trade_exec')
         knobs.update({k: v for k, v in kw.items() if k in knobs})
-        args = {0: us, 1: them, 2: 'Solari', 3: 100.0, 4: 'Spice', 5: 40.0, 6: None, 7: 1.0, 8: 0}
+        args = {0: us, 1: them, 2: 'Solari', 3: 100.0, 4: 'Spice', 5: 40.0, 6: None, 7: 1.0, 8: 0, 9: None, 10: 0.0}
         args.update(us_args or {})
         p.regs.update(args)
         if kw.get('busy'):
@@ -123,6 +129,21 @@ class TradeExec(unittest.TestCase):
                 else:
                     self.assertEqual(calls['send'] == [], len(calls['reset']) == 1)  # unsent: reset; sent: not
                 self.assertNotIn(us, p.maps[p.map_ids['tbusy']])
+
+    def test_a_treaty_only_offer_carries_no_resources_and_a_second_give_is_one_more_item(self):
+        p, us, calls, code = self.execute({2: None, 3: 0.0, 4: None, 5: 0.0, 6: 'PoliticalAgreement'})
+        self.assertEqual(len(calls['send']), 1)
+        for s in ('sendRes', 'receiveRes'):
+            self.assertEqual((len(calls['send'][0][s]['list']), len(calls['send'][0][s]['treaties'])), (0, 1))
+        p, us, calls, code = self.execute({9: 'Plascrete', 10: 20.0})
+        self.assertEqual([len(calls['send'][0]['sendRes']['list']), len(calls['send'][0]['receiveRes']['list'])], [2, 1])
+        for bad in ({2: None, 3: 0.0, 4: 'Spice', 5: 5.0},  # a give with no ask (and the reverse) is not an offer
+                    {2: None, 3: 0.0, 4: None, 5: 0.0},  # no resources and no treaty
+                    {2: None, 3: 0.0, 4: None, 5: 0.0, 6: 'TradeAgreement', 9: 'Plascrete', 10: 5.0},
+                    {9: 'Solari', 10: 5.0}, {9: 'Plascrete', 10: float('nan')}):
+            with self.subTest(bad=bad):
+                p, us, calls, code = self.execute(bad)
+                self.assertEqual((calls['start'], calls['send'], calls['reset']), ([], [], []))
 
     def test_the_item_limit_is_kept_per_side(self):
         p, us, calls, code = self.execute(extra_items=6)
@@ -199,7 +220,7 @@ class TradeTick(unittest.TestCase):
         p.logs, p.wars = [], set()
         frame = p.frames['build_trade_tick']
         us = Obj(kind='Smugglers', mainBase=Obj(), tradeManager=Obj(), contractManager=Obj(contract=Obj(payHistory=Obj(array=Arr([True])))))
-        them = Obj(kind='Atreides', mainBase=Obj())
+        them = Obj(kind='Atreides', mainBase=Obj(), isAI=True)
         state = Obj(time=100.0, factions=Arr([us, them]), spiceReport=Obj(), diplomacy=Obj())
         p.setup('build_trade_tick')
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
@@ -215,6 +236,7 @@ class TradeTick(unittest.TestCase):
                  'ent.Faction.getCurrentContractCost': lambda f: 80.0,
                  'logic.TradeManager.checkStartTrade': lambda tm, o: 1,
                  'String.lastIndexOf': lambda s, sub, n: s.rfind(sub), '$Std.string': lambda x: str(x),
+                 'logic.state.SpiceReport.getRate': lambda sr: 1.0,
                  'ent.Faction.get_mainBase': lambda f: f.get('mainBase')}
         p.handlers = {fid: names[n] for fid, n in p.names.items() if n in names}
         p.handlers.update({frame['gap']: gap, frame['give']: lambda *a: 100.0,
@@ -228,6 +250,127 @@ class TradeTick(unittest.TestCase):
     def test_one_offer_per_pass_and_no_repeat_inside_the_retry_window(self):
         self.assertLessEqual(len(self.tick(times=1)), 1)
         self.assertLessEqual(len(self.tick(times=2)), 1)  # the same pair is not offered twice at once
+
+
+class TradeGoods(unittest.TestCase):
+    """The goods pass and the adviser request: what they send and report, never which partner, which price or whether."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.p = Probe.shared()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p = None
+
+    def world(self, section, goals=None, prod=None, **extra):
+        p = self.p
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.logs, p.wars = [], set()
+        frame = p.frames[section]
+        us = Obj(kind='Smugglers', mainBase=Obj(), isAI=True, aiController=Obj(), tradeManager=Obj(),
+                 controller=Obj(resourceManager=Obj()))
+        them = Obj(kind='Atreides', mainBase=Obj(), isAI=True)
+        us['controller']['owner'] = us
+        state = Obj(time=100.0, factions=Arr([us, them]), spiceReport=Obj(), diplomacy=Obj())
+        p.setup(section)
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        goals, prod, sent = goals or {}, prod or {}, []
+
+        def compare(rm, k, *a):
+            a[-1]['stockGoal'], a[-1]['prodGoal'] = goals.get(k, 0), prod.get(k, 0)
+            return 0
+
+        names = {'ent.Faction.getResource': lambda f, i: 5000.0 if f is us else 4000.0,
+                 'ent.Faction.getMaxResStock': lambda f, k: None, 'ent.Faction.getCurrentContractCost': lambda f: 80.0,
+                 'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
+                 'logic.ai.ResourceManager.compareGoals': compare, 'logic.TradeManager.checkStartTrade': lambda tm, o: 1,
+                 'logic.state.SpiceReport.getRate': lambda sr: 1.0,
+                 'logic.state.DiplomacyManager.hasTreatyWith': lambda *a: False, 'ent.Entity.hasUnlocked': lambda e, k: True,
+                 'hl.types.ArrayDyn.get_length': len, 'hl.types.ArrayDyn.getDyn': lambda a, i: a[i], **extra}
+        p.handlers = {fid: names[n] for fid, n in p.names.items() if n in names}
+        p.handlers.update({frame['stance']: lambda f, e: 0, frame['gap']: lambda f, d, h: -1000000000.0,
+                           frame['give']: lambda *a: 100.0, frame['execf']: lambda *a: sent.append(a) or 1})
+        return p, frame, us, them, sent
+
+    def run_pass(self, p, us, times=1):
+        for _ in range(times):
+            p.regs.update({0: Obj(controller=us['controller']), 1: 1.0})
+            self.assertEqual(p.run(0, {'end'}), 'end')
+
+    def test_a_need_is_offered_for_once_with_a_give_that_is_not_the_ask(self):
+        p, frame, us, them, sent = self.world('build_trade_goods', goals={'Solari': -1})
+        self.run_pass(p, us, times=2)  # the second pass is inside the pair's retry window
+        self.assertLessEqual(len(sent), 1)
+        for a in sent:
+            self.assertIs(a[1], them)
+            self.assertNotEqual(a[2], a[4])
+            self.assertNotEqual(a[9], a[4])
+
+    def test_the_spice_tax_need_holds_the_pass_back(self):
+        p, frame, us, them, sent = self.world('build_trade_goods', goals={'Solari': -1})
+        p.maps[p.map_ids['tneed']][us] = Obj(amt=10.0)
+        self.run_pass(p, us)
+        self.assertEqual(sent, [])
+
+    def test_an_agreement_is_offered_alone(self):
+        p, frame, us, them, sent = self.world('build_trade_goods', prod={'Solari': -1, 'Influence': -1, 'Knowledge': -1})
+        self.run_pass(p, us)
+        self.assertLessEqual(len(sent), 1)
+        for a in sent:
+            self.assertEqual((a[2], a[3], a[4], a[5]), (None, 0.0, None, 0.0))  # no resource on either side
+            self.assertIsNotNone(a[6])
+
+    def request(self, **act):
+        base = {'kind': 'proposeTrade', 'to': 'Atreides', 'give': Arr([Obj(res='Solari', qty=100.0)]),
+                'ask': Arr([Obj(res='Spice', qty=40.0)]), 'treaties': Arr(), 'maxAttempts': 1}
+        base.update(act)
+        return Obj(rid=7, rv=3, rk=1, ph='admitted', busy=1, rx=500.0, act=Obj(base))
+
+    def greq(self, p):
+        return [(r['st'], r['why']) for r in p.logs if r.get('e') == 'greq']
+
+    def test_an_exact_request_is_sent_unchanged_once(self):
+        p, frame, us, them, sent = self.world('build_trade_request')
+        p.maps[p.map_ids['goalrq']][us] = self.request()
+        self.run_pass(p, us, times=3)
+        self.assertEqual(len(sent), 1)
+        a = sent[0]
+        self.assertEqual((a[1], a[2], a[3], a[4], a[5], a[6], a[9]), (them, 'Solari', 100.0, 'Spice', 40.0, None, None))
+        self.assertEqual(self.greq(p)[:2], [('attempt', 'ok'), ('sent', 'ok')])
+
+    def test_a_request_that_fails_a_check_sends_nothing_and_says_why(self):
+        for why, act, war in (('shape', {'give': Arr([Obj(res='Solari', qty=1.0)] * 3)}, False), ('target', {'to': 'Nobody'}, False),
+                              ('attempts', {'maxAttempts': 2}, False), ('war', {}, True)):
+            with self.subTest(why=why):
+                p, frame, us, them, sent = self.world('build_trade_request')
+                p.wars = {frozenset({us, them})} if war else set()
+                p.maps[p.map_ids['goalrq']][us] = self.request(**act)
+                self.run_pass(p, us)
+                self.assertEqual(sent, [])
+                self.assertEqual(self.greq(p)[-1][1], why)
+                self.assertNotEqual(self.greq(p)[-1][0], 'sent')
+
+    def test_the_vanilla_checks_do_nothing_for_a_mod_faction(self):
+        p = self.p
+        for name in ('checkSavingTrade', 'checkIntentionTrade', 'checkDumpTrade'):
+            orig = next(f for f, n in p.names.items() if n == 'logic.ai.Trading.' + name)
+            sites = [op.df['fun'].value for op in p.code.fn(next(f for f, n in p.names.items() if n == 'logic.ai.Trading.regularUpdate')).ops
+                     if op.op.startswith('Call') and op.df.get('fun') is not None and p.names.get(op.df['fun'].value) == 'logic.ai.Trading.' + name]
+            self.assertEqual(sites, [])  # no call to the vanilla check is left in regularUpdate
+            self.assertIn(orig, p.names)
+
+
+class QuoteMenu(unittest.TestCase):
+    def test_a_quote_row_becomes_one_exact_menu_entry_and_a_bad_row_none(self):
+        from steer.requests import quote_item
+        row = {'e': 'tquote', 'f': 'Fremen', 'to': 'Atreides', 'gv': 'Solari', 'gq': 300.0, 'gv2': None, 'gq2': 0, 'av': 'Influence',
+               'aq': 50, 'qid': 120, 'until': 180}
+        item = quote_item(row, 4, 'Fremen')
+        self.assertEqual((item.kind, item.until, item.action['give'], item.action['ask'], item.action['maxAttempts']),
+                         ('proposeTrade', 180, [{'res': 'Solari', 'qty': 300.0}], [{'res': 'Influence', 'qty': 50}], 1))
+        for bad in ({'f': 'Harkonnen'}, {'gv': None}, {'aq': 0}, {'until': None}, {'to': ''}, {'e': 'tdec'}):
+            self.assertIsNone(quote_item({**row, **bad}, 4, 'Fremen'))
 
 
 if __name__ == '__main__':
