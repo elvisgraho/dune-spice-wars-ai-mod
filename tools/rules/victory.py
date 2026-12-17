@@ -978,7 +978,9 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     alone is later; `lv` / `lq` the masks of the own / public slots with a LIVE Annex behind them, `fr` the faction's own finish:
     `fin` is the PUBLIC one, from maps `...p` (`_scan_captures(pub=True)`: occupations running, no order read, VH_GUESS_LAG on the rest)). A slot is filled first by the captures x is
     executing (`_live_annex`: its Annex orders in Preparation..Action, its Annex occupations running), then by the nearest
-    villages (`_scan_captures`' Authority-wait model, a guess)."""
+    villages (`_scan_captures`' Authority-wait model, a guess).
+    Not run at all when the game blocks the Hegemony victory (rules/bkill.py `eh` false, logged `vplan` `en` without bit 1: a
+    Political-only scenario): no `vheg` row, no `vhtx` / `vhfin0` / capture-slot maps; every reader treats an absent key as none."""
     guard = fb.try_()
     end = _uid('vhe')
     scan_done = _uid('vhsd')

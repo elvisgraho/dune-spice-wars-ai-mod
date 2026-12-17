@@ -1253,6 +1253,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(p.maps[ids['bken']][state], 4)
         self.assertNotIn(lead, p.maps[ids['bkdh']])
         self.assertEqual(p.maps[ids['bkdg']][us], 6.0)
+        self.assertFalse([r for r in p.logs if r.get('e') == 'vheg'])  # Hegemony victory off: `emit_heg_finish` is not run, no `vheg` row (the trap logs nothing either)
         p, us, lead, state, ids = self._enabled_routes_run({'Hegemony', 'Economy'})
         self.assertEqual(p.maps[ids['bken']][state], 3)
 
