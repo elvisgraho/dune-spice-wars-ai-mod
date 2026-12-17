@@ -118,7 +118,14 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   for 90 s, ours too (REVERSING "Cease Fire"); Atreides never cast it in 211827 (the trigger only knew village
   occupations). `opsbrain/ceasefire.py` 2b casts on the base zone at life < `OPS_CFB_LIFE` 0.75 (a guess), enemy power near
   >= `RALLY_MIN_H`, forecast < `OPS_CF_HOPE`; Harkonnen Toxic Vapors got the same base case (`vapors.py` a2). Live:
-  `opcast MCeaseFire why base`, then the base's life flat 90 s. Agent on: siege spending and reinforcement.
+  `opcast MCeaseFire why base`, then the base's life flat 90 s. Siege spending (e2cc238): in 211827 Atreides sat at cp 40 /
+  cpf 0 from g840 (Manpower full, 24k Solari idle): the CP developments weigh only for the Military AI type, so it never
+  unlocked the Command Post; the ~34k CHOAM Solari was vanilla's `checkCHOAMShares` (`chtx src ai`), ours 4.7k.
+  `bkstate.own_base_siege` (base `isFighting` below full life, or a live campaign pass on it, `bcseen`) now holds vanilla's
+  CHOAM call (`siegespend.py`, row `sphold`), our plain stake (`chbuy why defend`) and non-military building pairs
+  (`esteer why defend`); the Command Post gets STAND_BONUS and its unlock is requested (`rsteer` owner `defend`, 100).
+  Live: `sphold`, no `chtx src ai` in the siege, `rsteer` req 8, `bdone Main_Command`, `snap` cp above 40 with more armies;
+  whether `isFighting` is true on a structure under fire (assumed); Corrino's second base unread.
   Diplomacy (1254291): Atreides sent no offer in 211827 (vanilla initiation is retired for mod factions; `aimod_fpeace`
   only knew a conceded village; the members' gate refused every leader offer; Influence 50-122 vs ~135 forced, the g1800
   ballot spent 106). Now `aimod_fpeace` offers PK_BREAK (a Normal pact, ~34 Influence) to the cheapest, farthest-finish
@@ -643,6 +650,8 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 
 ## Ruled out and constraints
 
+- Vanilla's `checkCHOAMShares` is wrappable at its one `regularUpdate` call site (the "no veto" note covers `buyShares`
+  dispatch only). The CP developments score last for non-Military AI types: only a research request raises the cap.
 - Launch patched games through Steam (direct `D4X.exe` can report JIT failures on working builds). Keep every emitted
   function's frame under `bcheck.FRAME_BUDGET` (128 KB; a 528 KB one quit the game); `MakeEnum` must match the parameter count.
 - Use `AIEntityGroup` for ArmyFight and live order scans, not `Unit.aiOrder`. Read contest state from the structure's
