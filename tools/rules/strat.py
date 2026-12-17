@@ -79,7 +79,7 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip):
     fb.label(u + 'n')
     tdy = fb.reg(cx.t('f64'))  # the walk's supply distance: deep desert at its real drain (rules/travel.py)
     fb.op('Call2', dst=tdy, fun=helpers['trip'], arg0=y, arg1=ve)
-    fb.op('CallN', dst=ok, fun=helpers['raidsup'], args=[y, tdy, sd, rdo])
+    fb.op('CallN', dst=ok, fun=helpers['raidsup'], args=[y, tdy, sd, rdo, ve])
     fb.op('JFalse', cond=ok, offset=skip)
 
 

@@ -286,22 +286,63 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         got = {}
         for key, army, leg in (('weak_far', weak, 300.0), ('strong_far', strong, 300.0), ('weak_near', weak, 10.0)):
-            p.regs = {0: army, 1: leg}
+            p.regs = {0: army, 1: leg, 2: False}
             self.reaches(p, 0, {'end'})
             got[key] = p.regs[p.frame['res']]
         # the verdict is monotone: a fuller army or a shorter leg never turns an acceptance into a refusal
         self.assertGreaterEqual(got['strong_far'], got['weak_far'])
         self.assertGreaterEqual(got['weak_near'], got['weak_far'])
 
+    def test_vanilla_supply_check_drop_credit_follows_the_engine(self):
+        """A free Supply Drop is credited only when the engine's `sdrop-trip` would read it (lift): without lift the
+        verdict equals the one with no drop held; with lift it is never worse."""
+        mech = next(i for i, n in self.p.names.items() if n.endswith('Unit.isMechanical'))
+        self.p.handlers[mech] = lambda a: False
+        owner = Obj()
+        army = Obj(maxSupply=300, supply=200, owner=owner, posx=0, posy=0)
+        for leg in (50.0, 200.0, 400.0, 600.0):
+            res = {}
+            for key, drop, lift in (('none', False, True), ('nolift', True, False), ('lift', True, True)):
+                p = self.p.setup('build_vsup_core')
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.maps[p.map_ids['sdfree']].pop(owner, None)
+                if drop:
+                    p.maps[p.map_ids['sdfree']][owner] = 100.0
+                p.regs = {0: army, 1: leg, 2: lift}
+                self.reaches(p, 0, {'end'})
+                res[key] = p.regs[p.frame['res']]
+            self.assertEqual(res['nolift'], res['none'])
+            self.assertGreaterEqual(res['lift'], res['none'])
+
     def test_vanilla_supply_check_target_runs(self):
         p = self.p.setup('build_vsup')
         p.handlers[p.frame['land']] = lambda fac, e: 0.0
         p.handlers[p.frame['trip']] = lambda a, e: 10.0
-        p.handlers[p.frame['vcore']] = lambda a, leg: leg < 100
+        p.handlers[p.frame['vcore']] = lambda a, leg, lift: leg < 100
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         p.regs = {0: Obj(), 1: Obj(posx=0, posy=0), 2: Obj(posx=10, posy=0)}
         self.reaches(p, 0, {'end'})
         self.assertTrue(p.regs[p.frame['res']])
+
+    def test_vanilla_supply_check_rally_leg_agrees_with_the_engine(self):
+        """An army beyond AI_Army_MaxDistNoRally of the target gathers on our land first, and the engine prices the walk
+        from there: the shared check is asked at least the target's distance to our land (when no ride is credited);
+        an army at the target is asked its own short walk."""
+        p = self.p.setup('build_vsup')
+        seen = []
+        p.handlers[p.frame['land']] = lambda fac, e: 500.0 if e['posx'] > 0 else 0.0
+        p.handlers[p.frame['trip']] = lambda a, e: a['dist']
+        p.handlers[p.frame['vcore']] = lambda a, leg, lift: seen.append(leg) or True
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        for dist in (80.0, 280.0):
+            del seen[:]
+            p.regs = {0: Obj(), 1: Obj(posx=0, posy=0, dist=dist), 2: Obj(posx=dist, posy=0)}
+            self.reaches(p, 0, {'end'})
+            self.assertTrue(seen)
+            if dist > 150:
+                self.assertGreaterEqual(seen[0], 500.0)
+            else:
+                self.assertLess(seen[0], 500.0)
 
     def test_raid_supply_follows_the_shared_vanilla_check(self):
         """aimod_raidsup always asks the shared vanilla supply check (a held free drop included: the check models it);
@@ -311,10 +352,11 @@ class EmittedSectionsRun(unittest.TestCase):
         owner = Obj()
         for leg, ok in ((300.0, False), (30.0, True)):
             p = self.p.setup('build_raidsup')
-            p.handlers[p.frame['vcore']] = lambda a, d: d < 100
+            p.handlers[p.frame['vcore']] = lambda a, d, lift: d < 100
             p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
             p.maps[p.map_ids['sdfree']][owner] = 100.0  # a free drop seen now
-            p.regs = {0: Obj(maxSupply=300, supply=300, owner=owner, posx=0, posy=0), 1: leg, 2: leg, 3: False}
+            p.regs = {0: Obj(maxSupply=300, supply=300, owner=owner, posx=0, posy=0), 1: leg, 2: leg, 3: False,
+                      4: Obj()}
             self.reaches(p, 0, {'end'})
             self.assertEqual(p.regs[p.frame['res']], ok)
 
