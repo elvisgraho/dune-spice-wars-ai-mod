@@ -50,12 +50,20 @@ HRES = '$HResolutions.'
 
 
 def inf_reserve(fb, b, cx, fac, dst):
-    """f64 register `dst` = the Influence faction `fac` must keep for its council objective (CN_RESERVE), 0 when it has
-    none. The one reader other Influence spenders call: they add it to their own floor (docs/AI-POLICY.md council)."""
+    """f64 register `dst` = the Influence faction `fac` must keep for its council objective (CN_RESERVE) or for the war
+    on the leader its plan names (WAR_RESERVE, the larger of the two), 0 when it has none. The one reader other Influence
+    spenders call: they add it to their own floor (docs/AI-POLICY.md council, war chest)."""
     fb.op('Mov', dst=dst, src=b.const('f64', 0))
     done = _uid('cnrs')
     _map_val(fb, b, cx, _global_map(fb, b, cx, CN_RESERVE), fac, done, dst=dst)
     fb.label(done)
+    # the war chest (WAR_RESERVE): the quote of the war on the leader our plan names, until it is declared. The larger of
+    # the two holds: the same stock pays for either.
+    war, wdone = fb.reg(cx.t('f64')), _uid('cnrw')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, WAR_RESERVE), fac, wdone, dst=war)
+    fb.op('JSLte', a=war, b=dst, offset=wdone)
+    fb.op('Mov', dst=dst, src=war)
+    fb.label(wdone)
     return dst
 
 
@@ -716,8 +724,15 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='cv_end')
     vanilla_gate(fb, b, fac, 'cv_end')
     v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CN_OBJ), fb.dyn(fac))
-    fb.op('JNull', reg=v, offset='cv_end')
-    obj = b.cast(v, 'String')
+    obj = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=obj, src=fb.string('none'))
+    fb.op('JNull', reg=v, offset='cv_noobj')
+    fb.op('Mov', dst=obj, src=b.cast(v, 'String'))
+    fb.op('JAlways', offset='cv_hasobj')
+    # no objective: vanilla's ballot stands unless the war chest (WAR_RESERVE) needs the Influence it pays (`cv_trim`)
+    fb.label('cv_noobj')
+    fb.op('JSLte', a=inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64'))), b=b.const('f64', 0), offset='cv_end')
+    fb.label('cv_hasobj')
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset='cv_end')
     lm = b.field(st, 'landsraad')
@@ -795,7 +810,7 @@ def build_council_vote(cx, helpers, new_ids):
     _pick_choice(fb, b, cx, tr, 'no', fkd, ch)
     fb.op('JAlways', offset='cv_go')
     fb.label('cv_pur')
-    _ne(fb, b, obj, 'pursue', 'cv_end')
+    _ne(fb, b, obj, 'pursue', 'cv_trim')  # `none`: the war chest's trim only (an objective is one of the four)
     fb.op('JNull', reg=gv, offset='cv_trim')
     fb.op('Mov', dst=tr, src=gv)
     _pick_choice(fb, b, cx, tr, 'self', fkd, ch)

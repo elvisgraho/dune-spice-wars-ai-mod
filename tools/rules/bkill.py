@@ -39,7 +39,7 @@ Fails safe: each in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
-from rules.pairs import propose, PK_BKWAR, PK_TRUCE
+from rules.pairs import propose, _war_cost, PK_BKWAR, PK_TRUCE
 from rules.choam import choam_finish
 from rules.council import gov_finish
 from rules.victory import emit_heg_finish, VH_PERIOD
@@ -526,6 +526,8 @@ def build_bkill_propose(cx, helpers):
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset='end')
     x = fb.reg(cx.t('ent.Faction'))
+    wrm = _global_map(fb, b, cx, WAR_RESERVE)
+    b.call('haxe.ds.ObjectMap.remove', wrm, fb.dyn(fac))  # rewritten below while the plan still needs the war
     bkv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     lvv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(fac))
     fb.op('JNull', reg=lvv, offset='end')
@@ -539,6 +541,14 @@ def build_bkill_propose(cx, helpers):
     fb.op('JNull', reg=cur, offset='end')
     fb.op('JEq', a=cur, b=fac, offset='end')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, cur), offset='truce')
+    # the war chest: the engine's quote of this war, kept out of every Influence spender's reach until it is declared
+    # (rules/council.py `inf_reserve`; killplan 71cad88c: Harkonnen's 20-49 Influence vs a ~52 quote, 30 of it paid at
+    # each council, no war on Atreides for 1240 s of the plan)
+    wq = _war_cost(fb, b, cx, fac, cur)
+    nwr = _uid('nwr')
+    fb.op('JSLte', a=wq, b=b.const('f64', 0), offset=nwr)
+    b.call('haxe.ds.ObjectMap.set', wrm, fb.dyn(fac), fb.dyn(wq))
+    fb.label(nwr)
     propose(fb, b, cx, fac, cur, PK_BKWAR, t)
     # coalition truce (user: partner up means truce, broken when the plan turns on them: the war proposal above
     # declares war on a new leader): every other alive faction at war with us that isn't the leader and is in the plan

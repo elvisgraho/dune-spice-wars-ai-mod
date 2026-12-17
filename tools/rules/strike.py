@@ -396,6 +396,18 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     a2 = _army_loop(fb, b, units, un, j, 'u', 'o')
     fb.op('JNotNull', reg=b.field(a2, 'harvestComponent'), offset='u')
     fb.op('Mov', dst=ae, src=a2)
+    # stall clock (`lastSufficientPathMovementTime`, see strike_skip): an order army held in a fight (micro's attack,
+    # a strike) makes no path progress, and checkRegroupOrder cancels the whole order 5 s later (Fremen's Liberates of
+    # Atreides villages 2050 / 2510 / 2940: 9, 82 and 8 s after launch, never reaching Action). A fight is not a jam: the
+    # clock reads now while the army fights, so the cancel only fires on a march that stalls outside one.
+    nfst = _uid('nfst')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', ae), offset=nfst)
+    gst = fb.try_()
+    mob = b.as_a(ae, 'ent.MobileEntity', nfst + 'e')
+    fb.op('SetField', obj=mob, field=cx.field(fb.regs[mob], 'lastSufficientPathMovementTime'), src=t)
+    fb.label(nfst + 'e')
+    fb.end_try(gst)
+    fb.label(nfst)
     fb.op('Call1', dst=st, fun=striking, arg0=ae)
     fb.op('JTrue', cond=st, offset='u')
     fb.op('Null', dst=e)

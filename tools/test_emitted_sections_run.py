@@ -775,6 +775,26 @@ class EmittedSectionsRun(unittest.TestCase):
         p, us, lead, state, ids = self._victory_world('build_bkill_propose', level=1)
         self.reaches(p, 0, {'end'})
 
+    def _war_chest_world(self, quote, at_war=False):
+        """build_bkill_propose at level 1 with the engine quoting `quote` Influence (None: free) for the war on the leader."""
+        p, us, lead, state, ids = self._victory_world('build_bkill_propose', level=1)
+        by_name = {'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
+                   'logic.state.State.areAtWar': lambda s, a, b: at_war,
+                   '$HDiplomacy.getWarDeclaringCosts': lambda f, e: Arr(
+                       [] if quote is None else [Obj(res='Influence', qty=quote)])}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[ids['wrsv']][us] = 999.0  # a stale chest: every pass rewrites or clears it
+        self.reaches(p, 0, {'end'})
+        return p.maps[ids['wrsv']].get(us)
+
+    def test_war_chest_holds_the_quote_until_the_war_is_declared(self):
+        # killplan 71cad88c: Harkonnen sat at 20-49 Influence for 1240 s of an intervene plan, paying 30 at each council,
+        # while the war on the leader quoted ~52. The plan publishes the quote (inf_reserve keeps the stock above it) ...
+        self.assertEqual(self._war_chest_world(52.0), 52.0)
+        # ... a free war needs none, and once at war with the leader nothing is held
+        self.assertIsNone(self._war_chest_world(None))
+        self.assertIsNone(self._war_chest_world(52.0, at_war=True))
+
     # pair decisions (rules/pairs.py, rules/peace.py): they run and act on what the proposals and the stance say, once
     # per pair; no assertion on a tuning number
     EREASON = json.loads((Path(__file__).parent / 'ereason.json').read_text(encoding='utf-8'))
@@ -1729,7 +1749,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual([r['tg'] for r in logs if r.get('e') == 'cnobj'], [50])
 
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
-                        committed=False, third_obj=None):
+                        committed=False, third_obj=None, war=None):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
         index of `choices`): (the setVotes calls, the logged rows). `side` (faction kind -> [(choice, votes)]) makes the
         open ballot readable: the other factions' votes, `minors` the minor houses', `left` what the leader may still cast
@@ -1771,6 +1791,8 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.map_ids['cnobj']][self._ballot_third] = third_obj
         p.maps[p.map_ids['vtgt']][us] = rival if target else None
         p.maps[p.map_ids['cnres']][us] = reserve
+        if war is not None:  # the war chest (map wrsv, rules/bkill.py): the quote of the war on the leader
+            p.maps[p.map_ids['wrsv']][us] = war
         called = []
         p.handlers[frame['tid']] = lambda *a: called.append(a)
         p.regs.update({0: Obj()})
@@ -1831,6 +1853,19 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual([(r['act'], r['want']) for r in rows], [('trim', 80)])
         self.p.logs = []
         sets, rows, _ = self._council_ballot('deny', ['Other'], [[(1, True)]], reserve=50.0)
+        self.assertEqual((sets, rows), ([], []))
+
+    def test_council_vote_trims_vanillas_ballot_to_the_war_chest(self):
+        # no council objective at all (Harkonnen in killplan 71cad88c): vanilla's ballot paid 30 of its 20-49 Influence at
+        # each council while the war on the leader quoted ~52. The war chest alone trims it (the stub holds 100 Influence
+        # and vanilla's ballot pays 40); a chest the stock already covers, or none, leaves it alone
+        sets, rows, _ = self._council_ballot(None, ['Other'], [[(1, True)]], war=80.0)
+        self.assertEqual(sets, [('Other', (1, True), 0)])
+        self.assertEqual([(r['act'], r['want']) for r in rows], [('trim', 80)])
+        self.p.logs = []
+        sets, rows, _ = self._council_ballot(None, ['Other'], [[(1, True)]], war=50.0)
+        self.assertEqual((sets, rows), ([], []))
+        sets, rows, _ = self._council_ballot(None, ['Other'], [[(1, True)]])
         self.assertEqual((sets, rows), ([], []))
 
     def test_council_vote_dilute_votes_choam_dilution_yes(self):

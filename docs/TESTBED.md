@@ -588,6 +588,7 @@ next council: `ch` = DuneGovernor). Maps for rules: `cnfin` (faction -> days to 
 run: that `EnumField` of the winning choice reads (`wi` / `wk` null means the cast of the Dyn to `EResolutionChoice`
 failed), and that the `closeVotes` call site was found (the build refuses to build otherwise).
 Live check lines (`_live_council`): `council:` councils seen, per resolution the winner and the votes, the Governor holder and `grem%`, `cnest` `lim` per faction, and the `us` = floor(`cv` + `inf`) mismatch count.
+War chest live check (killplan, a member of the plan not yet at war with the leader): `pdec` why bk r MissingResources then a `dwar` bk 1 within a few game days instead of 1000+ s; `res` on that member's `pdec` rows = the quote (~52); `cnact` act `trim` with `obj` none at a council, `cnf` `pi` 0 for it; its `econ` `inf` climbing between councils. Stall clock: a Liberate of a leader village that meets an army en route no longer ends `stop src AIOrders.checkRegroupOrder` ph 3 within 10 s of a micro `Attack`; its `phase` rows reach 5 or the order ends by a unit death / peace.
 
 **Steering live check (`cnobj`, `cnact`; needs 25+ game minutes, a faction whose route is `gov`: a `vplan` row with `sr` gov).**
 `cnobj` per AI faction on a change: `obj` `pursue` only with `vplan` plan lead / accelerate, `sr` gov and `cnest` `el` 1;
