@@ -900,6 +900,10 @@ CN_DIL_OWN = 0.25     # our CHOAM share ratio under which we vote CHOAMDilution 
                       # at its 30% stake line would fall under it); a tuning guess, judged live
 CN_RESERVE = 'cnres'  # map: faction -> f64 Influence the objective needs by the next council (absent / 0: none); every other Influence
                       # spender keeps its stock above it (council.inf_reserve is the reader)
+WAR_RESERVE = 'wrsv'  # map: faction -> f64 Influence the war on the leader our plan names costs (the engine's quote, rules/bkill.py
+                      # `build_bkill_propose` writes it each pass while we are in the plan and not at war with it; absent: none);
+                      # council.inf_reserve reads max(CN_RESERVE, this): vanilla's council ballot (30 Influence of Harkonnen's 20-49
+                      # at g2400 / g3000, killplan 71cad88c) and the Annex floor no longer eat the war chest
 CN_INV_COST = 10      # Landsraad_CharterInvestmentCost: Influence a charter investment click costs (attributes 833 / 834 may change it)
 CN_VOTE_STEP = 10     # Landsraad_VotesStep: ballots move in steps of this many votes
 
