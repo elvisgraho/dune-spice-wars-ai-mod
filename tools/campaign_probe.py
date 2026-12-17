@@ -249,6 +249,13 @@ class Probe:
             if isinstance(args[0], (list, tuple)) and not hasattr(args[0], 'get'):  # a bare list has no other field (an ArrayObj stand-in answers `array` itself)
                 return None
             return args[0].get(args[1])
+        if name == '$Std.string':  # Haxe's Std.string: an array prints as [a,b] (trade.py reads a treaty list this way)
+            v = args[0]
+            if isinstance(v, (list, tuple)):
+                return '[' + ','.join(str(x) for x in v) + ']'
+            return 'null' if v is None else str(v)
+        if name.endswith('String.indexOf'):
+            return args[0].find(args[1])
         if name.endswith('String.__compare'):
             return (args[0] > args[1]) - (args[0] < args[1])
         if name.endswith('get_lifeRatio'):
