@@ -226,10 +226,86 @@ def _ride_free(fb, b, cx, fac, t, no):
     fb.op('JSGt', a=rq, b=b.const('f64', RIDE_FRESH), offset=no)
 
 
-def _ride_leg(fb, b, cx, fac, t, d, critical=False):
+def _ride_reach(fb, b, cx, fac, s, no):
+    """Jump to `no` when the engine would refuse a worm ride plan to the structure s (ent.Entity reg; null: no verdict,
+    falls through) of fac (REVERSING "Worm ride thumper slots"): fillWormAttackSteps floods the faction's PathGrid from the
+    landing point (the sand cell nearest the target) within WormRiding.getMaxTravelDist, and the thumper slots are only
+    accepted on cells of OUR zones that are sand (gameFlags 1 | 16, all required), so the flood must reach such a cell.
+    The same two PathGrid.findNearest queries, run synchronously; the cost metric is the engine's (sand +0.25, a zone
+    not ours +1, a deep desert not ours +3 per unit), so a target behind enemy deep desert is refused at ~95 units while
+    one beside our land rides 300. The verdict is kept RIDE_REACH_T s per target (map `wrch`: +time = rides, -time =
+    refused). Any error or missing grid: no verdict (the ride stays assumed). Not the slot packing (n armies in a 30 disc):
+    that stays the engine's refusal (`wstall` plan)."""
+    u = _uid('rrc')
+    refuse = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=refuse, value=False)
+    g = fb.try_()
+    fb.op('JNull', reg=fac, offset=u + 'e')
+    fb.op('JNull', reg=s, offset=u + 'e')
+    f64 = cx.t('f64')
+    now, v, age, zero = (fb.reg(f64) for _ in range(4))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    fb.op('Mov', dst=zero, src=b.const('f64', 0))
+    wrch = _global_map(fb, b, cx, 'wrch')
+    cv = b.call('haxe.ds.ObjectMap.get', wrch, fb.dyn(s))
+    fb.op('JNull', reg=cv, offset=u + 'f')
+    fb.op('SafeCast', dst=v, src=cv)
+    fb.op('JSLt', a=v, b=zero, offset=u + 'n')
+    fb.op('Sub', dst=age, a=now, b=v)  # a fresh "rides"
+    fb.op('JSGt', a=age, b=b.const('f64', RIDE_REACH_T), offset=u + 'f')
+    fb.op('JAlways', offset=u + 'e')
+    fb.label(u + 'n')
+    fb.op('Add', dst=age, a=now, b=v)  # a fresh "refused"
+    fb.op('JSGt', a=age, b=b.const('f64', RIDE_REACH_T), offset=u + 'f')
+    fb.op('Bool', dst=refuse, value=True)
+    fb.op('JAlways', offset=u + 'e')
+    fb.label(u + 'f')
+    pg = b.field(fac, 'pathGrid')
+    fb.op('JNull', reg=pg, offset=u + 'e')
+    fn = cx.fn('world.PathGrid.findNearest')
+    pt_t = cx.code.types[fn.type.value].definition.ret.value
+    # 1: the landing point, the sand cell nearest the target (the engine's own query: walk 128, stop 158 | 32, flag 16)
+    p1 = fb.reg(pt_t)
+    fb.op('New', dst=p1)
+    fb.op('SetField', obj=p1, field=cx.field(pt_t, 'x'), src=b.field(s, 'posx'))
+    fb.op('SetField', obj=p1, field=cx.field(pt_t, 'y'), src=b.field(s, 'posy'))
+    q1 = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=q1)
+    b.put(q1, 'from', p1)
+    b.put(q1, 'walkCollision', b.const('i32', 128))
+    b.put(q1, 'stopCollision', b.const('i32', 158 | 32))
+    b.put(q1, 'gameFlags', b.const('i32', 16))
+    land = b.call('world.PathGrid.findNearest', pg, fb.dyn(q1))
+    fb.op('JNull', reg=land, offset=u + 'x')  # no landing point: no ride
+    # 2: our own sand within the worm range of it (the flood of the plan; flags 1 | 16 | 4096 = own zone AND sand)
+    wr = b.call('ent.Faction.get_wormRiding', fac)
+    fb.op('JNull', reg=wr, offset=u + 'e')
+    q2 = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=q2)
+    b.put(q2, 'from', land)
+    b.put(q2, 'walkCollision', b.const('i32', 222 | 32))
+    b.put(q2, 'maxCost', b.call('logic.faction.WormRiding.getMaxTravelDist', wr))
+    b.put(q2, 'gameFlags', b.const('i32', 1 | 16 | 4096))
+    own = b.call('world.PathGrid.findNearest', pg, fb.dyn(q2))
+    fb.op('JNotNull', reg=own, offset=u + 'y')
+    fb.label(u + 'x')
+    fb.op('Bool', dst=refuse, value=True)
+    fb.op('Neg', dst=v, src=now)
+    fb.op('JAlways', offset=u + 's')
+    fb.label(u + 'y')
+    fb.op('Mov', dst=v, src=now)
+    fb.label(u + 's')
+    b.call('haxe.ds.ObjectMap.set', wrch, fb.dyn(s), fb.dyn(v))
+    fb.label(u + 'e')
+    fb.end_try(g)
+    fb.op('JTrue', cond=refuse, offset=no)
+
+
+def _ride_leg(fb, b, cx, fac, t, d, critical=False, s=None):
     """d (f64 reg) -> the walking part of a trip d long when fac's plan gate (rules/ride.py) would ride it, in place:
     a thumper free (_ride_free), d >= RIDE_MIN, and d >= RIDE_FAR or RIDE_SPARE free (map `wfreen`; critical=True: a
-    contest, the last free one is enough). The ride covers RIDE_LEG of it at no supply. Unchanged otherwise."""
+    contest, the last free one is enough), and the engine would accept a ride plan to the structure s when given
+    (_ride_reach). The ride covers RIDE_LEG of it at no supply. Unchanged otherwise."""
     u = _uid('rleg')
     fb.op('JSLt', a=d, b=b.const('f64', RIDE_MIN), offset=u)
     _ride_free(fb, b, cx, fac, t, u)
@@ -241,6 +317,8 @@ def _ride_leg(fb, b, cx, fac, t, d, critical=False):
         fb.op('SafeCast', dst=fq, src=fv)
         fb.op('JSLt', a=fq, b=b.const('f64', RIDE_SPARE), offset=u)
         fb.label(u + 'f')
+    if s is not None:
+        _ride_reach(fb, b, cx, fac, s, u)
     fb.op('Sub', dst=d, a=d, b=b.const('f64', RIDE_LEG))
     fb.op('JSGte', a=d, b=b.const('f64', 0), offset=u)
     fb.op('Mov', dst=d, src=b.const('f64', 0))

@@ -256,7 +256,9 @@ a recovery walk requires the original eligible order in Regroup. Do not replay a
 or overwrite Engage or Action. Evaluate simultaneous losses per warning, time away from the
 objective, repeated escapes and completion. A single loss can cost less than abandoning a
 capture. **Worm rides.** `ride.py` supplies transport to a legal order. Keep the walking fallback and avoid
-spending a thumper on neutral pillage.
+spending a thumper on neutral pillage. The engine refuses a ride plan unless a flood from the target reaches sand of our own
+zones inside the worm range (REVERSING "Worm ride thumper slots"): the plan gate and the supply filters ask the engine's
+own flood (`common._ride_reach`) and credit no ride for a target it refuses, so those orders are judged on their walk.
 
 **Economy and doctrine.** Keep the requested policy of filling affordable command points and
 favoring temporary units for overflow disband. Maintain scouting coverage (`orni.py`). Check

@@ -24,6 +24,11 @@ the order waits in Regroup for good). Fremen armies were in transit 5 times in 3
   choice). Other factions and order kinds: vanilla's choice.
   The worm plan runs with our completion closure (InstanceClosure over a dynobj {ao, o, d}): a failure runs the
   walk plan for the order with its own completion d (log `wstall` why plan, r = EReason); Success -> d.
+  The engine accepts a worm plan only when the flood from the target's landing point (cost <= getMaxTravelDist, in the
+  faction grid's costs: sand +0.25, a zone not ours +1, deep desert not ours +3 per unit) reaches sand of our own zones
+  and fits one slot per army there (REVERSING "Worm ride thumper slots"); `common._ride_reach` runs the first half
+  (two PathGrid.findNearest queries, verdict per target for RIDE_REACH_T in map `wrch`): the plan gate walks (why
+  reach) and the supply filters (`_ride_leg` with the target) credit no ride for a target the engine would refuse.
 - `wride` (the requestRide call in checkRegroupOrder -> wrapper with the order as an extra argument): Success
   releases the claim (log `wride`: d, stock left) and the order asks no more (map `wdone`: vanilla re-asks every
   tick until the riders land; an army still on its Worm step after RIDE_PICKUP_T walks: landed outside the step's arrival tolerance (vanilla would
@@ -222,6 +227,11 @@ def _build_decide(cx, helpers):
     fb.op('Sub', dst=wbq, a=t, b=wbq)
     fb.op('JSLt', a=wbq, b=b.const('f64', RIDE_BAD_T), offset='walk')
     fb.label('wbok')
+    # the engine's thumper slots exist only on sand of our own zones within the worm range of the target (REVERSING
+    # "Worm ride thumper slots"): a structure target the flood from it can't reach our land from walks (common._ride_reach;
+    # the same verdict the supply filters read). Group targets (contests, chases) have no structure: no verdict.
+    fb.op('Mov', dst=why, src=fb.string('reach'))
+    _ride_reach(fb, b, cx, fac, _otgt(fb, b, cx, 1), 'walk')
     fb.op('Mov', dst=why, src=fb.string('stock'))
     # the last free thumper only for reach or time (thumpers don't come back before 5k hegemony: 3 short early
     # Annex rides spent the whole stock by 6 min): a far trip (>= RIDE_FAR), a contest or a Defense; a shorter
