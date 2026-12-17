@@ -59,6 +59,7 @@ from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.strat import _has_action, _launch_ready, _press_reach, _press_why
+from rules.joint import joint_launch
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
 RAID_FC_ENTER = 1.2  # forecast entry for a raid (abort ABORT): bolder than ENTER (user: raids on enemies were too
@@ -326,6 +327,18 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     w_atk = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=w_atk, value=True)
     fb.op('CallN', dst=wfc, fun=helpers['forecast'], args=[fac, ve, b.const('f64', RAID_FC_T), w_atk, units])
+    # the press: the other plan members pressing this village count as at the launch's final gate (rjf below), else a
+    # joint press that launched on their power was dropped `weak` on the first judgement that left them out
+    wjq, wjo, wjt = (fb.reg(cx.t('f64')) for _ in range(3))
+    wjb = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=wjb, value=True)
+    fb.op('Call3', dst=wjq, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=wjb)
+    fb.op('JSLte', a=wjq, b=zero, offset='aw_nj')
+    _fc_sides(fb, b, cx, fac, wjo, wjt, 'aw_nj')
+    fb.op('JSLte', a=wjt, b=zero, offset='aw_nj')
+    fb.op('Add', dst=wjo, a=wjo, b=wjq)
+    fb.op('SDiv', dst=wfc, a=wjo, b=wjt)
+    fb.label('aw_nj')
     fb.op('JSLt', a=wfc, b=abort, offset='ab_weak')
     fb.op('JAlways', offset='ord')
     rel = fb.reg(cx.t('i32'))
@@ -359,6 +372,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
                                                  ('sd', sd), ('n', un), ('sa', sa), ('rel', relf)])
             fb.op('JAlways', offset='ord')
             fb.label(f'ab_{why}_stop')
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'jlv'), fb.dyn(fac))  # its press is off: no partner waits on it
         _order_change(fb, b, cx, o, 'stop', cancel)
         _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'abort'), ('why', why),
                                              ('tgt', ve), ('H', hr), ('M', mr), ('ph', ph), ('pr%', pr),
@@ -1046,6 +1060,17 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
                                          ('ax', ax), ('nc', vn)])
     fb.op('JAlways', offset='end')
     fb.label('homeok')
+    # the press: partners whose press on this village launched earlier are due there later than ours would be: wait so
+    # the members arrive together (rules/joint.py aimod_jsync; the wait ends when their due time comes)
+    fb.op('JFalse', cond=prs, offset='syncok')
+    jhold = fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=jhold, fun=helpers['jsync'], arg0=fac, arg1=best, arg2=arr)
+    fb.op('JSLte', a=jhold, b=zero, offset='syncok')
+    _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'sync'), ('tgt', best),
+                                         ('dly', jhold), ('n', b.field(arr, 'length'))])
+    fb.op('JAlways', offset='end')
+    fb.label('syncok')
     # the battle forecast with the armies picked (rules/forecast.py): what can be at the
     # village within RAID_FC_T (the walk and the pillage) at full weight, against them; the walking abort below uses
     # the same measure at ABORT. The candidate test above stays a cheap filter
@@ -1116,6 +1141,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rord'), fb.dyn(res), fb.dyn(t))  # ours: `weak` applies
     fb.op('JFalse', cond=prs, offset='fail')
     _press_why(fb, b, cx, fac, 'start')
+    joint_launch(fb, b, cx, fac, best, arr)  # where and when this press is due, for the partners' jsync
     fb.label('fail')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'start'), ('tgt', best), ('H', best_h),
                                          ('M', m), ('n', b.field(arr, 'length')), ('dm', best_d),
