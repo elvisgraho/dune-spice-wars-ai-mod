@@ -68,7 +68,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   +1000 g750 / 1500 / 2250 / 3001 / 3751). Leader g1270, `phase` 0 until g2930: P 1.27-1.92M (2.5-3.5x Da) but Pm
   0.33-0.76M under the 1.65 Da bar (190306 had the same shape). One `kstrike` (Fremen `bar` 514k g3150, base hp 99 ->
   85), `kabort` Harkonnen g3680. Raids on Atreides villages: 9 starts, ~73 `refuse` (ready / weak). Fremen reached
-  27.1k. Agent on: phase 0 held 1660 s.
+  27.1k. Phase 0 cause: Pm counts only power that can walk to the base; Smugglers 0.5-0.9M and Harkonnen 0.3-0.4M were
+  `gfar` all game (refused at max supply: a ~740 walk costs more than max supply 155-225; no supply damages health,
+  `Army_Supply_NoSupplies_MaxHealthDamageRatio`), their foothold chain Authority-bound (`footx` why 4: Harkonnen au
+  39-216 vs cm 218 g1670-2610 after its one `footann` g1620; Smugglers au 72-285 vs cm 175-295, no `footann`); Fremen
+  alone read Pm / Da 0.14-1.72 against the 1.65 bar held 20 s. Built (cd03fbf, unrun; widens the 2026-10-24 `urg` pair,
+  1.65 / 1.5 from baseline 9c4f928): a leader at >= `BC_LATE_H` 18k Hegemony takes the 1.2 / 1.25 Da bars at any ETA
+  (`phase` `late` / `kp` / `kk`, `state` `kp` / `kk`); `urg` unchanged. Check: `phase` 0 -> 1 well before g2930,
+  a strike per go, base hp falls. Reopen: the 20 s hold never holds (then a smoothed Pm), muster exits after 600 s.
+  Agent on: the far members' foothold Annexes starved of Authority.
 - Killplan 194621 (build ff6cbf0: stones vs HQ Authority, foothold raid hold, ring off sand, go foothold, wave chase):
   lost, Atreides Hegemony g3001 (h 23.3k g1200 flat to g1800, 26.8k g2100, 30.1k g3000; `p` 1960 from g1500). `phase`
   0 -> 1 at g1420 (190306: g2140). Three goes, no `kstrike`, three `kabort` with `ring` 0-120k: go 1 g1565-1870 (Fremen,
