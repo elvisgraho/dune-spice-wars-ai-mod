@@ -63,6 +63,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Killplan 201717 (build 41a6316: drain / pack commits, leader capture contest, on-ring clocks, M via refill gate;
+  before the one-stack go): lost, Atreides Hegemony g3752 (h 21.7k g1200, 26.7k g2400, 29.1k g3000; `ImperialTaxPaid`
+  +1000 g750 / 1500 / 2250 / 3001 / 3751). Leader g1270, `phase` 0 until g2930: P 1.27-1.92M (2.5-3.5x Da) but Pm
+  0.33-0.76M under the 1.65 Da bar (190306 had the same shape). One `kstrike` (Fremen `bar` 514k g3150, base hp 99 ->
+  85), `kabort` Harkonnen g3680. Raids on Atreides villages: 9 starts, ~73 `refuse` (ready / weak). Fremen reached
+  27.1k. Agent on: phase 0 held 1660 s.
 - Killplan 194621 (build ff6cbf0: stones vs HQ Authority, foothold raid hold, ring off sand, go foothold, wave chase):
   lost, Atreides Hegemony g3001 (h 23.3k g1200 flat to g1800, 26.8k g2100, 30.1k g3000; `p` 1960 from g1500). `phase`
   0 -> 1 at g1420 (190306: g2140). Three goes, no `kstrike`, three `kabort` with `ring` 0-120k: go 1 g1565-1870 (Fremen,
