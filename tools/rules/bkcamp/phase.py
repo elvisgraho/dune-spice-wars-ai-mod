@@ -324,11 +324,13 @@ def _emit_phase(c):
     # spare armies (thresholds BC_SPARE_K, strat `_launch_ready`): while no strike is committed the campaign claims only this
     # member's share of BC_SPARE_K x the go bar (Da x BC_KILL, split by reachable power: pmo / pm, like the kit wait release); the
     # armies beyond it (spo / spq, read by muster.py and go.py) are left unclaimed for a leader village. Never in attrition (phase
-    # 0: every army is the press's already) nor with a strike out (the base outranks the village)
+    # 0: every army is the press's already), never in the go (phase 2: the go claims and gathers every army, strike mass counts)
+    # nor with a strike out (the base outranks the village)
     spo, spq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     fb.op('Bool', dst=spo, value=False)
     fb.op('Mov', dst=spq, src=zero)
     fb.op('JSLt', a=ph, b=b.const('i32', 1), offset='sp_d')
+    fb.op('JEq', a=ph, b=b.const('i32', 2), offset='sp_d')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='sp_d')
     fb.op('JSLte', a=pm, b=zero, offset='sp_d')
     fb.op('JSLte', a=pmo, b=zero, offset='sp_d')

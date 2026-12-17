@@ -257,8 +257,8 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st):
 def _emit_go(c):
     """The go: re-claims, the strike point, gather / approach, the foothold hold, the strike commit."""
     (_ours_claimed, b, bcgo, bcmc, be, cx, dd, dg, fac, fb, free, gm, helpers, j, ld, mlen, mm_, mn, my, n, ok,
-     orders, pw, q, spo, spq, st, stg, t, zero,) = _take(c, '_ours_claimed b bcgo bcmc be cx dd dg fac fb free gm helpers j ld mlen mm_ mn my n ok orders pw q '
-        'spo spq st stg t zero')
+     orders, pw, q, st, stg, t, zero,) = _take(c, '_ours_claimed b bcgo bcmc be cx dd dg fac fb free gm helpers j ld mlen mm_ mn my n ok orders pw q '
+        'st stg t zero')
     fb.label('go')
     # every pass of the go, before anything else: our armies in the campaign area (within BC_MUSTER_R of the base,
     # or no farther from it than our staging structure + 200) that are free or still hold our claim are claimed
@@ -277,8 +277,6 @@ def _emit_go(c):
     fb.op('Mov', dst=gcr, src=gcq)
     fb.label('gc_r')
     gck = fb.reg(cx.t('i32'))
-    gsh = fb.reg(cx.t('f64'))  # the power this member's re-claim holds so far (the spare quota's count)
-    fb.op('Mov', dst=gsh, src=zero)
     gca = _army_loop(fb, b, my, mlen, gck, 'gcl', 'gcd')
     fb.op('JNotNull', reg=b.field(gca, 'harvestComponent'), offset='gcl')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', gca, be), b=gcr, offset='gcl')
@@ -286,18 +284,7 @@ def _emit_go(c):
     fb.op('JTrue', cond=ok, offset='gc_ok')
     _ours_claimed(gca, 'gc_ok', 'gcl')
     fb.label('gc_ok')
-    # spare (member.py `spo` / `spq`, thresholds BC_SPARE_K; a small block of the leader-village press fix, not the re-arm path): no
-    # strike is committed, so this member's claim holds only its share of BC_SPARE_K x the go bar; an army in the area beyond it is not
-    # claimed and stamped (map `bcsa`): the gather below leaves it out of the go's armies and strat's press may take it
-    fb.op('JFalse', cond=spo, offset='gc_nsp')
-    fb.op('JSLt', a=gsh, b=spq, offset='gc_nsp')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SPARE_ARMY), fb.dyn(gca), fb.dyn(t))
-    fb.op('JAlways', offset='gcl')
-    fb.label('gc_nsp')
     _claim_member(fb, b, cx, helpers, bcmc, gca, t, 'gcl')
-    gsq0 = fb.reg(cx.t('f64'))
-    fb.op('Call1', dst=gsq0, fun=pw, arg0=gca)
-    fb.op('Add', dst=gsh, a=gsh, b=gsq0)
     fb.op('JAlways', offset='gcl')
     fb.label('gcd')
     gv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
@@ -458,10 +445,6 @@ def _emit_go(c):
     grdy = _new_array(fb, b, cx)
     y = _army_loop(fb, b, my, mlen, j, 'ga', 'gad')
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='ga')
-    gspa = _age(fb, b, cx, _global_map(fb, b, cx, bks.SPARE_ARMY), y, t, 'ga_nsp')  # left unclaimed as spare this pass: not the go's
-    fb.op('JSGt', a=gspa, b=b.const('f64', 1), offset='ga_nsp')
-    fb.op('JAlways', offset='ga')
-    fb.label('ga_nsp')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', y, be), b=b.const('f64', BC_MUSTER_R), offset='ga_in')
     # ... or claimed by the campaign within BC_CLAIM_KEEP s, wherever it is (match 49: the direct raze's armies walking
     # from the strike points were neither near the base nor at staging, garr emptied and every pass ended early)

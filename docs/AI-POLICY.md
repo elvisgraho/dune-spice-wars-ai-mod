@@ -359,9 +359,9 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    members for ~1600 s with one strike committed (g2200, spent by g2260); `bkpress` `ar` 60-105, `ay` 0, 0 orders on an Atreides
    village; reach was not it: `raid` `refuse ready` stood 28-149 from the village with `nr` 3-14 armies in reach). The user's rule:
    take the leader's territory while the base kill is not striking, never at the base attack's cost. While no strike is committed
-   (map `bcsk` empty; phase 1-3, level 2) `bkcamp/phase.py` posts a per-member quota (`spo` / `spq`): its share (reachable power
+   (map `bcsk` empty; phase 1 muster and 3 regroup only, level 2: the go itself is never capped, strike mass counts) `bkcamp/phase.py` posts a per-member quota (`spo` / `spq`): its share (reachable power
    `pmo` / `pm`) of `BC_SPARE_K` 1.5 x the go bar (`Da` x `BC_KILL`), 2.25 `Da` coalition-wide (wider than the kit release's 1.2:
-   a go can commit within a minute). `muster.py` (phase 1, 3) and `go.py`'s re-claim (phase 2) claim armies only up to it; the
+   a go can commit within a minute). `muster.py` claims armies only up to it; the
    rest are left unclaimed and stamped (map `bcsa`, army -> time; `bcamp` act `spare`: `rq` quota, `rh` held, `nf` freed) and the
    go's gather leaves a stamped army out of its armies. `_launch_ready` (pick, keep forecast, raid) treats an army with a stamp
    under `SPARE_FRESH` 20 s (or a kit wait release stamp, `bcrl`) as free of the campaign's hold. A strike commit ends the quota
