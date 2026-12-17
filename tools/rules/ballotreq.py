@@ -61,8 +61,8 @@ def emit_allocate_ballot(fb, b, cx, helpers, fac, lm, arr, np_):
     # the resolution on the agenda
     wr = fb.get(act, 'resolution')
     fb.op('JNull', reg=wr, offset=br)
-    crt = cx.t('logic.state.CouncilResolution')
-    r = fb.reg(crt)
+    crt = 'logic.state.CouncilResolution'
+    r = fb.reg(cx.t(crt))
     j = fb.reg(i32)
     fb.op('Mov', dst=j, src=zi)
     lp = _uid('abl')
