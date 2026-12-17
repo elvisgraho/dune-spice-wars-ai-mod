@@ -96,6 +96,14 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Own-base defense (user: "when my base is attacked by both factions, i kind of must at least wear them down and re
+  recruit units to keep fighting"). Killplan 211827: Atreides (10-11 armies, ~595k) lost Arrakeen while its armies sat
+  150-300 out: 36 of 43 main-base Defense orders were cancelled within 2 s by our `retreat-all` (two stragglers lost a local
+  fight and their retreat cancelled the nine walking in; `mblock` 285 rows then kept them out). Fixed b0780fa: `retreat.py`
+  `_rt_homehold` holds a fight with a priority-10 Defense (in it, or walking in within FLEE_R) at RETREAT + 0.01; row `stay
+  why home`. Live: few `stop src unitMicroManagement` on a Defense, 5+ armies within 80 of the base in the first strike.
+  Agents on: Cease Fire on a razed main base, siege spending and reinforcement, the besieged leader's diplomacy.
+  Live only: healing at home under the base's guns (every village near the ring read `heal avoid`).
 - No-drain ground (user live 1bfa15c: "fremen just gathered at neutral territory for no reason"): the engine's
   `Army.isInHostileZone` drains everywhere but own / team `alliedZones`, and a Peace partner's zone only with attr 456
   (Corrino Imperial Command); neutral never. `shared._nodrain_zone` carries the truce clause and now also gates the
