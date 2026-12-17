@@ -16,6 +16,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (4) Harkonnen's 15 armies idle from g1550 (`skip why refill` d ~720, `footx why 4 nc 0`, ~317 `raid refuse`). Agents
   on all four. The report read a `skip` row's army hp as base life ("min 2%", "100% at the end"); fixed 916a755: the
   campaign series reads `bcp` `life` / `lifemax` (221611 now 100 -> 4%, min 3).
+  Ring and finisher (07add1b, unrun): 221611 had 26 `in80` rows before any strike (d 55-79: ring point 100 from the base,
+  on-point tolerance 45, guns 80) and Fremen stood on the ring ~20 s before Smugglers (flat CONTEST_SPD 6 walk plan).
+  Now `BC_ARR_RING` 130, `BC_KS_SAFE` 125; a member's stack walk = its slowest army's route / `Unit.getSpeed` (clamp
+  0.5-2 x CONTEST_SPD, a guess), so faster stacks leave later; the strike floor `kneed` (plateau / decide / timeout /
+  `kabort` / growth) and the muster's `BC_GO_NEAR` bar scale with sqrt(life ratio) like the other bars (1ecb7bb), so a
+  4% base asks ~0.2 x the old floor. Check: no `in80` before `kstrike`, `onring` `since` within ~10 s across members,
+  `kstrike` not `kabort` below 10% life. Open: the defenders' armies still fight the ring (Da ~1M vs ring 350k).
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
@@ -378,7 +385,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Built (340fe11 + 1da8e5e, unrun): a main base under `BC_DMG_LIFE` 0.6 waits for no kit; the timeout is sticky per muster
   (`bckto`); `l2` needs Landsraad 2 and `BC_KIT_INTEL` 300 Intel (`bckc`, a guess from one run); `_arrive_gate` asks only
   `DR_HOLD_SUP` of an army on our land when the target is a damaged main base (Fremen's four full armies 450-480 out were
-  `skip refill` 300 s). Ring geometry checked: guns range 80, ring 100, no army crossed them. Check: no `kitwait` at `hp%`
+  `skip refill` 300 s). Ring geometry: overturned by 221611 (below). Check: no `kitwait` at `hp%`
   under 60; `kittimeout` never followed by `kitwait` in one muster; fewer full-supply `skip refill`.
   Ring trickle (re-arm g4035-4335): armies from 450-1000 out reached the 100 ring 1-3 at a time; Fremen's 3 stood
   alone, vanilla's fight micro sent them at the defenders (dead / fled at hp 4). Replaced by the one-stack go (c75ce4e:
