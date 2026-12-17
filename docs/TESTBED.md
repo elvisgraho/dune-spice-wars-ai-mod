@@ -132,7 +132,8 @@ records it, so switching scenarios re-patches). Without the key, both boots stay
   was under 150 for 64-76% of Fremen's / Smugglers' samples): only each village's own Annex cost against the stock.
 - The row `bcamp` `act: footsg` (with every `footcap`, once per 30 s per faction while a capture is picked) reads the capture's siege as
   the engine holds it: `vl` the village's life (percent), `oc` occupied, `bs` the besieging faction (`-` none), `n` our armies within
-  BC_DR_AT of it, `ni` of them with no action, `nf` fighting. A pack that stands at the village with `ni` = `n`, `nf` 0 and `bs` `-` for
+  BC_DR_AT of it, `ni` of them with no action, `nf` fighting, `dd` the village is dead, `nt` neutralised (life 0, no
+  militia), `us` under siege, `ba` attackable by us. A pack that stands at the village with `ni` = `n`, `nf` 0 and `bs` `-` for
   minutes is a siege that never starts (killplan 161849: Smugglers at Za-iel g1090-1455, ArmySiege re-sent every pass, no fight);
   `vl` 100 with `nf` > 0 and `oc` false is a fight not breaking the village (militia).
 - The log row `bcamp` with `act: pmx` (diagnostic only, once per 60 s per faction, every campaign pass) gives the power of P that Pm leaves out, by reason: `busy` (not free and not claimed: an order of its owner's controller, or free's own life / supply floors), `gate` (the arrival-supply projection failed), `life` (below BC_DEP_LIFE), `nostg` (beyond BC_MUSTER_R of the base and the member has no staging structure); `pm` and `p` for reference (`busy + gate + life + nostg` = `p` - `pm` for the pass; from the go on the gates are off, so only `nostg` stays). Every army is judged against its OWNER's controller orders, so the reporters of one coalition read the same `pm` for the same moment (killplan 20261217-090152: Atreides / Harkonnen Pm 609k beside Smugglers 302k at g3095 came from the reporter's own orders being read for an ally's armies).

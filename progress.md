@@ -67,8 +67,11 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   once it holds a village in walking range of the base. Fremen's pick ended on the power test for ~850 s with 4-5
   affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`
   / `pn` (`pb` < `pn`: our free power is short; else armies near the villages). Smugglers' Za-iel siege sat idle 365 s
-  (`dact` ArmySiege Success every 5 s, no fight, army 7 from the village), cause unknown: row `bcamp footsg` (`vl%` `oc`
-  `bs` `n` `ni` `nf`); check `ni` = `n`, `nf` 0, `bs` `-`. Harkonnen's Qadwaz waited ~400 s on Authority (`footx` why 4 g940-1330): a pre-plan
+  (`dact` ArmySiege Success every 5 s, 10 armies 4.5-13 away, no fight, no footann): the engine ended the action inside
+  every pass (REVERSING "ArmySiege ends"). Not our cadence (Birnin, Tab-Al'nun captured in ~110 s in 165117); Za-iel is
+  hops 0 inside our land. Cause open: `footsg` now also logs `dd` (dead), `nt` (neutralised), `us` (under siege), `ba`
+  (attackable) (c3dd6be, unrun). At a stall: `dd` true / `ba` false -> drop such villages from the pick; `nt` true with
+  `bs` `-` and `us` false -> a village no one can besiege; all clear with `ni` = `n` -> log `canFightWith`. Harkonnen's Qadwaz waited ~400 s on Authority (`footx` why 4 g940-1330): a pre-plan
   vanilla Annex (Tuoin, ordered g818, 145) was charged ~g930 after `footgo` at au 223 (cm 176); then only ~0.3/s
   income, no spend, `bkden` holding neutral Annexes (checked, no misallocation; Smugglers likewise, Fremen power-bound).
   Not built: cancelling an unpaid in-flight neutral Annex once the denial reading is up (one instance; build if it
