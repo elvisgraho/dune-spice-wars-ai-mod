@@ -1256,6 +1256,9 @@ class EmittedSectionsRun(unittest.TestCase):
                  'hl.types.ArrayDyn.getDyn': lambda a, i: a[i], 'hl.BaseType.check': lambda c, o: True,
                  '$Std.string': lambda x: x['text'] if isinstance(x, dict) and 'text' in x else str(x)}
         p.handlers.update({fid: names[n] for fid, n in p.names.items() if n in names})
+        for fid, v in p.built.items():  # trade.py's incoming wrapper takes over the call sites of vanilla's answer: same stand-in
+            if v[0].endswith('build_trade_incoming'):
+                p.handlers[fid] = p.handlers[frame['tid']]
         side = lambda f: Obj(object=f, list=Obj(length=resources), agents=Obj(length=0),
                              treaties=Obj(length=1, text=treaties))
         alert = Obj(fkind=[Obj(sendRes=side(them), receiveRes=side(us))])

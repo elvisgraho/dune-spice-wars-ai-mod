@@ -79,6 +79,23 @@ class MenuItem:
     until: float = None
 
 
+def quote_item(row, menu_id, faction):
+    """The menu entry of one game `tquote` row (the goods pass found a deal it will not send itself because the concession
+    exceeds its own bound: rules/tradegoods.py), or None when the row is not this faction's, lacks terms or has no deadline.
+    The action is built here from the row's numbers, never from provider text: one give per resource, one ask, no treaty,
+    `maxAttempts` 1. The entry lapses at the row's `until`; the game re-checks every term when it executes."""
+    if row.get('e') != 'tquote' or row.get('f') != faction or not row.get('to'):
+        return None
+    give = [{'res': row[k], 'qty': row[q]} for k, q in (('gv', 'gq'), ('gv2', 'gq2')) if row.get(k) and row.get(q, 0) > 0]
+    if not give or not row.get('av') or not row.get('aq', 0) > 0 or not isinstance(row.get('until'), (int, float)):
+        return None
+    ask = [{'res': row['av'], 'qty': row['aq']}]
+    action = {'kind': 'proposeTrade', 'to': row['to'], 'style': 'Normal', 'give': give, 'ask': ask, 'treaties': [],
+              'quoteId': f"q{int(row.get('qid', 0))}", 'maxAttempts': 1}
+    return MenuItem(menu_id, 'proposeTrade', action, {'to': row['to'], 'give': give, 'ask': ask, 'why': 'concession over the local bound'},
+                    until=row['until'])
+
+
 class RequestBook:
     def __init__(self, faction, limits):
         self.f, self.lim = faction, limits

@@ -947,6 +947,15 @@ TR_KEEP_INTEL = 150
 TR_KEEP_INFLUENCE = 100  # above the council reserve (rules/council.py inf_reserve)
 TR_WEIGHT = {'Solari': 2, 'Plascrete': 2, 'Intel': 5, 'Influence': 25}  # resource.stats.tradeValue[0] (data/original); Spice: 1 + 1.5 x CHOAM rate
 TR_RES = {'Solari': 1, 'Plascrete': 2, 'Intel': 54, 'Influence': 10}    # resource sheet rows (ent.Faction.getResource)
+TR_GT = 20            # s: goods pass per faction (needs other than the Spice tax, the Spice sale, treaty offers)
+TR_GOOD_W = 1200      # trade weight a non-tax need is worth at most (the concession bound of the goods pass)
+TR_SELL_AT = 0.9      # Spice stock / its maximum stock above which the overflow is for sale
+TR_SELL_KEEP = 1.5    # x the next tax stays unsold
+TR_CTR_TTL = 600      # s: a refused incoming offer's sender is a counter-proposal candidate this long
+TR_ACC_N = 2          # pseudo-observations of the acceptance prior (vanilla AI: accepts an overpaying offer; a human: 1 in 2)
+TR_AUTH_MIN = 40      # Authority kept after a treaty proposal (10) and its upkeep before an agreement is offered
+TR_QUOTE_TTL = 60     # s: a `tquote` (the adviser's menu entry) is offered this long
+TR_NEED_GOAL = {'Solari': 500, 'Plascrete': 150, 'Intel': 75}  # the lump a below-goal resource asks for (the goal's own size is not read)
 
 # ---- Landsraad council observation and Governor finish estimate (rules/council.py; REVERSING "Landsraad council")
 CN_RES_STANDING = 8   # resource sheet row Standing (the Governor's non-Fremen prerequisite: >= 450)
