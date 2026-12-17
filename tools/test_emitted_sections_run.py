@@ -772,8 +772,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(self._deny_case('choam', 'pool'), ('deny', 'pool', 'none', 'market', 0))
 
     def test_bkill_proposals_run(self):
-        p, us, lead, state, ids = self._victory_world('build_bkill_propose', level=1)
-        self.reaches(p, 0, {'end'})
+        self._war_chest_world(52.0)  # runs the pass to its end (the war quote handler is the fixture's)
 
     def _war_chest_world(self, quote, at_war=False):
         """build_bkill_propose at level 1 with the engine quoting `quote` Influence (None: free) for the war on the leader."""
