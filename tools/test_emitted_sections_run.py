@@ -246,7 +246,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.handlers[ai] = lambda e: e.get('ai', True)
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=Obj(posx=0, posy=0),
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xsh=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
+                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xsh=0.0, xbr=0.0, xbh=0.0, xbm=0.0, xbo=0.0, scode=0, fmore=0, fids=[], ffrm=[], fto=[], bcmx={}, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
                          orders=[], bcmc={})
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the arrival gate's drop credit reads the clock
         self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
@@ -263,7 +263,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
                                  st=Obj(armies=[ready, away, held], factions=Arr([fac]), time=100), sarr=[ready, away, held],
                                  t=100, k=0, mm_=0.0, mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)},
-                                 xbz=0.0, xgt=0.0, xgf=0.0, xsh=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=gph, gq=0.0, orders=[], bcmc={held: 99})
+                                 xbz=0.0, xgt=0.0, xgf=0.0, xsh=0.0, xbr=0.0, xbh=0.0, xbm=0.0, xbo=0.0, scode=0, fmore=0, fids=[], ffrm=[], fto=[], bcmx={}, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=gph, gq=0.0, orders=[], bcmc={held: 99})
                 p.logs.clear()  # one `pmx` row per subtest: the 60 s throttle map and the log are shared by both
                 p.maps[p.map_ids['bcpmx']].clear()
                 p.maps[p.map_ids['tkp']][held] = P_RALLY
@@ -276,6 +276,12 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertLessEqual(r[p.frame['pm']], r[p.frame['pp']])
                 row = next(l for l in p.logs if l.get('act') == 'pmx')
                 self.assertEqual((row['pm'], row['p']), (r[p.frame['pm']], r[p.frame['pp']]))
+                # the change row lists each own army once, from 0 (first pass), and the busy kinds split `busy`
+                (fx,) = [l for l in p.logs if l['e'] == 'mflux']
+                self.assertEqual(len(fx['a']), len(fx['from']))
+                self.assertEqual(len(fx['a']), len(fx['to']))
+                self.assertTrue(all(v == 0 for v in fx['from']) and all(v > 0 for v in fx['to']))
+                self.assertAlmostEqual(row['br'] + row['bh'] + row['bm'] + row['bo'], r[p.frame['xbz']])
 
     def test_numbers_judge_an_army_by_its_owners_orders(self):
         """`free` reads the OWNER's controller orders, never the reporter's, and only for the reporter's own armies: an ally's
@@ -291,7 +297,7 @@ class EmittedSectionsRun(unittest.TestCase):
         armies = [Obj(posx=300, posy=0, power=70, owner=fac), Obj(posx=300, posy=0, power=70, owner=ally)]
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xsh=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
+                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xsh=0.0, xbr=0.0, xbh=0.0, xbm=0.0, xbo=0.0, scode=0, fmore=0, fids=[], ffrm=[], fto=[], bcmx={}, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
                          bcmc={})
         seen = []
         p.handlers[p.frame['free']] = lambda a, orders: seen.append(orders) or True
@@ -311,7 +317,7 @@ class EmittedSectionsRun(unittest.TestCase):
         armies = [Obj(posx=300, posy=0, power=100, owner=fac)]
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
                          st=Obj(armies=armies, factions=Arr([fac, same, other, away]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xsh=0.0, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
+                         mn=0.0, pp=0.0, pm=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, xbz=0.0, xgt=0.0, xgf=0.0, xsh=0.0, xbr=0.0, xbh=0.0, xbm=0.0, xbo=0.0, scode=0, fmore=0, fids=[], ffrm=[], fto=[], bcmx={}, xlf=0.0, xns=0.0, po=0.0, pmo=0.0, bcpm={}, gph=1, gq=0.0,
                          orders=[], bcmc={})
         m = lambda n: p.maps[p.map_ids[n]]
         for f, power, when, where in ((same, 70, 100, base), (other, 30, 100, elsewhere), (away, 20, 0, base)):

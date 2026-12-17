@@ -9,6 +9,34 @@ BC_FC_T = 120        # s: the base's defense = the battle forecast's their side 
 BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
 
 
+# the `mflux` state codes: where an own army stood in the member's M / Pm this pass (0 = not seen before)
+FLUX_M, FLUX_PM, FLUX_SHORT, FLUX_GFAR, FLUX_LIFE, FLUX_NOSTG = 1, 2, 3, 4, 5, 6  # M + Pm, Pm only (outside the circle), Pm only (short of supply now), refused at max supply, below life floor, no staging
+FLUX_BRES, FLUX_BHEAL, FLUX_BMIL, FLUX_BOTH, FLUX_PRESS = 7, 8, 9, 10, 11  # busy: Resupply order, heal trip, Military order, other; a leader-village press (Pm only)
+FLUX_MAX = 12        # armies listed per `mflux` row
+
+
+def _flux(fb, b, cx, a, sc, mxm, fids, ffrm, fto, fmore):
+    """Record army `a`'s state code `sc` in map `mxm`; when it differs from the last one list (id, from, to) in the three arrays
+    (at most FLUX_MAX per pass: `fmore` counts the rest). The one change row per pass keeps the log bounded."""
+    u = _uid('fx')
+    prev = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=prev, src=b.const('i32', 0))
+    pv = b.call('haxe.ds.ObjectMap.get', mxm, fb.dyn(a))
+    fb.op('JNull', reg=pv, offset=u + 'n')
+    fb.op('SafeCast', dst=prev, src=pv)
+    fb.label(u + 'n')
+    fb.op('JEq', a=prev, b=sc, offset=u + 'd')
+    b.call('haxe.ds.ObjectMap.set', mxm, fb.dyn(a), fb.dyn(sc))
+    fb.op('JSGte', a=b.field(fids, 'length'), b=b.const('i32', FLUX_MAX), offset=u + 'm')
+    b.call('hl.types.ArrayObj.push', fids, fb.dyn(b.field(a, 'id')))
+    b.call('hl.types.ArrayObj.push', ffrm, fb.dyn(prev))
+    b.call('hl.types.ArrayObj.push', fto, fb.dyn(sc))
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'm')
+    fb.op('Incr', dst=fmore)
+    fb.label(u + 'd')
+
+
 def _emit_numbers(c):
     """The numbers: the shared defense reading D, member power P and mustered M, the strongest member's M."""
     (b, bcsg, be, cx, fac, fb, free, helpers, ld, pw, st, t, zero,) = _take(c, 'b bcsg be cx fac fb free helpers ld pw st t zero')
@@ -108,10 +136,23 @@ def _emit_numbers(c):
     # non-Patrol order as busy; none: no order test; read per army below: every reporter gets the same answer for an ally's
     # army, where the reporter's own orders showed an ally's busy army as free), the campaign's claim map and the scratch registers
     orders = fb.reg(cx.t('hl.types.ArrayObj'))
+    mot, moo = fb.reg(cx.t('i32')), fb.reg(cx.t('logic.ai.AIOrder'))  # the order behind a foreign one (shared `_takeable`)
     # power the muster can't reach this pass, by reason (the `pmx` row): busy, gate, life, nostg
     xbz, xgt, xlf, xns, xgf, xsh = (fb.reg(cx.t('f64')) for _ in range(6))
     for xr in (xbz, xgt, xlf, xns, xgf, xsh):
         fb.op('Mov', dst=xr, src=zero)
+    # `busy` by what the army is doing: a Resupply order (`br`), a heal trip (our P_HEAL claim, `bh`), a Military order
+    # (vanilla siege / annex, `bm`), any other (a Defense / Discovery order, an emergency owner, a flee, free's own floors: `bo`)
+    xbr, xbh, xbm, xbo = (fb.reg(cx.t('f64')) for _ in range(4))
+    for xr in (xbr, xbh, xbm, xbo):
+        fb.op('Mov', dst=xr, src=zero)
+    # the change row (`mflux`): the army's state code this pass (FLUX_*) against map `bcmx` army -> last code; at most FLUX_MAX
+    # changes are listed per pass, the rest counted
+    scode, fmore = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=scode, src=b.const('i32', 0))
+    fb.op('Mov', dst=fmore, src=b.const('i32', 0))
+    fids, ffrm, fto = _new_array(fb, b, cx), _new_array(fb, b, cx), _new_array(fb, b, cx)
+    bcmx = _global_map(fb, b, cx, bks.MFLUX)
     # this member's own share of P / Pm (the `pmx` row's po / pmo: `p` and `pm` are the coalition's, equal for every reporter, so
     # a member that sends nothing (Smugglers, killplan 134810) was invisible in them)
     po, pmo = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -151,6 +192,7 @@ def _emit_numbers(c):
     fb.op('Add', dst=mn, a=mn, b=q)
     fb.op('JAlways', offset='ma')
     fb.label('mcount')
+    fb.op('Mov', dst=mot, src=b.const('i32', -1))  # the busy kind below reads the order this army was found in, none yet
     fb.op('Call1', dst=q, fun=pw, arg0=a)
     fb.op('Add', dst=pp, a=pp, b=q)
     fb.op('JNotEq', a=ao, b=fac, offset='mc_po')
@@ -205,7 +247,6 @@ def _emit_numbers(c):
     oaio0 = b.field(octl0, 'aiOrders')
     fb.op('JNull', reg=oaio0, offset='m_ng')
     fb.op('Mov', dst=orders, src=b.field(oaio0, 'orders'))
-    mot, moo = fb.reg(cx.t('i32')), fb.reg(cx.t('logic.ai.AIOrder'))  # the order behind a foreign one (shared `_takeable`)
     fb.op('Mov', dst=mot, src=b.const('i32', -1))
     fb.op('Null', dst=moo)
     _foreign_order(fb, b, cx, orders, a, 'm_fx', mot, moo)
@@ -251,6 +292,8 @@ def _emit_numbers(c):
     fb.op('Add', dst=pm, a=pm, b=q)
     fb.op('JNotEq', a=ao, b=fac, offset='ma')
     fb.op('Add', dst=pmo, a=pmo, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_PRESS))
+    _flux(fb, b, cx, a, scode, bcmx, fids, ffrm, fto, fmore)
     fb.op('JAlways', offset='ma')
     fb.label('m_tn')
     _age(fb, b, cx, bcmc, a, t, 'm_bz', dst=mage)
@@ -262,11 +305,14 @@ def _emit_numbers(c):
     fb.op('JNotEq', a=ao, b=fac, offset='mg_pmo')
     fb.op('Add', dst=pmo, a=pmo, b=q)
     fb.label('mg_pmo')
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_PM))  # in Pm only (outside the circle) ...
     fb.op('JFalse', cond=inm, offset='m_nn')
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_M))  # ... or in M and Pm
     fb.op('Add', dst=mm_, a=mm_, b=q)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_M_R), offset='m_nn')
     fb.op('Add', dst=mn, a=mn, b=q)
     fb.label('m_nn')
+    _flux(fb, b, cx, a, scode, bcmx, fids, ffrm, fto, fmore)
     fb.op('JFalse', cond=inm, offset='ma')  # outside the circle: reachable (Pm) but not near power
     pmv = b.call('haxe.ds.ObjectMap.get', bcpm, fb.dyn(ao))
     pmq = fb.reg(cx.t('f64'))
@@ -282,9 +328,34 @@ def _emit_numbers(c):
     # not free and not claimed (`busy`: an order, or free's own life / supply floors)
     fb.label('m_ns')
     fb.op('Add', dst=xns, a=xns, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_NOSTG))
+    _flux(fb, b, cx, a, scode, bcmx, fids, ffrm, fto, fmore)
     fb.op('JAlways', offset='ma')
     fb.label('m_bz')
     fb.op('Add', dst=xbz, a=xbz, b=q)
+    fb.op('JEq', a=mot, b=b.const('i32', RESUPPLY), offset='m_br')
+    fb.op('JEq', a=mot, b=b.const('i32', MILITARY), offset='m_bm')
+    fb.op('JSGt', a=mot, b=b.const('i32', 0), offset='m_bo')
+    hcp, hcv = fb.reg(cx.t('f64')), b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
+    fb.op('JNull', reg=hcv, offset='m_bo')
+    fb.op('SafeCast', dst=hcp, src=hcv)
+    fb.op('JNotEq', a=hcp, b=b.const('f64', P_HEAL), offset='m_bo')
+    _age(fb, b, cx, _global_map(fb, b, cx, 'tkt'), a, t, 'm_bo', dst=mage)  # a live claim (refreshed within CLAIM_TTL)
+    fb.op('JSGt', a=mage, b=b.const('f64', CLAIM_TTL), offset='m_bo')
+    fb.op('Add', dst=xbh, a=xbh, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_BHEAL))
+    fb.op('JAlways', offset='m_nn')
+    fb.label('m_br')
+    fb.op('Add', dst=xbr, a=xbr, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_BRES))
+    fb.op('JAlways', offset='m_nn')
+    fb.label('m_bm')
+    fb.op('Add', dst=xbm, a=xbm, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_BMIL))
+    fb.op('JAlways', offset='m_nn')
+    fb.label('m_bo')
+    fb.op('Add', dst=xbo, a=xbo, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_BOTH))
     fb.op('JAlways', offset='m_nn')
     fb.label('m_rf')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset='m_lf')
@@ -298,15 +369,24 @@ def _emit_numbers(c):
     fb.op('Add', dst=xsh, a=xsh, b=q)
     fb.op('Add', dst=pm, a=pm, b=q)
     fb.op('Add', dst=pmo, a=pmo, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_SHORT))
     fb.op('JAlways', offset='m_nn')
     fb.label('m_gf')
     fb.op('Add', dst=xgt, a=xgt, b=q)
     fb.op('Add', dst=xgf, a=xgf, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_GFAR))
     fb.op('JAlways', offset='m_nn')
     fb.label('m_lf')
     fb.op('Add', dst=xlf, a=xlf, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_LIFE))
     fb.op('JAlways', offset='m_nn')
     fb.label('mad')
+    # the `mflux` row: the armies that changed state (id, from code, to code) in this pass, FLUX_MAX at most, `more` = the rest
+    fb.op('JSGt', a=b.field(fids, 'length'), b=b.const('i32', 0), offset='mf_log')
+    fb.op('JSLte', a=fmore, b=b.const('i32', 0), offset='mf_end')
+    fb.label('mf_log')
+    _log_ev(fb, b, cx, helpers, 'mflux', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('tf', bks.tgt_kind(fb, b, cx, be)), ('a', fids), ('from', ffrm), ('to', fto), ('more', fb.dyn(fmore))])
+    fb.label('mf_end')
     # the `pmx` row (diagnostic, no behavior): why P exceeds Pm, per reason (a pass's armies sum to P - Pm; one row per
     # faction per 60 s)
     # this member's own P / Pm, posted for the others (maps `bcpo` / `bcpq` faction -> power, `bcpot` when, `bcpob` the base): every
@@ -344,7 +424,7 @@ def _emit_numbers(c):
     fb.label('pq_d')
     _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pmx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('busy', xbz), ('gate', xgt),
-                                          ('gfar', xgf), ('sh', xsh), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
+                                          ('gfar', xgf), ('sh', xsh), ('br', xbr), ('bh', xbh), ('bm', xbm), ('bo', xbo), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
     fb.label('pmx_d')
     # the go ends on the strongest member's M (maps `bcmm` / `bcmmt` faction -> M / when, fresh <= BC_D_FRESH s; match
     # 65: Harkonnen, at war with Fremen, counted only its own 313k and ended the shared go 30 s in, while Fremen's 857k
