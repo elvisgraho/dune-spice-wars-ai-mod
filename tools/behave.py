@@ -269,10 +269,11 @@ def _install(cx, helpers, new_ids):
     report.update(build_treaty_scope(cx, helpers, new_ids))
     # Underworld HQs (rules/uhq.py): cap, placement, extension scores (under turret-steer on the same scoring call)
     uhqval, uhqgain = build_uhq_value(cx), build_uhq_best_gain(cx)
-    new_ids.update({uhqval, uhqgain})
-    report.update(build_uhq_cap(cx, helpers, new_ids))
+    uhqpay = build_uhq_pay(cx, uhqgain)
+    new_ids.update({uhqval, uhqgain, uhqpay})
+    report.update(build_uhq_cap(cx, helpers, uhqpay, new_ids))
     report.update(build_orni(cx, helpers, new_ids, land))  # rules/orni.py: 4+ ornithopters, harvester escorts in safe mode
-    report.update(build_uhq_place(cx, helpers, uhqgain, new_ids))
+    report.update(build_uhq_place(cx, helpers, uhqgain, uhqpay, new_ids))
     uhqx = build_uhq_ext(cx, helpers, uhqval, new_ids)
     report['uhq-ext'] = 1
     spf = build_spice_first(cx, helpers, new_ids, uhqx)  # Refinery first on a spice village (rules/build.py)
