@@ -57,7 +57,11 @@ LEAD_HEG = 3500    # GENERAL "Leader containment": whoever leads hegemony by ~3-
 #                    hegemony lead this big over the next faction makes its holder the leader whatever the ETA says (the ETA of a
 #                    leader that gains in jumps, villages and taxes, reads far too long: killplan g870-1960, Atreides 4-5k ahead
 #                    with no finish estimate, 30k at g3130)
-LEAD_KEEP = 0.7    # the sitting leader keeps that role down to this x LEAD_HEG (no drop and re-crown at the edge)
+LEAD_KEEP = 0.5    # the sitting leader keeps that role down to this x LEAD_HEG (no drop and re-crown at the edge). 0.7 -> 0.5: killplan
+#                    20261217-151125 Atreides fell 20.6k -> 18.8k at g~1080 (a village cut, 2.2k ahead of Fremen's 16.6k) and 0.7 x 3500
+#                    = 2.45k dropped it; keeping it only widens the hold (the ETA-switch rules of aa81306 are untouched)
+LATE_KEEP = 0.9    # ... and the sitting leader stays "late" down to this x LATE_HEG hegemony: the coalition's own village cuts (18.8-19.6k,
+#                    g1080-1500) read as nobody late, the leader was dropped at g1170 and every member's plan fell to level 0 until g1600
 KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= ETA_Q; review: the rate steps every
                    # a rate step, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
 THREAT_LOG = 60    # s
@@ -336,6 +340,14 @@ def build_bkill_tick(cx, helpers):
     cur, cand = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=cand)
     fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', bkl, sk), 'ent.Faction'))
+    # a sitting hegemony leader stays late down to LATE_KEEP x LATE_HEG while it still holds the top (the coalition's own cuts of its
+    # villages must not end the plan: killplan 20261217-151125, Atreides 18.8-19.6k from g1080, plan level 0 until g1600)
+    fb.op('JFalse', cond=eh, offset='lk_d')
+    fb.op('JNull', reg=cur, offset='lk_d')
+    fb.op('JNotEq', a=hl1, b=cur, offset='lk_d')
+    fb.op('JSLt', a=hb1, b=b.const('f64', LATE_HEG * LATE_KEEP), offset='lk_d')
+    fb.op('Bool', dst=late, value=True)
+    fb.label('lk_d')
     fb.op('JFalse', cond=late, offset='cand_d')
     fb.op('JNull', reg=cur, offset='c_new')
     ecv = b.call('haxe.ds.ObjectMap.get', bke, fb.dyn(cur))
@@ -356,7 +368,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('JFalse', cond=eh, offset='s_eta')
     fb.op('JNull', reg=hl1, offset='s_eta')
     fb.op('Mov', dst=v2, src=b.call('ent.Faction.getResource', cur, b.const('i32', 7)))
-    fb.op('JSLt', a=v2, b=b.const('f64', LATE_HEG), offset='s_eta')
+    fb.op('JSLt', a=v2, b=b.const('f64', LATE_HEG * LATE_KEEP), offset='s_eta')
     fb.op('Sub', dst=q, a=hb1, b=v2)
     fb.op('JSGte', a=q, b=b.const('f64', LEAD_HEG * LEAD_KEEP), offset='s_eta')
     fb.op('Mov', dst=cand, src=cur)
@@ -397,10 +409,12 @@ def build_bkill_tick(cx, helpers):
     fb.label('c_run')
     fb.op('JNull', reg=hl1, offset='cand_d')
     fb.op('Mov', dst=q, src=b.const('f64', LEAD_HEG))
+    fb.op('Mov', dst=v2, src=b.const('f64', LATE_HEG))
     fb.op('JNotEq', a=hl1, b=cur, offset='cr_g')
     fb.op('Mov', dst=q, src=b.const('f64', LEAD_HEG * LEAD_KEEP))
+    fb.op('Mov', dst=v2, src=b.const('f64', LATE_HEG * LATE_KEEP))
     fb.label('cr_g')
-    fb.op('JSLt', a=hb1, b=b.const('f64', LATE_HEG), offset='cand_d')
+    fb.op('JSLt', a=hb1, b=v2, offset='cand_d')
     fb.op('Sub', dst=d, a=hb1, b=hb2)
     fb.op('JSLt', a=d, b=q, offset='cand_d')
     fb.op('Mov', dst=cand, src=hl1)
@@ -453,7 +467,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('JFalse', cond=eh, offset='hv_d')
     hc = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hc, src=b.call('ent.Faction.getResource', cur, b.const('i32', 7)))
-    fb.op('JSLt', a=hc, b=b.const('f64', LATE_HEG), offset='hv_d')
+    fb.op('JSLt', a=hc, b=b.const('f64', LATE_HEG * LATE_KEEP), offset='hv_d')
     fb.op('Sub', dst=d, a=hb1, b=hc)
     fb.op('JSGte', a=d, b=b.const('f64', LEAD_HEG * LEAD_KEEP), offset='hv_d')
     rtv = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(cur))
