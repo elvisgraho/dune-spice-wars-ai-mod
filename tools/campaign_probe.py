@@ -190,6 +190,14 @@ class Probe:
         child.run(0, {'end'})
         return child.regs[child.frame['r']]
 
+    @staticmethod
+    def hegemony_amount(key, map_type='Medium'):
+        """Amount of hegemony source `key` for `map_type` from this build's data (work/data.original.cdb): the row's entry for
+        the map type, else its first (the engine's `amount[0]` fallback). The fixture names a map size, never a number."""
+        from rules.game_data import game_rows
+        amounts = next(r for r in game_rows('hegemony') if r['id'] == key)['amount']
+        return float(next((a['val'] for a in amounts if a.get('mapType') == map_type), amounts[0]['val']))
+
     def call(self, fid, args):
         name = self.names.get(fid, str(fid))
         self.calls.append((name, args))
@@ -232,6 +240,8 @@ class Probe:
         if name.endswith('String.__alloc__'):
             return args[0]
         if name.endswith('Reflect.field'):
+            if isinstance(args[0], (list, tuple)):  # an Array's `length` is a real field of the engine's array class
+                return len(args[0]) if args[1] == 'length' else None
             return args[0].get(args[1])
         if name.endswith('String.__compare'):
             return (args[0] > args[1]) - (args[0] < args[1])
@@ -289,6 +299,10 @@ class Probe:
         if name.endswith('Const.get_appTime'):  # the app clock the cost laps read (rules/cost.py): a fixture clock
             self.clock = getattr(self, 'clock', 0.0) + 0.001
             return self.clock
+        if name.endswith('Faction.get_hegemonyData'):  # the faction's HegemonyData: a stand-in the getValue below reads
+            return args[0].get('hegemonyData', {'_hegemony': True})
+        if name.endswith('HegemonyData.getValue'):  # (hd, source id, modifier ref): the data row's amount, like the engine's own lookup
+            return self.hegemony_amount(args[1])
         raise AssertionError(f'unsupported call {name} (function {fid}, emitted by {self.built.get(fid, (None,))[0]}) {args}')
 
     def run(self, start, stops, limit=10000, before_op=None):

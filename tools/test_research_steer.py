@@ -14,10 +14,10 @@ class ResearchTree(unittest.TestCase):
                 self.assertTrue(all(g > 1.0 for _, g in chain), fac)
 
     def test_replaced_source_is_no_source(self):
-        """Atreides replace Siege Incentives with a development without the effect: no candidate, not an id match."""
+        """Atreides replace Siege Incentives with a development without the effect: the campaign key has no candidate, not an
+        id match. (The route keys' sources are the data facts of the next test.)"""
         self.assertEqual(candidates('Atreides', KEYS[0]), [])
         self.assertTrue(plan('Fremen'))
-        self.assertFalse(plan('Atreides'))
 
     def test_annex_cost_effect_has_no_source_where_replaced(self):
         """Outpost Logistics is replaced by rows without the Annex cost effect for Atreides and Smugglers."""
