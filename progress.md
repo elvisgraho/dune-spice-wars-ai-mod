@@ -41,9 +41,20 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Next, in order
 
-0. `docs/COMBAT-PUSH.md` (user 2026-12-17, keeping a decisive attack together): agent on item 3 (focus the next kill);
-   item 4 (decisive village / field battles) waits for a killplan match showing 1-3 work, as the doc orders. Judge per
-   the doc's last section.
+0. `docs/COMBAT-PUSH.md` (user 2026-12-17, keeping a decisive attack together): items 1-3 built (below, unrun); item 4
+   (decisive village / field battles) waits for a killplan match showing 1-3 work, as the doc orders. Judge per the
+   doc's last section (one change at a time against the same baseline where the rows allow).
+   Item 3 built (8ce9bfc, unrun): `rules/focus.py` `aimod_focus` every `FGRP_T` 2 s per faction: one primary enemy per
+   local group on a mission (the campaign's armies around its base; each Military order in Engage / Action), across
+   zones; candidates visible, `canBeAttacked`, at war, armed, within LOCAL, reachable by members passing `aimod_leave`
+   and `canFightWith`; time to kill from the engine's `offensivePotential` vs armor plus the walk to range, observed
+   health loss standing in when it differs 3x; a detachment sized to a quick kill (best army-killers first; siege
+   specialists, late arrivals and excess damage stay on the structure); blocker first only when its damage before the
+   structure falls exceeds the cost of the delay (a nearly dead base is finished); a stalled focus is dropped. Hooks:
+   micro (assigned retarget, holder refuse `fhold`), raze (assigned = fighting), strike (focus preferred). `FGRP_*`
+   are first guesses. Check: `fgrp` set / keep / end (why kill / gone / stall, na < n, ttk, dc, dk, T), `fhit`,
+   `fhold`, `direct` hp% falling during a blocker kill, no `fgrp keep` trail past 70 from the base, a bait runner ends
+   `why gone` then ArmySiege; the pass's cost in the `cost` rows (the slideshow history).
    Item 1 built (756544f, unrun): march membership (maps `bcmg` / `bcmb` / `bcmo`, row `bcmem` admit / release / loss
    with why): an army admitted at its accepted approach Move or wave send (or already at the approach point) is held at
    `P_RAZE` through `_claimed` (so `aimod_free`, hunts, raids, defense / siege picks, joins and `aimod_mission` all see it)
