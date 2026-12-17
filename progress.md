@@ -41,69 +41,23 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    past the next three and the window rate is gone (caf21e9; replay over 16 archives: MAE 0.25-0.33 at 17-25k vs
    0.55-1.28; live: `vheg` fin < 999 and smooth, `bthreat` d with no 30-day jumps); open: the capture scan counts
    captures that never happen (25-30k error); unit deaths cancel a column before Action; Atreides' forced truce restarts a 10-day grace.
-2. Killplan `120610` (main 19ba6e2, pushed: audit batch, containment, estimate, spos, raid supply, bkcamp; not the
-   ballot, CHOAM or worm-ride fixes): `end: win Hegemony Atreides g3615`, 9.7 min; bcheck / opzone / suite green.
-   No `trap` rows; no leader flip (Atreides named at g840 and kept); `vheg` 14.4k g310 -> 25.9k g2700 -> 29.4k g3310
-   (fin 37 / 40 / 4, smooth). Failure: Smugglers, Harkonnen and Fremen truced each other at g850 and stayed at level 2
-   `intervene` (need kit, fb disrupt) on Atreides g840-g3390, yet no campaign ever left phase 0 (`bcamp` state ph 0,
-   Fremen P 1.5-1.7M vs D 1.1-1.5M, M 0-0.5M, `footcap` 10) and every `raid` was `refuse` weak / ready (372): 85 days
-   of nothing while the leader went 14k -> 30k. Cause: the scenario's `KILL_DAYS_DIV` 200 forces intervene (live kd ~527
-   reads disrupt); the muster entry (Pm >= BC_POT 1.65 Da) projected arrival without a Supply Drop credit (`pmx` gate
-   0.66-0.68 of P, Pm/Da mean 0.27, max 1.38), and the drop is reserved (`sdcamp`) only from phase 1, so ready drops
-   went to trips and none was cast. Fix (a81406c, unseen): `sdhd` (a complete unused drop seen within SD_FRESH) is
-   credited by `shared._drop_credit`; `tools/bkreach.py <log> [g]` prints phases, the P breakdown, Pm/Da, drops cast.
-   Live: bkreach gate share down, `bcamp state` ph > 0, `sdrop cast why bk`. The village tools already run at level 2
-   (`_bk_target` reads level >= 1), so the `fb disrupt` fallback would only change spending. The unpinned foothold pick
-   had a flat FF_AUTH 150 floor Authority met in 24% of Smugglers' / 36% of Fremen's samples: removed, each village's
-   Annex cost is the gate; new row `bcamp footx` (why 1 partner / 3 staging near / 4 no candidate / 5 power; nc, ncost,
-   nclaim, au) (770fe9e, unseen; live: `footx` why, more `footcap` / `footgo`). Smugglers UHQ (20 logs): the Annex
-   reserve held HQs back a mean 5 days (up to 47) after the Annex was affordable; the first host near Arrakeen came day
-   34-150. Fix (3cd5420, unseen): `aimod_uhqpay` = income gain + UHQ_LEAD_PAY for the first foothold (a `_bk_target`
-   leader village within UHQ_LEAD_R of its base), which passes cap and reserve and wins the placement; income passes
-   the reserve at gain >= UHQ_PAY_PER_AU x the Authority cost. Live: `uhqres` pay / floor, `uhqp` pay / thr (leak:
-   pay >= 1000 with thr 0), `tools/uhqsum.py` hosts within 250 of the leader's base; watch the scan's cost while
-   blocked. Open: the `intervene` decision does not read campaign reach. Raids / presses on the leader's villages
-   (120610): the refusals were mostly right: coalition T 1.4-2.1M vs leader 0.64-1.05M, each member alone below it;
-   the leader's stack on Patrol at Ulval answers a village in ~65 s; Harkonnen / Smugglers have no ready army for
-   6.1-6.5 of 9 leader villages (siege supply: land distance <= 1.54 x supply, villages 314-506 out); Birnin was
-   launched solo by four members at four times and all 10 Liberates failed. Fix (5f7e7b9, unseen): the walking `weak`
-   abort counts the members pressing the village like the launch gate; a press records its due time (`jlv` / `jla`,
-   `aimod_jsync`) and a nearer partner waits (`raid refuse why sync`, `dly`) so members arrive together; tool
-   `tools/leaderpress.py <log>`. Live: `sync` rows, 2+ members' starts on one leader village within a walk time,
-   fewer `abort weak`. Open: Supply Drops for Harkonnen / Smugglers raids; no force that pins the stack; a Pillage
-   leaves village hegemony (a level), only Liberate cuts it, so the base kill is still the real finish. `heal` noslot 84 / 89 (114800: 9): not a regression, all on allied SietchNeutral approached from a side with no
-   slot (PENALTY only, the army heals at the next structure; no Waiting cancel of a sietch Resupply); more Fremen
-   armies hurt west of the sietches (`tools/noslotscan.py`). Diplomatic
-   Killplan `122247` (main decf974, pushed: + ballot, CHOAM, worm reach; not the drop credit / foothold):
-   `end: win Hegemony Atreides g3398`, 8.9 min, green. CHOAM: `chbuy` only Smugglers / Harkonnen (m stake), `choam`
-   lim held 11, no `rl choam`. Worm: `wplan` reach 3, ride 3; `wstall plan InvalidThumperSlots` 2, Fremen
-   InsufficientSupply 1. No Diplomatic Congresses vote (ballot fix unseen). The campaign moved this time: muster
-   g2105, go g2125, `kstrike why plateau` g2290 (Fremen M 845k vs D 1.14M), but the strike came in drips: Fremen's
-   wave K 183k, Harkonnen's waves K 18-36k from g2450 to g2740, Smugglers `direct` n 0 throughout; base hp 100 -> 87,
-   back to phase 0 at g2915. Cause: plateau / timeout committed at `kneed` 0.3 Da (ring 183k = 0.22 M) past the 0.65 M
-   mass bar; `_ready_gate` counted a Patrol order busy while `aimod_free` / M did not (Harkonnen 82 `skip busy` near its
-   staging, counted in M, never sent); claimed far armies (Smugglers 800 out) counted in M past the arrival gate. Fix
-   (c4e8166, unseen): `_foreign_order` ignores Patrol; the go's M drops a claimed army with a foreign order or beyond
-   BC_MUSTER_R without the arrival gate (a hurt wave near the base still counts); every commit needs ring >= 0.65 M,
-   else `kabort`. Live: `skip busy` down, `kstrike` why bar or ring >= 0.65 M, else `kabort`, waves together; watch
-   for go / abort cycles with no strike. Open: Harkonnen's vanilla Defense / Resupply orders hold armies. `trap` retreat.build_retreat `Null access .pathGrid` 7: trap names come from the nearest `build_*` on the stack;
-   `strand._nearest_home` ran `_slot_test` with reg 0 = a Warzone (rotate's fight retreat), `findPositions` needs an
-   AIOrders: now the faction's `aiController.aiOrders` (8a73273, unseen; live: no `.pathGrid` trap). `_slot_test` /
-   `_slot_test_units` now require `orders`: every caller passes the wrapper's AIOrders `this` or `ctrl.aiOrders`
-   (6bb88bc, unseen).
-   Atreides forced peace on Smugglers at g3370 (`pdec` force).
-   CHOAM (0ef758e, unseen; engine: shares move only pool -> buyer and holder -> pool, a buy shrinks `openShares`, so
-   what other holders keep caps a leader's reach without lowering its ratio; win = > 0.5 after `sendShares`). 114800:
-   Atreides 7 and Fremen 16 `chbuy` m route, peaks 20.6 / 17.8 / 13.8 / 13.5%, nobody near 50%; `chfin` 99 read as a
-   route. Now: `chlim` held, no CHOAM route at `chfin` >= CH_NONE, route / bid buys only for Corrino / Harkonnen /
-   Smugglers, `_stake_buy` m block against a CHOAM-route leader, deny instead of war when the block fits our Solari.
-   Competition (9b5e284): a buyer (a CHOAM kind of ours or a holder >= CH_RIVAL_MIN 10%) can take Solari + 99 days of
-   net / its quote (`chcap`); the others' take from the pool (`chtake`, capped at pool + Minor Houses + generation)
-   plus their holdings reaching half the total = `held` for everyone; a lone holder with money stays a threat. A
-   non-stake kind buys route / bid only while its `chtake` is 0. Replay of 24 archives: 044048 Smugglers 36% held
-   (others ~60%), the 42-50% Smugglers threats kept. Live: `choam` lim held with 2-3 big buyers, no `rl choam` for a
-   held faction, non-stake `chbuy` route only with no stake kind in the match, `vplan` gap `-` under m block.
-   Open: humans below 10% are invisible as buyers; CH_RIVAL_MIN / CH_BLOCK_PX untuned; smoke for the new maps.
+2. Killplan `125641` (main 1b0fb5b, pushed; every fix through the joint press): `end: win Hegemony Atreides g4501`,
+   12.8 min (120610: g3615, 122247: g3398); bcheck / opzone / suite green, no `trap`. Seen: the drop credit (Pm/Da
+   mean 1.13-1.19, was 0.27; drops cast 3 / 2 / 2 why basekill), phases up to 3, `footx` why 3 / 4 / 5, `kstrike why
+   bar` g3420 (Fremen ring 307k = 0.76 M), CHOAM `chbuy` only Harkonnen / Smugglers, lim held 130, no `rl choam`,
+   `wride` 3, `uhqp` pay <= 48 with no leak (no lead pay: no leader village in reach). Unseen: `raid refuse why sync`
+   (0 of 15 raid starts), a Diplomatic Congresses ballot (no vote). Failure: one strike in the whole match: base hp
+   100 -> 66 g3420-g3920, then 65 flat to the end while phase 3 held to g4345 and fell to 1 / 0; Atreides 27.8k g3310
+   -> 30k g4501. `skip busy` 134 (122247: 129), not down. Atreides forced peace on Smugglers at g4190 (`pdec` force;
+   Smugglers `nowar` until war g4500, the 10-day grace). Members' Liberates on the leader's villages: Fremen 5886
+   army-g, Smugglers 2335 (Marnit 778 g, then Cancel ph 4 by the engine).
+   Agents running: the strike stall and repeat strikes (bkcamp); captures of the leader's villages while the base is
+   out of reach, never gating the base kill (user: no faction kills a base on the first try, except units that stack
+   damage). Open: the `intervene` decision does not read campaign reach; Harkonnen's vanilla Defense / Resupply orders
+   hold armies; Supply Drops for Harkonnen / Smugglers raids; nothing pins the leader's stack; CHOAM: humans below 10%
+   are invisible as buyers, CH_RIVAL_MIN / CH_BLOCK_PX untuned, no `m block` seen. Tools: `tools/bkreach.py`,
+   `tools/leaderpress.py`, `tools/uhqsum.py`, `tools/noslotscan.py` (heal noslot is not a regression: allied sietches
+   with no slot on the army's side, PENALTY only).
    Audit batch (merge-batch, unseen). Live checks: victory.py unknown own finish no longer races (9998414): no
    `vplan` accelerate with el = es >= 999. strat.py `slow` spares a press with a live Military order (aa0bf1f): no
    `strat drop why slow` while it stands. micro.py Flee Move owner (53e694e): no alternating `dact` Move points per
