@@ -8,6 +8,9 @@ Landsraad resolutions, revolts) and it must not panic over it).
   surplus is worth ~0, a short one ~2 x its base; RES_SOFT: Water's need above a net 18 / day counts x 0.3);
   Water Extractor + WX_BONUS on top (user: always, after turret and airfield); a per-wind water producer below WATER_EFF
   water per Solari upkeep at its village's wind is NaN while net water >= 18 (why weakwater). NaN stays NaN. Logs `esteer` (s, k, sc vanilla, why, new) once per village per 60 s.
+- besieged base (same wrapper, `bkstate.own_base_siege`; docs/AI-POLICY.md "Base siege spending"): every pair whose kind is not in the data's
+  Military domain (or a Plascrete factory) scores NaN (why `defend`) while the faction's own main base is besieged; the Command Post
+  (Main_Command, +10 CP) scores + STAND_BONUS, as a battery at a threatened village does.
 - `water-rank` (same wrapper, per-wind water producers: Dew Collector, Fremen Wind Trap; user: water in the best-wind
   villages first, and the 2-3 low-wind villages next to the main base still get some): while net water < WATER_NEED
   25, + WFIRST_W x q at an open village (< WPER_VIL of them there, buildable without a demolition) whose wind is the
@@ -62,6 +65,7 @@ Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.build import _nan_f, _write_names, redirect_all
+from rules import bkstate as bks
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
 BSTALL_T = 120      # s: the same picked building refused at a village this long (not a full village) is banned there ...
@@ -109,6 +113,11 @@ ECON_K = 1.0        # value -> score units (vanilla building scores ~10-40)
 PROD_REFS = ('TRes_Prod_Flat', 'TRes_ProdPerRegionWind_Flat')
 NO_DEMO = ('Manpower', 'Plascrete')  # vanilla surplus demolition off (Recruitment Office: army at the CP cap;
                                      # plascrete: `pcdump` keeps the quirk villages' factories)
+
+
+def siege_keep():
+    """The building ids a besieged base still builds: the data's Military domain plus the Plascrete factories (the Command Post costs Plascrete)."""
+    return sorted({r['id'] for r in game_rows('building', False) if r.get('domain') == 'Military'} | set(PC_BUILD))
 
 
 def _is(fb, b, ks, ids, yes):
@@ -397,6 +406,22 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('req'))
     fb.op('JAlways', offset='nan')
     fb.label('noreq')
+    # a besieged base's Solari and Plascrete go to fighting power first (docs/AI-POLICY.md "Base siege spending"): only a Military-domain
+    # building (data: Command Post, Recruitment Office, Airfield, Missile Battery, ...) and the Plascrete factory that pays the Command Post
+    # stay in the pick; every other pair scores NaN (why `defend`) until the siege is over
+    bks.own_base_siege(fb, b, cx, 1, 'sgy')
+    fb.op('JAlways', offset='sgn')
+    fb.label('sgy')
+    # the Command Post (+10 CP, the army's cap) goes first, like a battery or airfield at a threatened village (STAND_BONUS)
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset='sgk')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', STAND_BONUS))
+    fb.op('Mov', dst=why, src=fb.string('defend'))
+    fb.op('JAlways', offset='log')
+    fb.label('sgk')
+    _is(fb, b, ks, siege_keep(), 'sgn')
+    fb.op('Mov', dst=why, src=fb.string('defend'))
+    fb.op('JAlways', offset='nan')
+    fb.label('sgn')
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
     # passive Hegemony (killplan 590cda3d: the Crafts Workshop pick sat refused at a full special village for 1000-1800 s,

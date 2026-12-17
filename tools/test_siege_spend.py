@@ -1,0 +1,89 @@
+"""Base siege spending (docs/AI-POLICY.md "Base siege spending"): what a besieged faction's discretionary spends do. Behavior only:
+whether vanilla's CHOAM purchase runs, which buildings stay in the pick, which developments the request resolves to. Whether the
+split is right is judged in a live match."""
+import unittest
+
+from campaign_probe import Obj, Probe
+from rules.bkstate import SEEN
+from rules.research import COMMAND_POST, Key, candidates, factions
+from rules.thresholds import BK_LIVE_T
+
+CALLED = 'logic.ai.AIController.checkCHOAMShares'
+
+
+class BesiegedChoam(unittest.TestCase):
+    """The `checkCHOAMShares` call in AIController.regularUpdate (rules/siegespend.py siege-choam)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.p = Probe.shared()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p = None  # one build is ~1.1 GB
+
+    def run_wrapper(self, base, seen_age=None, now=1000.0):
+        """(vanilla's purchase ran, rows) for a faction whose main base is `base`; `seen_age` = seconds since a campaign member
+        last ran its pass for that base (None: no campaign)."""
+        called = []
+        fac = Obj(kind='Atreides')
+        fac['base'] = base
+        p = self.p.setup('build_siege_choam')
+        frame = p.frame
+        p.logs = []
+        p.regs.update({0: Obj(owner=fac)})
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
+        if seen_age is not None:
+            p.maps[p.map_ids[SEEN]][base] = now - seen_age
+        by_name = {'ent.Faction.get_mainBase': lambda f: f.get('base')}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.handlers[frame['fid']] = lambda *a: called.append(a)
+        self.assertEqual(p.run(0, {'r'}), 'r')
+        return bool(called), [r for r in p.logs if r.get('e') == 'sphold']
+
+    def test_a_base_in_a_fight_and_below_full_life_holds_vanillas_purchase(self):
+        ran, rows = self.run_wrapper(Obj(isFighting=True, life=0.6))
+        self.assertFalse(ran)
+        self.assertEqual([r['f'] for r in rows], ['Atreides'])
+
+    def test_a_skirmish_at_full_life_and_old_damage_in_peace_do_not(self):
+        for why, base in (('full life', Obj(isFighting=True, life=1.0)), ('no fight', Obj(isFighting=False, life=0.6))):
+            with self.subTest(why=why):
+                ran, rows = self.run_wrapper(base)
+                self.assertTrue(ran)
+                self.assertEqual(rows, [])
+
+    def test_a_live_campaign_on_the_base_holds_it_only_while_a_member_still_runs_it(self):
+        base = Obj(isFighting=False, life=1.0)
+        self.assertFalse(self.run_wrapper(base, seen_age=BK_LIVE_T - 1)[0])
+        self.assertTrue(self.run_wrapper(base, seen_age=BK_LIVE_T + 1)[0])
+
+
+class SiegeData(unittest.TestCase):
+    """Data facts the rule stands on (no boot)."""
+
+    def test_every_faction_has_a_source_of_the_command_post_and_it_raises_the_cp_cap(self):
+        from rules.game_data import game_rows
+        rows = {r['id']: r for r in game_rows('development', False)}
+
+        def cp(row):
+            return sum(a.get('val', 0) for a in row.get('attributes', [])
+                       if (a.get('target') or {}).get('resource') == 'CommandPoint' and a.get('ref') == 'TRes_Prod_Flat')
+        for fac in factions():
+            with self.subTest(fac=fac):
+                cands = candidates(fac, Key('unlock', COMMAND_POST))
+                self.assertTrue(cands)
+                for _, chain in cands:
+                    self.assertGreater(sum(cp(rows[i]) for i, _ in chain), 0)
+
+    def test_a_besieged_base_keeps_its_fighting_buildings_and_drops_the_economic_ones(self):
+        from rules.econ import siege_keep
+        keep = set(siege_keep())
+        for k in ('Main_Command', 'RecruitmentOffice', 'Airfield', 'MissileBattery', 'PlascreteFactory'):
+            self.assertIn(k, keep)
+        for k in ('DewCollector', 'Refinery', 'ResearchHub', 'Marketplace'):
+            self.assertNotIn(k, keep)
+
+
+if __name__ == '__main__':
+    unittest.main()
