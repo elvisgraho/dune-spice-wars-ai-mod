@@ -375,8 +375,6 @@ def _emit_go(c):
     fb.op('Mov', dst=nbusy, src=b.const('i32', 0))
     ndd = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ndd, src=b.const('i32', 0))
-    gbl = fb.reg(cx.t('f64'))
-    fb.op('Call2', dst=gbl, fun=helpers['land'], arg0=fac, arg1=be)
     # the ready attackers (`grdy`: on the ring point, through the shared gate: the commit's power, the wave's members), the
     # nearby support (`gsup`: any campaign army near the base, fighting or not: logged, never ready), the ones still
     # arriving (`gparr`: through the gate, not yet on the point) and the worm-held ones on it (`ghold`: they hold the wave)
