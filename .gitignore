@@ -3,3 +3,4 @@ work/
 dist/
 backup/
 __pycache__/
+.claude/
