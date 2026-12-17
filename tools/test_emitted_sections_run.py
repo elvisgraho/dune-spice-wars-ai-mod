@@ -249,25 +249,25 @@ class EmittedSectionsRun(unittest.TestCase):
     # phase, numbers, member, forecast
     def test_phase_transitions_run(self):
         fac, base = Obj(), Obj()
-        p = self.p.setup('_emit_phase', fac=fac, be=base, bccs={base: 100}, ph=1, nph=0, t=125)
+        p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base, bccs={base: 100}, ph=1, nph=0, t=125)
         p.maps[p.map_ids['bccp']][fac] = {base: 1}
         self.reaches(p, 'p_cond', {'p_start', 'p_set', 'act'})
-        p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=2, el=200, dd=1000.0,
+        p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base, ph=2, nph=2, el=200, dd=1000.0,
                          thr=0.0)
         self.reaches(p, 'p2k', {'p_none', 'p_cond'})
-        p = self.p.setup('_emit_phase', fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0, mn=0.0,
+        p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0, mn=0.0,
                          thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, anv=False, anq=-1)
         self.reaches(p, 'p1', {'p_none', 'p_cond'})
         # a new go (phase -> 2) drops the last go's arrival plateau (peak + timer): it must not read a plateau at once
         base2 = Obj()
-        p = self.p.setup('_emit_phase', fac=fac, be=base2, ph=1, nph=2, t=300.0, bcp={}, bcpt={}, bccs={}, bcgo={})
+        p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base2, ph=1, nph=2, t=300.0, bcp={}, bcpt={}, bccs={}, bcgo={})
         p.maps[p.map_ids['bcsap']][base2] = 500.0
         p.maps[p.map_ids['bcsat']][base2] = 100.0
         self.reaches(p, 'p_set', {'p_log'})
         self.assertNotIn(base2, p.maps[p.map_ids['bcsap']])
         self.assertNotIn(base2, p.maps[p.map_ids['bcsat']])
         # the base's regen / armor window (resolution SpacingGuildRessources) holds the muster instead of sending the go
-        p = self.p.setup('_emit_phase', fac=Obj(kind='F'), be=Obj(atb={523: 0.05}), ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0,
+        p = self.p.setup('_emit_phase', bsc=1.0, fac=Obj(kind='F'), be=Obj(atb={523: 0.05}), ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0,
                          mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, t=100.0, anv=False, anq=-1)
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the log throttle reads the game clock
         self.reaches(p, 'p1', {'p_none'})
@@ -279,7 +279,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for kit, urg in ((True, False), (False, True), (False, False)):
             with self.subTest(kit=kit, urg=urg):
                 base, fac = Obj(life=0.9), Obj(kind='F')
-                p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=2, t=200.0, kit=kit, urg=urg,
+                p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base, ph=2, nph=2, t=200.0, kit=kit, urg=urg,
                                  st=Obj(factions=Arr([]), time=200.0), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
                 for name, value in ((bks.STRIKE, 100.0), (bks.KS_HP0, 1.0), (bks.KS_PEAK, 14.0), (bks.KS_BAD, 100.0)):
@@ -299,7 +299,7 @@ class EmittedSectionsRun(unittest.TestCase):
                                                    ('no strike', None, now - 2 * BC_KS_STALL, life, 'p2k')):
             with self.subTest(why=why):
                 base, fac = Obj(life=life), Obj(kind='F')
-                p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=3, t=now, el=10.0,
+                p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base, ph=2, nph=3, t=now, el=10.0,
                                  st=Obj(factions=Arr([]), time=now), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
                 if strike is not None:
@@ -319,7 +319,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for why, mm, pm, want in (('both', max(kk, BC_GO_NEAR) * da + 1, 0.0, 2), ('reach by Pm, M in the circle', BC_GO_NEAR * da + 1, kk * da + 1, 2),
                                   ('reach short', BC_GO_NEAR * da + 1, kk * da - 1, 1), ('M short', BC_GO_NEAR * da - 1, kk * da + 1, 1)):
             with self.subTest(why=why):
-                p = self.p.setup('_emit_phase', fac=Obj(), be=Obj(life=0.5), ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk)
+                p = self.p.setup('_emit_phase', bsc=1.0, fac=Obj(), be=Obj(life=0.5), ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk)
                 self.assertEqual(p.run('p_rearm', {'p_set'}), 'p_set')
                 self.assertEqual(p.regs[p.frame['nph']], want)
 
@@ -741,12 +741,12 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_go_stack_walk_post_runs(self):
         """A member posts the walk of its stack (`bcget`: the farthest of its armies that can reach the base, to the ring) until it
-        has left, then it is frozen; a member with no army that can reach the base posts none. Never the speed."""
+        has left, then it is frozen; a member with no army that can reach the base posts none. `gmt` is the slowest army's walk in s."""
         fac, base = Obj(kind='F'), Obj(posx=0, posy=0)
 
         def post(nrch, far, left=None, own=None):
             self.p.maps = {i: {} for i in self.p.map_ids.values()}
-            p = self.p.setup('_emit_go', t=50.0, gt=10.0, fac=fac, be=base, nrch=nrch, gmd=far, zero=0.0,
+            p = self.p.setup('_emit_go', t=50.0, gt=10.0, fac=fac, be=base, nrch=nrch, gmt=far, zero=0.0,
                              bcet=self.p.maps[self.p.map_ids['bcget']])
             if left is not None:
                 p.maps[p.map_ids['bcapt']][fac] = left
