@@ -209,8 +209,11 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     # launch record per place (rules/sdiag.py `sact` reads it at first contact): the first attack judgement of a
     # structure in FC_KEEP s stays (a later judgement of the same place, by a hunt or a raid, doesn't replace the
     # launch's sides)
+    # a judgement with none of our armies in it (a scan whose armies were all busy or too far) is no launch: it would hold
+    # the record for FC_KEEP s and `sact` read `fo` 0 for the real launch's judgement (134810: Pillage `fo` median 0, 19 rows)
     fb.op('JFalse', cond=3, offset='nrec')
     fb.op('JNull', reg=st, offset='nrec')
+    fb.op('JSLte', a=ours, b=zero, offset='nrec')
     qm = _global_map(fb, b, cx, 'sfq')
     rnow = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rnow, src=b.field(_state(fb, b, cx), 'time'))
