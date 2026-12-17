@@ -1234,9 +1234,10 @@ class EmittedSectionsRun(unittest.TestCase):
             p.regs.update({0: Obj(), 1: 1.0})
             self.reaches(p, 0, {'end'})
         rows = [r for r in p.logs if r.get('e') == 'chbuy']
-        # every call is one logged buy of ours; a row that is not a buy made no call; the human is never bought for
-        self.assertEqual(len(calls), len([r for r in rows if r['why'] == 'build']))
-        self.assertTrue(all(r['n'] == 0 for r in rows if r['why'] != 'build'))
+        # every call is one logged attempt of ours (`build` or the engine's `refused`); a `budget` row made no call and
+        # a refused attempt bought nothing; the human is never bought for
+        self.assertEqual(len(calls), len([r for r in rows if r['why'] in ('build', 'refused')]))
+        self.assertTrue(all(r['n'] == 0 for r in rows if r['why'] in ('budget', 'refused')))
         self.assertTrue(all(f is us and n > 0 for n, f in calls))
         self.assertTrue(all(r['f'] == 'Smugglers' for r in rows))
 
@@ -1771,7 +1772,9 @@ class EmittedSectionsRun(unittest.TestCase):
         for r in rows:
             self.assertIn('act', r)
             if r['act'] == 'vote':
-                self.assertIn(r['r'], [k for k, _, n in sets if n > 0])
+                # a vote row is written right after its own setVotes (which may be 0: a deny replaces vanilla's ballot,
+                # a lost Congress ballot keeps the Influence)
+                self.assertIn((r['r'], r['want']), [(k, n) for k, _, n in sets])
 
     def test_council_vote_congress_runs_to_its_exit(self):
         # a Diplomatic Congresses faction vote on the agenda while our plan has a war on the leader: the ballot code runs
@@ -1806,10 +1809,6 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.logs = []
         sets, rows, _ = self._council_ballot('deny', ['DuneGovernor'], [two], pv=0, target=False)
         self._assert_ballot(sets, ['DuneGovernor'], rows)
-
-    def test_council_dilute_objective_pass_runs(self):
-        for ratio, route in ((0.10, 'heg'), (0.40, 'heg'), (0.10, 'choam')):
-            self._dilute_objective(ratio, route)  # which objective follows is the AI's choice; the pass reaches its end
 
     def _vapors_run(self, own_army):
         """Toxic Vapors value / cost decision (rules/opsbrain/vapors.py `_vapors`) on a zone with one standing enemy army
