@@ -67,6 +67,8 @@ BUSY_ORD = 'bcbo'      # army -> AIOrderType index of the foreign order that mad
 # ---- kit strike (rules/bkcamp; every member posts, every member reads)
 KIT_BREACH = 'bckb'    # faction -> last pass it held Defense Breaches (MDefenseSabotage) unused: the go waits for one
 KIT_SAB = 'bckg'       # faction -> last pass it held Defense Sabotage (MGearSabotage) unused (logged only)
+LAND_L2 = 'bcl2'       # faction -> last pass its Landsraad level was 2 or more (posted by bkcamp/phase.py; opsbrain/designate.py ranks the kit preparer by it)
+PREP_FRESH = 15        # s: a kit / Landsraad post counts this long for the designation and the go's wait (the campaign pass runs every BC_T 5 s)
 KS_RING_X = 'bcsrx'    # B -> the assembly ring point (x), shared by every member of the go
 KS_RING_Y = 'bcsry'    # B -> ... (y)
 KS_RING_T = 'bcsrt'    # B -> the go time it was picked for

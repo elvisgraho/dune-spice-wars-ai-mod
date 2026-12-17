@@ -3,6 +3,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.opsbrain.designate import post_land
 from rules.bkcamp.go import BC_GATHER_MAX, BC_KS_GATHER_MAX, BC_KS_DA_K, _emit_da
 
 BC_GO_NEAR = BC_KS_DA_K  # muster -> go also needs this x Da of M already in the staging circle (a ring's worth)
@@ -27,6 +28,8 @@ BC_GO_CAP_DMG = 1200 # ... this long once the base is below BC_DMG_HP of its lif
 BC_DMG_HP = 0.97
 BC_STALE = 30       # s: a campaign no member ran this long starts over in attrition
 BC_KS_KIT_WAIT = 600  # kit strike: a go waits for Defense Breaches held by a member this long into the muster
+BC_KS_NOPREP = 120   # s: with no member holding / starting Defense Breaches and none at Landsraad 2 (nobody can buy it), a go waits only this long
+                     # (151125: ~540 s wait for a kit the designated member, at Landsraad 0 with every agent placed, could not start; a guess)
 BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs every BC_T)
 BC_KS_LOST_MIN = 3   # kit strike: the trade is read once this many wave armies are gone from the campaign area ...
 BC_KS_TRADE = 0.6    # ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
@@ -71,8 +74,10 @@ def _kit_held(fb, b, cx, fac, mid, yes):
 
 def _emit_kit_posts(fb, b, cx, fac, be, st, t):
     """Kit strike: this member posts each pass whether it holds Defense Breaches / Defense Sabotage (maps `bckb` /
-    `bckg` faction -> pass time, removed when not held); returns bool registers (kit, sab): some member's post (bound to
-    base `be`: bkstate.same_base) is fresh (BC_KS_FRESH)."""
+    `bckg` faction -> pass time, removed when not held); returns bool registers (kit, sab, l2): some member's post (bound to
+    base `be`: bkstate.same_base) is fresh (BC_KS_FRESH), and l2: some member posts Landsraad level 2 (`bcl2`, fresh: it can
+    buy the kit now; also what opsbrain/designate.py ranks the preparer by)."""
+    post_land(fb, b, cx, fac, t)
     for mid, name in (('MDefenseSabotage', bks.KIT_BREACH), ('MGearSabotage', bks.KIT_SAB)):
         mp = _global_map(fb, b, cx, name)
         yes, done = _uid('ksy'), _uid('ksd')
@@ -105,7 +110,25 @@ def _emit_kit_posts(fb, b, cx, fac, be, st, t):
         fb.label(nx)
     fb.op('JAlways', offset='ks_kl')
     fb.label('ks_kd')
-    return kit, sab
+    l2 = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=l2, value=False)
+    fs2 = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=fs2, offset='ks_ld')
+    k2 = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k2, src=b.const('i32', 0))
+    b.loop_head('ks_ll')
+    fb.op('JSGte', a=k2, b=b.field(fs2, 'length'), offset='ks_ld')
+    fx2 = b.call('hl.types.ArrayObj.getDyn', fs2, k2)
+    fb.op('Incr', dst=k2)
+    pv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LAND_L2), fx2)
+    fb.op('JNull', reg=pv2, offset='ks_ll')
+    fb.op('SafeCast', dst=q, src=pv2)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', BC_KS_FRESH), offset='ks_ll')
+    fb.op('Bool', dst=l2, value=True)
+    fb.op('JAlways', offset='ks_ll')
+    fb.label('ks_ld')
+    return kit, sab, l2
 
 
 def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg):
@@ -225,7 +248,7 @@ def _emit_phase(c):
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
     shift = BC_KS_GATHER_MAX - BC_GATHER_MAX  # kit strike: the go's time caps start after the longer gather
-    kit, ksab = _emit_kit_posts(fb, b, cx, fac, be, st, t)
+    kit, ksab, kl2 = _emit_kit_posts(fb, b, cx, fac, be, st, t)
     # the change's hold timer is per member (map `bccs` faction -> base -> since): one member's view held BC_HOLD s
     # moves the shared phase (a shared timer was reset by members seeing other numbers: Smugglers / Harkonnen read
     # P = 2 D for 3 min while Fremen's pass reset it every 10 s, match 2026-10-24 14:20)
@@ -330,7 +353,7 @@ def _emit_phase(c):
     fb.label('an_d')
 
     def kit_gate(tag):
-        """Kit strike: a go starts only with Defense Breaches held by a member (or urgent, or BC_KS_KIT_WAIT s of muster);
+        """Kit strike: a go starts only with Defense Breaches held by a member (or urgent, or BC_KS_KIT_WAIT s of muster; BC_KS_NOPREP s with no member at Landsraad 2);
         else the muster stays (log `kitwait` / `kittimeout`)."""
         ok_, to_ = f'kg_ok{tag}', f'kg_to{tag}'
         # no go in the base's regen / +10 armor window (Landsraad SpacingGuildRessources, up to 20 days): the muster stays
@@ -345,10 +368,15 @@ def _emit_phase(c):
         fb.op('JTrue', cond=anv, offset=ok_)
         fb.op('JTrue', cond=kit, offset=ok_)
         fb.op('JTrue', cond=urg, offset=ok_)
-        fb.op('JSGte', a=el, b=b.const('f64', BC_KS_KIT_WAIT), offset=to_)
+        lim = fb.reg(cx.t('f64'))  # nobody at Landsraad 2: no kit can come soon, the wait is short
+        fb.op('Mov', dst=lim, src=b.const('f64', BC_KS_KIT_WAIT))
+        fb.op('JTrue', cond=kl2, offset=f'kg_l{tag}')
+        fb.op('Mov', dst=lim, src=b.const('f64', BC_KS_NOPREP))
+        fb.label(f'kg_l{tag}')
+        fb.op('JSGte', a=el, b=lim, offset=to_)
         _throttle(fb, b, cx, 'bckw', fac, 30, 'p_none')
         _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kitwait'), ('tgt', be), ('el', el),
-                                              ('M', mm_), ('D', dd), ('sab', ksab)])
+                                              ('M', mm_), ('D', dd), ('sab', ksab), ('l2', kl2)])
         fb.op('JAlways', offset='p_none')
         fb.label(to_)
         _throttle(fb, b, cx, 'bckwt', fac, 30, ok_)
