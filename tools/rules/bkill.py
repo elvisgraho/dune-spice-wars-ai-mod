@@ -41,29 +41,19 @@ order, every BK_T s per faction, and share their state through global maps (rule
 Fails safe: each in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
+from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D, H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K, heg_contender  # noqa: F401
 from rules.pairs import propose, _war_cost, PK_BKWAR, PK_TRUCE
 from rules.choam import choam_finish
 from rules.council import gov_finish
 from rules.victory import emit_heg_finish
 
-H_WIN = 30000      # const Game_Victory_HegemonyScore
-LATE_HEG = 20000   # const 9 (near victory): nobody is a threat before someone reaches it (or a governor / CHOAM threat)
+# H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K: rules/bkstate.py (the stance and the truce read the same band)
 CHOAM_MIN = 0.38   # user: one faction above ~38% CHOAM ... (the coalition's clear top holder)
 CHOAM_RIVAL = 0.30  # ... while nobody else is close
 ETA_Q = 80         # days: a leader's ETA at most this
 LEAD_RATIO = 0.7   # a new leader's ETA <= this x the next best (crabs: a close race forms no coalition)
 SWITCH_RATIO = 0.6  # another faction replaces the sitting leader only at <= this x its ETA
 LEAD_CONFIRM = 90  # s a new candidate must hold
-LEAD_HEG = 3500    # GENERAL "Leader containment": whoever leads hegemony by ~3-4k is attacked by the others. A late (>= LATE_HEG)
-#                    hegemony lead this big over the next faction makes its holder the leader whatever the ETA says (the ETA of a
-#                    leader that gains in jumps, villages and taxes, reads far too long: killplan g870-1960, Atreides 4-5k ahead
-#                    with no finish estimate, 30k at g3130)
-LEAD_KEEP = 0.5    # the sitting leader keeps that role down to this x LEAD_HEG (no drop and re-crown at the edge). 0.7 -> 0.5: killplan
-#                    20261217-151125 Atreides fell 20.6k -> 18.8k at g~1080 (a village cut, 2.2k ahead of Fremen's 16.6k) and 0.7 x 3500
-#                    = 2.45k dropped it; keeping it only widens the hold (the ETA-switch rules of aa81306 are untouched)
-LATE_KEEP = 0.9    # ... and the sitting leader stays "late" down to this x LATE_HEG hegemony: the coalition's own village cuts (18.8-19.6k,
-#                    g1080-1500) read as nobody late, the leader was dropped at g1170 and every member's plan fell to level 0 until g1600
 KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= ETA_Q; review: the rate steps every
                    # a rate step, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
 THREAT_LOG = 60    # s
@@ -393,6 +383,14 @@ def build_bkill_tick(cx, helpers):
     fb.op('JEq', a=hl1, b=cur, offset='ot_k')
     fb.op('JSLt', a=hb1, b=b.const('f64', LATE_HEG), offset='ot_k')
     fb.op('JSLte', a=hb1, b=v2, offset='ot_k')
+    # ... and by a clear margin, scaled by its distance to the win line (OVERTAKE_K): a few hundred of lead 7k from 30k is a race the
+    # next tax or Annex swaps back, and every swap drops the campaign, truces the old leader and wars the members (killplan
+    # 20261217-231522: Fremen 23.7k vs Atreides 23.4k, finish 73 vs 97 d inflated by our own Annex of Birnin, crowned g3070,
+    # Atreides again g3510); in the last stretch a small lead decides (173548, Fremen +260 at ~28.5k)
+    fb.op('Sub', dst=q, a=hb1, b=v2)
+    fb.op('Sub', dst=d, a=b.const('f64', H_WIN), b=hb1)
+    fb.op('Mul', dst=d, a=d, b=_ratio(fb, b, OVERTAKE_K))
+    fb.op('JSLt', a=q, b=d, offset='ot_k')
     otr, otc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     otv = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(hl1))
     fb.op('JNull', reg=otv, offset='ot_k')
@@ -613,6 +611,10 @@ def build_bkill_propose(cx, helpers):
     fb.op('JEq', a=x, b=cur, offset='tr')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='tr')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='tr')
+    # never a truce with a hegemony contender of the leader (late, within the leader's own band: bkstate `heg_contender`): the other
+    # half of the race gets no free time from our denial (killplan 20261217-231522 g3070: Smugglers and Harkonnen truced Atreides,
+    # 23.4k against the new leader's 23.7k, the faction their siege was holding back)
+    heg_contender(fb, b, cx, x, cur, 'tr')
     # never a truce with the nearest finish: a faction whose real finish (`bkd`, public numbers) is within IMMINENT_D days, or no
     # later than the leader's, is a contender the coalition may have to raid, not a partner (killplan 20261217-223720: the
     # coalition against Atreides' 5-day guess truced Fremen, the real finisher, with Harkonnen and the Smugglers)
