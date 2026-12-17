@@ -84,6 +84,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   unrun; extends c2c2752): the rendezvous samples the bearing from 250 to `BC_KS_RDV_MAX` 450 and takes the first own
   no-drain zone, else 250. Check: `rdv` point past 250 where land exists, supply flat while waiting, no `skip refill`
   before `krdv`. Not built: a Supply Drop on the rendezvous (90 s against a wait up to 300 s).
+  No press: the campaign held every gate-admitted army through phases 1-2 (`bkpress` `ar` 60-105, `ay` 0; `raid refuse
+  ready` `n` 0 of `nr` 3-14; 1 press post). Built (9bf8d0d + ebd6142, unrun; relaxes b5bc2df's gate-refused-only): in
+  phase 1 / 3 with no strike committed the muster claims only the member's share of `BC_SPARE_K` 1.5 x the go bar; the
+  rest are stamped `bcsa` (`bcamp spare` `rq` `rh` `nf`) and `_launch_ready` takes them (and kit-release `bcrl` ones)
+  for leader villages; never in phase 2 (the go claims all; strike mass counts); the keep `camp` drop fires once the go
+  is on or a strike committed; `bkpress` `ah`. Engine: Annex / Liberate stops the village's Crafts Workshop (8/day) for
+  the owner. Check: `spare` rows in phase 1 / 3 only, `ah` and `ay` > 0, orders on leader villages, `camp` drops only
+  after `phase` to 2 / `strike`, go rows unchanged. Open: phase 0 Smugglers supply refusals (`as` 40 of 85); Resupply-
+  order armies (`bo` 4) not raidable; crafts-aware village ranking; Pillage vs workshop (unverified).
 - Foothold chain (161849): Pm stayed ~0 g850-2255 (`pmx` `gfar` = all of every member's P): a member's armies count only
   once it holds a village in walking range of the base. Fremen's pick ended on the power test for ~850 s with 4-5
   affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`
