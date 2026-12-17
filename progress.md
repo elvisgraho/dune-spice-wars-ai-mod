@@ -2,7 +2,7 @@
 
 Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](docs/REVERSING.md). Commands and
 log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; git log holds the history.
-Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `132825` / `125641`.
+Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `134810` / `132825`.
 
 ## Status
 
@@ -11,15 +11,19 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   `VANILLA_FACTIONS` stays as config.
 - `134810`: HEALTH OK, 0 traps, working set +175 MB per game hour. Strategic plan steps 1-3 and 5-9 are built; the
   strategy / diplomacy / trade / adviser / assassination / denial work merged after d3955c2 has never run live.
+- `151125`: HEALTH ERROR, `tradegoods.build_trade_goods` Access violation x125 (the goods pass never ran; agent on
+  it); working set +547 MB per game hour (agent on it). Atreides won by hegemony g4987 with its base at 18% (~600 s
+  short); Fremen liberated Ulval, Arn-Al'nit, Sha-dud. Agents on: the base damage gap g2640-g4065, the ~1400 s from
+  coalition to go, the CHOAM stake spend (`shares_no_route` 24.7k / 12.9k Solari), the Diplomatic Congresses vote.
 - Weakest part: armies. No AI has killed an enemy base; Atreides still wins by hegemony (g3002 in 132825, g3973 in
-  134810, g4501 in 125641). 134810 sieges: Liberate 0 of 5 (28 of 198 before), Pillage 17 of 22, Annex 30 of 36.
+  134810, g4501 in 125641, g4987 in 151125). 134810 sieges: Liberate 0 of 5 (28 of 198 before), Pillage 17 of 22, Annex 30 of 36.
 - Unknown: play against a human; the release gate (several seeds per revision) has not run.
 - `testbed off` restores empty macro slots (no clean `prefs` snapshot); the user re-enters macros (`mod.clean_macros`).
 
 ## Next, in order
 
-1. Run the unseen batch (scenarios below): `killplan` (denial reading, `pmx` `gfar`, public-only partners, joint
-   press), `pivot4` / `pivot4-b`, `choamcouncil`, `spiceshort` / `spicenone`, `assassim`, `diplocase`, `govhold`, a
+1. Run the unseen batch (scenarios below): `killplan` after the agents above (`footx` / `opz` / `keepact` were not
+   exercised in 151125), `pivot4` / `pivot4-b`, `choamcouncil`, `spiceshort` / `spicenone`, `assassim`, `diplocase`, `govhold`, a
    fast8 with a goal request. One match each, one at a time.
 2. Base kill, `134810` (hp 99 -> 48 over g3030-3970, no regen). Causes: our council voted Harkonnen the Diplomatic
    Congresses winner at g3001, so its forced truce took it out of the war until g3320; Fremen struck alone 3 times
@@ -44,10 +48,10 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   161 vs 259 = 0.62) from g~800 but named only g2110 / g1870, when its days fell to `ETA_Q` 80 (`LEAD_HEG` 3500 read
   3.2k). Fix: `ETA_Q` no longer bounds the hegemony top at >= `LATE_HEG`; `LEAD_RATIO` names it. Check: `bkill act
   leader` ~g900, no re-crown g1400-1700 (margin 0.55k), `vplan` lvl >= 1 from g~900; plans now start ~1000 g earlier.
-- Diplomatic Congresses g3001 (132825, 134810): Smugglers and Fremen voted Harkonnen the winner; its ForceTruce made
-  peace with Atreides (`dstat` War -> Peace, `nowar` g3005-3305, re-declared g3320). Fixed (6b3db14, unrun): no
-  first-candidate fallback; when every candidate is at war with the leader the ballot abstains (`cnact act abstain`,
-  REVERSING "Diplomatic Congresses result"). Check `pivot4(-b)`: no forced peace of a member with the leader.
+- Diplomatic Congresses g3001: in 132825 / 134810 the members voted Harkonnen the winner (its ForceTruce made peace
+  with Atreides); 6b3db14 abstains when every candidate is at war with the leader. In 151125 that let Atreides win
+  (`cnr` v0 132 v1 40: Smugglers abstained with 90, Fremen 140 and Harkonnen 72 voted elsewhere): all three members
+  War -> Peace g3001, re-declared g3310-3320, inside the go. Agent on it (overturns 6b3db14's abstain branch).
 - Mass (1254e8b, unrun): only Fremen reached the base (7-8 of 15-18 armies inside 80); Harkonnen was at peace until
   g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
@@ -64,14 +68,16 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   `weak` for an Action siege with no at-war army within LOCAL (`act keep why keepact`); `opzone` pauses a siege order
   (phase 0, `opzr`) under Toxic Vapors / Orbital Strike and resumes it when the zone is clear (Zay-dak g1408 lost 7 of 8
   armies one by one); Cease Fire waits up to a full block in Action (`CF_WAIT_ACT` 100); `sfire` `pr%` `oc` `ml` `ct`
-  `od`. Check: did `keepact` sieges complete or did an owner army arrive; `opz` pause then resume; `cfire choice wait`
+  `od`. 151125: Fremen liberated Ulval (g480-1070, `pr` 0 while `ml` militia stood), Arn-Al'nit and Sha-dud (27 `cfire
+  wait` there, then 97%); `keepact` / `opz` never arose. Check: did `keepact` sieges complete or did an owner army arrive; `opz` pause then resume; `cfire choice wait`
   `ph` 5 (does Action fail by itself under Cease Fire?). Open: the Aldalus stall (g3485-3730, `dn` 0, ended by a Cease
   Fire cast), read from the new `sfire` rows.
 - Full-village ban (769663e, unrun): vanilla's replace path (demolish the lowest building, re-request the pick) changed
   the capacity signature and wiped the ban (348 `bstall` r 157 over 40 pairs in 134810). Now a 2nd refusal within 900 s
   bans (village, kind) while `_village_full`; a freed slot lifts it. A pick on a structure with a pending build request
   for another kind scores NaN (`esteer why req`, 37f57f4), so the freed slot goes to the request it was demolished for.
-  Check: `bstall` r 157 <= 2 per pair per 900 s, no village loses two buildings to one pick.
+  Check: `bstall` r 157 <= 2 per pair per 900 s, no village loses two buildings to one pick. 151125: r 157 792 rows
+  over 45 pairs, max 31 per pair: the ban does not hold. Agent on it.
 - Hegemony per tax interval: the tax is 1000 x 1.2 with a Research Center, plus level sources (`setProd`: villages,
   regions, buildings) moving with captures; the planner already reads the modified tax. New `hadd` row (every discrete
   `HegemonyData.addValue`, not the per-tick site); `econjoin.heg` splits passive / payments / level change. Check: `hadd`
@@ -81,7 +87,7 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   Influence, so Atreides retried at 105-114 four times. `pairs._pact_quote` now reads the engine price each pass; no send
   below it (`pdec act wait why quote`). Check: no `dsend r 16` with `stl ForcePeace` or a pact. Left (live): an
   Influence reserve for the price in `council.py` if Influence never reaches it.
-- `sact` `fo` 0 was `forecast.py` holding a zero-ours record (fixed 29eed52, recheck `fo` > 0); `raid` abort `weak` `H` /
+- `raid` abort `weak` `H` /
   `M` are percent now; `join` `win` 280 = an enemy-faction village (`siege_window`). `VP_KILL_D` / `VP_KEEP` /
   `VP_DAMAGED` untuned (`vplan kr` 0-2 in 134810 was the `KILL_DAYS_DIV` test lever; `vheg td` is floored days).
 
@@ -104,7 +110,7 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   (`opsbrain/designate.py`), so `bkland` / the kit `opbuy` show for one member and `bklandx why notme` for the others.
 - Trade observation: `dchk` after each treaty send, `uks` lacks the treaty bit when `r` 2, `tradeledger <log> --attempts`
   -> `treaty_not_unlocked`; ImproveRelations on an agreement with no pact is unobserved.
-- Trading (1c1cd79, never run): `rules/trade.py` (Spice-tax need and offer, `aimod_texec` with treaty-only and
+- Trading (1c1cd79; in 151125 the goods pass trapped every call, agent on it): `rules/trade.py` (Spice-tax need and offer, `aimod_texec` with treaty-only and
   second-give terms, incoming valuation) and `rules/tradegoods.py` (goods pass `aimod_tgood` on other owners' needs,
   adviser `proposeTrade` `aimod_treq`, `_no_start` retires vanilla's three initiation checks for mod factions). Rows `tneed
   tcand tdec tsend tsettle tpay tin tquote tlink`; `tdec` / `tsend` carry `vd`. Check: `spiceshort`, `spicenone`, new
