@@ -205,6 +205,13 @@ def _emit_phase(c):
     bcseen = _global_map(fb, b, cx, bks.SEEN)
     snq = _age(fb, b, cx, bcseen, be, t, 'seen_ok')
     fb.op('JSLte', a=snq, b=b.const('f64', BC_STALE), offset='seen_ok')
+    # the reset is a phase change like any other: one row (`why stale`, `age` s since the last pass; killplan 090152 read
+    # ph 1 -> 0 across a 295 s gap with no row). Phase 0 resets nothing, so it logs nothing; the first member to see the gap
+    # logs, the others read the phase it set
+    fb.op('JEq', a=ph, b=b.const('i32', 0), offset='st_nl')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
+                                          ('to', fb.dyn(b.const('i32', 0))), ('why', 'stale'), ('age', snq)])
+    fb.label('st_nl')
     fb.op('Mov', dst=ph, src=b.const('i32', 0))
     fb.op('Mov', dst=since, src=t)
     b.call('haxe.ds.ObjectMap.set', bcp, fb.dyn(be), fb.dyn(ph))

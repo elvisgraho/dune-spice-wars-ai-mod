@@ -466,7 +466,8 @@ The campaign uses direct commands and a shared strike against the main base.
   One that is neither `bkfree` (no order but Patrol, no higher claim) nor already the campaign's (claim renewed within
   `CLAIM_TTL`, still rallying) is on a vanilla heal trip or in
   another mission, so it is in P, not in M;
-  from the go on the raze's own gate decides. Separate total defense D,
+  from the go on an army the campaign does not hold (no `bcmc` claim within `CLAIM_TTL`) faces the same two tests, since the dispatch skips it the
+  same way, and the wave's own armies count as they are (a hurt wave must not end its go by shrinking M). Separate total defense D,
   gun cover Dg, estimated field defense Da (floored), potential P, mustered M, nearby Mn and
   power actually on the ring. A partner's report can already include our armies.
 - `phase.py` moves through attrition, muster, go and regroup. Normal potential and muster

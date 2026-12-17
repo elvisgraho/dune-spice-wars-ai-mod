@@ -174,9 +174,15 @@ def _emit_numbers(c):
     fb.label('m_in')
     # mustered = can launch: before the go an army the dispatch refills first (BC_DEP_LIFE / BC_DEP_SUP, the muster's and the
     # ring march's `_ready_gate`) is power, not mustered power (match 20261216-202515: M = P = 1.2M at the go while 34
-    # armies were skipped `refill`, the ring read 0 and the go aborted at 160 s). From the go on the raze's own gate decides
-    # (a hurt wave must not end its go by shrinking M). The near-power sum below still takes it.
-    fb.op('JSGte', a=gph, b=b.const('i32', 2), offset='m_ng')
+    # armies were skipped `refill`, the ring read 0 and the go aborted at 160 s). From the go on the same two tests run for an
+    # army the campaign does not hold: the dispatch skips it the same way (`skip refill` / `busy`; match 20261217-112322: Smugglers
+    # 150 and Harkonnen 111 `skip refill` rows while M read 1.6-1.8M against a ring of 90-283k + arr 160-470k, so the ring bars on
+    # 0.65 x the strongest M were out of reach and the strike waited for the plateau). An army the campaign already holds
+    # (claimed within CLAIM_TTL by the march, the ring or the wave: `bcmc`) is the wave itself and counts as it is: a hurt wave
+    # must not end its go by shrinking M. The near-power sum below still takes it.
+    fb.op('JSLt', a=gph, b=b.const('i32', 2), offset='m_pre')
+    _campaign_owned(fb, b, cx, a, t, 'm_ng', 'm_pre')
+    fb.label('m_pre')
     _arrive_gate(fb, b, cx, helpers, a, be, 'm_rf', 'm_rok')
     # ... and the muster must be able to take it (muster.py's entry: `free`, or one the campaign already claimed): an army in a
     # Resupply / Defense / Discovery / Military order, or between BC_DEP_* and vanilla's 0.9 resupply trigger with no claim of ours,
