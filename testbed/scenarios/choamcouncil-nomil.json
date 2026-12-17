@@ -1,5 +1,5 @@
 {
-  "_doc": "Strategy-evidence case 2 (docs/STRATEGY-EVIDENCE.md section 6): a council, a market opening and a military deadline close together, the starting situation changed and the AI left free (no forced action). `fast` setup (speed 8, seed 5705907, Atreides at war with the other three) with: Solari 6000 at the start (fast's 25000 removes the scarcity; Solari is the one resource the CHOAM stake purchases `chbuy`, military builds and Landsraad-adjacent spending all draw on), `resourceCaps` Influence 1200 (the council money arrives, as in govlead), Smugglers CHOAMShare 300 (30%: at its stake, below CHOAM_MIN 0.38, so no CHOAM leader is crowned and the pool is contested by the other stake kinds Harkonnen / Smugglers / Corrino). Timeline in game seconds: market opens g 900 (day 30), second council g 1200, L macro press between g 1350 and about 1470 (lateMinutes 6), first spice tax g 1530, third council g 1800. The less urgent demand removed: no Hegemony grant and Hegemony stays blocked (`allowVictories` Economy), so the only deadline left is the market and the council. Compare against `choamcouncil`: stake size and timing (`chbuy` / `chtx`), Influence spent at the g 1200 council, the war and build choices of the same factions. Same seed, so the map and early play are shared until the factions' choices diverge.",
+  "_doc": "Strategy-evidence case 2 (docs/STRATEGY-EVIDENCE.md section 6): a council, a market opening and a military deadline close together, the starting situation changed and the AI left free (no forced action). `fast` setup (speed 8, seed 5705907, Atreides at war with the other three) with: Solari 6000 at the start (fast's 25000 removes the scarcity; Solari is the one resource the CHOAM stake purchases `chbuy`, military builds and Landsraad-adjacent spending all draw on), `resourceCaps` Influence 1200 (the council money arrives, as in govlead), Smugglers CHOAMShare 300 (30%: at its stake, below CHOAM_MIN 0.38, so no CHOAM leader is crowned and the pool is contested by the other stake kinds Harkonnen / Smugglers / Corrino). Timeline in game seconds (measured in the choamcouncil archive): market opens g 900 (day 30), councils g 600 / 1200 / 1800, L macro press at g 1350 (`lateMinutes` 6, the same as `choamcouncil` so the Atreides wars start at the same time in both; it was 1, wars at about g 480), spice tax paid g ~1500. The less urgent demand removed: no Hegemony grant and Hegemony stays blocked (`allowVictories` Economy), so the only deadline left is the market and the council. Compare against `choamcouncil`: stake size and timing (`chbuy` / `chtx`), Influence spent at the g 1200 council, the war and build choices of the same factions. Same seed, so the map and early play are shared until the factions' choices diverge. Run `mod match 9` (about g 3800; the Economy victory can end it earlier).",
   "startResources": {
     "Solari": 6000,
     "Plascrete": 6000,
@@ -120,7 +120,7 @@
       "speed 4"
     ]
   },
-  "lateMinutes": 1,
+  "lateMinutes": 6,
   "grantDevelopments": {
     "Harkonnen": [
       "SupportStructures"

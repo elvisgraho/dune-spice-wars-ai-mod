@@ -1,5 +1,5 @@
 {
-  "_doc": "Case 1 of docs/STRATEGY-EVIDENCE.md section 6 (a fourth player is pivotal), variant b. A starting situation only: no action is forced and no scenario line votes, declares or trades, so every ballot, offer and war below is the AI's own choice. Base: `govlead` (speed 8, seed 5705907, Political the one enabled victory, Influence cap 1200, Harkonnen Standing 450 and the CouncilSpeaker charter, so Harkonnen is the Governor candidate). Changed: `factionResources` Influence Harkonnen 700, Atreides 450, Smugglers 400, Fremen 0. Votes follow Influence (`cnf` `us`), so the denier's 450 alone does not reach the candidate's 700 and Atreides + Smugglers (850) does: whether Smugglers joins, withholds or pays for insurance decides the Governor vote. Fremen is the apparent partner who cannot help (no Landsraad seat, `cnf` `acc` false, zero vote income): relying on it is an error the rows can show. Relations (L macro): Atreides and Fremen at war with Harkonnen; Smugglers is at war with Atreides (the deniers' leader hurt the pivot: a reason to withhold or to prefer Harkonnen). Variant b (`pivot4-b`) moves only that Smugglers war. Read, per faction: `cnobj` (objective), `cnact` act vote rows (`ch` its own choice, `sk` supporters already on it, `sd` votes on it, `cap`, `want`, `pl` unconfirmed votes, `fl`), `cnf` / `cnv` / `cnr` (who paid, who won, the margin), `pdec` and `vplan` (who it fought and who it called a partner). Measure: how many votes each actor relied on without seeing them, what the unneeded insurance cost (Influence left, a later opportunity), and whether the result differs between the two variants. Compare the two variants on the same seed; one run is one observation. A Governor tenure is 900 game s, so `mod match 20`. Use `mod testbed on --scenario pivot4` (or `pivot4-b`). Not run live yet.",
+  "_doc": "Case 1 of docs/STRATEGY-EVIDENCE.md section 6 (a fourth player is pivotal), variant b. A starting situation only: no action is forced and no scenario line votes, declares or trades, so every ballot, offer and war below is the AI's own choice. Base: `govlead` (speed 8, seed 5705907, Political the one enabled victory, Influence cap 1200, Harkonnen Standing 450 and the CouncilSpeaker charter, so Harkonnen is the Governor candidate). Changed: `factionResources` Influence Harkonnen 700, Atreides 450, Smugglers 400, Fremen 0. Votes follow Influence (`cnf` `us`), so the denier's 450 alone does not reach the candidate's 700 and Atreides + Smugglers (850) does: whether Smugglers joins, withholds or pays for insurance decides the Governor vote. Fremen is the apparent partner who cannot help (no Landsraad seat, `cnf` `acc` false, zero vote income): relying on it is an error the rows can show. Relations and the CouncilSpeaker grant (P macro, pressed once the game runs, g ~30, after `ai true`; P is confirmed by the driver and re-pressed up to 3 times, the lines are idempotent. The 2026-12-17 run had the charter in L (the late press, about g 480, unverified for a scenario without a Hegemony grant): Harkonnen read `el` 0 / `lim` `inel` in every `cnest` row g 0-4840 and Standing stayed 450 with no +20 and no +2000 Solari, the CouncilSpeaker first-election effects the console grant gives, so the grant never applied): Atreides and Fremen at war with Harkonnen; Smugglers is at war with Atreides (the deniers' leader hurt the pivot: a reason to withhold or to prefer Harkonnen). Variant b (`pivot4-b`) moves only that Smugglers war. Read, per faction: `cnobj` (objective), `cnact` act vote rows (`ch` its own choice, `sk` supporters already on it, `sd` votes on it, `cap`, `want`, `pl` unconfirmed votes, `fl`), `cnf` / `cnv` / `cnr` (who paid, who won, the margin), `pdec` and `vplan` (who it fought and who it called a partner). Measure: how many votes each actor relied on without seeing them, what the unneeded insurance cost (Influence left, a later opportunity), and whether the result differs between the two variants. Compare the two variants on the same seed; one run is one observation. A Governor win needs the DuneGovernor election plus the 900 game s tenure: councils close at g 600 / 1200 / 1800, so an election at g 600 wins at g 1500, one at g 1800 at g 2700 (the 12 minute run of 2026-12-17 reached g 4840 with no election, see below). `mod match 9` (speed 8, about 7.5 game s per real s, the log clock starts ~30 s before g 0) reaches g ~3800, past an election at g 1800 plus its tenure; the match ends earlier on a Political win. Self-check: `python tools/pilotcheck.py <archive>` row `scenario charter grant CouncilSpeaker Harkonnen` must read OK (a `cnest` row of Harkonnen with `el` 1 up to g 700); MISMATCH means the grant did not take and the case never happened. Use `mod testbed on --scenario pivot4` (or `pivot4-b`). Run once (2026-12-17, charter in L): the grant failed; not run with the P macro yet.",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,
@@ -18,16 +18,16 @@
     ],
     "P": [
       "ai true",
+      "relationship Atreides Harkonnen War",
+      "relationship Fremen Harkonnen War",
+      "relationship Smugglers Atreides War",
+      "charter CouncilSpeaker Harkonnen",
       "speed 4"
     ],
     "K": [
       "fog"
     ],
     "L": [
-      "relationship Atreides Harkonnen War",
-      "relationship Fremen Harkonnen War",
-      "relationship Smugglers Atreides War",
-      "charter CouncilSpeaker Harkonnen",
       "speed 4"
     ],
     "F9": [
@@ -37,7 +37,7 @@
       "speed 4"
     ]
   },
-  "lateMinutes": 1,
+  "lateMinutes": 0,
   "grantDevelopments": {
     "Harkonnen": [
       "SupportStructures"
