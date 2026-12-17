@@ -13,7 +13,7 @@ of the cap and TR_SELL_KEEP x the next tax is offered for the need, else for Sol
 tradable resource (the engine lists none for it): an Authority need can only be met by production, so it is never an ask. A
 resource need is bought with the give of the lowest opportunity cost (one resource, or two halves when one cannot cover it: the
 executor's second give). With no need and no sale an agreement is offered alone (a treaty-only bundle, the same item on both
-sides): the treaty whose `linkedResource` (data: Political Influence, Trade Solari, Research Knowledge) has its production under
+sides): the treaty whose `linkedResource` (data: Political Influence, Trade Solari; Research Knowledge has no prodGoals, so it is never sought: REVERSING "compareGoals on a resource with no goals") has its production under
 the faction's goal band, unlocked for us, not active with the partner, Authority above TR_AUTH_MIN and no capture waiting on
 Authority (`denial_need`). Partner: every living faction except an at-war one, the leader our plan targets, a pair with an open
 offer of the pair dispatcher or one tried within TR_RETRY, a pair the engine refuses; score = the partner's stock above the
@@ -49,7 +49,7 @@ from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE,
                          _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked)
 
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)
-TREATY_FOR = (('Influence', 'PoliticalAgreement'), ('Solari', 'TradeAgreement'), ('Knowledge', 'ResearchAgreement'))  # treaty `linkedResource`
+TREATY_FOR = (('Influence', 'PoliticalAgreement'), ('Solari', 'TradeAgreement'))  # treaty `linkedResource`
 NEED_RES = ('Influence', 'Solari', 'Plascrete', 'Intel')
 
 
