@@ -103,6 +103,10 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
     n = b.field(0, 'length')
+    # per-pass drop counts for the `annempty` row at the end (what emptied the map of an Annexation that ends Invalid)
+    dnc, cut, csx, cre, cst, ldrop = (fb.reg(cx.t('i32')) for _ in range(6))
+    for r_ in (dnc, cut, csx, cre, cst, ldrop):
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
     # supply block (build_supply_block): a launch of this faction ended InsufficientSupply within SUP_BLOCK: no target
     # busy block (orders.py take-keep, map `tkc`): one of our sieges lost an army to another order before Action and
     # was cancelled within TK_BLOCK: no target either
@@ -351,7 +355,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNull', reg=dnmb, offset='dnv_d')
     dnme = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=dnme, src=dnmb)
-    dnk, dnc = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    dnk = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=dnk, src=b.const('i32', 0))
     fb.op('Mov', dst=dnc, src=b.const('i32', 0))
     dne = fb.reg(cx.t('ent.Entity'))
@@ -415,6 +419,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), 1, uow), offset='ut')
     fb.label('ut_rm')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(use))
+    fb.op('Incr', dst=cut)
     _throttle(fb, b, cx, 'untgt', use, 60, 'ut')
     _log_ev(fb, b, cx, helpers, 'untgt', [('f', fb.get(1, 'kind')), ('s', use), ('k', 2)])
     fb.op('JAlways', offset='ut')
@@ -437,6 +442,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Sub', dst=sxq, a=sxt, b=sxq)
     fb.op('JSGt', a=sxq, b=b.const('f64', SX_MEM), offset='sx')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(use))
+    fb.op('Incr', dst=csx)
     _throttle(fb, b, cx, 'sxblock', use, 60, 'sx')
     _log_ev(fb, b, cx, helpers, 'sxblock', [('f', fb.get(1, 'kind')), ('s', use), ('k', 2), ('age', sxq)])
     fb.op('JAlways', offset='sx')
@@ -462,7 +468,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Sub', dst=lsq, a=lt, b=lsq)
     fb.op('JSLte', a=lsq, b=b.const('f64', SD_FRESH), offset='nolib')
     fb.label('lr_go')
-    li, ldrop = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    li = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=li, src=b.const('i32', 0))
     fb.op('Mov', dst=ldrop, src=b.const('i32', 0))
     lse = fb.reg(cx.t('ent.Entity'))
@@ -806,6 +812,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JAlways', offset='s')
     fb.label('retry')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(se))
+    fb.op('Incr', dst=cre)
     _throttle(fb, b, cx, 'space', 1, 10, 's')
     near = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=near)
@@ -814,6 +821,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JAlways', offset='s')
     fb.label('stuck')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(se))
+    fb.op('Incr', dst=cst)
     _throttle(fb, b, cx, 'space', 1, 10, 's')
     near2 = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=near2)
@@ -822,6 +830,34 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JAlways', offset='s')
     fb.label('annex')
     _annex_value(fb, b, cx, helpers, res, mine, mn)
+    # nothing left with a positive score: vanilla's tryAction picks no structure and the action ends `Invalid` (REVERSING
+    # target pick). `n` = what vanilla listed, `has` = entries still scored, the rest = how many our drops took, per kind
+    # (bp bkpart, dn bkden, ut untgt, sx sxblock, lr lreach, re retry, st stuck; the press / tension / akeep / DMZ drops are
+    # in n - has - the sum). All zero with n > 0: vanilla scored every candidate <= 0. Per faction per 5 s
+    fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
+    aei, aep, aeh = (fb.reg(cx.t('i32')) for _ in range(3))
+    aes = fb.reg(cx.t('f64'))
+    for r_ in (aei, aep, aeh):
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
+    b.loop_head('ae')
+    fb.op('JSGte', a=aei, b=n, offset='aed')
+    aee = b.call('hl.types.ArrayObj.getDyn', 0, aei)
+    fb.op('Incr', dst=aei)
+    fb.op('JNull', reg=aee, offset='ae')
+    aev = b.call('haxe.ds.ObjectMap.get', res, aee)
+    fb.op('JNull', reg=aev, offset='ae')
+    fb.op('Incr', dst=aeh)
+    fb.op('SafeCast', dst=aes, src=aev)
+    fb.op('JSLte', a=aes, b=b.const('f64', 0), offset='ae')
+    fb.op('Incr', dst=aep)
+    fb.op('JAlways', offset='ae')
+    fb.label('aed')
+    fb.op('JSGt', a=aep, b=b.const('i32', 0), offset='end')
+    _throttle(fb, b, cx, 'annempty', 1, 5, 'end')
+    _log_ev(fb, b, cx, helpers, 'annempty', [('f', fb.get(1, 'kind')), ('k', 2), ('n', fb.dyn(n)), ('has', fb.dyn(aeh)),
+                                             ('bp', fb.dyn(bkn)), ('dn', fb.dyn(dnc)), ('ut', fb.dyn(cut)),
+                                             ('sx', fb.dyn(csx)), ('lr', fb.dyn(ldrop)), ('re', fb.dyn(cre)),
+                                             ('st', fb.dyn(cst))])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
