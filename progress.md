@@ -89,15 +89,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   commit; `kstrike why melt` (`BC_KS_MELT` 0.1 guess, map `bcsrp`). Check: `kitdrop`, then `ophold` `started`
   MDefenseSabotage within ~60 s; no `kabort` with `ring` >= `need`; `kstrike` plateau / timeout / melt, then `bcp`
   `life` falling. If thin strikes only lose armies with no damage: a floor between 0.3 Da and 0.65 M, not the mass bar.
-  Pm swing (g1635-2135): P steady ~1.46M, Pm 0.58-1.44M against the 1.5 x Da bar: armies really crossing the supply
-  floor as they walk and resupply, Resupply / heal trips, static `gfar`; no M bug. Built (d1b167c, unrun; overturns the
-  Pm part of d5ed795): Pm / `pmo` count an army short of supply only now (passes at max supply, life >= BC_DEP_LIFE;
-  `pmx` `sh`); M and the hold unchanged. Check: `pmx` `sh` > 0, `gate` = `gfar`, Pm / Da above 1.5 for 20 s once
-  mustered, the go within ~60 s of `kittimeout` or a started kit. Built (e633ce6, unrun): `pmx` `busy` split
-  `br` (Resupply) / `bh` (heal trip) / `bm` (vanilla siege or annex) / `bo` (other); row `mflux` (`a` / `from` / `to`
-  state codes, <= 12 per member pass, `more`; codes in LOG-CONTRACT). Open (needs the rows): whether Resupply / heal-trip
-  armies count in Pm: `mflux` `to` 7 / 8 back to 1-3 within ~120 s with `muster` `n` rising -> count them (life >=
-  BC_DEP_LIFE, max-supply projection); away for minutes or back 400+ out -> not (ring-0 goes, 013103 / 202515). Ring armies' `skip refill`: read `hp%` / `su%` (35d0d4f).
+  Pm (173548, phase 0 g1440-2860 with P 1.47-1.57M, Pm 0.3-0.76M): Harkonnen (0.3-0.38M) and Smugglers (0.42-0.5M) were
+  100% `gfar` until their footholds in reach (Za-iel g3140, Zay-dak g2865-3180; Smugglers' first foothold Run-riyah, g1805,
+  changed nothing): a foothold reach problem (foothold agent), not a Pm bug. Fremen alone gave 0.44-0.76M vs 1.5 x Da.
+  Built (cf4be05 + c877616, unrun): a Resupply order before the go counts in Pm / `pmo` (not M, not near power) at life >=
+  BC_DEP_LIFE with the max-supply projection (`mflux`: 230 of 233 Resupply armies back within 120 s, median 15 s); `pmx`
+  `brk`, `mflux` 12. `bo` split: `bd` Defense / `bi` Discovery (`mflux` 13 / 14; code 10 had 204 of 210 back in 120 s but
+  31 away at the end, no order kind in the rows). Pm / `pmo` count an army short of supply only now (d1b167c, `sh`).
+  Check: `brk` > 0, Pm / Da above 1.5 earlier. Open (needs the rows): count Defense / Discovery if `mflux` 13 / 14 come
+  back within ~120 s; heal trips stay busy (3 samples). Ring armies' `skip refill`: read `hp%` / `su%` (35d0d4f).
 - Leader overtaken (173548): the `LEAD_KEEP` band kept Atreides as leader after Fremen passed it (28818 vs 28598 at
   g4680, real finishes tied 17 / 17 -> 9 / 9) until g5120; members traded with Fremen (`dsend` g4440 / 4880 / 4960) and
   struck Atreides; Fremen won g5250. Trades already follow the plan target (`ST_LEADER`). Built (c0aa06b, unrun): `bkill`
