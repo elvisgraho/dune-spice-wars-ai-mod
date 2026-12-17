@@ -120,9 +120,8 @@ def _nodrain_zone(fb, b, cx, fac, z, no):
     """Jump to `no` unless zone `z` is ground where faction `fac`'s armies lose no supply; falls through when it is. The
     one test of both the staging pick (bkcamp/__init__.py) and the arrival projection (`_arrive_gate` through `build_ndland`),
     so they cannot disagree. Mirrors the engine's `Army.isInHostileZone` (f@7338): the zone is in `fac.cacheData.alliedZones`
-    (`Faction.computeCacheData`: the zones of every player of our team, and with attribute 1320 the zones of our own
-    UWHeadquarters / MBUWHeadquarters: Smugglers), or we own it. Not a refill point: only a village (or a UHQ with the
-    Back-Alley Doctor, attr 1352) resupplies (docs/strategy/Smugglers.md)."""
+    (`Faction.computeCacheData`: the zones of every player of our team), or we own it. An Underworld HQ's zone is not in it
+    (attribute 1320 is granted by nothing, docs/strategy/Smugglers.md). Not a refill point: only a village resupplies."""
     u = _uid('nz')
     fb.op('JEq', a=b.field(z, 'owner'), b=fac, offset=u + 'y')
     cd = b.field(fac, 'cacheData')
@@ -139,7 +138,7 @@ def _nodrain_zone(fb, b, cx, fac, z, no):
 def build_ndland(cx):
     """aimod_ndland(fac, e) -> distance from e to fac's nearest structure standing on a no-drain zone of fac
     (`_nodrain_zone`; 2^30 if none): `aimod_land` (rules/world.py build_land: zones fac owns) widened to the engine's
-    allied zones, which add a Smugglers UHQ's zone in an enemy village. The arrival projection's `land`."""
+    allied zones (a team ally's). The arrival projection's `land`."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('f64'))
     b = B(fb)
     best = b.const('f64', 1 << 30)
@@ -171,7 +170,7 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     enough supply; label `ok` is placed after the test (an army without supply passes). Arrival supply = supply - SUP_U x
     the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit);
     `aimod_ndland` (build_ndland) = the distance to the army's faction's nearest structure on a zone where its armies don't
-    drain (`_nodrain_zone`: the game's own `alliedZones`, which holds a Smugglers UHQ's zone too). An army on our land (within BC_STAGE_AT of one:
+    drain (`_nodrain_zone`: the game's own `alliedZones`). An army on our land (within BC_STAGE_AT of one:
     not dispatched yet) walks the part of the way from the base's distance to our land, and must arrive with BC_DEP_SUP of its
     max; one already off our land is on the march (the wave's, whole way off our land) and stays unless it can no longer
     arrive above DR_HOLD_SUP (the starving floor the raze keeps its armies down to). Replaces the plain supply share, which let

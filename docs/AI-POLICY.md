@@ -685,10 +685,7 @@ The campaign uses direct commands and a shared strike against the main base.
   the same for every reporter, so a member that sends nothing was invisible in them: killplan 134810 Smugglers' `gate` 0.4-1.2M
   is its whole force, refused by the arrival projection: a 700-800 walk off its land costs more supply than its armies carry, and
   dispatch (`skip refill`, d 560-800) refuses the same armies; Pm and dispatch agree). The one remedy is a nearer no-drain ground, and
-  that is an owned village: an Annex foothold (`footx` why 4: the Annex cost). The UHQ foothold (`uhq.py` pay, `UHQ_LEAD_PAY`) never
-  was one: Smugglers HQs stood at 107-326 from Arrakeen from game second 920 (so "pay 12-27, never the lead pay" was right: one foothold
-  is enough) and the nearest no-drain ground stayed 743-781, because no trait grants attribute 1320 (the engine's condition for an
-  HQ zone in `alliedZones`); the lead pay now needs that attribute (inert today). Authority is the real limit: 17 HQs took ~680
+  that is an owned village: an Annex foothold (`footx` why 4: the Annex cost). A UHQ foothold never was one (Ruled out: Smugglers HQs stood at 107-326 from Arrakeen from game second 920 and the nearest no-drain ground stayed 743-781, because no trait grants attribute 1320, the engine's condition for an HQ zone in `alliedZones`; the lead pay `UHQ_LEAD_PAY` was removed, 3cd5420 / 7485895). Authority is the real limit: 17 HQs took ~680
   (5 x (n+1) each, 40-50 at the 8th-11th) while the foothold's cost stood at 175-230 and income is ~7 a day, and the denial reading
   held back only neutral Annexes. The cap wrapper now also holds an HQ that would leave less than a fresh denial reading's cost
   (`uhqhold`); `footx` carries `cm` (cheapest refused cost), `sv` (days to save it) and `den` (reading posted). The Supply Drop's `opveto` rows are vanilla's own launch being

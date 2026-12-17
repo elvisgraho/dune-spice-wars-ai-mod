@@ -234,7 +234,7 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr_actn')  # ran 17 min on trickles); waiting for the wave to form does
     # ---- in a wave, outside BC_DR_AT: one column
     fb.label('dr_cc')
-    # ahead of the column: wait for it (counted as acting: the go holds), only on no-drain ground (our land; a Smugglers UHQ zone; a team ally's) (match 66: Fremen's 11
+    # ahead of the column: wait for it (counted as acting: the go holds), only on no-drain ground (our land; a team ally's) (match 66: Fremen's 11
     # armies waited 110 s in Atreides' land, supply 274 -> 94, and starved home 30 s after they left) and at most
     # BC_COH_WAIT s per army per go (map `bccw` army -> since; only a new go renews the budget)
     fb.op('Sub', dst=dwq, a=drear, b=dq)

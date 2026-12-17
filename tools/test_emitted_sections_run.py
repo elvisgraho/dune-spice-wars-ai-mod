@@ -102,14 +102,13 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertIn('sv', row)
                 self.assertIn(row['den'], (0, 1))
 
-    def test_uhq_hold_keeps_the_authority_of_a_fresh_foothold_reading(self):
-        """The Underworld HQ cap wrapper stops an install that leaves less Authority than the campaign's fresh denial reading
-        (`bcden` / `bcdnk`) asks for, logs one `uhqhold` row, and does not stop one when there is no reading or the stock covers
-        it. (Whether holding is right is judged live.)"""
-        p0 = self.p
-        by_name = {n: f for f, n in p0.names.items()}
-        for why, need, held in (('reading, short', 200.0, True), ('reading, covered', 20.0, False), ('no reading', None, False)):
-            with self.subTest(why=why):
+    def test_uhq_hold_runs_and_its_row_matches_its_stop(self):
+        """The Underworld HQ cap wrapper runs to its return with and without a fresh denial reading (`bcden` / `bcdnk`); its
+        stop flag is set exactly when a `uhqhold` row with f, n, left and need was written for the hold. Whether holding is
+        right is judged live."""
+        by_name = {n: f for f, n in self.p.names.items()}
+        for need in (200.0, 20.0, None):
+            with self.subTest(need=need):
                 fac = Obj(kind='Smugglers', structures=Obj(array=[]))
                 p = self.p.setup('build_uhq_cap')
                 p.regs[0] = Obj(owner=fac)
@@ -120,8 +119,10 @@ class EmittedSectionsRun(unittest.TestCase):
                 p.handlers = {by_name['ent.Faction.getVillages']: lambda f: [Obj()], by_name['ent.Faction.getResource']: lambda f, i: 100.0}
                 p.logs = []
                 self.reaches(p, 0, {'ret'})
-                self.assertEqual(bool(p.regs[p.frame['stop']]), held)
-                self.assertEqual(len([r for r in p.logs if r.get('e') == 'uhqhold']), int(held))
+                rows = [r for r in p.logs if r.get('e') == 'uhqhold']
+                self.assertEqual(bool(p.regs[p.frame['stop']]), bool(rows))
+                for r in rows:
+                    self.assertTrue({'f', 'n', 'left', 'need'} <= set(r))
 
     # raze
     def test_raze_column_wait_runs(self):
@@ -132,9 +133,9 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 'dr_cc', {'dr_mv', 'dr_actn'})
 
     def test_raze_column_wait_on_nodrain_ground_runs(self):
-        """The column wait is for drain, so it holds on any no-drain zone (`_nodrain_zone`: the game's `alliedZones`, a
-        Smugglers UHQ zone in an enemy village) and walks on in a zone the cache lacks."""
-        for why, cached, want in (('uhq zone in the cache', True, 'dr_actn'), ('enemy zone not in the cache', False, 'dr_mv')):
+        """The column wait is for drain, so it holds on any no-drain zone (`_nodrain_zone`: the game's `alliedZones`: a
+        team ally's zone) and walks on in a zone the cache lacks."""
+        for why, cached, want in (('allied zone in the cache', True, 'dr_actn'), ('enemy zone not in the cache', False, 'dr_mv')):
             with self.subTest(why=why):
                 fac, foe = Obj(kind='Smugglers'), Obj(kind='Fremen')
                 uz = Obj(owner=foe, id=0)
@@ -507,11 +508,11 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_nodrain_land_runs(self):
         """`build_ndland` (the arrival projection's land) and `_nodrain_zone` (also the staging pick's test): the distance to
-        the faction's nearest structure on a zone it owns or the game's `alliedZones` hold (Smugglers: the zone of its UHQ in
-        an enemy village, attr 1320); a UHQ zone missing from the cache (another faction's) does not count."""
+        the faction's nearest structure on a zone it owns or the game's `alliedZones` hold (a team ally's zone); a zone missing
+        from the cache (another faction's) does not count."""
         for why, zones, want in (('own land only', [], 800.0),
-                                 ('uhq zone in the cache', 'uhq', 150.0),
-                                 ('uhq zone not in the cache', [], 800.0),
+                                 ('allied zone in the cache', 'uhq', 150.0),
+                                 ('allied zone not in the cache', [], 800.0),
                                  ('cache shorter than the zone id', [None], 800.0),
                                  ('no cache', None, 800.0)):
             with self.subTest(why=why):

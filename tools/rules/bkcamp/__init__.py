@@ -167,7 +167,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('JNull', reg=s2, offset='sg')
     sz = b.call('ent.Entity.get_zone', s2)
     fb.op('JNull', reg=sz, offset='sg')
-    _nodrain_zone(fb, b, cx, fac, sz, 'sg')  # our land or a zone the game gives us no drain on (Smugglers: its UHQ zones)
+    _nodrain_zone(fb, b, cx, fac, sz, 'sg')  # our land or a zone the game gives us no drain on (a team ally's)
     fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', s2, be))
     fb.op('JSLt', a=sd, b=b.const('f64', BC_STAGE_MIN), offset='sg')
     fb.op('JSGte', a=sd, b=sbd, offset='sg')
