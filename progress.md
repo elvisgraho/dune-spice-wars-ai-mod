@@ -232,8 +232,9 @@ Base kill and armies:
 - spos / micro ownership: no micro Move / battery ArmyFight within SPOS_OWN_T 20 g of a spos step; `capconflict` fell
   47 / 5 / 17 / 3 / 0 (114800 ... 134810). Built (4f98ca9, unrun): `spos_owned` refuses an army
   target beyond SPOS_FIGHT_R (6 of 24 spos steps in 151125 were followed by one); check no vanilla `ArmyFight` > 60 away
-  within 20 g of a spos step. The Flee site does not clash (0 in 151125). Open: the `050843` muster
-  re-send = first wave back from vanilla Resupply trips (DR_HOLD_SUP 0.15; source unproven; `selfsup` / `stay`).
+  within 20 g of a spos step. The Flee site does not clash (0 in 151125). Muster refill loop (050843 g1740-2030; 151125
+  Smugglers g1955-2055, 5 of 5 armies, 3 cycles): claimed muster armies at 95-100% supply get vanilla Resupply(1,1)
+  mid-march, go home, and are re-sent; DR_HOLD_SUP is only the starving floor. Agent on the vanilla source and the hold.
 - Worm rides: `InvalidThumperSlots` 4 in the four 2026-12-17 logs (n 10-13, 283-373 out): the thumper point
   (the flooded cell nearest the armies) had no n own-sand cells within 30. Built (209cbc5, unrun): `_ride_slots`
   replays the engine's four queries; a refusal walks (`wplan` why `slots`). Check: no `wstall` `InvalidThumperSlots`,
@@ -264,8 +265,7 @@ Base kill and armies:
 - Kit ops: held Defense Sabotage past 430 s (`ophold`), zone target, a 90 s drop vs a spread column, `BC_DROP_IN` 60,
   the `bkdrop` row. Campaign binding: every base read is our own base,
   `camp_base` or `Structure.get_isMainBase` (06c3614 sdrop, 878ce78 ride, 4f98ca9 retreat, b4ed85b victory). Research requests: next owner is an opportunity
-  request (campaign owner seen). Read the 33 `removeUnit` leaves in `102437` (`arm`,
-  `uleave`).
+  request (campaign owner seen).
 
 ## Open: other behavior
 
