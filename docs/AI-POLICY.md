@@ -407,6 +407,15 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    village) only when Authority minus its cost still covers the reading's `need`; otherwise it is dropped as before. No
    army, claim or campaign state is touched. Attribution is partial: `Invalid` coincides with `bkden` n 2-5 (Smugglers
    g1429-1973, Harkonnen g2161-3157) but Smugglers also had 83 `untgt` Annex drops; no `sxblock` / `lreach` rows.
+   What `Invalid` is (decompiled 17 December): `tryAction` ends `Invalid` only when `getSiegeableVillages` lists nothing
+   (its own check, before our wrapper) or `pickWeight` over the scored map returns no structure, both before any order,
+   Authority reserve or army is touched, so a launch can never be invalidated after our drop: the drops only empty the
+   map. In 173548 Smugglers / Harkonnen had 235 Annexation `Invalid` over the match, 110 / 91 of them before g1400 with
+   no `bkden`; only g1429-1973 / g2161-3157 coincide with `bkden` (all 32 within 60 s of a `bkden` / `bklv` row), and
+   there `Invalid` instead of `MissingResources` is the reading's intent (no Authority reserved for a stone). Per-pass
+   proof is the `annempty` row (`f`, `k`, `n` vanilla's list, `has` entries still scored, `bp` / `dn` / `ut` / `sx` / `lr` /
+   `re` / `st` = bkpart / bkden / untgt / sxblock / lreach / retry / stuck drops in that pass; the supply / press /
+   tension / akeep / DMZ drops are `n - has - sum`): written when no positive score is left, per faction per 5 s.
 2. **Launch.** Annex and raid use different paths. The director's pillage mode can produce a
    Liberate. Inspect the actual action. Vanilla's enemy-village gate in `siege.py` uses an
    ETA-based forecast over walk and siege before final selection. The `sfc` log is throttled.
