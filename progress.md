@@ -208,8 +208,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
   1.2 x Da bar while 1.3-1.6M sat `gfar`; Harkonnen `footx why 4`, Authority spent on Hal-Al'fir / Gdak; Smugglers
-  `why 5`, a 14-army Pillage of Run-riyah g3870); nobody sieged an Atreides village after g3510. Agents on: the idle
-  campaign and foothold departure, armies and Authority in the race.
+  `why 5`, a 14-army Pillage of Run-riyah g3870); nobody sieged an Atreides village after g3510. Agents on: far
+  members' reach (foothold cost / power, Supply Drop), armies and Authority in the race.
+  Arrival by life (a3108ff, cd6f526, unrun): `_arrive_gate` projects the dry walk (supply - SUP_U x leg - BC_ARR_FIGHT_S
+  ring drain; each 50 short costs a day's max health) against BC_DEP_LIFE (BC_ARR_LIFE_DMG on a damaged base), and the
+  go's marcher test, the raze wave and the sweep's `starved` read the same projection (count / send / pull agree;
+  overturns 43b2ab7's 0.5 / 0.15 supply share). A foothold hold ends at GO_DUE - walk; the due adds the pack's
+  BC_FF_GO_T left. Rows: Harkonnen g3510 `pmx gfar 342k pmo 0` (~770 out, ms 160), Smugglers g3805-4300 `gfar`
+  664-967k (~856 out, ms 200): both walk 1-2 days dry, so the gate still refuses them (needs a foothold: `footx why 4`
+  Authority 131 vs ~280, `why 5` pb 165k vs pn 1.5M). Open: heal/picks, heal/retreat read DR_HOLD_SUP; BC_ARR_FIGHT_S
+  30 and 0.4 are guesses. Check: `pmx` for near-edge members, no `starved` loss for admitted walkers, `approach` left ~0.
   Leader flip (277d06e, unrun): at g3040 a tax put Fremen 314 ahead (23714 vs 23400; finish 73 vs 97 d, Atreides'
   inflated by our Birnin Annex) and `ot_k` (c0aa06b: no margin) crowned it after the 90 s hold; b303022's cap never
   bound. The coalition truced Atreides; its war on Fremen was blocked by its own g1060 truce until g3240. Now an
