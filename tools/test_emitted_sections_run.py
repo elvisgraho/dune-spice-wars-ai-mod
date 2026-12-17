@@ -741,9 +741,11 @@ class EmittedSectionsRun(unittest.TestCase):
         """`build_unsafe` (aimod_unsafe, the heal / resupply destination judge): a walk that passes an at-war faction's village
         with real power around it reads overwhelming (2) whatever the destination reads; with no power there, or no village on
         the way, the judge goes on to the destination's own threat reading (label `ncr`)."""
-        for why, vx, vy, heat, want in (('past a defended village', 200, 60, 200000.0, 2),
+        from rules.thresholds import RALLY_MIN_H
+        held = 2.0 * RALLY_MIN_H  # real power around the village, whatever the tuning
+        for why, vx, vy, heat, want in (('past a defended village', 200, 60, held, 2),
                                         ('village without power', 200, 60, 0.0, 0),
-                                        ('village off the line', 200, 600, 200000.0, 0)):
+                                        ('village off the line', 200, 600, held, 0)):
             with self.subTest(why=why):
                 us, foe = Obj(kind='Fremen', structures=Obj(array=[])), Obj(kind='Atreides')
                 foe.update(structures=Obj(array=[Obj(posx=vx, posy=vy, siege=Obj(), owner=foe)]))

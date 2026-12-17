@@ -77,7 +77,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   g2966-2991). Built (919b243, unrun; narrows 91ac76e, whose villages were 578-807 out): `_takeable` never takes a neutral
   village within `BC_FOOT_NEAR` 350 of the base (M / Pm skip it too); the Annex finishes and the stack marches from it.
   Check: no `dstop ... build_bk_campaign` on such an Annex, `skip why busy bo 1`, the village turns, then `approach`.
-  Agent on: route-length supply projection in `_arrive_gate`; heal detours past enemy villages.
+  Built (3a3191d, unrun): the arrival gate projects the zone route's length (`aimod_rlen`, travel.py) for every
+  route-moved caller (`_ready_gate` / `gdep`, M / Pm / `pmx`, `gfar`, the foothold gate, the go's `walk`); a stack the route
+  starves is refused at departure and a far member goes to the foothold chain. `aimod_unsafe` reads a walk past an at-war
+  village with >= `RALLY_MIN_H` within `LOCAL` as overwhelming, so a starving stack's Resupply picks the clear line
+  (Arn-Al'nit, not Arslulah past Ulval). Check: `approach` `walk` on bent routes, `skip why refill` at departure (not 250
+  out), `heal act avoid`, no su 30-40 tail stranded beside an enemy village.
 - Killplan 201717 (build 41a6316: drain / pack commits, leader capture contest, on-ring clocks, M via refill gate;
   before the one-stack go): lost, Atreides Hegemony g3752 (h 21.7k g1200, 26.7k g2400, 29.1k g3000; `ImperialTaxPaid`
   +1000 g750 / 1500 / 2250 / 3001 / 3751). Leader g1270, `phase` 0 until g2930: P 1.27-1.92M (2.5-3.5x Da) but Pm
