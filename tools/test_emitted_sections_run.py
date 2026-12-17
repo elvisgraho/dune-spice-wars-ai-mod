@@ -241,6 +241,9 @@ class EmittedSectionsRun(unittest.TestCase):
                 a = Obj(zone=uz)
                 p = self.p.setup('_emit_raze', drear=700, dq=400, dx_=a, fac=fac, t=230, gt=50)
                 p.maps[p.map_ids['bccw']][a] = 225  # waited 5 s of the budget
+                cx = p.frame['cx']  # `_nodrain_zone`'s truce clause reads the state's peace
+                p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=230.0)))
+                p.handlers[cx.fn('logic.state.State.areAtPeace').findex.value] = lambda st, x, y: False
                 self.assertEqual(p.run('dr_cc', {'dr_mv', 'dr_actn'}), want)
 
     # phase, numbers, member, forecast
@@ -2185,7 +2188,7 @@ class EmittedSectionsRun(unittest.TestCase):
         fac = Obj(kind='Atreides')
         base = Obj(posx=0, posy=0, mainBase=True, life=1.0)
         fac['base'] = base
-        p.setup('build_ops', lst=[Obj(id='MCeaseFire', hasBeenUsed=False)], t=400.0, fac=fac, state=Obj(time=400.0))
+        p.setup('build_ops', lst=[Obj(id='MCeaseFire', hasBeenUsed=False)], t=400.0, fac=fac, state=Obj(time=400.0), casted=False)
         cx = p.frame['cx']
         p.handlers[cx.fn('ent.Faction.get_mainBase').findex.value] = lambda f: f.get('base')
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))

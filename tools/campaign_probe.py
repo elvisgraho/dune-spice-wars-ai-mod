@@ -237,6 +237,8 @@ class Probe:
             return args[1] in args[0].get('attributes', ())
         if name.endswith('AIOrder.getTarget'):
             return args[0].get('target')
+        if name.endswith('Faction.get_mainBase'):  # a living faction unless the fixture says otherwise (null: eliminated)
+            return args[0].get('base', Obj(posx=0, posy=0, mainBase=True))
         if name.endswith('String.__alloc__'):
             return args[0]
         if name.endswith('Reflect.field'):
