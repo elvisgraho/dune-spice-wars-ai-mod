@@ -281,6 +281,12 @@ def _emit_phase(c):
     fb.op('Mov', dst=nph, src=b.const('i32', 1))
     fb.op('JAlways', offset='p_cond')
     fb.label('p1')  # muster -> go / attrition
+    # the reach is read on every path into the exit test (the no-reading path skips its bar but still passes it)
+    rch = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rch, src=mm_)
+    fb.op('JSGte', a=mm_, b=pm, offset='p1r')
+    fb.op('Mov', dst=rch, src=pm)
+    fb.label('p1r')
     # no defense reading: no bar can be read, the time exit still runs (back to attrition after BC_MUSTER_MAX s)
     fb.op('JSGt', a=dd, b=zero, offset='p1d')
     fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p_none')
@@ -292,11 +298,6 @@ def _emit_phase(c):
     # (entry Pm >= 1.65 Da, go M >= 1.5 Da with M ~ 0.55-0.7 Pm: a muster that entered could never go). A ring's worth must
     # already stand in the circle: M >= BC_GO_NEAR x Da (the strike ring's own Da bar) keeps the go from launching armies that
     # all still have the whole march ahead
-    rch = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rch, src=mm_)
-    fb.op('JSGte', a=mm_, b=pm, offset='p1r')
-    fb.op('Mov', dst=rch, src=pm)
-    fb.label('p1r')
     fb.op('Mul', dst=thr, a=dda, b=kkill)
     fb.op('JSLt', a=rch, b=thr, offset='p1b')
     fb.op('Mul', dst=thr, a=dda, b=_ratio(fb, b, BC_GO_NEAR))
