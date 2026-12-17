@@ -74,6 +74,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Governor charter on the best other eligible charter (score + 1, one click / pass) when cheaper than the ballot.
   Check (pivot4 rerun): `cnobj watch`, `cnact` `fl free` / `lost` / `block`, C8 `sd` vs `ld`. Open: `lost` compares raw
   votes (vote factors 1104 / 1105 / 1142 unverified); councils with no eligible rival keep the first voter's ballot.
+  Hegemony threat picture (b303022, 01abc23, unrun): choamcouncil 223720 Fremen won g1566 by an Annex (order g1451,
+  Action ~g1491) while every `vheg` read it 19 days out (c1-c3 from the nearest villages), and Atreides' `c2` 5 -> 3 had
+  no order behind it. Now two pictures in `victory.py`: the published `fin` / `bkd` (vplan, leader, coalition, raids)
+  reads public state only: running Annex occupations (`getOccupierFaction`, kind, `getOccupationActionProgress`) and
+  nearest-village guesses + VH_GUESS_LAG 6 days (one match's order cadence); a faction's own orders feed only its own
+  `fr` / `vhs` / annex focus. The leader hold is min(LEAD_CONFIRM, (days - IMMINENT_D) x 30 s); coalition truces skip a
+  faction whose finish is within IMMINENT_D or no later than the leader's. `vheg` `lv` / `lq` / `fr`. Check: `lq` > 0
+  only during an occupation, `bkill act leader` the next pass. Open: public warning is ~1.5-2.4 days before a capture;
+  no vision gate on the occupation read.
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
