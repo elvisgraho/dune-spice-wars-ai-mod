@@ -1709,7 +1709,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(len([r for r in logs if r.get('e') == 'cnobj']), 1)
 
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
-                        committed=False, third_obj=None, war=None):
+                        committed=False, third_obj=None, war=None, level=None):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
         index of `choices`): (the setVotes calls, the logged rows). `side` (faction kind -> [(choice, votes)]) makes the
         open ballot readable: the other factions' votes, `minors` the minor houses', `left` what the leader may still cast
@@ -1751,6 +1751,8 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.map_ids['cnobj']][self._ballot_third] = third_obj
         p.maps[p.map_ids['vtgt']][us] = rival if target else None
         p.maps[p.map_ids['cnres']][us] = reserve
+        if level is not None:  # our plan's level on the leader (map bkv, rules/bkill.py)
+            p.maps[p.map_ids['bkv']][us] = level
         if war is not None:  # the war chest (map wrsv, rules/bkill.py): the quote of the war on the leader
             p.maps[p.map_ids['wrsv']][us] = war
         called = []
@@ -1770,6 +1772,16 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertIn('act', r)
             if r['act'] == 'vote':
                 self.assertIn(r['r'], [k for k, _, n in sets if n > 0])
+
+    def test_council_vote_congress_runs_to_its_exit(self):
+        # a Diplomatic Congresses faction vote on the agenda while our plan has a war on the leader: the ballot code runs
+        # to the end on both the covered and the uncovered margin and logs its row (which candidate, how many: live)
+        two = lambda f: [(0, self._ballot_rival), (0, self._ballot_third), (0, f)]
+        for left in (0, 80):  # the leader may still cast nothing / every vote
+            self.p.logs = []
+            _, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=left,
+                                              level=1)
+            self.assertEqual([(r['act'], r['r'], r['obj']) for r in rows], [('vote', 'DiplomaticCongresses', 'congress')])
 
     def test_council_ballots_are_well_formed_for_every_objective(self):
         no, yes = (1, False), (1, True)

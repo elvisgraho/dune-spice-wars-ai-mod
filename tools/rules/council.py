@@ -633,6 +633,56 @@ def _pick_choice(fb, b, cx, tr, mode, fkd, dst):
     fb.label(done)
 
 
+def _pick_congress(fb, b, cx, tr, fkd, lkd, dst):
+    """`dst` (EResolutionChoice, null on entry) = the Diplomatic Congresses choice to back: an RCFaction of resolution `tr`
+    whose faction is neither ours (kind = the dyn String register `fkd`) nor the leader's (`lkd`), one outside our plan first
+    (map `bkv` has no level >= 1 for it), else the first other. The winner of that faction vote gets `Faction_ForceTruce`
+    (HEffect.fireEffect: ImproveRelations with every player it is not at peace with), so it must not be a faction
+    whose war our plan needs. Null when the ballot has no such candidate."""
+    mb = cx.code.types[cx.t('EResolutionChoice')].definition
+    names = [k.name.resolve(cx.code) for k in mb.constructs]
+    fi = names.index('RCFaction')
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    lp, fin, ret, pick = _uid('cgl'), _uid('cgf'), _uid('cgr'), _uid('cgp')
+    fall = fb.reg(cx.t('EResolutionChoice'))
+    fb.op('Null', dst=fall)
+    arr = b.cast(fb.get(tr, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=ret)
+    n = b.field(arr, 'length')
+    bkv = _global_map(fb, b, cx, 'bkv')
+    i = fb.reg(i32)
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=i, b=n, offset=fin)
+    e = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'EResolutionChoice')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=lp)
+    ix = fb.reg(i32)
+    fb.op('EnumIndex', dst=ix, value=e)
+    fb.op('JNotEq', a=ix, b=zi, offset=lp)
+    te = fb.reg(mb.constructs[fi].params[0].value)
+    fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
+    fb.op('JNull', reg=te, offset=lp)
+    tk = b.cast(fb.get(te, 'kind'), 'String')
+    fb.op('JEq', a=b.call('String.__compare', tk, fkd), b=zi, offset=lp)
+    fb.op('JEq', a=b.call('String.__compare', tk, lkd), b=zi, offset=lp)
+    fb.op('JNotNull', reg=fall, offset=pick + 'c')
+    fb.op('Mov', dst=fall, src=e)
+    fb.label(pick + 'c')
+    lv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(te))
+    fb.op('JNull', reg=lv, offset=pick)
+    li = fb.reg(i32)
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JSGte', a=li, b=b.const('i32', 1), offset=lp)
+    fb.label(pick)
+    fb.op('Mov', dst=dst, src=e)
+    fb.op('JAlways', offset=ret)
+    fb.label(fin)
+    fb.op('Mov', dst=dst, src=fall)
+    fb.label(ret)
+
+
 def _same_choice(fb, b, cx, x, y, no):
     """Fall through when EResolutionChoice registers `x` and `y` are the same choice, else jump to `no`: the same object,
     or the same constructor with the same parameter (RCFaction the same faction, RCSupport the same flag), the compare the
@@ -729,9 +779,9 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JNull', reg=v, offset='cv_noobj')
     fb.op('Mov', dst=obj, src=b.cast(v, 'String'))
     fb.op('JAlways', offset='cv_hasobj')
-    # no objective: vanilla's ballot stands unless the war chest (WAR_RESERVE) needs the Influence it pays (`cv_trim`)
+    # no objective: vanilla's ballot stands unless the war chest (WAR_RESERVE) needs the Influence it pays (`cv_trim`) or
+    # a Diplomatic Congresses vote is on the agenda while our plan has a war on a leader (`cv_cg`)
     fb.label('cv_noobj')
-    fb.op('JSLte', a=inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64'))), b=b.const('f64', 0), offset='cv_end')
     fb.label('cv_hasobj')
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset='cv_end')
@@ -747,9 +797,11 @@ def build_council_vote(cx, helpers, new_ids):
     np_ = b.field(arr, 'length')
     # the agenda's two resolutions of interest
     crt = cx.t('logic.state.CouncilResolution')
-    lor, gv, tr, r, dil = (fb.reg(crt) for _ in range(5))
-    for reg in (lor, gv, tr, dil):
+    lor, gv, tr, r, dil, cg = (fb.reg(crt) for _ in range(6))
+    for reg in (lor, gv, tr, dil, cg):
         fb.op('Null', dst=reg)
+    cng = fb.reg(i32)  # 1: the ballot is the Diplomatic Congresses one (no council objective, a war plan on a leader)
+    fb.op('Mov', dst=cng, src=zi)
     j = fb.reg(i32)
     fb.op('Mov', dst=j, src=zi)
     b.loop_head('cv_f')
@@ -766,6 +818,10 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=dil, src=r)
     fb.op('JAlways', offset='cv_f')
     fb.label('cv_nd')
+    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('DiplomaticCongresses'))), b=zi, offset='cv_ng')
+    fb.op('Mov', dst=cg, src=r)
+    fb.op('JAlways', offset='cv_f')
+    fb.label('cv_ng')
     fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(gk)), b=zi, offset='cv_f')
     fb.op('Mov', dst=gv, src=r)
     fb.op('JAlways', offset='cv_f')
@@ -810,10 +866,23 @@ def build_council_vote(cx, helpers, new_ids):
     _pick_choice(fb, b, cx, tr, 'no', fkd, ch)
     fb.op('JAlways', offset='cv_go')
     fb.label('cv_pur')
-    _ne(fb, b, obj, 'pursue', 'cv_trim')  # `none`: the war chest's trim only (an objective is one of the four)
+    _ne(fb, b, obj, 'pursue', 'cv_cg')  # `none`: the Congress ballot or the war chest's trim (an objective is one of the four)
     fb.op('JNull', reg=gv, offset='cv_trim')
     fb.op('Mov', dst=tr, src=gv)
     _pick_choice(fb, b, cx, tr, 'self', fkd, ch)
+    fb.op('JAlways', offset='cv_go')
+    # Diplomatic Congresses (faction vote; the winner gets a forced truce with every player it is not at peace with, which
+    # ends the wars our plan paid for): a faction whose plan has a war on a leader (`_bk_target`, level >= 1) and no council
+    # objective backs a candidate that is neither itself nor the leader; the ballot is sized like the deny ballot below
+    fb.label('cv_cg')
+    _ne(fb, b, obj, 'none', 'cv_trim')
+    fb.op('JNull', reg=cg, offset='cv_trim')
+    cld = _bk_target(fb, b, cx, fac, 'cv_trim')
+    _pick_congress(fb, b, cx, cg, fkd, fb.dyn(b.cast(fb.get(cld, 'kind'), 'String')), ch)
+    fb.op('JNull', reg=ch, offset='cv_trim')
+    fb.op('Mov', dst=tr, src=cg)
+    fb.op('Mov', dst=cng, src=one)
+    fb.op('Mov', dst=obj, src=fb.string('congress'))
     fb.label('cv_go')
     fb.op('JNull', reg=ch, offset='cv_trim')
     fb.op('JNull', reg=tr, offset='cv_trim')
@@ -853,7 +922,9 @@ def build_council_vote(cx, helpers, new_ids):
     isd, dside, lside, ldr, van, ndn = (fb.reg(i32) for _ in range(6))
     for reg in (isd, dside, lside, ldr, van, ndn):
         fb.op('Mov', dst=reg, src=zi)
+    fb.op('JNotEq', a=cng, b=zi, offset='cvs_dn')
     _ne(fb, b, obj, 'deny', 'cvs_end')
+    fb.label('cvs_dn')
     fb.op('Mov', dst=isd, src=one)
     lch = _nul(fb, cx.t('EResolutionChoice'))
     ldf = _nul(fb, cx.t('ent.Faction'))
@@ -871,7 +942,11 @@ def build_council_vote(cx, helpers, new_ids):
     fb.label('cvs_lno')
     _pick_choice(fb, b, cx, tr, 'no', fkd, lch)
     fb.label('cvs_lgo')
-    fb.op('JNull', reg=lch, offset='cvs_end')  # the leader's choice is not on the ballot: nothing to measure
+    fb.op('JNotNull', reg=lch, offset='cvs_lok')  # not on the ballot: nothing to measure (a Congress ballot then asks none)
+    fb.op('JEq', a=cng, b=zi, offset='cvs_end')
+    fb.op('Mov', dst=want, src=zi)
+    fb.op('JAlways', offset='cvs_end')
+    fb.label('cvs_lok')
     facs2, nf2 = _faction_list(fb, b, st, 'cvs_end')
     iy = fb.reg(i32)
     y = fb.reg(cx.t('ent.Faction'))
@@ -932,6 +1007,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JEq', a=z, b=fac, offset='cvs_z')
     fb.op('JEq', a=z, b=ldf, offset='cvs_z')
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, z), offset='cvs_z')
+    fb.op('JNotEq', a=cng, b=zi, offset='cvs_z')  # the Congress ballot is ours alone: no denier shares it, no vanilla term
     zo = b.call('haxe.ds.ObjectMap.get', omap, fb.dyn(z))
     fb.op('JNull', reg=zo, offset='cvs_zv')
     _ne(fb, b, b.cast(zo, 'String'), 'deny', 'cvs_z')
@@ -956,7 +1032,11 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Add', dst=nq, a=nq, b=b.const('f64', CN_VOTE_STEP - 1))
     fb.op('SDiv', dst=nq, a=nq, b=step)
     fb.op('Mul', dst=w2, a=b.to_int(nq), b=b.const('i32', CN_VOTE_STEP))
-    fb.op('JSGte', a=w2, b=want, offset='cvs_end')  # the margin is not coverable: every vote there is
+    fb.op('JSLt', a=w2, b=want, offset='cvs_cov')
+    fb.op('JEq', a=cng, b=zi, offset='cvs_end')  # the margin is not coverable: every vote there is (deny) ...
+    fb.op('Mov', dst=want, src=zi)  # ... but a lost Congress ballot keeps the Influence (the war chest)
+    fb.op('JAlways', offset='cvs_end')
+    fb.label('cvs_cov')
     # the last denier has the final word on what the ballot looks like: it also covers the votes the vanilla voters
     # that have not committed may still cast on the leader's choice, when the stock affords it
     fb.op('JSGt', a=ndn, b=zi, offset='cvs_fin')
