@@ -2207,6 +2207,20 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertEqual(p.regs[frame['r']], kept)
             self.assertEqual([r['src'] for r in p.logs if r.get('e') == 'dtru'], [] if kept else ['action'])
 
+    def test_treason_action_wrapper_runs(self):
+        """Smoke test of `build_treason_action`: a command with no entity target (a Move, or options without an EEntity) is
+        sent to vanilla's doAction unchanged. Which targets it refuses is not asserted (the game decides what is treason)."""
+        p = self.p
+        frame = p.frames['build_treason_action']
+        for kind in ('Move', 'ArmySiege'):
+            sent = []
+            p.setup('build_treason_action')
+            p.regs.update({0: Obj(), 1: kind, 2: None, 3: Obj(kind='Harkonnen')})
+            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+            p.handlers = {frame['da'].findex.value: lambda *a, sent=sent: sent.append(a) or 'sent'}
+            p.run(0, set(), before_op='Ret')
+            self.assertEqual(len(sent), 1)
+
     def test_ops_breach_block_runs(self):
         p = self.p
         fac, leader, blbe = Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(posx=0, posy=0)

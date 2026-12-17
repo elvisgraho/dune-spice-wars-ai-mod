@@ -6,9 +6,10 @@ RULE_LOG_GROUP = 'worm'  # preserve legacy fallback IDs for command helpers
 DACT = None  # behave.install sets the helpers while rules build: our doAction sends log `dact` (src = the rule)
 
 
-def _dact_log(fb, b, cx, who, kind, fac, result, tgt=None, point=None, order=None):
+def _dact_log(fb, b, cx, who, kind, fac, result, tgt=None, point=None, order=None, why=None, to=None):
     """Log `dact` (a, k, tgt / tx ty, f, src = the building rule) for a command one of our rules sends;
-    in its own trap, never throws into the caller."""
+    in its own trap, never throws into the caller. A command refused before it was sent carries `why` (treason) and
+    `to` (the faction `tgt` belongs to for the engine: `_treason_target`); its `result` is Invalid."""
     if DACT is None:
         return
     from inject import _trap_src
@@ -21,6 +22,10 @@ def _dact_log(fb, b, cx, who, kind, fac, result, tgt=None, point=None, order=Non
         fields += [('requestedX', px), ('requestedY', py), ('tx', sx), ('ty', sy)]
     if order is not None:
         fields += [('oid', fb.get(order, '__uid')), ('ph', fb.get(order, 'phase'))]
+    if why is not None:
+        fields.append(('why', why))
+    if to is not None:
+        fields.append(('to', fb.get(to, 'kind')))
     fields.append(('f', fb.get(fac, 'kind')))  # a null faction throws here: this row is skipped (the trap)
     _log_ev(fb, b, cx, DACT, 'dact', fields)
     fb.end_try(g)
@@ -102,9 +107,80 @@ def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None):
     return res
 
 
+HOSTILE_ACTIONS = ('ArmyFight', 'ArmySiege', 'ArmySiegeSietch')  # the doAction kinds that start combat or a siege
+TREASON_LOG_T = 10  # s: one refusal row per key (army / faction) this often
+
+
+def _diplomatic_owner(fb, b, cx, tgt):
+    """Register: the faction the engine holds answerable for a hostile act on entity `tgt` (`Entity.get_diplomaticOwner`,
+    the one `Faction.attackerImplications` / `onHostileAction` read), null for none. A structure: its owner, but a neutral
+    sietch (SietchNeutral / Ancient / Accursed) belongs to the Fremen player; an army: its owner, a militia army its
+    village's diplomatic owner, a Marauder raider none. `tgt` of another kind (or null): null. Structure and Army
+    overrides are called by class (no virtual call is emitted anywhere in the rules)."""
+    ow = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=ow)
+    nst, done = _uid('dos'), _uid('dod')
+    st = b.as_a(tgt, 'ent.Structure', nst)
+    fb.op('Mov', dst=ow, src=b.call('ent.Structure.get_diplomaticOwner', st))
+    fb.op('JAlways', offset=done)
+    fb.label(nst)
+    ar = b.as_a(tgt, 'ent.Army', done)
+    fb.op('Mov', dst=ow, src=b.call('ent.Army.get_diplomaticOwner', ar))
+    fb.label(done)
+    return ow
+
+
+def _treason_target(fb, b, cx, fac, tgt, refuse):
+    """Jump to `refuse` when a hostile order of `fac` on entity `tgt` would be treason; fall through otherwise. Returns the
+    register of the target's diplomatic owner (set on the jump path: the owner to log). Treason: every hostile action kind
+    (data `hostileAction`: *_Attack, *_Kill, Outpost_* , Sietch_Pillage, Unit_*) lists only status War, so
+    `HDiplomacy.canTakeHostileAction` is false for any other status (Peace, Tribute, Alliance) and
+    `Faction.onHostileAction` then sets War with Betrayal effects (REVERSING "Treason"). Nobody in the order path
+    checks it (`Entity.doAction` does not; the HUD does). Allowed: no diplomatic owner (neutral village, Marauders, ownerless
+    militia), our own, or a faction at war with us."""
+    ow = _diplomatic_owner(fb, b, cx, tgt)
+    ok = _uid('tzok')
+    fb.op('JNull', reg=fac, offset=ok)
+    fb.op('JNull', reg=ow, offset=ok)
+    fb.op('JEq', a=ow, b=fac, offset=ok)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, ow), offset=refuse)
+    fb.label(ok)
+    return ow
+
+
+def _action_entity(fb, b, cx, opt_t, opt, no):
+    """Register: the entity of a doAction options object (`{actionTarget: EEntity(e)}`; `opt_t` its type); a jump to `no`
+    when it has none (null options, another target kind, null entity)."""
+    et_t = cx.code.types[opt_t].definition.fields[0].type.value
+    et = cx.code.types[et_t].definition
+    ei = [c.name.resolve(cx.code) for c in et.constructs].index('EEntity')
+    fb.op('JNull', reg=opt, offset=no)
+    tg = fb.reg(et_t)
+    fb.op('Field', dst=tg, obj=opt, field=0)
+    fb.op('JNull', reg=tg, offset=no)
+    ix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ix, value=tg)
+    fb.op('JNotEq', a=ix, b=b.const('i32', ei), offset=no)
+    te = fb.reg(et.constructs[ei].params[0].value)
+    fb.op('EnumField', dst=te, value=tg, construct=ei, field=0)
+    fb.op('JNull', reg=te, offset=no)
+    return te
+
+
+def _treason_log(fb, b, cx, helpers, fac, ent, ow, src, key):
+    """Log `dtru` (f, a = the target, to = its diplomatic owner, src = the refusing site) once per `key` per TREASON_LOG_T s.
+    Inside the caller's trap."""
+    skip = _uid('tzl')
+    _throttle(fb, b, cx, 'dtrz', key, TREASON_LOG_T, skip)
+    _log_ev(fb, b, cx, helpers, 'dtru', [('f', fb.get(fac, 'kind')), ('a', ent), ('to', fb.get(ow, 'kind')), ('src', src)])
+    fb.label(skip)
+
+
 def _do_on(fb, b, cx, unit, action, target, fac):
     """unit.doAction(action, {actionTarget: EEntity(target)}, fac) (vanilla checkHarvestingTeams' MoveAndDeploy
-    shape). Returns the engine result enum."""
+    shape). Returns the engine result enum. A hostile action (HOSTILE_ACTIONS) on a target whose diplomatic owner is a
+    faction we are not at war with is not sent (`_treason_target`): the result is Invalid and `dact` logs it with `why`
+    treason (once per army per TREASON_LOG_T s). Every hostile order our rules send goes through here."""
     da = cx.fn('ent.Entity.doAction')
     da_args = [a.value for a in cx.code.types[da.type.value].definition.args]
     t_arg = da_args[2]
@@ -121,8 +197,22 @@ def _do_on(fb, b, cx, unit, action, target, fac):
     who = fb.reg(da_args[0])
     fb.op('Mov', dst=who, src=unit)
     res = fb.reg(cx.code.types[da.type.value].definition.ret.value)
+    bad = ow = None
+    if action in HOSTILE_ACTIONS:
+        bad = _uid('tzbad')
+        ow = _treason_target(fb, b, cx, fac, te, bad)
     fb.op('Call4', dst=res, fun=da.findex.value, arg0=who, arg1=fb.string(action), arg2=arg, arg3=fac)
     _dact_log(fb, b, cx, who, action, fac, res, tgt=te)
+    if bad is not None:
+        from rules.pairs import invalid_reason
+        done, nolog = _uid('tzdone'), _uid('tznolog')
+        fb.op('JAlways', offset=done)
+        fb.label(bad)
+        invalid_reason(fb, cx, res)
+        _throttle(fb, b, cx, 'dtzd', who, TREASON_LOG_T, nolog)
+        _dact_log(fb, b, cx, who, action, fac, res, tgt=te, why='treason', to=ow)
+        fb.label(nolog)
+        fb.label(done)
     return res
 
 

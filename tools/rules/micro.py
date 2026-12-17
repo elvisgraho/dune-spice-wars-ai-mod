@@ -9,7 +9,7 @@ to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not eve
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _emerg_held, _campaign_owned
-from rules.commands import _if_rejected
+from rules.commands import _if_rejected, _action_entity, _treason_target, _treason_log
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
 from rules.leave import divert_log, LV_CHASE
@@ -62,6 +62,8 @@ def _micro_site(cx, helpers, new_ids, site, name):
     fb.op('JTrue', cond=skip, offset='ret')
     opt2 = 2
     if name == 'attack':
+        _treason_pre(helpers, fb, b, cx, args, skip)
+        fb.op('JTrue', cond=skip, offset='ret')
         opt2, post = _resend_pre(cx, helpers, fb, b, args, skip)
     elif name == 'flee':
         post = _flee_pre(cx, helpers, fb, b, args, skip)
@@ -76,6 +78,25 @@ def _micro_site(cx, helpers, new_ids, site, name):
     w = fb.build()
     new_ids.add(w)
     gate_site(cx, site, w, new_ids, 0, ('@owner',))  # rules/vgate.py
+
+
+def _treason_pre(helpers, fb, b, cx, args, skip):
+    """The Attack site's treason check (traps its own errors; sets `skip`): micro's ArmyFight / ArmySiege on a target whose
+    diplomatic owner (commands._diplomatic_owner: a village's owner, a neutral sietch's Fremen, a militia's village owner)
+    is a faction we are not at war with is treason (`Faction.onHostileAction`: War, Betrayal effects), as is the same order
+    kept after a ForcePeace / truce landed. Not sent; `dtru` src `micro` (once per army per TREASON_LOG_T s). Micro picks the
+    next target on its next tick."""
+    g = fb.try_()
+    d, bad = _uid('tzm_d'), _uid('tzm_bad')
+    fb.op('JNull', reg=0, offset=d)
+    te = _action_entity(fb, b, cx, args[2], 2, d)
+    ow = _treason_target(fb, b, cx, 3, te, bad)
+    fb.op('JAlways', offset=d)
+    fb.label(bad)
+    fb.op('Bool', dst=skip, value=True)
+    _treason_log(fb, b, cx, helpers, 3, te, ow, 'micro', 0)
+    fb.label(d)
+    fb.end_try(g)
 
 
 def _flee_pre(cx, helpers, fb, b, args, skip):

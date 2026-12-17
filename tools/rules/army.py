@@ -18,6 +18,7 @@ which can be a permanent unit, or nothing at all when only unbuyable kinds carry
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.efc import econ_row
+from rules.commands import HOSTILE_ACTIONS, _action_entity, _treason_target, _treason_log
 
 CP_RES = 13          # resource sheet index of CommandPoint
 MP_RES = 3           # ... of Manpower
@@ -397,6 +398,54 @@ def build_peace_targets(cx, helpers, new_ids):
     gate_site(cx, hit[0], w, new_ids, 1, ())  # rules/vgate.py: reg 1 is the faction
     new_ids.add(w)
     return {'peace-targets': 2}
+
+
+def build_treason_action(cx, helpers, new_ids):
+    """treason-action: the 3 doAction calls of `AIOrders.checkActionOrder` (ArmyFight in Action, the idle armies' ArmySiege in
+    SiegeAction, the Move into occupation range) go through a wrapper of doAction's signature. An ArmyFight / ArmySiege
+    on a target whose diplomatic owner (commands._diplomatic_owner) is a faction we are not at war with is not sent
+    (result Invalid): vanilla's order termination cancels a siege whose village owner is at Peace (`tcan` w 5, areAtPeace on
+    get_owner), but a running order is re-sent every pass until that check runs, and a neutral sietch (no owner, Fremen
+    diplomatic owner) or an Alliance owner is not cancelled at all (REVERSING "Treason"). Logs `dtru` src `doact`, once per army per TREASON_LOG_T s. A Move is never refused."""
+    da = cx.fn('ent.Entity.doAction')
+    sites = [op for op in cx.fn('logic.ai.AIOrders.checkActionOrder').ops if op.op == 'Call4'
+             and op.df.get('fun') is not None and op.df['fun'].value == da.findex.value]
+    if len(sites) != 3:
+        raise ValueError(f'treason-action: expected 3 doAction calls in checkActionOrder, found {len(sites)}')
+    ft = cx.code.types[da.type.value].definition
+    args = [a.value for a in ft.args]  # entity, kind, options {actionTarget}, faction
+    fb = FB(cx, args, ft.ret.value, fun_type=da.type.value)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    skip = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=skip, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    for kind in HOSTILE_ACTIONS:
+        fb.op('JEq', a=b.call('String.__compare', 1, fb.dyn(fb.string(kind))), b=b.const('i32', 0), offset='hostile')
+    fb.op('JAlways', offset='end')
+    fb.label('hostile')
+    te = _action_entity(fb, b, cx, args[2], 2, 'end')
+    ow = _treason_target(fb, b, cx, 3, te, 'bad')
+    fb.op('JAlways', offset='end')
+    fb.label('bad')
+    fb.op('Bool', dst=skip, value=True)
+    _treason_log(fb, b, cx, helpers, 3, te, ow, 'doact', 0)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('JFalse', cond=skip, offset='send')
+    from rules.pairs import invalid_reason
+    invalid_reason(fb, cx, res)
+    fb.op('Ret', ret=res)
+    fb.label('send')
+    fb.op('Call4', dst=res, fun=da.findex.value, arg0=0, arg1=1, arg2=2, arg3=3)
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    for site in sites:
+        gate_site(cx, site, w, new_ids, 3, ())  # rules/vgate.py: reg 3 is the faction
+    new_ids.add(w)
+    return {'treason-action': 3}
 
 
 BUY_LOG_T = 30       # s: `buyx` log throttle per faction

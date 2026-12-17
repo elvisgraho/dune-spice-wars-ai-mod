@@ -56,6 +56,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target
 from rules.bkstate import DAY, T_BUSY, V_TGT, plan_did
 from rules.council import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
+from rules.commands import HOSTILE_ACTIONS, _treason_target, _treason_log
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK = 1, 2, 3, 4, 5, 6
 PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force', PK_BREAK: 'break'}
@@ -902,7 +903,23 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     tgt = b.call('logic.ai.AIOrder.getTarget', 1)
     fb.op('JNull', reg=tgt, offset='end')
     victim = b.call('ent.Entity.get_owner', tgt)
-    fb.op('JNull', reg=victim, offset='end')
+    fb.op('JNotNull', reg=victim, offset='owned')
+    # an ownerless target of a war action: a neutral sietch has no owner but the Fremen player is its diplomatic owner
+    # (Structure.get_diplomaticOwner), so pillaging it with Fremen not at war is treason (`Faction.attackerImplications`);
+    # no war is declared for it (the pair decision knows no such victim): the order ends through the failure path (Invalid)
+    oact = b.cast(fb.get(1, 'action'), 'String')
+    fb.op('JNull', reg=oact, offset='end')
+    for kind in HOSTILE_ACTIONS:
+        fb.op('JEq', a=b.call('String.__compare', oact, fb.dyn(fb.string(kind))), b=b.const('i32', 0), offset='ownerless')
+    fb.op('JAlways', offset='end')
+    fb.label('ownerless')
+    otow = _treason_target(fb, b, cx, fac, tgt, 'otreason')
+    fb.op('JAlways', offset='end')
+    fb.label('otreason')
+    invalid_reason(fb, cx, rsn)
+    _treason_log(fb, b, cx, helpers, fac, tgt, otow, 'order', fac)
+    fb.op('JAlways', offset='end')
+    fb.label('owned')
     fb.op('JEq', a=victim, b=fac, offset='end')
     st = _state(fb, b, cx)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, victim), offset='end')  # war or other: vanilla
