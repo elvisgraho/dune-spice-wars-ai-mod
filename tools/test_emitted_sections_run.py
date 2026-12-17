@@ -2092,6 +2092,20 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
         self.reaches(p, 'bk_ph', {'bk_end'}, before_op='MakeEnum')
 
+    def test_ops_ceasefire_own_base_runs(self):
+        """casting 2b: an Atreides main base at full life is never cast on (no `opcast` row); the section reaches its end."""
+        p = self.p
+        fac = Obj(kind='Atreides')
+        base = Obj(posx=0, posy=0, mainBase=True, life=1.0)
+        fac['base'] = base
+        p.setup('build_ops', lst=[Obj(id='MCeaseFire', hasBeenUsed=False)], t=400.0, fac=fac, state=Obj(time=400.0))
+        cx = p.frame['cx']
+        p.handlers[cx.fn('ent.Faction.get_mainBase').findex.value] = lambda f: f.get('base')
+        p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
+        p.logs = []
+        self.reaches(p, 'c_end', {'cb_end', 'end'})
+        self.assertEqual([r for r in p.logs if r.get('e') == 'opcast'], [])
+
     def test_ops_block_roleplay_veto_runs(self):
         """rules/ops.py launch wrapper: Marauders Raid of an actor holding a roleplay ban is refused (row `rpblk` src op);
         every other launch, and the raid of an actor without a ban, reaches vanilla once."""

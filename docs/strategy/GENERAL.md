@@ -199,5 +199,7 @@ Smugglers S (no weak phase, best army micro, Comms Jam), Atreides ≈ Corrino A 
 
 ## Espionage
 
+- **Cease Fire (Atreides only, 500 Intel + 500 Solari, Landsraad 2):** the zone gets attribute NoFight for 90 s: nothing in it can fight or be attacked, so a main base, its armies and the attackers' armies there are all frozen; a capture gauge pauses. It stops base razing outright (engine: `Entity.canBeAttacked` / `canFight`, REVERSING "Cease Fire"), but it freezes our defenders as well: the use is the time bought (defenders walking in, re-recruiting, the healing), not a fight. Other defensive ops do not stop attackers: Interdiction Zone only blocks airfields and carryalls, Elacca Fog locks combat units, Toxic Vapors only wears armies down (1% life per s, 90 s, every army in the zone).
+
 - Agents: Arrakis field (Authority) first; assassination needs info level 3 on the target + 1 everywhere, infiltration cells, 500 intel + refreshes. Defence: monitoring station + missile turret (kill assassins), counter-intel agents, cell search (searches a region + its neighbours), abandoning villages near the end. Harkonnen sacrificed-agent assassination is undetectable to 50%.
 - AI scope: assassination offence is rejected (CANDIDATES); a cell-search response belongs to R1. Edge: a faction with many spread villages (Fremen, Vernius, Ecaz) needs several searches; abandoning a village to survive costs hegemony, which matters under O4.

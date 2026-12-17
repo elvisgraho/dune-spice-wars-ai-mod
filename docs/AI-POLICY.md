@@ -374,6 +374,12 @@ non-mechanical enemy armies (power x min(life, 0.9), a moving army 0.3 of it) is
 our, allied and neutral armies there lose; a besieged village of ours, or a Military order's target zone while its nearest army is still
 90-150 s away; never on a zone already carrying the trait.
 Do not reuse a mission cancelled earlier in the pass.
+Cease Fire on our own razed main base (`opsbrain/ceasefire.py` 2b, Atreides): cast on the base's zone when its life ratio is under
+`OPS_CFB_LIFE`, an enemy force of at least `RALLY_MIN_H` stands near it and the battle forecast at the base is under `OPS_CF_HOPE`
+(we do not hold it): the base takes no damage for 90 s while the defenders walk in or are re-recruited. Never at full life, never with
+no enemy near. Row `opcast` op MCeaseFire why `base`. The village case (section 2) is unchanged. Toxic Vapors (Harkonnen) gets the
+same bar for its base zone (`vapors.py` a2, why `base`): the besiegers there lose 1% life per s. No other operation stops attackers
+in our zone (GENERAL "Cease Fire"). The attackers' side of a Cease Fire on their target is `cfire.py`.
 
 **Rebels / raiders occupying our village (contest, hunt).** The contest's floor (`cfloor`) and force size (`goal`) read the battle
 forecast's their side only when the besieger is a faction. A raider-only occupation (`pf` null: rebels, a raid) is sized on `h`

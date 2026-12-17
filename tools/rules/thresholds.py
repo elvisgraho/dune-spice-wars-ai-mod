@@ -339,6 +339,7 @@ OPS_EXTRACT_N = 3  # ... and at least this many armies (both triggers; user 2026
 OPS_LATE = 0.75    # Cease Fire: only while the enemy capture of our village is below this progress
 OPS_CF_MIN = 0.3   # ... and at least this (delay: the attacker commits first); never on a Pillage (user)
 OPS_CF_HOPE = 0.9  # ... and the battle forecast there (defend, opsbrain.OPS_FC_T) is below this
+OPS_CFB_LIFE = 0.75  # Cease Fire on our own main base (casting 2b): only once its life ratio is below this (the base is being razed; same forecast bar as above)
 OPS_BIGFIGHT = 120000  # fight ops: both sides' power together at least this (~3 armies; 250k skipped every Harkonnen-Fremen fight of match 23:36: 2-3 armies a side, 169-181k)
 OPS_B_LO = 0.7     # combat ops in fights with balance (ours / theirs) in [OPS_B_LO, OPS_B_HI]: they swing it
 OPS_B_HI = 2.0
