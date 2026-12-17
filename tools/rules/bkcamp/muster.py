@@ -37,6 +37,49 @@ def parse_campaign_target(raw):
     return dict(raw)
 
 
+UNTARGET_IDS = ('FreedforAll', 'Freed', 'Taxed', 'NukeDevastated')  # village traits with attribute Untargetable (data `trait`), all type 1 / 2
+                                                                     # applications; Devastated is skipped before the scan; Ecaz Sanctuary is not here
+
+
+def _untarget_left(fb, b, cx, obj, now, left):
+    """left (f64 reg) = seconds until the longest temporary application of an UNTARGET_IDS trait on `obj` ends
+    (`TraitsManager.getAppEndTime`: startTime + duration, null when the application is not temporary); -1 when there is none, so a
+    village made untargetable by a permanent status (or by something this list does not know) reads -1. Falls through."""
+    head, fin, done, hit = _uid('ulh'), _uid('ulf'), _uid('uld'), _uid('ulx')
+    fb.op('Mov', dst=left, src=b.const('f64', -1))
+    tm = b.call('ent.Object.get_traits', obj)
+    fb.op('JNull', reg=tm, offset=done)
+    arr = b.cast(fb.get(tm, 'applications', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=done)
+    i = fb.reg(cx.t('i32'))
+    best, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    fb.op('Mov', dst=best, src=b.const('f64', -1))
+    b.loop_head(head)
+    fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=fin)
+    app = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.Application')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=app, offset=head)
+    aid = b.field(app, 'id')
+    fb.op('JNull', reg=aid, offset=head)
+    for tid in UNTARGET_IDS:
+        fb.op('JEq', a=b.call('String.__compare', aid, fb.dyn(fb.string(tid))), b=b.const('i32', 0), offset=hit)
+    fb.op('JAlways', offset=head)
+    fb.label(hit)
+    fb.op('JNull', reg=b.field(app, 'style'), offset=head)
+    et = b.call('logic.TraitsManager.getAppEndTime', tm, app)
+    fb.op('JNull', reg=et, offset=head)
+    fb.op('SafeCast', dst=q, src=et)
+    fb.op('Sub', dst=q, a=q, b=now)
+    fb.op('JSLte', a=q, b=best, offset=head)
+    fb.op('Mov', dst=best, src=q)
+    fb.op('JAlways', offset=head)
+    fb.label(fin)
+    fb.op('JSLt', a=best, b=b.const('f64', 0), offset=done)
+    fb.op('Mov', dst=left, src=best)
+    fb.label(done)
+
+
 def _emit_pin_name(fb, b, cx, fac, pinned):
     """String register: this faction's pinned village name (`campaignTarget`), null when it has none."""
     pn = fb.reg(cx.t('String'))
@@ -194,6 +237,13 @@ def _emit_muster(c):
     # and what the last power test left out: armies not free (`nf`: an order above a chase, no claim of ours) / sent to refill (`rf`)
     ffca, ffnf, ffrf, ffub = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=ffub, src=zero)  # candidates skipped as unattackable (`ub`)
+    # an unattackable candidate whose block ends (`_untarget_left` > 0): the count `ffup`, the cheapest one's Annex cost `ffuc` and its
+    # seconds left `fful`; `ffpd` 1 = the denial reading below rests on it
+    ffup, ffuc, fful, ffpd, ffwl = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=ffup, src=zero)
+    fb.op('Mov', dst=ffuc, src=b.const('f64', 1 << 20))
+    fb.op('Mov', dst=fful, src=zero)
+    fb.op('Mov', dst=ffpd, src=zero)
     fb.op('Mov', dst=ffca, src=b.const('f64', 1 << 20))
     fb.op('Mov', dst=ffnf, src=zero)
     fb.op('Mov', dst=ffrf, src=zero)
@@ -390,6 +440,13 @@ def _emit_muster(c):
     fb.label('ffl_nb')
     fb.op('JTrue', cond=b.call('ent.Entity.canBeAttacked', ffc, fac), offset='ffl_ba')
     fb.op('Add', dst=ffub, a=ffub, b=b.const('f64', 1))
+    _untarget_left(fb, b, cx, ffs, t, ffwl)
+    fb.op('JSLte', a=ffwl, b=zero, offset='ffl')  # permanent (or unknown): never waited for
+    fb.op('Mov', dst=ffcc, src=_annex_cost(fb, b, cx, ffs, fac))
+    fb.op('Add', dst=ffup, a=ffup, b=b.const('f64', 1))
+    fb.op('JSGte', a=ffcc, b=ffuc, offset='ffl')
+    fb.op('Mov', dst=ffuc, src=ffcc)
+    fb.op('Mov', dst=fful, src=ffwl)
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_ba')
     # a neutral candidate is held against every faction's raid (map `bcffc`, FOOT_HOLD in rules/raid.py): killplan 190306 Smugglers'
@@ -625,7 +682,13 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffdn, src=ffca)
     fb.op('JAlways', offset='dn_chk')
     fb.label('dn_w4')
-    fb.op('JSLte', a=ffnc, b=zero, offset='dn_no')
+    fb.op('JSGt', a=ffnc, b=zero, offset='dn_w4c')
+    # no candidate to test, but one whose block (Just Freed after a Liberate, Taxed) ends: its cost is kept for it if the wait fits (below)
+    fb.op('JSLte', a=ffup, b=zero, offset='dn_no')
+    fb.op('Mov', dst=ffpd, src=b.const('f64', 1))
+    fb.op('Mov', dst=ffdn, src=ffuc)
+    fb.op('JAlways', offset='dn_chk')
+    fb.label('dn_w4c')
     fb.op('JSLt', a=ffnk, b=ffnc, offset='dn_no')
     fb.op('Mov', dst=ffdn, src=ffcm)
     fb.op('JAlways', offset='dn_chk')
@@ -638,6 +701,14 @@ def _emit_muster(c):
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ld, 'dn_eta', dst=dnd)
     fb.label('dn_eta')
     fb.op('JSLt', a=dnd, b=b.const('f64', DEN_MIN_D), offset='dn_no')
+    # a candidate we wait for (untargetable now): its block ends within DEN_SAVE_FRAC of the days to the finish (the same share the
+    # saving gets; a day is 30 s, GENERAL), else the hold would outlast the use
+    fb.op('JSLte', a=ffpd, b=zero, offset='dn_pw')
+    dnw = fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=dnw, a=fful, b=b.const('f64', 30))
+    fb.op('Mul', dst=ffwl, a=dnd, b=b.const('f64', DEN_SAVE_FRAC))
+    fb.op('JSGt', a=dnw, b=ffwl, offset='dn_no')
+    fb.label('dn_pw')
     # the saving fits the time left: the missing Authority at its production (per day, REVERSING "How Hegemony is gained"
     # reads `getCachedResNetProd` the same way) within DEN_SAVE_FRAC of the days to the leader's finish; none produced, none saved
     dng, dnp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -715,7 +786,7 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
                                           ('ncost', ffnk), ('nclaim', ffnl), ('np', ffnp), ('pb', ffpb), ('pn', ffxn),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
-                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub)])
+                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub), ('up', ffup), ('ul', fful)])
     fb.label('ff_xd')
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
