@@ -694,7 +694,8 @@ The campaign uses direct commands and a shared strike against the main base.
   gate. The dispatch (`_ready_gate` with the refill gate on and no worm label: ring march, first-wave dispatch) now takes such an army
   out of its Military order (priority under BC_PRIO, a structure not owned by the base's owner; `_take_army`, the others keep the
   order), after the gate's other tests, row `bcamp take` (`a`, `vil`). A siege of the leader's own village, an order of priority 4+
-  and every other order type stay busy; M / Pm still read them busy, so the bars do not count them before the go.
+  and every other order type stay busy. M / Pm (`numbers.py`) read the same predicate (`shared._takeable`): such an army counts as
+  available there, so a member whose power sits in neutral Annex sieges is not held out of the muster / go bars.
   The first wave is unchanged, so a solo strike by one member stays possible. Live rows: `bcp` `n300`, `skip` `bo` (the AIOrderType
   of the order behind a busy: 1 Military, 2 Defense, 4 Resupply, 5 Discovery), `wave` `K` / `nw` / `since`, `rot` `in`.
 

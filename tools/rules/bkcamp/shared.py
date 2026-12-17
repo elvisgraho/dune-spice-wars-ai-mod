@@ -256,6 +256,21 @@ def _foreign_order(fb, b, cx, orders, army, yes, ot=None, oo=None):
     fb.label(u + 'd')
 
 
+def _takeable(fb, b, cx, ot, oo, be, no):
+    """The one test of "the base outranks this siege" (the dispatch's take in `_ready_gate`, and M / Pm in numbers.py count
+    such an army as available): `ot` / `oo` = the order type index and the AIOrder `_foreign_order` found for the army; falls
+    through when it is a Military order of priority under BC_PRIO on a structure whose owner is not the base `be`'s owner (a
+    neutral or third-party village, never the leader's own), else jumps to `no`."""
+    fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=no)
+    fb.op('JSGte', a=b.field(oo, 'priority'), b=b.const('i32', BC_PRIO), offset=no)
+    vs = b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', no)
+    ve = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ve, src=vs)
+    bl = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=bl, src=be)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=no)
+
+
 def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=None, be=None):
     """The one eligibility of the base-kill strike, for the commit (go.py counts the ready attackers) and the dispatch
     (go.py's march to the ring point, raze.py's waves): the same army ids, the same checks. Jump to `skip` with the reason
@@ -285,14 +300,7 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     fb.op('JAlways', offset=u + 'od')
     fb.label(u + 'bz')
     if take:
-        fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=u + 'nt')
-        fb.op('JSGte', a=b.field(oo, 'priority'), b=b.const('i32', BC_PRIO), offset=u + 'nt')
-        vs = b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', u + 'nt')
-        ve = fb.reg(cx.t('ent.Entity'))
-        fb.op('Mov', dst=ve, src=vs)
-        bl = fb.reg(cx.t('ent.Entity'))
-        fb.op('Mov', dst=bl, src=be)
-        fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=u + 'nt')
+        _takeable(fb, b, cx, ot, oo, be, u + 'nt')
         fb.op('Bool', dst=tk, value=True)
         fb.op('JAlways', offset=u + 'od')
     fb.label(u + 'nt')
