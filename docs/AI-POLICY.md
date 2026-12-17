@@ -357,7 +357,7 @@ to the tax, tn taxes and cn captures counted, cm captures dropped, c1-c3 landing
 captures, sv saved). CHOAM and Governor read from
 `rules/choam.py` `chfin` and `rules/council.py` `cnfin`, no own projection; an absent estimate is no route), the nearest enabled one (`bkd`, a deadline) and a padded ETA for ratios (`bke`, one day
 more, kept only for ratios). It detects the coalition leader (clear holder, ratio and confirmation
-gates). An imminent real finish (`IMMINENT_D` days, strictly the nearest) is examined there: it
+gates). A faction at >= `LATE_HEG` hegemony and `LEAD_HEG` 3500 ahead of the second is the leader whatever the ETAs say (GENERAL "Leader containment", ~3-4k; the sitting holder keeps it down to `LEAD_KEEP` 0.7 x that), and a hegemony finish `emit_heg_finish` cannot find (999) reads the observed rate (`bkr`), not "no finish" (killplan: 999 for Atreides from 21k to 23.6k, the leader named at g1960, 30k at g3130). An imminent real finish (`IMMINENT_D` days, strictly the nearest) is examined there: it
 needs neither the clear-holder gate nor the ratio gate and confirms on the next pass. `victory.py`
 `build_victory_tick` **decides** and is the only writer of the response, target, reason, needs and
 level. One race edge: **accelerate** when our padded ETA is within `SELF_RACE` x the leader's

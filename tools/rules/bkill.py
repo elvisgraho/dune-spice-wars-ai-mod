@@ -23,6 +23,9 @@ order, every BK_T s per faction, and share their state through global maps (rule
    A changed candidate must hold LEAD_CONFIRM s before it becomes the leader (log `bkill` act leader). An IMMINENT finish
    (real days <= IMMINENT_D, the strictly nearest) is examined here: it qualifies without the clear-holder / ratio gate
    and confirms on the next pass. A tie of imminent finishes crowns nobody.
+   A clear LATE hegemony lead (the top faction >= LATE_HEG and >= LEAD_HEG ahead of the second, kept down to LEAD_KEEP x) is
+   the third qualifier, whatever the ETAs say (GENERAL "Leader containment": ~3-4k ahead). A hegemony finish that
+   the estimate cannot find (999: passive rate ~0, a faction that gains in jumps) falls back to the observed rate, as it does on failure.
 2. `rules/victory.py` `build_victory_tick` DECIDES: the one owner of the response, target, reason, needs and the level
    (map `bkv`: 0 none, 1 disrupt, 2 intervene, a projection of the response). Rows `bkill` act level and `vplan`.
 3. `build_bkill_propose` (`aimod_bkprop`) PROPOSES (stage 2, level >= 1, so disrupt or intervene; a `deny` label alone
@@ -50,6 +53,11 @@ ETA_Q = 80         # days: a leader's ETA at most this
 LEAD_RATIO = 0.7   # a new leader's ETA <= this x the next best (crabs: a close race forms no coalition)
 SWITCH_RATIO = 0.6  # another faction replaces the sitting leader only at <= this x its ETA
 LEAD_CONFIRM = 90  # s a new candidate must hold
+LEAD_HEG = 3500    # GENERAL "Leader containment": whoever leads hegemony by ~3-4k is attacked by the others. A late (>= LATE_HEG)
+#                    hegemony lead this big over the next faction makes its holder the leader whatever the ETA says (the ETA of a
+#                    leader that gains in jumps, villages and taxes, reads far too long: killplan g870-1960, Atreides 4-5k ahead
+#                    with no finish estimate, 30k at g3130)
+LEAD_KEEP = 0.7    # the sitting leader keeps that role down to this x LEAD_HEG (no drop and re-crown at the edge)
 KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= ETA_Q; review: the rate steps every
                    # RATE_WIN, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
 THREAT_LOG = 60    # s
@@ -164,6 +172,11 @@ def build_bkill_tick(cx, helpers):
     best, best2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     bi1, bi2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the two nearest REAL finishes, a consensus leader or not
     lead1, leadi = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
+    hl1 = fb.reg(cx.t('ent.Faction'))  # the faction with the most hegemony, and the two highest values (LEAD_HEG)
+    hb1, hb2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Null', dst=hl1)
+    fb.op('Mov', dst=hb1, src=b.const('f64', 0))
+    fb.op('Mov', dst=hb2, src=b.const('f64', 0))
     fb.op('Null', dst=lead1)
     fb.op('Null', dst=leadi)
     fb.op('Mov', dst=best, src=b.const('f64', ETA_MAX))
@@ -181,6 +194,15 @@ def build_bkill_tick(cx, helpers):
     fb.op('JNull', reg=x, offset='p2')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='p2')  # eliminated / no base
     fb.op('Mov', dst=h, src=b.call('ent.Faction.getResource', x, b.const('i32', 7)))
+    fb.op('JSGte', a=hb2, b=h, offset='hh_d')
+    fb.op('JSGte', a=hb1, b=h, offset='hh_2')
+    fb.op('Mov', dst=hb2, src=hb1)
+    fb.op('Mov', dst=hb1, src=h)
+    fb.op('Mov', dst=hl1, src=x)
+    fb.op('JAlways', offset='hh_d')
+    fb.label('hh_2')
+    fb.op('Mov', dst=hb2, src=h)
+    fb.label('hh_d')
     fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 7)))
     # hegemony rate per day over RATE_WIN (map bkr), at least the cached production
     fb.op('Mov', dst=r, src=prod)
@@ -214,7 +236,11 @@ def build_bkill_tick(cx, helpers):
     # rules/victory.py: passive production + the next payable spice taxes + the captures that land in time (-1: failed)
     fb.op('Mov', dst=q, src=b.const('f64', -1))
     emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, q, H_WIN)
-    fb.op('JSGte', a=q, b=zero, offset='he_q')
+    # the estimate fails (-1) or finds no finish in ETA_MAX days (a passive rate near 0 and too few taxes / captures counted: a
+    # faction that gains in jumps): the observed rate decides, not 'no finish' (killplan: 999 until g1910 at 21-23k)
+    fb.op('JSLt', a=q, b=zero, offset='he_fb')
+    fb.op('JSLt', a=q, b=b.const('f64', ETA_MAX), offset='he_q')
+    fb.label('he_fb')
     fb.op('JSLte', a=r, b=b.const('f64', 1), offset='he_d')  # fallback: the observed rate
     fb.op('Sub', dst=q, a=b.const('f64', H_WIN), b=h)
     fb.op('SDiv', dst=q, a=q, b=r)
@@ -354,10 +380,22 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=cand, src=lead1)
     fb.op('JAlways', offset='cand_d')
     fb.label('c_imm')
-    fb.op('JNull', reg=leadi, offset='cand_d')
-    fb.op('JSGte', a=bi1, b=bi2, offset='cand_d')  # a tie crowns nobody
-    fb.op('JSGt', a=bi1, b=b.const('f64', IMMINENT_D), offset='cand_d')
+    fb.op('JNull', reg=leadi, offset='c_run')
+    fb.op('JSGte', a=bi1, b=bi2, offset='c_run')  # a tie crowns nobody
+    fb.op('JSGt', a=bi1, b=b.const('f64', IMMINENT_D), offset='c_run')
     fb.op('Mov', dst=cand, src=leadi)
+    fb.op('JAlways', offset='cand_d')
+    # nobody qualified by ETA or imminence: a clear late hegemony lead is the leader (LEAD_HEG; the sitting holder keeps it down to LEAD_KEEP x)
+    fb.label('c_run')
+    fb.op('JNull', reg=hl1, offset='cand_d')
+    fb.op('Mov', dst=q, src=b.const('f64', LEAD_HEG))
+    fb.op('JNotEq', a=hl1, b=cur, offset='cr_g')
+    fb.op('Mov', dst=q, src=b.const('f64', LEAD_HEG * LEAD_KEEP))
+    fb.label('cr_g')
+    fb.op('JSLt', a=hb1, b=b.const('f64', LATE_HEG), offset='cand_d')
+    fb.op('Sub', dst=d, a=hb1, b=hb2)
+    fb.op('JSLt', a=d, b=q, offset='cand_d')
+    fb.op('Mov', dst=cand, src=hl1)
     fb.label('cand_d')
     # confirmation: a changed candidate holds LEAD_CONFIRM s before it replaces the leader (an imminent one: the next pass)
     pcv = b.call('haxe.ds.ObjectMap.get', bkcand, sk)
