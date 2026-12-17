@@ -1,5 +1,5 @@
 """bcheck's downcast rule and B.as_a: a SafeCast to another class throws, so `cast, then JNull` never skips a wrong
-class (micro._attack_resend threw on every structure target until the trap log showed it, 2026-12-16)."""
+class (micro._resend_pre threw on every structure target until the trap log showed it, 2026-12-16)."""
 import types
 import unittest
 
