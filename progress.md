@@ -47,7 +47,14 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    (fin 37 / 40 / 4, smooth). Failure: Smugglers, Harkonnen and Fremen truced each other at g850 and stayed at level 2
    `intervene` (need kit, fb disrupt) on Atreides g840-g3390, yet no campaign ever left phase 0 (`bcamp` state ph 0,
    Fremen P 1.5-1.7M vs D 1.1-1.5M, M 0-0.5M, `footcap` 10) and every `raid` was `refuse` weak / ready (372): 85 days
-   of nothing while the leader went 14k -> 30k (agent running). `heal` noslot 84 (114800: 9). Diplomatic
+   of nothing while the leader went 14k -> 30k. Cause: the scenario's `KILL_DAYS_DIV` 200 forces intervene (live kd ~527
+   reads disrupt); the muster entry (Pm >= BC_POT 1.65 Da) projected arrival without a Supply Drop credit (`pmx` gate
+   0.66-0.68 of P, Pm/Da mean 0.27, max 1.38), and the drop is reserved (`sdcamp`) only from phase 1, so ready drops
+   went to trips and none was cast. Fix (a81406c, unseen): `sdhd` (a complete unused drop seen within SD_FRESH) is
+   credited by `shared._drop_credit`; `tools/bkreach.py <log> [g]` prints phases, the P breakdown, Pm/Da, drops cast.
+   Live: bkreach gate share down, `bcamp state` ph > 0, `sdrop cast why bk`. Agents running: a level-2 plan whose
+   campaign cannot start never takes its `fb disrupt`; Smugglers' land is > 900 from Arrakeen (`footcap` 10, `footgo`
+   1, no per-gate reason); raids / presses on the leader's villages mostly `refuse` weak / ready (the live disrupt). `heal` noslot 84 (114800: 9). Diplomatic
    Congresses ballot fix (57769f9, unseen): live `cnact` r DiplomaticCongresses `want` > 0 summing to `ld` - `sd`,
    `cnr` wk not the leader.
    CHOAM (0ef758e, unseen; engine: shares move only pool -> buyer and holder -> pool, a buy shrinks `openShares`, so
