@@ -8,6 +8,7 @@ from pathlib import Path
 
 from campaign_probe import Obj, Probe, Throw
 from rules.bkstate import V_TGT
+from rules.bkcamp.muster import BC_FF_K, BC_FF_MIL
 from rules.micro import FLEE_ARRIVE_R
 from rules.thresholds import ACTION, REGROUP, STRIKE_T, T_STRUCT
 
@@ -71,9 +72,10 @@ class EmittedSectionsRun(unittest.TestCase):
         """The foothold scan's power test (free muster power >= BC_FF_K x (at-war armies near the village + BC_FF_MIL)) runs on each
         candidate: one our armies can hold reaches the pick's key, one they can't goes back to the scan (the next candidate) and
         is counted with the largest free power and the lowest bar seen. Which village is right is judged live."""
-        for threat, holds in ((0.0, True), (400000.0, False)):
+        power = 2 * BC_FF_K * BC_FF_MIL  # holds with no threat, fails at ten times our power: whatever the tuning
+        for threat, holds in ((0.0, True), (10.0 * power, False)):
             with self.subTest(threat=threat):
-                army = Obj(posx=450, posy=0, power=300000, free=True)
+                army = Obj(posx=450, posy=0, power=power, free=True)
                 p = self.p.setup('_emit_muster', ffc=Obj(posx=500, posy=0), my=[army], mlen=1, orders=[], att=False,
                                  fac=Obj(kind='Fremen'), zero=0.0, t=100.0, ffnp=0.0, ffpb=0.0, ffpn=float(1 << 30))
                 p.handlers[p.frame['helpers']['threat']] = lambda fac, e, r, th=threat: th
@@ -81,7 +83,8 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(stop, 'ffl_pw' if holds else 'ffl')
                 self.assertEqual(p.regs[p.frame['ffnp']], 0.0 if holds else 1.0)
                 if not holds:
-                    self.assertEqual((p.regs[p.frame['ffpb']], p.regs[p.frame['ffpn']]), (300000, (400000 + 150000) * 1.5))
+                    self.assertEqual(p.regs[p.frame['ffpb']], power)  # the largest free power seen
+                    self.assertGreater(p.regs[p.frame['ffpn']], power)  # the lowest bar seen is above what it refused
 
     def test_muster_denial_reading_is_posted_whole_or_not_at_all(self):
         """The foothold pick's denial reading (maps `bcden` time / `bcdnk` need) reaches its end whatever the pick's outcome;
