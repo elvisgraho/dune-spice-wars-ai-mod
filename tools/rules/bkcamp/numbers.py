@@ -254,7 +254,7 @@ def _emit_numbers(c):
     _foreign_order(fb, b, cx, orders, a, 'm_fx', mot, moo)
     fb.op('JAlways', offset='m_fn')
     fb.label('m_fx')  # the dispatch takes an army out of a siege of a village that is not the leader's (`_ready_gate`): available
-    _takeable(fb, b, cx, mot, moo, be, 'm_bz')
+    _takeable(fb, b, cx, a, mot, moo, be, 'm_bz')
     fb.label('m_fn')
     # ... nor one still far from the base that cannot arrive (a claimed army waiting at a far staging: the dispatch skips it
     # `refill`, so counting it kept the ring's mass bar out of reach); the wave and the ring march stay as they are
@@ -281,7 +281,7 @@ def _emit_numbers(c):
     _foreign_order(fb, b, cx, orders, a, 'm_tx', mot, moo)
     fb.op('JAlways', offset='m_tn')
     fb.label('m_tx')  # a siege the dispatch would take counts as free (the same `_takeable`)
-    _takeable(fb, b, cx, mot, moo, be, 'm_lq')
+    _takeable(fb, b, cx, a, mot, moo, be, 'm_lq')
     fb.op('JAlways', offset='m_fok')
     # a leader-village press (Military siege of the base owner's village) before the go: its army is reachable power. The press
     # yields once the campaign leaves attrition (strat `drop why camp`; an occupation under way finishes), so counting it only

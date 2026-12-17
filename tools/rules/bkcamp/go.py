@@ -749,14 +749,27 @@ def _emit_go(c):
     fb.op('JEq', a=b.call('ent.Entity.get_owner', fhe), b=fac, offset='fh_rm')  # ours now: done
     fhg = b.field(fhs, 'siege')
     fb.op('JNull', reg=fhg, offset='fh_rm')
-    # its pack launched within BC_FF_GO_T (map `bcffgo`): the siege walk is under way (match 69: Harkonnen's 8 armies
-    # on their way into Talsan were pulled back to the strike point when the go began)
-    fhgq = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), fhe, t, 'fh_sg')
+    # our siege is live (we besiege it, or occupy it): the capture runs (match 62: every capture was given up 60-90 s in, when the go
+    # began); stamp it (map `bcffsn` village -> time seen live)
+    fb.op('JNotEq', a=b.field(fhg, 'besiegingFaction'), b=fac, offset='fh_oc')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_SEEN), fb.dyn(fhe), fb.dyn(t))
+    fb.op('JAlways', offset='fh_hold')
+    fb.label('fh_oc')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', fhg), b=fac, offset='fh_nl')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_SEEN), fb.dyn(fhe), fb.dyn(t))
+    fb.op('JAlways', offset='fh_hold')
+    # not live now. A siege we had seen live that is gone is lost: the hold ends, whatever pack launched since (killplan 20261217-194621:
+    # Fremen's Ulval siege ended g1745 with the village ownerless, the pack launched g1690 held the member 130 s more, `foothold` rows
+    # to g1840, and the go's armies sat in the capture). Only a pack still walking in (never seen live) holds, BC_FF_GO_T from
+    # its launch (match 69: Harkonnen's 8 armies on their way into Talsan were pulled back to the strike point when the go began)
+    fb.label('fh_nl')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_SEEN), fhe, t, 'fh_ns')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_SEEN), fb.dyn(fhe))
+    fb.op('JAlways', offset='fh_rm')
+    fb.label('fh_ns')
+    fhgq = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), fhe, t, 'fh_rm')
     fb.op('JSLte', a=fhgq, b=b.const('f64', BC_FF_GO_T), offset='fh_hold')
-    fb.label('fh_sg')
-    # besieged or occupied by us: the capture runs (match 62: every capture was given up 60-90 s in, when the go began)
-    fb.op('JEq', a=b.field(fhg, 'besiegingFaction'), b=fac, offset='fh_hold')
-    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', fhg), b=fac, offset='fh_rm')
+    fb.op('JAlways', offset='fh_rm')
     fb.label('fh_hold')
     _throttle(fb, b, cx, 'bcfhl', fac, 30, 'mu_start')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'foothold'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', fhe)])

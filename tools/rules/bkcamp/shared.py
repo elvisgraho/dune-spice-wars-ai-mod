@@ -294,11 +294,14 @@ def _foreign_order(fb, b, cx, orders, army, yes, ot=None, oo=None):
     fb.label(u + 'd')
 
 
-def _takeable(fb, b, cx, ot, oo, be, no):
+def _takeable(fb, b, cx, army, ot, oo, be, no):
     """The one test of "the base outranks this siege" (the dispatch's take in `_ready_gate`, and M / Pm in numbers.py count
     such an army as available): `ot` / `oo` = the order type index and the AIOrder `_foreign_order` found for the army; falls
     through when it is a Military order of priority under BC_PRIO on a structure whose owner is not the base `be`'s owner (a
-    neutral or third-party village, never the leader's own), else jumps to `no`."""
+    neutral or third-party village, never the leader's own, and not the army's own faction's running foothold capture, the
+    village in map `bcfan`: go.py holds that member out of the go, so the siege is not available to the base: killplan
+    20261217-194621, Fremen's 829k of Pm sat in its Ulval siege and started the go), else jumps to `no`."""
+    u_ok = _uid('tk')
     fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=no)
     fb.op('JSGte', a=b.field(oo, 'priority'), b=b.const('i32', BC_PRIO), offset=no)
     vs = b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', no)
@@ -307,6 +310,14 @@ def _takeable(fb, b, cx, ot, oo, be, no):
     bl = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=bl, src=be)
     fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=no)
+    fan = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(b.call('ent.Entity.get_owner', army)))
+    fb.op('JNull', reg=fan, offset=u_ok)
+    fas = b.cast(fan, 'ent.Structure')
+    fb.op('JNull', reg=fas, offset=u_ok)
+    fae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=fae, src=fas)
+    fb.op('JEq', a=fae, b=ve, offset=no)
+    fb.label(u_ok)
 
 
 def _leader_press(fb, b, cx, ot, oo, be, no):
@@ -352,7 +363,7 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     fb.op('JAlways', offset=u + 'od')
     fb.label(u + 'bz')
     if take:
-        _takeable(fb, b, cx, ot, oo, be, u + 'nt')
+        _takeable(fb, b, cx, army, ot, oo, be, u + 'nt')
         fb.op('Bool', dst=tk, value=True)
         fb.op('JAlways', offset=u + 'od')
     fb.label(u + 'nt')
