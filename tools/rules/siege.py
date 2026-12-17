@@ -988,6 +988,14 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     # no order (NotEnoughArmies, ArmyNotStrongEnough, ...) with an army free: a tension partner we can't take loses
     # interest, x TEN_FAIL for every village of ours rubbing it (the gate lift would otherwise keep the gauge on it; it rebuilds by contact)
     fb.label('rec_none')
+    # why the launch made no order (the faction's last gauge end reason, map `aend`, scoring.py build_supply_block): row `nolaunch`
+    nlf = b.field(b.field(0, 'controller'), 'owner')
+    fb.op('JNull', reg=nlf, offset='nl_d')
+    nlv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aend'), fb.dyn(nlf))
+    fb.op('JNull', reg=nlv, offset='nl_d')
+    _throttle(fb, b, cx, 'nolr', s_e3, 10, 'nl_d')
+    _log_ev(fb, b, cx, helpers, 'nolaunch', [('f', fb.get(nlf, 'kind')), ('k', 1), ('tgt', s_e3), ('r', b.cast(nlv, 'String'))])
+    fb.label('nl_d')
     # stuck: FAIL_N orderless launches on one target within FAIL_WIN (ArmyNotStrongEnough, NotEnoughArmies, ...) ->
     # dropped from the target scores for FAIL_BLOCK s, doubled up to FAIL_MAX when it comes back to the same loop
     # (Fremen's 10 armies sat at Ars-bu while the gauges re-picked Harkonnen's Aliftah every ~25 s, 183 picks on
