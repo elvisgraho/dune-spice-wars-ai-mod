@@ -133,7 +133,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `bkden` keeps Authority for the base foothold (`footx` `den` 1, `cm` 104-246 vs `au` 58-225 g1420-2300; Smugglers'
   in-reach foothold g3140), so stones must not take it. Built (4906091): a steer stone passes the drop only if Authority
   minus its cost still covers the reading's `need`. Check: an `order` Annex on a stone only with that surplus, `footann`
-  no later than 173548, `Invalid` falling. Open: per-candidate drop reasons are not logged; Harkonnen had no stone within
+  no later than 173548, `Invalid` falling. Annexation `Invalid` is no launch we
+  invalidate: `tryAction` ends `Invalid` only on an empty list / scored map, before any order or Authority reserve (173548:
+  201 of 235 Smugglers / Harkonnen ends before g1400, no `bkden`; later, `Invalid` instead of `MissingResources` is the
+  denial reading's intent). Built (4c539c8, unrun): row `annempty` (`n`, `has`, drop counts `bp` / `dn` / `ut` / `sx` /
+  `lr` / `re` / `st` per empty pass). Check: `dn` > 0 intended; `n` > 0 with all 0 = vanilla scored <= 0; `ut` / `re` /
+  `st` > 0 ours to review. Open: Harkonnen had no stone within
   `w` after g1880; a Supply Drop kept for presses (every drop went to `basekill`).
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
