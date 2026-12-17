@@ -66,7 +66,13 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    InsufficientSupply 1. No Diplomatic Congresses vote (ballot fix unseen). The campaign moved this time: muster
    g2105, go g2125, `kstrike why plateau` g2290 (Fremen M 845k vs D 1.14M), but the strike came in drips: Fremen's
    wave K 183k, Harkonnen's waves K 18-36k from g2450 to g2740, Smugglers `direct` n 0 throughout; base hp 100 -> 87,
-   back to phase 0 at g2915 (agent running). `trap` retreat.build_retreat `Null access .pathGrid` 7 (agent running).
+   back to phase 0 at g2915. Cause: plateau / timeout committed at `kneed` 0.3 Da (ring 183k = 0.22 M) past the 0.65 M
+   mass bar; `_ready_gate` counted a Patrol order busy while `aimod_free` / M did not (Harkonnen 82 `skip busy` near its
+   staging, counted in M, never sent); claimed far armies (Smugglers 800 out) counted in M past the arrival gate. Fix
+   (c4e8166, unseen): `_foreign_order` ignores Patrol; the go's M drops a claimed army with a foreign order or beyond
+   BC_MUSTER_R without the arrival gate (a hurt wave near the base still counts); every commit needs ring >= 0.65 M,
+   else `kabort`. Live: `skip busy` down, `kstrike` why bar or ring >= 0.65 M, else `kabort`, waves together; watch
+   for go / abort cycles with no strike. Open: Harkonnen's vanilla Defense / Resupply orders hold armies. `trap` retreat.build_retreat `Null access .pathGrid` 7 (agent running).
    Atreides forced peace on Smugglers at g3370 (`pdec` force).
    CHOAM (0ef758e, unseen; engine: shares move only pool -> buyer and holder -> pool, a buy shrinks `openShares`, so
    what other holders keep caps a leader's reach without lowering its ratio; win = > 0.5 after `sendShares`). 114800:
