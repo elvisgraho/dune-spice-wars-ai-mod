@@ -545,6 +545,15 @@ kill; 10 plain armies about 4% (matches the 3-4% a wave straight at the base ach
 armies inside 80 in the same 20 s, and a window where the defender's army is away. Only the Fremen Mobile Turret out-ranges
 nothing (80 = gun range); Corrino's Artillery Drone with Long Cannons reaches 96. `NukeTargeting` is disabled.
 
+**Measured wave (killplan 20261217-004150, `bcp` rows, 10 s apart):** 9 armies inside 80 (peak, `n80`), Breaches on (`barm` -3,
+cast d 93 at the arrival), no Sabotage, no Siege Incentives, `resregen` 0 (no heal): 39775 -> 30609 hp in 100 s (g1325-1425)
+= 92 hp/s peak, 570 army-s (sum of `n80` x 10 s) = 16 hp per army-s, every army dead by g1435. Mass model: damage ~ N^2, so
+18.4 armies at once (9 x sqrt(40000 / 9535)) kill with Breaches; Sabotage (-30% gun power, army life x1.43) ~15.4; Siege
+Incentives (x1.5 after armor) ~12.6 more. The base then sat at 30465 for 500+ s: with `resregen` 0 damage is permanent,
+the heal exists only inside the `SpacingGuildRessources` window (and only while not fighting), so pacing is about mass, not
+about racing a heal. The vanilla sweep (`ops-keep`) refunded an unused held MGearSabotage after ~430 s (15 d) three times
+(`ophold`: Fremen 246-674, 918-1350, Smugglers 800-1228).
+
 - **Who killed an army:** `Entity.set_life` (f@2995) at life <= 0 calls `preDie` / `die`; the killer travels in `DeathReason.KilledBy(e)` to `Entity.onDeath` (f@3106), which ends in `Entity.killedBy(e)` (f@3104; XP and `onEliminate` to every `combatInfos[i].opponent`). The reason isn't stored on the dead entity. What stays on it is `Entity.combatInfos` (array of infos with `.opponent`; `clearCombat` f@3148 empties it and calls `opponent.endCombatWith`; `Entity.onReceiveDamage` f@3103 gets `instigator` but keeps no last attacker field). `odead` (rules/orders.py) reads `combatInfos[0].opponent` at removal as `kl` (entity: kind, owner, position) and the count as `ci`; `ci` 0 / `kl` null = the list was already cleared (unverified how often; check live). Neutral killers (militia, ships, worms) have owner null in `kl`.
 
 ## Diplomacy transactions (observer: tools/rules/dipobs.py)
