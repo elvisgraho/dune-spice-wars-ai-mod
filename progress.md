@@ -22,8 +22,8 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 ## Next, in order
 
-1. One live batch for the unchecked fixes: killplan (hopeless muster releases its armies; a reachable one strikes),
-   fast8 (no assassination loop, no rally `ot 7`), roleplay_adviser, govhold, diplocase.
+1. Read the `cost` block of the next speed-8 match (rendered: `noRender3d` is gone) and fix our top sections; then
+   killplan for the go bar and the mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 2. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
 3. Memory growth (see "Open: commands and ownership"), then a human-vs-AI match.
 
@@ -59,8 +59,8 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
   `_pannex_ok` needs PANNEX_INF + reserve. Live: TESTBED "Reserve readers live check".
 - [ ] Council steering (`govlead`): deny ballots sized to the live margin are live (`044048`: deniers beat the leader at
   7 of 8 ballots by 5-13 votes). Open: a 5-vote margin is thin (minor houses, compile factors 1104/1105 can flip it);
-  deniers on different candidates size alone; `rsv` per denier may over-reserve. Unseen: the missing votes are split by
-  Influence stock among uncommitted deniers (`cnact` `nd`); the last also covers uncommitted vanilla voters' votes left
+  deniers on different candidates size alone; `rsv` per denier may over-reserve. Live (govlead `094555`: DuneGovernor denied 922-921, asks 350 / 340 / 160 with `nd` 2 / 1 / 0): the missing
+  votes are split by Influence stock among uncommitted deniers (`cnact` `nd`); the last also covers uncommitted vanilla voters' votes left
   (`va`) when affordable (TESTBED deny-split check). Backing a second rival into the seat hands it a Governor clock (weigh that candidate's own finish). Run `govhold`
   (Harkonnen granted the seat: hold, deny, tenure win).
 - [ ] Deny counters (batch 6): CHOAM leader limited by money -> `disrupt`; pool/cd -> `deny gap pool|cd`; gov `gap -`
@@ -119,6 +119,13 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
   muster releases its armies; `phase` 1->2 with `Pm` > M; then `kring`, `gather` ring/arr/need, `kstrike` or `kabort`.
   If arrivals fall short: log excluded power by reason (refill, busy, outside the circle) on the muster `state` row.
   Harkonnen's staging is unverified (no `muster` rows in 050843 because no army was free, not proven stagingless).
+  Killplan `090152`: no go. The coalition targeted Fremen's Tabr; `Pm` 0-750k vs Da 0.3-1.17M from geometry, not a bug
+  (nearest land: Smugglers 828, needs max supply >= 510 vs 260-300; Harkonnen 375, Atreides 246 arrive at 0.5 only near
+  full supply); phase 1 once at g4075, then Fremen passed 30000 hegemony (~g4300, victories blocked in testbed) and
+  `rej kill` was correct. Open: Smugglers UHQ zones beside Tabr (139-151, no drain, resupply) are neither staging nor
+  own land; `free(a, orders)` reads only the reporter's own orders, so allies' busy armies count as free (Pm/M differ
+  per reporter); a `bcamp pmx` row (excluded power by busy / arrival gate / life / no staging); fall back to the
+  leader's villages when its base is out of reach for most of P.
 - [ ] Commit gate: `shared._ready_gate` (on the ring point, not busy/dying/refill/held/claimed); at 300 s only a ring >=
   0.5 x the Da bar commits, else `kabort` and regroup (`bcsgu`). Live: `bcamp act skip` why per army, `gather` ring vs
   `sup`/`arr`, `kstrike` why, `kabort`; `wave` hp%/since, `direct` age/ns/nw. Check the 45-unit ready radius is not too
@@ -128,8 +135,14 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
   Muster claim at refill floors (life 0.6, supply 0.5, `bkfree`); go clock from the base's latest member dispatch
   (`bcapt`); `kstrike` banned in the regen window; re-arm in place after a lost wave. Evidence: `022227` 80 `skip refill`
   pulled a dispatched wave out. Live: `skip refill` near 0 after dispatch, first `gather` ring + `arr` >= 0.5 x M, a
-  `kstrike` within 150 s of dispatch, no `kabort` within 150 s of an `approach`. Open: one wave cannot kill 40000 hp
-  at 12-24 hp/s; base heals 5%/day.
+  `kstrike` within 150 s of dispatch, no `kabort` within 150 s of an `approach`. Open: a base kill needs mass, ~15-18
+  armies at once (killplan `004150`: 9 armies with Breaches took 9.5k of 40k hp in 100 s, 16 hp per army-s, damage ~N^2;
+  REVERSING "Measured wave"). The base heals only inside the SpacingGuildRessources window while not fighting.
+- [ ] Mass kit (d8ef695): `ops-keep` also exempts a held MGearSabotage (Defense Sabotage) from the 15-day sweep
+  (`004150` `ophold`: held ~430 s, then vanished, three times); `BC_KS_RING_M` 0.65 (was 0.4). Live: `ophold`
+  MGearSabotage held past 430 s, `opcast` MGearSabotage why basekill within the arrival, `kstrike` ring / M >= 0.65 (or
+  `why plateau` / timeout), `bcp` `n80` >= 15 at the peak. Open: a far member never joins the ring (Harkonnen dmin 741,
+  `skip busy`); Siege Incentives eta 2163-4278 s vs a go near 1300 s.
 - [ ] Supply Drop credit (batch 14): `shared._drop_credit` reads `sdcamp` / `sdz` on the base zone (drop casts once 3
   non-mech armies stand within 250 of the base); the projection then ends 60 from the base, floor 0.15. Live: `sdrop see
   basekill` n >= 3 then `cast basekill`; far stagings in `muster`/`approach` when a drop is held. Open: a 90 s drop vs a
@@ -163,16 +176,19 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
 
 ## Open: commands and ownership
 
-- [ ] Order loops (unseen): rally skips armies on an Investigate order (`INVESTIGATE_T`, type 7). The Sietch Waiting
-  cancel is `InvalidMoveSlots` (`findPositions` finds no free cell beside the target from the army's side, REVERSING):
-  `common._slot_test` (moved from disc.py) refuses it for Discovery (`disc noslot`) and for each rally candidate point
-  (from the defenders' centroid); heal keys, strand / rsguard / leash home, muster staging and the Resupply wrappers (`empty-resupply`, `noslot-resupply`) test each army's own position with n = the order's armies; `hbad` / `heal-dead` / `hdead` removed (Defense `dwf` stamps stay). Live (fast8): no `waiting_cancel` for Patrol to a sietch under
-  `rally`; rally point moves on or `nopoint`; no rally `dstop ot 7`; no Patrol-to-Tabr ph 1 Cancel; watch rally pass
-  cost (one flood per candidate); no Resupply / heal `waiting_cancel` to a sietch, no `hdead` rows. Open: rally `dstop` on Patrol (x65) / Resupply (x37); Regroup jams and a target with no path (Carthag) are no longer routed around.
+- [ ] Order loops: rally skips armies on an Investigate order (`INVESTIGATE_T`, type 7). The Sietch Waiting cancel is
+  `InvalidMoveSlots` (`findPositions` finds no free cell beside the target from the army's side, REVERSING). fast8
+  `092352` (Discovery + rally slot test): 0 `InvalidMoveSlots`, 0 rally rows on `ot 7`. Unseen (5e4d51a):
+  `common._slot_test_units` (each army's own position, n = the order's armies) for heal keys, strand / rsguard / leash
+  home, muster staging and the Resupply wrappers (`empty-resupply`, `noslot-resupply`); `hbad` / `heal-dead` / `hdead`
+  removed (Defense `dwf` stamps stay). Live (fast8): no Resupply / heal / Patrol `waiting_cancel` to a sietch, `rsnoslot`
+  and heal `noslot` rare, flood cost in the `cost` block. Open: rally `dstop` on Patrol (x65) / Resupply (x37); Regroup
+  jams and a target with no path (Carthag) are no longer routed around.
 - [ ] Assassination at peace (unseen): assassination needs no war, but vanilla's addOrder completion closure declares war
   on arrival for every action (Move, Investigate, SendAssassin too), and order-war refused that war, so the order
   looped (745 cancels, fast8 `053641`). `build_order_war` now asks only for ArmyFight / ArmySiege; `build_order_nowar`
-  makes the closure's declareWar a no-op for other actions; `build_assassin_gate` removed. Live (fast8 Smugglers):
+  makes the closure's declareWar a no-op for other actions; `build_assassin_gate` removed. fast8 `092352`: 0
+  SendAssassin cancels (loop gone) but no assassination order at all, so the peace case is unseen. Live (fast8 Smugglers):
   SendAssassin orders reach `phase` and arrival, no order/stop loop, no `dwar` after one, no `rpblk src order` for
   them; `act war why order` still on a real siege/fight at a peace partner.
 - [ ] Retreat ownership (audit commits): after arrival the old Flee Move must not block attacks (even within 30 s); a
@@ -203,12 +219,17 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
 - [ ] `.\mod.cmd check-lardah` inconclusive: Authority starts at 500 though lardah.json says 1500
   (`"resourceCaps": {"Authority": 1500}` built, not live). Rerun on a clean tree: `snap` g 0 Authority 1500, `bcamp act
   pinx`, `footcap` at Lardah, `wesc`.
-- [ ] Memory: ~2 GB per game hour (+1860..2456 MB/h, ws 2.1 -> 6-7 GB over 107-118 game min) in every long match, an
-  all-vanilla match included, so our decisions are not the cause; growth is linear in real time (~180-240 MB per real
-  minute). Our maps are bounded (~5.8k keys) and `aimod_log` keeps nothing. Next: `vanilla4quiet` (`LOG_OFF`), then
-  `vanilla4` with `noRender3d` false (the scene sync skip may strand scene objects), then an unmodded game. `mod log`
-  prints `memory: ws start/peak/last`; growth rising on a build that adds log hooks points at a leak.
-
+- [ ] Memory: the `noRender3d` testbed option was the leak: its patch replaced `h3d.scene.Scene.render`, so the world
+  scene's per-frame `syncRec` / `emitRec` / `ctx.done` never ran. With it every long match grew +1860..2456 MB per game
+  hour (all-vanilla `033510` too); fast8 `092352`, rendered, +592 MB/h, and the same speed (7.5x -> ~4x over 20 min).
+  The option is removed (c53a202); all scenarios render. Live: `mod log` "working set growth" near +600 MB/h; if not,
+  `vanilla4quiet` (`LOG_OFF`) next.
+- [ ] Speed: at speed 8 every match slows from ~7.5x to 3.3-4.5x real time over 20 min; the all-vanilla match too
+  (7.8x -> 4.5x), ours ~20-25% slower late. `cost` row (75dac6b, rules/cost.py, switch `COST_LOG`): per-section real
+  time of our code (chain rules, `tick`, `aware.scan`, `vanilla.updateBlockers`, `obs.*`, `log`, `redir.*`) every 60
+  game s; `mod log` prints the top sections. Same commit: `aw` computes power only for our own and listed armies;
+  `aimod_pw` memoized per game time (map `pwc`). Suspects to confirm: sighting pass `intel` (INTEL_T 1 s), the
+  `aimod_threat` family (O(all armies) per query), the disc gate and rally floods, `aw` row building, per-row log flush.
 ## Open: other behavior
 
 - [ ] Construction (econ.py): VillageUpgradesLimitReached (157) twice at one village capacity state scores NaN there
