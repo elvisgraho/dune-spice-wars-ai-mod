@@ -5,13 +5,18 @@ from campaign_probe import Obj, Probe
 
 
 class OperationSlots(unittest.TestCase):
-    def run_slots(self, held, *, detected=False, refuse=False, slots=None):
+    def run_slots(self, held, *, detected=False, refuse=False, slots=None, kit=False, started=()):
         # The arbiter pass (rules/opsbrain/slots.py `_slot_arbiter`) over a simulated mission manager.
         fac = Obj(kind='Harkonnen', stateData=Obj(assassinationDetected=Obj(array=[Obj()] if detected else [])))
         p = Probe.shared().setup('build_ops', fac=fac, mm=Obj(), lst=list(held))
         cx = p.frame['cx']
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
         p.maps[p.map_ids['bkv']][fac] = 2
+        if kit:  # the designated kit preparer: at war with the leader, a fresh Landsraad 2 post, the quote affordable
+            leader = Obj(kind='Atreides')
+            p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0, factions=Obj(array=[fac, leader]))))
+            p.maps[p.map_ids['vtgt']][fac] = leader
+            p.maps[p.map_ids['bcl2']][fac] = 399.0
         slots, requested = slots or len(held), []
 
         def cancel(manager, mid, target, flag):
@@ -22,13 +27,15 @@ class OperationSlots(unittest.TestCase):
 
         for name, handler in (
             ('hl.types.ArrayObj.copy', list),
-            ('logic.faction.MissionManager.getStartedMissions', lambda mm, target: []),
+            ('logic.faction.MissionManager.getStartedMissions', lambda mm, target: list(started)),
             ('logic.faction.MissionManager.getCompleteMissions', lambda mm, target: held),
             ('logic.faction.MissionManager.getOperationNbSlots', lambda mm: slots),
             ('logic.faction.MissionManager.cancelMission', cancel),
             # the engine's Solari quote of the Cell Search offer (`_cs_quote`): 200 against the fixture's 1000 Solari
             ('logic.faction.MissionManager.getAvailableMissions',
-             lambda mm: [Obj(inf=Obj(id='CellSearch'), targetFaction=None)]),
+             lambda mm: [Obj(inf=Obj(id='CellSearch'), targetFaction=None), Obj(inf=Obj(id='MDefenseSabotage'), targetFaction=None)]),
+            ('logic.faction.MissionManager.isMissionLocked', lambda mm, inf, target: False),
+            ('logic.state.State.areAtWar', lambda state, a, b: True),
             ('logic.faction.MissionManager.getMissionCost', lambda mm, inf, target: Obj(cost=200.0)),
             ('$HTools.getResAmount', lambda res, cost: cost['cost']),
             ('ent.Faction.get_spyManager', lambda f: Obj()),
@@ -66,6 +73,24 @@ class OperationSlots(unittest.TestCase):
                 self.assertTrue(set(requested) <= set(ids))
                 self.assertEqual(dropped, requested)
                 self.assertEqual(len(held), len(before) - len(requested))
+
+    def test_kit_preparer_frees_a_slot_for_defense_breaches(self):
+        """Contract: a kit preparer with every slot full cancels one held op that is not part of the base-kill plan (never
+        Defense Sabotage / Supply Drop), logged `opcell` why kitdrop; with Defense Breaches already started it cancels none;
+        without the preparer role (no Landsraad 2 post) it cancels none."""
+        protected = {'MGearSabotage', 'MSupplyDrop', 'MDefenseSabotage', 'CellSearch', 'MCeaseFire', 'MAdministrativeBurden'}
+        ids = ('MGearSabotage', 'MDecoyThumper', 'MSupplyDrop', 'MScavengerTeam', 'MCombatDrugs')
+        held = self._ids(*ids)
+        requested, dropped = self.run_slots(held, kit=True)
+        self.assertEqual(len(requested), 1)
+        self.assertNotIn(requested[0], protected)
+        self.assertEqual([r['why'] for r in self.rows('opcell')], ['kitdrop'])
+        held = self._ids(*ids)
+        requested, _ = self.run_slots(held, kit=True, started=self._ids('MDefenseSabotage'))
+        self.assertEqual(requested, [])
+        held = self._ids(*ids)
+        requested, _ = self.run_slots(held)
+        self.assertEqual(requested, [])
 
     def test_refused_cancellation_keeps_the_held_operation(self):
         held = self._ids('MSleeperAgents')

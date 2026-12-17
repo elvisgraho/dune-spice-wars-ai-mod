@@ -39,8 +39,10 @@ BC_KS_RING_M = 0.65  # ... and the ring holds this x M (the strongest fresh memb
                      # kit, so a kill needs 9 x sqrt(40000 / 9535) = 18.4 armies at once (15.4 with Defense Sabotage's x1.43
                      # army life): 15.4 / 24 = 0.64 of M. Below it the wave spends the kit and the armies for ~24% of the hp
 BC_KS_ARR_R = 600    # ... an army that passes the gate within this of the ring point is still arriving (`arr`)
-BC_KS_TO_K = 0.5     # ... the ring commits at the timeout only with this x the Da bar (BC_KS_DA_K x Da): below it no strike
-                     # (6 of 8 strikes of 20261216 went at the timeout, three with zero ring power) and the go restages
+BC_KS_TO_K = 0.5     # ... the ring commits at the timeout, the plateau and the decide time only with this x the Da bar (BC_KS_DA_K x Da): below
+                     # it no strike (6 of 8 strikes of 20261216 went at the timeout, three with zero ring power) and the go restages
+BC_KS_MELT = 0.1     # ... a ring below this share under its peak this go, holding the Da bar, strikes now (`kstrike why melt`): waiting on the
+                     # mass or the arrivals it is fought where it stands. A guess (killplan 165117: 872k -> 757k -> 630k -> 467k -> 356k in 75 s)
 BC_KS_DECIDE_T = 150  # ... from this many s into the go, ring + arriving power under that floor ends the go at once (`kabort`)
 KS_BEARINGS = 16
 KS_COS, KS_SIN = math.cos(2 * math.pi / KS_BEARINGS), math.sin(2 * math.pi / KS_BEARINGS)
@@ -744,19 +746,33 @@ def _emit_go(c):
     kda = _emit_da(fb, b, cx, dd, dg, 'ks_da')  # Da = D - Dg, floored at BC_KS_DA_MIN x D
     kneed = fb.reg(cx.t('f64'))  # the floor: BC_KS_TO_K x the Da bar
     fb.op('Mul', dst=kneed, a=kda, b=_ratio(fb, b, BC_KS_DA_K * BC_KS_TO_K))
-    # the strike's floor is the documented mass bar too (BC_KS_RING_M x the strongest M, above): the plateau and the timeout
-    # used to commit at the Da floor alone, a ring of 0.22 x M against 1.14M of defense (killplan 122247), which the bar's own
-    # arithmetic says spends the armies for a quarter of the base. Arrivals stopped below the mass: the go restages
+    # the strike's floor (the plateau, the decide time and the timeout commit at it, `kabort` below it) is `kneed`, BC_KS_TO_K x the
+    # Da bar. The mass bar (BC_KS_RING_M x M) stays the bar of the early commit (`ks_bw` below) but is no floor: as one (c4e8166,
+    # 1ecb7bb) it ended every go in `kabort` (killplan 165117: six rings of 356k / 429k / 165k / 0 / 0 / 0 against M 1.0-1.5M and
+    # floors of 0.65 M = 0.7-1.0M, zero strikes in 2100 s). No faction kills the base on the first try (REVERSING "Base-kill
+    # arithmetic": damage ~ N^2, the kit x1.5): a strike that takes part of its life and retreats is progress, and damage is
+    # permanent. Killplan 125641 took the base 100 -> 85 with one ring of 307k and to 66 with a 165k wave
     kfl = fb.reg(cx.t('f64'))
     # the mass a kill needs shrinks with the base's remaining life: damage ~ N^2 (REVERSING "Base-kill arithmetic"), so the armies
     # needed to shoot the rest off scale with sqrt(life ratio); damage is permanent, so a struck base needs a smaller ring
     kmk = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kmk, src=b.call('hxd.$Math.sqrt', b.call('ent.Entity.get_lifeRatio', be)))
     fb.op('Mul', dst=kmk, a=kmk, b=_ratio(fb, b, BC_KS_RING_M))
-    fb.op('Mul', dst=kfl, a=gm, b=kmk)
-    fb.op('JSGte', a=kfl, b=kneed, offset='kfl_d')
     fb.op('Mov', dst=kfl, src=kneed)
-    fb.label('kfl_d')
+    # the ring's peak this go (map `bcsrp`, dropped with the go by phase.py): a ring that stood at the floor and has shrunk since
+    # is being fought where it waits (killplan 165117: ring 872k at g2230, defender's armies 520-740k on it from g2234, 356k at
+    # g2305), so waiting for the mass or the arrivals only feeds it to the defenders: `ks_mt` commits what is left
+    rpk = fb.reg(cx.t('f64'))
+    bcrp = _global_map(fb, b, cx, bks.KS_RING_PK)
+    rpv = b.call('haxe.ds.ObjectMap.get', bcrp, fb.dyn(be))
+    fb.op('Mov', dst=rpk, src=rsum)
+    fb.op('JNull', reg=rpv, offset='rp_set')
+    fb.op('SafeCast', dst=rpk, src=rpv)
+    fb.op('JSGte', a=rpk, b=rsum, offset='rp_d')
+    fb.op('Mov', dst=rpk, src=rsum)
+    fb.label('rp_set')
+    b.call('haxe.ds.ObjectMap.set', bcrp, fb.dyn(be), fb.dyn(rpk))
+    fb.label('rp_d')
     # the arrival plateau: ring + arriving power (`rtot`) against its peak this go (maps `bcsap` / `bcsat`, dropped with the go by
     # phase.py): a growth of BC_KS_GROW x the floor restarts the timer, `plq` = s since. Armies still marching out of the
     # BC_KS_ARR_R reach add nothing, so the decision waits for BC_KS_DECIDE_T (the far march) before the plateau is read
@@ -809,6 +825,12 @@ def _emit_go(c):
     fb.op('JSLt', a=rsum, b=rq2, offset='ks_rs')
     fb.op('Mul', dst=rq2, a=gm, b=kmk)
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bw')
+    # ... or the ring holds the Da bar, is under the mass bar and has melted below BC_KS_MELT of its peak: commit it now
+    fb.label('ks_mt')
+    fb.op('Mul', dst=rq2, a=rpk, b=_ratio(fb, b, 1 - BC_KS_MELT))
+    fb.op('JSGte', a=rsum, b=rq2, offset='ks_rs')
+    fb.op('Mov', dst=ksw, src=fb.string('melt'))
+    fb.op('JAlways', offset='ks_go')
     fb.label('ks_rs')
     # ... or the arrivals stopped: the ring holds the floor and has not grown for BC_KS_PLATEAU s (from BC_KS_DECIDE_T on)
     fb.op('JSLt', a=q, b=b.const('f64', BC_KS_DECIDE_T), offset='ks_gl')

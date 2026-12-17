@@ -553,6 +553,14 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
             self.reaches(p, 'ks_go', {stop})
 
+    def test_go_melt_commit_runs(self):
+        """A ring that holds the Da bar, is under the mass bar and has shrunk far under its peak this go commits (`ks_mt` falls
+        to `ks_go`); a ring at its peak keeps waiting (`ks_rs`)."""
+        for rsum, want in ((300.0, 'ks_go'), (1000.0, 'ks_rs')):
+            with self.subTest(rsum=rsum):
+                p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=Obj(posx=0, posy=0), rsum=rsum, rpk=1000.0, zero=0.0)
+                self.reaches(p, 'ks_mt', {want})
+
     def test_nodrain_land_runs(self):
         """`build_ndland` (the arrival projection's land) and `_nodrain_zone` (also the staging pick's test): the distance to
         the faction's nearest structure on a zone it owns or the game's `alliedZones` hold (a team ally's zone); a zone missing
