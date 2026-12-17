@@ -91,7 +91,8 @@ def _ev(row):
 class _Index:
     """Rows of the wanted kinds, each kind sorted by g (stable: file order inside a tick)."""
 
-    def __init__(self, rows):
+    def __init__(self, rows, extra=()):
+        self.kinds = DIPLO_KINDS + tuple(extra)  # extra: row kinds a caller (tools/tradeledger.py) reads from the same index
         self.by = defaultdict(list)
         self.skipped = Counter()
         self.sessions = set()
@@ -106,7 +107,7 @@ class _Index:
                 self.skipped['unusable'] += 1
                 continue
             self.sessions.add(row.get('_session', 1))
-            if row['e'] not in DIPLO_KINDS:
+            if row['e'] not in self.kinds:
                 continue
             if _num(row.get('g')) is None:
                 self.skipped['no g (%s)' % row['e']] += 1
@@ -146,8 +147,9 @@ def _is_pair(row, a_key, b_key, x, y):
 
 # ---------------------------------------------------------------- offers
 
-def _build_offers(ix, trade_days, day_s):
-    """Offers joined on (sender, recipient, ot) from `dsend` and `dans` in any order, plus refused drafts and noise."""
+def _build_offers(ix, trade_days, day_s, keep_rows=False):
+    """Offers joined on (sender, recipient, ot) from `dsend` and `dans` in any order, plus refused drafts and noise.
+    keep_rows: each record also carries `rows` = {'send', 'answers', 'final'} (the raw rows, for tools/tradeledger.py)."""
     offers, drafts, noise = {}, [], Counter()
 
     def slot(s, r, ot):
@@ -210,6 +212,8 @@ def _build_offers(ix, trade_days, day_s):
                                          o['recipient']: terms.get('rres') if send or terms else None},
                'cost': (send or {}).get('cost'), 'ambiguous': o['ambiguous'], 'gates': [], 'change': None,
                'open_at_cutoff': None}
+        if keep_rows:
+            rec['rows'] = {'send': send, 'answers': answers, 'final': final}
         if final:
             rec['answer'] = dict(_ev(final), act=final.get('act'), why=final.get('why'), age_s=(_num(final.get('age')) or 0) / 100.0
                                  if final.get('age') is not None else None, expired=bool(final.get('exp')), r=_int(final.get('r')),
@@ -596,6 +600,17 @@ def pair_histories(rows, day_s=DAY_S, grace_days=GRACE_DAYS, trade_days=None, re
                          'changes_derived_without_dstat': sum(1 for c in changes if c['derived_from_dtrt_dwar'])},
             'params': {'day_s': day_s, 'grace_days': grace_days, 'grace_s': grace_s, 'trade_days': trade_days, 'response_s': window},
             'pairs': pairs, 'changes': changes, 'grace_check': grace, 'noise': dict(noise)}
+
+
+def offer_records(rows, trade_days=None, day_s=DAY_S, extra=()):
+    """The offer join of `pair_histories` without the pair assessments, for tools/tradeledger.py: (index, offers, drafts,
+    noise) of the prepared usable rows of ONE session, `_build_offers` over `_Index(rows, extra)` (rows of `extra` kinds
+    are indexed too, `dsend` / `dans` / `win` always; rows after the first usable `win` row are left out)."""
+    ix = _Index(list(rows), extra)
+    if len(ix.sessions) > 1:
+        raise ValueError('offer_records takes the rows of ONE session; got sessions %s' % sorted(ix.sessions))
+    offers, drafts, noise = _build_offers(ix, trade_days, day_s, keep_rows=True)
+    return ix, offers, drafts, noise
 
 
 def by_session(rows):

@@ -1500,7 +1500,12 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.DiplomacyManager.hasTreatyWith': lambda *a: False,
                    '$HTrade.getTradeDuration': lambda t: 1.0, '_Time.$Time_Impl_.fromDays': lambda d: d * 50,
                    # funding-the-leader gate (`_leader_gate`): list text as Std.string prints it, our Spice and its tax date
-                   '$Std.string': lambda x: '[' + ','.join('{qty : %s, res : %s}' % (e['qty'], e['res']) for e in x) + ']',
+                   '$Std.string': lambda x: x if isinstance(x, str) else
+                   '[' + ','.join('{qty : %s, res : %s}' % (e['qty'], e['res']) for e in x) + ']',
+                   # `dchk` facts of a send that carries a treaty (rules/dipobs.py `_chk_facts`)
+                   '$HTrade.getItemCount': lambda r: len(r.get('list')) + r.get('treaties').get('length'),
+                   'ent.Entity.hasUnlocked': lambda e, k: True,
+                   'ent.Faction.getTradableResources': lambda f, o: [Obj(id='Solari'), Obj(id='Spice')],
                    'String.indexOf': lambda s, sub, st: s.find(sub), 'logic.TradeManager.refuseTrade': lambda tm, f: 1,
                    'ent.Faction.get_contractManager': lambda f: Obj(), 'logic.faction.Contracts.getNextContractDate': lambda cm: 150.0,
                    'ent.Faction.getResource': lambda f, k: 10.0, 'ent.Faction.getCurrentContractCost': lambda f: 500.0}
@@ -1524,7 +1529,9 @@ class EmittedSectionsRun(unittest.TestCase):
         p.regs.update({0: Obj(), 1: trade, 2: 0})
         self.reaches(p, 0, {'ret'})
         self.assertEqual(called, [(p.regs[0], trade, 0)])
-        self.assertEqual([r['e'] for r in p.logs], ['dsend'])
+        self.assertEqual([r['e'] for r in p.logs], ['dsend', 'dchk'])  # a send with a treaty also logs why it could be refused
+        chk = p.logs[1]
+        self.assertEqual((chk['ic'], chk['ir'], chk['uks'], chk['tds'], chk['ad'], chk['mo']), (2, 2, 15, 3, -1, 0))
 
     def test_dip_answer_wrappers_run(self):
         for section in ('build_dip_answer',):
