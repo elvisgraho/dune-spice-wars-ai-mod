@@ -92,6 +92,14 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `DR_HOLD_SUP` of an army on our land when the target is a damaged main base (Fremen's four full armies 450-480 out were
   `skip refill` 300 s). Ring geometry checked: guns range 80, ring 100, no army crossed them. Check: no `kitwait` at `hp%`
   under 60; `kittimeout` never followed by `kitwait` in one muster; fewer full-supply `skip refill`.
+  Ring trickle (re-arm g4035-4335): armies from 450-1000 out reached the 100 ring 1-3 at a time; Fremen's 3 stood
+  alone, vanilla's fight micro sent them at the defenders (dead / fled at hp 4) while 20 Smugglers / Harkonnen armies
+  were `skip refill` / `busy` / `worm`. Built (c2c2752 + 241fd5d, unrun): the pack gathers at a rendezvous 250 out on the
+  ring's bearing (`BC_KS_RDV`, map `bcsrd`); the commit there is a release (`bcamp krdv`: ring point, plateau and clocks
+  restart) and the strike commits at the ring; the coalition Supply Drop waits for the release (Defense Breaches already
+  keys on the post-commit wave stamp). Check: one `krdv` before each `kstrike`, `rdv` on `gather` / `nogo`, no army
+  inside 150 of the base before `krdv`, `kstrike` `ring` / `nm` far above 17-71k / 1-3 armies, the `sdrop` cast after
+  `krdv`, the Breaches cast within seconds of `kstrike`, Atreides armies not engaging at 250.
   Second kit: the preparer role fell to the first in order (Harkonnen at 200-270 Intel) while Fremen (462) bought
   100-Intel ops (Gear Sabotage, Supply Drop, Sand Cloak) as a non-preparer. Built (30c9fd9, unrun; overturns 11184dc's
   first-in-order): the preparer is the Landsraad 2 member with the most Intel (`bcin`), and while Defense Breaches is on
