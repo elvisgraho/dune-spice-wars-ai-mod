@@ -69,6 +69,11 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `kstrike` melt 510k nm 1) hp 99 -> 86; Harkonnen `kabort` g2685 (ring 0, arr 47k of 140k). `kitwait` `eta` 1e9 with `sab`
   true at g2820 (el 15-19). No `spare` rows (phase 1 / 3 lasted ~25 / 120 s); phase 0 press: Smugglers / Harkonnen
   `bkpress` `ay` 0 with `as` 48-84 of `ar` 72-96 (supply budget), 2 `raid start` on Atreides, 64 `refuse` ready, 22 weak.
+  Phase 0 supply refusals checked: right. Smugglers / Harkonnen `am` 0 (fail even at full supply; max supply 225-275,
+  reach ~300-365, ~470 with a free drop) against Atreides villages 450-1000 from theirs; Fremen, the only neighbour, was
+  refused `weak`. Budget untouched. Built (b3231ce, unrun): `bkpress` `sdm` (nearest leader village's land distance) and
+  `ad` (refused armies a free Supply Drop would carry). Distant members' remedy is the `bklv` stepping stones: none
+  annexed by g2140 (agent on it).
 - Leader runaway (182854, build 0efd095): Atreides won by Hegemony at g3337 (25.4k g1500, passive `p` 400 -> 3760 from
   Crafts g1586-2120). Kit wait the full 600 s on a preparer at 367-399 Intel (0.13/s; Harkonnen at 449-486 had no
   MDefenseSabotage `cand`); one strike g2200 (`krdv` -> `kstrike` worked, hp 99 -> 53), then 750 s with no second wave
