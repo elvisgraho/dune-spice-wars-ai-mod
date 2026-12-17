@@ -36,8 +36,9 @@ Wake conditions instead of retries (`aimod_pwake`, per pair and action class WAR
 time and `pf<c>` Influence needed): a refusal is recorded with its EReason and the pair waits for what the reason
 needs: PeaceGracePeriod / WarGracePeriod the remaining legal window (`HDiplomacy.getRemaining*GracePeriod`, days,
 read rounded down: the wait is the read plus one day from 2 days up, plus a tenth below, so it never ends early),
-MissingResources Influence grown by PD_FUNDS (the quote itself is not read), IsAlly / tribute PD_STATUS s, any other
-PD_OTHER s. A sent offer waits PD_HOLD s for its answer (a refusal or expiry both end by then). A success clears the
+MissingResources Influence grown by PD_FUNDS (the quote itself is not read), UnitsInEnemyTerritory (war only) no time
+but the engine's own test, read each pass (map `pa0`, `_armies_hold`: any army of ours in a zone the victim owns; `pdec`
+act wait why `armies`, PD_LOG throttle), IsAlly / tribute PD_STATUS s, any other PD_OTHER s. A sent offer waits PD_HOLD s for its answer (a refusal or expiry both end by then). A success clears the
 records. Rows: the executed action keeps its producer's old row (`dmz` / `pguard` / `bkill` act war, `bkill` act truce,
 `fpeace`: r = the engine result), and `pdec` carries the pair decision itself, one per executed action or engine-predicate
 refusal (act blocked, r = the reason) and `act` wait (throttled PD_LOG) when proposals were live and none could run:
@@ -148,6 +149,31 @@ def _bought_hold(fb, b, cx, kept, fac, e, hold):
     s = b.cast(v, 'ent.Structure')
     fb.op('JNull', reg=s, offset=free)
     fb.op('JEq', a=b.call('ent.Entity.get_owner', s), b=fac, offset=hold)
+    b.call('haxe.ds.ObjectMap.remove', kept, fb.dyn(e))
+    fb.label(free)
+
+
+def _armies_hold(fb, b, cx, kept, fac, e, hold):
+    """Jump to `hold` while the war wait on `e` is the engine's UnitsInEnemyTerritory (pair map `kept`, `pa0`, e -> time of
+    the refusal) and the condition still holds: `checkDeclareWar` tests every army of ours (`Faction.armies`, militia and
+    transported included) for `army.get_zone().owner == victim`. The record is removed and the code falls through
+    when no army of ours stands in a zone `e` owns (the same test, so the next ask is not refused for it)."""
+    free, head, done = _uid('ahf'), _uid('ahl'), _uid('ahd')
+    v = b.call('haxe.ds.ObjectMap.get', kept, fb.dyn(e))
+    fb.op('JNull', reg=v, offset=free)
+    arr, alen = _my_armies(fb, b, fac, done)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=alen, offset=done)
+    a = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, k), 'ent.Army')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=a, offset=head)
+    z = b.call('ent.Entity.get_zone', a)
+    fb.op('JNull', reg=z, offset=head)
+    fb.op('JEq', a=b.field(z, 'owner'), b=e, offset=hold)
+    fb.op('JAlways', offset=head)
+    fb.label(done)
     b.call('haxe.ds.ObjectMap.remove', kept, fb.dyn(e))
     fb.label(free)
 
@@ -275,6 +301,9 @@ def build_pair_wake(cx):
     wt, need, gq = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Add', dst=wt, a=t, b=b.const('f64', PD_OTHER))
     fb.op('Mov', dst=need, src=b.const('f64', -1))
+    ua = fb.reg(cx.t('bool'))  # an army wait (UnitsInEnemyTerritory): the condition is read at the retry, no time wait
+    fb.op('Bool', dst=ua, value=False)
+    fb.op('JEq', a=3, b=b.const('i32', names.index('UnitsInEnemyTerritory')), offset='army')
     fb.op('JEq', a=3, b=b.const('i32', names.index('MissingResources')), offset='funds')
     fb.op('JEq', a=3, b=b.const('i32', names.index('PeaceGracePeriod')), offset='pg')
     fb.op('JEq', a=3, b=b.const('i32', names.index('WarGracePeriod')), offset='wg')
@@ -304,6 +333,15 @@ def build_pair_wake(cx):
     fb.label('status')
     fb.op('Add', dst=wt, a=t, b=b.const('f64', PD_STATUS))
     fb.op('JAlways', offset='save')
+    fb.label('army')  # `_armies_hold` (WAR class only; the other classes keep the PD_OTHER wait)
+    fb.op('Mov', dst=wt, src=t)
+    fb.op('Bool', dst=ua, value=True)
+    fb.op('JNotEq', a=2, b=b.const('i32', WAR), offset='other')
+    fb.op('JAlways', offset='save')
+    fb.label('other')
+    fb.op('Add', dst=wt, a=t, b=b.const('f64', PD_OTHER))
+    fb.op('Bool', dst=ua, value=False)
+    fb.op('JAlways', offset='save')
     fb.label('funds')  # no time wait: Influence must have grown by PD_FUNDS since the refusal
     fb.op('Mov', dst=wt, src=t)
     fb.op('Add', dst=need, a=b.call('ent.Faction.getResource', 0, b.const('i32', RES_INFLUENCE)),
@@ -315,6 +353,13 @@ def build_pair_wake(cx):
         wm, fm = _pair_map(fb, b, cx, f'pw{c}', 0), _pair_map(fb, b, cx, f'pf{c}', 0)
         b.call('haxe.ds.ObjectMap.set', wm, fb.dyn(1), fb.dyn(wt))
         b.call('haxe.ds.ObjectMap.remove', fm, fb.dyn(1))
+        if c == WAR:
+            am = _pair_map(fb, b, cx, 'pa0', 0)
+            b.call('haxe.ds.ObjectMap.remove', am, fb.dyn(1))
+            no_a = _uid('pna')
+            fb.op('JFalse', cond=ua, offset=no_a)
+            b.call('haxe.ds.ObjectMap.set', am, fb.dyn(1), fb.dyn(t))
+            fb.label(no_a)
         fb.op('JSLt', a=need, b=b.const('f64', 0), offset='end')
         b.call('haxe.ds.ObjectMap.set', fm, fb.dyn(1), fb.dyn(need))
         fb.op('JAlways', offset='end')
@@ -357,6 +402,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     pp = {k: _pair_map(fb, b, cx, f'pp{k}', fac) for k in kinds}
     pwk = {c: _pair_map(fb, b, cx, f'pw{c}', fac) for c in (WAR, TRUCE, FORCE)}
     pfn = {c: _pair_map(fb, b, cx, f'pf{c}', fac) for c in (WAR, TRUCE, FORCE)}
+    pa0 = _pair_map(fb, b, cx, 'pa0', fac)  # the war wait on our armies in the victim's land (_armies_hold)
     pto, pps, psh, lgm, pbk, ppt = (_pair_map(fb, b, cx, n, fac) for n in ('pto', 'pps', 'psh', 'pdl', 'pbk', 'ppt'))
     dmn, dmc, dmo = (_pair_map(fb, b, cx, n, fac) for n in ('dmzn', 'dmzc', 'dmzo'))
     rpl = {k: _pair_map(fb, b, cx, f'rpl{k}', fac) for k in (PK_DMZ, PK_GUARD, PK_BKWAR)}  # the `rpblk` throttle per pair and src
@@ -466,6 +512,23 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     def wake_clear(cls):
         b.call('haxe.ds.ObjectMap.remove', pwk[cls], fb.dyn(x))
         b.call('haxe.ds.ObjectMap.remove', pfn[cls], fb.dyn(x))
+        if cls == WAR:
+            b.call('haxe.ds.ObjectMap.remove', pa0, fb.dyn(x))
+
+    def armies_wait(nxt):
+        """The last refusal was UnitsInEnemyTerritory and an army of ours still stands in a zone `x` owns: the war waits
+        (`pdec` act wait why `armies`, throttled PD_LOG s per pair) and asks the engine again only when no army does."""
+        free, go = _uid('awf'), _uid('awg')
+        _armies_hold(fb, b, cx, pa0, fac, x, go)
+        fb.op('JAlways', offset=free)
+        fb.label(go)
+        _age(fb, b, cx, lgm, x, t, go + 'l', dst=q)
+        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+        fb.label(go + 'l')
+        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+        row('wait', 'armies')
+        fb.op('JAlways', offset=nxt)
+        fb.label(free)
 
     def reserve_wait(nxt):
         """The council reserve (rules/council.py `inf_reserve`, read once per pass) is Influence a war must not spend
@@ -541,7 +604,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             bought_wait(nxt)
             reserve_wait(nxt)
         wake_ok(WAR, nxt)
-        ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, x)
+        armies_wait(nxt)
+        ck =b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, x)
         fb.op('JNull', reg=ck, offset=nxt)
         fb.op('EnumIndex', dst=ri, value=ck)
         ok, failed, logged = _uid('wok'), _uid('wfl'), _uid('wlg')
@@ -781,6 +845,8 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     _map_val(fb, b, cx, pf0, victim, a2, dst=q)
     fb.op('JSLt', a=inf, b=q, offset='gated')
     fb.label(a2)
+    pa0 = _pair_map(fb, b, cx, 'pa0', fac)
+    _armies_hold(fb, b, cx, pa0, fac, victim, 'gated')  # UnitsInEnemyTerritory: ask again once our armies left their land
     ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, victim)
     fb.op('JNull', reg=ck, offset='end')
     fb.op('EnumIndex', dst=ri, value=ck)
@@ -801,6 +867,7 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     fb.label('won')
     b.call('haxe.ds.ObjectMap.remove', pw0, fb.dyn(victim))
     b.call('haxe.ds.ObjectMap.remove', pf0, fb.dyn(victim))
+    b.call('haxe.ds.ObjectMap.remove', pa0, fb.dyn(victim))
     row('war')
     fb.op('JAlways', offset='end')
     blocked('gated')

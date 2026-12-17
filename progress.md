@@ -307,8 +307,10 @@ Where death or survival cannot be established, report unknowns.
   intended holds (council `reserve` 83 rows in 015705, PeaceGracePeriod / MissingResources wakes, offer hold), except
   19 / 8 rows (022227 / 024424) where dmz / pguard proposed war on a stance-2 partner the decision always drops
   (`_bk_partner` narrower than `aimod_pstance`); batch 15: the producers read the stance (`dmz._stance_partner`).
-  Live: `pdec` wait why none st 2 with only war bits in `live` ~0. Open: r=74 UnitsInEnemyTerritory retried every
-  `PD_OTHER` 60 s instead of waking when no army of ours stands in the victim's zone (`build_pair_wake`); `reserve`
+  Live: `pdec` wait why none st 2 with only war bits in `live` ~0. A war refused r 74 UnitsInEnemyTerritory now waits
+  on the engine's own test (any army of ours in a zone the victim owns, `pairs._armies_hold`, map `pa0`, `pdec` wait
+  why `armies`) instead of the 60 s `PD_OTHER` retry (batch 16, unchecked); live: no repeated r 74 `blocked` while an
+  army sits there. `reserve`
   can starve a dmz war for tens of minutes when council spending drains Influence (watch live). `buyx` "buy Invalid"
   is vanilla `buyUnit` refusing at the CP cap (one row per faction per 30 s), not a defect.
 - [ ] Liberates win 28 of 198 resolved (8 matches `222507`..`024424`; Pillage 228/330, Annex 349/449). Waiting

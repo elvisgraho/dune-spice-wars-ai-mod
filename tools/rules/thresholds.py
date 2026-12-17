@@ -868,7 +868,7 @@ PD_T = 5           # s: dispatcher pass per faction (the producers' own ticks ar
 PD_TTL = 30        # s: a proposal older than this is dead (its producer rewrites it every tick while it still holds)
 PD_HOLD = 120      # s: after our own truce / force offer to a faction, no war declaration on it (the offer's own life)
 PD_FUNDS = 10      # Influence: a MissingResources refusal wakes when Influence has grown by this since it
-PD_OTHER = 60      # s: wake delay after a refusal whose circumstance has no reader (units in their land, shuttle ...)
+PD_OTHER = 60      # s: wake delay after a refusal whose circumstance has no reader (shuttle ...; units in their land is read: pairs.py `_armies_hold`)
 PD_STATUS = 300    # s: wake delay after IsAlly / tribute refusals (only a status change lifts them: 10 game days)
 PD_SLACK = 1       # s: added to a legal window so the retry lands after it, not on its last second
 PD_LOG = 60        # s: `pdec` act=wait log period per pair

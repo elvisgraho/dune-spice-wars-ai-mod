@@ -671,7 +671,7 @@ class EmittedSectionsRun(unittest.TestCase):
         """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: cancel, refuse, then confirm)."""
         return sorted(f for f, v in p.built.items() if v[0].endswith(builder))
 
-    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0, bought=None, village=None, plan=None, ban=False):
+    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0, bought=None, village=None, plan=None, ban=False, armies=None):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}  # the kept-peace records outlive a case: start empty
         self.p.logs = []
         p, frame, us, them, state, calls, reason = self._pair_world('build_pair_decide')
@@ -689,6 +689,10 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers[frame['wake']] = lambda f, e, c, r: calls['wake'].append((c, r))
         p.handlers.update({fid: (lambda o: o.get('owner')) for fid, n in p.names.items() if n == 'ent.Entity.get_owner'})
         ids = p.map_ids
+        if armies is not None:  # a UnitsInEnemyTerritory war wait (map pa0) and the zone owner of each army of ours
+            us['armies'] = Obj(array=[Obj(zone=Obj(owner=o)) for o in armies(us, them)])
+            p.handlers.update({fid: (lambda a: a.get('zone')) for fid, n in p.names.items() if n == 'ent.Entity.get_zone'})
+            p.maps[ids['pa0']][us] = Obj({them: 90.0})
         if bought is not None:  # the structure our ForcePeace saved (map pbk)
             p.maps[ids['pbk']][us] = Obj({them: bought(us, them)})
         for kind in proposals:
@@ -781,6 +785,17 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(calls['wake'], [(0, grace)])  # recorded, not retried
         self.assertEqual([(r['act'], r['r']) for r in rows], [('blocked', grace)])
 
+    def test_pair_decision_waits_for_our_armies_to_leave_their_land(self):
+        # UnitsInEnemyTerritory is read from the engine's own test (an army of ours in a zone they own), not a timer
+        other = Obj()
+        p, us, them, calls, rows = self._decide([1], armies=lambda us, them: [other, them])
+        self.assertEqual(calls['war'], [])
+        self.assertEqual([(r['act'], r['why']) for r in rows], [('wait', 'armies')])
+        self.assertIn(them, p.maps[p.map_ids['pa0']][us])  # still waiting
+        p, us, them, calls, rows = self._decide([1], armies=lambda us, them: [other, us])
+        self.assertEqual(calls['war'], [(us, them)])  # the last army left: asked at once
+        self.assertNotIn(them, p.maps[p.map_ids['pa0']].get(us, {}))
+
     def test_pair_decision_offers_the_coalition_pact_once(self):
         p, us, them, calls, rows = self._decide([4], stance=2, at_war=True)
         self.assertEqual(len(calls['send']), 1)
@@ -800,13 +815,20 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_pair_wake_records_what_the_refusal_needs(self):
         for reason, wake, funds in (('PeaceGracePeriod', 100.0 + 3 * 30 + 1, None), ('WarGracePeriod', 100.0 + 33 + 1, None),
-                                    ('MissingResources', 100.0, 90.0), ('UnitsInEnemyTerritory', 160.0, None)):
+                                    ('MissingResources', 100.0, 90.0), ('UnitsInEnemyTerritory', 100.0, None), ('IsAlly', 100.0 + 300, None)):
             p, frame, us, them, state, calls, _ = self._pair_world('build_pair_wake')
             p.regs.update({0: us, 1: them, 2: 0, 3: self.EREASON.index(reason)})
             self.reaches(p, 0, {'end'})
             ids = p.map_ids
             self.assertAlmostEqual(p.maps[ids['pw0']][us][them], wake, msg=reason)
             self.assertEqual(p.maps[ids['pf0']].get(us, {}).get(them), funds, reason)
+            # the army wait record (read by _armies_hold) exists for UnitsInEnemyTerritory only
+            self.assertEqual(them in p.maps[ids['pa0']].get(us, {}), reason == 'UnitsInEnemyTerritory', reason)
+        p, frame, us, them, state, calls, _ = self._pair_world('build_pair_wake')  # not a war ask: the timer
+        p.regs.update({0: us, 1: them, 2: 1, 3: self.EREASON.index('UnitsInEnemyTerritory')})
+        self.reaches(p, 0, {'end'})
+        self.assertAlmostEqual(p.maps[p.map_ids['pw1']][us][them], 160.0)
+        self.assertNotIn(them, p.maps[p.map_ids['pa0']].get(us, {}))
 
     def test_pair_wake_waits_out_the_rounded_down_grace_read(self):
         # the engine reads the window rounded down (whole days from 2 days, tenths below): the wake is the read plus one
