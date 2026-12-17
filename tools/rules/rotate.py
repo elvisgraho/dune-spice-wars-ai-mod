@@ -9,8 +9,12 @@ wave hold) keeps its fight and the rotation does not touch its armies.
 
 Start: a wave army of this faction's current go (`bcdpa` >= `bcgt`, left within DR_WAVE_T s) in this fight (within FLEE_R
 of the warzone centroid), within ROT_R of the campaign base B, with life under ROT_LIFE, while our direct raze runs
-(`bcdr` within BK_DR_LIVE s), gets a Move to our nearest safe structure (strand._nearest_home: aimod_unsafe level 2 skipped,
-level 1 a detour farther; none, or already within ROT_HOME_R of it: no rotation). The rows are keyed by army: map `rotm`
+(`bcdr` within BK_DR_LIVE s), gets a Move to our nearest SAFE structure (strand._nearest_home strict: aimod_unsafe level 1 (contested) and 2 skipped;
+none, or already within ROT_HOME_R of it: no rotation). Killplan 203635: the walk went to the Arslulah sietch (contested,
+an Atreides MissileBattery and militia beside it, our own trickling armies counted in its `own`) as often as to our safe
+Fremen sietch (both ~340 away): 11 of 15 dead armies died there, held by this rotation under the gun. An army whose every
+structure is contested stays in the fight (retreat / micro logic); one already walking whose structure turns contested or
+whose way is crossed by an enemy village's guns (aimod_unsafe) is released at the next re-send (`back` why nohome). The rows are keyed by army: map `rotm`
 army -> out time, `rotp` army -> phase (0 walking out, 1 seen alive beyond ROT_SAFE_D, 2 released), `rotv` army -> life
 at exit, and `rotl` faction -> the armies it tracks (the scan walks this list: a dead army still shows up in it).
 
@@ -75,12 +79,13 @@ def _row(fb, b, cx, helpers, act, ae, hp, d, age, ph, h0, why=''):
                                         ('d', d), ('age', age), ('why', why), ('ph', ph)])
 
 
-def _home_move(fb, b, cx, helpers, a, ae, rejected):
-    """Move army `a` (register; ae = the same army as an ent.Entity) to our nearest safe structure (strand._nearest_home:
-    aimod_unsafe level 2 skipped, level 1 a detour farther, a dead heal target skipped); jump to `rejected` when we own
-    none, the army is within ROT_HOME_R of it (nothing to send), or the Move fails."""
+def _home_move(fb, b, cx, helpers, a, ae, rejected, gone=None):
+    """Move army `a` (register; ae = the same army as an ent.Entity) to our nearest SAFE structure (strand._nearest_home
+    strict: aimod_unsafe level 1 and 2 skipped, a dead heal target skipped); jump to `gone` (default `rejected`) when no
+    structure of ours is safe for it, to `rejected` when the army is within ROT_HOME_R of it (nothing to send) or the Move
+    fails."""
     near, nd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
-    _nearest_home(fb, b, cx, helpers, 1, a, ae, near, nd, rejected, _uid('rth'))
+    _nearest_home(fb, b, cx, helpers, 1, a, ae, near, nd, gone or rejected, _uid('rth'), strict=True)
     fb.op('JSLte', a=nd, b=b.const('f64', ROT_HOME_R), offset=rejected)
     _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), 1, rejected=rejected)
 
@@ -111,8 +116,8 @@ def _scan(fb, b, cx, helpers, arr, be, now, nxt):
     ph, age, life, d, q, h0 = (fb.reg(cx.t('f64')) for _ in range(6))
     wo = fb.reg(cx.t('bool'))
     mv = _global_map(fb, b, cx, ROT_LIFE0)
-    head, drop, dead, dd1, dd2, chk, rl, rc, rs, rel, trk, rs_go = (_uid(n) for n in (
-        'rsh', 'rsd', 'rsx', 'rsa', 'rsb', 'rsc', 'rsl', 'rsk', 'rss', 'rsr', 'rst', 'rsg'))
+    head, drop, dead, dd1, dd2, chk, rl, rc, rs, rel, trk, rs_go, rn = (_uid(n) for n in (
+        'rsh', 'rsd', 'rsx', 'rsa', 'rsb', 'rsc', 'rsl', 'rsk', 'rss', 'rsr', 'rst', 'rsg', 'rsn'))
     b.loop_head(head)
     fb.op('JSLte', a=k, b=zi, offset=nxt)
     fb.op('Sub', dst=k, a=k, b=one)
@@ -139,7 +144,14 @@ def _scan(fb, b, cx, helpers, arr, be, now, nxt):
     fb.label(rs_go)
     fb.op('Call1', dst=wo, fun=helpers['wormonly'], arg0=ae)  # a worm flee holds it: its Move stands, no resend
     fb.op('JTrue', cond=wo, offset=head)
-    _home_move(fb, b, cx, helpers, e, ae, head)
+    _home_move(fb, b, cx, helpers, e, ae, head, gone=rn)
+    fb.op('JAlways', offset=head)
+    fb.label(rn)  # no safe structure left (the one it walks to turned contested, or an enemy village's guns now lie on the way): released
+    fb.op('Mov', dst=ph, src=two_f)
+    b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
+    b.call('haxe.ds.ObjectMap.remove', mw, fb.dyn(e))
+    _emerg_clear(fb, b, cx, e)
+    _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'nohome')
     fb.op('JAlways', offset=head)
     fb.label(rl)
     fb.op('Mov', dst=ph, src=two_f)
