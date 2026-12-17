@@ -117,10 +117,17 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    InsufficientSupply deaths, no `trap` from `_ride_reach`; open: slot packing for many armies); the `muster n` re-send in 050843 is the first wave back from vanilla Resupply trips after backing a
    partner foothold off our land (DR_HOLD_SUP 0.15 floor there; source of the Resupply orders unproven; check
    `selfsup` / `stay` near the foothold).
-3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
+3. Strategy specs (user, `docs/STRATEGY-FEEDBACK.md`, `docs/STRATEGY-EVIDENCE.md`): 8 agents running. Feedback:
+   outcome classes + launch metadata + enabled-victory bench arm (logarchive / bench / mod.py, `tools/matchoutcome.py`);
+   `tools/strategyreview.py` race / episodes + logfeedback `strategy` section; `tools/strategypairs.py` pair
+   histories; the first experiment (vplan assault forecast vs assembly) + hegemony village value per map size
+   (victory.py). Evidence: Landsraad coalition votes (pairs.py, council.py); CHOAM lots and transaction rows
+   (choam.py); research / construction completion (research.py); assassination and counterintelligence (opsbrain/).
+   Trim each spec item once done.
+4. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
-4. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
-5. Memory growth (see "Open: commands and ownership"), then a human-vs-AI match.
+5. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
+6. Memory growth (see "Open: commands and ownership"), then a human-vs-AI match.
 
 ## Open: strategy and diplomacy (live checks)
 
