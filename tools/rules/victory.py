@@ -246,7 +246,7 @@ def build_victory_tick(cx, helpers):
     fb.op('Mul', dst=need, a=dd, b=_ratio(fb, b, VP_KEEP))
     fb.op('JAlways', offset='v_need')
     fb.label('v_nrun')
-    fb.op('Add', dst=raw, a=dd, b=b.const('f64', VP_ASM_D))  # a campaign that starts assembles first
+    fb.op('Add', dst=raw, a=dd, b=_ratio(fb, b, VP_ASM_D))  # a campaign that starts assembles first
     fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_SAFE))
     fb.op('Mov', dst=mode, src=fb.string('fresh'))
     fb.op('JSGt', a=lr, b=_ratio(fb, b, VP_DAMAGED), offset='v_need')
