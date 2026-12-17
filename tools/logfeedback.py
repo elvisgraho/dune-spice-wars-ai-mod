@@ -8,6 +8,7 @@ from collections import Counter, defaultdict, deque
 import math
 import logdata
 import scorecard
+import strategyreview
 
 LOW_DAMAGE_MIN_S = 60  # only judge completed, sustained attack windows
 LOW_DAMAGE_MAX_PP = 1  # observed base HP loss, in percentage points
@@ -290,9 +291,35 @@ def format_cost(cost, limit=14):
     return out
 
 
+def strategy_section(rows, session, source_sha256=None, cache_dir=None):
+    """The versioned `strategy` section of one session's report (tools/strategyreview.py): the short review and the
+    figures behind it; the full review (timeline, pending events, episodes) is the cache file named in `cache`. It reads
+    the session's full prepared rows, never the display filters. It is strategy, not health: nothing here is a finding
+    and `failed_validation` never looks at it. With source_sha256 the review is cached by content hash, session and
+    analyzer version; without one (a log with no archive hash) it is computed and not stored."""
+    try:
+        if source_sha256:
+            cache = cache_dir or strategyreview.CACHE_DIR
+            rev = strategyreview.cached_review(rows, source_sha256, session, cache)
+            path = str(strategyreview.cache_file(cache, source_sha256, session))
+        else:
+            rev, path = strategyreview.review(rows, session), None
+    except Exception as exc:  # an analyzer defect must not take the health report down with it
+        return {'version': strategyreview.ANALYZER_VERSION, 'available': False, 'error': f'{type(exc).__name__}: {exc}'}
+    if not rev['available']:
+        return {'version': rev['analyzer_version'], 'available': False, 'result': rev['result'], 'coverage': rev['coverage']}
+    return {'version': rev['analyzer_version'], 'available': True, 'cache': path, 'result': rev['result'],
+            'coverage': rev['coverage'], 'counts': rev['counts'], 'short': strategyreview.short(rev),
+            'factions': {f: {k: d[k] for k in ('finish', 'limit', 'plan', 'obstacle', 'next_observed', 'never_attacked', 'raids', 'cost',
+                                                'attack_orders', 'evidence_lines')} for f, d in rev['factions'].items()},
+            'turning_points': strategyreview.pick_chains(rev['chains']), 'comparison': rev['comparison'],
+            'next_experiment': rev['next_experiment'], 'sections': rev['sections']}
+
+
 def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, session=None, schema=None,
-            prepared=None):
-    """prepared: logdata.prepare(events, schema) when the caller already has it (it walks every row; pass it, don't redo)."""
+            prepared=None, source_sha256=None):
+    """prepared: logdata.prepare(events, schema) when the caller already has it (it walks every row; pass it, don't redo).
+    source_sha256: the archive's content hash; with it each session's strategy review is cached (work/reports/strategy)."""
     if prepared is None:
         prepared = logdata.prepare(events, schema)
     available = logdata.sessions(prepared)
@@ -307,6 +334,7 @@ def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, or
         report = _single_report(rows, faction, event_kinds, crumbs if all_sessions <= 1 else None,
                                 entity=entity, order=order)
         report['session'] = sid
+        report['strategy'] = strategy_section(rows, sid, source_sha256)
         reports.append(report)
     if len(reports) == 1:
         return reports[0]
@@ -554,6 +582,23 @@ def failed_validation(report):
                 or any(f['severity'] == 'error' for f in report['findings']))
 
 
+def format_strategy(section):
+    """The short strategy review as text lines. A separate block: a strategic reading is never a health finding."""
+    if not section:
+        return []
+    if not section.get('available'):
+        return ['\nStrategy (not health): ' + (section.get('error') or 'no four-player race rows in this session')]
+    s = section['short']
+    out = ['\nStrategy review (offline reading of the rows; not health, never affects --strict; el/es/elr/kd/fin/eta are forecasts):',
+           '  ' + s['result']]
+    out.extend('  ' + x for x in s['factions'])
+    out.extend(f'  Turning point {i}: {x}' for i, x in enumerate(s['turning_points'], 1))
+    out.extend('  ' + x for x in (s['windows'], s['comparison'], s['next']))
+    if section.get('cache'):
+        out.append(f'  Full review: {section["cache"]}')
+    return out
+
+
 def format_feedback(report, limit=8):
     if report.get('multiple_sessions'):
         out = ['# Multiple log sessions detected; match-local IDs are analyzed separately.']
@@ -614,6 +659,7 @@ def format_feedback(report, limit=8):
     top = sorted(report['event_bytes'].items(), key=lambda item: -item[1])[:4]
     out.append('\nLargest log contributors: ' + ', '.join(f'{kind} {size / 1e6:.2f} MB' for kind, size in top))
     out.extend(format_cost(report.get('cost')))
+    out.extend(format_strategy(report.get('strategy')))
     out.append('Inspect with --around MM:SS --event KIND, --details, --score or --raw; --json includes every finding.')
     out.append('Pattern findings are not a verdict on AI quality.')
     return '\n'.join(out)
