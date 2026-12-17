@@ -103,6 +103,11 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `march_member` ends on a dead base (`get_isActiveMainBase`). The council ignores a dead faction's votes (reserve sizing,
   Diplomatic Congresses `van` / `pl`). Live (needs the driver to run past the kill): `gone` then a new `act leader`, `cg`
   bumps on the survivors' campaigns, no row naming the dead faction as `tgt` / `to`; how the 3-player race plays out.
+  Driver (4489bbc): 211827 stalled at g2318.68 right after Atreides (an AI seat; the slot was Harkonnen) lost. Likely the
+  loser's `displayLoseOutro` `ResultScreen`, whose partial pause stops `gameTick` (REVERSING "Elimination"); the testbed
+  `ai-log` patch (`rules/elim.py`) logs `elim` / `outro` rows and skips the screen, the loss itself untouched; `match.ps1`
+  logs `ELIMINATED:` and plays on to the `win` row. Live: `elim` + `outro` rows, then `g` advancing and survivor rows; if
+  it still stalls, dump `Game.get_pauseReason` and the window class.
 - Own-base defense (user: "when my base is attacked by both factions, i kind of must at least wear them down and re
   recruit units to keep fighting"). Killplan 211827: Atreides (10-11 armies, ~595k) lost Arrakeen while its armies sat
   150-300 out: 36 of 43 main-base Defense orders were cancelled within 2 s by our `retreat-all` (two stragglers lost a local
@@ -127,9 +132,13 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `TCeaseFire`) stands the go's clocks still (`bcgdu` = the block's end; `bcsdt` / `bcsat` refreshed, `bcsbd` / `bcsgu`
   cleared: no `kspent`, `kitend` or regroup from the block) and, while the time left exceeds the stack's walk `bcget`, sends
   the member pass to the muster (staging refill, foothold capture); then the go resumes. `opsbrain/bkjam.py`: a Smugglers
-  member jams the base zone (`opcast why cfbase`). Live: `cfhold` hold then resume, no kspent / kitend in the block. Open
-  (live): P_RAZE claims at the ring vs the muster's pull-back; Patrol over a direct ArmySiege; the jam accepted on a base
-  zone.
+  member jams the base zone (`opcast why cfbase`). Pull-back (b829750): a protected marcher held P_RAZE, so the muster's
+  P_RALLY claim was refused and it would stand on enemy ground the whole block; under `cfh` the muster renews a held
+  marcher at P_RAZE (`_claim_member march=`) and walks it to staging (refill / kit / spare / stamp gates off for it),
+  membership untouched (the resume only renews it); no staging structure, no hold. The Patrol replaces a direct ArmySiege
+  (already cancelled under NoFight); raze / waves never run in the block (the muster ends the pass). Live: `cfhold` hold
+  then resume, armies leaving the base for staging, no `bcmem` loss / release / re-admit across the block, no kspent /
+  kitend; whether the stack is back in time (`bcget` is the departure walk); the jam accepted on a base zone.
   Live only: healing at home under the base's guns (every village near the ring read `heal avoid`).
 - No-drain ground (user live 1bfa15c: "fremen just gathered at neutral territory for no reason"): the engine's
   `Army.isInHostileZone` drains everywhere but own / team `alliedZones`, and a Peace partner's zone only with attr 456
