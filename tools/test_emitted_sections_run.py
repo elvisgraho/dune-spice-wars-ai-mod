@@ -154,7 +154,7 @@ class EmittedSectionsRun(unittest.TestCase):
         by_name = {n: f for f, n in self.p.names.items()}
         for attackable in (False, True):
             with self.subTest(attackable=attackable):
-                p = self.p.setup('_emit_muster', ffc=Obj(), fac=Obj(), ffub=0.0, ffs=Obj(), ffup=0.0)
+                p = self.p.setup('_emit_muster', ffc=Obj(), fac=Obj(), ffub=0.0, ffs=Obj(), ffup=0.0, zero=0.0)
                 p.handlers[by_name['ent.Entity.canBeAttacked']] = lambda e, f, a=attackable: a
                 p.handlers[by_name['ent.Object.get_traits']] = lambda o: None  # no trait application: a block of unknown end, not waited for
                 stop = p.run('ffl_nb', {'ffl', 'ffl_ba'})
