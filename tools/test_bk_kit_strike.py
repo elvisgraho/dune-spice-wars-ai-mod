@@ -18,7 +18,7 @@ class KitStrike(unittest.TestCase):
         ld['structures'] = type('Arr', (list,), {'get': lambda self, k: self if k == 'array' else None})([village])
         p.setup('_emit_go', fac=Obj(kind='Fremen'), be=base, ld=ld, stg=stg, gt=100.0, t=200.0, apx=0.0, apy=0.0,
                 apok=False, zero=0.0, st=Obj(factions=Obj(array=[])))
-        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0), world=None))  # no world: no terrain term
         p.handlers[p.frame['helpers']['cover1']] = lambda se, sst, na: 1.0  # the village has turret cover
         self.reaches(p, 'ks_ring', {'ks_rd'})
 

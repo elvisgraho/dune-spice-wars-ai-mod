@@ -8,6 +8,7 @@ from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.member import BC_GUN_R
 from rules.bkcamp.numbers import BC_D_FRESH
+from rules.worm import _no_worm_zone
 
 BC_AP_STEP = 25      # strike point: the staging -> base line sampled this often (our land's edge, deep desert)
 BC_APPROACH = 250    # go: the strike point this far from the base (outside its guns, range 80), on our staging side;
@@ -49,6 +50,9 @@ BC_KS_TO_K = 0.5     # ... the ring commits at the timeout, the plateau and the 
 BC_KS_MELT = 0.1     # ... a ring below this share under its peak this go, holding the Da bar, strikes now (`kstrike why melt`): waiting on the
                      # mass or the arrivals it is fought where it stands. A guess (killplan 165117: 872k -> 757k -> 630k -> 467k -> 356k in 75 s)
 BC_KS_DECIDE_T = 150  # ... from this many s into the go, ring + arriving power under that floor ends the go at once (`kabort`)
+BC_KS_SAND = 0.5     # ... a safe bearing whose ring point is open to worms (sand in a zone with worm activity) loses this much key (the key of a safe
+                     # bearing is the dot product with the away direction + 2: 22 degrees off costs 0.08, 60 degrees 0.5): killplan 190306: 116 of the
+                     # game's 274 `wflee` rows and 3 of its 8 `weaten` stood within 70 of the ring point (590, 816), worms 0-8 from armies on it
 KS_BEARINGS = 16
 KS_COS, KS_SIN = math.cos(2 * math.pi / KS_BEARINGS), math.sin(2 * math.pi / KS_BEARINGS)
 KS_SCALE = 1000000  # the bearing step's cos / sin enter as int / KS_SCALE (constants are i32)
@@ -92,6 +96,9 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st):
     fb.op('JAlways', offset='ks_rd')
     fb.label('ks_pick')
     fb.op('JNull', reg=stg, offset='ks_rd')
+    rgs = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=rgs, **{'global': cx.global_of('$Game')})
+    rwd = b.field(b.field(rgs, 'inst'), 'world')  # the ring point's terrain (null: no terrain term)
     bx, by = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bx, src=b.field(be, 'posx'))
     fb.op('Mov', dst=by, src=b.field(be, 'posy'))
@@ -184,6 +191,11 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st):
     fb.op('Mul', dst=q, a=uy, b=ay)
     fb.op('Add', dst=key, a=key, b=q)
     fb.op('Add', dst=key, a=key, b=b.const('f64', 2))
+    # worms: a ring point on rock, or on sand where no worm can strike (_no_worm_zone), keeps its key; open sand loses BC_KS_SAND
+    fb.op('JNull', reg=rwd, offset='ks_ck')
+    fb.op('JFalse', cond=b.call('world.WorldBase.isSandAt', rwd, px, py), offset='ks_ck')
+    _no_worm_zone(fb, b, cx, b.call('world.World.getZoneAt', rwd, px, py), 'ks_ck')
+    fb.op('Sub', dst=key, a=key, b=_ratio(fb, b, BC_KS_SAND))
     fb.op('JAlways', offset='ks_ck')
     fb.label('ks_us')
     fb.op('Mov', dst=key, src=b.call('hxd.$Math.sqrt', m2))
@@ -249,8 +261,15 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st):
     b.call('haxe.ds.ObjectMap.set', rx, fb.dyn(be), fb.dyn(kx))
     b.call('haxe.ds.ObjectMap.set', ry, fb.dyn(be), fb.dyn(ky))
     b.call('haxe.ds.ObjectMap.set', rt, fb.dyn(be), fb.dyn(gt))
+    rsd = fb.reg(cx.t('bool'))  # `sand`: the picked point is open to worms (1) or rock / protected (0)
+    fb.op('Bool', dst=rsd, value=False)
+    fb.op('JNull', reg=rwd, offset='ks_lg')
+    fb.op('JFalse', cond=b.call('world.WorldBase.isSandAt', rwd, kx, ky), offset='ks_lg')
+    _no_worm_zone(fb, b, cx, b.call('world.World.getZoneAt', rwd, kx, ky), 'ks_lg')
+    fb.op('Bool', dst=rsd, value=True)
+    fb.label('ks_lg')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kring'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('x', kx), ('y', ky), ('tv', b.field(tva, 'length')),
-                                          ('key%', best), ('pen', bpen)])
+                                          ('key%', best), ('pen', bpen), ('sand', rsd)])
     fb.label('ks_rd')
 
 
@@ -744,7 +763,8 @@ def _emit_go(c):
     ksring, ksnm, rsarr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ksnm, src=zero)
     fb.op('Mov', dst=rsarr, src=zero)
-    # `Ms` (logged, never a bar): the members' fresh posted M summed (maps `bcmm` / `bcmmt`), each already arrival-tested at its own
+    # `Msum` (logged, never a bar; was `Ms`): the members' fresh posted M summed. NOT a coalition total: every posted M already counts the partners'
+    # armies by position, so a three-member go counts them up to three times (killplan 190306: Msum 2.8M vs M 0.97M); the coalition's M is `M`. Maps `bcmm` / `bcmmt`), each already arrival-tested at its own
     # post (numbers.py: the refill / arrival gate). The commit bar stays the STRONGEST M (`gm`): see docs/AI-POLICY.md "Base-kill
     # campaign" (commit bar). This sum lets a killplan read what a sum bar would have asked of the same pass.
     rms = fb.reg(cx.t('f64'))
@@ -906,7 +926,7 @@ def _emit_go(c):
     _throttle(fb, b, cx, 'bcgat', fac, 30, 'gap')
     # what the bar needs judged: Da / Dg, M / Mn, this member's armies on the ring and inside 80
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'gather'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('ring', rsum), ('D', dd),
-                                          ('Da', kda), ('Dg', dg), ('M', gm), ('Ms', rms), ('Mn', mn), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80)),
+                                          ('Da', kda), ('Dg', dg), ('M', gm), ('Msum', rms), ('Mn', mn), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80)),
                                           ('arr', rsarr), ('sup', gsup), ('hold', ghold), ('need', kneed), ('rdv', rdl)])
     fb.op('JAlways', offset='gap')
     fb.label('go_nr')
@@ -927,7 +947,7 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be), fb.dyn(t))
     _throttle(fb, b, cx, 'bcgu', fac, 30, 'gap')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kabort'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('s', q), ('ring', rsum),
-                                          ('arr', rsarr), ('need', kneed), ('D', dd), ('Da', kda), ('M', gm), ('Ms', rms), ('nm', ksnm), ('sup', gsup),
+                                          ('arr', rsarr), ('need', kneed), ('D', dd), ('Da', kda), ('M', gm), ('Msum', rms), ('nm', ksnm), ('sup', gsup),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='gap')
     # arrival sync: the ring holds the bar, but a member's armies are still on their way in (within BC_KS_ARR_R of the ring point,
@@ -959,13 +979,13 @@ def _emit_go(c):
     for n_ in (bks.KS_RING_PK, bks.KS_ARR_PK, bks.KS_ARR_T):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'krdv'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', ksw),
-                                          ('s', q), ('D', dd), ('M', gm), ('Ms', rms), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),
+                                          ('s', q), ('D', dd), ('M', gm), ('Msum', rms), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),
                                           ('sup', gsup), ('hold', ghold), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='gap')
     fb.label('ks_rl')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_HP0), fb.dyn(be), fb.dyn(b.call('ent.Entity.get_lifeRatio', be)))
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kstrike'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', ksw),
-                                          ('s', q), ('D', dd), ('M', gm), ('Ms', rms), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),
+                                          ('s', q), ('D', dd), ('M', gm), ('Msum', rms), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),
                                           ('sup', gsup), ('hold', ghold), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be))
     fb.label('go_r')
