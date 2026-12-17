@@ -664,6 +664,12 @@ BK_ATT_PRESS_R = 4 * PRESS_R
 JOINT_W = 0.5
 JOINT_PREF = 0.5
 JOINT_TTL = 3 * START
+# joint press, arrival (rules/joint.py `aimod_jsync`): a member whose press on a leader village is due there earlier than
+# a partner's launched press waits, so the members meet at the village instead of arriving one by one against the
+# leader's stack (killplan 120610: Birnin was launched solo by Fremen g1220 / g2020, Harkonnen g3320, Smugglers g3590, each
+# dropped or aborted `weak` when the stack came). Due times differ by at most this before it launches: the launch pass
+# period, the finest a launch can be timed.
+JOINT_SLACK = START
 PRESS_MAX = 240    # s: a press that never became an order by then is dropped (`slow`; a live order is exempt); enemy Annex ~ walk + militia + 6 days
 PRESS_RETRY = 120  # s: a dropped press target isn't pressed again this soon
 ANNEX_SPECIAL = 30  # Annex score + this for a village in a special region (region aiWeight >= 20, vanilla adds that

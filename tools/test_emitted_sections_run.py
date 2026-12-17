@@ -253,6 +253,31 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertGreaterEqual(count, 0.0, args)
         self.assertGreaterEqual(credit(False)[0], credit(False, age=50.0)[0])  # a stale post never adds
 
+    def test_joint_sync_runs_and_never_waits_without_a_launched_partner(self):
+        us, ally, lead, ve = Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(kind='Atreides'), Obj(posx=0, posy=0)
+        m = lambda n: self.p.maps[self.p.map_ids[n]]
+
+        def hold(due=None, village=ve, plan=lead):
+            self.p.maps = {i: {} for i in self.p.map_ids.values()}
+            self.p.wars = {frozenset({us, lead}), frozenset({ally, lead})}
+            m('bkv').update({us: 1, ally: 1})
+            m(V_TGT).update({us: lead, ally: plan})
+            if due is not None:
+                m('jlv')[ally] = village
+                m('jla')[ally] = due
+            p = self.p.setup('build_jsync', t=100.0)
+            p.regs.update({0: us, 1: ve, 2: Arr([Obj(posx=60, posy=0, isMilitia=False)])})  # ours: due at 100 + 60 / CONTEST_SPD
+            p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, factions=Arr([us, ally, lead]))))
+            self.assertEqual(p.run(0, {'ret'}), 'ret')
+            return p.regs[p.frame['res']]
+
+        self.assertEqual(hold(), 0.0)  # no partner press launched
+        self.assertEqual(hold(due=90.0), 0.0)  # its armies are already there
+        self.assertEqual(hold(due=300.0, village=Obj()), 0.0)  # another village
+        self.assertEqual(hold(due=300.0, plan=ally), 0.0)  # another plan
+        self.assertGreaterEqual(hold(due=300.0), 0.0)  # a wait is never negative
+        self.assertGreaterEqual(hold(due=300.0), hold(due=200.0))  # the later its due, the longer the wait
+
     def test_forecast_runs(self):
         fac, place = Obj(), Obj(zone=None)
         p = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=600000,

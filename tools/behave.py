@@ -78,7 +78,7 @@ from rules.leash import build_leash
 from rules.opzone import build_opzone
 from rules.travel import build_eta, build_trip, build_route, build_ddline
 from rules.forecast import build_forecast
-from rules.joint import build_joint
+from rules.joint import build_joint, build_jsync
 from rules.value import build_sval, build_aval
 from rules.board import build_board
 from rules.tasks import build_claim, build_held, build_tasks_tick
@@ -176,6 +176,8 @@ def _install(cx, helpers, new_ids):
     new_ids.add(helpers['forecast_c'])
     helpers['joint'] = build_joint(cx)  # rules/joint.py: the other plan members' power at a leader village (joint press)
     new_ids.add(helpers['joint'])
+    helpers['jsync'] = build_jsync(cx)  # rules/joint.py: the wait that makes the plan members arrive together
+    new_ids.add(helpers['jsync'])
     silence = build_silence(cx)
     defend = build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain)
     new_ids.update({pw, threat, hsafe, neutral, own, free, unsafe, land, terrain, threat_now, supok, short, sieged, cover, silence,

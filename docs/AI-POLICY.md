@@ -307,6 +307,18 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    keep, raid's launch and the siege gate (`sfc`) add `JOINT_W` x the fresh posts of the others (in the pick those pressing
    nothing or this village, later only those pressing it); a village an ally presses ranks `JOINT_PREF` x nearer. Each member
    still sends only its own armies; `strat` / `bkpress` `jp` log the credit.
+   Arrival (killplan 120610, `tools/leaderpress.py <log>`): the coalition's own powers summed 1.4-2.1M against the leader's
+   0.64-1.05M (each member 0.3-0.8M, so each alone refuses `weak`: ready power 0.26 of the bar at the median), yet nothing
+   met at one village: Harkonnen / Smugglers have no ready army for most leader villages (vanilla's siege check admits a
+   village at most `SD_VAN_K` / (`SUP_U` x `VSUP_PATH`) = 1.54 x army supply from our land, supply 130-260, villages 314-506
+   out: `bkpress` reach 6.5 / 6.1 of 9 villages), the stack (`Patrol` at Ulval, 3636 army-g) answers a village within ~65 s,
+   and Birnin was launched solo by four members at four times (g1220, g2020, g3320, g3590), every one dropped or aborted
+   `weak`. So a press launched on the partners' posts is judged on the same posts (`aimod_joint` pressing in the abort pass,
+   as in the launch's final gate), and the members' arrivals are timed: a press records the village and the time its armies are
+   due (`jlv` / `jla`, `joint_launch` after the order is made); a partner whose own armies would be due earlier than
+   a launched partner's minus `JOINT_SLACK` waits (`aimod_jsync`, raid `refuse` why `sync`, `dly` s) and leaves when its
+   arrival matches, so the farthest member leaves first. The wait ends at the partner's due time (no cap); an abort of the
+   partner's press clears the record. Supply stays the other bound (Supply Drop, rides: sdrop.py / ride.py).
 2. **Launch.** Annex and raid use different paths. The director's pillage mode can produce a
    Liberate. Inspect the actual action. Vanilla's enemy-village gate in `siege.py` uses an
    ETA-based forecast over walk and siege before final selection. The `sfc` log is throttled.

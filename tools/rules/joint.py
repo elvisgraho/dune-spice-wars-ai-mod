@@ -14,6 +14,32 @@ plan. Each member still sends only its own armies; the credit only lifts the sof
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
 JPV, JPT, JCN, SPV = 'jpv', 'jpt', 'jcn', 'spv'
+JLV, JLA = 'jlv', 'jla'  # faction -> the leader village its press launched on / the game time its armies are due there
+
+
+def _due(fb, b, cx, ve, arr, dst):
+    """dst (f64) = the game time the armies of arr (ArrayObj) are due at entity ve: now + the farthest one's distance /
+    CONTEST_SPD (the walk speed every arrival time of the mod reads)."""
+    u = _uid('jdu')
+    far, d, i = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=far, src=b.const('f64', 0))
+    a = _army_loop(fb, b, arr, b.field(arr, 'length'), i, u + 'l', u + 'd')
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, ve))
+    fb.op('JSLte', a=d, b=far, offset=u + 'l')
+    fb.op('Mov', dst=far, src=d)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
+    fb.op('SDiv', dst=far, a=far, b=b.const('f64', CONTEST_SPD))
+    fb.op('Add', dst=dst, a=far, b=b.field(_state(fb, b, cx), 'time'))
+
+
+def joint_launch(fb, b, cx, fac, ve, arr):
+    """Faction fac's press launched on leader village ve with the armies of arr: record where and when they are due
+    (read by aimod_jsync of the partners)."""
+    due = fb.reg(cx.t('f64'))
+    _due(fb, b, cx, ve, arr, due)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, JLV), fb.dyn(fac), fb.dyn(ve))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, JLA), fb.dyn(fac), fb.dyn(due))
 
 
 def joint_post(fb, b, cx, fac, ve, val, t):
@@ -78,6 +104,58 @@ def build_joint(cx):
     fb.label('end')
     fb.end_try(guard)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, JCN), fb.dyn(0), fb.dyn(cnt))
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def build_jsync(cx):
+    """aimod_jsync(fac, ve, arr) -> f64 seconds: how much later than now fac's press force `arr` should leave for leader
+    village ve so that it arrives with the partners already on their way there (0: go now). A partner = another member of
+    fac's plan (same target, not at war with fac) whose press launched on ve (map `jlv`) and whose armies are still due
+    there later than now (map `jla`, written by joint_launch): the wait is its due time - JOINT_SLACK - ours. It ends by
+    itself when that time passes, so the farthest member leaves first and the nearer ones follow, instead of each arriving
+    alone against the leader's stack. 0 for a faction with no plan."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('hl.types.ArrayObj')], cx.t('f64'))
+    b = B(fb)
+    res, due, need, w, t = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=res, src=b.const('f64', 0))
+    fb.op('JNull', reg=0, offset='ret')
+    fb.op('JNull', reg=1, offset='ret')
+    fb.op('JNull', reg=2, offset='ret')
+    guard = fb.try_()
+    bkt = _bk_target(fb, b, cx, 0, 'end')  # no plan: nothing to wait for
+    st = _state(fb, b, cx)
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    _due(fb, b, cx, 1, 2, due)
+    fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=fs, offset='end')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head('lp')
+    fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset='end')
+    g = b.cast(b.call('hl.types.ArrayObj.getDyn', fs, k), 'ent.Faction')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=g, offset='lp')
+    fb.op('JEq', a=g, b=0, offset='lp')
+    fb.op('JEq', a=g, b=bkt, offset='lp')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, 0, g), offset='lp')  # a partner, not a rival
+    gt = _bk_target(fb, b, cx, g, 'lp')
+    fb.op('JNotEq', a=gt, b=bkt, offset='lp')  # the same plan
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, JLV), fb.dyn(g))
+    fb.op('JNull', reg=lv, offset='lp')
+    fb.op('JNotEq', a=lv, b=fb.dyn(1), offset='lp')  # its press is on this village
+    la = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, JLA), fb.dyn(g))
+    fb.op('JNull', reg=la, offset='lp')
+    fb.op('SafeCast', dst=w, src=la)
+    fb.op('JSLte', a=w, b=t, offset='lp')  # already there (or gone): nothing to wait for
+    fb.op('Sub', dst=need, a=w, b=b.const('f64', JOINT_SLACK))
+    fb.op('Sub', dst=need, a=need, b=due)
+    fb.op('JSLte', a=need, b=res, offset='lp')
+    fb.op('Mov', dst=res, src=need)
+    fb.op('JAlways', offset='lp')
+    fb.label('end')
+    fb.end_try(guard)
     fb.label('ret')
     fb.op('Ret', ret=res)
     return fb.build()
