@@ -620,11 +620,13 @@ VH_STAT = ('vhs1', 'vhs2', 'vhs3')   # faction -> the k-th capture's verdict (ab
 VH_VALS = ('vhw1', 'vhw2', 'vhw3')   # faction -> hegemony the k-th capture adds (village, + VH_SPECIAL in a special region)
 VH_LIVE = ('vhl1', 'vhl2', 'vhl3')   # faction -> 1 when the k-th capture has a live Annex behind it (an order of the faction in
 #                                      Preparation..Action on that village, or its own Annex occupation running there); absent: a guess
-VH_GUESS_LAG = 6   # days a capture nobody is executing lands later in the PUBLISHED finish (`fin`; the slot's landing / verdict that
+VH_GUESS_LAG = 6   # days (a capture that does not close the gap; VH_GUESS_LAG_WIN below when it does) a capture nobody is executing lands later in the PUBLISHED finish (`fin`; the slot's landing / verdict that
 #                    annex/focus.py reads stay the unlagged model). It is not near: the faction must still pick it, gather and walk.
 #                    Measured on killplan 20261217-223720 (choamcouncil): 8 Annex orders from g811 to g1452 over 4 factions = one per
 #                    faction per ~320 s (10.7 days); Atreides had no Annex order for 190 s of a "5 days" capture (c2 5 -> 3, `pick`
 #                    cand 0). Half that gap, the expected wait for an order that is coming; an order's own walk and siege are in the model
+VH_GUESS_LAG_WIN = 3  # ... when that capture alone closes the gap to the win: the faction is pushing it. Same match: Fremen, 1158 short with
+#                       Authority 173 over the ~150 cost, ordered Rab-mur 73 s = 2.4 days after the +19000 grant (g1378 -> g1451); 3 days
 VH_DUE = 'vhdue'   # faction -> ObjectMap village -> earliest game time its capture was forecast to land (the overdue clock)
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
 
@@ -776,7 +778,7 @@ def _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, orders=True):
 
 
 def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
-    """The nearest VH_N neutral or enemy villages (not ours) to x's main base: for each the days until it is ours = max(the nearest army's
+    """The VH_N neutral or enemy villages (not ours) that land soonest for x (each pick the soonest of the rest; was: nearest to the main base): for each the days until it is ours = max(the nearest army's
     arrival (aimod_eta, walking or by airfield), the Authority wait for the cumulative Annex cost of it and the ones
     before it) + the siege (ANNEX_DAYS neutral, OCCUPY_DAYS enemy). Writes the landing game time into map VH_CAPS[k], its hegemony into VH_VALS[k] (removed when there is no such village).
     The chosen force is checked here, not through the army-array forecast (which counts every supplied unit)."""
@@ -816,7 +818,38 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', w), offset=lp)
         for ex in picked:
             fb.op('JEq', a=w, b=ex, offset=lp)
-        fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', me, we))
+        # the candidate with the soonest landing, not the nearest to the main base (that missed Rab-mur: a cheap neutral village 384
+        # from the army that Fremen took in 3.8 days while the three nearest were costly enemy villages, c 38 / 19 / 37): days =
+        # max(the nearest army's straight walk, the Authority wait for its own cost on top of the picks before it) + the siege.
+        # The public picture has no Authority term: a rival's stock is shown only with intel (information AuthorityStock), so the
+        # guess assumes it is not binding and the lag below carries the decision time
+        vnoa, vh2, nm_, ok2, occ2 = (_uid(p_) for p_ in ('vhna', 'vhn2', 'vhnm', 'vhok', 'vhoc'))
+        fb.op('Mov', dst=d, src=b.const('f64', 10 ** 9))
+        arr_, alen_ = _my_armies(fb, b, x, vnoa)
+        ap_ = _army_loop(fb, b, arr_, alen_, i2, nm_, vnoa)
+        fb.op('Mov', dst=ae, src=ap_)
+        fb.op('Mov', dst=days, src=b.call('ent.Entity.getDistTo', ae, we))
+        fb.op('JSGte', a=days, b=d, offset=nm_)
+        fb.op('Mov', dst=d, src=days)
+        fb.op('JAlways', offset=nm_)
+        fb.label(vnoa)
+        fb.op('JSLt', a=d, b=b.const('f64', 10 ** 8), offset=vh2)
+        fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', me, we))  # no army: from the main base
+        fb.label(vh2)
+        fb.op('SDiv', dst=d, a=d, b=b.const('f64', CONTEST_SPD * DAY))
+        if not pub:
+            fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, w, x))
+            fb.op('Add', dst=cost, a=cost, b=cum)
+            fb.op('Sub', dst=cost, a=cost, b=stock)
+            fb.op('SDiv', dst=cost, a=cost, b=aprod)
+            fb.op('JSGte', a=d, b=cost, offset=ok2)
+            fb.op('Mov', dst=d, src=cost)
+            fb.label(ok2)
+        fb.op('Mov', dst=days, src=_ratio(fb, b, ANNEX_DAYS))
+        fb.op('JNull', reg=b.call('ent.Entity.get_owner', we), offset=occ2)
+        fb.op('Mov', dst=days, src=_ratio(fb, b, OCCUPY_DAYS))
+        fb.label(occ2)
+        fb.op('Add', dst=d, a=d, b=days)
         fb.op('JSGte', a=d, b=bd, offset=lp)
         fb.op('Mov', dst=bd, src=d)
         fb.op('Mov', dst=best, src=w)
@@ -858,6 +891,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Add', dst=cum, a=cum, b=cost)
         fb.op('Sub', dst=days, a=cum, b=stock)
         fb.op('SDiv', dst=days, a=days, b=aprod)
+        if pub:
+            fb.op('Mov', dst=days, src=b.const('f64', 0))  # no Authority term in the public picture (see the candidate choice)
         fb.op('Mov', dst=ve, src=best)
         fb.op('Mov', dst=tmin, src=b.const('f64', 10 ** 9))
         arr, alen = _my_armies(fb, b, x, adone)
@@ -1051,6 +1086,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     # occupation is running on the village (maps `vhc1p`..: no order of any faction is read). A capture nobody occupies lands
     # VH_GUESS_LAG days later. f1 above is x's OWN picture (its orders count): the slot verdicts, annex/focus.py and `fr`.
     cl = [fb.reg(cx.t('f64')) for _ in cp]
+    ph_ = fb.reg(cx.t('f64'))
     lvm, lpm = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=lvm, src=b.const('i32', 0))
     fb.op('Mov', dst=lpm, src=b.const('i32', 0))
@@ -1058,7 +1094,13 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         lvk_, lsk_, ons_ = _uid('vhk'), _uid('vhk'), _uid('vhk')
         fb.op('Mov', dst=l_, src=r_)
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_LIVE[k] + 'p'), fb.dyn(x)), offset=lvk_)
-        fb.op('Add', dst=l_, a=l_, b=b.const('f64', VH_GUESS_LAG))
+        lagr, lgd = fb.reg(cx.t('f64')), _uid('vhkg')
+        fb.op('Mov', dst=lagr, src=b.const('f64', VH_GUESS_LAG))
+        fb.op('Add', dst=ph_, a=h, b=ap[k])  # the Hegemony after it: a capture that closes the gap to the win is pushed
+        fb.op('JSLt', a=ph_, b=b.const('f64', win), offset=lgd)
+        fb.op('Mov', dst=lagr, src=b.const('f64', VH_GUESS_LAG_WIN))
+        fb.label(lgd)
+        fb.op('Add', dst=l_, a=l_, b=lagr)
         fb.op('JAlways', offset=lsk_)
         fb.label(lvk_)
         fb.op('Add', dst=lpm, a=lpm, b=b.const('i32', 1 << k))

@@ -629,8 +629,14 @@ wrong because the capture slots were filled from the 3 villages nearest the main
 Two pictures per faction, scanned together every `VH_T` s:
 - PUBLIC (maps `vhc1p`.., `vhw1p`.., `vhl1p`..; the only one the published finish `fin` reads, hence `bkdh` / `bkd`, the leader, coalition, vplan, raids): a
   capture slot is a village whose `SiegeComponent.getOccupierFaction` is the faction with `getOccupationActionKind` "Annex" running (a human's too), days = (1 -
-  `getOccupationActionProgress`) x the siege days (1.5 neutral / 6 owned). Taxes and Hegemony are public as before. Every other slot is the nearest-village guess
-  (Authority-wait model) and lands `VH_GUESS_LAG` = 6 days later (half the measured 10.7-day gap between one faction's Annex orders late in the match). No order of
+  `getOccupationActionProgress`) x the siege days (1.5 neutral / 6 owned). Taxes and Hegemony are public as before. Every other slot is a guess: the villages that land soonest (not the three nearest the main base: killplan 20261217-223720, Fremen's
+  slots read 40 / 19 / 38 days at g1540 because the three nearest were costly enemy villages, 160-233 Authority and a 6-day Occupy each, charged cumulatively against a stock of
+  173 at +7 / day, `(cum - stock) / aprod` = 18-38 days, while the village it really took, the neutral Rab-mur 384 from its army, cost ~150, was affordable at once and landed 3.8 days
+  after its order; the straight walk 384 / `CONTEST_SPD` 6 + the 1.5-day Annex = 3.6 days). The public guess = the nearest army's straight walk + the siege, with NO Authority term (a
+  rival's Authority stock / flow, army power and village count are shown only with intel: `Data.information` AuthorityStock, CumulatedUnitsPower, NbVillages through
+  `SpyManager.canSeeInformation`), plus a lag for the decision: `VH_GUESS_LAG_WIN` = 3 days when that capture alone closes the gap to 30k (Fremen ordered 73 s = 2.4 days after
+  the grant), `VH_GUESS_LAG` = 6 days otherwise (half the measured 10.7-day gap between one faction's Annex orders late in the match; re-tuned from the flat 6 of b303022 with the
+  Fremen evidence). The own picture keeps the Authority term from the faction's own stock. No order of
   any faction is read: a rival's `aiOrders` is its private plan.
 - OWN (maps `vhc1`..; read only by the faction about itself: its row fields `fr` / `lv`, the slot verdicts `vhs`, `annex/focus.py`, annex scoring): the same plus the
   faction's OWN Military orders with `siegeAction` "Annex" in phases 2-5 (Preparation..Action) on a village not its own, days = the slowest order unit's `aimod_eta`
