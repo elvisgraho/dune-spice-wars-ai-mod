@@ -14,6 +14,43 @@ from rules.opsbrain.slots import _assassination
 OPB_LOG = 120  # s: `opbuy` (buy candidates after the loadout filter) log period per faction
 
 
+# Cease Fire's Intel price (data `mission` MCeaseFire cost; the engine quote carries modifiers, this is the data base): the
+# reserve Atreides keeps for it. Killplan 20261217-221611: Landsraad 2 opened Cease Fire at 42 Intel, 100-Intel ops had
+# eaten the start 1000, it was bought 260 s later (g3600) and the base fell with nothing held.
+CF_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MCeaseFire' for q in r['cost']
+                if q['res'] == 'Intel')
+
+
+def _cf_present(fb, b, cx, mm, yes):
+    """Jump to `yes` when a Cease Fire is started or held (complete, unused) in mission manager `mm`; else fall through."""
+    u = _uid('cfp')
+    gsm = cx.fn('logic.faction.MissionManager.getStartedMissions')
+    snull = fb.reg(cx.code.types[gsm.type.value].definition.args[1].value)
+    fb.op('Null', dst=snull)
+    gcm = cx.fn('logic.faction.MissionManager.getCompleteMissions')
+    fnull = fb.reg(cx.code.types[gcm.type.value].definition.args[1].value)
+    fb.op('Null', dst=fnull)
+    for k_, raw in enumerate((b.call('logic.faction.MissionManager.getStartedMissions', mm, snull),
+                              b.call('logic.faction.MissionManager.getCompleteMissions', mm, fnull))):
+        w = f'{u}{k_}'
+        fb.op('JNull', reg=raw, offset=w + 'd')
+        arr = b.call('hl.types.ArrayObj.copy', raw)  # the engine's mission arrays are shared statics
+        i = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=i, src=b.const('i32', 0))
+        b.loop_head(w)
+        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=w + 'd')
+        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
+        fb.op('Incr', dst=i)
+        fb.op('JNull', reg=m, offset=w)
+        if k_:
+            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=w)
+        mi = b.field(m, 'id')
+        fb.op('JNull', reg=mi, offset=w)
+        fb.op('JEq', a=b.call('String.__compare', mi, fb.dyn(fb.string('MCeaseFire'))), b=b.const('i32', 0), offset=yes)
+        fb.op('JAlways', offset=w)
+        fb.label(w + 'd')
+
+
 OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage')  # wanted ops vanilla's candidate filter drops wrongly: added back
 
 
@@ -212,6 +249,44 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idd))
     fb.op('JAlways', offset='kr_d')
     fb.label('kr_end')
+    # Cease Fire reserve (Atreides, no Cease Fire started or held): no other Intel operation is offered that leaves the
+    # Intel under Cease Fire's price (CF_INTEL; 500 Intel + 500 Solari, income ~0.1 / s: it was never saved for). Kept: Cease
+    # Fire itself, the assassination answer, the base-kill kit and a plan member's Supply Drop (as the kit reserve above)
+    cfk = b.cast(fb.get(fac, 'kind'), 'String')
+    fb.op('JNull', reg=cfk, offset='cr_end')
+    fb.op('JNotEq', a=b.call('String.__compare', cfk, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0),
+          offset='cr_end')
+    cmm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=cmm, offset='cr_end')
+    _cf_present(fb, b, cx, cmm, 'cr_end')
+    cn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cn, src=b.field(res, 'length'))
+    b.loop_head('cr_d')  # backwards: removal shifts the tail
+    fb.op('JSLte', a=cn, b=b.const('i32', 0), offset='cr_end')
+    fb.op('Sub', dst=cn, a=cn, b=b.const('i32', 1))
+    ecd = b.call('hl.types.ArrayObj.getDyn', res, cn)
+    fb.op('JNull', reg=ecd, offset='cr_d')
+    idc = b.cast(fb.get(ecd, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=idc, offset='cr_d')
+    for keepid in ('MCeaseFire', 'Assassination', 'CellSearch') + BK_OPS:
+        fb.op('JEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='cr_d')
+    fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0),
+          offset='cr_x')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'cr_x')  # a plan member keeps its Supply Drop (the campaign's)
+    fb.op('JAlways', offset='cr_d')
+    fb.label('cr_x')
+    ckc = b.call('logic.faction.MissionManager.getMissionCost', cmm, fb.get(ecd, 'inf'),
+                 b.cast(fb.get(ecd, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=ckc, offset='cr_d')
+    kcc = b.call('$HTools.getResAmount', fb.string('Intel'), ckc)
+    fb.op('JSLte', a=kcc, b=b.const('f64', 0), offset='cr_d')  # costs no Intel
+    kl2 = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=kl2, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)), b=kcc)
+    fb.op('JSGte', a=kl2, b=b.const('f64', CF_INTEL), offset='cr_d')  # still leaves Cease Fire's Intel
+    b.call('hl.types.ArrayObj.splice', res, cn, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(idc))
+    fb.op('JAlways', offset='cr_d')
+    fb.label('cr_end')
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
     _throttle(fb, b, cx, 'opbuy', fac, OPB_LOG, 'end')
     ids = _new_array(fb, b, cx)

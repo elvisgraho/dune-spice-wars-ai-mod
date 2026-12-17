@@ -2225,13 +2225,18 @@ class EmittedSectionsRun(unittest.TestCase):
         fac = Obj(kind='Atreides')
         base = Obj(posx=0, posy=0, mainBase=True, life=1.0)
         fac['base'] = base
-        p.setup('build_ops', lst=[Obj(id='MCeaseFire', hasBeenUsed=False)], t=400.0, fac=fac, state=Obj(time=400.0), casted=False, kind='Atreides', unk=False)
+        state = Obj(time=400.0)
+        p.setup('build_ops', lst=[Obj(id='MCeaseFire', hasBeenUsed=False)], t=400.0, fac=fac, state=state, casted=False, kind='Atreides', unk=False)
         cx = p.frame['cx']
         p.handlers[cx.fn('ent.Faction.get_mainBase').findex.value] = lambda f: f.get('base')
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
         p.logs = []
         self.reaches(p, 'c_end', {'cb_end', 'end'})
         self.assertEqual([r for r in p.logs if r.get('e') == 'opcast'], [])
+        # a later tick with the base hurt: the life loss rate is sampled (map cfbr) and the section still reaches its end
+        state['time'] = 420.0
+        base['life'] = 0.9
+        self.reaches(p, 'c_end', {'cb_end', 'end'})
 
     def test_ops_block_roleplay_veto_runs(self):
         """rules/ops.py launch wrapper: Marauders Raid of an actor holding a roleplay ban is refused (row `rpblk` src op);

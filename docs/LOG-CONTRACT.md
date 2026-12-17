@@ -170,6 +170,12 @@ villages of `n`). Joins: a detection episode = `opsurv` rows of one f between m 
 arrival (read the order rows), the per-agent assignment (`opag` is the offered top, the pick is vanilla's random), a Guarantee of Safety cancel
 apart from `opatk` cancel with ic > 0.
 
+`opcfb` (casting 2b, Atreides main base under `OPS_CFB_LIFE` with a Cease Fire held, 20 s per faction): f, `l` life x100, `H` enemy power near,
+`fc` battle forecast x100, `lpm` life points lost per minute over the last `OPS_CFB_WIN` window, `ttf` seconds until empty at that rate
+(99999: not losing). Cast when H >= `RALLY_MIN_H` and (ttf <= `OPS_CFB_FALL` or fc < `OPS_CF_HOPE`): a row without a following `opcast` names the
+refusing test (H low, or ttf above and fc at / over the bar). No row while life >= the bar, the zone is blocked or no Cease Fire is held
+(read `ophold`). `opcast` MCeaseFire why `base` gains `ttf`.
+
 
 
 ## Trade rows (rules/trade.py, rules/tradegoods.py; the Spice shortfall and the goods pass, always on; nothing reads them)
