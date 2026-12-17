@@ -537,7 +537,7 @@ def _emit_phase(c):
     fb.op('JNotEq', a=nph, b=b.const('i32', 2), offset='p_log')
     b.call('haxe.ds.ObjectMap.set', bcgo, fb.dyn(be), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))  # a new go: the strike starts over
-    for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD, bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_DMG_HP, bks.KS_DMG_T):  # ... the ring, the wave count's peak, the strike life, the trade timer, the arrival plateau (peak + timer) and the damage clock
+    for n_ in (bks.KS_RING_T, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD, bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_RING_PK, bks.KS_DMG_HP, bks.KS_DMG_T):  # ... the ring, the wave count's peak, the strike life, the trade timer, the arrival plateau (peak + timer) and the damage clock
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('from', fb.dyn(ph)),

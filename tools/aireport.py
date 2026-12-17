@@ -49,7 +49,7 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   opcast / opfail: f, op, why, s / zs (zone village), zid, B (x100), M, H, r (opfail: checkUseAbilityOn EReason index, named via tools/ereason.json; -1 = refused on use) (our cast / refused; rules/opsbrain/casting.py)
   opveto: f, op (vanilla launch blocked)
   opvan: f, op, s / zs (village of the zone) / zid (a vanilla-kept op launched: Cell Search, ...; s / zs / zid = its target, from MissionManager.onOperationUsed via rules/ops.py `ops-target`; null when none was reported)
-  opcell: f, why (det / end / bkdrop), drop, n, sl, det (held op cancelled for a Cell Search slot, verified gone; rules/opsbrain/slots.py)
+  opcell: f, why (det / end / bkdrop / kitdrop), drop, n, sl, det (held op cancelled for a Cell Search slot, verified gone; rules/opsbrain/slots.py)
   opcfail: f, why, drop, er (EReason of the refusal), n, sl, det (the cancel was not verified; should never occur)
   opsurv: f, p, m (survival mask before / after: 1 assassination detected, 2 Cell Search started, 4 held), det, by, pc% (x100), bys / pcs (all attackers), ci, n, sl, sol (one row per mask or detection-count change)
   opatg / opatk / opag / opinv / opcsf: assassination target, attacker lifecycle, agent category, investigation, Cell Search filter rows (docs/LOG-CONTRACT.md 'Assassination rows')

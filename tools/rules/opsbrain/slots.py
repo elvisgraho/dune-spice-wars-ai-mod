@@ -10,6 +10,11 @@ missions once and then answers the requests in priority order, one cancellation 
      Cell Search yet, whether or not a slot is free) no other request may touch the slots.
   3. campaign (`why bkdrop`): a base-kill member (plan level >= 2) with no Supply Drop started or held and every slot
      full cancels one held op so vanilla buys the drop (the members' slots were full of other ops: match 2026-10-24).
+  4. kit (`why kitdrop`): the member that prepares the kit (designate.kit_preparer, Landsraad 2, Intel and Solari covering the
+     engine's quote of Defense Breaches) with no Defense Breaches started or held and every slot full cancels one held op
+     so vanilla buys it (killplan 165117: Harkonnen at Landsraad 2 from g1820 held 5 of 5 slots, Decoy Thumper / Supply Drop /
+     Scavenger Team / Combat Drugs, `opbuy` offered Defense Breaches every 120 s, the go waited its 600 s kit wait out and
+     the kit started at g2152, 60 s after a slot freed by itself).
 The victim is the newest held op outside `KEEP_BK` (plan / defence ops); the assassination response falls back to the
 newest held op of any kind when every held one is protected. Vapors and the casting triggers never request a slot: they
 cast what is held, and the arbiter runs before them, so a cancelled op is out of their `lst`.
@@ -28,9 +33,11 @@ vanilla launches (`opvan`) the rows tell detected -> searched -> cleared; a matc
 the last row.
 """
 from rules import bkstate as bks
+from rules.armyclaims import _bk_target
 from rules.common import *  # noqa: F401,F403
+from rules.opsbrain.designate import kit_preparer
 
-KEEP_BK = ('MSupplyDrop', 'CellSearch', 'MCeaseFire') + BK_OPS  # never the victim of the campaign request
+KEEP_BK = ('MSupplyDrop', 'CellSearch', 'MCeaseFire', 'MGearSabotage') + BK_OPS  # never the victim of the campaign requests (Defense Sabotage is half the kit)
 
 
 def _assassination(fb, b, fac, none):
@@ -47,11 +54,11 @@ def _not_id(fb, b, mi, mid, no):
 
 def _scan(fb, b, cx, mm, lst):
     """One pass over the started missions and the held (complete, unused) ones: n slots used, cs_s / cs_h a Cell Search
-    started / held (cs_m the held one), sd a Supply Drop started or held, low the newest held op, lbk the newest held op
-    outside KEEP_BK. Returns (n, cs_s, cs_h, cs_m, sd, low, lbk)."""
+    started / held (cs_m the held one), sd a Supply Drop started or held, kt Defense Breaches started or held, low the
+    newest held op, lbk the newest held op outside KEEP_BK. Returns (n, cs_s, cs_h, cs_m, sd, kt, low, lbk)."""
     i32, mt = cx.t('i32'), cx.t('logic.faction.Mission')
-    n, cs_s, cs_h, sd, i = (fb.reg(i32) for _ in range(5))
-    for r in (n, cs_s, cs_h, sd):
+    n, cs_s, cs_h, sd, kt, i = (fb.reg(i32) for _ in range(6))
+    for r in (n, cs_s, cs_h, sd, kt):
         fb.op('Mov', dst=r, src=b.const('i32', 0))
     cs_m, low, lbk = fb.reg(mt), fb.reg(mt), fb.reg(mt)
     for r in (cs_m, low, lbk):
@@ -82,6 +89,9 @@ def _scan(fb, b, cx, mm, lst):
         _not_id(fb, b, mi, 'MSupplyDrop', u + 'b')
         fb.op('Mov', dst=sd, src=b.const('i32', 1))
         fb.label(u + 'b')
+        _not_id(fb, b, mi, 'MDefenseSabotage', u + 'e')
+        fb.op('Mov', dst=kt, src=b.const('i32', 1))
+        fb.label(u + 'e')
         if k_:
             fb.op('Mov', dst=low, src=m)  # the newest held op: cheapest to lose
             for kid in KEEP_BK:
@@ -91,7 +101,7 @@ def _scan(fb, b, cx, mm, lst):
             fb.label(u + 'c')
         fb.op('JAlways', offset=u)
         fb.label(u + 'd')
-    return n, cs_s, cs_h, cs_m, sd, low, lbk
+    return n, cs_s, cs_h, cs_m, sd, kt, low, lbk
 
 
 def _surv_row(fb, b, cx, helpers, fac, mm, det, ndet, cs_s, cs_h, n, sl):
@@ -226,6 +236,37 @@ def _cs_quote(fb, b, cx, mm, q):
     fb.label(u + 'd')
 
 
+def _kit_buyable(fb, b, cx, mm, fac, no):
+    """Fall through when Defense Breaches (MDefenseSabotage) is on the faction's available list, not locked (Landsraad 2) and
+    its Intel and Solari cover the engine's quote (`getMissionCost`, as `_cs_quote`); else jump to `no`. A held op cancelled
+    for a kit that cannot be bought would be lost for nothing."""
+    u = _uid('kq')
+    avm = b.call('logic.faction.MissionManager.getAvailableMissions', mm)
+    fb.op('JNull', reg=avm, offset=no)
+    avc = b.call('hl.types.ArrayObj.copy', avm)  # the engine's mission arrays are shared statics
+    j = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    b.loop_head(u)
+    fb.op('JSGte', a=j, b=b.field(avc, 'length'), offset=no)
+    el = b.call('hl.types.ArrayObj.getDyn', avc, j)
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=el, offset=u)
+    inf = fb.get(el, 'inf')
+    fb.op('JNull', reg=inf, offset=u)
+    mid = b.cast(fb.get(inf, 'id'), 'String')
+    fb.op('JNull', reg=mid, offset=u)
+    _not_id(fb, b, mid, 'MDefenseSabotage', u)
+    tf = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=tf, src=b.cast(fb.get(el, 'targetFaction'), 'ent.Faction'))
+    fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionLocked', mm, inf, tf), offset=no)
+    cost = b.call('logic.faction.MissionManager.getMissionCost', mm, inf, tf)
+    fb.op('JNull', reg=cost, offset=no)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.call('$HTools.getResAmount', fb.string('Solari'), cost), offset=no)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
+          b=b.call('$HTools.getResAmount', fb.string('Intel'), cost), offset=no)
+
+
 def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     """The arbiter (module doc). `lst` is the casting pass's copy of the held missions: replaced after a cancellation."""
     g = fb.try_()
@@ -237,7 +278,7 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.op('Mov', dst=ndet, src=b.field(det, 'length'))
     fb.label('sa_nd')
     sl = b.call('logic.faction.MissionManager.getOperationNbSlots', mm)
-    n, cs_s, cs_h, cs_m, sd, low, lbk = _scan(fb, b, cx, mm, lst)
+    n, cs_s, cs_h, cs_m, sd, kt, low, lbk = _scan(fb, b, cx, mm, lst)
     nofb, fbk = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # fbk 1: the response took a protected op (every held one was)
     fb.op('Mov', dst=nofb, src=b.const('i32', 0))
     fb.op('Mov', dst=fbk, src=b.const('i32', 0))
@@ -270,10 +311,28 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     # 3 campaign: a base-kill member without a Supply Drop
     fb.label('sa_bk')
     bks.plan_level_below(fb, b, cx, fac, 2, 'sa_end')
-    fb.op('JSGt', a=sd, b=b.const('i32', 0), offset='sa_end')
-    fb.op('JSLt', a=n, b=sl, offset='sa_end')
-    fb.op('JNull', reg=lbk, offset='sa_end')
-    _throttle(fb, b, cx, 'opbkd', fac, BKD_T, 'sa_end')
+    fb.op('JSGt', a=sd, b=b.const('i32', 0), offset='sa_kit')
+    fb.op('JSLt', a=n, b=sl, offset='sa_kit')
+    fb.op('JNull', reg=lbk, offset='sa_kit')
+    _throttle(fb, b, cx, 'opbkd', fac, BKD_T, 'sa_kit')
     _cancel(fb, b, cx, helpers, fac, mm, lst, lbk, 'bkdrop', n, sl, ndet, 'sa_end', nofb)
+    fb.op('JAlways', offset='sa_end')  # one cancellation per pass
+    # 4 kit: the member that prepares it, Defense Breaches neither started nor held
+    fb.label('sa_kit')
+    fb.op('JSGt', a=kt, b=b.const('i32', 0), offset='sa_end')
+    fb.op('JSLt', a=n, b=sl, offset='sa_end')  # a slot is free: vanilla buys it (loadouts.py ranks it first)
+    fb.op('JNull', reg=lbk, offset='sa_end')
+    kst = _state(fb, b, cx)
+    kld = _bk_target(fb, b, cx, fac, 'sa_end')
+    kpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LAND_L2), fb.dyn(fac))  # this member's own Landsraad 2 post
+    fb.op('JNull', reg=kpv, offset='sa_end')
+    kq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=kq, src=kpv)
+    fb.op('Sub', dst=kq, a=b.field(kst, 'time'), b=kq)
+    fb.op('JSGt', a=kq, b=b.const('f64', bks.PREP_FRESH), offset='sa_end')
+    kit_preparer(fb, b, cx, kst, fac, kld, 'sa_end')
+    _kit_buyable(fb, b, cx, mm, fac, 'sa_end')
+    _throttle(fb, b, cx, 'opkit', fac, BKD_T, 'sa_end')
+    _cancel(fb, b, cx, helpers, fac, mm, lst, lbk, 'kitdrop', n, sl, ndet, 'sa_end', nofb)
     fb.label('sa_end')
     fb.end_try(g)
