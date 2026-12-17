@@ -60,9 +60,12 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   (`cnact`, `pdec` st 2 only at war with the leader); `choamcouncil(-nomil)` (`chtx` src, `dk`); killplan `vplan
   mode=asm` in phase 0. Review: a live AI-off span > 60 s; a truce turning point; cache ignores a changed launch sidecar.
 - Public-only partner forecasts (`ppt`, council pursue/hold, deny ballot), peace gate passing a pure Guarantee / any
-  offer during a siege (`pbs`), `nt`, `cncd`, `cnact ab ak df` (pivot4 rows, `rsv`). Open: partner `bkv` reads in
-  `bkcamp/numbers.py`, `bkcamp/member.py`, `common._bk_partner` / `_bk_split` (annex, dmz, hunt, retreat, muster
-  callers); per-council assessment row; Guarantee direction. Built (420c85f, unrun): base-kill kit preparation (Landsraad
+  offer during a siege (`pbs`), `nt`, `cncd`, `cnact ab ak df` (pivot4 rows, `rsv`). Open: partner plan reads in
+  `bkcamp/numbers.py` (M/P count, `bkstate.member_of`), `dipobs.py:181` `bk`, `joint.py:83,143`, `strat.py:941` (agents
+  on them); per-council assessment row; Guarantee direction. Built (9be4df0, a9fa70e, unrun): `common._bk_partner` = e publicly at
+  war with our own target and not with us (humans and non-plan AIs now count), `_bk_split` = another faction publicly
+  at war with our target, dmz reads only the pair stance, forecast joint credit for any faction at war with the leader;
+  check `bkpart`, `dmz` / `pdec`, `split` / `oa_bk*`, hunt `vp_yes` / `vown`. Built (420c85f, unrun): base-kill kit preparation (Landsraad
   2 agents, Defense Breaches / Burden purchase) goes to the first faction publicly at war with the leader
   (`opsbrain/designate.py`), so `bkland` / the kit `opbuy` show for one member and `bklandx why notme` for the others.
 - Trade observation: `dchk` after each treaty send, `uks` lacks the treaty bit when `r` 2, `tradeledger <log> --attempts`
