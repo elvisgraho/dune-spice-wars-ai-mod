@@ -17,7 +17,8 @@ whole order before Action the same way. Harkonnen's 14-army Annex of Kargah (Reg
 vanilla's Defense of Tabha took one army. Wrapper on those two calls: our Military order of at least KEEP_MIN armies
 before Action keeps the rest (units.remove, unitPaths.remove, removeAbilitiesOfUnit, no cancel) while it still holds
 >= (1 - 1 / KEEP_SHARE) of its armies when first trimmed (map `tk0`: order -> that count); logs `tkeep` (f, a, n
-left, ph). Smaller orders, a deeper cut, Action or other orders: vanilla removeUnit.
+left, ph). Smaller orders, a deeper cut, Action: vanilla removeUnit. A Defense / Resupply / Patrol order before Action
+of two or more armies keeps the rest the same way (any size; its last army ends it as vanilla does; same `tkeep` row).
 
 Siege keep (lone besieger): the same closure cancels a Military ArmySiege / ArmyFight order on a structure in any
 phase when the structure is under siege and none of its besiegers is ours (AIOrders.hx:906: someone else's siege).
@@ -384,6 +385,27 @@ def build_take_keep(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='orig')
     ix = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ix, value=b.field(0, 'type'))
+    # a Defense / Resupply / Patrol order that loses one of several armies to another order (vanilla addOrder's steal scan
+    # takes the first contained unit per order) keeps the rest: removeUnit would cancel it before Action and send its other
+    # armies back to idle (Resupply(1,1) retreats, Defense, Patrol: 85 such cancels in match 151125). The last army ends it
+    for oty in (DEFENSE, RESUPPLY, PATROL):
+        fb.op('JEq', a=ix, b=b.const('i32', oty), offset='lite')
+    fb.op('JAlways', offset='milq')
+    fb.label('lite')
+    lph = b.field(0, 'phase')
+    fb.op('JSGte', a=lph, b=b.const('i32', ACTION), offset='orig')
+    lou = b.field(0, 'units')
+    fb.op('JNull', reg=lou, offset='orig')
+    fb.op('JSLt', a=b.field(lou, 'length'), b=b.const('i32', 2), offset='orig')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', lou, fb.dyn(1)), offset='orig')
+    _unlink_army(fb, b, cx, 0, 1)
+    fb.op('Bool', dst=kept, value=True)
+    lue = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=lue, src=1)
+    _log_ev(fb, b, cx, helpers, 'tkeep', [('f', fb.get(b.call('ent.Entity.get_owner', lue), 'kind')), ('a', lue),
+                                          ('n', fb.dyn(b.field(lou, 'length'))), ('ph', fb.dyn(lph))])
+    fb.op('JAlways', offset='orig')
+    fb.label('milq')
     fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY_T), offset='orig')
     ph = b.field(0, 'phase')
     fb.op('JSGte', a=ph, b=b.const('i32', ACTION), offset='orig')
