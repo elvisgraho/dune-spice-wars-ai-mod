@@ -4,8 +4,10 @@ Input: the rows of `logdata.prepare` (the stream `mod.py cmd_log` builds), one s
 log reading: `review` takes rows, `cached_review` adds the content-hash cache. Rules this module keeps:
 
 - Only usable rows (`logdata.usable`) are evidence; the rest are counted as coverage.
-- The review is cut at the first `win` row (`cut_at_win`: one small function, the outcome classifier of
-  tools/matchoutcome.py replaces it). Rows after the cut never reach any state.
+- The outcome category and the cut row come from tools/matchoutcome.py only (`classify` / `session_record` / `cut_rows`:
+  win, milestone or censored with its reason and flags). Rows after the cut never reach any state or the pair histories.
+- AI-off periods (`matchoutcome.ai_off_periods`) never open or extend an episode: a window an AI-off span interrupts ends at
+  the span's start, and plan rows of a faction that is off are excluded and counted.
 - One pass in file order. A snapshot of all four players (latest observation of each row kind with its age) is taken
   after the last row of a tick whose rows changed something material, so linked rows of one tick resolve first.
 - `el / es / elr / kd / rev` (vplan), `eta / d` (bthreat), `fin / fin0` (vheg), `eta / need` (choam) and `d` (cnest) are
@@ -23,14 +25,19 @@ import math
 from pathlib import Path
 
 import logdata
+import matchoutcome
+import strategypairs
 
-ANALYZER_VERSION = 1   # bump on any change of what `review` returns: cached files of another version are ignored
+REVIEW_VERSION = 2   # bump on any change of what this module returns
+# The cache key: this module's version plus the versions of the two tools whose output the review embeds, so a change of
+# either's content invalidates cached reviews (cached files of another key are ignored).
+ANALYZER_VERSION = f'{REVIEW_VERSION}.p{strategypairs.VERSION}.m{matchoutcome.VERSION}'
 DAY_S = 30            # game s per game day (rules/bkstate.DAY of the pinned build); assumed, no row states it
 H_WIN = 30000         # Hegemony score of a Hegemony win (rules/bkill.H_WIN)
 NONE_DAYS = 999       # the rows' "no finish / no estimate" days
 SAMPLE_S = 300        # quiet-period snapshot cadence (game s); the race rows themselves come every 60 s
 CHAIN_S = 30          # rows of one chain: effects within this many game s of the first
-CHAIN_ORDER = {'forced_peace': 0, 'coalition': 1, 'campaign_phase': 2, 'response_change': 3, 'leader': 4}   # reading order of turning points
+CHAIN_ORDER = {'forced_peace': 0, 'truce': 1, 'coalition': 2, 'campaign_phase': 3, 'response_change': 4, 'leader': 5}   # reading order of turning points
 PHASES = ('attrition', 'muster', 'go', 'regroup')   # rules/bkstate.PHASE: bcamp `ph`
 ACTIVE_PLANS = ('intervene', 'disrupt', 'deny', 'accelerate')
 CACHE_DIR = Path(__file__).resolve().parents[1] / 'work' / 'reports' / 'strategy'
@@ -90,18 +97,13 @@ def _evidence(row):
     return logdata.usable(row) and _num(row.get('g')) and row.get('_line') is not None
 
 
-def cut_at_win(rows):
-    """(rows up to and including the first `win` row, outcome). Swap point for tools/matchoutcome.py (win / blocked
-    milestone / censored with the cut row). `win` rows with blk 1 are a milestone in a blocked-victory match; a
-    missing session end leaves the outcome censored and the reward null for everyone."""
-    for p, row in enumerate(rows):
-        if row.get('e') == 'win':
-            blocked = row.get('blk')
-            return rows[:p + 1], {'category': 'blocked_milestone' if blocked == 1 else 'win' if blocked == 0 else 'win_unverified',
-                                  'faction': row.get('f'), 'route': row.get('v'), 'g': row.get('g'), 'line': row.get('_line'),
-                                  'blk': blocked, 'rows_after_cut': len(rows) - p - 1}
-    return rows, {'category': 'censored', 'faction': None, 'route': None, 'g': None, 'line': None, 'blk': None,
-                  'rows_after_cut': 0}
+def _result(rec, usable_after):
+    """The review's `result` from matchoutcome's session record (categories win / milestone / censored map one to one).
+    faction / route are the record's winner / victory; g / line are the cut row (None without one)."""
+    return {'category': rec['category'], 'reason': rec['reason'], 'detail': rec['detail'], 'faction': rec['winner'],
+            'route': rec['victory'], 'g': rec['cut_g'], 'line': rec['cut_line'], 'blk': rec['blk'], 'rows_after_cut': usable_after,
+            'reward': rec['reward'], 'flags': list(rec['flags']), 'clean': rec['clean'], 'exercise_censored': rec['exercise_censored'],
+            'participants': list(rec['participants'])}
 
 
 def _brief(kind, row):
@@ -136,6 +138,8 @@ class _Race:
         self.last_snap = None
         self.h_series = defaultdict(list)   # faction -> [(g, h)]
         self.bp_series = defaultdict(list)
+        self.off = defaultdict(list)        # faction -> [(from_g, to_g or None)] AI-off periods (matchoutcome.ai_off_periods)
+        self.excluded = Counter()           # faction -> plan rows ignored because its AI was off
 
     # ---- observations
     def see(self, kind, f, row, brief=None):
@@ -161,15 +165,29 @@ class _Race:
         self.last_snap = g
 
     # ---- episodes
-    def _close(self, f, g, line, censored=False):
+    def _close(self, f, g, line, censored=False, ended='plan_change'):
         ep = self.open.pop(f, None)
         if ep:
-            ep.update(g1=g, line1=line, censored=censored)
+            ep.update(g1=g, line1=line, censored=censored, ended=ended)
             self.episodes.append(ep)
+
+    def _is_off(self, f, g):
+        return any(a <= g and (b is None or g < b) for a, b in self.off.get(f, ()))
+
+    def _off_start(self, f, lo, hi):
+        return min((a for a, _ in self.off.get(f, ()) if lo < a <= hi), default=None)
 
     def plan(self, row):
         f, g = row['f'], row['g']
         plan, lead = row.get('plan'), row.get('lead')
+        ep = self.open.get(f)
+        if ep:   # an AI-off span ends the window at its start: what happens while the AI is off is no missed opportunity
+            start = self._off_start(f, ep['seen_g'], g)
+            if start is not None:
+                self._close(f, start, ep['seen_line'], censored=True, ended='ai_off')
+        if self._is_off(f, g):
+            self.excluded[f] += 1
+            return
         now = _brief('vplan', row)
         time, legal = _time_check(plan, now['forecast']), _legal_check(self, f, lead, plan)
         # a window splits on a genuine change in feasibility: the objective, the target, the deadline check or the legal state
@@ -180,10 +198,11 @@ class _Race:
             ep = None
         if key and not ep:
             ep = self.open[f] = {'faction': f, 'key': key, 'objective': plan, 'target': lead, 'g0': g, 'line0': row['_line'],
-                                 'checks': 0, 'changes': [], 'first': now, 'last': None, 'orders': [], 'blocked': []}
+                                 'checks': 0, 'seen_g': g, 'seen_line': row['_line'], 'changes': [], 'first': now, 'last': None, 'orders': [], 'blocked': []}
             ep['label'], ep['checks_detail'] = _feasibility(plan, time, legal)
         if ep:
             ep['checks'] += 1
+            ep['seen_g'], ep['seen_line'] = g, row['_line']
             prev = ep['last']
             if prev:
                 for k in ('need', 'gap', 'fb', 'why', 'mode', 'rej', 'lim'):
@@ -418,7 +437,7 @@ def _stall_stage(ep):
 
 def _finish_episodes(race, last_g, last_line):
     for f in list(race.open):
-        race._close(f, last_g, last_line, censored=True)
+        race._close(f, last_g, last_line, censored=True, ended='cut')
     out = []
     earliest = {}
     for ep in race.episodes:
@@ -431,8 +450,11 @@ def _finish_episodes(race, last_g, last_line):
         ends = Counter(race.ends[o['oid']][0] if o['oid'] in race.ends else 'open' for o in launches)
         ep['launched'] = len(launches)
         ep['order_ends'] = dict(ends)
-        ep['followup'] = 'partial (cut at the match milestone or log end)' if ep['censored'] else 'complete (plan changed)'
+        ep['followup'] = ('partial (the AI was switched off)' if ep['ended'] == 'ai_off' else
+                          'partial (cut at the match milestone or log end)' if ep['censored'] else 'complete (plan changed)')
         ep.pop('key')
+        ep.pop('seen_g')
+        ep.pop('seen_line')
         out.append(ep)
     return out
 
@@ -528,9 +550,33 @@ def _next_observed(race, f, outcome, d):
     return {'what': 'none observed before the cut', 'line': None}
 
 
-def _chains(race, outcome):
-    """Turning-point chains over the whole match: events of one cause within CHAIN_S s are one chain, reported once."""
+def _pair_change(pairs, category, actor, target, g, tol=1.0):
+    """The strategypairs change of `category` by `actor` on `target` at g (the pair histories' own attribution), else None."""
+    for c in pairs['changes']:
+        if c['category'] == category and c['actor'] == actor and c['target'] == target and abs(c['g'] - g) <= tol:
+            return c
+    return None
+
+
+def _truce_context(race, episodes, c):
+    """Why a voluntary truce is a turning point: it ended a war between the pair while one of them had an active plan against
+    the other or a campaign on the other's base stood. Else None (a truce nobody was fighting over is not one)."""
+    pair = {c['actor'], c['target']}
+    for ep in episodes:
+        if ep['objective'] in ACTIVE_PLANS and {ep['faction'], ep['target']} == pair and ep['g0'] - CHAIN_S <= c['g'] <= ep['g1'] + CHAIN_S:
+            return f'{ep["faction"]} had {ep["objective"]} vs {ep["target"]} ({_fmt_g(ep["g0"])}-{_fmt_g(ep["g1"])})'
+    for (f, _), cp in race.camp.items():
+        if {f, cp['target_owner']} == pair and cp['first_g'] <= c['g'] <= cp['last_g'] + CHAIN_S:
+            return f'{f} campaign on a {cp["target_owner"]} base ({_fmt_g(cp["first_g"])}-{_fmt_g(cp["last_g"])})'
+    return None
+
+
+def _chains(race, outcome, pairs, episodes):
+    """Turning-point chains over the whole match: events of one cause within CHAIN_S s are one chain, reported once. A forced
+    peace is ONE chain: the review's linked effects (pair / plan changes, cancelled orders, refused wars) plus the pair
+    history's own reading of the same change (who paid, the bar). A forced peace only the pair history saw is a chain too."""
     chains = []
+    matched = set()
     for fp in race.forced:
         near = [e for e in race.events if e['kind'] in ('pair', 'plan') and 0 <= e['g'] - fp['g'] <= CHAIN_S and e.get('faction') in (fp['actor'], fp['to'])]
         cancelled = [(oid, race.ends[oid]) for oid, o in race.orders.items()
@@ -538,13 +584,34 @@ def _chains(race, outcome):
                      and abs(race.ends[oid][1] - fp['g']) <= 1 and o['f'] == fp['to'] and o['town'] == fp['actor']]
         grace = [b for b in race.blocked if 0 <= b['g'] - fp['g'] <= CHAIN_S and b['f'] == fp['to'] and b['to'] == fp['actor']]
         lines = sorted({fp['line']} | {x['line'] for x in near} | {r[2] for _, r in cancelled} | {b['line'] for b in grace})
-        after = (outcome['g'] - fp['g']) if _num(outcome['g']) and 0 <= outcome['g'] - fp['g'] <= 120 else None
+        after = (outcome['g'] - fp['g']) if outcome['category'] != 'censored' and _num(outcome['g']) and 0 <= outcome['g'] - fp['g'] <= 120 else None
+        pc = _pair_change(pairs, 'forced_peace', fp['actor'], fp['to'], fp['g'])
+        extra = []
+        if pc:
+            matched.add(pc['id'])
+            lines = sorted(set(lines) | {pc['line']})
+            extra = [x for x in (strategypairs._bar(pc),) if x] + [f'AMBIGUOUS: {" / ".join(pc["ambiguity"])}'] * bool(pc['ambiguity'])
         chains.append({'kind': 'forced_peace', 'g': fp['g'], 'actor': fp['actor'], 'affected': fp['to'], 'cost': fp['cost'],
                        'observed': [f'{fp["actor"]} bought ForcePeace on {fp["to"]} ({", ".join(f"{q} {r}" for r, q in fp["cost"].items())})']
                                    + [f'{len(cancelled)} order(s) of {fp["to"]} against {fp["actor"]} cancelled in that tick'] * bool(cancelled)
-                                   + [f'{b["f"]} war on {b["to"]} refused: {b["reason"]}' for b in grace]
+                                   + [f'{b["f"]} war on {b["to"]} refused: {b["reason"]}' for b in grace] + extra
                                    + ([f'milestone {after:.0f} s later (association, not a measured effect)'] if after is not None else []),
                        'evidence_lines': lines})
+    for c in pairs['changes']:
+        if c['category'] == 'forced_peace' and c['id'] not in matched:   # no dsend ForcePeace row: the pair history alone saw it
+            paid = '; '.join(f'{f} gave {strategypairs._res(v)}' for f, v in c['paid'].items() if v is not None) or 'payer unobserved'
+            chains.append({'kind': 'forced_peace', 'g': c['g'], 'actor': c['actor'], 'affected': c['target'], 'cost': None,
+                           'observed': [f'{c["actor"]} forced peace on {c["target"]} ({paid})'] + [x for x in (strategypairs._bar(c),) if x],
+                           'evidence_lines': [c['line']]})
+    for c in pairs['changes']:
+        if c['category'] == 'voluntary_deal':
+            why = _truce_context(race, episodes, c)
+            if why:
+                paid = '; '.join(f'{f} gave {strategypairs._res(v)}' for f, v in c['paid'].items() if v is not None)
+                chains.append({'kind': 'truce', 'g': c['g'], 'actor': c['actor'], 'affected': c['target'], 'cost': None,
+                               'observed': [f'voluntary truce, offered by {c["actor"]} accepted by {c["target"]}, while {why}']
+                                           + [x for x in (paid, strategypairs._bar(c)) if x],
+                               'evidence_lines': [c['line']]})
     plans = [e for e in race.events if e['kind'] == 'plan' and e['to'] in ('intervene', 'disrupt', 'accelerate', 'deny')]
     if plans:
         first = plans[0]
@@ -659,7 +726,7 @@ def _questions(race, episodes, outcome, faction_lines):
     return q
 
 
-def _coverage(usable, session_rows, outcome, race, cut_rows):
+def _coverage(usable, session_rows, outcome, race, cut_rows, ai_off):
     dropped = Counter()
     for r in session_rows:
         if not logdata.usable(r):
@@ -669,23 +736,34 @@ def _coverage(usable, session_rows, outcome, race, cut_rows):
     kinds = Counter(r.get('e') for r in cut_rows)
     present = {m: sum(kinds.get(k, 0) for k in ks) for m, ks in MECHANICS.items()}
     gs = [r['g'] for r in cut_rows if _num(r.get('g'))]
+    long_off = [p for p in ai_off if p[2] is None or p[2] - p[1] > matchoutcome.AI_OFF_SETUP_S]
     return {'rows': len(session_rows), 'usable': len(usable), 'rows_in_review': len(cut_rows), 'dropped': dict(dropped), 'rows_after_cut': outcome['rows_after_cut'],
             'first_g': min(gs) if gs else None, 'last_g': max(gs) if gs else None, 'factions': list(race.factions),
             'day_s': DAY_S, 'timing': 'assumed from rules/bkstate.DAY; rows carry no day length',
             'scenario': 'unknown: the rows do not carry the resolved scenario (forced exercises such as KILL_DAYS_DIV are not visible)',
-            'exclusions': [x for x in (('blocked victory' if outcome['blk'] == 1 else None),
-                                       (f'{kinds["trap"]} runtime trap rows' if kinds.get('trap') else None)) if x],
+            'censor_reason': outcome['reason'], 'flags': list(outcome['flags']),
+            'ai_off': [{'faction': f, 'from_g': a, 'to_g': b} for f, a, b in ai_off], 'plan_rows_excluded_ai_off': dict(race.excluded),
+            'exclusions': [x for x in (('blocked victory' if outcome['category'] == 'milestone' else None),
+                                       (f'{kinds["trap"]} runtime trap rows' if kinds.get('trap') else None),
+                                       (f'AI off {len(long_off)} period(s) beyond the setup allowance' if long_off else None)) if x],
             'mechanics_observed': {m: n for m, n in present.items() if n}, 'mechanics_unobserved': [m for m, n in present.items() if not n],
             'mechanics_note': 'row counts show that a mechanic is logged, not that it succeeded; a quiet log is not a successful defense',
             'unsupported': list(UNSUPPORTED)}
 
 
-def review(session_rows, session=1, source_sha256=None, pairs=None):
-    """The review of one session. session_rows: its prepared rows in file order (any validity). pairs: the optional
-    result of tools/strategypairs.py (kept as `sections.pairs`)."""
+def review(session_rows, session=1, source_sha256=None, schema=None, launch=None, last_session=True):
+    """The review of one session. session_rows: its prepared rows in file order (any validity). schema / launch /
+    last_session are matchoutcome's inputs (the log contract, the launch record, whether no later session follows): they
+    only decide WHY a session without a win row is censored. `sections.pairs` is strategypairs on the same cut rows."""
+    rec = matchoutcome.session_record(session_rows, schema, launch, last_session)
+    cut_all = matchoutcome.cut_rows(session_rows, rec)
     usable = [r for r in session_rows if _evidence(r)]
-    cut_rows, outcome = cut_at_win(usable)
+    cut_rows = [r for r in cut_all if _evidence(r)]
+    outcome = _result(rec, len(usable) - len(cut_rows))
+    ai_off = matchoutcome.ai_off_periods(cut_all)
     race = _Race()
+    for f, a, b in ai_off:
+        race.off[f].append((a, b))
     cur = None
     for row in cut_rows:
         if cur is not None and row['g'] != cur[0]:
@@ -699,11 +777,12 @@ def review(session_rows, session=1, source_sha256=None, pairs=None):
     lines = {f: _faction_line(race, f, final_g, episodes, outcome) for f in race.factions}
     for f, d in lines.items():
         d['next_observed'] = _next_observed(race, f, outcome, d)
-    chains = _chains(race, outcome)
+    pairs = strategypairs.pair_histories(cut_all)
+    chains = _chains(race, outcome, pairs, episodes)
     windows = [ep for ep in episodes if ep['objective'] != 'lead']
     assessed = [ep for ep in windows if ep['label'] != 'unknown']
     rev = {'analyzer_version': ANALYZER_VERSION, 'session': session, 'source_sha256': source_sha256, 'available': bool(race.factions),
-           'result': outcome, 'coverage': _coverage(usable, session_rows, outcome, race, cut_rows),
+           'result': outcome, 'coverage': _coverage(usable, session_rows, outcome, race, cut_rows, ai_off),
            'factions': lines, 'timeline': race.timeline, 'pending': _pending(race, final_g, outcome),
            'episodes': [{k: v for k, v in ep.items() if k not in ('first', 'last', 'orders')} | {'forecast_first': ep['first']['forecast']}
                         for ep in episodes],
@@ -720,11 +799,12 @@ def review(session_rows, session=1, source_sha256=None, pairs=None):
     return rev
 
 
-def review_all(prepared, source_sha256=None):
-    """{session: review} for a prepared stream: sessions never mix."""
+def review_all(prepared, source_sha256=None, schema=None, launch=None):
+    """{session: review} for a prepared stream: sessions never mix; only the last session can still be running."""
     out = {}
-    for sid in logdata.sessions(prepared):
-        out[sid] = review([r for r in prepared if r['_session'] == sid], sid, source_sha256)
+    sessions = logdata.sessions(prepared)
+    for sid in sessions:
+        out[sid] = review([r for r in prepared if r['_session'] == sid], sid, source_sha256, schema, launch, sid == sessions[-1])
     return out
 
 
@@ -804,13 +884,15 @@ def short(rev):
     comparison, one next experiment."""
     res, cov = rev['result'], rev['coverage']
     if res['category'] == 'censored':
-        result = f'Result: no win row; session censored at {_fmt_g(cov["last_g"])}, final reward null for all four.'
+        cut = f'; cut at line {res["line"]} {_fmt_g(res["g"])} ({res["rows_after_cut"]} later rows excluded)' if res['line'] else ''
+        result = (f'Result: censored ({res["reason"]}: {res["detail"]}) at {_fmt_g(cov["last_g"])}{cut}; no winner, final reward null for all.')
     else:
-        kind = 'blocked milestone (the game goes on)' if res['blk'] == 1 else 'win'
+        kind = 'blocked milestone (the game goes on, no reward)' if res['category'] == 'milestone' else 'win'
         result = f'Result: {res["faction"]} {res["route"]} {kind} at {_fmt_g(res["g"])} (line {res["line"]}); review cut there, {res["rows_after_cut"]} later rows excluded.'
     result += (f' Coverage: session {rev["session"]}, {cov["usable"]}/{cov["rows"]} usable rows, dropped {cov["dropped"] or "none"}'
                f'; {len(cov["mechanics_unobserved"])} mechanics unobserved ({", ".join(cov["mechanics_unobserved"]) or "-"});'
                f' days = {cov["day_s"]} s assumed; scenario unknown.'
+               + (f' Flags: {", ".join(cov["flags"])}.' if cov['flags'] else ' Flags: none.')
                + (f' Not for strength comparison: {", ".join(cov["exclusions"])}.' if cov['exclusions'] else ''))
     lines = []
     for f, d in rev['factions'].items():
@@ -860,14 +942,16 @@ def short(rev):
     nx = rev['next_experiment']
     c = rev['counts']
     nexte = (f'Next: {nx["question"]} Needs: {nx["observation_needed"]}.' if nx else 'Next: none.')
-    return {'result': result, 'factions': lines, 'turning_points': tps, 'comparison': comparison, 'next': nexte,
+    pr = rev['sections'].get('pairs')
+    pair_lines = strategypairs.short_lines(pr) if pr else []
+    return {'result': result, 'factions': lines, 'pairs': pair_lines, 'turning_points': tps, 'comparison': comparison, 'next': nexte,
             'windows': f'Windows: {c["raw_checks"]} raw checks, {c["distinct_windows"]} distinct, {c["assessed_windows"]} assessed, '
                        f'{c["feasible_windows"]} supported, {c["blocked_windows"]} blocked, {c["unresolved"]} unknown.'}
 
 
 def format_short(rev):
     s = short(rev)
-    return '\n'.join([s['result'], *s['factions'], *(f'Turning point {i}: {t}' for i, t in enumerate(s['turning_points'], 1)),
+    return '\n'.join([s['result'], *s['factions'], *(f'Pair {x}' for x in s['pairs']), *(f'Turning point {i}: {t}' for i, t in enumerate(s['turning_points'], 1)),
                       s['windows'], s['comparison'], s['next']])
 
 
@@ -890,9 +974,10 @@ def load_cached(cache_dir=CACHE_DIR):
     return out
 
 
-def cached_review(session_rows, sha256, session, cache_dir=CACHE_DIR, pairs=None):
+def cached_review(session_rows, sha256, session, cache_dir=CACHE_DIR, schema=None, launch=None, last_session=True):
     """review() stored under work/reports/strategy/<hash16>-s<session>-v<version>.json; the cached file is returned
-    when it exists. The comparison is attached from the other cached sessions and is not stored."""
+    when it exists. The key is the archive hash, the session and ANALYZER_VERSION (this module plus strategypairs and
+    matchoutcome versions). The comparison is attached from the other cached sessions and is not stored."""
     path = cache_file(cache_dir, sha256, session)
     rev = None
     try:
@@ -902,7 +987,7 @@ def cached_review(session_rows, sha256, session, cache_dir=CACHE_DIR, pairs=None
     except (OSError, ValueError):
         pass
     if rev is None:
-        rev = review(session_rows, session, sha256, pairs)
+        rev = review(session_rows, session, sha256, schema, launch, last_session)
         try:
             Path(cache_dir).mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix('.tmp')

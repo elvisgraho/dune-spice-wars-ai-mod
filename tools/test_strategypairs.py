@@ -168,11 +168,11 @@ class Limits(unittest.TestCase):
 
     def test_rows_after_the_win_row_do_not_change_the_review(self):
         base = forced(1000.0)
-        after = [row('win', 1010, 90, v='Hegemony', f=A, blk=1)] + forced(1100.0, sender=H, to=F)
+        after = [row('win', 1010, 90, v='Hegemony', f=A, blk=1)] + [dict(r, _line=r['_line'] + 100) for r in forced(1100.0, sender=H, to=F)]
         res = sp.pair_histories(base + after)
         self.assertEqual(len(res['changes']), 1)
-        self.assertEqual(res['coverage']['cut_at_win_row']['g'], 1010)
-        self.assertEqual(res['coverage']['skipped'].get('after the win row'), len(forced(1100.0, sender=H, to=F)))
+        self.assertEqual(res['coverage']['cut']['g'], 1010)
+        self.assertEqual(res['coverage']['skipped'].get('after the cut row'), len(forced(1100.0, sender=H, to=F)))   # the cut is matchoutcome's: by source line
 
     def test_a_window_that_outlasts_the_log_is_open_at_cutoff(self):
         c = sp.pair_histories(forced(1000.0) + [row('pdec', 1100, 99, f=A, to=H, act='wait', why='none', r=-1)])['changes'][0]
