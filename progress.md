@@ -150,7 +150,12 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    2.p<pairs>.m<outcome>` (bump it on any change to what the review returns), `mod log` passes `source_sha256` and
    `launch`. Checked on 120610 / 122247 / 125641 / 132825 (cut lines equal matchoutcome; g3370 / g4190 forced peaces
    named). Open: live AI-off span > 60 s; a truce turning point on a real match; cache ignores a changed launch sidecar.
-   Running: assassination and counterintelligence (opsbrain/). Open: planner reads no campaign reach (needs a
+   Assassination evidence merged, unseen live: rows `opatg` `opatk` `opag` `opinv` `opcsf`, `opsurv` per attacker,
+   `opcell` `fb` / `sol`, `opvan` `cf` / `cn`, `opbuy` quote; Cell Search wrapper drops villages whose cell was already
+   found (103134: Harkonnen searched 864 twice). Check: `mod testbed on --scenario assassim`, rows above, no repeat
+   `opvan` on a village after `cf` 1 while others exist, no `trap`. Open: is a held op cancelled for a search Solari
+   can't cover (`opcell sol`); partner agent-level / held-op reads in `opsbrain/agents.py` / `buying.py` (plan level
+   and go time are campaign coordination; those two are private state). Open: planner reads no campaign reach (needs a
    bkcamp reach map); construction completion needs an entry patch of virtual `onFinishConstruction`.
    Diplomacy (user, `docs/AUTONOMOUS-DIPLOMACY.md`). Merged, unseen live: public-only partner forecasts (bkill truce
    offers, council pursue/hold reserve = open opposition, deny ballot, `ppt` pact record read public wars only, never

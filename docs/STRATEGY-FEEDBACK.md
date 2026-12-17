@@ -83,7 +83,7 @@ Report partner forecasts only when recorded before the event. Separate support t
 
 ### 5. Instrument only the decisions the replay cannot explain
 
-First measure which recurring questions lack evidence. Add a sparse decision row at the owning rule on a material change or review. Prioritize ballot choice (built: `cnact` `ch` / `sk` / `pl` / `fl` for rule ballots), actual research completion (built: `rdev`), contract settlement and assassination outcomes where the existing reader cannot reconstruct them. Link downstream commitments by a stable decision ID independent of `vplan.rev`. Capture existing inputs and calculations only.
+First measure which recurring questions lack evidence. Add a sparse decision row at the owning rule on a material change or review. Prioritize ballot choice (built: `cnact` `ch` / `sk` / `pl` / `fl` for rule ballots), actual research completion (built: `rdev`), contract settlement and assassination outcomes (built: `opatk` / `opinv` / `opsurv` per attacker). Link downstream commitments by a stable decision ID independent of `vplan.rev`. Capture existing inputs and calculations only.
 
 - Record actor, target, objective, trigger, chosen option, best considered alternative including waiting, why rejected, binding constraint, expected effect and deadline. Distinguish never evaluated from evaluated and rejected.
 - For joint plans record required support, expected contributor and arrival, evidence for that expectation, fallback and what would invalidate the plan. If the policy makes no such estimate, leave it null. That absence is a useful finding.
@@ -139,7 +139,7 @@ Only after enough clean finishes, try an offline model estimating each player's 
 
 1. Outcome classification is built. Ship the four-player timeline and run the enabled-victory pilot. Start collecting comparable results immediately.
 2. Build three offline reviews in parallel on that timeline. Follow Influence from trade through council to war, follow tax and market deadlines through spending, and follow campaign requests through research to usable military power. Include the two campaign examples above. Publish the short review from step 6.
-3. Add sparse evidence for unresolved links. Prioritize coalition ballot alignment and assassination start, detection and termination. Exercise offense and defense together. Use [the coverage cases](STRATEGY-EVIDENCE.md) to decide what needs a focused run.
+3. Add sparse evidence for unresolved links (built: coalition ballot alignment `cnact`, assassination start / detection / termination). Exercise offense and defense together (`assassim`). Use [the coverage cases](STRATEGY-EVIDENCE.md) to decide what needs a focused run.
 4. Compare hypotheses on held-out games. Keep a separate result for each opposing lineup. If a change only exploits one predictable set of partners, record that limitation.
 
 First experiment, done (victory.py): 120610's `kd=2` / `mode=run` came from the killplan's KILL_DAYS_DIV 200. Under normal settings a fresh intervene needs `elr` above about 672 days, so a 150-day leader gets `disrupt`. The real hole was that `run` dropped assembly days while every campaign stayed in phase 0; a held intervene now reads `mode=asm` and counts assembly until the campaign leaves attrition. The competing explanation held: bkreach gave Pm/Da mean 0.27 against the muster bar 1.65 (gate share 0.68). The `sd=99` CHOAM flag is `CH_NONE` (no finish), not a forecast. Left: feed campaign reach into the planner (needs a reach map posted by bkcamp) and measure timely effects live.
