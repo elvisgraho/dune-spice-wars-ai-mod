@@ -193,16 +193,16 @@ def format_worm_episodes(report):
     return '\n'.join(out)
 
 
-GOAL_ENDS = ('expired', 'invalid', 'holdend')  # gfx statuses that end or stall a goal (rules/goals.py)
+GOAL_ENDS = ('expired', 'invalid', 'done', 'holdend')  # holdend ends the Authority hold only
 
 
 def goal_outcomes(rows):
     """What became of each external goal (docs/TESTBED.md `gack` / `gfx`), the steerer's read-back. One entry per
     faction and revision: its ack (accepted or rejected and why), how long it was progressing (`gfx` boost / lead /
     wait rows: first and last game s, count), and its outcome: `rejected`, `expired` (the game ended it past expiry),
-    `invalid` (its village went), `holdend` (the Authority hold gave up), `done` (a capture goal whose village was not
-    the faction's when the goal was accepted and is at the last row naming it) or `held` (none of those by the log
-    end). Villages are matched by id."""
+    `invalid` (its village went), `holdend` (the Authority hold gave up), `done` (the game's capture verdict,
+    falling back to observed ownership in old logs) or `held` (none of those by the log end).
+    Villages are matched by id. Adviser rules have separate episodes in the roleplay scorecard."""
     goals, owner = {}, {}
     for e in sorted((e for e in rows if time_of(e) is not None), key=time_of):
         for key in ('tgt', 'mission', 's'):
@@ -210,7 +210,7 @@ def goal_outcomes(rows):
             if isinstance(ent, dict) and ent.get('k') == 'Village' and number(ent.get('id')):
                 owner[ent['id']] = ent.get('o')
         kind = e.get('e')
-        if kind not in ('gack', 'gfx') or not number(e.get('rev')):
+        if kind not in ('gack', 'gfx') or e.get('op') == 'rules' or not number(e.get('rev')):
             continue
         entry = goals.setdefault((e.get('f'), e['rev']), {'faction': e.get('f'), 'rev': e['rev'], 'ack': None,
                                                           'kind': None, 'target': None, 'expires': None,
@@ -224,7 +224,8 @@ def goal_outcomes(rows):
             continue
         status = e.get('st')
         if status in GOAL_ENDS:
-            entry['end'] = entry['end'] or status
+            if entry['end'] in (None, 'holdend'):
+                entry['end'] = status
         else:
             entry['progress'][status] += 1
         entry['first_game_s'] = time_of(e) if entry['first_game_s'] is None else entry['first_game_s']

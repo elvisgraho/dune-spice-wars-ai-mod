@@ -253,7 +253,8 @@ def _install(cx, helpers, new_ids):
     stance = build_pair_stance(cx, defend)  # rules/pairs.py: the directed pair reading (leader / member / held siege); the war producers read it too
     dmz = build_dmz(cx, helpers, fpow, defend, stance)  # rules/dmz.py: border observation, truce-break proposal
     pguard = build_pguard(cx, helpers, fpow, defend, pw, stance)  # rules/dmz.py: truce-break proposal over our next Annex
-    helpers['rpban'], helpers['rpon'] = build_roleplay_ban(cx, helpers), build_roleplay_on(cx, helpers)  # rules/roleplay.py: the declaration-ban table (empty: always false)
+    helpers['rpon'] = build_roleplay_on(cx, helpers)
+    helpers['rpban'] = build_roleplay_ban(cx, helpers)  # orders may ask before the first pair tick
     helpers['rpadv'] = build_roleplay_adv(cx, helpers)  # rules/roleplay.py: the adviser's ban list entry (after rpon: it calls it)
     new_ids.update({helpers['rpban'], helpers['rpon'], helpers['rpadv']})
     pwake = build_pair_wake(cx)  # rules/pairs.py: wake records of refused actions

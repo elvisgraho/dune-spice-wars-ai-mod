@@ -438,6 +438,12 @@ Where death or survival cannot be established, report unknowns.
 
 ## Open implementation checks
 
+- [ ] Live verification of diplomacy callbacks and steering. In `roleplay_adviser`, check the first ban lookup,
+  a replacement's separate scorecard window and a manual rules edit while a capture stays active. Check that the
+  adviser sees actual `dstat` changes for either party and no peace on a refused offer. In `vsvanilla`, updates
+  to a vanilla actor should get `gack` rejected for faction. Interrupted trade and declaration paths use offline
+  fault injection. No live evidence yet for these changes.
+
 The [policy](docs/AI-POLICY.md) describes the current code. The following questions still need live evidence.
 
 - [ ] **Pilot first.** Inspect an existing matrix with `bench.py status NAME` or create a fresh one with

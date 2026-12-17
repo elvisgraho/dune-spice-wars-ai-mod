@@ -333,8 +333,9 @@ rules). Code: `tools/rules/goals.py`, `tools/goalfeed.py`,
 `work/goals.json` is `{"updates": [...]}` with the latest update of each faction and slot (`goal`: set / clear, `rules`:
 op rules, so one never drops the other); `work/goals.state.json` counts revisions per faction (one counter for both
 slots; the game judges stale per slot). `mod.cmd goal rules FACTION [--ban VICTIM[:UNTIL]]... [--base REV]` replaces a
-faction's adviser list by hand; live check: `gack` op rules accepted, then `rpon` src adv for each ban and `rpoff` why
-removed / replaced / expired, and `rpblk` by adv on an attempted declaration; the scorecard live checks print one
+faction's adviser list by hand. Look for `rpoff` src adv on removal or replacement and `rpon` src adv for each new
+or changed ban before `gack` op rules accepted. Expiry logs `rpoff` separately. An attempted declaration logs
+`rpblk` by adv. The scorecard live checks print one
 `roleplay adviser A->B` line per entry. `goalfeed.publish` holds an OS lock on `work/goals.lock` around its read-modify-write, so several
 sidecars (one per faction) and `mod.cmd goal` never drop each other's entry; `tools/steer/stress_publish.py` checks it. Both outlive the match, so an old update is accepted at the next match's first poll unless
 its updates are pinned with `--match` (the 20:18 `wormtest` match took the 19:56 match's goals at g 0.1).
@@ -413,6 +414,10 @@ the current folder is. One steered faction per run (`--faction`); the other fact
 3. Outputs: the report; `work/steer/<faction>-<provider>-<time>.ledger.jsonl` (every decision: edit, trigger, why, the
    metric it expects to move and its review time, then `hit` or `miss`); `--digest-log` (digest and events of each call).
 
+The live sidecar reads a complete batch of log lines before asking for an edit. A `dstat` transition involving
+the steered faction signals war or peace. A rejected offer or declaration alone does neither. A newer capture
+revision during a call invalidates a pending set or clear, independently of the adviser rules revision.
+
 Guards the sidecar enforces (Step 1; numbers are proposals, `--dwell`, `--window`, `--stale-s`, `--budget-goal` override
 four): digest freshness, a valid `expect`, a target from the digest, no edit while the goal is progressing (a P0 event
 lifts that), a named trigger, dwell 180 s, no return to a dropped target for 600 s, 2 goal edits per 600 s, lock for
@@ -421,7 +426,7 @@ lifts that), a named trigger, dwell 180 s, no return to a dropped target for 600
 output). The SDK is imported only when `claude` is chosen. A local model is another class in `steer/providers.py`.
 
 **Adviser rules (op `rules`).** Besides goals, a steered faction may edit its adviser `forbidDeclaration` list. The digest's
-`rules` block gives `rev` (the faction's last accepted goals-file revision, the `baseRevision` an edit must carry),
+`rules` block gives `rev` (the faction's last accepted rules revision, the `baseRevision` an edit must carry),
 `victims` (other factions with a `bthreat` row in the last 900 game s), `items` (`id`, `to`, `until`, `src` adv = editable,
 scn = the scenario's, read only) and `max`; `budget.rleft` is the rule budget left. A reply lists changes (`add` victim +
 `until`, `change` id + `until`, `remove` id; `until` null / 0 = the whole match) and the sidecar publishes the complete
@@ -719,6 +724,9 @@ The boosted archive `20261216-141526` is useful for checking the reader against 
 Its 95 `odead` rows count recorded order deaths. It cannot establish normal-start attrition.
 
 ## Check cost (offline check: unit suite, bcheck, lifecycle)
+
+`tools/bcheck.py --scenario NAME` loads the same scenario overlay, AI switches and roleplay rules as the installer.
+It checks the emitted AI functions. A live run still needs the installed patches and a Steam launch.
 
 A build is `boot.load` (crashlink parses ~13 MB of HashLink bytecode into ~1.1 GB of Python objects, estimated 8-12 s) plus
 `inject.apply` (edits that parse in place, so a parse serves one build; estimated 12-15 s) plus, for bcheck, the lint

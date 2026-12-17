@@ -47,6 +47,8 @@ class EventDetector:
             if handler:
                 out += handler(row, g) or []
             out += self._villages(villages, g)
+        elif kind == 'dstat' and row.get('to') == self.f:
+            out += self._on_dstat(row, g)
         if g - self.last_hb >= self.lim.heartbeat:
             self.last_hb = g
             out.append(Event('heartbeat', '', P2, g))
@@ -95,12 +97,17 @@ class EventDetector:
         if r.get('st') == 'nocand' and tgt == self.goal_target():
             return [Event('goal_nocand', str(tgt), P1, g)]
 
-    def _on_dmz(self, r, g):
-        if r.get('act') == 'war':
-            return [Event('war', str(r.get('vs')), P0, g)]
-
-    def _on_peace(self, r, g):
-        return [Event('peace', str(r.get('from')), P0, g)]
+    def _on_dstat(self, r, g):
+        # One engine change covers both parties. Offer refusals and failed war calls also
+        # log peace / dmz, so those rows cannot establish a change.
+        other = r.get('to') if r.get('f') == self.f else r.get('f')
+        before, after = r.get('st0'), r.get('st1')
+        if other and before and before != after:
+            if after == 'War':
+                return [Event('war', str(other), P0, g)]
+            if before == 'War' and after in ('Peace', 'TributeLiege', 'TributeSubject', 'Alliance'):
+                return [Event('peace', str(other), P0, g)]
+        return []
 
     def _on_bkill(self, r, g):
         if r.get('act') == 'level' and r.get('lvl') != self.bk_lvl:

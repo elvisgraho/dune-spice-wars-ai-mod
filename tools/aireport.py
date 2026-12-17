@@ -132,7 +132,7 @@ def _ereason(i):
         import json as _j
         from pathlib import Path as _P
         try:
-            _EREASON = _j.load(open(_P(__file__).with_name('ereason.json')))
+            _EREASON = _j.loads(_P(__file__).with_name('ereason.json').read_text(encoding='utf-8'))
         except OSError:
             _EREASON = []
     return _EREASON[i] if i < len(_EREASON) else str(i)

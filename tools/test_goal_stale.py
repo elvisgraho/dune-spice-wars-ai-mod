@@ -41,6 +41,14 @@ class GoalStaleSmoke(unittest.TestCase):
         out = logfeedback.goal_outcomes(rows)
         self.assertEqual(out[0]['outcome'], 'expired')
 
+    def test_capture_verdict_survives_a_later_loss_and_unrelated_rules_edits(self):
+        events = [row('gack', 1, rev=1, op='set', status='accepted', kind='capture', tgt=972),
+                  row('gfx', 2, rev=1, st='holdend', tgt=972),
+                  row('gack', 3, rev=2, op='rules', status='accepted'),
+                  row('gfx', 4, rev=1, st='done', tgt=972),
+                  row('ascore', 5, tgt=dict(VIL, o='Fremen'))]
+        self.assertEqual([x['outcome'] for x in logfeedback.goal_outcomes(events)], ['done'])
+
 
 F = 'Smugglers'
 VIL = {'id': 972, 'k': 'Village', 'o': None, 'p': 'Tabbu'}
@@ -92,7 +100,7 @@ class SteerLifecycle(unittest.TestCase):
         sc = self.sidecar(publish=lambda u: {'revision': 1})
         sc.drain = lambda: sc.on_row(row('end', 59.0, oid=1, why='Success', tgt=dict(VIL, o=F)))
         sc.provider = Replier(sc.drain)
-        sc.on_row(row('dmz', 200.0, act='war', vs='Fremen'))
+        sc.on_row(row('dstat', 200.0, st0='Peace', st1='War', to='Fremen'))
         sc.on_row(row('ascore', 290.0, s=178.0, tgt=VIL))
         sc.on_row(row('snap', 300.0, structs=2.0))
         self.assertEqual(sc.stats.calls, 1)
@@ -103,7 +111,7 @@ class SteerLifecycle(unittest.TestCase):
     def test_a_goal_the_game_refused_gives_its_budget_back(self):
         sc = self.sidecar(publish=lambda u: {'revision': 7})
         sc.provider = Replier(lambda: None)
-        sc.on_row(row('dmz', 200.0, act='war', vs='Fremen'))
+        sc.on_row(row('dstat', 200.0, st0='Peace', st1='War', to='Fremen'))
         sc.on_row(row('ascore', 290.0, s=178.0, tgt=VIL))
         sc.on_row(row('snap', 300.0, structs=2.0))
         self.assertEqual(len(sc.guards.accepted), 1)

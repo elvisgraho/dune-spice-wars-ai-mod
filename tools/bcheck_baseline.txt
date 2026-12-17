@@ -16,7 +16,6 @@ hunt.build_hunt  Mov (ptr) unassigned on some path | vt = b.call('haxe.ds.Object
 hunt.build_hunt  ToInt (f6) unassigned on some path | self.fb.op('ToInt', dst=dst, src=f) <- b.put(d, k, b.to_int(r)) <- _log_ev(fb, b, cx, helpers, 'hunt', [('f', fb.get(fac, 'kind')), ('act', act), *([('why', why)] if why else []),
 orders.build_empty_resupply  Mov (ptr) unassigned on some path | fb.op('Mov', dst=src, src=r) <- _log_ev(fb, b, cx, helpers, 'rsfull', [('a', a), ('n', b.field(3, 'length'))])
 orders.build_order_keep  Call1 (ptr) unassigned on some path | self.fb.op(f'Call{n}', dst=dst, fun=f.findex.value, **{f'arg{i}': a for i, a in enumerate(conv)}) <- _log_ev(fb, b, cx, helpers, 'okeep', [('f', fb.get(b.call('ent.Entity.get_owner', ue), 'kind')), ('n', fb.dyn(left)),
-peace.build_peace_gate  Ret (ptr) unassigned on some path | fb.op('Ret', ret=res)
 raid.build_raid  ToInt (f6) unassigned on some path | self.fb.op('ToInt', dst=dst, src=f) <- b.put(d, k, b.to_int(r)) <- _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'abort'), ('why', why),
 rally.build_rally  SDiv (f6) unassigned on some path | fb.op('SDiv', dst=rbf, a=bm, b=bh)
 rally.build_rally  ToInt (f6) unassigned on some path | self.fb.op('ToInt', dst=dst, src=f) <- b.put(d, k, b.to_int(r)) <- _log_ev(fb, b, cx, helpers, 'rally', [('f', fb.get(fac, 'kind')), ('act', 'giveup'), ('s', dz), ('H', bh),

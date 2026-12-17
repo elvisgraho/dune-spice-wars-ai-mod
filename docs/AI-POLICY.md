@@ -85,7 +85,8 @@ A scenario roleplay ban (`forbidDeclaration`, `roleplay.py`) sits ahead of every
 base-kill war included) and the order-completion war check it right after the partner skip, before plan / bought / reserve / wake
 and the engine call, so a banned war logs `rpblk` (throttled per pair and writer), sets no wake record and the order ends as
 refused; truce and force-peace offers are untouched. The ban reads one runtime table (`rptab`, `roleplay.py`: per faction
-the entries {victim kind, until, src}); `aimod_rpon` seeds its `scn` entries from the scenario once and logs `rpoff` once for
+the entries {victim kind, until, src}). The first lookup, adviser update or pair pass seeds the scenario entries through
+`aimod_rpon`, so even an early order checks them. It logs `rpoff` once for
 each that lapses, and `aimod_rpadv` replaces a faction's whole `adv` list (the adviser's), refusing a victim that already has a
 `scn` entry (`scoped`: an adviser cannot shorten or remove a player restriction) or an invalid one (`rule`). With no scenario
 rule and no adviser entry the table is empty and the ban is false everywhere. The steering sidecar (`tools/steer`) is the only
@@ -100,6 +101,10 @@ last accepted revision: `base` / `stale`) and a list in `rules`, then hands the 
 revision counter is one per faction, and staleness is judged per slot: a rules update never touches the capture goal and a
 capture update never touches the adviser table. An `rpblk` row carries the entry's `by` (`scn` / `adv`), `until` and, for a
 scenario entry, its `rule`.
+
+The shared goal reader rejects both slots for a vanilla faction. Once an order identifies a peace target, its
+callback receives `Invalid` unless the declaration succeeds. This prevents a second declaration if the first
+call throws. An interrupted trade answer also returns `Invalid` without replaying the transaction.
 
 Producers propose, one local decision acts (`pairs.py`). `dmz` (truce break over border villages or an enclave),
 `pguard` (truce break over our next Annex), `bkprop` (war on the leader, the coalition pact) and `fpeace` (force

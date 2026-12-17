@@ -1075,8 +1075,8 @@ def _live_roleplay(ev):
                 and e.get('st0') in ('Peace', 'TributeLiege', 'TributeSubject') and not any(abs(_g(e) - g) <= 1 for g in routed)]
         blk = [e for e in ev['rpblk'] if pair(e)]
         vet = [e for e in ev['rpblk'] if e.get('f') == a and e.get('src') == 'op' and e.get('to') is None]
-        late = [e for e in blk if until is not None and _g(e) > until]
-        tru = [e for e in ev['dtru'] if pair(e)]
+        late = [e for e in blk if not live(e)]
+        tru = [e for e in ev['dtru'] if pair(e) and live(e)]
         bad = wars or stat or late
         verdict = 'VIOLATION' if bad else ('ok' if blk or tru else 'inconclusive (the ban never bit)')
         by = {}
@@ -1093,11 +1093,13 @@ def _live_roleplay(ev):
         elif until is not None:
             line += f' | expired at g {int(until)}'
         out.append(line)
-    offs = sorted(ev['rpoff'], key=_g)
+    offs = sorted((e for e in ev['rpoff'] if e.get('src') != 'scn'), key=_g)
     for on in sorted((e for e in ev['rpon'] if e.get('src') == 'adv'), key=_g):
         a, b, start, until = on.get('f'), on.get('to'), _g(on), _n(on.get('until'))
         pair = lambda e: e.get('f') == a and e.get('to') == b  # noqa: E731
-        off = next((x for x in offs if pair(x) and _g(x) >= start), None)
+        # A replacement closes the old entry and opens the new one at exactly the same g.
+        # Consume the end once, otherwise it also hides violations of the replacement.
+        off = next((offs.pop(i) for i, x in enumerate(offs) if pair(x) and _g(x) >= start), None)
         ends = [x for x in (until, _g(off) if off else None) if x is not None]
         end = min(ends) if ends else None
         inwin = lambda e: _g(e) >= start and (end is None or _g(e) < end)  # noqa: E731 - the entry holds at this row

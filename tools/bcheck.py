@@ -7,7 +7,7 @@ The default build of hlboot.dat is also linted by tools/test_bcheck.py on the bu
 (`--boot hlbootdx.dat`) and for builds with other AIMOD_SWITCHES.
 Add --boot hlboot.dat (or hlbootdx.dat) to lint one boot only.
 Add --commands to list direct engine command sites in emitted functions, including diagnostic wrappers.
-Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`: rules/wormtest.py; `opTest`: rules/optest.py; `campaignTarget`: rules/bkcamp/muster.py).
+Add --scenario NAME to lint the scenario's AI build (switches, roleplay, wormTest, opTest and campaignTarget).
 
 - kinds: Mov / arithmetic / compares / call args and results / Ret / Field / SetField / constants with registers of
   different kinds (int, float, bool, pointer). A float result stored in a pointer register (a Python variable reused
@@ -33,7 +33,6 @@ Add --scenario NAME to build with that testbed scenario's build keys (`wormTest`
   crashes D4X.exe before game.log opens (0xc0000005 at +0x13d05, 2026-12-17). Never baselined.
 - dead trap: a try_() whose body holds only ops that cannot throw. Not baselinable: drop the try_().
 Not a load test: the JIT can still reject what this passes; only a Steam launch proves a build loads."""
-import json
 import re
 import sys
 import time
@@ -160,7 +159,7 @@ def command_sites(code, appended, built):
     for fn in appended:
         rule, _, locations = built[fn.findex.value]
         for pc, op in enumerate(fn.ops):
-            if not op.op.startswith('Call') or 'fun' not in op.df:
+            if op.op not in DIRECT:
                 continue
             name = engine.get(op.df['fun'].value)
             if name:
@@ -251,9 +250,19 @@ def _trap_ranges(f):
     return out
 
 
+DIRECT = frozenset(('Call0', 'Call1', 'Call2', 'Call3', 'Call4', 'CallN'))
+REFERENCES = DIRECT | {'InstanceClosure', 'StaticClosure'}
+
+
 def _static_calls(f):
-    """[(op index, called function id)] for the direct calls of f."""
-    return [(j, op.df['fun'].value) for j, op in enumerate(f.ops) if op.op.startswith('Call') and 'fun' in op.df]
+    """Direct calls and vgate's immediate call of a static closure. CallClosure.fun is a register."""
+    for j, op in enumerate(f.ops):
+        if op.op in DIRECT:
+            yield j, op.df['fun'].value
+        elif op.op == 'CallClosure' and j:
+            prev = f.ops[j - 1]
+            if prev.op == 'StaticClosure' and prev.df['dst'].value == op.df['fun'].value:
+                yield j, prev.df['fun'].value
 
 
 # Ops that cannot throw: constants, register moves, every jump (a compare of two registers or a null test), plain
@@ -262,31 +271,24 @@ def _static_calls(f):
 # divisions do not. A DynSet on an object this function built itself (`_fresh`) and the string-box alloc
 # `$String.__alloc__` (`_ALLOC`) cannot throw either: _leaks() excepts them, so a log row can be built before its try_().
 _NO_THROW = frozenset(('Bool', 'Int', 'Float', 'Null', 'Mov', 'Ret', 'Label', 'Not', 'MakeEnum', 'Incr', 'Decr',
-                       'Add', 'Sub', 'Mul', 'Neg', 'ToInt', 'ToSFloat', 'ToUFloat', 'New', 'String', 'GetGlobal')) | JUMPS
+                       'Add', 'Sub', 'Mul', 'Neg', 'ToInt', 'ToSFloat', 'ToUFloat', 'New', 'String', 'GetGlobal',
+                       'StaticClosure')) | JUMPS
 _ALLOC = '$String.__alloc__'
 
 
 def call_targets(code, n=None):
-    """Multiset of the functions the first n functions of the code (all if None) call directly."""
+    """Multiset of direct calls and closure bindings. Several vanilla predicates are wrapped at binding time."""
     from collections import Counter
     return Counter(op.df['fun'].value for f in code.functions[:n] for op in f.ops
-                   if op.op.startswith('Call') and 'fun' in op.df)
+                   if op.op in REFERENCES)
 
 
 def mark_wrapped(code, before, n0):
-    """Set code.wrapped_originals: the vanilla functions whose direct calls the build redirected (the multiset
+    """Set code.wrapped_originals: the vanilla functions whose calls or bindings the build redirected (the multiset
     `call_targets(code)` taken before the build lost them, counted over the vanilla functions only). A wrapper's call of one is its pass-through of the original.
     Every build that is linted calls this: bcheck.build and campaign_probe.Probe."""
-    code.wrapped_originals = {t for t, n in (before - call_targets(code, n0)).items() if t < n0 and n > 0}
-
-
-def _forwards(op, wrapped, appended):
-    """A call of a wrapped original (whatever it throws, vanilla's caller got before the wrapper existed) or of another
-    appended function (untrapped() follows every direct call outside a try_() and checks that callee's own ops)."""
-    if not op.op.startswith('Call') or 'fun' not in op.df:
-        return False
-    t = op.df['fun'].value
-    return t in wrapped or t in appended
+    originals = {f.findex.value for f in code.functions[:n0]}
+    code.wrapped_originals = originals.intersection(before - call_targets(code, n0))
 
 
 def _guarded(f):
@@ -316,18 +318,19 @@ def _fresh(f):
 def _leaks(f, wrapped, appended, alloc=None):
     """Indices of the ops of f that can throw outside every try_() and are no pass-through call."""
     guarded, fresh = _guarded(f), _fresh(f)
+    calls = dict(_static_calls(f))
     return [j for j, op in enumerate(f.ops) if j not in guarded and op.op not in _NO_THROW
-            and op.op not in ('Trap', 'EndTrap') and not _forwards(op, wrapped, appended)
+            and op.op not in ('Trap', 'EndTrap')
             and not (op.op == 'DynSet' and op.df['obj'].value in fresh)
-            and not (op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == alloc)]
+            and not (j in calls and (calls[j] in wrapped or calls[j] in appended or calls[j] == alloc))]
 
 
 def untrapped(code, n0, n1, built):
     """Issues for appended functions reachable from a vanilla call site with a throwing op outside every try_().
     A vanilla function that calls an appended one outside its own try block is a root; from each root follow the
     direct calls that sit outside a try_() block. In a reached function every op must be unable to throw (_NO_THROW),
-    sit inside a try_() (body or handler), or call a wrapped original or an appended function (_forwards): anything else throws into vanilla's caller.
-    Closures and method calls are not followed. Accept a reviewed one with `--update-baseline --reason`."""
+    sit inside a try_() (body or handler), or call a wrapped original or an appended function.
+    Dynamic closures and method calls are not followed. Accept a reviewed one with `--update-baseline --reason`."""
     appended = {f.findex.value: f for f in code.functions[n0:n1]}
     alloc = boot.func_by_name(code, _ALLOC).findex.value
     wrapped = getattr(code, 'wrapped_originals', frozenset())
@@ -382,7 +385,7 @@ def dead_traps(code, n0, n1, built):
     return out
 
 
-def build(boot_name, wormtest=None, campaign_target=None, optest=None):
+def build(boot_name, wormtest=None, campaign_target=None, optest=None, roleplay=None):
     """Parse one boot and build the mod into it, with each op's rule source line recorded (the baseline keys use them).
     Returns (code, n0, n1, built): the appended functions are code.functions[n0:n1], `built` is FB.BUILT as of this build.
     inject.apply edits the parsed code in place, so a parse serves one build."""
@@ -390,7 +393,7 @@ def build(boot_name, wormtest=None, campaign_target=None, optest=None):
     code = boot.load(Path(__file__).resolve().parents[1] / 'backup' / boot_name)
     n0 = len(code.functions)
     before = call_targets(code)
-    boot._ai_log(code, wormtest, campaign_target, optest)
+    boot._ai_log(code, wormtest, campaign_target, optest, roleplay)
     mark_wrapped(code, before, n0)
     return code, n0, len(code.functions), dict(FB.BUILT)
 
@@ -564,16 +567,17 @@ def new_issues(code, n0, n1, built):
 def main():
     if '--update-baseline' in sys.argv and not _reason():
         sys.exit('bcheck: --update-baseline needs --reason "why these unassigned reads are fine" (nothing built)')
-    wormtest = campaign_target = optest = None
+    keys = {}
     if '--scenario' in sys.argv:
-        name = sys.argv[sys.argv.index('--scenario') + 1]
-        scenario = Path(__file__).resolve().parents[1] / 'testbed' / 'scenarios' / f'{name}.json'
-        keys = json.loads(scenario.read_text(encoding='utf-8'))
-        wormtest, campaign_target, optest = keys.get('wormTest'), keys.get('campaignTarget'), keys.get('opTest')
+        import mod
+        keys = mod.load_scenario(sys.argv[sys.argv.index('--scenario') + 1])
+        mod.set_switches(keys.get('switches'))
+        mod.check_roleplay(keys)
     known = accepted()
     total, seen = 0, set()
     for name in _boots():
-        code, n0, n1, built = build(name, wormtest, campaign_target, optest)
+        code, n0, n1, built = build(name, keys.get('wormTest'), keys.get('campaignTarget'), keys.get('opTest'),
+                                    keys.get('roleplay'))
         if '--commands' in sys.argv:
             for site in command_sites(code, code.functions[n0:n1], built):
                 print('command', *site, sep=chr(9))

@@ -27,7 +27,7 @@ leader, and act=accept why coalition.
 """
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import vanilla_gate
-from rules.pairs import _pair_map, propose, ST_LEADER, ST_PARTNER, PK_FORCE, ENGAGE
+from rules.pairs import _pair_map, invalid_reason, propose, ST_LEADER, ST_PARTNER, PK_FORCE, ENGAGE
 
 
 def build_peace_gate(cx, helpers, stance, new_ids):
@@ -39,6 +39,8 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb = FB(cx, args, ret_t, fun_type=orig.type.value)
     b = B(fb)
     res = fb.reg(ret_t)
+    # A confirm/refusal may throw after changing the trade. Never replay it or return an unset EReason.
+    invalid_reason(fb, cx, res)
     done = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=done, value=False)
     guard = fb.try_()

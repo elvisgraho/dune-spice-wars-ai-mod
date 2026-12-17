@@ -89,9 +89,13 @@ Not observed: the Influence a forced treaty cost beyond `cost`, the orders a new
 
 ## Roleplay policy rows (rules/roleplay.py, rules/pairs.py, rules/ops.py)
 
-`rpon`, all fields present, once per scenario rule at the faction's first pair-decision pass, and once per new or changed adviser entry when `aimod_rpadv` applies a list: `f` actor kind, `to` victim kind, `until` the game second the `forbidDeclaration` ban ends (integer part; null = the whole match), `rule` the rule's index in the actor's scenario list (-1 for an adviser entry), `src` the entry's source (`scn` scenario, `adv` adviser). It is the policy record the report reads. Not logged when the scenario has no `roleplay` key and no adviser list was applied.
+`rpon` records each scenario rule on the first lookup, pair pass or adviser update for that actor. It also records
+each new or changed adviser entry. Fields are `f` (actor), `to` (victim), `until` (integer part of the end time in
+game seconds, null for the whole match), `rule` (scenario list index or -1 for an adviser entry) and `src` (`scn` or `adv`).
 
-`rpoff`, all fields present: an entry stopped holding. `f` actor kind, `to` victim kind, `why` `expired` (its `until` passed; logged once, at the first pair-decision pass after it), `removed` (an adviser list no longer names the victim) or `replaced` (an adviser list names it with another `untilGameS`; its new `rpon` follows).
+`rpoff` closes the entry for actor `f`, victim `to` and source `src` (`scn` or `adv`, omitted in older logs).
+Its `why` is `expired` on the first sweep after expiry, `removed` when the adviser drops a victim, or `replaced`
+when the expiry changes. A replacement's new `rpon` follows at the same game time.
 
 `rpblk`: a voluntary war the policy refused, instead of the `pdec` wait / blocked row of that decision (the refused pair never reaches `checkDeclareWar`: no engine refusal, no wake record, no `dwar`). `f` actor kind, `to` victim kind, `src` the writer (`dmz`, `pguard`, `bk` = the pair decision's proposal; `order` = vanilla's order completion, which then ends with reason Invalid; `op` = a vanilla hostile operation vetoed for an actor that holds any ban), `by` the ban entry's source (`scn` / `adv`; null for the `op` variant), `rule` / `until` those of the table entry that refused (`rule` -1 for an `adv` entry), `s` the structure the opportunity is about (null for `op`), `M` / `E` army powers, `st` the stance (0 none, 1 leader, 2 coalition member), `live` the proposal bit mask of the pass (as in `pdec`), `inf` our Influence. Throttled per pair and `src`. The `src` `op` variant has no `to` (the target is unknown before launch): `f`, `src` op, `op` (the vetoed operation, e.g. MMaraudersRaid); the report counts it per actor, not per pair.
 

@@ -21,17 +21,17 @@ integer part is what the log rows carry.
   active now (`until` null or above State.time). A null victim asks "does `fac` hold any active ban" (rules/ops.py
   vetoes vanilla's hostile operations with it). It reads the table, faction kinds and State.time, never an object id.
   Always emitted: with no scenario rules and no adviser entry the table is empty and it returns false, so callers need
-  no condition. Scenario entries exist from the faction's first `aimod_rpon` call (the first pair-decision pass).
+  no condition. A lookup before the first pair-decision pass seeds the scenario entries on demand.
 - `aimod_rpon(fac)` (build_roleplay_on): the first call per faction (map `rpon`) seeds its `scn` entries from the
   scenario constants and logs one `rpon` row {f, to, until, rule, src} per entry; every call then sweeps the
-  faction's entries and logs `rpoff` {f, to, why: expired} once for each that lapsed (`off` set). rules/pairs.py
+  faction's entries and logs `rpoff` {f, to, src, why: expired} once for each that lapsed (`off` set). rules/pairs.py
   calls it at the top of every pair-decision pass, so the policy is in the log before the first decision. `until` is
   null for a whole-match entry; `rule` is the index in the actor's scenario list, -1 for an adviser entry.
 - `aimod_rpadv(fac: ent.Faction, list: hl.types.ArrayDyn) -> String` (build_roleplay_adv), the one entry for adviser
   lists (piece B, the goals reader). `list` is the COMPLETE list of the faction's adviser bans, the cast
   `hl.types.ArrayDyn` of a JsonParser result with no conversion (null = an empty list: all adviser bans removed); each
-  element is an object {"faction": "<victim kind>", "untilGameS": <number > 0, optional: absent or null = the whole
-  match>} and nothing else (no `kind`: every entry is a declaration ban). It returns null when applied, else a reject
+  element is an object {"kind": "forbidDeclaration", "faction": "<victim kind>", "untilGameS": <number > 0, optional:
+  absent or null = the whole match>} and nothing else. It returns null when applied, else a reject
   `why` and changes nothing: `rule` (list over MAX_RULES, an element that is not an object, an unknown key, a `kind`
   that is missing or not forbidDeclaration, a victim
   that is not a String / the faction itself / not a faction of this match, a repeated victim, an untilGameS that is not
@@ -42,7 +42,7 @@ integer part is what the log rows carry.
   list) or `replaced` (same victim, other `untilGameS`; the new one then logs `rpon`); an entry that had already lapsed
   logs no second `rpoff`. The caller logs its own accept / reject row.
 The writers that call `aimod_rpban` (rules/pairs.py `war()` and the order-war closure, rules/ops.py) log `rpblk`; its
-`rule` / `until` come from the scenario constants only (-1 / null for an adviser ban)."""
+  `rule` comes from the scenario constants (-1 for an adviser ban), `until` from the active entry."""
 import math
 
 from rules.common import *  # noqa: F401,F403
@@ -191,7 +191,7 @@ def _log_entry(fb, b, cx, helpers, event, fac, e, rule):
 def _log_off(fb, b, cx, helpers, fac, e, why):
     """One `rpoff` row of entry `e` (why: a literal)."""
     _log_ev(fb, b, cx, helpers, 'rpoff', [('f', fb.get(fac, 'kind')), ('to', b.cast(fb.get(e, 'to'), 'String')),
-                                           ('why', why)])
+                                           ('src', b.cast(fb.get(e, 'src'), 'String')), ('why', why)])
 
 
 def build_roleplay_ban(cx, helpers):
@@ -202,6 +202,12 @@ def build_roleplay_ban(cx, helpers):
     fb.op('Bool', dst=res, value=False)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
+    if _rules(helpers):
+        # addOrder and the operation wrappers can run before the first scheduled diplomacy pass.
+        seeded = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpon'), fb.dyn(0))
+        fb.op('JNotNull', reg=seeded, offset='rp_ready')
+        fb.op('Call1', dst=fb.reg(cx.t('void')), fun=helpers['rpon'], arg0=0)
+        fb.label('rp_ready')
     arr = _arr(fb, b, cx, 0, False)
     fb.op('JNull', reg=arr, offset='end')
     t = b.field(_state(fb, b, cx), 'time')

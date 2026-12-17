@@ -4,7 +4,7 @@ logged, plus the public `bthreat` numbers. Nothing about another faction's armie
 Rows read (aireport.parse_lines dicts): snap, strat, bcamp (act state), bthreat, dmode, order, phase, end, stop, ascore,
 odead, gack, gfx, rpon, rpoff. Everything else is ignored, so a new row kind cannot change a digest.
 
-The `rules` block (adviser roleplay rules): `rev` the faction's last accepted goals-file revision (the baseRevision a rules
+The `rules` block (adviser roleplay rules): `rev` the faction's last accepted rules revision (the baseRevision a rules
 edit must carry), `victims` the other factions still alive (a bthreat row within ALIVE_AGE: an eliminated faction has no
 main base and logs none), `items` the active rules of this faction, `src` adv (editable) or scn (the scenario's, read
 only), each with a stable id (never reused in a match), `max` the adviser list bound. `fit` never trims it."""
@@ -49,7 +49,7 @@ class DigestBuilder:
         self.goal = {}               # rev, tgt, exp, st, need, qty, prev_qty
         self.rows_seen = 0
         self.seen = {}               # faction -> game s of its last bthreat row
-        self.rev = 0                 # last accepted goals-file revision of this faction (goal or rules)
+        self.rev = 0                 # last accepted revision of the rules slot
         self.scn = {}                # victim -> until: the scenario's rules (rpon src scn), read only
         self.adv = {}                # victim -> until: the adviser list the game accepted
         self.ids = {}                # (src, victim) -> rule id; the counter never reuses one
@@ -113,11 +113,14 @@ class DigestBuilder:
         self.deaths.append(r.get('g', self.g))
 
     def _on_rpon(self, r):
-        if r.get('src', SRC_SCN) == SRC_SCN and isinstance(r.get('to'), str):
-            self.scn[r['to']] = r.get('until')
+        # A manual edit or a replay has no local pending_rules entry.
+        if isinstance(r.get('to'), str):
+            table = self.adv if r.get('src') == SRC_ADV else self.scn
+            table[r['to']] = r.get('until')
 
     def _on_rpoff(self, r):
-        src = r.get('src', SRC_SCN)
+        # Earlier rpoff rows omitted src. Only one owner can hold a rule on a given victim.
+        src = r.get('src') or (SRC_ADV if r.get('to') in self.adv else SRC_SCN)
         (self.scn if src == SRC_SCN else self.adv).pop(r.get('to'), None)
         self.ids.pop((src, r.get('to')), None)
 
@@ -140,11 +143,13 @@ class DigestBuilder:
         return {'rev': self.rev, 'victims': alive, 'items': [r.view() for r in items], 'max': goalspec.MAX_RULES}
 
     def _on_gack(self, r):
-        rules = self.pending_rules.pop(r.get('rev'), None)
-        if r.get('status') == 'accepted' and isinstance(r.get('rev'), int):
-            self.rev = max(self.rev, r['rev'])
-        if rules is not None:  # the ack of a rules update: it is not a goal
-            if r.get('status') == 'accepted':
+        rev = r.get('rev')
+        if r.get('op') == 'rules' or (not r.get('op') and rev in self.pending_rules):
+            rules = self.pending_rules.pop(rev, None)
+            if r.get('status') != 'accepted' or not isinstance(rev, int) or rev < self.rev:
+                return
+            self.rev = rev
+            if rules is not None:
                 for victim in set(self.adv) - set(rules):
                     self.ids.pop((SRC_ADV, victim), None)  # a removed rule's id is gone for good
                 self.adv = rules
@@ -268,7 +273,7 @@ def content_hash(d):
     core = [d['posture']['post'], d['posture']['tgt'], (d.get('campaign') or {}).get('ph'), d['threat']['leader'],
             d.get('doctrine'), len(d['missions']), [t['id'] for t in d['targets']], econ.get('structs'),
             econ.get('armies'), goal['tgt'], goal['st'], goal['active'], goal['progressing'], d['budget']['left'],
-            (d.get('rules') or {}).get('rev'), (d.get('rules') or {}).get('victims')]
+            d.get('rules'), d['budget'].get('rleft')]
     return hash(dump(core))
 
 

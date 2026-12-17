@@ -21,7 +21,7 @@ tick chain, `aimod_goals(mil, dt)`, polls once over all factions:
   numbers and this module's literals are logged, never the file's strings.
 
 Checks of a new revision, in order (why): revision <= the last accepted one (stale), a field outside UPDATE (field),
-v not in ACCEPTED_VERSIONS (version; a v1 capture update stays valid), a match other than the session token (match; absent is fine), the faction isn't AI-controlled
+v not in ACCEPTED_VERSIONS (version; a v1 capture update stays valid), a match other than the session token (match; absent is fine), the faction isn't mod-controlled
 (faction), expiresGameS not a number above game time (expires; required for set), op outside OPS (op). clear: carries
 no goal (goal). set: goal is an object (goal) with fields from GOAL (field), kind in KINDS (kind), priority in
 PRIORITIES (priority), targetId the __uid of a live State.villages entry the faction doesn't own (target). observedGameS isn't checked, except
@@ -48,6 +48,7 @@ Focus: an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> 
 w from GOAL_W by priority, hi 1 for a high one), an accepted `clear` removes it. A rejected update leaves it as it was."""
 from goalspec import ACCEPTED_VERSIONS, GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, RULES_VERSION, UPDATE
 from rules.common import *  # noqa: F401,F403
+from rules.vgate import vanilla_gate
 
 T_INT, T_FLOAT, T_OBJECT = 1, 2, 4  # Type.ValueType indices: TNull, TInt, TFloat, TBool, TObject, ...
 if set(OPS) != {'set', 'clear', 'rules'} or set(ACCEPTED_VERSIONS) != {1, 2}:  # each op is its own branch of _validate
@@ -310,6 +311,7 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     check('faction')
     fb.op('JFalse', cond=b.field(fac, 'isAI'), offset='gv_no')
     fb.op('JNull', reg=b.field(fac, 'aiController'), offset='gv_no')
+    vanilla_gate(fb, b, fac, 'gv_no')  # one mod faction polls the file for every faction
     check('expires')
     fb.op('JNull', reg=fb.get(u, 'expiresGameS'), offset='gv_op')
     fb.op('JNull', reg=exp, offset='gv_no')

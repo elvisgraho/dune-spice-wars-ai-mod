@@ -49,6 +49,9 @@ class GoalFeedTests(unittest.TestCase):
 
     def test_rules_and_capture_updates_keep_separate_slots_and_share_the_counter(self):
         a = self.run_cli('set', 'Harkonnen', '1304')
+        with self.assertRaises(ValueError):
+            self.run_cli('rules', 'Harkonnen', '--ban', 'Fremen:nan')
+        self.assertEqual(self.updates(), [a])
         b = self.run_cli('rules', 'Harkonnen', '--ban', 'Fremen:900', '--ban', 'Atreides', '--observed', '12.5', '--match', 'tok-1')
         c = self.run_cli('set', 'Fremen', '1310')
         d = self.run_cli('rules', 'Harkonnen', '--base', '2')  # an empty list: all adviser bans removed

@@ -196,6 +196,14 @@ def propose(fb, b, cx, fac, e, kind, t, village=None):
         b.call('haxe.ds.ObjectMap.set', _pair_map(fb, b, cx, 'pps', fac), fb.dyn(e), fb.dyn(village))
 
 
+def invalid_reason(fb, cx, dst):
+    """Load the game's EReason.Invalid singleton for a failed order or trade callback."""
+    from boot import enum_singletons
+    if not hasattr(cx, 'ereason_globals'):
+        cx.ereason_globals = enum_singletons(cx.code, 'EReason')[1]
+    fb.op('GetGlobal', dst=dst, **{'global': cx.ereason_globals['Invalid']})
+
+
 def _reasons(cx):
     """EReason construct names (the enum sendTrade returns; checkDeclareWar and declareWar return the same)."""
     sendt = cx.fn('logic.TradeManager.sendTrade')
@@ -479,8 +487,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
                                              ('M', mp), ('E', ep), ('inf', inf), ('res', rsv)])
 
     def action_row(k):
-        """The row of the action itself, in the shape its producer logged before the decision moved here (the log
-        readers and steer/events.py read `dmz` act war as the war event): the engine result is `ri`."""
+        """The action attempt in the producer's original format. ri is the engine result, dstat the actual change."""
         f_, to_ = fb.get(fac, 'kind'), fb.get(x, 'kind')
         if k == PK_DMZ:
             _log_ev(fb, b, cx, helpers, 'dmz', [('f', f_), ('act', 'war'), ('vs', to_), ('n', n), ('cap', cap), ('r', ri),
@@ -743,11 +750,11 @@ def _order_row(fb, b, cx, helpers, fpow, fac, victim, tgt, stc, ri, inf, rsv, ps
                                          ('M', mp), ('E', ep), ('inf', inf), ('res', rsv)])
 
 
-def _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0, refuse, banned, allow, end):
+def _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0, refuse, banned, allow):
     """What `pdec` asks of a war on `victim` (a peace target of `fac`) for an order: stance, roleplay ban, plan, bought
     peace, our offer window, council reserve, WAR wake record, army wait, the engine's checkDeclareWar. Jumps to `banned`
     (roleplay ban), `refuse` (any wait or refusal; the wake record is set for an engine refusal) or `allow` (the engine
-    allows it; nothing is declared here), `end` on a null answer. Returns (the army wait map, a void register)."""
+    allows it; nothing is declared here). A null answer refuses. Returns (the army wait map, a void register)."""
     fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset=refuse)  # a partner is never a war target
     ban = fb.reg(cx.t('bool'))  # roleplay ban (rules/roleplay.py): first, ahead of the plan / reserve / wake checks
     fb.op('Call2', dst=ban, fun=helpers['rpban'], arg0=fac, arg1=victim)
@@ -774,7 +781,7 @@ def _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf
     pa0 = _pair_map(fb, b, cx, 'pa0', fac)
     _armies_hold(fb, b, cx, pa0, fac, victim, refuse)  # UnitsInEnemyTerritory: ask again once our armies left their land
     ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, victim)
-    fb.op('JNull', reg=ck, offset=end)
+    fb.op('JNull', reg=ck, offset=refuse)
     fb.op('EnumIndex', dst=ri, value=ck)
     fb.op('JEq', a=ri, b=b.const('i32', succ), offset=allow)
     v = fb.reg(cx.t('void'))
@@ -801,7 +808,8 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     why order, and runs the closure with the result unchanged. Refused: the wake record is set for the engine's reason
     (a refusal by a gate before the engine logs nothing new), `pdec` act blocked why order is logged (throttled PD_LOG
     s per pair), and the closure runs with reason Invalid: vanilla's own failure path, `AIOrder.stop(order, Cancel)` and
-    the creator's callback, so the order ends at once and nothing stalls. Any error goes to the closure unchanged."""
+    the creator's callback, so the order ends at once and nothing stalls. Once peace is known, only an explicit
+    success restores the original result. An interrupted declaration must never be attempted again by the closure."""
     from rules.vgate import vanilla_gate
     names = _reasons(cx)
     succ = names.index('Success')
@@ -822,9 +830,8 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
     b = B(fb)
     void = fb.reg(ft.ret.value)
-    rsn, inv = fb.reg(args[2]), fb.reg(args[2])
+    rsn = fb.reg(args[2])
     fb.op('Mov', dst=rsn, src=2)
-    fb.op('MakeEnum', dst=inv, construct=names.index('Invalid'), args=[])
     guard = fb.try_()
     fb.op('JNull', reg=1, offset='end')
     ri, stc = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
@@ -840,6 +847,7 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     fb.op('JEq', a=victim, b=fac, offset='end')
     st = _state(fb, b, cx)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, victim), offset='end')  # war or other: vanilla
+    invalid_reason(fb, cx, rsn)
     dm = b.field(st, 'diplomacy')
     fb.op('JNull', reg=dm, offset='end')
     t = fb.reg(cx.t('f64'))
@@ -858,7 +866,6 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     def blocked(why_logged):
         """Refused: the order ends through vanilla's failure path (row throttled per pair)."""
         fb.label(why_logged)
-        fb.op('Mov', dst=rsn, src=inv)
         no = _uid('ob')
         _age(fb, b, cx, lgm, victim, t, no, dst=q)
         fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset='end')
@@ -867,7 +874,7 @@ def build_order_war(cx, helpers, fpow, stance, wake):
         row('blocked')
         fb.op('JAlways', offset='end')
 
-    pa0, v = _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0, 'gated', 'banned', 'declare', 'end')
+    pa0, v = _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0, 'gated', 'banned', 'declare')
     fb.label('declare')
     rr = b.call('logic.state.DiplomacyManager.declareWar', dm, fac, victim)
     fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
@@ -879,6 +886,7 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     fb.op('Call4', dst=v, fun=wake, arg0=fac, arg1=victim, arg2=b.const('i32', WAR), arg3=ri)
     fb.op('JAlways', offset='gated')
     fb.label('won')
+    fb.op('Mov', dst=rsn, src=2)
     b.call('haxe.ds.ObjectMap.remove', pw0, fb.dyn(victim))
     b.call('haxe.ds.ObjectMap.remove', pf0, fb.dyn(victim))
     b.call('haxe.ds.ObjectMap.remove', pa0, fb.dyn(victim))
@@ -886,7 +894,6 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     fb.op('JAlways', offset='end')
     blocked('gated')
     fb.label('banned')  # the order ends through the refused path (reason Invalid); `rpblk` src order, throttled per pair
-    fb.op('Mov', dst=rsn, src=inv)
     rpl = _pair_map(fb, b, cx, 'rpl0', fac)
     go = _uid('rpg')
     _age(fb, b, cx, rpl, victim, t, go, dst=q)
@@ -955,7 +962,7 @@ def build_assassin_gate(cx, helpers, fpow, stance, wake, new_ids):
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=victim)
     fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
     _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf, rsv, pto, pw0, pf0,
-             'refused', 'refused', 'end', 'end')
+             'refused', 'refused', 'end')
     fb.label('refused')  # no order: the producer reads the refusal (row throttled per pair)
     fb.op('Bool', dst=skip, value=True)
     go = _uid('asg')

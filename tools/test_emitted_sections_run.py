@@ -7,7 +7,7 @@ import json
 import unittest
 from pathlib import Path
 
-from campaign_probe import Obj, Probe
+from campaign_probe import Obj, Probe, Throw
 from rules.bkstate import V_TGT
 from rules.thresholds import ACTION, REGROUP, T_STRUCT
 
@@ -890,7 +890,7 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertEqual(p.regs[p.frame['res']], want)
             self.assertEqual(mate in p.maps[ids['ppt']][us], want == 2)
 
-    def _order_war(self, stance=0, peace=True, check=1, reserve=None, quote=50.0, plan=None, ban=False):
+    def _order_war(self, stance=0, peace=True, check=1, reserve=None, quote=50.0, plan=None, ban=False, fail=False):
         """Vanilla's order-completion closure on Success for an order on a structure of `them`: (the reason the original
         closure is finally run with, the engine calls and wake records, the `pdec` rows). One probe serves every case of a
         test, so each case starts from empty maps and an empty log."""
@@ -900,6 +900,12 @@ class EmittedSectionsRun(unittest.TestCase):
             'build_order_war', **{'logic.state.State.areAtPeace': lambda st, a, b: peace})
         reason['check'] = check
         reason['quote'] = quote
+        if fail:
+            def interrupted(dm, f, e):
+                calls['war'].append((f, e))
+                raise Throw('interrupted declaration')
+            for fid in self._wrappers(p, 'build_dip_war'):
+                p.handlers[fid] = interrupted
         if reserve is not None:
             p.maps[p.map_ids['cnres']][us] = reserve
         if plan is not None:
@@ -923,6 +929,10 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(calls['war'], [(us, them)])
         self.assertEqual(ran, [1])
         self.assertEqual([(r['act'], r['why']) for r in rows], [('war', 'order')])
+        ran, calls, _, us, them = self._order_war(fail=True)
+        self.assertEqual((calls['war'], ran), ([(us, them)], [invalid]))
+        ran, calls, _, _, _ = self._order_war(check=None)
+        self.assertEqual((calls['war'], ran), ([], [invalid]))
         ran, calls, rows, us, them = self._order_war(stance=2)  # a coalition partner: no war, the order ends
         self.assertEqual((calls['war'], ran), ([], [invalid]))
         self.assertEqual([(r['act'], r['why']) for r in rows], [('blocked', 'order')])
@@ -973,15 +983,19 @@ class EmittedSectionsRun(unittest.TestCase):
         ran, calls, rows = self._assassin_gate(ban=True)  # the roleplay ban refuses it too
         self.assertEqual((ran, calls['war']), (False, []))
 
-    def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False):
+    def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False, fail=False):
         """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
         whether it goes on to vanilla (tid)."""
         p, frame, us, them, state, calls, _ = self._pair_world('build_peace_gate')
         answers = []
         _cancel, refuse, confirm = self._wrappers(p, 'build_dip_answer')  # dipobs wrappers of cancelTrade / refuseTrade / confirmTrade
+        def answer(action):
+            answers.append(action)
+            if fail:
+                raise Throw('interrupted trade')
+
         p.handlers.update({frame['stance']: lambda f, e: stance, frame['tid']: lambda *a: answers.append('vanilla'),
-                           confirm: lambda tm, o: answers.append('confirm'),
-                           refuse: lambda tm, o: answers.append('refuse')})
+                           confirm: lambda tm, o: answer('confirm'), refuse: lambda tm, o: answer('refuse')})
         names = {'$Type.enumParameters': lambda e: e, 'hl.types.ArrayDyn.get_length': len,
                  'hl.types.ArrayDyn.getDyn': lambda a, i: a[i], 'hl.BaseType.check': lambda c, o: True,
                  '$Std.string': lambda x: x['text'] if isinstance(x, dict) and 'text' in x else str(x)}
@@ -994,10 +1008,15 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.map_ids['psh']][us] = Obj({them: Obj(owner=them)})
         p.regs.update({0: Obj(owner=us), 1: alert})
         self.reaches(p, 0, {'ret'})
+        if fail:
+            names = [c.name.resolve(p.code) for c in p.code.types[frame['ret_t']].definition.constructs]
+            self.assertEqual(p.regs[frame['res']], (names.index('Invalid'),))
         return answers
 
     def test_peace_gate_accepts_only_the_exact_coalition_pact(self):
         self.assertEqual(self._gate(2), ['confirm'])
+        self.assertEqual(self._gate(2, fail=True), ['confirm'])
+        self.assertEqual(self._gate(1, fail=True), ['refuse'])
         self.assertEqual(self._gate(2, treaties='[ImproveRelations,Research]'), ['vanilla'])  # a third-party bundle
         self.assertEqual(self._gate(2, resources=1), ['vanilla'])  # a demand bundled with the truce
         self.assertEqual(self._gate(2, resources=1, hold=True), ['refuse'])  # siege protection still applies
@@ -2005,7 +2024,7 @@ class RoleplayBanTable(unittest.TestCase):
     def ban(self, fac, victim, now):
         p = self.p.setup('build_roleplay_ban')
         self.game(now)
-        p.handlers = {}
+        p.handlers = {p.frame['helpers']['rpon']: lambda f: self.rpon(f, now)}
         p.regs[0], p.regs[1] = fac, victim
         self.assertEqual(p.run(0, {'end'}), 'end')
         return p.regs[p.frame['res']]
@@ -2046,12 +2065,13 @@ class RoleplayBanTable(unittest.TestCase):
         self.assertEqual(self.rows('rpoff'), [])
         self.rpon(self.ecaz, 2400.0)
         self.rpon(self.ecaz, 2430.0)
-        self.assertEqual(self.rows('rpoff'), [{'f': 'Ecaz', 'to': 'Vernius', 'why': 'expired'}])
+        self.assertEqual(self.rows('rpoff'), [{'f': 'Ecaz', 'to': 'Vernius', 'src': 'scn', 'why': 'expired'}])
         self.assertEqual(len(self.rows('rpon')), 2)  # seeded once
 
-    def test_another_pair_is_free_and_an_empty_table_is_false(self):
-        self.assertFalse(self.ban(self.ecaz, self.vernius, 10.0))  # nothing seeded yet
-        self.rpon(self.ecaz, 0.0)
+    def test_early_order_lookup_enforces_the_policy_before_the_first_pair_tick(self):
+        self.assertTrue(self.ban(self.ecaz, self.vernius, 10.0))
+        self.rpon(self.ecaz, 11.0)
+        self.assertEqual(len(self.rows('rpon')), 2)
         self.assertFalse(self.ban(self.ecaz, self.atreides, 10.0))
         self.assertFalse(self.ban(self.vernius, self.ecaz, 10.0))  # the ban is directed
         self.assertFalse(self.ban(None, self.vernius, 10.0))
@@ -2071,12 +2091,12 @@ class RoleplayBanTable(unittest.TestCase):
         self.assertEqual(len(self.rows('rpon')), 1)
         self.assertEqual(self.rows('rpoff'), [])
         self.assertIsNone(self.adv(a, [Obj(kind='forbidDeclaration', faction='Ecaz', untilGameS=500)], 30.0))  # a new expiry
-        self.assertEqual(self.rows('rpoff'), [{'f': 'Atreides', 'to': 'Ecaz', 'why': 'replaced'}])
+        self.assertEqual(self.rows('rpoff'), [{'f': 'Atreides', 'to': 'Ecaz', 'src': 'adv', 'why': 'replaced'}])
         self.assertEqual(self.rows('rpon')[-1], {'f': 'Atreides', 'to': 'Ecaz', 'until': 500, 'rule': -1, 'src': 'adv'})
         self.assertTrue(self.ban(a, e, 499.0))
         self.assertFalse(self.ban(a, e, 500.0))
         self.assertIsNone(self.adv(a, [Obj(kind='forbidDeclaration', faction='Corrino'), Obj(kind='forbidDeclaration', faction='Vernius')], 40.0))  # Ecaz goes, two come
-        self.assertEqual(self.rows('rpoff')[-1], {'f': 'Atreides', 'to': 'Ecaz', 'why': 'removed'})
+        self.assertEqual(self.rows('rpoff')[-1], {'f': 'Atreides', 'to': 'Ecaz', 'src': 'adv', 'why': 'removed'})
         self.assertTrue(self.ban(a, self.corrino, 41.0) and self.ban(a, self.vernius, 41.0))
         self.assertFalse(self.ban(a, e, 41.0))
         self.assertIsNone(self.adv(a, None, 50.0))  # a null list is the empty list
@@ -2087,7 +2107,7 @@ class RoleplayBanTable(unittest.TestCase):
         self.assertIsNone(self.adv(a, [Obj(kind='forbidDeclaration', faction='Ecaz', untilGameS=100)], 10.0))
         self.rpon(a, 100.0)
         self.assertIsNone(self.adv(a, [], 110.0))
-        self.assertEqual(self.rows('rpoff'), [{'f': 'Atreides', 'to': 'Ecaz', 'why': 'expired'}])
+        self.assertEqual(self.rows('rpoff'), [{'f': 'Atreides', 'to': 'Ecaz', 'src': 'adv', 'why': 'expired'}])
 
     def test_adviser_entries_leave_the_scenario_ban_alone(self):
         self.assertIsNone(self.adv(self.ecaz, [Obj(kind='forbidDeclaration', faction='Atreides')], 10.0))

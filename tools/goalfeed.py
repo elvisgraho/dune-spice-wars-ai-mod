@@ -110,9 +110,11 @@ def _publish_locked(update, faction, work):
     slot = f'{faction}/{SLOT_OF_OP.get(update.get("op"), "goal")}'
     latest.pop(slot, None)  # newest last
     latest[slot] = update
-    write_atomic(state_path, json.dumps(state, indent=1))
-    write_atomic(goals, json.dumps({'updates': list(latest.values())}, sort_keys=True),
-                 after=goals.stat().st_mtime if goals.exists() else 0)
+    # One NaN or Infinity would make every faction's update unreadable on every later publish.
+    # Render both documents before advancing the persistent revision counter.
+    payload = json.dumps({'updates': list(latest.values())}, sort_keys=True, allow_nan=False)
+    write_atomic(state_path, json.dumps(state, indent=1, allow_nan=False))
+    write_atomic(goals, payload, after=goals.stat().st_mtime if goals.exists() else 0)
     return update
 
 

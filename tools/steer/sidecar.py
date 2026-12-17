@@ -104,7 +104,7 @@ class Sidecar:
         return self.builder.goal.get('tgt') if self.builder.goal_active() else None
 
     # ---- one row
-    def on_row(self, row):
+    def on_row(self, row, *, defer_call=False):
         if row.get('e') == 'gsess' and self.match is not None and row.get('tok') != self.match:
             self.reset()
         st = self.stats
@@ -127,7 +127,7 @@ class Sidecar:
                 continue
             st.events[ev.kind] += 1
             self.queue.push(ev)
-            if ev.kind == 'goal_done':
+            if ev.kind == 'goal_done' and (row.get('e') != 'gfx' or row.get('rev') == self.builder.goal.get('rev')):
                 self.builder.goal['done'] = True
         now = self.builder.g
         gl = self.builder.goal
@@ -137,6 +137,11 @@ class Sidecar:
             st.events[ev.kind] += 1
             self.queue.push(ev)
         self._review(now)
+        if not defer_call:
+            self.call_if_ready()
+
+    def call_if_ready(self):
+        now = self.builder.g
         if not self.in_call and self.queue.ready(now, self.last_call_g):
             self._call(now)
 
@@ -191,20 +196,22 @@ class Sidecar:
             return
         self.stats.calls += 1
         self.in_call = True
-        session = self.session_n
+        session, match = self.session_n, self.match
+        goal_rev = self.builder.goal.get('rev')
         try:
             edit = self.provider.decide(digest, events)
             decided = self._clock_after(now)
         finally:
             self.in_call = False
-        if session != self.session_n:
+        if session != self.session_n or match != self.match:
             return  # a new match began while the provider was thinking: its answer is about the old one
         self.stats.proposals[edit.op] += 1
         # the digest is as old as the call: judge the reply against the goal and the owners as they are now
         now_digest = dict(digest, goal=self.builder.goal_view())
         if self.lim.rules_on:
             now_digest['rules'] = self.builder.rules_view()  # a rules edit must still fit the table and revision as they are now
-        verdict = self.guards.check(edit, decided, now_digest, events, {t['id'] for t in self.builder.targets()})
+        verdict = self.guards.check(edit, decided, now_digest, events, {t['id'] for t in self.builder.targets()},
+                                    goal_changed=goal_rev != self.builder.goal.get('rev'))
         base = self.builder.metrics().get(edit.expect.metric) if edit.expect else None
         entry = self.ledger.record(edit, verdict, decided, base)
         if verdict.ok and edit.op != OP_NOOP:
@@ -326,8 +333,12 @@ def follow(sc, path=GAME_LOG, from_start=False, poll=0.5, max_real_s=None, idle_
         for line in lines:
             if 'AIMOD {' in line:
                 for row in parse_lines([line]):
-                    sc.on_row(row)
+                    # Follower already advanced to the end of this batch. A provider call here could
+                    # drain newer rows before the rest of this batch, even across a session change.
+                    sc.on_row(row, defer_call=True)
                     got += 1
+        if got:
+            sc.call_if_ready()
         return got
     sc.drain = pump
     start = last_rows = time.monotonic()

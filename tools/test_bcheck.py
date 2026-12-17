@@ -60,10 +60,14 @@ class BcheckTests(unittest.TestCase):
         fb.op('Call2', dst=2, fun=7, arg0=0, arg1=1)   # the original
         fb.op('Call2', dst=2, fun=8, arg0=0, arg1=1)   # another vanilla function
         fb.op('Call2', dst=2, fun=9, arg0=0, arg1=1)   # an appended function (followed and checked on its own)
-        o = fb.ops
-        self.assertTrue(bcheck._forwards(o[0], {7}, {9}))
-        self.assertFalse(bcheck._forwards(o[1], {7}, {9}))
-        self.assertTrue(bcheck._forwards(o[2], {7}, {9}))
+        fb.op('StaticClosure', dst=3, fun=7)
+        fb.op('CallClosure', dst=2, fun=3, args=[0, 1])  # vgate passes through to the original
+        fb.op('CallClosure', dst=2, fun=7, args=[])  # register 7 is not function 7
+        fb.op('StaticClosure', dst=3, fun=8)
+        fb.op('CallClosure', dst=2, fun=3, args=[])  # unrelated vanilla function
+        f = self._resolve(fb)
+        self.assertEqual(list(bcheck._static_calls(f)), [(0, 7), (1, 8), (2, 9), (4, 7), (7, 8)])
+        self.assertEqual(bcheck._leaks(f, {7}, {9}), [1, 5, 7])
 
     def test_leaks_ignore_a_log_row_built_on_a_fresh_object_but_not_a_field_read(self):
         fb = self._fb()

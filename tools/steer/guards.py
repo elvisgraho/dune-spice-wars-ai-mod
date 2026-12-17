@@ -1,8 +1,8 @@
 """Guards and decision memory. In Step 1 the sidecar enforces these; Step 2 moves them
 into the game. Pure logic over game seconds: no clock, no file, no network.
 
-Guards.check says yes or no to an Edit and names the first failed check. A `clear` and a `noop` are free (the LLM can
-always step back to the default); a `set` must pass, in order: freshness of the view (stale), a valid Expect, a target
+Guards.check says yes or no to an Edit and names the first failed check. A `clear` and a `noop` are free. A clear or set
+requires a fresh view of the same goal revision. A `set` also needs a valid Expect, a target
 from the digest (target), an unlocked domain (locked), the good-enough bar (bar), not already the goal (duplicate), a
 named trigger (trigger), the dwell (dwell), no return (flip) and the budget (budget). A P0 event (a commitment ended or
 its premise changed) lifts the bar and the dwell.
@@ -38,10 +38,13 @@ class Guards:
         return {'left': max(left, 0), 'rleft': max(rleft, 0),
                 'locked': [d for d, until in self.locked_until.items() if until > now]}
 
-    def check(self, edit, now, digest, events, fresh_targets=None):
+    def check(self, edit, now, digest, events, fresh_targets=None, *, goal_changed=False):
         """fresh_targets: the candidate ids at `now` (after the provider's latency). A set must still name one, else
         `target`: the digest it chose from is as old as the call."""
-        v = self._check(edit, now, digest, events)
+        if goal_changed and edit.op not in (OP_NOOP, OP_RULES):
+            v = Verdict(False, 'stale')
+        else:
+            v = self._check(edit, now, digest, events)
         if (v.ok and edit.op not in (OP_NOOP, OP_CLEAR, OP_RULES) and fresh_targets is not None
                 and edit.target_id not in fresh_targets):
             v = Verdict(False, 'target')
@@ -55,10 +58,10 @@ class Guards:
             return Verdict(True, 'noop')
         if edit.op == OP_RULES:
             return self._check_rules(edit, now, digest, events)
-        if edit.op == OP_CLEAR:
-            return Verdict(bool(goal['active']), 'ok' if goal['active'] else 'nothing')
         if now - digest['g'] > lim.stale_s:
             return Verdict(False, 'stale')
+        if edit.op == OP_CLEAR:
+            return Verdict(bool(goal['active']), 'ok' if goal['active'] else 'nothing')
         ex = edit.expect
         if (ex is None or ex.metric not in METRICS or ex.dir not in DIRS or not ex.by > 0
                 or not lim.review_min <= ex.review_g - now <= lim.review_max):

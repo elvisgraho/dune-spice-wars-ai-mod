@@ -18,7 +18,7 @@ from steer.digest import DigestBuilder, size
 from steer.events import EventQueue
 from steer.model import (CH_ADD, CH_CHANGE, CH_REMOVE, Edit, Event, Expect, Limits, OP_CLEAR, OP_NOOP, OP_RULES, OP_SET, P0,
                          P1, P2, RuleChange, rules_edit)
-from steer.sidecar import Sidecar
+from steer.sidecar import Sidecar, follow
 from steer.world import Ownership
 
 LIM = Limits()
@@ -107,6 +107,7 @@ class GuardTests(unittest.TestCase):
         g = guards.Guards(LIM)
         ev = [Event('taken', '1', P1, 100.0)]
         self.assertEqual(g.check(set_edit(now=1000.0), 1000.0, goal_digest(g=100), ev).reason, 'stale')
+        self.assertEqual(g.check(Edit(OP_CLEAR), 1000.0, goal_digest(active=True), ev).reason, 'stale')
 
     def test_a_ledger_review_reads_the_metric(self):
         led = guards.Ledger()
@@ -116,6 +117,32 @@ class GuardTests(unittest.TestCase):
 
 
 class ProviderAndSidecarTests(unittest.TestCase):
+    def test_only_real_diplomatic_changes_wake_both_parties(self):
+        sc = Sidecar('Atreides', providers.make('none'))
+        sc.on_row({'e': 'peace', 'act': 'refuse', 'f': sc.f, 'from': 'Fremen', 'g': 1})
+        sc.on_row({'e': 'dmz', 'act': 'war', 'f': sc.f, 'vs': 'Fremen', 'r': 3, 'g': 2})
+        self.assertFalse(sc.stats.events)
+        sc.on_row({'e': 'dstat', 'f': 'Fremen', 'to': sc.f, 'st0': 'War', 'st1': 'Peace', 'g': 3})
+        sc.on_row({'e': 'dstat', 'f': sc.f, 'to': 'Fremen', 'st0': 'Peace', 'st1': 'War', 'g': 4})
+        self.assertEqual(sc.stats.events, {'peace': 1, 'war': 1})
+
+    def test_live_batch_and_inflight_clear_respect_newer_goals(self):
+        provider = mock.Mock(makes_calls=True)
+        provider.decide.return_value = Edit(OP_CLEAR)
+        sc = Sidecar('Atreides', provider, Limits(heartbeat=1, wake=0), publish=mock.Mock())
+
+        def ack(rev):
+            return f'AIMOD {{e : gack, f : Atreides, status : accepted, op : set, rev : {rev}, tgt : {10+rev}, exp : 500, g : {rev}}}'
+
+        with mock.patch('steer.sidecar.Follower') as source:
+            source.return_value.restarted = False
+            source.return_value.lines.side_effect = [[ack(1), ack(2)], [ack(3)]]
+            follow(sc, max_real_s=-1)
+        self.assertEqual(provider.decide.call_args.args[0]['goal']['tgt'], 12)
+        self.assertEqual(sc.builder.goal['tgt'], 13)
+        self.assertEqual(sc.guards.rejects, {'stale': 1})
+        sc.publish.assert_not_called()
+
     def test_no_network_library_is_imported_until_claude_is_built(self):
         src = Path(providers.__file__).read_text(encoding='utf-8').splitlines()
         self.assertEqual([ln for ln in src if ln.startswith(('import anthropic', 'from anthropic'))], [])
@@ -209,6 +236,19 @@ class RuleParseAndDigestTests(RulesTestCase):
         b.expect_rules(4, [{'kind': 'forbidDeclaration', 'faction': 'Fremen', 'untilGameS': None}])
         b.observe({'e': 'gack', 'f': 'Atreides', 'g': 60.0, 'rev': 4, 'status': 'rejected', 'why': 'stale'})
         self.assertEqual((b.rules_view()['rev'], len(b.rules_view()['items'])), (0, 1))
+
+    def test_manual_rules_and_goal_acknowledgements_have_independent_state(self):
+        b = self.feed()
+        ack = {'e': 'gack', 'f': b.f, 'status': 'accepted'}
+        b.observe(dict(ack, op='set', rev=6, tgt=42, exp=500))
+        b.observe({'e': 'rpon', 'f': b.f, 'to': 'Fremen', 'src': 'adv', 'until': 300})
+        b.observe(dict(ack, op='rules', rev=7))
+        self.assertTrue(b.goal_active())
+        self.assertEqual(b.adv, {'Fremen': 300})
+        b.observe(dict(ack, op='clear', rev=8))
+        self.assertEqual(b.rules_view()['rev'], 7)
+        b.observe({'e': 'rpoff', 'f': b.f, 'to': 'Fremen', 'why': 'removed'})  # older log
+        self.assertFalse(b.adv)
 
     def test_trimming_never_touches_the_rules_block_or_its_ids(self):
         b = self.feed()

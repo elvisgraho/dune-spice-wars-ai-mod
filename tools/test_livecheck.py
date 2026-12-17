@@ -287,6 +287,9 @@ class LiveCheck(unittest.TestCase):
         self.assertIn('blocked 1 [bk 1]', out[0])
         self.assertIn('inconclusive', lines([adv])[0])
         self.assertIn('to match end', lines([{**adv, 'until': None}])[0])
+        replaced = lines([adv, {**off, 'why': 'replaced'}, {**adv, 'g': 400.0, 'until': 1200}, war(500.0)])
+        self.assertNotIn('VIOLATION', replaced[0])
+        self.assertIn('VIOLATION', replaced[1])
 
 
 if __name__ == '__main__':
