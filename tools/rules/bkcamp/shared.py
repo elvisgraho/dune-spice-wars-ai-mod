@@ -120,7 +120,8 @@ def _march_sweep(fb, b, cx, helpers, my, mlen, fac, be, ph, t):
     took the army (`loss`): an emergency hold (rotation, operation-zone exit), micro's fight retreat (a Flee Move it has not
     reached), a dying (< LIFE_CRIT) or starving (< DR_HOLD_SUP supply) army, which is the genuine withdrawal. A worm flee or a
     refused claim ends it at the dispatch (`_ready_gate` skip, `_claim_member`). Never a timer: the go's lifetime is the bound."""
-    u = _uid('msw')
+    u = 'msw_'  # one sweep per member pass: fixed labels (the smoke test starts at `msw`)
+    fb.label('msw')
     st = _state(fb, b, cx)
     mg, mbm = _global_map(fb, b, cx, bks.MARCH_GO), _global_map(fb, b, cx, bks.MARCH_BASE)
     k = fb.reg(cx.t('i32'))

@@ -3,6 +3,7 @@ sietch / renegade floors, ground pick) and `siege-engage` (our siege orders leav
 target pass enter)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
+from rules import bkstate as bks
 
 
 JOIN_FC_T = 90  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture) for every target the
@@ -301,6 +302,9 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', res, fb.dyn(a)), offset='jnew')
     fb.op('JAlways', offset='jl')
     fb.label('jnew')
+    # a protected marcher of a base-kill go is no joiner (bkstate `march_member`; the pick's claim filter says the same, this does not rest on it)
+    bks.march_member(fb, b, cx, a, 'jl', 'jnmb')
+    fb.label('jnmb')
     fb.op('Mov', dst=ae, src=a)
     fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', ae, s))
     fb.op('JSGt', a=dd, b=r, offset='jl')

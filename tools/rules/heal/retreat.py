@@ -91,6 +91,8 @@ def build_mission(cx):
     res = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=False)
     guard = fb.try_()
+    bks.march_member(fb, b, cx, 1, 'bcown', 'mnm')  # a protected marcher is on a mission, claim stamp or not
+    fb.label('mnm')
     _campaign_owned(fb, b, cx, 1, b.field(_state(fb, b, cx), 'time'), 'bcown', 'nobc')
     fb.label('bcown')
     sq = _supply_share(fb, b, cx, 1, 'bcyes')  # no supply tracked: owned counts

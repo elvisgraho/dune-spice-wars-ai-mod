@@ -606,6 +606,31 @@ class EmittedSectionsRun(unittest.TestCase):
             p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, gdep=0.0, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
             self.reaches(p, label, {loop})
 
+    def test_march_membership_sweep_runs(self):
+        """The member pass's sweep (`_march_sweep`): a record of this base and go in phase 2 stays; one whose go ended, whose
+        base is no longer the campaign's, or whose army is dying is deleted with one `bcmem` row naming the act and why. Only
+        ownership and stale-state cleanup are checked, never who marches."""
+        from rules.bkstate import GO, MARCH_BASE, MARCH_GO, MARCH_OUT, PHASE
+        for case, ph, go_now, life, kept, why in (('holds', 2, 50.0, 1.0, True, None), ('go over', 3, 50.0, 1.0, False, 'go'),
+                                                  ('new go', 2, 60.0, 1.0, False, 'go'), ('dying', 2, 50.0, 0.1, False, 'dying')):
+            with self.subTest(case=case):
+                fac, leader = Obj(kind='F'), Obj(kind='L')
+                be = Obj(posx=0, posy=0, owner=leader, mainBase=True)
+                a = Obj(isMilitia=False, owner=fac, life=life)
+                p = self.p.setup('_emit_member', my=[a], mlen=1, fac=fac, be=be, ph=ph, t=100.0)
+                p.wars.add(frozenset({fac, leader}))
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.maps[p.map_ids[MARCH_GO]][a] = 50.0
+                p.maps[p.map_ids[MARCH_BASE]][a] = be
+                p.maps[p.map_ids[GO]][be] = go_now
+                p.maps[p.map_ids[PHASE]][be] = 2
+                p.logs.clear()
+                self.reaches(p, 'msw', {'msw_d'})
+                self.assertEqual(a in p.maps[p.map_ids[MARCH_GO]], kept)
+                self.assertEqual(a in p.maps[p.map_ids[MARCH_OUT]], not kept)
+                rows = [e for e in p.logs if e.get('e') == 'bcmem']
+                self.assertEqual([r.get('why') for r in rows], [] if kept else [why])
+
     def test_go_arrival_plateau_runs(self):
         """The kit strike's arrival plateau (go.py `ks_pl`): the clocks count from the stack's planned arrival `kdue`. A stack
         still marching (not due) is never read as a plateau; a due ring + arrivals under the floor with no growth ends the go

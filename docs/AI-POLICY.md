@@ -205,6 +205,26 @@ justify proposing an action. It cannot grant permission to move another mission'
   other equal-priority claim has identity. Consult `P_*` and picker request constants in
   `thresholds.py` separately. Main-base defense outranks direct raze, then contest, capture,
   rally, ordinary defense, walking siege, chase, heal and idle.
+- **March membership** (`bkstate.MARCH_GO` / `MARCH_BASE`, rows `bcmem`). An army is a protected marcher only when its own
+  faction's go accepted its departure: go.py's approach Move that returned Success, or an army already standing at the
+  approach / strike point or in the wave (`_march_admit`, an explicit admission; raze.py admits a wave member at its accepted
+  send, its column wait or its running siege). A refused Move releases (`bcmem` loss `rejected`) and is sent again. The record
+  is bound to the army's faction, the exact base and the base's go (phase 2, same `bcgo` time): the go's own lifetime is its
+  only bound, so no timer exists. Never marked: the staging radius, recent claims (`bcmc`), allies, refilling armies.
+  A member is claimed at `P_RAZE` (the assault's) by the ring and approach renewals (`_claim_member march=`; the member.py
+  ownership test `_ours_claimed` accepts it too); ordinary rallies and the muster stay at `P_RALLY`. `_claimed` reads the
+  record as a live `P_RAZE` hold whatever the claim stamp says, so both hunt passes (`aimod_free`), the Defense / siege pick
+  filters (heal/picks.py), rally's `aimod_claim`, the join's candidate loop and the forecast's mission test
+  (`aimod_mission`) never count or take a marcher for a village rescue (a rebellion included); `_rallying` never reads a
+  member as a rally walk. Own main-base Defense (`P_MAINBASE` 100) and every emergency owner (rotation, operation-zone exit,
+  fight retreat, worm escape) outrank it: the owner takes the unit at once and `_march_sweep` / the dispatch skip delete
+  the record (`bcmem` act `loss`, why emergency / flee / worm / hold / busy / dying / starved / claim / crossing). The
+  campaign's own ends are `release` (why base, target, peace, go). The sweep runs every member pass in every phase. A
+  released army rejoins only through the next accepted send, and in the same go only when `_arrive_gate` (the route's supply
+  projection) still passes (`MARCH_OUT`). While marching, the approach gate is the withdrawal floor (`LIFE_CRIT`,
+  `DR_HOLD_SUP`), not the dispatch's refill gate. Nothing offline says who should march: tests check ownership, stale
+  cleanup and refused sends only. Live check: rows `bcmem` act `admit` per army at the departure, `claimx` for a rescue
+  that found only marchers, a rebellion during the approach and during base damage with and without spare armies.
 - Check the claim result before recording membership, stopping an order or issuing a competing
   command. Recheck live membership when control can change between selection and dispatch.
   Use live order groups and the structure's siege component. `Unit.aiOrder` can be empty on a

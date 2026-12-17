@@ -160,16 +160,17 @@ def _emit_member(c):
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='end')
     my, mlen = _my_armies(fb, b, fac, 'end')
+    _march_sweep(fb, b, cx, helpers, my, mlen, fac, be, ph, t)  # the membership records that no longer hold, every phase
     # aimod_free rejects an army held above a chase, our own P_RALLY claim included, so the claim lapsed every
     # other pass (8 of 10 s held; review 2026-10-24): an army we claimed (map `bcmc` army -> time, within CLAIM_TTL)
     # that still holds a live P_RALLY claim stays ours
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     ocq = fb.reg(cx.t('f64'))
 
-    def _route_move(a_, target, direct, moved, tzone=None, tx=None, ty=None):
+    def _route_move(a_, target, direct, moved, tzone=None, tx=None, ty=None, fail=None):
         """Army a_ toward entity `target` (or toward point tx, ty in zone `tzone`): the next zone of a desert-free
         zone path when that isn't the target's zone (doAction Move to its centre, then jump to `moved`); else (or no
-        path / no zone) fall to `direct`."""
+        path / no zone) fall to `direct`. `fail`: a label the refused Move jumps to (the caller's release); None: as before."""
         u = _uid('rm')
         ae_ = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=ae_, src=a_)
@@ -230,14 +231,17 @@ def _emit_member(c):
         fb.op('Mov', dst=hc, src=b.call('ent.Zone.getCenter', hop))
         fb.op('JNull', reg=hc, offset=direct)
         fb.label(u + 'm')
-        _move_to(fb, b, cx, a_, b.field(hc, 'x'), b.field(hc, 'y'), fac)
+        _move_to(fb, b, cx, a_, b.field(hc, 'x'), b.field(hc, 'y'), fac, rejected=fail)
         fb.op('Incr', dst=n)
         fb.op('JAlways', offset=moved)
 
     def _ours_claimed(a_, yes, no):
         _age(fb, b, cx, bcmc, a_, t, no, dst=ocq)
         fb.op('JSGt', a=ocq, b=b.const('f64', CLAIM_TTL), offset=no)
-        _rallying(fb, b, cx, a_, t, yes, no)
+        mu = _uid('oc')
+        _rallying(fb, b, cx, a_, t, yes, mu)
+        fb.label(mu)
+        bks.march_member(fb, b, cx, a_, yes, no, be=be, fac=fac)  # a protected marcher holds the assault's claim, not the rally's
     add = cx.fn('logic.ai.AIOrders.addOrder')
     at = [x_.value for x_ in cx.code.types[add.type.value].definition.args]
     j = fb.reg(cx.t('i32'))

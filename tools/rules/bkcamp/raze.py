@@ -174,6 +174,7 @@ def _emit_raze(c):
     fb.op('JTrue', cond=apok, offset='dr_wv')
     # no strike point: committed once sent (the refill gate above then leaves it alone mid-attack)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_LEFT), fb.dyn(dx_), fb.dyn(t))
+    fb.op('Bool', dst=ddep, value=True)
     fb.label('dr_go')
     # one objective for the wave (user 2026-10-25, match 75: Harkonnen's wave scattered, some at the field target, some
     # at the turret village, the rest walking at B, flip-flopping as the target came and went): inside / outside and
@@ -217,6 +218,7 @@ def _emit_raze(c):
     wjq = _age(fb, b, cx, _global_map(fb, b, cx, bks.WAVE_GONE), fac, t, 'dr_wj_n')
     fb.op('JSGt', a=wjq, b=b.const('f64', BC_WAVE_JOIN), offset='dr_wj_n')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_LEFT), fb.dyn(dx_), fb.dyn(t))  # joins it
+    fb.op('Bool', dst=ddep, value=True)
     fb.op('JAlways', offset='dr_go')
     fb.label('dr_wj_n')
     w1v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WAVE_PW), fb.dyn(fac))
@@ -270,6 +272,7 @@ def _emit_raze(c):
     fb.label('dr_w2')
     fb.op('Bool', dst=dleft, value=True)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_LEFT), fb.dyn(dx_), fb.dyn(t))  # ... with this army
+    fb.op('Bool', dst=ddep, value=True)
     fb.op('JAlways', offset='dr_go')
     fb.label('dr_late')
     fb.op('JTrue', cond=dgone, offset='dr')  # after the wave left, a waiting army doesn't hold the go (match 61: it
@@ -298,10 +301,15 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr_actn')
     fb.label('dr_mv')
     _throttle(fb, b, cx, 'bcdm', dx_, BC_MOVE_T, 'dr_actn')
-    _route_move(dx_, dob, 'dr_dir', 'dr')
+    _route_move(dx_, dob, 'dr_dir', 'dr', fail='dr_mf')
     fb.label('dr_dir')
-    _move_to(fb, b, cx, dx_, b.field(dob, 'posx'), b.field(dob, 'posy'), fac)
+    _move_to(fb, b, cx, dx_, b.field(dob, 'posx'), b.field(dob, 'posy'), fac, rejected='dr_mf')
     fb.label('dr_actn')
+    # a member of this go that sent, waited for the column or was throttled: the accepted departure / explicit admission (a refused
+    # send went to `dr_mf`: released, sent again next pass)
+    fb.op('JFalse', cond=ddep, offset='dr_an')
+    _march_admit(fb, b, cx, helpers, dx_, fac, be)
+    fb.label('dr_an')
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='dr')
     # ---- in a wave, inside BC_DR_AT: the base
@@ -310,7 +318,7 @@ def _emit_raze(c):
     fb.op('JNull', reg=bdz, offset='dr_in2')
     fb.op('JEq', a=b.call('ent.Entity.get_zone', dx_), b=bdz, offset='dr_in2')
     _throttle(fb, b, cx, 'bcsdi', dx_, BC_SD_IN_T, 'dr_actn')
-    _move_to(fb, b, cx, dx_, b.field(be, 'posx'), b.field(be, 'posy'), fac)
+    _move_to(fb, b, cx, dx_, b.field(be, 'posx'), b.field(be, 'posy'), fac, rejected='dr_mf')
     fb.op('JAlways', offset='dr_actn')
     fb.label('dr_in2')
     # the siege target is B
@@ -331,12 +339,19 @@ def _emit_raze(c):
     fb.op('Mov', dst=dxe, src=dx_)
     _do_on(fb, b, cx, dxe, 'ArmySiege', dstg, fac)
     fb.label('dr_acts')
+    fb.op('JFalse', cond=ddep, offset='dr_as')
+    _march_admit(fb, b, cx, helpers, dx_, fac, be)  # sieging the base: a member of the wave
+    fb.label('dr_as')
     fb.op('Incr', dst=dns)
     fb.op('JAlways', offset='dr')
     fb.label('dr_cl')
     fb.op('Mov', dst=dwhy, src=fb.string('claim'))
     fb.label('dr_sk')
+    bks.march_release(fb, b, cx, helpers, dx_, 'loss', dwhy)  # not available to the wave now (worm, hold, busy, crossing, starved, claim): its owner's
     _log_skip(fb, b, cx, helpers, fac, be, dx_, dwhy, 'dr')
+    fb.op('JAlways', offset='dr')
+    fb.label('dr_mf')  # a refused Move: no membership until an accepted send
+    bks.march_release(fb, b, cx, helpers, dx_, 'loss', 'rejected')
     fb.op('JAlways', offset='dr')
     fb.label('drd')
     dnf = fb.reg(cx.t('i32'))  # `direct` nf: ours fighting near the base (dfg before n / ns join it); n counts walkers only
