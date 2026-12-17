@@ -85,6 +85,7 @@ KS_DMG_HP = 'bcsdh'   # B -> B's life ratio at the strike's last damage reading 
 KS_DMG_T = 'bcsdt'    # B -> when that reading was taken (reset with the go)
 GO_APPR = 'bcapt'     # faction -> time its armies were first sent on the ring march this go (go.py `approach`; the gather clock starts there; older than the go time = not yet)
 KS_GIVEUP = 'bcsgu'   # B -> time a member found the ring plus the arriving power under the floor: the phase regroups the go (read at p2)
+KIT_TO = 'bckto'      # B -> time a member's kit wait ran out (phase.py kit_gate): the wait is over for the whole muster (the phase start <= this), whatever the l2 / kit posts read on later passes
 
 # ---- maps of other rules the campaign, sdrop and the ops brain read (the strings stay as stored: logs and docs name them)
 PLAN_LEVEL = 'bkv'     # faction -> its military level, the one projection of the victory decision (0 none, 1 disrupt, 2 intervene;

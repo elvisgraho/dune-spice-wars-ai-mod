@@ -29,6 +29,8 @@ BC_DR_T = 2          # ... re-sent this often while idle there (an idle army: at
 BC_DR_BUSY_T = 20    # ... and this often while it has an action running (its ArmySiege walk: not restarted)
 BC_DEP_SUP = 0.5     # muster / direct raze before its wave left: below this supply share or BC_DEP_LIFE life an army
 BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
+BC_DMG_LIFE = 0.6    # a base below this life share is a damaged one (no regen, REVERSING 'Main-base Raze'; a guess, killplan 590cda3d: hp 29 waited 555 s for a kit): the go waits for no kit
+                     # (phase.py kit_gate) and its arrival gate asks only the starving floor of an army on our land (`_arrive_gate`): the mass a kill needs shrinks with sqrt(life)
 BC_ARR_RING = 100    # the assembly ring's radius from the base (go.py BC_KS_RING): the march's supply projection ends there
 BC_DROP_IN = 60      # with a drop credited (`_drop_credit`) the projection ends this far from the base: inside its zone (unverified
                      # radius; the raze steps the wave into the zone while the drop runs)
@@ -214,6 +216,11 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     fb.op('JFalse', cond=cr, offset=u + 'o2')
     fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP))  # the drop is there: down to the starving floor
     fb.label(u + 'o2')
+    # a damaged base (no regen) is finished by what arrives, not by what arrives well supplied: killplan 590cda3d, hp 29, Fremen's
+    # four armies at 100% supply 450-480 out went `skip refill` for 300 s (projected arrival under 0.5 max) while the ring melted
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', bb), b=_ratio(fb, b, BC_DMG_LIFE), offset=u + 'o3')
+    fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP))
+    fb.label(u + 'o3')
     fb.op('Sub', dst=lb, a=lb, b=rr)
     fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u + 'm')
     fb.op('Mov', dst=lb, src=b.const('f64', 0))

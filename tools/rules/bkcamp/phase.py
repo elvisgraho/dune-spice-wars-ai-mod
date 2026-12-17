@@ -365,6 +365,17 @@ def _emit_phase(c):
                                               ('resregen', kwr), ('M', mm_), ('D', dd)])
         fb.op('JAlways', offset='p_none')
         fb.label(f'kg_nw{tag}')
+        # a damaged base (no regen) is followed up at once: the kit was spent on the first strike and a second one is no reason to
+        # hold the muster (killplan 590cda3d: hp 29, 555 s of `kitwait` with M 1.6M against Da 0.7M)
+        fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=_ratio(fb, b, BC_DMG_LIFE), offset=ok_)
+        # a wait that ran out stays out for this muster (map `bckto`): the Landsraad 2 post flickered false for one pass at el 180,
+        # the timeout row came, and the next pass read `kitwait` again with the lim back at BC_KS_KIT_WAIT
+        tov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_TO), fb.dyn(be))
+        fb.op('JNull', reg=tov, offset=f'kg_nt{tag}')
+        tq = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=tq, src=tov)
+        fb.op('JSGte', a=tq, b=since, offset=ok_)
+        fb.label(f'kg_nt{tag}')
         fb.op('JTrue', cond=anv, offset=ok_)
         fb.op('JTrue', cond=kit, offset=ok_)
         fb.op('JTrue', cond=urg, offset=ok_)
@@ -379,6 +390,7 @@ def _emit_phase(c):
                                               ('M', mm_), ('D', dd), ('sab', ksab), ('l2', kl2)])
         fb.op('JAlways', offset='p_none')
         fb.label(to_)
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_TO), fb.dyn(be), fb.dyn(t))
         _throttle(fb, b, cx, 'bckwt', fac, 30, ok_)
         _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kittimeout'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
                                               ('M', mm_), ('D', dd), ('sab', ksab)])
