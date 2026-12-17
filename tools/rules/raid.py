@@ -55,6 +55,7 @@ Logs `raid` act=start / abort (why defend | home | weak), and once per RAID_GAP 
 refused candidate with our armies within RAID_R when nothing launched or it was nearer than the launched one (alt): why ready (no army passes life / supply budget), weak (H armies, C
 turrets, Mi militia vs M, tf terrain) or home (hh hostile vs ms ours near home). ax = the first excluded Annex choice
 (the top RAID_KEEP 3 by vanilla's Annex scores are excluded, affordable or not), nc = vanilla candidates. Fails safe: in a trap, nothing launched or cancelled on error."""
+from rules import bkstate as bks
 from rules.bkstate import plan_did
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -667,6 +668,18 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSLt', a=q, b=b.const('f64', ALONE_HOLD), offset='v')
     fb.label('alok')
+    # not a neutral village a base-kill member's foothold / step scan holds as a candidate (map `bcffc`, rules/bkcamp/muster.py): a
+    # pillage leaves it Devastated 20 days and no Annex there (killplan 190306: three footholds lost that way, Pm ~0 for 1100 s)
+    fcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_CAND), fb.dyn(ve))
+    fb.op('JNull', reg=fcv, offset='fhok')
+    fb.op('SafeCast', dst=q, src=fcv)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', FOOT_HOLD), offset='fhok')
+    _throttle(fb, b, cx, 'rfoot', ve, 60, 'v')
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
+                                         ('why', fb.string('foot')), ('tgt', ve)])
+    fb.op('JAlways', offset='v')
+    fb.label('fhok')
     # not a village on an uncontested deep-desert ring we are closing (aimod_ddclean: Fremen; a pillage would leave it
     # Devastated and double our Annex cost there: Fremen pillaged its own ring village Tsim-tah)
     vz = b.call('ent.Entity.get_zone', ve)

@@ -55,6 +55,7 @@ FOOT_ANNEX = 'bcfan'   # faction -> its own foothold / step village (held throug
 FOOT_CLAIM = 'bcffv'   # village -> the member faction that claimed it for a capture
 FOOT_CLAIM_T = 'bcffvt'  # village -> when that claim was made / refreshed
 FOOT_GO = 'bcffgo'     # village -> time the capture pack launched (BC_FF_GO_T)
+FOOT_CAND = 'bcffc'    # neutral village -> time a member's foothold / step scan last held it as a candidate (raid leaves it: FOOT_HOLD)
 
 # ---- per army
 CLAIMED = 'bcmc'       # army -> last time the campaign claimed it (strike / strand / heal read it)
