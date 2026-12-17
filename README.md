@@ -120,6 +120,7 @@ Do not play online with the testbed installed.
 | `tools/behave.py`, `tools/rules/` | Rule wiring and behavior emitters |
 | `rules/common.py`, `thresholds.py`, `game_data.py` | Bytecode helpers/build state, shared tuning and CastleDB access |
 | `rules/world.py`, `forecast.py`, `tasks.py`, `value.py`, `board.py` | Shared queries, forecasts, claims, values and task ranking |
+| `rules/armyclaims.py`, `crumbs.py`, `defend.py` | Army holds and claim tests, base-kill target reads; failure crumbs and the trap log; `aimod_defend` |
 | `rules/commands.py` | Shared movement, entity actions, accepted move holds and command diagnostics |
 | `rules/heal/`, `hunt/`, `annex/`, `opsbrain/`, `bkcamp/` | Rule packages split by responsibility |
 | `tools/goalspec.py`, `goalfeed.py`, `rules/goals.py`, `goalcheck.ps1` | Goal file contract, its writer, the read-only game hook and its pause / save-load live check |
