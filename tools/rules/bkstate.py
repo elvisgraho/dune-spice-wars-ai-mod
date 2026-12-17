@@ -9,7 +9,7 @@ level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by c
 PLAN_ETA). The victory observation / decision maps are named below."""
 from rules.common import _age, _global_map, _log_ev, _map_val, _state, _throttle, _uid
 from rules.armyclaims import _bk_target
-from rules.thresholds import CLAIM_TTL, CONTEST_SPD, DEN_FRESH
+from rules.thresholds import BK_LIVE_T, CLAIM_TTL, CONTEST_SPD, DEN_FRESH
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -364,6 +364,29 @@ def home_late(fb, b, cx, helpers, army, fac, t, late):
                                           ('act', 'keep'), ('why', 'late'), ('home', home), ('fall', fall)])
     fb.op('JAlways', offset=late)
     fb.label(u + 'ok')
+
+
+def own_base_siege(fb, b, cx, fac, yes):
+    """Jump to `yes` when faction `fac`'s own main base is besieged, else fall through (the one predicate of "the base needs
+    its fighting power first"; AI-POLICY "Base siege spending"): (1) the base is in a fight (`Entity.isFighting`: combat
+    infos) and below full life (it heals only inside the Landsraad window, so any loss is damage taken, REVERSING "Base
+    regen window"), or (2) a base-kill campaign is live on it (a member ran the campaign pass for this base within BK_LIVE_T,
+    map SEEN, whatever its phase: the coalition is already forming on it). Reads engine state and the campaign's own post
+    only, never the `own_base_sample` rate maps: those are written by a campaign member's sweep, so a leader that is
+    itself no member never has them. Corrino's second base is not read (`get_mainBase` only)."""
+    u = _uid('obg')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset=u + 'n')
+    me = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=me, src=mb)
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', me), offset=u + 'c')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', me), b=b.const('f64', 1), offset=u + 'c')
+    fb.op('JAlways', offset=yes)
+    fb.label(u + 'c')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, SEEN), me, b.field(_state(fb, b, cx), 'time'), u + 'n')
+    fb.op('JSGt', a=age, b=b.const('f64', BK_LIVE_T), offset=u + 'n')
+    fb.op('JAlways', offset=yes)
+    fb.label(u + 'n')
 
 
 def shared_defense(fb, b, cx, fac, missing, dst=None):

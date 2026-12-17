@@ -36,6 +36,9 @@ are served by it too (`req` mask), the others stay live for the next pick. A wit
 rest unchanged. Research costs Knowledge speed only (no Authority, Solari or Influence): `startDevelopment` runs from
 `checkAlerts` per alert and reads no AI reservation, so an Annex waiting for Authority holds nothing here.
 
+The defend owner (`_defend_request`) asks for the Command Post's unlock while the faction's own base is besieged or a
+campaign is live on it, at RR_P_DEFEND (the scale's 100, over every other owner).
+
 The base-kill campaign is the first owner: while its plan level is 2 (intervene) and the leader is another faction, it
 requests the development that grants Unit_DamageVsMainBases_ARatio (Siege Incentives) at the leader's REAL finish minus
 the faction's kill days (rules/victory.py `VK_RAW`) / gain (gain 1 + the attribute), RR_P_CAMPAIGN; at any other level it withdraws.
@@ -60,7 +63,7 @@ last pick (maps `rrpk` / `rrsv`, written at every pick call, not only on a chang
 from collections import namedtuple
 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
-from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, plan_level_below
+from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, own_base_siege, plan_level_below
 from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _uid
 from rules.armyclaims import _bk_target
 from rules.build import redirect_all
@@ -76,11 +79,12 @@ ANNEX_COST = 'Outpost_NumberCost_MRatio'   # Outpost Logistics: the owned-villag
 ANNEX_ALL = 'Faction_Outpost_Cost_MRatio'   # Local Dialect Studies (T0, not replaced for Atreides): every Annex cost x0.85
 ANNEX_PEACE = 'Outpost_PeacefulAnnex_TRes_Cost_MRatio'   # Atreides' Embrace Culture (replaces Outpost Logistics): PeacefullyAnnex x0.8
 PASSIVE_BUILDING = 'CraftsWorkshop'   # the passive-Hegemony building (GENERAL: 8 / day each, special regions only)
+COMMAND_POST = 'Main_Command'   # the Command Post: +10 CP (data `building` Main_Command), unlocked by the Military T1 development (+5 CP)
 KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE),
-        Key('unlock', PASSIVE_BUILDING))   # every key a request may carry (index = the stored key id)
+        Key('unlock', PASSIVE_BUILDING), Key('unlock', COMMAND_POST))   # every key a request may carry (index = the stored key id)
 ROUTE_ORDER = (2, 1, 3)   # the route owner's keys in the order it asks for them (cheapest tier first); see `_route_key`
-OWNERS = ('campaign', 'route', 'passive')   # every owner (bit 1 << index in the `req` mask)
-CAMPAIGN, ROUTE, PASSIVE = OWNERS
+OWNERS = ('campaign', 'route', 'passive', 'defend')   # every owner (bit 1 << index in the `req` mask)
+CAMPAIGN, ROUTE, PASSIVE, DEFEND = OWNERS
 RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
 WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')   # the code of a pick state: the highest reached wins
 
@@ -281,6 +285,21 @@ def _passive_request(fb, b, cx, fac, now):
     fb.label(done)
 
 
+def _defend_request(fb, b, cx, fac, now):
+    """The defend owner: while the faction's own main base is besieged or a base-kill campaign is live on it
+    (`own_base_siege`), the development that unlocks the Command Post (the Military T1 slot: +5 CP and the building, +10 CP; Atreides'
+    Post-Trauma Reintegration, Ecaz' Logistical Flourish, Vernius' Guild Collaboration), RR_P_DEFEND, no deadline; else
+    withdraw. Research costs Knowledge only, so it takes nothing from the Solari that recruits and heals need. Vanilla weighs
+    that slot for the Military AI type alone (data aiWeights), so an Economy-type Atreides held 40 CP the whole of killplan 211827."""
+    yes, done = _uid('rdy'), _uid('rdd')
+    own_base_siege(fb, b, cx, fac, yes)
+    withdraw_research_request(fb, b, cx, fac, DEFEND)
+    fb.op('JAlways', offset=done)
+    fb.label(yes)
+    post_research_request(fb, b, cx, fac, DEFEND, Key('unlock', COMMAND_POST), b.const('f64', RR_P_DEFEND), None, now)
+    fb.label(done)
+
+
 def _campaign_request(fb, b, cx, fac, now, gain):
     """The campaign owner: plan level 2 against a leader with a real finish ETA -> request Siege Incentives by the
     leader's finish less the kill time; else withdraw."""
@@ -458,6 +477,7 @@ def build_research_steer(cx, helpers, new_ids):
     _campaign_request(fb, b, cx, 1, now, gain)
     _route_request(fb, b, cx, 1, now, res)
     _passive_request(fb, b, cx, 1, now)
+    _defend_request(fb, b, cx, 1, now)
     owners = [_load_owner(fb, b, cx, 1, now, o) for o in OWNERS]
     dvl = b.call('ent.Faction.get_developments', 1)
     fb.op('JNull', reg=dvl, offset='end')

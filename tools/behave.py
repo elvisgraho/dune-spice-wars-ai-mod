@@ -104,6 +104,7 @@ from rules.sweep import *  # noqa: F401,F403
 from rules.army import *  # noqa: F401,F403
 from rules.doctrine import build_doctrine  # noqa: E402
 from rules.research import build_research_steer  # noqa: E402
+from rules.siegespend import build_siege_choam  # noqa: E402
 from rules.oppress import build_oppress
 from rules.orders import *  # noqa: F401,F403
 from rules.cfire import build_cfire
@@ -317,6 +318,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_mp_gate(cx, helpers, new_ids))  # ... unit picks ignore the Manpower goals
     report.update(build_cp_need(cx, helpers, new_ids))  # ... CP building scored when the army is capped
     report.update(build_cp_defense(cx, helpers, new_ids))  # ... no all-in defense because CP is full
+    report.update(build_siege_choam(cx, helpers, new_ids))  # rules/siegespend.py: vanilla's CHOAM share buy waits while our base is besieged
     report.update(build_defense_truce(cx, helpers, new_ids))  # ... a Defense's enemy group never holds a peace partner's army
     report.update(build_peace_targets(cx, helpers, new_ids))  # ... no worm ride / ArmyFight action on a peace partner's army
     report.update(build_buy_log(cx, helpers, new_ids))  # ... `buyx`: why a unit buy failed (diagnostic)

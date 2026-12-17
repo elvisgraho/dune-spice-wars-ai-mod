@@ -177,6 +177,7 @@ Smugglers S (no weak phase, best army micro, Comms Jam), Atreides ≈ Corrino A 
 
 - Vetted units win; factions with tanky vetted armies (Atreides, Ecaz) lose a lot when they trade them early. Harkonnen armies are cheap to replace (fast re-recruit) and accept losses.
 - Re-recruit while the fight runs, at the rally point nearest the fight.
+- Army size is capped by Command Points: base 40, +5 Recruitment Initiative (Military T1; Atreides' Post-Trauma Reintegration), then the Command Post (+10, 1000 Solari + 500 Plascrete, unlocked by that development), +10 Military Propaganda (T3). A full army replaces only what dies: a besieged base cannot heal (it is fighting), so the cap and the free training slots set how fast power comes back, and Solari idles above them. Research the CP developments early (Knowledge only); idle Solari is not fighting power.
 - Own turrets / nodes multiply a defender; attacking under enemy turrets needs margin, a flagship to tank, or artillery (built: cover sizing). Under O1 a bunker attack can still be right.
 - Kill the airfield first when attacking a region: it cuts reinforcement (tactical, out of scope).
 - Worms: walk on rock; thumpers / decoy thumpers lock regions (built: worm reaction).

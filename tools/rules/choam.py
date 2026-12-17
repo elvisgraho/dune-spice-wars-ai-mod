@@ -70,7 +70,8 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     CH_BID_PX, no deficit-days reserve. A purchase moves pool shares to the buyer (total unchanged), so it never lowers a
     rival's share: there is no deny purchase (docs/REVERSING.md "CHOAM market"). The lot's average price `px` (quote x
     price impact) above the mode's `ceil` is not bought (why `price`); only a successful `buyShares` spends Solari, so a
-    blocked or dear market costs nothing."""
+    blocked or dear market costs nothing. A besieged own base (`bkstate.own_base_siege`) holds the plain `stake` mode (why `defend`): the
+    Solari goes to fighting power first; route / bid / block are the way to end the match and keep buying."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     nb = _uid('chnb')
     zero, one, zi = b.const('f64', 0), b.const('f64', 1), b.const('i32', 0)
@@ -242,6 +243,16 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     note, buy, ok, lg = _uid('chn'), _uid('chy'), _uid('chok'), _uid('chlg')
     fb.op('Mov', dst=ri, src=zi)
     fb.op('Mov', dst=nlog, src=zero)
+    # a besieged base spends on fighting power first (docs/AI-POLICY.md "Base siege spending"): the plain stake, which buys no
+    # victory, waits (why `defend`, nothing spent); the route / bid / block are the faction's way to end the match and stay
+    sg = _uid('chsg')
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=sg)
+    bks.own_base_siege(fb, b, cx, x, sg + 'y')
+    fb.op('JAlways', offset=sg)
+    fb.label(sg + 'y')
+    fb.op('Mov', dst=why, src=fb.string('defend'))
+    fb.op('JAlways', offset=note)
+    fb.label(sg)
     pool_ok, px_ok = _uid('chpo'), _uid('chpx')
     fb.op('JSGte', a=lv, b=one, offset=pool_ok)  # an empty pool: nothing to buy, nothing called
     fb.op('Mov', dst=why, src=fb.string('pool'))
