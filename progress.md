@@ -2,18 +2,24 @@
 
 Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](docs/REVERSING.md). Commands and
 log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; git log holds the history.
-Last checked against archives: `20261217-161849` (build 74148a1, killplan), `151125`, `134810`.
+Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161849`, `151125`.
 
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - No behavior switches (user, 2026-12-16): a change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
+- `165117` (killplan, 3acaa6c): HEALTH OK, 0 traps, win row at 10.5 real min. Atreides named g1280, won by hegemony
+  g4295. Members mustered (phase 1 g1515) but the kit wait held the go ~600 s (32 `kitwait`, 9 `kittimeout`, phase 2 at
+  g2135; the 161849 pass of the kit wait was premature: its muster never met the bars); six rings at (590, 957) all
+  `kabort`ed, base 100 -> 88. Leader-village steer: `bklv` n 0 in 83 of 89 rows; `bkpress` `ar` > 0 with `ay` 0 for
+  Harkonnen / Smugglers (launch readiness empties every reach). `bstall` r 157 > 2 per 900 s at 12 of 39 villages.
+  Harkonnen 10 `wfail InsufficientSupply` (tgt null). Agents on the go stage, the leader villages and the ban.
 - `161849` (killplan, 74148a1): HEALTH OK, 0 traps, ended on the `win` row (11.3 real min). Atreides won by hegemony
   g4239 (24.3k at g2400). Arrakeen hp 99 all game: no wave, members in phase 0 g850-2390 with P 1.7M > D 1.2M but
   M <= 0.6M, Pm <= 0.28M (`skip refill` Smugglers 232). Harkonnen / Smugglers placed no order on an Atreides village in
   3400 s; Fremen 3. Agents on both. Passed and deleted: leader kept at level 2 g850-4239, leader named g850 (no
-  re-crown), `footcap` -> `footgo` in 15-90 s, kit wait 1 `kitwait` row each, `vheg fin` 54 -> 27 d tracked the
+  re-crown), `footcap` -> `footgo` in 15-90 s, `vheg fin` 54 -> 27 d tracked the
   g4239 finish, Diplomatic Congresses won by a member (Smugglers, one War -> Peace pair), no ForcePeace `dsend r 16`.
 - `134810`: HEALTH OK, 0 traps. Strategic plan steps 1-3 and 5-9 are built; the
   strategy / diplomacy / trade / adviser / assassination / denial work merged after d3955c2 has never run live.
