@@ -889,7 +889,20 @@ The campaign uses direct commands and a shared strike against the main base.
   or strike: no phase, bar, gate, ring or claim reads it, so a base attack is exactly as reachable with or without it. What it changes
   is where the scarce means go while the base is out of reach (user: take the leader's territory when the base can't be attacked, never
   at the base attack's cost): (1) `annex/scoring.py` drops neutral Annex candidates dearer than `DEN_CHEAP` x the capture's cost and
-  beyond `BUNKER_R` of our main base (own defense / economy stay), scores the leader's own villages x `DEN_LEAD_W` (not BK_ANX), logs `bkden`;
+  beyond `BUNKER_R` of our main base (own defense / economy stay), scores the leader's own villages x `DEN_LEAD_W` (not BK_ANX), logs `bkden`
+  (`rd` 1: the reading's need). Race reference (killplan 20261217-231522, Atreides won at 30k g4406; Harkonnen / Smugglers level 2 from
+  g3400 / 3430 with their own finish 84-129 days against the leader's 36): the reading lapses by design when the missing Authority
+  cannot be saved within `DEN_SAVE_FRAC` of the finish (Harkonnen g3790: au 185 vs `cm` 309, 20 days at its income against 18 allowed),
+  and the released Authority went to Gdak (g3789, au 190 -> 67) and, in g3264 before the reading, Hal-Al'fir (377): Annexes that only fed
+  its own score, with no leader village in reach (`bkpress` soft 0, `as` 36-115 of `ar` 72-130; nearest leader village 224-403 from its
+  land, `sdm`). With no fresh reading a level-2 member at war with the leader keeps `RACE_REF` 275 (a foothold's cost) as the need: the
+  same drop (`rd` 0) with the exception that an Annex we can pay and still hold `RACE_REF` stays. Overturns the release half of 6c0e8e9's
+  lapse for neutral non-stone Annexes of a coalition member (the d90e006 own-route growth stays for level 0 and for what the reference
+  leaves affordable). Raid: a plan member (`_bk_target`, level >= 1) pillages a neutral village only when it is a step toward the leader
+  (nearer to a leader village than our land; row `raid` skip why `race`): Smugglers' Aldalus g3740 (449 from Atreides against 403 from its
+  land) is dropped, Sand-fir / Run-riyah (365 / 292) stay. A Pillage of a leader village is no denial (it keeps the village owned and its
+  Crafts Workshop running, REVERSING "Crafts Workshop reading"; the Devastation blocks the partners' Annex / Liberate 20 days): the brief's
+  "Pillage costs it Hegemony" is false, so denial means Annex / Liberate only;
   (2) `annex/valuation.py` holds the best candidate when it is the leader's village, short of Authority by under `DEN_HOLD_GAP` of its
   cost and the shortfall comes in within `DEN_SAVE_FRAC` of the finish (no swap to a cheaper neutral, like the pressed village);
   (3) `strat.py` gives the free Supply Drop's reach (`SD_ZONES`) only to raid.py's scan (`rscan`: leader villages), not to vanilla's
