@@ -30,7 +30,7 @@ import strategypairs
 import strategyagg
 import strategypush
 
-REVIEW_VERSION = 3   # bump on any change of what this module returns
+REVIEW_VERSION = 4   # bump on any change of what this module returns
 # The cache key: this module's version plus the versions of the two tools whose output the review embeds, so a change of
 # either's content invalidates cached reviews (cached files of another key are ignored).
 ANALYZER_VERSION = f'{REVIEW_VERSION}.p{strategypairs.VERSION}.m{matchoutcome.VERSION}.u{strategypush.VERSION}'
@@ -429,7 +429,7 @@ def _phase_name(ph):
     return PHASES[ph] if ph is not None and 0 <= ph < len(PHASES) else str(ph)
 
 
-def _stall_stage(ep):
+def _stall_stage(ep, race):
     """Earliest observed break of an intervention: recognition, choice, funding, mobilization, execution, conversion,
     reassessment. Only stages the rows can show are judged; funding and reassessment stay unobserved. A window cut by
     the milestone is partial follow-up: its last stage stays `unknown`, never a verdict."""
@@ -437,7 +437,14 @@ def _stall_stage(ep):
     if ep['objective'] not in ('intervene', 'disrupt'):
         return None
     if eff['samples'] == 0:
-        return {'stage': 'mobilization', 'status': 'unknown', 'basis': 'no campaign state rows for this actor and target in the window'}
+        n = len(ep['orders'])
+        orders = f'{n} siege orders by this actor on this target in the window' if n else 'no siege order by this actor on this target in the window'
+        if not race.camp:   # no bcamp row anywhere: the log cannot show a campaign, so "never ordered" is not established
+            return {'stage': 'mobilization', 'status': 'unknown',
+                    'basis': f'no campaign state rows (bcamp) anywhere in this log, so "never ordered" cannot be told from "not logged"; {orders}'}
+        return {'stage': 'mobilization', 'status': 'unknown',
+                'basis': f'the log has campaign state rows (bcamp) for other actors or targets but none for this actor and target in the window: '
+                         f'no campaign was observed against it; {orders}'}
     if eff['max_phase'] == 0:
         return {'stage': 'mobilization', 'status': 'supported',
                 'basis': f'all {eff["samples"]} campaign samples in attrition (phase 0), target life min {eff["min_hp"]:g}%'}
@@ -457,7 +464,7 @@ def _finish_episodes(race, last_g, last_line):
         earliest[k] = min(ep['g0'], earliest.get(k, ep['g0']))
     for ep in race.episodes:
         ep['effect'] = _campaign_effect(race, ep, earliest)
-        ep['stall'] = _stall_stage(ep)
+        ep['stall'] = _stall_stage(ep, race)
         launches = [o for o in ep['orders']]
         ends = Counter(race.ends[o['oid']][0] if o['oid'] in race.ends else 'open' for o in launches)
         ep['launched'] = len(launches)
@@ -523,7 +530,7 @@ def _faction_line(race, f, final_g, episodes, outcome):
            'max_phase': max((ep['effect']['max_phase'] for ep in eps if ep['effect']['max_phase'] is not None), default=None),
            'min_hp': min((ep['effect']['min_hp'] for ep in eps if ep['effect']['min_hp'] is not None), default=None)}
     d['campaign'] = own
-    own_stall = _stall_stage({'effect': own, 'objective': 'intervene'}) if eps else None
+    own_stall = _stall_stage({'effect': own, 'objective': 'intervene', 'orders': [o for ep in eps for o in ep['orders']]}, race) if eps else None
     if own_stall:
         obstacle = {'kind': 'own intervention stalled', **own_stall}
     elif against:
@@ -786,7 +793,15 @@ def _questions(race, episodes, outcome, faction_lines):
     return q
 
 
-def _coverage(usable, session_rows, outcome, race, cut_rows, ai_off):
+def _scenario_text(launch):
+    """The scenario the launch record names (the same reading as pilotcheck: `scenario_name`); the rows themselves never carry it."""
+    name = (launch or {}).get('scenario_name')
+    if name:
+        return f'{name} (from the launch record; the rows do not carry it, so forced exercises such as KILL_DAYS_DIV are visible only there)'
+    return 'unknown: no bound launch record and the rows do not carry the resolved scenario (forced exercises such as KILL_DAYS_DIV are not visible)'
+
+
+def _coverage(usable, session_rows, outcome, race, cut_rows, ai_off, launch=None):
     dropped = Counter()
     for r in session_rows:
         if not logdata.usable(r):
@@ -800,7 +815,7 @@ def _coverage(usable, session_rows, outcome, race, cut_rows, ai_off):
     return {'rows': len(session_rows), 'usable': len(usable), 'rows_in_review': len(cut_rows), 'dropped': dict(dropped), 'rows_after_cut': outcome['rows_after_cut'],
             'first_g': min(gs) if gs else None, 'last_g': max(gs) if gs else None, 'factions': list(race.factions),
             'day_s': DAY_S, 'timing': 'assumed from rules/bkstate.DAY; rows carry no day length',
-            'scenario': 'unknown: the rows do not carry the resolved scenario (forced exercises such as KILL_DAYS_DIV are not visible)',
+            'scenario': _scenario_text(launch), 'scenario_name': (launch or {}).get('scenario_name'),
             'censor_reason': outcome['reason'], 'flags': list(outcome['flags']),
             'ai_off': [{'faction': f, 'from_g': a, 'to_g': b} for f, a, b in ai_off], 'plan_rows_excluded_ai_off': dict(race.excluded),
             'exclusions': [x for x in (('blocked victory' if outcome['category'] == 'milestone' else None),
@@ -848,7 +863,7 @@ def review(session_rows, session=1, source_sha256=None, schema=None, launch=None
                'seat': setup.get('slot_faction'), 'opposition': {f: c for f, c in (setup.get('controls') or {}).items()},
                'seed': setup.get('seed'), 'decision_record': any(r.get('e') == 'vdec' for r in cut_rows)}
     rev = {'analyzer_version': ANALYZER_VERSION, 'push': push, 'context': context, 'session': session, 'source_sha256': source_sha256, 'available': bool(race.factions),
-           'result': outcome, 'coverage': _coverage(usable, session_rows, outcome, race, cut_rows, ai_off),
+           'result': outcome, 'coverage': _coverage(usable, session_rows, outcome, race, cut_rows, ai_off, launch),
            'factions': lines, 'timeline': race.timeline, 'pending': _pending(race, final_g, outcome),
            'episodes': [{k: v for k, v in ep.items() if k not in ('first', 'last', 'orders')} | {'forecast_first': ep['first']['forecast']}
                         for ep in episodes],
@@ -907,8 +922,9 @@ def _next_experiment(rev):
     ask, disc = NEXT_BY_STAGE[st['stage']]
     return {'question': f'At the review of {_fmt_g(ep["g0"])} (actor {ep["faction"]}, target {ep["target"]}; the furthest attempt stalled at '
                         f'{st["stage"]}): could each participant arrive, inflict enough lasting damage and still have a route to win? {ask}.',
-            'observation_needed': f'forecast kill {fc.get("kd")} d vs leader finish {fc.get("elr")} d against observed times; an equivalent '
-                                  'case that succeeded; if none was timely, earlier spending or the forecast',
+            'observation_needed': f'observed muster, go and target-life rows of the attempt against the leader finish forecast ({fc.get("elr")} d); '
+                                  'the forecast kill days is the base-hp model (rules/victory.py VP_BASE_HP / VP_FULL_D), a constant, not a measurement, '
+                                  'so it is no evidence; an equivalent case that succeeded; if none was timely, earlier spending or the forecast',
             'discriminator': disc + '; this match establishes neither the effect of a patch nor the value of attacking more often',
             'stage': st['stage'], 'status': st['status'], 'basis': st['basis']}
 
@@ -957,7 +973,7 @@ def short(rev):
         result = f'Result: {res["faction"]} {res["route"]} {kind} at {_fmt_g(res["g"])} (line {res["line"]}); review cut there, {res["rows_after_cut"]} later rows excluded.'
     result += (f' Coverage: session {rev["session"]}, {cov["usable"]}/{cov["rows"]} usable rows, dropped {cov["dropped"] or "none"}'
                f'; {len(cov["mechanics_unobserved"])} mechanics unobserved ({", ".join(cov["mechanics_unobserved"]) or "-"});'
-               f' days = {cov["day_s"]} s assumed; scenario unknown.'
+               f' days = {cov["day_s"]} s assumed; scenario {cov["scenario_name"] or "unknown"}.'
                + (f' Flags: {", ".join(cov["flags"])}.' if cov['flags'] else ' Flags: none.')
                + (f' Not for strength comparison: {", ".join(cov["exclusions"])}.' if cov['exclusions'] else ''))
     lines = []

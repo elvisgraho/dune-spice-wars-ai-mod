@@ -879,7 +879,7 @@ captures save. Tax-plus-capture finish: `cn` 1+, `sv` > 0. Occupation too late: 
 `c` is past `fin`). A correct tax read shows `td` falling to 0 at game time 1530, 2280, 3030, ... (every 750 s) and
 the faction's Spice dropping then.
 
-Live check lines (`_live_hegfinish`, `_live_afocus`): `hegemony finish:` rows, factions, `fin` / `fin0` min/med/max, rows with `cn` / `cm` / `sv` above 0, and rows with `td` 0 within 60 s of 1530 + 750 k; `annex focus:` `afocus` set / drop per faction and `gfx` counts by `st` (both print "0 rows" on an older log).
+Live check lines (`_live_hegfinish`, `_live_afocus`): `hegemony finish:` rows, factions, `fin` / `fin0` min/med/max, rows with `cn` / `cm` / `sv` above 0, and rows with `td` 0 within 60 s of a tax time read from the rows (`hadd src ImperialTaxPaid`, else `tpay`, else `afocus tx`; the schedule is the scenario's, never a constant); `annex focus:` `afocus` set / drop per faction and `gfx` counts by `st` (both print "0 rows" on an older log).
 
 Victory decision scenarios (judged live, offline tests check breakage only). `late` (L boost at
 `lateMinutes`) gives a hegemony leader. 12/10: read the `vplan` rows of a rival at es 12 against a leader

@@ -47,11 +47,11 @@ DIP_ETC = [
     {'e': 'chbuy', 'f': 'Atreides', 'why': 'build', 'm': 'bid', 'px': 90, 'ceil': 1000, 'n': 5, 'bp1': 5100, 'g': 991.0},
     {'e': 'chbuy', 'f': 'Atreides', 'why': 'price', 'm': 'route', 'px': 500, 'ceil': 450, 'n': 0, 'bp1': 4000, 'g': 992.0},
     {'e': 'econ', 'f': 'Atreides', 'sres': 100.0, 'sfr': 50.0, 'dsolf': 7.0, 'g': 995.0},
-    {'e': 'cnf', 'f': 'Atreides', 'n': 1, 'inf': 10.5, 'cv%': 500.0, 'us': 15, 'pl': 3, 'g': 600.0},
-    {'e': 'cnf', 'f': 'Fremen', 'n': 1, 'inf': 10.0, 'cv%': 0.0, 'us': 12, 'pl': 3, 'g': 600.0},
-    {'e': 'cnr', 'n': 1, 'r': 'Governor', 'v0': 20, 'v1': 5, 'wi': 0, 'wk': 'Atreides', 'gov': 'Atreides', 'grem%': 3000, 'g': 600.0},
+    {'e': 'cnf', 'f': 'Atreides', 'n': 1, 'inf': 10.5, 'cv': 500.0, 'us': 15, 'pl': 3, 'g': 600.0},
+    {'e': 'cnf', 'f': 'Fremen', 'n': 1, 'inf': 10.0, 'cv': 0.0, 'us': 12, 'pl': 3, 'g': 600.0},
+    {'e': 'cnr', 'n': 1, 'r': 'Governor', 'v0': 20, 'v1': 5, 'wi': 0, 'wk': 'Atreides', 'gov': 'Atreides', 'grem': 3000, 'g': 600.0},
     {'e': 'cnv', 'n': 1, 'r': 'Governor', 'f': 'Atreides', 'v': 20, 'fr': 0, 'w': True, 'g': 600.0},
-    {'e': 'cnest', 'f': 'Fremen', 'why': 'seed', 'lim': 'inel', 'd%': 0, 'g': 610.0},
+    {'e': 'cnest', 'f': 'Fremen', 'why': 'seed', 'lim': 'inel', 'd': 0, 'g': 610.0},
     {'e': 'opsurv', 'f': 'Fremen', 'p': 0, 'm': 1, 'det': 1, 'by': 'Harkonnen', 'g': 1000.0},
     {'e': 'opsurv', 'f': 'Fremen', 'p': 1, 'm': 3, 'det': 1, 'g': 1010.0},
     {'e': 'opsurv', 'f': 'Fremen', 'p': 3, 'm': 4, 'det': 0, 'g': 1100.0},
@@ -96,13 +96,14 @@ class LiveCheck(unittest.TestCase):
               {'e': 'dwar', 'f': 'Atreides', 'to': 'Fremen', 'r': 1, 'g': 700.0},
               {'e': 'pdec', 'f': 'Atreides', 'to': 'Fremen', 'act': 'war', 'why': 'x', 'g': 700.0},
               {'e': 'vheg', 'f': 'Atreides', 'fin': 20.0, 'fin0': 25.0, 'cn': 1, 'cm': 0, 'sv': 5, 'td': 0, 'g': 1530.0},
+              {'e': 'hadd', 'f': 'Atreides', 'src': 'ImperialTaxPaid', 'v': 100000, 'g': 1500.0},
               {'e': 'afocus', 'f': 'Atreides', 'st': 'set', 'g': 100.0},
               {'e': 'gfx', 'f': 'Atreides', 'st': 'boost', 'g': 101.0},
               {'e': 'opvan', 'f': 'Fremen', 'op': 'CellSearch', 's': None, 'g': 5.0},
               {'e': 'opvan', 'f': 'Fremen', 'op': 'CellSearch', 's': 3, 'g': 6.0}]
         out = '\n'.join(scorecard.livecheck(ev))
         for word in ('dsend with resources 1 (qty/stock-at-offer pairs 2', 'qty > ceil(0.5 x stock at offer) 1 (stl Normal 1; vs the snap before alone 1', 'below 10% of the stock before 1'.replace('below', '<').replace('< 10%', '< 10%'),
-                     'vheg 1 rows, factions 1', 'rows cn>0 1 cm>0 0 sv>0 1', 'tax time (1530 + 750 k): 1 of 1', 'afocus Atreides set 1',
+                     'vheg 1 rows, factions 1', 'rows cn>0 1 cm>0 0 sv>0 1', 'tax times from the rows (hadd ImperialTaxPaid): g1500): 1 of 1', 'afocus Atreides set 1',
                      'gfx 1 (st boost 1; boost 1 wait 0 done 0 holdend 0)', 'pdec 1 act war 1', 'dwar 1: on a partner 0, within 120 s of our dsend 1',
                      'with s 1, without s 1'):
             self.assertIn(word, out)

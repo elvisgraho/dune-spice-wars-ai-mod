@@ -87,11 +87,38 @@ class Push(unittest.TestCase):
             e = next(x for x in led if x['kind'] == 'siege_cancelled_early')
             self.assertIn(word, json.dumps(e))
 
+    def test_ledger_judges_a_row_against_the_leader_at_its_time_not_the_winner(self):
+        lead = {'e': 'bkill', 'f': 'Harkonnen', 'act': 'leader', 'tgt': 'Harkonnen', 'g': 12.0}
+        tr = {'e': 'dans', 'f': 'Atreides', 'from': 'Fremen', 'act': 'confirm', 'why': 'orig', 'r': 1, 'ot': 40.0, 'g': 45.0,
+              'sres': [{'qty': 200, 'res': 'Spice'}], 'rres': []}
+        rev = match([lead, tr])   # the winner is Atreides; the consensus leader named by the rows is Harkonnen
+        self.assertEqual((rev['push']['leader'], rev['push']['leader_basis']), ('Harkonnen', 'consensus'))
+        self.assertEqual(rev['push']['winner'], 'Atreides')
+        self.assertEqual(rev['push']['ledger']['Fremen'], [])
+        self.assertIn('vs leader Harkonnen, the consensus leader', sr.short(rev)['push'][1] + sr.short(rev)['push'][3])
+        led = match([dict(lead, tgt='Atreides', f='Atreides'), tr])['push']['ledger']['Fremen']   # Atreides led at 45 and was past 20k
+        self.assertTrue(any(x['kind'] == 'fed_leader_trade' for x in led))
+        self.assertEqual(match([tr])['push']['leader_basis'], 'hindsight')
+
+    def test_siege_cancel_by_the_world_or_a_deliberate_redeploy_is_not_a_bad_action(self):
+        tgt = {'id': 5, 'k': 'Village', 'o': None, 'p': 'V'}
+        o = {'e': 'order', 'oid': 1, 'f': 'Fremen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex', 'tgt': tgt, 'g': 20.0}
+        end = {'e': 'end', 'oid': 1, 'f': 'Fremen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex', 'why': 'Cancel', 'ph': 3,
+               'tgt': tgt, 'g': 30.0}
+        tcan = {'e': 'tcan', 'f': 'Fremen', 'oid': 1, 'sa': 'Annex', 'ph': 3, 'tgt': tgt, 'w': 7, 'g': 30.0}
+        raid = {'e': 'dstop', 'k': 'removeUnit', 'src': 'raid.build_raid', 'oid': 1, 'ph': 3, 'f': 'Fremen', 'g': 30.0}
+        weak = dict(raid, src='strat.build_strat')
+        for rows, kept in (([o, tcan, end], False), ([o, raid, end], False), ([o, weak, end], True)):
+            led = match(rows)['push']['ledger']['Fremen']
+            self.assertEqual(any(x['kind'] == 'siege_cancelled_early' for x in led), kept)
+        e = next(x for x in match([o, weak, end])['push']['ledger']['Fremen'] if x['kind'] == 'siege_cancelled_early')
+        self.assertIn('dstop', e['reason'])
+
     def test_short_review_carries_the_new_lines(self):
         s = sr.short(match())
         self.assertEqual(len(s['push']), 4)
         self.assertEqual(len(s['ledger']), 4)
-        self.assertIn('Push Atreides (leader)', '\n'.join(s['push']))
+        self.assertIn('Push Atreides (leader', '\n'.join(s['push']))
         self.assertTrue(sr.format_short(match()))
 
     def test_window_list_has_one_line_per_distinct_window(self):
