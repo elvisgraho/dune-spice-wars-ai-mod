@@ -46,7 +46,9 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    `heal` noslot 9; `fskip` 130; `sdem` 1. Leader flipped again Atreides g1140 -> Fremen g1720 -> Atreides g2090
    (the fixed-since pattern). Diplomatic Congresses at g3002 went to Atreides 293 to 48: Smugglers, Harkonnen and Fremen
    each judged the margin alone and voted 0 (caps 224 + 150 + 105), so the leader got peace with all until g3320 and
-   won at 28.1k (agent on it). bcamp never left phase 0 (`nowar` rows). Next: the same scenario on main with
+   won at 28.1k. Fixed (57769f9, unseen): plan members cover the leader's margin together (`cnact` `pl` = the
+   votes the other members still cast; share by votes; nobody spends when even together it can't be covered); live:
+   `cnact` r DiplomaticCongresses `want` > 0 summing to `ld` - `sd`, `cnr` wk not the leader. bcamp never left phase 0 (`nowar` rows). Next: the same scenario on main with
    everything merged since.
    Audit batch (merge-batch, unseen). Live checks: victory.py unknown own finish no longer races (9998414): no
    `vplan` accelerate with el = es >= 999. strat.py `slow` spares a press with a live Military order (aa0bf1f): no
