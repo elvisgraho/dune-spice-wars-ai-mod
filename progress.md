@@ -225,8 +225,10 @@ Base kill and armies:
 - Mixed play: one manual human match (no tick row carries the human's faction); `vsvanilla` 1-vs-3 series. Mod
   compatibility: `modded` scenario live; user decisions: ship a whole `data.cdb` or move the 16 value edits into the boot
   patch; whether `launch` auto-uninstalls a stale pack.
-- Remaining `any` log tags (44 of 1818): tag only where a reader needs it. Refactors (one raze match each): three target
-  pickers as one scan, raze loop as classify-then-dispatch, one micro wrapper per site, `build_retreat` stage emitters.
+- Remaining `any` log tags (44 of 1818): tag only where a reader needs it. Refactors (one raze match each; agents on
+  them): three target pickers as one scan, raze loop as classify-then-dispatch, one micro wrapper per site,
+  `build_retreat` stage emitters. `common.py` / `world.py` split under the 1300-line limit (954bef8: `armyclaims`,
+  `crumbs`, `defend`), unbuilt until the next check.
 
 ## Coverage still needed
 
