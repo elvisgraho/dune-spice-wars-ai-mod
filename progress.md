@@ -41,7 +41,14 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    past the next three and the window rate is gone (caf21e9; replay over 16 archives: MAE 0.25-0.33 at 17-25k vs
    0.55-1.28; live: `vheg` fin < 999 and smooth, `bthreat` d with no 30-day jumps); open: the capture scan counts
    captures that never happen (25-30k error); unit deaths cancel a column before Action; Atreides' forced truce restarts a 10-day grace.
-2. Killplan `125641` (main 1b0fb5b, pushed; every fix through the joint press): `end: win Hegemony Atreides g4501`,
+2. Killplan `132825` (main a4a0649, pushed: + strike re-arm, leader-village captures; not 1ecb7bb):
+   `end: win Hegemony Atreides g3002`, green, no `trap`. Failure: the coalition never passed muster. Phases {0: 27,
+   1: 4} per member (only Harkonnen mustered, g2700), no go, no `kstrike`; bkreach Pm/Da mean 0.32-0.38 (max 1.43) vs
+   BC_POT 1.65, `gate` 0.68-0.71 of P (120610 again; 125641 had Pm/Da 1.13-1.19), drops cast 1 / 0 / 0; raids on the
+   leader's villages `refuse weak` 42 (median 0.39 of the bar) while Atreides went 2.4k (g310) -> 27.4k (g2400).
+   leaderpress names Fremen as leader (tool suspect). Agent running: gate root cause + the user's leader-territory
+   nuance. Check + killplan on d3955c2 (whole strategy batch) running.
+   Before: `125641` (main 1b0fb5b; every fix through the joint press): `end: win Hegemony Atreides g4501`,
    12.8 min (120610: g3615, 122247: g3398); bcheck / opzone / suite green, no `trap`. Seen: the drop credit (Pm/Da
    mean 1.13-1.19, was 0.27; drops cast 3 / 2 / 2 why basekill), phases up to 3, `footx` why 3 / 4 / 5, `kstrike why
    bar` g3420 (Fremen ring 307k = 0.76 M), CHOAM `chbuy` only Harkonnen / Smugglers, lim held 130, no `rl choam`,
@@ -130,8 +137,9 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    `rdev` start / done, `bstart`, `snap kn`. Live checks: `bench.py new X --tier enabled --focal` one-seed pilot
    (launch block, `LAUNCH DIFFERS`, `win`); `pivot4` / `pivot4-b` (`cnact`, `pdec` st 2 only at war with the leader);
    `choamcouncil` (`chtx` src, `dk`); a Harkonnen campaign match (`rdev` dur vs done gap); killplan `vplan mode=asm`
-   in ph 0. Running: `strategyreview.py` (race / episodes; then wire `session_record` / `cut_rows` and
-   `pair_histories`), assassination and counterintelligence (opsbrain/). Open: planner reads no campaign reach (needs a
+   in ph 0. `tools/strategyreview.py` race / episodes / turning points + logfeedback `strategy` section (merged);
+   agent running to wire matchoutcome's cut, `pair_histories` and the `mod log` content-hash cache into it. Running:
+   assassination and counterintelligence (opsbrain/). Open: planner reads no campaign reach (needs a
    bkcamp reach map); construction completion needs an entry patch of virtual `onFinishConstruction`.
    Diplomacy (user, `docs/AUTONOMOUS-DIPLOMACY.md`), 4 agents running: trade observation + attempt ledger (dipobs, the
    `Invalid` cause); Spice-shortfall trading + incoming valuation (`rules/trade.py`); credible partners and councils
