@@ -48,8 +48,12 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   peace with Atreides (`dstat` War -> Peace, `nowar` g3005-3305, re-declared g3320). Cause:
   `council._pick_diplomatic_congresses` falls back to the first candidate when all are at war with the leader (2e954bf
   covered only the case with a non-war candidate).
-- Mass: `bcp` `n80` max 8 (125641, 134810) vs ~15-18 needed; `skip refill` 188 after dispatch (arrival gate: expected ~0);
-  a far member never joins the ring (Harkonnen dmin 741, `skip busy`).
+- Mass (1254e8b, unrun): only Fremen reached the base (7-8 of 15-18 armies inside 80); Harkonnen was at peace until
+  g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
+  a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
+  clears `bcdpa` (re-enters through the ring), a late member waits for the pack bar (`_late_member_wave`); rows `bcp`
+  `n300`, `skip` `bo`. The 45 ready radius leaves out 0-3 fringe armies: not the limit. Check: `n80` >= 8 in a late
+  wave, no one-army `wave` `K` rows. Agent on: Harkonnen's Annex sieges vs the base.
 - Leader villages: Liberate 0 of 5; raids `refuse ready` 180 / `weak` 73 of 337 refusals; a Smugglers Liberate ran 370 g.
 - Full-village ban (769663e, unrun): vanilla's replace path (demolish the lowest building, re-request the pick) changed
   the capacity signature and wiped the ban (348 `bstall` r 157 over 40 pairs in 134810). Now a 2nd refusal within 900 s
@@ -178,7 +182,7 @@ Base kill and armies:
   the `bkdrop` row. Campaign binding still reads `get_mainBase` in annex/scoring:187, opsbrain/casting:558, heal/retreat,
   doctrine, dmz/peace (-> `camp_base`). Research requests: next owner is an opportunity
   request (campaign owner seen). Read the 33 `removeUnit` leaves in `102437` (`arm`,
-  `uleave`). The 45-unit commit ready radius is unjudged (`skip busy` 226).
+  `uleave`).
 
 ## Open: other behavior
 
