@@ -72,8 +72,9 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   Now `_scan_captures` keeps the earliest forecast landing per village (`vhdue`); once passed with the village not
   ours, the landing is no nearer than the time it is overdue. The kill-days life ratio reads `camp_base` (b4ed85b).
   Check: the leader's `fin` stops sticking while `c1` stays 6-12; `vplan elr` / `urg`; `footx` `den` not 0 for long.
-  Left: coalition retakes of the leader's villages (-800 / -1800 at g3630 / g4180) are not forecast (no confirmed
-  public siege signal). Constraint: captures stay in (45-archive replay: `fin` median error ~0 at 20-60 d, `fin0` worse).
+  Constraint: coalition retakes of the leader's villages (-800 / -1800 at g3630 / g4180) are not forecast: a siege on
+  another faction's village shows only with vision (REVERSING "Is a siege ... public"), the only vision-free source is
+  the members' private forecasts, and `fin` is one value for every reader. Constraint: captures stay in (45-archive replay: `fin` median error ~0 at 20-60 d, `fin0` worse).
 - Leader naming (c194cfb, unrun): in 134810 / 125641 Atreides was the late hegemony top (20.1k / 20.6k, 3.2k ahead, eta
   161 vs 259 = 0.62) from g~800 but named only g2110 / g1870, when its days fell to `ETA_Q` 80 (`LEAD_HEG` 3500 read
   3.2k). Fix: `ETA_Q` no longer bounds the hegemony top at >= `LATE_HEG`; `LEAD_RATIO` names it. Check: `bkill act
