@@ -91,7 +91,14 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   116 of 274 `wflee` / 3 of 8 `weaten` lay within 70 of the ring (590, 816), open sand with rock 19-20 away. Built
   (865d944, unrun): a ring bearing open to worms loses `BC_KS_SAND` 0.5 key (`kring` `sand`); `direct` `nf` (fighting
   near the base); `Ms` renamed `Msum` (each member's M counts partners, not a coalition total). Check: `kring` sand 0,
-  flee / eaten near the ring fall, `direct` `nf`. Agent on: wave armies drawn off the base by defenders.
+  flee / eaten near the ring fall, `direct` `nf`.
+  Wave armies drawn off the base: Smugglers' wave (g2980) was turned by two Atreides Hawks (flying, range 35) hovering
+  70-110 from Arrakeen; vanilla micro's Attack site sent ArmyFight (d31 -> 60-130 out) and `raze.py` left fighting
+  armies within 400 alone; a fight state has one target, so they dealt the base nothing (99 -> 86, then Resupply). Built
+  (c71eaca, unrun; extends 4f98ca9's spos fight refusal): `micro.py` `wave_chase` refuses a wave member of this go an
+  ArmyFight on an army farther than `BK_ENGAGE_R` 70 (guess: stand-off 31 + Hawk range 35) from the base (row `wchase`);
+  `raze.py` re-sends ArmySiege to a chasing member at the idle cadence. Not covered: the ring's armies before the commit
+  (Fremen vs hero g2290). Check: `wchase`, no wave `micro` Attack(Army) beyond 70, `direct` `nf` / `n`, base hp per wave.
   Foothold lost to raids: `footx` `nc` 0 g1445-2150 was every step candidate Devastated (Run-riyah by Smugglers' own
   raids g1210 / g1910, Za-iel by Fremen g1456 and Smugglers g2147, Zay-dak by Harkonnen g1178 / g1913; ~630 s each);
   both Run-riyah `footgo`s joined the raid's Pillage siege, so no `footann`; no `footcap` g2130-2685 because the go held
