@@ -125,6 +125,7 @@ Share-change attribution (rules/choam.py; read-only, no market call, no decision
 ## Match end row (rules/winend.py; read by tools/winrow.py, which ends `mod match`)
 
 `win`, once per match, exact: `v` the EndReason constructor, `f` the winner's faction kind, `blk` 1 when the testbed blocks that victory (the game goes on), 0 when the game really ends. Details in TESTBED.md.
+`elim`, once per player, exact: `f` the faction's kind, `v` the LossReason constructor (rules/elim.py). `outro`: `f` the faction whose result screen was skipped. Details in TESTBED.md.
 
 Reading it (tools/matchoutcome.py `classify`): `blk` 0 with a faction as `f` is a verified win (reward 1 to `f`, 0 to the other participants); `blk` 1 is a milestone: the engine condition was reached under a blocked rule, the review is cut at that row, and the emitter writes only the first crossing, so later silence proves nothing. No row is a null reward for everybody: `timeout`, `missing_hook` (the build's schema has no `win`), `truncated`, `unknown_winner`, `unknown_stop`. The row does not say which victories the engine had enabled: that is the launch record's scenario (`engine_routes`), apart from `vplan.en`, which is the planner's view (`_routes_enabled` reads "none enabled" as all three).
 

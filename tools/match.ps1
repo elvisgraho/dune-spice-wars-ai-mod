@@ -10,6 +10,8 @@
 # Faction.set_isAI true row shows; the late boost is judged by the hegemony delta of the scenario's L macro; a game time
 # that stops advancing for 75 s ends the match with the reason. The match ends at the first `win` row (tools/winrow.py): `end: win <victory>
 # <faction> g<g> blk<0|1>`, else at the time cap `end: time`.
+# A faction that loses its last base (`elim` row, rules/elim.py) is logged (`ELIMINATED: ...`) and the match goes on with the
+# rest (the result screen that stops game time is skipped in the testbed); the last faction standing ends it by its `win` row.
 # -LateMin is real minutes; -LateGame > 0 (game s) presses L when the live log reaches that game time instead (mod.py
 # sets it when the scenario has a `speed` other than 4, so the boost keeps its game minute).
 param([double]$Minutes = 17, [int]$MenuSec = 14, [int]$LoadSec = 120, [double]$LateMin = 0, [double]$LateGame = 0,
@@ -176,6 +178,20 @@ function HegMax($gLo, $gHi) {
   }
   return $best
 }
+# eliminations (rules/elim.py `elim` rows: f faction, v LossReason, g game second): a faction that loses its last base is
+# out, the match goes on with the others (the result screen is skipped, so game time does not stop; a frozen game time is
+# still a failure). Each row is logged once.
+$elims = [ordered]@{}
+function NewElims {
+  foreach ($m in [regex]::Matches((LogText $offO 1MB), 'e : elim, f : (\w+), v : (\w+),[^\r\n]*?g : ([0-9.]+)\}')) {
+    $f = $m.Groups[1].Value
+    if (-not $elims.Contains($f)) {
+      $elims[$f] = ('{0} g{1:n0}' -f $m.Groups[2].Value, [double]$m.Groups[3].Value)
+      $left = @($seats | Where-Object { -not $elims.Contains($_) })
+      Log ("ELIMINATED: $f ($($elims[$f])); still standing: $($left -join ', ') ($($left.Count)): the match goes on")
+    }
+  }
+}
 $lateDone = $false; $lateTries = 0; $lateG = -1; $lateAt = $null; $lateBase = 0; $lastSpeed = Get-Date
 # a stalled match: game time in the AIMOD rows not advancing for $StallSec s while the game runs. The usual cause is a
 # window that waits for the human (council vote, popup, end screen); the log's last Politics rows say which.
@@ -189,6 +205,7 @@ while ((Get-Date) -lt $deadline) {
   Start-Sleep 5
   $w = & python -I $winPy $gameLog $offO 2>$null
   if ($w) { $endLine = "$w".Trim(); break }
+  NewElims
   if (((Get-Date) - $memAt).TotalSeconds -ge 60) { MemSample (((Get-Date) - $start).TotalMinutes) (LastG $offO); $memAt = Get-Date }
   $gNow = LastG $offO
   if ($gNow -gt $gLast) { $gLast = $gNow; $gAt = Get-Date }
@@ -196,7 +213,9 @@ while ((Get-Date) -lt $deadline) {
     $gs = ([string]$gLast); $gs = $gs.Substring(0, [Math]::Min(7, $gs.Length))
     $voters = @([regex]::Matches((LogText $offO 400KB), "fn : Politics\.placeVotes, f : (\w+),[^\r\n]*?g : $([regex]::Escape($gs))[0-9]*\}") | ForEach-Object { $_.Groups[1].Value })
     $why = if ($voters.Count -gt 0) { "council vote at that time: placeVotes rows from $($voters -join ', '), none from $((@($seats | Where-Object { $voters -notcontains $_ })) -join ', ') (a seat waiting for a human vote/popup)" } else { 'no council rows at that game time (pause, popup or end screen: look at the game window)' }
-    Fail ("game time frozen at g $gLast for {0:n0} s: $why" -f ((Get-Date) - $gAt).TotalSeconds) 4
+    NewElims
+    $after = if ($elims.Count -gt 0) { "; eliminated so far: $(($elims.GetEnumerator() | ForEach-Object { "$($_.Key) ($($_.Value))" }) -join ', ') (an elimination does not stop game time by itself: rules/elim.py skips the result screen, so a pause here is something else)" } else { '; no elimination row before it' }
+    Fail ("game time frozen at g $gLast for {0:n0} s: $why$after" -f ((Get-Date) - $gAt).TotalSeconds) 4
   }
   $lateNow = ((Get-Date) - $start).TotalMinutes -ge $LateMin
   if ($LateGame -gt 0) { $lateNow = ((LastG $offO) -ge $LateGame) -or (((Get-Date) - $start).TotalMinutes -ge $LateMin * 2) }

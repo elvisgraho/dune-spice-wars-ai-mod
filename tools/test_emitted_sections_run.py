@@ -3042,5 +3042,42 @@ class WinEndRun(unittest.TestCase):
         self.assertEqual(len(self.won), 1)
 
 
+class ElimRun(unittest.TestCase):
+    """rules/elim.py: the `elim` row at a faction's elimination and no result screen (it stops game time)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.p = Probe.shared()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p = None
+
+    def setUp(self):
+        self.p.maps = {i: {} for i in self.p.map_ids.values()}
+        self.p.logs = []
+        self.lost = []
+
+    def _run(self, section, regs):
+        p = self.p
+        p.setup(section)
+        by_name = {'$Type.enumConstructor': lambda e: 'Destroyed',
+                   'logic.state.State.losePlayer__impl': lambda *a: self.lost.append(a)}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.regs.update(regs)
+        self.assertEqual(p.run(0, {'ret'}), 'ret')
+
+    def test_one_row_per_player_and_vanilla_always_runs(self):
+        st, a, b = Obj(), Obj(kind='Atreides'), Obj(kind='Fremen')
+        for pl in (a, a, b):
+            self._run('build_lose_row', {0: st, 1: pl, 2: (0,), 3: None})
+        self.assertEqual([(r['e'], r['f'], r['v']) for r in self.p.logs], [('elim', 'Atreides', 'Destroyed'), ('elim', 'Fremen', 'Destroyed')])
+        self.assertEqual(len(self.lost), 3)  # vanilla's own early return for a player already out is not ours to repeat
+
+    def test_outro_logs_and_opens_nothing(self):
+        self._run('build_outro_skip', {0: Obj(), 1: Obj(kind='Harkonnen')})
+        self.assertEqual([(r['e'], r['f']) for r in self.p.logs], [('outro', 'Harkonnen')])
+
+
 if __name__ == '__main__':
     unittest.main()
