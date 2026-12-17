@@ -56,16 +56,33 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     trade = b.call('hl.types.ArrayDyn.getDyn', params, b.const('i32', 0))
     fb.op('JNull', reg=trade, offset='end')
     # treaties on either side of the deal (what F gives or asks for): any new treaty cancels our orders on F
-    n, k = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    n, k, nm = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Int', dst=n, ptr=cx.code.add_i32(0).value)
+    fb.op('Int', dst=nm, ptr=cx.code.add_i32(0).value)
     for side in ('sendRes', 'receiveRes'):
         tl = fb.get(trade, side, 'treaties', 'length')
-        skip = _uid('tl')
+        skip, nbig = _uid('tl'), _uid('tm')
         fb.op('JNull', reg=tl, offset=skip)
         fb.op('SafeCast', dst=k, src=tl)
         fb.op('Add', dst=n, a=n, b=k)
+        fb.op('JSLte', a=k, b=nm, offset=nbig)
+        fb.op('Mov', dst=nm, src=k)  # `nm`, the row's `nt`: a bilateral treaty sits on both sides and counts once (the larger side)
+        fb.label(nbig)
         fb.label(skip)
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
+    # a Guarantee of Safety (`AssassinationTreaty`: ends an assassination attempt, no war status, not a Breakable pact: it
+    # cancels no order) is neither a truce nor a siege sale: an offer with no other treaty is not this gate's, vanilla judges it
+    gnot = _uid('gnp')
+    for side in ('sendRes', 'receiveRes'):
+        gx = b.call('$Std.string', fb.get(trade, side, 'treaties'))
+        fb.op('JNull', reg=gx, offset=gnot)
+        gok = _uid('gok')
+        fb.op('JEq', a=b.call('String.__compare', gx, fb.dyn(fb.string('[]'))), b=b.const('i32', 0), offset=gok)
+        fb.op('JNotEq', a=b.call('String.__compare', gx, fb.dyn(fb.string('[AssassinationTreaty]'))),
+              b=b.const('i32', 0), offset=gnot)
+        fb.label(gok)
+    fb.op('JAlways', offset='end')
+    fb.label(gnot)
     so = fb.get(trade, 'sendRes', 'object')
     fb.op('JNull', reg=so, offset='end')
     fb.op('JFalse', cond=b.call('hl.BaseType.check', _faction_class(fb, cx), so), offset='end')
@@ -79,12 +96,15 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     stc = fb.reg(cx.t('i32'))
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=sender)
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset='not_leader')
+    # the defensive exception first (the module doc: every offer while one of our structures is besieged goes to vanilla,
+    # peace may be what saves it): the stance records the besieged structure (pair map `pbs`) before it returns
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='end')
     tm0 = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm0, offset='end')
     fb.op('Bool', dst=done, value=True)  # consumed BEFORE the possibly mutating call: a trap inside it never replays vanilla
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm0, sender))
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
-                                          ('why', 'leader'), ('nt', n)])
+                                          ('why', 'leader'), ('nt', nm)])
     fb.op('JAlways', offset='end')
     fb.label('not_leader')
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset='siege')
@@ -112,7 +132,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('Bool', dst=done, value=True)  # consumed BEFORE the possibly mutating call: a trap inside it never replays vanilla
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.confirmTrade', tm1, so1))
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'accept'), ('from', fb.get(sender, 'kind')),
-                                          ('why', 'coalition'), ('nt', n)])
+                                          ('why', 'coalition'), ('nt', nm)])
     fb.op('JAlways', offset='end')
     fb.label('siege')
     # siege protection: the stance holds a record (map `psh`) when one of our Military orders on a structure of the
@@ -159,7 +179,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('Bool', dst=done, value=True)  # consumed BEFORE the possibly mutating call: a trap inside it never replays vanilla
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm, sender))
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
-                                          ('tgt', hv), ('sa', sa), ('ph', ph), ('nt', n)])
+                                          ('tgt', hv), ('sa', sa), ('ph', ph), ('nt', nm)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('JTrue', cond=done, offset='ret')

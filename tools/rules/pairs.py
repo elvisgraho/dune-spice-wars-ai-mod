@@ -22,7 +22,8 @@ faction's proposals, plans and wake records are never read (every map is `factio
 Stance (`aimod_pstance(fac, e)`, the one directed reading, shared with the peace gate in rules/peace.py): 0 none, 1
 `e` is the leader our own victory response targets (level >= 1), 2 `e` is a coalition member (publicly at war with the
 leader ours names; its own plan level is its private decision and is never read), and, as a side record `psh` (e -> structure), the siege we hold on `e` (one of our Military
-orders on a structure of `e` in Engage / Action, not while one of our structures is besieged: peace may save it).
+orders on a structure of `e` in Engage / Action, not while one of our structures is besieged: peace may save it) and `pbs`
+(e -> the structure of ours that is besieged now; the peace gate's defensive exception, which outranks its refusal of the leader).
 Contradictions are removed here, not by ordering: a partner is never a war target, the leader never gets a truce or
 a ForcePeace offer, a war is not declared within PD_HOLD s of our own offer to the pair. A coalition pact is not
 offered while their equivalent offer waits in our requests (the peace gate answers it). A war on a faction other than the leader our response targets (intervene / disrupt / deny, `_bk_target`) waits, `pdec` act wait
@@ -48,7 +49,7 @@ kind k), n / cap / oa the dmz observation and its age, s the proposal's village,
 the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bkstate import DAY, V_TGT
-from rules.council import inf_reserve
+from rules.council import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE = 1, 2, 3, 4, 5
 PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force'}
@@ -119,24 +120,6 @@ def _rpblk_row(fb, b, cx, helpers, fac, victim, src, s, mp, ep, stc, live, inf):
     _log_ev(fb, b, cx, helpers, 'rpblk', [('f', fb.get(fac, 'kind')), ('to', fb.get(victim, 'kind')), ('src', src),
                                           ('by', by), ('rule', rule), ('until', until), ('s', s), ('M', mp), ('E', ep),
                                           ('st', stc), ('live', live), ('inf', inf)])
-
-
-def _pair_map(fb, b, cx, name, fac):
-    """ObjectMap key -> value for faction `fac` under global map `name` (created when missing)."""
-    outer = _global_map(fb, b, cx, name)
-    got = b.call('haxe.ds.ObjectMap.get', outer, fb.dyn(fac))
-    inner = fb.reg(cx.t('haxe.ds.ObjectMap'))
-    have, done = _uid('pmh'), _uid('pmd')
-    fb.op('JNotNull', reg=got, offset=have)
-    fb.op('New', dst=inner)
-    v = fb.reg(cx.t('void'))
-    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=inner)
-    b.call('haxe.ds.ObjectMap.set', outer, fb.dyn(fac), fb.dyn(inner))
-    fb.op('JAlways', offset=done)
-    fb.label(have)
-    fb.op('Mov', dst=inner, src=b.cast(got, 'haxe.ds.ObjectMap'))
-    fb.label(done)
-    return inner
 
 
 def _bought_hold(fb, b, cx, kept, fac, e, hold):
@@ -224,6 +207,8 @@ def build_pair_stance(cx, defend):
     fb.op('JEq', a=0, b=1, offset='end')
     hold = _pair_map(fb, b, cx, 'psh', 0)
     b.call('haxe.ds.ObjectMap.remove', hold, fb.dyn(1))
+    bsg = _pair_map(fb, b, cx, 'pbs', 0)  # e -> one of our structures that is besieged now (peace may save it), see below
+    b.call('haxe.ds.ObjectMap.remove', bsg, fb.dyn(1))
     bkt = _bk_target(fb, b, cx, 0, 'nobk')
     fb.op('JNotEq', a=1, b=bkt, offset='notl')
     fb.op('Mov', dst=res, src=b.const('i32', ST_LEADER))
@@ -247,6 +232,9 @@ def build_pair_stance(cx, defend):
     fb.op('JNull', reg=tg, offset=pdrop)
     fb.op('JNotEq', a=b.cast(tg, 'ent.Faction'), b=pl, offset=pdrop)
     sst = _state(fb, b, cx)
+    # the alignment may be stale: the partner must still be publicly at war with the leader the pact was against (it may
+    # have made peace with it since), else the record ends and the stance is read afresh (war target again)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', sst, 1, pl), offset=pdrop)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', sst, 0, 1), offset=pdone + 'p')
     pq = fb.reg(cx.t('f64'))
     _age(fb, b, cx, _pair_map(fb, b, cx, 'pto', 0), 1, b.field(sst, 'time'), pdrop, dst=pq)
@@ -262,7 +250,10 @@ def build_pair_stance(cx, defend):
     # is one we hold)
     dfs = fb.reg(cx.t('ent.Structure'))
     fb.op('Call1', dst=dfs, fun=defend, arg0=0)
-    fb.op('JNotNull', reg=dfs, offset='end')
+    fb.op('JNull', reg=dfs, offset='nbsg')
+    b.call('haxe.ds.ObjectMap.set', bsg, fb.dyn(1), fb.dyn(dfs))  # the peace gate's defensive exception reads it (rules/peace.py)
+    fb.op('JAlways', offset='end')
+    fb.label('nbsg')
     ctl = b.field(0, 'aiController')  # as army.py / common._defends reach our orders from a faction
     fb.op('JNull', reg=ctl, offset='end')
     orders = b.field(b.field(ctl, 'aiOrders'), 'orders')

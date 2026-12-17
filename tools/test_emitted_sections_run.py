@@ -1091,7 +1091,10 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers[frame['defend']] = lambda f: None
         ids = p.map_ids
         lead, mate = them, Obj(kind='Fremen')
-        for tgt, wars, want in ((lead, set(), 2), (Obj(kind='Corrino'), set(), 0), (lead, {frozenset({us, mate})}, 0)):
+        shared = {frozenset({mate, lead})}  # public: the member is still at war with that leader (the alignment is not stale)
+        # the record ends when the member is no longer at war with the leader (stale alignment), the plan moved on or war with us
+        for tgt, wars, want in ((lead, shared, 2), (lead, set(), 0), (Obj(kind='Corrino'), shared, 0),
+                                (lead, {frozenset({us, mate})}, 0)):
             p.setup('build_pair_stance')
             p.wars = wars
             p.maps[ids['ppt']][us] = Obj({mate: lead})  # the pact we offered, against `lead`
@@ -1739,11 +1742,11 @@ class EmittedSectionsRun(unittest.TestCase):
                    'ent.Faction.get_mainBase': lambda f: f['mainBase']}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
-        if deny_rival:  # a rival that denies us (its objective from an earlier pass) casts 200 usable votes
-            p.maps[p.map_ids['cnobj']][rival] = 'deny'
         p.maps[p.map_ids['vobj']][us] = response  # our nearest finish is the Governor
         p.maps[p.map_ids['bkrt']][us] = 'gov'
         p.setup('build_council_tick')
+        if deny_rival:  # a rival publicly at war with us casts 200 usable votes (public fact: its own objective is never read)
+            p.wars = {frozenset({us, rival})}
         p.regs.update({0: Obj(), 1: 1.0})
         self.reaches(p, 0, {'end'})
         # whether and how much to pursue is the AI's choice (live); the contracts: no objective for a faction that is not
@@ -1891,6 +1894,20 @@ class EmittedSectionsRun(unittest.TestCase):
         sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200, level=1,
                                              third_war=True)
         self.assertEqual([(r['pl'], r['sd'], r['sk']) for r in rows], [(200, 0, '')])  # uncast votes: logged, not counted support
+
+    def test_council_ballot_never_reads_another_factions_objective(self):
+        # information source, not a choice: the ballot of one faction is the same whatever another faction's private council
+        # objective (`cnobj`) says; only public facts (wars, the open ballot, usable votes) and our own maps feed it
+        no, yes = (1, False), (1, True)
+        runs = []
+        for third in (None, 'deny', 'hold'):
+            self.p.logs = []
+            sets, rows, _ = self._council_ballot('deny', ['Other', 'LossOfRights'], [[yes], [no, yes]],
+                                                 side={'Harkonnen': [(no, 20)]}, left=10, third_obj=third)
+            runs.append(([(k, n) for k, _, n in sets], [{x: r[x] for x in r if x in ('want', 'cap', 'sd', 'nd', 'pl', 'va')}
+                                                         for r in rows]))
+        self.assertEqual(runs[0], runs[1])
+        self.assertEqual(runs[0], runs[2])
 
     def test_council_ballots_are_well_formed_for_every_objective(self):
         no, yes = (1, False), (1, True)

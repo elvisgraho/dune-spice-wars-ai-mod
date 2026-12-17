@@ -477,8 +477,8 @@ def build_bkill_tick(cx, helpers):
 def build_bkill_propose(cx, helpers):
     """Stage 2, the diplomatic PROPOSALS of a faction whose level is >= 1 (map `bkv`, set by rules/victory.py only). It
     makes no engine call: it writes `PK_BKWAR` (war on the leader, while not at war with it: a truce with a new leader
-    breaks that way) and `PK_TRUCE` (to every other alive faction at war with us that isn't the leader and is in the plan
-    too (level >= 1) or human: a coalition member, partner up means truce; between two AIs both propose and both may
+    breaks that way) and `PK_TRUCE` (to every other alive faction at war with us that isn't the leader and is publicly at war with the leader too
+    (never its own plan level: a private decision) or human: a coalition member, partner up means truce; between two AIs both propose and both may
     send, the one with the Influence gets it through) into the pair maps of rules/pairs.py. `aimod_pdec` reads them,
     checks the engine's legality (checkDeclareWar, checkStartTrade, the wake records), re-reads the stance and acts."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
@@ -519,8 +519,8 @@ def build_bkill_propose(cx, helpers):
     fb.label(nwr)
     propose(fb, b, cx, fac, cur, PK_BKWAR, t)
     # coalition truce (user: partner up means truce, broken when the plan turns on them: the war proposal above
-    # declares war on a new leader): every other alive faction at war with us that isn't the leader and is in the plan
-    # too (level >= 1) or human
+    # declares war on a new leader): every other alive faction at war with us that isn't the leader and is publicly at
+    # war with it too (or human)
     fb.label('truce')
     ti = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ti, src=b.const('i32', 0))
@@ -534,11 +534,9 @@ def build_bkill_propose(cx, helpers):
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='tr')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='tr')
     fb.op('JFalse', cond=b.call('ent.Faction.get_isAIPlayer', x), offset='tr_go')  # a human decides itself
-    xl = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(x))
-    fb.op('JNull', reg=xl, offset='tr')
-    xli = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=xli, src=xl)
-    fb.op('JSLt', a=xli, b=b.const('i32', 1), offset='tr')
+    # a public fact, never another AI's plan level (`bkv`, its private decision): `x` is publicly at war with the leader
+    # we name too (a shared enemy now), the same reading as the stance (rules/pairs.py `aimod_pstance`)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, x, cur), offset='tr')
     fb.label('tr_go')
     propose(fb, b, cx, fac, x, PK_TRUCE, t)
     fb.op('JAlways', offset='tr')

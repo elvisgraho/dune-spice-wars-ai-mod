@@ -933,6 +933,8 @@ WAR_RESERVE = 'wrsv'  # map: faction -> f64 Influence the war on the leader our 
                       # at g2400 / g3000, killplan 71cad88c) and the Annex floor no longer eat the war chest
 CN_INV_COST = 10      # Landsraad_CharterInvestmentCost: Influence a charter investment click costs (attributes 833 / 834 may change it)
 CN_VOTE_STEP = 10     # Landsraad_VotesStep: ballots move in steps of this many votes
+CN_CONDUCT = 'cncd'   # pair map: faction -> (faction -> game time): a faction publicly at war with the leader that had voted at our Diplomatic Congresses / deny ballot with nothing on our choice (observed conduct, read only by our own ballot: rules/council.py)
+CN_DEF_TTL = 900      # s (30 game days): how long such a record discounts that faction's votes still to come from the plausible support (`pl`; the margin never counted them)
 
 # ---- mixed play (rules/vgate.py)
 VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: the tick chain returns at once for them and every
