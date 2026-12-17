@@ -68,7 +68,9 @@ BUSY_ORD = 'bcbo'      # army -> AIOrderType index of the foreign order that mad
 KIT_BREACH = 'bckb'    # faction -> last pass it held Defense Breaches (MDefenseSabotage) unused: the go waits for one
 KIT_SAB = 'bckg'       # faction -> last pass it held Defense Sabotage (MGearSabotage) unused (logged only)
 LAND_L2 = 'bcl2'       # faction -> last pass its Landsraad level was 2 or more (posted by bkcamp/phase.py; opsbrain/designate.py ranks the kit preparer by it)
-KIT_INTEL = 'bcin'    # faction -> its Intel, posted with LAND_L2 (designate.post_land) and removed with it: among Landsraad 2 members the kit preparer is the one with the most (killplan 590cda3d: first-in-order Harkonnen at 260 Intel held the role while Fremen at 462 spent its Intel as a non-preparer)
+KIT_ETA = 'bcin'      # faction -> seconds until it can pay Defense Breaches (Intel and Solari against the engine's quote at its net production; 0 affordable now, KIT_ETA_NONE not on offer / locked / short with no income), posted with LAND_L2 (designate.post_land) and removed with it. The kit wait counts the least of the fresh posts; the preparer is the Landsraad 2 member with the least (killplan 5df0e23c: Smugglers at 367-399 Intel of 500 +0.13/s was ~800 s away; the old fixed 300 Intel bar passed it)
+KIT_ETA_NONE = 1e9    # KIT_ETA of a member that cannot pay the kit at all
+KIT_DAY_S = 30        # game s per day (net production is per day)
 PREP_FRESH = 15        # s: a kit / Landsraad post counts this long for the designation and the go's wait (the campaign pass runs every BC_T 5 s)
 KS_RING_X = 'bcsrx'    # B -> the assembly ring point (x), shared by every member of the go
 KS_RING_Y = 'bcsry'    # B -> ... (y)
@@ -88,7 +90,6 @@ KS_DMG_T = 'bcsdt'    # B -> when that reading was taken (reset with the go)
 GO_APPR = 'bcapt'     # faction -> time its armies were first sent on the ring march this go (go.py `approach`; the gather clock starts there; older than the go time = not yet)
 KS_GIVEUP = 'bcsgu'   # B -> time a member found the ring plus the arriving power under the floor: the phase regroups the go (read at p2)
 KIT_TO = 'bckto'      # B -> time a member's kit wait ran out (phase.py kit_gate): the wait is over for the whole muster (the phase start <= this), whatever the l2 / kit posts read on later passes
-KIT_CAN = 'bckc'      # faction -> last pass it posted Landsraad 2 AND Intel >= BC_KIT_INTEL (phase.py: it can buy Defense Breaches within the kit wait); the kit gate's `l2` reads it, the preparer ranking still reads bcl2
 REL_ARMY = 'bcrl'    # army -> last time the kit wait release left it unclaimed (muster.py): once the release ends the muster takes it back out of its own order (a siege / raid) for the go
 SPARE_ARMY = 'bcsa'   # army -> last time the campaign left it unclaimed as spare (member.py quota `spo` / `spq`, muster.py and go.py): strat `_launch_ready` takes it for a leader village while the stamp is fresh (SPARE_FRESH)
 

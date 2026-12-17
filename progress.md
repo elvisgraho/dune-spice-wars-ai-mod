@@ -63,6 +63,27 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Leader runaway (182854, build 0efd095): Atreides won by Hegemony at g3337 (25.4k g1500, passive `p` 400 -> 3760 from
+  Crafts g1586-2120). Kit wait the full 600 s on a preparer at 367-399 Intel (0.13/s; Harkonnen at 449-486 had no
+  MDefenseSabotage `cand`); one strike g2200 (`krdv` -> `kstrike` worked, hp 99 -> 53), then 750 s with no second wave
+  (`nogo` low / busy, Smugglers to Run-riyah, one `krdv` nm 1); 0 member orders on Atreides villages. Agents on each.
+  Seen working: `krdv` before `kstrike`, `sdrop` casts after `krdv`, `release` nf 2, `opbuy` `kr` 500, Harkonnen's
+  passive request (`rsteer` req 6, Symbols of Authority chain from g2235). Not seen: `esteer` why `passive`, `raid` `fz`.
+  Kit wait: Harkonnen sat at Landsraad 0 all run (never a candidate); the 300 bar (340fe11) passed Smugglers ~800 s from
+  the 500 + 500 quote. Built (5b5be0a, unrun; replaces 340fe11's `BC_KIT_INTEL` and 30c9fd9's most-Intel pick): each
+  Landsraad 2 member posts `kit_eta` (s until Intel and Solari cover `getMissionCost` at net production per day, map
+  `bcin`); the long wait holds only while `eta + el` <= 600, else `BC_KS_NOPREP`; preparer = least ETA; the release holds
+  while `eta` > `BC_REL_ETA` 270. Check: `kitwait` `eta` falling ~1 s/s, `kittimeout` ~120 s when `eta + el` > 600.
+  No second wave: `nogo` low / busy were armies still marching / on vanilla Resupply (real refill); Smugglers' `take` at
+  Run-riyah pulled its armies off an Annex siege toward the ring. The re-armed go (`kspent` g2580) released at g2890 (el
+  310) and the phase cap (`BC_GO_MAX + shift` 450 from the go time) regrouped it at g3030 mid ring leg. Built (4300bd4,
+  unrun): the cap counts from the latest member dispatch (`bcapt`) and the release (`bcsrd`), like go.py's strike
+  clocks. Check: no `phase` 2 -> 3 between `krdv` and `kstrike`; a late `krdv` on a re-armed go strikes.
+  Rendezvous drain: armies at 230-300 out lost ~0.6 % of max supply a second and were `refill`-pulled ~50 s after
+  arrival; in go 2 ~14 Smugglers armies bled, several died walking home before the 310 s release. Built (89af93c,
+  unrun; extends c2c2752): the rendezvous samples the bearing from 250 to `BC_KS_RDV_MAX` 450 and takes the first own
+  no-drain zone, else 250. Check: `rdv` point past 250 where land exists, supply flat while waiting, no `skip refill`
+  before `krdv`. Not built: a Supply Drop on the rendezvous (90 s against a wait up to 300 s).
 - Foothold chain (161849): Pm stayed ~0 g850-2255 (`pmx` `gfar` = all of every member's P): a member's armies count only
   once it holds a village in walking range of the base. Fremen's pick ended on the power test for ~850 s with 4-5
   affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`

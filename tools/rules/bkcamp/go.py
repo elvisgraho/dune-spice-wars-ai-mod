@@ -23,6 +23,8 @@ BC_KS_RING = BC_ARR_RING  # (shared.py: the supply projection's ring) kit strike
 BC_KS_RDV = 250      # ... the pack's rendezvous: the ring's bearing, this far from the base (BC_APPROACH, the old approach ring: outside the
                      # guns by 170 and out of the ring's 100). The pack assembles here, is released together and walks the last 150 as one
                      # (the go's arrivals from 450-1000 out are staggered by their distances; at the ring the first ones fight alone)
+BC_KS_RDV_MAX = 450  # ... the rendezvous moves out to our own no-drain ground on the bearing up to this far (the walk off it to the ring costs
+                     # SUP_U x 350 = 122, an army of max supply 155 still arrives above the starving floor DR_HOLD_SUP); none: BC_KS_RDV
 BC_KS_AT = 45        # ... an army this close to the ring point is on the ring (ready, and stays)
 BC_KS_SAFE = 105     # ... a ring bearing is safe when no turret village lies nearer than this to its point (battery range 80 + pad)
 BC_KS_TUR_R = 220    # ... the leader's villages this close to the base with turret cover count (the retired raze.py field / turret-village targets)
@@ -396,6 +398,33 @@ def _emit_go(c):
     fb.op('Sub', dst=rvy, a=apy, b=b.field(be, 'posy'))
     fb.op('Mul', dst=rvy, a=rvy, b=_ratio(fb, b, BC_KS_RDV / BC_KS_RING))
     fb.op('Add', dst=apy, a=rvy, b=b.field(be, 'posy'))
+    # our own no-drain ground on the bearing, BC_KS_RDV out and on to BC_KS_RDV_MAX (every BC_AP_STEP): the pack waits there, not on
+    # 250 of deep desert (killplan 182854: Smugglers' armies stood 40-100 s at 230-300 out, 0.6 % of max supply a second, were pulled
+    # back by `refill` or died at supply 0 before the 310 s release, no `kstrike` in go 2). The first sample on it is the point; none
+    # in reach keeps the 250 point
+    rwg = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=rwg, **{'global': cx.global_of('$Game')})
+    rww = b.field(b.field(rwg, 'inst'), 'world')
+    fb.op('JNull', reg=rww, offset='rv_d')
+    rpx, rpy, rpd, rsx, rsy = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=rpx, src=apx)
+    fb.op('Mov', dst=rpy, src=apy)
+    fb.op('Mov', dst=rpd, src=b.const('f64', BC_KS_RDV))
+    fb.op('Mul', dst=rsx, a=rvx, b=_ratio(fb, b, BC_AP_STEP / BC_KS_RDV))  # rvx / rvy: the 250 point's offset from B
+    fb.op('Mul', dst=rsy, a=rvy, b=_ratio(fb, b, BC_AP_STEP / BC_KS_RDV))
+    b.loop_head('rv_s')
+    fb.op('JSGt', a=rpd, b=b.const('f64', BC_KS_RDV_MAX), offset='rv_d')
+    rwz = b.call('world.World.getZoneAt', rww, rpx, rpy)
+    fb.op('JNull', reg=rwz, offset='rv_d')
+    _nodrain_zone(fb, b, cx, fac, rwz, 'rv_n')
+    fb.op('Mov', dst=apx, src=rpx)
+    fb.op('Mov', dst=apy, src=rpy)
+    fb.op('JAlways', offset='rv_d')
+    fb.label('rv_n')
+    fb.op('Add', dst=rpx, a=rpx, b=rsx)
+    fb.op('Add', dst=rpy, a=rpy, b=rsy)
+    fb.op('Add', dst=rpd, a=rpd, b=b.const('f64', BC_AP_STEP))
+    fb.op('JAlways', offset='rv_s')
     fb.label('rv_d')
     # the strike point's zone: routes to it go there, not to our staging structure's zone (match 69: Harkonnen's
     # armies ahead of its staging village were walked back toward it, then forward to the strike point, every pass)
