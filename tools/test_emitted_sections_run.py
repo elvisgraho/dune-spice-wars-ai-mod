@@ -837,6 +837,22 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertIn(us, p.maps[ids['vobj']])
         self.assertTrue([r for r in p.logs if r.get('e') == 'vplan'])
 
+    def test_victory_decision_record_row_carries_the_id_the_plan_rows_share(self):
+        # section 5 decision record: one `vdec` row when the (response, target) is new, its `did` (kept in map `vdid`) on the
+        # plan rows too; the row schema only, never which response the planner takes
+        p, us, lead, state, ids = self._victory_world('build_victory_tick')
+        p.maps[ids['bkl']][state] = lead
+        for m, v in (('bke', 10.0), ('bkd', 9.0), ('bkrt', 'heg')):
+            p.maps[ids[m]][lead] = v
+        p.maps[ids['bke']][us], p.maps[ids['bkrt']][us] = 40.0, 'heg'
+        self.reaches(p, 0, {'end'})
+        rows = [r for r in p.logs if r.get('e') == 'vdec']
+        self.assertEqual(len(rows), 1)
+        for k in ('f', 'did', 'trg', 'prev', 'why', 'alt', 'iv', 'bind', 'est', 'kd', 'elr'):
+            self.assertIn(k, rows[0])
+        self.assertEqual(p.maps[ids['vdid']][us], rows[0]['did'])
+        self.assertEqual([r['did'] for r in p.logs if r.get('e') == 'vplan'][-1], rows[0]['did'])
+
     def test_victory_decision_without_a_leader_runs(self):
         p, us, lead, state, ids = self._victory_world('build_victory_tick')
         self.reaches(p, 0, {'end'})
@@ -977,6 +993,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertLessEqual(len(rows), 1)  # one `pdec` row per decision
         for r in rows:
             self.assertIn('act', r)
+            self.assertIn('vd', r)  # the standing victory decision id (0 while none)
         self.assertNotIn(them, p.maps[p.map_ids['pp1']].get(us, {}))  # consumed
         self.assertNotIn(them, p.maps[p.map_ids['pp3']].get(us, {}))
 

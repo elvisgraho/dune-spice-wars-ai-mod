@@ -10,7 +10,7 @@ class AssassinRows(unittest.TestCase):
         self.us = Obj(kind='Atreides')
         self.target = Obj(kind='Harkonnen')
 
-    def _p(self, section, handlers, **regs):
+    def _p(self, section, handlers, regs):
         p = Probe.shared().setup(section)
         cx = p.frame['cx']
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
@@ -33,7 +33,7 @@ class AssassinRows(unittest.TestCase):
         return [r for r in p.logs if r['e'] == kind]
 
     def test_start_logs_one_row_with_the_engine_reads(self):
-        p = self._p('build_asn_start', self._spy(), **{0: Obj(owner=self.us)})
+        p = self._p('build_asn_start', self._spy(), {0: Obj(owner=self.us)})
         p.run(0, {'end'})
         self.assertFalse(self.rows(p, 'trap'))
         (row,) = self.rows(p, 'opatk')
@@ -42,13 +42,13 @@ class AssassinRows(unittest.TestCase):
     def test_update_logs_detection_once_then_only_a_new_band(self):
         for det, pc, evs in ((True, 0.5, ['det', 'prog']), (False, 0.1, []), (False, 0.25, ['prog'])):
             with self.subTest(det=det, pc=pc):
-                p = self._p('build_asn_update', self._spy(pc=pc, det=det), **{0: Obj(owner=self.us)})
+                p = self._p('build_asn_update', self._spy(pc=pc, det=det), {0: Obj(owner=self.us)})
                 p.run(0, {'end'})
                 self.assertFalse(self.rows(p, 'trap'))
                 self.assertEqual([r['ev'] for r in self.rows(p, 'opatk')], evs)
 
     def test_done_reads_before_vanilla_ends_it(self):
-        p = self._p('build_asn_end', self._spy(pc=1.1), **{0: Obj(owner=self.us)})
+        p = self._p('build_asn_end', self._spy(pc=1.1), {0: Obj(owner=self.us)})
         p.handlers[p.frame['orig'].findex.value] = lambda *a: None
         p.run(0, {'end'})
         self.assertFalse(self.rows(p, 'trap'))
@@ -62,7 +62,7 @@ class AssassinRows(unittest.TestCase):
                     'logic.faction.SpyManager.getCurrentLevel': lambda s, c, r: 3,
                     'logic.faction.SpyManager.getNbCounterIntelAgents': lambda s: 1})
         for prev, cur, n in ((None, self.target, 1), (self.target, self.target, 0)):
-            p = self._p('build_asn_target', spy, **{0: Obj(f=self.us, assassinationTarget=prev)})
+            p = self._p('build_asn_target', spy, {0: Obj(f=self.us, assassinationTarget=prev)})
             p.handlers[p.frame['orig'].findex.value] = lambda *a, p=p, cur=cur: p.regs[0].update(assassinationTarget=cur)
             p.run(0, {'end'})
             self.assertFalse(self.rows(p, 'trap'))
@@ -72,7 +72,7 @@ class AssassinRows(unittest.TestCase):
         cell = Obj(owner=self.target)
         names = {'ent.Entity.get_zone': lambda e: Obj(), 'ent.Zone.getAllStructuresKind': lambda z, k: [cell],
                  'ent.Entity.get_owner': lambda e: e['owner']}
-        p = self._p('build_asn_investigate', names, **{0: Obj(kind='Village'), 1: self.us})
+        p = self._p('build_asn_investigate', names, {0: Obj(kind='Village'), 1: self.us})
         p.handlers[p.frame['orig'].findex.value] = lambda *a: None
         p.run(0, {'end'})
         self.assertFalse(self.rows(p, 'trap'))
@@ -82,7 +82,7 @@ class AssassinRows(unittest.TestCase):
     def test_cell_filter_drops_located_villages_unless_all_are(self):
         for located, left in (([True, False], 1), ([True, True], 2), ([False, False], 2)):
             villages = [Obj(i=i) for i in range(len(located))]
-            p = self._p('build_cell_filter', {}, **{0: villages, 1: self.us})
+            p = self._p('build_cell_filter', {}, {0: villages, 1: self.us})
             cx, cf = p.frame['cx'], p.frame['cf']
             state = {id(v): (cf if loc else 0) for v, loc in zip(villages, located)}
             p.handlers[cx.fn('hl.types.ArrayObj.copy').findex.value] = list

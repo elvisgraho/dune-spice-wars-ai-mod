@@ -547,7 +547,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=rw, src=b.cast(rwv, 'String'))
     fb.label('rwnone')
     clear_press()
-    _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('act', 'drop'), ('why', why), ('tgt', ve),
+    _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'drop'), ('why', why), ('tgt', ve),
                                           ('age', age), ('hold', hold), ('reach', reach), ('hn', hn), ('pr%', kpr),
                                           ('rem', krem), ('rw', rw), ('jp', jpw)])
     fb.op('Null', dst=tgt)
@@ -719,7 +719,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.label('vdone')
     fb.op('JSLte', a=kn, b=zi, offset='kb_nolog')
     _throttle(fb, b, cx, 'bkpress', fac, 60, 'kb_nolog')
-    _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
+    _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
                                             ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('rr', krr), ('S', S),
                                             ('jn', fb.dyn(kjn)), ('jp', kjm)])
     fb.label('kb_nolog')
@@ -891,7 +891,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JFalse', cond=annex, offset='mset')
     fb.op('Mov', dst=mode, src=fb.string('annex'))
     fb.label('mset')
-    _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('post', ps), ('S', S), ('need', need), ('cv', cvc),
+    _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('post', ps), ('S', S), ('need', need), ('cv', cvc),
                                           ('T', T), ('tgt', tgt), ('mode', mode), ('hold', hold),
                                           ('reach', reach), ('jp', jpw), ('war', war)])
     fb.label('end')

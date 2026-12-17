@@ -52,7 +52,7 @@ def _emit_pinx(fb, b, cx, helpers, fac, ffv, ffpa, ffpk, ffpw, pxa, pxb):
     fb.op('JFalse', cond=ffpa, offset='ff_px')
     fb.op('JTrue', cond=ffpk, offset='ff_px')
     _throttle(fb, b, cx, 'bcffx', fac, BC_PINX_T, 'ff_px')
-    head = [('f', fb.get(fac, 'kind')), ('act', 'pinx')]
+    head = [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pinx')]
     for code, why, extra in ((1, 'auth', [('au', pxa)]), (2, 'cost', [('au', pxa), ('cost', pxb)]),
                              (3, 'claim', []), (4, 'power', [('P', pxa), ('need', pxb)]), (0, 'other', [])):
         fb.op('JNotEq', a=ffpw, b=b.const('i32', code), offset=f'ff_px{code}')
@@ -410,7 +410,7 @@ def _emit_muster(c):
     fb.op('Null', dst=fffr)
     ffer = fb.reg(cx.code.types[ffsoa.type.value].definition.ret.value)
     fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=ffsg2, arg1=fb.string('Annex'), arg2=fac, arg3=fffr)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footann'), ('tgt', ffv), ('r', ffer)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footann'), ('tgt', ffv), ('r', ffer)])
     fb.op('JNotNull', reg=b.field(ffsg2, 'occupationAction'), offset='ff_ann')
     # no Annex (the Authority went meanwhile): Liberate, else Pillage, so the occupation resolves and the armies move
     # on (user: a capture waiting for Authority froze them); the capture ends (FOOT_ANNEX / our claim dropped)
@@ -419,7 +419,7 @@ def _emit_muster(c):
         fb.op('JNotNull', reg=b.field(ffsg2, 'occupationAction'), offset='ff_alt')
     fb.op('JAlways', offset='ff_log')
     fb.label('ff_alt')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footalt'), ('tgt', ffv), ('r', ffer)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tgt', ffv), ('r', ffer)])
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', ffbv, fb.dyn(ffv))
     fb.op('JAlways', offset='ff_log')
@@ -429,10 +429,10 @@ def _emit_muster(c):
     if pinned:
         fb.op('JFalse', cond=ffpk, offset='ff_pl')
         _throttle(fb, b, cx, 'bcffp', fac, 1 << 30, 'ff_pl')  # once per faction and match
-        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'pin'), ('tgt', ffv)])
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pin'), ('tgt', ffv)])
         fb.label('ff_pl')
     _throttle(fb, b, cx, 'bcffl', fac, 30, 'ff_d')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footcap'), ('tgt', ffv), ('P', ffp),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footcap'), ('tgt', ffv), ('P', ffp),
                                           ('H', ffh), ('step', ffbs)])
     fb.label('ff_d')
     # denial reading (AI-POLICY "Denial reading"; maps `bcden` / `bcdnk`, read by annex/scoring + valuation, strat, sdrop):
@@ -480,7 +480,7 @@ def _emit_muster(c):
     fb.op('JNotNull', reg=ffv, offset='ff_xd')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='ff_xd')
     _throttle(fb, b, cx, 'bcffxx', fac, BC_PINX_T, 'ff_xd')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footx'), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
                                           ('ncost', ffnk), ('nclaim', ffnl),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
     fb.label('ff_xd')
@@ -547,7 +547,7 @@ def _emit_muster(c):
     fb.op('JSLte', a=ffgk, b=zero, offset='ffg_d')
     b.call('haxe.ds.ObjectMap.set', ffgm, fb.dyn(ffv), fb.dyn(t))
     fb.op('Bool', dst=ffgo, value=True)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'footgo'), ('tgt', ffv), ('K', ffgk)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footgo'), ('tgt', ffv), ('K', ffgk)])
     fb.label('ffg_d')
     # Route to the gathering point's zone before launch, not into the village's zone.
     fgz = fb.reg(cx.t('ent.Zone'))
@@ -658,7 +658,7 @@ def _emit_muster(c):
     _move_to(fb, b, cx, x, b.field(fsv, 'posx'), b.field(fsv, 'posy'), fac)
     fb.op('Incr', dst=n)
     _throttle(fb, b, cx, 'bcftl', fac, 30, 'mu')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'foot'), ('tgt', fsv)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'foot'), ('tgt', fsv)])
     fb.op('JAlways', offset='mu')
     fb.label('mu_st')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, stg), b=b.const('f64', BC_STAGE_AT), offset='mu')
@@ -702,7 +702,7 @@ def _emit_muster(c):
     fb.label('mud')
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
     _throttle(fb, b, cx, 'bcmu', fac, 30, 'end')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'muster'), ('tgt', be), ('s', stg),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'muster'), ('tgt', be), ('s', stg),
                                           ('n', fb.dyn(n)), ('ph', fb.dyn(ph))])
     fb.op('JAlways', offset='end')
     # go: once per go time, our armies near the base launch the assault together
