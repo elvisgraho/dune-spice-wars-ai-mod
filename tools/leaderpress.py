@@ -29,7 +29,7 @@ def _threshold(name):
 
 
 RAID_OWNED_FAR, SD_VAN_K, SUP_U, VSUP_PATH = (_threshold(n) for n in ('RAID_OWNED_FAR', 'SD_VAN_K', 'SUP_U', 'VSUP_PATH'))
-KEEP = {'raid', 'bkpress', 'strat', 'order', 'end', 'dstop', 'sact'}
+KEEP = {'raid', 'bkpress', 'strat', 'order', 'end', 'dstop', 'sact', 'bkill'}
 REACH = SD_VAN_K / (SUP_U * VSUP_PATH)  # land distance a unit of supply buys the vanilla siege check
 
 
@@ -54,6 +54,13 @@ def read(path):
 
 
 def pick_leader(rows):
+    """The consensus leader: the `bkill act leader` rows' target (the faction the base-kill coalition is bound to; the last
+    one standing wins). Counting the villages the others raided named the most-raided owner instead (killplan 132825: Fremen,
+    whose villages Harkonnen and Smugglers raided, over Atreides, the leader). Without such rows (an older archive) the
+    most raided owner, as before."""
+    named = [field(r, 'tgt') for r in rows['bkill'] if field(r, 'act') == 'leader']
+    if named:
+        return named[-1]
     c = collections.Counter()
     for r in rows['raid']:
         o, _ = village(r)
