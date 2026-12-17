@@ -18,6 +18,7 @@ leave every archive unreadable for no measured gain.
      A row can lack a field whose value threw. Their declared fields are the most a row can have (a subset match).
 2. `e`, `t` and `g` belong to the writer. A field with one of these names, a repeated field or a kind that is not
    an identifier raises `ValueError` and fails the build, naming the emitting `file.py:line`.
+   `t` is real app seconds (`$Const.get_appTime`), `g` is game seconds (`state.time`; the game runs several times faster than `t`): time every rule's windows and rates in `g`.
 3. A kind can be written from several sites. For example, `dmz` has `act : war` and `act : on`, and `dact` is both a
    hook row and a rule row. Each distinct field set is one variant. Exactness belongs to the variant. A row must fit
    at least one variant.

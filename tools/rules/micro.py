@@ -18,6 +18,7 @@ OUR_HOLD_T = 4  # s: after one of our Moves on an army, micro's commands to it w
 FLEE_OWN_MAX = 30  # s: an army on an accepted Flee Move gets no Attack from another fight until it reaches the point
 FLEE_ARRIVE_R = 20  # ... within this of it (stale-state bound: the Move's age)
 REPOS_OWN_T = 2  # s: ... same for a Reposition Move (vanilla re-sends it every 0.5 s tick while the fight wants it moved)
+SPOS_OWN_T = 20   # s: the siege position (spos.py) owns an army this long after the last pass that saw it in range of its target
 ATK_RESEND_T = 6  # s: the same Attack target / kind is re-sent this often at most (vanilla: every tick while walking;
                   # 2 still re-sent every 2 s at Fonbat, each re-send can restart the attack)
 FOCUS_R = 100     # focus fire: the faction's focus in the zone is an attacking army's target while this close to it
@@ -180,6 +181,29 @@ def flee_owned(fb, b, cx, army, t, no, keys=('fmt', 'fmx', 'fmy')):
     fb.label(walking)
 
 
+def spos_owned(fb, b, cx, army, t, no, te=None):
+    """Fall through when the siege position rule (spos.py) owns `army`: it stepped it out of a gun's reach (map `spt` = the
+    time of its last accepted Move, refreshed by every spos pass that still sees the army within range of its target,
+    at most SPOS_OWN_T s old); jump to `no` otherwise. `t` = state time. The stamp has no point to arrive at: the army
+    holds P while its siege order lives; micro's Reposition (the nearest walkable point to the village, inside the guns)
+    and its attack on a structure (a covering battery) walked it back and spos stepped it out again every 4-12 game s
+    (8 logs 2026-12-17: 4287 spos Moves, 603 followed within 10 game s by micro's ArmyFight on a MissileBattery, 396 by a
+    micro Move). `te` (an entity or null): an attack target; only a structure other than the one spos holds the army
+    for (`spg`) is refused here, a fight with an army is left to micro (spos leaves armies in contact alone) and the
+    siege of the target itself goes on."""
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spt'), fb.dyn(army))
+    fb.op('JNull', reg=sv, offset=no)
+    q = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=sv)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', SPOS_OWN_T), offset=no)
+    if te is not None:
+        b.as_a(te, 'ent.Structure', no)
+        gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spg'), fb.dyn(army))
+        fb.op('JNull', reg=gv, offset=no)
+        fb.op('JEq', a=gv, b=fb.dyn(te), offset=no)
+
+
 def _check_cached_target(fb, b, cx, fac, target, invalid):
     """Revalidate before overriding micro's current pick. Ownerless militia and raiders can still be targets."""
     valid = _uid('cached_target')
@@ -295,6 +319,11 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('nrp')
+    # the siege position (spos.py) owns an army it stepped out of a gun's reach: no attack on another structure
+    spos_owned(fb, b, cx, army, t, 'nsp', te)
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='chk_d')
+    fb.label('nsp')
     amt, amg, amk = _global_map(fb, b, cx, 'amt'), _global_map(fb, b, cx, 'amg'), _global_map(fb, b, cx, 'amk')
     lt = b.call('haxe.ds.ObjectMap.get', amt, fb.dyn(army))
     fb.op('JNull', reg=lt, offset='send')
@@ -455,6 +484,12 @@ def _our_hold(cx, helpers, new_ids, site, strike_hold=False, name=''):
         fb.label('sh_no')
         _campaign_owned(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), 'held', 'co_no')
         fb.label('co_no')
+    if name == 'reposition':  # the siege position (spos.py) holds the army: micro's walk back to the village waits
+        stt = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=stt, src=b.field(_state(fb, b, cx), 'time'))
+        spos_owned(fb, b, cx, 0, stt, 'so_no')
+        fb.op('JAlways', offset='held')
+        fb.label('so_no')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(0))
     fb.op('JNull', reg=mv, offset='chk_d')
     q = fb.reg(cx.t('f64'))

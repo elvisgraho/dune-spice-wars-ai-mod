@@ -21,6 +21,11 @@ Capture leash ownership: an accepted leash Move stamps maps `clt` / `clx` / `cly
 `fmx` / `fmy`); micro's attack-resend yields to it (`micro.flee_owned`) until the army is within FLEE_ARRIVE_R of the point, the
 leash no longer applies (`nol`: released), or FLEE_OWN_MAX s. Was a 4 s window (SPOS_T = OUR_HOLD_T): micro's ArmyFight got in at each re-send.
 
+Position ownership: an accepted step (and every later pass that still sees the army in range of its target) stamps maps
+`spt` / `spg` (time, target); micro's Reposition and its attack on a structure other than that target wait for it
+(`micro.spos_owned`, SPOS_OWN_T s after the last stamp). Was a 4 s window each: micro's walk back to the village (the nearest
+walkable point, inside the guns) and spos's step out alternated every 4-12 game s with the army 35-45 from P.
+
 Unstick (same pass, Action): an army stuck in the village footprint (see `_unstick`) is walked out to the target's
 safe position; vanilla only re-sends ArmySiege to it, which never takes hold (Fremen F_Sneak at Tabwan, 2.5 min)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -190,6 +195,13 @@ def build_spos(cx, helpers, cover):
     fb.op('JAlways', offset='a')
     fb.label('nol')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'clt'), fb.dyn(a))  # no runner to chase any more: leash released
+    # siege-position ownership (micro.spos_owned): an army we stepped out of a gun's reach stays ours while this pass sees it
+    # in range of its target: refreshed here, so micro's Reposition / attack on a covering structure don't walk it back
+    sov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spt'), fb.dyn(a))
+    fb.op('JNull', reg=sov, offset='sok')
+    for key, value in (('spt', t), ('spg', tgt)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(a), fb.dyn(value))
+    fb.label('sok')
     # the village's own militia is a fight too: `_army_loop` leaves militia out (and State.armies scans skip it), so the
     # loop below never saw it as contact. The army reached P within ~3 game s, micro's ArmyFight on the militia walked it
     # back, the next send came SPOS_T later (8 newest logs, Move to the same P twice within 8 game s: 125 of 332 pairs
@@ -290,7 +302,10 @@ def build_spos(cx, helpers, cover):
     _skip_striking(fb, b, cx, helpers, a, 'a')  # en-route strike: it fights first
     _throttle(fb, b, cx, 'spos', a, SPOS_T, 'a')
     b.call('haxe.ds.ObjectMap.set', sposm, fb.dyn(a), fb.dyn(t))
-    ok = _move_to(fb, b, cx, a, px, py, fac)
+    ok = _move_to(fb, b, cx, a, px, py, fac, rejected='sprej')
+    for key, value in (('spt', t), ('spg', tgt)):  # an accepted step owns the army (micro.spos_owned)
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(a), fb.dyn(value))
+    fb.label('sprej')
     _throttle(fb, b, cx, 'sposlog', a, 15, 'a')
     _log_ev(fb, b, cx, helpers, 'spos', [('f', fb.get(fac, 'kind')), ('a', a), ('tgt', tgt), ('es', ee),
                                          ('cv', cv), ('ok', ok)])
