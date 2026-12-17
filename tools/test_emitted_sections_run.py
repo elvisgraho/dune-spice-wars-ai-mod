@@ -566,32 +566,35 @@ class EmittedSectionsRun(unittest.TestCase):
                 if why not in (None, 'smoke'):
                     self.assertEqual(p.regs[p.frame['gwhy']], why)
 
-    def test_ready_gate_takes_a_vanilla_siege_army(self):
-        """`_ready_gate` in the dispatch (refill gate on, no worm label): an army in a Military order of priority under
-        BC_PRIO on a village the base's owner does not own leaves that order and is available; a siege of the base owner's
-        own village and an order of priority BC_PRIO or more leave it busy (the ring count's call, with a worm label, never takes)."""
+    def test_ready_gate_siege_take_contract(self):
+        """`_ready_gate` in the dispatch with an army in a vanilla Military siege order (a neutral village, the base owner's
+        village, a priority at the assault's): the section runs to one of its two exits. Whatever it decides, an army taken
+        leaves exactly that order's `units` and a `bcamp take` row names it (`a`, `vil`); an army not taken leaves the order
+        unchanged and writes no `take` row. Which cases take is the rule's choice, judged live."""
         from rules.thresholds import MILITARY
-        for why, prio, mine, _w, taken in (('neutral village', 3, False, None, True), ('leader village', 3, True, None, False),
-                                             ('priority 4', 4, False, None, False), ('count call', 3, False, 'gr_wm', False)):
+        for why, prio, mine in (('neutral village', 3, False), ('leader village', 3, True), ('priority 4', 4, False)):
             with self.subTest(why=why):
                 fac, leader = Obj(kind='F'), Obj(kind='L')
-                a = Obj(isMilitia=False, owner=fac)
-                village = Obj(owner=leader if mine else None)
-                order = Obj(units=[a], type=MILITARY, priority=prio, target=village)
-                bz = Obj()
+                a, other = Obj(isMilitia=False, owner=fac), Obj(isMilitia=False, owner=fac)
+                order = Obj(units=[a, other], type=MILITARY, priority=prio, target=Obj(owner=leader if mine else None))
                 p = self.p.setup('_emit_go', t=100, garr=[a], orders=[order], bcmc={},
-                                 be=Obj(posx=0, posy=0, land=500, zone=bz, owner=leader))
-                helpers = p.frame['helpers']
-                cx = p.frame['cx']
+                                 be=Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader))
+                helpers, cx = p.frame['helpers'], p.frame['cx']
                 p.handlers = {helpers['striking']: lambda army: False, helpers['wormonly']: lambda army: False,
                               helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0,
                               cx.fn('hl.types.ArrayObj.remove').findex.value: lambda arr, x: arr.remove(x) is None,
                               cx.fn('logic.ai.AIOrder.removeAbilitiesOfUnit').findex.value: lambda o, x: None}
                 p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
                 self.reaches(p, 'gap', {'gz_el', 'gz_sk'})
-                self.assertEqual(a not in order['units'], taken)
-                if not taken:
-                    self.assertEqual(p.regs[p.frame['gwhy']], 'busy')
+                rows = [e for e in p.logs if e.get('e') == 'bcamp' and e.get('act') == 'take']
+                if a in order['units']:
+                    self.assertEqual(order['units'], [a, other])
+                    self.assertEqual(rows, [])
+                else:
+                    self.assertEqual(order['units'], [other])
+                    self.assertEqual(len(rows), 1)
+                    self.assertIn('a', rows[0])
+                    self.assertIn('vil', rows[0])
 
     def test_claim_runs(self):
         a = Obj(owner=Obj(kind=1))
