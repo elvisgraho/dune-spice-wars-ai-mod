@@ -55,8 +55,13 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    Atreides 7 and Fremen 16 `chbuy` m route, peaks 20.6 / 17.8 / 13.8 / 13.5%, nobody near 50%; `chfin` 99 read as a
    route. Now: `chlim` held, no CHOAM route at `chfin` >= CH_NONE, route / bid buys only for Corrino / Harkonnen /
    Smugglers, `_stake_buy` m block against a CHOAM-route leader, deny instead of war when the block fits our Solari.
-   Live: `chbuy` m route / bid only for those kinds, `rl choam` only while `chfin` < 99. Agent running: the
-   competition for the pool (rivals still buying), own-route choice vs buying, the `gap` column under a block.
+   Competition (9b5e284): a buyer (a CHOAM kind of ours or a holder >= CH_RIVAL_MIN 10%) can take Solari + 99 days of
+   net / its quote (`chcap`); the others' take from the pool (`chtake`, capped at pool + Minor Houses + generation)
+   plus their holdings reaching half the total = `held` for everyone; a lone holder with money stays a threat. A
+   non-stake kind buys route / bid only while its `chtake` is 0. Replay of 24 archives: 044048 Smugglers 36% held
+   (others ~60%), the 42-50% Smugglers threats kept. Live: `choam` lim held with 2-3 big buyers, no `rl choam` for a
+   held faction, non-stake `chbuy` route only with no stake kind in the match, `vplan` gap `-` under m block.
+   Open: humans below 10% are invisible as buyers; CH_RIVAL_MIN / CH_BLOCK_PX untuned; smoke for the new maps.
    Audit batch (merge-batch, unseen). Live checks: victory.py unknown own finish no longer races (9998414): no
    `vplan` accelerate with el = es >= 999. strat.py `slow` spares a press with a live Military order (aa0bf1f): no
    `strat drop why slow` while it stands. micro.py Flee Move owner (53e694e): no alternating `dact` Move points per
