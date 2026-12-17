@@ -316,7 +316,8 @@ scored x `LV_W`, r = our land's distance to the nearest leader village, w = the 
 (SUP_U x VSUP_PATH), nc = neutral Annex candidates vanilla listed, dm = the nearest of them to a leader village) per 60 s for a
 level-2 member whose land is farther than `w` from every leader village; live: `nc` 0 or `dm` > `w` = vanilla lists no stepping
 stone (zone reach), else a neutral village annexed within `w` of a leader village (`order` Annex tgt `o : null`), `r` falling
-below `w`, then `raid` `refuse` why `ready` n > 0 / `strat` `post press` on a leader village.
+below `w`, then `raid` `refuse` why `ready` n > 0 / `strat` `post press` on a leader village. The `bkden` drop skips the
+steer's band (`bklv` n > 0 and `bkden` n > 0 in one minute no longer cancel; check `onActionEnd Annexation Invalid` falls).
 Ownership counts per
 faction and minute: `.venv\Scripts\python.exe tools\ownership_report.py LOG [--by-minute] [--json]`
 (`tools/ownership_report.py`).

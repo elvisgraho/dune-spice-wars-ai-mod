@@ -396,6 +396,15 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    `bklv` `nc` / `dm` say whether vanilla listed any stepping stone; `bkpress` `as` / `am` split the supply refusals into
    out of reach even at full supply and a refill away (the Supply Drop cast for the campaign, `sdrop see why basekill`, is the other
    lever and stays the campaign's). It does not cut a press's softness bar (BK_PRESS 1.2 stays: no new evidence to retune it).
+   Why e1cfb05 still placed no order (killplan 20261217-173548, Atreides leader): the steer scored (`bklv` n 1-3 in 19 of 27
+   Smugglers rows, 8 of 32 Harkonnen) but the denial reading's drop (`bkden`, same function, runs after the steer) removed the
+   same neutral candidates: they cost 123-258 against `DEN_CHEAP` 0.35 x `need` 104-246 (a capture that cannot start while
+   every leader village is out of the walk), `bkden` n 3-5 in the same minutes. Vanilla's launch then ended `Invalid` (34 x
+   from g1429; no candidate left) or, when one survived, `MissingResources` Authority (25 x) / `NotEnoughArmies` (14 x); the
+   only orders on neutral villages from g1420 were Pillages. Now the denial drop skips a candidate in the steer's band
+   (`LV_MIN`..w from a leader village) while the steer is active; nothing else of the drop changes, and no army, claim or
+   Authority hold is touched, so the base campaign is neither stopped nor starved. Not changed (own areas): the base
+   campaign's `footx` Authority hold (`bcamp au` 102 vs `cm` 445) and busy armies stay the other limit on the annex.
 2. **Launch.** Annex and raid use different paths. The director's pillage mode can produce a
    Liberate. Inspect the actual action. Vanilla's enemy-village gate in `siege.py` uses an
    ETA-based forecast over walk and siege before final selection. The `sfc` log is throttled.
