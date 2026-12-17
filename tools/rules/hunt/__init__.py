@@ -784,7 +784,15 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('fc_go')
     sae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=sae, src=best_anc)
-    fb.op('CallN', dst=sfc, fun=helpers['forecast'], args=[fac, sae, b.const('f64', HUNT_FC_T), satk, arr])
+    # a contest is judged where the abort pass judges it: at the group's core (the member nearest our land, `cco`
+    # above), not at the village. The core can stand ~190 from the village with other armies within its 250, which the
+    # village-centred forecast never saw (Fremen's Zay-dak contests, log 20261217-105315 g2130 / g2170: started at
+    # H 224k / 243k, aborted `weak` 12 s / 5 s later at the core, H 577k / 590k)
+    fb.op('JNotEq', a=best_mode, b=one, offset='fc_at')
+    fb.op('JNull', reg=cco, offset='fc_at')
+    fb.op('Mov', dst=sae, src=cco)
+    fb.label('fc_at')
+    fb.op('CallN', dst=sfc,fun=helpers['forecast'], args=[fac, sae, b.const('f64', HUNT_FC_T), satk, arr])
     fb.op('JSLt', a=sfc, b=sneed, offset='fail')
     # task board (rules/board.py, shadow): this launch vs the faction's other open tasks
     bkind = fb.reg(cx.t('String'))
