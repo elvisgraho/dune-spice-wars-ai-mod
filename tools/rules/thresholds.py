@@ -895,6 +895,7 @@ DEN_MIN_D = 10        # days: a leader finish nearer than this leaves no time fo
 DEN_AUTH_CAP = 500    # the Authority stock cap (GENERAL): a capture dearer than the cap can never be saved for
 DEN_CHEAP = 0.35      # a neutral Annex under this share of the capture's cost delays it by that little (not held back)
 DEN_LEAD_W = 1.6      # the leader's own village: its Annex score x this under the reading (instead of BK_ANX 1.3)
+DEN_CAP_W = 1.5       # a neutral village among the leader's counted captures (`vhu` / `vhs`): its Annex score x this (annex/scoring.py leader capture contest; a guess)
 DEN_HOLD_GAP = 0.4    # the leader's village is saved for (no swap to a cheaper neutral) while its missing Authority is under this share of its cost
 
 # ---- CHOAM market observation and finish estimate (rules/choam.py; REVERSING "CHOAM market")

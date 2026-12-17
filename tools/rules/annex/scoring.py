@@ -8,6 +8,7 @@ from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.annex.valuation import _annex_value
+from rules.victory import VH_STAT, VH_UIDS
 
 
 SUP_BLOCK = 120    # s: after a launch ended InsufficientSupply the faction gets no siege target this long (60: Fremen
@@ -199,6 +200,50 @@ def build_scoring(cx, new_ids, helpers):
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(bke_), fb.dyn(bksc))
     fb.op('JAlways', offset='bkf')
     fb.label('bkf_d')
+    # leader capture contest (killplan 194621: Atreides' Hegemony jumped +1800 at each special-region Annex, Za-iel neutral g2324
+    # and Qafwan g2996, +1000 at each tax; Za-iel scored 34 for Smugglers, no member contested it): a neutral Annex candidate
+    # that is one of the leader's counted captures (victory.py `vhu1`-`vhu3` with verdict `vhs` 1 or 3, the leader's next
+    # villages by landing time) scores x DEN_CAP_W, so a member Annexes it first (the leader's level then stays below that
+    # village's 800 / 1800: REVERSING "How Hegemony is gained"). Annex only. It reorders the member's own Annex picks and
+    # spends no Authority the pick would not spend; the denial drop below still removes a dear candidate while the foothold
+    # (base attack) is bound by Authority
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='lcc_d')
+    lcu = []
+    for k in range(3):
+        u_ = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=u_, src=b.const('i32', -1))
+        sk = _uid('lcs')
+        sv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STAT[k]), fb.dyn(bkt))
+        fb.op('JNull', reg=sv_, offset=sk)
+        st_ = fb.reg(cx.t('i32'))
+        fb.op('SafeCast', dst=st_, src=sv_)
+        fb.op('JEq', a=st_, b=b.const('i32', 2), offset=sk)   # dropped: lands after the leader's finish
+        uv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[k]), fb.dyn(bkt))
+        fb.op('JNull', reg=uv_, offset=sk)
+        fb.op('SafeCast', dst=u_, src=uv_)
+        fb.label(sk)
+        lcu.append(u_)
+    lcid = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=bki, src=b.const('i32', 0))
+    b.loop_head('lcc')
+    fb.op('JSGte', a=bki, b=n, offset='lcc_d')
+    fb.op('Mov', dst=bke_, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, bki), 'ent.Entity'))
+    fb.op('Incr', dst=bki)
+    fb.op('JNull', reg=bke_, offset='lcc')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', bke_), offset='lcc')   # neutral villages only
+    fb.op('Mov', dst=lcid, src=b.cast(fb.get(bke_, '__uid'), 'i32'))
+    for u_ in lcu:
+        fb.op('JEq', a=lcid, b=u_, offset='lcc_h')
+    fb.op('JAlways', offset='lcc')
+    fb.label('lcc_h')
+    lcv = b.call('haxe.ds.ObjectMap.get', res, fb.dyn(bke_))
+    fb.op('JNull', reg=lcv, offset='lcc')
+    fb.op('SafeCast', dst=bksc, src=lcv)
+    fb.op('JSLte', a=bksc, b=b.const('f64', 0), offset='lcc')  # a vetoed / negative score stays as it is
+    fb.op('Mul', dst=bksc, a=bksc, b=_ratio(fb, b, DEN_CAP_W))
+    b.call('haxe.ds.ObjectMap.set', res, fb.dyn(bke_), fb.dyn(bksc))
+    fb.op('JAlways', offset='lcc')
+    fb.label('lcc_d')
     # foothold (FOOT_*): an Annex candidate near the leader's base while we have no structure there
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='bft_d')
     ftv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(1))

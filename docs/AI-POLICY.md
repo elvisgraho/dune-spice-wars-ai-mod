@@ -700,6 +700,14 @@ The campaign uses direct commands and a shared strike against the main base.
   132825 had no capture, h 0 -> 30265 without one drop), a one-time cut worth ~15 days of its spice tax (1000 / 25 days), and an Annex adds the same to us; a neutral Annex adds only
   ours. Pillage leaves the village owned (Devastated, -50% production: `Pillaged`), so it is not credited as a cut (unverified: no
   `vheg` drop was found after a Pillage). The cut is a level, not a rate: the leader's accrual (taxes, craft workshops) is unchanged.
+  Leader capture contest (killplan 194621, built unrun): the leader's neutral captures (victory.py `vhu1`-`vhu3`, verdict `vhs` 1 / 3)
+  are Annex candidates of a member with a level >= 1 plan: score x `DEN_CAP_W` 1.5 (guess; annex/scoring.py, before the foothold
+  boost and the denial drop, so a dear candidate still drops while the foothold is bound by Authority). Engine / data: the leader's
+  jumps there were +1800 per special-region Annex (Za-iel neutral g2324, Qafwan taken from Fremen g2996), +1000 per `ImperialTaxPaid`
+  (g1500 / 2250 / 3001), +300 `QuestsCompleted`; no Landsraad resolution touches the tax or what a payment gives (data scan: only
+  `TerritoryContest` +500 per special region at the next council and `PortfolioScrutiny` 3 per sold share feed Hegemony, both symmetric
+  and never on that match's ballots). Check live: `acand` / `ascore` on a village in the leader's `vheg` c1-c3, a member Annex on it
+  before the leader's (`vheg` h of the leader without that +1800).
 - Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
   `cacheData.alliedZones` (own zone, team zones, and its UHQ zones only for a faction holding attr 1320, which no trait or
