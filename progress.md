@@ -212,11 +212,15 @@ Where death or survival cannot be established, report unknowns.
   (`041712`; vanilla alone does the same, 133 at a Black Market in `033510`); null now refuses (`disc noslot`). Live:
   no `waiting_cancel` warning for these; `disc noslot` rows. Open: vanilla's cause of Sietch Move orders dying in
   Waiting (REVERSING), which `hbad` only routes around.
-- [ ] Campaign live check blocked by the scenario: killplan `20261217-040020` (build df1c106, clean, 113 game min) put
-  all three on Atreides; Harkonnen reached `kring` at g2190, then the L-macro leader's `elr` fell to 2-3 days, `kd`
-  stayed 17 (the lever divided only `VP_FULL_D`, not the 11-day `VP_ASM_D`) and every plan fell to disrupt for 75
-  min: no strike. Batch 16: the lever divides both (fresh `kd` 3.3 at 200) and the leader grant is 4000. The same
-  match: neutral retreat live (27 `retreat neutral`, `en` 43-271k), 5 Supply Drop casts, 49 `odead` (lr median 4%).
+- [ ] Campaign muster that cannot reach the go holds its armies: killplan `20261217-050843` (build c315149, clean,
+  118 game min; the batch 16 lever works: `kd` 2-3, intervene lvl 2 from g1740 until `elr` 1 at g2960). All three
+  members mustered on Arrakeen ~1200 s with no go: the bar `M >= 1.5 x Da` (phase.py p1, `BC_KILL`) was 0.84-1.3M,
+  the best M 848k (0.72 of it), base hp 99%. P (1.25-1.7M) kept the muster alive (exit `P < 1.3 x Da`,
+  `BC_POT_OUT`) though only ~0.55 of P is ever counted in M (Harkonnen has no staging; refilling, `gather`, busy
+  armies). `040020` reached `kring` only because Da fell to 459k with `urg` (bar 573k vs M 601k). Not a gate bug
+  (`_arrive_gate` / `_drop_credit` pass armies; M sums the coalition). Next: a reachable-power sum `Pm` (numbers.py:
+  members' stagings + armies within `BC_MUSTER_R`) for the p0 entry and p1c exit bars, and own `Mo` / `Po` on the
+  `state` row. The batch 15 match also showed neutral retreat live (27 rows), 5 Supply Drop casts, 49 `odead`.
 - [ ] Campaign Supply Drop credit (batch 14, unchecked): the drop casts on the base zone once 3 non-mech armies stand
   within 250 of the base (it did cast in 004150 / 013103 / 022227; `BC_SD_LOW` was dead and is gone), but the march
   never knew of it. `shared._drop_credit` reads `sdcamp` (written by `sdrop` while a ready drop is reserved for the
