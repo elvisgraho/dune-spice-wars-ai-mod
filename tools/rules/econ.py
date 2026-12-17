@@ -21,7 +21,10 @@ Landsraad resolutions, revolts) and it must not panic over it).
   Full village (VillageUpgradesLimitReached: the village's buildings incl. pending >= its district slot count, k not
   built yet; vanilla then demolishes the lowest-scored building if it scores below the pick, else nothing happens):
   two refusals of k within FULL_BAN s (`bstgt` first one, per village and kind) ban that pair for FULL_BAN s (`bstc` = ban
-  end; `econ-score` NaN, why `full`) WHILE the village is full (buildings + pending >= district slots, read at scoring
+  end; `econ-score` NaN, why `full`; the 2nd refusal also bans EVERY kind there, key `*`: vanilla picks the best kind first, so
+  once that one failed the replace test no lower pick will pass it, yet the pair ban alone let ~11 kinds queue up two
+  refusals each per village per 900 s, match 2026-12-17 15:11, 792 `bstall` r 157 = 364 pairs, none above 2 per 900 s)
+  WHILE the village is full (buildings + pending >= district slots, read at scoring
   time: a freed slot lifts the ban at once, so a pick that can really go up is never blocked). A capacity change does
   not reset it (it did: vanilla's replace path demolishes a building on every refusal, the freed slot went to another
   kind, the reset let the same pair be refused and demolish again: 348 `bstall` r 157 over 40 pairs, up to 20 each,
@@ -64,6 +67,7 @@ BSTALL_T = 120      # s: the same picked building refused at a village this long
 BSTALL_RES_T = 300  # ... this long while only resources are missing (saving for it)
 BSTALL_BAN = 300    # s: ban length
 FULL_BAN = 900      # s: a pair refused twice within this at a full village is out of the scoring while the village is full, this long
+FULL_ALL = '*'    # key in `bstc` of the village-wide full ban (no kind is named like this)
 DEMO_HOLD = 300     # s: vanilla's surplus demolition only after the surplus held this long, then one per this
 GOAL_TAU = 120      # s: averaging time of the over / under-producing goal readings used by building scores
 PC_BUILD = ('PlascreteFactory', 'SIHiddenPlascreteFactory')  # resource Plascrete aiRelatedBuildings
@@ -380,8 +384,12 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('noban')
     # a pair refused twice for a full village stays out while the village is full, until its ban ends
     fb.op('JNull', reg=up, offset='nocap')
-    banned = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstc', up), ks)
+    fbm = _sub_map(fb, b, cx, 'bstc', up)
+    banned = b.call('haxe.ds.StringMap.get', fbm, ks)
+    fb.op('JNotNull', reg=banned, offset='fbset')
+    fb.op('Mov', dst=banned, src=b.call('haxe.ds.StringMap.get', fbm, fb.string(FULL_ALL)))   # the village-wide ban
     fb.op('JNull', reg=banned, offset='nocap')
+    fb.label('fbset')
     funtil = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=funtil, src=banned)
     fb.op('JSGte', a=t, b=funtil, offset='nocap')
@@ -613,6 +621,7 @@ def build_bres(cx, helpers, new_ids):
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='fail')
     for n_ in ('bstk', 'bstgt', 'bstc'):   # this kind's streak and full-village refusals end
         b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, n_, 0), 1)
+    b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, 'bstc', 0), fb.string(FULL_ALL))  # a slot went up: village ban ends
     fb.op('JAlways', offset='end')
     fb.label('fail')
     t = fb.reg(cx.t('f64'))
@@ -639,6 +648,7 @@ def build_bres(cx, helpers, new_ids):
     q0 = fb.reg(cx.t('f64'))
     fb.op('Add', dst=q0, a=t, b=b.const('f64', FULL_BAN))
     b.call('haxe.ds.StringMap.set', sc, 1, fb.dyn(q0))
+    b.call('haxe.ds.StringMap.set', sc, fb.string(FULL_ALL), fb.dyn(q0))   # ... and every other kind there
     b.call('haxe.ds.StringMap.remove', stm, 1)
     _log_ev(fb, b, cx, helpers, 'bstall', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf), ('for', el)])
     fb.op('JAlways', offset='end')
