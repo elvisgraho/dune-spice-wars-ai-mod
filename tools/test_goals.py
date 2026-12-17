@@ -56,6 +56,15 @@ def rules_update(rev, faction='Harkonnen', base=0, rules=None, **fields):
     return {k: v for k, v in u.items() if v is not None}
 
 
+def request(rev, tok, rid=1, faction='Harkonnen', base=0, action=None, **fields):
+    """A v3 op request update (probe unless `action` says otherwise); a field given as None is left out."""
+    u = {'v': 3, 'faction': faction, 'revision': rev, 'op': 'request', 'match': tok, 'observedGameS': 100,
+         'expiresGameS': 400, 'baseRevision': base, 'requestId': rid,
+         'action': {'kind': 'probe'} if action is None else action}
+    u.update(fields)
+    return {k: v for k, v in u.items() if v is not None}
+
+
 class GoalTransportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -285,6 +294,122 @@ class GoalTransportTests(unittest.TestCase):
                 self.lead({1304: 3.0, 1400: 80.0})
                 self.lead({1304: 0.0, 1400: 80.0})
                 self.assertEqual(self.traps(), [])
+
+
+    # ---- v3 requests (rules/goals.py "Requests"): only what must hold whatever the tuning
+    def session(self):
+        """Open the session (no file yet) and return its token."""
+        self.tick(100.0)
+        return self.events('gsess')[0]['tok']
+
+    def greqs(self):
+        return [(g['st'], g['why'], g['late']) for g in self.events('greq')]
+
+    def test_the_build_reports_which_request_kinds_it_executes(self):
+        self.session()
+        caps = self.events('gcap')
+        self.assertEqual([(c['rq'], c['v']) for c in caps], [(4, 3)])  # bit 2 = probe, the hook's own kind
+
+    def test_a_probe_request_is_admitted_taken_once_and_settled(self):
+        tok = self.session()
+        self.write(request(1, tok))
+        self.poll()
+        self.assertEqual(self.acks(), [{'f': 'Harkonnen', 'rev': 1, 'status': 'accepted', 'why': None, 'op': 'request',
+                                        'kind': 'probe', 'tgt': None, 'exp': 400}])
+        self.assertEqual(self.greqs(), [])  # admission is the gack; nothing ran yet
+        self.poll()
+        self.assertEqual(self.greqs(), [('attempt', 'ok', 0), ('settled', 'ok', 0)])
+        self.poll()
+        self.poll()
+        self.assertEqual(len(self.greqs()), 2)  # a settled request is never taken again
+        self.assertEqual(self.traps(), [])
+
+    def test_requests_that_fail_a_check_say_which_and_never_run(self):
+        tok = self.session()
+        cases = {'unsupported': request(1, tok, action={'kind': 'proposeTrade', 'to': 'Fremen'}),
+                 'version': request(1, tok, v=2), 'match': request(1, None), 'observed': request(1, tok, observedGameS=None),
+                 'expires': request(1, tok, expiresGameS=1000), 'goal': request(1, tok, goal={'kind': 'capture'}),
+                 'rule': request(1, tok, rules=[]), 'request': request(1, tok, rid=0), 'action': request(1, tok, action=5),
+                 'field': request(1, tok, action={'kind': 'probe', 'x': 1}), 'kind': request(1, tok, action={'kind': 'bogus'}),
+                 'stale': request(1, tok, base=3)}
+        for want, u in cases.items():
+            with self.subTest(want=want):
+                self.setUp()
+                self.tick(100.0)
+                self.write(u)
+                self.poll()
+                self.poll()
+                self.assertEqual([(a['status'], a['why']) for a in self.acks()], [('rejected', want)])
+                self.assertEqual(self.greqs(), [])
+                self.assertEqual(self.traps(), [])
+
+    def test_a_repeated_request_id_gets_its_recorded_phase_and_a_changed_one_is_refused(self):
+        tok = self.session()
+        self.write(request(1, tok, rid=2))
+        self.poll()
+        self.poll()  # taken and settled
+        self.write(request(2, tok, rid=2, base=1))
+        self.poll()
+        self.write(request(3, tok, rid=2, base=1, action={'kind': 'probe', 'to': 'Fremen'}))
+        self.poll()
+        self.write(request(4, tok, rid=1, base=1))
+        self.poll()
+        self.assertEqual([(a['rev'], a['status'], a['why']) for a in self.acks()],
+                         [(1, 'accepted', None), (2, 'duplicate', 'settled'), (3, 'rejected', 'changed'),
+                          (4, 'rejected', 'request')])
+        self.assertEqual(self.greqs(), [('attempt', 'ok', 0), ('settled', 'ok', 0)])  # the repeat ran nothing
+
+    def test_one_request_is_in_flight_per_faction_and_its_end_frees_the_slot(self):
+        tok = self.session()
+        self.write(request(1, tok, rid=1), request(2, tok, rid=2, base=1))  # both in one file: the second finds the slot taken
+        self.poll()
+        self.assertEqual([(a['rev'], a['status'], a['why']) for a in self.acks()], [(1, 'accepted', None), (2, 'rejected', 'busy')])
+        self.poll()
+        self.write(request(3, tok, rid=2, base=1))
+        self.poll()
+        self.assertEqual(self.acks()[-1]['status'], 'accepted')
+
+    def test_a_request_that_lapses_before_its_owner_took_it_is_withdrawn_unrun(self):
+        tok = self.session()
+        self.write(request(1, tok, expiresGameS=106))  # alive at the admission poll (t 105), gone at the next (t 110)
+        self.poll()
+        self.poll()
+        self.assertEqual(self.greqs(), [('expired', 'lapsed', 0)])
+
+    def test_a_human_takeover_blocks_an_admitted_request_without_running_it(self):
+        tok = self.session()
+        self.write(request(1, tok))
+        self.poll()
+        self.state['factions']['array'][0]['isAI'] = False
+        self.poll()
+        self.assertEqual(self.greqs(), [('blocked', 'control', 0)])  # no attempt row: it was never taken
+        self.assertEqual(self.traps(), [])
+
+    def test_a_request_of_a_human_faction_is_never_admitted(self):
+        tok = self.session()
+        self.write(request(1, tok, faction='Atreides'))
+        self.poll()
+        self.assertEqual([(a['status'], a['why']) for a in self.acks()], [('rejected', 'faction')])
+
+    def test_requests_and_desired_state_do_not_disturb_each_other(self):
+        fx = self.p.maps[self.p.map_ids['goalfx']]
+        tok = self.session()
+        self.write(update(1, v=2), request(2, tok))  # a capture goal and a request in one file
+        self.poll()
+        self.assertEqual([(a['rev'], a['op'], a['status']) for a in self.acks()], [(1, 'set', 'accepted'), (2, 'request', 'accepted')])
+        self.assertEqual(len(fx), 1)
+        self.write(update(1, v=2), rules_update(3), request(2, tok))
+        self.rules_run()
+        self.assertEqual(len(fx), 1)  # the goal stayed through the request's settlement and a rules write
+        self.assertEqual(self.traps(), [])
+
+    def test_set_and_clear_refuse_version_3(self):
+        for u in (update(1, v=3), update(1, v=3, op='clear', goal=None, expiresGameS=None)):
+            with self.subTest(op=u['op']):
+                self.setUp()
+                self.write(u)
+                self.tick(100.0)
+                self.assertEqual([(a['status'], a['why']) for a in self.acks()], [('rejected', 'version')])
 
 
 if __name__ == '__main__':

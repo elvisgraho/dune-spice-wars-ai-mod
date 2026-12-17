@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 
 DOMAIN_GOAL = 'goal'  # Step 1: capture goals through goalfeed
 DOMAIN_RULE = 'rule'  # step 9: the faction's adviser roleplay rules (goals file v2 op `rules`)
-OP_SET, OP_CLEAR, OP_NOOP, OP_RULES = 'set', 'clear', 'noop', 'rules'
+DOMAIN_REQUEST = 'request'  # v3: one exact request from the digest's menu (goals file op `request`)
+OP_SET, OP_CLEAR, OP_NOOP, OP_RULES, OP_REQUEST = 'set', 'clear', 'noop', 'rules', 'request'
 RULE_KIND = 'forbidDeclaration'  # the one rule kind (goalspec.RULE_KINDS)
 CH_ADD, CH_CHANGE, CH_REMOVE = 'add', 'change', 'remove'
 CHANGE_OPS = (CH_ADD, CH_CHANGE, CH_REMOVE)
@@ -25,7 +26,7 @@ DIRS = ('up', 'down')
 
 # reject reasons a Guards verdict can carry (Verdict.reason); `ok` is the accepted one
 REASONS = ('ok', 'noop', 'expect', 'target', 'locked', 'bar', 'duplicate', 'dwell', 'flip', 'trigger', 'budget',
-           'stale', 'nothing', 'faction', 'rule')
+           'stale', 'nothing', 'faction', 'rule', 'menu', 'unsupported', 'busy', 'request')
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,12 @@ class Limits:
     budget_goal: int = 2        # accepted goal edits per window
     budget_total: int = 4       # accepted edits per window, all domains (a rule edit counts every rule it changes)
     budget_rule: int = 3        # changed rules per window (an add, a new expiry and a removal each count one)
+    budget_request: int = 2     # accepted requests per window
+    req_on: bool = True         # False: no request menu in the digest, every request edit refused
+    req_ttl: float = 300.0      # game s a request lives after the observation it was decided on (goalspec.REQUEST_MAX_S bounds it)
+    req_queue: int = 1          # requests that may wait behind the one in flight (the publisher holds them)
+    req_grace: float = 30.0     # game s past a request's expiry the sidecar waits for the game's own report before it gives up
+    menu_max: int = 4           # menu entries the digest offers
     rules_on: bool = True       # False: no rule menu in the digest, every rule edit refused
     lock_misses: int = 2        # misses in a row that lock a domain
     lock_s: float = 900.0       # how long a locked domain runs on its default
@@ -133,6 +140,11 @@ def resolve_rules(table, changes):
     return list(adv.values()) + added, err
 
 
+def request_edit(menu_id, base_req_rev, trigger='', why=''):
+    """A request edit: only the menu id the provider chose; the executable action is the sidecar's own menu entry."""
+    return Edit(OP_REQUEST, domain=DOMAIN_REQUEST, menu_id=menu_id, base_req_rev=base_req_rev, trigger=trigger, why=why)
+
+
 def rules_edit(changes, base_rev, trigger='', why='', force=False):
     return Edit(OP_RULES, trigger=trigger, why=why, domain=DOMAIN_RULE, changes=tuple(changes), base_rev=base_rev,
                 force=force)
@@ -156,8 +168,12 @@ class Edit:
     changes: tuple = ()
     base_rev: int = None
     force: bool = False
+    menu_id: int = 0            # op request: the id of the digest's menu entry (never an action the provider wrote)
+    base_req_rev: int = None    # op request: the request-slot revision of the digest it chose from
 
     def label(self):
+        if self.op == OP_REQUEST:
+            return f'request #{self.menu_id}'
         if self.op == OP_RULES:
             return 'rules ' + ' '.join(c.label() for c in self.changes)
         return 'noop' if self.op == OP_NOOP else 'clear' if self.op == OP_CLEAR else f'{self.kind} {self.target_id} {self.priority}'

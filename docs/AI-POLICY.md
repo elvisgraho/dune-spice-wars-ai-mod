@@ -619,6 +619,24 @@ replacement and reload. A provider budget decision can precede rejection by the 
 in total structures can come from an unrelated capture. Attribute success to the named target.
 On provider silence the local rules must remain usable. Keep provider calls outside the game.
 
+**Adviser operations (v3).** `goalspec.CAPABILITIES` lists every operation with its game-side owner or the reason it has
+none; the digest advertises only what the build's `gcap` reports. The game owns restrictions, the delegated faction,
+spending ceilings and obligations: a provider cannot grant itself access or clear an emergency response, and advice that
+expires withdraws only future voluntary work.
+
+- Supported: capture goal; `forbidDeclaration` (voluntary declarations only). Its writers, all behind `aimod_rpban`: the
+  pair decision's `war()` (every proposal source: dmz, pguard, bk), the order-war closure, and the veto of vanilla hostile
+  operations in `ops.py`. Not covered, so never promised: treason by an army at peace, an incoming forced war, a vanilla-run
+  actor, and any new declaration writer a later change adds without calling `aimod_rpban`.
+- Unsupported (no owner, so not advertised): preference and objective (nothing reads them); no gifts, no Intel transfer, no
+  assassination (`trade.py` and vanilla `Trading.regularUpdate` / Spying start without a gate); "avoid economic victory" in
+  its three scopes: *devalue* the route (no ranking owner), *exclude* it from finish choices and route spending
+  (`victory.py`, `choam.py` have no adviser input), *ban purchases* (`buyShares` is reached by `choam.py` `_stake_buy` and by
+  vanilla `checkCHOAMShares` through virtual dispatch with no veto, so a ban would be false). Each becomes supported only when
+  every writer it names is covered.
+- Requests: `probe` only; `proposeTrade` and `allocateBallot` return `unsupported` at admission until their owner registers
+  (see [Requests (v3)](TESTBED.md#requests-v3)).
+
 ## 6. Implementation rules
 
 - Prefer an existing engine hook when it preserves bookkeeping. If a rule takes over a decision,

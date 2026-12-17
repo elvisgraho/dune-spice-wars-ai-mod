@@ -12,10 +12,16 @@ provider saw still the current one (stale: a delayed reply must not rebase onto 
 legal against the digest's table (rule: only adviser rules by id, no scenario rule, victim an alive other faction, no
 second rule on one victim, at most goalspec.MAX_RULES adviser rules, `until` after the digest's game time or null), a
 named trigger, an effect (nothing), the dwell and the budget: the rule budget counts every CHANGED rule, so one batch
-cannot spend what several edits would."""
+cannot spend what several edits would.
+
+A request edit (v3, op `request`) passes, in order: requests on and a menu in the digest (request), a fresh view (stale: its
+age, and the request-slot revision it saw still the current one), a menu entry the digest offered (menu: the provider
+names an id, never an action), an entry whose kind the build executes (unsupported), a free slot (busy: one in flight and
+the publisher's queue full), the same entry not already in flight (duplicate), a named trigger, the dwell and the request
+budget. A request is never retried here: once written it is the game's, whatever happens."""
 import goalspec
-from steer.model import (DIRS, DOMAIN_GOAL, DOMAIN_RULE, METRICS, OP_CLEAR, OP_NOOP, OP_RULES, P0, LedgerEntry, Rule, Verdict,
-                         resolve_rules, CH_ADD, CH_CHANGE)
+from steer.model import (DIRS, DOMAIN_GOAL, DOMAIN_REQUEST, DOMAIN_RULE, METRICS, OP_CLEAR, OP_NOOP, OP_REQUEST, OP_RULES, P0,
+                         LedgerEntry, Rule, Verdict, resolve_rules, CH_ADD, CH_CHANGE)
 
 
 class Guards:
@@ -35,17 +41,18 @@ class Guards:
         used = self._window(now)
         left = min(self.lim.budget_goal - used.count(DOMAIN_GOAL), self.lim.budget_total - len(used))
         rleft = min(self.lim.budget_rule - used.count(DOMAIN_RULE), self.lim.budget_total - len(used))
-        return {'left': max(left, 0), 'rleft': max(rleft, 0),
+        qleft = min(self.lim.budget_request - used.count(DOMAIN_REQUEST), self.lim.budget_total - len(used))
+        return {'left': max(left, 0), 'rleft': max(rleft, 0), 'qleft': max(qleft, 0),
                 'locked': [d for d, until in self.locked_until.items() if until > now]}
 
     def check(self, edit, now, digest, events, fresh_targets=None, *, goal_changed=False):
         """fresh_targets: the candidate ids at `now` (after the provider's latency). A set must still name one, else
         `target`: the digest it chose from is as old as the call."""
-        if goal_changed and edit.op not in (OP_NOOP, OP_RULES):
+        if goal_changed and edit.op not in (OP_NOOP, OP_RULES, OP_REQUEST):
             v = Verdict(False, 'stale')
         else:
             v = self._check(edit, now, digest, events)
-        if (v.ok and edit.op not in (OP_NOOP, OP_CLEAR, OP_RULES) and fresh_targets is not None
+        if (v.ok and edit.op not in (OP_NOOP, OP_CLEAR, OP_RULES, OP_REQUEST) and fresh_targets is not None
                 and edit.target_id not in fresh_targets):
             v = Verdict(False, 'target')
         if not v.ok:
@@ -58,6 +65,8 @@ class Guards:
             return Verdict(True, 'noop')
         if edit.op == OP_RULES:
             return self._check_rules(edit, now, digest, events)
+        if edit.op == OP_REQUEST:
+            return self._check_request(edit, now, digest, events)
         if now - digest['g'] > lim.stale_s:
             return Verdict(False, 'stale')
         if edit.op == OP_CLEAR:
@@ -115,10 +124,38 @@ class Guards:
             return Verdict(False, 'budget')
         return Verdict(True, 'ok')
 
+    def _check_request(self, edit, now, digest, events):
+        lim, req = self.lim, digest.get('req')
+        if not lim.req_on or not req:
+            return Verdict(False, 'request')
+        if now - digest['g'] > lim.stale_s or edit.base_req_rev != req['rev']:
+            return Verdict(False, 'stale')
+        item = next((m for m in req['menu'] if m['id'] == edit.menu_id), None)
+        if item is None:
+            return Verdict(False, 'menu')  # withheld, expired or never offered
+        if item['k'] not in req['caps']:
+            return Verdict(False, 'unsupported')
+        if req['inflight'] and req['queued'] >= lim.req_queue:
+            return Verdict(False, 'busy')
+        if req['inflight'] and req['inflight'].get('menu') == edit.menu_id:
+            return Verdict(False, 'duplicate')
+        if edit.trigger not in {e.kind for e in events}:
+            return Verdict(False, 'trigger')
+        last = self.last_set.get(DOMAIN_REQUEST)
+        if last is not None and now - last < lim.dwell and not any(e.prio == P0 for e in events):
+            return Verdict(False, 'dwell')
+        if self.budget_view(now)['qleft'] <= 0:
+            return Verdict(False, 'budget')
+        return Verdict(True, 'ok')
+
     def commit(self, edit, now, digest):
         """Book an accepted edit: budget, dwell, and the target it drops."""
         goal = digest['goal']
         if edit.op == OP_NOOP:
+            return
+        if edit.op == OP_REQUEST:
+            self.accepted.append((now, DOMAIN_REQUEST))
+            self.last_set[DOMAIN_REQUEST] = now
             return
         if edit.op == OP_RULES:
             self.accepted += [(now, DOMAIN_RULE)] * len(edit.changes)
@@ -169,7 +206,7 @@ class Ledger:
         if edit.op == OP_NOOP:
             status = 'noop'
         else:
-            status = 'active' if verdict.ok and edit.op not in (OP_CLEAR, OP_RULES) else 'closed' if verdict.ok else 'rejected'
+            status = 'active' if verdict.ok and edit.op not in (OP_CLEAR, OP_RULES) else 'closed' if verdict.ok else 'rejected'  # a request stays active until the game reports it over
         ex = edit.expect
         entry = LedgerEntry(self.rev, now, edit.domain, edit.label(), edit.trigger, edit.why, status,
                             reason=verdict.reason, target_id=edit.target_id, base=base,
