@@ -222,18 +222,22 @@ Base kill and armies:
 - Audit batch: no `strat drop why slow` while a press has a live Military order; no alternating `dact` Move per army
   (`fskip`); `bstall` main-base kinds; `sdem` then a Refinery `bpick` (1 `sdem` in 114800); `dhope` M/H <= 0.84 within
   90 s of a `rally` commit; no start-then-abort `weak` / `turret` hunts; `5b812fb` raider-only contest (Rabnah rebels:
-  `hunt` start / abort). Open: a vanilla Annex cancel
-  `stop src <none>` with no `tcan` (Hal-Al'fir g1961.8, `105315`); `aswt` / `ascout` / `acmin` keyed on an alternating list.
+  `hunt` start / abort). A vanilla Annex `stop src <none>` with no `tcan`
+  (Hal-Al'fir, 105315) is addOrder's completion closure cancelling an order that shares a unit with a newly planned
+  Defense (~0.3 s after its `order` row): row `ocan` (940b5e5, unrun; `by` `bt` `sh`). Left (live): read `ocan`, then
+  decide whether the source order is kept as take-keep does. (`aswt` / `ascout` / `acmin` are keyed on the faction: no
+  bug.)
 - spos / micro ownership: no micro Move / battery ArmyFight within SPOS_OWN_T 20 g of a spos step; `capconflict` fell
   47 / 5 / 17 / 3 / 0 (114800 ... 134810). Built (4f98ca9, unrun): `spos_owned` refuses an army
   target beyond SPOS_FIGHT_R (6 of 24 spos steps in 151125 were followed by one); check no vanilla `ArmyFight` > 60 away
   within 20 g of a spos step. The Flee site does not clash (0 in 151125). Open: the `050843` muster
   re-send = first wave back from vanilla Resupply trips (DR_HOLD_SUP 0.15; source unproven; `selfsup` / `stay`).
-- Worm rides: `InvalidThumperSlots` 4 in the four 2026-12-17 logs (n 10-13, 283-373 out): `findPositions` at the
-  engine's thumper point (the flood cell nearest the armies), which `_ride_reach` does not model; agent on the slot
-  query. Fremen `InsufficientSupply` `wfail`: 1 of 4 follows a slot refusal; 3 are raid launches past the supply filter
+- Worm rides: `InvalidThumperSlots` 4 in the four 2026-12-17 logs (n 10-13, 283-373 out): the thumper point
+  (the flooded cell nearest the armies) had no n own-sand cells within 30. Built (209cbc5, unrun): `_ride_slots`
+  replays the engine's four queries; a refusal walks (`wplan` why `slots`). Check: no `wstall` `InvalidThumperSlots`,
+  `wride` rows continue. Fremen `InsufficientSupply` `wfail`: 1 of 4 follows a slot refusal; 3 are raid launches past the supply filter
   (Zay-dak Pillage x2, one with an `sdrop lock why trip` at the failure; Aegnih Liberate ld 571, estimate 260 vs cap
-  262): open, for an agent after the sdrop work. Raze of a main base walks on `Structure.get_isMainBase` (878ce78). `check-worm` (`wormtest`): three warned episodes per order
+  262), and `_ride_leg` credits a ride by `_ride_reach` alone: agent on it. Raze of a main base walks on `Structure.get_isMainBase` (878ce78). `check-worm` (`wormtest`): three warned episodes per order
   kind, every `weaten` has `moves`; a walk-back with no `wfree` / `dact` means hook the engine's chase path (`222507`).
 - `check-opzone` (every cast `ok` 1 with an `opz` row; natural `opz` seen: left 89, 60 rows); unverified: Ability id =
   sheet row index, null caster accepted. Toxic Vapors: one natural cast (Harkonnen, L 64759), VAP_* guesses, read
