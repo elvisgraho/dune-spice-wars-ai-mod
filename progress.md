@@ -53,8 +53,13 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
 - Leader villages: Liberate 0 of 5; raids `refuse ready` 180 / `weak` 73 of 337 refusals; a Smugglers Liberate ran 370 g.
 - Full-village ban (769663e, unrun): vanilla's replace path (demolish the lowest building, re-request the pick) changed
   the capacity signature and wiped the ban (348 `bstall` r 157 over 40 pairs in 134810). Now a 2nd refusal within 900 s
-  bans (village, kind) while `_village_full`; a freed slot lifts it. Check: `bstall` r 157 <= 2 per pair per 900 s.
-  Agent on: the demolition for a pick that is then refused; the `econjoin.heg` residual (1,600-1,800 per tax interval).
+  bans (village, kind) while `_village_full`; a freed slot lifts it. A pick on a structure with a pending build request
+  for another kind scores NaN (`esteer why req`, 37f57f4), so the freed slot goes to the request it was demolished for.
+  Check: `bstall` r 157 <= 2 per pair per 900 s, no village loses two buildings to one pick.
+- Hegemony per tax interval: the tax is 1000 x 1.2 with a Research Center, plus level sources (`setProd`: villages,
+  regions, buildings) moving with captures; the planner already reads the modified tax. New `hadd` row (every discrete
+  `HegemonyData.addValue`, not the per-tick site); `econjoin.heg` splits passive / payments / level change. Check: `hadd`
+  ImperialTaxPaid 1200 / 1000, log bytes per game minute unchanged (a caller-name miss would flood).
 - ForcePeace / pact price (1bf2fbc, unrun): the engine charges the ImproveRelations treaty cost (30 + 150 x
   0.9125^(war days - 10), x factors) on top of the 100 force cost; `dsend cost` showed only 100, the wake was +10
   Influence, so Atreides retried at 105-114 four times. `pairs._pact_quote` now reads the engine price each pass; no send
