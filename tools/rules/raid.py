@@ -39,6 +39,8 @@ doesn't go out) and the entry test is RAID_TO instead of ENTER (overwhelming, sh
   (Fremen / DD_ATB, user) unless another faction's main base is within DD_BASE_R or a hostile army stands at it (log
   act=skip why=ring), villages with our own Underworld HQ (our
   income there), villages our raid launched on less than RAID_RETRY s ago (aborted / cancelled at once: no loop)
+  neutral villages that are no step toward the leader for a base-kill plan member (level >= 1: not nearer to a leader village than
+  our land; act=skip why=race),
   and villages behind another faction's main base (`_behind`, BEHIND_E: counted as bh in the start / refuse rows;
   not when an army of ours within RAID_R already stands nearer the village than that base),
   and while we own fewer than RAID_GROW_N villages every neutral village within our Annex reach + RAID_GROW_ZONES
@@ -647,6 +649,42 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # not behind another faction's main base (BEHIND_E): no pillage tours across the map (the director's press
     # target above is its own call)
     _behind(fb, b, cx, state, fac, ve, nbh, 'v')
+    # the race (user: a coalition member's stacks go where they stop the leader, not into pillages that only feed its own loot): a
+    # member of a base-kill plan (level >= 1, `_bk_target`) pillages a neutral village only when it is a step toward the leader,
+    # nearer to one of the leader's villages than our land is (the refill carries the stack on; killplan 20261217-231522: Smugglers
+    # pillaged Aldalus g3740, 449 from the nearest Atreides village against 403 from its land, 10 armies for 76 s; a pillage is
+    # no denial: it leaves the village owned, REVERSING "Crafts Workshop reading", and Devastated blocks the partners' Annex
+    # 20 days). The ranking below (BK_RAID_NEUTRAL) only orders what is left. Logs act=skip why=race
+    fb.op('JNotNull', reg=vo, offset='race_ok')
+    rcld = _bk_target(fb, b, cx, fac, 'race_ok')
+    rcvs = b.call('ent.Faction.getVillages', rcld)
+    fb.op('JNull', reg=rcvs, offset='race_ok')
+    rck = fb.reg(cx.t('i32'))
+    rcdv, rcdl, rcx = (fb.reg(cx.t('f64')) for _ in range(3))
+    rcle = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=rck, src=zi)
+    fb.op('Mov', dst=rcdv, src=b.const('f64', 1 << 30))   # the village's nearest leader village
+    fb.op('Mov', dst=rcdl, src=b.const('f64', 1 << 30))   # our land's nearest leader village
+    b.loop_head('race_l')
+    fb.op('JSGte', a=rck, b=b.field(rcvs, 'length'), offset='race_c')
+    fb.op('Mov', dst=rcle, src=b.cast(b.call('hl.types.ArrayObj.getDyn', rcvs, rck), 'ent.Entity'))
+    fb.op('Incr', dst=rck)
+    fb.op('JNull', reg=rcle, offset='race_l')
+    fb.op('Mov', dst=rcx, src=b.call('ent.Entity.getDistTo', ve, rcle))
+    fb.op('JSGte', a=rcx, b=rcdv, offset='race_m')
+    fb.op('Mov', dst=rcdv, src=rcx)
+    fb.label('race_m')
+    fb.op('Call2', dst=rcx, fun=land, arg0=fac, arg1=rcle)
+    fb.op('JSGte', a=rcx, b=rcdl, offset='race_l')
+    fb.op('Mov', dst=rcdl, src=rcx)
+    fb.op('JAlways', offset='race_l')
+    fb.label('race_c')
+    fb.op('JSLt', a=rcdv, b=rcdl, offset='race_ok')   # a step toward them: stays
+    _throttle(fb, b, cx, 'rrace', ve, 60, 'v')
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
+                                         ('why', fb.string('race')), ('tgt', ve)])
+    fb.op('JAlways', offset='v')
+    fb.label('race_ok')
     # not what we annex next
     fb.op('JNull', reg=choices, offset='nochoice')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', choices, fb.dyn(ve)), offset='nochoice')

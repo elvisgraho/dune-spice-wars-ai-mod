@@ -438,7 +438,28 @@ def build_scoring(cx, new_ids, helpers):
     # the leader's villages and the cheap ones stay. Gone with the reading: it lapses when the capture is affordable and
     # picked, taken, or out of reach (cost over the Authority cap, leader finish under DEN_MIN_D). Logs `bkden` (f, need, n)
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='dnv_d')
-    dnn = bks.denial_need(fb, b, cx, 1, 'dnv_d')
+    # race reading (killplan 20261217-231522: Harkonnen, level 2 with its own finish 84-129 days against the leader's 36, had its
+    # reading lapse at g3790 (au 185, the capture's 309 saved in 20 days, DEN_SAVE_FRAC allowed 18) and paid 123-146 Authority for
+    # Gdak (au 190 -> 67): an Annex that only fed its own score, the foothold out of reach for the rest of the match). With no
+    # fresh reading a level-2 member at war with the leader holds RACE_REF (a foothold's cost, footx `cm` 241-309) as the need: a
+    # neutral Annex above DEN_CHEAP x that stays only when the Authority after paying it still covers RACE_REF (it delays nothing),
+    # the same bunker / stone exceptions below. Row `bkden` rd 0
+    dnn = fb.reg(cx.t('f64'))
+    dnrd = fb.reg(cx.t('i32'))  # 1: a fresh denial reading is the need, 0: the race reference
+    fb.op('Mov', dst=dnrd, src=b.const('i32', 0))
+    fb.op('Mov', dst=dnn, src=b.const('f64', RACE_REF))
+    dnrn = bks.denial_need(fb, b, cx, 1, 'dnv_nr')
+    fb.op('Mov', dst=dnn, src=dnrn)
+    fb.op('Mov', dst=dnrd, src=b.const('i32', 1))
+    fb.op('JAlways', offset='dnv_go')
+    fb.label('dnv_nr')
+    dnlv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(1))
+    fb.op('JNull', reg=dnlv, offset='dnv_d')
+    dnli = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=dnli, src=dnlv)
+    fb.op('JSLt', a=dnli, b=b.const('i32', 2), offset='dnv_d')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, bkt), offset='dnv_d')
+    fb.label('dnv_go')
     dnth = fb.reg(cx.t('f64'))
     dnaf = fb.reg(cx.t('f64'))  # Authority we hold above the capture's need: what a stepping stone may cost
     fb.op('Sub', dst=dnaf, a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)), b=dnn)
@@ -460,6 +481,10 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', dne), offset='dnv')   # the leader's / another's: stays
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset='dnv')
     fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnth, offset='dnv')
+    # race reference (no reading): an Annex we can pay while still holding the reference need delays nothing
+    fb.op('JSGt', a=dnrd, b=b.const('i32', 0), offset='dnv_nf')
+    fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnaf, offset='dnv')
+    fb.label('dnv_nf')
     # a stepping stone of the village reach steer (LV_MIN..w from a leader village) stays only when it does not delay the
     # foothold capture the reading keeps Authority for (muster.py: the foothold near the leader's base, bound by Authority):
     # our Authority after paying it still covers the capture's `need`. Smugglers' foothold came at g3140 with the reading
@@ -485,7 +510,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.label('dnv_l')
     fb.op('JSLte', a=dnc, b=b.const('i32', 0), offset='dnv_d')
     _throttle(fb, b, cx, 'bkden', 1, 60, 'dnv_d')
-    _log_ev(fb, b, cx, helpers, 'bkden', [('f', fb.get(1, 'kind')), ('need', dnn), ('n', fb.dyn(dnc))])
+    _log_ev(fb, b, cx, helpers, 'bkden', [('f', fb.get(1, 'kind')), ('need', dnn), ('n', fb.dyn(dnc)), ('rd', fb.dyn(dnrd))])
     fb.label('dnv_d')
     fb.op('JSLte', a=bkn, b=b.const('i32', 0), offset='bk_d')
     _throttle(fb, b, cx, 'bkpart', 1, 60, 'bk_d')
