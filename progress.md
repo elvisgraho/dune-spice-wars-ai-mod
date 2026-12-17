@@ -186,8 +186,7 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   second rival hands it a Governor clock; CHOAM bid ceilings are guesses (bid affordable only on an early stake).
 - Step 3 / pairs: `diplocase` (Influence cap 1200, Fremen 0) for `both sent`. Coded unchecked: `pbk`, plan hold
   (`pdec act wait why plan`), `dtru` src defense|defworm|action, `dstat` before every `dwar r 1`; `pdec why order` seen
-  once (103134); `pdec` why `armies` (r 74); `reserve` can starve a dmz war. Open: `bcamp` rows have no target faction;
-  a dmz war on a non-leader while the plan targets the leader.
+  once (103134); `pdec` why `armies` (r 74); `reserve` can starve a dmz war. Open: `bcamp` rows have no target faction.
 - Trade funding / reserve readers (TESTBED checks; `dlead` 3 rows, refused 3). Open: accelerate responses, Plascrete,
   deficit exception beyond Spice, Influence below the council reserve; agreements never settle (12 refused Invalid).
 
@@ -234,8 +233,9 @@ Base kill and armies:
   4.67 all-off. Never A/B'd: run one killplan on a build without rotation (a revert commit) against the same seed. Wave hold vs
   losses: `retreat.adj` is sampled before the hold; trace a member between `kring` and `kstrike` before adding a hold.
 - Kit ops: held Defense Sabotage past 430 s (`ophold`), zone target, a 90 s drop vs a spread column, `BC_DROP_IN` 60,
-  the `bkdrop` row. Campaign binding still reads `get_mainBase` in annex/scoring:187, opsbrain/casting:558, heal/retreat,
-  doctrine, dmz/peace (-> `camp_base`). Research requests: next owner is an opportunity
+  the `bkdrop` row. Campaign binding: annex / casting / doctrine / dmz / peace
+  read their own base or `camp_base`; left with their agents: `sdrop.py` 191 / 347 (PHASE / SEEN keyed on the leader's
+  main base), `victory.py` 241, retreat 908 / ride 165 (`get_mainBase(owner) == s`, not `isMainBase`). Research requests: next owner is an opportunity
   request (campaign owner seen). Read the 33 `removeUnit` leaves in `102437` (`arm`,
   `uleave`).
 
