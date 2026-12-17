@@ -165,8 +165,12 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   LossOfRights removed it at council 9 by 622 to 616. Coded (batch 15c): a `deny` ballot is sized to the margin from
   the live open ballot (votes are readable per holder as cast, `CouncilResolution.votes`; vanilla AIs cast once and
   commit): the leader's choice votes + its `getFactionVotesLeft` while uncommitted + 1, less the votes already on our
-  choice (minor houses included), so the side pays it once (`cnact` `cap` / `ld` / `sd`). Live (TESTBED "Deny split
-  live check"): later deniers `want` 0, deny total within ~1.3x of the leader's, the leader still loses. Open:
+  choice (minor houses included), so the side pays it once (`cnact` `cap` / `ld` / `sd`). Live (`20261217-044048`, build
+  df1c106, 101 game min, clean): the deny side beat the leader at 7 of 8 Governor ballots by 5-13 votes (council 2:
+  1619 vs 1610, Smugglers 720 + Fremen 890, Atreides 0), later deniers `want` 0 as designed; council 4 the deniers
+  backed Fremen into the seat (783 vs 217) and LossOfRights removed it at council 5 (315 vs 305). The first denier
+  to vote pays almost all (Smugglers every council, Influence ~200 after). Open: a 5-vote margin is thin (minor
+  houses or the compile factors 1104/1105 can flip it);
   deniers on different candidates size alone; `rsv` still per denier (may over-reserve); backing a second rival into the seat is legal but hands it a Governor clock, so weigh that candidate's own
   finish first. Still to run: `govhold` (Harkonnen granted the seat: hold, deny, tenure win).
 - `.\mod.cmd check-worm` (scenario `wormtest`). Exit 0 confirms coverage of three warned episodes per
