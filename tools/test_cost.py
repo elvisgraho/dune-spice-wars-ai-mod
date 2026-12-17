@@ -21,7 +21,7 @@ class CostBuild(unittest.TestCase):
         cls.by_rule = {}
         for fid, v in cls.p.built.items():
             cls.by_rule.setdefault(v[0], []).append(fid)
-        cls.clock = cls.cx.fn('$Const.get_appTime').findex.value
+        cls.clock = cls.cx.__dict__['_cost_clock']  # aimod_clock: the trapped clock read the laps call
 
     @classmethod
     def tearDownClass(cls):
@@ -65,6 +65,7 @@ class CostBuild(unittest.TestCase):
         gs, gn = self.slots['tick']
         names = {v: k for k, v in p.names.items()}
         p.handlers[names['$Std.string']] = lambda x: str(x)
+        p.handlers[self.clock] = lambda: 0.001
         p.handlers[names['$String.__add__']] = lambda a, b: a + b
         (log,) = [fid for fid, v in p.built.items() if v[0].endswith('build_log')]
         p.frame = {'helpers': {'log': log, 'ent': -1}}
