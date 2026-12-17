@@ -49,10 +49,13 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
    `P_RAZE` through `_claimed` (so `aimod_free`, hunts, raids, defense / siege picks, joins and `aimod_mission` all see it)
    for the go's life; a refused Move or a skip releases it; the per-pass sweep ends a record on go over / new go / base
    change / dying. The staging radius stays at 65 (`_campaign_owned` / `aimod_mission` kept broad: narrowing them lets
-   the rally and the campaign ping-pong 65 claims); vanilla's recruits are not ours to command. Agent on: own-base
-   Defense (100) not taking a marcher whose route home outlasts the base's observed time to fall.
+   the rally and the campaign ping-pong 65 claims); vanilla's recruits are not ours to command. Own base (5c2e484, unrun):
+   `own_base_sample` keeps our main base's life and its loss rate since the drop began (maps `bcol` / `bcot` / `bco0` /
+   `bcot0` / `bcor`; a sample that doesn't drop clears it); the Defense pick at 100 skips a member whose `aimod_rlen` walk
+   home outlasts life / rate (`bcmem keep why late`, `home` / `fall`); with no observed loss Defense keeps first call.
    Check: `bcmem admit` per army at departure, `claimx held 90` against 80 / 65 asks, a rebellion during approach and
-   during base damage with and without spare armies (no marcher taken; the stack goes on), `skip refill` count.
+   during base damage with and without spare armies (no marcher taken; the stack goes on), `skip refill` count.; `keep late` only
+   with `home` > `fall`, none while our base takes no damage (judge whether the average rate predicts the fall).
    Item 2 built (89912eb, unrun): `rules/leave.py` `aimod_leave` is the one contact decision for strike (start, join,
    refresh), micro (first, focus-substituted and sticky target) and the raze's return to siege; the siege owns wave
    members within BC_DR_AT 300 of the base; strike's "on the way" slack (STRIKE_R / 2, baseline 9c4f928) is now none, with
