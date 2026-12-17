@@ -229,9 +229,9 @@ apart; where death or survival is unknown, report unknowns. `kitend.lost` counts
   closes each episode, every `weaten` has `moves`. `222507`: eaten Atreides trooper fled to rock 3 times with no mod row
   naming the mover; `wfree` now names the writer (`src`); a walk-back with no `wfree`/`dact` means hook the engine's
   chase / auto-attack path.
-- [ ] `.\mod.cmd check-lardah` inconclusive: Authority starts at 500 though lardah.json says 1500
-  (`"resourceCaps": {"Authority": 1500}` built, not live). Rerun on a clean tree: `snap` g 0 Authority 1500, `bcamp act
-  pinx`, `footcap` at Lardah, `wesc`.
+- [ ] `.\mod.cmd check-lardah`: rerun. The "Authority 500" log (`20261216-080013`) predates `resourceCaps` (20c903f);
+  Authority shares Influence's cap path (`stats[0].baseStock`, live in govlead: Influence 1200 at g 0). Expect `snap` g 0
+  Authority 1500, `bcamp act pinx`, `footcap` at Lardah, `wesc`; if still 500, decompile the start-stock clamp.
 - [ ] Memory: the `noRender3d` testbed option was the leak: its patch replaced `h3d.scene.Scene.render`, so the world
   scene's per-frame `syncRec` / `emitRec` / `ctx.done` never ran. With it every long match grew +1860..2456 MB per game
   hour (all-vanilla `033510` too); fast8 `092352`, rendered, +592 MB/h, and the same speed (7.5x -> ~4x over 20 min).
