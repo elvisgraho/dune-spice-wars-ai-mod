@@ -216,8 +216,7 @@ Base kill and armies:
   releases in 151125 were `life`, healed 23-37 -> 70-100; the one `cap` army was dying in place). Built (4f98ca9,
   unrun): M skips an emergency-held or Flee-owned wave army; check `pmx` M drops on `rot out` / worm flee.
 - Leader-village captures vs the base: `raid start` there in phases 1-3 only by gate-refused armies, `strat drop why
-  camp` only at a phase change (0 in 134810). Open: Harkonnen's vanilla Defense /
-  Resupply orders hold armies; Supply Drops for Harkonnen / Smugglers raids; CHOAM: humans below 10% invisible as
+  camp` only at a phase change (0 in 134810). Open: Supply Drops for Harkonnen / Smugglers raids; CHOAM: humans below 10% invisible as
   buyers, CH_RIVAL_MIN / CH_BLOCK_PX untuned, no `m block` seen.
 - Audit batch: no `strat drop why slow` while a press has a live Military order; no alternating `dact` Move per army
   (`fskip`); `bstall` main-base kinds; `sdem` then a Refinery `bpick` (1 `sdem` in 114800); `dhope` M/H <= 0.84 within
@@ -244,10 +243,10 @@ Base kill and armies:
   forecast (Rabnah: Fremen 250-400 away set a 330-780k floor against 90k of rebels); a short hunt member is released via
   `_take_army`; rally skips raider-only sieges; heal holds a fighting army above LIFE_CRIT when local power > RETREAT x
   enemies. Check: `hunt` start without `nogo cfloor`, `dstop` not `abort supply`, `stay`, no `rally` on a rebel village.
-- Rally / ownership: rally skips `ot 7` Investigate; vanilla addOrder steals from Defense / Resupply / Patrol still
-  cancel them; rally `dstop` on Patrol (x65) / Resupply (x37); Regroup jams and a target with no path (Carthag) not
-  routed around; `_take_army` (whole.rally 0, Regroup losing an army still reaches Engage); rally give-up per D
-  neighbourhood; a Defense / Patrol pick tying an owned member (`claimx` held == ask).
+- Rally / ownership (2c32df6, unrun): take-keep also keeps a Defense / Resupply / Patrol order of 2+ armies before
+  Action when addOrder takes one (`tkeep`; 85 `stop` Cancel rows in 151125); rally leaves a Resupply army below
+  PICK_LIFE (34 of 139 rally takes were Resupply(1,1)). Check: `stop` Cancel `src AIOrder.removeUnit(s)` with armies
+  left falls toward 0; `dstop` rally `ot 4` only at life >= 0.5; rally `here` / `commit` / `race` near 28 / 11 / 11.
 - Rotation (ROT_CAP 150 a guess): 24 exits, 16 survived, 8 dead in 134810 (out at 26-39% life, `in` 50-150 s after
   release, each alone; the base is under pressure ~25% of a cycle); 76a1614 all-on lost 9.26 armies per 1% of base vs
   4.67 all-off. Never A/B'd: run one killplan on a build without rotation (a revert commit) against the same seed. Wave hold vs
