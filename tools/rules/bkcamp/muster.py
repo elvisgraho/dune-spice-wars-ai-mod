@@ -11,6 +11,7 @@ BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our s
 BC_STEP_GAIN = 150   # ... or a stepping stone: this much nearer the base than our staging ...
 BC_STEP_R = 450      # ... and within this of our staging (reachable from our land)
 BC_STEP_KEY = 4000   # (pick order: every foothold before any step)
+BC_REACH_KEY = 8000  # (pick order: after every candidate whose capture puts the base in the march's reach; above any key)
 FF_AUTH = 150        # ... with this much Authority (an Annex costs it) ...
 FF_CLAIM_T = 60      # ... not claimed by another member within this many s ...
 BC_ATT_R = 900       # attrition: our capture takes free armies within this of the village ...
@@ -275,6 +276,17 @@ def _emit_muster(c):
     fb.op('Bool', dst=ffbs, value=False)
     ffbv = _global_map(fb, b, cx, bks.FOOT_CLAIM)
     ffbt = _global_map(fb, b, cx, bks.FOOT_CLAIM_T)
+    # our armies' largest max supply: the reach projection of `_foot_reach` (shared.py) uses it, as `_arrive_gate(full=True)` does
+    ffms = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ffms, src=zero)
+    ffmj = fb.reg(cx.t('i32'))
+    ffma = _army_loop(fb, b, my, mlen, ffmj, 'ffm', 'ffmd')
+    fb.op('JNotNull', reg=b.field(ffma, 'harvestComponent'), offset='ffm')
+    fb.op('JSGte', a=ffms, b=b.call('ent.Army.get_maxSupply', ffma), offset='ffm')
+    fb.op('Mov', dst=ffms, src=b.call('ent.Army.get_maxSupply', ffma))
+    fb.op('JAlways', offset='ffm')
+    fb.label('ffmd')
+    ffrc = fb.reg(cx.t('bool'))  # the candidate's capture puts the base in reach
     b.loop_head('ffl')
     fb.op('JSGte', a=ffk, b=b.field(ffvl, 'length'), offset='ffl_d')
     ffs = b.cast(b.call('hl.types.ArrayObj.getDyn', ffvl, ffk), 'ent.Structure')
@@ -369,6 +381,10 @@ def _emit_muster(c):
     # candidate, not the end of the pick. The pin is judged after the loop (`pinx` why power).
     if pinned:
         fb.op('JTrue', cond=ffpin, offset='ffl_pw')
+    # a village we already occupy (its Annex running) is not re-tested on power: killplan 173548 Zay-dak, the threat bar rose to
+    # 286710 while our free power read 285471 right after `footann` (g2865), the pick ended (`footx` why 5), the claims lapsed,
+    # vanilla's Resupply took all 11 armies home and the Annex (Authority already paid) was abandoned; the re-siege cost ~300 s
+    fb.op('JEq', a=ffof, b=fac, offset='ffl_pw')
     _ff_power(ffc, 'c')
     fb.op('JSGte', a=ffp, b=ffq, offset='ffl_pw')
     fb.op('Add', dst=ffnp, a=ffnp, b=b.const('f64', 1))
@@ -389,6 +405,14 @@ def _emit_muster(c):
     fb.label('ffl_st')
     fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_STEP_KEY))
     fb.label('ffl_pick')
+    # reach first (killplan 173548: Smugglers took Run-riyah, 610 from the base, out of the march's reach: `pmx` `gfar` = `po` for
+    # 1300 s, while the guarded Tab-Al'nun / Birnin ranked ahead of Za-iel 447 and Zay-dak 533, whose capture put the armies in
+    # reach; progress.md "Foothold chain"): a candidate that does not bring the base in reach ranks after every one that does; among
+    # each kind the order above is unchanged (it replaces "every foothold first" only across the reach line)
+    _foot_reach(fb, b, cx, helpers, fac, ffc, be, ffms, ffrc)
+    fb.op('JTrue', cond=ffrc, offset='ffl_rk')
+    fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_REACH_KEY))
+    fb.label('ffl_rk')
     if pinned:
         fb.op('JFalse', cond=ffpin, offset='ffl_npk')
         fb.op('Mov', dst=ffv, src=ffc)
@@ -418,6 +442,10 @@ def _emit_muster(c):
     # strong enough: our free muster power vs the at-war armies near it + a militia (the candidate loop's test, for the pick:
     # `ffh` feeds the attrition send cap and the pack's bar below)
     _ff_power(ffv, '')
+    ffo3s = b.field(b.cast(fb.dyn(ffv), 'ent.Structure'), 'siege')  # occupied by us: kept whatever the power reads (see the loop)
+    fb.op('JNull', reg=ffo3s, offset='ff_pt')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', ffo3s), b=fac, offset='ff_ok')
+    fb.label('ff_pt')
     fb.op('JSGte', a=ffp, b=ffq, offset='ff_ok')
     if pinned:
         fb.op('JFalse', cond=ffpk, offset='ff_pwn')  # the pin was the pick: the power test drops it
@@ -468,8 +496,9 @@ def _emit_muster(c):
         _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pin'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv)])
         fb.label('ff_pl')
     _throttle(fb, b, cx, 'bcffl', fac, 30, 'ff_d')
+    _foot_reach(fb, b, cx, helpers, fac, ffv, be, ffms, ffrc)  # `rch`: the pick's capture puts the base in reach
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footcap'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('P', ffp),
-                                          ('H', ffh), ('step', ffbs)])
+                                          ('H', ffh), ('step', ffbs), ('rch', ffrc)])
     # `footsg` (diagnostic, same cadence): the capture's siege as the engine holds it, and what our armies near the village do. Smugglers'
     # 10 armies stood 7-9 from Za-iel for 365 s (killplan 161849 g1090-1455: ArmySiege re-sent every pass, idle each time, no fight, no
     # occupation) and the village life never showed; `vl` village life, `oc` occupied, `bs` its besieger, `n` our armies within BC_DR_AT,
