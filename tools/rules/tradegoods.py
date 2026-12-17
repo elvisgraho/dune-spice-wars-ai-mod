@@ -215,7 +215,7 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JNull', reg=nlast, offset='tdet')  # no need and none published
     b.call('haxe.ds.ObjectMap.remove', nm, fb.dyn(fac))
     _log_ev(fb, b, cx, helpers, 'tneed', [('f', fb.get(fac, 'kind')), ('act', 'clear'), ('res', '-'), ('own', '-'), ('amt', zero),
-                                          ('cq', '-'), ('alt', '-')])
+                                          ('cq', '-'), ('alt', '-'), ('vd', plan_did(fb, b, cx, fac))])
     fb.op('JAlways', offset='tdet')
     fb.label('npub')
     rec = fb.reg(cx.t('dynobj'))
@@ -245,7 +245,7 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     _mset(fb, b, nm, fac, rec)
     fb.op('JFalse', cond=chg, offset='tdet')
     _log_ev(fb, b, cx, helpers, 'tneed', [('f', fb.get(fac, 'kind')), ('act', 'set'), ('res', nres), ('own', nown), ('amt', nmiss),
-                                          ('cq', ncq), ('alt', alt)])
+                                          ('cq', ncq), ('alt', alt), ('vd', plan_did(fb, b, cx, fac))])
     fb.label('tdet')
     # ---- nothing to buy or sell: an agreement whose linked resource's production is under its goal
     fb.op('JNotNull', reg=nres, offset='rmode')
@@ -444,7 +444,7 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.label('bnd')
     fb.op('JSLte', a=needw, b=b.const('f64', TR_GOOD_W), offset='tsend')
     _log_ev(fb, b, cx, helpers, 'tquote', [('f', fb.get(fac, 'kind')), ('to', fb.get(bx, 'kind')), ('gv', gnm), ('gq', gq),
-                                           ('gv2', gnm2), ('gq2', gq2), ('av', nres), ('aq', askq), ('qid', t), ('until', _add(fb, b, cx, t, TR_QUOTE_TTL))])
+                                           ('gv2', gnm2), ('gq2', gq2), ('av', nres), ('aq', askq), ('qid', t), ('until', _add(fb, b, cx, t, TR_QUOTE_TTL)), ('vd', plan_did(fb, b, cx, fac))])
     decide(4, 'none', 'dear', bx, askq)
     fb.op('JAlways', offset='end')
     fb.label('tsend')

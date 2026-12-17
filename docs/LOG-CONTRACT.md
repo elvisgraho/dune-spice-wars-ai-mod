@@ -188,6 +188,8 @@ One decision chain per faction and tax; `f` is the faction, `to` the partner. Sp
 | `tpay` | the contract's pay history grew | ok 1 paid, n entries, sent offers this tax |
 | `tin` | a mod faction refused an incoming offer through the engine | from, act refuse, why tax / reserve, gb / ga gap before / after, rem, ps Spice we would pay, pi Influence, ot (the refused offer's id) |
 
+Every trade row above carries `vd`, the id of the faction's standing `vdec` (`plan_did`; 0 with none), so a purchase or a refusal joins back to the plan it served; `tsend` reads it for the sender.
+
 A `proposeTrade` request's stages are `greq` rows (owner `trade`); its `link` is the `ot`, `cost` the quantity given.
 
 ## Research and construction rows (rules/research.py, rules/econ.py; observer only; read by tools/econjoin.py)
