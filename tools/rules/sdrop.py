@@ -188,10 +188,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     rsv = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rsv, value=False)
     rbl = _bk_target(fb, b, cx, fac, 'rsv_d')
-    rbb = b.call('ent.Faction.get_mainBase', rbl)
-    fb.op('JNull', reg=rbb, offset='rsv_d')
-    rbe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=rbe, src=rbb)
+    rbe = bks.camp_base(fb, b, cx, fac, rbl, 'rsv_d')  # the base our campaign is bound to (a Corrino second main base)
     # plan level 2 (the level the buy score and the drop slot start at, opsbrain loadouts / slots) and only while the
     # campaign on the base is in phase 1 / 2 and live (`bcp`, `bcseen`)
     bks.plan_level_below(fb, b, cx, fac, 2, 'rsv_d')
@@ -344,10 +341,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # any mean supply get our drop on the base's zone (outside our land), unless a drop
     # already runs there (supporters walking 500+ through enemy land were recalled at supply 0 next to Arrakeen)
     cbl = _bk_target(fb, b, cx, fac, 'emerg2')
-    cbb = b.call('ent.Faction.get_mainBase', cbl)
-    fb.op('JNull', reg=cbb, offset='emerg2')
-    cbe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=cbe, src=cbb)
+    cbe = bks.camp_base(fb, b, cx, fac, cbl, 'emerg2')
     cpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cbe))
     fb.op('JNull', reg=cpv, offset='emerg2')
     cpi = fb.reg(cx.t('i32'))
@@ -572,6 +566,16 @@ def build_sdrop_trip(cx, helpers, new_ids):
     zd = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=zd, fun=gd.findex.value, arg0=tz, arg1=pf, arg2=tr)
     fb.op('JSLte', a=zd, b=b.field(mil, 'maxSupplyDistZones'), offset='end')
+    # denial reading (step 2's filter, bkstate `denial_need`): while our foothold capture is bound by Authority and the base
+    # is out of reach, a new trip lock only on the leader's village or our foothold capture; a neutral trip keeps vanilla's
+    # read and the drop stays free for the raid / the campaign
+    bks.denial_need(fb, b, cx, own, 'tr_dn')
+    dnl = _bk_target(fb, b, cx, own, 'tr_dn')
+    fb.op('JEq', a=b.field(tz, 'owner'), b=dnl, offset='tr_dn')
+    fb.op('JEq', a=fb.dyn(b.call('logic.ai.AIOrder.getTarget', ordr)),
+          b=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(own)), offset='tr_dn')
+    fb.op('JAlways', offset='end')
+    fb.label('tr_dn')
     # Expiry or a slot cancellation can take the drop between passes, even from a locked trip.
     fb.label('verify')
     _ready_drops(fb, b, cx, own, 'gone')
