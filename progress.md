@@ -90,11 +90,16 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   (`opsbrain/designate.py`), so `bkland` / the kit `opbuy` show for one member and `bklandx why notme` for the others.
 - Trade observation: `dchk` after each treaty send, `uks` lacks the treaty bit when `r` 2, `tradeledger <log> --attempts`
   -> `treaty_not_unlocked`; ImproveRelations on an agreement with no pact is unobserved.
-- Spice-shortfall trading (never run): `spiceshort` (`tsend` r 1, `tpay` ok), `spicenone` (`tdec nopartner`). Open: is
-  `getCurrentContractCost` the paid amount; partner Spice / tax visible to a rival; TR_* untuned; adviser `proposeTrade`.
-- Adviser v3 requests (unrun): `gcap` (`rq` 4, `v` 3); `mod.cmd goal request FACTION --match TOKEN --observed G --expires
-  G+300` -> `gack` accepted, `greq attempt` + `settled`; same rid `duplicate`; `proposeTrade` `rejected unsupported`.
-  Next: trade / council owners register `proposeTrade` / `allocateBallot`. A new declaration writer calls `aimod_rpban`.
+- Trading (1c1cd79, never run): `rules/trade.py` (Spice-tax need and offer, `aimod_texec` with treaty-only and
+  second-give terms, incoming valuation) and `rules/tradegoods.py` (goods pass `aimod_tgood` on other owners' needs,
+  adviser `proposeTrade` `aimod_treq`, `_no_start` retires vanilla's three initiation checks for mod factions). Rows `tneed
+  tcand tdec tsend tsettle tpay tin tquote tlink`; `tdec` / `tsend` carry `vd`. Check: `spiceshort`, `spicenone`, new
+  `goodsshort`, an agreement, a counteroffer, a `proposeTrade` request (AUTONOMOUS-DIPLOMACY §2). Engine (REVERSING): the
+  contract cost is the amount paid; `getResource` has no fog of war. TR_* untuned. Agent on: `quote_item` menu wiring,
+  `pairs.py` `tbusy`, one need per pass, the tax-need test.
+- Adviser v3 requests (unrun): `gcap` (`rq` 5 with `proposeTrade`, `v` 3); `mod.cmd goal request FACTION --match TOKEN
+  --observed G --expires G+300` -> `gack` accepted, `greq attempt` + `settled`; same rid `duplicate`. Next: the council
+  owner registers `allocateBallot`. A new declaration writer calls `aimod_rpban`.
 - Roleplay / adviser rules (TESTBED "Adviser rules live check", `roleplay_adviser`): `gack` x3 accepted, stale / rule
   rejected, `rpon` src adv, `rpoff`, `rpblk` only while active; vanilla actor updates rejected; then a real provider.
 - Decision record (fdebb8d): `vdec` (did trg prev why alt iv bind est), `did` on `vplan` / bkill level, `vd` on
