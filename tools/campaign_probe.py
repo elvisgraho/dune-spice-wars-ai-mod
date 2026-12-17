@@ -102,7 +102,8 @@ class Probe:
                         'build_council_tick', 'build_council_close', 'build_council_vote',
                         'build_pair_decide', 'build_pair_stance', 'build_pair_wake', 'build_peace_gate', 'build_order_war', 'build_order_nowar',
                         'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets',
-                        'build_roleplay_ban', 'build_roleplay_on', 'build_roleplay_adv', 'build_joint'})
+                        'build_roleplay_ban', 'build_roleplay_on', 'build_roleplay_adv', 'build_joint',
+                        'build_win_avail', 'build_win_gated', 'build_win_plain'})
 
     def __init__(self, wormtest=None, wanted=WANTED, optest=None, roleplay=None):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /

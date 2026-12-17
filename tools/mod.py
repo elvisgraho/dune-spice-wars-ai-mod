@@ -1308,7 +1308,7 @@ def main():
     sub.add_parser('check-worm', help='install wormtest, run 10 minutes through Steam and report worm-test episodes')
     sub.add_parser('check-opzone', help='install opzone, run 10 minutes through Steam and report forced Toxic Vapors casts '
                                         'and the op-zone decisions; exit 3 unless each cast got an opz row')
-    m = sub.add_parser('match', help='unattended testbed match: launch, O P Tab F10, run N minutes, close')
+    m = sub.add_parser('match', help='unattended testbed match: launch, O P Tab F10, run up to N minutes (ends at the first win row), close')
     m.add_argument('minutes', nargs='?', type=float, default=17)
     m.add_argument('--fg', action='store_true', help='old input path: force the game window to the foreground and use keybd_event')
     sub.add_parser('goal', help='write an AI goal to work/goals.json: set | clear | play (tools/goalfeed.py)')
