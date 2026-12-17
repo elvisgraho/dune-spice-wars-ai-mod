@@ -67,8 +67,13 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   no army was claimed. Built (9f021e7, unrun): it projects to the capture village or the backed partner foothold.
   Check: `footcap` -> `footgo` within ~60 s, `pmx po` > 0 for both before g1400, fewer `skip refill`; then whether
   `BC_FF_K` (`footx` why 5, 35 of 38 Harkonnen rows) blocks next. `footx` is `bcamp act footx` (160 rows).
-- Leader finish forecast (151125): Smugglers' `vplan elr` read 18 d at g3190 and 7 d at g3970 against the real win
-  at g4987 (60 / 34 d); it drives `urg`, the denial reading (`den` 0 g3340-4025) and the mode. Agent on it.
+- Leader finish forecast (151125; built 155b9e6, unrun): `vheg fin` sat at 2-12 d g3140-4800 (real 60 -> 6) on one
+  contested 1800 village whose capture read "7 days" for 60 days (a landing is a lower bound: no defender, no retake).
+  Now `_scan_captures` keeps the earliest forecast landing per village (`vhdue`); once passed with the village not
+  ours, the landing is no nearer than the time it is overdue. The kill-days life ratio reads `camp_base` (b4ed85b).
+  Check: the leader's `fin` stops sticking while `c1` stays 6-12; `vplan elr` / `urg`; `footx` `den` not 0 for long.
+  Left: coalition retakes of the leader's villages (-800 / -1800 at g3630 / g4180) are not forecast (no confirmed
+  public siege signal). Constraint: captures stay in (45-archive replay: `fin` median error ~0 at 20-60 d, `fin0` worse).
 - Leader naming (c194cfb, unrun): in 134810 / 125641 Atreides was the late hegemony top (20.1k / 20.6k, 3.2k ahead, eta
   161 vs 259 = 0.62) from g~800 but named only g2110 / g1870, when its days fell to `ETA_Q` 80 (`LEAD_HEG` 3500 read
   3.2k). Fix: `ETA_Q` no longer bounds the hegemony top at >= `LATE_HEG`; `LEAD_RATIO` names it. Check: `bkill act
@@ -235,7 +240,7 @@ Base kill and armies:
 - Kit ops: held Defense Sabotage past 430 s (`ophold`), zone target, a 90 s drop vs a spread column, `BC_DROP_IN` 60,
   the `bkdrop` row. Campaign binding: annex / casting / doctrine / dmz / peace
   read their own base or `camp_base`; left with their agents: `sdrop.py` 191 / 347 (PHASE / SEEN keyed on the leader's
-  main base), `victory.py` 241, retreat 908 / ride 165 (`get_mainBase(owner) == s`, not `isMainBase`). Research requests: next owner is an opportunity
+  main base), retreat 908 / ride 165 (`get_mainBase(owner) == s`, not `isMainBase`). Research requests: next owner is an opportunity
   request (campaign owner seen). Read the 33 `removeUnit` leaves in `102437` (`arm`,
   `uleave`).
 
