@@ -30,7 +30,7 @@ def _threshold(name):
 
 RAID_OWNED_FAR, SD_VAN_K, SUP_U, VSUP_PATH = (_threshold(n) for n in ('RAID_OWNED_FAR', 'SD_VAN_K', 'SUP_U', 'VSUP_PATH'))
 KEEP = {'raid', 'bkpress', 'strat', 'order', 'end', 'dstop', 'sact', 'bkill'}
-REACH = SD_VAN_K / (SUP_U * VSUP_PATH)  # land distance a unit of supply buys the vanilla siege check
+REACH = SD_VAN_K / (SUP_U * VSUP_PATH)  # land distance a unit of supply buys the vanilla siege check (a log estimate: the mod prices the engine's real path, VSUP_PATH is its fallback)
 
 
 def field(row, key):

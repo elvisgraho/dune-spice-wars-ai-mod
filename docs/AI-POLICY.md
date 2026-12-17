@@ -244,7 +244,7 @@ claim / pick (`_claimed`) read it, so a new emergency owner writes the record an
 
 **Hunts and raids.** In `hunt/`, `leash.py`, `strike.py` and `raid.py`, preserve sight, home
 exposure and return supply checks. Every siege launch (raid, both siege-join filters) passes vanilla's siege
-supply check through the one `aimod_vsupc` / `aimod_vsup` measure, a held free Supply Drop credited only where the engine's `sdrop-trip` lifts the read (target beyond maxSupplyDistZones; the
+supply check through the one `aimod_vsupc` / `aimod_vsup` measure, which prices the engine's real path zone by zone (`world._vsup_walk`: `PathGrid.getFullPath` run synchronously + the army's `getSupplyChanges` / `getSpeed` per zone, memo per target `VSUP_WALK_T`; the straight leg x `SUP_U` x `VSUP_PATH` only when no path can be read), a held free Supply Drop credited only where the engine's `sdrop-trip` lifts the read (target beyond maxSupplyDistZones; the
 measure models that, no launch skips it) and an army beyond AI_Army_MaxDistNoRally priced from our land's edge (the order rallies there),
 and a refused worm ride stops being assumed at once (`wfree` removed).
 Compare chasing a wounded enemy with completing an occupation.
@@ -363,7 +363,7 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    Arrival (killplan 120610, `tools/leaderpress.py <log>`): the coalition's own powers summed 1.4-2.1M against the leader's
    0.64-1.05M (each member 0.3-0.8M, so each alone refuses `weak`: ready power 0.26 of the bar at the median), yet nothing
    met at one village: Harkonnen / Smugglers have no ready army for most leader villages (vanilla's siege check admits a
-   village at most `SD_VAN_K` / (`SUP_U` x `VSUP_PATH`) = 1.33 x army supply from our land, supply 130-260, villages 314-506
+   village at most `SD_VAN_K` / (`SUP_U` x `VSUP_PATH`) = 1.33 x army supply from our land (a log estimate: the filters price the engine's own path since 2026-12-17, `VSUP_PATH` is only their fallback), supply 130-260, villages 314-506
    out: `bkpress` reach 6.5 / 6.1 of 9 villages), the stack (`Patrol` at Ulval, 3636 army-g) answers a village within ~65 s,
    and Birnin was launched solo by four members at four times (g1220, g2020, g3320, g3590), every one dropped or aborted
    `weak`. So a press launched on the partners' posts is judged on the same posts (`aimod_joint` pressing in the abort pass,

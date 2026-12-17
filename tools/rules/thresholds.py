@@ -373,6 +373,8 @@ SD_EMERG = SUP_DRAIN_S * 20  # emergency drop: an army off our land with less su
 SD_EMERG_LAND = 150  # ... at least this far from our land (and short for the walk home), staying in its zone
 SD_FRESH = SD_CHECK * 2 + 1  # s: raid supply budget counts on a free (unlocked) drop seen this recently
 VSUP_PATH = 1.5    # vanilla prices the real path: its cost exceeded SUP_U x the straight leg by 1.07-1.3 in 3 of 7 Waiting InsufficientSupply cancels (20261216-190930; was 1.3, 7f52b93); 3 more passed the 1.3 filter at 1.31-1.33 (match 125641 20261217: Fremen Pillage Zay-dak est 121 vs cap 124 twice, Liberate Aegnih est 260 vs cap 262), so the real factor is above 1.33; a lower bound only, the cost is not constant (wind, deep desert)
+VSUP_WALK_T = 20    # s a target's priced path (map `vwk`: the faction's path from our nearest land to the target, zone runs) is reused: the A* runs once per target, not per army (rules/world.py `_vsup_walk`)
+VSUP_DAY = 30.0     # s per game day: the engine's Const.DAY_DURATION that AIOrders.estimateSupplyCost divides the daily supply change by
 RALLY_NONE_R = 150  # engine constant AI_Army_MaxDistNoRally (1084): an army farther than this from the target of a siege walk
                    # gathers at a rally point ON OUR LAND first, and vanilla's supply check prices the walk from there
                    # (REVERSING "Siege order supply check"): the leg off our land is the target's distance to our land
