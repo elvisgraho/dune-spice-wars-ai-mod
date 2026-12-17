@@ -88,9 +88,9 @@ class EmittedSectionsRun(unittest.TestCase):
         """`footx` (the pick ended without a village) logs the cheapest refused cost `cm`, the days to save it `sv` and whether
         the pass posted the denial reading `den`; a refusal with no candidate refused on cost logs cm 0."""
         by_name = {'ent.Faction.getResource': lambda f, i: 100.0, 'ent.Faction.getCachedResNetProd': lambda f, i: 5.0}
-        fac, ld = Obj(kind='Smugglers'), Obj()
         for why, nk, cm in ((4, 3.0, 150.0), (4, 0.0, 1048576.0)):
             with self.subTest(why=why, nk=nk):
+                fac, ld = Obj(kind='Smugglers'), Obj()  # a faction of its own per case: the row is throttled per faction (BC_PINX_T)
                 p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, be=Obj(posx=0, posy=0))
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
@@ -118,6 +118,9 @@ class EmittedSectionsRun(unittest.TestCase):
                     p.maps[p.map_ids['bcdnk']][fac] = need
                 p.handlers = {by_name['ent.Faction.getVillages']: lambda f: [Obj()], by_name['ent.Faction.getResource']: lambda f, i: 100.0,
                               p.frame['orig'].findex.value: lambda *a: None}  # vanilla checkUWHeadquarters: not simulated here
+                for fid, v in p.built.items():  # rules/cost.py `split`: the wrapper's vanilla call goes through a timing proxy of its own
+                    if v[0].endswith('build_uhq_cap') and fid != p.frame['w']:
+                        p.handlers[fid] = lambda *a: None
                 p.logs = []
                 self.reaches(p, 0, {'ret'})
                 rows = [r for r in p.logs if r.get('e') == 'uhqhold']
@@ -338,11 +341,11 @@ class EmittedSectionsRun(unittest.TestCase):
         us, ally, lead, ve = Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(kind='Atreides'), Obj(posx=0, posy=0)
         m = lambda n: self.p.maps[self.p.map_ids[n]]
 
-        def hold(due=None, village=ve, plan=lead):
+        def hold(due=None, village=ve, rival=False):
             self.p.maps = {i: {} for i in self.p.map_ids.values()}
-            self.p.wars = {frozenset({us, lead}), frozenset({ally, lead})}
+            self.p.wars = {frozenset({us, lead}), frozenset({ally, lead})} | ({frozenset({us, ally})} if rival else set())
             m('bkv').update({us: 1, ally: 1})
-            m(V_TGT).update({us: lead, ally: plan})
+            m(V_TGT).update({us: lead})
             if due is not None:
                 m('jlv')[ally] = village
                 m('jla')[ally] = due
@@ -355,7 +358,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(hold(), 0.0)  # no partner press launched
         self.assertEqual(hold(due=90.0), 0.0)  # its armies are already there
         self.assertEqual(hold(due=300.0, village=Obj()), 0.0)  # another village
-        self.assertEqual(hold(due=300.0, plan=ally), 0.0)  # another plan
+        self.assertEqual(hold(due=300.0, rival=True), 0.0)  # a rival at war with us is no partner
         self.assertGreaterEqual(hold(due=300.0), 0.0)  # a wait is never negative
         self.assertGreaterEqual(hold(due=300.0), hold(due=200.0))  # the later its due, the longer the wait
 
@@ -1555,18 +1558,27 @@ class EmittedSectionsRun(unittest.TestCase):
         village = Obj(owner=Obj(kind='Harkonnen'))
         zone = Obj(traits=Obj({'TCeaseFire': 1, 'applications': Obj(array=Arr([Obj(id='TCeaseFire', style=(2, 90.0))]))}))
         village['zone'] = zone
-        for end, cancelled in ((120.0, False), (190.0, True)):  # left 20 s: waits; left 90 s: vanilla's cancel
-            called = []
-            by_name = {'logic.ai.AIOrder.get_faction': lambda o: fac, 'ent.Entity.canBeAttacked': lambda e, f: False,
-                       'logic.state.State.areAtPeace': lambda *a: False,
-                       'logic.TraitsManager.getAppEndTime': lambda tm, app, end=end: end}
-            p.setup('build_cfire')
-            p.regs.update({0: Obj({'siegeAction': 'Annex', 'target': village, 'phase': 5, '__uid': 7}), 1: 2})
-            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
-            p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
-            p.handlers[frame['fid']] = lambda *a: called.append(a)
-            self.reaches(p, 0, {'ret'})
-            self.assertEqual(bool(called), cancelled)
+        from rules.thresholds import ACTION, CF_WAIT_ACT, CF_WAIT_T
+        # the wait bound is the order's phase's: a full block in Action, a short one otherwise; the cancel runs exactly when left
+        # is past it, and the row's choice says the same. Cases straddle each bound (the numbers are the rule's, not pinned here)
+        for phase, left in ((ACTION, CF_WAIT_ACT - 10), (ACTION, CF_WAIT_ACT + 10), (ACTION - 2, CF_WAIT_T - 10),
+                            (ACTION - 2, CF_WAIT_T + 10)):
+            with self.subTest(phase=phase, left=left):
+                called = []
+                by_name = {'logic.ai.AIOrder.get_faction': lambda o: fac, 'ent.Entity.canBeAttacked': lambda e, f: False,
+                           'logic.state.State.areAtPeace': lambda *a: False,
+                           'logic.TraitsManager.getAppEndTime': lambda tm, app, end=100.0 + left: end}
+                p.setup('build_cfire')
+                p.logs = []
+                p.regs.update({0: Obj({'siegeAction': 'Annex', 'target': village, 'phase': phase, '__uid': 7}), 1: 2})
+                p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+                p.handlers[frame['fid']] = lambda *a: called.append(a)
+                self.reaches(p, 0, {'ret'})
+                waits = left <= (CF_WAIT_ACT if phase == ACTION else CF_WAIT_T)
+                self.assertEqual(bool(called), not waits)
+                for r in (r for r in p.logs if r.get('e') == 'cfire'):
+                    self.assertEqual(r['choice'], 'wait' if waits else 'drop')
 
     def test_cfire_site_follows_the_cannot_be_attacked_test(self):
         # the site index counts every (AIOrder, ActionEndReason) call of the closure, Success / Fail ones too: CF_SITE was 4
