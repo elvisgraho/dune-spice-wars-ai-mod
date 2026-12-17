@@ -539,14 +539,14 @@ class EmittedSectionsRun(unittest.TestCase):
         """The kit strike's arrival plateau (go.py `ks_pl`): still arriving waits, a plateau under the floor ends the go
         (`ks_ab`), a plateau at the floor commits (`ks_rs` falls to `ks_go`); a regen window defers the commit (`gap`)."""
         base = Obj(posx=0, posy=0)
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, ksq=0.0)
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, rdl=False, ksq=0.0)
         self.reaches(p, 'ks_pl', {'go_ef'})  # the first pass of a go sets the peak: the timer starts
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, ksq=0.0)
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, rdl=False, ksq=0.0)
         p.maps[p.map_ids['bcsap']][base] = 0.0
         p.maps[p.map_ids['bcsat']][base] = 100.0
         self.reaches(p, 'ks_pl', {'ks_ab'})
         # a member whose armies left late (its dispatch at 150, 50 s ago): the gather clock reads 50 s, under BC_KS_DECIDE_T
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, ksq=150.0)
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, rdl=False, ksq=150.0)
         p.maps[p.map_ids['bcsap']][base] = 0.0
         p.maps[p.map_ids['bcsat']][base] = 100.0
         self.reaches(p, 'ks_pl', {'go_ef'})
@@ -567,7 +567,8 @@ class EmittedSectionsRun(unittest.TestCase):
         for rdl, stop in ((False, 'gap'), (True, 'ks_rl')):
             with self.subTest(rdl=rdl):
                 base = Obj(posx=0, posy=0)
-                p = self.p.setup('_emit_go', t=200.0, fac=Obj(kind='F'), be=base, zero=0.0, q=200.0, ksring=0.0, rdl=rdl)
+                p = self.p.setup('_emit_go', t=200.0, fac=Obj(kind='F'), be=base, zero=0.0, q=200.0, ksring=0.0, rdl=rdl, ksw='bar',
+                                 dd=0.0, gm=0.0, rms=0.0, ksnm=0, rsarr=0.0, gsup=0.0, ghold=0.0)
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
                 p.maps[p.map_ids['bcsrp']][base] = 5.0
                 self.reaches(p, 'ks_nw', {stop})
