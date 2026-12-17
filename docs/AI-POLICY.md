@@ -947,6 +947,19 @@ The campaign uses direct commands and a shared strike against the main base.
   (ArmySiege), not an `AIOrders` one, so vanilla's 0.7 x supply InsufficientSupply cancel does not apply; raids (vanilla Pillage orders)
   keep `aimod_raidsup` and that cancel by design: the chain, not a longer raid, brings the leader's villages in range. Unbuilt: a Harkonnen-
   type faction (max supply ~230) at 628 still has no one-hop village in some maps: its remedy is the Supply Drop (reach rule in `sdrop`).
+- Arrival by life, not by supply share (killplan 20261217-231522, built unrun; overturns the 0.5 / 0.15 supply-share floors of 43b2ab7 and the
+  "the refill skip is right for the base" reading above): after the campaign restarted g3510 all four sat in phase 0 for 900 s (Atreides 25.3k ->
+  30k, Pm 0.72-0.84M against the bar ~1.0M, P 2.1-2.3M) because Harkonnen (374-430k) and Smugglers (660-940k) were `gfar`: refused for an
+  arrival under half their max supply, though an army that walks dry arrives with what is left of its life. `shared._arrive_gate` (the one
+  test of Pm's `gfar` / `sh`, M, the muster claim, the dispatch and the march admission) now projects supply on arrival = supply - `SUP_U` x
+  the leg off our land, less the ring fight (`BC_ARR_FIGHT_S` 30 s of drain, none under a Supply Drop); the shortfall is walked at 0 supply
+  (50 supply = 1 day = the whole max health: `DRY_DEATH_D`) and the army must keep `BC_DEP_LIFE` life at the end (`BC_ARR_LIFE_DMG` 0.4 on
+  a damaged main base). A foothold is a supply aid only: it shortens the leg (`ndland`), it is never what lets a member count in Pm.
+  Foothold members and the go (`go.py`): a member whose foothold capture runs holds out of the go at most to the stack's departure
+  (`GO_DUE` less its walk), and the due includes the pack's remaining `BC_FF_GO_T` (`kdm`), so the stacks still arrive together.
+  Check: `pmx` `gfar` falls for Harkonnen / Smugglers and `pmo` > 0, phase 0 -> 1 before the leader's last 5k, `approach` rows for all
+  members with `left` near 0 at the `kstrike`, no `onring` stack far under its life; `skip refill` su / hp% of the walkers, a
+  stack that arrives under ~40% life (the guess `BC_ARR_FIGHT_S` is too short or SUP_U too low).
 - Waiting for an untargetable candidate (`footx` `up` = such candidates, `ul` = seconds left of the cheapest one): the village traits with attribute
   Untargetable are `Devastated`, `FreedforAll` / `Freed` (Just Freed, 20 days after a Liberate), `Taxed`, `NukeDevastated`, `Abandonned`, `RenegadeControl`
   (data `trait`; Ecaz Sanctuary is a permanent village trait). The engine tells temporary from permanent: `ent.Object.get_traits` ->

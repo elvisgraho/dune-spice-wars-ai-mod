@@ -845,6 +845,19 @@ def _emit_go(c):
     fb.op('JSLte', a=fhgq, b=b.const('f64', BC_FF_GO_T), offset='fh_hold')
     fb.op('JAlways', offset='fh_rm')
     fb.label('fh_hold')
+    # the hold ends where the stack's departure is due (`GO_DUE` less this member's own walk, `bcet`): the capture is a supply aid, not a
+    # gate, so the member leaves with the others and arrives with them (the due already counted the pack's BC_FF_GO_T, kdm above); its
+    # armies are free for the march (the record goes, `_takeable`). No due yet (first pass) or no walk posted: the hold stands
+    dhv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(be))
+    fb.op('JNull', reg=dhv, offset='fh_stay')
+    dhw = b.call('haxe.ds.ObjectMap.get', bcet, fb.dyn(fac))
+    fb.op('JNull', reg=dhw, offset='fh_stay')
+    dhq, dhr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=dhq, src=dhv)
+    fb.op('SafeCast', dst=dhr, src=dhw)
+    fb.op('Sub', dst=dhq, a=dhq, b=dhr)
+    fb.op('JSLte', a=dhq, b=t, offset='fh_rm')
+    fb.label('fh_stay')
     _throttle(fb, b, cx, 'bcfhl', fac, 30, 'mu_start')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'foothold'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', fhe)])
     fb.op('JAlways', offset='mu_start')  # the muster's part: its capture goes on
@@ -899,6 +912,24 @@ def _emit_go(c):
     rev2 = b.call('haxe.ds.ObjectMap.get', bcet, rfx2)  # its stack's walk (a fresh member's)
     fb.op('JNull', reg=rev2, offset='rsl_ne')
     fb.op('SafeCast', dst=rq2, src=rev2)
+    # a member whose foothold capture runs (map `bcfan`, ours not yet) holds out of the go for what is left of its pack's BC_FF_GO_T
+    # (map `bcffgo` launch time), then marches: the stack is due that much later, so the member that holds still makes it (killplan
+    # 20261217-231522 g2710-2895: Harkonnen at Birnin, `footann` Success g2795 after `kdue` 2787, its walk started ~100 s late). Bounded
+    # by BC_FF_GO_T, never a wait without end
+    fhl = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fhl, src=zero)
+    fav = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), rfx2)
+    fb.op('JNull', reg=fav, offset='rsl_nf')
+    fas2 = b.cast(fav, 'ent.Structure')
+    fb.op('JNull', reg=fas2, offset='rsl_nf')
+    fae2 = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=fae2, src=fas2)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', fae2), b=b.cast(rfx2, 'ent.Faction'), offset='rsl_nf')
+    fhg2 = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), fae2, t, 'rsl_nf')
+    fb.op('JSGte', a=fhg2, b=b.const('f64', BC_FF_GO_T), offset='rsl_nf')
+    fb.op('Sub', dst=fhl, a=b.const('f64', BC_FF_GO_T), b=fhg2)
+    fb.label('rsl_nf')
+    fb.op('Add', dst=rq2, a=rq2, b=fhl)
     fb.op('JSLte', a=rq2, b=kdm, offset='rsl_ne')
     fb.op('Mov', dst=kdm, src=rq2)
     fb.label('rsl_ne')

@@ -30,6 +30,9 @@ BC_DR_T = 2          # ... re-sent this often while idle there (an idle army: at
 BC_DR_BUSY_T = 20    # ... and this often while it has an action running (its ArmySiege walk: not restarted)
 BC_DEP_SUP = 0.5     # muster / direct raze before its wave left: below this supply share or BC_DEP_LIFE life an army
 BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
+BC_ARR_FIGHT_S = 30  # s of ring fight the arrival projection charges in supply (one day: the ring melts within ~35 s, killplan 20261217-231522; the drain
+                     # does not rise in a fight, `Army_Supply_DrainCombatRatio` 1, so it is the walk's drain continued; a guess)
+BC_ARR_LIFE_DMG = 0.4  # ... and the life an army must keep at its end when the base is damaged (below BC_DMG_LIFE): finished by what arrives (a guess)
 BC_DMG_LIFE = 0.6    # a base below this life share is a damaged one (no regen, REVERSING 'Main-base Raze'; a guess, killplan 590cda3d: hp 29 waited 555 s for a kit): the go waits for no kit
                      # (phase.py kit_gate) and its arrival gate asks only the starving floor of an army on our land (`_arrive_gate`): the mass a kill needs shrinks with sqrt(life)
 BC_KS_AT = 45        # go.py's ring: an army this close to the ring point is on the ring (ready, and stays); here for the route length's end
@@ -286,19 +289,20 @@ def build_ndland(cx):
 
 
 def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=False):
-    """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring with
-    enough supply; label `ok` is placed after the test (an army without supply passes). Arrival supply = supply - SUP_U x
-    the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit);
-    `aimod_ndland` (build_ndland) = the distance to the army's faction's nearest structure on a zone where its armies don't
-    drain (`_nodrain_zone`: the game's own `alliedZones`). An army on our land (within BC_STAGE_AT of one:
-    not dispatched yet) walks the part of the way from the base's distance to our land, and must arrive with BC_DEP_SUP of its
-    max; one already off our land is on the march (the wave's, whole way off our land) and stays unless it can no longer
-    arrive above DR_HOLD_SUP (the starving floor the raze keeps its armies down to). Replaces the plain supply share, which let
-    armies leave just above 0.5 and fall under it crossing enemy land (match 20261217-022227: 80 `skip refill` at 230-390 out).
+    """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring and fight there
+    with enough life; label `ok` is placed after the test (an army without supply passes). Projection: supply on arrival = supply - SUP_U x
+    the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit), less the
+    ring fight's drain (BC_ARR_FIGHT_S s, none under a Supply Drop); what is short is walked at 0 supply, which costs up to the whole
+    max health a day (`Army_Supply_NoSupplies_MaxHealthDamageRatio` 1, a day = 30 s = 50 supply), so the army must keep BC_DEP_LIFE
+    life at the end (BC_ARR_LIFE_DMG on a damaged main base). Not a supply share: the old floor (43b2ab7: arrive with 0.5 of max,
+    0.15 marching) refused every walk a stack could make with life to spare (killplan 20261217-231522: Harkonnen's / Smugglers'
+    0.4-0.9M `gfar` for 900 s while the leader closed on 30k; user: an army that arrives with enough life after the drain counts and
+    marches). `aimod_ndland` (build_ndland) = the distance to the army's faction's nearest structure on a zone where its armies don't
+    drain (`_nodrain_zone`: the game's own `alliedZones`); the leg is the base's distance to it or the army's route, the shorter.
     `route`: the leg is the length of the zone-route walk the movers order (`aimod_rlen`: hops of `aimod_route`, killplan 20261217-203635:
     Fremen's 10 armies passed the straight-line gate at ~97 supply for a route twice as long and the tail went dry 61 from Ulval);
     the base-kill callers pass it, the village presses (vanilla orders) keep the straight line.
-    `full`: the same projection for the army at its max supply and any life (diagnostic split of the gate's refusals in the
+    `full`: the same projection for the army at its max supply and whole (diagnostic split of the gate's refusals in the
     `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now)."""
     u = _uid('ag')
     if not full:
@@ -310,19 +314,21 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     fb.op('Mov', dst=e, src=a)
     bb = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=bb, src=be)
-    la, lb, leg, fl, rr = (fb.reg(cx.t('f64')) for _ in range(5))
-    # a Supply Drop held for the campaign (or running on the base's zone) ends the projection inside the base's zone, where
-    # the drop refills (+80 / day) and stops the drain, and lets an army arrive down to the starving floor
+    lb, leg, lf, fc, rr = (fb.reg(cx.t('f64')) for _ in range(5))
+    # life floor at the end of the ring fight and the fight's own supply cost: a Supply Drop held for the campaign (or running on
+    # the base's zone) ends the projection inside the base's zone, where it protects the army (no drain, +80 / day): no fight cost
     cr = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=cr, value=False)
     fb.op('Mov', dst=rr, src=b.const('f64', BC_ARR_RING))
+    fb.op('Mov', dst=lf, src=_ratio(fb, b, BC_DEP_LIFE))
+    fb.op('Mov', dst=fc, src=_ratio(fb, b, BC_ARR_FIGHT_S * SUP_DRAIN_S))
     _drop_credit(fb, b, cx, fac, bb, u + 'cr')
     fb.op('JAlways', offset=u + 'nc')
     fb.label(u + 'cr')
     fb.op('Bool', dst=cr, value=True)
     fb.op('Mov', dst=rr, src=b.const('f64', BC_DROP_IN))
+    fb.op('Mov', dst=fc, src=b.const('f64', 0))
     fb.label(u + 'nc')
-    fb.op('Call2', dst=la, fun=helpers['ndland'], arg0=fac, arg1=e)
     fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=bb)
     if route:  # the walk the campaign's movers order: the zone route's hops (aimod_rlen), not the straight line
         fb.op('Call3', dst=leg, fun=helpers['rlen'], arg0=e, arg1=bb, arg2=b.const('f64', BC_ARR_RING + BC_KS_AT))
@@ -332,22 +338,13 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     fb.op('JSGte', a=leg, b=b.const('f64', 0), offset=u + 'p')
     fb.op('Mov', dst=leg, src=b.const('f64', 0))
     fb.label(u + 'p')
-    fb.op('JSLte', a=la, b=b.const('f64', BC_STAGE_AT), offset=u + 'on')
-    fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP))  # on the march
-    fb.op('JAlways', offset=u + 'c')
-    fb.label(u + 'on')  # on our land: only the part from its edge to the ring is off it
-    fb.op('Mov', dst=fl, src=_ratio(fb, b, BC_DEP_SUP))
-    fb.op('JFalse', cond=cr, offset=u + 'o2')
-    fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP))  # the drop is there: down to the starving floor
-    fb.label(u + 'o2')
-    # a damaged base (no regen) is finished by what arrives, not by what arrives well supplied: killplan 590cda3d, hp 29, Fremen's
-    # four armies at 100% supply 450-480 out went `skip refill` for 300 s (projected arrival under 0.5 max) while the ring melted
-    # only for a main base target: the muster's foothold village and the press's village (muster.py `mgt`, strat.py `chb` / `kcb`) are
-    # worn down by sieges and keep the normal floor
+    # a damaged base (no regen) is finished by what arrives, not by what arrives whole: killplan 590cda3d, hp 29, Fremen's four armies at
+    # 100% supply 450-480 out went `skip refill` for 300 s while the ring melted. Only a main base target: the muster's foothold village
+    # and the press's village (muster.py `mgt`, strat.py `chb` / `kcb`) are worn down by sieges and keep the normal floor
     mbs_ = b.as_a(bb, 'ent.Structure', u + 'o3')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mbs_), offset=u + 'o3')
     fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', bb), b=_ratio(fb, b, BC_DMG_LIFE), offset=u + 'o3')
-    fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP))
+    fb.op('Mov', dst=lf, src=_ratio(fb, b, BC_ARR_LIFE_DMG))
     fb.label(u + 'o3')
     fb.op('Sub', dst=lb, a=lb, b=rr)
     fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u + 'm')
@@ -356,10 +353,19 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     fb.op('JSLte', a=leg, b=lb, offset=u + 'c')
     fb.op('Mov', dst=leg, src=lb)
     fb.label(u + 'c')
+    # supply on arrival, less the fight's cost: what is short is walked at 0 supply, up to the whole max health a day
+    # (DRY_DEATH_D / REVERSING "Supply Drop", `Army_Supply_NoSupplies_MaxHealthDamageRatio` 1: 50 supply short = 1 day = all the life)
     fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
-    fb.op('Sub', dst=leg, a=b.call('ent.Army.get_maxSupply' if full else 'ent.Army.get_supply', a), b=leg)  # supply on arrival
-    fb.op('Mul', dst=fl, a=fl, b=b.call('ent.Army.get_maxSupply', a))
-    fb.op('JSLt', a=leg, b=fl, offset=refill)
+    fb.op('Sub', dst=leg, a=b.call('ent.Army.get_maxSupply' if full else 'ent.Army.get_supply', a), b=leg)
+    fb.op('Sub', dst=leg, a=fc, b=leg)  # the supply it falls short of (<= 0: none)
+    fb.op('JSLte', a=leg, b=b.const('f64', 0), offset=ok)
+    fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, 1 / (SUP_DRAIN_S * 30)))  # days at 0 supply = the max health ratio lost
+    if full:  # any life: the projection of the army at its max supply and whole
+        fb.op('Mov', dst=fc, src=_ratio(fb, b, 1))
+    else:
+        fb.op('Mov', dst=fc, src=b.call('ent.Entity.get_lifeRatio', a))
+    fb.op('Sub', dst=fc, a=fc, b=leg)
+    fb.op('JSLt', a=fc, b=lf, offset=refill)
     fb.label(ok)
 
 
