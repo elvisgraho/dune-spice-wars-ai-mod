@@ -407,9 +407,18 @@ our, allied and neutral armies there lose; a besieged village of ours, or a Mili
 90-150 s away; never on a zone already carrying the trait.
 Do not reuse a mission cancelled earlier in the pass.
 Cease Fire on our own razed main base (`opsbrain/ceasefire.py` 2b, Atreides): cast on the base's zone when its life ratio is under
-`OPS_CFB_LIFE`, an enemy force of at least `RALLY_MIN_H` stands near it and the battle forecast at the base is under `OPS_CF_HOPE`
-(we do not hold it): the base takes no damage for 90 s while the defenders walk in or are re-recruited. Never at full life, never with
-no enemy near. Row `opcast` op MCeaseFire why `base`. The village case (section 2) is unchanged. Toxic Vapors (Harkonnen) gets the
+`OPS_CFB_LIFE`, an enemy force of at least `RALLY_MIN_H` stands near it and either the battle forecast at the base is under
+`OPS_CF_HOPE` (we do not hold it) or the base's observed life loss (sampled over `OPS_CFB_WIN`, map `cfbr`) empties it within
+`OPS_CFB_FALL` (180 s): defenders can "win" the field and still lose the base (killplan 20261217-221611: 1.05M vs 0.8M while the base
+went 30% -> 4% at 100 hp/s and the held Cease Fire stayed uncast). The base takes no damage for 90 s while the defenders walk in or are
+re-recruited. Never at full life, never with no enemy near. Rows `opcfb` (every test's input, 20 s per faction while held and under the
+life bar) and `opcast` op MCeaseFire why `base`. The village case (section 2) is unchanged except that it never spends the Cease Fire
+while the main base is under `OPS_CFB_LIFE` and losing life (the only copy went to a village at g1766 / g1868 in that match).
+Buying: an Atreides without a Cease Fire started or held keeps `CF_INTEL` (500, the data price) Intel: `opsbuy` drops every other Intel
+operation that would leave less (`buying.py`, kept: Cease Fire, Assassination, Cell Search, base-kill ops, a plan member's Supply
+Drop). Why: Landsraad 2 opened Cease Fire at 42 Intel because 100-Intel ops had eaten the start 1000 (income ~0.1 / s), it was bought
+only at g3600 (`opbuy` listed it from g2886 with Intel 397-488), 520 s after the base started to fall. Toxic Vapors (500 Intel, rank
+last by design) has no such reserve: not changed (unverified need). Toxic Vapors (Harkonnen) gets the
 same bar for its base zone (`vapors.py` a2, why `base`): the besiegers there lose 1% life per s. No other operation stops attackers
 in our zone (GENERAL "Cease Fire"). The attackers' side of a Cease Fire on their target is `cfire.py`.
 

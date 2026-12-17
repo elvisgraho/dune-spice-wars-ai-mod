@@ -56,6 +56,7 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   ophold: f, intel, ag, slots, held, started (every 60 s per faction)
   opfz: f, opp, M, H, n, nl (a fight of ours with >= OPS_FIGHT_H visible enemy power, 20 s per faction)
   opcf: f, s, pr%, M, H (Atreides: our village under capture the Cease Fire trigger judged, 20 s per village)
+  opcfb: f, l, H, fc, lpm, ttf (Atreides: main base under OPS_CFB_LIFE with a Cease Fire held, 20 s; docs/LOG-CONTRACT.md)
   drain: f, s, hp%, hp0%, pr%, n (siege in Action worn down: cancelled; rules/drain.py)
   fopen : f, act, n (Fremen opening: first Annex held, n neutral villages surveyed; rules/fopen.py)
   afield / afveto: f, s, sc, d, hops / why (Airfield lifted on a remote village / vanilla's Airfield dropped: behind | spaced; rules/build.py)
@@ -564,7 +565,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
             rallies.append(e)
         elif k in ('gather', 'stage'):
             gathers.append(e)
-        elif k in ('opcast', 'opfail', 'opveto', 'opvan', 'opcell', 'opcfail', 'opsurv', 'ophold', 'opgate', 'opbuy', 'opfz', 'drain', 'opcf'):
+        elif k in ('opcast', 'opfail', 'opveto', 'opvan', 'opcell', 'opcfail', 'opsurv', 'ophold', 'opgate', 'opbuy', 'opfz', 'drain', 'opcf', 'opcfb'):
             opsev.append(e)
         elif k in ('wplan', 'wreq', 'wride', 'wstall', 'tstk'):
             rides.append(e)
@@ -815,6 +816,9 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
         for e in [e for e in opsev if e['e'] == 'opcf']:
             out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} CF?   {ent(e.get('s'))[:22]:<22} pr{e.get('pr')} "
                        f"M{kpw(e.get('M'))} H{kpw(e.get('H'))}")
+        for e in [e for e in opsev if e['e'] == 'opcfb']:
+            out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} CFB?  life{e.get('l')} H{kpw(e.get('H'))} fc{e.get('fc')} "
+                       f"lpm{e.get('lpm')} ttf{e.get('ttf')}")
         for e in [e for e in opsev if e['e'] == 'drain']:
             out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} DRAIN {ent(e.get('s'))[:22]:<22} hp{e.get('hp')} "
                        f"from{e.get('hp0')} pr{e.get('pr')} n{e.get('n')}")
