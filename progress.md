@@ -41,6 +41,15 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    commit bar (3ea4680): `dhope` M/H <= 0.84 within 90 s of a `rally` commit. council.py Diplomatic Congresses
    (2e954bf, `Faction_ForceTruce` = winner at peace with all): `cnact` obj congress, no bk war ended by a Congress.
    Tests: choice-pinning asserts replaced by invariants (b731a4b, 72ae74e), rule sharpened in README (e29027b).
+   Later in the batch: safe_heal trap since 5e4d51a (the army heal key passed the Army as `this` of
+   `AIOrders.findPositions`; now the owner's `aiController.aiOrders`, skipped for a human; 9aabcf2): no `trap`
+   destinations.safe_heal, `heal` `noslot` rows appear. Annex focus not judged by a scan whose list has no enemy
+   village (vanilla `allowEnemy` shut; 963f86c): no `afocus` drop gone / set score pair at `ascore` n <= 2. Hunt start
+   judges forecast and turret cover at the group core like the abort (ee246d8, b381ace): fewer start-then-abort `weak`
+   / `turret` within seconds, `nogo turret` instead. Raid `weak` abort rows log H = forecast, M = ABORT (e8bf201);
+   stage on-centre fallback scratch register (8be88ef). Open: 3 `retreat.build_retreat` `.pathGrid` traps (112322,
+   g2741-2802); the vanilla path that cancels a fresh Annex `stop src <none>` with no `tcan` (Harkonnen Hal-Al'fir
+   g1961.8, `105315`); `aswt` / `ascout` / `acmin` keyed on the same alternating scan list.
 3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 4. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
