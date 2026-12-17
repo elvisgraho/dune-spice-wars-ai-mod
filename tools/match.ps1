@@ -160,15 +160,39 @@ import hxser
 from pathlib import Path
 p = hxser.load_save(Path(sys.argv[2]).read_text(encoding='utf-8'))
 print(sum(float(m.group(1)) for c in p['shortcutCommands'][3] for m in [re.match(r'\s*resAll\s+Hegemony\s+(-?[0-9.]+)', c)] if m))
+for c in p['shortcutCommands'][3]:
+    print(c.strip())
 '@
+  # line 1 = the Hegemony grant sum, then the L macro's lines (one per output line) in $script:lateLines
   try {
-    $out = $py | & python -I - $PSScriptRoot (Join-Path $GameDir 'prefs.sav') 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "python exit ${LASTEXITCODE}: $out" }
-    return [double]("$out".Trim())
+    $out = @($py | & python -I - $PSScriptRoot (Join-Path $GameDir 'prefs.sav') 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { throw "python exit ${LASTEXITCODE}: $($out -join ' ')" }
+    $script:lateLines = @($out | Select-Object -Skip 1 | Where-Object { $_ -ne '' -and $_ -notmatch '^speed\s' })
+    return [double]($out[0].Trim())
   } catch { Log "WARN: cannot read the L macro from prefs.sav: $_"; return 0.0 }
 }
+# the L macro's lines but `speed N` (the F10 press repeats those, so a `speed` row cannot say L ran)
+$lateLines = @()
 $lateGrant = LateGrant
 if ($LateMin -gt 0) { Log "late boost expected: max hegemony +$lateGrant (resAll Hegemony sum of prefs.sav's L macro)" }
+# The console lines a hotkey macro ran, read from the live log: testbed/ailog.json traces h2d.Console.runCommand, one
+# `call` row (fn Console.runCommand, a1 = the line) after each line ran; a line that threw leaves no row. The macro's own
+# `ai true` (P) calibrates it: without that row in the log the trace is not in this boot and L is judged as before.
+function ConLines($off) {
+  $rows = [regex]::Matches((LogText $off 3MB), 'fn : Console\.runCommand,(?:(?!AIMOD \{).)*?a1 : ([^\r\n]*?), t : [0-9.]+, g : [0-9.]+\}', 'Singleline')
+  return @($rows | ForEach-Object { $_.Groups[1].Value.Trim() })
+}
+# the lines of $want (multiset) that $ran does not contain
+function MissingLines($want, $ran) {
+  $pool = New-Object 'System.Collections.Generic.List[string]'
+  foreach ($r in $ran) { $pool.Add([string]$r) }
+  $miss = @()
+  foreach ($w in $want) { $i = $pool.IndexOf([string]$w); if ($i -ge 0) { $pool.RemoveAt($i) } else { $miss += $w } }
+  return $miss
+}
+$conTrace = (@(ConLines $offP) -contains 'ai true')
+Log ("console trace (Console.runCommand rows): " + $(if ($conTrace) { 'on' } else { 'not in this boot: L is judged by the hegemony grant only' }))
+$lateSeen = $false; $lateOff = 0
 # largest hegemony in bthreat rows with gLo < g <= gHi; -1 = none
 function HegMax($gLo, $gHi) {
   $best = -1
@@ -220,7 +244,19 @@ while ((Get-Date) -lt $deadline) {
   $lateNow = ((Get-Date) - $start).TotalMinutes -ge $LateMin
   if ($LateGame -gt 0) { $lateNow = ((LastG $offO) -ge $LateGame) -or (((Get-Date) - $start).TotalMinutes -ge $LateMin * 2) }
   if ($LateMin -gt 0 -and -not $lateDone -and $lateNow) {
-    $lateG = LastG $offO; $lateBase = [Math]::Max(0, (HegMax ($lateG - 300) $lateG)); Press 'L' 0x4C 0x26; Start-Sleep 1; Press 'F10' 0x79 0x44; $lateTries++; $lateDone = $true; $lateAt = Get-Date
+    $lateG = LastG $offO; $lateBase = [Math]::Max(0, (HegMax ($lateG - 300) $lateG)); $lateOff = LogLen; Press 'L' 0x4C 0x26; Start-Sleep 1; Press 'F10' 0x79 0x44; $lateTries++; $lateDone = $true; $lateAt = Get-Date
+    Log ("L pressed at g {0:n0}, {1:n1} real min" -f $lateG, ((Get-Date) - $start).TotalMinutes)
+  }
+  # L confirmed by its lines (every scenario, whatever they hold; the hegemony judgement below only covers a resAll grant):
+  # 12 s after a press every macro line but `speed` must have a Console.runCommand row. None ran: the press was lost
+  # (window busy / key down+up inside one frame), press again, at most 3 presses. Some ran: a line threw; pressing again
+  # would repeat the lines that ran (resAll twice), so only report it.
+  if ($lateAt -and $conTrace -and -not $lateSeen -and $lateLines.Count -gt 0 -and ((Get-Date) - $lateAt).TotalSeconds -ge 12) {
+    $miss = @(MissingLines $lateLines @(ConLines $lateOff))
+    if ($miss.Count -eq 0) { Log "L confirmed: all $($lateLines.Count) macro lines ran: $($lateLines -join ' | ')"; $lateSeen = $true }
+    elseif ($miss.Count -lt $lateLines.Count) { Log "WARN: L ran $($lateLines.Count - $miss.Count) of $($lateLines.Count) lines, no row for: $($miss -join ' | ') (a line threw? not pressing again)"; $lateSeen = $true }
+    elseif ($lateTries -lt 3) { Log "L missing: no macro line ran within 12 s of the press (try $lateTries): pressing L again"; $lateOff = LogLen; Press 'L' 0x4C 0x26; Start-Sleep 1; Press 'F10' 0x79 0x44; $lateTries++; $lateAt = Get-Date }
+    else { Log "WARN: L never ran after $lateTries presses (no Console.runCommand row of its lines)"; $lateSeen = $true }
   }
   # the press can miss (2026-10-24 17:30: nobody passed 14k, no leader all match): 90 s later (the rows are throttled and
   # 45 s saw none) the maximum hegemony in fresh threat rows must have risen by the scenario's resAll grant (90% of it)
@@ -230,6 +266,7 @@ while ((Get-Date) -lt $deadline) {
     if ($lateGrant -le 0) { Log 'late boost: the scenario L macro has no resAll Hegemony grant, not judged'; $lateAt = $null }
     elseif ($h -lt 0) { Log 'late boost: no threat rows after the press, not retrying'; $lateAt = $null }
     elseif ($h - $lateBase -ge 0.9 * $lateGrant) { Log "late boost seen (max hegemony $lateBase -> $h, expected +$lateGrant)"; $lateAt = $null }
+    elseif ($conTrace -and $lateSeen) { Log "late boost: the L lines ran (console rows) but max hegemony went $lateBase -> $h (expected +$lateGrant): not pressing again, a second grant would double it"; $lateAt = $null }
     else { Log "late boost missing (max hegemony $lateBase -> $h, expected +$lateGrant): pressing L again"; $lateG = LastG $offO; $lateBase = [Math]::Max(0, $h); Press 'L' 0x4C 0x26; Start-Sleep 1; Press 'F10' 0x79 0x44; $lateTries++; $lateAt = Get-Date }
   }
   # speed x4 again every minute (idempotent macro): match 33 (2026-10-25 02:18) stayed at x1 after the L press

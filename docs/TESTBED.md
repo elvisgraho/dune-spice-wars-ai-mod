@@ -88,6 +88,7 @@ Check `bthreat` to confirm the recipient. `charter DuneGovernor <faction>` can s
 
 After the boost, the macro and match script restore x4. If the L press misses, the script checks `bthreat` after
 90 seconds and retries, at most three presses, until a faction reaches 25k Hegemony.
+L is also confirmed by its lines, whatever they hold (built, unrun): `testbed/ailog.json` traces `h2d.Console.runCommand` (rows `call` fn `Console.runCommand`, `a1` = the line, one per macro line, written after the line ran; an exception leaves no row). The driver reads `ai true` from them after P (trace on / off in its output), then 12 s after the L press needs a row for every L line but `speed N`: none ran = press again (max 3), some ran = `WARN`, no second press (the lines that ran would repeat). `tools/pilotcheck.py` row `scenario L macro lines` reads the same rows (a row proves the line ran, not that it had an effect: that is `scenario charter grant` / the hegemony judgement). The driver's own lines are kept in the archive's `launch.match.driver_log` (before 2026-12-18 nothing recorded whether L was pressed: the pivot4 2026-12-17 archive cannot say; wars are the default state, so `relationship ... War` lines leave no `dstat` row and prove nothing).
 Both boot files are patched; which renderer the launcher selects remains unverified.
 
 ### Roleplay policy (`roleplay`)

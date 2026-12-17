@@ -245,6 +245,18 @@ class Pilot(unittest.TestCase):
         yes = self.status(pilotcheck.check(self.rows() + prep({'e': 'cnest', 'f': 'Atreides', 'g': 300.0, 'el': 1, 'hold': 0}), launch))
         self.assertEqual(yes[name], 'ok')
 
+    def test_every_l_macro_line_needs_a_console_row(self):
+        launch = json.loads(json.dumps(self.LAUNCH))
+        launch['scenario'] = {'lateMinutes': 1, 'factions': ['Atreides', 'Fremen'], 'humanSlot': 0,
+                              'macros': {'L': ['{WAR_ALL}', 'charter CouncilSpeaker Atreides', 'speed 4']}}
+        name = 'scenario L macro lines'
+        con = lambda line: {'e': 'call', 'fn': 'Console.runCommand', 'a1': line, 'g': 300.0}
+        self.assertEqual(self.status(pilotcheck.check(self.rows(), launch))[name], 'unknown')   # no trace rows at all
+        part = self.rows() + prep(con('relationship Atreides Fremen War'))
+        self.assertEqual(self.status(pilotcheck.check(part, launch))[name], 'mismatch')
+        full = part + prep(con('charter CouncilSpeaker Atreides'))
+        self.assertEqual(self.status(pilotcheck.check(full, launch))[name], 'ok')
+
     def test_mismatches_and_missing_records_are_named_never_assumed(self):
         st = self.status(pilotcheck.check(self.rows(sol=200.0), self.LAUNCH, {'a.dat': {'patched': 'other', 'patches': ['ai-log']}}))
         self.assertEqual((st['boots'], st['start resources']), ('mismatch', 'mismatch'))

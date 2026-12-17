@@ -1040,7 +1040,10 @@ def run_match(minutes, fg=False):
         state['launch']['match'] = {'minutes': minutes, 'time_cap_real_s': round(minutes * 60), 'started': started.isoformat(timespec='seconds'),
                                     'started_ns': int(started.timestamp() * 10 ** 9), 'ended_ns': int(ended.timestamp() * 10 ** 9),
                                     'rc': rc, 'stop': stop, 'end': end_line, 'foreground_input': bool(fg),
-                                    'goals_sha256_at_end': sha256(goals) if goals.exists() else None}
+                                    'goals_sha256_at_end': sha256(goals) if goals.exists() else None,
+                                    # the driver's own lines (key presses, P / L confirmations, late boost): the only record of
+                                    # what was pressed when (2026-12-17 pivot4: "L never applied" could not be told from "never pressed")
+                                    'driver_log': [ln.rstrip() for ln in out][-400:]}
         save_state(state)
     if rc:
         raise SystemExit(rc)
