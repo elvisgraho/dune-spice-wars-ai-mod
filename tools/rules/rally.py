@@ -15,7 +15,7 @@ defenders' centroid passes within CROSS_R of D, i.e. on the enemy's side, loses 
 RALLY_PT_MAX from D: none = no rally). Each defender not fighting
 (a fight in contact is the retreat logic's), not on a Defense of a structure farther than RALLY_MIN from D (that fight is its own),
 and farther than R's radius + RALLY_AT from R (and, on hostile land, with supply for the walk: SUP_WALK x distance +
-SUP_RESERVE): its order (Resupply / Defense / Patrol; never a vanilla Investigate: vanilla re-issues it at once and takes the army out of our Patrol again) is stopped and it walks to the
+SUP_RESERVE): its order (Resupply / Defense / Patrol; never a vanilla Investigate: vanilla re-issues it at once and takes the army out of our Patrol again; never a Resupply of an army below PICK_LIFE: that trip is a real need) is stopped and it walks to the
 gather point RALLY_OFF outside R's radius on D's side (a Patrol order to R, prio 0, "Move": vanilla plans the path, shuttles included; a plain Move never flies; a
 refused order falls back to doAction Move; every RALLY_MOVE_T s at most, and an army already in our Patrol to R is
 left alone; R's centre is unreachable for a main base: armies were re-sent there every 5 s); a live P_RALLY claim (rules/tasks.py) keeps
@@ -709,6 +709,14 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
     fb.op('JEq', a=rix, b=b.const('i32', INVESTIGATE_T), offset='a')
     fb.label('rnoinv')
+    # a Resupply trip is a real need (GENERAL / REVERSING: Resupply(1,1) runs until life 1; supply drains only in a
+    # hostile zone, the payable test below): an army in one below PICK_LIFE (the life vanilla's own picks skip) stays,
+    # its Defense / contest picks refuse it too. 34 of 139 rally takes in 151125 were Resupply(1,1) armies
+    fb.op('JNull', reg=rao, offset='rnores')
+    fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
+    fb.op('JNotEq', a=rix, b=b.const('i32', RESUPPLY), offset='rnores')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=b.const('f64', PICK_LIFE), offset='a')
+    fb.label('rnores')
     # the walk must be payable: an army on hostile land (it drains) with less supply than SUP_WALK x the walk to the point
     # + SUP_RESERVE is left alone (its heal / strand trip home is vanilla's and ours; the two that starved above had 93
     # for ~700)
