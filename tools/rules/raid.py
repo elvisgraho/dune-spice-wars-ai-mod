@@ -1055,15 +1055,15 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     t_atk = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=t_atk, value=True)
     fb.op('CallN', dst=rfc, fun=helpers['forecast'], args=[fac, fbe, b.const('f64', RAID_FC_T), t_atk, arr])
-    fb.op('JFalse', cond=prs, offset='rf_n')  # the press: the forecast's our side + the other members' power there
+    fb.op('JFalse', cond=prs, offset='rjf_n')  # the press: the forecast's our side + the other members' power there
     fb.op('Call3', dst=jqc, fun=helpers['joint'], arg0=fac, arg1=fbe, arg2=jt_true)
-    fb.op('JSLte', a=jqc, b=zero, offset='rf_n')
+    fb.op('JSLte', a=jqc, b=zero, offset='rjf_n')
     jfo, jft = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    _fc_sides(fb, b, cx, fac, jfo, jft, 'rf_n')
-    fb.op('JSLte', a=jft, b=zero, offset='rf_n')
+    _fc_sides(fb, b, cx, fac, jfo, jft, 'rjf_n')
+    fb.op('JSLte', a=jft, b=zero, offset='rjf_n')
     fb.op('Add', dst=jfo, a=jfo, b=jqc)
     fb.op('SDiv', dst=rfc, a=jfo, b=jft)
-    fb.label('rf_n')
+    fb.label('rjf_n')
     fb.op('JSGte', a=rfc, b=_ratio(fb, b, RAID_FC_ENTER), offset='fcok')
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('why', 'fc'), ('tgt', best),
