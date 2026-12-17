@@ -59,7 +59,12 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   g2760-2860; the designated preparer (Harkonnen, first in state order, `designate.py`) had Landsraad 0 g858-1906 (10
   agents elsewhere) while Fremen held Landsraad 2 g738-1168. Agent on it.
 - Foothold launch (151125): Smugglers `footcap` Za-iel g850, order g1222, taken g1395; Harkonnen `footcap` Zay-dak
-  g850-1140, never launched (no `footgo`). Agent on it (with the go's supply abort g2635 and `footx` 0 rows).
+  x10 g850-1140, never `footgo`: the muster's refill gate projected the walk to the base (`skip refill` 308 / 216), so
+  no army was claimed. Built (9f021e7, unrun): it projects to the capture village or the backed partner foothold.
+  Check: `footcap` -> `footgo` within ~60 s, `pmx po` > 0 for both before g1400, fewer `skip refill`; then whether
+  `BC_FF_K` (`footx` why 5, 35 of 38 Harkonnen rows) blocks next. `footx` is `bcamp act footx` (160 rows).
+- Leader finish forecast (151125): Smugglers' `vplan elr` read 18 d at g3190 and 7 d at g3970 against the real win
+  at g4987 (60 / 34 d); it drives `urg`, the denial reading (`den` 0 g3340-4025) and the mode. Agent on it.
 - Leader naming (c194cfb, unrun): in 134810 / 125641 Atreides was the late hegemony top (20.1k / 20.6k, 3.2k ahead, eta
   161 vs 259 = 0.62) from g~800 but named only g2110 / g1870, when its days fell to `ETA_Q` 80 (`LEAD_HEG` 3500 read
   3.2k). Fix: `ETA_Q` no longer bounds the hegemony top at >= `LATE_HEG`; `LEAD_RATIO` names it. Check: `bkill act
@@ -79,12 +84,12 @@ Last checked against archives: `20261217-151125` (build b2a15ee, killplan) and `
   Annex sieges of neutral villages 578-1259 from Arrakeen; the go's dispatch now takes such an army (`bcamp take`,
   f7323b2), never from a leader-village siege; M / Pm count such an army available (`shared._takeable`, 91ac76e).
   Check live: Harkonnen `state` `M`, `pmx` `busy`, `take` `vil` neutral only, whether vanilla re-picks the freed army.
-  151125 gap g2640-4065 (no go): Fremen `kabort` g2635 on supply (sup 52k after a 300 s go), `kitwait` g2760-2860 (no
-  member ever held a Defense Breaches kit), Pm 1.1M -> 0.1M while armies resupplied, phase 0 g2880 (before the forced
-  truce), then Fremen's 12 armies (692-807k) sat in Atreides-village sieges that Pm excluded, under the ~1.0M entry bar
+  151125 gap g2640-4065 (no go): the first wave died in combat (K 314k vs D 1.2M, `stranded` / `doomed`; `sup` on
+  `kabort` is support power, not supply), the next go failed to regather (`kabort` g2635: ring 147k vs floor 170k),
+  `kitwait` g2760-2860, Pm 1.1M -> 0.1M while armies healed, phase 0 g2880 (before the forced truce), then Fremen's 12 armies (692-807k) sat in Atreides-village sieges that Pm excluded, under the ~1.0M entry bar
   until `urg` g4035. Built (c6c27ad, unrun): Pm in phases 0-1 counts a leader-village press (`_leader_press`; M and the
   dispatch unchanged). Check: `phase 0 -> 1` near g3550-3650, `strat drop why camp` after it, no earlier `skip` /
-  `wave`. Open: the kit wait with no kit held; the supply collapse after a go.
+  `wave`. Open: the kit wait (agent on it).
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
   keep `weak` (59 in Action, 42 with no owner army within 130), `drain` ~81, fight retreat 53, worm flee 21, `raid` `weak`
