@@ -227,8 +227,20 @@ def _emit_numbers(c):
     _foreign_order(fb, b, cx, orders, a, 'm_tx', mot, moo)
     fb.op('JAlways', offset='m_tn')
     fb.label('m_tx')  # a siege the dispatch would take counts as free (the same `_takeable`)
-    _takeable(fb, b, cx, mot, moo, be, 'm_tn')
+    _takeable(fb, b, cx, mot, moo, be, 'm_lq')
     fb.op('JAlways', offset='m_fok')
+    # a leader-village press (Military siege of the base owner's village) before the go: its army is reachable power. The press
+    # yields once the campaign leaves attrition (strat `drop why camp`; an occupation under way finishes), so counting it only
+    # in the entry reach ends the deadlock where Pm excluded the army, the base read out of reach, and phase 0 kept pressing
+    # (killplan 20261217-151125: Fremen's 12 armies sat 740k in Annex / Liberate sieges of Atreides villages g3330-4155 while Pm
+    # read 57-570k against an entry bar of ~1.0M). Pm only: M and the dispatch still treat the army as busy
+    fb.label('m_lq')
+    fb.op('JSGte', a=gph, b=b.const('i32', 2), offset='m_tn')
+    _leader_press(fb, b, cx, mot, moo, be, 'm_tn')
+    fb.op('Add', dst=pm, a=pm, b=q)
+    fb.op('JNotEq', a=ao, b=fac, offset='ma')
+    fb.op('Add', dst=pmo, a=pmo, b=q)
+    fb.op('JAlways', offset='ma')
     fb.label('m_tn')
     _age(fb, b, cx, bcmc, a, t, 'm_bz', dst=mage)
     fb.op('JSGt', a=mage, b=b.const('f64', CLAIM_TTL), offset='m_bz')

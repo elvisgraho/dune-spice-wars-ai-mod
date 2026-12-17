@@ -272,6 +272,20 @@ def _takeable(fb, b, cx, ot, oo, be, no):
     fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=no)
 
 
+def _leader_press(fb, b, cx, ot, oo, be, no):
+    """The complement of `_takeable`'s owner test: falls through when the order `oo` (type index `ot`) is a Military siege
+    of priority under BC_PRIO on a structure the base `be`'s owner holds (a leader-village press: Annex / Liberate / Pillage),
+    else jumps to `no`. Only M / Pm's entry reach reads it (numbers.py): the dispatch still never takes such an army."""
+    fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=no)
+    fb.op('JSGte', a=b.field(oo, 'priority'), b=b.const('i32', BC_PRIO), offset=no)
+    vs = b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', no)
+    ve = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ve, src=vs)
+    bl = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=bl, src=be)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=no)
+
+
 def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=None, be=None):
     """The one eligibility of the base-kill strike, for the commit (go.py counts the ready attackers) and the dispatch
     (go.py's march to the ring point, raze.py's waves): the same army ids, the same checks. Jump to `skip` with the reason
