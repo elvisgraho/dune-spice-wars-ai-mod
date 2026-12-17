@@ -19,7 +19,7 @@ BC_RZ_SUP = 0.6      # ... nor one below this supply share (vanilla: path cost <
 BC_RING_K = 1.0      # the go strikes once the members' ready power >= this x D ...
 BC_RING_M = 0.7      # ... or >= this x the strongest member's M (most of the mustered force at the strike points) ...
 BC_KS_RING = BC_ARR_RING  # (shared.py: the supply projection's ring) kit strike: the assembly ring's radius from the base (guns reach 80) ...
-BC_KS_SAFE = 105     # ... a ring bearing is safe when no turret village lies nearer than this to its point (battery range 80 + pad)
+BC_KS_SAFE = 125     # ... a ring bearing is safe when no turret village lies nearer than this to its point (battery range 80 + the on-point tolerance BC_KS_AT 45: the stack spreads around its point)
 BC_KS_TUR_R = 220    # ... the leader's villages this close to the base with turret cover count (the retired raze.py field / turret-village targets)
 BC_KS_DA_K = 0.6     # ... or the ring's power >= this x Da = D - Dg (the defender's armies; the guns only reach inside 80, the ring stands at 100). Match 141526: the Atreides
                      # power that engaged our armies at the ring (`retreat` en) was 416k-600k = 0.55-0.75 x Da, and the coalition's ring power peaked at 0.81 / 0.60 / 0.82 x Da in goes 1-3
@@ -42,6 +42,8 @@ BC_KS_TO_K = 0.5     # ... the ring commits at the timeout, the plateau and the 
                      # it no strike (6 of 8 strikes of 20261216 went at the timeout, three with zero ring power) and the go restages
 BC_KS_MELT = 0.1     # ... a ring below this share under its peak this go, holding the Da bar, strikes now (`kstrike why melt`): waiting on the
                      # mass or the arrivals it is fought where it stands. A guess (killplan 165117: 872k -> 757k -> 630k -> 467k -> 356k in 75 s)
+BC_KS_SPD_MIN = 0.5  # ... the army speed read for a walk time counts within these shares of CONTEST_SPD (aw spd 6-8.4): a bad reading moves a
+BC_KS_SPD_MAX = 2.0  # departure by at most a factor of two (a guess)
 BC_KS_DECIDE_T = 60   # ... from this many s after the stack was due, ring + arriving power under that floor ends the go at once (`kabort`): the armies
                      # are on the ring, and every second there is paid in supply (0.5-0.6 % of max a second, killplan 194621)
 BC_KS_SAND = 0.5     # ... a safe bearing whose ring point is open to worms (sand in a zone with worm activity) loses this much key (the key of a safe
@@ -314,9 +316,14 @@ def _emit_go(c):
     gpn, gp80 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=gpn, src=b.const('i32', 0))
     fb.op('Mov', dst=gp80, src=b.const('i32', 0))
-    gmd = fb.reg(cx.t('f64'))  # ... and the farthest from the base of the member's armies that can walk to it (the stack's walk: `eta`)
-    fb.op('Mov', dst=gmd, src=zero)
     gmq = fb.reg(cx.t('f64'))
+    # ... and the longest time the member's armies need to walk to the ring at their own speed (`ent.Unit.getSpeed`, clamped to
+    # BC_KS_SPD_MIN..MAX x CONTEST_SPD): Fremen walked 20 s faster than the CONTEST_SPD plan, stood on the ring while Smugglers marched
+    # in, and bled alone (killplan 20261217-221611, `due` 3673, Fremen on the ring from g3650, Smugglers' first armies g3695)
+    gmt, gst = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=gmt, src=zero)
+    spd_ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
+    fb.op('Null', dst=spd_ref)
     kdue, gdep, gwk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the stack's planned arrival, its departure and its walk (set at `rsd`, before any `gap`)
     fb.op('Mov', dst=kdue, src=zero)
     fb.op('Mov', dst=gdep, src=zero)
@@ -453,8 +460,21 @@ def _emit_go(c):
     _arrive_gate(fb, b, cx, helpers, y, be, 'ga_gf', 'ga_gr', full=True, route=True)
     fb.op('Incr', dst=nrch)
     fb.op('Call3', dst=gmq, fun=helpers['rlen'], arg0=y, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))  # the walk the march takes (zone route)
-    fb.op('JSLte', a=gmq, b=gmd, offset='ga_gf')
-    fb.op('Mov', dst=gmd, src=gmq)
+    fb.op('Mov', dst=gst, src=b.call('ent.Unit.getSpeed', y, spd_ref))
+    fb.op('JSGte', a=gst, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MIN), offset='ga_s1')
+    fb.op('Mov', dst=gst, src=b.const('f64', CONTEST_SPD))  # no reading (a stuck army): the plan's speed
+    fb.label('ga_s1')
+    fb.op('JSLte', a=gst, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX), offset='ga_s2')
+    fb.op('Mov', dst=gst, src=b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX))
+    fb.label('ga_s2')
+    fb.op('Sub', dst=gmq, a=gmq, b=b.const('f64', BC_KS_RING))
+    fb.op('JSGte', a=gmq, b=zero, offset='ga_s3')
+    fb.op('Mov', dst=gmq, src=zero)
+    fb.label('ga_s3')
+    fb.op('SDiv', dst=gmq, a=gmq, b=gst)
+    fb.op('JSLte', a=gmq, b=gmt, offset='ga_s4')
+    fb.op('Mov', dst=gmt, src=gmq)
+    fb.label('ga_s4')
     fb.label('ga_gf')
     # support: near the base or on the ring point, busy fighting or not (the base's fight is theirs). Never ready.
     gsq, gsq2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -633,7 +653,7 @@ def _emit_go(c):
                                           ('p', gprs), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80)), ('arr', gparr), ('since', gas)])
     fb.label('ar_d')
     # the stack's walk (map `bcget` faction -> s): the farthest of the member's armies that can reach the base, to the ring, at the
-    # walking speed every arrival time of the mod reads (CONTEST_SPD). Posted until the stack has left (`bcapt` of this go), then frozen: the
+    # walking speed of its slowest army (`gmt`: route length / its own getSpeed). Posted until the stack has left (`bcapt` of this go), then frozen: the
     # planned arrival `kdue` of the go must not move with the march. A member with no army that can walk to the base posts none
     # (it extends its ground instead, `gofoot`, and joins as a late member)
     bcet = _global_map(fb, b, cx, bks.GO_ETA)
@@ -648,11 +668,7 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.remove', bcet, fb.dyn(fac))
     fb.op('JAlways', offset='et_d')
     fb.label('et_s')
-    fb.op('Sub', dst=gev, a=gmd, b=b.const('f64', BC_KS_RING))
-    fb.op('JSGte', a=gev, b=zero, offset='et_w')
-    fb.op('Mov', dst=gev, src=zero)
-    fb.label('et_w')
-    fb.op('SDiv', dst=gev, a=gev, b=b.const('f64', CONTEST_SPD))
+    fb.op('Mov', dst=gev, src=gmt)  # the slowest army's walk at its own speed (a far army that cannot walk to the base posts none)
     b.call('haxe.ds.ObjectMap.set', bcet, fb.dyn(fac), fb.dyn(gev))
     fb.label('et_d')
     # every member posts before anyone acts (the first pass after the go time would crown itself)
@@ -933,6 +949,11 @@ def _emit_go(c):
     kda = _emit_da(fb, b, cx, dd, dg, 'ks_da')  # Da = D - Dg, floored at BC_KS_DA_MIN x D
     kneed = fb.reg(cx.t('f64'))  # the floor: BC_KS_TO_K x the Da bar
     fb.op('Mul', dst=kneed, a=kda, b=_ratio(fb, b, BC_KS_DA_K * BC_KS_TO_K))
+    # the floor shrinks with the base's remaining life, as the mass bar and the phase bars do (damage ~ N^2: the armies that shoot the rest off scale
+    # with sqrt(life ratio)): killplan 20261217-221611 left the base at 1593 of 40000 hp (about 16 s of one stack's siege) and every later go
+    # ended at the floor of 206-247k (`kabort` Fremen g4110, ring 103k, need 247k, hp 3): a nearly dead base is finished by what can reach it
+    fb.op('Mov', dst=q, src=b.call('hxd.$Math.sqrt', b.call('ent.Entity.get_lifeRatio', be)))
+    fb.op('Mul', dst=kneed, a=kneed, b=q)
     # the strike's floor (the plateau, the decide time and the timeout commit at it, `kabort` below it) is `kneed`, BC_KS_TO_K x the
     # Da bar. The mass bar (BC_KS_RING_M x M) stays the bar of the early commit (`ks_bw` below) but is no floor: as one (c4e8166,
     # 1ecb7bb) it ended every go in `kabort` (killplan 165117: six rings of 356k / 429k / 165k / 0 / 0 / 0 against M 1.0-1.5M and

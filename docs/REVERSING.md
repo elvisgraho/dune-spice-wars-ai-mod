@@ -588,6 +588,8 @@ kill; 10 plain armies about 4% (matches the 3-4% a wave straight at the base ach
 armies inside 80 in the same 20 s, and a window where the defender's army is away. Only the Fremen Mobile Turret out-ranges
 nothing (80 = gun range); Corrino's Artillery Drone with Long Cannons reaches 96. `NukeTargeting` is disabled.
 
+**Ring geometry (killplan 20261217-221611):** a stack standing "on the ring point" (the mod's on-point test is 45 around it) spreads over that disc: the 26 `in80` rows before the strike were all at 55-79 from the base with the point at 100. Gun reach is 80 from the base's position (battery buildings sit around it), so the point must stand at 80 + the tolerance (130 now). `Unit.getSpeed(army, null)` is the army's current walking speed, read for the departure plan (Fremen outwalked the flat 6 u/s plan by ~20 s over 240 units).
+
 **Measured wave (killplan 20261217-004150, `bcp` rows, 10 s apart):** 9 armies inside 80 (peak, `n80`), Breaches on (`barm` -3,
 cast d 93 at the arrival), no Sabotage, no Siege Incentives, `resregen` 0 (no heal): 39775 -> 30609 hp in 100 s (g1325-1425)
 = 92 hp/s peak, 570 army-s (sum of `n80` x 10 s) = 16 hp per army-s, every army dead by g1435. Mass model: damage ~ N^2, so
