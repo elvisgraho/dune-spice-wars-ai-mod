@@ -209,7 +209,9 @@ def spos_owned(fb, b, cx, army, t, no, te=None):
     (8 logs 2026-12-17: 4287 spos Moves, 603 followed within 10 game s by micro's ArmyFight on a MissileBattery, 396 by a
     micro Move). `te` (an entity or null): an attack target; only a structure other than the one spos holds the army
     for (`spg`) is refused here, a fight with an army is left to micro (spos leaves armies in contact alone) and the
-    siege of the target itself goes on."""
+    siege of the target itself goes on. An army target farther than SPOS_FIGHT_R from the army is refused too (spos steps
+    only an army out of contact, no at-war army within SPOS_FIGHT_R, so a fight with a farther one walked it back into the
+    guns: 6 of 24 spos steps in 20261217-151125 were followed by one; 533 in 23 logs); a nearer one stays micro's."""
     sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spt'), fb.dyn(army))
     fb.op('JNull', reg=sv, offset=no)
     q = fb.reg(cx.t('f64'))
@@ -217,10 +219,16 @@ def spos_owned(fb, b, cx, army, t, no, te=None):
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSGte', a=q, b=b.const('f64', SPOS_OWN_T), offset=no)
     if te is not None:
+        so = _uid('spo')
+        b.as_a(te, 'ent.Army', so + 'st')  # not an army: the structure test below
+        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', army, te), b=b.const('f64', SPOS_FIGHT_R), offset=no)
+        fb.op('JAlways', offset=so + 'ok')
+        fb.label(so + 'st')
         b.as_a(te, 'ent.Structure', no)
         gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spg'), fb.dyn(army))
         fb.op('JNull', reg=gv, offset=no)
         fb.op('JEq', a=gv, b=fb.dyn(te), offset=no)
+        fb.label(so + 'ok')
 
 
 def _check_cached_target(fb, b, cx, fac, target, invalid):
