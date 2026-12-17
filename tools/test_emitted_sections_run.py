@@ -75,6 +75,19 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.map_ids['bccw']][a] = 100
         self.reaches(p, 'dr_cc', {'dr_mv', 'dr_actn'})
 
+    def test_raze_column_wait_on_nodrain_ground_runs(self):
+        """The column wait is for drain, so it holds on any no-drain zone (`_nodrain_zone`: the game's `alliedZones`, a
+        Smugglers UHQ zone in an enemy village) and walks on in a zone the cache lacks."""
+        for why, cached, want in (('uhq zone in the cache', True, 'dr_actn'), ('enemy zone not in the cache', False, 'dr_mv')):
+            with self.subTest(why=why):
+                fac, foe = Obj(kind='Smugglers'), Obj(kind='Fremen')
+                uz = Obj(owner=foe, id=0)
+                fac['cacheData'] = Obj(alliedZones=[uz if cached else None])
+                a = Obj(zone=uz)
+                p = self.p.setup('_emit_raze', drear=700, dq=400, dx_=a, fac=fac, t=230, gt=50)
+                p.maps[p.map_ids['bccw']][a] = 225  # waited 5 s of the budget
+                self.assertEqual(p.run('dr_cc', {'dr_mv', 'dr_actn'}), want)
+
     # phase, numbers, member, forecast
     def test_phase_transitions_run(self):
         fac, base = Obj(), Obj()

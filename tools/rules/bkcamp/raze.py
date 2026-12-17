@@ -234,14 +234,14 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr_actn')  # ran 17 min on trickles); waiting for the wave to form does
     # ---- in a wave, outside BC_DR_AT: one column
     fb.label('dr_cc')
-    # ahead of the column: wait for it (counted as acting: the go holds), only on our own land (match 66: Fremen's 11
+    # ahead of the column: wait for it (counted as acting: the go holds), only on no-drain ground (our land; a Smugglers UHQ zone; a team ally's) (match 66: Fremen's 11
     # armies waited 110 s in Atreides' land, supply 274 -> 94, and starved home 30 s after they left) and at most
     # BC_COH_WAIT s per army per go (map `bccw` army -> since; only a new go renews the budget)
     fb.op('Sub', dst=dwq, a=drear, b=dq)
     fb.op('JSLte', a=dwq, b=b.const('f64', BC_COH), offset='dr_mv')
     dcz = b.call('ent.Entity.get_zone', dx_)
     fb.op('JNull', reg=dcz, offset='dr_mv')
-    fb.op('JNotEq', a=b.field(dcz, 'owner'), b=fac, offset='dr_mv')
+    _nodrain_zone(fb, b, cx, fac, dcz, 'dr_mv')  # the wait is for drain: our land or any zone the game gives us no drain on
     bccw = _global_map(fb, b, cx, bks.COH_WAIT)
     dcwv = b.call('haxe.ds.ObjectMap.get', bccw, fb.dyn(dx_))
     dcwq = fb.reg(cx.t('f64'))
