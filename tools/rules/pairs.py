@@ -79,6 +79,35 @@ def _war_cost(fb, b, cx, fac, victim):
     return dst
 
 
+def _rpblk_row(fb, b, cx, helpers, fac, victim, src, s, mp, ep, stc, live, inf):
+    """One `rpblk` row (docs/LOG-CONTRACT.md): the roleplay ban refused a voluntary war of fac on victim. `rule` / `until`
+    are the matching `forbidDeclaration` rule's index and end second (-1 / null if none matches), read from the build's
+    policy table like `aimod_rpban`; `s` the structure the opportunity is about (register, may be null)."""
+    from rules.roleplay import _rules
+    rule, until = fb.reg(cx.t('i32')), fb.reg(cx.t('dyn'))
+    fb.op('Mov', dst=rule, src=b.const('i32', -1))
+    fb.op('Null', dst=until)
+    rules = _rules(helpers)
+    if rules:
+        done = _uid('rpd')
+        fk, vk = b.field(fac, 'kind'), b.field(victim, 'kind')
+        fb.op('JNull', reg=fk, offset=done)
+        fb.op('JNull', reg=vk, offset=done)
+        for actor, vic, u, idx in rules:
+            nxt = _uid('rpn')
+            fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string(actor))), b=b.const('i32', 0), offset=nxt)
+            fb.op('JNotEq', a=b.call('String.__compare', vk, fb.dyn(fb.string(vic))), b=b.const('i32', 0), offset=nxt)
+            fb.op('Mov', dst=rule, src=b.const('i32', idx))
+            if u is not None:
+                fb.op('Mov', dst=until, src=fb.dyn(b.const('i32', int(u))))
+            fb.op('JAlways', offset=done)
+            fb.label(nxt)
+        fb.label(done)
+    _log_ev(fb, b, cx, helpers, 'rpblk', [('f', fb.get(fac, 'kind')), ('to', fb.get(victim, 'kind')), ('src', src),
+                                          ('rule', rule), ('until', until), ('s', s), ('M', mp), ('E', ep),
+                                          ('st', stc), ('live', live), ('inf', inf)])
+
+
 def _pair_map(fb, b, cx, name, fac):
     """ObjectMap key -> value for faction `fac` under global map `name` (created when missing)."""
     outer = _global_map(fb, b, cx, name)
@@ -301,6 +330,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(st, 'time'))
     _tick(fb, b, cx, t, PD_T, 'end')
+    fb.op('Call1', dst=void, fun=helpers['rpon'], arg0=fac)  # rules/roleplay.py: the policy's `rpon` rows, once per faction
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset='end')
     dm = b.field(st, 'diplomacy')
@@ -317,6 +347,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     pfn = {c: _pair_map(fb, b, cx, f'pf{c}', fac) for c in (WAR, TRUCE, FORCE)}
     pto, pps, psh, lgm, pbk, ppt = (_pair_map(fb, b, cx, n, fac) for n in ('pto', 'pps', 'psh', 'pdl', 'pbk', 'ppt'))
     dmn, dmc, dmo = (_pair_map(fb, b, cx, n, fac) for n in ('dmzn', 'dmzc', 'dmzo'))
+    rpl = {k: _pair_map(fb, b, cx, f'rpl{k}', fac) for k in (PK_DMZ, PK_GUARD, PK_BKWAR)}  # the `rpblk` throttle per pair and src
+    ban = fb.reg(cx.t('bool'))
     fpb = _global_map(fb, b, cx, 'fpeace')  # the force-peace budget: Influence, one send per FP_RETRY s per faction
     normal, force = fb.reg(style_t), fb.reg(style_t)
     fb.op('MakeEnum', dst=normal, construct=snames.index('Normal'), args=[])
@@ -477,6 +509,19 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('JTrue', cond=aw, offset=nxt)  # already at war: the proposal is obsolete
         fb.op('JTrue', cond=offer, offset=nxt)  # our own offer to the pair is waiting for its answer
         fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset=nxt)  # a partner is never a war target
+        # roleplay ban (rules/roleplay.py): ahead of the plan / bought / reserve / wake checks and the engine call, for every
+        # kind; no wake record (the policy is re-read every pass, so its expiry needs none); `rpblk` replaces the pdec row
+        free, go = _uid('rpf'), _uid('rpg')
+        fb.op('Call2', dst=ban, fun=helpers['rpban'], arg0=fac, arg1=x)
+        fb.op('JFalse', cond=ban, offset=free)
+        fb.op('Bool', dst=rowed, value=True)
+        _age(fb, b, cx, rpl[k], x, t, go, dst=q)
+        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+        fb.label(go)
+        b.call('haxe.ds.ObjectMap.set', rpl[k], fb.dyn(x), fb.dyn(t))
+        _rpblk_row(fb, b, cx, helpers, fac, x, PK_NAME[k], sv, mp, ep, stc, live, inf)
+        fb.op('JAlways', offset=nxt)
+        fb.label(free)
         if k == PK_BKWAR:
             fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # only the leader the plan names
         else:
@@ -702,6 +747,9 @@ def build_order_war(cx, helpers, fpow, stance, wake):
         fb.op('JAlways', offset='end')
 
     fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset='gated')  # a partner is never a war target
+    ban = fb.reg(cx.t('bool'))  # roleplay ban (rules/roleplay.py): first, ahead of the plan / reserve / wake checks
+    fb.op('Call2', dst=ban, fun=helpers['rpban'], arg0=fac, arg1=victim)
+    fb.op('JTrue', cond=ban, offset='banned')
     _plan_hold(fb, b, cx, fac, victim, 'gated')  # our plan targets another faction
     _bought_hold(fb, b, cx, _pair_map(fb, b, cx, 'pbk', fac), fac, victim, 'gated')  # a peace we bought keeps its purpose
     off = _uid('oo')
@@ -744,6 +792,20 @@ def build_order_war(cx, helpers, fpow, stance, wake):
     row('war')
     fb.op('JAlways', offset='end')
     blocked('gated')
+    fb.label('banned')  # the order ends through the refused path (reason Invalid); `rpblk` src order, throttled per pair
+    fb.op('Mov', dst=rsn, src=inv)
+    rpl = _pair_map(fb, b, cx, 'rpl0', fac)
+    go = _uid('rpg')
+    _age(fb, b, cx, rpl, victim, t, go, dst=q)
+    fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset='end')
+    fb.label(go)
+    b.call('haxe.ds.ObjectMap.set', rpl, fb.dyn(victim), fb.dyn(t))
+    mp, ep, lv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+    fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
+    fb.op('Call2', dst=ep, fun=fpow, arg0=victim, arg1=fac)
+    fb.op('Mov', dst=lv, src=b.const('i32', 0))
+    _rpblk_row(fb, b, cx, helpers, fac, victim, 'order', tgt, mp, ep, stc, lv, inf)
+    fb.op('JAlways', offset='end')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Call3', dst=void, fun=tid, arg0=0, arg1=1, arg2=rsn)

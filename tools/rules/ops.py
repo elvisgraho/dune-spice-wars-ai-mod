@@ -40,6 +40,20 @@ def build_ops_block(cx, helpers, new_ids):
     vanilla_gate_path(fb, b, 0, ('f',), 'g_end')  # rules/vgate.py: a vanilla faction launches what vanilla picks
     mid = b.field(1, 'id')
     fb.op('JNull', reg=mid, offset='g_end')
+    # roleplay ban (rules/roleplay.py): vanilla's Marauders Raid picks its village among every player whose desired status
+    # is not peace, without a War test (Spying.tryLaunchOperation), so an actor holding any active ban launches none
+    fb.op('JNotEq', a=b.call('String.__compare', mid, fb.dyn(fb.string('MMaraudersRaid'))), b=b.const('i32', 0), offset='g_nr')
+    hf = b.field(0, 'f')
+    fb.op('JNull', reg=hf, offset='g_end')
+    nov, ban = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('bool'))
+    fb.op('Null', dst=nov)
+    fb.op('Call2', dst=ban, fun=helpers['rpban'], arg0=hf, arg1=nov)
+    fb.op('JFalse', cond=ban, offset='g_nr')
+    fb.op('Bool', dst=blk, value=True)
+    _throttle(fb, b, cx, 'rpblo', hf, OPV_LOG, 'g_end')
+    _log_ev(fb, b, cx, helpers, 'rpblk', [('f', fb.get(hf, 'kind')), ('src', 'op'), ('op', mid)])
+    fb.op('JAlways', offset='g_end')
+    fb.label('g_nr')
     _vanilla_op(fb, b, mid, 'g_end')
     _ops_mission(fb, b, mid, 'g_ours')
     fb.op('JAlways', offset='g_end')  # a modded mission: vanilla launches it
@@ -107,25 +121,25 @@ def build_ops_block(cx, helpers, new_ids):
     args2 = [a.value for a in ft2.args]
     if len(args2) != 4 or args2[2] != cx.t('String') or ft2.ret.value != cx.t('bool'):
         raise ValueError('ops-block: tryLaunchOperationFromOrder(spying, order, String, phase) -> Bool expected')
-    fb = FB(cx, args2, ft2.ret.value, fun_type=orig2.type.value)
-    b = B(fb)
-    r2, blk2 = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=blk2, value=True)
-    g3 = fb.try_()
-    fb.op('JNull', reg=2, offset='o_end')
-    vanilla_gate_path(fb, b, 0, ('f',), 'o_van')
-    _ops_mission(fb, b, 2, 'o_end')
+    fb2 = FB(cx, args2, ft2.ret.value, fun_type=orig2.type.value)
+    b2 = B(fb2)  # fb / b stay the launch wrapper's (the probe reads that frame)
+    r2, blk2 = fb2.reg(cx.t('bool')), fb2.reg(cx.t('bool'))
+    fb2.op('Bool', dst=blk2, value=True)
+    g3 = fb2.try_()
+    fb2.op('JNull', reg=2, offset='o_end')
+    vanilla_gate_path(fb2, b2, 0, ('f',), 'o_van')
+    _ops_mission(fb2, b2, 2, 'o_end')
     if VANILLA_FACTIONS:
-        fb.label('o_van')  # a vanilla faction's launch goes to vanilla like a modded mission
-    fb.op('Bool', dst=blk2, value=False)  # a modded mission
-    fb.label('o_end')
-    fb.end_try(g3)
-    fb.op('Bool', dst=r2, value=False)
-    fb.op('JTrue', cond=blk2, offset='o_ret')
-    fb.op('CallN', dst=r2, fun=orig2.findex.value, args=[0, 1, 2, 3])  # vanilla, outside any trap
-    fb.label('o_ret')
-    fb.op('Ret', ret=r2)
-    w2 = fb.build()
+        fb2.label('o_van')  # a vanilla faction's launch goes to vanilla like a modded mission
+    fb2.op('Bool', dst=blk2, value=False)  # a modded mission
+    fb2.label('o_end')
+    fb2.end_try(g3)
+    fb2.op('Bool', dst=r2, value=False)
+    fb2.op('JTrue', cond=blk2, offset='o_ret')
+    fb2.op('CallN', dst=r2, fun=orig2.findex.value, args=[0, 1, 2, 3])  # vanilla, outside any trap
+    fb2.label('o_ret')
+    fb2.op('Ret', ret=r2)
+    w2 = fb2.build()
     new_ids.add(w2)
     n = 0
     for f in cx.code.functions:

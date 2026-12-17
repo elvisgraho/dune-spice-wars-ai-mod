@@ -66,6 +66,17 @@ class SessionTests(unittest.TestCase):
 
 
 class IntegrityTests(unittest.TestCase):
+    def test_memory_samples_survive_the_archive_and_print_one_line(self):
+        samples = [[0.0, 10, 3000.4, 3500.0], [10.0, 1810, 4200.0, 4600.0], [20.0, 3610, 5400.0, 5800.0]]
+        with folder() as path:
+            log = logarchive.archive(b'x', path, {'memory': logarchive.memory_record(samples)})
+            meta = logarchive.inspect_archive(log)['metadata']
+        line = logarchive.memory_line(meta)
+        self.assertEqual(line, 'memory: ws start/peak/last 3000/5400/5400 MB, private 3500/5800/5800 MB, '
+                               'working set growth +2400 MB per game hour')
+        self.assertIsNone(logarchive.memory_line({}))  # logs archived before memory sampling
+        self.assertIsNone(logarchive.memory_record(None))
+
     def test_archive_keeps_raw_bytes_and_a_tampered_log_drops_its_source_map(self):
         with folder() as path:
             raw = b'header\r\nAIMOD {e : x, g : 1}\r\n\xff'

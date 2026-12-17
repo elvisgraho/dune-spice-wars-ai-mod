@@ -83,12 +83,16 @@ WORMTEST_CONFIG = {'every': 40, 'max': 3, 'orders': ['Regroup', 'Engage', 'Resup
 OPTEST_CONFIG = {'every': 30, 'max': 2, 'op': 'TToxicVapors'}  # the worm build also emits rules/optest.py
 
 
+ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 'untilGameS': 2400},
+                            {'kind': 'forbidDeclaration', 'faction': 'Corrino'}]}  # the worm build also emits rules/roleplay.py
+
+
 class Probe:
     # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
     WANTED = frozenset({'_emit_numbers', '_emit_phase', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold',
-                        'build_retreat', 'build_ops', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
+                        'build_retreat', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
                         'build_striking', 'build_empty_resupply', 'build_goals', 'build_goal_weight',
                         'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup', 'build_opzone',
                         'build_op_test', '_vapors', 'build_cfire', 'build_bkill_tick', 'build_victory_tick',
@@ -96,9 +100,10 @@ class Probe:
                         'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_dip_stat', 'build_research_steer', 'build_annex_focus', 'build_choam_tick',
                         'build_council_tick', 'build_council_close', 'build_council_vote',
                         'build_pair_decide', 'build_pair_stance', 'build_pair_wake', 'build_peace_gate', 'build_order_war',
-                        'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets'})
+                        'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets',
+                        'build_roleplay_ban', 'build_roleplay_on'})
 
-    def __init__(self, wormtest=None, wanted=WANTED, optest=None):
+    def __init__(self, wormtest=None, wanted=WANTED, optest=None, roleplay=None):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /
         rules/optest.py. wanted: the builders
         whose locals `frames` keeps."""
@@ -108,7 +113,7 @@ class Probe:
         self.n0 = len(self.code.functions)  # the appended functions are code.functions[n0:n1]
         before = bcheck.call_targets(self.code)
         with _capture(wanted, self.frames):
-            boot._ai_log(self.code, wormtest, None, optest)
+            boot._ai_log(self.code, wormtest, None, optest, roleplay)
         bcheck.mark_wrapped(self.code, before, self.n0)  # tools/bcheck.py untrapped: calls of wrapped originals
         self.n1 = len(self.code.functions)
         self.built = dict(FB.BUILT)  # findex -> emitter source and labels as of this build (a later build rewrites it)
@@ -147,7 +152,7 @@ class Probe:
     def worm(cls):
         """The default build with the worm test lever (a scenario `wormTest` config, rules/wormtest.py) configured: the
         only other build. Once per process and boot file."""
-        return cls._cached('worm', wormtest=WORMTEST_CONFIG, optest=OPTEST_CONFIG)
+        return cls._cached('worm', wormtest=WORMTEST_CONFIG, optest=OPTEST_CONFIG, roleplay=ROLEPLAY_CONFIG)
 
     def setup(self, section, **values):
         self.frame = self.frames[section]

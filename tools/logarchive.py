@@ -96,6 +96,31 @@ def archive(source, directory, metadata):
     return path
 
 
+def memory_record(samples):
+    """meta.json 'memory' from match.ps1's samples [real_min, game_s or None, ws_mb, priv_mb]: start/peak/last of both
+    counters in MB plus the samples; None without samples."""
+    if not samples:
+        return None
+    ws, priv = [s[2] for s in samples], [s[3] for s in samples]
+    return {'ws_mb': {'start': ws[0], 'peak': max(ws), 'last': ws[-1]},
+            'private_mb': {'start': priv[0], 'peak': max(priv), 'last': priv[-1]}, 'samples': samples}
+
+
+def memory_line(metadata):
+    """The `mod log` memory line from an archive's metadata; None for logs archived without memory samples."""
+    mem = (metadata or {}).get('memory')
+    if not mem:
+        return None
+    ws, priv = mem['ws_mb'], mem['private_mb']
+    timed = [s for s in mem['samples'] if s[1] is not None]
+    growth = ''
+    if len(timed) >= 2 and timed[-1][1] > timed[0][1]:
+        rate = (timed[-1][2] - timed[0][2]) / (timed[-1][1] - timed[0][1]) * 3600
+        growth = f', working set growth {rate:+.0f} MB per game hour'
+    return (f"memory: ws start/peak/last {ws['start']:.0f}/{ws['peak']:.0f}/{ws['last']:.0f} MB, "
+            f"private {priv['start']:.0f}/{priv['peak']:.0f}/{priv['last']:.0f} MB{growth}")
+
+
 def log_schema(path, inspection=None):
     """The log contract of the build that wrote an archived log (docs/LOG-CONTRACT.md), under the source map's
     condition (verified archive, installed build matched the tools); None when the boots' schemas differ."""

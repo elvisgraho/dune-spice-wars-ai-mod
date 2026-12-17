@@ -1042,11 +1042,12 @@ def _short(name):
 
 
 def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=None, campaign_target=None,
-          optest=None):
+          optest=None, roleplay=None):
     """Inject EVENTS plus generic traces (function names). Returns {event: redirected call sites}.
     wormtest: a scenario's `wormTest` for rules/wormtest.py (None: that rule is not built).
     optest: its `opTest` for rules/optest.py (None: that rule is not built).
-    campaign_target: its `campaignTarget` for rules/bkcamp/muster.py (None: the campaign's village choice is unchanged)."""
+    campaign_target: its `campaignTarget` for rules/bkcamp/muster.py (None: the campaign's village choice is unchanged).
+    roleplay: its `roleplay` for rules/roleplay.py (None / empty: the declaration-ban table is always false)."""
     cx = Ctx(code)
     logschema.clear()
     helpers = {'log': build_log(cx), 'ent': build_ent(cx), 'str': build_str(cx), 'fac': build_fac(cx)}
@@ -1094,6 +1095,7 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
     helpers['wormtest'] = wormtest
     helpers['optest'] = optest
     helpers['campaign_target'] = campaign_target
+    helpers['roleplay'] = roleplay
     rep, hunt = behave.install(cx, helpers, new_ids)
     report.update(rep)
     report.update(aware.install(cx, helpers, new_ids, hunt))

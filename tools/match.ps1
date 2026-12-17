@@ -59,6 +59,19 @@ function Press($name, $vk, $scan) {
 }
 if (-not $GameDir) { $GameDir = Split-Path (Split-Path $PSScriptRoot) }
 $gameLog = Join-Path $GameDir 'game.log'
+# D4X.exe memory about once a real minute -> game.memory.json: [real_min, game_s or null, working set MB, private MB]
+# (`mod log` copies it into the archive's meta.json; rewritten after every sample so a crashed match keeps its samples)
+$memFile = Join-Path $GameDir 'game.memory.json'; $memRows = New-Object System.Collections.Generic.List[string]
+Remove-Item $memFile -ErrorAction SilentlyContinue
+function MemSample($realMin, $g) {
+  $p = Game
+  if (-not $p) { return }
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  $gs = if ($g -gt 0) { [string]::Format($inv, '{0:0}', $g) } else { 'null' }
+  $memRows.Add([string]::Format($inv, '[{0:0.0},{1},{2:0},{3:0}]', $realMin, $gs, $p.WorkingSet64 / 1MB, $p.PrivateMemorySize64 / 1MB))
+  MemFlush
+}
+function MemFlush { if ($memRows.Count -gt 0) { Set-Content -Path $memFile -Value ('[' + ($memRows -join ',') + ']') -Encoding utf8 } }
 function LogLen { try { return (Get-Item $gameLog).Length } catch { return 0 } }
 # the log text from byte offset $off (0 when the file is shorter: a new launch recreated it), at most the last $cap bytes
 function LogText($off, $cap) {
@@ -82,6 +95,7 @@ function Fail($msg, $code) {
   Log "FAIL: $msg"
   $p = Game
   if ($p) { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(30000)) { Stop-Process -Id $p.Id -Force; Log 'no exit in 30 s: killed' } else { Log 'game closed' } }
+  MemFlush
   exit $code
 }
 
@@ -165,8 +179,10 @@ $lateDone = $false; $lateTries = 0; $lateG = -1; $lateAt = $null; $lateBase = 0;
 # a stalled match: game time in the AIMOD rows not advancing for $StallSec s while the game runs. The usual cause is a
 # window that waits for the human (council vote, popup, end screen); the log's last Politics rows say which.
 $StallSec = 75; $gLast = LastG $offO; $gAt = Get-Date
+MemSample 0 $gLast; $memAt = Get-Date
 while (((Get-Date) - $start).TotalMinutes -lt $Minutes) {
   Start-Sleep 15
+  if (((Get-Date) - $memAt).TotalSeconds -ge 60) { MemSample (((Get-Date) - $start).TotalMinutes) (LastG $offO); $memAt = Get-Date }
   $gNow = LastG $offO
   if ($gNow -gt $gLast) { $gLast = $gNow; $gAt = Get-Date }
   elseif (((Get-Date) - $gAt).TotalSeconds -ge $StallSec) {
@@ -196,6 +212,8 @@ while (((Get-Date) - $start).TotalMinutes -lt $Minutes) {
   if (-not (Game)) { Log ("game gone after {0:n1} min (crash?)" -f ((Get-Date) - $start).TotalMinutes); exit 2 }
 }
 $p = Game
+MemSample (((Get-Date) - $start).TotalMinutes) (LastG $offO)
 Log ("ran {0:n1} min, closing" -f ((Get-Date) - $start).TotalMinutes)
 $p.CloseMainWindow() | Out-Null
 if ($p.WaitForExit(30000)) { Log 'closed normally' } else { Stop-Process -Id $p.Id -Force; Log 'no exit in 30 s: killed' }
+MemFlush  # newer than the log's last write, which `mod log` checks

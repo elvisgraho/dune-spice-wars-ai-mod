@@ -311,8 +311,9 @@ Every war goes through the pair decision, vanilla's order-completion war include
 engine's pending-request rule, not by a gate (REVERSING "Voluntary status writers"). Coded in batch 7, unjudged: a
 bought peace holds while the structure it saved is ours, a pact holds while the leader it was made against is still our target, a
 war on a non-target waits under a level >= 1 victory response, and vanilla's structure defense no longer counts a
-truce partner's armies as enemies (that attack broke a truce with no declaration). Open: the leader's ally or
-tribute as an exception to the plan hold.
+truce partner's armies as enemies (that attack broke a truce with no declaration). The plan hold has no ally or
+tribute exception: neither moves strength to the leader, and a war on an ally is refused by the engine (REVERSING
+"Alliance and tribute").
 
 **Exit check.** Exercise both sides initiating a truce, a partner's unaffordable bundle, a third-party
 treaty, an old offer after a leader change and an enemy becoming a partner. Record the chosen action and
@@ -392,8 +393,11 @@ with +10 armor only in the `SpacingGuildRessources` resolution window. Coded: ar
 kept home, no strike in the regen window, and (batch 8, unjudged) re-arm in place after a lost wave. First `killplan`
 run (`004150`): three members on one base, a 140 s strike for 24% of its life, then the wave bled out in fights and
 resupply (`skip busy`) 100-800 out from the base and was lost; the plan then dropped to level 1, because the testbed
-holds the leader 5-7 days from a blocked win against a 21-day kill. Open: a scenario that keeps level 2, and whether
-the second wave can regather while its armies are busy.
+holds the leader 5-7 days from a blocked win against a 21-day kill. With kill days / 200 the second run (`013103`)
+held level 2 for 45 days and re-armed, but took only 9%: the go started on power the muster could not take
+(unclaimed armies in the 0.5-0.9 band went on vanilla heal trips); batch 10 counts them out and musters at the
+campaign's own refill floor. Open: a per-member go clock, the base-zone Supply Drop, and whether repeated
+waves can outpace 5%/day healing at all.
 
 **Exit check.** Two factions choose different bases without sharing strength or redirecting each other. Swap
 during muster and after dispatch. Confirm safe release and continued local defense.
@@ -401,7 +405,12 @@ during muster and after dispatch. Confirm safe release and continued local defen
 ### 9. Add optional roleplay restrictions, then external editing
 
 Implement the local constraints below for one narrow, auditable action first. Demonstrate a complete match
-with a locally defined role and no provider. Then expose the same choices to the sidecar. A disabled or empty
+with a locally defined role and no provider. First action (being built): `forbidDeclaration` A -> B until a game
+time, from the scenario key `roleplay` bound into the boot (owner `rules/roleplay.py`). War declarations have two
+writers, both in `rules/pairs.py` (the pair decision and the order-completion war); treason by armies is already
+blocked for every Peace partner (`dtru`), sieges cannot land on a partner, our operations are `areAtWar`-gated, and
+vanilla's one hostile operation that can pick a Peace partner (Marauders Raid) is refused for an actor holding a ban. Row `rpblk` records each blocked choice; the
+live check reports violations, blocked choices and expiry. Then expose the same choices to the sidecar. A disabled or empty
 adviser should leave the autonomous decisions unchanged. Recheck all writers when expanding a restriction.
 
 Migrate `tools/steer/{model,providers,digest,events,guards,sidecar}.py` together. Show capabilities, active and

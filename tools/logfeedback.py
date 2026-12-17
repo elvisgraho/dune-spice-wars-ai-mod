@@ -395,8 +395,12 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
     capture_conflicts = defaultdict(list)
     invalid_resumes = []
     command_sources = Counter()
+    # logs with `capyield` rows: tasks._observe_capture takes a campaign member out of a Patrol / Discovery order
+    # (AIOrder type index 5 / 6) in the same pass that logs its `capconflict`, so only one still held by a Military
+    # order is an overlap; older logs keep every row
+    yields = any(e.get('e') == 'capyield' for e in timed)
     for e in timed:
-        if e.get('e') == 'capconflict':
+        if e.get('e') == 'capconflict' and not (yields and e.get('ot') in (5, 6)):
             capture_conflicts[e.get('f')].append(e)
         if e.get('e') != 'dact':
             continue

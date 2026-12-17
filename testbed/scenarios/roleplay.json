@@ -1,0 +1,154 @@
+{
+  "_doc": "`fast` plus the `roleplay` key (strategic step 9, rules/roleplay.py): a faction may not voluntarily start a war on a named faction (`forbidDeclaration`; `untilGameS` is absolute game seconds, 1 day = 30 s, omitted = the whole match). Defense stays allowed. Two rules cover two declaration writers and an expiry. Atreides -> Fremen for the whole match: in the evidence log 20261216-215326-f6a9eb07 Atreides declared on Fremen twice (`pguard` g1490, `dmz` g3305), both through rules/pairs.py `war()`. Fremen -> Atreides until 2400: in log 20261217-004150-8e7957ef the only `dwar` was Fremen -> Atreides `why bk` at g1190 (the base-kill plan), so the ban meets the plan's war, and after g2400 the war is allowed again (expiry). Matches are not deterministic, so a pair that never tries is reported `inconclusive`, not ok. Expect: `rpon` x2 before the first `pdec`; `rpblk` > 0 for each pair (src pguard / dmz / bk), no `rpblk` after g2400; `dwar` Atreides->Fremen 0 for the match and Fremen->Atreides 0 before g2400; no `dstat` Peace/Tribute -> War from either actor without a `dwar`. `mod log --score` prints one `roleplay A->B` line per rule with the verdict. Same seed, speed and AI as fast.json; give `mod match` about 13 min. Copy of fast.json: overlay replaces whole top-level keys, nothing is inherited.",
+  "startResources": {
+    "Solari": 25000,
+    "Plascrete": 6000,
+    "Manpower": 1500,
+    "Authority": 1500,
+    "Influence": 1200,
+    "Intel": 1500,
+    "Agent": 12,
+    "GuildFavor": 300
+  },
+  "armies": {
+    "Atreides": [
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Trooper",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier",
+      "A_Soldier"
+    ],
+    "Harkonnen": [
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Trooper",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Soldier",
+      "H_Demo",
+      "H_Demo",
+      "H_Demo",
+      "H_Elite",
+      "H_Elite"
+    ],
+    "Smugglers": [
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Trooper",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Sneak",
+      "S_Demo",
+      "S_Demo",
+      "S_Elite",
+      "S_Elite"
+    ],
+    "Fremen": [
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Trooper",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Sneak",
+      "F_Special",
+      "F_Special",
+      "F_Demo",
+      "F_Elite",
+      "F_Elite"
+    ],
+    "Corrino": [
+      "C_Trooper",
+      "C_Trooper",
+      "C_Trooper",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Soldier",
+      "C_Special",
+      "C_Elite"
+    ],
+    "Ecaz": [
+      "E_Trooper",
+      "E_Trooper",
+      "E_Trooper",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Soldier",
+      "E_Special",
+      "E_Elite"
+    ],
+    "Vernius": [
+      "V_Soldier",
+      "V_Soldier",
+      "V_Soldier",
+      "V_Trooper",
+      "V_Trooper",
+      "V_Special",
+      "V_Elite",
+      "V_Elite"
+    ]
+  },
+  "humanSlot": 1,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "resAll Hegemony 8000",
+      "res Hegemony 8000",
+      "relationship Atreides Harkonnen War",
+      "relationship Atreides Smugglers War",
+      "relationship Atreides Fremen War",
+      "speed 4"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "lateMinutes": 1,
+  "grantDevelopments": {
+    "Harkonnen": [
+      "SupportStructures"
+    ],
+    "Smugglers": [
+      "SupportStructures"
+    ],
+    "Fremen": [
+      "SupportStructures"
+    ]
+  },
+  "speed": 8,
+  "noRender3d": true,
+  "roleplay": {
+    "Atreides": [
+      {
+        "kind": "forbidDeclaration",
+        "faction": "Fremen"
+      }
+    ],
+    "Fremen": [
+      {
+        "kind": "forbidDeclaration",
+        "faction": "Atreides",
+        "untilGameS": 2400
+      }
+    ]
+  }
+}

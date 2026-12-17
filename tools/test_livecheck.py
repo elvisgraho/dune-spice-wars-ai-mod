@@ -195,6 +195,41 @@ class LiveCheck(unittest.TestCase):
         text = logfeedback.format_feedback(logfeedback.analyze(events))
         self.assertIn('Live checks', text)
 
+    def test_roleplay_verdicts(self):
+        on = [{'e': 'rpon', 'f': 'Atreides', 'to': 'Fremen', 'until': None, 'rule': 0, 'g': 0.0},
+              {'e': 'rpon', 'f': 'Fremen', 'to': 'Atreides', 'until': 2400.0, 'rule': 0, 'g': 0.0}]
+        blk = lambda f, to, src, g: {'e': 'rpblk', 'f': f, 'to': to, 'src': src, 'M': 900.0, 'E': 400.0, 'g': g}  # noqa: E731
+        line = lambda ev, pair: next(x for x in scorecard.livecheck(ev) if x.startswith(f'roleplay {pair}'))  # noqa: E731
+        self.assertEqual([x for x in scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}]) if 'roleplay' in x], [])
+        # blocked choices, a refusal-free match: ok; nothing blocked: inconclusive
+        ok = on + [blk('Atreides', 'Fremen', 'pguard', 1490.0), blk('Atreides', 'Fremen', 'dmz', 3305.0)]
+        out = line(ok, 'Atreides->Fremen')
+        self.assertIn(': ok', out)
+        self.assertIn('blocked 2 [dmz x1', out)
+        self.assertIn('inconclusive', line(ok, 'Fremen->Atreides'))
+        self.assertIn('expired at g 2400', line(ok, 'Fremen->Atreides'))
+        # dtru on the pair counts as the ban having bitten
+        self.assertIn(': ok', line(on + [{'e': 'dtru', 'f': 'Fremen', 'to': 'Atreides', 'src': 'action', 'g': 500.0}], 'Fremen->Atreides'))
+        # a declaration before until is a violation, after until it is allowed
+        self.assertIn('VIOLATION | voluntary dwar 1', line(on + [{'e': 'dwar', 'f': 'Fremen', 'to': 'Atreides', 'r': 1, 'g': 1190.0}], 'Fremen->Atreides'))
+        self.assertNotIn('VIOLATION', line(on + [blk('Fremen', 'Atreides', 'bk', 1000.0), {'e': 'dwar', 'f': 'Fremen', 'to': 'Atreides', 'r': 1, 'g': 2500.0}],
+                                           'Fremen->Atreides'))
+        # War without a same-pair dwar is treason or an effect; a routed one is not counted twice, a refused dwar still counts
+        stat = {'e': 'dstat', 'f': 'Atreides', 'to': 'Fremen', 'st0': 'Peace', 'st1': 'War', 'g': 700.0}
+        self.assertIn('VIOLATION | voluntary dwar 0 | War without dwar (treason or an effect, unattributed) 1', line(on + [stat], 'Atreides->Fremen'))
+        self.assertIn('voluntary dwar 1 | War without dwar (treason or an effect, unattributed) 0',
+                      line(on + [stat, {'e': 'dwar', 'f': 'Atreides', 'to': 'Fremen', 'r': 3, 'g': 700.0}], 'Atreides->Fremen'))
+        # the op veto row has no `to`: counted per actor on each of its lines, never as a pair block
+        veto = {'e': 'rpblk', 'f': 'Atreides', 'src': 'op', 'op': 'MMaraudersRaid', 'g': 800.0}
+        out = line(on + [veto, veto], 'Atreides->Fremen')
+        self.assertIn('ops vetoed 2 [', out)
+        self.assertIn('MMaraudersRaid', out)
+        self.assertIn('inconclusive', out)
+        self.assertNotIn('ops vetoed', line(on + [veto], 'Fremen->Atreides'))
+        # rpblk after until is an expiry bug
+        self.assertIn('EXPIRY BUG: 1 rpblk rows after until', line(on + [blk('Fremen', 'Atreides', 'bk', 2500.0)], 'Fremen->Atreides'))
+        self.assertIn('VIOLATION', line(on + [blk('Fremen', 'Atreides', 'bk', 2500.0)], 'Fremen->Atreides'))
+
 
 if __name__ == '__main__':
     unittest.main()

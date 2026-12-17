@@ -142,5 +142,90 @@ class AllowVictoriesTests(unittest.TestCase):
                 self.mod.check_fast_keys({'allowVictories': bad})
 
 
+class RoleplayConfigTests(unittest.TestCase):
+    """`roleplay` (rules/roleplay.py): the policy is admitted or refused as one unit before any build."""
+    FACTIONS = ['Atreides', 'Harkonnen', 'Smugglers', 'Fremen']
+    RULE = {'kind': 'forbidDeclaration', 'faction': 'Fremen'}
+
+    def parse(self, raw, **kw):
+        from rules.roleplay import parse_roleplay
+        return parse_roleplay(raw, kw.pop('factions', self.FACTIONS), **kw)
+
+    def test_the_shipped_scenario_is_admitted(self):
+        import mod
+        sc = mod.load_scenario('roleplay')
+        mod.check_roleplay(sc)  # SystemExit when refused
+        rules = self.parse(sc['roleplay'], factions=sc['factions'], human=sc['factions'][sc['humanSlot']],
+                           macros=[c for cmds in sc['macros'].values() for c in cmds])
+        self.assertEqual({(a, v) for a, v, _, _ in rules}, {('Atreides', 'Fremen'), ('Fremen', 'Atreides')})
+
+    def test_rules_carry_victim_until_and_index(self):
+        raw = {'Atreides': [self.RULE, {'kind': 'forbidDeclaration', 'faction': 'Harkonnen', 'untilGameS': 2400}]}
+        self.assertEqual(self.parse(raw), (('Atreides', 'Fremen', None, 0), ('Atreides', 'Harkonnen', 2400, 1)))
+
+    def test_no_policy_is_empty(self):
+        self.assertEqual(self.parse(None), ())
+        self.assertEqual(self.parse({}), ())
+
+    def test_each_refusal_refuses_the_whole_policy(self):
+        ok = {'Fremen': [{'kind': 'forbidDeclaration', 'faction': 'Atreides'}]}
+        cases = {
+            'unknown actor': {'Nope': [self.RULE]},
+            'actor not in the match': {'Ecaz': [self.RULE]},
+            'unknown victim': {'Atreides': [{'kind': 'forbidDeclaration', 'faction': 'Nope'}]},
+            'victim not in the match': {'Atreides': [{'kind': 'forbidDeclaration', 'faction': 'Ecaz'}]},
+            'self ban': {'Fremen': [self.RULE]},
+            'duplicate pair': {'Atreides': [self.RULE, dict(self.RULE, untilGameS=100)]},
+            'unsupported kind': {'Atreides': [{'kind': 'forbidTrade', 'faction': 'Fremen'}]},
+            'missing kind': {'Atreides': [{'faction': 'Fremen'}]},
+            'extra key': {'Atreides': [dict(self.RULE, why='x')]},
+            'until zero': {'Atreides': [dict(self.RULE, untilGameS=0)]},
+            'until negative': {'Atreides': [dict(self.RULE, untilGameS=-5)]},
+            'until bool': {'Atreides': [dict(self.RULE, untilGameS=True)]},
+            'until string': {'Atreides': [dict(self.RULE, untilGameS='2400')]},
+            'until nan': {'Atreides': [dict(self.RULE, untilGameS=float('nan'))]},
+            'until inf': {'Atreides': [dict(self.RULE, untilGameS=float('inf'))]},
+            'five rules': {'Atreides': [dict(self.RULE, faction=f) for f in self.FACTIONS[1:]] * 2},
+            'rule not an object': {'Atreides': ['Fremen']},
+            'empty rule list': {'Atreides': []},
+            'not a dict': [self.RULE],
+        }
+        for name, raw in cases.items():
+            with self.assertRaises(ValueError, msg=name):
+                self.parse(raw)
+            with self.assertRaises(ValueError, msg=name + ' beside a good rule'):
+                self.parse(dict(ok, **raw) if isinstance(raw, dict) else raw)
+
+    def test_more_than_four_rules_per_faction(self):
+        five = {'Atreides': [{'kind': 'forbidDeclaration', 'faction': f} for f in
+                             ('Harkonnen', 'Smugglers', 'Fremen', 'Ecaz', 'Vernius')]}
+        with self.assertRaises(ValueError):
+            self.parse(five, factions=self.FACTIONS + ['Ecaz', 'Vernius'])
+
+    def test_a_vanilla_actor_is_refused_but_a_vanilla_victim_is_fine(self):
+        with self.assertRaises(ValueError):
+            self.parse({'Atreides': [self.RULE]}, vanilla=('Atreides',))
+        self.assertTrue(self.parse({'Atreides': [self.RULE]}, vanilla=('Fremen',)))
+
+    def test_the_human_actor_needs_ai_true(self):
+        raw = {'Atreides': [self.RULE]}
+        with self.assertRaises(ValueError):
+            self.parse(raw, human='Atreides', macros=['speed 4'])
+        self.assertTrue(self.parse(raw, human='Atreides', macros=['speed 4', 'ai true']))
+        self.assertTrue(self.parse(raw, human='Harkonnen', macros=[]))
+
+    def test_admission_exits_with_the_scenario_error(self):
+        import mod
+        sc = mod.load_scenario('roleplay')
+        sc['roleplay'] = {'Atreides': [{'kind': 'forbidDeclaration', 'faction': 'Atreides'}]}
+        with self.assertRaises(SystemExit) as e:
+            mod.check_roleplay(sc)
+        self.assertIn('scenario roleplay', str(e.exception))
+
+    def test_without_the_key_the_table_is_always_false(self):
+        ops = Probe.shared().frames['build_roleplay_ban']['fb'].ops  # the default build: no rule code, `Ret false`
+        self.assertEqual([o.op for o in ops], ['Bool', 'Ret'])
+
+
 if __name__ == '__main__':
     unittest.main()

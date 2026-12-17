@@ -31,6 +31,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.commands import _move_to, _do_on
+from rules.micro import flee_owned
 from rules.worm import worm_free_log
 
 
@@ -45,6 +46,10 @@ def _strike_free(fb, b, cx, e, t, skip):
     ended within STRIKE_REST_T s (strikes started in fights micro ran, and `done` ended
     every striker at once before the next pass restarted them on a new target)."""
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', e), offset=skip)
+    nf = _uid('sfl')  # on micro's fight retreat (a Flee Move to a point not reached): the retreat owns it
+    flee_owned(fb, b, cx, b.as_a(e, 'ent.Army', nf), t, nf)
+    fb.op('JAlways', offset=skip)
+    fb.label(nf)
     v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strend'), fb.dyn(e))
     u = _uid('sf')
     fb.op('JNull', reg=v, offset=u)
@@ -312,6 +317,12 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     # not off a worm flee's rock: the flee took it off the sand
     fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ae)
     fb.op('JTrue', cond=st, offset='r')
+    # not off micro's fight retreat either: ArmyFight every STRIKE_T s against its Flee Move every 3 s (Fremen 40164,
+    # 113080: 18 Move / ArmyFight pairs within 0.5 s, match 2026-12-17 00:41). The strike stays listed; its end tests judge it
+    nfl = _uid('rfl')
+    flee_owned(fb, b, cx, b.as_a(ae, 'ent.Army', nfl), t, nfl)
+    fb.op('JAlways', offset='r')
+    fb.label(nfl)
     _do_on(fb, b, cx, ae, 'ArmyFight', ee, fac)
     fb.op('JAlways', offset='r')
     fb.label('stop')

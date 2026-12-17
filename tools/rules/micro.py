@@ -15,7 +15,8 @@ from rules.worm import worm_dest_open, worm_free_log
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
 OUR_HOLD_T = 4  # s: after one of our Moves on an army, micro's commands to it wait this long
-FLEE_OWN_T = 4  # s: an army sent a Flee Move this recently gets no Attack from another fight
+FLEE_OWN_MAX = 30  # s: an army on an accepted Flee Move gets no Attack from another fight until it reaches the point
+FLEE_ARRIVE_R = 20  # ... within this of it (stale-state bound: the Move's age)
 REPOS_OWN_T = 2  # s: ... same for a Reposition Move (vanilla re-sends it every 0.5 s tick while the fight wants it moved)
 ATK_RESEND_T = 6  # s: the same Attack target / kind is re-sent this often at most (vanilla: every tick while walking;
                   # 2 still re-sent every 2 s at Fonbat, each re-send can restart the attack)
@@ -128,6 +129,32 @@ def _flee_move(cx, helpers, new_ids, flee):
     gate_site(cx, flee, w, new_ids, 0, ('@owner',))  # rules/vgate.py
 
 
+def flee_owned(fb, b, cx, army, t, no):
+    """Fall through when `army` (ent.Army) is on an accepted Flee Move (maps `fmt` / `fmx` / `fmy`, at most FLEE_OWN_MAX s
+    old) to a point it hasn't reached (FLEE_ARRIVE_R); jump to `no` otherwise. `t` = state time. The one test of "micro's fight
+    retreat owns this army" for every other order giver (attack-resend, the en-route strike): the Flee site is not called
+    while the army already walks to its point, so the Move's age alone is no owner."""
+    ffv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmt'), fb.dyn(army))
+    fb.op('JNull', reg=ffv, offset=no)
+    q = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=ffv)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', FLEE_OWN_MAX), offset=no)
+    ffx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmx'), fb.dyn(army))
+    ffy = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmy'), fb.dyn(army))
+    fb.op('JNull', reg=ffx, offset=no)
+    fb.op('JNull', reg=ffy, offset=no)
+    fdx, fdy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=fdx, src=ffx)
+    fb.op('SafeCast', dst=fdy, src=ffy)
+    fb.op('Sub', dst=fdx, a=b.field(army, 'posx'), b=fdx)
+    fb.op('Sub', dst=fdy, a=b.field(army, 'posy'), b=fdy)
+    fb.op('Mul', dst=fdx, a=fdx, b=fdx)
+    fb.op('Mul', dst=fdy, a=fdy, b=fdy)
+    fb.op('Add', dst=fdx, a=fdx, b=fdy)
+    fb.op('JSLt', a=fdx, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset=no)
+
+
 def _check_cached_target(fb, b, cx, fac, target, invalid):
     """Revalidate before overriding micro's current pick. Ownerless militia and raiders can still be targets."""
     valid = _uid('cached_target')
@@ -218,12 +245,11 @@ def _attack_resend(cx, helpers, new_ids, site):
     fb.op('Mov', dst=focus_zone, src=fcz)  # publish only if this army actually gets the order
     fb.label('fc_d')
     # one owner across fights (an army in two fights got a Flee Move from one and an
-    # ArmyFight from the other every tick): fleeing (a Flee Move sent within FLEE_OWN_T s, map `fmt`) -> no attack
-    ffv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmt'), fb.dyn(army))
-    fb.op('JNull', reg=ffv, offset='nfl')
-    fb.op('SafeCast', dst=q, src=ffv)
-    fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSGte', a=q, b=b.const('f64', FLEE_OWN_T), offset='nfl')
+    # ArmyFight from the other every tick): fleeing = an accepted Flee Move (maps `fmt` / `fmx` / `fmy`, at most FLEE_OWN_MAX s
+    # old) to a point the army hasn't reached (FLEE_ARRIVE_R) -> no attack. The Flee site is not called while the army
+    # already walks there, so a send-time window (4 s) let one ArmyFight through every ATK_RESEND_T: it reset the
+    # movement mode and the Flee Move went out again in the same tick (Fremen 7702, 23823: x24 in match 2026-12-17 00:41)
+    flee_owned(fb, b, cx, army, t, 'nfl')
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('nfl')

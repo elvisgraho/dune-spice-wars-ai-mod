@@ -115,6 +115,17 @@ class LogReadingTests(unittest.TestCase):
         self.assertNotIn('order_churn', run(lambda i: 100 + i))
         self.assertIn('order_churn', run(lambda i: 500 + i))
 
+    def test_a_capture_conflict_already_yielded_from_a_patrol_is_no_overlap(self):
+        """The rule takes the member out of a Patrol / Discovery order and logs the conflict in the same pass."""
+        def kinds(ot, rows):
+            events = [event('capconflict', 10, ot=ot, a={'id': 1}, oid=7), *rows]
+            return [f['kind'] for f in logfeedback.analyze(events)['findings']]
+
+        yielded = [event('capyield', 10, ot=6, a={'id': 1}, oid=7)]
+        self.assertNotIn('capture_overlap', kinds(6, yielded))
+        self.assertIn('capture_overlap', kinds(1, yielded))  # a Military order still holds it
+        self.assertIn('capture_overlap', kinds(6, []))  # a log from before the yield: every row stays
+
     def test_a_faction_filter_does_not_hide_unparsable_rows(self):
         events = [event('snap'), {'e': 'unparsed', '_parse': 'failed', '_line': 9}]
         report = logfeedback.analyze(events, faction='Fremen')

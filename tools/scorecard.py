@@ -962,10 +962,45 @@ def _live_opvan(ev):
             f'without s {sum(e.get("s") is None for e in cs)}']
 
 
+def _live_roleplay(ev):
+    """Roleplay ban adherence per `rpon` rule (A may not declare on B before `until`): violations, blocked choices, expiry, verdict."""
+    out = []
+    for on in sorted(ev['rpon'], key=_g):
+        a, b = on.get('f'), on.get('to')
+        until = _n(on.get('until'))
+        live = lambda e: until is None or _g(e) < until  # noqa: E731 - the ban still holds at this row
+        pair = lambda e: e.get('f') == a and e.get('to') == b  # noqa: E731
+        wars = [e for e in ev['dwar'] if pair(e) and live(e)]
+        routed = [_g(e) for e in ev['dwar'] if pair(e)]
+        stat = [e for e in ev['dstat'] if pair(e) and live(e) and e.get('st1') == 'War'
+                and e.get('st0') in ('Peace', 'TributeLiege', 'TributeSubject') and not any(abs(_g(e) - g) <= 1 for g in routed)]
+        blk = [e for e in ev['rpblk'] if pair(e)]
+        vet = [e for e in ev['rpblk'] if e.get('f') == a and e.get('src') == 'op' and e.get('to') is None]
+        late = [e for e in blk if until is not None and _g(e) > until]
+        tru = [e for e in ev['dtru'] if pair(e)]
+        bad = wars or stat or late
+        verdict = 'VIOLATION' if bad else ('ok' if blk or tru else 'inconclusive (the ban never bit)')
+        by = {}
+        for e in blk:
+            by.setdefault(e.get('src'), []).append(e)
+        parts = [f'{src} x{len(v)} (g {int(_g(v[0]))}..{int(_g(v[-1]))}, M/E {_r0(v[-1].get("M"))}/{_r0(v[-1].get("E"))})'
+                 for src, v in sorted(by.items(), key=lambda kv: str(kv[0]))]
+        line = (f'roleplay {a}->{b} until {"match end" if until is None else int(until)}: {verdict} | voluntary dwar {len(wars)} '
+                f'| War without dwar (treason or an effect, unattributed) {len(stat)} | blocked {len(blk)}'
+                + (f' [{"; ".join(parts)}]' if parts else '') + f' | dtru {len(tru)}'
+                + (f' | ops vetoed {len(vet)} [{_cnt(e.get("op") for e in vet)}]' if vet else ''))
+        if late:
+            line += f' | EXPIRY BUG: {len(late)} rpblk rows after until (last g {int(_g(late[-1]))})'
+        elif until is not None:
+            line += f' | expired at g {int(until)}'
+        out.append(line)
+    return out
+
+
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
               'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
               'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
-              'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat')
+              'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat', 'rpon', 'rpblk', 'dtru')
 
 
 def livecheck(events):
@@ -978,7 +1013,8 @@ def livecheck(events):
     out = []
     for fn in (_live_worm, _live_rot, _live_basekill, _live_victory, _live_oppress, _live_construction, _live_liberate,
                _live_war, _live_diplomacy, _live_choam, _live_council, _live_survival, _live_misc_rows,
-               _live_offercap, _live_hegfinish, _live_afocus, _live_pdec, _live_opvan, _live_leadfund, _live_consistency):
+               _live_offercap, _live_hegfinish, _live_afocus, _live_pdec, _live_opvan, _live_leadfund, _live_consistency,
+               _live_roleplay):
         try:
             out.extend(fn(ev))
         except Exception as exc:  # noqa: BLE001 - one malformed row must not hide the other areas

@@ -81,6 +81,10 @@ Use live relationships and the action's legality checks. Revalidate on war, truc
 ownership change or coalition change. Protect coalition partners from incidental border wars.
 Consider the cost of abandoning a nearly completed occupation, peace grace periods, Influence
 and the actual threat to the faction. See `peace.py`, `dmz.py`, `tension.py`, `bkill.py` and `pairs.py`.
+A scenario roleplay ban (`forbidDeclaration`, `roleplay.py`) sits ahead of every war ask: the pair decision's `war()` (all kinds,
+base-kill war included) and the order-completion war check it right after the partner skip, before plan / bought / reserve / wake
+and the engine call, so a banned war logs `rpblk` (throttled per pair and writer), sets no wake record and the order ends as
+refused; truce and force-peace offers are untouched.
 
 Producers propose, one local decision acts (`pairs.py`). `dmz` (truce break over border villages or an enclave),
 `pguard` (truce break over our next Annex), `bkprop` (war on the leader, the coalition pact) and `fpeace` (force
@@ -91,7 +95,7 @@ stance (`aimod_pstance`: the leader our response targets, a coalition member, a 
 reading the peace gate also uses for an incoming offer: a partner is never a war target, the leader gets no truce or
 force offer, a war is not declared within `PD_HOLD` s of our own offer to the pair, a coalition pact is not offered while theirs waits in our requests (the gate answers it), and the gate confirms a member's
 pact only when it is exactly one `ImproveRelations` on each side and nothing else (anything else gets vanilla's value
-judgement and its upkeep-trait refusal; the gate marks its response consumed before the confirm / refuse call). A war on a faction other than the leader our response targets (intervene / disrupt / deny) waits, `pdec` act wait why `plan`, for dmz, pguard and the order war (the plan's own war does not ask; an ally or tribute of the leader is not yet an exception). A kept peace is broken only when its purpose is over or a base-kill war on the leader needs it: a ForcePeace we bought holds against dmz / pguard / order wars while the structure it saved is ours (`pdec` act wait why `bought`), and a coalition pact we offered keeps its member a partner while our victory decision still targets the leader it was against. Vanilla's own war declaration on a new order against a peace target (`AIOrders.addOrder`'s completion closure) goes through the same decision (`pdec` why `order`): a refused one ends the order at once instead of stalling at a partner's village. `Trading.doTrade` offers still start on their own (the engine serializes them with ours, the gate answers them; docs/REVERSING.md voluntary writers). A refusal is not retried: it is recorded with its reason and the pair waits
+judgement and its upkeep-trait refusal; the gate marks its response consumed before the confirm / refuse call). A war on a faction other than the leader our response targets (intervene / disrupt / deny) waits, `pdec` act wait why `plan`, for dmz, pguard and the order war (the plan's own war does not ask; there is no exception for the leader's ally or tributary: neither moves strength to the leader in the engine, and a war on an ally is refused by the engine itself, docs/REVERSING.md "Alliance and tribute"). A kept peace is broken only when its purpose is over or a base-kill war on the leader needs it: a ForcePeace we bought holds against dmz / pguard / order wars while the structure it saved is ours (`pdec` act wait why `bought`), and a coalition pact we offered keeps its member a partner while our victory decision still targets the leader it was against. Vanilla's own war declaration on a new order against a peace target (`AIOrders.addOrder`'s completion closure) goes through the same decision (`pdec` why `order`): a refused one ends the order at once instead of stalling at a partner's village. `Trading.doTrade` offers still start on their own (the engine serializes them with ours, the gate answers them; docs/REVERSING.md voluntary writers). A refusal is not retried: it is recorded with its reason and the pair waits
 for it to change (grace periods: the remaining legal window from `HDiplomacy.getRemaining*GracePeriod`, which the engine reads rounded down, so the wake adds one step (a day from 2 days up, else a tenth) and never ends early; missing
 Influence: growth by `PD_FUNDS`; a sent offer: its answer window). A faction reads only public state and its own maps,
 never another faction's proposals or wake records.
@@ -199,7 +203,9 @@ bunker pairs, special regions, Fremen desert closure and a usable foothold. Valu
 action. Check Authority, scout and reserve waits, affordability of alternatives, occupation
 duration, militia, reinforcement and the cost of leaving a keeper. Verify ownership after success.
 
-**Combat and recovery.** Let order phases and `micro.py` handle local targeting, including focus
+**Combat and recovery.** Micro's fight retreat owns an army on an accepted Flee Move until it reaches the
+point (`micro.flee_owned`: maps `fmt`/`fmx`/`fmy`, within `FLEE_ARRIVE_R`, at most `FLEE_OWN_MAX` s): another fight's
+Attack (attack-resend) and the en-route strike (start, join and the ArmyFight re-send) leave it alone. Let order phases and `micro.py` handle local targeting, including focus
 fire. Check time on target and losses, especially when strike and micro disagree. Preserve the
 player's choice to let temporary armies leave lost fights. For a stalled heal, compare progress
 within the same order and destination. Check the danger of the replacement route and avoid
@@ -233,7 +239,7 @@ detected and no Cell Search is started or held, nobody else takes a slot, and `o
 the drop. The victim is the newest held op outside Supply Drop / Cell Search / Cease Fire / base-kill ops (the response falls
 back to any held op). A cancellation counts only when the re-read complete list lacks the mission (`opcell`; else `opcfail`).
 Vanilla owns the Cell Search purchase and launch (200 Solari per search, one village per launch, `opvan`). Survival rows:
-`opsurv` per change of detected / searching / held (detected by, progress, slots, Solari).
+`opsurv` per change of detected / searching / held (detected by, progress, slots, Solari). An actor holding any active roleplay ban (`aimod_rpban(fac, null)`) gets vanilla's Marauders Raid refused in the launch wrapper (`rpblk` src `op`), since vanilla picks its village without a War test; Cell Search, Infiltration Cells and the assassination steps stay vanilla's.
 Harkonnen Toxic Vapors (`opsbrain/vapors.py`, bought last of its loadout): cast on a zone only when the expected life removed from visible
 non-mechanical enemy armies (power x min(life, 0.9), a moving army 0.3 of it) is at least `VAP_MIN_L` and `VAP_FRIEND_K` x what
 our, allied and neutral armies there lose; a besieged village of ours, or a Military order's target zone while its nearest army is still
@@ -401,7 +407,14 @@ supporter Raze orders, field-target selection and turret-village latch have been
 
 - `bkcamp/numbers.py` combines fresh readings for the same base. Before the go, mustered power M
   leaves out armies the dispatch would refill first (below `BC_DEP_LIFE` / `BC_DEP_SUP`), the same refill test the
-  ring march uses (match 20261216-202515: M = P = 1.2M at the go, 34 armies skipped `refill`, ring 0, `kabort`);
+  ring march uses (match 20261216-202515: M = P = 1.2M at the go, 34 armies skipped `refill`, ring 0, `kabort`),
+  and armies the muster cannot take. The muster's entry (`bkfree` in behave.py: `build_free` at `BC_DEP_LIFE` /
+  `BC_DEP_SUP`, the campaign's own refill floors, not vanilla's 0.9 resupply trigger) claims every army above the floors, and the
+  claim holds it out of vanilla's Resupply (heal/picks.py) down to the starving / dying exits: one owner per side of the floor.
+  One that is neither `bkfree` (no order but Patrol, no higher claim) nor already the campaign's (claim renewed within
+  `CLAIM_TTL`, still rallying) is on a vanilla heal trip or in
+  another mission, so it is in P, not in M (match 20261217-013103: M 0.9-1.5M, ring 0-0.33M, `skip busy` and `refill`
+  304 rows of 370);
   from the go on the raze's own gate decides. Separate total defense D,
   gun cover Dg, estimated field defense Da (floored), potential P, mustered M, nearby Mn and
   power actually on the ring. A partner's report can already include our armies.

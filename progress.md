@@ -25,6 +25,19 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 ## Roadmap: autonomous strategy and diplomacy
 
+- [ ] Step 9 `forbidDeclaration` (batch 10, unchecked): owner `rules/roleplay.py` (`parse_roleplay` admits the
+  policy as one unit in `testbed on`; scenario key `roleplay` reaches the boot like `campaignTarget`; always-emitted
+  `aimod_rpban(fac, victim|null)`, `aimod_rpon` logs `rpon` once). Report `_live_roleplay`: per banned pair
+  violations (`dwar` before `until`, `dstat` Peace->War without `dwar`), blocked choices (`rpblk` by src, `dtru`),
+  expiry, verdict ok / VIOLATION / inconclusive. Scenario `roleplay` (fast + Atreides banned from Fremen all match,
+  Fremen from Atreides until 2400). `pairs.py` checks the ban in `war()` for every kind ahead of plan / bought /
+  reserve / wake / `checkDeclareWar` (no wake record, no `pdec` row, `rpblk` src dmz / pguard / bk) and in the
+  order-completion war (reason Invalid, `rpblk` src order); `rpon` at the first pdec pass. Ops: vanilla's picker never launches `CB_*` (no case in
+  `tryLaunchOperation`) and picks Marauders Raid
+  targets from `desiredStatus` != 0 with no War test (data has it
+  `disabled`, never seen live), so `ops-block` refuses it for an actor holding any active ban (`rpblk src op`).
+  Live: both lines `ok`, Fremen->Atreides `expired at g 2400`.
+
 [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md) is the design (user, 2026-12-16: build it from the ground up before
 minor behavior bugs). Its sequence steps are deleted from it as they ship; shipped rules move to AI-POLICY.
 - [ ] Step 1 observers coded, unchecked (batch 4): `dbrk` (`DiplomacyManager.breakTreaty`; callers: UI, rpc,
@@ -53,7 +66,7 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   without a same-pair `dwar` within 1 s (old logs: `dbrk`). Live: every `dwar` r 1 has one `dstat` before it.
   Plan hold coded (batch 7, unchecked): with a victory response of level >= 1, dmz / pguard / order wars on a faction
   other than the plan's leader wait (`pdec act wait why plan`, `pairs._plan_hold`); the base-kill war is unaffected.
-  Open: the leader's ally or tribute as an exception (no reading yet). Live: no non-leader war under a level >= 1 plan.
+  No ally or tribute exception: neither moves strength to the leader (REVERSING "Alliance and tribute"). Live: no non-leader war under a level >= 1 plan.
 - [ ] Step 8 kill time coded, unchecked (batch 4): `VP_KILL_D` 35 is gone; `kr` = (life ratio + 0.75 per further
   main base) x 527 days (23 hp/s while hit x 11% duty, matches 141526/152618/175800, no base died) + 11 days
   assembly; a running campaign's own pace (after 10 days, maps `vkt0`/`vkl0`) can only shorten it; research reads
@@ -162,8 +175,11 @@ Where death or survival cannot be established, report unknowns.
   `deny gap pool|cd`; gov `gap -` once `cnobj deny`; `cnobj dilute` (own share < CN_DIL_OWN 0.25, own route not
   choam) votes `CHOAMDilution` yes (every player loses 20% of its own shares, REVERSING). Needs a match with a CHOAM
   or Governor leader (none in three matches): scenarios `choamlead` (Smugglers 42% shares, 3000 Solari: others
-  `disrupt lim money`) and `choamlead-cd` (25000 Solari: `deny gap cd|pool`, no war); both drop the L macro's
-  Hegemony grant. A Governor leader can't occur while the testbed blocks the Political victory (`cnest lim off`):
+  `disrupt lim money`) and `choamlead-cd` (40%, 25000 Solari: `deny gap cd|pool`, no war); both drop the L macro's
+  Hegemony grant and allow the Economy victory (batch 10: CHOAM the only live route; a buy past 50% ends the match at
+  once, expected tens of days after g900, and after the first share generation in `-cd`; `mod match` should exit 4,
+  game time frozen). Live: Smugglers `vplan plan lead rl choam`, `chbuy` route then bid; others as above; optional
+  `cnobj dilute` + CHOAMDilution votes (random agenda). A Governor leader can't occur while the testbed blocks the Political victory (`cnest lim off`):
   scenario key `allowVictories` (boot patch `allow-victory-*` on the console closure's blocked list) and `govlead`
   (Political allowed, Influence cap 1200, Harkonnen Standing 450 + `charter CouncilSpeaker Harkonnen`). First run
   `010514` (build 038c84a, 114 game min, clean): allowVictories works (`cnest lim inel`, was `off`), Influence 1200
@@ -177,17 +193,24 @@ Where death or survival cannot be established, report unknowns.
   before a dmz war; an order ended by an `end` row; 42 TradeExpired re-confirms from vanilla's answer alert, which
   cost nothing): scorecard counts only truce/pact/force offers, ends an order at `stop` or `end`, and reports
   TradeExpired as `stale re-confirm` noise (batch 9).
-  CHOAMDilution needs `allowVictories: ["Economy"]` without a CHOAM win inside the match: open.
 - [ ] Trade funding coded, unchecked (batch 5): dipobs `_leader_gate` refuses sending / accepting a deal that gives
   the leader our response targets its route's resource (heg Spice + Influence, gov Influence, choam Solari), except
   against our own Spice tax shortage. Evidence: the leader was party to 23/37 and 12/30 accepted deals, almost all with
   a faction targeting it. Live: TESTBED "Trade funding check" (`dlead`, `leader funding:`; watch refused-send retries).
 - [ ] Campaign go: arrival-based ring commit, out-of-war members kept home, no `kstrike` in the regen window (004150:
-  one 140 s strike, 24% of the base). Re-arm in place after a lost wave coded (batch 8, unchecked: `kitend` -> `phase`
-  2->2 when a member holds a fresh kit or the finish is urgent; `kitend.dhp` = base share taken). killplan now divides
-  kill days by 200 (004150 dropped at `elr` 5-7 d vs 8-10 d run need; the leader passes 30000 by ~g2330 from captures
-  whatever the boost): expect `vplan` lvl 2 intervene until ~g2210-2330, then disrupt. Live: after `kitend` a 2->2
-  `phase`, a later `kring`, then `kstrike` or `kabort`; never silent while `vplan` stays level 2.
+  one 140 s strike, 24% of the base). Re-arm in place (batch 8) and killplan kill days / 200: `013103` (8119620)
+  held level 2 g860-2230 as designed (then the leader reached its blocked finish), the go cycled 1->2->3 three times
+  and re-armed 2->2 at g2165, but the base only fell to 91% (1, 0, 8 pp per window; `skip busy` 157, `refill` 148,
+  gather `arr` med 401038 vs `need` 181358, 1 `kstrike`, 2 `kabort`). Cause: the go started on mustered power M
+  the muster could not take (ring/M at best 0.27; 304 of 370 `skip` rows busy or refill: armies in the 0.5-0.9
+  band counted in M but unclaimed, so vanilla sent them on Resupply trips 400-900 out). Batch 10 (unchecked):
+  before the go M counts only armies the muster would take (`free`, or already the campaign's and rallying).
+  The muster now claims at the campaign's own refill floors (`bkfree` in behave.py: life 0.6, supply 0.5), so an
+  army it counts on stays out of vanilla's 0.9 Resupply trip (heal/picks already holds claimed armies); below the
+  floor vanilla heals it. Live: first `gather` ring+arr >= 0.5 x M, fewer `skip busy`, no ring-0 `kabort`, no `heal
+  act detour` for 0.6-0.9 armies of a member in phase 1-2; muster time lengthens. Open: the go clock and `KS_GIVEUP` are per
+  base (one late member is counted out, one `kabort` regroups all); one wave can't kill 40000 hp at 12-24 hp/s;
+  the base-zone Supply Drop never cast; Smugglers' staging 640-970 out.
 - [ ] Not built from the kill plan: the switching rule's "kill close" test, and
   the anvil (Plan B: strike when the defender's army `Da` stays under half its median for 60 s; `window` rows are the
   shadow).
@@ -195,12 +218,23 @@ Where death or survival cannot be established, report unknowns.
 
 ## Open: commands and ownership
 
+- [ ] Memory per match (batch 10, unchecked): match.ps1 samples D4X.exe WorkingSet64 / PrivateMemorySize64 about once
+  a real minute into `game.memory.json`; `mod log` copies it into the archive meta (`memory`) and prints `memory: ws
+  start/peak/last ..., growth MB per game hour`. Why: `013103` grew ~3.0 -> 5.4 GB between 5 and 20 real minutes.
+  Compare the line across builds: growth that rises on a build adding log hooks points at a leak.
+
 - [ ] Move + ArmyFight within 0.5 s: 526 pairs in `20261216-190930`, 437 vanilla micro/micro (two fights steering one
   army; Harkonnen #9767 x18). Only a Flee Move made the Attack site yield; now the Reposition site stamps `rpt` and
   `_attack_resend` skips for `REPOS_OWN_T` 2 s (site inferred from 0.5 s repeats, `dact` has no site tag). Live:
   `command_conflict` micro/micro near 0; no army left without a fight for long after repositioning. Left: spos re-send
   every `SPOS_T` 4 s equals `OUR_HOLD_T`, so micro's ArmyFight slips in at each re-send (~20 pairs); strike's own
-  Move + ArmyFight (14).
+  Move + ArmyFight (14). Killplan `004150` (batch 10, unchecked): micro Attack vs micro Flee every 6 s (the 4 s `fmt`
+  window expired while the army walked to the flee point, the Flee site is silent then) and strike's ArmyFight every
+  2 s against a Flee Move. One owner test now: `micro.flee_owned` (accepted Flee Move, point not reached within
+  `FLEE_ARRIVE_R` 20, at most `FLEE_OWN_MAX` 30 s) makes `_attack_resend` yield, and strike neither starts, joins nor
+  re-sends on a fleeing army. `capture_overlap` x24 was 22 `capconflict` rows logged right after the `capyield` that
+  resolved them (logfeedback skips Patrol/Discovery rows when `capyield` exists); 2 vanilla Military fights stay.
+  Live: no Fremen `command_conflict` with `strike.build_strike`; micro/micro pairs only state transitions.
 - [ ] Command conflicts: a strike now ends when its order reaches Action (the capture leash owns occupiers; was 14 strike->spos pairs in 152618).
   Open, no harm shown: `_do_on` stamp needs an Attack-site-only hold map (`ourmv` would block Flee); militia target
   switching; distant melee targets. Tool: `tools\ownership_report.py LOG`.

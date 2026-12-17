@@ -59,10 +59,11 @@ FLIPS = {
 }
 
 
-def _ai_log(code, wormtest=None, campaign_target=None, optest=None):
+def _ai_log(code, wormtest=None, campaign_target=None, optest=None, roleplay=None):
     """wormtest: the active scenario's `wormTest` (rules/wormtest.py); None emits no worm-test rule.
     optest: its `opTest` (rules/optest.py); None emits no op-zone test rule.
-    campaign_target: its `campaignTarget` (rules/bkcamp/muster.py); None leaves the campaign's village choice as is."""
+    campaign_target: its `campaignTarget` (rules/bkcamp/muster.py); None leaves the campaign's village choice as is.
+    roleplay: its `roleplay` (rules/roleplay.py); None / empty emits a ban table that is always false."""
     import json
     from pathlib import Path
     import inject
@@ -71,7 +72,7 @@ def _ai_log(code, wormtest=None, campaign_target=None, optest=None):
     if not isinstance(micro_repeats, bool):
         raise ValueError('ailog.json micro_repeats must be true or false')
     return inject.apply(code, cfg.get('trace', []), cfg.get('trace_per_caller', []), micro_repeats=micro_repeats,
-                        wormtest=wormtest, campaign_target=campaign_target, optest=optest)
+                        wormtest=wormtest, campaign_target=campaign_target, optest=optest, roleplay=roleplay)
 
 
 def _inherited_field_name(code, func, reg, index):
@@ -96,7 +97,7 @@ def _render3d_calls(code):
     return f, hits
 
 
-def _no_render3d(code, wormtest=None, campaign_target=None, optest=None):
+def _no_render3d(code, wormtest=None, campaign_target=None, optest=None, roleplay=None):
     """Testbed only (scenario `noRender3d`): AppBase.render skips the 3D world render, so the GPU and the main thread
     do no scene draw, while `s2d.render` (the UI) and the game update (hxd.App.mainLoop runs update first) stay.
     Each `s3d.render(e)` call becomes `Null` on its scene register (one op for one op, no jump moves; not Nop, which the
@@ -154,7 +155,7 @@ def _allow_victory(name):
     """Testbed only (scenario `allowVictories`): `allFactionsNewGame` blocks Hegemony, Political and Economy, so a match
     never ends by them. The array keeps its length: the slot of `name` reads Hegemony's global instead (still blocked),
     so `Game.isVictoryAvailable(name)` is true and nothing else changes."""
-    def patch(code, wormtest=None, campaign_target=None, optest=None):
+    def patch(code, wormtest=None, campaign_target=None, optest=None, roleplay=None):
         f, slots = _blocked_victory_slots(code)
         src = f.ops[slots['Hegemony']].df['global'].value
         slot = f.ops[slots[name]].df['global']
@@ -171,12 +172,14 @@ STRUCTURAL = {
 }
 
 
-def apply(raw_path, patch_ids, wormtest=None, campaign_target=None, optest=None):
+def apply(raw_path, patch_ids, wormtest=None, campaign_target=None, optest=None, roleplay=None):
     """Return (patched bytes, report). Raises unless every patch finds its expected original state.
     wormtest (a scenario's `wormTest`) adds the worm-test rule to `ai-log`; campaign_target (its `campaignTarget`)
-    pins a faction's campaign village in it; optest (its `opTest`) adds the op-zone test rule."""
-    if (wormtest is not None or campaign_target is not None or optest is not None) and 'ai-log' not in patch_ids:
-        raise ValueError('wormTest, campaignTarget and opTest need the ai-log patch')
+    pins a faction's campaign village in it; optest (its `opTest`) adds the op-zone test rule; roleplay (its `roleplay`)
+    fills the declaration-ban table (rules/roleplay.py)."""
+    if (wormtest is not None or campaign_target is not None or optest is not None or roleplay is not None) \
+            and 'ai-log' not in patch_ids:
+        raise ValueError('wormTest, campaignTarget, opTest and roleplay need the ai-log patch')
     code = load(raw_path)
     n_funcs = len(code.functions)
     report = {}
@@ -189,7 +192,7 @@ def apply(raw_path, patch_ids, wormtest=None, campaign_target=None, optest=None)
             slot.value = after
             report[pid] = 'flipped'
         else:
-            report[pid] = STRUCTURAL[pid](code, wormtest, campaign_target, optest)
+            report[pid] = STRUCTURAL[pid](code, wormtest, campaign_target, optest, roleplay)
     out = code.serialise()
     check = Bytecode.from_bytes(out)  # must re-parse
     for pid in patch_ids:

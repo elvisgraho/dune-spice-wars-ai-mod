@@ -61,6 +61,19 @@ class MicroInputTests(unittest.TestCase):
         self.issue('flee', point, self.ok)
         self.assertEqual(self.sent, [point, point, enemy, point])
 
+    def test_flee_owns_the_army_until_it_arrives(self):
+        # The Flee site isn't called while the army walks to its point: the owner is the accepted Move, not a send-time window.
+        far, enemy = Obj(x=500, y=400), Obj()
+        self.army.update(posx=0.0, posy=0.0)
+        self.assertEqual(self.issue('flee', far, self.ok), self.ok)
+        self.state['time'] = 110.0  # 10 s on: the old 4 s window had expired and let an ArmyFight through
+        self.issue('attack', enemy, self.ok)
+        self.assertEqual(self.sent, [far])
+        self.army.update(posx=495.0, posy=395.0)  # arrived
+        self.issue('attack', enemy, self.ok)
+        self.assertEqual(self.sent, [far, enemy])
+        self.state['time'] = 100.0
+
     def test_rejected_attack_neither_claims_focus_nor_sticks(self):
         first, second = Obj(), Obj()
         self.issue('attack', first, self.failed)

@@ -515,7 +515,7 @@ def testbed_patch_ids(sc):
             + [f'allow-victory-{n}' for n in sc.get('allowVictories', [])])
 
 
-def build_boots(todo, patch_ids, wormtest=None, campaign_target=None, optest=None):
+def build_boots(todo, patch_ids, wormtest=None, campaign_target=None, optest=None, roleplay=None):
     import boot  # needs crashlink (.venv)
     if len(todo) > 1:
         from concurrent.futures import ProcessPoolExecutor
@@ -526,10 +526,11 @@ def build_boots(todo, patch_ids, wormtest=None, campaign_target=None, optest=Non
             print('Worker pool unavailable (access denied). Building boots sequentially.')
         else:
             with pool:
-                futs = {name: pool.submit(boot.apply, BACKUP / name, patch_ids, wormtest, campaign_target, optest)
+                futs = {name: pool.submit(boot.apply, BACKUP / name, patch_ids, wormtest, campaign_target, optest,
+                                    roleplay)
                         for name in todo}
                 return {name: f.result() for name, f in futs.items()}
-    return {name: boot.apply(BACKUP / name, patch_ids, wormtest, campaign_target, optest) for name in todo}
+    return {name: boot.apply(BACKUP / name, patch_ids, wormtest, campaign_target, optest, roleplay) for name in todo}
 
 
 def set_switches(switches):
@@ -545,9 +546,9 @@ def set_switches(switches):
         raise SystemExit(f'ERROR: scenario switches: {e}')
 
 
-def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=None, optest=None):
+def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=None, optest=None, roleplay=None):
     """wormtest / campaign_target / switches / optest: the scenario's `wormTest` (rules/wormtest.py) / `campaignTarget`
-    (rules/bkcamp/muster.py) / `switches` (set_switches, applied by the caller) / `opTest` (rules/optest.py); a different value than the installed
+    (rules/bkcamp/muster.py) / `switches` (set_switches, applied by the caller) / `opTest` (rules/optest.py) / `roleplay` (rules/roleplay.py); a different value than the installed
     boots' re-patches, and the boot record (archived with each log) names them.
 
     Crash-safe: the new boots are staged as temp files, state.json then records every new boot (`boot`) and the names
@@ -567,6 +568,7 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=
         if (ours and recs[name]['patches'] == patch_ids and recs[name].get('wormTest') == wormtest
                 and recs[name].get('campaignTarget') == campaign_target
                 and recs[name].get('opTest') == optest
+                and recs[name].get('roleplay') == roleplay
                 and (recs[name].get('switches') or {}) == (switches or {})
                 and recs[name].get('tool') == tool):
             print(f'{name}: already patched')
@@ -580,7 +582,7 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=
             raise SystemExit(f'ERROR: {name} is not the baseline original; restore it (Steam > Verify files) first')
         todo.append(name)
     # Finish every requested build before replacing either installed boot.
-    results = build_boots(todo, patch_ids, wormtest, campaign_target, optest)
+    results = build_boots(todo, patch_ids, wormtest, campaign_target, optest, roleplay)
     staged, reports = {}, {}
     try:
         for name in todo:
@@ -595,6 +597,7 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=
             reports[name] = report
             recs[name] = {'patches': patch_ids, 'patched': hashlib.sha256(out).hexdigest(), 'tool': tool,
                           'wormTest': wormtest, 'campaignTarget': campaign_target, 'opTest': optest,
+                          'roleplay': roleplay,
                           'switches': switches or {},
                           'log_schema': schema}
         if staged:
@@ -651,6 +654,18 @@ def check_fast_keys(sc):
     allow = sc.get('allowVictories', [])
     if not isinstance(allow, list) or len(set(allow)) != len(allow) or any(n not in boot.ALLOWABLE_VICTORIES for n in allow):
         raise SystemExit(f'ERROR: scenario allowVictories must be a list of distinct names from {list(boot.ALLOWABLE_VICTORIES)}, got {allow!r}')
+
+
+def check_roleplay(sc):
+    """Admission of the scenario's `roleplay` policy (rules/roleplay.py): refused as one unit before any build."""
+    from rules import roleplay, thresholds
+    factions = sc['factions']
+    human = factions[sc['humanSlot']] if 0 <= sc['humanSlot'] < len(factions) else None
+    macros = [c for cmds in sc['macros'].values() for c in cmds]
+    try:
+        roleplay.parse_roleplay(sc.get('roleplay'), factions, thresholds.VANILLA_FACTIONS, human, macros)
+    except ValueError as e:
+        raise SystemExit(f'ERROR: scenario roleplay: {e}')
 
 
 def x4_scale(sc):
@@ -753,9 +768,10 @@ def cmd_testbed(args):
         sc = load_scenario(args.scenario)
         check_fast_keys(sc)
         set_switches(sc.get('switches'))
+        check_roleplay(sc)
         built = build(testbed=True, state=state)
         patch_boots(state, testbed_patch_ids(sc), sc.get('wormTest'), sc.get('campaignTarget'), sc.get('switches'),
-                    sc.get('opTest'))
+                    sc.get('opTest'), sc.get('roleplay'))
         save_state(state)
         set_prefs(state, sc)
         save_state(state)
@@ -885,8 +901,12 @@ def cmd_log(args):
         tools_match = bool(tools_match and boots_match and log_is_newer)
         if tools_match and (WORK / 'crumbs.json').exists():
             crumbs = json.loads((WORK / 'crumbs.json').read_text(encoding='utf-8'))
+        memory = GAME / 'game.memory.json'  # match.ps1's D4X.exe memory samples; only the match that wrote this log counts
+        samples = (json.loads(memory.read_text(encoding='utf-8-sig'))  # PowerShell 5.1 writes a BOM
+                   if memory.exists() and memory.stat().st_mtime >= src.stat().st_mtime - 120 else None)
         archived = logarchive.archive(raw, WORK / 'logs', {'installed_boots': installed, 'crumbs': crumbs,
-                                      'source_map_matches_build': tools_match})
+                                      'source_map_matches_build': tools_match,
+                                      'memory': logarchive.memory_record(samples)})
         provenance = logarchive.inspect_archive(archived, raw)
         crumbs = logarchive.source_map(archived, provenance)
     health_text = health(src, text) if '[Game]' in text else 'HEALTH unavailable: AIMOD-only log; original game exceptions were not archived'
@@ -935,6 +955,9 @@ def cmd_log(args):
         return
     print(health_text)
     print(f'Source: {report["source"]["sha256"][:16]} | archive={provenance["status"]} | source map={crumbs is not None}')
+    memory_line = logarchive.memory_line(provenance['metadata'])
+    if memory_line:
+        print(memory_line)
     if provenance['issues'] or decode_errors:
         print('DATA WARNING: ' + '; '.join(provenance['issues'] + (['invalid UTF-8; original bytes preserved'] if decode_errors else [])))
     if args.score:

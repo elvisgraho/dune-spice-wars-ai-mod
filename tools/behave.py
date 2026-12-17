@@ -43,6 +43,7 @@ from rules.offercap import build_offer_cap
 from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide, build_order_war
 from rules.worm import *  # noqa: F401,F403
 from rules.optest import build_op_test
+from rules.roleplay import build_roleplay_ban, build_roleplay_on
 from rules.wormtest import build_worm_test
 from rules.goals import build_goal_hold, build_goal_lead, build_goal_weight, build_goals
 from rules.annex.focus import build_annex_focus
@@ -65,6 +66,7 @@ from rules.choam import build_choam_tick  # noqa: E402
 from rules.council import build_council_tick, build_council_observer  # noqa: E402
 from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
+from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP  # noqa: E402
 from rules.micro import fix_micro_inputs  # noqa: E402
 from rules.opsbrain import build_ops, build_ops_buy, build_agent_steer
 from rules.drain import build_drain
@@ -250,6 +252,8 @@ def _install(cx, helpers, new_ids):
     report.update(strat_levers(cx, new_ids))
     dmz = build_dmz(cx, helpers, fpow, defend)  # rules/dmz.py: border observation, truce-break proposal
     pguard = build_pguard(cx, helpers, fpow, defend, pw)  # rules/dmz.py: truce-break proposal over our next Annex
+    helpers['rpban'], helpers['rpon'] = build_roleplay_ban(cx, helpers), build_roleplay_on(cx, helpers)  # rules/roleplay.py: the scenario's declaration bans (empty table: always false)
+    new_ids.update({helpers['rpban'], helpers['rpon']})
     stance = build_pair_stance(cx, defend)  # rules/pairs.py: the directed pair reading (leader / member / held siege)
     pwake = build_pair_wake(cx)  # rules/pairs.py: wake records of refused actions
     new_ids.update({stance, pwake})
@@ -365,7 +369,10 @@ def _install(cx, helpers, new_ids):
     victory = build_victory_tick(cx, helpers)  # rules/victory.py: the one victory decision, level = its projection
     bkprop = build_bkill_propose(cx, helpers)  # rules/bkill.py: proposals: war on the leader, coalition truce offers
     pdec = build_pair_decide(cx, helpers, fpow, stance, pwake)  # rules/pairs.py: the one decision per pair (after every producer)
-    bkcamp = build_bk_campaign(cx, helpers, pw, free)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
+    # the campaign's own entry test: life / supply at its refill floor (BC_DEP_*), not vanilla's 0.9 (an army between the floors
+    # fell to vanilla's Resupply trip, 400-900 away, while M counted it); below the floor vanilla heals it
+    bkfree = build_free(cx, pw, BC_DEP_LIFE, BC_DEP_SUP)
+    bkcamp = build_bk_campaign(cx, helpers, pw, bkfree)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
     chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])

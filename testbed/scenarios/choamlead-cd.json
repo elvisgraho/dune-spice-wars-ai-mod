@@ -1,5 +1,5 @@
 {
-  "_doc": "CHOAM-route test on the `fast` setup (speed 8, noRender3d, seed 5705907, grantDevelopments as fast). Smugglers start with 420 CHOAMShare (`factionResources`; Harkonnen's own 10 in the data shows the start resource is honoured and CHOAMShare has no storage cap), i.e. 42% of the 1000 total: above CHOAM_MIN 0.38 with every other faction under CHOAM_RIVAL 0.30, so rules/bkill.py pads its CHOAM finish into a leader ETA the moment the market opens (game day 30, g 900). The L macro has NO Hegemony grant (fast's `resAll` / `res` +8000 would make the leader a heg leader: 20200 of 30000, ETA far under any CHOAM finish); it keeps the wars on Atreides and the speed line. lateMinutes stays 1 so the press still happens; match.ps1 logs 'no resAll Hegemony grant, not judged' and does not re-press. Hegemony, Political and Economy victories are blocked in the testbed, so crossing 50% does not end the match (the bid keeps buying, a share generation can take the faction back under half). The Governor route cannot run here (cnest lim off in every row: the charter exists only with the Political victory on). Cooldown-limited sibling of `choamlead`: Smugglers keep fast's 25000 Solari, so the money limit is gone and the finish reads lim cd (5-share lots, 25 days x 81 / 1000 of same-direction cooldown) or pool: a CHOAM leader whose limit is not money makes the others answer `deny` (level 0, no war), `gap` = the limit (cd / pool), since no rule counters it.",
+  "_doc": "CHOAM-route test on the `fast` setup (speed 8, noRender3d, seed 5705907, grantDevelopments as fast). Smugglers start with 400 CHOAMShare (`factionResources`; Harkonnen's own 10 in the data shows the start resource is honoured and CHOAMShare has no storage cap), i.e. 40% of the 1000 total: above CHOAM_MIN 0.38 with every other faction under CHOAM_RIVAL 0.30, so rules/bkill.py pads its CHOAM finish into a leader ETA the moment the market opens (game day 30, g 900). The L macro has NO Hegemony grant (fast's `resAll` / `res` +8000 would make the leader a heg leader: 20200 of 30000, ETA far under any CHOAM finish); it keeps the wars on Atreides and the speed line. lateMinutes stays 1 so the press still happens; match.ps1 logs 'no resAll Hegemony grant, not judged' and does not re-press. `allowVictories` Economy: the CHOAM route is live (rules/bkill.py `_routes_enabled` reads `Game.isVictoryAvailable`; with all three blocked it reads all on, with only Economy open it is the one route, heg and Governor read off), and the match ENDS the moment a buy takes a player above 50% of the total (`ChoamMarket.checkVictory`, strict, no hold time). The Governor route cannot run here (Political stays blocked: cnest lim off). Cooldown-limited sibling of `choamlead`: Smugglers keep fast's 25000 Solari, so the money limit is gone and the finish reads lim cd (5-share lots, 25 days x 81 / 1000 of same-direction cooldown) or pool: a CHOAM leader whose limit is not money makes the others answer `deny` (level 0, no war), `gap` = the limit (cd / pool), since no rule counters it. Start share 400, not 420: crossing 50% needs 101 shares against a pool of 100 at the opening, so with 25000 Solari the win waits for the first share generation after the market opens (a spice report, 25-day cycle) and the Minor Houses' pool movements instead of coming a game day or two after g 900 (about 8 s real at speed 8: 81 shares x 25 days / 1000 of cooldown is 2 game days with the 420 start); 40% stays above CHOAM_MIN 0.38 at the opening (a generation of +5% of the total would put 400 under 38%, route buying keeps it above).",
   "startResources": {
     "Solari": 25000,
     "Plascrete": 6000,
@@ -136,7 +136,10 @@
   "noRender3d": true,
   "factionResources": {
     "Smugglers": {
-      "CHOAMShare": 420
+      "CHOAMShare": 400
     }
-  }
+  },
+  "allowVictories": [
+    "Economy"
+  ]
 }

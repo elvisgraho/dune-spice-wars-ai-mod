@@ -125,8 +125,29 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.handlers[ai] = lambda e: e.get('ai', True)
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=Obj(posx=0, posy=0),
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, bcpm={}, gph=1, gq=0.0)
+                         mn=0.0, pp=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, bcpm={}, gph=1, gq=0.0,
+                         orders=[], bcmc={})
         self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
+
+    def test_mustered_power_counts_only_armies_the_muster_can_take(self):
+        """`_emit_numbers` (numbers.py `m_fok`): before the go M counts an army only when the muster's entry would take it
+        (`free`, or one the campaign claimed within CLAIM_TTL and still rallying); one on a heal trip (not free, not ours)
+        stays in P. From the go on the raze's own gate decides, so the same army counts."""
+        from rules.thresholds import P_RALLY
+        fac, ld = Obj(kind='F'), Obj(kind='L')
+        base = Obj(posx=0, posy=0)
+        ready, away, held = (Obj(posx=300, posy=0, power=p_, owner=fac, free=f_) for p_, f_ in ((100, True), (50, False), (30, False)))
+        for gph, want in ((1, 130), (2, 180)):
+            with self.subTest(gph=gph):
+                p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
+                                 st=Obj(armies=[ready, away, held], factions=Arr([fac]), time=100), sarr=[ready, away, held],
+                                 t=100, k=0, mm_=0.0, mn=0.0, pp=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)},
+                                 bcpm={}, gph=gph, gq=0.0, orders=[], bcmc={held: 99})
+                p.maps[p.map_ids['tkp']][held] = P_RALLY
+                p.maps[p.map_ids['tkt']][held] = 99
+                self.reaches(p, p.fb.labels['ma'] - 2, {'gm_d'})
+                self.assertEqual(p.regs[p.frame['mm_']], want)
+                self.assertEqual(p.regs[p.frame['pp']], 180)
 
     def test_numbers_count_only_members_of_the_same_campaign_base(self):
         """State integrity (docs/AI-POLICY.md "Campaign target"): a faction at level 2 against the same leader counts in P only
@@ -139,7 +160,8 @@ class EmittedSectionsRun(unittest.TestCase):
         armies = [Obj(posx=300, posy=0, power=p_, owner=o) for p_, o in ((100, fac), (70, same), (30, other), (20, away))]
         p = self.p.setup('_emit_numbers', fac=fac, ld=ld, be=base,
                          st=Obj(armies=armies, factions=Arr([fac]), time=100), sarr=armies, t=100, k=0, mm_=0.0,
-                         mn=0.0, pp=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, bcpm={}, gph=1, gq=0.0)
+                         mn=0.0, pp=0.0, q=0.0, zero=0.0, bcsg={fac: Obj(posx=700, posy=0)}, bcpm={}, gph=1, gq=0.0,
+                         orders=[], bcmc={})
         m = lambda n: p.maps[p.map_ids[n]]
         for f in (same, other, away):
             m('bkv')[f] = 2
@@ -292,6 +314,38 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertIn(p.run(0, {'rdone'}, before_op='MakeEnum'), {'rdone', 'MakeEnum'})
         except Moved:
             pass
+
+    def test_strike_leaves_a_fleeing_army_to_micro(self):
+        """Pass 1's keep step re-sends ArmyFight to a striking army that nothing else took off its target; one on micro's
+        accepted Flee Move to a point it hasn't reached (maps fmt / fmx / fmy) gets none (rules.micro.flee_owned)."""
+        p = self.p
+        frame = p.frames['build_strike']
+        fid = {name: f for f, name in p.names.items()}
+        for fleeing in (False, True):
+            fac, enemy, army = Obj(kind='Fremen'), Obj(kind='Atreides'), Obj(posx=0, posy=0)
+            p.wars = {frozenset((fac, enemy))}
+            fac['armies'] = Obj(array=[army])
+            target, order = Obj(posx=60, posy=0, owner=enemy), Obj(units=[army], phase=REGROUP)
+            for name, value in (('strk', 98.0), ('strt', target), ('strs', 95.0), ('stro', order), ('strx', 0.0),
+                                ('stry', 0.0)):
+                p.maps[p.map_ids[name]][army] = value
+            for name, value in (('fmt', 99.0), ('fmx', 300.0), ('fmy', 0.0)):
+                if fleeing:
+                    p.maps[p.map_ids[name]][army] = value
+                else:
+                    p.maps[p.map_ids[name]].pop(army, None)
+            mil = Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[order])))
+            p.setup('build_strike')
+            p.regs.update({0: mil, 1: 1.0})
+            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, armies=[army, target])))
+            p.handlers = {frame['helpers']['wormonly']: lambda a: False, fid['ent.Entity.getFightingTarget']: lambda a: None,
+                          fid['ent.MobileEntity.get_pathGrid']: lambda a: None, frame['threat']: lambda *a: 0.0,
+                          frame['cover']: lambda *a: 0.0}
+            stop = p.run(0, {'rdone'}, before_op='MakeEnum')
+            if fleeing:
+                self.assertEqual(stop, 'rdone')  # no ArmyFight built for it
+            else:
+                self.assertIn(stop, {'rdone', 'MakeEnum'})
 
     def test_resupply_guard_runs(self):
         p = self.p
@@ -515,10 +569,13 @@ class EmittedSectionsRun(unittest.TestCase):
         """Function ids emitted by dipobs `builder`, in build order (build_dip_answer: cancel, refuse, then confirm)."""
         return sorted(f for f, v in p.built.items() if v[0].endswith(builder))
 
-    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0, bought=None, village=None, plan=None):
+    def _decide(self, proposals, stance=0, at_war=False, check=1, incoming=False, reserve=None, quote=50.0, bought=None, village=None, plan=None, ban=False):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}  # the kept-peace records outlive a case: start empty
         self.p.logs = []
         p, frame, us, them, state, calls, reason = self._pair_world('build_pair_decide')
+        # the roleplay ban (rules/roleplay.py `aimod_rpban`) and its policy log are injected: the default build has no policy
+        p.handlers[frame['helpers']['rpban']] = lambda f, e: ban
+        p.handlers[frame['helpers']['rpon']] = lambda f: None
         reason['quote'] = quote
         if reserve is not None:  # the council's Influence reserve (map cnres, rules/council.py inf_reserve)
             p.maps[p.map_ids['cnres']][us] = reserve
@@ -601,6 +658,20 @@ class EmittedSectionsRun(unittest.TestCase):
         p, us, them, calls, rows = self._decide([1, 2], stance=2)
         self.assertEqual(calls['war'], [])
 
+    def test_pair_decision_roleplay_ban_stops_every_war_ask(self):
+        # a banned pair: no engine check, no declaration, no wake record, one `rpblk` row (src = the proposal) and no `pdec`
+        # row, the proposal consumed; not banned: the existing behavior
+        for kind, stance, src in ((1, 0, 'dmz'), (2, 0, 'pguard'), (3, 1, 'bk')):
+            p, us, them, calls, rows = self._decide([kind], stance=stance, ban=True)
+            self.assertEqual((calls['war'], calls['wake'], rows), ([], [], []), kind)
+            self.assertEqual([r['src'] for r in p.logs if r.get('e') == 'rpblk'], [src], kind)
+            self.assertNotIn(them, p.maps[p.map_ids[f'pp{kind}']].get(us, {}))
+            p, us, them, calls, rows = self._decide([kind], stance=stance)
+            self.assertEqual(len(calls['war']), 1, kind)
+            self.assertEqual([r for r in p.logs if r.get('e') == 'rpblk'], [], kind)
+        p, us, them, calls, rows = self._decide([3], stance=1, ban=True, at_war=True)  # at war: nothing to ban
+        self.assertEqual([r for r in p.logs if r.get('e') == 'rpblk'], [])
+
     def test_pair_decision_waits_out_a_known_refusal(self):
         grace = self.EREASON.index('PeaceGracePeriod')
         p, us, them, calls, rows = self._decide([1], check=grace)
@@ -679,7 +750,7 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertEqual(p.regs[p.frame['res']], want)
             self.assertEqual(mate in p.maps[ids['ppt']][us], want == 2)
 
-    def _order_war(self, stance=0, peace=True, check=1, reserve=None, quote=50.0, plan=None):
+    def _order_war(self, stance=0, peace=True, check=1, reserve=None, quote=50.0, plan=None, ban=False):
         """Vanilla's order-completion closure on Success for an order on a structure of `them`: (the reason the original
         closure is finally run with, the engine calls and wake records, the `pdec` rows). One probe serves every case of a
         test, so each case starts from empty maps and an empty log."""
@@ -695,6 +766,7 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.map_ids['bkv']][us] = 1
             p.maps[p.map_ids[V_TGT]][us] = plan
         ran = []
+        p.handlers[frame['helpers']['rpban']] = lambda f, e: ban  # rules/roleplay.py `aimod_rpban`, injected
         p.handlers[frame['fpow']] = lambda a, b: 100.0
         p.handlers[frame['stance']] = lambda f, e: stance
         p.handlers[frame['wake']] = lambda f, e, c, r: calls['wake'].append((c, r))
@@ -726,6 +798,9 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(calls['war'], [(us, them)])
         ran, calls, rows, us, them = self._order_war(plan=Obj(kind='Fremen'))  # our plan targets another faction: no war
         self.assertEqual((calls['war'], ran), ([], [invalid]))
+        ran, calls, rows, us, them = self._order_war(ban=True)  # the roleplay ban: no check, no war, the order ends, `rpblk`
+        self.assertEqual((calls['war'], calls['wake'], rows, ran), ([], [], [], [invalid]))
+        self.assertEqual([r['src'] for r in self.p.logs if r.get('e') == 'rpblk'], ['order'])
 
     def _gate(self, stance, treaties='[ImproveRelations]', resources=0, hold=False):
         """The peace gate on an offer from `them` (at war with us): which engine answers it makes (confirm, refuse), and
@@ -969,6 +1044,25 @@ class EmittedSectionsRun(unittest.TestCase):
                 blbe=blbe, blb=blbe, bct=0.0, state=Obj(time=400.0, armies=[army]))
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
         self.reaches(p, 'bk_ph', {'bk_end'}, before_op='MakeEnum')
+
+    def test_ops_block_roleplay_veto_runs(self):
+        """rules/ops.py launch wrapper: Marauders Raid of an actor holding a roleplay ban is refused (row `rpblk` src op);
+        every other launch, and the raid of an actor without a ban, reaches vanilla once."""
+        p = self.p
+        for ban, mission, vetoed in ((True, 'MMaraudersRaid', True), (False, 'MMaraudersRaid', False),
+                                     (True, 'CellSearch', False)):
+            p.setup('build_ops_block')
+            frame = p.frame
+            p.maps = {i: {} for i in p.map_ids.values()}
+            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+            p.logs = []
+            p.regs[0], p.regs[1] = Obj(f=Obj(kind='Fremen')), Obj(id=mission)
+            called = []
+            p.handlers = {frame['helpers']['rpban']: lambda f, v, ban=ban: ban,
+                          frame['orig'].findex.value: lambda *a: called.append(a) or True}
+            self.assertIn(p.run(0, {'ret', 'no'}), {'ret', 'no'})
+            self.assertEqual(len(called), 0 if vetoed else 1, (ban, mission))
+            self.assertEqual([r.get('src') for r in p.logs if r.get('e') == 'rpblk'], ['op'] if vetoed else [], (ban, mission))
 
     # diplomacy observer (rules/dipobs.py): every wrapper reaches its end, calls the original once with its own
     # arguments and logs one row; no assertion on what a decision should be
@@ -1608,6 +1702,47 @@ class EmittedSectionsRun(unittest.TestCase):
         scores = Obj({'AtreidesOfficers': 0.0})
         p, fac, scores = self._rsteer(2, fac=Obj(kind='Atreides'), scores=scores)
         self.assertEqual(dict(scores), {'AtreidesOfficers': 0.0})
+
+
+class RoleplayBanTable(unittest.TestCase):
+    """`aimod_rpban` over the worm build's fixture policy (campaign_probe.ROLEPLAY_CONFIG: Ecaz may not declare on Vernius
+    before game second 2400, nor on Corrino at all). The default build holds the empty table (test_scenario_config)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.p = Probe.worm()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p = None
+
+    def ban(self, fac, victim, now):
+        p = self.p.setup('build_roleplay_ban')
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
+        p.regs[0], p.regs[1] = fac, victim
+        self.assertEqual(p.run(0, {'end'}), 'end')
+        return p.regs[p.frame['res']]
+
+    def test_banned_until_the_deadline_and_free_after(self):
+        ecaz, vernius = Obj(kind='Ecaz'), Obj(kind='Vernius')
+        self.assertTrue(self.ban(ecaz, vernius, 0.0))
+        self.assertTrue(self.ban(ecaz, vernius, 2399.0))
+        self.assertFalse(self.ban(ecaz, vernius, 2400.0))
+        self.assertFalse(self.ban(ecaz, vernius, 9000.0))
+
+    def test_a_rule_without_until_lasts_the_match(self):
+        self.assertTrue(self.ban(Obj(kind='Ecaz'), Obj(kind='Corrino'), 99999.0))
+
+    def test_another_pair_is_free(self):
+        ecaz, vernius = Obj(kind='Ecaz'), Obj(kind='Vernius')
+        self.assertFalse(self.ban(ecaz, Obj(kind='Atreides'), 10.0))
+        self.assertFalse(self.ban(vernius, ecaz, 10.0))  # the ban is directed
+        self.assertFalse(self.ban(None, vernius, 10.0))
+
+    def test_a_null_victim_asks_for_any_active_ban(self):
+        self.assertTrue(self.ban(Obj(kind='Ecaz'), None, 10.0))
+        self.assertTrue(self.ban(Obj(kind='Ecaz'), None, 9000.0))  # the Corrino rule still holds
+        self.assertFalse(self.ban(Obj(kind='Vernius'), None, 10.0))
 
 
 if __name__ == '__main__':

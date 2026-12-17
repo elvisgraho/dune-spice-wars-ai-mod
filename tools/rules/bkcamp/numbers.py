@@ -1,7 +1,6 @@
 """Base-kill campaign section: the numbers (D, P, M, the strongest member's M)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_FC_T = 120        # s: the base's defense = the battle forecast's their side at it over this window
@@ -10,7 +9,7 @@ BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
 
 def _emit_numbers(c):
     """The numbers: the shared defense reading D, member power P and mustered M, the strongest member's M."""
-    (b, bcsg, be, cx, fac, fb, helpers, ld, pw, st, t, zero,) = _take(c, 'b bcsg be cx fac fb helpers ld pw st t zero')
+    (b, bcsg, be, ctrl, cx, fac, fb, free, helpers, ld, pw, st, t, zero,) = _take(c, 'b bcsg be ctrl cx fac fb free helpers ld pw st t zero')
     # the numbers
     dd, mm_, pp, q, gq = (fb.reg(cx.t('f64')) for _ in range(5))
     _fc_theirs(fb, b, cx, helpers, fac, be, dd, T=BC_FC_T, partner_credit=False)
@@ -98,6 +97,11 @@ def _emit_numbers(c):
     # the near M: the part of M within BC_M_R of B (logged as `Mn` only)
     mn = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mn, src=zero)
+    # the muster's own entry test, read before the go (`m_fok` below): our controller's orders (`free` counts a non-Patrol order
+    # as busy; none: no order test), the campaign's claim map and the scratch registers
+    orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
+    bcmc = _global_map(fb, b, cx, bks.CLAIMED)
+    mok, mage = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     # per member: its power near the base this pass (map `bcpm`, reset each pass): the lead besieges, the rest fight
     bcpm = _global_map(fb, b, cx, bks.NEAR_PW)
     b.call('haxe.ds.ObjectMap.clear', bcpm)
@@ -161,6 +165,16 @@ def _emit_numbers(c):
     # (a hurt wave must not end its go by shrinking M). The near-power sum below still takes it.
     fb.op('JSGte', a=gph, b=b.const('i32', 2), offset='m_ng')
     _refill_gate(fb, b, cx, a, 'm_nn', 'm_rok', q=gq)
+    # ... and the muster must be able to take it (muster.py's entry: `free`, or one the campaign already claimed): an army in a
+    # Resupply / Defense / Discovery / Military order, or between BC_DEP_* and vanilla's 0.9 resupply trigger with no claim of ours,
+    # is on a heal trip (vanilla sends it 400-900 away, `skip busy`), not mustered. Counting it let the go start on M 1.2-1.5M
+    # with a ring of 0.1-0.3M (match 20261217-013103: ring / M 0.27 at best, 0 at three aborts)
+    fb.op('Call2', dst=mok, fun=free, arg0=a, arg1=orders)
+    fb.op('JTrue', cond=mok, offset='m_fok')
+    _age(fb, b, cx, bcmc, a, t, 'm_nn', dst=mage)
+    fb.op('JSGt', a=mage, b=b.const('f64', CLAIM_TTL), offset='m_nn')
+    _rallying(fb, b, cx, a, t, 'm_fok', 'm_nn')
+    fb.label('m_fok')
     fb.label('m_ng')
     fb.op('Add', dst=mm_, a=mm_, b=q)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_M_R), offset='m_nn')
