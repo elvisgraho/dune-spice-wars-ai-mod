@@ -133,11 +133,12 @@ def build_scoring(cx, new_ids, helpers):
     fb.label('sp_no')
     # base-kill plan (rules/bkill.py, level >= 1, user: partner up against the leader): villages of other at-war
     # owners are no siege targets (neutral ones and the leader's stay). Logs `bkpart` (f, vs, n dropped) per 60 s
+    bkn = fb.reg(cx.t('i32'))  # set before the plan test: the `annempty` row reads it on every path
+    fb.op('Mov', dst=bkn, src=b.const('i32', 0))
     bkt = _bk_target(fb, b, cx, 1, 'bk_d')
-    bki, bkn = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    bki = fb.reg(cx.t('i32'))
     bke_ = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=bki, src=b.const('i32', 0))
-    fb.op('Mov', dst=bkn, src=b.const('i32', 0))
     b.loop_head('bk')
     fb.op('JSGte', a=bki, b=n, offset='bk_l')
     fb.op('Mov', dst=bke_, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, bki), 'ent.Entity'))
