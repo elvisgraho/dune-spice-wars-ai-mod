@@ -5,8 +5,8 @@ victory rules the launch record says? A pure reader of the archive's metadata an
 
 Each check is `ok`, `mismatch` or `unknown` (never assumed): launch bound, boots (the launch's boot hashes against the installed
 patched hashes in the metadata, the `ai-log` patch present), controls (the factions whose `set_isAI` the log shows against the
-launch's mod seats), start resources (the first `snap` row of each faction against `start_resources`; only the resources a `snap`
-carries), victory handling (a `win` row's victory and `blk` against the launch's blocked / enabled lists). Starting positions,
+launch's mod seats), start resources (the first `snap` row of each faction against `start_resources` plus the Insane `startResourcesByDifficulty` bonus
+on AI seats, clamped by the storage cap; only the resources a `snap` carries), victory handling (a `win` row's victory and `blk` against the launch's blocked / enabled lists). Starting positions,
 army composition and human input are not in the rows and are listed `unknown`.
 """
 import sys
@@ -17,6 +17,11 @@ SNAP_KEYS = {'Solari': 'sol', 'Plascrete': 'pc', 'Manpower': 'mp', 'Authority': 
 # the game clamps a start stock to the resource's storage cap (docs/TESTBED.md: `startResources` above a cap never arrives); a scenario
 # `resourceCaps` raises it
 BASE_CAPS = {'Authority': 500, 'Influence': 200, 'Manpower': 300, 'Plascrete': 5000}
+# `Player.finalize` adds the `faction.startResources` entries, then, for a player that is AI at that moment, ADDS the
+# `startResourcesByDifficulty` entry of its aiDifficulty (decompiled; additive, never a replacement). Under allFactionsNewGame the AI seats
+# are Insane (difficulty 3: data row Solari 1000, Plascrete 400); the human slot is not AI at finalize (it is switched by `ai true` later), so it
+# gets no bonus. The sum is then clamped by the storage cap.
+INSANE_BONUS = {'Solari': 1000, 'Plascrete': 400}
 FIRST_S = 30.0   # a snap row this early is the start stock
 
 
@@ -62,13 +67,16 @@ def check(rows, launch, installed_boots=None, source_map_matches=None):
         out.append(_c('start resources', 'unknown', 'no start_resources in the launch record' if not res else f'no snap row within {FIRST_S:g} s'))
     else:
         caps = dict(BASE_CAPS, **((launch.get('scenario') or {}).get('resourceCaps') or {}))
-        diffs = [f'{f} {k}: launch {v:g} (cap {caps.get(k, "none")}), snap {first[f].get(SNAP_KEYS[k])}' for f in first for k, v in res.items()
-                 if k in SNAP_KEYS and isinstance(v, (int, float)) and first[f].get(SNAP_KEYS[k]) != min(v, caps.get(k, v))]
+        insane = str(setup.get('difficulty') or '').startswith('Insane')
         slot = setup.get('slot_faction')
-        hint = ('; only Solari differs and the slot faction matches: consistent with the Insane startResourcesByDifficulty bonus on the AI seats '
-                '(docs/TESTBED.md, additive vs replace unverified)') if diffs and all(' Solari:' in d and not d.startswith(f'{slot} ') for d in diffs) else ''
+
+        def expected(f, k, v):
+            v = v + (INSANE_BONUS.get(k, 0) if insane and f != slot else 0)
+            return min(v, caps.get(k, v))
+        diffs = [f'{f} {k}: expected {expected(f, k, v):g} (launch {v:g}, cap {caps.get(k, "none")}), snap {first[f].get(SNAP_KEYS[k])}' for f in first
+                 for k, v in res.items() if k in SNAP_KEYS and isinstance(v, (int, float)) and first[f].get(SNAP_KEYS[k]) != expected(f, k, v)]
         skipped = sorted(k for k in res if k not in SNAP_KEYS)
-        out.append(_c('start resources', 'mismatch' if diffs else 'ok', 'unexplained by the storage cap: ' + '; '.join(diffs) + hint if diffs else f'{len(first)} factions match (after the storage cap) on {sorted(k for k in res if k in SNAP_KEYS)}; '
+        out.append(_c('start resources', 'mismatch' if diffs else 'ok', 'differs from the effective start stock (launch + Insane bonus on AI seats, then the storage cap): ' + '; '.join(diffs) if diffs else f'{len(first)} factions match (launch + Insane bonus on AI seats, then the storage cap) on {sorted(k for k in res if k in SNAP_KEYS)}; '
                       f'not in snap: {skipped}'))
     # victory handling
     wins = [r for r in rows if r.get('e') == 'win']
