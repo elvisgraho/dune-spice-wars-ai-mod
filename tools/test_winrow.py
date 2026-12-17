@@ -16,7 +16,7 @@ class WinRow(unittest.TestCase):
     def test_a_win_row_ends_the_match_with_the_victory_faction_and_game_time(self):
         found = winrow.find(BTHREAT + WIN + BTHREAT)
         self.assertEqual(found, ('Hegemony', 'Fremen', 4540.75, 1))
-        self.assertEqual(winrow.end_line(found), 'end: win Hegemony Fremen g4541')
+        self.assertEqual(winrow.end_line(found), 'end: win Hegemony Fremen g4541 blk1')
 
     def test_a_victory_that_really_ends_the_game_reads_the_same(self):
         self.assertEqual(winrow.find(WIN.replace('blk : 1', 'blk : 0').replace('Hegemony', 'Economy'))[::3], ('Economy', 0))

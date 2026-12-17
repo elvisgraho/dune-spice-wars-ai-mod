@@ -121,7 +121,7 @@ Do not play online with the testbed installed.
 | `rules/commands.py` | Shared movement, entity actions, accepted move holds and command diagnostics |
 | `rules/heal/`, `hunt/`, `annex/`, `opsbrain/`, `bkcamp/` | Rule packages split by responsibility |
 | `tools/goalspec.py`, `goalfeed.py`, `rules/goals.py`, `goalcheck.ps1` | Goal file contract, its writer, the read-only game hook and its pause / save-load live check |
-| `tools/aireport.py`, `logfeedback.py`, `logdata.py`, `logarchive.py`, `scorecard.py`, `razecheck.py` | Reports, validation, export and archives |
+| `tools/aireport.py`, `logfeedback.py`, `logdata.py`, `logarchive.py`, `matchoutcome.py` (outcome category per session, launch record), `scorecard.py`, `razecheck.py` | Reports, validation, export and archives |
 | `tools/logschema.py` | The log contract: every AIMOD row declared at build time ([docs/LOG-CONTRACT.md](docs/LOG-CONTRACT.md)) |
 | `patches/`, `testbed/`, `validation/` | Patch definitions, scenarios and evidence records |
 | `.venv/`, `work/`, `dist/`, `backup/` | Generated files, ignored by Git |

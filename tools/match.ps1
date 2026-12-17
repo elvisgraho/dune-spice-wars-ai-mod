@@ -9,7 +9,7 @@
 # P waits for game time > 0 in game.log (-LoadSec = longest wait) and is repeated up to 3 times until every seat's
 # Faction.set_isAI true row shows; the late boost is judged by the hegemony delta of the scenario's L macro; a game time
 # that stops advancing for 75 s ends the match with the reason. The match ends at the first `win` row (tools/winrow.py): `end: win <victory>
-# <faction> g<g>`, else at the time cap `end: time`.
+# <faction> g<g> blk<0|1>`, else at the time cap `end: time`.
 # -LateMin is real minutes; -LateGame > 0 (game s) presses L when the live log reaches that game time instead (mod.py
 # sets it when the scenario has a `speed` other than 4, so the boost keeps its game minute).
 param([double]$Minutes = 17, [int]$MenuSec = 14, [int]$LoadSec = 120, [double]$LateMin = 0, [double]$LateGame = 0,

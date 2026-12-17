@@ -1,5 +1,6 @@
 """The end of a testbed match: the `win` row of rules/winend.py in game.log. tools/match.ps1 asks `python -I winrow.py <game.log>
-<byte offset>` every few seconds; a line `end: win <victory> <faction> g<g>` (nothing when there is no row) ends the match; no row until
+<byte offset>` every few seconds; a line `end: win <victory> <faction> g<g> blk<0|1>` (nothing when there is no row; blk 1: the victory
+is blocked, so it is a milestone, not a verified win: tools/matchoutcome.py classifies) ends the match; no row until
 the time cap ends it as `end: time` (match.ps1)."""
 import re
 import sys
@@ -25,8 +26,8 @@ def read_tail(path, offset=0, cap=TAIL):
 
 
 def end_line(found):
-    victory, faction, g, _ = found
-    return f'end: win {victory} {faction} g{g:.0f}'
+    victory, faction, g, blk = found
+    return f'end: win {victory} {faction} g{g:.0f} blk{blk}'
 
 
 if __name__ == '__main__':

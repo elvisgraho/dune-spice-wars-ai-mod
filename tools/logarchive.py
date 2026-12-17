@@ -137,3 +137,130 @@ def source_map(path, inspection=None):
         return None
     data = checked['metadata']
     return data.get('crumbs') if data.get('source_map_matches_build') is True else None
+
+
+# ---- launch record: the scenario and run facts resolved when the game was started, bound to the archive it produced ----
+
+SETUP_UNKNOWN = ('starting positions (read them from the first-army `seat` rows)', 'macro press times (read the log clocks)',
+                 'human input during the match')
+GENERATED_SCENARIOS = ('testbed/scenarios/bench_run.json',)  # rewritten by tools/bench.py for every run: not a source edit
+BIND_SLACK_NS = 120 * 10 ** 9  # a game.log written later than the match's end by more than this is another game's
+
+
+def git_state(root):
+    """{'revision', 'dirty', 'dirty_files', 'dirty_sha256'} of the git work tree at `root` (generated scenario files left
+    out); every value None when git or the repository is unavailable. Nothing is guessed: unknown stays None."""
+    import subprocess
+
+    def run(*args):
+        try:
+            p = subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8', errors='replace')
+        except OSError:
+            return None
+        return p.stdout if p.returncode == 0 else None
+    head = run('rev-parse', 'HEAD')
+    status = run('status', '--porcelain', '--untracked-files=normal')
+    if head is None or status is None:
+        return {'revision': head.strip() if head else None, 'dirty': None, 'dirty_files': None, 'dirty_sha256': None}
+    lines = sorted(ln for ln in status.splitlines() if ln[3:].strip().replace('\\', '/') not in GENERATED_SCENARIOS)
+    return {'revision': head.strip(), 'dirty': bool(lines), 'dirty_files': len(lines),
+            'dirty_sha256': digest('\n'.join(lines).encode('utf-8')) if lines else None}
+
+
+def _macro_lines(scenario):
+    out = []
+    for lines in (scenario.get('macros') or {}).values():
+        if isinstance(lines, list):
+            out.extend(str(ln) for ln in lines)
+    return out
+
+
+def derive_setup(scenario):
+    """The run facts a resolved scenario fixes (docs/TESTBED.md), each derived from the scenario file's own keys; a fact
+    the scenario does not settle is None. Starting positions, macro press times and human input are never derivable."""
+    macros = _macro_lines(scenario)
+    seeds = [m.split()[1] for m in macros if m.split()[:1] == ['seed'] and len(m.split()) == 2]
+    new_game = any(m.split()[:1] == ['allFactionsNewGame'] for m in macros)
+    factions = list(scenario.get('factions') or [])
+    switches = scenario.get('switches') or {}
+    vanilla = list(switches.get('VANILLA_FACTIONS') or [])
+    slot = scenario.get('humanSlot')
+    slot_faction = factions[slot] if isinstance(slot, int) and 0 <= slot < len(factions) else None
+    allow = list(scenario.get('allowVictories') or [])
+    blockable = ('Hegemony', 'Political', 'Economy')
+    return {
+        'factions': factions, 'slot': slot, 'slot_faction': slot_faction,
+        'seed': int(seeds[-1]) if seeds and seeds[-1].isdigit() else None,
+        'controls': {f: ('vanilla' if f in vanilla else 'mod') for f in factions},
+        'difficulty': ('Insane (allFactionsNewGame); the slot faction reads Medium after `ai true`' if new_game else None),
+        'blocking': new_game, 'allow_victories': allow,
+        'blocked_victories': [v for v in blockable if v not in allow] if new_game else None,
+        'enabled_victories': (allow + ['Supremacy']) if new_game else None,
+        'fog': not bool(scenario.get('noFog')), 'speed': scenario.get('speed'), 'late_minutes': scenario.get('lateMinutes'),
+        'start_resources': scenario.get('startResources'), 'armies': scenario.get('armies'),
+        'faction_resources': scenario.get('factionResources'), 'constants': scenario.get('constants'),
+        'grant_developments': scenario.get('grantDevelopments'), 'switches': switches,
+        'forced': {k: scenario.get(k) for k in ('wormTest', 'campaignTarget', 'opTest') if scenario.get(k)},
+        'roleplay': scenario.get('roleplay') or None, 'unknown': list(SETUP_UNKNOWN)}
+
+
+def launch_record(name, scenario, git, pack, boots, goals_sha256, now):
+    """What `testbed on` resolved. scenario: the resolved dict (testbed/scenario.json overlaid by the scenario file, `_doc`
+    dropped); git: git_state; pack: state['pack']; boots: {boot name: patched sha256}; now: a datetime."""
+    resolved = {k: v for k, v in scenario.items() if k != '_doc'}
+    return {'at': now.isoformat(timespec='seconds'), 'at_ns': int(now.timestamp() * 10 ** 9), 'scenario_name': name,
+            'scenario': resolved, 'scenario_sha256': digest(json.dumps(resolved, sort_keys=True, separators=(',', ':')).encode('utf-8')),
+            'git': git, 'pack': pack, 'boot_sha256': boots, 'goals_sha256_at_launch': goals_sha256,
+            'setup': derive_setup(resolved), 'match': None}
+
+
+def stop_reason(rc, output):
+    """('win'|'time'|'frozen'|'crash'|'unreached'|'error', the `end:` line or None) of one match.ps1 run (exit codes in its header)."""
+    import re
+    ends = re.findall(r'^(?:\[[\d:]+\] )?(end: (?:win .*|time))\s*$', output or '', re.M)
+    end = ends[-1] if ends else None
+    if rc == 0 and end:
+        return end.split()[1], end
+    return {4: 'frozen', 2: 'crash', 3: 'unreached', 1: 'unreached'}.get(rc, 'error'), end
+
+
+def bind_launch(launch, log_mtime_ns, boots_match):
+    """The `launch` field of an archive's metadata for a log with this modification time: the launch record with a
+    `status`, or {'status': 'unknown', 'why': ...}. An unbound log is never stamped with the scenario installed today."""
+    if not isinstance(launch, dict) or 'scenario' not in launch:
+        return {'status': 'unknown', 'why': 'no launch record (`testbed on` has not run since launch capture existed)'}
+    if not boots_match:
+        return {'status': 'unknown', 'why': 'installed boots differ from the launch record or the log predates them'}
+    if log_mtime_ns < launch.get('at_ns', 0):
+        return {'status': 'unknown', 'why': 'the log is older than the launch record'}
+    match = launch.get('match')
+    if not isinstance(match, dict):
+        return dict(launch, status='bound_launch_only', why='no `mod match` record: stop reason and time cap unknown')
+    if not match.get('started_ns', 0) <= log_mtime_ns <= match.get('ended_ns', 0) + BIND_SLACK_NS:
+        return dict(launch, match=None, status='bound_launch_only', why='the log was written outside the recorded match')
+    return dict(launch, status='bound')
+
+
+def launch_facts(inspection):
+    """The launch record of a verified archive (it is covered by the metadata digest), else None: unknown, never inferred."""
+    if inspection['status'] != 'verified':
+        return None
+    launch = inspection['metadata'].get('launch')
+    return launch if isinstance(launch, dict) and launch.get('status') in ('bound', 'bound_launch_only') else None
+
+
+def dedupe(paths):
+    """[(kept path, [duplicate paths])] of `.log` files grouped by content SHA-256; the first in sorted order is kept. An
+    archive name ends in the first ten hex digits of its content hash: a file whose suffix no other file shares cannot
+    be a duplicate and is not read; a file without such a suffix is always hashed."""
+    import re
+    paths = sorted(paths)
+    suffix = {p: (m.group(1) if (m := re.search(r'-([0-9a-f]{10})\.log$', p.name)) else None) for p in paths}
+    loose = {p: digest(p.read_bytes()) for p in paths if suffix[p] is None}
+    names = [s for s in suffix.values() if s] + [d[:10] for d in loose.values()]
+    shared = {s for s in names if names.count(s) > 1}
+    groups = {}
+    for p in paths:
+        key = loose[p] if p in loose else digest(p.read_bytes()) if suffix[p] in shared else ('unique', str(p))
+        groups.setdefault(key, []).append(p)
+    return [(g[0], g[1:]) for g in groups.values()]
