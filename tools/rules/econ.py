@@ -16,15 +16,15 @@ Landsraad resolutions, revolts) and it must not panic over it).
   weakwater while net water < 25. Logs `wrank` (s, k, w wind, best, mb, wat net, sc vanilla, b bonus, new) once per
   village per 60 s.
 - `bres` / `bstall`: the checkAddUpgrade call in BuildingManager.checkBuildings (the picked pair) -> wrapper: per
-  village (Upgrades) the picked k and since when it has been refused (maps `bstk` / `bsts`; Success or a full
-  village ends this timed streak).
+  village (Upgrades) the picked k and since when it has been refused (maps `bstk` village -> kind -> since; Success or a full
+  village ends that kind's timed streak).
   Full village (VillageUpgradesLimitReached: the village's buildings incl. pending >= its district slot count, k not
   built yet; vanilla then demolishes the lowest-scored building if it scores below the pick, else nothing happens):
   two refusals of k at unchanged capacity (`bstg`, buildings + slots) ban that pair (`econ-score` NaN, why `full`).
   First refusals (`bstgt`) and bans (`bstc`) are per kind so alternating picks keep their own history. Observing
   a capacity change retires both maps for the village, even if a freed slot later fills again. Any
   other refusal (resources, combat, ...): the same k refused for BSTALL_T s (BSTALL_RES_T while only resources are
-  missing: saving is fine for a while) is banned there for BSTALL_BAN s (maps `bstb` until, `bstbk` k). Vanilla
+  missing: saving is fine for a while) is banned there for BSTALL_BAN s (map `bstb` village -> kind -> until). Vanilla
   re-picked one pair every ~30 s for 30-60 min while nothing else went up there (Atreides' Listening Post at Al-mur
   52x 24:02-61:54, Fremen's Plascrete Factory at Tuo-Al'nit 50x, match 2026-10-23 18:17; later logs: 270 of 305
   stalls were full villages, 91 village / building pairs, Research Hub at Rab-mur 16x). Logs `bres` (s, k, r result
@@ -378,10 +378,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     # a stalled pick banned at this village
     up = b.field(s, 'upgrades')
     fb.op('JNull', reg=up, offset='noban')
-    bk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bstbk'), fb.dyn(up))
-    fb.op('JNull', reg=bk, offset='noban')
-    fb.op('JNotEq', a=b.call('String.__compare', ks, bk), b=b.const('i32', 0), offset='noban')
-    bu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bstb'), fb.dyn(up))
+    bu = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstb', up), ks)
     fb.op('JNull', reg=bu, offset='noban')
     until = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=until, src=bu)
@@ -600,7 +597,6 @@ def build_bres(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='end')
     ri = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=r)
-    mk, ms = _global_map(fb, b, cx, 'bstk'), _global_map(fb, b, cx, 'bsts')
     up = fb.dyn(0)
     full = b.const('i32', rnames.index('VillageUpgradesLimitReached'))
     versions = _global_map(fb, b, cx, 'bstg')
@@ -614,8 +610,7 @@ def build_bres(cx, helpers, new_ids):
     b.call('haxe.ds.ObjectMap.set', versions, up, fb.dyn(sig))
     fb.label('result')
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='fail')
-    b.call('haxe.ds.ObjectMap.remove', mk, up)
-    b.call('haxe.ds.ObjectMap.remove', ms, up)
+    b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, 'bstk', 0), 1)   # this kind's streak ends
     fb.op('JAlways', offset='end')
     fb.label('fail')
     t = fb.reg(cx.t('f64'))
@@ -631,8 +626,7 @@ def build_bres(cx, helpers, new_ids):
     fb.label('blog')
     fb.op('JNotEq', a=ri, b=full, offset='tstall')
     # Time blocked by capacity cannot count toward a resource or combat stall.
-    b.call('haxe.ds.ObjectMap.remove', mk, up)
-    b.call('haxe.ds.ObjectMap.remove', ms, up)
+    b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, 'bstk', 0), 1)
     stm, sc = (_sub_map(fb, b, cx, n_, 0) for n_ in ('bstgt', 'bstc'))
     sv = b.call('haxe.ds.StringMap.get', stm, 1)
     fb.op('JNull', reg=sv, offset='cnew')
@@ -647,11 +641,10 @@ def build_bres(cx, helpers, new_ids):
     b.call('haxe.ds.StringMap.set', stm, 1, fb.dyn(t))
     fb.op('JAlways', offset='end')
     fb.label('tstall')
-    # any other refusal: same k as the record: how long refused; else a new record
-    ok_ = b.call('haxe.ds.ObjectMap.get', mk, up)
-    fb.op('JNull', reg=ok_, offset='new')
-    fb.op('JNotEq', a=b.call('String.__compare', 1, ok_), b=b.const('i32', 0), offset='new')
-    sv = b.call('haxe.ds.ObjectMap.get', ms, up)
+    # any other refusal: this kind's own streak (per village and kind: picks that alternate between two kinds must
+    # each keep their history, one record per village was reset by every switch and never reached the limit)
+    rm = _sub_map(fb, b, cx, 'bstk', 0)
+    sv = b.call('haxe.ds.StringMap.get', rm, 1)
     fb.op('JNull', reg=sv, offset='new')
     since, el, lim = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('SafeCast', dst=since, src=sv)
@@ -664,15 +657,12 @@ def build_bres(cx, helpers, new_ids):
     # stalled: banned at this village for BSTALL_BAN, the record restarts
     q = fb.reg(cx.t('f64'))
     fb.op('Add', dst=q, a=t, b=b.const('f64', BSTALL_BAN))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bstb'), up, fb.dyn(q))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bstbk'), up, fb.dyn(1))
-    b.call('haxe.ds.ObjectMap.remove', mk, up)
-    b.call('haxe.ds.ObjectMap.remove', ms, up)
+    b.call('haxe.ds.StringMap.set', _sub_map(fb, b, cx, 'bstb', 0), 1, fb.dyn(q))
+    b.call('haxe.ds.StringMap.remove', rm, 1)
     _log_ev(fb, b, cx, helpers, 'bstall', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf), ('for', el)])
     fb.op('JAlways', offset='end')
     fb.label('new')
-    b.call('haxe.ds.ObjectMap.set', mk, up, fb.dyn(1))
-    b.call('haxe.ds.ObjectMap.set', ms, up, fb.dyn(t))
+    b.call('haxe.ds.StringMap.set', rm, 1, fb.dyn(t))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=r)
