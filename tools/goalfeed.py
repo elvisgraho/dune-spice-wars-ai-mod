@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from goalspec import (ACTION, KINDS, MAX_FILE_BYTES, MAX_QUEUE, MAX_RULES, PRIORITIES, REQUEST_KINDS, REQUEST_MAX_S,
+from goalspec import (ACTION, check_action, KINDS, MAX_FILE_BYTES, MAX_QUEUE, MAX_RULES, PRIORITIES, REQUEST_KINDS, REQUEST_MAX_S,
                       RULE_KINDS, SLOT_OF_OP, VERSION, VERSION_OF_OP)
 
 WORK = Path(__file__).resolve().parents[1] / 'work'
@@ -335,6 +335,7 @@ def request_update(faction, action, base_revision, observed, expires, match, req
     would refuse as malformed."""
     if not isinstance(action, dict) or action.get('kind') not in REQUEST_KINDS or set(action) - set(ACTION):
         raise ValueError(f'action must be {{"kind": one of {REQUEST_KINDS}, ...}} with keys from {ACTION}, got {action!r}')
+    check_action(action)
     if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 0:
         raise ValueError(f'base_revision must be an integer >= 0, got {base_revision!r}')
     for name, v in (('observed', observed), ('expires', expires)):

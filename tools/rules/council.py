@@ -20,10 +20,12 @@ Rows (docs/LOG-CONTRACT.md "Council rows"; nothing reads them):
   days x100, -100 / null when nobody holds it).
 - `cnv` (one per resolution and faction that cast votes): n, r, f, v (votes cast), fr (free votes on it), w (it voted for
   the winning choice). Votes beyond the free ones are what the Influence paid.
-- `cnest` (per living faction, on a change of its limit, the first sighting or every CN_BEAT s): f, why (seed / chg /
-  beat), lim, d% (days x100 to its earliest Governor win; 0 when none), el (eligible now), hold, sc (the Governor charter's
+- `cnest` (per living faction, on a change of its limit, the first sighting, every CN_BEAT s or once per council when it opens within CN_SOON_S s): f, why (seed / chg /
+  beat / soon), lim, d% (days x100 to its earliest Governor win; 0 when none), el (eligible now), hold, sc (the Governor charter's
   investment score), ch (the charter chosen for the next council), cs (the best score among the other eligible charters), nx% (days to the next council, 0 in one), gov, grem%,
-  n (councils held).
+  n (councils held), inf (Influence stock), us (usable votes) and rv (the Influence its council objective keeps back, CN_RESERVE: the previous pass's value).
+
+- `cnasm` (once per our AI faction and open council, before its own ballot changes anything, one per agenda resolution; rules/ballotviews.py `_assess`): the leading choice and what that outcome changes, with the stocks the owner weighs (docs/LOG-CONTRACT.md).
 
 The estimate (maps CN_FINISH / CN_LIMIT, one pass per CN_T s, one for all factions) is the faction's CAPABILITY, not
 its intent. A sitting governor: the engine's own remaining time (`getGovernorRemainingTime`). Another faction that is
@@ -38,6 +40,8 @@ Readers (rules/victory.py, rules/bkill.py): ObjectMap CN_FINISH ('cnfin'): facti
 faction -> String. `gov_finish` loads one. Fails safe: each in a trap, the original called outside any trap."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
+from rules.ballotreq import emit_allocate_ballot
+from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally  # noqa: F401
 from rules.dipobs import _shell, _call_orig, _nul
 from rules.vgate import vanilla_gate
 
@@ -303,21 +307,6 @@ def gov_finish(fb, b, cx, fac, dst, missing):
     return _map_val(fb, b, cx, _global_map(fb, b, cx, CN_FINISH), fac, missing, dst=dst)
 
 
-def _null_arg(fb, cx, fn_name, index):
-    """A null register of argument `index`'s type of game function `fn_name` (Null<Bool>: the callee reads it as absent)."""
-    f = cx.fn(fn_name)
-    r = fb.reg(cx.code.types[f.type.value].definition.args[index].value)
-    fb.op('Null', dst=r)
-    return r
-
-
-def _faction_list(fb, b, st, end):
-    """(array, length) of the state's factions; jump to `end` when there is none."""
-    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=facs, offset=end)
-    return facs, b.field(facs, 'length')
-
-
 def _governor_kind(fb, b, cx, end):
     """(ginst, gk): the Game instance and the Governor charter's id String (`Game.getGovernorKind`); jump to `end`
     when the game is not up."""
@@ -413,7 +402,8 @@ def build_council_tick(cx, helpers):
     cn = b.call(LM + 'get_currentCouncilNumber', lm)
     gkind = fb.get(gov, 'kind')
     facs, nf = _faction_list(fb, b, st, 'end')
-    fin, limm, cnll, cnlt = (_global_map(fb, b, cx, nm) for nm in (CN_FINISH, CN_LIMIT, 'cnll', 'cnlt'))
+    fin, limm, cnll, cnlt, cnsn = (_global_map(fb, b, cx, nm) for nm in (CN_FINISH, CN_LIMIT, 'cnll', 'cnlt', 'cnsn'))
+    snn = fb.reg(i32)
     s_hold, s_next, s_charter = fb.string('hold'), fb.string('next'), fb.string('charter')
     s_inel, s_off = fb.string('inel'), fb.string('off')
     x = fb.reg(cx.t('ent.Faction'))
@@ -465,6 +455,19 @@ def build_council_tick(cx, helpers):
     fb.op('Mov', dst=why, src=fb.string('chg'))
     fb.op('JAlways', offset='cn_dec')
     fb.label('cn_same')
+    # `soon`: once per council, when it opens within CN_SOON_S s (the adviser's window for an exact ballot, rules/ballotreq.py)
+    fb.op('JSLte', a=nx, b=zero, offset='cn_nsn')
+    fb.op('Mul', dst=age, a=nx, b=day)
+    fb.op('JSGt', a=age, b=b.const('f64', CN_SOON_S), offset='cn_nsn')
+    snv = b.call('haxe.ds.ObjectMap.get', cnsn, fb.dyn(x))
+    fb.op('JNull', reg=snv, offset='cn_sns')
+    fb.op('SafeCast', dst=snn, src=snv)
+    fb.op('JEq', a=snn, b=cn, offset='cn_nsn')
+    fb.label('cn_sns')
+    b.call('haxe.ds.ObjectMap.set', cnsn, fb.dyn(x), fb.dyn(cn))
+    fb.op('Mov', dst=why, src=fb.string('soon'))
+    fb.op('JAlways', offset='cn_dec')
+    fb.label('cn_nsn')
     _age(fb, b, cx, cnlt, x, t, 'cn_seed', dst=age)
     fb.op('JSLt', a=age, b=b.const('f64', CN_BEAT), offset='cn_nl')
     fb.op('Mov', dst=why, src=fb.string('beat'))
@@ -473,9 +476,16 @@ def build_council_tick(cx, helpers):
     fb.op('Mov', dst=why, src=fb.string('seed'))
     fb.label('cn_dec')
     b.call('haxe.ds.ObjectMap.set', cnlt, fb.dyn(x), fb.dyn(t))
+    # what the faction can put on the next council's ballot (the adviser's ballot menu, steer/menus.py): its Influence, its
+    # usable votes (the engine's own floor(vote income + Influence)) and the Influence its objective keeps back (CN_RESERVE)
+    stk, ust, rsvq = fb.reg(f64), fb.reg(i32), fb.reg(f64)
+    fb.op('Mov', dst=stk, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('Mov', dst=ust, src=b.call(LM + 'getFactionSpendableVotes', lm, x, _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)))
+    inf_reserve(fb, b, cx, x, rsvq)
     _log_ev(fb, b, cx, helpers, 'cnest',
             [('f', fb.get(x, 'kind')), ('why', why), ('lim', lim), ('d%', d), ('el', el), ('hold', hold), ('sc', sc),
-             ('ch', chosen), ('cs', cs), ('nx%', nx), ('gov', gkind), ('grem%', grem), ('n', cn)])
+             ('ch', chosen), ('cs', cs), ('nx%', nx), ('gov', gkind), ('grem%', grem), ('n', cn), ('inf', stk),
+             ('us', ust), ('rv', rsvq)])
     fb.label('cn_nl')
     b.call('haxe.ds.ObjectMap.set', cnll, fb.dyn(x), fb.dyn(lim))
     _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, facs, nf)
@@ -665,22 +675,20 @@ def _pick_choice(fb, b, cx, tr, mode, fkd, dst):
 
 def _pick_diplomatic_congresses(fb, b, cx, tr, fkd, lkd, ldf, st, dst, shr):
     """`dst` (EResolutionChoice, null on entry) = the Diplomatic Congresses choice to back: an RCFaction of resolution `tr`
-    whose faction is neither ours (kind = the dyn String register `fkd`) nor the leader's (`lkd`, faction register `ldf`),
-    one NOT at war with the leader first (State `st`: public, the same for every voter who reads this list, so members at
-    war with the leader that apply it pick the same candidate), else the first other (a fallback that differs per voter:
-    each excludes itself). The winner of that faction vote gets `Faction_ForceTruce` (HEffect.fireEffect:
-    ImproveRelations with every player it is not at peace with), so it must not be a faction whose war our plan needs.
-    A rival's plan level is its own private decision and is never read to pick. i32 register `shr` = 1 when the pick came
-    from the public first pass (a voter with the same list and the same rule gets the same candidate), else 0. Null when the
-    ballot has no such candidate."""
+    whose faction is neither ours (kind = the dyn String register `fkd`) nor the leader's (`lkd`, faction register `ldf`)
+    and NOT at war with the leader (State `st`, public: every voter who reads this list picks the same candidate). The
+    resolution's effect `Faction_ForceTruce` (HEffect.fireEffect, fired on the winner only) starts ImproveRelations between
+    the winner and EVERY player it is not at peace with, and no one can refuse it (docs/REVERSING.md "Diplomatic
+    Congresses"), so a candidate at war with the leader would end that war: a coalition member is never picked. When
+    every candidate is at war with the leader the pick stays null and the caller abstains (zeroes our ballot on it); the
+    leader is no alternative (its win would end every coalition war on it). A rival's plan level is its own private
+    decision and is never read to pick. i32 register `shr` = 1 when a candidate was picked, else 0."""
     mb = cx.code.types[cx.t('EResolutionChoice')].definition
     names = [k.name.resolve(cx.code) for k in mb.constructs]
     fi = names.index('RCFaction')
     i32 = cx.t('i32')
     zi = b.const('i32', 0)
     lp, fin, ret, pick = _uid('cgl'), _uid('cgf'), _uid('cgr'), _uid('cgp')
-    fall = fb.reg(cx.t('EResolutionChoice'))
-    fb.op('Null', dst=fall)
     fb.op('Mov', dst=shr, src=zi)
     arr = b.cast(fb.get(tr, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=arr, offset=ret)
@@ -701,109 +709,13 @@ def _pick_diplomatic_congresses(fb, b, cx, tr, fkd, lkd, ldf, st, dst, shr):
     tk = b.cast(fb.get(te, 'kind'), 'String')
     fb.op('JEq', a=b.call('String.__compare', tk, fkd), b=zi, offset=lp)
     fb.op('JEq', a=b.call('String.__compare', tk, lkd), b=zi, offset=lp)
-    fb.op('JNotNull', reg=fall, offset=pick + 'c')
-    fb.op('Mov', dst=fall, src=e)
-    fb.label(pick + 'c')
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, te, ldf), offset=lp)  # at war with the leader: a member's seat
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, te, ldf), offset=lp)  # at war with the leader: its forced truce ends our war
     fb.label(pick)
     fb.op('Mov', dst=shr, src=b.const('i32', 1))
     fb.op('Mov', dst=dst, src=e)
     fb.op('JAlways', offset=ret)
     fb.label(fin)
-    fb.op('Mov', dst=dst, src=fall)
     fb.label(ret)
-
-
-def _choice_text(fb, b, cx, e, dst):
-    """String register `dst` = what EResolutionChoice register `e` backs: the faction's kind (RCFaction), `yes` / `no`
-    (RCSupport), `?` for anything else. The choice's own constructor is read, nothing else."""
-    mb = cx.code.types[cx.t('EResolutionChoice')].definition
-    names = [k.name.resolve(cx.code) for k in mb.constructs]
-    fi, si = names.index('RCFaction'), names.index('RCSupport')
-    zi = b.const('i32', 0)
-    sup, done = _uid('cxs'), _uid('cxd')
-    ix = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=dst, src=fb.string('?'))
-    fb.op('EnumIndex', dst=ix, value=e)
-    fb.op('JNotEq', a=ix, b=zi, offset=sup)
-    te = fb.reg(mb.constructs[fi].params[0].value)
-    fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
-    fb.op('JNull', reg=te, offset=done)
-    fb.op('Mov', dst=dst, src=b.cast(fb.get(te, 'kind'), 'String'))
-    fb.op('JAlways', offset=done)
-    fb.label(sup)
-    fb.op('JNotEq', a=ix, b=b.const('i32', 1), offset=done)
-    tb = fb.reg(mb.constructs[si].params[0].value)
-    fb.op('EnumField', dst=tb, value=e, construct=si, field=0)
-    fb.op('Mov', dst=dst, src=fb.string('no'))
-    fb.op('JFalse', cond=tb, offset=done)
-    fb.op('Mov', dst=dst, src=fb.string('yes'))
-    fb.label(done)
-
-
-def _same_choice(fb, b, cx, x, y, no):
-    """Fall through when EResolutionChoice registers `x` and `y` are the same choice, else jump to `no`: the same object,
-    or the same constructor with the same parameter (RCFaction the same faction, RCSupport the same flag), the compare the
-    engine's own vote map makes (`EnumValueMap.compare`)."""
-    i32 = cx.t('i32')
-    zi, one = b.const('i32', 0), b.const('i32', 1)
-    mb = cx.code.types[cx.t('EResolutionChoice')].definition
-    names = [k.name.resolve(cx.code) for k in mb.constructs]
-    fi, si = names.index('RCFaction'), names.index('RCSupport')
-    same, nxt, t1 = _uid('cvsa'), _uid('cvsb'), _uid('cvsc')
-    fb.op('JEq', a=x, b=y, offset=same)
-    ix, iy = fb.reg(i32), fb.reg(i32)
-    fb.op('EnumIndex', dst=ix, value=x)
-    fb.op('EnumIndex', dst=iy, value=y)
-    fb.op('JNotEq', a=ix, b=iy, offset=no)
-    fb.op('JNotEq', a=ix, b=zi, offset=nxt)
-    fx, fy = (fb.reg(mb.constructs[fi].params[0].value) for _ in range(2))
-    fb.op('EnumField', dst=fx, value=x, construct=fi, field=0)
-    fb.op('EnumField', dst=fy, value=y, construct=fi, field=0)
-    fb.op('JEq', a=fx, b=fy, offset=same)
-    fb.op('JAlways', offset=no)
-    fb.label(nxt)
-    fb.op('JNotEq', a=ix, b=one, offset=no)
-    bx, by = (fb.reg(mb.constructs[si].params[0].value) for _ in range(2))
-    fb.op('EnumField', dst=bx, value=x, construct=si, field=0)
-    fb.op('EnumField', dst=by, value=y, construct=si, field=0)
-    fb.op('JTrue', cond=bx, offset=t1)
-    fb.op('JTrue', cond=by, offset=no)
-    fb.op('JAlways', offset=same)
-    fb.label(t1)
-    fb.op('JFalse', cond=by, offset=no)
-    fb.label(same)
-
-
-def _tally(fb, b, cx, det, c1, c2, acc1, acc2):
-    """Add one holder's ballot `det` (the ArrayObj of `{voteOption, voteCount}` of `CouncilResolution.votes`, null = none)
-    to the i32 registers: the votes on choice `c1` to `acc1`, on choice `c2` to `acc2`."""
-    i32 = cx.t('i32')
-    zi = b.const('i32', 0)
-    skip, lp, n1, n2 = _uid('cvtd'), _uid('cvtl'), _uid('cvtn'), _uid('cvtm')
-    fb.op('JNull', reg=det, offset=skip)
-    n = b.field(det, 'length')
-    k, cnt = fb.reg(i32), fb.reg(i32)
-    fb.op('Mov', dst=k, src=zi)
-    b.loop_head(lp)
-    fb.op('JSGte', a=k, b=n, offset=skip)
-    e = b.call('hl.types.ArrayObj.getDyn', det, k)
-    fb.op('Incr', dst=k)
-    fb.op('JNull', reg=e, offset=lp)
-    o, c = fb.get(e, 'voteOption'), fb.get(e, 'voteCount')
-    fb.op('JNull', reg=o, offset=lp)
-    fb.op('JNull', reg=c, offset=lp)
-    fb.op('SafeCast', dst=cnt, src=c)
-    oc = b.cast(o, 'EResolutionChoice')
-    _same_choice(fb, b, cx, oc, c1, n1)
-    fb.op('Add', dst=acc1, a=acc1, b=cnt)
-    fb.label(n1)
-    fb.op('JNull', reg=c2, offset=lp)
-    _same_choice(fb, b, cx, oc, c2, n2)
-    fb.op('Add', dst=acc2, a=acc2, b=cnt)
-    fb.label(n2)
-    fb.op('JAlways', offset=lp)
-    fb.label(skip)
 
 
 def build_council_vote(cx, helpers, new_ids):
@@ -854,6 +766,9 @@ def build_council_vote(cx, helpers, new_ids):
     arr = b.cast(fb.get(lm, 'data', 'resolutionProposals', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=arr, offset='cv_end')
     np_ = b.field(arr, 'length')
+    _assess(fb, b, cx, helpers, fac, st, lm, arr, np_, gov)
+    # a delegated exact ballot (adviser request `allocateBallot`, rules/ballotreq.py) replaces our own logic for the phase
+    fb.op('JNotEq', a=emit_allocate_ballot(fb, b, cx, helpers, fac, lm, arr, np_), b=zi, offset='cv_end')
     # the agenda's two resolutions of interest
     crt = cx.t('logic.state.CouncilResolution')
     lor, gv, tr, r, dil, cg = (fb.reg(crt) for _ in range(6))
@@ -942,7 +857,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JNull', reg=cg, offset='cv_trim')
     cld = _bk_target(fb, b, cx, fac, 'cv_trim')
     _pick_diplomatic_congresses(fb, b, cx, cg, fkd, fb.dyn(b.cast(fb.get(cld, 'kind'), 'String')), cld, st, ch, shr)
-    fb.op('JNull', reg=ch, offset='cv_trim')
+    fb.op('JNull', reg=ch, offset='cv_abs')  # every candidate is at war with the leader: abstain (zero our ballot on it)
     fb.op('Mov', dst=tr, src=cg)
     fb.op('Mov', dst=cng, src=one)
     fb.op('Mov', dst=obj, src=fb.string('diplomatic_congresses'))
@@ -1143,7 +1058,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Add', dst=nq, a=nq, b=b.const('f64', CN_VOTE_STEP - 1))
     fb.op('SDiv', dst=nq, a=nq, b=step)
     fb.op('Mul', dst=w2, a=b.to_int(nq), b=b.const('i32', CN_VOTE_STEP))
-    fb.op('JSLte', a=w2, b=want, offset='cvs_cov')  # (equal: the ask is every vote there is, also coverable for a Congress)
+    fb.op('JSLte', a=w2, b=want, offset='cvs_cov')  # (equal: the ask is every vote there is, also coverable for a Diplomatic Congresses ballot)
     fb.op('JEq', a=cng, b=zi, offset='cvs_end')  # the margin is not coverable: every vote there is (deny) ...
     fb.op('Mov', dst=want, src=zi)  # ... but a lost Diplomatic Congresses ballot keeps the Influence (the war chest)
     fb.op('JAlways', offset='cvs_end')
@@ -1193,6 +1108,29 @@ def build_council_vote(cx, helpers, new_ids):
              ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('ab', abn), ('ak', abk), ('df', dfn),
              ('vd', bks.plan_did(fb, b, cx, fac))])
     fb.op('JAlways', offset='cv_end')
+    # Diplomatic Congresses with no candidate outside the war on the leader: any winner is forced into peace with the
+    # leader and ends the war our plan paid for (killplan 134810, g3001: Harkonnen), so our ballot on it is removed, the
+    # paid and the free votes alike (vanilla's own ballot, placed before this wrapper, may have backed a member)
+    fb.label('cv_abs')
+    ab0 = fb.reg(i32)
+    fb.op('Mov', dst=ab0, src=b.call(CR + 'getPlayerVotes', cg, fac))
+    fb.op('JSLte', a=ab0, b=zi, offset='cv_trim')
+    cab = b.cast(fb.get(cg, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=cab, offset='cv_trim')
+    fb.op('JSLte', a=b.field(cab, 'length'), b=zi, offset='cv_trim')
+    cab0 = b.cast(b.call('hl.types.ArrayObj.getDyn', cab, zi), 'EResolutionChoice')
+    fb.op('JNull', reg=cab0, offset='cv_trim')
+    b.call('logic.ai.Politics.setVotes', 0, cg, cab0, zi)
+    ab1 = fb.reg(i32)
+    fb.op('Mov', dst=ab1, src=b.call(CR + 'getPlayerVotes', cg, fac))
+    ab2 = fb.reg(i32)
+    fb.op('Mov', dst=ab2, src=zi)
+    fb.op('JSGt', a=ab1, b=zi, offset='cv_abl')
+    fb.op('Mov', dst=ab2, src=one)
+    fb.label('cv_abl')
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', 'abstain'), ('r', 'DiplomaticCongresses'), ('n', ab0), ('want', zi),
+             ('obj', 'diplomatic_congresses'), ('res', ab2), ('fl', 'abstain')])
     # the objective's resolution is not on the agenda: vanilla's ballot stands, but the Influence it pays must leave the
     # reserve (CN_RESERVE, the contest-sized stock the objective needs at its next council) in the stock. Whole ballots of
     # vanilla's are dropped, in agenda order, until the paid part fits: the engine's `setVotes` replaces a ballot and the

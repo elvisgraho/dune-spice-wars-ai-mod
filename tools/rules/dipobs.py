@@ -59,8 +59,8 @@ value judgement compares: sw < rw is the weight refusal), `sag` / `rag`: the age
 each side (a bilateral treaty is on both sides: TradeManager.addTreaty pushes it onto the other side too unless
 HDiplomacy.isTreatyOneWay, so one pact counts twice in `peace` nt). `st0` / `st1`: the acting faction's diplomatic
 status with the other (Faction.getSelfDiplomaticStatus String: War, ...) before / after the call. `gr` / `gt`: the
-acting faction's capture goal (maps `goalfx`: revision, target id) and `bk` its base-kill level (map `bkv`), null
-when it has none. `cost` (dsend): Std.string(getProposeCost): the Influence a ForcePeace costs, [] for Normal. `age`:
+acting faction's capture goal (map `goalfx`: revision, target id), null
+when it has none (the base-kill level is not logged: private plan state). `cost` (dsend): Std.string(getProposeCost): the Influence a ForcePeace costs, [] for Normal; `tc` (dsend): Std.string of `HDiplomacy.getTreatyCosts("ImproveRelations", sender, receiver)`, the pact's own cost the engine adds on top of `cost` when the offer carries a pact (read for every send). `age`:
 game s the request waited. Not logged: a settlement row of the resources that moved (settlement is escrow, so
 the terms of a `dans` confirm with r 1 are the transfer: docs/REVERSING.md "Settlement is instant and escrowed"), the
 cause of a treaty that no trade made (a `dtrt` with no `dans` confirm after it at that game second: council
@@ -167,18 +167,17 @@ def _terms(fb, helpers, hold, trd):
 
 def _holders(fb, cx):
     dyn = cx.t('dyn')
-    return {k: _nul(fb, dyn) for k in (*TERMS, 'gr', 'gt', 'bk')}
+    return {k: _nul(fb, dyn) for k in (*TERMS, 'gr', 'gt')}
 
 
 def _context(fb, b, cx, hold, fac):
-    """hold gr / gt / bk = faction fac's capture goal revision / target and base-kill level (read-only: maps
-    rules/goals.py and rules/bkill.py keep; null when it has none)."""
+    """hold gr / gt = faction fac's capture goal revision / target (read-only: map
+    rules/goals.py keeps; null when it has none). The base-kill level `bkv` is a plan's private state and is not logged here."""
     no = _uid('dcx')
     fb.op('JNull', reg=fac, offset=no)
     rec = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'goalfx'), fb.dyn(fac))
     fb.op('Mov', dst=hold['gr'], src=fb.get(rec, 'rev'))
     fb.op('Mov', dst=hold['gt'], src=fb.get(rec, 'tgt'))
-    fb.op('Mov', dst=hold['bk'], src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac)))
     fb.label(no)
 
 
@@ -433,7 +432,7 @@ def build_dip_send(cx, helpers, new_ids):
     sf, rf = _nul(fb, cx.t('ent.Faction')), _nul(fb, cx.t('ent.Faction'))
     st0, st1 = _nul(fb, cx.t('String')), _nul(fb, cx.t('String'))
     hold = _holders(fb, cx)
-    cost = _nul(fb, cx.t('dyn'))
+    cost, tcost = _nul(fb, cx.t('dyn')), _nul(fb, cx.t('dyn'))
     res = fb.reg(ret_t)
     g = fb.try_()
     fb.op('Mov', dst=sf, src=_faction(fb, b, fb.get(1, 'sendRes', 'object')))
@@ -443,6 +442,11 @@ def build_dip_send(cx, helpers, new_ids):
     _context(fb, b, cx, hold, sf)
     fb.op('JNull', reg=2, offset='ds_nc')
     fb.op('Mov', dst=cost, src=_text(fb, helpers, b.call('logic.TradeManager.getProposeCost', 0, 1, 2)))
+    # the pact's own treaty cost, charged on top of the force cost when the offer carries a Non-aggression Pact (the engine
+    # adds it to the total, rules/pairs.py `_pact_quote`): the Influence a review needs to read the whole price
+    fb.op('JNull', reg=sf, offset='ds_nc')
+    fb.op('JNull', reg=rf, offset='ds_nc')
+    fb.op('Mov', dst=tcost, src=_text(fb, helpers, b.call('$HDiplomacy.getTreatyCosts', fb.string('ImproveRelations'), sf, rf)))
     fb.label('ds_nc')
     fb.end_try(g)
     ck = {k: _nul(fb, cx.t('dyn')) for k in CHK_KEYS}  # `dchk` facts, read before the original (module doc)
@@ -465,8 +469,8 @@ def build_dip_send(cx, helpers, new_ids):
     ri = _result(fb, cx, res)
     _log_ev(fb, b, cx, helpers, 'dsend', [('f', fb.get(sf, 'kind')), ('to', fb.get(rf, 'kind')), ('r', ri),
                                           ('stl', 2), ('ot', fb.get(1, 'time')),
-                                          *((k, hold[k]) for k in TERMS), ('cost', cost), ('st0', st0), ('st1', st1),
-                                          ('gr', hold['gr']), ('gt', hold['gt']), ('bk', hold['bk'])])
+                                          *((k, hold[k]) for k in TERMS), ('cost', cost), ('tc', tcost), ('st0', st0), ('st1', st1),
+                                          ('gr', hold['gr']), ('gt', hold['gt'])])
     _log_lead(fb, b, cx, helpers, 'send', sf, rf, lead, fb.get(1, 'time'))
     fb.op('JFalse', cond=ht, offset='ds_nochk')  # a send that carries a treaty: why a local refusal could happen
     _log_ev(fb, b, cx, helpers, 'dchk', [('f', fb.get(sf, 'kind')), ('to', fb.get(rf, 'kind')), ('r', ri),
@@ -535,7 +539,7 @@ def build_dip_answer(cx, helpers, new_ids, act):
                                              ('why', why), ('fr', fr),
                                              ('r', ri), ('stl', stl), ('ot', ot), ('age%', age), ('exp', exp),
                                              *((k, hold[k]) for k in TERMS), ('st0', st0), ('st1', st1),
-                                             ('gr', hold['gr']), ('gt', hold['gt']), ('bk', hold['bk'])])
+                                             ('gr', hold['gr']), ('gt', hold['gt'])])
         if act == 'confirm' and why != 'confirm':
             _log_lead(fb, b, cx, helpers, 'answer', af, sf, lead, ot)
         fb.end_try(g2)
@@ -613,7 +617,7 @@ def build_dip_war(cx, helpers, new_ids):
     _status(fb, b, cx, st1, 1, 2)
     ri = _result(fb, cx, res)
     _log_ev(fb, b, cx, helpers, 'dwar', [('f', fb.get(1, 'kind')), ('to', fb.get(2, 'kind')), ('r', ri), ('st0', st0),
-                                         ('st1', st1), ('gr', hold['gr']), ('gt', hold['gt']), ('bk', hold['bk'])])
+                                         ('st1', st1), ('gr', hold['gr']), ('gt', hold['gt'])])
     fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)

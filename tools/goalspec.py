@@ -42,11 +42,36 @@ SLOT_OF_OP = {'set': 'goal', 'clear': 'goal', 'rules': 'rules', 'request': 'requ
 # ---- v3 requests
 # One-shot kinds. `probe` has an owner in the hook itself (it executes nothing and settles at once): a live check of the
 # whole request path that no provider is offered. proposeTrade / allocateBallot execute through another rule's owner
-# (docs/AUTONOMOUS-DIPLOMACY.md section 2 D, section 3); until that owner reports itself (helpers['request_executors'],
+# (docs/AUTONOMOUS-DIPLOMACY.md section 2 D; allocateBallot: rules/ballotreq.py); until that owner reports itself (helpers['request_executors'],
 # rules/goals.py) the hook rejects them `unsupported` at admission.
 REQUEST_KINDS = ('proposeTrade', 'allocateBallot', 'probe')
 ACTION = ('kind', 'to', 'style', 'give', 'ask', 'treaties', 'quoteId', 'maxAttempts',
           'council', 'resolution', 'choice', 'votes', 'maxInfluence')  # every key any kind may carry
+# The exact shape of an action by kind, one source for the publisher (goalfeed) and the sidecar's tests: key -> (type, minimum
+# or None). `allocateBallot` (rules/ballotreq.py): the council that closes (rows `cnf` n: 1 = the first), the resolution kind
+# on its agenda, the choice (a faction kind or yes / no), the FINAL votes on it, the most the whole ballot may cost. `probe`
+# and proposeTrade have none here: its shape belongs to its executor (rules/trade.py) and is checked there.
+ACTION_SHAPE = {
+    'allocateBallot': {'council': (int, 1), 'resolution': (str, None), 'choice': (str, None), 'votes': (int, 0),
+                       'maxInfluence': (int, 0)},
+}
+
+
+def check_action(action):
+    """Raise ValueError unless `action` has exactly the keys and types its kind's ACTION_SHAPE names (kinds without a shape
+    pass: their owner judges them). Booleans are never integers here."""
+    shape = ACTION_SHAPE.get(action.get('kind'))
+    if shape is None:
+        return
+    if set(action) - {'kind'} != set(shape):
+        raise ValueError(f"a {action['kind']} action carries exactly {sorted(shape)}, got {sorted(set(action) - {'kind'})}")
+    for key, (typ, low) in shape.items():
+        v = action[key]
+        if isinstance(v, bool) or not isinstance(v, typ) or (low is not None and v < low) or (typ is str and not v):
+            raise ValueError(f'{action["kind"]}.{key} must be a {typ.__name__}' + (f' >= {low}' if low is not None else ', not empty')
+                             + f', got {v!r}')
+
+
 REQUEST_MAX_S = 600  # game s: the furthest an expiry may lie ahead of game time (about 200 real s at 3 game s per real s)
 REQUEST_STAGES = ('admitted', 'attempt', 'sent', 'settled', 'refused', 'failed', 'blocked', 'expired', 'unknown', 'effect')
 TERMINAL_STAGES = ('settled', 'refused', 'failed', 'blocked', 'expired', 'unknown')  # the request is over (effect may follow)
@@ -71,7 +96,8 @@ CAPABILITIES = {
     'preference': {'supported': False, 'owner': None, 'reason': 'no ranking owner reads an adviser preference'},
     'objective': {'supported': False, 'owner': None, 'reason': 'no planner owns deadline objectives yet'},
     'request.proposeTrade': {'supported': False, 'owner': 'rules/tradegoods.py (aimod_treq)', 'reason': 'advertised only when the build\'s gcap row lists the kind (an unrun build has no verdict)'},
-    'request.allocateBallot': {'supported': False, 'owner': None, 'reason': 'executor not built: council.py reports it through helpers'},
+    'request.allocateBallot': {'supported': True, 'owner': 'rules/ballotreq.py in the rules/council.py placeVotes wrapper (one exact ballot, before the Votes phase)',
+                               'reason': ''},
 }
 ECON_SCOPES = ('economic.prefer', 'economic.exclude', 'economic.purchaseBan')  # the three meanings of "avoid economic victory"
 
