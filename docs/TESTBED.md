@@ -641,6 +641,18 @@ the vhc slot and lt its landing game time on heg / late, tx the next payable tax
 one `set` per race, `wait` rows with a falling `qty` while Authority is short, `drop` only when the village stopped being
 a candidate, `done` once it is ours. Step 6 checks: a faction whose `vplan` plan is lead / accelerate with route heg gets a focus (a disrupt / intervene faction has none by design); a `why score` focus followed by `drop why swap` + `set why heg` once a counted village (`vheg` c1-c3 with w1-w3 = its Hegemony, 1600 in a special region) appears; `lt` at most `tx` on a `why heg` row when a tax is payable; `afocus` set / drop counts per faction stay in single digits per match and no `drop late` is followed by a `set` of the same tgt; `gfx holdend` only after 300 s with no `wait` qty shrinking. A deadline that the chain misses reads `late` and vanilla picks. Atreides read `tree`. Check that a
 capture waiting on Authority (`gfx st wait`) does not delay the chain (research starts the same alert pass).
+Row `rdev` (rules/research.py `build_research_start` / `build_research_done`, observer, every faction, vanilla ones too) = the engine's own
+research: wrappers of `Developments.doStartResearch` and `doAcquireDevelopment` (all grant paths). `act start`: `f`, `dev`, `q` queue
+items left, `pk` / `req` the faction's last `rsteer` pick id (`-`: vanilla's own choice, null: no pick seen) and owner mask it served,
+`cost` the Knowledge it needs now, `dur` its days at today's net speed (x100 in the log field `dur`); `act done`: same plus `st` the faction's
+total researched steps x100 (the S of the cost formula). Read: the chain of a pick is done when its target's `done` row is logged;
+the gap from the last `done` with `q 0` to the next `start` is the idle time (vanilla re-picks only on the next DevelopmentWaiting
+alert); `cost` / `dur` give the speed and a forecast for the `rsteer` `eta` check; `snap` carries `kn` (Knowledge, the speed base). There
+is no `cancel` row: the AI never cancels (the queue is only drained), a human cancel / blackout is outside the question. First useful
+use of a requested effect is not logged here: join the `done` row of the effect's development with the first later Annex capture
+(route) or main-base damage (campaign) row of the same faction. Row `bstart` (rules/econ.py `build_build_start`, observer): a construction really began
+(`Upgrades.doAddUpgrade`; `bres` logs only refusals): `f`, `s` structure, `k` building id, `d` district slot. No completion row
+(`onFinishConstruction` is virtual).
 Live check line (`_live_misc_rows`): `research steering:` rsteer count by `why` and `pick`; the same function prints `cease fire:` (`cfire` by choice / why) and `toxic vapors:` (`opcast` op MToxicVapors per faction).
 
 ## Benchmark (normal-resource and late-game, several seeds, rotated seating, baseline vs experimental)

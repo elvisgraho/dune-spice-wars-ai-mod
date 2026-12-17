@@ -669,7 +669,43 @@ def build_bres(cx, helpers, new_ids):
     w = fb.build()
     new_ids.add(w)
     gate_site(cx, sites[0], w, new_ids, 0, ('entity', '@owner'))  # rules/vgate.py
-    return {'bres': 1}
+    return {'bres': 1, **build_build_start(cx, helpers, new_ids)}
+
+
+def build_build_start(cx, helpers, new_ids):
+    """`bstart` (observer only): vanilla `Upgrades.doAddUpgrade(uid, k, district, pos, invested)` is the one place a
+    construction really begins (the pick was accepted and paid; `bres` logs only refusals, `wrank` / `esteer` only
+    scores). Wrapper: vanilla first, then one row per start (f the owner, s the structure, k the kind, d the district
+    slot). Every faction, the vanilla ones too. There is no completion row: `BaseBuilding.onFinishConstruction` is a
+    virtual method (Building / Refinery override it), so no direct call site can be redirected (docs/TESTBED.md)."""
+    orig = cx.fn('logic.Upgrades.doAddUpgrade')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    tid = orig.findex.value
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    fb.op('CallN', dst=res, fun=tid, args=list(range(len(args))))  # vanilla, outside the trap
+    guard = fb.try_()
+    st = b.call('logic.Upgrades.get_structure', 0)
+    fb.op('JNull', reg=st, offset='end')
+    fac = b.call('logic.Upgrades.get_factionOwner', 0)
+    _log_ev(fb, b, cx, helpers, 'bstart', [('f', fb.get(fac, 'kind')), ('s', st), ('k', 2), ('d', 3)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    from inject import _sites   # local: inject imports the rules
+    n = 0
+    for refs in _sites(cx.code, tid, new_ids).values():
+        for ref in refs:
+            ref.value = w
+            n += 1
+    if not n:
+        raise ValueError('bstart: no direct call site of Upgrades.doAddUpgrade')
+    return {'bstart': n}
 
 
 def _sub_map(fb, b, cx, name, key):

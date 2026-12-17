@@ -676,7 +676,7 @@ def _snap_before(fb, d, c):
     fb.op('SafeCast', dst=fr, src=fb.get(a, 'owner'))
     skip = f'_snapres{len(fb.ops)}'
     fb.op('JNull', reg=fr, offset=skip)
-    for key, k in (('au', 6), ('inf', 10), ('sol', 1), ('mp', 3), ('wat', 5), ('pc', 2), ('spi', 0), ('fc', 4), ('ts', 14)):
+    for key, k in (('au', 6), ('inf', 10), ('sol', 1), ('mp', 3), ('wat', 5), ('pc', 2), ('spi', 0), ('fc', 4), ('ts', 14), ('kn', 9)):  # kn: Knowledge = the research speed base (rules/research.py `rdev`)
         ki, v = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
         fb.op('Int', dst=ki, ptr=cx.code.add_i32(k).value)
         fb.op('Call2', dst=v, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fr, arg1=ki)
