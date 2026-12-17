@@ -469,14 +469,16 @@ The campaign uses direct commands and a shared strike against the main base.
   gun cover Dg, estimated field defense Da (floored), potential P, mustered M, nearby Mn and
   power actually on the ring. A partner's report can already include our armies.
 - `phase.py` moves through attrition, muster, go and regroup. Normal potential and muster
-  comparisons use Da. The entry bar (BC_POT) and the muster exit bar (BC_POT_OUT) read the reachable
+  comparisons use Da. The entry bar (BC_POT) and the muster exit (reach under the go bar, after `BC_COMMIT`) read the reachable
   potential Pm, not P: the armies of members with a staging point or already within BC_MUSTER_R of the
   base, through M's refill / free-or-claimed gate (a member without a staging, refilling or busy armies
   never arrive, so a muster they could not fill returns to attrition). The go bar reads the same reach, max(Pm, M) >= BC_KILL x Da
   (the go marches every ready army to the ring and its plateau / floor abort judges the arrival; a go on M alone would hold musters forever), and M >= `BC_GO_NEAR` (= `BC_KS_DA_K`) x Da must already stand in
   the circle, so a ring's worth is mustered. Defense Sabotage (-30% turret power) and Defense Breaches (x1.5 damage to the base) act on Dg and the
   base's life, not on Da, so no bar before the go credits them; the Breaches gate (`kit_gate`) already holds the go for them. Supply Drop
-  credits only the arrival projection. The late parity check uses full D. Check urgency, kit availability,
+  credits only the arrival projection. The muster exit is the go bar itself on the same reach (max(Pm, M) < BC_KILL x Da, after the
+  commit time): an exit bar under the go bar (it was 1.3 Da against 1.5 Da) leaves a reach where the muster can neither go nor leave,
+  and Da moves +-20% inside one muster (killplan 050843). The late parity check uses full D. Check urgency, kit availability,
   the commitment period and timed exits before attributing a transition to a ratio.
 - Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own

@@ -9,13 +9,14 @@ BC_GO_NEAR = BC_KS_DA_K  # muster -> go also needs this x Da of M already in the
 BC_KILL = 1.5       # muster -> go: the mustered power >= this x the defense
 BC_POT = BC_KILL * 1.1  # attrition -> muster: the coalition's whole army >= this x the base's defense (it can reach
                      # go; match 2026-10-24 13:3x: muster at P 1.44 D could never reach M 1.5 D and held its armies)
-BC_POT_OUT = 1.3     # ... muster -> attrition below this (and only after BC_COMMIT in the campaign)
-BC_MUSTER_MAX = 300  # s: a muster still short of go after this: go at M >= BC_EVEN x D, else back to attrition
+                     # (muster -> attrition has no bar of its own: the reach under BC_KILL x Da, after BC_COMMIT. An exit bar under the go
+                     # bar (it was 1.3) left a reach between the two where the muster could neither go nor leave, and the base's Da
+                     # moves +-20% inside one muster: killplan 050843, Da 567k-880k)
+BC_MUSTER_MAX = 300  # s: a muster still short of go after this: go at M >= BC_EVEN x D (else the exit test below, as before)
 BC_EVEN = 1.0
-BC_URG_ETA = 10     # days: the leader this close to winning (map `bke`) -> urgent: the bars below replace BC_POT / BC_KILL /
-BC_POT_URG = 1.2    # BC_POT_OUT (match 2026-10-24 18:00: P 1.5M vs D 1.2M all match, ETA 1 day, the coalition never
+BC_URG_ETA = 10     # days: the leader this close to winning (map `bke`) -> urgent: the bars below replace BC_POT / BC_KILL
+BC_POT_URG = 1.2    # (match 2026-10-24 18:00: P 1.5M vs D 1.2M all match, ETA 1 day, the coalition never
 BC_KILL_URG = 1.25  # mustered; better a thin go than a leader's win)
-BC_POT_OUT_URG = 1.0
 BC_HOLD = 20         # s a phase change's condition must hold
 BC_COMMIT = 600      # s: no return to attrition sooner than this after leaving it
 BC_REGROUP = 120     # s of regroup before mustering again
@@ -220,7 +221,6 @@ def _emit_phase(c):
     fb.op('Bool', dst=urg, value=False)
     fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT))
     fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL))
-    fb.op('Mov', dst=kout, src=_ratio(fb, b, BC_POT_OUT))
     uev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_ETA), fb.dyn(ld))
     fb.op('JNull', reg=uev, offset='urg_d')
     uq = fb.reg(cx.t('f64'))
@@ -229,8 +229,13 @@ def _emit_phase(c):
     fb.op('Bool', dst=urg, value=True)
     fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT_URG))
     fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL_URG))
-    fb.op('Mov', dst=kout, src=_ratio(fb, b, BC_POT_OUT_URG))
     fb.label('urg_d')
+    # the exit bar: the go bar, or the entry bar when that is lower (urgent: a muster entered below the go bar must not leave
+    # at once)
+    fb.op('Mov', dst=kout, src=kkill)
+    fb.op('JSLte', a=kkill, b=kpot, offset='ko_d')
+    fb.op('Mov', dst=kout, src=kpot)
+    fb.label('ko_d')
     # the defender power the P / M bars compare with: Da = D - Dg as the ring bar reads it
     dda = _emit_da(fb, b, cx, dd, dg, _uid('pda'))
 
@@ -293,8 +298,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
     fb.op('JAlways', offset='p_cond')
     fb.label('p1b')
-    # a muster that doesn't reach go within BC_MUSTER_MAX: go at an even fight, else attrition (no muster holding the
-    # armies forever)
+    # a muster that doesn't reach go within BC_MUSTER_MAX: go at an even fight, else the exit test below
     fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p1c')
     fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_EVEN))  # D with the guns: parity with the army alone loses to them
     fb.op('JSLt', a=mm_, b=thr, offset='p1c')
@@ -302,14 +306,17 @@ def _emit_phase(c):
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
     fb.op('JAlways', offset='p_set')
     fb.label('p1c')
-    # back to attrition only BC_COMMIT s after leaving it (map `bcat` base -> time) and with the potential gone
-    # (the old test measured the time since the last phase change and never fired: review 2026-10-24)
+    # back to attrition only BC_COMMIT s after leaving it (map `bcat` base -> time) and with the go out of reach: the same
+    # reach `rch` the go bar reads, against the go bar (`kout`). The muster holds its armies only while the go can still come
+    # from them (they are walking in: M < BC_GO_NEAR x Da); a reach under the go bar cannot go, whatever the entry bar said
+    # (the old exit read Pm against 1.3 Da, under the 1.5 Da go bar: a reach between the two held every army claimed with
+    # no go and no exit; the commit time is measured from leaving attrition: review 2026-10-24)
     atq = _age(fb, b, cx, _global_map(fb, b, cx, bks.LEFT_ATT), be, t, 'p1o')
     fb.op('JSLt', a=atq, b=b.const('f64', BC_COMMIT), offset='p_none')
     fb.label('p1o')
     fb.op('JSLte', a=dd, b=zero, offset='p1n')  # no reading: the potential bar is skipped (it would read 0)
     fb.op('Mul', dst=thr, a=dda, b=kout)
-    fb.op('JSGte', a=pm, b=thr, offset='p_none')
+    fb.op('JSGte', a=rch, b=thr, offset='p_none')
     fb.label('p1n')
     fb.op('Mov', dst=nph, src=b.const('i32', 0))
     fb.op('JAlways', offset='p_cond')
@@ -410,7 +417,7 @@ def _emit_phase(c):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'phase'), ('tgt', be), ('from', fb.dyn(ph)),
-                                          ('to', fb.dyn(nph)), ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('urg', urg),
+                                          ('to', fb.dyn(nph)), ('D', dd), ('Da', dda), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('urg', urg),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('Mov', dst=ph, src=nph)
     # this member's part
