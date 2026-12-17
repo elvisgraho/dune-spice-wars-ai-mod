@@ -463,16 +463,27 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_SIETCH))
     fb.label('an_nsi')
     # first spice village: SPICE_ANY factions lose vanilla's +100
+    # ... not on the village of the leader our plan names (level >= 1): that Annex is worth its Hegemony cut, not its spice (Fremen's
+    # Alifin / Tuo-Al'mah / Aegnih of Atreides, v0 100-120, were floored to ANNEX_FLOOR by these two subtractions while Authority sat at
+    # the 500 cap, choamcouncil 233212; the spice rule is about a village taken for its own sake)
+    ldr = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ldr, value=False)
+    bkl = _bk_target(fb, b, cx, fac, 'an_nld')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', se), b=bkl, offset='an_nld')
+    fb.op('Bool', dst=ldr, value=True)
+    fb.label('an_nld')
     fb.op('Mov', dst=hs, src=b.call('ent.Zone.hasSpice', z))
     fb.op('JFalse', cond=hs, offset='an_nsp1')
     fb.op('JSGte', a=nsp, b=b.const('i32', 1), offset='an_nsp1')
     fb.op('JFalse', cond=exempt, offset='an_nsp1')
+    fb.op('JTrue', cond=ldr, offset='an_nsp1')
     fb.op('Sub', dst=sc, a=sc, b=b.const('f64', 100))
     fb.label('an_nsp1')
     # ... and vanilla's spice field value (SpiceArea +40) too: they don't need spice fields (user: Fremen took Lardad,
     # a far spice village, on it)
     fb.op('JFalse', cond=hs, offset='an_nsp2')
     fb.op('JFalse', cond=exempt, offset='an_nsp2')
+    fb.op('JTrue', cond=ldr, offset='an_nsp2')
     fb.op('Sub', dst=sc, a=sc, b=b.const('f64', ANNEX_SPICE_VAN))
     fb.label('an_nsp2')
     # compactness (factions with distance annex costs): factor cf, applied after the deep-desert block (a feasible
