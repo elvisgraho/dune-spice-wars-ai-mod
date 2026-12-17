@@ -42,7 +42,8 @@ The goods pass (needs other than the tax, the Spice sale, agreements), the advis
 Rows (docs/LOG-CONTRACT.md): `tneed` `tcand` `tdec` `tsend` `tsettle` `tpay` `tin` `tlink`. Fails safe: each section in a trap."""
 from rules.common import *  # noqa: F401,F403
 from rules.game_data import game_rows
-from rules.vgate import vanilla_gate
+from rules.vgate import vanilla_gate, gate_site
+from rules.army import _one_site
 from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
 from rules.council import inf_reserve
 from rules.pactkeep import war_intent
@@ -958,3 +959,85 @@ def build_trade(cx, helpers, stance, new_ids):
         _no_start(cx, 'logic.ai.Trading.' + name, new_ids)
     new_ids.update({gap, give, execf, tick, goods, treq})
     return [tick, goods, treq]
+
+
+def build_spice_hold(cx, helpers, new_ids):
+    """spice-hold: vanilla `ResourceManager.checkSpiceExchange` (called from `checkResources`) sets the contract's trade ratio,
+    the share of the raw Spice production KEPT as Spice (`Contracts.getOutcoming` = (1 - effectiveTradeRatio) x raw production is
+    sold at the Spice report's rate for Solari). With the rate interesting (it always is: Const 1216 / 1217) and the stock short
+    of `cost x storedSpiceMultiplier` (1.1 / 1.15) it sets the ratio to `missing / (raw production x time left)`, and to 0 once
+    `raw production x time left < missing`: everything is sold and the tax is given up. That test counts the 10-15 % buffer,
+    so it flips to "cannot meet" while the tax itself is still within reach of production plus a small trade (choamcouncil
+    20261217-233212, Harkonnen: `tneed` g2050 stk 309 cost 723 rem 200 raw 1.93 / s, gap 28 credible; the ratio went to 0, the
+    stock sat at 309-353 to the g2251 tax, which `Contract.nextContract` then took whole, `tpay ok 0`). After vanilla's call the
+    ratio is raised to what the TAX (no buffer) needs, `need x (1 + SPX_MARGIN) / (production x time left)`; when that exceeds 1
+    all the production is kept only if production plus what the partners can credibly spare (their Spice above their own tax x
+    TR_SHARE, rivals not at war: the trade rule's own reading) covers the gap, else vanilla's ratio stands (a tax nothing can
+    reach is no reason to keep Spice the engine then takes whole). Never lowered; a stock that covers the tax leaves vanilla's
+    ratio. Row `spxhold` (f, tr% vanilla's ratio, want%, need, rem, pd raw Spice per day, pool) when it raises, once per
+    SPX_LOG_T s."""
+    site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkSpiceExchange')
+    fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    fb.op('Call1', dst=void, fun=site.df['fun'].value, arg0=0)
+    guard = fb.try_()
+    zero, one = b.const('f64', 0), b.const('f64', 1)
+    fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
+    fb.op('JNull', reg=fac, offset='end')
+    cm = b.call('ent.Faction.get_contractManager', fac)
+    fb.op('JNull', reg=cm, offset='end')
+    need, rem, pd, want, tr, cov, pool = (_f(fb, cx) for _ in range(7))
+    fb.op('Sub', dst=need, a=b.call('ent.Faction.getCurrentContractCost', fac), b=b.call('ent.Faction.getResource', fac, b.const('i32', 0)))
+    fb.op('JSLte', a=need, b=zero, offset='end')  # the stock covers the tax: vanilla's ratio stands
+    st = _state(fb, b, cx)
+    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(st, 'time'))
+    fb.op('JSLte', a=rem, b=zero, offset='end')
+    fb.op('SDiv', dst=pd, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', 0)), b=b.const('f64', DAY))
+    fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
+    fb.op('Mul', dst=cov, a=pd, b=rem)  # what production brings before the tax
+    # ---- what the partners can spare: their Spice above their own tax, TR_SHARE of it, rivals not at war with us
+    fb.op('Mov', dst=pool, src=zero)
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset='end')
+    x = fb.reg(cx.t('ent.Faction'))
+    i, sur = _i(fb, cx), _f(fb, cx)
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('spl')
+    fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='spe')
+    fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=x, offset='spl')
+    fb.op('JEq', a=x, b=fac, offset='spl')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='spl')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='spl')
+    fb.op('Sub', dst=sur, a=b.call('ent.Faction.getResource', x, b.const('i32', 0)), b=b.call('ent.Faction.getCurrentContractCost', x))
+    fb.op('JSLte', a=sur, b=zero, offset='spl')
+    fb.op('Mul', dst=sur, a=sur, b=_ratio(fb, b, TR_SHARE))
+    fb.op('Add', dst=pool, a=pool, b=sur)
+    fb.op('JAlways', offset='spl')
+    fb.label('spe')
+    # ---- the share production needs; all of it only when production plus the partners can close the gap
+    fb.op('Add', dst=cov, a=cov, b=pool)
+    fb.op('JSLt', a=cov, b=need, offset='end')  # out of reach: vanilla's ratio stands
+    fb.op('Mov', dst=want, src=one)
+    fb.op('JSLte', a=pd, b=zero, offset='wset')
+    fb.op('Mul', dst=want, a=need, b=_ratio(fb, b, 1 + SPX_MARGIN))
+    fb.op('SDiv', dst=want, a=want, b=pd)
+    fb.op('SDiv', dst=want, a=want, b=rem)
+    fb.op('JSLte', a=want, b=one, offset='wset')
+    fb.op('Mov', dst=want, src=one)
+    fb.label('wset')
+    fb.op('JSGte', a=tr, b=want, offset='end')
+    b.call('logic.faction.Contracts.setTradeRatio', cm, want)
+    _throttle(fb, b, cx, 'spxhold', fac, SPX_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'spxhold', [('f', fb.get(fac, 'kind')), ('tr%', tr), ('want%', want), ('need', need),
+                                            ('rem', rem), ('pd', pd), ('pool', pool)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.label('r')
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+    new_ids.add(w)
+    return {'spice-hold': 1}
