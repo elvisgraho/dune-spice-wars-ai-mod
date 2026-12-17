@@ -61,9 +61,11 @@ def _goal(fb, b, cx, rm, cg, cgt, name, which):
     b.put(ret, 'stockGoal', b.const('i32', 0))
     b.put(ret, 'prodGoal', b.const('i32', 0))
     rd = fb.dyn(ret)
+    rv = fb.reg(cgt[7])  # the `ret` parameter is a Virtual[prodGoal, stockGoal]: a bare dynobj there faults at the callee's SetField
+    fb.op('ToVirtual', dst=rv, src=ret)
     nulls = [_nul(fb, tt) for tt in cgt[2:7]]
     ri = _i(fb, cx)
-    fb.op('CallN', dst=ri, fun=cg.findex.value, args=[rm, fb.string(name), *nulls, rd])
+    fb.op('CallN', dst=ri, fun=cg.findex.value, args=[rm, fb.string(name), *nulls, rv])
     out = _i(fb, cx)
     fb.op('SafeCast', dst=out, src=fb.get(rd, which))
     return out
