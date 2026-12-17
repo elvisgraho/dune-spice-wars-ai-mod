@@ -32,7 +32,11 @@ BC_KS_PLATEAU = 60   # ... arrival plateau (`kstrike why plateau`): the ring + a
                      # many s from BC_KS_DECIDE_T on: a ring at the floor strikes now, one under it ends the go (`kabort`), neither waits out
                      # the max (175800: 6 of 8 strikes went at the 10-day timeout, the ring formed in days 8-9 at best)
 BC_KS_GROW = 0.05    # ... a growth counts at this share of the floor (BC_KS_DA_K x BC_KS_TO_K x Da)
-BC_KS_RING_M = 0.4   # ... and the ring holds this x M (the strongest fresh member's) too (go 1 of match 152618 passed at 0.17 x M)
+BC_KS_RING_M = 0.65  # ... and the ring holds this x M (the strongest fresh member's) too (go 1 of match 152618 passed at 0.17 x M).
+                     # Mass, not power, kills the base (REVERSING "Base-kill arithmetic": gun-limited, damage ~ N^2): killplan 20261217-004150
+                     # struck at 0.42 x M (ring 501k of M 1.185M = 9-10 armies of ~24) and took 9.5k of 40k hp with the Breaches
+                     # kit, so a kill needs 9 x sqrt(40000 / 9535) = 18.4 armies at once (15.4 with Defense Sabotage's x1.43
+                     # army life): 15.4 / 24 = 0.64 of M. Below it the wave spends the kit and the armies for ~24% of the hp
 BC_KS_ARR_R = 600    # ... an army that passes the gate within this of the ring point is still arriving (`arr`)
 BC_KS_TO_K = 0.5     # ... the ring commits at the timeout only with this x the Da bar (BC_KS_DA_K x Da): below it no strike
                      # (6 of 8 strikes of 20261216 went at the timeout, three with zero ring power) and the go restages

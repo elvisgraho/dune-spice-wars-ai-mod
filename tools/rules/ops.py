@@ -196,7 +196,9 @@ def build_ops_keep(cx, new_ids):
     """ops-keep: Spying.regularUpdate cancels and refunds every held complete mission its filter (`!isSpecialMission`,
     a static closure) passes once it has been held AI_Spying_MaximumOperationTime days: a finished Defense Breaches
     went uncast between its purchase and the base-kill go. The closure becomes a wrapper that also rejects
-    MDefenseSabotage, so the sweep neither times nor cancels it."""
+    MDefenseSabotage and MGearSabotage (the base-kill kit), so the sweep neither times nor cancels them. Evidence
+    20261217-004150 `ophold`: Fremen and Smugglers each held MGearSabotage 428-432 s (~15 d) and it vanished, three
+    cycles in a row, one unused at the 1315 go (the kit strike's -30% gun power never landed)."""
     caller = cx.fn('logic.ai.Spying.regularUpdate')
     special = cx.fn('$HSpying.isSpecialMission').findex.value
     by_index = {f.findex.value: f for f in cx.code.functions}
@@ -223,7 +225,12 @@ def build_ops_keep(cx, new_ids):
     mid = b.field(0, 'id')
     fb.op('JNull', reg=mid, offset='ret')
     fb.op('JNotEq', a=b.call('String.__compare', mid, fb.dyn(fb.string('MDefenseSabotage'))), b=b.const('i32', 0),
+          offset='ks_gs')
+    fb.op('JAlways', offset='ks_no')
+    fb.label('ks_gs')
+    fb.op('JNotEq', a=b.call('String.__compare', mid, fb.dyn(fb.string('MGearSabotage'))), b=b.const('i32', 0),
           offset='ret')
+    fb.label('ks_no')
     fb.op('Bool', dst=res, value=False)
     fb.label('ret')
     fb.op('Ret', ret=res)
