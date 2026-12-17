@@ -340,10 +340,14 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Add', dst=wjo, a=wjo, b=wjq)
     fb.op('SDiv', dst=wfc, a=wjo, b=wjt)
     fb.label('aw_nj')
+    # the log's H / M of a `weak` are percent (a ratio logged as an int read 0 / 0 in every row of 134810)
+    wfc100, abort100 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=wfc100, a=wfc, b=b.const('f64', 100))
+    fb.op('Mul', dst=abort100, a=abort, b=b.const('f64', 100))
     fb.op('JSLt', a=wfc, b=abort, offset='ab_weak')
     fb.op('JAlways', offset='ord')
     rel = fb.reg(cx.t('i32'))
-    for why, hr, mr in (('defend', h, r), ('home', hh, ms), ('weak', wfc, abort)):  # weak: the forecast and ABORT it fell below
+    for why, hr, mr in (('defend', h, r), ('home', hh, ms), ('weak', wfc100, abort100)):  # weak: the forecast and ABORT it fell below, x100
         fb.label(f'ab_{why}')
         if why != 'weak':  # weak is tested while walking only
             # Action, occupation under way: split instead of cancel (aimod_relunits: armies needing the refill stay,
