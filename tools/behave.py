@@ -35,6 +35,7 @@ from rules.annex import build_supply_block, build_scoring
 from rules.join import *  # noqa: F401,F403
 from rules.disc import *  # noqa: F401,F403
 from rules.raid import *  # noqa: F401,F403
+from rules.annexkeep import build_annex_keep, build_annex_wait
 from rules.strat import *  # noqa: F401,F403
 from rules.strand import *  # noqa: F401,F403
 from rules.memory import *  # noqa: F401,F403
@@ -367,7 +368,7 @@ def _install(cx, helpers, new_ids):
     bunker = build_bunker(cx, helpers, pw, militia)  # rules/bunker.py: silence a capture's bunker partner
     sweep = sweep_stub(cx)  # the map sweep: swapped for the real one at the end (every map exists by then)
     new_ids.add(sweep)
-    # next Annex choices kept from raid and vanilla's Pillage gauge (rules/raid.py; before raid, which reads them)
+    # next Annex choices kept from raid and vanilla's Pillage gauge (rules/annexkeep.py; before raid, which reads them)
     akeep = build_annex_keep(cx, helpers, helpers['scores'])
     new_ids.add(akeep)
     ops = build_ops(cx, helpers, pw, threat, cover, militia, land)  # rules/opsbrain/casting.py: our operation casts
