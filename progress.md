@@ -66,8 +66,10 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   (`025138` 16 game s after the press; `042108`, grant 24000, at g514 on early captures): `resAll` / `res` ADD to the
   natural score. The second run showed the batch 15b route fix live (`vplan en 1` from g10; it read 7 in every match
   before, since `MakeEnum` never matches the game's singleton `EndReason` objects). Batch 16 retune from 48 natural
-  `vheg` series (median 7100 at g1350, +3.15 per game s): L at g1350 (`lateMinutes` 6), `resAll Hegemony 19000`,
-  totals ~26100-27700, finish expected g2200-2800. Live (TESTBED "Close race, no leader"): the match lasts past g1530,
+  `vheg` series (median 7100 at g1350, +3.15 per game s): L at g1350 (`lateMinutes` 6), `resAll Hegemony 19000`:
+  the third run (`051502`, build c315149) still ended by Hegemony at g1500, 30 s before the tax (Harkonnen natural 9400
+  at g1450, above p75; `vplan` `en` 1 and no leader on all 46 rows). Grant now 17000 (totals ~24100-25700, finish
+  expected about g2800). Live (TESTBED "Close race, no leader"): the match lasts past g1530,
   `vheg tx 1` rows before any finish, no `chbuy` / `cnobj` / `cnact`, no leader unless the 0.7 ratio holds.
 - [ ] Step 3 exit check (batch 13, unchecked): `mod log --score` adds `diplomacy cases:` (counts per case: was each
   exercised) beside `plan consistency:` (verdicts, all 0). Nine archives (202515-015705): both-sides truce 30
