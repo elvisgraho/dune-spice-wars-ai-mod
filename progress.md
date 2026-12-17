@@ -59,8 +59,13 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    spos: the target's militia (`siege.activeMilitia`) counts as contact (117024f; `_army_loop` skips militia, so spos
    stepped armies out of the militia fight every SPOS_T and micro's ArmyFight walked them back: 125 of 332 same-P
    re-sends stood still in 8 logs): no spos `dact` Move to the same P within 8 g of a militia ArmyFight on the army.
-   Open (agent running): micro's siegers Reposition vs spos' cover Move on the same army (F_Special 2782 at village
-   673, `053641`). Log rows: `t` = real seconds, `g` = game seconds; time with `g`. `cnact` obj of the Diplomatic
+   spos owns a siege army's position once it stepped out of a gun's reach (aa430c6: micro's siegers Reposition to the
+   nearest point of the village, inside the guns, and its ArmyFight on the covering MissileBattery undid every spos
+   step within 4 g; 23 logs: 4287 spos Moves, 1240 micro Moves and 719 battery fights within 20 g of one). spos stamps
+   `spt` / `spg` on an accepted step and refreshes it while the order lives; `micro.spos_owned` skips Reposition and
+   structure attacks other than the target (SPOS_OWN_T 20 g); army fights and ArmySiege stay micro's. Live: after a
+   spos step no micro Move / battery ArmyFight on that army, the army within ~20 of P, `ohold` rows. Open: fights on
+   armies > 60 away (533), the Flee site. Log rows: `t` = real seconds, `g` = game seconds; time with `g`. `cnact` obj of the Diplomatic
    Congresses ballot is now `diplomatic_congresses` (4f526e4, wording only).
    bkcamp muster exit = the go bar on the same reach max(Pm, M) (d06315d; was Pm < 1.3 Da under a 1.5 Da go bar, a
    dead band where a muster could neither go nor leave; `050843`'s 1100 s muster predates d5ed795 / 75b39db /
