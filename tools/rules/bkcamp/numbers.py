@@ -1,7 +1,8 @@
 """Base-kill campaign section: the numbers (D, P, M, the strongest member's M)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _rallying, _campaign_owned
+from rules.armyclaims import _rallying, _campaign_owned, _emerg_held
 from rules import bkstate as bks
+from rules.micro import flee_owned
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_FC_T = 120        # s: the base's defense = the battle forecast's their side at it over this window
@@ -188,6 +189,16 @@ def _emit_numbers(c):
     # strike of another plan): the dispatch skips it `busy`, so counting it overstated the force the go could ever bring
     # (killplan 122247: strikes of 183k, 18-36k against a 1.14M defense while M read 845k)
     fb.label('m_own')
+    # ... nor one an emergency owner holds (a rotation walking out, a worm flee): the dispatch skips it too (`_claimed` held),
+    # so a fleeing wave army is no mustered power until its hold ends
+    meh = fb.reg(cx.t('bool'))
+    _emerg_held(fb, b, cx, a, meh, 'm_eh')
+    fb.op('JAlways', offset='m_bz')
+    fb.label('m_eh')
+    # ... nor one on an accepted Flee Move to a point it has not reached (micro's fight retreat owns it: `flee_owned`)
+    flee_owned(fb, b, cx, a, t, 'm_nf')
+    fb.op('JAlways', offset='m_bz')
+    fb.label('m_nf')
     fb.op('Null', dst=orders)
     octl0 = b.field(ao, 'aiController')
     fb.op('JNull', reg=octl0, offset='m_ng')

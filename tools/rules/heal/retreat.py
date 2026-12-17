@@ -904,9 +904,8 @@ def _rt_bkbal(rc):
     fb.op('Mov', dst=krr, src=b.const('f64', SITE_WZ_R * SITE_WZ_R))  # a village / site: the fight at it
     kow = b.call('ent.Entity.get_owner', kse)
     fb.op('JNull', reg=kow, offset='kb_v')
-    kmb = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=kmb, src=b.call('ent.Faction.get_mainBase', kow))
-    fb.op('JNotEq', a=kmb, b=kse, offset='kb_v')
+    # any main base of its owner, not only get_mainBase (a second Corrino main base read as a village)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', kst), offset='kb_v')
     fb.op('Mov', dst=krr, src=b.const('f64', BK_BAL_R * BK_BAL_R))  # a main base: its guns reach far
     fb.op('Bool', dst=kmbf, value=True)
     fb.op('JAlways', offset='kb_r')

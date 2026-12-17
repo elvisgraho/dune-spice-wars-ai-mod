@@ -32,6 +32,11 @@ singly, `direct` n 1-2 every ~25 s). Now it goes through the ring like any army:
 then the wave join (BC_WAVE_JOIN s after a wave left) or the second-wave pack bar (raze.py), and the next ring commit takes it
 with the others.
 
+Release (checked 20261217-151125, 7 `back`): life only rises at a healing structure (REVERSING `updateHealingStructures`), so a
+`life` release at ROT_BACK is an army that healed, wherever it stands (6 of 7, 300-470 from B); only `cap` releases away from
+home (1: S_Elite 74163 stuck at d 101-107 for 150 s, life 30 -> 1, no heal to wait for) are not healed, and holding it longer would only
+keep micro from fighting back, so the cap stays.
+
 Rows `rot` (f, act, a, hp%, hp0, d, age, why, ph; hp0 = life at exit, hp% - hp0 = health regained): `out`, `safe`
 (alive beyond ROT_SAFE_D), `back` (released; why life | cap), `in` (within ROT_R of B again), `end` (still alive and
 outside when the ROT_TRACK_T tracking ended), `dead` (isDead; ph says where). `hold` (micro.py, a micro command
