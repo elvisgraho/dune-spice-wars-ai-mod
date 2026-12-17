@@ -62,7 +62,7 @@ def slot(cx, name):
     return s[name]
 
 
-def _clock(cx):
+def build_clock(cx):
     """aimod_clock() -> f64: the app clock, read inside its own try_() (0 when it throws). Every measured function (a
     vanilla-reached wrapper has no trap of its own around its laps) calls this appended function instead of
     `$Const.get_appTime`, so no clock read sits outside a trap (bcheck untrapped)."""
@@ -81,7 +81,7 @@ def _clock(cx):
 def now(fb, cx):
     """f64 register: the app clock."""
     t = fb.reg(cx.t('f64'))
-    fb.op('Call0', dst=t, fun=_clock(cx))
+    fb.op('Call0', dst=t, fun=build_clock(cx))
     return t
 
 
@@ -189,5 +189,5 @@ def finish(cx, helpers, new_ids):
         return {}
     f = build_flush(cx, helpers)
     op.df['fun'].value = f
-    new_ids.update({f, _clock(cx)})
+    new_ids.update({f, build_clock(cx)})
     return {'cost': len(_slots(cx))}
