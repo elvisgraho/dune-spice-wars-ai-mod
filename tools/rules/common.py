@@ -1375,13 +1375,16 @@ def _vfield(fb, b, obj, name):
 
 
 
-def _slot_test(fb, b, cx, ux, uy, tgt, noslot, count=1):
+def _slot_test(fb, b, cx, ux, uy, tgt, noslot, count=1, orders=0):
     """Sets `noslot` when vanilla's own slot search for a trip of an army standing at (ux, uy) to `tgt` comes up empty: the point on the army's
     side of the event at radius + 5 (AIOrders.getPosNextToTarget), then AIOrders.findPositions(pos, null, n, 0, null)
     with n = `count` (an int or an i32 reg) = the order's armies (fillMoveSteps; an empty first slot ends the order at once with InvalidMoveSlots).
     Discovery and the rally's per-army Patrol: one army, n = 1. A null result is the no-slot case (PathGrid.findPositions
     f10011 returns null when it found fewer than `count` positions; fillMoveSteps tests exactly that null). Before this
-    it read null as "fail open" and so never refused: Fremen's CrashedHarvester trip was cancelled in Waiting 24 times."""
+    it read null as "fail open" and so never refused: Fremen's CrashedHarvester trip was cancelled in Waiting 24 times.
+    `orders` = the register of the AIOrders (an AIModule) the search runs on, default reg 0: findPositions reads
+    this.get_aiOwner().pathGrid, so a function whose reg 0 is not an AIModule (the heal key's army) must pass the
+    faction's `aiController.aiOrders` (trap rows `Null access .pathGrid` / `Access violation`, 2026-12-17)."""
     slk, sle = _uid('slk'), _uid('sle')
     fp = cx.fn('logic.ai.AIOrders.findPositions')
     fpa = [a.value for a in cx.code.types[fp.type.value].definition.args]  # this, around, radius, count, flags, margin
@@ -1412,7 +1415,7 @@ def _slot_test(fb, b, cx, ux, uy, tgt, noslot, count=1):
     fb.op('Null', dst=nref)
     fb.op('Null', dst=nmargin)
     slots = fb.reg(cx.code.types[fp.type.value].definition.ret.value)
-    fb.op('CallN', dst=slots, fun=fp.findex.value, args=[0, pt, nref, b.const('i32', count) if isinstance(count, int) else count, b.const('i32', 0), nmargin])
+    fb.op('CallN', dst=slots, fun=fp.findex.value, args=[orders, pt, nref, b.const('i32', count) if isinstance(count, int) else count, b.const('i32', 0), nmargin])
     fb.op('JNotNull', reg=slots, offset=sle)  # PathGrid.findPositions returns null unless it found all `count` positions
     fb.op('Bool', dst=noslot, value=True)
     fb.label(sle)

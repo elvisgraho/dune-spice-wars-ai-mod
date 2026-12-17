@@ -483,7 +483,14 @@ def safe_heal(cx, unsafe, new_ids, threat_now, own, pw, threat, helpers):
                 fb.op('Mov', dst=hse, src=1)
                 hns = fb.reg(cx.t('bool'))
                 fb.op('Bool', dst=hns, value=False)
-                _slot_test(fb, b, cx, b.field(0, 'posx'), b.field(0, 'posy'), hse, hns)
+                # findPositions needs an AIOrders (this.get_aiOwner().pathGrid), not the army: the owner's own
+                sfac = b.call('ent.Entity.get_owner', 0)
+                fb.op('JNull', reg=sfac, offset=hdk)
+                sctl = b.field(sfac, 'aiController')  # null for a human player
+                fb.op('JNull', reg=sctl, offset=hdk)
+                saio = b.field(sctl, 'aiOrders')
+                fb.op('JNull', reg=saio, offset=hdk)
+                _slot_test(fb, b, cx, b.field(0, 'posx'), b.field(0, 'posy'), hse, hns, orders=saio)
                 fb.op('JFalse', cond=hns, offset=hdk)
                 fb.op('Add', dst=d, a=d, b=b.const('f64', PENALTY))
                 heal_log('noslot', None, None)
