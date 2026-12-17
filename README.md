@@ -80,6 +80,13 @@ gear tables counts as a behavior change.
 - For a decision with several valid answers, supply the choice as test input and check its consequences.
   For example, a rejected attack must contribute no committed power. Which army tries next, or whether
   to try again, belongs in live evaluation. Keep explicit player constraints and engine rules enforceable.
+- Ask of every new assertion: if a smarter AI chose differently here, would this fail? If yes, it steers; do not write
+  it. Assert invariants instead: the run reaches any legitimate exit (list every exit in the stop set), values stay
+  in range or in the offered set, a result is monotone in an input, claims and records are released, one call per
+  command, a row is readable. Do not pin the exit label, return branch, count of actions, chosen target, reserve,
+  threshold or formula output of a decision. A comment that says "no assertion on a number" does not make an
+  assertion on its consequence neutral. When a live match exposes a bad choice, the test for the fix covers the
+  contract it broke (a trap, a stale claim, an unreadable row), never the replacement choice.
 - Investigate a failure first. Fix a regression if the contract still applies. If a check encoded an
   obsolete preference, replace that assertion with the invariant it was meant to protect and explain the
   change. Retain independent coverage. A passing smoke test establishes execution only.

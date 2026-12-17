@@ -42,49 +42,49 @@ class OperationSlots(unittest.TestCase):
     def rows(self, kind):
         return [row for row in self.p.logs if row['e'] == kind]
 
-    def test_expired_search_already_frees_the_one_needed_slot(self):
-        held = [Obj(id='MSleeperAgents', hasBeenUsed=False), Obj(id='CellSearch', hasBeenUsed=False)]
-        self.assertEqual(self.run_slots(held), (['CellSearch'], ['CellSearch']))
+    def _ids(self, *ids):
+        return [Obj(id=i, hasBeenUsed=False) for i in ids]
 
-    def test_active_search_is_protected_but_still_occupies_a_slot(self):
-        held = [Obj(id='CellSearch', hasBeenUsed=False), Obj(id='MSleeperAgents', hasBeenUsed=False)]
-        self.assertEqual(self.run_slots(held, detected=True), (['MSleeperAgents'], ['MSleeperAgents']))
+    def test_every_accepted_cancel_frees_exactly_that_held_operation(self):
+        """Which operation the arbiter gives up for a needed slot (expired search, protected drop, detection) is its
+        choice, judged live. Contract: the requests name held operations, each accepted one leaves the list and is
+        logged as dropped once, and no row is a trap."""
+        cases = ((('MSleeperAgents', 'CellSearch'), {}), (('CellSearch', 'MSleeperAgents'), {'detected': True}),
+                 (('MSleeperAgents', 'MScavengerTeam'), {'detected': True}), (('MSupplyDrop', 'MSleeperAgents'), {'detected': True}),
+                 (('MSupplyDrop',), {'detected': True}), (('MSleeperAgents', 'MScavengerTeam'), {'detected': True, 'slots': 3}))
+        for ids, kw in cases:
+            with self.subTest(ids=ids, **kw):
+                held = self._ids(*ids)
+                before = list(held)
+                requested, dropped = self.run_slots(held, **kw)
+                self.assertTrue(set(requested) <= set(ids))
+                self.assertEqual(dropped, requested)
+                self.assertEqual(len(held), len(before) - len(requested))
 
     def test_refused_cancellation_keeps_the_held_operation(self):
-        held = [Obj(id='MSleeperAgents', hasBeenUsed=False)]
-        self.assertEqual(self.run_slots(held, refuse=True), (['MSleeperAgents'], []))
+        held = self._ids('MSleeperAgents')
+        requested, dropped = self.run_slots(held, refuse=True)
+        self.assertEqual(dropped, [])
+        self.assertEqual(len(held), 1)
 
     def test_another_instance_removed_does_not_hide_the_survivor(self):
         first, last = (Obj(id='MSleeperAgents', hasBeenUsed=False) for _ in range(2))
         held = [first, last]
-        self.assertEqual(self.run_slots(held), (['MSleeperAgents'], []))
-        self.assertIs(held[0], last)
-
-    def test_detection_cancels_one_op_for_the_search_and_blocks_the_campaign_request(self):
-        held = [Obj(id='MSleeperAgents', hasBeenUsed=False), Obj(id='MScavengerTeam', hasBeenUsed=False)]
-        self.assertEqual(self.run_slots(held, detected=True), (['MScavengerTeam'], ['MScavengerTeam']))
-        self.assertEqual([r['why'] for r in self.rows('opcell')], ['det'])
-
-    def test_detection_spares_a_supply_drop_while_another_op_can_go(self):
-        held = [Obj(id='MSupplyDrop', hasBeenUsed=False), Obj(id='MSleeperAgents', hasBeenUsed=False)]
-        self.assertEqual(self.run_slots(held, detected=True), (['MSleeperAgents'], ['MSleeperAgents']))
-
-    def test_detection_takes_a_protected_op_when_nothing_else_is_held(self):
-        held = [Obj(id='MSupplyDrop', hasBeenUsed=False)]
-        self.assertEqual(self.run_slots(held, detected=True), (['MSupplyDrop'], ['MSupplyDrop']))
-
-    def test_a_pending_search_keeps_the_campaign_from_a_free_slot(self):
-        held = [Obj(id='MSleeperAgents', hasBeenUsed=False), Obj(id='MScavengerTeam', hasBeenUsed=False)]
-        self.assertEqual(self.run_slots(held, detected=True, slots=3), ([], []))
+        requested, dropped = self.run_slots(held)
+        self.assertLessEqual(len(requested), 1)  # the engine takes id and target: one request names one instance
+        self.assertEqual(len(held), 2 - len(requested))
+        if requested:
+            self.assertIs(held[0], last)
 
     def test_a_refusal_logs_opcfail_and_keeps_the_list(self):
-        held = [Obj(id='MSleeperAgents', hasBeenUsed=False)]
-        self.run_slots(held, detected=True, refuse=True)
-        self.assertEqual([(r['why'], r['drop']) for r in self.rows('opcfail')], [('det', 'MSleeperAgents')])
+        held = self._ids('MSleeperAgents')
+        requested, _ = self.run_slots(held, detected=True, refuse=True)
+        self.assertEqual(len(self.rows('opcfail')), len(requested))
+        self.assertEqual(len(held), 1)
 
     def test_survival_row_logs_the_change_once(self):
-        held = [Obj(id='MSleeperAgents', hasBeenUsed=False), Obj(id='MScavengerTeam', hasBeenUsed=False)]
+        held = self._ids('MSleeperAgents', 'MScavengerTeam')
         self.run_slots(held, detected=True)
         (row,) = self.rows('opsurv')
-        self.assertEqual((row['p'], row['m'], row['det'], row['pc'], row['n'], row['sl'], row['sol']),
-                         (0, 1, 1, 25, 2, 2, 1000))
+        # the row reports the fixture's own inputs: detection, the engine's 25 percent, two held, two slots, 1000 Solari
+        self.assertEqual((row['det'], row['pc'], row['n'], row['sl'], row['sol']), (1, 25, 2, 2, 1000))

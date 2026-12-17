@@ -719,7 +719,7 @@ It checks the emitted AI functions. A live run still needs the installed patches
 
 A build is `boot.load` (crashlink parses ~13 MB of HashLink bytecode into ~1.1 GB of Python objects, ~8-12 s) plus `inject.apply` (~12-15 s) plus, for bcheck, the lint (~3 s). `boot.apply` (`testbed on`) adds `serialise` and a second parse of its output. Measured: bcheck of both boots 52 s (2 builds; `VANILLA_FACTIONS` its own process, 53 s), the suite ~80 s per boot, lifecycle 47 s.
 
-A check does each unique piece once:
+A check does each unique piece once. What a test may assert is fixed by README "What offline tests may check": a section's test reaches its exit and checks contracts, never which choice the AI makes.
 - The default build of the suite's boot is linted by `tools/test_bcheck.py` on `Probe.shared()` (the build every test module
   already shares). `bcheck.py` has no second build for it. `Probe` records `n0` / `n1` (the appended functions) and
   `built` (a copy of `FB.BUILT`: a later build rewrites the global), and builds with `FB.TRACK_SRC` because the baseline
