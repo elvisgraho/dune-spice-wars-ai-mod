@@ -2074,7 +2074,7 @@ class EmittedSectionsRun(unittest.TestCase):
         stg = Obj(posx=900, posy=0)
         a = Obj(isMilitia=False, owner=fac, life=1.0, posx=100, posy=0, isFighting=False, free=False)
         asked = []
-        p = self.p.setup('_emit_muster', my=[a], mlen=1, fac=fac, be=be, stg=stg, ffv=None, cfh=True, ph=2, bcmc={a: 99.0}, t=100.0,
+        p = self.p.setup('_emit_muster', my=[a], mlen=1, fac=fac, be=be, stg=stg, ffv=None, cfh=True, ph=2, fsv=None, bcmc={a: 99.0}, t=100.0,
                          orders=[], att=False, zero=0.0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0)
         p.handlers[p.frame['helpers']['claim']] = lambda army, rank: (asked.append(rank), True)[1]
         p.maps[p.map_ids[MARCH_GO]][a] = 50.0
@@ -2225,7 +2225,7 @@ class EmittedSectionsRun(unittest.TestCase):
         fac = Obj(kind='Atreides')
         base = Obj(posx=0, posy=0, mainBase=True, life=1.0)
         fac['base'] = base
-        p.setup('build_ops', lst=[Obj(id='MCeaseFire', hasBeenUsed=False)], t=400.0, fac=fac, state=Obj(time=400.0), casted=False, kind='Atreides')
+        p.setup('build_ops', lst=[Obj(id='MCeaseFire', hasBeenUsed=False)], t=400.0, fac=fac, state=Obj(time=400.0), casted=False, kind='Atreides', unk=False)
         cx = p.frame['cx']
         p.handlers[cx.fn('ent.Faction.get_mainBase').findex.value] = lambda f: f.get('base')
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
