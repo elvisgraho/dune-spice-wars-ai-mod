@@ -646,3 +646,15 @@ Decompiled by name (`mod.cmd dec`): `Trading.*`, `AIController.requestTrade` / `
 - Our queries scan every army per call (`threat*`, `own`: O(armies)), and `unsafe` also every structure of the owner, per heal
   sort key (army x structure). A per-tick memo of them is not behavior-neutral (isMoving / path ends change inside a tick as
   orders are issued), so none was added without a measurement saying they matter.
+
+- **`$AIMilitary.getSiegeableVillages(out, k, faction, args)` (f@8416, found 2026-12-17; `rw nolist` of the press drops):** per structure it skips: dead; not siegeable
+  (a main base passes); own; unreconned (`allowUnreconned` false); allies; neutral / enemy owner not allowed; a structure we are
+  PeacefullyAnnex-capturing; sanctuary; attribute 1442; an owner whose `diplomacy.getTargetStatus` is 0 or who is at peace with us
+  with `canDeclareWar` false; PillageSietch ally sietches. Then `considerOrders`: **a structure any of our `aiOrders.orders` targets
+  is skipped** (`validOrder`); `considerSupply`: `isInSupplyRange`; `mainBasesOnly`: zone <= 2 from our territory; and it must have
+  `k` in `siege.getAvailableOccupationActions`. After the loop: `considerDevastation` (`canFightWith`), `considerCost`,
+  `considerSandstorms`, `considerWater` (spice-less Pillage args: off). `$HAI.getDefaultStructureArgs("Pillage")` (f@22382):
+  considerOrders / Supply / Sandstorms / Devastation true, Cost false, Water / Spice false, unreconned not allowed. So a village
+  our press already turned into an order is NOT in raid's candidate list: `rw nolist` on a live `weak` drop was our own order
+  (label now `own`, raid.py); `nolist` otherwise = peace, out of supply, unreconned, devastated, sandstorm or no Pillage action. A village
+  excluded this way is not "unwinnable": the keep (strat) must not read the list, only the forecast.

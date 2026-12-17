@@ -579,7 +579,20 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # the pressed village's way through this pass (`prw`, logged by the press's drop row): in vanilla's list or not
     fb.op('JNull', reg=pvd, offset='prwd')
     _press_why(fb, b, cx, fac, 'nolist')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', cands, pvd), offset='prwd')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', cands, pvd), offset='prin')
+    # not listed: getSiegeableVillages (Pillage args: considerOrders) skips a structure one of our own orders targets, so a
+    # press that already became an order reads `own`, not `nolist` (REVERSING "getSiegeableVillages")
+    pk = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pk, src=b.field(orders, 'length'))
+    b.loop_head('prk')
+    fb.op('JSLte', a=pk, b=zi, offset='prwd')
+    fb.op('Sub', dst=pk, a=pk, b=b.const('i32', 1))
+    po = b.cast(b.call('hl.types.ArrayObj.getDyn', orders, pk), 'logic.ai.AIOrder')
+    fb.op('JNull', reg=po, offset='prk')
+    fb.op('JNotEq', a=fb.dyn(b.call('logic.ai.AIOrder.getTarget', po)), b=pvd, offset='prk')
+    _press_why(fb, b, cx, fac, 'own')
+    fb.op('JAlways', offset='prwd')
+    fb.label('prin')
     _press_why(fb, b, cx, fac, 'pre')
     fb.label('prwd')
     # a pressed village counts and takes armies within the press reach (strat `_press_reach`), not RAID_R
