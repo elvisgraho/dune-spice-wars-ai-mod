@@ -454,6 +454,8 @@ def _emit_go(c):
     fb.op('Mov', dst=nbusy, src=b.const('i32', 0))
     ndd = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ndd, src=b.const('i32', 0))
+    nrch = fb.reg(cx.t('i32'))  # campaign armies (garr) the walk to the base does not refuse even at max supply (not `gfar`)
+    fb.op('Mov', dst=nrch, src=b.const('i32', 0))
     # the ready attackers (`grdy`: on the ring point, through the shared gate: the commit's power, the wave's members), the
     # nearby support (`gsup`: any campaign army near the base, fighting or not: logged, never ready), the ones still
     # arriving (`gparr`: through the gate, not yet on the point) and the worm-held ones on it (`ghold`: they hold the wave)
@@ -494,6 +496,10 @@ def _emit_go(c):
     fb.op('JAlways', offset='ga')
     fb.label('gab_d')
     b.call('hl.types.ArrayObj.push', garr, fb.dyn(y))
+    # `gfar` is the pmx row's test (`_arrive_gate(full=True)`): an army that passes it can reach the base once resupplied
+    _arrive_gate(fb, b, cx, helpers, y, be, 'ga_gf', 'ga_gr', full=True)
+    fb.op('Incr', dst=nrch)
+    fb.label('ga_gf')
     # support: near the base or on the ring point, busy fighting or not (the base's fight is theirs). Never ready.
     gsq, gsq2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', y, be), b=b.const('f64', BC_APPROACH + 60), offset='gs_in')
@@ -623,7 +629,15 @@ def _emit_go(c):
     # no campaign armies of ours (a far member, user 2026-10-25: Fremen did nothing for a whole go): the muster's
     # part instead (its foothold or stepping-stone capture, else gathering at its staging point)
     fb.op('JSLte', a=b.field(garr, 'length'), b=b.const('i32', 0), offset='mu_start')
-    fb.op('JAlways', offset='go_raze')
+    fb.op('JSGt', a=nrch, b=b.const('i32', 0), offset='go_raze')  # an army that can reach the base: the base attack keeps it
+    # every campaign army is `gfar` (its walk to the base costs more supply than it carries: killplan 190306, Smugglers g2205-2680,
+    # `pmx` `pmo` 0, the go could use none and the muster's foothold capture, run in phases 0 / 1 / 3 only, sat idle): the muster's
+    # part instead, i.e. the capture of the foothold that brings the base into reach. It is the muster's own pick (`_foot_reach`);
+    # no candidate leaves the armies at staging as before (`footx`). Armies that become reachable are the go's again (the test above)
+    _throttle(fb, b, cx, 'bcgfl', fac, 30, 'mu_start')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'gofoot'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
+                                          ('n', b.field(garr, 'length'))])
+    fb.op('JAlways', offset='mu_start')
     # not yet gathered: march on the base (BC_APPROACH from it, on our side) until the strike (match 2026-10-24 16:31:
     # Harkonnen and Smugglers sat at their staging points 550-670 away while Fremen's 10 armies razed Arrakeen alone
     # and retreated at 0.75)

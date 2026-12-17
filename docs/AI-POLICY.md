@@ -720,6 +720,10 @@ The campaign uses direct commands and a shared strike against the main base.
   joined by both `footgo`s, so the occupation had an action already and no `footann` ran; Fremen pillaged Za-iel (g1456) and
   Harkonnen Zay-dak (g1178, g1913); Devastated 20 days (~630 s) = no candidate (`footx` why 4 `nc` 0) g1445-2150. A leader's
   village stays raidable (the press); a candidate already Devastated leaves the scan as before.
+- A go member none of whose campaign armies (`garr`) can reach the base (all `gfar`: `_arrive_gate(full=True)`, the `pmx` test)
+  runs the muster's part (`mu_start`: its foothold capture, else staging) instead of idling, `bcamp` act `gofoot` (`n` = armies, once
+  per 30 s). Killplan 190306: Smugglers all `gfar` g2205-2680, no `footcap` until the go ended. One reachable army keeps the member
+  in the go as before (the base attack has first call); a capture that brings the base into reach returns its armies to the go.
 - `muster.py` stages on friendly land and can seek a foothold. In `go.py` the ring can commit
   against D, against the strongest fresh M, or against both Da and a share of M. The ring
   counts only ready attackers: armies on the ring point that pass `shared._ready_gate` (no
