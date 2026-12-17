@@ -126,6 +126,11 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   (`Key('unlock','CraftsWorkshop')` from the data, RR_P_PASSIVE 40, under the route predicate) and CRAFTS_BONUS 40 in
   econ-score (`esteer` why `passive`, a guess). Check: `rsteer` `req` bit 4, `rdev` done Symbols of Authority early,
   `bstart` CraftsWorkshop soon after, `vheg` `p` > 0, no repeated r 157.
+  Instill Fear (CANDIDATES C2; data: -10% Annex Authority per `InstillFear` village stack, permanent, any annexer; each
+  pillage locks the village 22 days, so ~2 stacks pay at 5.6 Authority/day). Built (fd165e5, unrun): a Harkonnen with the
+  development pillages its neutral Annex pick while the Authority shortfall at production is >= `FEAR_MIN_D` 24 days and
+  stacks < 9 (`rules/raidfear.py`, map `fvil`); `raid start` `fz` (stack) / `fd` (days). Check: `fz` 1 then 2 ~650 s later
+  on the same `ax`, the Annex cost ~10% lower per stack, then the Annex; `fz` stops under 24 days. Smugglers keep `RAID_KEEP`.
 - Leader overtaken (173548): the `LEAD_KEEP` band kept Atreides as leader after Fremen passed it (28818 vs 28598 at
   g4680, real finishes tied 17 / 17 -> 9 / 9) until g5120; members traded with Fremen (`dsend` g4440 / 4880 / 4960) and
   struck Atreides; Fremen won g5250. Trades already follow the plan target (`ST_LEADER`). Built (c0aa06b, unrun): `bkill`
