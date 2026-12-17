@@ -16,7 +16,7 @@ Underworld HQ, whose owner's army power <= ours (never poke the stronger side), 
 PRESS_R x terrain have PRESS x (armies in reach + enemy cover + militia). Nearest soft village wins (utility ranking
 is a later step). Mode annex if the village is in supply range, Annex is available and we can pay it, else pillage
 if available. The press holds until: the village changes owner (done / gone) or can't be
-attacked any more (done: pillaged = Devastated), truce, PRESS_MAX s (`slow`), or our
+attacked any more (done: pillaged = Devastated), truce, PRESS_MAX s (`slow`, only while no Military order of ours with armies stands on it), or our
 power there (any task, + cover) x terrain < PRESS_KEEP x their side (`weak`; while our occupation of it progresses
 only at-war armies arriving before it ends count: aimod_threat (horizon 0, any heading) within max(LOCAL,
 (_cap_rem + CONTEST_SLACK) x CONTEST_SPD)); a dropped target is skipped for
@@ -386,8 +386,33 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Bool', dst=kocc, value=True)
     fb.label('knocc')
     # slow: never while our occupation progresses (a capture near its end isn't stale)
+    # ... nor while one of our Military orders with armies stands on it: the clock starts at the pick, so a siege that
+    # launched at once and walks 300+ away (208 s) was cancelled mid-march or on arrival (Smugglers' Liberate of Marnit,
+    # `105315` g4890: launched with the pick, Regroup ph 4, `slow` cancelled it at age 250 before the first blow). A live
+    # order ends by its own rules (the weak test below, drain, the fight retreat, vanilla's regroup / supply checks);
+    # `slow` is for a press that never became one
+    klive = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=klive, value=False)
+    fb.op('Mov', dst=i, src=b.field(orders, 'length'))
+    b.loop_head('kl')
+    fb.op('JSLte', a=i, b=zi, offset='kld')
+    fb.op('Sub', dst=i, a=i, b=one)
+    klo = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, i), 'logic.ai.AIOrder', 'kl')
+    fb.op('EnumIndex', dst=idx, value=b.field(klo, 'type'))
+    fb.op('JNotEq', a=idx, b=b.const('i32', MILITARY), offset='kl')
+    klt = b.field(klo, 'targetType')
+    fb.op('JNull', reg=klt, offset='kl')
+    fb.op('EnumIndex', dst=idx, value=klt)
+    fb.op('JNotEq', a=idx, b=b.const('i32', T_STRUCT), offset='kl')
+    fb.op('JNotEq', a=b.call('logic.ai.AIOrder.getTarget', klo), b=ve, offset='kl')
+    klu = b.field(klo, 'units')
+    fb.op('JNull', reg=klu, offset='kl')
+    fb.op('JSLte', a=b.field(klu, 'length'), b=zi, offset='kl')
+    fb.op('Bool', dst=klive, value=True)
+    fb.label('kld')
     fb.op('Mov', dst=why, src=fb.string('slow'))
     fb.op('JTrue', cond=kocc, offset='kslow')
+    fb.op('JTrue', cond=klive, offset='kslow')
     fb.op('JSGt', a=age, b=b.const('f64', PRESS_MAX), offset='drop')
     fb.label('kslow')
     # keep: the battle forecast at the village (rules/forecast.py): our armies that can be

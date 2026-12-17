@@ -660,7 +660,7 @@ BK_ATT_PRESS_R = 4 * PRESS_R
 JOINT_W = 0.5
 JOINT_PREF = 0.5
 JOINT_TTL = 3 * START
-PRESS_MAX = 240    # s: a press not finished by then is dropped (`slow`); enemy Annex ~ walk + militia + 6 days
+PRESS_MAX = 240    # s: a press that never became an order by then is dropped (`slow`; a live order is exempt); enemy Annex ~ walk + militia + 6 days
 PRESS_RETRY = 120  # s: a dropped press target isn't pressed again this soon
 ANNEX_SPECIAL = 30  # Annex score + this for a village in a special region (region aiWeight >= 20, vanilla adds that
                     # weight once; specials yield more hegemony), before the cost ratio
