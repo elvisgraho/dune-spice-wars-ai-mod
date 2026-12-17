@@ -3,7 +3,10 @@
 A pure reader of the review's cut rows (`strategyreview.review` calls `analyze`). Facts only: every number comes from a
 row and every entry carries its log lines. A choice no row shows is never inferred; a cost no row shows is `unknown`.
 
-- The leader is the milestone / win holder, else the faction with the highest last `vheg` h. The 20k window opens at the
+- The leader is the one the AIs' public consensus rows name at the time (`bkill act leader`, tgt; docs/LOG-CONTRACT.md): the
+  ledger judges each row against the leader in force at that row's game time, never the match winner (hindsight). The push
+  counts are against the leader in force at the cut and say so. An archive with no consensus row falls back to the winner (milestone /
+  win holder, else the highest last `vheg` h) and the output says `hindsight`. The 20k window opens at the
   first `vheg` row with h >= 20000 of any faction and ends at the cut. Without such a row only the whole match is shown.
 - Push (per faction): own route progress (vheg h, choam bp, cnact invest / vote clicks, the faction's own campaign against the
   leader) against what it did to the leader (raids, siege orders and their ends, campaign phase, base life, net leader h
@@ -14,7 +17,7 @@ row and every entry carries its log lines. A choice no row shows is never inferr
 """
 from collections import Counter, defaultdict
 
-VERSION = 1
+VERSION = 3
 H_WIN = 30000
 H_WINDOW = 20000
 ACTIVE = ('intervene', 'disrupt', 'deny', 'accelerate')
@@ -28,7 +31,7 @@ LEDGER_KINDS = {
     'truce_with_leader': 'a truce / pact with the leader accepted or offered under the same condition',
     'ballot_for_leader': 'a council ballot that named the leader as beneficiary (cnact vote ch), same condition',
     'siege_abandoned': 'a siege order (Annex / Liberate / Pillage) cancelled in phase 5 after it began; cost not in rows',
-    'siege_cancelled_early': 'a siege order cancelled before the siege phase (its end row names the phase); cost not in rows',
+    'siege_cancelled_early': 'a siege order cancelled before the siege phase (its end row names the phase) for a reason that is the actor\'s own: no world cancel (tcan place 5 / 6 / 7) and no deliberate redeploy (dstop from raid / drain / disc / ops); cost not in rows',
     'siege_failed': 'a siege walk-plan failure (wfail): the order could not be built',
     'shares_no_route': 'CHOAM shares bought above the first level line (10%) and held under the second (30%), no CHOAM finish forecast in any later row of the actor, and the leader not on a CHOAM route',
     'declared_war_after_pact': 'a war declared within 120 s of a pact with the same partner',
@@ -43,6 +46,21 @@ UNSUPPORTED = ('operations that failed other than wfail walk failures (row shape
 
 def _num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+
+
+# a siege cancel that is not a bad action of the actor: the world ended it (`tcan` place 5 owner at Peace, 6 target cannot be attacked,
+# 7 besieged by another: docs/TESTBED.md `tcan`) or the actor redeployed the armies on purpose (`dstop` from the raid / drain / discovery /
+# ops builders, which take the armies for another order)
+EXTERNAL_TCAN = (5, 6, 7)
+REDEPLOY_SRC = ('raid.', 'drain.', 'disc.', 'ops')
+
+
+def _not_a_bad_action(w):
+    if not w:
+        return False
+    if w.get('e') == 'tcan':
+        return w.get('w') in EXTERNAL_TCAN
+    return w.get('e') == 'dstop' and str(w.get('src') or '').startswith(REDEPLOY_SRC)
 
 
 def _own(t):
@@ -92,6 +110,14 @@ class _Idx:
         self.why = {}   # oid -> the cancel's reason row (wfail / tcan / ocan)
         for r in by['wfail'] + by['tcan'] + by['ocan']:
             self.why.setdefault(r.get('oid'), r)
+        self.stops = defaultdict(list)   # oid -> our own `dstop` rows (src names the rule that took the armies off the order)
+        for r in by['dstop']:
+            if r.get('oid') is not None:
+                self.stops[r['oid']].append(r)
+        self.leaders = []   # the consensus leader over time: (g, faction, line), one per change (`bkill act leader` rows)
+        for r in sorted(by['bkill'], key=lambda x: x['g']):
+            if r.get('act') == 'leader' and r.get('tgt') and (not self.leaders or self.leaders[-1][1] != r['tgt']):
+                self.leaders.append((r['g'], r['tgt'], r['_line']))
         self.h = defaultdict(list)
         for r in by['vheg']:
             if _num(r.get('h')):
@@ -106,16 +132,30 @@ class _Idx:
         for r in by['snap']:
             self.snap[r['f']].append((r['g'], r))
 
+    def lead_at(self, g):
+        """The consensus leader in force at game time g (None before the first consensus row)."""
+        x = _at(self.leaders, g)
+        return x[1] if x else None
+
     def plan_vs(self, f, leader, g):
         x = _at(self.vplan.get(f, ()), g)
         return bool(x and x[1] in ACTIVE and x[2] == leader)
 
 
-def _leader(idx, outcome, factions):
+def _hindsight_leader(idx, outcome):
     if outcome.get('category') != 'censored' and outcome.get('faction'):
         return outcome['faction']
     best = max(((s[-1][1], f) for f, s in idx.h.items() if s), default=None)
     return best[1] if best and best[0] > 0 else None
+
+
+def _leader(idx, outcome, factions):
+    """(leader at the cut, basis, since g): the consensus leader in force at the last row; else the winner, as hindsight."""
+    if idx.leaders:
+        g, f, _ = idx.leaders[-1]
+        return f, 'consensus', g
+    f = _hindsight_leader(idx, outcome)
+    return f, ('hindsight' if f else None), None
 
 
 def _drops(idx, leader):
@@ -143,6 +183,7 @@ def _trades(idx):
         if r.get('act') == 'confirm' and r.get('r') == 1 and r.get('f') and r.get('from'):
             pact = 'ImproveRelations' in f"{r.get('stre')}{r.get('rtre')}" or r.get('stl') == 'ForcePeace'
             out.append({'g': r['g'], 'line': r['_line'], 'sender': r['from'], 'acceptor': r['f'], 'pact': pact, 'ot': r.get('ot'),
+                        'forced': r.get('stl') == 'ForcePeace',   # bought by the sender; the acceptor does not choose it
                         'sgave': _res(r.get('sres')), 'agave': _res(r.get('rres'))})
     return out
 
@@ -167,7 +208,9 @@ def _stock(idx, f, g):
 def analyze(rows, factions, outcome, final_g, camps, forced, force_failed=()):
     """rows: the review's cut rows. camps: `_Race.camp`. forced: `_Race.forced`. Returns the push dict and the ledger."""
     idx = _Idx(rows)
-    leader = _leader(idx, outcome, factions)
+    leader, leader_basis, leader_since = _leader(idx, outcome, factions)
+    hind = leader if leader_basis == 'hindsight' else None
+    lead_at = (lambda g: hind) if hind else idx.lead_at   # the leader at a row's own time (the winner only in an archive with no consensus row)
     crossing = min(((s[0][0], f) for f, s in ((f, [x for x in idx.h.get(f, ()) if x[1] >= H_WINDOW]) for f in factions) if s), default=None)
     t0 = crossing[0] if crossing else None
     window = (t0, final_g) if t0 is not None else None
@@ -208,7 +251,7 @@ def analyze(rows, factions, outcome, final_g, camps, forced, force_failed=()):
             life = min((c['min_hp'] for c in cp if c['min_hp'] is not None), default=None)
             mine_takes = [t for t in takes if t['actor'] == f]
             removed = [x for x in drops if f in x['by']]
-            vs = {'raids_started': len(raids), 'raids_started_window': sum(inwin(r['g']) for r in raids),
+            vs = {'leader': leader, 'leader_basis': leader_basis, 'leader_since': leader_since, 'raids_started': len(raids), 'raids_started_window': sum(inwin(r['g']) for r in raids),
                   'raids_aborted': sum(1 for r in idx.by['raid'] if r['f'] == f and r.get('act') == 'abort'),
                   'sieges': len(sieges), 'sieges_window': sum(inwin(o['g']) for _, o in sieges),
                   'siege_ends': {f'{k[0]}:{k[1]}': v for k, v in ends.items()},
@@ -230,7 +273,7 @@ def analyze(rows, factions, outcome, final_g, camps, forced, force_failed=()):
             d['vs_leader'] = vs
         elif leader:
             mine_raids = [r for r in idx.by['raid'] if r['f'] == f and r.get('act') == 'start']
-            d['defence'] = {'forced_peace_bought': [{'g': x['g'], 'on': x['to'], 'cost': x['cost'], 'line': x['line']} for x in forced
+            d['defence'] = {'leader': leader, 'leader_basis': leader_basis, 'leader_since': leader_since, 'forced_peace_bought': [{'g': x['g'], 'on': x['to'], 'cost': x['cost'], 'line': x['line']} for x in forced
                                                     if x['actor'] == f],
                             'forced_peace_refused': [{'g': x['g'], 'on': x['to'], 'why': x['reason'], 'quote': x['quote'], 'line': x['line']}
                                                      for x in force_failed if x['actor'] == f],
@@ -240,8 +283,9 @@ def analyze(rows, factions, outcome, final_g, camps, forced, force_failed=()):
                             'drops': len(drops), 'drops_h': sum(x['from'] - x['to'] for x in drops)}
         d['decisions'] = _decisions(idx, f)
         push[f] = d
-    ledger = _ledger(idx, leader, factions, trades, push, window, final_g, force_failed)
-    return {'version': VERSION, 'leader': leader, 'window': list(window) if window else None,
+    ledger = _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force_failed)
+    return {'version': VERSION, 'leader': leader, 'leader_basis': leader_basis, 'leader_since': leader_since,
+            'winner': outcome.get('faction') if outcome.get('category') != 'censored' else None, 'window': list(window) if window else None,
             'crossing': {'faction': crossing[1], 'g': crossing[0]} if crossing else None, 'faction': push, 'ledger': ledger,
             'leader_drops': drops, 'unsupported': list(UNSUPPORTED)}
 
@@ -279,49 +323,57 @@ def _entry(kind, f, g, line, cost, reason, lines, idx, leader, vd=None, dg=None,
                  'closeness': round(h[1] / H_WIN, 3) if h else None, 'rule': LEDGER_KINDS[kind]}, **extra)
 
 
-def _ledger(idx, leader, factions, trades, push, window, final_g, force_failed=()):
+def _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force_failed=()):
+    """leader: the one in force at the cut (route / own-leader reads); lead_at(g): the leader in force at a row's own time. A row
+    is judged against lead_at(its g), so a partner of the match winner is not a partner of the leader unless it was the leader then."""
     out = {f: [] for f in factions}
     if not leader:
         return out
 
     def condition(f, g):
-        plan = idx.plan_vs(f, leader, g)
-        h = _at(idx.h.get(leader, ()), g)
+        lead = lead_at(g)
+        plan = bool(lead) and idx.plan_vs(f, lead, g)
+        h = _at(idx.h.get(lead, ()), g) if lead else None
         past = bool(h and h[1] >= H_WINDOW)
         return (plan or past), ('it had an active plan against the leader' if plan else '') + \
-            (' and ' if plan and past else '') + (f'the leader stood at {h[1]:.0f} Hegemony' if past else '')
+            (' and ' if plan and past else '') + (f'the leader ({lead}) stood at {h[1]:.0f} Hegemony' if past else '')
 
     seen_pact = []
     for t in trades:
-        if leader not in (t['sender'], t['acceptor']):
+        lead = lead_at(t['g'])
+        if lead is None or lead not in (t['sender'], t['acceptor']):
             continue
-        f = t['acceptor'] if t['sender'] == leader else t['sender']
-        if f == leader:
+        f = t['acceptor'] if t['sender'] == lead else t['sender']
+        if f == lead:
+            continue
+        if t['forced'] and f != t['sender']:   # a ForcePeace the leader bought on f: not f's pact choice (the buyer's own side is in `defence`)
             continue
         ok, why = condition(f, t['g'])
         if not ok:
             continue
-        gave = t['agave'] if t['sender'] == leader else t['sgave']   # what the actor gave the leader
-        got = t['sgave'] if t['sender'] == leader else t['agave']
+        gave = t['agave'] if t['sender'] == lead else t['sgave']   # what the actor gave the leader
+        got = t['sgave'] if t['sender'] == lead else t['agave']
         if t['pact']:
             seen_pact.append((f, t['g']))
-        gate = [r for r in idx.by['dlead'] if r['f'] == f and r.get('to') == leader and r.get('ot') == t['ot']] if t['ot'] else []
+        gate = [r for r in idx.by['dlead'] if r['f'] == f and r.get('to') == lead and r.get('ot') == t['ot']] if t['ot'] else []
         out[f].append(_entry('truce_with_leader' if t['pact'] else 'fed_leader_trade', f, t['g'], t['line'], gave,
-                             f'{"truce" if t["pact"] else "trade"} settled with the leader; {why}; it gave {_fmt_cost(gave)}, got {_fmt_cost(got)}'
+                             f'{"truce" if t["pact"] else "trade"} settled with the leader {lead}; {why}; it gave {_fmt_cost(gave)}, got {_fmt_cost(got)}'
                              + (f'; dlead gate row: {"refused" if gate[0].get("dn") else "allowed, fed " + str(gate[0].get("fed"))}' if gate else ''),
-                             [t['line']] + [r['_line'] for r in gate], idx, leader))
+                             [t['line']] + [r['_line'] for r in gate], idx, lead))
     for r in idx.by['peace']:
-        if r.get('act') == 'accept' and r.get('from') == leader and r['f'] != leader and not any(a == r['f'] and abs(b - r['g']) <= 5 for a, b in seen_pact):
+        lead = lead_at(r['g'])
+        if r.get('act') == 'accept' and lead and r.get('from') == lead and not any(t['forced'] and t['sender'] == lead and t['acceptor'] == r['f'] and abs(t['g'] - r['g']) <= 5 for t in trades) and r['f'] != lead and not any(a == r['f'] and abs(b - r['g']) <= 5 for a, b in seen_pact):
             ok, why = condition(r['f'], r['g'])
             if ok:
-                out[r['f']].append(_entry('truce_with_leader', r['f'], r['g'], r['_line'], {}, f'peace accepted from the leader (why {r.get("why")}); {why}',
-                                          [r['_line']], idx, leader))
+                out[r['f']].append(_entry('truce_with_leader', r['f'], r['g'], r['_line'], {}, f'peace accepted from the leader {lead} (why {r.get("why")}); {why}',
+                                          [r['_line']], idx, lead))
     for r in idx.by['cnact']:
-        if r.get('act') == 'vote' and r.get('ch') == leader and r['f'] != leader and _num(r.get('want')):
+        lead = lead_at(r['g'])
+        if r.get('act') == 'vote' and lead and r.get('ch') == lead and r['f'] != lead and _num(r.get('want')):
             ok, why = condition(r['f'], r['g'])
             if ok:
-                out[r['f']].append(_entry('ballot_for_leader', r['f'], r['g'], r['_line'], {}, f'ballot on {r.get("r")} named the leader (asked {r["want"]:g} votes); {why}',
-                                          [r['_line']], idx, leader, vd=r.get('vd'), votes_asked=r['want']))
+                out[r['f']].append(_entry('ballot_for_leader', r['f'], r['g'], r['_line'], {}, f'ballot on {r.get("r")} named the leader {lead} (asked {r["want"]:g} votes); {why}',
+                                          [r['_line']], idx, lead, vd=r.get('vd'), votes_asked=r['want']))
     for oid, o in idx.orders.items():
         e = idx.ends.get(oid)
         if not e or e.get('why') != 'Cancel' or o.get('sa') not in SIEGE:
@@ -329,9 +381,14 @@ def _ledger(idx, leader, factions, trades, push, window, final_g, force_failed=(
         life = e['g'] - o['g']
         late = e.get('ph') == 5 and life > 0
         w = idx.why.get(oid)
+        if not w:   # our own `dstop` of the order (the last one up to the end row)
+            w = next((x for x in reversed(idx.stops.get(oid, ())) if x['g'] <= e['g'] + 1), None)
+        if _not_a_bad_action(w):
+            continue
         cause = (f'walk plan failed ({w.get("r")})' if w and w.get('e') == 'wfail'
                  else f'a new order took its armies (ocan, order {w.get("by")}, type {w.get("bt")})' if w and w.get('e') == 'ocan'
-                 else 'termination closure cancel (tcan)' if w else 'no reason row')
+                 else f'termination closure cancel (tcan, place {w.get("w")})' if w and w.get('e') == 'tcan'
+                 else f'our own stop (dstop {w.get("k")}, src {w.get("src")})' if w else 'no reason row (no wfail, tcan, ocan or dstop of this order)')
         tgt = dict(o.get('tgt') or {})
         o0 = tgt.get('o')
         if isinstance(e.get('tgt'), dict) and e['tgt'].get('o') != o0:   # the owner changed between the order and its end
@@ -339,12 +396,12 @@ def _ledger(idx, leader, factions, trades, push, window, final_g, force_failed=(
             tgt['p'] = f'{tgt.get("p")} (owner {o0 or "neutral"} at the order, {e["tgt"].get("o") or "neutral"} at its end)'
         out[o['f']].append(_entry('siege_abandoned' if late else 'siege_cancelled_early', o['f'], e['g'], e['_line'], {},
                                   f'{o.get("sa")} on {tgt.get("p") or tgt.get("k")} ({tgt.get("o") or "neutral"}) cancelled in phase {e.get("ph")} after {life:.0f} s; {cause}',
-                                  [o['_line'], e['_line']] + ([w['_line']] if w else []), idx, leader, dg=o['g'], oid=oid, sa=o.get('sa'),
-                                  vs_leader=leader in (o0, tgt.get('o')), life_s=round(life, 1)))
+                                  [o['_line'], e['_line']] + ([w['_line']] if w else []), idx, lead_at(e['g']), dg=o['g'], oid=oid, sa=o.get('sa'),
+                                  vs_leader=lead_at(o['g']) in (o0, tgt.get('o')), life_s=round(life, 1)))
     for r in idx.by['wfail']:
         tgt = r.get('tgt') or {}
         out[r['f']].append(_entry('siege_failed', r['f'], r['g'], r['_line'], {}, f'{r.get("sa")} on {tgt.get("p") or tgt.get("k")}: {r.get("r")}',
-                                  [r['_line']], idx, leader, oid=r.get('oid')))
+                                  [r['_line']], idx, lead_at(r['g']), oid=r.get('oid')))
     route = _at([(r['g'], r.get('rt')) for r in idx.by['bthreat'] if r['f'] == leader], final_g if final_g is not None else 0)
     for f in factions:
         buys = [r for r in idx.by['chbuy'] if r['f'] == f and _num(r.get('n')) and r['n'] > 0 and _num(r.get('cost'))]
@@ -367,7 +424,7 @@ def _ledger(idx, leader, factions, trades, push, window, final_g, force_failed=(
                                  f'{len(idle)} of {len(buys)} share purchases (g{idle[0]["g"]:.0f}-g{idle[-1]["g"]:.0f}) bought above the first CHOAM level line '
                                  f'(10%) and the faction ended at {end_bp if _num(end_bp) else "?"} bp, under the second (30%); no CHOAM finish forecast '
                                  f'(eta < 99) in any later choam row; the leader\'s route at the cut was {route[1] if route else "unobserved"}',
-                                 sorted({idle[0]['_line'], idle[-1]['_line'], idle[len(idle) // 2]['_line']}), idx, leader, vd=idle[-1].get('vd')))
+                                 sorted({idle[0]['_line'], idle[-1]['_line'], idle[len(idle) // 2]['_line']}), idx, lead_at(idle[-1]['g']), vd=idle[-1].get('vd')))
     for r in idx.by['dwar']:
         if r.get('r') != 1:
             continue
@@ -379,18 +436,18 @@ def _ledger(idx, leader, factions, trades, push, window, final_g, force_failed=(
             cost = _res(sent[0].get('sres')) if sent else (got[0]['sgave'] if got[0]['sender'] == f else got[0]['agave'])
             out[f].append(_entry('declared_war_after_pact', f, r['g'], r['_line'], cost,
                                  f'war on {to} declared {r["g"] - (sent[0]["g"] if sent else got[0]["g"]):.0f} s after a pact with it', [r['_line']] + [x['_line'] if sent else x['line'] for x in (sent or got)],
-                                 idx, leader))
+                                 idx, lead_at(r['g'])))
     for x in force_failed:
         out[x['actor']].append(_entry('force_peace_refused', x['actor'], x['g'], x['line'], {},
                                       f'ForcePeace on {x["to"]} (quote {_fmt_cost(Counter(x["quote"]))}) refused locally: {x["reason"]}; no status change, nothing charged',
-                                      [x['line']], idx, leader))
+                                      [x['line']], idx, lead_at(x['g'])))
     for f, d in push.items():
         v = d.get('vs_leader')
         if v and v['useful_actions_window'] == 0 and (d['heg']['gain_window'] or 0) <= 0:
             out[f].append(_entry('idle_in_window', f, window[0], d['heg']['end_line'], {},
                                  f'between g{window[0]:.0f} and g{window[1]:.0f} no raid, siege, campaign sample, leader h drop or deny ballot against the '
                                  f'leader and no Hegemony gain ({d["heg"]["at_window"]:.0f} -> {d["heg"]["end"]:.0f})',
-                                 [d['heg']['end_line']] if d['heg']['end_line'] else [], idx, leader))
+                                 [d['heg']['end_line']] if d['heg']['end_line'] else [], idx, lead_at(window[0])))
     for f in out:   # rank: nearer to the leader's win first (tenths of 30k), then known cost, then later
         out[f].sort(key=lambda x: (x['kind'] in ('siege_cancelled_early', 'siege_failed') or (x['kind'] == 'siege_abandoned' and not x.get('vs_leader')),
                                    -int((x['closeness'] or 0) * 10), -_val(x['cost']), -x['g']))
@@ -401,6 +458,13 @@ def _ledger(idx, leader, factions, trades, push, window, final_g, force_failed=(
 
 def _g(g):
     return f'g{g:.0f}' if _num(g) else 'g?'
+
+
+def _basis(x):
+    """Which leader a count is against and how it was named: the consensus leader in force at the cut, or the match winner as hindsight."""
+    if x.get('leader_basis') == 'consensus':
+        return f'{x["leader"]}, the consensus leader at the cut since {_g(x["leader_since"])}'
+    return f'{x["leader"]}, the match winner (hindsight: no consensus leader row in this log)'
 
 
 def push_line(d, window):
@@ -425,7 +489,7 @@ def push_line(d, window):
         v = d['vs_leader']
         ends = ', '.join(f'{k} {n}' for k, n in sorted(v['siege_ends'].items())) or 'none'
         phase = {0: 'attrition', 1: 'muster', 2: 'go', 3: 'regroup'}.get(int(v['campaign_max_phase']), '?') if v['campaign_max_phase'] is not None else 'no campaign'
-        vs = (f'vs leader: raids started on it {v["raids_started"]} ({v["raids_started_window"]} in window; aborted, any target {v["raids_aborted"]}), sieges {v["sieges"]} ({v["sieges_window"]} in window; {ends}), '
+        vs = (f'vs leader {_basis(v)}: raids started on it {v["raids_started"]} ({v["raids_started_window"]} in window; aborted, any target {v["raids_aborted"]}), sieges {v["sieges"]} ({v["sieges_window"]} in window; {ends}), '
               f'villages taken {len(v["villages_taken"])}, campaign {phase}'
               + (f', base life taken {v["base_life_taken"]:g}%' if v['base_life_taken'] is not None else '')
               + f', leader h removed {v["leader_h_removed"]:g} ({v["leader_drops"]} co-timed drops), ballots against {v["ballots_against"]}, '
@@ -443,7 +507,7 @@ def push_line(d, window):
         if de['forced_peace_refused']:
             rf = Counter(x['why'] for x in de['forced_peace_refused'])
             fp += f'; {len(de["forced_peace_refused"])} ForcePeace attempts refused locally ({", ".join(f"{k} {n}" for k, n in rf.items())}), nothing charged'
-        return (f'Push {f} (leader): {own} | defended: {fp}; raids {de["raids_started"]} started ({de["raids_started_window"]} in the window); '
+        return (f'Push {f} (leader, {"consensus since " + _g(de["leader_since"]) if de.get("leader_basis") == "consensus" else "hindsight winner"}): {own} | defended: {fp}; raids {de["raids_started"]} started ({de["raids_started_window"]} in the window); '
                 f'rivals refused to fund it {de["funding_refused_to_it"]} / allowed {de["funding_allowed_to_it"]}; its h fell {de["drops_h"]:g} in '
                 f'{de["drops"]} observed drops{sp}')
     return f'Push {f}: {own}{sp}'

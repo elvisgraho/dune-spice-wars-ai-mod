@@ -56,6 +56,38 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   wake record): no agreement offered (`tdec` why war) or accepted (`tin` refuse why war) from a faction we hold a war
   decision on. Check: no `dact` ArmySiege on a Peace partner's structure, ForcePeace `dtend` age ~300 s, the war rows.
   Agent on: the other order builders' missing status test.
+  Diplomatic Congresses judged per candidate (01b1003, unrun): pivot4 g3002 nobody voted (the gate needed a named leader)
+  and Harkonnen won 29-28 on Minor Houses' votes, truce with the three at war with it; killplan 221611 g3002 Fremen paid
+  190 of 208 to back itself (the open-ballot pick, e4ffaa8), ending its own war on Atreides (re-declared 36 s later).
+  Engine: `Faction_ForceTruce` ends every war of the winner (`HEffect.fireEffect`). Now every AI with no council objective
+  scores each candidate by the wars its win ends (`rules/cgwar.py` `aimod_cgwar`: keep a plan war, a siege we hold or a
+  war we out-power; end one where we are besieged or out-powered; a coalition war on our plan target counts too) and
+  casts the cheapest sufficient ballot against a worse rival that can reach votes, within free votes + Influence above
+  the reserves. Row `cnact` obj diplomatic_congresses `ag` / `fl` / `cgs` / `cgr` / `ch` / `want`. Check: nobody backs a
+  winner that ends its own plan war; `ag 3` (nothing at stake) not the norm.
+  Council Influence discipline (6214920, unrun; `rules/councilsteer.py`): pivot4 C1-C7 paid whole stocks on vanilla
+  ballots (C1: 930 lost), C7 g4201 took 210 / 230 / 70 after Fremen was publicly Governor-eligible (g4149), the C8
+  Governor deny held by 3 with the first voter paying 190 / 190 while Atreides kept 176 and its 100 income votes. Now:
+  `watch` reserve (`cnres` only) against a publicly eligible rival (`cnfin`): its usable votes less our income; a deny
+  margin our ballot cannot cover casts only the income votes (`fl free`; replaces df1c106 / 7fd46cf all-in), the next
+  denier pays the rest; `lost` zeroes a paid vanilla ballot the open ballot already decides against; `block` outbids the
+  Governor charter on the best other eligible charter (score + 1, one click / pass) when cheaper than the ballot.
+  Check (pivot4 rerun): `cnobj watch`, `cnact` `fl free` / `lost` / `block`, C8 `sd` vs `ld`. Open: `lost` compares raw
+  votes (vote factors 1104 / 1105 / 1142 unverified); councils with no eligible rival keep the first voter's ballot.
+  Hegemony threat picture (b303022, 01abc23, unrun): choamcouncil 223720 Fremen won g1566 by an Annex (order g1451,
+  Action ~g1491) while every `vheg` read it 19 days out (c1-c3 from the nearest villages), and Atreides' `c2` 5 -> 3 had
+  no order behind it. Now two pictures in `victory.py`: the published `fin` / `bkd` (vplan, leader, coalition, raids)
+  reads public state only: running Annex occupations (`getOccupierFaction`, kind, `getOccupationActionProgress`) and
+  nearest-village guesses + VH_GUESS_LAG 6 days (one match's order cadence); a faction's own orders feed only its own
+  `fr` / `vhs` / annex focus. The leader hold is min(LEAD_CONFIRM, (days - IMMINENT_D) x 30 s); coalition truces skip a
+  faction whose finish is within IMMINENT_D or no later than the leader's. `vheg` `lv` / `lq` / `fr`. Check: `lq` > 0
+  only during an occupation, `bkill act leader` the next pass. Guesses (d752092): Fremen's slots read 40/19/38 from the
+  Authority wait on the three costly enemy villages nearest its base, while it took neutral Rab-mur (cost ~148 < stock
+  173, 3.6 days walk + siege, 3.8 real). Now each slot is the village landing soonest (nearest army's walk + siege);
+  the Authority term is in the own picture only (a rival's Authority is intel-gated: `SpyManager.canSeeInformation`);
+  lag VH_GUESS_LAG_WIN 3 days when the capture reaches 30k (one sample), 6 otherwise. Check: Fremen-type `vheg` c1 = that
+  village's days, `fin` = `fr` + ~3. Open: no vision gate on the occupation or army-position reads; per-pass cost of the
+  army-distance loop unmeasured.
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
@@ -130,6 +162,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 1. Run the unseen batch (scenarios below): `killplan` after the agents above (`footx` / `opz` / `keepact` were not
    exercised in 151125), `pivot4` / `pivot4-b`, `choamcouncil`, `spiceshort` / `spicenone`, `assassim`, `diplocase`, `govhold`, a
    fast8 with a goal request. One match each, one at a time.
+   Scenario fixes (93721ee): pivot4's L-macro `charter CouncilSpeaker Harkonnen` never applied (Harkonnen `el` 0 g0-4840,
+   Standing 450 with no +20, no +2000 Solari; why the L press failed is unknown); the wars and grant are in P now
+   (driver-confirmed, re-pressed), `lateMinutes` 0, `mod match 9`; `pilotcheck` row `scenario charter grant` must read
+   ok, else probe the `charter` console path (govlead / govhold keep `charter` in L: check their rows too).
+   choamcouncil grant 15000 (19000 ended it at g1566); `mod match 9`; check leader `vheg` `h` < 28000 at g1800 and a
+   `cnact` row at g1800. choamcouncil-nomil `lateMinutes` 6 (its wars began g480).
+   Reports (bc5b989, 005ea1c): the push / ledger judge each row against the consensus `bkill act leader` in force (the
+   winner only as a labelled hindsight fallback); a siege cancel by `tcan` w 5-7 or a `dstop` from raid / drain / disc /
+   ops is no bad action; tax times, scenario name and the `%`-scaled keys (`d`, `grem`, `cv`, `hp`, `age`, `pc`: the
+   logger strips `%`) are read as logged; a ForcePeace is never the target's `truce_with_leader`.
 2. Base kill, `134810` (hp 99 -> 48 over g3030-3970, no regen). Causes: our council voted Harkonnen the Diplomatic
    Congresses winner at g3001, so its forced truce took it out of the war until g3320; Fremen struck alone 3 times
    (the bar read the strongest single M while 179k of allies were arriving); waves rot out after ~40 s and take 150-190 s
@@ -730,8 +772,8 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 - Coalition retakes of the leader's villages are not in the leader's `fin`: a siege on another faction's village shows
   only with vision (REVERSING "Is a siege ... public"); `fin` is one value for every reader. Captures stay in (45-archive
   replay: `fin` median error ~0 at 20-60 d).
-- Diplomatic Congresses: with every candidate at war with the leader, back the member leading the open ballot; do not
-  abstain, no per-voter first-other fallback (6b3db14's abstain let the leader win in 151125).
+- Diplomatic Congresses: never back a winner whose forced truce ends a war our plan keeps (01b1003 replaced the
+  open-ballot pick, e4ffaa8); never abstain while the leader can win (151125); never read a rival's private plan.
 - One owner per army per order stage: spos stamps its step and micro yields; the Flee Move owner ends at arrival; the
   leash owns its occupier. Do not add another writer; fix the owner.
 - A captured leader village cuts its hegemony once (600 medium map, +1000 special region; a level, about 15 days of tax).
