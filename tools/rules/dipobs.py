@@ -1,4 +1,4 @@
-"""Diplomacy observer (docs/STRATEGIC-PLANS.md step 1, docs/LOG-CONTRACT.md "Diplomacy rows"): one bounded row per
+"""Diplomacy observer (docs/AI-POLICY.md, docs/LOG-CONTRACT.md "Diplomacy rows"): one bounded row per
 diplomatic transition, whoever causes it (the vanilla AI, our rules, a player). It reads and logs; no decision reads
 a row, a map or a register it writes, and every wrapper returns the original's result untouched, except the two that own
 the funding decision (below).

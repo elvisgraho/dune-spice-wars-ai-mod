@@ -1,5 +1,5 @@
 """Roleplay policy owner (strategic step 9, first narrow action): a faction may not voluntarily start a war on a named
-faction until a game time (or all match). Defense stays allowed. Design: docs/STRATEGIC-PLANS.md step 9.
+faction until a game time (or all match). Defense stays allowed. Design: docs/AI-POLICY.md.
 
 The policy is a scenario key, `roleplay` (compiled into the boot like `campaignTarget`: mod.cmd_testbed ->
 patch_boots -> boot.apply -> boot._ai_log -> inject.apply -> helpers['roleplay']; the boot record keeps it, so a changed

@@ -1,6 +1,6 @@
 """Compare two match logs (OLD, NEW) per AI faction and in total, normalised per game hour.
 
-Release gate of docs/STRATEGIC-PLANS.md step 4: target retention, missed opportunities, losses and time to the
+Release gate: target retention, missed opportunities, losses and time to the
 next scoring event against the previous revision; stop adding abstractions if the decisions are unchanged.
 
     .venv/Scripts/python.exe -B tools/revcompare.py OLD.log NEW.log

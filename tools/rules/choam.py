@@ -1,4 +1,4 @@
-"""CHOAM market observer and the per-faction finish estimate (docs/STRATEGIC-PLANS.md step 7; docs/REVERSING.md "CHOAM
+"""CHOAM market observer and the per-faction finish estimate (docs/AI-POLICY.md; docs/REVERSING.md "CHOAM
 market" has the engine trace behind every number here) and the one purchase verb, `_stake_buy` (below: row `chbuy`).
 
 One pass per CH_T game seconds (one for all factions, whichever AIMilitary controller ticks first), only while the

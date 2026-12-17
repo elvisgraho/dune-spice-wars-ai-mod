@@ -819,7 +819,7 @@ def _live_pdec(ev):
 
 
 def _live_consistency(ev):
-    """STRATEGIC-PLANS step 3 exit check, judged from the logged rows only (no plan row exists yet, so the chosen action and the
+    """Step 3 exit check, judged from the logged rows only (no plan row exists yet, so the chosen action and the
     forgone gain are not read here). Double response: one offer (receiver, sender, `ot`) answered by two different acts
     (accept, refuse, cancel; a failed confirm and its retry refusal are not answers), or two acting `pdec` rows (war / truce /
     force) on one pair at one game second. Contradictory declaration: a declared `dwar` that sent / accepted a treaty offer

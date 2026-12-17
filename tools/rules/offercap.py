@@ -1,4 +1,4 @@
-"""Vanilla offers give at most their own intended quantity (docs/STRATEGIC-PLANS.md step 5, docs/AI-POLICY.md).
+"""Vanilla offers give at most their own intended quantity (docs/AI-POLICY.md, docs/AI-POLICY.md).
 
 `Trading.doTrade` (every AI-generated offer: saving, intention, dump) fills what the AI gives in this loop, per proposed
 resource r:

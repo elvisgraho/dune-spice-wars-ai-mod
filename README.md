@@ -27,7 +27,7 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
 - [AI-POLICY.md](docs/AI-POLICY.md) explains decision ownership, current behavior and known limits.
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
-- [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md): the roadmap for autonomous strategy and diplomacy (unbuilt steps only).
+- [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md): what is still unbuilt in autonomous strategy (release gate, adviser kinds).
 - [strategy/GENERAL.md](docs/strategy/GENERAL.md) and the faction files: game knowledge;
   [DOCTRINE.md](docs/strategy/DOCTRINE.md) and [ARMORY-OPS.md](docs/strategy/ARMORY-OPS.md): unit and gear tables read
   by `rules/doctrine.py`; [CANDIDATES.md](docs/strategy/CANDIDATES.md): ideas that need log evidence first.
@@ -140,17 +140,12 @@ Tool regression tests run with `.venv\Scripts\python.exe -m unittest discover -s
 Smoke tests run each emitted rule section over plain engine fixtures and check only that it reaches its end
 (`tools/campaign_probe.py`, `tools/test_emitted_sections_run.py`). `$env:AIMOD_TEST_BOOT='hlbootdx.dat'` selects the
 DirectX boot for that targeted test module; the default is `hlboot.dat`.
-Each probe build of a boot file holds about 1.1 GB. Every test class that builds in `setUpClass` drops the build in
-`tearDownClass` (`tools/test_suite_memory.py` fails without that), `common.GLOBALS` holds the code weakly,
-`inject.forget` drops the call-site caches, and `boot.load` collects released builds (they sit in reference cycles)
-before parsing another. One `discover` now stays at 1.1 GB and peaks at 2.2 GB in the escape tests' threshold builds;
-it held 6-7 GB before. Run the full suite for one boot file at a time, never two runs at once; for a change, run its
-test modules.
-A build is ~4 s to parse the boot and ~13 s to emit the rules. Test classes on the default build share one per process
-(`Probe.shared()`, each caller gets fresh maps, handlers and logs); only a patched threshold or the wormtest
-scenario (`Probe.worm()`) builds its own (6 builds per run). The probe captures builder locals with `sys.monitoring`, not
-`sys.setprofile`, which made each build 13 -> 22 s. The suite went from ~6 min to ~3 min per boot (2026-12-15:
-171 s hlboot, 185 s hlbootdx, peak 2.16 GB); half of what is left is the escape tests' four threshold builds.
+Each probe build of a boot file holds about 1.1 GB (~4 s to parse, ~13 s to emit). Every test class that builds in
+`setUpClass` drops the build in `tearDownClass` (`tools/test_suite_memory.py` fails without that); one `discover` peaks
+at 2.2 GB and takes ~3 min per boot. Test classes on the default build share one build per process (`Probe.shared()`,
+fresh maps, handlers and logs per caller); only a patched threshold or the wormtest scenario (`Probe.worm()`) builds
+its own. Run the full suite for one boot file at a time (through `tools/heavy.py`), never two at once; for a change,
+run its test modules.
 
 ## Documentation rule (mandatory)
 

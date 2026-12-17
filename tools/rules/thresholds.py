@@ -863,7 +863,7 @@ CH_REFUSE_LOG = 60     # s between `chbuy` rows of one faction that did not buy 
 CH_HIT = 'chhit'       # map: faction -> 1 once it reached its stake (later purchases are maintenance, why `keep`)
 CH_REFUSED = 'chbr'    # map: faction -> time of its last unbought `chbuy` row (throttle)
 
-# ---- pair decision (rules/pairs.py, docs/STRATEGIC-PLANS.md step 3): producers propose, one dispatcher decides
+# ---- pair decision (rules/pairs.py, docs/AI-POLICY.md): producers propose, one dispatcher decides
 PD_T = 5           # s: dispatcher pass per faction (the producers' own ticks are DMZ_T 5 / BK_T 10 / START 10)
 PD_TTL = 30        # s: a proposal older than this is dead (its producer rewrites it every tick while it still holds)
 PD_HOLD = 120      # s: after our own truce / force offer to a faction, no war declaration on it (the offer's own life)
