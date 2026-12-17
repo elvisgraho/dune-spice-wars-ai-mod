@@ -36,8 +36,16 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    is the leader (kept to 0.7 x), takes route `heg` with its best days; the rate `bkr` is a window from 2.5k spanning
    1-2 spice periods (750-1500 s; replay: 278 / 185 / 61 / 165 per day at g1100 / 1500 / 2000 / 2600 vs real 52 / 97 /
    173 / 199). Expected: leader named ~g900, not g1960. Open: unknown days (999) make the others read `accelerate`
-   (victory.py es <= 1.25 x el). The response (raid / strat / siege / bkcamp) has its own agent. Live: `bkill leader`
-   at a 3.5k lead, `vplan` `rl heg` with finite `elr`, leader villages lost, the leader's `vheg` slope down.
+   (victory.py es <= 1.25 x el). Response (dc91311, unseen): Atreides lost 0 villages g1960-3130; Fremen's 5
+   Liberates all ended before Action (3 `stop src checkRegroupOrder` ph 3, 5-6 s after a micro Attack; 1 unit deaths;
+   1 `wfail` InsufficientSupply at Rabnah); Harkonnen stayed at peace with the leader 1240 s (MissingResources: quote
+   ~52 vs Influence 8-49, the council ballot paid 20-30 each time). Now `wrsv` (bkill) = the war quote while in the
+   plan and not at war, `inf_reserve` = max(cnres, wrsv), `placeVotes` trims vanilla's ballot to it (`cnact trim obj
+   none`); strike pass 2 refreshes `lastSufficientPathMovementTime` of order armies fighting on a Regroup / Engage
+   march. Live: `bkill leader` at a 3.5k lead, `vplan` `rl heg` with finite `elr`, `dwar` bk soon after `pdec` why bk,
+   no ph 3 `checkRegroupOrder` stop within 10 s of a micro Attack, leader villages lost > 0, the leader's `vheg` slope
+   down. Open: unit deaths cancel a column before Action; raid launch vs walk-plan supply; Atreides' forced truce
+   restarts a 10-day grace.
 3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 4. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
