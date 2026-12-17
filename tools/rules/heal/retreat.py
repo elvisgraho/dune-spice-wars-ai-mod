@@ -263,6 +263,8 @@ def _rt_supply(rc):
     _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'sfown', 'sfco')
     fb.label('sfown')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='sfco')
+    bks.march_member(fb, b, cx, a, 'sfl', 'sfms')  # a protected marcher is not short: the sweep's life projection releases it when it starves
+    fb.label('sfms')
     sfq = _supply_share(fb, b, cx, a, 'sfl')
     fb.op('JSLt', a=sfq, b=_ratio(fb, b, DR_HOLD_SUP), offset='sfco')
     fb.op('JAlways', offset='sfl')

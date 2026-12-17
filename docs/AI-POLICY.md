@@ -980,6 +980,18 @@ The campaign uses direct commands and a shared strike against the main base.
   x 1288 (`selfsup` ms 160) ~770 from Arrakeen; Smugglers g3805-4300 `gfar` 664-967k `pmo` 0, ms 200 at ~856 (g3555-3740 it was not gfar: `pmo`
   420-582k). Their walks cost 180-254 supply (0.28-0.35 per unit) against 160 / 200 plus the fight: ~1-2 days dry, so the life gate refuses
   them too: only Atreides-near stacks and moderate shortfalls (<= ~20 supply) are admitted; the far members still need a foothold or a drop.
+  Heal / retreat follow the same projection through the march record: `heal/picks.py` (`bc_go`, `dk_hold`) and `heal/retreat.py` (the short
+  loop; `mission` already honored it) skip the `DR_HOLD_SUP` share for a protected marcher (`bks.march_member`), whose sweep releases it when
+  `_arrive_gate(march=True)` says it can no longer arrive with the life; non-marchers keep the share floor (those modules are built before
+  `rlen` / `ndland` exist, so they read the record, not the projection). Persistent foothold cost: `muster.py` posts `bks.FOOT_COST` (`bcfco`,
+  no freshness) at every pass that priced a real cost (the running capture's, the cheapest candidate's, a waited-for one's), and
+  `annex/scoring.py`'s race reading takes it as the need instead of `RACE_REF` (kept only until the first pricing).
+  Foothold rows 231522 (Harkonnen `footx`): why 5 g2650 pb 289092 vs pn 291000 (au 355, cost 302) refused by 0.7%; Birnin capture g2640-2795
+  (au 420 -> 102 by g3395); why 4 g3530 au 131 vs cm 309, sv 28 days, `den` 0 (the leader's finish under what saving fits); `pn` = BC_FF_K x
+  (hostile armies within BC_FF_R 250 of the village, incl. those heading there, + 150k militia): the force at the candidate (Smugglers g3800-3970
+  pn 0.79-1.5M = Atreides' ~0.5-0.9M home army near it) against our free `pb` (75-722k with `nf` 3-14 of 15 armies not free). Not changed:
+  the bar is on location, the shortfall is power. Supply Drop: bought (`opbuy` Harkonnen 22, Smugglers 3), cast (Harkonnen 1) and credited in the
+  gate (no fight drain, ring at BC_DROP_IN); it shortens the dry leg by ~75 supply but does not make a 700-unit walk affordable.
   Check: `pmx` `gfar` falls for Harkonnen / Smugglers and `pmo` > 0, phase 0 -> 1 before the leader's last 5k, `approach` rows for all
   members with `left` near 0 at the `kstrike`, no `onring` stack far under its life; `skip refill` su / hp% of the walkers, a
   stack that arrives under ~40% life (the guess `BC_ARR_FIGHT_S` is too short or SUP_U too low).

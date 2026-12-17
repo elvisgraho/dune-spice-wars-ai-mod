@@ -644,6 +644,11 @@ def no_regen_heal(cx, helpers, new_ids):
     _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'bc_own', 'bc_go')
     fb.label('bc_own')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='bc_go')
+    # a protected marcher (bks.march_member: admitted to the go by `_arrive_gate`'s life projection) is judged by that projection, not by the
+    # supply share: the campaign's sweep releases it (`starved`) when it can no longer arrive with the life, so heal never pulls a dry walker the
+    # gate admitted (count -> march -> pull). Armies not marching keep the share floor
+    bks.march_member(fb, b, cx, a, 'bc_ok', 'bc_nm')
+    fb.label('bc_nm')
     bcq = _supply_share(fb, b, cx, a, 'bc_ok')
     fb.op('JSLt', a=bcq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bc_go')
     fb.label('bc_ok')
@@ -709,6 +714,8 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('Sub', dst=dkq, a=b.field(_state(fb, b, cx), 'time'), b=dkq)
     fb.op('JSGt', a=dkq, b=b.const('f64', DR_HOLD_T), offset='dk_go')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='dk_go')
+    bks.march_member(fb, b, cx, a, 'dk_hold', 'dk_nm')  # a protected marcher: the sweep's projection decides (see `bc_nm`)
+    fb.label('dk_nm')
     _supply_share(fb, b, cx, a, 'dk_hold', q=dkq)
     fb.op('JSLt', a=dkq, b=_ratio(fb, b, DR_HOLD_SUP), offset='dk_go')
     fb.label('dk_hold')

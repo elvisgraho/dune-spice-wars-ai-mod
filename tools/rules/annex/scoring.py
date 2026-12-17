@@ -447,7 +447,10 @@ def build_scoring(cx, new_ids, helpers):
     dnn = fb.reg(cx.t('f64'))
     dnrd = fb.reg(cx.t('i32'))  # 1: a fresh denial reading is the need, 0: the race reference
     fb.op('Mov', dst=dnrd, src=b.const('i32', 0))
-    fb.op('Mov', dst=dnn, src=b.const('f64', RACE_REF))
+    fb.op('Mov', dst=dnn, src=b.const('f64', RACE_REF))  # only until the muster has priced a foothold once
+    dnfc = bks.foot_cost(fb, b, cx, 1, 'dnv_fc')  # the member's last real foothold cost (bkcamp/muster.py), not a constant
+    fb.op('Mov', dst=dnn, src=dnfc)
+    fb.label('dnv_fc')
     dnrn = bks.denial_need(fb, b, cx, 1, 'dnv_nr')
     fb.op('Mov', dst=dnn, src=dnrn)
     fb.op('Mov', dst=dnrd, src=b.const('i32', 1))

@@ -187,6 +187,15 @@ CHAIN = 'bcfnt'        # faction -> game time of its last chain reading (absent 
 CHAIN_NEED = 'bcfnd'   # faction -> the Authority cost of the cheapest candidate of its foothold / step pick (affordable or not; the HQ cap holds it)
 
 
+FOOT_COST = 'bcfco'   # faction -> the Authority cost of the last foothold / step candidate it priced (the running capture's, or the cheapest of the pick);
+                       # persistent: no freshness, it is the last real cost (written by bkcamp/muster.py, read by annex/scoring.py's race reading)
+
+
+def foot_cost(fb, b, cx, fac, none):
+    """f64 register: the last foothold cost `fac`'s muster priced (map FOOT_COST); jump to `none` when it never priced one."""
+    return _map_val(fb, b, cx, _global_map(fb, b, cx, FOOT_COST), fac, none)
+
+
 def denial_need(fb, b, cx, fac, none):
     """f64 register: the Authority cost of faction `fac`'s fresh denial reading (map DENY within DEN_FRESH); jump to `none`
     when there is no fresh reading. Read-only: only the campaign's muster pass writes the two maps."""

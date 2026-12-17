@@ -695,6 +695,10 @@ def _emit_muster(c):
     fb.label('dn_run')
     fb.op('Mov', dst=ffdn, src=_annex_cost(fb, b, cx, b.cast(fb.dyn(ffv), 'ent.Structure'), fac))
     fb.label('dn_chk')
+    # the persistent foothold cost (bks.FOOT_COST): every path here holds a real Annex cost in `ffdn` (the running capture's, the cheapest
+    # candidate's, a waited-for candidate's). It outlives the denial reading's lapse (DEN_SAVE_FRAC / DEN_MIN_D / the cap): killplan
+    # 20261217-231522 g3720-3790 `footx` `ca` 1048576, the reading gone, and a Gdak Annex took 123-146 Authority from the foothold
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_COST), fb.dyn(fac), fb.dyn(ffdn))
     fb.op('JSGt', a=ffdn, b=b.const('f64', DEN_AUTH_CAP), offset='dn_no')
     dnd = fb.reg(cx.t('f64'))  # the leader's days to its finish (absent: none known)
     fb.op('Mov', dst=dnd, src=b.const('f64', bks.ETA_MAX))
