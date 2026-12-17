@@ -445,7 +445,9 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     _check_cached_target(fb, b, cx, 3, lge, 'send')
     # the old target is no reason to stay on it once the same decision refuses it (it ran back toward its base, the army
     # walked on): the new target (judged above) goes out
-    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=army, arg1=lge, arg2=nul)
+    snul = fb.reg(cx.t('ent.Entity'))  # `nul` is written only on the gf_no path; the focus path reaches here past it
+    fb.op('Null', dst=snul)
+    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=army, arg1=lge, arg2=snul)
     fb.op('JSGte', a=lv, b=b.const('i32', 0), offset='st_ok')
     divert_log(fb, b, cx, helpers, 3, army, 'refuse', 'stick', lge, code=lv, throttle=True, skip='send')
     fb.op('JAlways', offset='send')
