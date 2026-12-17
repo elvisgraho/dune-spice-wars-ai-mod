@@ -55,7 +55,7 @@ class MicroInputTests(unittest.TestCase):
         point, enemy = Obj(x=5, y=4), Obj()
         self.assertEqual(self.issue('flee', point, self.failed), self.failed)
         self.issue('reposition', point, None)
-        for key in ('fmt', 'fmx', 'fmy', 'rpt'):
+        for key in ('fmt', 'fmsent', 'fmx', 'fmy', 'rpt'):
             self.assertNotIn(self.army, self.mapping(key))
         self.issue('attack', enemy, self.ok)
         self.issue('flee', point, self.ok)
@@ -72,7 +72,27 @@ class MicroInputTests(unittest.TestCase):
         self.army.update(posx=495.0, posy=395.0)  # arrived
         self.issue('attack', enemy, self.ok)
         self.assertEqual(self.sent, [far, enemy])
-        self.state['time'] = 100.0
+        # Following the enemy away from the destination must not revive the finished retreat.
+        self.army.update(posx=550.0, posy=400.0)
+        self.state['time'] = 120.0
+        self.issue('attack', enemy, self.ok)
+        self.assertEqual(self.sent, [far, enemy, enemy])
+        # A new accepted retreat to the same point owns the army again.
+        self.issue('flee', far, self.ok)
+        self.state['time'] = 127.0
+        self.issue('attack', enemy, self.ok)
+        self.assertEqual(self.sent, [far, enemy, enemy, far])
+
+    def test_arrival_preserves_the_flee_resend_cooldown(self):
+        point, enemy = Obj(x=50, y=40), Obj()
+        self.army.update(posx=25.0, posy=40.0)
+        self.issue('flee', point, self.ok)
+        self.state['time'] += 1.0
+        self.army.update(posx=35.0)
+        self.issue('attack', enemy, self.ok)
+        self.issue('flee', point, self.ok)
+        self.assertEqual(self.sent, [point, enemy])
+        self.assertNotIn(self.army, self.mapping('fmt'))
 
     def test_rejected_attack_neither_claims_focus_nor_sticks(self):
         first, second = Obj(), Obj()

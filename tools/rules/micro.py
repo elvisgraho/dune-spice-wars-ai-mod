@@ -77,8 +77,9 @@ def _flee_move(cx, helpers, new_ids, flee):
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     # the same point sent within FLEE_RESEND_T s: skip (the movementMode test vanilla's Reposition uses never
     # matched here: the Move's stored Target isn't the point as given, match 2026-10-25 1028)
-    fmt, fmx, fmy = _global_map(fb, b, cx, 'fmt'), _global_map(fb, b, cx, 'fmx'), _global_map(fb, b, cx, 'fmy')
-    lt = b.call('haxe.ds.ObjectMap.get', fmt, fb.dyn(army))
+    # Arrival ends ownership (fmt), but the last accepted destination still throttles duplicate Moves.
+    sent, fmx, fmy = (_global_map(fb, b, cx, key) for key in ('fmsent', 'fmx', 'fmy'))
+    lt = b.call('haxe.ds.ObjectMap.get', sent, fb.dyn(army))
     fb.op('JNull', reg=lt, offset='send')
     lx = b.call('haxe.ds.ObjectMap.get', fmx, fb.dyn(army))
     ly = b.call('haxe.ds.ObjectMap.get', fmy, fb.dyn(army))
@@ -118,7 +119,7 @@ def _flee_move(cx, helpers, new_ids, flee):
     fb.op('JFalse', cond=track, offset='ret')  # unrecognized input or a trap in the pre-check
     g2 = fb.try_()
     _if_rejected(fb, b, cx, res, 'fm_d')
-    for key, value in (('fmx', px), ('fmy', py), ('fmt', t)):
+    for key, value in (('fmx', px), ('fmy', py), ('fmsent', t), ('fmt', t)):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(0), fb.dyn(value))
     fb.label('fm_d')
     fb.end_try(g2)
@@ -134,12 +135,14 @@ def flee_owned(fb, b, cx, army, t, no):
     old) to a point it hasn't reached (FLEE_ARRIVE_R); jump to `no` otherwise. `t` = state time. The one test of "micro's fight
     retreat owns this army" for every other order giver (attack-resend, the en-route strike): the Flee site is not called
     while the army already walks to its point, so the Move's age alone is no owner."""
-    ffv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmt'), fb.dyn(army))
+    active = _global_map(fb, b, cx, 'fmt')
+    ffv = b.call('haxe.ds.ObjectMap.get', active, fb.dyn(army))
     fb.op('JNull', reg=ffv, offset=no)
+    done, walking = _uid('flee_done'), _uid('flee_walking')
     q = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=q, src=ffv)
     fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSGte', a=q, b=b.const('f64', FLEE_OWN_MAX), offset=no)
+    fb.op('JSGte', a=q, b=b.const('f64', FLEE_OWN_MAX), offset=done)
     ffx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmx'), fb.dyn(army))
     ffy = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmy'), fb.dyn(army))
     fb.op('JNull', reg=ffx, offset=no)
@@ -152,7 +155,12 @@ def flee_owned(fb, b, cx, army, t, no):
     fb.op('Mul', dst=fdx, a=fdx, b=fdx)
     fb.op('Mul', dst=fdy, a=fdy, b=fdy)
     fb.op('Add', dst=fdx, a=fdx, b=fdy)
-    fb.op('JSLt', a=fdx, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset=no)
+    fb.op('JSGte', a=fdx, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset=walking)
+    # Once reached, walking away to fight must not reactivate this retreat.
+    fb.label(done)
+    b.call('haxe.ds.ObjectMap.remove', active, fb.dyn(army))
+    fb.op('JAlways', offset=no)
+    fb.label(walking)
 
 
 def _check_cached_target(fb, b, cx, fac, target, invalid):

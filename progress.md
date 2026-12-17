@@ -302,6 +302,8 @@ Where death or survival cannot be established, report unknowns.
 
 ## Open: commands and ownership
 
+- [ ] Check a live retreat followed by combat away from the destination. After arrival the old Flee Move
+  should no longer block attacks, even within 30 s of the original command.
 - [ ] Next live match, compare strike starts (`n`) against successful `dact` ArmyFight rows. Check that a
   refused retry releases the march and that a strike ending during a retreat or emergency exit sends no stop Move.
 - [ ] Memory: two batch-11 matches grew working set 2.1 -> 5.8 / 6.0 GB (private 3.7 -> 7.3 / 7.6 GB) over 118 / 107
