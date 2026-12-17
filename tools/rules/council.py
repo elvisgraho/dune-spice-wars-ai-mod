@@ -56,7 +56,8 @@ HRES = '$HResolutions.'
 
 def inf_reserve(fb, b, cx, fac, dst):
     """f64 register `dst` = the Influence faction `fac` must keep for its council objective (CN_RESERVE) or for the war
-    on the leader its plan names (WAR_RESERVE, the larger of the two), 0 when it has none. The one reader other Influence
+    on the leader its plan names (WAR_RESERVE) or for the pact on the attacker of its besieged main base (BREAK_RESERVE, the
+    largest of the three), 0 when it has none. The one reader other Influence
     spenders call: they add it to their own floor (docs/AI-POLICY.md council, war chest)."""
     fb.op('Mov', dst=dst, src=b.const('f64', 0))
     done = _uid('cnrs')
@@ -69,6 +70,12 @@ def inf_reserve(fb, b, cx, fac, dst):
     fb.op('JSLte', a=war, b=dst, offset=wdone)
     fb.op('Mov', dst=dst, src=war)
     fb.label(wdone)
+    # the break chest (BREAK_RESERVE): a besieged main base keeps the price of the pact on its cheapest attacker (rules/peace.py)
+    brk, bdone = fb.reg(cx.t('f64')), _uid('cnrb')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, BREAK_RESERVE), fac, bdone, dst=brk)
+    fb.op('JSLte', a=brk, b=dst, offset=bdone)
+    fb.op('Mov', dst=dst, src=brk)
+    fb.label(bdone)
     return dst
 
 
@@ -1169,12 +1176,22 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
     fb.op('ToSFloat', dst=pif, src=pi0)
     fb.op('JSLte', a=pif, b=allow, offset='cv_end')
+    # a besieged main base (BREAK_RESERVE, rules/peace.py) keeps the vanilla Diplomatic Congresses ballot: the winner's forced
+    # truce ends every war it is in at once (docs/REVERSING.md "Diplomatic Congresses"), the better use of the stock than the pact
+    bkx, bkf = fb.reg(i32), fb.reg(f64)
+    fb.op('Mov', dst=bkx, src=zi)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, BREAK_RESERVE), fac, 'cv_nb', dst=bkf)
+    fb.op('Mov', dst=bkx, src=one)
+    fb.label('cv_nb')
     fb.op('Mov', dst=j, src=zi)
     b.loop_head('cv_t')
     fb.op('JSGte', a=j, b=np_, offset='cv_td')
     fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
     fb.op('Incr', dst=j)
     fb.op('JNull', reg=r, offset='cv_t')
+    fb.op('JEq', a=bkx, b=zi, offset='cv_ns')
+    fb.op('JEq', a=r, b=cg, offset='cv_t')
+    fb.label('cv_ns')
     fb.op('JSLte', a=b.call(CR + 'getPlayerVotes', r, fac), b=b.call(CR + 'getFreeVotes', r, fac), offset='cv_t')
     ca2 = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ca2, offset='cv_t')

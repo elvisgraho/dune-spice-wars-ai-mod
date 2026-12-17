@@ -196,6 +196,7 @@ Smugglers S (no weak phase, best army micro, Comms Jam), Atreides ≈ Corrino A 
 - Commitment (T): a started base attack is finished (one threat less); after a wipe they regroup and return. The truce with another faction breaks only if the kill will be slow and that one is clearly ahead; if the kill is within reach they finish it first. No flip-flopping.
 - After a kill (`State.losePlayer`, REVERSING "Elimination"): the dead faction's villages turn neutral and Devastated for 10 days (untargetable, no Peaceful Annex), its other structures and units die, its zones become unowned, its CHOAM shares return to the pool and its Landsraad charters end; it keeps its Influence and its war statuses but plays nothing. The survivors race on among themselves: the leader is re-picked from the factions standing.
 - Kill vs keep: killing a faction gives Corrino a third base, Fremen a deep desert, the killer the specials; the others usually stop a base kill by the leader (O5).
+- Under a coalition's base kill: a besieged main base should buy the cheapest Non-aggression Pact from the attacker least likely to win (~34 Influence, cheaper the longer the war) before it spends Influence elsewhere; Atreides (Jessica) can force one (~135) and a Diplomatic Congresses win forces peace with everyone. A member leaves only when its own siege is not committed, others keep fighting the leader and the leader is far from winning (AI-POLICY "Own base under a coalition").
 
 ## Espionage
 
