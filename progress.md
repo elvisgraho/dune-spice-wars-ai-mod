@@ -183,6 +183,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    (`vhu1`-`vhu3`) CAP_RAID_W 0.5 x nearer for level >= 1 members (Pillage = Devastated, Untargetable 20 d, so the
    leader cannot siege it). Agent on: the steer / denial gate at level 1, the Alifin zeroing. Check: `raid` start on a
    `vhu` village; `bklv` rows at level 1.
+   Spice tax miss (Harkonnen g2251, `tpay ok 0`, stock 353 vs bill ~725-800, the whole stock lost; the only one in 9
+   faction-taxes across 233212 and 231522): `aimod_tgap` projected harvest from the raw `getCachedResProd`, so the need
+   read 134 instead of ~410; one 40-Spice deal settled and Smugglers, the only partner, was then locked by TR_RETRY.
+   The CHOAM buy (1791 Solari g2227) was not the cause. Built (680bdaa, unrun, `trade.py`): net production
+   (`getCachedResNetProd`) in tgap; a settled deal frees its pair; a partial ask when partners together cover the gap;
+   `snap` `spn` / `spp`. Agent on: why Harkonnen's net Spice was ~0 from g2040 and the 270 drop near g1900 (no spend
+   row). Check: `snap` `spn` < `spp`, `tneed set` `amt` = cost - stk at zero income, `tpay` ok 1.
    L press confirmed by its lines (655f10d, unrun): `h2d.Console.runCommand` trace rows (`call` fn Console.runCommand,
    `a1` the line), `match.ps1` re-presses L when none of its lines ran (WARN on a partial run: a grant would double),
    `launch.match.driver_log` keeps the driver's lines, pilotcheck row `scenario L macro lines`. Check on the next
