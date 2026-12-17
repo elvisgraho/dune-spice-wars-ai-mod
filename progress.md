@@ -89,8 +89,12 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   commit; `kstrike why melt` (`BC_KS_MELT` 0.1 guess, map `bcsrp`). Check: `kitdrop`, then `ophold` `started`
   MDefenseSabotage within ~60 s; no `kabort` with `ring` >= `need`; `kstrike` plateau / timeout / melt, then `bcp`
   `life` falling. If thin strikes only lose armies with no damage: a floor between 0.3 Da and 0.65 M, not the mass bar.
-  Open (agent on it): M / Da swung 0.5-2.0 per pass after `kittimeout`, resetting the 20 s phase hold. Ring armies'
-  `skip refill`: read `hp%` / `su%` (35d0d4f) live.
+  Pm swing (g1635-2135): P steady ~1.46M, Pm 0.58-1.44M against the 1.5 x Da bar: armies really crossing the supply
+  floor as they walk and resupply, Resupply / heal trips, static `gfar`; no M bug. Built (d1b167c, unrun; overturns the
+  Pm part of d5ed795): Pm / `pmo` count an army short of supply only now (passes at max supply, life >= BC_DEP_LIFE;
+  `pmx` `sh`); M and the hold unchanged. Check: `pmx` `sh` > 0, `gate` = `gfar`, Pm / Da above 1.5 for 20 s once
+  mustered, the go within ~60 s of `kittimeout` or a started kit. Open (agent on it): `busy` (Smugglers up to 538k)
+  still moves Pm; no per-army record of M entry / exit. Ring armies' `skip refill`: read `hp%` / `su%` (35d0d4f).
 - Mass (1254e8b, unrun): only Fremen reached the base (7-8 of 15-18 armies inside 80); Harkonnen was at peace until
   g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
