@@ -955,6 +955,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers[frame['stance']] = lambda f, e: stance
         p.handlers[frame['wake']] = lambda f, e, c, r: calls['wake'].append((c, r))
         p.handlers[frame['callee']] = lambda *a: ran.append(a) or Obj()
+        p.regs.update({i: None for i in range(11)})  # addOrder's 11 args: the pass-through call reads them all
         p.regs.update({0: Obj(controller=Obj(owner=us)), 4: Obj(owner=them)})
         p.run(0, set(), before_op='Ret')
         return bool(ran), calls, [r for r in p.logs if r.get('e') == 'pdec']
