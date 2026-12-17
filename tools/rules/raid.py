@@ -1021,14 +1021,14 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     ccl = _bk_target(fb, b, cx, fac, 'cc_d')
     ccid = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ccid, src=b.cast(fb.get(ve, '__uid'), 'i32'))
-    for k in range(3):
+    for ck in range(3):
         nx = _uid('ccs')
-        ccs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STAT[k]), fb.dyn(ccl))
+        ccs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STAT[ck]), fb.dyn(ccl))
         fb.op('JNull', reg=ccs, offset=nx)
         ccq = fb.reg(cx.t('i32'))
         fb.op('SafeCast', dst=ccq, src=ccs)
         fb.op('JEq', a=ccq, b=b.const('i32', 2), offset=nx)   # lands after its finish: not a contest
-        ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[k]), fb.dyn(ccl))
+        ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[ck]), fb.dyn(ccl))
         fb.op('JNull', reg=ccu, offset=nx)
         ccw = fb.reg(cx.t('i32'))
         fb.op('SafeCast', dst=ccw, src=ccu)
