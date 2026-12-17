@@ -1025,7 +1025,7 @@ def _live_treatycases(ev):
     wp_live = [(d, o) for d in wp for o in live(lambda f, d=d: f in pair(d), pair(d), _g(d)) if o['tgt'].get('o') != o.get('f')]
     wp_alive = [(d, o) for d, o in wp_live if end.get(o.get('oid'), (float('inf'),))[0] > _g(d) + 1]
 
-    sweeps = sorted({(int(_g(e)), e.get('lead')) for e in ev['vplan']})
+    sweeps = sorted({(int(_g(e)), e.get('lead')) for e in ev['vplan']}, key=lambda s: (s[0], s[1] or ''))   # `lead` is None while no leader stands
     def lead_at(g):
         row = [s for s in sweeps if s[0] <= g]
         return frozenset(x for t, x in row if x and t == row[-1][0]) if row else frozenset()

@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 import strategyagg
+import pilotcheck
 import strategyexp
 import strategypush as sp
 import strategyreview as sr
@@ -99,6 +100,10 @@ class Agg(unittest.TestCase):
         self.assertTrue(all(g['eligible_matches'] == 2 for g in groups))
         with self.assertRaises(ValueError):
             strategyagg.aggregate([a], ('strength',))
+        w = groups[0]['windows']
+        self.assertEqual(w['feasible'] + w['blocked'] + w['unknown'], w['distinct'])
+        self.assertIn('counterexamples', groups[0])
+        self.assertTrue(strategyagg.format_aggregate(groups))
 
     def test_cache_summary_has_groups(self):
         rev = match()
@@ -146,6 +151,39 @@ class Exp(unittest.TestCase):
         self.p.write_text('{"type":"note"}\n', encoding='utf-8')
         with self.assertRaises(strategyexp.ExperimentError):
             strategyexp.load(self.p)
+
+
+class Scorecard(unittest.TestCase):
+    def test_treatycases_sorts_plan_rows_with_and_without_a_leader(self):
+        import collections
+        import scorecard
+        ev = collections.defaultdict(list)
+        ev['vplan'] = [{'e': 'vplan', 'f': 'Fremen', 'g': 5.0, 'lead': None}, {'e': 'vplan', 'f': 'Fremen', 'g': 5.0, 'lead': 'Atreides'}]
+        ev['dtrt'] = [{'e': 'dtrt', 'f': 'Fremen', 'to': 'Atreides', 'g': 6.0, 'k': 'ImproveRelations', 'st0': 'War', 'st1': 'Peace'}]
+        scorecard._live_treatycases(ev)   # raised TypeError ('<' on str and None) before the sort key
+
+
+class Pilot(unittest.TestCase):
+    LAUNCH = {'status': 'bound', 'scenario_name': 's', 'boot_sha256': {'a.dat': 'h1'},
+              'setup': {'controls': {'Atreides': 'mod'}, 'start_resources': {'Solari': 100, 'Authority': 1500}, 'slot_faction': 'Atreides',
+                        'blocked_victories': ['Hegemony'], 'enabled_victories': ['Supremacy']}}
+
+    def rows(self, sol=100.0, au=500.0):
+        return prep({'e': 'call', 'f': 'Atreides', 'fn': 'x.set_isAI', 'g': 0.0}, {'e': 'snap', 'f': 'Atreides', 'g': 0.0, 'sol': sol, 'au': au},
+                    {'e': 'win', 'f': 'Atreides', 'v': 'Hegemony', 'blk': 1, 'g': 9.0})
+
+    def status(self, checks):
+        return {c['check']: c['status'] for c in checks}
+
+    def test_agreeing_launch_is_ok_and_the_storage_cap_explains_a_clamped_stock(self):
+        st = self.status(pilotcheck.check(self.rows(), self.LAUNCH, {'a.dat': {'patched': 'h1', 'patches': ['ai-log']}}))
+        self.assertEqual((st['boots'], st['start resources'], st['victory handling'], st['controls']), ('ok',) * 4)
+
+    def test_mismatches_and_missing_records_are_named_never_assumed(self):
+        st = self.status(pilotcheck.check(self.rows(sol=200.0), self.LAUNCH, {'a.dat': {'patched': 'other', 'patches': ['ai-log']}}))
+        self.assertEqual((st['boots'], st['start resources']), ('mismatch', 'mismatch'))
+        self.assertEqual(self.status(pilotcheck.check(self.rows(), None))['launch record'], 'unknown')
+        self.assertEqual(self.status(pilotcheck.check(self.rows(), self.LAUNCH, None))['boots'], 'unknown')
 
 
 if __name__ == '__main__':
