@@ -362,8 +362,8 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    (map `bcsk` empty; phase 1 muster and 3 regroup only, level 2: the go itself is never capped, strike mass counts) `bkcamp/phase.py` posts a per-member quota (`spo` / `spq`): its share (reachable power
    `pmo` / `pm`) of `BC_SPARE_K` 1.5 x the go bar (`Da` x `BC_KILL`), 2.25 `Da` coalition-wide (wider than the kit release's 1.2:
    a go can commit within a minute). `muster.py` claims armies only up to it; the
-   rest are left unclaimed and stamped (map `bcsa`, army -> time; `bcamp` act `spare`: `rq` quota, `rh` held, `nf` freed) and the
-   go's gather leaves a stamped army out of its armies. `_launch_ready` (pick, keep forecast, raid) treats an army with a stamp
+   rest are left unclaimed and stamped (map `bcsa`, army -> time; `bcamp` act `spare`: `rq` quota, `rh` held, `nf` freed) and
+   `_launch_ready` (pick, keep forecast, raid) treats an army with a stamp
    under `SPARE_FRESH` 20 s (or a kit wait release stamp, `bcrl`) as free of the campaign's hold. A strike commit ends the quota
    the next pass (stamps lapse, the muster / go claim everything again) and the keep's `camp` drop fires only with the strike
    committed, so a walking press is never recalled by the quota's own moves; an occupation under way still finishes. A member
