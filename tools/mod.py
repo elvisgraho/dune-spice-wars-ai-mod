@@ -1126,6 +1126,93 @@ def cmd_dec(args):
             print(boot.disasm(code, fid))
 
 
+CALL_OPS = ('Call0', 'Call1', 'Call2', 'Call3', 'Call4', 'CallN')
+CLOSURE_OPS = ('StaticClosure', 'InstanceClosure')
+
+
+def find_callers(code, rx, prefixes=()):
+    """[(caller findex, caller name, callee name)] for every call op whose callee name matches `rx`, one pass over the
+    ops, no decompiling. Direct calls name the callee function. CallMethod/CallThis name the method the static type of
+    the object resolves to (its vtable slot; a subclass override is not listed). A call that cannot be resolved (a
+    structural Virtual type, a Dynamic object) is listed as `?.method (virtual)`. CallClosure is listed when the register
+    holds exactly one StaticClosure/InstanceClosure; others are skipped. A closure created in a function is named
+    `owner [closure fNNN]`."""
+    import boot
+    from crashlink.core import Obj, Virtual
+    names = {}
+    owner = {}  # unnamed closure findex -> findex of the function that creates it
+
+    def base(idx):
+        if idx not in names:
+            try:
+                names[idx] = boot._name(code, code.fn(idx))
+            except ValueError:
+                names[idx] = '<none>'
+        return names[idx]
+
+    def label(idx):
+        root = idx
+        for _ in range(64):  # closures nest; the chain ends at a named function
+            if base(root) != '<none>' or root not in owner:
+                break
+            root = owner[root]
+        return base(idx) if root == idx else f'{base(root)} [closure f{idx}]'
+
+    def method(f, reg, field):
+        defn = code.types[f.regs[reg].value].definition
+        if isinstance(defn, Obj):
+            proto = code.proto_by_pindex(defn, field)
+            if proto is not None:
+                return label(proto.findex.value)
+            return f'{defn.name.resolve(code)}.field{field} (virtual)'
+        if isinstance(defn, Virtual) and field < len(defn.fields):
+            return f'?.{defn.fields[field].name.resolve(code)} (virtual)'
+        return f'?.field{field} (virtual)'
+
+    def closure_target(f, reg):
+        writes = [op for op in f.ops if 'dst' in op.df and op.df['dst'].value == reg]
+        if reg < f.resolve_nargs(code) or len(writes) != 1 or writes[0].op not in CLOSURE_OPS:
+            return None
+        return writes[0].df['fun'].value
+
+    raw = []  # (caller findex, callee: findex | name); closures are named once every creator is known
+    for f in code.functions:
+        fid = f.findex.value
+        for op in f.ops:
+            kind = op.op
+            if kind in CLOSURE_OPS:
+                target = op.df['fun'].value
+                if base(target) == '<none>' and target != fid:
+                    owner.setdefault(target, fid)
+            elif kind in CALL_OPS:
+                raw.append((fid, op.df['fun'].value))
+            elif kind == 'CallMethod' and op.df['args'].value:
+                raw.append((fid, method(f, op.df['args'].value[0].value, op.df['field'].value)))
+            elif kind == 'CallThis':
+                raw.append((fid, method(f, 0, op.df['field'].value)))
+            elif kind == 'CallClosure':
+                target = closure_target(f, op.df['fun'].value)
+                if target is not None:
+                    raw.append((fid, target))
+    out = set()
+    for fid, callee in raw:
+        callee = label(callee) if isinstance(callee, int) else callee
+        if rx.search(callee):
+            caller = label(fid)
+            if not prefixes or caller.startswith(tuple(prefixes)):
+                out.add((fid, caller, callee))
+    return sorted(out)
+
+
+def cmd_callers(args):
+    import boot
+    rx = re.compile(args.pattern, re.I)
+    name = 'hlbootdx.dat' if args.boot == 'dx' else 'hlboot.dat'
+    path = BACKUP / name if (BACKUP / name).exists() else GAME / name
+    for fid, caller, callee in find_callers(boot.load(path), rx, args.prefix):
+        print(f'{fid}\t{caller}\t{callee}')
+
+
 def main():
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1145,6 +1232,10 @@ def main():
     d = sub.add_parser('dec', help='decompile functions by findex or full name')
     d.add_argument('targets', nargs='+')
     d.add_argument('--asm', action='store_true', help='raw disassembly instead of pseudo-Haxe')
+    c = sub.add_parser('callers', help='who calls the functions matching a name regex, read from the bytecode ops (no decompiling)')
+    c.add_argument('pattern', help='regex on the callee full name, e.g. "isAlly|areAtPeace"')
+    c.add_argument('--in', dest='prefix', nargs='+', default=[], metavar='PREFIX', help='only callers whose name starts with one of these')
+    c.add_argument('--boot', choices=['hl', 'dx'], default='hl', help='hlboot.dat (default) or hlbootdx.dat, from backup/')
     lg = sub.add_parser('log', help='summarize AI decisions from game.log (testbed ai-log); archives to work/logs/')
     lg.add_argument('file', nargs='?', help='a work/logs/*.log file instead of game.log')
     lg.add_argument('--faction')
@@ -1195,7 +1286,7 @@ def main():
         return run_match(a.minutes, a.fg)
     {'verify': lambda _: verify(), 'build': lambda _: build(False) or print('No AI data changes'),
      'install': cmd_install, 'uninstall': cmd_uninstall, 'testbed': cmd_testbed, 'index': cmd_index,
-     'find': cmd_find, 'dec': cmd_dec, 'log': cmd_log, 'launch': cmd_launch}[a.cmd](a)
+     'find': cmd_find, 'dec': cmd_dec, 'callers': cmd_callers, 'log': cmd_log, 'launch': cmd_launch}[a.cmd](a)
 
 
 if __name__ == '__main__':
