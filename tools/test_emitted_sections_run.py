@@ -91,7 +91,7 @@ class EmittedSectionsRun(unittest.TestCase):
         fac, ld = Obj(kind='Smugglers'), Obj()
         for why, nk, cm in ((4, 3.0, 150.0), (4, 0.0, 1048576.0)):
             with self.subTest(why=why, nk=nk):
-                p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
+                p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, be=Obj(posx=0, posy=0))
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
@@ -116,7 +116,8 @@ class EmittedSectionsRun(unittest.TestCase):
                 if need is not None:
                     p.maps[p.map_ids['bcden']][fac] = 100.0
                     p.maps[p.map_ids['bcdnk']][fac] = need
-                p.handlers = {by_name['ent.Faction.getVillages']: lambda f: [Obj()], by_name['ent.Faction.getResource']: lambda f, i: 100.0}
+                p.handlers = {by_name['ent.Faction.getVillages']: lambda f: [Obj()], by_name['ent.Faction.getResource']: lambda f, i: 100.0,
+                              p.frame['orig'].findex.value: lambda *a: None}  # vanilla checkUWHeadquarters: not simulated here
                 p.logs = []
                 self.reaches(p, 0, {'ret'})
                 rows = [r for r in p.logs if r.get('e') == 'uhqhold']
