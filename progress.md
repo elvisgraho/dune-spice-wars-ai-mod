@@ -92,7 +92,13 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   is on or a strike committed; `bkpress` `ah`. Engine: Annex / Liberate stops the village's Crafts Workshop (8/day) for
   the owner. Check: `spare` rows in phase 1 / 3 only, `ah` and `ay` > 0, orders on leader villages, `camp` drops only
   after `phase` to 2 / `strike`, go rows unchanged. Open: phase 0 Smugglers supply refusals (`as` 40 of 85); Resupply-
-  order armies (`bo` 4) not raidable; crafts-aware village ranking; Pillage vs workshop (unverified).
+  order armies (`bo` 4) not raidable.
+  Crafts-aware press. Built (764feb6, unrun): `rules/vheg.py` weight = `HEG_SPEC_W` 1.0 (special region) + `HEG_CRAFT_W`
+  0.5 per working Crafts Workshop (`Structure.buildings`, `get_isWorking`); the press pick divides a leader village's
+  distance by 1 + `HEG_PREF` x weight; the village-reach steer boosts stones x (1 + `HEG_STEER` 0.5 x weight); rows
+  `bkpress` / `strat` / `raid start` / `bklv` `hw`. Engine: Pillage (Devastated) does not stop the workshop (only Annex /
+  Liberate does; Devastated also blocks our Annex 20 days), so raid order is unchanged. Check: `hw` > 0 on the picked
+  village, orders on workshop villages first.
 - Foothold chain (161849): Pm stayed ~0 g850-2255 (`pmx` `gfar` = all of every member's P): a member's armies count only
   once it holds a village in walking range of the base. Fremen's pick ended on the power test for ~850 s with 4-5
   affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`
