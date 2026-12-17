@@ -204,6 +204,20 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
+  (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
+  at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
+  1.2 x Da bar while 1.3-1.6M sat `gfar`; Harkonnen `footx why 4`, Authority spent on Hal-Al'fir / Gdak; Smugglers
+  `why 5`, a 14-army Pillage of Run-riyah g3870); nobody sieged an Atreides village after g3510. Agents on: the idle
+  campaign and foothold departure, armies and Authority in the race.
+  Leader flip (277d06e, unrun): at g3040 a tax put Fremen 314 ahead (23714 vs 23400; finish 73 vs 97 d, Atreides'
+  inflated by our Birnin Annex) and `ot_k` (c0aa06b: no margin) crowned it after the 90 s hold; b303022's cap never
+  bound. The coalition truced Atreides; its war on Fremen was blocked by its own g1060 truce until g3240. Now an
+  overtake needs a lead of OVERTAKE_K 0.175 x (30000 - h) (1750 at 20k, ~260 at 28.5k); a hegemony contender of the
+  leader (>= 18k, within 1750: `bkstate.heg_contender`, public numbers) is no coalition partner and gets no truce.
+  Check: no `act leader` flip under the margin, no `truce` to a faction within 1750 of the leader, a clear overtake
+  still flips. Open: contender wars stay open by design.
+
 - Elimination adaptation (8d1d326; user: "we need to see how factions addapt to new reality of 3 players left
   standing"). `State.losePlayer`: the dead faction stays in `State.factions`, `get_mainBase` null, its statuses and
   Influence kept, its AI no longer ticks (REVERSING "Elimination"). `bkill` drops its finish / route readings and empties
