@@ -227,6 +227,9 @@ base changes, and drop targets in transport from strikes and cached focus fire.
 An occupier the capture leash walks back from a chase belongs to the leash until it reaches its
 point (`clt`/`clx`/`cly`, tested by `micro.flee_owned`); micro's attack yields by that test, not by a
 shared clock. Holding the village outranks a fight with a runner outside the occupation range.
+A siege army spos stepped out of a covering gun's reach belongs to spos while its order lives (`spt`/`spg`, tested by
+`micro.spos_owned`): micro's Reposition and attack on another structure (a covering battery) wait; a fight with an army
+and the siege of the target itself go on. Staying out of the guns outranks micro's walk to the nearest point of the village.
 
 **Expansion and target value.** Follow `annex/`, `siege.py`, `join.py`, `gather.py`, `spos.py`,
 `drain.py` and `release.py` from candidate to occupation. Preserve the value of spice access,
