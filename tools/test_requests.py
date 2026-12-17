@@ -344,7 +344,10 @@ class FakeGame:
 
     def rows(self, g):
         out = []
-        for u in json.loads((self.work / 'goals.json').read_text(encoding='utf-8'))['updates']:
+        path = self.work / 'goals.json'
+        if not path.exists():  # nothing was published yet (a late or dead provider): the game has nothing to answer
+            return out
+        for u in json.loads(path.read_text(encoding='utf-8'))['updates']:
             if u['faction'] != self.f or u['op'] != 'request' or u['revision'] in self.seen:
                 continue
             self.seen.add(u['revision'])

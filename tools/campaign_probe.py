@@ -240,8 +240,10 @@ class Probe:
         if name.endswith('String.__alloc__'):
             return args[0]
         if name.endswith('Reflect.field'):
-            if isinstance(args[0], (list, tuple)):  # an Array's `length` is a real field of the engine's array class
-                return len(args[0]) if args[1] == 'length' else None
+            if isinstance(args[0], (list, tuple)) and args[1] == 'length':  # an Array's `length` is a real field of the engine's array class
+                return len(args[0])
+            if isinstance(args[0], (list, tuple)) and not hasattr(args[0], 'get'):  # a bare list has no other field (an ArrayObj stand-in answers `array` itself)
+                return None
             return args[0].get(args[1])
         if name.endswith('String.__compare'):
             return (args[0] > args[1]) - (args[0] < args[1])
