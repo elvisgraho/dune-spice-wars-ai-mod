@@ -854,7 +854,14 @@ The campaign uses direct commands and a shared strike against the main base.
   out of its Military order (priority under BC_PRIO, a structure not owned by the base's owner; `_take_army`, the others keep the
   order), after the gate's other tests, row `bcamp take` (`a`, `vil`). A siege of the leader's own village, an order of priority 4+
   and every other order type stay busy. M / Pm (`numbers.py`) read the same predicate (`shared._takeable`): such an army counts as
-  available there, so a member whose power sits in neutral Annex sieges is not held out of the muster / go bars.
+  available there, so a member whose power sits in neutral Annex sieges is not held out of the muster / go bars. Exception (killplan
+  20261217-203635, the "Fremen attack on Ulval"): a neutral village within `BC_FOOT_NEAR` of the base is a foothold, and its Annex is
+  never taken, whoever picked it (the muster's own pick is `bcfan`; vanilla's Annex picks a foothold by the `FOOT_W` weight in
+  annex/scoring.py, unrecorded). The go had taken Fremen's 10 armies out of the Tuo-Al'mah Annex (313 from Arrakeen) 104 s in, parked them
+  45 s on neutral land (`whold` src resupply, `nogo` `low` 12), and marched them at ~97 supply on a zone route ~2x the straight line
+  the arrival gate projects (hop 741,768 is 61 from Ulval, 796,742); the tail ran dry there (`skip refill` su 36 at g2930), idle on
+  Atreides land, and vanilla's Resupply sent them to Arslulah (833,713, 47 from Ulval) past its militia: no Ulval order existed (the
+  g2933 `sfc` Liberate row ended in `space` why fc). Still open: the gate's straight-line leg vs the zone route (needs a route-length helper).
   Entry reach (killplan 20261217-151125, `shared._leader_press`): in phase 0-1 Pm counts an army held by a Military siege of the
   leader's own village (still never taken by the dispatch, never in M). Pm had excluded Fremen's 12 armies (692-807k) in Annex /
   Liberate sieges of Atreides villages for g3330-4155 while Pm read 57-570k against an entry bar of ~1.0M; phase 0 kept pressing
