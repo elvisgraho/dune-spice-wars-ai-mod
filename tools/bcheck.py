@@ -627,7 +627,8 @@ def lint(code, n0, n1, built):
                         if q.op == 'Ret' or (t is not None and not i + 1 <= t <= e):
                             issues.append(f'f@{f.findex.value} op{j} {q.op} leaves trap@{i}')
             if msg:
-                issues.append(f'f@{f.findex.value} op{i} {o} {msg}')
+                b_ = built.get(f.findex.value, ('?', {}, []))  # rule name + source line, like the unassigned-read line
+                issues.append(f'f@{f.findex.value} {b_[0]} op{i} [{b_[2][i] if i < len(b_[2]) else "?"}] {o} {msg}')
         srcs_ = built.get(f.findex.value, ('?', {}, []))[2]
         for i, why in call_arg_issues(code, T, f, funs, cls):
             issues.append(f'f@{f.findex.value} {built.get(f.findex.value, ("?",))[0]} op{i} '

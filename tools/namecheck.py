@@ -17,6 +17,15 @@ replaces the author's object (goalspec.ACTION tuple replaced by thresholds.ACTIO
 following `from M import n` chains and nested stars; same origin means the same object re-exported, so it is quiet.
 Explicit binding after the star is normal Python (the later one wins) and is not flagged.
 
+Third check (pure ast, per function): a name first bound to a register (`fb.reg(...)`, or `b.call/cast/field/const/...`
+on the builders `fb` / `b`, or another register name) and later rebound by a `for` target, `with ... as`, `except ... as`,
+or an assignment of something that is plainly not a register (literal, arithmetic, `range(...)`, a list ...), and the
+name is READ after that statement ends (a loop variable reusing a spent register name, never read again, is quiet; a
+read inside the statement's own body is the new value). Rule code
+holds registers as ints, so the rebinding silently turns the register into a Python int (rules/raid.py cf4f37e: `for k in
+range(3)` over the register `k`; the later `Int`/`Incr` then hit register 2). Assignments from unknown calls or names are
+not flagged (a helper may return a register). Nested defs/lambdas/comprehensions are their own scopes.
+
     python tools/namecheck.py [files or folders...]      (default: tools/rules)
 """
 import ast
@@ -308,6 +317,97 @@ def check(files):
     return sorted(bad)
 
 
+REG_CALLS = {'reg', 'call', 'cast', 'field', 'const', 'as_a', 'new', 'getdyn', 'dyn', 'tmp'}
+REG_BUILDERS = {'fb', 'b', 'B'}
+NOT_REG_CALLS = {'range', 'len', 'int', 'float', 'str', 'list', 'dict', 'set', 'tuple', 'sum', 'min', 'max', 'abs',
+                 'enumerate', 'zip', 'sorted', 'reversed', 'round', 'bool', 'open'}
+
+
+def _is_reg_call(v):
+    return (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute)
+            and (v.func.attr == 'reg' or (v.func.attr in REG_CALLS and isinstance(v.func.value, ast.Name)
+                                          and v.func.value.id in REG_BUILDERS)))
+
+
+def _plainly_not_reg(v, regs):
+    """The value of a rebinding that can't be a register (conservative: unknown calls and names are not flagged)."""
+    if isinstance(v, ast.IfExp):
+        return _plainly_not_reg(v.body, regs) and _plainly_not_reg(v.orelse, regs)
+    if isinstance(v, ast.Call):
+        return isinstance(v.func, ast.Name) and v.func.id in NOT_REG_CALLS
+    if isinstance(v, ast.Name):
+        return False
+    return isinstance(v, (ast.Constant, ast.BinOp, ast.UnaryOp, ast.Compare, ast.BoolOp, ast.List, ast.Dict, ast.Set,
+                          ast.Tuple, ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp, ast.JoinedStr))
+
+
+def _own_nodes(fn):
+    """Nodes of a function's own scope, in source order (not nested defs / lambdas / comprehensions)."""
+    out = []
+
+    def walk(n):
+        for ch in ast.iter_child_nodes(n):
+            out.append(ch)
+            if not isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, ast.ListComp,
+                                   ast.DictComp, ast.SetComp, ast.GeneratorExp)):
+                walk(ch)
+    walk(fn)
+    return sorted(out, key=lambda n: (getattr(n, 'lineno', 0), getattr(n, 'col_offset', 0)))
+
+
+def _pairs(target, value):
+    """[(name node, value or None)] for an assignment target; tuple targets pair with a tuple value elementwise."""
+    if isinstance(target, ast.Name):
+        return [(target, value)]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts) \
+                and not any(isinstance(e, ast.Starred) for e in target.elts + value.elts):
+            return [p for t, v in zip(target.elts, value.elts) for p in _pairs(t, v)]
+        return [p for t in target.elts for p in _pairs(t, None)]
+    return []
+
+
+def reg_rebinds(files):
+    """[(file, rebind_line, reg_line, name, how)]: a register name rebound to a non-register in the same function."""
+    bad = []
+    for f in files:
+        path = Path(f).resolve()
+        for fn in (n for n in ast.walk(_parse(path)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+            regs, loads = {}, {}
+            nodes = _own_nodes(fn)
+            for n in nodes:
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+                    loads.setdefault(n.id, []).append(n.lineno)
+            for n in nodes:
+                hits = []  # (name node, how)
+                if isinstance(n, ast.Assign):
+                    for t in n.targets:
+                        gen = isinstance(n.value, (ast.GeneratorExp, ast.ListComp)) and _is_reg_call(n.value.elt)
+                        for nm, v in (_pairs(t, None) if gen else _pairs(t, n.value)):
+                            if gen and isinstance(t, (ast.Tuple, ast.List)) or v is not None and _is_reg_call(v):
+                                regs.setdefault(nm.id, nm.lineno)
+                            elif v is not None and _plainly_not_reg(v, regs):
+                                hits.append((nm, 'assigned a non-register', n.end_lineno))
+                elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
+                    if _is_reg_call(n.value):
+                        regs.setdefault(n.target.id, n.target.lineno)
+                    elif _plainly_not_reg(n.value, regs):
+                        hits.append((n.target, 'assigned a non-register', n.end_lineno))
+                elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name):
+                    hits.append((n.target, 'augmented (a register is an int index)', n.end_lineno))
+                elif isinstance(n, (ast.For, ast.AsyncFor)):
+                    hits += [(nm, 'a for target', n.end_lineno) for nm, _ in _pairs(n.target, None)]
+                elif isinstance(n, (ast.With, ast.AsyncWith)):
+                    hits += [(nm, 'a with target', n.end_lineno) for it in n.items if it.optional_vars is not None
+                             for nm, _ in _pairs(it.optional_vars, None)]
+                elif isinstance(n, ast.ExceptHandler) and n.name:
+                    hits.append((ast.Name(id=n.name, lineno=n.lineno), 'an except target', n.end_lineno))
+                for nm, how, end in hits:
+                    if nm.id in regs and regs[nm.id] < nm.lineno and any(ln > end for ln in loads.get(nm.id, ())):
+                        bad.append((str(path), nm.lineno, regs[nm.id], nm.id, how))
+    return sorted(set(bad))
+
+
 def main(argv):
     args = [Path(a) for a in argv] or [TOOLS / 'rules']
     bad = check(args)
@@ -316,8 +416,13 @@ def main(argv):
     shadow = shadowed(_py_files(args))
     for f, eline, sline, name in shadow:
         print(f'{f}:{eline}: {name} bound here is replaced by a star import at line {sline} (different object) and read after it')
-    print(f'namecheck: {len(bad)} unresolved name(s), {len(shadow)} shadowed by star import')
-    return 1 if bad or shadow else 0
+    rebound = reg_rebinds(_py_files(args))
+    for f, line, rline, name, how in rebound:
+        print(f'{f}:{line}: register {name} (bound at line {rline}) is rebound here as {how} and read after it: it is now a Python '
+              f'value, so those reads emit the wrong register (rename it)')
+    print(f'namecheck: {len(bad)} unresolved name(s), {len(shadow)} shadowed by star import, '
+          f'{len(rebound)} register(s) rebound')
+    return 1 if bad or shadow or rebound else 0
 
 
 if __name__ == '__main__':
