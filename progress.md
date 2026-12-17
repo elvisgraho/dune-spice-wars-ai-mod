@@ -68,8 +68,11 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   before, since `MakeEnum` never matches the game's singleton `EndReason` objects). Batch 16 retune from 48 natural
   `vheg` series (median 7100 at g1350, +3.15 per game s): L at g1350 (`lateMinutes` 6), `resAll Hegemony 19000`:
   the third run (`051502`, build c315149) still ended by Hegemony at g1500, 30 s before the tax (Harkonnen natural 9400
-  at g1450, above p75; `vplan` `en` 1 and no leader on all 46 rows). Grant now 17000 (totals ~24100-25700, finish
-  expected about g2800). Live (TESTBED "Close race, no leader"): the match lasts past g1530,
+  at g1450, above p75; `vplan` `en` 1 and no leader on all 46 rows). Grant now 17000: the fourth run (`055108`, build
+  21b97dc) passed the first tax (`vheg` `tx` 1, `td` 6 -> 1 by g1450), Harkonnen became leader at g1730 (`vplan`
+  `lead`), Atreides answered `disrupt` lvl 1 naming Harkonnen the soonest finish, `en` 1 on all 70 rows, no council
+  objective; Harkonnen won by Hegemony at g2251 (29500 at g2140). Open before closing step 2: TESTBED expects no
+  `chbuy` rows, but 48 appear in mode `stake` (income share, not the CHOAM route): amend the expectation or confirm. Live (TESTBED "Close race, no leader"): the match lasts past g1530,
   `vheg tx 1` rows before any finish, no `chbuy` / `cnobj` / `cnact`, no leader unless the 0.7 ratio holds.
 - [ ] Step 3 exit check (batch 13, unchecked): `mod log --score` adds `diplomacy cases:` (counts per case: was each
   exercised) beside `plan consistency:` (verdicts, all 0). Nine archives (202515-015705): both-sides truce 30
