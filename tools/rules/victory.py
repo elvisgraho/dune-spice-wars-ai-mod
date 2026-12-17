@@ -238,8 +238,7 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=inc, src=fb.string('intervene'))
     fb.label('v_nc')
     # ---- intervene: the kill days still needed against the leader's real finish
-    be = b.call('ent.Faction.get_mainBase', cur)
-    fb.op('JNull', reg=be, offset='v_lr')
+    be = bks.camp_base(fb, b, cx, fac, cur, 'v_lr')  # the base our campaign is bound to (a Corrino base that is not its first)
     fb.op('Mov', dst=lr, src=b.call('ent.Entity.get_lifeRatio', be))
     fb.label('v_lr')
     # the damage days left of the main base at the prior rate; a running campaign's own progress since it started (life ratio
