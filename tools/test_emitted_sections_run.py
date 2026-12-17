@@ -257,7 +257,7 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(kit=kit, urg=urg):
                 base, fac = Obj(life=0.9), Obj(kind='F')
                 p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=2, t=200.0, kit=kit, urg=urg,
-                                 st=Obj(factions=Arr([]), time=200.0))
+                                 st=Obj(factions=Arr([]), time=200.0), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
                 for name, value in ((bks.STRIKE, 100.0), (bks.KS_HP0, 1.0), (bks.KS_PEAK, 14.0), (bks.KS_BAD, 100.0)):
                     p.maps[p.map_ids[name]][base] = value
@@ -277,7 +277,7 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(why=why):
                 base, fac = Obj(life=life), Obj(kind='F')
                 p = self.p.setup('_emit_phase', fac=fac, be=base, ph=2, nph=3, t=now, el=10.0,
-                                 st=Obj(factions=Arr([]), time=now))
+                                 st=Obj(factions=Arr([]), time=now), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
                 if strike is not None:
                     p.maps[p.map_ids[bks.STRIKE]][base] = strike
@@ -286,6 +286,19 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(p.run('p2_ng', {'p_set', 'p2k'}), want)
                 if want == 'p_set':
                     self.assertEqual(p.regs[p.frame['nph']], 2)
+
+    def test_rearm_in_place_needs_the_force_a_go_needs(self):
+        """A go that starts again in place (`p_rearm`: spent strike, lost wave) stays phase 2 only with the reach at the go bar
+        (max(M, Pm) >= kkill x Da) and the near power in the circle (M >= BC_GO_NEAR x Da), the two tests of the muster's own go;
+        short of either it musters (phase 1), the muster's hold and exit bar deciding after."""
+        from rules.bkcamp.phase import BC_GO_NEAR
+        da, kk = 1000.0, 1.25
+        for why, mm, pm, want in (('both', kk * da + 1, 0.0, 2), ('reach by Pm, M in the circle', BC_GO_NEAR * da + 1, kk * da + 1, 2),
+                                  ('reach short', BC_GO_NEAR * da + 1, kk * da - 1, 1), ('M short', BC_GO_NEAR * da - 1, kk * da + 1, 1)):
+            with self.subTest(why=why):
+                p = self.p.setup('_emit_phase', fac=Obj(), be=Obj(life=0.5), ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk)
+                self.assertEqual(p.run('p_rearm', {'p_set'}), 'p_set')
+                self.assertEqual(p.regs[p.frame['nph']], want)
 
     def test_numbers_defense_and_army_loops_run(self):
         fac, partner, base = Obj(), Obj(), Obj()

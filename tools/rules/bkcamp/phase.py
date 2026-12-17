@@ -215,7 +215,7 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg):
     fb.op('JFalse', cond=urg, offset='p_set')
     fb.label('ks_rearm')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
-    fb.op('JAlways', offset='p_set')
+    fb.op('JAlways', offset='p_rearm')
     fb.label('ks_good')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KS_BAD), fb.dyn(be))
     fb.op('JAlways', offset='p_none')
@@ -246,7 +246,7 @@ def _emit_spent(fb, b, cx, helpers, fac, be, t, nph):
     fb.op('JSLt', a=sq, b=b.const('f64', BC_KS_STALL), offset='ss_ok')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kspent'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('age', sq), ('hp%', hnow)])
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
-    fb.op('JAlways', offset='p_set')
+    fb.op('JAlways', offset='p_rearm')  # the go's own force test decides: go again, or muster
     fb.label('ss_new')
     b.call('haxe.ds.ObjectMap.set', bdh, fb.dyn(be), fb.dyn(hnow))
     b.call('haxe.ds.ObjectMap.set', bdt, fb.dyn(be), fb.dyn(t))
@@ -326,6 +326,16 @@ def _emit_phase(c):
     fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT_URG))
     fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL_URG))
     fb.label(lh_d)
+    # a struck base needs fewer armies to die: damage ~ N^2 (REVERSING "Base-kill arithmetic"), so the armies a kill needs scale
+    # with sqrt(life ratio), the law the strike's ring bar already follows (go.py `kmk`, 1ecb7bb), and the damage is permanent (no
+    # regen outside the Landsraad window). The entry, go and exit bars scale with it too, all three by the same factor (no band
+    # where a muster can neither go nor leave, killplan 050843). Killplan 203635: base 48 % after two strikes, the bars stayed
+    # 1.25 Da on a force that had just lost 15 armies at the wave; Pm 640-880k against 745k kept the muster from the go for 200 s
+    # while the armies healed and refilled
+    bsc = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bsc, src=b.call('hxd.$Math.sqrt', b.call('ent.Entity.get_lifeRatio', be)))
+    fb.op('Mul', dst=kpot, a=kpot, b=bsc)
+    fb.op('Mul', dst=kkill, a=kkill, b=bsc)
     # the exit bar: the go bar, or the entry bar when that is lower (urgent: a muster entered below the go bar must not leave
     # at once)
     fb.op('Mov', dst=kout, src=kkill)
@@ -583,6 +593,24 @@ def _emit_phase(c):
     fb.op('JSLt', a=el, b=b.const('f64', BC_REGROUP), offset='p_none')
     fb.op('Mov', dst=nph, src=b.const('i32', 1))
     fb.op('JAlways', offset='p_set')  # a timed change: no hold
+    # a go that starts again in place (a spent strike `_emit_spent`, a lost wave with a kit or urgency `_emit_trade`) starts only where
+    # a go from the muster would: the reach at the go bar and the near power in the circle. Killplan 203635: the re-armed go 3 (g2450)
+    # read M 153k against a ring floor of 177k (Pm 438k, 15 wave armies dead or healing), marched 1-2 healed armies alone to the ring
+    # (`approach` n 2 / 1 / 1, `onring` 17k) and ended in `kabort` + 120 s regroup. Short of either test the campaign mustered instead
+    # (nothing failed, so no regroup wait); the muster's own go test, hold and exit bar then decide
+    fb.label('p_rearm')
+    rgr, rgt = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rgr, src=mm_)
+    fb.op('JSGte', a=mm_, b=pm, offset='rg_a')
+    fb.op('Mov', dst=rgr, src=pm)
+    fb.label('rg_a')
+    fb.op('Mul', dst=rgt, a=dda, b=kkill)
+    fb.op('JSLt', a=rgr, b=rgt, offset='rg_m')
+    fb.op('Mul', dst=rgt, a=dda, b=_ratio(fb, b, BC_GO_NEAR))
+    fb.op('JSGte', a=mm_, b=rgt, offset='p_set')  # nph is 2 (set by the caller)
+    fb.label('rg_m')
+    fb.op('Mov', dst=nph, src=b.const('i32', 1))
+    fb.op('JAlways', offset='p_set')
     fb.label('p_none')
     b.call('haxe.ds.ObjectMap.remove', bccs, fb.dyn(be))
     fb.op('JAlways', offset='act')
