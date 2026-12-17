@@ -665,6 +665,22 @@ The campaign uses direct commands and a shared strike against the main base.
   it hasn't reached (`micro.flee_owned`) is `hold` in `_ready_gate`: not counted, not sent, until it arrives (one owner: before, the
   campaign re-sent a healed army at the base every 5-10 g while micro fled it back).
 
+- Mass at the base (killplan 134810 / 125641; `bcp` `n80` peak 8, the coalition's n80 >= 5 for 170 of 1025 s, >= 7 for 60 s). Per strike
+  (positions from the rows' army records at commit + 20 s): Fremen 7 / 6 / 3 / 8 inside 80, 3-4 within 300, 1-2 beyond; Harkonnen and
+  Smugglers none within 300 (Smugglers 15-20 armies 700-800 out: `skip refill`, the supply walk; Harkonnen 5-13 out, at peace
+  with Atreides until g3320, then 1-3 free armies of 13, the rest in vanilla Annex sieges, prio 3). Only the Fremen strike
+  (16-18 armies, 7-8 healthy at the ring); a wave decays 7 -> 1 in ~90 s (6 rotation exits at 25-39% life), the next one
+  stands 150-185 s later. `skip busy` (Fremen 126 rows): 78 within 60-200 s of a `rot` exit / back (the vanilla Resupply or heal trip
+  that holds a healing army: legitimate), the rest ArmyFight / ArmySiege orders at the base and raids; Harkonnen's are its Annex
+  sieges (57 of 59 rows with an order record), Smugglers' Annex / Pillage / Liberate at its staging. The 45 ring radius leaves 0-3
+  fringe armies out per strike (47-72 from the ring point, at the gun edge, counted in `arr`): not the limit. Fixes: a rotation
+  release clears the army's wave stamp (`rotate.py`: it re-enters through the ring, refill gate and pack bar, not singly straight
+  at the base; the old stamp let a cap-released army at 25-70% life walk in above LIFE_CRIT alone); a member that has not launched
+  `BC_WAVE_JOIN` s after the commit is a late member (`shared._late_member_wave`, called at `go_dr`): its armies wait for the second
+  wave's pack bar (BC_WAVE2_K x the ring + arrival peak) instead of leaving one by one (Harkonnen `wave` K 26k / 26k / 58k).
+  The first wave is unchanged, so a solo strike by one member stays possible. Live rows: `bcp` `n300`, `skip` `bo` (the AIOrderType
+  of the order behind a busy: 1 Military, 2 Defense, 4 Resupply, 5 Discovery), `wave` `K` / `nw` / `since`, `rot` `in`.
+
 - Member at peace with the target (forced peace after a Diplomatic Congress, PeaceGracePeriod; `bcamp` act `nowar`: `n` armies held,
   `s` the staging): its pass no longer ends at once. `bkcamp/__init__.py` `_emit_npstage` keeps the armies that stand at its staging
   (within `BC_STAGE_AT`, or already ours with a live claim) claimed there, below the refill floors / striking / worm held ones

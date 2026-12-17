@@ -13,12 +13,13 @@ BC_WIN_T = 60        # s: Da under half its running median this long = a strike 
 BC_PASSROW_T = 4     # s: the per-pass go row (`bcamp` act bcp) at most this often per faction
 BC_GUN_R = 80        # armies this close to the base are inside its guns (the siege count)
 BC_HOME_R = 450      # the leader's armies this close to its base are its home army
+BC_NEAR_R = 300      # the `bcp` row's `n300`: our armies this close to the base (the strike's reach: 80 inside the guns, 300 one wave step away)
 
 
 def _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero):
     """Logging only. Returns f64 / i32 registers:
     da = D - Dg (the defender's army part, never below 0), nlead = the leader's armies within BC_HOME_R of the base,
-    n80 = our armies within BC_GUN_R of it, hpv / hpm = the base's raw life and max life. Also keeps the strike window:
+    n80 = our armies within BC_GUN_R of it, n300 = our armies within BC_NEAR_R of it (the inside ones included), hpv / hpm = the base's raw life and max life. Also keeps the strike window:
     a running median of Da (frugal tracker: x1.03 / x0.97 per pass, not updated while Da is under half of it) in map
     `bcdam`; Da under half of it for BC_WIN_T s logs `window` w=open (t0 = start), the end of that logs w=close."""
     da, hpv, hpm = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -34,9 +35,10 @@ def _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero):
     fb.op('JSLte', a=lr, b=zero, offset=u + 'q')
     fb.op('SDiv', dst=hpm, a=hpv, b=lr)
     fb.label(u + 'q')
-    nlead, n80, k = (fb.reg(cx.t('i32')) for _ in range(3))
+    nlead, n80, n300, k = (fb.reg(cx.t('i32')) for _ in range(4))
     fb.op('Mov', dst=nlead, src=b.const('i32', 0))
     fb.op('Mov', dst=n80, src=b.const('i32', 0))
+    fb.op('Mov', dst=n300, src=b.const('i32', 0))
     sarr = b.field(st, 'armies')
     fb.op('JNull', reg=sarr, offset=u + 'd')
     a = _army_loop(fb, b, sarr, b.field(sarr, 'length'), k, u + 'l', u + 'd')
@@ -47,6 +49,8 @@ def _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero):
     fb.op('Mov', dst=dist, src=b.call('ent.Entity.getDistTo', a, be))
     fb.op('JEq', a=ao, b=ld, offset=u + 'n')
     fb.op('JNotEq', a=ao, b=fac, offset=u + 'l')
+    fb.op('JSGt', a=dist, b=b.const('f64', BC_NEAR_R), offset=u + 'l')
+    fb.op('Incr', dst=n300)
     fb.op('JSGt', a=dist, b=b.const('f64', BC_GUN_R), offset=u + 'l')
     fb.op('Incr', dst=n80)
     fb.op('JAlways', offset=u + 'l')
@@ -108,12 +112,12 @@ def _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero):
     _log_ev(fb, b, cx, helpers, 'window', [('f', fb.get(fac, 'kind')), ('w', 'open'), ('tgt', be), ('t0', wst2),
                                            ('dur', dur2), ('Da', da), ('med', m)])
     fb.label(u + 'w')
-    return da, nlead, n80, hpv, hpm
+    return da, nlead, n80, n300, hpv, hpm
 
 
-def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, hpv, hpm):
+def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, n300, hpv, hpm):
     """Logging only: during a go (phase 2) one `bcamp` act bcp row per pass (at most one per BC_PASSROW_T s per
-    faction): the base's raw life `life` / `lifemax` (the old `hp` stays the rounded percent), our armies inside BC_GUN_R of it (`n80`), and D split into the gun
+    faction): the base's raw life `life` / `lifemax` (the old `hp` stays the rounded percent), our armies inside BC_GUN_R of it (`n80`) and inside BC_NEAR_R (`n300`), and D split into the gun
     part `Dg` and the defender's army part `Da` (D = Dg + Da unless Da was clamped at 0)."""
     u = _uid('bkp')
     fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset=u)
@@ -121,7 +125,7 @@ def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, hpv, hpm):
     rg = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
     ar = _base_atb(fb, b, cx, be, BC_ATB_ARMOR)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'bcp'), ('tgt', be), ('life', hpv),
-                                          ('lifemax', hpm), ('n80', n80), ('D', dd), ('Dg', dg), ('Da', da),
+                                          ('lifemax', hpm), ('n80', n80), ('n300', n300), ('D', dd), ('Dg', dg), ('Da', da),
                                           ('resregen', rg), ('barm', ar)])
     fb.label(u)
 
@@ -131,14 +135,14 @@ def _emit_member(c):
     helpers, and the dispatch to the go or the muster."""
     (b, be, ctrl, cx, dd, dg, fac, fb, helpers, ld, mm_, mn, ph, pm, pp, st, t, zero,) = _take(c, 'b be ctrl cx dd dg fac fb helpers ld mm_ mn ph pm pp st t zero')
     fb.label('act')
-    da, nlead, n80, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
+    da, nlead, n80, n300, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
     _throttle(fb, b, cx, 'bcst', fac, 60, 'act2')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'state'), ('tgt', be), ('ph', fb.dyn(ph)),
                                           ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm),
                                           ('Da', da), ('Larm', nlead), ('cg', bks.camp_gen(fb, b, cx, fac)),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.label('act2')
-    _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, hpv, hpm)
+    _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, n300, hpv, hpm)
     fb.label('bki_end')
     # base-cracking prep (user 2026-10-25: "AI wants to crack the base, it prepares proper units for this"): a member
     # committed to the assault (plan level >= 2, map `bkv`) holds the doctrine's Siege mode (rules/doctrine.py: the
