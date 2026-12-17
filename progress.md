@@ -22,10 +22,17 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 ## Next, in order
 
-1. Read the `cost` block of the next speed-8 match (rendered: `noRender3d` is gone) and fix our top sections; then
-   killplan for the go bar and the mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
-2. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
-3. Memory growth (see "Open: commands and ownership"), then a human-vs-AI match.
+1. Matches stop on the win condition (agent running): the testbed blocks every victory, so `match N` ran on past a
+   win; a match is meaningless after it. The runner must end at the engine's own victory check (`end: win ...`).
+2. Leader containment fails (killplan `105315`): Atreides 20.9k at g870 (4-5k lead), 30k at g3130 = a lost game.
+   `vplan intervene` only at g1960 (~23.5k, `bkill leader` eta_l 60 days, real 39), and after it nothing cost Atreides
+   Hegemony (`vheg` never dips; `raid refuse` weak / ready, `strat` expand, Smugglers `bkpress` soft 0, `bcamp pmx`
+   pm 0). Two agents: the trigger (victory.py) and the response (raid / strat / siege / bkcamp). Live: `vplan
+   intervene` near the lead threshold, leader villages lost, the leader's `vheg` slope down after it.
+3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
+   mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
+4. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
+5. Memory growth (see "Open: commands and ownership"), then a human-vs-AI match.
 
 ## Open: strategy and diplomacy (live checks)
 
