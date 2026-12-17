@@ -798,6 +798,13 @@ The campaign uses direct commands and a shared strike against the main base.
   our own ground) counts as draining; with the ring at the floor (`kneed`) the commit fires at once (`kstrike` / `krdv` `why drain`), the mass bar and the
   arrivals no longer hold it. `pack`: the pack released from the rendezvous stands on the ring (ring at the floor, `arr` under `BC_KS_GROW` x the floor)
   and commits without the second `BC_KS_DECIDE_T` / plateau wait at the base's door. `gather` carries `dr` (draining armies on the point).
+  Clocks and M (killplan 194621): the decide / plateau / max clocks count from the latest first dispatch among the members with armies on the ring
+  (go.py `ksp`; none on it yet: the latest of all as before), so a member whose armies are still marching in (Harkonnen g2195, 750 out) no longer restarts
+  them. Before the strike is committed (`bcsk`) a campaign-claimed army counts in M only through the same refill gate as the dispatch's
+  (numbers.py `m_own0`; the wave after the commit still counts as it is): Fremen armies at su 26-38 % held a claim and inflated M to 1.157M.
+  The rendezvous stays at 250 where no own ground exists: Atreides' defenders idled 100-250 out and fought the coalition at 190-340 (`fight` rows,
+  g2100-2760), so 250 sits in their band, but a point beyond it costs 0.35 x (d - 100) supply for the leg alone (>= 52 at 250, 105 at 400, against
+  max supply 100-230) and the gate would pull the armies on arrival; the bounded wait above is the remedy.
 - `raze.py` sends waves at the base. Check `direct`, `in80`, `bcp`, operation timing and
   reinforcements. The wave retreat hold and rotation can change which armies stay exposed.
   Wave chase (killplan 190306, Smugglers g2980-3020): a base takes damage only from armies whose fight state targets it

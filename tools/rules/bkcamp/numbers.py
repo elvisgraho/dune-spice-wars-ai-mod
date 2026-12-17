@@ -228,7 +228,13 @@ def _emit_numbers(c):
     # (claimed within CLAIM_TTL by the march, the ring or the wave: `bcmc`) is the wave itself and counts as it is: a hurt wave
     # must not end its go by shrinking M. The near-power sum below still takes it.
     fb.op('JSLt', a=gph, b=b.const('i32', 2), offset='m_pre')
-    _campaign_owned(fb, b, cx, a, t, 'm_own', 'm_pre')
+    _campaign_owned(fb, b, cx, a, t, 'm_own0', 'm_pre')
+    # ... only once the strike is committed (`bcsk`): before it a claimed army the dispatch would skip (`skip refill`: supply or life
+    # under the gate, no order) is no mustered power. Killplan 194621 go 2: Fremen armies at su 26-38 % held a claim, M read 1.157M
+    # against a ring of 535k with nothing else coming, and the mass bar 0.65 x M (752k) held the commit; the same two tests as the dispatch
+    fb.label('m_own0')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='m_own')
+    fb.op('JAlways', offset='m_pre')
     # the wave counts as it is, but not an army that has since taken a foreign order (a Resupply after a flee, a Defense, a
     # strike of another plan): the dispatch skips it `busy`, so counting it overstated the force the go could ever bring
     # (killplan 122247: strikes of 183k, 18-36k against a 1.14M defense while M read 845k)
