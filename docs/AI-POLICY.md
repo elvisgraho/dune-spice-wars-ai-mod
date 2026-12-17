@@ -435,6 +435,16 @@ of the leader village it steps toward). Rows: `bkpress` / `strat` / `raid` start
    village) only when Authority minus its cost still covers the reading's `need`; otherwise it is dropped as before. No
    army, claim or campaign state is touched. Attribution is partial: `Invalid` coincides with `bkden` n 2-5 (Smugglers
    g1429-1973, Harkonnen g2161-3157) but Smugglers also had 83 `untgt` Annex drops; no `sxblock` / `lreach` rows.
+   Why no stone was annexed in killplan 190306 (Atreides leader, Smugglers / Harkonnen g1010-3365): the map had stones for Smugglers
+   (`bklv` n >= 1 in 32 of 34 rows, `nc` 2-4, `dm` 232-588; Damwahad 149 Authority was its focus g1270-2060) but not for Harkonnen
+   (n 0 in 20 of 36 rows, `dm` 568: no vanilla candidate within 2 x W of a leader village until g2530). Authority was the block
+   (`gfx` st wait Authority qty 37-105 on Damwahad, Authority 47-173 against 149): income ~0.27 / s, and the Underworld HQ installs
+   (9 HQs g860-2763 at 44-86 each) passed the Annex reserve on their pay (`uhqp` pay 12 thr 12 at g1272, pay 48 at g1857: Authority
+   150 / 159 against the 149 stone, then 64 / 115) or on a stale `acmin` (g1428, last scan 138 s ago; scans paused 290 s at g980-1270).
+   Half the stone rows also fell under the denial drop (`bkden` within 65 s of 16 of 32; 4906091: a stone passes only with Authority
+   >= cost + `need` 179-247, never reached: Smugglers peaked 285, Harkonnen 317). Built (unrun): the HQ cap keeps the Annex reserve
+   fresh for `UHQ_LV_T` 300 s and lets no income HQ pass it while a stone was scored (`lvst`). The denial drop is unchanged (no new
+   evidence against 4906091: the foothold came g3140 with the reading up g1010-2300; the choice is the user's).
    What `Invalid` is (decompiled 17 December): `tryAction` ends `Invalid` only when `getSiegeableVillages` lists nothing
    (its own check, before our wrapper) or `pickWeight` over the scored map returns no structure, both before any order,
    Authority reserve or army is touched, so a launch can never be invalidated after our drop: the drops only empty the

@@ -30,6 +30,8 @@ host-gain extensions were built.
   the cost of the cheapest refused candidate or of the running capture), no install that leaves less Authority than that cost. The
   reading used to steer only the Annex scoring; income HQs (pay >= floor) took the Authority first (killplan 134810: Authority
   63 -> 116 against the cost, then an HQ took 40-50, five times). Log `uhqhold` (n, left, need).
+- **Stone reserve** (cap wrapper): while the village-reach steer scored a stepping stone lately (map `lvst`, annex/scoring.py `bklv`,
+  UHQ_LV_T), the Annex reserve counts that long after the last scan (it pauses 100-290 s) and no income HQ passes it (`uhqres` pay 0).
 Fails safe: every wrapper runs vanilla on error (trap), and the score wrappers keep vanilla's value."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
@@ -260,7 +262,22 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     cmf, age, au, nxt = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('SafeCast', dst=age, src=cmt)
     fb.op('Sub', dst=age, a=b.field(_state(fb, b, cx), 'time'), b=age)
-    fb.op('JSGt', a=age, b=b.const('f64', UHQ_RES_T), offset='end')
+    # a village-reach stone stands (map `lvst`, annex/scoring.py `bklv`): the reserve counts UHQ_LV_T after the last scoring (the
+    # Annex scan pauses 100-290 s while the armies are busy; killplan 190306 installs at age 97 / 138 passed) and no income HQ
+    # passes it: three installs took 44-86 Authority while a 149-cost stone was 0-40 away (g1272, g1857; none annexed by g2140)
+    lim, lvag = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    lvb = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=lim, src=b.const('f64', UHQ_RES_T))
+    fb.op('Bool', dst=lvb, value=False)
+    lvt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'lvst'), fb.dyn(fac))
+    fb.op('JNull', reg=lvt, offset='lvq')
+    fb.op('SafeCast', dst=lvag, src=lvt)
+    fb.op('Sub', dst=lvag, a=b.field(_state(fb, b, cx), 'time'), b=lvag)
+    fb.op('JSGt', a=lvag, b=b.const('f64', UHQ_LV_T), offset='lvq')
+    fb.op('Mov', dst=lim, src=b.const('f64', UHQ_LV_T))
+    fb.op('Bool', dst=lvb, value=True)
+    fb.label('lvq')
+    fb.op('JSGt', a=age, b=lim, offset='end')
     fb.op('SafeCast', dst=cmf, src=cmv)
     fb.op('Call2', dst=au, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac, arg1=b.const('i32', 6))
     fb.op('ToSFloat', dst=nxt, src=n)
@@ -279,9 +296,10 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     fb.op('Add', dst=near, a=au, b=b.const('f64', UHQ_NEAR_AU))
     fb.op('JSLt', a=near, b=cmf, offset='end')  # the Annex is far off: build
     fb.label('strict')  # the reserve binds: au, nxt, cmf are set on every path here
-    _pay_scan(fb, b, cx, fac, pay, best)  # an income HQ passes the reserve when its gain / day reaches the floor (flag `uhqpf`)
     flr = fb.reg(cx.t('f64'))
     _pay_floor(fb, b, cx, n, flr)
+    fb.op('JTrue', cond=lvb, offset='bind')  # a stone stands: nothing passes on its pay (`uhqres` logs pay 0)
+    _pay_scan(fb, b, cx, fac, pay, best)  # an income HQ passes the reserve when its gain / day reaches the floor (flag `uhqpf`)
     fb.op('JSLt', a=best, b=flr, offset='bind')
     _flag_pay(fb, b, cx, fac)
     fb.op('JAlways', offset='end')
