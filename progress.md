@@ -235,9 +235,12 @@ Base kill and armies:
 - Worm rides: `InvalidThumperSlots` 4 in the four 2026-12-17 logs (n 10-13, 283-373 out): the thumper point
   (the flooded cell nearest the armies) had no n own-sand cells within 30. Built (209cbc5, unrun): `_ride_slots`
   replays the engine's four queries; a refusal walks (`wplan` why `slots`). Check: no `wstall` `InvalidThumperSlots`,
-  `wride` rows continue. Fremen `InsufficientSupply` `wfail`: 1 of 4 follows a slot refusal; 3 are raid launches past the supply filter
-  (Zay-dak Pillage x2, one with an `sdrop lock why trip` at the failure; Aegnih Liberate ld 571, estimate 260 vs cap
-  262), and `_ride_leg` credits a ride by `_ride_reach` alone: agent on it. Raze of a main base walks on `Structure.get_isMainBase` (878ce78). `check-worm` (`wormtest`): three warned episodes per order
+  `wride` rows continue. Fremen `InsufficientSupply` `wfail` after a passed filter (125641 x3:
+  the drop credit was right; the real path cost was >= 1.31-1.33 x the straight estimate): `VSUP_PATH` 1.3 -> 1.5
+  (48d6c72, unrun; a margin over a lower bound), and a slot refusal stamps `wslot` so `_ride_reach` credits no ride to
+  that target for `RIDE_SLOT_T` 60 s. Check: no `InsufficientSupply` `wfail` after a `raid start` / join launch; no
+  ride-credited launch within 60 s of `wplan` why `slots`. Left: the engine's real supply cost per order is unread
+  (`estimateSupplyCost` is a coroutine). Raze of a main base walks on `Structure.get_isMainBase` (878ce78). `check-worm` (`wormtest`): three warned episodes per order
   kind, every `weaten` has `moves`; a walk-back with no `wfree` / `dact` means hook the engine's chase path (`222507`).
 - `check-opzone` (every cast `ok` 1 with an `opz` row; natural `opz` seen: left 89, 60 rows); unverified: Ability id =
   sheet row index, null caster accepted. Toxic Vapors: one natural cast (Harkonnen, L 64759), VAP_* guesses, read
