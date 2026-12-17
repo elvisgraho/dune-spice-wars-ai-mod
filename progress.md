@@ -63,6 +63,16 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Killplan 194621 (build ff6cbf0: stones vs HQ Authority, foothold raid hold, ring off sand, go foothold, wave chase):
+  lost, Atreides Hegemony g3001 (h 23.3k g1200 flat to g1800, 26.8k g2100, 30.1k g3000; `p` 1960 from g1500). `phase`
+  0 -> 1 at g1420 (190306: g2140). Three goes, no `kstrike`, three `kabort` with `ring` 0-120k: go 1 g1565-1870 (Fremen,
+  the one member in reach, `footcap` `rch` true through the go and `footgo` g1690 / g1875, no `approach` until the
+  abort; Harkonnen / Smugglers all `gfar`: `gofoot` n 11-15), go 2 g2020-2345 (ring 47k -> 535k at g2175 -> 42k at
+  g2195; Harkonnen `kabort` `arr` 205k of `need` 209k), go 3 g2495-2940 (`krdv` plateau g2660 ring 317k nm 1, ring 40k
+  at g2680). Skips in the goes: `refill` 228, `busy` bo 4 (Resupply) 89, bo 1 51 (Fremen go 2). Footholds:
+  Harkonnen `footann` g1085 (a step; still `gfar`), Smugglers `footann` g2000 (190306: g3140) after `gofoot`. No
+  `spare`, `wchase` or `kstrike` rows (no wave). Agents on: a member in reach on its foothold through the go; the ring
+  does not hold; the leader's Hegemony g1800-2100.
 - Killplan 190306 (build 323a7e2: kit ETA, go cap, rendezvous on land, spare armies): lost, Atreides Hegemony g3365
   (h 24.6k g1800 -> 26.1k g2700 -> 28.2k g3000, `p` 3360). Leader named g1010, `phase` 0 -> 1 only g2140 (182854: g1255).
   Strikes: Fremen alone g2295 (`krdv` bar 629k nm 1, `wave` K 518k vs A 550k) left hp 99; Smugglers g2980 (`krdv` nm 2,
