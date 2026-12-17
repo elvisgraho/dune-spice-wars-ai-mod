@@ -100,7 +100,7 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
           vanilla Annex choice kept out, nc = vanilla pillage candidates; the order itself is a Military ArmySiege
           Pillage row). act refuse (nearest candidate with our armies within RAID_R, once per faction per 30 s): why
           (ready|weak|home), H armies, C turrets, Mi militia, M, tf (x100), nr armies near / n raid-ready, dm, sd, hh,
-          ms, ax, nc. act abort (any Pillage order of ours): why (defend|home|weak), tgt, H, M, ph phase, pr progress
+          ms, ax, nc. act abort (any Pillage order of ours): why (defend|home|weak), tgt, H, M (weak: the forecast and ABORT), ph phase, pr progress
           (x100), sd, n units
   call  : fn, a<i>, r, src  (generic traces from testbed/ailog.json)
   mark  : player pressed L
