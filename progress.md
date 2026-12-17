@@ -85,8 +85,16 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   (gone by g2205). Lone strikes were the full ready force (Fremen ring 518k = 93% of M; Smugglers `nogo` low 8, Harkonnen
   busy / refill / worm); both waves were scattered by worm flee (17 Fremen `wflee` 170-200 out g2327-2415, `direct` n 3
   -> 1; 32 Smugglers `wflee` after the g2980 `melt`). `Ms` triple-counts partner armies. Kit `eta` 1e9 = no Landsraad 2
-  post (Fremen lost it g2514, Smugglers g1836, Harkonnen L2 only g2874); `kit_eta` per day is right. Agents on: worm
-  flee dissolving strikes; Smugglers' Authority 166-270 unspent g2056-2669 with no `footcap` g2130-2685.
+  post (Fremen lost it g2514, Smugglers g1836, Harkonnen L2 only g2874); `kit_eta` per day is right. Agent on: worm
+  flee dissolving strikes.
+  Foothold lost to raids: `footx` `nc` 0 g1445-2150 was every step candidate Devastated (Run-riyah by Smugglers' own
+  raids g1210 / g1910, Za-iel by Fremen g1456 and Smugglers g2147, Zay-dak by Harkonnen g1178 / g1913; ~630 s each);
+  both Run-riyah `footgo`s joined the raid's Pillage siege, so no `footann`; no `footcap` g2130-2685 because the go held
+  phase 2 (armies all `gfar`). The Authority drops g1245-1280 / g1410-1445 were the Underworld HQ installs (c387c04).
+  Built (6053b3f, unrun): the muster stamps neutral foothold candidates (`bcffc`) and every member's `raid.py` skips
+  them `FOOT_HOLD` 30 s (`raid skip` why `foot`). Check: no `raid start` on a `footcap` village, `footx` `nc` > 0,
+  `footann` after `footgo`. Open: a go member with every army `gfar` musters no foothold (go.py ~l.606; after the worm
+  agent).
 - Leader runaway (182854, build 0efd095): Atreides won by Hegemony at g3337 (25.4k g1500, passive `p` 400 -> 3760 from
   Crafts g1586-2120). Kit wait the full 600 s on a preparer at 367-399 Intel (0.13/s; Harkonnen at 449-486 had no
   MDefenseSabotage `cand`); one strike g2200 (`krdv` -> `kstrike` worked, hp 99 -> 53), then 750 s with no second wave
