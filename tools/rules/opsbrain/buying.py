@@ -52,6 +52,8 @@ def build_ops_buy(cx, helpers, new_ids):
     # base-kill ops (common.BK_OPS, user: the base attack uses ops its members prepare, never stacked): candidates
     # for the member that prepares the kit: plan level >= 2 (our own) and the first faction publicly at war with the
     # leader (rules/opsbrain/designate.py). No other member's plan level or held ops are read (private).
+    prep = fb.reg(cx.t('bool'))  # set below: this faction prepares the kit (the Intel reserve further down)
+    fb.op('Bool', dst=prep, value=False)
     bkl = _bk_target(fb, b, cx, fac, 'bko_end')
     bkv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     blv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(fac))
@@ -62,6 +64,7 @@ def build_ops_buy(cx, helpers, new_ids):
     # at war with the leader (both ops need War / Hostility: a member whose declaration was refused would hold one
     # it can't cast); kit_preparer also tests it
     kit_preparer(fb, b, cx, state, fac, bkl, 'bko_end')
+    fb.op('Bool', dst=prep, value=True)
     for mid in BK_OPS:
         emit(mid, 0)
     fb.label('bko_end')
@@ -157,6 +160,58 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idb))
     fb.op('JAlways', offset='as_d')
     fb.label('as_end')
+    # Defense Breaches reserve: the kit preparer (designate.kit_preparer) with Defense Breaches on offer (Landsraad 2, neither
+    # started nor held: the kit is wanted and missing) buys no other operation that leaves its Intel under the engine's quote
+    # of Defense Breaches. Killplan 590cda3d: the preparer sat at 39-260 Intel against the quote's 500 (+0.37/s) for the whole
+    # kit wait because 100 Intel operations (Gear Sabotage, Supply Drop, Sand Cloak ...) were bought as fast as it earned.
+    # Kept whatever the Intel: the kit itself (Administrative Burden, the other 500 Intel base-kill op, is held back like the
+    # rest), Supply Drop (the campaign's, slots.py rule 3 cancels a held op to buy it), Cell Search (the answer to a detected
+    # assassination: Solari only) and Assassination (a valid use of Intel, never blocked)
+    kri = fb.reg(cx.t('f64'))  # the reserve: the quote's Intel (0: no reserve this pass)
+    fb.op('Mov', dst=kri, src=b.const('f64', 0))
+    fb.op('JFalse', cond=prep, offset='kr_end')
+    kmm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=kmm, offset='kr_end')
+    kj = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kj, src=b.const('i32', 0))
+    b.loop_head('kr_q')
+    fb.op('JSGte', a=kj, b=b.field(res, 'length'), offset='kr_qd')
+    elk = b.call('hl.types.ArrayObj.getDyn', res, kj)
+    fb.op('Incr', dst=kj)
+    fb.op('JNull', reg=elk, offset='kr_q')
+    idk = b.cast(fb.get(elk, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=idk, offset='kr_q')
+    fb.op('JNotEq', a=b.call('String.__compare', idk, fb.dyn(fb.string('MDefenseSabotage'))), b=b.const('i32', 0),
+          offset='kr_q')
+    ckq = b.call('logic.faction.MissionManager.getMissionCost', kmm, fb.get(elk, 'inf'),
+                 b.cast(fb.get(elk, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=ckq, offset='kr_qd')
+    fb.op('Mov', dst=kri, src=b.call('$HTools.getResAmount', fb.string('Intel'), ckq))
+    fb.label('kr_qd')
+    fb.op('JSLte', a=kri, b=b.const('f64', 0), offset='kr_end')
+    kn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kn, src=b.field(res, 'length'))
+    b.loop_head('kr_d')  # backwards: removal shifts the tail
+    fb.op('JSLte', a=kn, b=b.const('i32', 0), offset='kr_end')
+    fb.op('Sub', dst=kn, a=kn, b=b.const('i32', 1))
+    ekd = b.call('hl.types.ArrayObj.getDyn', res, kn)
+    fb.op('JNull', reg=ekd, offset='kr_d')
+    idd = b.cast(fb.get(ekd, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=idd, offset='kr_d')
+    for keepid in ('MDefenseSabotage', 'Assassination', 'CellSearch', 'MSupplyDrop'):
+        fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='kr_d')
+    ckd = b.call('logic.faction.MissionManager.getMissionCost', kmm, fb.get(ekd, 'inf'),
+                 b.cast(fb.get(ekd, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=ckd, offset='kr_d')
+    kci = b.call('$HTools.getResAmount', fb.string('Intel'), ckd)
+    fb.op('JSLte', a=kci, b=b.const('f64', 0), offset='kr_d')  # costs no Intel
+    kleft = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=kleft, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)), b=kci)
+    fb.op('JSGte', a=kleft, b=kri, offset='kr_d')  # still leaves the kit's Intel
+    b.call('hl.types.ArrayObj.splice', res, kn, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(idd))
+    fb.op('JAlways', offset='kr_d')
+    fb.label('kr_end')
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
     _throttle(fb, b, cx, 'opbuy', fac, OPB_LOG, 'end')
     ids = _new_array(fb, b, cx)
@@ -197,7 +252,7 @@ def build_ops_buy(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'opbuy', [('f', fb.get(fac, 'kind')), ('cand', ids), ('drop', dids),
                                           ('intel', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))),
                                           ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))),
-                                          ('as', fb.get(atf, 'kind')), ('aqi', aqi), ('aqs', aqs)])
+                                          ('as', fb.get(atf, 'kind')), ('aqi', aqi), ('aqs', aqs), ('kr', kri)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
