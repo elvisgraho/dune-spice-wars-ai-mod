@@ -435,7 +435,7 @@ Authority hold, the goal sweep that ends it on ownership). It takes the best val
 candidate and the objective stands, never touches an external goal, changes nothing on a scan with no candidate (a supply
 block) and, when its village is no candidate while others are, drops only that record and takes the best one, except while
 a siege of ours launched on it (map `alaunch`) is less than AFOC_TTL old: vanilla scores a village with its own launch running as
-no target, so the record stays unrefreshed and the goal sweep logs `gfx` done (captured) or expired. Its Authority
+no target, so the record stays unrefreshed and the goal sweep logs `gfx` done (captured) or expired; likewise an enemy village while the scan's list holds no enemy village (vanilla's tryAnnexation shuts allowEnemy when aggressiveness is below the Annexation requirement, and that value moves scan to scan: the list is then the neutral villages only). Its Authority
 wait clock (hs / hq / hx) is kept across refreshes. Row `afocus` (st, why, sl, tgt, sc, lt). Hegemony finish verdicts: the victory
 pass owns which captures count (per slot `vhu1`-`vhu3` village uid, `vhs1`-`vhs3` verdict: 1 counted and saves days, 2 dropped,
 3 counted without a saving, next to the landing time `vhc1`-`vhc3`, its value `vhw1`-`vhw3` and the next payable tax time

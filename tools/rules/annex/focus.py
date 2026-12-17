@@ -11,7 +11,9 @@ external goal's revision is 1 or more), weight AFOC_W, expiry AFOC_TTL s. Each l
 - our own focus whose village is still a valid candidate is kept and its expiry extended while the objective stands
   (the Authority wait clock hs / hq / hx of the record is kept with it: a refresh is not a new goal); when the objective
   is gone it lapses at its expiry;
-- a scan with no valid candidate at all (a supply or retry block) changes nothing;
+- a scan with no valid candidate at all (a supply or retry block) changes nothing; nor does a scan whose list holds no
+  enemy village while our focus is one (vanilla's enemy gate, aggressiveness below the Annexation requirement, is shut:
+  `_gated`; the list is neutral villages only and judges nothing about an enemy village);
 - our own focus whose village is not a candidate while others are (taken, out of reach, DMZ, not attackable) is dropped
   and the best candidate takes its place: only this dependent step is replaced, the objective stays. Exception: a siege
   of ours launched on it less than AFOC_TTL s ago (map `alaunch`): vanilla scores a village with its own launch running as
@@ -97,6 +99,42 @@ def _launched(fb, b, cx, uid, now, yes):
     fb.label(no)
 
 
+def _gated(fb, b, cx, uid, n, yes):
+    """Jump to `yes` when the live village `uid` (i32) is another faction's and the candidate list (reg 0, length n) holds no
+    village of another faction at all; falls through otherwise. Vanilla's tryAnnexation sets allowEnemy=false whenever
+    AIMilitary.aggressiveness is below the Annexation requirement (REVERSING getSiegeableVillages), and that value moves
+    from one scan to the next: the list is then neutral villages only, so an enemy village's absence says nothing about it
+    (live match 20261217-103134, Fremen: lists of 18-20 and of 1 candidate (the one neutral village) alternated scan by
+    scan, and the focus was dropped "gone" and re-set at every change: 11 of 19 `gone` drops of 6 matches were at a
+    scan with 1-2 candidates). The record then stays untouched like a blocked scan, its expiry and the goal sweep end it."""
+    no, vh, lh = _uid('afgn'), _uid('afgv'), _uid('afgl')
+    vs = b.field(_state(fb, b, cx), 'villages')
+    fb.op('JNull', reg=vs, offset=no)
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    e = fb.reg(cx.t('ent.Entity'))
+    b.loop_head(vh)
+    fb.op('JSGte', a=i, b=b.field(vs, 'length'), offset=no)
+    fb.op('Mov', dst=e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Entity'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=vh)
+    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=uid, offset=vh)
+    ow = b.call('ent.Entity.get_owner', e)
+    fb.op('JNull', reg=ow, offset=no)   # neutral: the list holds it whatever the gate
+    fb.op('JEq', a=ow, b=1, offset=no)  # ours already: the sweep ends the record
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head(lh)
+    fb.op('JSGte', a=i, b=n, offset=yes)   # no enemy village among the candidates: the enemy gate is shut
+    s = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=s, offset=lh)
+    fb.op('Mov', dst=e, src=s)
+    lo = b.call('ent.Entity.get_owner', e)
+    fb.op('JNull', reg=lo, offset=lh)
+    fb.op('JEq', a=lo, b=1, offset=lh)
+    fb.label(no)   # an enemy village is a candidate: the gate is open, so this village's absence is real
+
+
 def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, late=()):
     """Loop over the candidates (reg 0): cnt valid ones, `found` the target's score (tgt None: skip), `hit` its entity, best /
     bs the best. `late`: i32 registers of villages the Hegemony estimate dropped; they are skipped (not candidates)."""
@@ -180,6 +218,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('JSGt', a=found, b=b.const('f64', 0), offset='keep')
     fb.op('JSLte', a=cnt, b=b.const('f64', 0), offset='end')   # a blocked scan: the record and its wait clock stay
     _launched(fb, b, cx, tgt, now, 'end')   # our launch on it is under way: keep the record, no refresh (the sweep ends it)
+    _gated(fb, b, cx, tgt, n, 'end')   # an enemy village in a list with no enemy village (enemy gate shut): not judged
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))   # the village is no candidate while others are: replace it
     _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'gone'), ('tgt', tgt), ('sc', found)])
     fb.op('JAlways', offset='choose')
