@@ -134,7 +134,7 @@ def _ctr_link(fb, b, cx, helpers, fac, x, t):
     fb.op('JSGt', a=a_, b=b.const('f64', TR_CTR_TTL), offset=no)
     old = b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, T_CTRO, fac), fb.dyn(x))
     new = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, T_OT), fb.dyn(fac))
-    _log_ev(fb, b, cx, helpers, 'tlink', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('old', old), ('new', new)])
+    _log_ev(fb, b, cx, helpers, 'tlink', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('old', old), ('new', new), ('vd', plan_did(fb, b, cx, fac))])
     b.call('haxe.ds.ObjectMap.remove', cm, fb.dyn(x))
     fb.label(no)
 
@@ -520,7 +520,7 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     _ctr_store(fb, b, cx, fac, sender, trade, b.field(_state(fb, b, cx), 'time'))
     _log_ev(fb, b, cx, helpers, 'tin', [('f', fb.get(fac, 'kind')), ('from', fb.get(sender, 'kind')), ('act', 'refuse'),
                                         ('why', why), ('gb', gb), ('ga', ga), ('rem', rem), ('ps', ps), ('pi', pi),
-                                        ('ot', fb.get(trade, 'time'))])
+                                        ('ot', fb.get(trade, 'time')), ('vd', plan_did(fb, b, cx, fac))])
     fb.label('end')
     fb.end_try(guard)
     fb.op('JTrue', cond=done, offset='ret')
@@ -588,7 +588,7 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     fb.op('Mov', dst=trs, src=zero)
     _map_val(fb, b, cx, _global_map(fb, b, cx, T_TRIES), fac, 'ptr', dst=trs)
     fb.label('ptr')
-    _log_ev(fb, b, cx, helpers, 'tpay', [('f', fb.get(fac, 'kind')), ('ok', okv), ('n', ni), ('sent', trs)])
+    _log_ev(fb, b, cx, helpers, 'tpay', [('f', fb.get(fac, 'kind')), ('ok', okv), ('n', ni), ('sent', trs), ('vd', plan_did(fb, b, cx, fac))])
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, T_TRIES), fb.dyn(fac))
     fb.label('pfirst')
     _mset(fb, b, phm, fac, ni)
@@ -630,7 +630,7 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     fb.label('fok')
     _bump(fb, b, cx, _pair_map(fb, b, cx, T_SETTLED, fac), px, 1.0)
     fb.label('fset')
-    _log_ev(fb, b, cx, helpers, 'tsettle', [('f', fb.get(fac, 'kind')), ('to', fb.get(px, 'kind')), ('r', fr), ('d', dlt)])
+    _log_ev(fb, b, cx, helpers, 'tsettle', [('f', fb.get(fac, 'kind')), ('to', fb.get(px, 'kind')), ('r', fr), ('d', dlt), ('vd', plan_did(fb, b, cx, fac))])
     _mset(fb, b, _global_map(fb, b, cx, T_FIN), fac, fr)
     fb.label('fdrop')
     b.call('haxe.ds.ObjectMap.remove', sm, fb.dyn(fac))
@@ -666,7 +666,7 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     _mset(fb, b, lm, fac, nd)
     _log_ev(fb, b, cx, helpers, 'tneed', [('f', fb.get(fac, 'kind')), ('act', 'set'), ('amt', gk), ('gc', gc),
                                           ('rem', rem), ('stk', b.call('ent.Faction.getResource', fac, b.const('i32', 0))),
-                                          ('cost', b.call('ent.Faction.getCurrentContractCost', fac))])
+                                          ('cost', b.call('ent.Faction.getCurrentContractCost', fac)), ('vd', plan_did(fb, b, cx, fac))])
     fb.op('JAlways', offset='needok')
     fb.label('clear')
     had = b.call('haxe.ds.ObjectMap.get', nm, fb.dyn(fac))
@@ -675,7 +675,7 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, T_LOGGED), fb.dyn(fac))
     _log_ev(fb, b, cx, helpers, 'tneed', [('f', fb.get(fac, 'kind')), ('act', 'clear'), ('amt', gk), ('gc', gc), ('rem', rem),
                                           ('stk', b.call('ent.Faction.getResource', fac, b.const('i32', 0))),
-                                          ('cost', b.call('ent.Faction.getCurrentContractCost', fac))])
+                                          ('cost', b.call('ent.Faction.getCurrentContractCost', fac)), ('vd', plan_did(fb, b, cx, fac))])
     fb.op('JAlways', offset='end')
     fb.label('needok')
     fb.op('JSLt', a=rem, b=b.const('f64', TR_MINREM), offset='end')
@@ -794,7 +794,7 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     nl = _uid('tpn')
     fb.op('JFalse', cond=emit, offset=nl)
     _log_ev(fb, b, cx, helpers, 'tcand', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('sp', sp), ('cp', cp),
-                                          ('acc%', acc), ('ask', askf)])
+                                          ('acc%', acc), ('ask', askf), ('vd', plan_did(fb, b, cx, fac))])
     fb.label(nl)
     fb.op('JSLte', a=sc, b=best, offset='tpl')
     fb.op('Mov', dst=best, src=sc)
