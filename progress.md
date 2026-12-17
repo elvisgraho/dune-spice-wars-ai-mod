@@ -64,7 +64,9 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   (9 with a live order, all stopped the same second). Not reachable between AIs: an answer after a leader change and a
   receiver whose confirm lacks the resources, because an AI answers inside `proposeTrade` (about 1 s) and asks at most
   the partner's stock; both need a human party (the mixed-play match). New `diplocase` (fast + Influence cap 1200,
-  Fremen 0 Influence) to reach `both sent`. `mod log` line `plan consistency:` counts double responses, contradictory
+  Fremen 0 Influence) to reach `both sent`. `024424` flagged 5 orders issued under peace and 1 war on a partner:
+  all check false positives (the war's own siege logged the same second after `dtend`; a truce whose treaty had
+  ended still counted as partner), fixed in scorecard (batch 14). `mod log` line `plan consistency:` counts double responses, contradictory
   declarations and stale offensive orders. 225407 / 222507: 0 double, 0 stale; 3 / 1 wars on a peace partner
   (`dtend` and `dwar` st0 Peace in the same second; judge each by its `pdec` why). Open: `bcamp` rows have no
   target faction; forgone gain is only `pdec` `lost`/`hold`. Kept peace coded (batch 7, unchecked): a peace we

@@ -807,8 +807,9 @@ def _live_pdec(ev):
                      for d in ev['dsend'])
         started = [d for d in ev['dtrt'] if {d.get('f'), d.get('to')} == pair and _g(d) <= g]
         ended = [d for d in ev['dtend'] if {d.get('f'), d.get('to')} == pair and _g(d) <= g]
+        last_end = max((_g(d) for d in ended), default=-1)  # the war's own call logs its dtend first, so it ends the treaty here
         partner = len(started) > len(ended) or any(
-            {p.get('f'), p.get('to')} == pair and p.get('act') == 'truce' and _n(p.get('r')) == 1 and _g(p) <= g for p in pd)
+            {p.get('f'), p.get('to')} == pair and p.get('act') == 'truce' and _n(p.get('r')) == 1 and last_end < _g(p) <= g for p in pd)
         if recent or partner:
             bad.append((e, recent, partner))
     if dw:
@@ -829,7 +830,8 @@ def _live_consistency(ev):
     war`: a `dstat` of st1 War with no `dwar` on the pair within a second (the status changed by a path that declares
     nothing, e.g. treason; a log without `dstat` falls back to a `dbrk` of st0 War, which sees only pairs that had a treaty). Stale offensive command:
     an ArmySiege / ArmyFight `order` on a faction whose treaty with the owner started while the order lived and the order
-    outlived it by more than 10 s (`stop` row of its oid, none = until the log ends), an order issued while the treaty was open,
+    outlived it by more than 10 s (`stop` row of its oid, none = until the log ends), an order issued while the treaty was open
+    (an order row after the `dtend` of the same game second follows the war that ended the treaty: not issued under peace),
     or a `strike` start inside an open treaty. `bcamp` names no target faction, so it is not judged."""
     def pair(a, b):
         return frozenset((a, b))
@@ -906,6 +908,9 @@ def _live_consistency(ev):
         if e.get('oid') is not None:
             stops.setdefault(e.get('oid'), _g(e))
     kept, issued = [], []
+    ended_at = {}  # (pair, g of its dtend) -> log line: an order at that very second counts as issued under peace only above it
+    for d in ev['dtend']:
+        ended_at.setdefault((pair(d.get('f'), d.get('to')), _g(d)), d.get('_line'))
     for e in ev['order']:
         tgt = e.get('tgt')
         foe = tgt.get('o') if isinstance(tgt, dict) else None
@@ -915,6 +920,11 @@ def _live_consistency(ev):
         end = stops.get(e.get('oid'), float('inf'))
         for a, b in spans.get(pair(e.get('f'), foe), ()):
             if a + 1 < g <= b:
+                line = ended_at.get((pair(e.get('f'), foe), b))
+                # at the end second itself the treaty is already gone when the order row follows the dtend (the war that ended it
+                # is declared by the same pass that issues the order); a log row without a line is read as after it
+                if g == b and (line is None or e.get('_line') is None or e['_line'] > line):
+                    continue
                 issued.append(e)
                 break
             if g <= a and min(end, b) - a > 10 and end > a:

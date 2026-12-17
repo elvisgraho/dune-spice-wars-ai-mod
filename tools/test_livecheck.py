@@ -148,6 +148,25 @@ class LiveCheck(unittest.TestCase):
             self.assertIn(word, out)
         self.assertNotIn('plan consistency', '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}])))
 
+    def test_order_of_the_war_that_ended_the_treaty_is_not_issued_under_peace(self):
+        # the war ends the treaty inside its own call (dtend first), and the same pass issues the siege: an order row after the dtend
+        # of that second is a war order; one before it was issued under peace. An old truce whose treaty ended is no partner.
+        tgt = {'id': 1, 'k': 'Village', 'o': 'Fremen'}
+        pair = {'f': 'Smugglers', 'to': 'Fremen'}
+        order = lambda oid, line: {'e': 'order', 'oid': oid, 'f': 'Smugglers', 'tgt': tgt, 'act': 'ArmySiege', 'g': 500.0, '_line': line}
+        ev = [{'e': 'pdec', 'f': 'Fremen', 'to': 'Smugglers', 'act': 'truce', 'r': 1, 'g': 100.0},
+              {'e': 'dtrt', **pair, 'k': 'ImproveRelations', 'g': 101.0},
+              order(1, 10),
+              {'e': 'dtend', **pair, 'k': 'ImproveRelations', 'age': 40000, 'g': 500.0, '_line': 20},
+              {'e': 'dwar', **pair, 'r': 1, 'st0': 'Peace', 'bk': 0, 'g': 500.0, '_line': 21},
+              {'e': 'pdec', **pair, 'act': 'war', 'why': 'dmz', 'st': 0, 'g': 500.0},
+              order(2, 22)]
+        out = '\n'.join(scorecard.livecheck(ev))
+        self.assertIn('issued under peace 1', out)
+        self.assertIn('dwar 1: on a partner 0', out)
+        out = '\n'.join(scorecard.livecheck([e for e in ev if e.get('oid') != 1]))
+        self.assertIn('issued under peace 0', out)  # the war order after the dtend alone is no case
+
     def test_diplomacy_cases_line(self):
         tgt = lambda o: {'id': 1, 'k': 'Village', 'o': o}
         pact = {'stre': '[ImproveRelations]', 'rtre': '[ImproveRelations]'}
