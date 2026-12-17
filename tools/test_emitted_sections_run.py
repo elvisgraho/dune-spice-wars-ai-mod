@@ -2,6 +2,7 @@
 opcode, or a runaway loop, and reaches its end. These tests assert no AI decision, radius or bar: the live matches
 judge those. Two state-integrity checks sit at the bottom (a refused claim marks nothing, a failed engine command
 records nothing). AIMOD_TEST_BOOT picks the boot file (hlboot.dat default)."""
+import copy
 import json
 import unittest
 from pathlib import Path
@@ -214,6 +215,21 @@ class EmittedSectionsRun(unittest.TestCase):
         p.regs = {0: Obj(), 1: Obj(posx=0, posy=0), 2: Obj(posx=10, posy=0)}
         self.reaches(p, 0, {'end'})
         self.assertTrue(p.regs[p.frame['res']])
+
+    def test_raid_supply_runs_vanilla_check_with_a_free_drop(self):
+        """aimod_raidsup always asks the shared vanilla supply check (a held free drop included: the check models it);
+        a leg it refuses refuses the raid, a short leg passes."""
+        mech = next(i for i, n in self.p.names.items() if n.endswith('Unit.isMechanical'))
+        self.p.handlers[mech] = lambda a: False
+        owner = Obj()
+        for leg, ok in ((300.0, False), (30.0, True)):
+            p = self.p.setup('build_raidsup')
+            p.handlers[p.frame['vcore']] = lambda a, d: d < 100
+            p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+            p.maps[p.map_ids['sdfree']][owner] = 100.0  # a free drop seen now
+            p.regs = {0: Obj(maxSupply=300, supply=300, owner=owner, posx=0, posy=0), 1: leg, 2: leg, 3: False}
+            self.reaches(p, 0, {'end'})
+            self.assertEqual(p.regs[p.frame['res']], ok)
 
     # capture / go / claim
     def test_capture_observation_runs(self):
@@ -433,6 +449,20 @@ class EmittedSectionsRun(unittest.TestCase):
                            frame['orig']: lambda *a: got.append(a)})
         self.reaches(p, 0, {'ret'})
         self.assertTrue(got, 'the vanilla micro command must reach an army no rule holds')
+
+    def test_retreat_neutral_fight_runs(self):
+        from test_retreat_wave import Wrapper  # the fight retreat wrapper over its fixture (raw 1.0: no enemy power counted)
+        for neutral_power in (100000, 1):
+            with self.subTest(neutral_power=neutral_power):
+                w = Wrapper(self.p, raw=1.0)
+                w.state['armies'].append(Obj(posx=110, posy=0, power=neutral_power, owner=None, isFighting=True))
+                w.p.handlers[w.p.frames['build_retreat']['mission']] = lambda fac, a: True  # on a mission: the old rules left it to vanilla
+                bal, logs = w.run()
+                self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
+                self.assertIsNotNone(bal)
+                self.assertEqual([e['act'] for e in logs if e.get('e') == 'retreat'],
+                                 ['neutral'] if neutral_power > 1000 else [])
+                self.assertIn(w.wave, w.p.maps[w.p.map_ids['alr']])  # the life sample `odead` reads
 
     def test_opzone_pass_runs(self):
         p = self.p
@@ -1797,8 +1827,10 @@ class EmittedSectionsRun(unittest.TestCase):
 
 
 class RoleplayBanTable(unittest.TestCase):
-    """`aimod_rpban` over the worm build's fixture policy (campaign_probe.ROLEPLAY_CONFIG: Ecaz may not declare on Vernius
-    before game second 2400, nor on Corrino at all). The default build holds the empty table (test_scenario_config)."""
+    """The roleplay table (rules/roleplay.py `rptab`) over the worm build's fixture policy (campaign_probe.ROLEPLAY_CONFIG:
+    Ecaz may not declare on Vernius before game second 2400, nor on Corrino at all): `aimod_rpon` seeds and sweeps it,
+    `aimod_rpban` reads it, `aimod_rpadv` replaces a faction's adviser entries. The default build holds an empty table
+    (test_scenario_config)."""
 
     @classmethod
     def setUpClass(cls):
@@ -1808,33 +1840,139 @@ class RoleplayBanTable(unittest.TestCase):
     def tearDownClass(cls):
         cls.p = None
 
+    def setUp(self):
+        p = self.p
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.logs = []
+        self.ecaz, self.vernius, self.corrino, self.atreides = (Obj(kind=k) for k in ('Ecaz', 'Vernius', 'Corrino', 'Atreides'))
+        self.facs = [self.ecaz, self.vernius, self.corrino, self.atreides]
+
+    def game(self, now):
+        self.p.maps[self.p.frames['build_roleplay_ban']['cx'].global_of('$Game')] = \
+            Obj(inst=Obj(state=Obj(time=now, factions=Obj(array=self.facs))))
+
+    def rpon(self, fac, now):
+        child = copy.copy(self.p).setup('build_roleplay_on')
+        child.maps, child.logs, child.handlers = self.p.maps, self.p.logs, {}
+        self.game(now)
+        child.regs[0] = fac
+        self.assertEqual(child.run(0, {'end'}), 'end')
+
     def ban(self, fac, victim, now):
         p = self.p.setup('build_roleplay_ban')
-        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
+        self.game(now)
+        p.handlers = {}
         p.regs[0], p.regs[1] = fac, victim
         self.assertEqual(p.run(0, {'end'}), 'end')
         return p.regs[p.frame['res']]
 
-    def test_banned_until_the_deadline_and_free_after(self):
-        ecaz, vernius = Obj(kind='Ecaz'), Obj(kind='Vernius')
-        self.assertTrue(self.ban(ecaz, vernius, 0.0))
-        self.assertTrue(self.ban(ecaz, vernius, 2399.0))
-        self.assertFalse(self.ban(ecaz, vernius, 2400.0))
-        self.assertFalse(self.ban(ecaz, vernius, 9000.0))
+    def adv(self, fac, items, now):
+        p = self.p.setup('build_roleplay_adv')
+        self.game(now)
+        fid = {name: f for f, name in p.names.items()}
 
-    def test_a_rule_without_until_lasts_the_match(self):
-        self.assertTrue(self.ban(Obj(kind='Ecaz'), Obj(kind='Corrino'), 99999.0))
+        def typeof(v):
+            return 0 if v is None else 3 if isinstance(v, bool) else 1 if isinstance(v, (int, float)) and float(v).is_integer() \
+                else 2 if isinstance(v, (int, float)) else 4 if isinstance(v, dict) else 6
+        natives = {'hl.types.ArrayDyn.get_length': len, 'hl.types.ArrayDyn.getDyn': lambda arr, i: arr[i],
+                   '$Type.typeof': typeof, '$Reflect.fields': lambda o: list(o) if isinstance(o, dict) else []}
+        p.handlers = {fid[n]: fn for n, fn in natives.items()}
+        p.handlers[p.frame['helpers']['rpon']] = lambda f: self.rpon(f, now)
+        p.regs[0], p.regs[1] = fac, items
+        self.assertEqual(p.run(0, {'end'}, limit=200000), 'end')
+        return p.regs[p.frame['res']]
 
-    def test_another_pair_is_free(self):
-        ecaz, vernius = Obj(kind='Ecaz'), Obj(kind='Vernius')
-        self.assertFalse(self.ban(ecaz, Obj(kind='Atreides'), 10.0))
-        self.assertFalse(self.ban(vernius, ecaz, 10.0))  # the ban is directed
-        self.assertFalse(self.ban(None, vernius, 10.0))
+    def rows(self, kind):
+        return [{k: v for k, v in r.items() if k != 'e'} for r in self.p.logs if r.get('e') == kind]
+
+    def test_seeded_scenario_ban_works_as_before(self):
+        self.rpon(self.ecaz, 0.0)
+        self.assertEqual(self.rows('rpon'), [
+            {'f': 'Ecaz', 'to': 'Vernius', 'until': 2400, 'rule': 0, 'src': 'scn'},
+            {'f': 'Ecaz', 'to': 'Corrino', 'until': None, 'rule': 1, 'src': 'scn'}])
+        self.assertTrue(self.ban(self.ecaz, self.vernius, 0.0))
+        self.assertTrue(self.ban(self.ecaz, self.vernius, 2399.0))
+        self.assertTrue(self.ban(self.ecaz, self.corrino, 99999.0))  # a rule without until lasts the match
+        self.assertFalse(self.ban(self.ecaz, self.vernius, 2400.0))
+        self.assertFalse(self.ban(self.ecaz, self.vernius, 9000.0))
+
+    def test_a_lapsed_entry_logs_one_rpoff(self):
+        self.rpon(self.ecaz, 0.0)
+        self.rpon(self.ecaz, 2399.0)
+        self.assertEqual(self.rows('rpoff'), [])
+        self.rpon(self.ecaz, 2400.0)
+        self.rpon(self.ecaz, 2430.0)
+        self.assertEqual(self.rows('rpoff'), [{'f': 'Ecaz', 'to': 'Vernius', 'why': 'expired'}])
+        self.assertEqual(len(self.rows('rpon')), 2)  # seeded once
+
+    def test_another_pair_is_free_and_an_empty_table_is_false(self):
+        self.assertFalse(self.ban(self.ecaz, self.vernius, 10.0))  # nothing seeded yet
+        self.rpon(self.ecaz, 0.0)
+        self.assertFalse(self.ban(self.ecaz, self.atreides, 10.0))
+        self.assertFalse(self.ban(self.vernius, self.ecaz, 10.0))  # the ban is directed
+        self.assertFalse(self.ban(None, self.vernius, 10.0))
 
     def test_a_null_victim_asks_for_any_active_ban(self):
-        self.assertTrue(self.ban(Obj(kind='Ecaz'), None, 10.0))
-        self.assertTrue(self.ban(Obj(kind='Ecaz'), None, 9000.0))  # the Corrino rule still holds
-        self.assertFalse(self.ban(Obj(kind='Vernius'), None, 10.0))
+        self.rpon(self.ecaz, 0.0)
+        self.assertTrue(self.ban(self.ecaz, None, 10.0))
+        self.assertTrue(self.ban(self.ecaz, None, 9000.0))  # the Corrino rule still holds
+        self.assertFalse(self.ban(self.vernius, None, 10.0))
+
+    def test_adviser_list_adds_changes_and_removes(self):
+        a, e = self.atreides, self.ecaz
+        self.assertIsNone(self.adv(a, [Obj(kind='forbidDeclaration', faction='Ecaz')], 10.0))
+        self.assertEqual(self.rows('rpon'), [{'f': 'Atreides', 'to': 'Ecaz', 'until': None, 'rule': -1, 'src': 'adv'}])
+        self.assertTrue(self.ban(a, e, 5000.0))
+        self.assertIsNone(self.adv(a, [Obj(kind='forbidDeclaration', faction='Ecaz')], 20.0))  # unchanged: untouched, unlogged
+        self.assertEqual(len(self.rows('rpon')), 1)
+        self.assertEqual(self.rows('rpoff'), [])
+        self.assertIsNone(self.adv(a, [Obj(kind='forbidDeclaration', faction='Ecaz', untilGameS=500)], 30.0))  # a new expiry
+        self.assertEqual(self.rows('rpoff'), [{'f': 'Atreides', 'to': 'Ecaz', 'why': 'replaced'}])
+        self.assertEqual(self.rows('rpon')[-1], {'f': 'Atreides', 'to': 'Ecaz', 'until': 500, 'rule': -1, 'src': 'adv'})
+        self.assertTrue(self.ban(a, e, 499.0))
+        self.assertFalse(self.ban(a, e, 500.0))
+        self.assertIsNone(self.adv(a, [Obj(kind='forbidDeclaration', faction='Corrino'), Obj(kind='forbidDeclaration', faction='Vernius')], 40.0))  # Ecaz goes, two come
+        self.assertEqual(self.rows('rpoff')[-1], {'f': 'Atreides', 'to': 'Ecaz', 'why': 'removed'})
+        self.assertTrue(self.ban(a, self.corrino, 41.0) and self.ban(a, self.vernius, 41.0))
+        self.assertFalse(self.ban(a, e, 41.0))
+        self.assertIsNone(self.adv(a, None, 50.0))  # a null list is the empty list
+        self.assertFalse(self.ban(a, None, 51.0))
+
+    def test_a_lapsed_adviser_entry_is_not_logged_off_twice(self):
+        a = self.atreides
+        self.assertIsNone(self.adv(a, [Obj(kind='forbidDeclaration', faction='Ecaz', untilGameS=100)], 10.0))
+        self.rpon(a, 100.0)
+        self.assertIsNone(self.adv(a, [], 110.0))
+        self.assertEqual(self.rows('rpoff'), [{'f': 'Atreides', 'to': 'Ecaz', 'why': 'expired'}])
+
+    def test_adviser_entries_leave_the_scenario_ban_alone(self):
+        self.assertIsNone(self.adv(self.ecaz, [Obj(kind='forbidDeclaration', faction='Atreides')], 10.0))
+        self.assertTrue(self.ban(self.ecaz, self.vernius, 10.0))  # the seeded entries stayed
+        self.assertTrue(self.ban(self.ecaz, self.atreides, 10.0))
+        self.assertIsNone(self.adv(self.ecaz, [], 20.0))
+        self.assertTrue(self.ban(self.ecaz, self.corrino, 20.0))
+        self.assertFalse(self.ban(self.ecaz, self.atreides, 20.0))
+
+    def test_an_adviser_cannot_touch_a_scenario_victim(self):
+        for item in (Obj(kind='forbidDeclaration', faction='Vernius', untilGameS=100), Obj(kind='forbidDeclaration', faction='Corrino')):
+            with self.subTest(item=item):
+                self.assertEqual(self.adv(self.ecaz, [Obj(kind='forbidDeclaration', faction='Atreides'), item], 10.0), 'scoped')
+                self.assertFalse(self.ban(self.ecaz, self.atreides, 10.0))  # refused whole
+                self.assertTrue(self.ban(self.ecaz, self.vernius, 2000.0))  # not shortened to the adviser's 100
+                self.assertFalse(self.ban(self.ecaz, self.vernius, 2400.0))
+
+    def test_an_invalid_list_is_refused_whole(self):
+        a = self.atreides
+        bad = [[Obj(kind='forbidDeclaration', faction='Atreides')], [Obj(kind='forbidDeclaration', faction='Nobody')], [Obj(kind='forbidDeclaration', faction=5)], [Obj(kind='x', faction='Ecaz')], [Obj(kind=5, faction='Ecaz')], [Obj(faction='Ecaz')],
+               [Obj(kind='forbidDeclaration', faction='Ecaz', extra=1)],
+               [Obj(kind='forbidDeclaration', faction='Ecaz', untilGameS=0)], [Obj(kind='forbidDeclaration', faction='Ecaz', untilGameS='5')], [7],
+               [Obj(kind='forbidDeclaration', faction='Ecaz'), Obj(kind='forbidDeclaration', faction='Ecaz', untilGameS=9)],
+               [Obj(kind='forbidDeclaration', faction=k) for k in ('Ecaz', 'Vernius', 'Corrino', 'Nobody', 'Atreides')]]
+        for items in bad:
+            with self.subTest(items=items):
+                self.assertEqual(self.adv(a, [Obj(kind='forbidDeclaration', faction='Vernius')] + items, 10.0), 'rule')
+                self.assertFalse(self.ban(a, None, 10.0))  # not even the valid first element
+        self.assertEqual(self.rows('rpon'), [])
 
 
 if __name__ == '__main__':

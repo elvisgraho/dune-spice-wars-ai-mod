@@ -1060,9 +1060,11 @@ def _live_opvan(ev):
 
 
 def _live_roleplay(ev):
-    """Roleplay ban adherence per `rpon` rule (A may not declare on B before `until`): violations, blocked choices, expiry, verdict."""
+    """Roleplay ban adherence per `rpon` rule (A may not declare on B before `until`): violations, blocked choices, expiry,
+    verdict. Scenario rules (`rpon` src scn or none) judge the whole match; each adviser entry (src adv) is its own line over
+    its episode, from its `rpon` to its `rpoff` or `until`, whichever is first."""
     out = []
-    for on in sorted(ev['rpon'], key=_g):
+    for on in sorted((e for e in ev['rpon'] if e.get('src') != 'adv'), key=_g):
         a, b = on.get('f'), on.get('to')
         until = _n(on.get('until'))
         live = lambda e: until is None or _g(e) < until  # noqa: E731 - the ban still holds at this row
@@ -1091,13 +1093,32 @@ def _live_roleplay(ev):
         elif until is not None:
             line += f' | expired at g {int(until)}'
         out.append(line)
+    offs = sorted(ev['rpoff'], key=_g)
+    for on in sorted((e for e in ev['rpon'] if e.get('src') == 'adv'), key=_g):
+        a, b, start, until = on.get('f'), on.get('to'), _g(on), _n(on.get('until'))
+        pair = lambda e: e.get('f') == a and e.get('to') == b  # noqa: E731
+        off = next((x for x in offs if pair(x) and _g(x) >= start), None)
+        ends = [x for x in (until, _g(off) if off else None) if x is not None]
+        end = min(ends) if ends else None
+        inwin = lambda e: _g(e) >= start and (end is None or _g(e) < end)  # noqa: E731 - the entry holds at this row
+        wars = [e for e in ev['dwar'] if pair(e) and inwin(e)]
+        routed = [_g(e) for e in ev['dwar'] if pair(e)]
+        stat = [e for e in ev['dstat'] if pair(e) and inwin(e) and e.get('st1') == 'War'
+                and e.get('st0') in ('Peace', 'TributeLiege', 'TributeSubject') and not any(abs(_g(e) - g) <= 1 for g in routed)]
+        blk = [e for e in ev['rpblk'] if pair(e) and inwin(e)]
+        verdict = 'VIOLATION' if wars or stat else ('ok' if blk else 'inconclusive (the ban never bit)')
+        why = (f'ended g {int(_g(off))} ({off.get("why")})' if off is not None and end == _g(off)
+               else f'expires g {int(until)}' if until is not None else 'to match end')
+        out.append(f'roleplay adviser {a}->{b} from g {int(start)}, {why}: {verdict} | voluntary dwar {len(wars)} '
+                   f'| War without dwar (treason or an effect, unattributed) {len(stat)} | blocked {len(blk)}'
+                   + (f' [{_cnt(e.get("src") for e in blk)}]' if blk else ''))
     return out
 
 
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
               'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
               'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
-              'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat', 'rpon', 'rpblk', 'dtru')
+              'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat', 'rpon', 'rpoff', 'rpblk', 'dtru')
 
 
 def livecheck(events):

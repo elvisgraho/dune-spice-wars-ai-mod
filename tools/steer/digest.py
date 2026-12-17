@@ -2,15 +2,22 @@
 logged, plus the public `bthreat` numbers. Nothing about another faction's armies or positions reaches it.
 
 Rows read (aireport.parse_lines dicts): snap, strat, bcamp (act state), bthreat, dmode, order, phase, end, stop, ascore,
-odead, gack, gfx. Everything else is ignored, so a new row kind cannot change a digest."""
+odead, gack, gfx, rpon, rpoff. Everything else is ignored, so a new row kind cannot change a digest.
+
+The `rules` block (adviser roleplay rules): `rev` the faction's last accepted goals-file revision (the baseRevision a rules
+edit must carry), `victims` the other factions still alive (a bthreat row within ALIVE_AGE: an eliminated faction has no
+main base and logs none), `items` the active rules of this faction, `src` adv (editable) or scn (the scenario's, read
+only), each with a stable id (never reused in a match), `max` the adviser list bound. `fit` never trims it."""
 import json
 from collections import deque
 
-from steer.model import METRICS
+import goalspec
+from steer.model import METRICS, SRC_ADV, SRC_SCN, Rule
 
 TARGET_AGE = 120.0   # an ascore row older than this no longer makes its village a candidate
 LOSS_WINDOW = 300.0  # odead rows counted
 NO_ETA = 999.0       # bthreat's eta when no faction is near a win
+ALIVE_AGE = 900.0    # a faction with no bthreat row for this long is treated as eliminated
 TREND_SNAPS = 5      # snap rows (one per game day) the net-rate trend looks at
 
 
@@ -41,6 +48,13 @@ class DigestBuilder:
         self.deaths = deque()        # game s of own odead rows
         self.goal = {}               # rev, tgt, exp, st, need, qty, prev_qty
         self.rows_seen = 0
+        self.seen = {}               # faction -> game s of its last bthreat row
+        self.rev = 0                 # last accepted goals-file revision of this faction (goal or rules)
+        self.scn = {}                # victim -> until: the scenario's rules (rpon src scn), read only
+        self.adv = {}                # victim -> until: the adviser list the game accepted
+        self.ids = {}                # (src, victim) -> rule id; the counter never reuses one
+        self.next_id = 1
+        self.pending_rules = {}      # published rules revision -> the adviser list it asks for
 
     # ---- feeding
     def observe(self, row):
@@ -51,6 +65,7 @@ class DigestBuilder:
         kind, f = row.get('e'), row.get('f')
         if kind == 'bthreat' and isinstance(row.get('eta'), (int, float)) and f:
             self.eta[f] = row['eta']
+            self.seen[f] = self.g
             return
         if f != self.f:
             return
@@ -97,7 +112,43 @@ class DigestBuilder:
     def _on_odead(self, r):
         self.deaths.append(r.get('g', self.g))
 
+    def _on_rpon(self, r):
+        if r.get('src', SRC_SCN) == SRC_SCN and isinstance(r.get('to'), str):
+            self.scn[r['to']] = r.get('until')
+
+    def _on_rpoff(self, r):
+        src = r.get('src', SRC_SCN)
+        (self.scn if src == SRC_SCN else self.adv).pop(r.get('to'), None)
+        self.ids.pop((src, r.get('to')), None)
+
+    def expect_rules(self, rev, rules):
+        """A rules update was published as revision `rev`: `rules` (goals-file rule dicts) is the adviser list the game
+        takes if it accepts."""
+        self.pending_rules[rev] = {r['faction']: r['untilGameS'] for r in rules}
+
+    def _rule_id(self, src, victim):
+        if (src, victim) not in self.ids:
+            self.ids[(src, victim)] = self.next_id
+            self.next_id += 1
+        return self.ids[(src, victim)]
+
+    def rules_view(self):
+        """The rules block of the digest (see the module docstring). Expired rules drop out here, not only on rpoff."""
+        items = [Rule(self._rule_id(src, v), v, u, src) for src, table in ((SRC_SCN, self.scn), (SRC_ADV, self.adv))
+                 for v, u in table.items() if u is None or u > self.g]
+        alive = sorted(f for f, g in self.seen.items() if f != self.f and self.g - g <= ALIVE_AGE)
+        return {'rev': self.rev, 'victims': alive, 'items': [r.view() for r in items], 'max': goalspec.MAX_RULES}
+
     def _on_gack(self, r):
+        rules = self.pending_rules.pop(r.get('rev'), None)
+        if r.get('status') == 'accepted' and isinstance(r.get('rev'), int):
+            self.rev = max(self.rev, r['rev'])
+        if rules is not None:  # the ack of a rules update: it is not a goal
+            if r.get('status') == 'accepted':
+                for victim in set(self.adv) - set(rules):
+                    self.ids.pop((SRC_ADV, victim), None)  # a removed rule's id is gone for good
+                self.adv = rules
+            return
         if r.get('status') != 'accepted':
             return
         exp = r.get('exp')
@@ -176,6 +227,7 @@ class DigestBuilder:
              'targets': self.targets(),
              'losses': self.losses(),
              'goal': self.goal_view(),
+             **({'rules': self.rules_view()} if self.lim.rules_on else {}),
              'budget': budget,
              'ledger': ledger_tail}
         return self.fit(d)
@@ -215,7 +267,8 @@ def content_hash(d):
     econ, goal = d['econ'], d['goal']
     core = [d['posture']['post'], d['posture']['tgt'], (d.get('campaign') or {}).get('ph'), d['threat']['leader'],
             d.get('doctrine'), len(d['missions']), [t['id'] for t in d['targets']], econ.get('structs'),
-            econ.get('armies'), goal['tgt'], goal['st'], goal['active'], goal['progressing'], d['budget']['left']]
+            econ.get('armies'), goal['tgt'], goal['st'], goal['active'], goal['progressing'], d['budget']['left'],
+            (d.get('rules') or {}).get('rev'), (d.get('rules') or {}).get('victims')]
     return hash(dump(core))
 
 

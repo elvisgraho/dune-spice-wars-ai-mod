@@ -80,31 +80,43 @@ def _war_cost(fb, b, cx, fac, victim):
 
 
 def _rpblk_row(fb, b, cx, helpers, fac, victim, src, s, mp, ep, stc, live, inf):
-    """One `rpblk` row (docs/LOG-CONTRACT.md): the roleplay ban refused a voluntary war of fac on victim. `rule` / `until`
-    are the matching `forbidDeclaration` rule's index and end second (-1 / null if none matches), read from the build's
-    policy table like `aimod_rpban`; `s` the structure the opportunity is about (register, may be null)."""
-    from rules.roleplay import _rules
-    rule, until = fb.reg(cx.t('i32')), fb.reg(cx.t('dyn'))
+    """One `rpblk` row (docs/LOG-CONTRACT.md): the roleplay ban refused a voluntary war of fac on victim. The runtime
+    table entry of fac on the victim's kind (rules/roleplay.py `rptab`, the one `aimod_rpban` read) gives `by` (its src,
+    `scn` or `adv`) and `until` (integer second, null = the whole match); `rule` is the scenario rule's index for a `scn`
+    entry (read from the build's policy constants) and -1 otherwise; `s` the structure the opportunity is about
+    (register, may be null)."""
+    from rules.roleplay import _arr, _rules, _scan
+    rule, until, by = fb.reg(cx.t('i32')), fb.reg(cx.t('dyn')), fb.reg(cx.t('dyn'))
     fb.op('Mov', dst=rule, src=b.const('i32', -1))
     fb.op('Null', dst=until)
+    fb.op('Null', dst=by)
+    done = _uid('rpd')
+    arr = _arr(fb, b, cx, fac, False)
+    fb.op('JNull', reg=arr, offset=done)
+    fk, vk = b.field(fac, 'kind'), b.field(victim, 'kind')
+    fb.op('JNull', reg=fk, offset=done)
+    fb.op('JNull', reg=vk, offset=done)
+    e = _scan(fb, b, cx, arr, vk)
+    fb.op('JNull', reg=e, offset=done)
+    fb.op('Mov', dst=by, src=fb.get(e, 'src'))
+    eu = fb.get(e, 'until')
+    skip = _uid('rpu')
+    fb.op('JNull', reg=eu, offset=skip)
+    fb.op('Mov', dst=until, src=fb.dyn(b.to_int(b.cast(eu, 'f64'))))
+    fb.label(skip)
     rules = _rules(helpers)
     if rules:
-        done = _uid('rpd')
-        fk, vk = b.field(fac, 'kind'), b.field(victim, 'kind')
-        fb.op('JNull', reg=fk, offset=done)
-        fb.op('JNull', reg=vk, offset=done)
-        for actor, vic, u, idx in rules:
+        fb.op('JNotEq', a=b.call('String.__compare', fb.string('scn'), by), b=b.const('i32', 0), offset=done)
+        for actor, vic, _u, idx in rules:
             nxt = _uid('rpn')
             fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string(actor))), b=b.const('i32', 0), offset=nxt)
             fb.op('JNotEq', a=b.call('String.__compare', vk, fb.dyn(fb.string(vic))), b=b.const('i32', 0), offset=nxt)
             fb.op('Mov', dst=rule, src=b.const('i32', idx))
-            if u is not None:
-                fb.op('Mov', dst=until, src=fb.dyn(b.const('i32', int(u))))
             fb.op('JAlways', offset=done)
             fb.label(nxt)
-        fb.label(done)
+    fb.label(done)
     _log_ev(fb, b, cx, helpers, 'rpblk', [('f', fb.get(fac, 'kind')), ('to', fb.get(victim, 'kind')), ('src', src),
-                                          ('rule', rule), ('until', until), ('s', s), ('M', mp), ('E', ep),
+                                          ('by', by), ('rule', rule), ('until', until), ('s', s), ('M', mp), ('E', ep),
                                           ('st', stc), ('live', live), ('inf', inf)])
 
 

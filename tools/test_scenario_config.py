@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from campaign_probe import Probe
+from campaign_probe import Obj, Probe
 from rules.bkcamp.muster import parse_campaign_target
 
 SCENARIOS = Path(__file__).resolve().parents[1] / 'testbed' / 'scenarios'
@@ -229,8 +229,12 @@ class RoleplayConfigTests(unittest.TestCase):
         self.assertIn('scenario roleplay', str(e.exception))
 
     def test_without_the_key_the_table_is_always_false(self):
-        ops = Probe.shared().frames['build_roleplay_ban']['fb'].ops  # the default build: no rule code, `Ret false`
-        self.assertEqual([o.op for o in ops], ['Bool', 'Ret'])
+        p = Probe.shared().setup('build_roleplay_ban')  # the default build: no scenario rules, an empty table
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=10.0)))
+        for victim in (Obj(kind='Fremen'), None):
+            p.regs[0], p.regs[1] = Obj(kind='Atreides'), victim
+            self.assertEqual(p.run(0, {'end'}), 'end')
+            self.assertFalse(p.regs[p.frame['res']])
 
 
 if __name__ == '__main__':

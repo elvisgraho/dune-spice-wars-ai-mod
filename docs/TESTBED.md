@@ -200,7 +200,7 @@ target structure's `siege.besiegers`, `-` when not (always `-` for a target that
   another order (`addOrder`, `removeUnitFromOrders`), the rules' fallthrough to vanilla, and the rules' own `_order_change` removals (these also write `dstop`).
   Vanilla cancels the order in the same call before Action (phase < 5) or when it empties, so a `stop` row follows with the cancel reason. The rules `okeep` / `tkeep`
   paths take armies out without calling the engine and write no `uleave` (they have their own rows, no `oid`).
-- `wfail` (siege walk-plan failure, `rules/ride.py`): `f`, `tgt`, `r`, `n`, `min%`, `far`, `sup` (lowest absolute order-army supply), `ld` (target distance to our land), `oid`, `sa` (join to the order's `end`; a Waiting `end` with no `wfail` of that `oid` was cancelled elsewhere: the termination closure or a take).
+- `wfail` (siege walk-plan failure, `rules/ride.py`): `f`, `tgt`, `r`, `n`, `min%`, `far`, `sup` (lowest absolute order-army supply), `ld` (target distance to our land), `oid`, `sa` (join to the order's `end`; a Waiting `end` with no `wfail` of that `oid` was cancelled elsewhere: the termination closure or a take). Live check of the supply filters: `wfail` r InsufficientSupply with `sa` Liberate / Pillage / Annex near 0 per match (20261217 baseline 3-13 per match, 45 siege kinds in 8 matches; `sa` null ones are Defense / Move orders, not captures); each one's `wplan` row (same faction, within 2 s) must not say `bad`, and a `wstall` r InvalidThumperSlots may precede at most one per RIDE_BAD_T.
 - `sact` also carries `fo` / `ft`: the ours / theirs sides of the last launch forecast of that target (`sfc` gate), to read against `M` / `H` (what stood there at first contact); 0 when no forecast was judged. Map `fco_t` (rules/forecast.py) holds the timely part of `ours` (armies within T) next to `fco` (committed: the given units in full).
 - `sfc` also carries `pc`: 1 when we are at Peace / Tribute with the target's owner (the engine cancels a siege there in Waiting). A Waiting-cancelled Liberate whose `sfc` has `pc 1` settles the cause.
 - `tcan` (rules/orders.py `build_term_cancel`, diagnostic): one row before each cancel of checkOrderTerminations' closure on a Military siege order: `f`, `oid`, `sa`, `ph`, `tgt`, `w` (cancel site in closure order: 0-1 Shuttle refusals, 2 no units, 3 owner at Peace, 4 target can't be attacked, 5 besieged by another), `cba` (canBeAttacked), `usg` (isUnderSiege), `pc` (areAtPeace). A Waiting `end` with no `wfail` and no `tcan` of its `oid` was cancelled elsewhere.
@@ -328,8 +328,12 @@ rules). Code: `tools/rules/goals.py`, `tools/goalfeed.py`,
 5. Read the acknowledgments: `mod.cmd log --raw --event gack` (or search `game.log` for `gack`), and the goal's
    effect on the Annex scans: `--event gfx`. A target the faction scores shows up in its `ascore` rows (`tgt`).
 
-`work/goals.json` is `{"updates": [...]}` with the latest update of each faction; `work/goals.state.json` counts
-revisions per faction. `goalfeed.publish` holds an OS lock on `work/goals.lock` around its read-modify-write, so several
+`work/goals.json` is `{"updates": [...]}` with the latest update of each faction and slot (`goal`: set / clear, `rules`:
+op rules, so one never drops the other); `work/goals.state.json` counts revisions per faction (one counter for both
+slots; the game judges stale per slot). `mod.cmd goal rules FACTION [--ban VICTIM[:UNTIL]]... [--base REV]` replaces a
+faction's adviser list by hand; live check: `gack` op rules accepted, then `rpon` src adv for each ban and `rpoff` why
+removed / replaced / expired, and `rpblk` by adv on an attempted declaration; the scorecard live checks print one
+`roleplay adviser A->B` line per entry. `goalfeed.publish` holds an OS lock on `work/goals.lock` around its read-modify-write, so several
 sidecars (one per faction) and `mod.cmd goal` never drop each other's entry; `tools/steer/stress_publish.py` checks it. Both outlive the match, so an old update is accepted at the next match's first poll unless
 its updates are pinned with `--match` (the 20:18 `wormtest` match took the 19:56 match's goals at g 0.1).
 `check-worm` and `check-lardah` move a leftover `work/goals.json` to `goals.previous.json` before launch.
@@ -339,9 +343,11 @@ before starting. Use the new session token for updates.
 Events:
 
 - `gsess` (tok): a new State (match start or load); polling starts.
-- `gack` (f, rev, status, why, kind, tgt, exp), once per faction and revision: `accepted`; `rejected` with `why` the
+- `gack` (f, rev, status, why, op, kind, tgt, exp), once per faction and revision: `accepted`; `rejected` with `why` the
   first failed check (`shape`, `faction`, `revision`, `stale`, `field`, `version`, `match`, `expires`, `op`,
-  `goal`, `kind`, `priority`, `target`, `changed`, and `observed`); `duplicate` (why = its first outcome) for the same revision
+  `goal`, `kind`, `priority`, `target`, `changed`, and `observed`; op `rules` adds `base` (baseRevision not an integer
+  >= 0), `stale` (also baseRevision behind the last accepted rules revision) and `rule` / `scoped`, the reject of
+  `aimod_rpadv`; `kind`, `tgt`, `exp` are null for it); `duplicate` (why = its first outcome) for the same revision
   with the same content. The order and rules are in the `rules/goals.py` docstring. `f` is absent for an
   unknown faction; `kind`, `tgt` and `exp` echo only valid-typed values, never the file's text.
 - `gfile` (why, sz): `size` (over `GOAL_MAX_BYTES` 4096, not read), `read` (the read failed: retried next poll),
@@ -411,6 +417,30 @@ lifts that), a named trigger, dwell 180 s, no return to a dropped target for 600
 900 s after two misses in a row. A `clear` and a `noop` are free. A game-side `gack` rejection marks the ledger entry
 `game:<why>`. Providers: `none`, `random` (same menu and guards, the noise control), `claude` (Anthropic SDK, structured
 output). The SDK is imported only when `claude` is chosen. A local model is another class in `steer/providers.py`.
+
+**Adviser rules (op `rules`).** Besides goals, a steered faction may edit its adviser `forbidDeclaration` list. The digest's
+`rules` block gives `rev` (the faction's last accepted goals-file revision, the `baseRevision` an edit must carry),
+`victims` (other factions with a `bthreat` row in the last 900 game s), `items` (`id`, `to`, `until`, `src` adv = editable,
+scn = the scenario's, read only) and `max`; `budget.rleft` is the rule budget left. A reply lists changes (`add` victim +
+`until`, `change` id + `until`, `remove` id; `until` null / 0 = the whole match) and the sidecar publishes the complete
+resulting list (`goalfeed.rules_update` + `publish`). Guard refusals: `stale` (old view or `rev` not current), `rule`
+(scenario rule or unknown id, victim not in `victims`, a second rule on one victim, more than `goalspec.MAX_RULES`,
+`until` not after the digest's game time), `trigger`, `nothing` (no net change), `dwell`, `budget` (3 changed rules per
+600 s, inside the 4-edit total; one batch of four is refused whole). `--no-rules` removes the menu; `--budget-rule N`.
+`--provider scripted --plan FILE` plays a timed plan of rule edits (`testbed/steer_plans/roleplay_adviser.json`), `--heartbeat S`
+shortens the idle call period so the plan keeps time. A dry run applies its own accepted edits to the table.
+
+**Adviser rules live check** (scenario `roleplay_adviser` = `fast` + scenario ban Atreides->Harkonnen; about 13 min). Start the
+match through Steam after `mod.cmd testbed on --scenario roleplay_adviser` (the usual flow), and BEFORE its first AI tick run
+`mod.cmd steer --faction Atreides --provider scripted --plan testbed\steer_plans\roleplay_adviser.json --heartbeat 120 --live`.
+The plan (game s): 600 add Fremen until 1800, 900 new expiry 2400, 1200 remove, 1500 remove of the scenario rule (refused by
+the sidecar), 1800 add with `baseRevision` one behind and 2100 add of an unknown victim (both `force`d past the sidecar so the
+game's own refusal shows). Expect: `gack` accepted x3 (kind rules), `gack` rejected why `stale` x1 and `rule` x1; `rpon` for
+Fremen with `src` adv once (and again or not at the new expiry, per roleplay.py), `rpoff` for it at the removal, `rpblk` for
+Atreides->Fremen only between g600 and g1200 (it may be absent: an `inconclusive` pair, not a failure), the scenario
+rule's `rpon` src scn untouched and no `rpoff` for Harkonnen. Sidecar ledger (`work/steer/Atreides-scripted-*.ledger.jsonl`):
+three `ok` rules entries, one `rule` (scenario refusal), then `game:stale` and `game:rule`; the report prints
+`forced_rule_edits` 2. The scenario's own ban is always listed in the digest (`--digest-log`) as `src` scn.
 
 ## Task board arbitration row (`tpick`)
 
@@ -647,7 +677,8 @@ From `ai-mod/`, using the project Python, replace `NAME` with a fresh matrix nam
   to anyone, `lost to an enemy` only to another faction. Gained matches the Annex `Success` count for Fremen, Harkonnen and Smugglers; Atreides gained 16 against 13 Annex / Liberate `Success` (3 villages have no `end` row for it; cause not traced).
 - Economy. `soln`, the net Solari the game reports per game day (30 game s: consecutive `snap` stock deltas are about one `soln`), mean from 5 min,
   mean of the last 6 days, least-squares slope per game hour, values at the checkpoints; structures (all buildings) and army cap `cp`.
-- Casualties. `odead` counts removals as dead on orders. Off-order deaths can be missing. `odead` fields: `f`, `a` (army, with position), `tgt`, `hp` (0 = dead), `ph`, `n` (armies in the order), `oid` (the order), `kl` (killer: first opponent in the victim's `combatInfos`, entity with kind / owner / position; null when none left), `ci` (opponents listed), `db` (distance to the owner's nearest active main base, 1073741824 = none). Changes
+- Casualties. `odead` counts removals as dead on orders. Off-order deaths can be missing. `odead` fields: `f`, `a` (army, with position), `tgt`, `hp` (0 = dead), `lr` (life ratio at the army's last sample in a fight, rules/heal/retreat.py map `alr`; x100, -100 = never sampled; the real life before the death), `ph`, `n` (armies in the order), `oid` (the order), `kl` (killer: first opponent in the victim's `combatInfos`, entity with kind / owner / position; null when none left), `ci` (opponents listed), `db` (distance to the owner's nearest active main base, 1073741824 = none). Changes
+- Neutral fights (fight retreat `neutral`). Live check: `retreat` rows with `act` `neutral` (fields `en` / `my` = neutral / our power in the fight, `adj` 0) for armies fighting Militia / Rebels / Renegades, ours <= 0.65 x theirs; `odead` `lr` of Resupply-order deaths (before: ~5% median; a retreat that works shows them leaving at 30-60%) and Resupply-order deaths per faction against 6.5-8.9% of Resupply orders. `en` stays 0 in every row when neutral Militia are not in `State.armies` (then the gate is inert: check this first).
   in order use or direct commands can change coverage differently between arms. Compare observed
   losses, end strength and worm deaths separately. Do not equate absence from a wave with death.
 - Objectives. Compare siege launches, ends, cancellations, successes and open orders. Completion is
@@ -798,4 +829,4 @@ Live check line (`_live_opvan`): `launches:` `opvan` count by `op`, and CellSear
 
 `.venv/Scripts/python.exe -B tools/revcompare.py OLD.log NEW.log` (~20 s for two 50 MB logs). Per AI faction (those with `snap` rows) and summed, per game hour (`g`): retention = `afocus` ended by `gone` / `done` over all ended (`late` / `swap` = abandoned; no `done` row is logged), `strike` end `done`, `strat` drop `done`, ArmySiege `end` Success; missed = rows where a gain was on offer and not taken (`pdec` blocked / wait, `chbuy` price / budget / refused, `disc` refusals, `raid` refuse, `afocus` drop gone, `strike` end ran / weak, `strat` drop weak / slow); losses = `odead` armies, `snap` `structs` drops; scoring tempo = Annex Success `end` rows (mean s between, s to first) and `vheg` `h` gained. `decisions: overlap` = sum of per-hour minima / maxima over the decision row kinds (100% = identical); the lines below it are the largest per-hour deltas. Limits: two matches differ in seed and seating, so only large, same-direction shifts mean anything; `structs` counts built and captured structures; an Annex Success is a capture only when the order ended Success; focus churn (`re-set same tgt`) is a defect signal, not a score.
 
-**Roleplay ban live check (`roleplay` scenario, strategic step 9; `_live_roleplay` in tools/scorecard.py).** `mod log --score` prints one line per `rpon` row: `roleplay Atreides->Fremen until match end: <verdict> | voluntary dwar n | War without dwar (treason or an effect, unattributed) n | blocked n [src xN (g first..last, M/E last)] | dtru n | expired at g T`. A pass: `rpon` x2 before the first `pdec`; each line `ok` (`rpblk` rows or `dtru` rows on the pair, so the ban bit); `voluntary dwar 0` (any `dwar` of the pair before `until` counts, even a refused one); `War without dwar 0` (a `dstat` Peace / Tribute -> War of the pair with no same-pair `dwar` within 1 s is treason or an effect: read the rows around it, `f` = attacker is inferred and unverified); no `EXPIRY BUG` (an `rpblk` row after `until`). `VIOLATION` fails the match. `inconclusive (the ban never bit)` is not a pass: the pair never tried, rerun (matches are not deterministic). No `rpon` row, no line.
+**Roleplay ban live check (`roleplay` scenario, strategic step 9; `_live_roleplay` in tools/scorecard.py).** `mod log --score` prints one line per `rpon` row: `roleplay Atreides->Fremen until match end: <verdict> | voluntary dwar n | War without dwar (treason or an effect, unattributed) n | blocked n [src xN (g first..last, M/E last)] | dtru n | expired at g T`. A pass: `rpon` x2 before the first `pdec`; each line `ok` (`rpblk` rows or `dtru` rows on the pair, so the ban bit); `voluntary dwar 0` (any `dwar` of the pair before `until` counts, even a refused one); `War without dwar 0` (a `dstat` Peace / Tribute -> War of the pair with no same-pair `dwar` within 1 s is treason or an effect: read the rows around it, `f` = attacker is inferred and unverified); no `EXPIRY BUG` (an `rpblk` row after `until`). `VIOLATION` fails the match. `inconclusive (the ban never bit)` is not a pass: the pair never tried, rerun (matches are not deterministic). No `rpon` row, no line. Every `rpon` row of this scenario carries `src` scn and `rule` 0 / 0 as before; no `rpoff` row appears before `until` and exactly one per timed rule after it (the table is the only reader; nothing else changes).

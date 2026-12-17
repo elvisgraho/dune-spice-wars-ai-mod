@@ -4,10 +4,14 @@ Usage (from ai-mod; or .venv\\Scripts\\python.exe tools\\goalfeed.py ...):
   mod.cmd goal set FACTION TARGET_ID [--kind capture] [--priority normal|high] [--expires GAME_S] [--match TOKEN]
     --expires is the game time (State.time) the goal lapses at, not a duration: 300 mid-match is already past
   mod.cmd goal clear FACTION [--match TOKEN]
+  mod.cmd goal rules FACTION [--ban VICTIM[:UNTIL_GAME_S]]... [--base REV] [--observed GAME_S] [--match TOKEN]
+    replaces FACTION's whole adviser list (op rules): each --ban is a forbidDeclaration on VICTIM, no --ban = no adviser
+    bans. --base is the last rules revision you saw accepted (default 0), --observed the game time you read
   mod.cmd goal play SCRIPT.json   a list of {"at_real_s": s, "update": {...}}, each written s real seconds after start
 
-The file is {"updates": [...]}: the latest update of each faction written so far, so a poll that misses a write still
-sees each faction's newest revision. It is rendered from work/goals.state.json (revisions and each faction's latest
+The file is {"updates": [...]}: the latest update of each faction and slot written so far (goalspec.SLOT_OF_OP: set and
+clear share the `goal` slot, op rules has the `rules` slot, so publishing one never drops the other), so a poll that
+misses a write still sees each slot's newest revision. The revision counter is one per faction, shared by the slots. It is rendered from work/goals.state.json (revisions and each faction's latest
 update, replaced atomically) and never read back, so a damaged goals.json cannot stop or change a write. Revisions count up per faction in work/goals.state.json and survive matches (any
 positive revision is new to a new match: pass --match with the match's `gsess` token to pin an update to it). A play
 update keeps a `revision` it carries (to replay a duplicate or a stale one) and is otherwise written as given, so a
@@ -22,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-from goalspec import KINDS, PRIORITIES, VERSION
+from goalspec import KINDS, MAX_RULES, PRIORITIES, RULE_KINDS, SLOT_OF_OP, VERSION
 
 WORK = Path(__file__).resolve().parents[1] / 'work'
 EXPIRES = 86400  # game s: a set without --expires outlasts any match
@@ -95,14 +99,17 @@ def publish(update, work=WORK):
 def _publish_locked(update, faction, work):
     goals, state_path = work / 'goals.json', work / 'goals.state.json'
     state = _load(state_path, {'revisions': {}})  # the only thing read: goals.json is output, rendered from it
-    revisions, latest = state['revisions'], state.setdefault('updates', {})
+    revisions = state['revisions']
+    latest = {(k if '/' in k else f'{k}/goal'): v for k, v in state.get('updates', {}).items()}  # keys: faction/slot
+    state['updates'] = latest
     old = revisions.get(faction, 0)
     update = {'v': VERSION, **update}
     update.setdefault('revision', old + 1)
     if isinstance(update['revision'], int):
         revisions[faction] = max(old, update['revision'])
-    latest.pop(faction, None)  # newest last
-    latest[faction] = update
+    slot = f'{faction}/{SLOT_OF_OP.get(update.get("op"), "goal")}'
+    latest.pop(slot, None)  # newest last
+    latest[slot] = update
     write_atomic(state_path, json.dumps(state, indent=1))
     write_atomic(goals, json.dumps({'updates': list(latest.values())}, sort_keys=True),
                  after=goals.stat().st_mtime if goals.exists() else 0)
@@ -119,6 +126,28 @@ def set_update(faction, target_id, priority='normal', expires=EXPIRES, match=Non
         raise ValueError(f'expiry must be positive; {kind} needs a positive target id')
     goal = {'kind': kind, 'priority': priority, 'targetId': target_id}
     update = {'faction': faction, 'op': 'set', 'expiresGameS': expires, 'goal': goal}
+    return {**update, 'match': match} if match else update
+
+
+def rules_update(faction, rules, base_revision, observed, match=None, expires=EXPIRES):
+    """An op `rules` update: `rules` is the faction's COMPLETE adviser list, [{"kind": "forbidDeclaration", "faction":
+    victim, "untilGameS": number > 0 | None}, ...] (None / absent untilGameS = the whole match); base_revision the last
+    rules revision seen accepted (int >= 0, 0 = none yet); observed the game time (s) the list was decided at."""
+    if not isinstance(rules, (list, tuple)) or len(rules) > MAX_RULES:
+        raise ValueError(f'rules must be a list of at most {MAX_RULES} rules, got {rules!r}')
+    if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 0:
+        raise ValueError(f'base_revision must be an integer >= 0, got {base_revision!r}')
+    out = []
+    for r in rules:
+        until = r.get('untilGameS') if isinstance(r, dict) else None
+        if (not isinstance(r, dict) or r.get('kind') not in RULE_KINDS or not isinstance(r.get('faction'), str)
+                or set(r) - {'kind', 'faction', 'untilGameS'}
+                or (until is not None and (isinstance(until, bool) or not isinstance(until, (int, float)) or until <= 0))):
+            raise ValueError(f'a rule must be {{"kind": one of {RULE_KINDS}, "faction": victim, "untilGameS": number > 0 or null}}, got {r!r}')
+        out.append({'kind': r['kind'], 'faction': r['faction'], 'untilGameS': until})
+    update = {'faction': faction, 'op': 'rules', 'rules': out, 'baseRevision': base_revision, 'expiresGameS': expires}
+    if observed is not None:
+        update['observedGameS'] = observed
     return {**update, 'match': match} if match else update
 
 
@@ -158,11 +187,23 @@ def main(argv=None, work=WORK):
     c = sub.add_parser('clear', help="drop FACTION's goal")
     c.add_argument('faction')
     c.add_argument('--match')
+    r = sub.add_parser('rules', help="replace FACTION's whole adviser ban list")
+    r.add_argument('faction')
+    r.add_argument('--ban', action='append', default=[], metavar='VICTIM[:UNTIL]',
+                   help='a forbidDeclaration on VICTIM, until game second UNTIL (absolute; default the whole match)')
+    r.add_argument('--base', type=int, default=0, help='the last rules revision seen accepted (default 0: none)')
+    r.add_argument('--observed', type=float, help='the game time (s) the list was decided at')
+    r.add_argument('--match')
     pl = sub.add_parser('play', help='write a script of updates at real-time offsets')
     pl.add_argument('script', type=Path)
     a = p.parse_args(argv)
     if a.cmd == 'play':
         return play(json.loads(a.script.read_text(encoding='utf-8')), work)
+    if a.cmd == 'rules':
+        bans = [(v, float(u) if u else None) for v, _, u in (x.partition(':') for x in a.ban)]
+        rules = [{'kind': 'forbidDeclaration', 'faction': v, 'untilGameS': u} for v, u in bans]
+        print(json.dumps(publish(rules_update(a.faction, rules, a.base, a.observed, a.match), work), sort_keys=True))
+        return
     update = (set_update(a.faction, a.target_id, a.priority, a.expires, a.match, a.kind) if a.cmd == 'set'
               else clear_update(a.faction, a.match))
     print(json.dumps(publish(update, work), sort_keys=True))

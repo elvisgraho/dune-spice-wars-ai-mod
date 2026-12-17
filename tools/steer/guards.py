@@ -5,8 +5,17 @@ Guards.check says yes or no to an Edit and names the first failed check. A `clea
 always step back to the default); a `set` must pass, in order: freshness of the view (stale), a valid Expect, a target
 from the digest (target), an unlocked domain (locked), the good-enough bar (bar), not already the goal (duplicate), a
 named trigger (trigger), the dwell (dwell), no return (flip) and the budget (budget). A P0 event (a commitment ended or
-its premise changed) lifts the bar and the dwell."""
-from steer.model import (DIRS, DOMAIN_GOAL, METRICS, OP_CLEAR, OP_NOOP, P0, LedgerEntry, Verdict)
+its premise changed) lifts the bar and the dwell.
+
+A rules edit (adviser roleplay rules, op `rules`) passes, in order: rules on, a fresh view (stale), the rules revision the
+provider saw still the current one (stale: a delayed reply must not rebase onto a change made meanwhile), every change
+legal against the digest's table (rule: only adviser rules by id, no scenario rule, victim an alive other faction, no
+second rule on one victim, at most goalspec.MAX_RULES adviser rules, `until` after the digest's game time or null), a
+named trigger, an effect (nothing), the dwell and the budget: the rule budget counts every CHANGED rule, so one batch
+cannot spend what several edits would."""
+import goalspec
+from steer.model import (DIRS, DOMAIN_GOAL, DOMAIN_RULE, METRICS, OP_CLEAR, OP_NOOP, OP_RULES, P0, LedgerEntry, Rule, Verdict,
+                         resolve_rules, CH_ADD, CH_CHANGE)
 
 
 class Guards:
@@ -25,13 +34,15 @@ class Guards:
     def budget_view(self, now):
         used = self._window(now)
         left = min(self.lim.budget_goal - used.count(DOMAIN_GOAL), self.lim.budget_total - len(used))
-        return {'left': max(left, 0), 'locked': [d for d, until in self.locked_until.items() if until > now]}
+        rleft = min(self.lim.budget_rule - used.count(DOMAIN_RULE), self.lim.budget_total - len(used))
+        return {'left': max(left, 0), 'rleft': max(rleft, 0),
+                'locked': [d for d, until in self.locked_until.items() if until > now]}
 
     def check(self, edit, now, digest, events, fresh_targets=None):
         """fresh_targets: the candidate ids at `now` (after the provider's latency). A set must still name one, else
         `target`: the digest it chose from is as old as the call."""
         v = self._check(edit, now, digest, events)
-        if (v.ok and edit.op not in (OP_NOOP, OP_CLEAR) and fresh_targets is not None
+        if (v.ok and edit.op not in (OP_NOOP, OP_CLEAR, OP_RULES) and fresh_targets is not None
                 and edit.target_id not in fresh_targets):
             v = Verdict(False, 'target')
         if not v.ok:
@@ -42,6 +53,8 @@ class Guards:
         lim, goal = self.lim, digest['goal']
         if edit.op == OP_NOOP:
             return Verdict(True, 'noop')
+        if edit.op == OP_RULES:
+            return self._check_rules(edit, now, digest, events)
         if edit.op == OP_CLEAR:
             return Verdict(bool(goal['active']), 'ok' if goal['active'] else 'nothing')
         if now - digest['g'] > lim.stale_s:
@@ -70,10 +83,43 @@ class Guards:
             return Verdict(False, 'budget')
         return Verdict(True, 'ok')
 
+    def _check_rules(self, edit, now, digest, events):
+        lim, rules = self.lim, digest.get('rules')
+        if not lim.rules_on or not rules:
+            return Verdict(False, 'rule')
+        if now - digest['g'] > lim.stale_s or edit.base_rev != rules['rev']:
+            return Verdict(False, 'stale')
+        table = [_rule(r) for r in rules['items']]
+        adv, err = resolve_rules(table, edit.changes)
+        if err or not edit.changes:
+            return Verdict(False, 'rule')
+        if len(adv) > goalspec.MAX_RULES:
+            return Verdict(False, 'rule')
+        for c in edit.changes:
+            if c.op == CH_ADD and c.faction not in rules['victims']:
+                return Verdict(False, 'rule')
+            if c.op in (CH_ADD, CH_CHANGE) and c.until is not None and not (
+                    isinstance(c.until, (int, float)) and not isinstance(c.until, bool) and c.until > digest['g']):
+                return Verdict(False, 'rule')
+        if edit.trigger not in {e.kind for e in events}:
+            return Verdict(False, 'trigger')
+        if sorted((r.faction, r.until) for r in adv) == sorted((r.faction, r.until) for r in table if r.src == 'adv'):
+            return Verdict(False, 'nothing')
+        last = self.last_set.get(DOMAIN_RULE)
+        if last is not None and now - last < lim.dwell and not any(e.prio == P0 for e in events):
+            return Verdict(False, 'dwell')
+        if len(edit.changes) > self.budget_view(now)['rleft']:
+            return Verdict(False, 'budget')
+        return Verdict(True, 'ok')
+
     def commit(self, edit, now, digest):
         """Book an accepted edit: budget, dwell, and the target it drops."""
         goal = digest['goal']
         if edit.op == OP_NOOP:
+            return
+        if edit.op == OP_RULES:
+            self.accepted += [(now, DOMAIN_RULE)] * len(edit.changes)
+            self.last_set[DOMAIN_RULE] = now
             return
         if goal['active'] and goal['tgt'] and (edit.op == OP_CLEAR or goal['tgt'] != edit.target_id):
             self.dropped[goal['tgt']] = now
@@ -83,8 +129,7 @@ class Guards:
 
     def release(self, domain, g):
         """Undo `commit`'s budget and dwell for an edit the game then refused."""
-        if (g, domain) in self.accepted:
-            self.accepted.remove((g, domain))
+        self.accepted = [a for a in self.accepted if a != (g, domain)]  # a rules edit booked one entry per change
         times = [t for t, d in self.accepted if d == domain]
         if times:
             self.last_set[domain] = max(times)
@@ -102,6 +147,10 @@ class Guards:
             self.locked_until[domain] = now + self.lim.lock_s
 
 
+def _rule(view):
+    return Rule(view['id'], view['to'], view['until'], view['src'])
+
+
 class Ledger:
     """The sidecar's decision memory: one LedgerEntry per Edit the guards saw (accepted, rejected or noop). Appended
     to a JSONL file when `path` is given. The `why` text lives here only; the game never sees it."""
@@ -117,7 +166,7 @@ class Ledger:
         if edit.op == OP_NOOP:
             status = 'noop'
         else:
-            status = 'active' if verdict.ok and edit.op != OP_CLEAR else 'closed' if verdict.ok else 'rejected'
+            status = 'active' if verdict.ok and edit.op not in (OP_CLEAR, OP_RULES) else 'closed' if verdict.ok else 'rejected'
         ex = edit.expect
         entry = LedgerEntry(self.rev, now, edit.domain, edit.label(), edit.trigger, edit.why, status,
                             reason=verdict.reason, target_id=edit.target_id, base=base,

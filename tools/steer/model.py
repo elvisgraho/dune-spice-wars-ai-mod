@@ -9,8 +9,13 @@ the clock goal updates use). All numbers in `Limits` are the doc's proposals ([H
     every Edit that reaches Guards is one LedgerEntry; its Expect is read back at review_g (hit | miss)."""
 from dataclasses import dataclass, field
 
-DOMAIN_GOAL = 'goal'  # the only domain of Step 1: capture goals through goalfeed
-OP_SET, OP_CLEAR, OP_NOOP = 'set', 'clear', 'noop'
+DOMAIN_GOAL = 'goal'  # Step 1: capture goals through goalfeed
+DOMAIN_RULE = 'rule'  # step 9: the faction's adviser roleplay rules (goals file v2 op `rules`)
+OP_SET, OP_CLEAR, OP_NOOP, OP_RULES = 'set', 'clear', 'noop', 'rules'
+RULE_KIND = 'forbidDeclaration'  # the one rule kind (goalspec.RULE_KINDS)
+CH_ADD, CH_CHANGE, CH_REMOVE = 'add', 'change', 'remove'
+CHANGE_OPS = (CH_ADD, CH_CHANGE, CH_REMOVE)
+SRC_ADV, SRC_SCN = 'adv', 'scn'  # who owns a rule: this sidecar's adviser list, or the scenario (read-only)
 PRIORITIES = ('normal', 'high')
 P0, P1, P2 = 0, 1, 2  # event priorities: a commitment ended, a measured gap, the heartbeat
 
@@ -20,7 +25,7 @@ DIRS = ('up', 'down')
 
 # reject reasons a Guards verdict can carry (Verdict.reason); `ok` is the accepted one
 REASONS = ('ok', 'noop', 'expect', 'target', 'locked', 'bar', 'duplicate', 'dwell', 'flip', 'trigger', 'budget',
-           'stale', 'nothing', 'faction')
+           'stale', 'nothing', 'faction', 'rule')
 
 
 @dataclass(frozen=True)
@@ -30,7 +35,9 @@ class Limits:
     flip_window: float = 600.0  # a target the LLM dropped may not return for this long (no return)
     window: float = 600.0       # edit-budget window
     budget_goal: int = 2        # accepted goal edits per window
-    budget_total: int = 4       # accepted edits per window, all domains
+    budget_total: int = 4       # accepted edits per window, all domains (a rule edit counts every rule it changes)
+    budget_rule: int = 3        # changed rules per window (an add, a new expiry and a removal each count one)
+    rules_on: bool = True       # False: no rule menu in the digest, every rule edit refused
     lock_misses: int = 2        # misses in a row that lock a domain
     lock_s: float = 900.0       # how long a locked domain runs on its default
     stale_s: float = 120.0      # an edit may act on a view at most this old (matches rules/goals.py GOAL_STALE_MAX)
@@ -75,9 +82,69 @@ class Expect:
 
 
 @dataclass(frozen=True)
+class RuleChange:
+    """One change to the faction's adviser rule list. add: `faction` (victim kind) + `until`; change: `id` + new
+    `until`; remove: `id`. until = absolute game s, None = the whole match."""
+    op: str
+    id: int = 0
+    faction: str = ''
+    until: float = None
+
+    def label(self):
+        t = '*' if self.until is None else round(self.until)
+        return {CH_ADD: f'+{self.faction}@{t}', CH_CHANGE: f'~{self.id}@{t}'}.get(self.op, f'-{self.id}')
+
+
+@dataclass(frozen=True)
+class Rule:
+    id: int
+    faction: str   # the victim
+    until: float   # None = the whole match
+    src: str = SRC_ADV
+
+    def view(self):
+        return {'id': self.id, 'to': self.faction, 'until': None if self.until is None else round(self.until), 'src': self.src}
+
+
+def resolve_rules(table, changes):
+    """(adviser list after `changes`, error text or ''). `table`: every active Rule (adviser and scenario) of the
+    faction. Ids a change names must be adviser rules in the table; a scenario rule or an unknown id is an error. New
+    rules carry id 0 (the sidecar numbers them when the game accepts the list)."""
+    adv = {r.id: r for r in table if r.src == SRC_ADV}
+    scn = {r.id for r in table if r.src == SRC_SCN}
+    taken = {r.faction for r in table}
+    added, err = [], ''
+    for c in changes:
+        if c.op not in CHANGE_OPS:
+            err = err or f'op {c.op}'
+        elif c.op == CH_ADD:
+            if c.faction in taken:
+                err = err or f'{c.faction} already has a rule'
+            taken.add(c.faction)
+            added.append(Rule(0, c.faction, c.until))
+        elif c.id in scn:
+            err = err or f'id {c.id} is a scenario rule'
+        elif c.id not in adv:
+            err = err or f'id {c.id} unknown'
+        elif c.op == CH_CHANGE:
+            adv[c.id] = Rule(c.id, adv[c.id].faction, c.until)
+        else:
+            taken.discard(adv.pop(c.id).faction)
+    return list(adv.values()) + added, err
+
+
+def rules_edit(changes, base_rev, trigger='', why='', force=False):
+    return Edit(OP_RULES, trigger=trigger, why=why, domain=DOMAIN_RULE, changes=tuple(changes), base_rev=base_rev,
+                force=force)
+
+
+@dataclass(frozen=True)
 class Edit:
     """A provider's answer. op noop = no change (the default reply); clear = back to the default plan (free);
-    set = capture goal on target_id. `trigger` names an Event kind of this call; `why` stays in the sidecar."""
+    set = capture goal on target_id; rules = `changes` to the adviser rule list, bound to `base_rev` (the rules
+    revision of the digest it chose from). `force` (the scripted provider only) publishes a rules edit even when the
+    guards refused it, to show the game's own refusal. `trigger` names an Event kind of this call; `why` stays in the
+    sidecar."""
     op: str
     target_id: int = 0
     priority: str = 'normal'
@@ -86,8 +153,13 @@ class Edit:
     why: str = ''
     expect: Expect = None
     domain: str = DOMAIN_GOAL
+    changes: tuple = ()
+    base_rev: int = None
+    force: bool = False
 
     def label(self):
+        if self.op == OP_RULES:
+            return 'rules ' + ' '.join(c.label() for c in self.changes)
         return 'noop' if self.op == OP_NOOP else 'clear' if self.op == OP_CLEAR else f'{self.kind} {self.target_id} {self.priority}'
 
 

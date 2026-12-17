@@ -165,6 +165,10 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     unit or a structure left: that value passes unchanged (x terrain x supply made it 0.64 and a winning stack left
     an enemy village it could pillage), except disengage: one of our armies there has a Resupply order and none a
     Military one -> 0 (log act `disengage`); not while one of ours there is on a Defense order.
+    Neutral fight: the neutral armies (owner null: Militia, Rebels, Renegades, raiders) fighting within FLEE_R of the
+    centroid are the enemy vanilla doesn't count. Our power there <= RETREAT x theirs -> balance 0 whatever order the
+    armies are on (mission, Defense, campaign: log act `neutral`, with `en` / `my`); a stronger side keeps the rules above.
+    Life sample: every call records the life ratio of our armies near the centroid (map `alr`) for `odead`'s `lr`.
     Recall: when every one of our armies in the warzone is `short` and none is in a Military order (its hunt / siege
     ended, e.g. hunt abort `supply` -> Resupply), the balance is 0: vanilla force-flees them home. Otherwise micro keeps
     attacking whatever is in reach, and a winning stack pursues a fleeing enemy deep into its land (Atreides chased
@@ -196,6 +200,22 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     zforce = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=zforce, value=False)
     guard = fb.try_()
+    # life sample: the last life ratio of each of our armies in this fight (map `alr`: army -> ratio), read by `odead`
+    # (rules/orders.py `lr`): a dead army reads 0, so its health before the death is only known from here
+    fb.op('JNull', reg=0, offset='lr_d')
+    fb.op('JNull', reg=1, offset='lr_d')
+    lc =b.call('logic.state.Warzone.get_centroid', 0)
+    fb.op('JNull', reg=lc, offset='lr_d')
+    lcx, lcy = b.field(lc, 'x'), b.field(lc, 'y')
+    lx, ly = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    lar, lal = _my_armies(fb, b, 1, 'lr_d')
+    li = fb.reg(cx.t('i32'))
+    la = _army_loop(fb, b, lar, lal, li, 'lrl', 'lr_d')
+    _dist2(fb, b, la, lcx, lcy, lx, ly)
+    fb.op('JSGt', a=lx, b=b.const('f64', FLEE_R * FLEE_R), offset='lrl')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'alr'), fb.dyn(la), fb.dyn(b.call('ent.Entity.get_lifeRatio', la)))
+    fb.op('JAlways', offset='lrl')
+    fb.label('lr_d')
     # latch: a forced retreat of ours (disengage / trespass: balance 0) holds this fight at 0
     # for RETREAT_LATCH_T s for this faction (map `rlatch` per faction: warzone -> time), not flipping back to 1.0 while
     # its armies walk out (the Flee / Attack alternation in two fights followed trespass rows)
@@ -558,6 +578,51 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('JNull', reg=nc, offset='end')
     ncx, ncy = b.field(nc, 'x'), b.field(nc, 'y')
     ex, ey = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    dact = fb.reg(cx.t('String'))
+    # neutral fight: the warzone counts no neutral power (raw 1.0), so a fight against Militia / Rebels / Renegades read
+    # "nothing to lose" and every hold below (a mission there, a Defense, a campaign) left it to vanilla's checkUnits at ~5%
+    # of the army's life (Harkonnen: 437 of 853 `odead` on the Resupply Move). Judge it as the fight it is: the neutral
+    # armies fighting within FLEE_R of the centroid are the enemy, ours within FLEE_R the side; at or under RETREAT
+    # (ours <= RETREAT x theirs) every hold is void and the balance is 0 (latch, vanilla's retreat + Resupply). A fight
+    # above it keeps today's rules (a winning stack finishes the raiders)
+    nen, nmy, np_ = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=nen, src=b.const('f64', 0))
+    fb.op('Mov', dst=nmy, src=b.const('f64', 0))
+    nsa = b.field(_state(fb, b, cx), 'armies')
+    nsn = b.field(nsa, 'length')
+    ni = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ni, src=b.const('i32', 0))
+    b.loop_head('nel')
+    fb.op('JSGte', a=ni, b=nsn, offset='neld')
+    nx = b.cast(b.call('hl.types.ArrayObj.getDyn', nsa, ni), 'ent.Army')
+    fb.op('Incr', dst=ni)
+    fb.op('JNull', reg=nx, offset='nel')
+    nxo = b.call('ent.Entity.get_owner', nx)
+    fb.op('JNotNull', reg=nxo, offset='nel')  # neutral only
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', nx), offset='nel')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', nx), offset='nel')
+    _dist2(fb, b, nx, ncx, ncy, ex, ey)
+    fb.op('JSGt', a=ex, b=b.const('f64', FLEE_R * FLEE_R), offset='nel')
+    fb.op('Call1', dst=np_, fun=pw, arg0=nx)
+    fb.op('Add', dst=nen, a=nen, b=np_)
+    fb.op('JAlways', offset='nel')
+    fb.label('neld')
+    fb.op('JSLte', a=nen, b=b.const('f64', 0), offset='nwin')
+    nar, nal = _my_armies(fb, b, 1, 'end')
+    nj = fb.reg(cx.t('i32'))
+    na = _army_loop(fb, b, nar, nal, nj, 'nol', 'nold')
+    _dist2(fb, b, na, ncx, ncy, ex, ey)
+    fb.op('JSGt', a=ex, b=b.const('f64', FLEE_R * FLEE_R), offset='nol')
+    fb.op('Call1', dst=np_, fun=pw, arg0=na)
+    fb.op('Add', dst=nmy, a=nmy, b=np_)
+    fb.op('JAlways', offset='nol')
+    fb.label('nold')
+    fb.op('JSLte', a=nmy, b=b.const('f64', 0), offset='nwin')  # none of ours there
+    fb.op('Mul', dst=np_, a=nen, b=_ratio(fb, b, RETREAT))
+    fb.op('JSGt', a=nmy, b=np_, offset='nwin')
+    fb.op('Mov', dst=dact, src=fb.string('neutral'))
+    fb.op('JAlways', offset='dgo')
+    fb.label('nwin')
     rsp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rsp, value=False)
     oth = fb.reg(cx.t('bool'))  # one of ours there on another order (Discovery, Investigate, Defense, Patrol, ...)
@@ -669,7 +734,6 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     cgr = _age(fb, b, cx, _global_map(fb, b, cx, bks.RAZE_ACT), 1, cgt, 'cg_d')
     fb.op('JSLte', a=cgr, b=b.const('f64', BK_DR_LIVE), offset='end')
     fb.label('cg_d')
-    dact = fb.reg(cx.t('String'))
     fb.op('Mov', dst=dact, src=fb.string('disengage'))
     # a Defense of ours there (vs rebels / raiders: no power counted, raw 1.0) fights on: one healing army there made
     # it retreat every tick, checkStructures re-sent the rest (Harkonnen at Fa-nit vs Rebels, 85 Defense cancel /
@@ -702,7 +766,8 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     wv2, wd2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _wave_near(fb, b, cx, ncx, ncy, wv2, wd2)
     _log_ev(fb, b, cx, helpers, 'retreat', [('f', fb.get(1, 'kind')), ('act', dact), ('raw%', raw),
-                                            ('adj%', bal), ('x', ncx), ('y', ncy), ('wave', wv2), ('dB', wd2)])
+                                            ('adj%', bal), ('x', ncx), ('y', ncy), ('wave', wv2), ('dB', wd2),
+                                            ('en', nen), ('my', nmy)])
     fb.label('end')
     fb.end_try(guard)
     # strike: the warzone balance doesn't see a sietch / renegade garrison (Harkonnen at Tabmah: raw 1.0 "no enemy"

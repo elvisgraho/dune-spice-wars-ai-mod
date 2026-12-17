@@ -370,6 +370,10 @@ def build_wplan(cx, helpers, new_ids):
     # armies gather, not on the target: 15 InvalidThumperSlots in one match, each a far launch dead in 1 s)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wbadf'), fb.dyn(fac),
            fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    # and no ride is predicted from this second on: the supply filters (common._ride_leg) read `wfree` and kept
+    # discounting the ride up to RIDE_CHECK + RIDE_FRESH s after the refusal, so Fremen launched armies the walk plan
+    # (why bad) then priced as a plain walk: InsufficientSupply in Waiting (30 of ~83 siege cancels, 2026-12-17 matches)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'wfree'), fb.dyn(fac))
     wlc = fb.reg(done_t)
     fb.op('InstanceClosure', dst=wlc, fun=wlog, obj=0)  # same ctx {ao, o, d}
     r2 = fb.reg(cx.code.types[walk.type.value].definition.ret.value)

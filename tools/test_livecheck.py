@@ -269,6 +269,25 @@ class LiveCheck(unittest.TestCase):
         self.assertIn('EXPIRY BUG: 1 rpblk rows after until', line(on + [blk('Fremen', 'Atreides', 'bk', 2500.0)], 'Fremen->Atreides'))
         self.assertIn('VIOLATION', line(on + [blk('Fremen', 'Atreides', 'bk', 2500.0)], 'Fremen->Atreides'))
 
+    def test_roleplay_adviser_entries_report_on_their_own_lines(self):
+        scn = {'e': 'rpon', 'f': 'Atreides', 'to': 'Fremen', 'until': None, 'rule': 0, 'src': 'scn', 'g': 0.0}
+        adv = {'e': 'rpon', 'f': 'Harkonnen', 'to': 'Fremen', 'until': 900, 'rule': -1, 'src': 'adv', 'g': 100.0}
+        blk = lambda g, f='Harkonnen': {'e': 'rpblk', 'f': f, 'to': 'Fremen', 'src': 'bk', 'by': 'adv', 'g': g}  # noqa: E731
+        war = lambda g: {'e': 'dwar', 'f': 'Harkonnen', 'to': 'Fremen', 'r': 1, 'g': g}  # noqa: E731
+        off = {'e': 'rpoff', 'f': 'Harkonnen', 'to': 'Fremen', 'why': 'removed', 'g': 400.0}
+        lines = lambda ev: [x for x in scorecard.livecheck(ev) if x.startswith('roleplay')]  # noqa: E731
+        out = lines([scn, adv, blk(200.0), blk(250.0, f='Atreides'), war(500.0)])
+        self.assertEqual(len(out), 2)  # the scenario rule keeps its line, the adviser entry gets its own
+        self.assertTrue(out[0].startswith('roleplay Atreides->Fremen') and 'blocked 1 [bk x1' in out[0])
+        self.assertIn('roleplay adviser Harkonnen->Fremen from g 100, expires g 900: VIOLATION | voluntary dwar 1', out[1])
+        # removed at g 400: the war at g 500 is outside the episode, the block inside it counts
+        out = lines([adv, off, blk(200.0), blk(450.0), war(500.0)])
+        self.assertEqual(len(out), 1)
+        self.assertIn('ended g 400 (removed): ok | voluntary dwar 0', out[0])
+        self.assertIn('blocked 1 [bk 1]', out[0])
+        self.assertIn('inconclusive', lines([adv])[0])
+        self.assertIn('to match end', lines([{**adv, 'until': None}])[0])
+
 
 if __name__ == '__main__':
     unittest.main()

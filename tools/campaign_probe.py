@@ -94,14 +94,14 @@ class Probe:
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', '_our_hold',
                         'build_retreat', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
                         'build_striking', 'build_empty_resupply', 'build_goals', 'build_goal_weight',
-                        'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup', 'build_opzone',
+                        'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup', 'build_raidsup', 'build_opzone',
                         'build_op_test', '_vapors', 'build_cfire', 'build_bkill_tick', 'build_victory_tick',
                         'build_bkill_propose', 'build_dip_send', 'build_dip_answer', 'build_dip_war',
                         'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_dip_stat', 'build_research_steer', 'build_annex_focus', 'build_choam_tick',
                         'build_council_tick', 'build_council_close', 'build_council_vote',
                         'build_pair_decide', 'build_pair_stance', 'build_pair_wake', 'build_peace_gate', 'build_order_war',
                         'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets',
-                        'build_roleplay_ban', 'build_roleplay_on'})
+                        'build_roleplay_ban', 'build_roleplay_on', 'build_roleplay_adv'})
 
     def __init__(self, wormtest=None, wanted=WANTED, optest=None, roleplay=None):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /

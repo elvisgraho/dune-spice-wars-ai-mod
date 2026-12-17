@@ -305,9 +305,18 @@ def build_order_keep(cx, helpers, new_ids):
     fb.op('JNull', reg=own, offset='odbd')
     fb.op('Mov', dst=odb, src=_base_dist(fb, b, ue, own))
     fb.label('odbd')
+    # life before the death: the retreat wrapper's last sample of this army (map `alr`, heal/retreat.py); -1 = none
+    lrv = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=lrv, src=b.const('f64', -1))
+    lrm = _global_map(fb, b, cx, 'alr')
+    lrg = b.call('haxe.ds.ObjectMap.get', lrm, fb.dyn(ue))
+    fb.op('JNull', reg=lrg, offset='odlr')
+    fb.op('SafeCast', dst=lrv, src=lrg)
+    b.call('haxe.ds.ObjectMap.remove', lrm, fb.dyn(ue))
+    fb.label('odlr')
     _log_ev(fb, b, cx, helpers, 'odead', [('f', fb.get(b.call('ent.Entity.get_owner', ue), 'kind')), ('a', ue),
                                           ('tgt', b.cast(fb.dyn(b.call('logic.ai.AIOrder.getTarget', 0)), 'ent.Entity')),
-                                          ('hp%', b.call('ent.Entity.get_lifeRatio', ue)), ('ph', fb.dyn(ph)),
+                                          ('hp%', b.call('ent.Entity.get_lifeRatio', ue)), ('lr%', lrv), ('ph', fb.dyn(ph)),
                                           ('n', fb.dyn(n0)), ('oid', fb.get(0, '__uid')), ('kl', kil),
                                           ('ci', fb.dyn(nci)), ('db', fb.dyn(odb))])
     fb.op('JAlways', offset='lg')

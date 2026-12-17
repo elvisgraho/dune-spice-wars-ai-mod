@@ -419,7 +419,8 @@ time, from the scenario key `roleplay` bound into the boot (owner `rules/rolepla
 writers, both in `rules/pairs.py` (the pair decision and the order-completion war); treason by armies is already
 blocked for every Peace partner (`dtru`), sieges cannot land on a partner, our operations are `areAtWar`-gated, and
 vanilla's one hostile operation that can pick a Peace partner (Marauders Raid) is refused for an actor holding a ban. Row `rpblk` records each blocked choice; the
-live check reports violations, blocked choices and expiry. Then expose the same choices to the sidecar. A disabled or empty
+live check reports violations, blocked choices and expiry. The same choice is exposed to the sidecar (batch 15,
+unchecked: runtime table, goals-file v2 `rules`, steer op `rules`); open: its live run and a real-provider run. A disabled or empty
 adviser should leave the autonomous decisions unchanged. Recheck all writers when expanding a restriction.
 
 Migrate `tools/steer/{model,providers,digest,events,guards,sidecar}.py` together. Show capabilities, active and

@@ -43,7 +43,7 @@ from rules.offercap import build_offer_cap
 from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide, build_order_war
 from rules.worm import *  # noqa: F401,F403
 from rules.optest import build_op_test
-from rules.roleplay import build_roleplay_ban, build_roleplay_on
+from rules.roleplay import build_roleplay_adv, build_roleplay_ban, build_roleplay_on
 from rules.wormtest import build_worm_test
 from rules.goals import build_goal_hold, build_goal_lead, build_goal_weight, build_goals
 from rules.annex.focus import build_annex_focus
@@ -250,11 +250,12 @@ def _install(cx, helpers, new_ids):
     strat = build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, home,
                         short, neutral, threat)
     report.update(strat_levers(cx, new_ids))
-    dmz = build_dmz(cx, helpers, fpow, defend)  # rules/dmz.py: border observation, truce-break proposal
-    pguard = build_pguard(cx, helpers, fpow, defend, pw)  # rules/dmz.py: truce-break proposal over our next Annex
-    helpers['rpban'], helpers['rpon'] = build_roleplay_ban(cx, helpers), build_roleplay_on(cx, helpers)  # rules/roleplay.py: the scenario's declaration bans (empty table: always false)
-    new_ids.update({helpers['rpban'], helpers['rpon']})
-    stance = build_pair_stance(cx, defend)  # rules/pairs.py: the directed pair reading (leader / member / held siege)
+    stance = build_pair_stance(cx, defend)  # rules/pairs.py: the directed pair reading (leader / member / held siege); the war producers read it too
+    dmz = build_dmz(cx, helpers, fpow, defend, stance)  # rules/dmz.py: border observation, truce-break proposal
+    pguard = build_pguard(cx, helpers, fpow, defend, pw, stance)  # rules/dmz.py: truce-break proposal over our next Annex
+    helpers['rpban'], helpers['rpon'] = build_roleplay_ban(cx, helpers), build_roleplay_on(cx, helpers)  # rules/roleplay.py: the declaration-ban table (empty: always false)
+    helpers['rpadv'] = build_roleplay_adv(cx, helpers)  # rules/roleplay.py: the adviser's ban list entry (after rpon: it calls it)
+    new_ids.update({helpers['rpban'], helpers['rpon'], helpers['rpadv']})
     pwake = build_pair_wake(cx)  # rules/pairs.py: wake records of refused actions
     new_ids.update({stance, pwake})
     new_ids.add(build_order_war(cx, helpers, fpow, stance, pwake))  # rules/pairs.py: vanilla's war on a new order's peace target goes through the pair decision

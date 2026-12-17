@@ -48,6 +48,14 @@ def update(rev, faction='Harkonnen', **fields):
     return {k: v for k, v in u.items() if v is not None}
 
 
+def rules_update(rev, faction='Harkonnen', base=0, rules=None, **fields):
+    """A v2 op rules update: the faction's complete adviser list."""
+    u = {'v': 2, 'faction': faction, 'revision': rev, 'op': 'rules', 'baseRevision': base,
+         'rules': [{'kind': 'forbidDeclaration', 'faction': 'Fremen', 'untilGameS': 500}] if rules is None else rules}
+    u.update(fields)
+    return {k: v for k, v in u.items() if v is not None}
+
+
 class GoalTransportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -161,6 +169,88 @@ class GoalTransportTests(unittest.TestCase):
         text = json.dumps(self.p.logs, default=str)
         self.assertNotIn('<script>', text)
         self.assertNotIn('x' * 40, text)
+
+    def rules_run(self, why=None):
+        """Poll with `aimod_rpadv` stubbed: it records (faction kind, list) and answers `why` (null = applied)."""
+        p = self.p.setup('build_goals')
+        self.state['time'] = self.state['time'] + GOAL_POLL_T
+        p.regs.update({0: Obj(), 1: 1.0})
+        p.maps[self.game] = Obj(inst=Obj(state=self.state))
+        self.rpadv = []
+        p.handlers[p.frame['helpers']['rpadv']] = lambda fac, lst: (self.rpadv.append((fac['kind'], lst)), why)[1]
+        p.run(0, {'end'}, limit=200000)
+
+    def test_a_rules_update_passes_the_list_to_rpadv_untouched_and_is_acked(self):
+        lst = [{'kind': 'forbidDeclaration', 'faction': 'Fremen', 'untilGameS': 500}]
+        self.write(rules_update(1, rules=lst))
+        self.rules_run()
+        self.assertEqual(self.rpadv, [('Harkonnen', lst)])
+        self.assertEqual(self.acks(), [{'f': 'Harkonnen', 'rev': 1, 'status': 'accepted', 'why': None, 'op': 'rules',
+                                        'kind': None, 'tgt': None, 'exp': None}])
+        self.assertEqual(self.traps(), [])
+
+    def test_rpadv_rejects_come_back_as_the_acks_why(self):
+        for why in ('rule', 'scoped'):
+            with self.subTest(why=why):
+                self.setUp()
+                self.write(rules_update(1))
+                self.rules_run(why)
+                self.assertEqual([(a['status'], a['why'], a['op']) for a in self.acks()], [('rejected', why, 'rules')])
+
+    def test_a_rules_update_that_fails_a_check_never_reaches_rpadv(self):
+        cases = {'version': rules_update(1, v=1), 'base': rules_update(1, base=-1), 'base ': rules_update(1, base='0'),
+                 'base  ': rules_update(1, base=None), 'rule': rules_update(1, rules=7), 'rule ': rules_update(1, rules=None) | {'rules': None},
+                 'goal': rules_update(1, goal={'kind': 'capture'}), 'field': rules_update(1, extra=1),
+                 'faction': rules_update(1, faction='Atreides'), 'match': rules_update(1, match='other'),
+                 'expires': rules_update(1, expiresGameS=50), 'observed': rules_update(1, observedGameS=-500.0)}
+        for want, u in cases.items():
+            with self.subTest(want=want):
+                self.setUp()
+                self.write({k: v for k, v in u.items() if v is not None or k == 'rules'})
+                self.rules_run()
+                self.assertEqual(self.rpadv, [])
+                self.assertEqual(self.traps(), [])
+                self.assertEqual(len(self.acks()), 1)
+                if want.strip() in ('version', 'field', 'goal', 'faction', 'match', 'expires', 'observed'):
+                    self.assertEqual(self.acks()[0]['why'], want.strip())
+
+    def test_rules_revisions_are_stale_per_slot_and_base_may_not_lag(self):
+        self.write(rules_update(2, base=0))
+        self.rules_run()
+        self.assertEqual([a['status'] for a in self.acks()], ['accepted'])
+        for u in (rules_update(2, rules=[]), rules_update(1), rules_update(3, base=1)):  # changed, stale, base behind
+            self.write(u)
+            self.rules_run()
+        self.assertEqual([(a['rev'], a['status'], a['why']) for a in self.acks()],
+                         [(2, 'accepted', None), (2, 'rejected', 'changed'), (1, 'rejected', 'stale'),
+                          (3, 'rejected', 'stale')])
+        self.write(rules_update(4, base=2))
+        self.rules_run()
+        self.assertEqual(self.acks()[-1]['status'], 'accepted')
+        self.assertEqual(len(self.rpadv), 1)
+
+    def test_rules_and_capture_updates_do_not_disturb_each_other(self):
+        fx = self.p.maps[self.p.map_ids['goalfx']]
+        acks = lambda: [(a['rev'], a['op'], a['status']) for a in self.acks() if a['status'] != 'duplicate']  # noqa: E731
+        self.write(update(1, v=2))
+        self.rules_run()
+        self.assertEqual(len(fx), 1)
+        self.write(update(1, v=2), rules_update(2))  # both slots in one file, as goalfeed writes them
+        self.rules_run()
+        self.assertEqual(len(fx), 1)  # the capture focus stayed
+        self.write(update(1, v=2), rules_update(3, base=2), update(4, op='clear', goal=None, expiresGameS=None))
+        self.rules_run('rule')  # a rejected rules update leaves the capture state alone, and the clear still applies
+        self.assertEqual(len(fx), 0)
+        self.assertEqual(acks(), [(1, 'set', 'accepted'), (2, 'rules', 'accepted'), (3, 'rules', 'rejected'),
+                                  (4, 'clear', 'accepted')])
+        self.write(update(4, op='clear', goal=None, expiresGameS=None), rules_update(5, base=2))
+        self.rules_run()  # the rejected rev 3 did not move the rules slot's last accepted revision
+        self.assertEqual(acks()[-1], (5, 'rules', 'accepted'))
+
+    def test_a_v1_capture_update_is_still_accepted(self):
+        self.write(update(1))
+        self.tick(100.0)
+        self.assertEqual([(a['status'], a['op']) for a in self.acks()], [('accepted', 'set')])
 
     def weigh(self, scores, action='Annex', faction=0):
         p = self.p.setup('build_goal_weight')

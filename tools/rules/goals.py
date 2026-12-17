@@ -13,19 +13,25 @@ tick chain, `aimod_goals(mil, dt)`, polls once over all factions:
   `gfile` (why size, sz) once per version. A failed read is logged `gfile` (why read) and retried at the next poll.
   JSON that doesn't parse: `gfile` (why json); another shape than {"updates": [update, ...]}: `gfile` (why format).
 - Updates, each in its own trap. An update names an AI faction by kind and carries a positive integer revision. Per
-  faction (map `goalrec`: Faction -> {rev, fp, lfp, st, acc}) its revisions are acknowledged as `gack` (f, rev,
-  status, why, kind, tgt, exp): a new revision `accepted` or `rejected` (why: the first failed check); the same
+  faction and slot (map `goalrec`: Faction -> {rev, fp, lfp, st, acc} for op set / clear, map `goalrr` the same for op
+  rules; the writer's revision counter is one per faction, shared by both slots, so (f, rev) names one update) its
+  revisions are acknowledged as `gack` (f, rev, status, why, op, kind, tgt, exp): a new revision `accepted` or `rejected` (why: the first failed check); the same
   revision again `duplicate` (why: its first outcome) when its content (Std.string) is identical, else `rejected`
   (why changed). A repeat is logged once per content, so a file rewritten for another faction stays quiet. Only
   numbers and this module's literals are logged, never the file's strings.
 
 Checks of a new revision, in order (why): revision <= the last accepted one (stale), a field outside UPDATE (field),
-v != VERSION (version), a match other than the session token (match; absent is fine), the faction isn't AI-controlled
+v not in ACCEPTED_VERSIONS (version; a v1 capture update stays valid), a match other than the session token (match; absent is fine), the faction isn't AI-controlled
 (faction), expiresGameS not a number above game time (expires; required for set), op outside OPS (op). clear: carries
 no goal (goal). set: goal is an object (goal) with fields from GOAL (field), kind in KINDS (kind), priority in
 PRIORITIES (priority), targetId the __uid of a live State.villages entry the faction doesn't own (target). observedGameS isn't checked, except
 after the expiry check, one absent is fine, a non-number or one more than GOAL_STALE_MAX game s
 before game time is `rejected` why observed (every op; `stale` already names the revision check).
+op `rules` (v 2 only, else version; no goal, else goal): baseRevision an integer >= 0 (base) and not behind the slot's
+last accepted revision (stale), rules a list (rule; null, a number, an object or a String all fail), then the list goes
+untouched to `aimod_rpadv` (rules/roleplay.py), which validates the elements and applies the faction's complete adviser
+list; its reject `why` (`rule`, `scoped`) is the ack's, and a rejected one leaves the adviser entries as they were. A
+rules update never reads or writes `goalfx`, and a capture update never touches the adviser table.
 Before a record exists: an update that isn't an object (shape), an unknown faction (faction, f absent) or a revision
 that isn't a positive integer (revision) is rejected on every read.
 
@@ -40,12 +46,12 @@ a separate outcome).
 
 Focus: an accepted `set` replaces the faction's focus (map `goalfx`: Faction -> {k, tgt, w, hi, exp, rev},
 w from GOAL_W by priority, hi 1 for a high one), an accepted `clear` removes it. A rejected update leaves it as it was."""
-from goalspec import GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, UPDATE, VERSION
+from goalspec import ACCEPTED_VERSIONS, GAME_PATH, GOAL, KINDS, OPS, PRIORITIES, RULES_VERSION, UPDATE
 from rules.common import *  # noqa: F401,F403
 
 T_INT, T_FLOAT, T_OBJECT = 1, 2, 4  # Type.ValueType indices: TNull, TInt, TFloat, TBool, TObject, ...
-if set(OPS) != {'set', 'clear'}:  # each op is its own branch of _validate
-    raise ValueError(f'rules/goals.py checks set and clear, goalspec.OPS is {OPS}')
+if set(OPS) != {'set', 'clear', 'rules'} or set(ACCEPTED_VERSIONS) != {1, 2}:  # each op is its own branch of _validate
+    raise ValueError(f'rules/goals.py checks set, clear and rules (v 1, 2), goalspec has {OPS}, {ACCEPTED_VERSIONS}')
 
 
 def build_goals(cx, helpers, new_ids):
@@ -192,9 +198,11 @@ def _parse(fb, b, cx, helpers, text):
 def _update(fb, b, cx, helpers, st, t, tok, u):
     """Acknowledge update `u` (dyn) once (module doc); every exit goes to 'gu_next'."""
     zero = b.const('i32', 0)
-    fname, revd, exp, tgt, kind = (fb.reg(cx.t('dyn')) for _ in range(5))
-    for r in (fname, revd, exp, tgt, kind):
+    fname, revd, exp, tgt, kind, opn = (fb.reg(cx.t('dyn')) for _ in range(6))
+    for r in (fname, revd, exp, tgt, kind, opn):
         fb.op('Null', dst=r)
+    rarr = fb.reg(cx.t('hl.types.ArrayDyn'))  # the `rules` list once it passed the shape checks of _validate
+    fb.op('Null', dst=rarr)
     status, why = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
     fb.op('Mov', dst=status, src=fb.string('rejected'))
     fb.op('Mov', dst=why, src=fb.string('shape'))
@@ -212,6 +220,11 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
         fb.op('Mov', dst=kind, src=fb.dyn(fb.string(name)))
         fb.label(other)
     fb.label('gu_seen')
+    for name in OPS:  # the op as this module's literal
+        other = _uid('guo')
+        fb.op('JNotEq', a=b.call('String.__compare', fb.string(name), fb.get(u, 'op')), b=zero, offset=other)
+        fb.op('Mov', dst=opn, src=fb.dyn(fb.string(name)))
+        fb.label(other)
     fb.op('Mov', dst=why, src=fb.string('faction'))
     fac = _faction(fb, b, cx, st, fb.get(u, 'faction'), 'gu_ack')
     fb.op('Mov', dst=fname, src=fb.dyn(b.field(fac, 'kind')))
@@ -220,7 +233,13 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
     rev = b.cast(revd, 'i32')
     fb.op('JSLte', a=rev, b=zero, offset='gu_ack')
     fp = b.call('$Std.string', u)
-    rec = _record(fb, b, cx, fac)
+    rec = fb.reg(cx.t('dyn'))  # one record per faction and slot: a rules update never touches the capture goal's
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('rules'), fb.get(u, 'op')), b=zero, offset='gu_rg')
+    _record(fb, b, cx, fac, 'goalrr', rec)
+    fb.op('JAlways', offset='gu_rr')
+    fb.label('gu_rg')
+    _record(fb, b, cx, fac, 'goalrec', rec)
+    fb.label('gu_rr')
     seen = fb.reg(cx.t('i32'))
     fb.op('DynGet', dst=seen, obj=rec, field=cx.s('rev'))
     fb.op('JNotEq', a=rev, b=seen, offset='gu_new')
@@ -237,26 +256,34 @@ def _update(fb, b, cx, helpers, st, t, tok, u):
     fb.op('DynGet', dst=why, obj=rec, field=cx.s('st'))
     fb.op('JAlways', offset='gu_ack')
     fb.label('gu_new')
-    _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why)
+    _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr)
     b.put(rec, 'rev', rev)
     b.put(rec, 'fp', fp)
     nothing = fb.reg(cx.t('dyn'))
     fb.op('Null', dst=nothing)
     b.put(rec, 'lfp', nothing)
     fb.op('JNotNull', reg=why, offset='gu_rejected')
+    _one_of(fb, b, fb.get(u, 'op'), ('rules',), 'gu_rules')
     fb.op('Mov', dst=status, src=fb.string('accepted'))
     b.put(rec, 'acc', rev)
     b.put(rec, 'st', status)
     _focus(fb, b, cx, u, goal, fac, rev, tgt, kind, exp)
     fb.op('JAlways', offset='gu_ack')
+    fb.label('gu_rules')  # the roleplay table owns the adviser list: it answers null (applied) or its reject why
+    fb.op('Call2', dst=why, fun=helpers['rpadv'], arg0=fac, arg1=rarr)
+    fb.op('JNotNull', reg=why, offset='gu_rejected')
+    fb.op('Mov', dst=status, src=fb.string('accepted'))
+    b.put(rec, 'acc', rev)
+    b.put(rec, 'st', status)
+    fb.op('JAlways', offset='gu_ack')
     fb.label('gu_rejected')
     b.put(rec, 'st', why)
     fb.label('gu_ack')
     _log_ev(fb, b, cx, helpers, 'gack', [('f', fname), ('rev', revd), ('status', status), ('why', why),
-                                         ('kind', kind), ('tgt', tgt), ('exp', exp)])
+                                         ('op', opn), ('kind', kind), ('tgt', tgt), ('exp', exp)])
 
 
-def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why):
+def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr):
     """why = the first failed check of a new revision (module doc), or null when it is accepted."""
     def check(name):
         fb.op('Mov', dst=why, src=fb.string(name))
@@ -270,7 +297,11 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     check('version')
     v = fb.get(u, 'v')
     fb.op('JNotEq', a=_typeof(fb, b, v), b=b.const('i32', T_INT), offset='gv_no')
-    fb.op('JNotEq', a=b.cast(v, 'i32'), b=b.const('i32', VERSION), offset='gv_no')
+    vn = b.cast(v, 'i32')
+    for ok in ACCEPTED_VERSIONS:
+        fb.op('JEq', a=vn, b=b.const('i32', ok), offset='gv_vok')
+    fb.op('JAlways', offset='gv_no')
+    fb.label('gv_vok')
     check('match')
     match = fb.get(u, 'match')
     fb.op('JNull', reg=match, offset='gv_match')
@@ -290,7 +321,27 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     op = fb.get(u, 'op')
     _one_of(fb, b, op, ('set',), 'gv_set')
     _one_of(fb, b, op, ('clear',), 'gv_clear')
+    _one_of(fb, b, op, ('rules',), 'gv_rules')
     fb.op('JAlways', offset='gv_no')
+    fb.label('gv_rules')  # a v2 op; the list's elements are checked by aimod_rpadv, which owns them
+    check('version')
+    fb.op('JNotEq', a=vn, b=b.const('i32', RULES_VERSION), offset='gv_no')
+    check('goal')
+    fb.op('JNotNull', reg=goal, offset='gv_no')
+    check('base')  # the last rules revision the writer saw accepted: an int >= 0, and not behind the game's
+    base = fb.get(u, 'baseRevision')
+    fb.op('JNotEq', a=_typeof(fb, b, base), b=b.const('i32', T_INT), offset='gv_no')
+    fb.op('JSLt', a=b.cast(base, 'i32'), b=zero, offset='gv_no')
+    check('stale')
+    fb.op('JSLt', a=b.cast(base, 'i32'), b=acc, offset='gv_no')
+    check('rule')
+    rl = fb.get(u, 'rules')
+    fb.op('JNotEq', a=_typeof(fb, b, rl), b=b.const('i32', 6), offset='gv_no')  # TClass: a list (or a String, below)
+    trap = fb.try_()  # the cast throws for a String
+    fb.op('Mov', dst=rarr, src=b.cast(rl, 'hl.types.ArrayDyn'))
+    fb.end_try(trap)
+    fb.op('JNull', reg=rarr, offset='gv_no')
+    fb.op('JAlways', offset='gv_ok')
     fb.label('gv_clear')
     check('goal')
     fb.op('JNotNull', reg=goal, offset='gv_no')
@@ -648,20 +699,20 @@ def _capture_focus(fb, b, cx, fac, none):
     return fx, tgt, rev
 
 
-def _record(fb, b, cx, fac):
-    """Faction `fac`'s acknowledgment record (dyn), created as {rev 0, acc 0}: revisions start at 1."""
-    recs = _global_map(fb, b, cx, 'goalrec')
-    rec = fb.reg(cx.t('dyn'))
+def _record(fb, b, cx, fac, name, rec):
+    """Faction `fac`'s acknowledgment record of slot map `name` (`goalrec`: set / clear, `goalrr`: rules) into dyn
+    register `rec`, created as {rev 0, acc 0}: revisions start at 1."""
+    recs = _global_map(fb, b, cx, name)
+    have = _uid('gch')
     fb.op('Mov', dst=rec, src=b.call('haxe.ds.ObjectMap.get', recs, fb.dyn(fac)))
-    fb.op('JNotNull', reg=rec, offset='gc_have')
+    fb.op('JNotNull', reg=rec, offset=have)
     new = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=new)
     b.put(new, 'rev', b.const('i32', 0))
     b.put(new, 'acc', b.const('i32', 0))
     fb.op('Mov', dst=rec, src=fb.dyn(new))
     b.call('haxe.ds.ObjectMap.set', recs, fb.dyn(fac), rec)
-    fb.label('gc_have')
-    return rec
+    fb.label(have)
 
 
 def _faction(fb, b, cx, st, name, missing):

@@ -18,7 +18,7 @@ annexable by us after. aimod_dmzv(fac, v) = v is such a village. Readers:
 
 Peace / truce with E (not allied): two border villages are tolerable (user). E holding >= DMZ_PEACE 3, or 2 while
 capturing a third (an at-war-less siege by E on a neutral village in a region next to ours), PROPOSES breaking the truce
-(rules/pairs.py PK_DMZ; not while we defend (aimod_defend), not against a base-kill partner, not against a stronger side:
+(rules/pairs.py PK_DMZ; not while we defend (aimod_defend), not against a base-kill partner or the pair decision's own partner stance (`aimod_pstance`, which it would only drop), not against a stronger side:
 our army power >= DMZ_B x E's; Fremen DMZ_B_FREMEN: no Standing to lose, treason is nearly free for them, so they also
 accept a slightly stronger E). This pass only observes and proposes: `aimod_pdec` makes the declaration (vanilla's own
 declareWar: Influence cost, refused in the peace-offer grace period, with our units in E's land, ...; no treason) after
@@ -30,7 +30,7 @@ Enclave (aimod_encl, user): E's village (not E's home) whose region borders >= E
 whatever E's border count, pressable against a stronger E (strat), and one breaks a truce like DMZ_PEACE.
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD  # noqa: F401  (strat reads _pair_map from here)
+from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD, ST_PARTNER  # noqa: F401  (strat reads _pair_map from here)
 
 
 def _borders(fb, b, cx, z, fac, yes):
@@ -221,7 +221,15 @@ def build_dmzv(cx):
     return fb.build()
 
 
-def build_dmz(cx, helpers, fpow, defend):
+def _stance_partner(fb, b, cx, stance, fac, e, yes):
+    """Jump to `yes` when the pair decision (rules/pairs.py `aimod_pstance`) reads e as our coalition partner: it never
+    declares a war on one, so a proposal it would only drop (logged as a `pdec` wait, every pass) is not made."""
+    s = fb.reg(cx.t('i32'))
+    fb.op('Call2', dst=s, fun=stance, arg0=fac, arg1=e)
+    fb.op('JEq', a=s, b=b.const('i32', ST_PARTNER), offset=yes)
+
+
+def build_dmz(cx, helpers, fpow, defend, stance):
     """aimod_dmz(mil, dt) (see module doc)."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
@@ -330,6 +338,7 @@ def build_dmz(cx, helpers, fpow, defend):
     # never against a base-kill partner (the plan's truce outranks the border rule: Smugglers declared war on
     # Harkonnen over 2 border villages mid-campaign, match 2026-10-24 16:05)
     _bk_partner(fb, b, cx, fac, e, 'f')
+    _stance_partner(fb, b, cx, stance, fac, e, 'f')  # the decision's own partner reading (it also holds a pact we offered)
     dfs = fb.reg(cx.t('ent.Structure'))
     fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
     fb.op('JNotNull', reg=dfs, offset='f')
@@ -365,7 +374,7 @@ PG_R = 600        # our armies this close to the village count for the local sid
 PG_LOCAL = 1.5    # ... and must hold this x the besieger's visible armies within LOCAL of it
 
 
-def build_pguard(cx, helpers, fpow, defend, pw):
+def build_pguard(cx, helpers, fpow, defend, pw, stance):
     """aimod_pguard(mil, dt), tick chain every DMZ_T s per faction (user: Harkonnen pillaged Hulsan, Fremen's next
     Annex, three times in 25 min under a truce; a pillage leaves it Devastated, untargetable for 20 days): one of our
     next Annex choices (map `akeep`, rules/raid.py annex-keep, within AKEEP_T) besieged / occupied by E we are not at
@@ -453,6 +462,7 @@ def build_pguard(cx, helpers, fpow, defend, pw):
     fb.op('Mul', dst=q, a=el, b=_ratio(fb, b, PG_LOCAL))
     fb.op('JSLt', a=ml, b=q, offset='v')
     _bk_partner(fb, b, cx, fac, e, 'v')  # never against a base-kill partner
+    _stance_partner(fb, b, cx, stance, fac, e, 'v')
     # a PROPOSAL (rules/pairs.py PK_GUARD, with the village): the pair decision checks the engine's legality (peace
     # grace, tribute, resources, units in E's land, shuttle), the wake records and the other proposals for the pair
     propose(fb, b, cx, fac, e, PK_GUARD, t, village=ve)

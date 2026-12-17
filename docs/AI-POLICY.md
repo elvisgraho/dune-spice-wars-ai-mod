@@ -84,7 +84,22 @@ and the actual threat to the faction. See `peace.py`, `dmz.py`, `tension.py`, `b
 A scenario roleplay ban (`forbidDeclaration`, `roleplay.py`) sits ahead of every war ask: the pair decision's `war()` (all kinds,
 base-kill war included) and the order-completion war check it right after the partner skip, before plan / bought / reserve / wake
 and the engine call, so a banned war logs `rpblk` (throttled per pair and writer), sets no wake record and the order ends as
-refused; truce and force-peace offers are untouched.
+refused; truce and force-peace offers are untouched. The ban reads one runtime table (`rptab`, `roleplay.py`: per faction
+the entries {victim kind, until, src}); `aimod_rpon` seeds its `scn` entries from the scenario once and logs `rpoff` once for
+each that lapses, and `aimod_rpadv` replaces a faction's whole `adv` list (the adviser's), refusing a victim that already has a
+`scn` entry (`scoped`: an adviser cannot shorten or remove a player restriction) or an invalid one (`rule`). With no scenario
+rule and no adviser entry the table is empty and the ban is false everywhere. The steering sidecar (`tools/steer`) is the only
+adviser writer: its op `rules` edits the faction's adviser list through the goals file (one complete list per update,
+bound to the `baseRevision` of the digest it chose from), never a scenario rule. It adds, re-dates or removes bans on alive
+other factions with an absolute `until` after its observation time (or the whole match), counts every changed rule against
+a rule budget inside the global edit budget, and publishes nothing when the adviser list is and stays empty.
+The goals reader (`rules/goals.py`) takes op `rules` (v 2; a v1 capture update stays valid) through the same stale / duplicate /
+match / faction / expiry / observed checks as a capture update, requires `baseRevision` (an integer >= 0, not behind the slot's
+last accepted revision: `base` / `stale`) and a list in `rules`, then hands the list untouched to `aimod_rpadv`, whose reject
+(`rule`, `scoped`) is the ack's why. The file keeps one update per faction and slot (`goal` for set / clear, `rules`), the
+revision counter is one per faction, and staleness is judged per slot: a rules update never touches the capture goal and a
+capture update never touches the adviser table. An `rpblk` row carries the entry's `by` (`scn` / `adv`), `until` and, for a
+scenario entry, its `rule`.
 
 Producers propose, one local decision acts (`pairs.py`). `dmz` (truce break over border villages or an enclave),
 `pguard` (truce break over our next Annex), `bkprop` (war on the leader, the coalition pact) and `fpeace` (force
@@ -191,7 +206,10 @@ claim / pick (`_claimed`) read it, so a new emergency owner writes the record an
 **Cease Fire on a siege target.** `cfire.py`: when Cease Fire (`TCeaseFire`, Atreides, 90 s) makes the target of a running siege order unattackable, the order waits (the closure's cancel is skipped, the capture gauge pauses and keeps its progress) if the block ends within `CF_WAIT_T` s; a longer block lets vanilla's cancel release the armies and the planner picks the best other target (annex scoring drops untargetable structures). The order stays the only owner while it waits; no army is moved by this rule. Row `cfire`.
 
 **Hunts and raids.** In `hunt/`, `leash.py`, `strike.py` and `raid.py`, preserve sight, home
-exposure and return supply checks. Compare chasing a wounded enemy with completing an occupation.
+exposure and return supply checks. Every siege launch (raid, both siege-join filters) passes vanilla's siege
+supply check through the one `aimod_vsupc` / `aimod_vsup` measure, a held free Supply Drop included (the measure
+models the drop; no launch skips it), and a refused worm ride stops being assumed at once (`wfree` removed).
+Compare chasing a wounded enemy with completing an occupation.
 Neutral raiders may be fighting a rival. For raids, account for loot and refill, devastation,
 future Annex cost, faction traits and protected expansion targets. A Liberate creates a neutral
 buffer with a recovery window. Ownership requires a later capture. The first strike pass ends at
@@ -203,7 +221,11 @@ bunker pairs, special regions, Fremen desert closure and a usable foothold. Valu
 action. Check Authority, scout and reserve waits, affordability of alternatives, occupation
 duration, militia, reinforcement and the cost of leaving a keeper. Verify ownership after success.
 
-**Combat and recovery.** Micro's fight retreat owns an army on an accepted Flee Move until it reaches the
+**Combat and recovery.** A fight against neutral armies (Militia, Rebels, Renegades, raiders) is judged by `heal/retreat.py` on the
+neutral armies actually fighting within `FLEE_R` of the centroid, because vanilla's warzone balance counts none (raw 1.0): when
+our power there is at or under `RETREAT` x theirs the balance is 0 whatever order the armies are on (mission, Defense, campaign; log
+act `neutral`), so they leave before vanilla's Resupply pull at ~5% life; a stronger side keeps the old holds and finishes the fight.
+Micro's fight retreat owns an army on an accepted Flee Move until it reaches the
 point (`micro.flee_owned`: maps `fmt`/`fmx`/`fmy`, within `FLEE_ARRIVE_R`, at most `FLEE_OWN_MAX` s): another fight's
 Attack (attack-resend) and the en-route strike (start, join and the ArmyFight re-send) leave it alone. Let order phases and `micro.py` handle local targeting, including focus
 fire. Check time on target and losses, especially when strike and micro disagree. Preserve the

@@ -15,7 +15,7 @@ from steer import guards as G
 from steer.digest import DigestBuilder, content_hash, size
 from steer.world import Ownership
 from steer.events import EventDetector, EventQueue
-from steer.model import OP_NOOP, OP_SET, P0, P1, Event, Limits
+from steer.model import OP_NOOP, OP_RULES, OP_SET, P0, P1, RULE_KIND, SRC_ADV, Event, Limits, Rule, resolve_rules
 
 TOOLS = Path(__file__).resolve().parents[1]
 GAME = TOOLS.parents[1]
@@ -32,7 +32,7 @@ class Stats:
         self.events = Counter()
         self.calls = self.would_call = self.skipped_same = self.skipped_no_news = 0
         self.proposals = Counter()   # op of each provider answer
-        self.accepted = 0
+        self.accepted = self.forced = 0
         self.digest_bytes = []
         self.reviews = Counter()
         self.ack_latency_g = []      # game s from a write to its gack
@@ -48,7 +48,7 @@ class Stats:
             'queue_dropped': sc.queue.dropped, 'queue_replaced': sc.queue.replaced,
             'calls': self.calls, 'would_call_none': self.would_call,
             'skipped_same_digest': self.skipped_same, 'skipped_no_news': self.skipped_no_news,
-            'proposals': dict(self.proposals), 'accepted_edits': self.accepted,
+            'proposals': dict(self.proposals), 'accepted_edits': self.accepted, 'forced_rule_edits': self.forced,
             'guard_rejections': dict(sc.guards.rejects),
             'digest_bytes': {'n': len(db), 'min': min(db, default=0), 'max': max(db, default=0),
                              'mean': round(sum(db) / len(db)) if db else 0},
@@ -175,7 +175,8 @@ class Sidecar:
         events = self.queue.drain()
         digest = self.builder.build(self.guards.budget_view(now), self.ledger.tail(self.lim.ledger_tail))
         digest_hash = content_hash(digest)
-        if not any(e.prio <= P1 for e in events) and digest_hash == self.last_hash:
+        if (not any(e.prio <= P1 for e in events) and digest_hash == self.last_hash
+                and not getattr(self.provider, 'always_call', False)):
             self.stats.skipped_same += 1  # a lone heartbeat over an unchanged situation: no call
             return
         self.last_call_g, self.last_hash = now, digest_hash
@@ -201,13 +202,18 @@ class Sidecar:
         self.stats.proposals[edit.op] += 1
         # the digest is as old as the call: judge the reply against the goal and the owners as they are now
         now_digest = dict(digest, goal=self.builder.goal_view())
+        if self.lim.rules_on:
+            now_digest['rules'] = self.builder.rules_view()  # a rules edit must still fit the table and revision as they are now
         verdict = self.guards.check(edit, decided, now_digest, events, {t['id'] for t in self.builder.targets()})
         base = self.builder.metrics().get(edit.expect.metric) if edit.expect else None
         entry = self.ledger.record(edit, verdict, decided, base)
         if verdict.ok and edit.op != OP_NOOP:
             self.guards.commit(edit, decided, now_digest)
             self.stats.accepted += 1
-            self._write(edit, entry, decided, digest)
+            self._write(edit, entry, decided, now_digest if edit.op == OP_RULES else digest)
+        elif edit.op == OP_RULES and edit.force and self.publish is not None:
+            self.stats.forced += 1  # the scripted provider's way to show the game's own refusal
+            self._write_rules(edit, entry, decided, now_digest)
 
     def _clock_after(self, call_g):
         """Game time when the provider's answer lands: live, the rows the game wrote meanwhile are fed first (the
@@ -218,6 +224,8 @@ class Sidecar:
         return call_g + self.sim_latency
 
     def _write(self, edit, entry, now, digest):
+        if edit.op == OP_RULES:
+            return self._write_rules(edit, entry, now, digest)
         update = {'faction': self.f, 'op': edit.op, 'observedGameS': digest['g']}
         if self.match:
             update['match'] = self.match
@@ -230,6 +238,30 @@ class Sidecar:
             self.pending[written['revision']] = (entry, now)
         elif self.publish is None:
             self._fake_ack(update, now)
+
+    def _write_rules(self, edit, entry, now, digest):
+        """Publish the faction's COMPLETE adviser list (the edit applied to the table of `digest`) as one goals-file
+        `rules` update. Nothing is published when the adviser has no rule before and none after: an empty or disabled
+        adviser leaves the scenario's table as it was."""
+        import goalfeed
+        table = [Rule(r['id'], r['to'], r['until'], r['src']) for r in digest['rules']['items']]
+        adv, _ = resolve_rules(table, edit.changes)
+        if not adv and not any(r.src == SRC_ADV for r in table):
+            return
+        rules = [{'kind': RULE_KIND, 'faction': r.faction, 'untilGameS': None if r.until is None else int(r.until)}
+                 for r in adv]
+        update = goalfeed.rules_update(self.f, rules, edit.base_rev, digest['g'])
+        if self.match:
+            update.setdefault('match', self.match)
+        written = self.publish(update) if self.publish else None
+        self.written.append(update)
+        if written is not None:
+            self.pending[written['revision']] = (entry, now)
+            self.builder.expect_rules(written['revision'], rules)
+        elif self.publish is None:
+            rev = len(self.written)
+            self.builder.expect_rules(rev, rules)
+            self.builder.observe({'e': 'gack', 'f': self.f, 'rev': rev, 'status': 'accepted', 'g': now})
 
     def _fake_ack(self, update, now):
         """Dry run: the ack the game would log for an accepted edit, so the digest shows the goal."""

@@ -2,6 +2,7 @@ r"""python tools/steer ... | mod.cmd steer ...   (docs/TESTBED.md "Steered match
 
   mod.cmd steer --faction Atreides --provider random --replay work\logs\X.log [--lines 5000]   dry run, writes nothing
   mod.cmd steer --faction Atreides --provider claude --live                                   follows game.log, writes goals
+  mod.cmd steer --faction Atreides --provider scripted --plan PLAN.json --live                the timed rule-edit plan
 
 One steered faction per run; the others are the control. `--live` is the only mode that writes work/goals.json."""
 import argparse
@@ -22,12 +23,13 @@ def main(argv=None):
 
     p = argparse.ArgumentParser(prog='steer', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--faction', required=True, help='the one steered faction (kind name as in the log, e.g. Atreides)')
-    p.add_argument('--provider', choices=('none', 'random', 'claude'), required=True)
+    p.add_argument('--provider', choices=('none', 'random', 'scripted', 'claude'), required=True)
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument('--replay', type=Path, help='dry run over an archived log: nothing is written to goals.json')
     mode.add_argument('--live', action='store_true', help='follow game.log and write capture goals via goalfeed')
     p.add_argument('--lines', type=int, help='replay: stop after this many log lines')
     p.add_argument('--seed', type=int, default=0, help='random provider seed')
+    p.add_argument('--plan', type=Path, help='scripted provider: the JSON plan of timed rule edits (steer/providers.py)')
     p.add_argument('--model', help=f'claude provider model (default {providers.ClaudeProvider.MODEL})')
     p.add_argument('--ledger', type=Path, help='decision ledger JSONL (live default: work/steer/...)')
     p.add_argument('--digest-log', type=Path, help='append each call\'s digest and events here (JSONL)')
@@ -39,10 +41,16 @@ def main(argv=None):
     for name in ('dwell', 'window', 'stale_s'):
         p.add_argument(f'--{name.replace("_", "-")}', type=float, help=f'override Limits.{name}')
     p.add_argument('--budget-goal', type=int, help='override Limits.budget_goal')
+    p.add_argument('--budget-rule', type=int, help='override Limits.budget_rule (changed rules per window)')
+    p.add_argument('--heartbeat', type=float, help='override Limits.heartbeat (game s between idle calls)')
+    p.add_argument('--no-rules', action='store_true', help='no adviser rule menu: every rule edit is refused')
     a = p.parse_args(argv)
+    if (a.provider == 'scripted') != (a.plan is not None):
+        p.error('--plan goes with --provider scripted, and only with it')
 
     over = {k: v for k, v in (('dwell', a.dwell), ('window', a.window), ('stale_s', a.stale_s),
-                              ('budget_goal', a.budget_goal)) if v is not None}
+                              ('budget_goal', a.budget_goal), ('budget_rule', a.budget_rule),
+                              ('heartbeat', a.heartbeat), ('rules_on', False if a.no_rules else None)) if v is not None}
     lim = Limits(**over)
     ledger = a.ledger
     if ledger is None and a.live:
@@ -50,7 +58,7 @@ def main(argv=None):
     if a.digest_log:
         a.digest_log.parent.mkdir(parents=True, exist_ok=True)
         a.digest_log.write_text('', encoding='utf-8')
-    prov = providers.make(a.provider, a.seed, a.model)
+    prov = providers.make(a.provider, a.seed, a.model, a.plan)
     publish = sidecar.live_publish() if a.live and prov.makes_calls else None
     sc = sidecar.Sidecar(a.faction, prov, lim, publish, ledger, a.digest_log, a.sim_latency)
     if a.live:

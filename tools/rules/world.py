@@ -576,8 +576,8 @@ def build_raidsup(cx, vcore):
     with >= RAID_ARRIVE supply (supply - SUP_U x d_to; fighting the militia drains too), occupying doesn't
     drain (Army.isInHostileZone is false in occupation range), a finished pillage refills OCC_REFILL x max
     (data Army_Supply_Resupply_OccupationRatio), and then it still has the budget home (SUP_U x d_home +
-    SUP_RESERVE), and (no free drop) its walk passes vanilla's siege supply check (leg off our land x SUP_U <=
-    SD_VAN_K x supply). True for armies without supply. ride false (a neutral target): no worm leg (ride.py walks a
+    SUP_RESERVE), and its walk passes vanilla's siege supply check (aimod_vsupc: leg off our land x SUP_U x
+    VSUP_PATH <= SD_VAN_K x supply, a free drop lifting the cap). True for armies without supply. ride false (a neutral target): no worm leg (ride.py walks a
     neutral Pillage)."""
     fb = FB(cx, [cx.t('ent.Army'), cx.t('f64'), cx.t('f64'), cx.t('bool')], cx.t('bool'))
     b = B(fb)
@@ -623,8 +623,9 @@ def build_raidsup(cx, vcore):
     # vanilla's siege supply check (InsufficientSupply in Waiting when the path cost > SD_VAN_K x the lowest order army's
     # supply; a free drop lifts it: sdrop-trip): the leg off our land, min(d_to, the target's distance to our land)
     # x SUP_U (raids died in Waiting 0-1 s after launch 4-8 times a match, Harkonnen relaunched Tabsan 3x, matches
-    # 2026-10-04 21:42 / 22:05)
-    fb.op('JTrue', cond=sdok, offset='vck_ok')
+    # 2026-10-04 21:42 / 22:05). Always run: the shared check models a free drop itself (cap = supply - SUP_RESERVE);
+    # skipping it for a held drop let Smugglers' raids launch 11 armies 523 off our land at supply 205 (cap 188,
+    # cost ~238): InsufficientSupply in Waiting, matches 2026-12-17 02:2x
     vleg, vok = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=vleg, src=dto)
     fb.op('JSLte', a=vleg, b=2, offset='vleg_ok')
@@ -632,7 +633,6 @@ def build_raidsup(cx, vcore):
     fb.label('vleg_ok')
     fb.op('Call2', dst=vok, fun=vcore, arg0=0, arg1=vleg)  # the shared vanilla check (build_vsup_core)
     fb.op('JFalse', cond=vok, offset='end')
-    fb.label('vck_ok')
     fb.op('JSLt', a=arrive, b=q, offset='end')
     fb.op('Mul', dst=q, a=ms, b=_ratio(fb, b, OCC_REFILL))
     fb.op('Add', dst=arrive, a=arrive, b=q)

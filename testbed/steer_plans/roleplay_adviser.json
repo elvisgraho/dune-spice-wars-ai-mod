@@ -1,0 +1,72 @@
+{
+ "_doc": "Timed adviser rule edits for scenario roleplay_adviser (steer ScriptedProvider). `at` = game s; a change names its victim; force = publish although the sidecar's guards refuse (the game's refusal is the check); base_delta -1 = a stale baseRevision.",
+ "steps": [
+  {
+   "at": 600,
+   "why": "add ban",
+   "changes": [
+    {
+     "op": "add",
+     "faction": "Fremen",
+     "until": 1800
+    }
+   ]
+  },
+  {
+   "at": 900,
+   "why": "new expiry",
+   "changes": [
+    {
+     "op": "change",
+     "faction": "Fremen",
+     "until": 2400
+    }
+   ]
+  },
+  {
+   "at": 1200,
+   "why": "remove",
+   "changes": [
+    {
+     "op": "remove",
+     "faction": "Fremen"
+    }
+   ]
+  },
+  {
+   "at": 1500,
+   "why": "scenario rule is read only: the sidecar refuses",
+   "changes": [
+    {
+     "op": "remove",
+     "faction": "Harkonnen"
+    }
+   ]
+  },
+  {
+   "at": 1800,
+   "why": "stale baseRevision, forced",
+   "base_delta": -1,
+   "force": true,
+   "changes": [
+    {
+     "op": "add",
+     "faction": "Fremen",
+     "until": 3000
+    }
+   ]
+  },
+  {
+   "at": 2100,
+   "why": "unknown victim, forced",
+   "force": true,
+   "changes": [
+    {
+     "op": "add",
+     "faction": "Nobody",
+     "until": 3000
+    }
+   ]
+  }
+ ]
+}

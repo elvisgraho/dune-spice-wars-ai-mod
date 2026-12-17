@@ -27,8 +27,18 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 - [ ] Step 9 `forbidDeclaration` (batch 10). First run `20261217-024424` (roleplay, build 7966171, 107 game min,
   clean): Atreides->Fremen (all match) `ok`, 2 dmz war asks blocked (`rpblk`), 1 `dtru`, no war; Fremen->Atreides
-  (until 2400) `inconclusive` (never bit), `expired at g 2400`, Fremen declared on Atreides at g3310 (allowed). Left
-  for the sidecar step: expose the ban. Owner `rules/roleplay.py` (`parse_roleplay` admits the
+  (until 2400) `inconclusive` (never bit), `expired at g 2400`, Fremen declared on Atreides at g3310 (allowed). Next,
+  adviser edits (batch 15, unchecked): (A) `roleplay.py` table `rptab` (Faction -> entries {to, until, src scn|adv,
+  off}) seeded by `aimod_rpon` (sweeps lapsed: `rpoff` expired), read by `aimod_rpban`, adviser lists through
+  `aimod_rpadv(fac, ArrayDyn) -> why|null` (`scoped` / `rule` rejects; `rpon` src adv, `rpoff` removed / replaced);
+  (B) goals file v2 (op `rules` = the faction's complete list with `kind`, `baseRevision`; one entry per faction and
+  slot, one revision counter per faction, stale judged per slot in `goalrec` / `goalrr`; `gack` gains `op`) calls
+  `rpadv`; `mod.cmd goal rules FACTION --ban VICTIM[:UNTIL]`; `rpblk` reads the table (`by` scn|adv); the scorecard
+  prints one `roleplay adviser` line per adviser episode;
+  (C) `steer` op `rules` (digest `rules` block, guards stale / rule / 3-change budget, scripted provider, scenario
+  `roleplay_adviser` + `testbed/steer_plans/roleplay_adviser.json`, CLI `--provider scripted --plan`). An empty or
+  disabled adviser publishes nothing. Live (TESTBED "Adviser rules live check"): `gack` accepted x3, rejected stale /
+  rule, `rpon` src adv, `rpoff`, `rpblk` only while active; `roleplay` reads as 024424 plus `src scn`. Owner `rules/roleplay.py` (`parse_roleplay` admits the
   policy as one unit in `testbed on`; scenario key `roleplay` reaches the boot like `campaignTarget`; always-emitted
   `aimod_rpban(fac, victim|null)`, `aimod_rpon` logs `rpon` once). Report `_live_roleplay`: per banned pair
   violations (`dwar` before `until`, `dstat` Peace->War without `dwar`), blocked choices (`rpblk` by src, `dtru`),
@@ -293,15 +303,22 @@ Where death or survival cannot be established, report unknowns.
 
 ## Open: other behavior
 
-- [ ] Liberates win rarely (12 of 89 resolved; Pillage 107/150, Annex 377/486). `20261216-190930`: 8 of 11 siege
-  Waiting cancels with armies were `wfail` InsufficientSupply (vanilla's check, REVERSING "Raid vs vanilla supply
-  check"; 4 Fremen Liberates 262-689 off our land, weakest army 87-300 supply); `sfc` pc 0, so not peace. Fix: one
-  shared check `aimod_vsupc`/`aimod_vsup` (rules/world.py) used by raid's `aimod_raidsup` and both siege-join filters;
-  a free drop no longer switches it off. `VSUP_PATH` 1.3 is fitted to 3 cases (vanilla cost 1.07-1.3x the straight
-  leg); if cancels remain, read vanilla's own path cost instead of scaling the line. Live: Waiting cancels with
-  `wfail` InsufficientSupply near 0, `trippick` rows rise; any other Waiting cancel has a `tcan` row (`w` site,
-  `cba`/`usg`/`pc`; `w` numbering from the decompile, unverified). Action cancels (12): `sact` fo against M, ftm
-  against H.
+- [ ] `pdec` wait audit (`004150`..`024424`; rows are one per pair per 60 s of hold, not decisions): the rise is the
+  intended holds (council `reserve` 83 rows in 015705, PeaceGracePeriod / MissingResources wakes, offer hold), except
+  19 / 8 rows (022227 / 024424) where dmz / pguard proposed war on a stance-2 partner the decision always drops
+  (`_bk_partner` narrower than `aimod_pstance`); batch 15: the producers read the stance (`dmz._stance_partner`).
+  Live: `pdec` wait why none st 2 with only war bits in `live` ~0. Open: r=74 UnitsInEnemyTerritory retried every
+  `PD_OTHER` 60 s instead of waking when no army of ours stands in the victim's zone (`build_pair_wake`); `reserve`
+  can starve a dmz war for tens of minutes when council spending drains Influence (watch live). `buyx` "buy Invalid"
+  is vanilla `buyUnit` refusing at the CP cap (one row per faction per 30 s), not a defect.
+- [ ] Liberates win 28 of 198 resolved (8 matches `222507`..`024424`; Pillage 228/330, Annex 349/449). Waiting
+  InsufficientSupply (49 siege-kind `wfail`, ~6 a match) came from raid skipping `aimod_vsupc` while a free drop was
+  held, and from a ride assumed after a refused ride (`wfree` stayed fresh up to 10 s); both fixed (batch 15:
+  world.py `build_raidsup`, ride.py). Live: siege-kind `wfail` InsufficientSupply near 0 (a leftover has a `wstall`
+  InvalidThumperSlots before it); any other Waiting cancel has a `tcan` row. Open: 86 of 170 Liberate cancels are
+  Action (ph4-5, armies 9-34 from the village, 21 stopped by `unitMicroManagement`); `sact` `fo` vs `ft` doesn't
+  separate them: read `sact` / `fight` / `retreat` rows of Liberate cancels live. Vanilla's cost
+  (`AIOrders.estimateSupplyCost`, a coroutine) is zone- and wind-based, so `VSUP_PATH` 1.3 stays an estimate.
 - [ ] Construction (econ.py): a building refused with VillageUpgradesLimitReached (157) twice at the same village
   capacity state is scored NaN there (`esteer` why `full`) until buildings or slots change. The ban is per (village,
   kind) in StringMaps `bstc`/`bstg`/`bstgt`; the per-village version cost 4098 rows in `20261216-190930`. The timed
@@ -323,12 +340,18 @@ Where death or survival cannot be established, report unknowns.
   aftermath may cost more than the model's -20%. Live: IsInCombat near 0 (the `InCombat` trait skip is a guess);
   `opick` `cr`/`fy` (do the councillor attributes read true; `bn` was always 0); compare `soln` and rebel armies with a
   non-casting match on the same seed before raising `OPP_REBEL_DAYS` or adding an aftermath term.
-- [ ] Harkonnen army losses: 2-13 `odead` per match, 44 of 52 on Resupply after a mission. `20261216-190930`: 9 of 18
-  were lone armies on a Move to an own village (likely Resupply) dying 220-314 from it, 5 with an ArmyFight on
-  neutral militia or a `Renegade_Ship` 1-3 s before. `odead` now logs `oid`, `kl` (first `combatInfos` opponent),
-  `ci`, `db` (to the owner's main base). Live: `kl` kind/owner on Resupply deaths (if mostly null with `ci` 0, hook
-  `Entity.killedBy`, which gets the killer); if neutral militia or turrets, make the Resupply path avoid their cover.
-  No `odead` row with `hp%` > 0.
+- [ ] Resupply deaths (11 archives `20261216-202515`..`20261217-024424`): 437 of 853 `odead` on `Resupply(1,1)`, 6.5-8.9%
+  of Resupply orders per faction end in a death. Path / cover is not the cause: deaths come ~11 s after the order at
+  0.1-0.2 of the leg, the killer ~12-48 from the order start (`kl` known 68-100%, no `killedBy` hook needed;
+  Harkonnen's known killers 48 of 74 neutral, Fremen's mostly turrets / Arrakeen). The armies reach vanilla's
+  `checkUnits` / fight-retreat Resupply at ~5% of their mission-start hp (median 375 -> 20), mostly from a Military
+  mission. Against neutrals vanilla's balance reads 1.0 (no enemy faction), so `retreat.py` took `nopow`, where any
+  Military order or Defense hold ended the pass, and vanilla's melee Flee needs life < 0.3 plus a supporter. Batch 15:
+  in `nopow`, ours <= `RETREAT` x the power of fighting neutral armies within `FLEE_R` -> balance 0 whatever the
+  order (`retreat` act `neutral`, `en` / `my`); `odead` `lr%` = the army's last sampled life (map `alr`). Live: `en`
+  > 0 at all (are neutral armies in `State.armies`? if not, the fix is inert), `odead` `lr` on Resupply deaths,
+  Resupply deaths vs 6.5-8.9% of Resupply orders, no Defense re-order loops. Open: a mission release at a life ratio
+  for faction fights (live A/B).
 - [ ] Neutral raiders (O-waz: a Liberate dropped `weak` on `hn` 230k of renegades 110 away, not targeting us):
   `aimod_neutral` now counts a raider bound for another faction only within `NEUTRAL_AT` 60 (a guess from
   `Siege_Occupation_Distance` 20 + radii), not `LOCAL` 250 (`canAutoFightWith` needs `isHostileWith`, REVERSING).
