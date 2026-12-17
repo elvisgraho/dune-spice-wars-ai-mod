@@ -623,6 +623,29 @@ gates). The `ETA_Q` bound on the best ETA does not apply to the hegemony top at 
 (150+ at 10k to go) do not, so the `LEAD_RATIO` test against the next finish alone names it (killplan 134810 / 125641: Atreides 20.1k / 20.6k from g~800,
 eta 161 vs 259 = 0.62, the lead 3.2k under `LEAD_HEG`, named g2110 / g1870 when the days fell to `ETA_Q`). A faction at >= `LATE_HEG` hegemony and `LEAD_HEG` 3500 ahead of the second is the leader whatever the ETAs say (GENERAL "Leader containment", ~3-4k; the sitting holder keeps it down to `LEAD_KEEP` 0.5 x that, and stays late down to `LATE_KEEP` 0.9 x `LATE_HEG`: killplan 20261217-151125, Atreides 20.6k -> 18.8-19.6k at g1080 under the coalition's own village cuts, 2.2k ahead, was dropped at g1170 and every plan fell to level 0 until g1600); a sitting leader that is >= `LATE_HEG` x `LATE_KEEP` and within that band of the top faction stays leader whatever any ETA says, and its route reads `heg` unless another route's real finish is within `ETA_Q` (hegemony is a position; the rate estimate of a faction that gains in jumps is not: killplan `0a798807`, Fremen 2k behind read 39 days vs Atreides' 101 at g1740, the leader was dropped and its pact got peace from the whole coalition until g2130). A faction with a payable tax always has a hegemony finish (taxes continue as a rate past the listed three; the observed-rate window `bkr` was removed in caf21e9, Settled decisions). An imminent real finish (`IMMINENT_D` days, strictly the nearest) is examined there: it
 Overtaken leader (`bkill.py`, label `ot_k`): the position band above holds a sitting leader that is within `LEAD_HEG` x `LEAD_KEEP` of the top, which also kept a leader that another faction had already passed. Now, when the late hegemony top (>= `LATE_HEG`) is another faction with more hegemony and a real finish (`bkd`) no later than the sitting leader's, it becomes the candidate and the usual `LEAD_CONFIRM` hold applies (no 3500 lead needed; a tie in days goes to the one ahead in hegemony, so the tied 17/17, 13/13, 9/9 days of killplan `20261217-173548` no longer keep the old leader). Every reader follows the leader: the plan target, war, truces and the trade gate (`tradegoods` / `trade` block deals with the plan's target, `blocked leader`), so members stop feeding the front-runner without a separate rule. A kill about to land still outranks the switch (`VP_CLOSE`). Cause of that match: Fremen passed Atreides at g4680 (28818 vs 28598), the band kept Atreides to g5120 and Fremen won at g5250. Live check: `bkill act leader tgt` within ~90 s of a `vheg` overtake with finishes not later; no `dsend` to the new top afterwards; no leader flip-flop rows.
+
+Live captures in the Hegemony forecast (`victory.py` `_live_annex`, killplan `20261217-223720` choamcouncil: every AI's finish was 18 days
+wrong because the forecast filled its capture slots from the 3 villages nearest the main base with an Authority-wait model while the real
+Annex was already under way). A capture slot is now filled in this order: (1) a capture the faction is EXECUTING: a Military order of its
+own with `siegeAction` "Annex" in Preparation..Action (phases 2-5; Paused / Waiting / Retreat do not count) on a village that is not its
+own, days = the slowest order unit's `aimod_eta` walk (none in Action) + (1 - `SiegeComponent.getOccupationActionProgress`) x the siege days
+(1.5 neutral / 6 owned), and any village whose `getOccupierFaction` is the faction with `getOccupationActionKind` "Annex" running (so a
+human's capture shows too); an unpaid live order also waits for the Authority of its own cost; (2) the nearest villages as before, a guess.
+Only engine state (orders, siege component), never another AI's plan map (`vhc` / `vhu` / `vhs`). Vision: a rival's siege is on the map only
+for a faction that sees the village (REVERSING "Is a siege on another faction's village public"); `fin` is one global value per faction, so it
+is read without that gate (not applied: the lead decides whether a per-reader finish is wanted). The PUBLISHED finish `fin` (read by `bkdh`,
+the leader, the coalition, the victory plan, raids) puts every guess VH_GUESS_LAG = 6 days later (half the measured 10.7-day gap between one
+faction's Annex orders late in the match); the slot landings (`vhc`), verdicts (`vhs`) and so the Annex focus (`annex/focus.py`) keep the
+unlagged model, so a faction's own plan still pursues a capture it could order. Row `vheg` adds `lv` (mask of live slots 1 / 2 / 4) and `fr`
+(the unlagged finish). Check live: a faction with an Annex order has `lv` > 0 and c1 = the days of that order; a faction with none reads
+`fin` = `fr` + 6 at most per counted capture.
+
+Leader confirmation and truces (`bkill.py`): `LEAD_CONFIRM` (90 s: a changed candidate must hold it, so a finish estimate that jitters a few days does not
+swap leaders; first set in the baseline) is now capped by the candidate's own runway: hold = min(`LEAD_CONFIRM`, (its real days - `IMMINENT_D`) x `DAY`), so a
+candidate 7 days out holds 60 s, one at `IMMINENT_D` crowns on the next pass (the same as the imminent rule), one far out holds the full 90 s. Nothing
+is overturned: the flapping guard stays for every finish farther than `IMMINENT_D` + 3 days. Coalition truces (`build_bkill_propose`) are never proposed
+to a faction whose real finish (`bkd`) is within `IMMINENT_D` days or no later than the leader's: that faction is a contender (killplan 223720: Fremen, the
+real finisher, was truced with Harkonnen and the Smugglers against Atreides' 5-day guess).
 needs neither the clear-holder gate nor the ratio gate and confirms on the next pass. `victory.py`
 `build_victory_tick` **decides** and is the only writer of the response, target, reason, needs and
 level. One race edge: **accelerate** when our padded ETA is no later than (`SELF_RACE` 1.0 x) the leader's: a later finish loses the race unless the leader is stopped

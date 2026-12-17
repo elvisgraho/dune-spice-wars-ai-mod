@@ -482,6 +482,19 @@ def build_bkill_tick(cx, helpers):
     fb.op('JSGt', a=bi1, b=b.const('f64', IMMINENT_D), offset='cf_w')
     fb.op('Mov', dst=wcf, src=zero)
     fb.label('cf_w')
+    # ... and never longer than the candidate's own runway to the imminence window: a candidate whose real finish is X s from
+    # IMMINENT_D days is crowned at the latest then (the imminent rule above), so a hold past that only spends the runway
+    # (killplan 20261217-223720: crowned grant + 92 s with a real finish ~190 s out, so disrupt had ~150 s to mobilize)
+    fb.op('JNull', reg=cand, offset='cf_n')
+    dcv = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(cand))
+    fb.op('JNull', reg=dcv, offset='cf_n')
+    dcr = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=dcr, src=dcv)
+    fb.op('Sub', dst=dcr, a=dcr, b=b.const('f64', IMMINENT_D))
+    fb.op('Mul', dst=dcr, a=dcr, b=b.const('f64', DAY))
+    fb.op('JSGte', a=dcr, b=wcf, offset='cf_n')
+    fb.op('Mov', dst=wcf, src=dcr)  # <= 0: the next pass crowns it
+    fb.label('cf_n')
     fb.op('JSLt', a=q, b=wcf, offset='lv')
     fb.op('JNull', reg=cand, offset='ld_clr')
     b.call('haxe.ds.ObjectMap.set', bkl, sk, fb.dyn(cand))
@@ -583,6 +596,12 @@ def build_bkill_propose(cx, helpers):
     # declares war on a new leader): every other alive faction at war with us that isn't the leader and is publicly at
     # war with it too (or human)
     fb.label('truce')
+    xd, cd_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # x's real finish days, the leader's (ETA_MAX: unknown)
+    fb.op('Mov', dst=cd_, src=b.const('f64', ETA_MAX))
+    cdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(cur))
+    fb.op('JNull', reg=cdv, offset='tr_l')
+    fb.op('SafeCast', dst=cd_, src=cdv)
+    fb.label('tr_l')
     ti = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ti, src=b.const('i32', 0))
     b.loop_head('tr')
@@ -594,6 +613,16 @@ def build_bkill_propose(cx, helpers):
     fb.op('JEq', a=x, b=cur, offset='tr')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='tr')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='tr')
+    # never a truce with the nearest finish: a faction whose real finish (`bkd`, public numbers) is within IMMINENT_D days, or no
+    # later than the leader's, is a contender the coalition may have to raid, not a partner (killplan 20261217-223720: the
+    # coalition against Atreides' 5-day guess truced Fremen, the real finisher, with Harkonnen and the Smugglers)
+    xdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(x))
+    fb.op('JNull', reg=xdv, offset='tr_ok')
+    fb.op('SafeCast', dst=xd, src=xdv)
+    fb.op('JSLte', a=xd, b=b.const('f64', IMMINENT_D), offset='tr')
+    fb.op('JSGt', a=xd, b=cd_, offset='tr_ok')
+    fb.op('JAlways', offset='tr')
+    fb.label('tr_ok')
     fb.op('JFalse', cond=b.call('ent.Faction.get_isAIPlayer', x), offset='tr_go')  # a human decides itself
     # a public fact, never another AI's plan level (`bkv`, its private decision): `x` is publicly at war with the leader
     # we name too (a shared enemy now), the same reading as the stance (rules/pairs.py `aimod_pstance`)
