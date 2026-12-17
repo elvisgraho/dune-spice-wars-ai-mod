@@ -845,7 +845,7 @@ def _live_consistency(ev):
     an ArmySiege / ArmyFight `order` on a faction whose treaty with the owner started while the order lived and the order
     outlived it by more than 10 s (`stop` row of its oid, none = until the log ends), an order issued while the treaty was open
     (an order row after the `dtend` of the same game second follows the war that ended the treaty: not issued under peace),
-    or a `strike` start inside an open treaty. `bcamp` names no target faction, so it is not judged."""
+    or a `strike` start inside an open treaty. `bcamp` rows carry the target faction (`tf`) but are not judged here."""
     def pair(a, b):
         return frozenset((a, b))
 
@@ -966,7 +966,7 @@ def _live_consistency(ev):
             f'| contradictory declaration {len(bad)} (after an offer sent/accepted {len(offer)}, on a partner {len(partner)}, no pair decision {len([e for e in bad if e not in offer and e not in partner])}) '
             f'| unrouted war {len(unrouted)} '
             f'| stale offensive command {stale} (order kept after peace {len(kept)}, issued under peace {len(issued)}, strike under peace {len(strikes)}); '
-            f'bcamp not judged, forgone gain only as pdec lost / hold'
+            f'bcamp (tf) not judged, forgone gain only as pdec lost / hold'
             + ex('offer', [f'{k[1]}->{k[0]} ot{int(_n(k[2]) or 0)} {"/".join(a for _, a in v)}' for k, v in twice[:1]])
             + ex('pass', [f"{pp[0].get('f')}->{pp[0].get('to')} g{int(_g(pp[0]))} {'+'.join(str(e.get('act')) for e in pp)}" for pp in pass2[:1]])
             + ex('war', first(bad))

@@ -1069,6 +1069,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for r in rows:
             self.assertIn('act', r)
             self.assertIn('vd', r)  # the standing victory decision id (0 while none)
+            self.assertIn('tf', r)  # the target base's owner kind ('-' while none)
         self.assertNotIn(them, p.maps[p.map_ids['pp1']].get(us, {}))  # consumed
         self.assertNotIn(them, p.maps[p.map_ids['pp3']].get(us, {}))
 

@@ -125,7 +125,7 @@ def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, n300, hpv, 
     _throttle(fb, b, cx, 'bcpr', fac, BC_PASSROW_T, u)
     rg = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
     ar = _base_atb(fb, b, cx, be, BC_ATB_ARMOR)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'bcp'), ('tgt', be), ('life', hpv),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'bcp'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('life', hpv),
                                           ('lifemax', hpm), ('n80', n80), ('n300', n300), ('D', dd), ('Dg', dg), ('Da', da),
                                           ('resregen', rg), ('barm', ar)])
     fb.label(u)
@@ -139,7 +139,7 @@ def _emit_member(c):
     da, nlead, n80, n300, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WIN_NL), fb.dyn(fac), fb.dyn(nlead))  # the anvil's confirmation (phase.py reads it next pass)
     _throttle(fb, b, cx, 'bcst', fac, 60, 'act2')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'state'), ('tgt', be), ('ph', fb.dyn(ph)),
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'state'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('ph', fb.dyn(ph)),
                                           ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm),
                                           ('Da', da), ('Larm', nlead), ('cg', bks.camp_gen(fb, b, cx, fac)),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
