@@ -69,6 +69,11 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   (`nogo` low / busy, Smugglers to Run-riyah, one `krdv` nm 1); 0 member orders on Atreides villages. Agents on each.
   Seen working: `krdv` before `kstrike`, `sdrop` casts after `krdv`, `release` nf 2, `opbuy` `kr` 500, Harkonnen's
   passive request (`rsteer` req 6, Symbols of Authority chain from g2235). Not seen: `esteer` why `passive`, `raid` `fz`.
+  Kit wait: Harkonnen sat at Landsraad 0 all run (never a candidate); the 300 bar (340fe11) passed Smugglers ~800 s from
+  the 500 + 500 quote. Built (5b5be0a, unrun; replaces 340fe11's `BC_KIT_INTEL` and 30c9fd9's most-Intel pick): each
+  Landsraad 2 member posts `kit_eta` (s until Intel and Solari cover `getMissionCost` at net production per day, map
+  `bcin`); the long wait holds only while `eta + el` <= 600, else `BC_KS_NOPREP`; preparer = least ETA; the release holds
+  while `eta` > `BC_REL_ETA` 270. Check: `kitwait` `eta` falling ~1 s/s, `kittimeout` ~120 s when `eta + el` > 600.
 - Foothold chain (161849): Pm stayed ~0 g850-2255 (`pmx` `gfar` = all of every member's P): a member's armies count only
   once it holds a village in walking range of the base. Fremen's pick ended on the power test for ~850 s with 4-5
   affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`
