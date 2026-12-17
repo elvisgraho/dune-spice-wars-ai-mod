@@ -66,7 +66,15 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u):
     # Move order is cancelled in Waiting (InvalidMoveSlots), so it isn't where the army walks to
     sns = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sns, value=False)
-    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), se, sns)
+    # findPositions runs on an AIOrders (AIOrders.get_pathGrid = get_aiOwner().pathGrid), and the caller's reg 0 is not
+    # one in the fight retreat's rotate (a Warzone: `trap` retreat.build_retreat `Null access .pathGrid` x7 / x3,
+    # 2026-12-17): the faction's own. A faction without an AI controller has no slot search to ask: no verdict, taken
+    sctl = b.field(fac, 'aiController')
+    fb.op('JNull', reg=sctl, offset=u + 'nt')
+    saio = b.field(sctl, 'aiOrders')
+    fb.op('JNull', reg=saio, offset=u + 'nt')
+    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), se, sns, orders=saio)
+    fb.label(u + 'nt')
     fb.op('JTrue', cond=sns, offset=u + 's')
     fb.op('Mov', dst=nd, src=sd)
     fb.op('Mov', dst=near, src=se)
