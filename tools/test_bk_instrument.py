@@ -53,7 +53,7 @@ class InstrumentRowsRun(unittest.TestCase):
         self.assertTrue(p.maps[p.map_ids[bks.WIN_NL]], 'the anvil reads the leader home army count from this map')
 
     def test_reach_map_names_are_distinct(self):
-        names = [bks.REACH, bks.REACH_T, bks.REACH_S, bks.WIN_NL, bks.REACH_REJ, bks.WIN_OPEN]
+        names = [bks.REACH, bks.REACH_T, bks.REACH_S, bks.WIN_NL, bks.WIN_OPEN]
         self.assertEqual(len(names), len(set(names)))
 
     def test_no_go_pass_row_outside_a_go(self):

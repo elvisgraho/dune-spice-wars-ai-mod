@@ -81,9 +81,6 @@ VP_FULL_D = VP_BASE_HP / (VP_HPS * DAY * VP_DUTY) / KILL_DAYS_DIV  # days of one
 VP_CLOSE = 0.25      # a leader's base at or below this life ratio is a kill close to done: it outranks switching to a new consensus leader
                      # while the remaining kill (prior pace x VP_KEEP) still ends before that leader's real finish. A guess: no archive base fell
                      # under 0.66, so it has never fired; docs/AI-POLICY.md "Campaign target" (kill close)
-VP_REACH_MIN = 0.5   # the campaign's reachable power under this share of its entry bar (map `bcrr`) ...
-VP_REACH_T = 600     # ... for this long in attrition (map `bcrrs`; BC_COMMIT, the campaign's own commit time) = the kill can't be reached: rej reach
-VP_REACH_HOLD = 1200  # s the rejection holds whatever the campaign posts (level 1 runs no campaign pass, so no post can end it); then a fresh try
 VK_RAW = 'vkdy'      # faction -> the kill days it needs now, without the safety / keep factors (rules/research.py reads it)
 VK_T0 = 'vkt0'       # faction -> game time its intervene started on this leader (the observed progress is measured from here)
 VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
@@ -313,21 +310,9 @@ def build_victory_tick(cx, helpers):
     fb.op('JFalse', cond=clo, offset='v_ncm')
     fb.op('Mov', dst=mode, src=fb.string('close'))
     fb.label('v_ncm')
-    # ---- the campaign's reach (map `bcrr`, posted by rules/bkcamp/phase.py): a kill its members can't reach is not counted on. Only a
-    # running intervene (our incumbent) is judged, on a fresh post whose shortfall (`bcrrs`, attrition, reach under 1) has lasted
-    # VP_REACH_T s with the reach under VP_REACH_MIN; a rejection holds VP_REACH_HOLD s (the level-1 plan runs no campaign pass, so
-    # nothing could end it earlier), then the kill is tried again and the campaign posts anew. A close kill (`clo`) is never judged:
-    # its base is nearly down and the campaign's reach was the leader's, not this one's
-    fb.op('JTrue', cond=clo, offset='v_rcd')
-    rjt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH_REJ), fb.dyn(fac))
-    fb.op('JNull', reg=rjt, offset='v_rcl')
-    fb.op('SafeCast', dst=xs, src=rjt)
-    fb.op('Sub', dst=xs, a=t, b=xs)
-    fb.op('JSGte', a=xs, b=b.const('f64', VP_REACH_HOLD), offset='v_rcl')
-    fb.op('JNotEq', a=b.call('String.__compare', inc, fb.dyn(fb.string('none'))), b=b.const('i32', 0), offset='v_rch')  # same target as the rejection
-    fb.label('v_rcl')
-    fb.op('Mov', dst=rcr, src=b.const('f64', -1))
-    _ne(fb, b, inc, 'intervene', 'v_rcd')
+    # ---- the campaign's reach (map `bcrr`, posted by rules/bkcamp/phase.py), information only: a fresh post under 1 (the entry bar is not
+    # met by the reachable power) marks the kill forecast unreliable (`ru` 1 on `vplan`; `rch` is the read, -1 none). It never changes
+    # the response or the level: the attrition campaign at level 2 is what takes the leader's villages while its base is out of reach
     rtv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH_T), fb.dyn(fac))
     fb.op('JNull', reg=rtv2, offset='v_rcd')
     fb.op('SafeCast', dst=xs, src=rtv2)
@@ -336,17 +321,6 @@ def build_victory_tick(cx, helpers):
     rrv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH), fb.dyn(fac))
     fb.op('JNull', reg=rrv, offset='v_rcd')
     fb.op('SafeCast', dst=rcr, src=rrv)
-    fb.op('JSGte', a=rcr, b=_ratio(fb, b, VP_REACH_MIN), offset='v_rcd')
-    rsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH_S), fb.dyn(fac))
-    fb.op('JNull', reg=rsv, offset='v_rcd')
-    fb.op('SafeCast', dst=xs, src=rsv)
-    fb.op('Sub', dst=xs, a=t, b=xs)
-    fb.op('JSLt', a=xs, b=b.const('f64', VP_REACH_T), offset='v_rcd')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.REACH_REJ), fb.dyn(fac), fb.dyn(t))
-    fb.label('v_rch')
-    fb.op('Mov', dst=rj, src=fb.string('reach'))
-    fb.op('Mov', dst=mode, src=fb.string('reach'))
-    fb.op('JAlways', offset='v_rej2')
     fb.label('v_rcd')
     fb.op('JSGt', a=need, b=elr, offset='v_rej')
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
@@ -572,11 +546,17 @@ def build_victory_tick(cx, helpers):
         _map_str(fb, b, _global_map(fb, b, cx, mp), soon, lim, skip)
         fb.label(skip)
     fb.label('v_lim')
+    rue = fb.reg(cx.t('i32'))  # the kill forecast is unreliable: a fresh reach post under 1
+    fb.op('Mov', dst=rue, src=b.const('i32', 0))
+    fb.op('JSLt', a=rcr, b=b.const('f64', 0), offset='v_ru')
+    fb.op('JSGte', a=rcr, b=_ratio(fb, b, 1), offset='v_ru')
+    fb.op('Mov', dst=rue, src=b.const('i32', 1))
+    fb.label('v_ru')
     row = [('f', fb.get(fac, 'kind')), ('plan', fb.dyn(resp)), ('rl', fb.dyn(rl)), ('rs', fb.dyn(rs)), ('el', el),
            ('es', es), ('kd', need), ('hp%', lr), ('mode', fb.dyn(mode)), ('rej', fb.dyn(rj)),
            ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)), ('elr', elr), ('en', fb.dyn(en)), ('need', fb.dyn(nd)),
            ('gap', fb.dyn(gap)), ('fb', fb.dyn(fbk)), ('imm', fb.dyn(imm)), ('rev', rev), ('soon', fb.get(soon, 'kind')),
-           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('rch', rcr), ('did', did)]
+           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('rch', rcr), ('ru', fb.dyn(rue)), ('did', did)]
     fb.op('JNull', reg=cur, offset='v_nolead')
     _log_ev(fb, b, cx, helpers, 'vplan', row[:1] + [('lead', fb.get(cur, 'kind'))] + row[1:])
     fb.op('JAlways', offset='v_end')
