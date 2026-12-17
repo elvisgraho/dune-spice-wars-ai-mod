@@ -29,8 +29,12 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
    totals), no foothold (`uhqp` lead pay 0, `footx` why 4 Authority). Built, unrun: the go waits for arrivals (`ks_bw`,
    0baa899); a member at peace with the target holds its staged armies (`bcamp nowar` `n` / `s`, fd5a8e9); P / Pm =
    own armies + fresh partner posts (`bcpo` / `bcpq`), M by army position, `pmx` `po` / `pmo`; `rot` `hp0%`; `vd` on
-   campaign rows. Supply Drop `opveto` is vanilla's own attempt (by design). Agents: ballot fallback (council), commit
-   bar / kill close / anvil / reach map, Smugglers foothold, mass at the base.
+   campaign rows. Supply Drop `opveto` is vanilla's own attempt (by design). Kill close (`vplan mode close`,
+   `VP_CLOSE` 0.25 guess), anvil (`bcamp act anvil`, `BC_ANV_NL` 2 guess; needs a real home-army absence) and reach
+   posts (`bcrr`; `vplan rch` / `ru` mark the `kd` forecast unreliable, never change the level) built 0608494 /
+   f2c6cb4, unrun; `_kit_held` counts a started Defense Breaches. Commit bar kept on the strongest arrival-tested M
+   (a sum rises for members that never arrive, 122247 `skip busy`); `Ms` on `kstrike` / `gather` / `kabort` shows
+   what a sum would ask. Agents: ballot fallback (council), Smugglers foothold, mass at the base.
 3. Fix the rows-contradict items below (Open: seen live and wrong).
 4. A winnable campaign strike, the step 4 release gate (`STRATEGIC-PLANS.md`), then a human-vs-AI match.
 
@@ -96,7 +100,9 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   refused `dsend ForcePeace` (`r` != 1) is no longer counted as bought: Atreides' four g3440-3800 attempts in 134810 all
   failed with MissingResources at `pdec inf` 114 vs quote 100 (agent on it). `strategyagg` per-group feasible /
   assessed / unknown windows and counterexamples; `pilotcheck <archive>` (and a review block) compares the launch with
-  effective boots, controls, start stock, victory rules. Open (live): one `bench.py --tier enabled` seed, then pilotcheck.
+  effective boots, controls, start stock (AI seats get `startResourcesByDifficulty` added, Insane +1000 Solari / +400
+  Plascrete; the slot none; `Player.finalize`), victory rules. Open (live): one `bench.py --tier enabled` seed, then
+  pilotcheck.
 - Assassination evidence rows (`opatg` `opatk` `opag` `opinv` `opcsf` `opsurv` `opcell fb/sol` `opvan cf/cn` `opbuy`):
   `testbed on --scenario assassim`; no repeat `opvan` after `cf` 1; no `trap`. At peace (0 `SendAssassin` lines in the
   last three logs): orders reach `phase` and arrival, no loop, no `dwar` after one, no `rpblk src order`. Built (420c85f): `det`
@@ -126,7 +132,7 @@ Base kill and armies:
   a lower `ring` bar on a second `kstrike` at hp < 100 (`kspent` re-arm itself is seen). Open: `rot back` releases at
   ROT_BACK wherever the army stands; `numbers.py` M can count a fleeing army.
 - Leader-village captures vs the base: `raid start` there in phases 1-3 only by gate-refused armies, `strat drop why
-  camp` only at a phase change (0 in 134810). Open: `intervene` reads no campaign reach; Harkonnen's vanilla Defense /
+  camp` only at a phase change (0 in 134810). Open: Harkonnen's vanilla Defense /
   Resupply orders hold armies; Supply Drops for Harkonnen / Smugglers raids; CHOAM: humans below 10% invisible as
   buyers, CH_RIVAL_MIN / CH_BLOCK_PX untuned, no `m block` seen.
 - Audit batch: no `strat drop why slow` while a press has a live Military order; no alternating `dact` Move per army
@@ -159,8 +165,7 @@ Base kill and armies:
   losses: `retreat.adj` is sampled before the hold; trace a member between `kring` and `kstrike` before adding a hold.
 - Kit ops: held Defense Sabotage past 430 s (`ophold`), zone target, a 90 s drop vs a spread column, `BC_DROP_IN` 60,
   the `bkdrop` row. Campaign binding still reads `get_mainBase` in annex/scoring:187, opsbrain/casting:558, heal/retreat,
-  doctrine, dmz/peace (-> `camp_base`). Not built: the "kill close" switching test; the anvil (strike when `Da` stays
-  under half its median for 60 s; `window` rows are the shadow). Research requests: next owner is an opportunity
+  doctrine, dmz/peace (-> `camp_base`). Research requests: next owner is an opportunity
   request (campaign owner seen). Read the 33 `removeUnit` leaves in `102437` (`arm`,
   `uleave`). The 45-unit commit ready radius is unjudged (`skip busy` 226).
 
