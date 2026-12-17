@@ -373,8 +373,10 @@ only on a stake built early; judge the ceilings and the 6-day bid horizon live.
 Governor pursuit and denial (ballot, charter investment) and the Influence reserve owner are coded (AI-POLICY
 "Council steering"); wars (priced by the engine's own quote) and the peaceful-Annex gate keep the reserve,
 resolution actions stay vanilla (bounded, REVERSING); pursuit targets the best rival charter + 1 and holds the
-Influence when the clicks don't fit. Still open: Influence given in trades below the reserve (step 5); all of it is
-unexercised live (no faction has had a Governor route yet).
+Influence when the clicks don't fit. First live run (govlead, 015705): pursuit and a three-way denial both ran;
+denial failed once (two deny factions cast no vote at council 4) and LossOfRights removed the seat at council 5.
+Open: the missed deny votes, an all-Influence charter investment before the vote, Influence given in trades below
+the reserve (step 5), and the `govhold` tenure run.
 
 **Exit check.** A diluted maintenance goal wakes while a completed one-shot
 goal stays closed. A blocked market cannot consume the operating budget. Check a missed ballot, a faction

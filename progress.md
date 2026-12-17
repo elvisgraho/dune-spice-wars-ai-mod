@@ -127,11 +127,13 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   verified cancel each (`opcell`, refusal `opcfail`); victim = newest held op outside Supply Drop / Cell Search / Cease
   Fire / kit ops; Cell Search scores 145 while wanted. Row `opsurv` (mask det/started/held, attacker, pc%, slots, sol).
   Archive 20261004-2314: Harkonnen held a search 400+ s after 7 launches (~1400 Solari), no release: read `opsurv`.
-- [ ] Council steering (6137e0c) unexercised: `council.py` objective per AI faction (`cnobj` deny / hold / pursue
-  from `vobj`/`vtgt`/`bkrt`), `investOnCharter` while pursuing, `build_council_vote` puts all usable votes on
-  LossOfRights yes / no or our candidacy; reserve `cnres`. On `20261216-222507` every faction stayed `none` (no
-  Governor route), so `cnact` 0 and no reserve to test trades against. `CN_VOTE_WANT` 150 is a guess. Live: TESTBED
-  "Steering live check" needs a match with `vplan sr gov`.
+- [ ] Council steering, first live run (`govlead` `20261217-015705`, build e16ef71, 109 game min, clean): Harkonnen
+  `cnobj pursue rs lead` from g330 and `cnact invest` DuneGovernor with ~1250 Influence before council 1 (12 left;
+  230 votes at council 2); the other three `deny` outvoted it at councils 2 and 3 (1480 vs 230). Fremen (`pursue rs
+  accelerate` from g1954) took the seat at council 4 (g2400) while Atreides and Smugglers, both `deny`, cast no
+  DuneGovernor vote; council 5 passed LossOfRights and Fremen lost the seat after 600 of 900 s. Being looked at: the
+  missing deny votes at council 4, and whether investing all Influence before the vote is the right spend.
+  `CN_VOTE_WANT` 150 is a guess. Still to run: `govhold` (Harkonnen granted the seat: hold, deny, tenure win).
 - `.\mod.cmd check-worm` (scenario `wormtest`). Exit 0 confirms coverage of three warned episodes per
   order kind. Check that Resupply survives, release moves occur only in Regroup and nobody is eaten while
   held. New: a standing army is re-sent, never `wlet` (`wflee` still); `wsafe` closes each surviving episode
@@ -185,14 +187,8 @@ Where death or survival cannot be established, report unknowns.
   `010514` (build 038c84a, 114 game min, clean): allowVictories works (`cnest lim inel`, was `off`), Influence 1200
   reached, Harkonnen eligible (`cnest el 1 lim charter`) g300 until Atreides won CouncilSpeaker at council 7. The
   route never ran: pursuit needed a `lead`/`accelerate` response, which needs a leader, and an eligible candidate
-  ~40 days out is never `late` in bkill. Coded (batch 9, unchecked): council `_objective` pursues with response
-  `none` or `lead` when the own route is gov (no leader needed); bkill counts an eligible Governor candidate within
-  ETA_Q as late, so rivals can name it leader and deny. New `govhold` (Harkonnen granted DuneGovernor): hold, deny,
-  LossOfRights, tenure win. Live: govlead `cnobj pursue` + `cnact invest`, others `deny`; no sole candidate crowned
-  far from its finish. The run's three consistency flags were check false positives (a vanilla TradeAgreement offer
-  before a dmz war; an order ended by an `end` row; 42 TradeExpired re-confirms from vanilla's answer alert, which
-  cost nothing): scorecard counts only truce/pact/force offers, ends an order at `stop` or `end`, and reports
-  TradeExpired as `stale re-confirm` noise (batch 9).
+  ~40 days out is never `late` in bkill. Batch 9 (council pursues on an own gov route without a leader; bkill counts
+  an eligible candidate within ETA_Q as late) works live: see Council steering.
 - [ ] Trade funding coded, unchecked (batch 5): dipobs `_leader_gate` refuses sending / accepting a deal that gives
   the leader our response targets its route's resource (heg Spice + Influence, gov Influence, choam Solari), except
   against our own Spice tax shortage. Evidence: the leader was party to 23/37 and 12/30 accepted deals, almost all with
