@@ -42,6 +42,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Tuo-Al'mah, not our own claims), at the cheapest cost: a Tuoin Annex ordered g2772 had taken 131 Authority from the
   capture. Check: `footx` nc > 0 for far members, `footann` on a step, no stack dry on arrival, `bkden` through why 5
   rows. Open: Tab-lab 468 / Za-iel 462 marginal at Harkonnen's 230 max supply.
+  Untargetable candidate wait (759bb7d, unrun): g2130-2730 Tuo-Al'mah was Just Freed (Fremen's Liberate) while Harkonnen
+  sat at the 500 Authority cap, then a far Qadlulah Annex (g2649) took 215. Village traits with `Untargetable`: Devastated,
+  Freed, FreedforAll, Taxed, NukeDevastated, Abandonned, RenegadeControl; `TraitsManager.getAppEndTime` is null for a
+  permanent application. `muster._untarget_left`: with nc 0 and a temporarily blocked candidate whose block ends within
+  DEN_SAVE_FRAC of the leader's finish days, the denial reading posts at its cost. Check: `footx` `up` / `ul`, `bkden`
+  while `ub` > 0, no far neutral Annex charge in the window.
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace

@@ -852,7 +852,7 @@ The campaign uses direct commands and a shared strike against the main base.
   `leaderpress.py` takes the leader from the `bkill act leader` rows (it named the most raided owner, Fremen, before).
 - Denial reading (`bcden` time / `bcdnk` need, posted by `bkcamp/muster.py` every pass; read through `bkstate.denial_need`, fresh within
   `DEN_FRESH`). Posted when the member's foothold / step pick ended with every candidate refused on the Annex cost (`footx` why 4,
-  nc = ncost), or its capture runs, and the cost fits `DEN_AUTH_CAP`, the leader's finish is `DEN_MIN_D` days or more away and Also posted when the pick ended on the power test (`footx` why 5, `nc` > 0), for the cheapest candidate's cost `ca` (killplan 221611, Harkonnen: Tuo-Al'mah why 5 g2765-2800 at au 292-301 vs cost 202, the reading was dropped, a vanilla Annex of Tuoin (g2772) was charged -131 at g2826 and the capture was cost-bound (why 4, au 171 vs 218) until g3015; the same run's Qadlulah Annex, ordered g2649 at au 500 while the only candidate was untargetable (`ub` 1, Tuo-Al'mah Just Freed g2130-2730 after Fremen's Liberate), was charged -215 g2704-2734; no reading is posted for an untargetable candidate: a permanently unattackable village would hold it for good, Marnit 203635). The why 5 rows' `nf` was 1-3 of 15 armies and `rf` 0: the refusal is the bar (`pn` 394-802k: Atreides' home armies within 250 of a village 313 from Arrakeen) against our free power (`pb` 372-449k), not our own claims.
+  nc = ncost), or its capture runs, and the cost fits `DEN_AUTH_CAP`, the leader's finish is `DEN_MIN_D` days or more away and Also posted when the pick ended on the power test (`footx` why 5, `nc` > 0), for the cheapest candidate's cost `ca` (killplan 221611, Harkonnen: Tuo-Al'mah why 5 g2765-2800 at au 292-301 vs cost 202, the reading was dropped, a vanilla Annex of Tuoin (g2772) was charged -131 at g2826 and the capture was cost-bound (why 4, au 171 vs 218) until g3015; the same run's Qadlulah Annex, ordered g2649 at au 500 while the only candidate was untargetable (`ub` 1, Tuo-Al'mah Just Freed g2130-2730 after Fremen's Liberate), was charged -215 g2704-2734; an untargetable candidate (`ub`) whose block is temporary now also posts it, see below). The why 5 rows' `nf` was 1-3 of 15 armies and `rf` 0: the refusal is the bar (`pn` 394-802k: Atreides' home armies within 250 of a village 313 from Arrakeen) against our free power (`pb` 372-449k), not our own claims.
   the missing Authority comes in at our production within `DEN_SAVE_FRAC` of the days to that finish. Supply Drop: both the step-2 lock and the `sdrop-trip` lock take only the leader's village or the foothold capture while it stands. It never touches the muster, go
   or strike: no phase, bar, gate, ring or claim reads it, so a base attack is exactly as reachable with or without it. What it changes
   is where the scarce means go while the base is out of reach (user: take the leader's territory when the base can't be attacked, never
@@ -915,6 +915,16 @@ The campaign uses direct commands and a shared strike against the main base.
   (ArmySiege), not an `AIOrders` one, so vanilla's 0.7 x supply InsufficientSupply cancel does not apply; raids (vanilla Pillage orders)
   keep `aimod_raidsup` and that cancel by design: the chain, not a longer raid, brings the leader's villages in range. Unbuilt: a Harkonnen-
   type faction (max supply ~230) at 628 still has no one-hop village in some maps: its remedy is the Supply Drop (reach rule in `sdrop`).
+- Waiting for an untargetable candidate (`footx` `up` = such candidates, `ul` = seconds left of the cheapest one): the village traits with attribute
+  Untargetable are `Devastated`, `FreedforAll` / `Freed` (Just Freed, 20 days after a Liberate), `Taxed`, `NukeDevastated`, `Abandonned`, `RenegadeControl`
+  (data `trait`; Ecaz Sanctuary is a permanent village trait). The engine tells temporary from permanent: `ent.Object.get_traits` ->
+  `TraitsManager.applications` (`logic.Application` id, style) and `TraitsManager.getAppEndTime(app)` = startTime + duration, null when
+  the application is not temporary (REVERSING "Zone trait applications"). `muster._untarget_left` reads the longest end among those ids on
+  the `ub` candidate; none (permanent, or an id it does not list) reads -1 and the village is never waited for. With no tested candidate
+  (`nc` 0) and one pending, the pick posts the denial reading for its Annex cost when its block ends within `DEN_SAVE_FRAC` of the days to
+  the leader's finish (a day is 30 s). Killplan 221611: Harkonnen at the 500 cap g2415-2685 while Tuo-Al'mah was Just Freed (g2130-2730),
+  a Qadlulah Annex (g2649, 1227 from the base) charged -215. Marnit (203635) was not traced to its trait: whichever it was, a permanent one
+  reads -1.
 - Foothold candidates are held against raids: a neutral village the scan counted as a candidate (past owner / siege /
   Devastated, before the Annex cost test) is stamped (`bcffc`, `FOOT_CAND`) and `raid.py` skips it for `FOOT_HOLD` 30 s
   (`raid skip` why `foot`). Killplan 190306: Smugglers' own `raid start` on Run-riyah (Pillage as the siege action) was
