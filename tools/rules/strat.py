@@ -435,6 +435,8 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     # `slow` is for a press that never became one
     klive = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=klive, value=False)
+    kact = fb.reg(cx.t('bool'))  # one of those orders is in Action (the keep below leaves it to the fight rules while nobody is near)
+    fb.op('Bool', dst=kact, value=False)
     fb.op('Mov', dst=i, src=b.field(orders, 'length'))
     b.loop_head('kl')
     fb.op('JSLte', a=i, b=zi, offset='kld')
@@ -451,6 +453,9 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JNull', reg=klu, offset='kl')
     fb.op('JSLte', a=b.field(klu, 'length'), b=zi, offset='kl')
     fb.op('Bool', dst=klive, value=True)
+    fb.op('JNotEq', a=b.field(klo, 'phase'), b=b.const('i32', ACTION), offset='kl')
+    fb.op('Bool', dst=kact, value=True)
+    fb.op('JAlways', offset='kl')
     fb.label('kld')
     # the base outranks the village: a leader-village press still walking when the campaign holds the armies (muster / go /
     # regroup) is released to it; an occupation under way finishes (it is the part of the leader's hegemony this press cuts)
@@ -514,6 +519,21 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=q, src=reach)
     fb.op('Mul', dst=r, a=hold, b=keep)
     fb.op('Mov', dst=why, src=fb.string('weak'))
+    # in Action with no at-war army within LOCAL of the village: the forecast judged a stack that may never come (134810 and
+    # 59 earlier `weak` drops in Action: 42 with no owner army near, 29 with progress > 0, armies at 92% life); the fight
+    # retreat / drain / heal judge an arrival that happens. A threat near: the forecast test below runs as before. camp and
+    # slow are decided above and unchanged (the base outranks the village); history: ad53a48 (joint reach), 50cb50c (forecast)
+    fb.op('JFalse', cond=kact, offset='kact_no')
+    kth = fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=kth, fun=threat, arg0=fac, arg1=ve, arg2=local)
+    fb.op('JSGt', a=kth, b=zero, offset='kact_no')
+    fb.op('JSGte', a=q, b=r, offset='pressing')
+    _throttle(fb, b, cx, 'keepact', ve, 30, 'pressing')
+    _log_ev(fb, b, cx, helpers, 'strat', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'keep'), ('why', 'keepact'), ('tgt', ve),
+                                          ('age', age), ('hold', hold), ('reach', reach), ('hn', hn), ('pr%', kpr),
+                                          ('rem', krem), ('rw', fb.string('-')), ('jp', jpw)])
+    fb.op('JAlways', offset='pressing')
+    fb.label('kact_no')
     fb.op('JSLt', a=q, b=r, offset='drop')
     fb.op('JAlways', offset='pressing')
 

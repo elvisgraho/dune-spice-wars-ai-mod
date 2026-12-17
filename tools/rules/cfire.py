@@ -92,7 +92,14 @@ def build_cfire(cx, helpers, new_ids):
     fb.label('cf_d')
     fields = [('f', fb.get(fac, 'kind')), ('oid', fb.get(0, '__uid')), ('sa', sa), ('tgt', te), ('op', CF_TRAIT),
               ('left', left), ('ph', fb.dyn(b.field(0, 'phase')))]
-    fb.op('JSGt', a=left, b=b.const('f64', CF_WAIT_T), offset='cf_drop')
+    # in Action the armies stand at the village with the gauge kept: a full block is cheaper than the 198+ s siege again (134810 g3730:
+    # Smugglers' Liberate of Aldalus, 245 s in Action, dropped `long` at left 89 of a fresh 90 s cast)
+    wt = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=wt, src=b.const('f64', CF_WAIT_T))
+    fb.op('JNotEq', a=b.field(0, 'phase'), b=b.const('i32', ACTION), offset='cf_thr')
+    fb.op('Mov', dst=wt, src=b.const('f64', CF_WAIT_ACT))
+    fb.label('cf_thr')
+    fb.op('JSGt', a=left, b=wt, offset='cf_drop')
     fb.op('Bool', dst=keep, value=True)
     _throttle(fb, b, cx, 'cfirel', 0, CF_LOG_T, 'orig')
     _log_ev(fb, b, cx, helpers, 'cfire', fields + [('choice', 'wait'), ('why', 'short')])
