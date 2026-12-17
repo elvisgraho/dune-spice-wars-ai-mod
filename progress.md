@@ -2,11 +2,23 @@
 
 Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](docs/REVERSING.md). Commands and
 log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; git log holds the history.
-Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165117`, `161849`.
+Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211827`, `173548`.
 
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- `221611` (killplan, 5930df2): HEALTH OK, Atreides won by hegemony g4339 (10.5 real min). Arrakeen (`bcp` life)
+  40000 -> 30925 (Fremen strike g2235) -> 16255 (Smugglers `kstrike melt` g2995) -> 1593 (4%) at g3830, then flat to the
+  end. Lost the kill: (1) piecemeal entry: the Fremen stack bled 100% -> 4-24% in the guns before any `kstrike`
+  (g3593-3689), then Smugglers struck alone (ring 423k vs D 1.66M, Dg 633k) and died ~16 s of siege short; (2) no
+  finisher at 4%: strike / `kabort` floors stayed 206-247k, `vplan mode close` never logged; (3) Atreides never cast
+  Cease Fire on its base (held Gear Sabotage while 74% -> 41%; held MCeaseFire from g3610 at 30% -> 4%, no 2b row);
+  (4) Harkonnen's 15 armies idle from g1550 (`skip why refill` d ~720, `footx why 4 nc 0`, ~317 `raid refuse`). Agents
+  on all four, plus the report: `mod.cmd log` read a `skip` row's army hp as base life ("min 2%", "100% at the end").
+  Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
+  g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
+  Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
+  on Smugglers (100 Influence) lasted 4 s. `stay why home` 0 (unexercised).
 - No behavior switches (user, 2026-12-16): a change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
 - `173548` (killplan, 7df2bed): HEALTH OK, 0 traps, win row at 12.4 real min. Atreides named g1440; the first strike
