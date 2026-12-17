@@ -66,12 +66,16 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 - Foothold chain (161849): Pm stayed ~0 g850-2255 (`pmx` `gfar` = all of every member's P): a member's armies count only
   once it holds a village in walking range of the base. Fremen's pick ended on the power test for ~850 s with 4-5
   affordable candidates (only the top one was tested): built (35d0d4f, unrun) the test per candidate, `footx` `np` / `pb`
-  / `pn` (`pb` < `pn`: our free power is short; else armies near the villages). Smugglers' Za-iel siege sat idle 365 s
-  (`dact` ArmySiege Success every 5 s, 10 armies 4.5-13 away, no fight, no footann): the engine ended the action inside
-  every pass (REVERSING "ArmySiege ends"). Not our cadence (Birnin, Tab-Al'nun captured in ~110 s in 165117); Za-iel is
-  hops 0 inside our land. Cause open: `footsg` now also logs `dd` (dead), `nt` (neutralised), `us` (under siege), `ba`
-  (attackable) (c3dd6be, unrun). At a stall: `dd` true / `ba` false -> drop such villages from the pick; `nt` true with
-  `bs` `-` and `us` false -> a village no one can besiege; all clear with `ni` = `n` -> log `canFightWith`. Harkonnen's Qadwaz waited ~400 s on Authority (`footx` why 4 g940-1330): a pre-plan
+  / `pn` (`pb` < `pn`: our free power is short; else armies near the villages). Foothold siege (173548): the siege works (Zay-dak
+  `footgo` g2795 -> `footann` g2865). Idle stretches: the pack gathering (~195 s), and after `footann` the pick ended on
+  the power bar on a village already ours, so vanilla's Resupply took 11 armies home and the paid Annex was abandoned
+  (~230 s). Built (68247e9, unrun): a village we occupy skips the power test. Pick order (49e0a5d, unrun; overturns 35d0d4f
+  "every foothold first" only across the reach line): Run-riyah (610 from Arrakeen) left `gfar` = `po` 1300 s while the
+  guarded Tab-Al'nun / Birnin outranked Za-iel (447); a candidate whose capture puts the base in the `_arrive_gate(full=True)`
+  reach (`_foot_reach`) now ranks first, `footcap` `rch`. Tab-Al'nun / Birnin got no armies (`footsg` n 0): the zone route
+  hops south around the deep desert, worm flees / resupply holds kept them off it (geometry). Check: the pick `tgt` with
+  `rch` true first, `gfar` -> 0 within ~250 s of its `footann`; `rch` true then `gfar` = `po` for minutes = the reach
+  formula is optimistic (drop credit, max supply). Other stalls: `footsg` `dd` / `nt` / `us` / `ba` (c3dd6be). Harkonnen's Qadwaz waited ~400 s on Authority (`footx` why 4 g940-1330): a pre-plan
   vanilla Annex (Tuoin, ordered g818, 145) was charged ~g930 after `footgo` at au 223 (cm 176); then only ~0.3/s
   income, no spend, `bkden` holding neutral Annexes (checked, no misallocation; Smugglers likewise, Fremen power-bound).
   Not built: cancelling an unpaid in-flight neutral Annex once the denial reading is up (one instance; build if it
@@ -79,16 +83,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   The `bcgo` refill-loop check (927 rows, all `age` >= 8, 764 at hp and supply >= 90%, no re-send cycle) fits the muster
   dropping the army (capture ended, `gfar` refusing the base walk), not a loop. Check: Fremen `footcap` ~100 s after
   g850 (was g1695), `gfar` 0 soon after each `footann`, phase 0 -> 1 once Pm reaches 1.65 x Da.
-- Go never struck (165117; 161849 alike): the 600 s kit wait was futile: Harkonnen, the only member at Landsraad 2,
-  held 5 of 5 operation slots (Decoy Thumper, Supply Drop, Scavenger Team, Combat Drugs, Gear Sabotage), so the offered
-  Defense Breaches could not start (engine `NoOperationSlot`, REVERSING) until g2152. All six goes `kabort`ed: the
-  floor was the mass bar (0.65 sqrt(life) M = 0.7-1.0M, c4e8166 / 1ecb7bb) against rings of 356k / 429k / 165k / 0 / 0
-  / 0, two of them 2.1-2.5 x `need`; the first ring (872k at g2230, waiting on 154k arrivals) melted to 356k under the
-  defender's 520-740k. Built (2f76ae6, unrun): slot request 4 `opcell why kitdrop` (the kit preparer frees a slot,
-  Gear Sabotage kept); the plateau / decide / timeout floor is `kneed` (0.3 x Da) again, the mass bar only the early
-  commit; `kstrike why melt` (`BC_KS_MELT` 0.1 guess, map `bcsrp`). Check: `kitdrop`, then `ophold` `started`
-  MDefenseSabotage within ~60 s; no `kabort` with `ring` >= `need`; `kstrike` plateau / timeout / melt, then `bcp`
-  `life` falling. If thin strikes only lose armies with no damage: a floor between 0.3 Da and 0.65 M, not the mass bar.
+- Go never struck (165117, 173548): 2f76ae6 (`kitdrop`, `kneed` floor, `kstrike why melt`) worked in 173548: kit bought,
+  `kstrike` plateau g3475 / melt g3755, Arrakeen hp 99 -> 29. Then the go sat in phase 1 for 555 s (g4455-5010, M 1.4-1.8M
+  vs Da 0.7M) waiting for a second kit: Defense Breaches costs 500 Intel + 500 Solari; Fremen, the preparer, earned ~0.37
+  Intel/s from 39 and never passed 462; `kittimeout` did not stick (`l2` false one pass, then `kitwait` again until `urg`).
+  Built (340fe11 + 1da8e5e, unrun): a main base under `BC_DMG_LIFE` 0.6 waits for no kit; the timeout is sticky per muster
+  (`bckto`); `l2` needs Landsraad 2 and `BC_KIT_INTEL` 300 Intel (`bckc`, a guess from one run); `_arrive_gate` asks only
+  `DR_HOLD_SUP` of an army on our land when the target is a damaged main base (Fremen's four full armies 450-480 out were
+  `skip refill` 300 s). Ring geometry checked: guns range 80, ring 100, no army crossed them. Check: no `kitwait` at `hp%`
+  under 60; `kittimeout` never followed by `kitwait` in one muster; fewer full-supply `skip refill`.
   Pm (173548, phase 0 g1440-2860 with P 1.47-1.57M, Pm 0.3-0.76M): Harkonnen (0.3-0.38M) and Smugglers (0.42-0.5M) were
   100% `gfar` until their footholds in reach (Za-iel g3140, Zay-dak g2865-3180; Smugglers' first foothold Run-riyah, g1805,
   changed nothing): a foothold reach problem (foothold agent), not a Pm bug. Fremen alone gave 0.44-0.76M vs 1.5 x Da.
