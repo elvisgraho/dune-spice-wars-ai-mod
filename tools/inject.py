@@ -687,7 +687,8 @@ def _snap_before(fb, d, c):
     for key, fn, k in (('cp', 'ent.Faction.getCachedResProd', 13), ('cpf', 'ent.Faction.getCachedResNetProd', 13),
                        ('watn', 'ent.Faction.getCachedResNetProd', 5), ('pcn', 'ent.Faction.getCachedResNetProd', 2),
                        ('soln', 'ent.Faction.getCachedResNetProd', 1), ('fcn', 'ent.Faction.getCachedResNetProd', 4),
-                       ('mpn', 'ent.Faction.getCachedResNetProd', 3), ('tsp', 'ent.Faction.getCachedResProd', 14)):
+                       ('mpn', 'ent.Faction.getCachedResNetProd', 3), ('tsp', 'ent.Faction.getCachedResProd', 14),
+                       ('spn', 'ent.Faction.getCachedResNetProd', 0), ('spp', 'ent.Faction.getCachedResProd', 0)):  # spn / spp: Spice net / raw per day (rules/trade.py tgap reads the net)
         ki, v = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
         fb.op('Int', dst=ki, ptr=cx.code.add_i32(k).value)
         fb.op('Call2', dst=v, fun=cx.fn(fn).findex.value, arg0=fr, arg1=ki)
