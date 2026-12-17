@@ -223,7 +223,7 @@ class EmittedSectionsRun(unittest.TestCase):
                                                   ('not a wave member', BK_ENGAGE_R + 50, None, Obj(posx=0, posy=0), -1, 'dr_fg')):
             with self.subTest(why=why):
                 a, fac = Obj(posx=0, posy=0, isFighting=True), Obj(kind='Smugglers')
-                p = self.p.setup('_emit_raze', dq=dq, dx_=a, fac=fac, t=230, gt=50)
+                p = self.p.setup('_emit_raze', dq=dq, dx_=a, fac=fac, t=230, gt=50, be=Obj(posx=0, posy=0, mainBase=True))
                 fid = {name: f for f, name in p.names.items()}
                 p.handlers.update({fid['ent.Entity.getFightingTarget']: lambda x: ft, p.frame['helpers']['leave']: lambda *x: verdict})
                 if stamp is not None:
@@ -632,6 +632,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 a = Obj(isMilitia=False, owner=fac, life=life)
                 p = self.p.setup('_emit_member', my=[a], mlen=1, fac=fac, be=be, ph=ph, t=100.0)
                 p.wars.add(frozenset({fac, leader}))
+                p.handlers[p.frame['cx'].fn('ent.Faction.get_mainBase').findex.value] = lambda f: None  # own base: not sampled here
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
                 p.maps[p.map_ids[MARCH_GO]][a] = 50.0
                 p.maps[p.map_ids[MARCH_BASE]][a] = be
@@ -996,7 +997,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 0, {'rdone'})
                 f = p.frame
                 p.regs.update({f['best']: army, f['o']: order, f['e']: target, f['ee']: target,
-                               f['sent']: 0.0, f['n']: 0})
+                               f['sent']: 0.0, f['n']: 0, f['otg']: order['target']})
                 self.reaches(p, 'gsel', {'gp'})
                 self.assertEqual(sum(name == 'ent.Entity.doAction' for name, _ in p.calls), 1)
                 accepted = result == 'Success'

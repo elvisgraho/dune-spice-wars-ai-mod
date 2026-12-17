@@ -19,6 +19,7 @@ class MicroInputTests(unittest.TestCase):
         self.sent = []
         p.handlers[helpers['dact_w']] = self.action
         p.handlers[helpers['wormonly']] = p.handlers[helpers['wormnear']] = lambda a: False
+        p.handlers[helpers['leave']] = lambda a, e, d: 0  # rules/leave.py: the contact is worth leaving for
         ft = p.code.types[cx.fn('ent.Entity.doAction').type.value].definition
         opts = p.code.types[ft.args[2].value].definition
         self.targets = [c.name.resolve(p.code) for c in p.code.types[opts.fields[0].type.value].definition.constructs]
