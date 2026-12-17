@@ -6,6 +6,7 @@ from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_AT
 from rules.leave import divert_log
+from rules.focus import focus_assigned
 
 BC_COH_FAR = 1450    # one column: a walker farther than this from the base is no anchor (a straggler far behind)
 BC_DR_SUP = 0.15     # ... unless below this supply share (starving; 0.3 dropped Fremen's walkers 550 out, before the
@@ -131,6 +132,14 @@ def _emit_raze(c):
     fb.op('JSGte', a=dq, b=dmn, offset='dr_mn')
     fb.op('Mov', dst=dmn, src=dq)
     fb.label('dr_mn')
+    # the group's focus (rules/focus.py, COMBAT-PUSH 3): an army the focus pass sent at an enemy is fighting for the raze, walking in
+    # or already shooting: no ArmySiege over its ArmyFight (killplan 1580: two writers on one tick). When the pass releases it, the
+    # pass itself sends ArmySiege back; an army fighting on beyond the base is then the chase below
+    dfe = fb.reg(cx.t('ent.Entity'))
+    focus_assigned(fb, b, cx, fac, dx_, t, dfe, 'dr_nfa')
+    fb.op('Incr', dst=dfg)
+    fb.op('JAlways', offset='dr')
+    fb.label('dr_nfa')
     dchase = fb.reg(cx.t('bool'))  # a wave member fighting out beyond the base's reach: back on the base (below)
     fb.op('Bool', dst=dchase, value=False)
     fb.op('JFalse', cond=b.call('ent.Entity.isFighting', dx_), offset='dr_nf')

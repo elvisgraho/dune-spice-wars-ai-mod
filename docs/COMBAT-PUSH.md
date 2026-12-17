@@ -57,19 +57,8 @@ Built: `rules/leave.py` (`aimod_leave`), strike / micro / raze call sites and `g
 
 ### 3. Focus on the next useful kill
 
-Give each local group on the same mission one primary target across zone boundaries. Keep unrelated
-fights independent. Use only visible, attackable enemies the participating units can actually hit.
-Estimate time to remove each threat from remaining effective health, time to first hit and damage from
-units that can connect. Prefer the quick kill that removes the most dangerous incoming damage. Use
-observed health loss when damage estimates are unreliable. Stay on a productive focus unless the
-target becomes invalid, escapes or a materially better threat emerges.
-
-At the base, compare continuing siege with killing the blocker first. If the base will fall before
-the defender matters, finish it. Otherwise concentrate enough attackers to secure the kill quickly.
-Leave units that cannot connect in time, excess damage and effective siege specialists on the base.
-When the defender retreats, take a finishing hit already in reach if worthwhile. Resume siege as soon
-as chasing would cost progress. Reconsider a returning enemy that is again dealing damage. Keep the
-capture leash and necessary occupiers intact at villages.
+Built: `tools/rules/focus.py` (`aimod_focus`, one target per local group on a mission, a detachment sized to the kill, the base
+compared with the blocker; hooks in micro.py, raze.py, strike.py). AI-POLICY "Group focus"; rows `fgrp`, `fhit`, `fhold`.
 
 ### 4. Extend only after the base case works
 

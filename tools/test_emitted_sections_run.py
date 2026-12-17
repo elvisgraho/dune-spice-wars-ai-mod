@@ -988,6 +988,23 @@ class EmittedSectionsRun(unittest.TestCase):
                 starts = [r for r in p.logs if r.get('e') == 'strike' and r.get('act') == 'start']
                 self.assertEqual(sum(r['n'] for r in starts), int(accepted))
 
+    def test_focus_pass_drops_the_stamps_of_an_army_in_no_group(self):
+        """`build_focus` (aimod_focus, the group focus pass): an army of ours in no group (no campaign, no order) loses last pass's
+        assignment and hold stamps (stale-state cleanup: no reader may keep steering it), and is not sent anywhere."""
+        p = self.p.setup('build_focus')
+        frame = p.frame
+        army, enemy = Obj(posx=0, posy=0), Obj(kind='Atreides')
+        fac = Obj(kind='Fremen', armies=Obj(array=[army]))
+        p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=[]))), 1: 2.0})
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, armies=[army])))
+        p.handlers = {frame['helpers']['wormonly']: lambda a: False}
+        for name in ('fgt', 'fgs', 'fgm'):
+            p.maps[p.map_ids[name]][army] = enemy if name == 'fgt' else 99.0
+        self.reaches(p, 0, {'end'})
+        for name in ('fgt', 'fgs', 'fgm'):
+            self.assertNotIn(army, p.maps[p.map_ids[name]])
+        self.assertEqual(sum(name == 'ent.Entity.doAction' for name, _ in p.calls), 0)
+
     def test_strike_failed_retry_releases_army(self):
         p, army, _, _ = self._strike(result=None)
         # A retry has already been issued. Inject the null engine result at its check so that
