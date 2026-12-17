@@ -628,7 +628,7 @@ def _rt_neutral(rc):
 
 def _rt_orders(rc):
     """Gather: our armies there by order (`rsp` Resupply, `oth` another order, `dfn` Defense); a mission there ends it."""
-    (fb, cx, b, ex, ncx, ey, ncy, ok, mission,) = _take(rc, 'fb cx b ex ncx ey ncy ok mission')
+    (fb, cx, b, ex, ncx, ey, ncy, ok, mission, mbd,) = _take(rc, 'fb cx b ex ncx ey ncy ok mission mbd')
     fb.label('nwin')
     rsp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rsp, value=False)
@@ -636,7 +636,7 @@ def _rt_orders(rc):
     fb.op('Bool', dst=oth, value=False)
     dfn = fb.reg(cx.t('bool'))  # one of ours there on a Defense order
     fb.op('Bool', dst=dfn, value=False)
-    mbd = fb.reg(cx.t('bool'))  # ... or a main-base Defense (priority >= 10) of ours at a structure near the fight
+    # ... or a main-base Defense (priority >= 10) of ours at a structure near the fight (`mbd`, build_retreat's)
     fb.op('Bool', dst=mbd, value=False)
     oix = fb.reg(cx.t('i32'))
     arr5, alen5 = _my_armies(fb, b, 1, 'end')
@@ -1143,6 +1143,8 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     # (review 2026-10-25: they raised a latched direct-raze fight back in the same tick)
     zforce = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=zforce, value=False)
+    mbd = fb.reg(cx.t('bool'))  # a main-base Defense of ours near the fight: set in _rt_orders, read by _rt_homehold on every path
+    fb.op('Bool', dst=mbd, value=False)
     guard = fb.try_()
     rc = SimpleNamespace(**locals())  # the context the stage emitters share (their locals), as in rules/bkcamp
     _rt_life(rc)
