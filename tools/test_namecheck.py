@@ -53,6 +53,27 @@ class NameCheck(unittest.TestCase):
     def test_unknown_module_resolves_names(self):  # stdlib / site package: exports unknown, so nothing is reported
         self.assertEqual(self._run({'use.py': "from os.path import *\nanything()\n"}), [])
 
+    def _shadowed(self, files):
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in files.items():
+                (Path(d) / name).write_text(text, encoding='utf-8')
+            return [(a, b, n) for _, a, b, n in namecheck.shadowed([Path(d) / 'use.py'])]
+
+    def test_star_import_replacing_explicit_import_is_reported(self):  # goals.py: ACTION tuple replaced by an int
+        files = {'spec.py': "ACTION = ('a', 'b')\n", 'common.py': "ACTION = 5\n",
+                 'use.py': "from spec import ACTION\nfrom common import *\nfor k in ACTION: pass\n"}
+        self.assertEqual(self._shadowed(files), [(1, 2, 'ACTION')])
+
+    def test_shadowing_needs_a_read_after_the_star(self):
+        files = {'spec.py': "ACTION = 1\n", 'common.py': "ACTION = 5\n",
+                 'use.py': "from spec import ACTION\nACTION\nfrom common import *\n"}
+        self.assertEqual(self._shadowed(files), [])
+
+    def test_same_object_reexported_and_explicit_after_star_are_quiet(self):
+        files = {'spec.py': "def f(): pass\nG = 1\n", 'common.py': "from spec import f\nG = 2\n",
+                 'use.py': "from spec import f\nfrom common import *\nfrom spec import G\nf(); G\n"}
+        self.assertEqual(self._shadowed(files), [])
+
     def test_tree_is_clean(self):
         self.assertEqual(subprocess.run([sys.executable, str(TOOLS / 'namecheck.py')], capture_output=True).returncode, 0)
 
