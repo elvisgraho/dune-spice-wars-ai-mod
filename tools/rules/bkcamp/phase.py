@@ -36,28 +36,33 @@ BC_KS_DROP = 0.001   # a life ratio drop that counts as damage (40 of 40000 hp)
 
 
 def _kit_held(fb, b, cx, fac, mid, yes):
-    """Jump to `yes` when faction `fac` holds mission `mid` complete and unused (the getCompleteMissions array is
-    shared and static: scanned at once)."""
+    """Jump to `yes` when faction `fac` holds mission `mid` complete and unused, or has it started (in preparation: it will be
+    held within ~2 game days, killplan 134810 `ophold` started -> held in 62 s; the BC_KS_KIT_WAIT wait counts it). Both arrays
+    are the manager's one shared static scratch array (getMissions): each is scanned at once, before the next call."""
     no = _uid('kh')
     mm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=mm, offset=no)
-    gf = cx.fn('logic.faction.MissionManager.getCompleteMissions')
-    nul = fb.reg(cx.code.types[gf.type.value].definition.args[1].value)
-    fb.op('Null', dst=nul)
-    arr = b.call('logic.faction.MissionManager.getCompleteMissions', mm, nul)
-    fb.op('JNull', reg=arr, offset=no)
-    i = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=i, src=b.const('i32', 0))
-    b.loop_head(no + 'l')
-    fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=no)
-    m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=m, offset=no + 'l')
-    mi = b.field(m, 'id')
-    fb.op('JNull', reg=mi, offset=no + 'l')
-    fb.op('JNotEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(mid))), b=b.const('i32', 0), offset=no + 'l')
-    fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=no + 'l')
-    fb.op('JAlways', offset=yes)
+    for fn, used in (('getCompleteMissions', True), ('getStartedMissions', False)):
+        nx = _uid('kh')
+        gf = cx.fn('logic.faction.MissionManager.' + fn)
+        nul = fb.reg(cx.code.types[gf.type.value].definition.args[1].value)
+        fb.op('Null', dst=nul)
+        arr = b.call('logic.faction.MissionManager.' + fn, mm, nul)
+        fb.op('JNull', reg=arr, offset=nx)
+        i = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=i, src=b.const('i32', 0))
+        b.loop_head(nx + 'l')
+        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=nx)
+        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
+        fb.op('Incr', dst=i)
+        fb.op('JNull', reg=m, offset=nx + 'l')
+        mi = b.field(m, 'id')
+        fb.op('JNull', reg=mi, offset=nx + 'l')
+        fb.op('JNotEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(mid))), b=b.const('i32', 0), offset=nx + 'l')
+        if used:
+            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=nx + 'l')
+        fb.op('JAlways', offset=yes)
+        fb.label(nx)
     fb.label(no)
 
 
