@@ -29,7 +29,9 @@ host-gain extensions were built.
 - **Foothold hold** (cap wrapper): while the campaign's foothold Annex is bound by Authority (a fresh denial reading, `bkstate.denial_need`:
   the cost of the cheapest refused candidate or of the running capture), no install that leaves less Authority than that cost. The
   reading used to steer only the Annex scoring; income HQs (pay >= floor) took the Authority first (killplan 134810: Authority
-  63 -> 116 against the cost, then an HQ took 40-50, five times). Log `uhqhold` (n, left, need).
+  63 -> 116 against the cost, then an HQ took 40-50, five times). Log `uhqhold` (n, left, need); the dearer of the denial reading and the chain
+  reading (bkstate `chain_need`, posted while the pick waits for free armies too: killplan 201717, two installs took 105 of 202
+  Authority the moment it reached a 205 cost).
 - **Stone reserve** (cap wrapper): while the village-reach steer scored a stepping stone lately (map `lvst`, annex/scoring.py `bklv`,
   UHQ_LV_T), the Annex reserve counts that long after the last scan (it pauses 100-290 s) and no income HQ passes it (`uhqres` pay 0).
 Fails safe: every wrapper runs vanilla on error (trap), and the score wrappers keep vanilla's value."""
@@ -242,7 +244,18 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
           offset='end')
     # foothold hold (module doc): a fresh denial reading wants Authority for the campaign's foothold Annex; an HQ that leaves
     # less than its cost waits (the reading lapses when the capture is made, or when saving no longer fits the time left)
-    hnd = bks.denial_need(fb, b, cx, fac, 'nohold')
+    # the dearer of the denial reading and the chain reading (bkstate `chain_need`: also posted while the pick waits for free armies, so
+    # an install cannot take the Authority the moment it reaches the cost); none fresh: no hold
+    hnd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=hnd, src=b.const('f64', 0))
+    hdn = bks.denial_need(fb, b, cx, fac, 'hn1')
+    fb.op('Mov', dst=hnd, src=hdn)
+    fb.label('hn1')
+    hcn = bks.chain_need(fb, b, cx, fac, 'hn2')
+    fb.op('JSGte', a=hnd, b=hcn, offset='hn2')
+    fb.op('Mov', dst=hnd, src=hcn)
+    fb.label('hn2')
+    fb.op('JSLte', a=hnd, b=b.const('f64', 0), offset='nohold')
     hau, hcs, hnn = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Call2', dst=hau, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac, arg1=b.const('i32', RES_AUTHORITY))
     fb.op('ToSFloat', dst=hnn, src=n)

@@ -874,7 +874,23 @@ The campaign uses direct commands and a shared strike against the main base.
   that is an owned village: an Annex foothold (`footx` why 4: the Annex cost). A UHQ foothold never was one (Ruled out: Smugglers HQs stood at 107-326 from Arrakeen from game second 920 and the nearest no-drain ground stayed 743-781, because no trait grants attribute 1320, the engine's condition for an HQ zone in `alliedZones`; the lead pay `UHQ_LEAD_PAY` was removed, 3cd5420 / 7485895). Authority is the real limit: 17 HQs took ~680
   (5 x (n+1) each, 40-50 at the 8th-11th) while the foothold's cost stood at 175-230 and income is ~7 a day, and the denial reading
   held back only neutral Annexes. The cap wrapper now also holds an HQ that would leave less than a fresh denial reading's cost
-  (`uhqhold`); `footx` carries `cm` (cheapest refused cost), `sv` (days to save it) and `den` (reading posted). The Supply Drop's `opveto` rows are vanilla's own launch being
+  (`uhqhold`); `footx` carries `cm` (cheapest refused cost), `sv` (days to save it) and `den` (reading posted).
+  Chain reading (killplan 20261217-201717, Smugglers / Harkonnen `gfar` all game; Authority income ~0.2 / s = 5-7 a day, so a step of
+  cost 163-295 takes ~1000 s): where the Authority went. Harkonnen: one `footann` (Qadwaz 163, g1620), then 39 -> 216 against `cm`
+  218 g1670-2610 (income only, no leak), 223-405 unspent g2610-3615 with `footx` why 5 (the one affordable candidate refused on
+  `pb` 18-370k free power against `pn` 225k+: the armies were in `Defense` / `Resupply` fights at home). Smugglers: `nv` 7 and no
+  Annex completed from g1229; of ~380 spent after it ~270 went into six HQ installs (n 8 -> 14, 5 x (n+1) each, drops 32 / 73 / 44 /
+  38 / 41 / 46 between `econ` rows, new `uhqx` hosts at the same seconds) and the Damwahad Annex order (g1869, cancelled g1935 after
+  a fight). `au` was over `cm` only in `why` 5 rows: `cm` is the cheapest candidate refused on cost, the affordable one was refused
+  on power (`np` 1, `pb` 85-214k against `pn` 225k, g1740-1930 / 2375-2910 / 3125-3625: 1200 of 2400 s). The HQ hold missed the
+  instant the Authority reached the cost: the pass found the candidate affordable, the power test refused it (why 5) and the
+  denial reading is dropped then (more Authority does not help neutral Annexes), so g1975 two installs (105 of 202) put the stock
+  back under the 205 cost. A second reading (maps `bcfnt` / `bcfnd`, `bkstate.chain_need`) is posted whenever the pick found
+  candidates and ended on the cost or on the armies (why 4 / 5): the cheapest candidate's cost, same freshness, same DEN_AUTH_CAP /
+  DEN_MIN_D bounds; only the HQ cap reads it (hold = the dearer of the two readings); neutral Annex scoring is unchanged (no
+  flip: the denial reading's why-5 exit stands). `footx` carries `ca` (cheapest candidate cost, affordable or not), `cp` (chain
+  reading posted), `nf` / `rf` (armies the last power test left out: not free / sent to refill). Unbuilt for lack of evidence: the
+  step rank (gain only, affordable candidates only; no step was ever reached) and the power bar (`BC_FF_MIL` 150k x `BC_FF_K`). The Supply Drop's `opveto` rows are vanilla's own launch being
   vetoed by design (`ops.py`: vanilla never launches military ops; the drop is cast by `sdrop.py`); casts follow the drops held
   (Fremen 3 in 1000 s, the others' `see` n 0: their armies stay home), and the wave stood at 71-99% supply, so a drop was never
   what limited the siege (it gives supply, not life).

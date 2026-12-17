@@ -113,7 +113,8 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(why=why, nk=nk, npw=npw):
                 fac, ld = Obj(kind='Smugglers'), Obj()  # a faction of its own per case: the row is throttled per faction (BC_PINX_T)
                 p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
-                                 zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0)
+                                 zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0, ffca=150.0, ffnf=2.0,
+                                 ffrf=1.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
                 p.logs = []
@@ -124,6 +125,27 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertIn(row['den'], (0, 1))
                 # the candidates the power test refused: how many, the largest free power seen, the lowest bar (0 when none)
                 self.assertEqual((row['np'], row['pb'], row['pn']), (int(npw), 120000, 225000 if npw else 0))
+                # the cheapest candidate's cost whether affordable or not, the chain reading, what the last power test left out
+                self.assertEqual((row['ca'], row['nf'], row['rf']), (150, 2, 1))
+                self.assertIn(row['cp'], (0, 1))
+
+    def test_muster_chain_reading_is_kept_while_the_pick_waits_for_armies(self):
+        """The chain reading (maps `bcfnt` time / `bcfnd` need, read by the Underworld HQ cap) is posted whenever the pick found
+        candidates and ended on the Annex cost (why 4) or on the armies (why 5), with the cheapest candidate's cost; with no
+        candidate, or a capture running (the denial reading holds that), it is dropped. The two maps always agree."""
+        by_name = {'ent.Faction.getResource': lambda f, i: 100.0, 'ent.Faction.getCachedResNetProd': lambda f, i: 5.0}
+        for why, nc, ffv, posted in ((4, 3.0, None, True), (5, 3.0, None, True), (5, 0.0, None, False), (4, 3.0, Obj(), False)):
+            with self.subTest(why=why, nc=nc, running=ffv is not None):
+                fac, ld = Obj(), Obj()
+                p = self.p.setup('_emit_muster', ffv=ffv, ffwy=why, ffnc=nc, ffnk=1.0, ffcm=150.0, ffca=180.0, t=100.0, fac=fac, ld=ld,
+                                 zero=0.0)
+                p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
+                self.reaches(p, 'dn_d', {'cr_d'})
+                chain, need = p.maps[p.map_ids['bcfnt']], p.maps[p.map_ids['bcfnd']]
+                self.assertEqual(fac in chain, fac in need)
+                self.assertEqual(fac in need, posted)
+                if posted:
+                    self.assertEqual(need[fac], 180.0)
 
     def test_uhq_hold_runs_and_its_row_matches_its_stop(self):
         """The Underworld HQ cap wrapper runs to its return with and without a fresh denial reading (`bcden` / `bcdnk`); its

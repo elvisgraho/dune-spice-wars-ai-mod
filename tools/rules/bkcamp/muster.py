@@ -186,7 +186,13 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffnp, src=zero)
     fb.op('Mov', dst=ffpb, src=zero)
     fb.op('Mov', dst=ffpn, src=b.const('f64', 1 << 30))
-    ffp, ffh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # free muster power for a capture there / the at-war armies near it + a militia (`_ff_power`)
+    # the cheapest Annex cost among every candidate that reached the cost test, affordable or not (`ca`; the chain reading below),
+    # and what the last power test left out: armies not free (`nf`: an order above a chase, no claim of ours) / sent to refill (`rf`)
+    ffca, ffnf, ffrf = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=ffca, src=b.const('f64', 1 << 20))
+    fb.op('Mov', dst=ffnf, src=zero)
+    fb.op('Mov', dst=ffrf, src=zero)
+    ffp, ffh =fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # free muster power for a capture there / the at-war armies near it + a militia (`_ff_power`)
     fb.op('Mov', dst=ffp, src=zero)
     fb.op('Mov', dst=ffh, src=zero)
     pinned = parse_campaign_target(helpers['campaign_target']) if helpers.get('campaign_target') is not None else None
@@ -244,21 +250,29 @@ def _emit_muster(c):
         `ffh`, the bar). `tag` suffixes the labels so the candidate loop's test and the pick's own run apart."""
         lp, lpd = 'ffp' + tag, 'ffpd' + tag
         fb.op('Mov', dst=ffp, src=zero)
+        fb.op('Mov', dst=ffnf, src=zero)
+        fb.op('Mov', dst=ffrf, src=zero)
         ffj = fb.reg(cx.t('i32'))
         ffa = _army_loop(fb, b, my, mlen, ffj, lp, lpd)
         fb.op('JNotNull', reg=b.field(ffa, 'harvestComponent'), offset=lp)
         fb.op('Call2', dst=ok, fun=free, arg0=ffa, arg1=orders)
         fb.op('JTrue', cond=ok, offset=lp + '_ok')
-        _ours_claimed(ffa, lp + '_ok', lp)
+        _ours_claimed(ffa, lp + '_ok', lp + '_nf')
         fb.label(lp + '_ok')
         fb.op('JFalse', cond=att, offset=lp + '_c')  # attrition: only the armies it would take (within BC_ATT_R)
         fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffa, tgt), b=b.const('f64', BC_ATT_R), offset=lp)
         fb.label(lp + '_c')
         # one the muster would refill first (BC_DEP_LIFE / BC_DEP_SUP, away from the village) isn't counted
         fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffa, tgt), b=b.const('f64', BC_DR_AT), offset=lp + '_w')
-        _refill_gate(fb, b, cx, ffa, lp, lp + '_w', q=ffq)
+        _refill_gate(fb, b, cx, ffa, lp + '_rf', lp + '_w', q=ffq)
         fb.op('Call1', dst=ffq, fun=pw, arg0=ffa)
         fb.op('Add', dst=ffp, a=ffp, b=ffq)
+        fb.op('JAlways', offset=lp)
+        fb.label(lp + '_nf')  # not free: counted, next army
+        fb.op('Add', dst=ffnf, a=ffnf, b=b.const('f64', 1))
+        fb.op('JAlways', offset=lp)
+        fb.label(lp + '_rf')  # sent to refill: counted, next army
+        fb.op('Add', dst=ffrf, a=ffrf, b=b.const('f64', 1))
         fb.op('JAlways', offset=lp)
         fb.label(lpd)
         fb.op('Call3', dst=ffh, fun=helpers['threat'], arg0=fac, arg1=tgt, arg2=b.const('f64', BC_FF_R))
@@ -382,6 +396,10 @@ def _emit_muster(c):
         fb.op('Add', dst=ffnl, a=ffnl, b=b.const('f64', 1))
         fb.op('JAlways', offset='ffl')
     fb.label('ffl_cl')
+    if not pinned:  # the cheapest cost among the candidates no other member holds (affordable or not): the chain reading below
+        fb.op('JSGte', a=ffcc, b=ffca, offset='ffl_ca')
+        fb.op('Mov', dst=ffca, src=ffcc)
+        fb.label('ffl_ca')
     # the power test per candidate (killplan 20261217-161849: Fremen's pick ended `footx` why 5 with 4-5 candidates, none refused
     # on cost, for ~850 s: the one best-ranked village (the nearest to staging, or the step that gains most) failed the test
     # and no other was tried, while Smugglers / Harkonnen lost the same way): a village our free power can't hold is next
@@ -587,6 +605,31 @@ def _emit_muster(c):
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.DENY), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.DENY_NEED), fb.dyn(fac))
     fb.label('dn_d')
+    # chain reading (maps `bcfnt` / `bcfnd`, read by the Underworld HQ cap only: uhq.py): the pick found candidates and ended on the Annex
+    # cost (why 4) or on the armies (why 5): the cheapest candidate's cost is kept from the HQ installs. The denial reading above is
+    # dropped on why 5 (more Authority does not help the neutral Annexes), so when the Authority first reached the cost with the armies
+    # not free the HQ cap lost its hold and two installs (105 of 202, killplan 201717 Smugglers g1975) took the stock back under the cost
+    ffcp = fb.reg(cx.t('f64'))  # 1: this pass posted the chain reading (logged by `footx`)
+    fb.op('Mov', dst=ffcp, src=zero)
+    fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='cr_d')   # no scan this pass: the last reading stands until it lapses
+    fb.op('JNotNull', reg=ffv, offset='cr_no')   # a capture runs: the denial reading holds its cost
+    fb.op('JSLt', a=ffwy, b=b.const('i32', 4), offset='cr_no')
+    fb.op('JSGt', a=ffwy, b=b.const('i32', 5), offset='cr_no')
+    fb.op('JSLte', a=ffnc, b=zero, offset='cr_no')
+    fb.op('JSGt', a=ffca, b=b.const('f64', DEN_AUTH_CAP), offset='cr_no')
+    cre = fb.reg(cx.t('f64'))  # the leader's days to its finish (absent: none known): under DEN_MIN_D no foothold fits, nothing is kept
+    fb.op('Mov', dst=cre, src=b.const('f64', bks.ETA_MAX))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ld, 'cr_eta', dst=cre)
+    fb.label('cr_eta')
+    fb.op('JSLt', a=cre, b=b.const('f64', DEN_MIN_D), offset='cr_no')
+    fb.op('Mov', dst=ffcp, src=b.const('f64', 1))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CHAIN), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CHAIN_NEED), fb.dyn(fac), fb.dyn(ffca))
+    fb.op('JAlways', offset='cr_d')
+    fb.label('cr_no')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CHAIN), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CHAIN_NEED), fb.dyn(fac))
+    fb.label('cr_d')
     # `footx`: the pick ended without a village and says why (code above; au = our Authority); once per BC_PINX_T per faction
     fb.op('JNotNull', reg=ffv, offset='ff_xd')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='ff_xd')
@@ -612,10 +655,15 @@ def _emit_muster(c):
     fb.op('JSLte', a=ffnp, b=zero, offset='ffx_n')
     fb.op('Mov', dst=ffxn, src=ffpn)
     fb.label('ffx_n')
+    ffxa = fb.reg(cx.t('f64'))  # the cheapest candidate's cost, affordable or not (0: no candidate reached the cost test)
+    fb.op('Mov', dst=ffxa, src=zero)
+    fb.op('JSLte', a=ffnc, b=zero, offset='ffx_a')
+    fb.op('Mov', dst=ffxa, src=ffca)
+    fb.label('ffx_a')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
                                           ('ncost', ffnk), ('nclaim', ffnl), ('np', ffnp), ('pb', ffpb), ('pn', ffxn),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
-                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp)])
+                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf)])
     fb.label('ff_xd')
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
