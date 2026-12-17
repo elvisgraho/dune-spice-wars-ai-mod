@@ -96,8 +96,11 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    Drop is credited only where `sdrop-trip` lifts the engine's read (`_vreach`, duplicates sdrop.py 545-558), and an
    army beyond `AI_Army_MaxDistNoRally` 150 with no ride is priced at the target's land distance (vanilla rallies on
    our land): fewer `raid start` -> `wfail` InsufficientSupply (Fremen / Smugglers Pillages). Open: worm rides refused
-   InvalidThumperSlots 57 of 139 in 8 logs (more with many armies / long trips; ~20 Fremen orders die per 8 matches;
-   agent running); the `muster n` re-send in 050843 is the first wave back from vanilla Resupply trips after backing a
+   InvalidThumperSlots 57 of 139 in 8 logs: the engine plans a ride only when a cost-400 flood from the target's
+   landing reaches sand of our own zones (REVERSING "Worm ride thumper slots"); `common._ride_reach` asks the
+   engine's own `findNearest`, the plan walks with `wplan why reach` and `_ride_leg` (raidsup / vsup) credits no ride
+   for a refused target (091fd2a, cd4dd44, unseen; live: fewer `wstall plan InvalidThumperSlots` and Fremen
+   InsufficientSupply deaths, no `trap` from `_ride_reach`; open: slot packing for many armies); the `muster n` re-send in 050843 is the first wave back from vanilla Resupply trips after backing a
    partner foothold off our land (DR_HOLD_SUP 0.15 floor there; source of the Resupply orders unproven; check
    `selfsup` / `stay` near the foothold).
 3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
