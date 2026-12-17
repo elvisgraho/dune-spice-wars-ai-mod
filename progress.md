@@ -47,8 +47,15 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
 - Mass: `bcp` `n80` max 8 (125641, 134810) vs ~15-18 needed; `skip refill` 188 after dispatch (arrival gate: expected ~0);
   a far member never joins the ring (Harkonnen dmin 741, `skip busy`).
 - Leader villages: Liberate 0 of 5; raids `refuse ready` 180 / `weak` 73 of 337 refusals; a Smugglers Liberate ran 370 g.
-- Construction (econ.py): `bstall` r=157 (VillageUpgradesLimitReached) 348 rows over 40 (village, kind) pairs, max 20
-  per pair, `esteer why full` 527: the ban per (village, kind, capacity state) is not holding.
+- Full-village ban (769663e, unrun): vanilla's replace path (demolish the lowest building, re-request the pick) changed
+  the capacity signature and wiped the ban (348 `bstall` r 157 over 40 pairs in 134810). Now a 2nd refusal within 900 s
+  bans (village, kind) while `_village_full`; a freed slot lifts it. Check: `bstall` r 157 <= 2 per pair per 900 s.
+  Agent on: the demolition for a pick that is then refused; the `econjoin.heg` residual (1,600-1,800 per tax interval).
+- ForcePeace / pact price (1bf2fbc, unrun): the engine charges the ImproveRelations treaty cost (30 + 150 x
+  0.9125^(war days - 10), x factors) on top of the 100 force cost; `dsend cost` showed only 100, the wake was +10
+  Influence, so Atreides retried at 105-114 four times. `pairs._pact_quote` now reads the engine price each pass; no send
+  below it (`pdec act wait why quote`). Check: no `dsend r 16` with `stl ForcePeace` or a pact. Left (live): an
+  Influence reserve for the price in `council.py` if Influence never reaches it.
 - Forecast: `sact` Pillage `fo` median 0 over 19 rows (max 1.01), Liberate median 0 over 3 (raid.py has no `sfc`, or
   `fo` reads late armies as 0); compare H with `ftm`, M with `fo`.
 - `vplan kr` reads 0 / 1 / 2 in 134810 (expected ~538 on a whole base): recheck the field against `bkill.py`;
@@ -94,8 +101,9 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
   `testbed on --scenario assassim`; no repeat `opvan` after `cf` 1; no `trap`. At peace (0 `SendAssassin` lines in the
   last three logs): orders reach `phase` and arrival, no loop, no `dwar` after one, no `rpblk src order`. Built (420c85f): `det`
   cancels a held op for a Cell Search only while Solari covers the engine quote (`opsurv cq`; no `opcell why det` with
-  `sol` < `cq`). Open: planner reads no campaign reach; construction completion needs an entry
-  patch of virtual `onFinishConstruction`.
+  `sol` < `cq`). Built (769663e, unrun): `bdone` on construction
+  completion (`onFinishConstruction` redirect), `rdev act cut` (a rival's patent), `tools/econjoin.py` (research,
+  first_use, build, gear, economy, heg).
 - Council: `govhold` (Harkonnen granted the seat: hold, deny, tenure win); `choamlead` (others `disrupt lim money`;
   `chbuy` route then bid, `bp1` > 5000), `choamlead-cd` (`deny gap cd|pool`); a buy past 50% ends the match (exit 4).
   Open: a 5-vote deny margin is thin; deniers on different candidates size alone; `rsv` may over-reserve; backing a
@@ -164,7 +172,7 @@ Base kill and armies:
   or adding an aftermath term (casts: 39 of 39 Success, no IsInCombat).
 - Resupply deaths: compare with the 6.5-8.9% of orders before (`odead` 63 rows); mission release at a life ratio for
   faction fights (live A/B). `NEUTRAL_AT` 60 is a guess; no fight with a "neutral" raider at 60-250 seen.
-- Economy: compare `econ` cover with actual stock at obligations in normal starts. Operation reactions decided: no Sleeper
+- Operation reactions decided: no Sleeper
   Agent retreat bias (its zone trait is hidden from the victim) and no Probe Setup vs Fremen (`aiProhibited`, no lost
   fight seen); a launch counting a started Defense Breaches (`_kit_held`) is with the siege agent. Task board is observational.
   Other questions: [CANDIDATES.md](docs/strategy/CANDIDATES.md) (Militia / Border Defense research, force peace for a
