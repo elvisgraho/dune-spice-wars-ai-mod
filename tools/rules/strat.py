@@ -548,6 +548,8 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=kas, src=zi)
     fb.op('Mov', dst=kam, src=zi)
     fb.op('Mov', dst=kah, src=zi)  # armies in reach the live campaign holds (admitted by its gate, not spare)
+    kwr = fb.reg(cx.t('i32'))  # leader villages out of Annex supply range whose ready force is short of raid's bar (`wr`: waiting)
+    fb.op('Mov', dst=kwr, src=zi)
     # why the supply budget refuses (live check of the leader-village press): `sdm` = the nearest leader village's distance to our land
     # (the leg the engine prices off our land), `ad` = the refused armies a free Supply Drop would carry at max supply (cap max supply -
     # SUP_RESERVE against the straight leg x SUP_U x VSUP_PATH; an upper bound: it needs a free drop and a target beyond the engine's reach)
@@ -706,6 +708,24 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Incr', dst=ks)
     fb.op('JAlways', offset='v')
     fb.label('softok')
+    # readiness (killplan 20261217-231522: Harkonnen pressed Tuo-Al'mah x4, each dropped 10 s later `weak`: the pick credited a partner's
+    # POSTED power (jp 249702, t_false: a member pressing nothing counts) that never pressed, while raid launches on our READY armies
+    # (`_launch_ready`, `raidsup`: m 79587, 1 of 13) + the members pressing this very village (t_true), against the same forecast side
+    # at RAID_OWNED_FAR / terrain). A leader village out of Annex supply range can only be pressed through raid (Liberate), so it is
+    # a target only when raid's whole-side test can pass: m + the pressing partners' credit >= h x RAID_OWNED_FAR / tf (raid's local
+    # gate is stricter, so this only removes what raid certainly refuses). Otherwise it waits (count `wr`, no retry block) on the
+    # ready armies (supply refill, life, the campaign's release) or on a partner starting a press on it, whose credit then counts
+    fb.op('JFalse', cond=bkp, offset='rdy_ok')
+    fb.op('JTrue', cond=b.call('logic.ai.AIMilitary.isInSupplyRange', 0, ve), offset='rdy_ok')
+    rdq, rdn = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=rdq, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=t_true)
+    fb.op('Add', dst=rdq, a=rdq, b=m)
+    fb.op('Mul', dst=rdn, a=h, b=_ratio(fb, b, RAID_OWNED_FAR))
+    fb.op('SDiv', dst=rdn, a=rdn, b=tf)
+    fb.op('JSGte', a=rdq, b=rdn, offset='rdy_ok')
+    fb.op('Incr', dst=kwr)
+    fb.op('JAlways', offset='v')
+    fb.label('rdy_ok')
     # a village an ally presses or has power posted in reach of (jcn > 0) is in the shared set: it ranks before every other
     # village, in the order every member reads alike (the highest posted total first; the leader's village list order breaks a
     # tie), so members picking in one window converge; own nearest army / softness rank only outside the shared set
@@ -743,7 +763,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
                                             ('reach', fb.dyn(kr)), ('soft', fb.dyn(ks)), ('best%', kbr), ('rr', krr), ('S', S),
                                             ('jn', fb.dyn(kjn)), ('jp', kjm), ('ar', fb.dyn(kar)),
-                                            ('ay', fb.dyn(kay)), ('as', fb.dyn(kas)), ('am', fb.dyn(kam)), ('ad', fb.dyn(kad)), ('sdm', ksd), ('ah', fb.dyn(kah)), ('bq', kbq), ('bh', kbh), ('hw', best_hw)])
+                                            ('ay', fb.dyn(kay)), ('as', fb.dyn(kas)), ('am', fb.dyn(kam)), ('ad', fb.dyn(kad)), ('sdm', ksd), ('ah', fb.dyn(kah)), ('wr', fb.dyn(kwr)), ('bq', kbq), ('bh', kbh), ('hw', best_hw)])
     fb.label('kb_nolog')
     fb.op('JNull', reg=best, offset='nopress')
     # mode: annex if in supply range, Annex available and affordable; else pillage if available; else skip it
