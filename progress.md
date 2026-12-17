@@ -74,6 +74,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Governor charter on the best other eligible charter (score + 1, one click / pass) when cheaper than the ballot.
   Check (pivot4 rerun): `cnobj watch`, `cnact` `fl free` / `lost` / `block`, C8 `sd` vs `ld`. Open: `lost` compares raw
   votes (vote factors 1104 / 1105 / 1142 unverified); councils with no eligible rival keep the first voter's ballot.
+  pivot4 `234745` (2810779): Harkonnen the only eligible; the deniers' `block` clicks kept DuneGovernor off C1-C5 (the
+  Governor 1-8 points behind the best other charter at each `soon`; Influence Atr 790 / Smu 435 / Fre 440, Harkonnen 570);
+  elected C6 g3602 (890 vs 158); match cut ~490 s before the tenure win. `fl free` right at C6 (usable 871 < 890, vanilla
+  ballots 120 / 100 / 250 refunded); no whole stocks on vanilla ballots; `lost` never fired. Agents on: Atreides -144
+  Influence at the C6 count with no row (CHOAMNegotiations / LossOfRights ballots), the C6 CouncilSpeaker `block` race
+  abandoned at 349 of 464 (~205 Influence sunk), Atreides `inel` after winning a charter; no `vheg` rows (Political-only).
   Hegemony threat picture (b303022, 01abc23, unrun): choamcouncil 223720 Fremen won g1566 by an Annex (order g1451,
   Action ~g1491) while every `vheg` read it 19 days out (c1-c3 from the nearest villages), and Atreides' `c2` 5 -> 3 had
   no order behind it. Now two pictures in `victory.py`: the published `fin` / `bkd` (vplan, leader, coalition, raids)
