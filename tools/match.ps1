@@ -8,7 +8,8 @@
 # Checks (exit 3 = the match never started, or P did not make every seat AI; exit 4 = game time froze; 2 = crash):
 # P waits for game time > 0 in game.log (-LoadSec = longest wait) and is repeated up to 3 times until every seat's
 # Faction.set_isAI true row shows; the late boost is judged by the hegemony delta of the scenario's L macro; a game time
-# that stops advancing for 75 s ends the match with the reason.
+# that stops advancing for 75 s ends the match with the reason. The match ends at the first `win` row (tools/winrow.py): `end: win <victory>
+# <faction> g<g>`, else at the time cap `end: time`.
 # -LateMin is real minutes; -LateGame > 0 (game s) presses L when the live log reaches that game time instead (mod.py
 # sets it when the scenario has a `speed` other than 4, so the boost keeps its game minute).
 param([double]$Minutes = 17, [int]$MenuSec = 14, [int]$LoadSec = 120, [double]$LateMin = 0, [double]$LateGame = 0,
@@ -180,8 +181,14 @@ $lateDone = $false; $lateTries = 0; $lateG = -1; $lateAt = $null; $lateBase = 0;
 # window that waits for the human (council vote, popup, end screen); the log's last Politics rows say which.
 $StallSec = 75; $gLast = LastG $offO; $gAt = Get-Date
 MemSample 0 $gLast; $memAt = Get-Date
-while (((Get-Date) - $start).TotalMinutes -lt $Minutes) {
-  Start-Sleep 15
+# the match ends at the first win row (rules/winend.py: the first victory the game would have given, blocked by the testbed or
+# not), as the real game would: tools/winrow.py reads it; -Minutes stays the upper bound (`end: time`)
+$winPy = Join-Path $PSScriptRoot 'winrow.py'; $endLine = 'end: time'
+$deadline = $start.AddMinutes($Minutes)
+while ((Get-Date) -lt $deadline) {
+  Start-Sleep 5
+  $w = & python -I $winPy $gameLog $offO 2>$null
+  if ($w) { $endLine = "$w".Trim(); break }
   if (((Get-Date) - $memAt).TotalSeconds -ge 60) { MemSample (((Get-Date) - $start).TotalMinutes) (LastG $offO); $memAt = Get-Date }
   $gNow = LastG $offO
   if ($gNow -gt $gLast) { $gLast = $gNow; $gAt = Get-Date }
@@ -213,6 +220,7 @@ while (((Get-Date) - $start).TotalMinutes -lt $Minutes) {
 }
 $p = Game
 MemSample (((Get-Date) - $start).TotalMinutes) (LastG $offO)
+Log $endLine
 Log ("ran {0:n1} min, closing" -f ((Get-Date) - $start).TotalMinutes)
 $p.CloseMainWindow() | Out-Null
 if ($p.WaitForExit(30000)) { Log 'closed normally' } else { Stop-Process -Id $p.Id -Force; Log 'no exit in 30 s: killed' }

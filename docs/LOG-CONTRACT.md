@@ -108,6 +108,10 @@ when the expiry changes. A replacement's new `rpon` follows at the same game tim
 
 `chbuy`, all fields present: `f` faction kind, `why` (`build` a purchase toward the target, `keep` a purchase after the target was reached once and dilution took it below, `price` the lot's average price `px` was above `ceil` and `buyShares` was not called, `budget` the lot did not fit the budget and `buyShares` was not called, `refused` `buyShares` returned a refusal), `m` the mode (`stake` / `route` / `bid`, which sets `tgt%` 30 / 45 / 50 and `ceil`), `px` the lot's average Solari per share (quote x price impact), `ceil` that mode's ceiling in Solari per share, `eta` the faction's own finish estimate in days (the `choam` row's, 99 = none; the bid starts within `CH_BID_D`), `n` shares bought (0 when not bought), `cost` Solari the purchase took (stock before minus after), `sh` / `sh1` shares before / after, `bp` / `bp1` ratio in basis points before / after, `tgt%` the target share x 100 (30 = 30%), `can` the `EReason` index `buyShares` returned (1 = Success; 0 when not called), `tot` total shares, `free` stock minus vanilla's reserved Solari. A purchase logs every time; a pass that did not buy (`price` / `budget` / `refused`) logs at most once per `CH_REFUSE_LOG` s per faction.
 
+## Match end row (rules/winend.py; read by tools/winrow.py, which ends `mod match`)
+
+`win`, once per match, exact: `v` the EndReason constructor, `f` the winner's faction kind, `blk` 1 when the testbed blocks that victory (the game goes on), 0 when the game really ends. Details in TESTBED.md.
+
 ## Council rows (rules/council.py; observer only, nothing reads them except the maps below)
 
 All rows exact (every field present, null when it could not be read); `f` is a faction kind, `n` the number of the council that closes (1 = the first).
