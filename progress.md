@@ -65,6 +65,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   casts the cheapest sufficient ballot against a worse rival that can reach votes, within free votes + Influence above
   the reserves. Row `cnact` obj diplomatic_congresses `ag` / `fl` / `cgs` / `cgr` / `ch` / `want`. Check: nobody backs a
   winner that ends its own plan war; `ag 3` (nothing at stake) not the norm.
+  Council Influence discipline (6214920, unrun; `rules/councilsteer.py`): pivot4 C1-C7 paid whole stocks on vanilla
+  ballots (C1: 930 lost), C7 g4201 took 210 / 230 / 70 after Fremen was publicly Governor-eligible (g4149), the C8
+  Governor deny held by 3 with the first voter paying 190 / 190 while Atreides kept 176 and its 100 income votes. Now:
+  `watch` reserve (`cnres` only) against a publicly eligible rival (`cnfin`): its usable votes less our income; a deny
+  margin our ballot cannot cover casts only the income votes (`fl free`; replaces df1c106 / 7fd46cf all-in), the next
+  denier pays the rest; `lost` zeroes a paid vanilla ballot the open ballot already decides against; `block` outbids the
+  Governor charter on the best other eligible charter (score + 1, one click / pass) when cheaper than the ballot.
+  Check (pivot4 rerun): `cnobj watch`, `cnact` `fl free` / `lost` / `block`, C8 `sd` vs `ld`. Open: `lost` compares raw
+  votes (vote factors 1104 / 1105 / 1142 unverified); councils with no eligible rival keep the first voter's ballot.
   Worked: coalition truce g1601, `peace refuse why leader`, `sphold`, `esteer why defend` with `bdone Main_Command`
   g2983 (cp 45 -> 55), no gather off own ground, `divert` / `bcmem` / `fgrp` as intended. Small: Fremen won the
   Diplomatic Congresses for itself (190 Influence; 36 s Peace with Atreides, broken by Fremen); Atreides ForcePeace
