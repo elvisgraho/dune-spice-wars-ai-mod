@@ -225,8 +225,9 @@ Base kill and armies:
 - Mixed play: one manual human match (no tick row carries the human's faction); `vsvanilla` 1-vs-3 series. Mod
   compatibility: `modded` scenario live; user decisions: ship a whole `data.cdb` or move the 16 value edits into the boot
   patch; whether `launch` auto-uninstalls a stale pack.
-- Remaining `any` log tags (44 of 1818): tag only where a reader needs it. Refactors: `build_retreat` stage emitters (agent
-  on it). Built, unrun (0ca64b9): `micro._micro_site`, one wrapper per `unitMicroManagement` doAction site (hold, then
+- Remaining `any` log tags (44 of 1818): tag only where a reader needs it. Built, unrun (e16f66f): `build_retreat` as 21 stage
+  emitters `_rt_*` (`_take` / `_give`; offline fb-call trace identical); check the same `retreat` / `sbal` / `bkbal` /
+  `bkdr` / `wzb` rows in the next raze match. Built, unrun (0ca64b9): `micro._micro_site`, one wrapper per `unitMicroManagement` doAction site (hold, then
   resend / flee, one vanilla call; 5 wrappers -> 3); check `fskip` `askip` `astick` `ohold` `rot act=hold` rates and no
   new micro `trap` rows. `common.py` / `world.py` split under the 1300-line limit (954bef8: `armyclaims`,
   `crumbs`, `defend`), unbuilt until the next check.
