@@ -358,7 +358,7 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    Joint press: members of one plan (same `vtgt`, at peace with each other) judge a leader village together. Each posts its own
    power in reach of every leader village (`rules/joint.py`, maps `jpv` / `jpt`, refreshed each strat pass) and the pick, the
    keep, raid's launch and the siege gate (`sfc`) add `JOINT_W` x the fresh posts of the others (in the pick those pressing
-   nothing or this village, later only those pressing it); a village an ally presses ranks `JOINT_PREF` x nearer. Each member
+   nothing or this village, later only those pressing it); a village an ally presses, or (the pick) where an ally pressing nothing has power posted in reach, ranks `JOINT_PREF` x nearer (`jcn`; members picking in one window share no press yet, only the public posts). Each member
    still sends only its own armies; `strat` / `bkpress` `jp` log the credit.
    Arrival (killplan 120610, `tools/leaderpress.py <log>`): the coalition's own powers summed 1.4-2.1M against the leader's
    0.64-1.05M (each member 0.3-0.8M, so each alone refuses `weak`: ready power 0.26 of the bar at the median), yet nothing
@@ -589,7 +589,7 @@ The campaign uses direct commands and a shared strike against the main base.
 - Denial reading (`bcden` time / `bcdnk` need, posted by `bkcamp/muster.py` every pass; read through `bkstate.denial_need`, fresh within
   `DEN_FRESH`). Posted when the member's foothold / step pick ended with every candidate refused on the Annex cost (`footx` why 4,
   nc = ncost), or its capture runs, and the cost fits `DEN_AUTH_CAP`, the leader's finish is `DEN_MIN_D` days or more away and
-  the missing Authority comes in at our production within `DEN_SAVE_FRAC` of the days to that finish. It never touches the muster, go
+  the missing Authority comes in at our production within `DEN_SAVE_FRAC` of the days to that finish. Supply Drop: both the step-2 lock and the `sdrop-trip` lock take only the leader's village or the foothold capture while it stands. It never touches the muster, go
   or strike: no phase, bar, gate, ring or claim reads it, so a base attack is exactly as reachable with or without it. What it changes
   is where the scarce means go while the base is out of reach (user: take the leader's territory when the base can't be attacked, never
   at the base attack's cost): (1) `annex/scoring.py` drops neutral Annex candidates dearer than `DEN_CHEAP` x the capture's cost and

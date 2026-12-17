@@ -5,7 +5,8 @@ it. Now each member posts the power it has in reach of each leader village and c
 
 Maps: `jpv` faction -> ObjectMap village -> f64 power (our power there as the soft test reads it: armies in reach + cover,
 x terrain; posted by the strat pick for every leader village in reach, by the keep for the pressed one), `jpt` faction ->
-time of its last post, `jcn` faction -> how many allies the last `aimod_joint` call found pressing that village.
+time of its last post, `jcn` faction -> how many allies the last `aimod_joint` call counted at that village: pressing it, or (the pick) pressing
+nothing with power posted in reach of it (members that pick in one window share no press yet, so the public posts are the signal).
 
 aimod_joint(fac, village, pressing) -> f64: JOINT_W x the posts of the other members of fac's plan (same target, not at war
 with fac) younger than JOINT_TTL. pressing=False (the pick): a member counts when it presses nothing or presses this village;
@@ -88,7 +89,6 @@ def build_joint(cx):
     sp = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, SPV), fb.dyn(g))
     fb.op('JNull', reg=sp, offset='none')
     fb.op('JNotEq', a=sp, b=fb.dyn(1), offset='lp')
-    fb.op('Add', dst=cnt, a=cnt, b=b.const('f64', 1))
     fb.op('JAlways', offset='post')
     fb.label('none')
     fb.op('JTrue', cond=2, offset='lp')  # pressing: only an ally pressing this very village
@@ -96,6 +96,8 @@ def build_joint(cx):
     wv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, JPV, g), fb.dyn(1))
     fb.op('JNull', reg=wv, offset='lp')
     fb.op('SafeCast', dst=w, src=wv)
+    fb.op('JSLte', a=w, b=b.const('f64', 0), offset='lp')
+    fb.op('Add', dst=cnt, a=cnt, b=b.const('f64', 1))  # an ally with power in reach of this village (or pressing it)
     fb.op('Add', dst=res, a=res, b=w)
     fb.op('JAlways', offset='lp')
     fb.label('done')
