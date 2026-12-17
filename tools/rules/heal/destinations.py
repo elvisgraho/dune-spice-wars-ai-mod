@@ -490,7 +490,7 @@ def safe_heal(cx, unsafe, new_ids, threat_now, own, pw, threat, helpers):
                 fb.op('JNull', reg=sctl, offset=hdk)
                 saio = b.field(sctl, 'aiOrders')
                 fb.op('JNull', reg=saio, offset=hdk)
-                _slot_test(fb, b, cx, b.field(0, 'posx'), b.field(0, 'posy'), hse, hns, orders=saio)
+                _slot_test(fb, b, cx, b.field(0, 'posx'), b.field(0, 'posy'), hse, hns, saio)
                 fb.op('JFalse', cond=hns, offset=hdk)
                 fb.op('Add', dst=d, a=d, b=b.const('f64', PENALTY))
                 heal_log('noslot', None, None)

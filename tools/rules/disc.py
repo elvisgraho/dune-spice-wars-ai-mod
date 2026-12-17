@@ -101,7 +101,7 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     fb.op('JAlways', offset='done')
     fb.label('dsup')
     fb.op('Mov', dst=dl, src=b.const('f64', 0))  # logged dl > 0 only for a FAR refusal
-    _slot_test(fb, b, cx, b.field(u, 'posx'), b.field(u, 'posy'), tgt, noslot)
+    _slot_test(fb, b, cx, b.field(u, 'posx'), b.field(u, 'posy'), tgt, noslot, 0)  # reg 0 = the addOrder wrapper's AIOrders
     fb.op('JTrue', cond=noslot, offset='done')
     fb.op('JSLte', a=h, b=b.const('f64', 0), offset='done')
     fb.op('Call1', dst=m, fun=pw, arg0=u)

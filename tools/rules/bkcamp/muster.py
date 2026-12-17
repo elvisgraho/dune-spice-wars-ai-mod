@@ -627,7 +627,7 @@ def _emit_muster(c):
     # plain move and no order is added
     mns = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=mns, value=False)
-    _slot_test(fb, b, cx, b.field(x, 'posx'), b.field(x, 'posy'), stg, mns)
+    _slot_test(fb, b, cx, b.field(x, 'posx'), b.field(x, 'posy'), stg, mns, b.field(ctrl, 'aiOrders'))
     fb.op('JTrue', cond=mns, offset='mu_mv')
     parr = _new_array(fb, b, cx)
     b.call('hl.types.ArrayObj.push', parr, fb.dyn(x))

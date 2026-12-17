@@ -595,7 +595,7 @@ def build_empty_resupply(cx, helpers, new_ids):
     fb.op('JNull', reg=rte, offset='rd_ok')
     rns = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rns, value=False)
-    _slot_test_units(fb, b, cx, 3, rte, rns)
+    _slot_test_units(fb, b, cx, 3, rte, rns, 0)  # reg 0 = the addOrder wrapper's AIOrders
     fb.op('JTrue', cond=rns, offset='rd_dead')
     fb.op('JAlways', offset='rd_ok')
     fb.label('rd_dead')
@@ -700,7 +700,7 @@ def build_noslot_resupply(cx, helpers, new_ids):
     fb.op('JNull', reg=3, offset='tend')
     nsl = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=nsl, value=False)
-    _slot_test_units(fb, b, cx, 3, te, nsl)
+    _slot_test_units(fb, b, cx, 3, te, nsl, 0)  # reg 0 = the addOrder wrapper's AIOrders
     fb.op('JTrue', cond=nsl, offset='dead')
     fb.op('JAlways', offset='tend')
     fb.label('dead')
