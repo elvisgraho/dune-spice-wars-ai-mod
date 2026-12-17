@@ -63,6 +63,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Killplan 203635 (build 4c3f656: one-stack go; before cd03fbf): lost, Atreides Hegemony g3230 (h 20.4k g1200, 25.9k
+  g2400, 28.0k g2700, 30.1k g3000). Base hp 100 -> 76 -> 48 (best yet): go 1 `phase` 2 g1515, `approach` `walk` 42-50 /
+  `wait` 0-8, `kstrike why melt` g1570 (Fremen ring 296k), waves to g1850 (hp 76); go 2 g2135, `kstrike why bar` g2230
+  (ring 558k, nm 2, hp 76 -> 48). Then nothing: go 3 g2450 (M 153k after the strike, `onring` 17k, `kabort` g2585),
+  `phase` 3 -> 1 -> 0 g2730, go 4 g2835 (`nogo` low 7-12 of 7-12, Fremen `approach` n 11 g2895 but `onring` n 1 /
+  104k g2935 during its Ulval Liberate g2933, ring 30k g3000, `kabort` g3015). Agent on: Fremen's losing Ulval attack.
 - Killplan 201717 (build 41a6316: drain / pack commits, leader capture contest, on-ring clocks, M via refill gate;
   before the one-stack go): lost, Atreides Hegemony g3752 (h 21.7k g1200, 26.7k g2400, 29.1k g3000; `ImperialTaxPaid`
   +1000 g750 / 1500 / 2250 / 3001 / 3751). Leader g1270, `phase` 0 until g2930: P 1.27-1.92M (2.5-3.5x Da) but Pm
