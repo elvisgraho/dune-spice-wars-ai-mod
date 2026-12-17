@@ -301,7 +301,16 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    choice can defer another feasible target. Verify that the proposed force leaves enough home.
    Against the base-kill leader the reach is `BK_PRESS_R`; while the campaign's bound base is in attrition (phase 0, `Pm` under
    the muster entry bar, so the base is out of reach) it is `BK_ATT_PRESS_R`, so the leader's villages stay the denial (`bkpress` `rr`);
-   from muster on the armies are the campaign's claims and the reach is `BK_PRESS_R` again. The supply budget still bounds each walk.
+   from muster on the campaign (a member of a live one, `strat._camp_holds`: level >= 2, a member ran it within `BK_LIVE_T`,
+   phase 1-3) keeps every army its arrival gate admits (`bkcamp _arrive_gate`: life >= `BC_DEP_LIFE` and arrival at the ring with
+   supply; the muster counts and claims only those, a refused one is left to vanilla's resupply). `_launch_ready` (pick, keep,
+   raid's count and selection) therefore takes for a leader village only an army the gate refuses, and the keep drops a press
+   that still holds an admitted army that has not started its occupation (`strat drop why camp`); an occupation under way
+   finishes. Phase 0 and a faction outside the campaign (level 1) use every spare army. Whether the village is one the stack
+   can answer is the forecast's job, not the phase's: H (`_fc_theirs`) counts only the owner's armies that reach the village in
+   FC_REACT_T, and in killplan 125641 the leader's visible armies stood 93-98% within 300 of Arrakeen in every phase
+   (attrition, muster, strike, regroup), so the villages beyond ~480 of it (Marnit, Run-riyah, Qal-ur) are the undefended
+   ones in every phase. The supply budget still bounds each walk.
    Joint press: members of one plan (same `vtgt`, at peace with each other) judge a leader village together. Each posts its own
    power in reach of every leader village (`rules/joint.py`, maps `jpv` / `jpt`, refreshed each strat pass) and the pick, the
    keep, raid's launch and the siege gate (`sfc`) add `JOINT_W` x the fresh posts of the others (in the pick those pressing

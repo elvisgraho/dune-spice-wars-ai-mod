@@ -67,6 +67,7 @@ from rules.choam import build_choam_tick  # noqa: E402
 from rules.council import build_council_tick, build_council_observer  # noqa: E402
 from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
+from rules.bkcamp.shared import build_ndland  # noqa: E402
 from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP  # noqa: E402
 from rules.micro import fix_micro_inputs  # noqa: E402
 from rules.opsbrain import build_ops, build_ops_buy, build_agent_steer
@@ -245,6 +246,7 @@ def _install(cx, helpers, new_ids):
                       owner_pw)
     raidable = build_free(cx, pw, RAID_LIFE, 0, resupply_ok=True)
     raidsup = build_raidsup(cx, vcore)
+    helpers['ndland'] = build_ndland(cx)  # strat `_launch_ready` / keep read the campaign's arrival gate (bkcamp `_arrive_gate`); built before raid / strat
     relunits = build_relunits(cx, pw)  # rules/release.py: who leaves an occupation under way (release, raid split)
     new_ids.add(relunits)
     raid = build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend, militia, threat, free,

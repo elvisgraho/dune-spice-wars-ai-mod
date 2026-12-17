@@ -26,7 +26,7 @@ spf -> its owner, spa -> annex mode, spt -> start time. Annex mode also lifts th
 vanilla tries it now.
 Logs `strat` on every posture / target change and at least every STRAT_LOG s: post, S, need, T, tgt, mode, hold,
 reach, war = [{f, ds (desiredStatus toward it), pw (its army power)}] per at-war faction; `strat` act drop on a
-dropped press (why done | gone | truce | slow | weak; + hn = raiders at it, the keep test's forecast fields,
+dropped press (why done | gone | truce | camp | slow | weak; + hn = raiders at it, the keep test's forecast fields,
 pr = our occupation progress, rem = its remaining s, -1 when not occupying). Fails safe: in a trap."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -34,11 +34,42 @@ from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.joint import joint_clear, joint_post, JCN
 from rules.intel import _rec_get, _rec_of, _seen_map
+from rules.bkcamp.shared import _arrive_gate
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
 
 
 PRESS_FC_T = 60  # s: the press keep's forecast window before our occupation of it runs
+
+
+def _camp_holds(fb, b, cx, fac, ve, held, base):
+    """held (bool register) = True when the base-kill campaign is past attrition and village ve is its leader's: fac is a member
+    (level >= 2), the campaign bound to the leader's base is live (a member ran it within BK_LIVE_T, map `bcseen`: the phase map
+    keeps a stale phase) and in muster, go or regroup. `base` (Entity register) = that base. The campaign then counts and
+    claims the armies its arrival gate (bkcamp `_arrive_gate`) admits; every other army of the member is free for the leader's
+    villages (`_launch_ready`: a press takes only an army the gate refuses; the keep `camp` drop releases a walking press that
+    holds an admitted one). Attrition (phase 0) and a faction outside the campaign leave all armies to the press."""
+    u = _uid('cph')
+    fb.op('Bool', dst=held, value=False)
+    fb.op('Null', dst=base)
+    bkt = _bk_target(fb, b, cx, fac, u + 'n')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=bkt, offset=u + 'n')
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=lv, offset=u + 'n')
+    li = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JSLt', a=li, b=b.const('i32', 2), offset=u + 'n')
+    cb = bks.camp_base(fb, b, cx, fac, bkt, u + 'n')
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
+    fb.op('JNull', reg=pv, offset=u + 'n')
+    ph = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ph, src=pv)
+    fb.op('JEq', a=ph, b=b.const('i32', 0), offset=u + 'n')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.SEEN), cb, b.field(_state(fb, b, cx), 'time'), u + 'n')
+    fb.op('JSGt', a=age, b=b.const('f64', BK_LIVE_T), offset=u + 'n')
+    fb.op('Mov', dst=base, src=cb)
+    fb.op('Bool', dst=held, value=True)
+    fb.label(u + 'n')
 
 
 def _press_reach(fb, b, cx, fac, ve, prr):
@@ -69,6 +100,17 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip):
     for the press pick, the keep (`_press_force`) and raid's count and selection (rules/raid.py)."""
     u = _uid('lrd')
     ok = fb.reg(cx.t('bool'))
+    # a live campaign past attrition keeps every army its arrival gate admits (the muster counts and claims it): only an army the
+    # gate refuses (below BC_DEP_LIFE, or cannot arrive at the ring with enough supply) may take a leader village
+    chd = fb.reg(cx.t('bool'))
+    chb = fb.reg(cx.t('ent.Entity'))
+    cho = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=cho, src=b.call('ent.Entity.get_owner', y))
+    _camp_holds(fb, b, cx, cho, ve, chd, chb)
+    fb.op('JFalse', cond=chd, offset=u + 'nh')
+    _arrive_gate(fb, b, cx, helpers, y, chb, u + 'nh', u + 'ag')
+    fb.op('JAlways', offset=skip)
+    fb.label(u + 'nh')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset=skip)
     fb.op('Call2', dst=ok, fun=raidable, arg0=y, arg1=orders)
     fb.op('JFalse', cond=ok, offset=skip)
@@ -410,6 +452,36 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JSLte', a=b.field(klu, 'length'), b=zi, offset='kl')
     fb.op('Bool', dst=klive, value=True)
     fb.label('kld')
+    # the base outranks the village: a leader-village press still walking when the campaign holds the armies (muster / go /
+    # regroup) is released to it; an occupation under way finishes (it is the part of the leader's hegemony this press cuts)
+    kch = fb.reg(cx.t('bool'))
+    kcb = fb.reg(cx.t('ent.Entity'))
+    _camp_holds(fb, b, cx, fac, ve, kch, kcb)
+    fb.op('JTrue', cond=kocc, offset='kcamp_ok')
+    fb.op('JFalse', cond=kch, offset='kcamp_ok')
+    ku = _uid('kcm')
+    ki, kj = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    kix = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ki, src=b.field(orders, 'length'))
+    b.loop_head(ku + 'o')
+    fb.op('JSLte', a=ki, b=zi, offset=ku + 'od')
+    fb.op('Sub', dst=ki, a=ki, b=one)
+    kmo = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, ki), 'logic.ai.AIOrder', ku + 'o')
+    fb.op('EnumIndex', dst=kix, value=b.field(kmo, 'type'))
+    fb.op('JNotEq', a=kix, b=b.const('i32', MILITARY), offset=ku + 'o')
+    kmt = b.field(kmo, 'targetType')
+    fb.op('JNull', reg=kmt, offset=ku + 'o')
+    fb.op('EnumIndex', dst=kix, value=kmt)
+    fb.op('JNotEq', a=kix, b=b.const('i32', T_STRUCT), offset=ku + 'o')
+    fb.op('JNotEq', a=b.call('logic.ai.AIOrder.getTarget', kmo), b=ve, offset=ku + 'o')
+    kmu = b.field(kmo, 'units')
+    fb.op('JNull', reg=kmu, offset=ku + 'o')
+    kma = _army_loop(fb, b, kmu, b.field(kmu, 'length'), kj, ku + 'u', ku + 'o')
+    _arrive_gate(fb, b, cx, helpers, kma, kcb, ku + 'u', ku + 'k')  # the gate refuses it: the press may keep it
+    fb.op('Mov', dst=why, src=fb.string('camp'))
+    fb.op('JAlways', offset='drop')  # the campaign counts this army: it goes to the muster
+    fb.label(ku + 'od')
+    fb.label('kcamp_ok')
     fb.op('Mov', dst=why, src=fb.string('slow'))
     fb.op('JTrue', cond=kocc, offset='kslow')
     fb.op('JTrue', cond=klive, offset='kslow')
