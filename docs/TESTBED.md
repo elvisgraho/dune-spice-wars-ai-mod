@@ -130,6 +130,7 @@ records it, so switching scenarios re-patches). Without the key, both boots stay
   lowest bar (BC_FF_K x (at-war armies near the village + BC_FF_MIL)) among them, 0 with no refusal (`pb` under `pn`: too few
   free armies for any candidate; `pb` over it: the strong ones stood beside enemy armies), `au` our Authority. The unpinned pick has no flat FF_AUTH floor (killplan 120610: Authority
   was under 150 for 64-76% of Fremen's / Smugglers' samples): only each village's own Annex cost against the stock.
+- `footcap` `rch`: the picked capture puts the base inside the march's reach (`_foot_reach`, shared.py: the `_arrive_gate(full=True)` terms for the largest max supply of ours, SUP_U, BC_ARR_RING, BC_DEP_SUP, asked of the village as our land). The pick ranks every candidate with `rch` true ahead of the rest (BC_REACH_KEY), else keeps its order. Failure: `rch` false for long while a nearer-in-reach village is in `acand` / the candidate list; or `pmx` `gfar` = `po` after a `footann` whose `rch` was true.
 - The row `bcamp` `act: footsg` (with every `footcap`, once per 30 s per faction while a capture is picked) reads the capture's siege as
   the engine holds it: `vl` the village's life (percent), `oc` occupied, `bs` the besieging faction (`-` none), `n` our armies within
   BC_DR_AT of it, `ni` of them with no action, `nf` fighting, `dd` the village is dead, `nt` neutralised (life 0, no

@@ -228,6 +228,32 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     fb.label(ok)
 
 
+def _foot_reach(fb, b, cx, helpers, fac, c, be, ms, out):
+    """`out` (a bool register) = capturing village `c` puts the base `be` inside the march's reach: the projection of
+    `_arrive_gate(full=True)` for an army of max supply `ms` (an f64 register) standing on our land. The walk off the no-drain
+    ground to the ring is min(`aimod_ndland`(base), the distance of `c` to the base, as `c` becomes our land) - BC_ARR_RING
+    (floored at 0); it costs SUP_U per unit and the army must arrive above BC_DEP_SUP of its max. Not `_arrive_gate`'s
+    code (its behavior is unchanged): the same terms, asked of a village not ours yet (killplan 173548: Run-riyah 610 from
+    the base left `gfar` = `po` for 1300 s, Za-iel 447 / Zay-dak 533 put the armies in reach)."""
+    u = _uid('fr')
+    d, lb, cap = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', c, be))
+    fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=be)
+    fb.op('JSLte', a=lb, b=d, offset=u + 'a')
+    fb.op('Mov', dst=lb, src=d)
+    fb.label(u + 'a')
+    fb.op('Sub', dst=lb, a=lb, b=b.const('f64', BC_ARR_RING))
+    fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u + 'b')
+    fb.op('Mov', dst=lb, src=b.const('f64', 0))
+    fb.label(u + 'b')
+    fb.op('Mul', dst=lb, a=lb, b=_ratio(fb, b, SUP_U))
+    fb.op('Mul', dst=cap, a=ms, b=_ratio(fb, b, 1 - BC_DEP_SUP))
+    fb.op('Bool', dst=out, value=True)
+    fb.op('JSLte', a=lb, b=cap, offset=u + 'c')
+    fb.op('Bool', dst=out, value=False)
+    fb.label(u + 'c')
+
+
 def _foreign_order(fb, b, cx, orders, army, yes, ot=None, oo=None):
     """Jump to `yes` when `army` is in an order of `orders` other than Patrol (the idle order vanilla and the muster leave an
     army in: `aimod_free` and the muster's entry already read it as free, so the strike's ready test must too; killplan
