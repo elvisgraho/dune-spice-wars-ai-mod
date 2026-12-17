@@ -92,6 +92,11 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `DR_HOLD_SUP` of an army on our land when the target is a damaged main base (Fremen's four full armies 450-480 out were
   `skip refill` 300 s). Ring geometry checked: guns range 80, ring 100, no army crossed them. Check: no `kitwait` at `hp%`
   under 60; `kittimeout` never followed by `kitwait` in one muster; fewer full-supply `skip refill`.
+  Second kit: the preparer role fell to the first in order (Harkonnen at 200-270 Intel) while Fremen (462) bought
+  100-Intel ops (Gear Sabotage, Supply Drop, Sand Cloak) as a non-preparer. Built (30c9fd9, unrun; overturns 11184dc's
+  first-in-order): the preparer is the Landsraad 2 member with the most Intel (`bcin`), and while Defense Breaches is on
+  offer it buys no op that leaves its Intel under the kit's quote (`opbuy` `kr`; Supply Drop, Assassination, Cell Search
+  stay). Check: the preparer's `intel` climbs to 500 within the wait, `kr` ~500, no `cand` MDefenseSabotage flips.
   Pm (173548, phase 0 g1440-2860 with P 1.47-1.57M, Pm 0.3-0.76M): Harkonnen (0.3-0.38M) and Smugglers (0.42-0.5M) were
   100% `gfar` until their footholds in reach (Za-iel g3140, Zay-dak g2865-3180; Smugglers' first foothold Run-riyah, g1805,
   changed nothing): a foothold reach problem (foothold agent), not a Pm bug. Fremen alone gave 0.44-0.76M vs 1.5 x Da.
@@ -128,7 +133,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   `bkden` keeps Authority for the base foothold (`footx` `den` 1, `cm` 104-246 vs `au` 58-225 g1420-2300; Smugglers'
   in-reach foothold g3140), so stones must not take it. Built (4906091): a steer stone passes the drop only if Authority
   minus its cost still covers the reading's `need`. Check: an `order` Annex on a stone only with that surplus, `footann`
-  no later than 173548, `Invalid` falling. Open: per-candidate drop reasons are not logged; Harkonnen had no stone within
+  no later than 173548, `Invalid` falling. Annexation `Invalid` is no launch we
+  invalidate: `tryAction` ends `Invalid` only on an empty list / scored map, before any order or Authority reserve (173548:
+  201 of 235 Smugglers / Harkonnen ends before g1400, no `bkden`; later, `Invalid` instead of `MissingResources` is the
+  denial reading's intent). Built (4c539c8, unrun): row `annempty` (`n`, `has`, drop counts `bp` / `dn` / `ut` / `sx` /
+  `lr` / `re` / `st` per empty pass). Check: `dn` > 0 intended; `n` > 0 with all 0 = vanilla scored <= 0; `ut` / `re` /
+  `st` > 0 ours to review. Open: Harkonnen had no stone within
   `w` after g1880; a Supply Drop kept for presses (every drop went to `basekill`).
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`

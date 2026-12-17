@@ -6,7 +6,9 @@ read). So "never stacked" is decided by a rule every member evaluates the same w
 war with the leader, in the state's faction order) and from the two posts the members already make for the base kill
 (like the muster's power posts): `bckb` (holds or has started Defense Breaches) and `bcl2` (its Landsraad level is 2:
 it can buy the kit now). Among the factions publicly at war with the leader the preparer is the first with a fresh kit
-post, else the first with a fresh Landsraad 2 post, else the first in order. A member that cannot reach Landsraad 2
+post, else the one with the most Intel among those with a fresh Landsraad 2 post (`bcin`, posted with `bcl2`: the closest to
+the 500 Intel Defense Breaches costs; killplan 590cda3d, first in order gave the role to Harkonnen at 260 Intel while Fremen,
+at 462, spent its Intel on 100-Intel operations as a non-preparer), else the first in order. A member that cannot reach Landsraad 2
 (all agents placed elsewhere, 151125: Harkonnen at 0 for 1000 s) therefore yields to one that has it (Fremen), and a member
 already holding the kit keeps the role. Each member checks only itself against that result, so they agree.
 """
@@ -38,13 +40,16 @@ def land_level(fb, b, cx, fac):
 def post_land(fb, b, cx, fac, t):
     """Post (map `bcl2` faction -> pass time) while `fac`'s Landsraad level is 2 or more, remove it otherwise."""
     mp = _global_map(fb, b, cx, bks.LAND_L2)
+    ip = _global_map(fb, b, cx, bks.KIT_INTEL)
     lv = land_level(fb, b, cx, fac)
     no, done = _uid('pln'), _uid('pld')
     fb.op('JSLt', a=lv, b=b.const('i32', 2), offset=no)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', ip, fb.dyn(fac), fb.dyn(b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))))
     fb.op('JAlways', offset=done)
     fb.label(no)
     b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', ip, fb.dyn(fac))
     fb.label(done)
 
 
@@ -60,6 +65,8 @@ def kit_preparer(fb, b, cx, state, fac, bkl, no):
     fb.op('Null', dst=best)
     bt, tr = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=bt, src=b.const('i32', -1))
+    bi, ci = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # Intel of the best so far / of this candidate (rank 1 ties)
+    fb.op('Mov', dst=bi, src=b.const('f64', 0))
     q = fb.reg(cx.t('f64'))
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
@@ -80,8 +87,18 @@ def kit_preparer(fb, b, cx, state, fac, bkl, no):
         fb.op('JSGt', a=q, b=b.const('f64', bks.PREP_FRESH), offset=nx)
         fb.op('Mov', dst=tr, src=b.const('i32', rank))
         fb.label(nx)
-    fb.op('JSLte', a=tr, b=bt, offset=u)  # the first of the best rank keeps it
+    fb.op('Mov', dst=ci, src=b.const('f64', 0))
+    iv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_INTEL), fb.dyn(f))
+    fb.op('JNull', reg=iv, offset=u + 'ni')
+    fb.op('SafeCast', dst=ci, src=iv)
+    fb.label(u + 'ni')
+    fb.op('JSLt', a=tr, b=bt, offset=u)
+    fb.op('JSGt', a=tr, b=bt, offset=u + 'tk')
+    fb.op('JNotEq', a=tr, b=b.const('i32', 1), offset=u)  # a tie: the first of a kit rank keeps it; rank 1 goes to the most Intel
+    fb.op('JSLte', a=ci, b=bi, offset=u)
+    fb.label(u + 'tk')
     fb.op('Mov', dst=bt, src=tr)
+    fb.op('Mov', dst=bi, src=ci)
     fb.op('Mov', dst=best, src=f)
     fb.op('JAlways', offset=u)
     fb.label(u + 'd')

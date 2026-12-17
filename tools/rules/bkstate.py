@@ -68,6 +68,7 @@ BUSY_ORD = 'bcbo'      # army -> AIOrderType index of the foreign order that mad
 KIT_BREACH = 'bckb'    # faction -> last pass it held Defense Breaches (MDefenseSabotage) unused: the go waits for one
 KIT_SAB = 'bckg'       # faction -> last pass it held Defense Sabotage (MGearSabotage) unused (logged only)
 LAND_L2 = 'bcl2'       # faction -> last pass its Landsraad level was 2 or more (posted by bkcamp/phase.py; opsbrain/designate.py ranks the kit preparer by it)
+KIT_INTEL = 'bcin'    # faction -> its Intel, posted with LAND_L2 (designate.post_land) and removed with it: among Landsraad 2 members the kit preparer is the one with the most (killplan 590cda3d: first-in-order Harkonnen at 260 Intel held the role while Fremen at 462 spent its Intel as a non-preparer)
 PREP_FRESH = 15        # s: a kit / Landsraad post counts this long for the designation and the go's wait (the campaign pass runs every BC_T 5 s)
 KS_RING_X = 'bcsrx'    # B -> the assembly ring point (x), shared by every member of the go
 KS_RING_Y = 'bcsry'    # B -> ... (y)
