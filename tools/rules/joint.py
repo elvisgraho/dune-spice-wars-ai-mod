@@ -80,8 +80,6 @@ def build_joint(cx):
     fb.op('JEq', a=g, b=0, offset='lp')
     fb.op('JEq', a=g, b=bkt, offset='lp')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, 0, g), offset='lp')  # a partner, not a rival
-    gt = _bk_target(fb, b, cx, g, 'lp')
-    fb.op('JNotEq', a=gt, b=bkt, offset='lp')  # the same plan
     # its posts are fresh
     age = _age(fb, b, cx, _global_map(fb, b, cx, JPT), g, t, 'lp')
     fb.op('JSGt', a=age, b=b.const('f64', JOINT_TTL), offset='lp')
@@ -140,8 +138,6 @@ def build_jsync(cx):
     fb.op('JEq', a=g, b=0, offset='lp')
     fb.op('JEq', a=g, b=bkt, offset='lp')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, 0, g), offset='lp')  # a partner, not a rival
-    gt = _bk_target(fb, b, cx, g, 'lp')
-    fb.op('JNotEq', a=gt, b=bkt, offset='lp')  # the same plan
     lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, JLV), fb.dyn(g))
     fb.op('JNull', reg=lv, offset='lp')
     fb.op('JNotEq', a=lv, b=fb.dyn(1), offset='lp')  # its press is on this village
