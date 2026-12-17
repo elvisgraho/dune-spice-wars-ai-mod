@@ -12,6 +12,8 @@ BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
 # the `mflux` state codes: where an own army stood in the member's M / Pm this pass (0 = not seen before)
 FLUX_M, FLUX_PM, FLUX_SHORT, FLUX_GFAR, FLUX_LIFE, FLUX_NOSTG = 1, 2, 3, 4, 5, 6  # M + Pm, Pm only (outside the circle), Pm only (short of supply now), refused at max supply, below life floor, no staging
 FLUX_BRES, FLUX_BHEAL, FLUX_BMIL, FLUX_BOTH, FLUX_PRESS = 7, 8, 9, 10, 11  # busy: Resupply order, heal trip, Military order, other; a leader-village press (Pm only)
+FLUX_BRESK = 12      # busy in a Resupply order but counted in Pm (reaches the base once resupplied: life floor and max-supply projection pass)
+FLUX_BDEF, FLUX_BDIS = 13, 14  # busy: Defense order, Discovery order (split out of 10)
 FLUX_MAX = 12        # armies listed per `mflux` row
 
 
@@ -143,8 +145,8 @@ def _emit_numbers(c):
         fb.op('Mov', dst=xr, src=zero)
     # `busy` by what the army is doing: a Resupply order (`br`), a heal trip (our P_HEAL claim, `bh`), a Military order
     # (vanilla siege / annex, `bm`), any other (a Defense / Discovery order, an emergency owner, a flee, free's own floors: `bo`)
-    xbr, xbh, xbm, xbo = (fb.reg(cx.t('f64')) for _ in range(4))
-    for xr in (xbr, xbh, xbm, xbo):
+    xbr, xbh, xbm, xbo, xbk, xbd, xbi = (fb.reg(cx.t('f64')) for _ in range(7))
+    for xr in (xbr, xbh, xbm, xbo, xbk, xbd, xbi):
         fb.op('Mov', dst=xr, src=zero)
     # the change row (`mflux`): the army's state code this pass (FLUX_*) against map `bcmx` army -> last code; at most FLUX_MAX
     # changes are listed per pass, the rest counted
@@ -332,9 +334,26 @@ def _emit_numbers(c):
     _flux(fb, b, cx, a, scode, bcmx, fids, ffrm, fto, fmore)
     fb.op('JAlways', offset='ma')
     fb.label('m_bz')
+    # an army on a Resupply trip before the go is reachable power (killplan 173548: 244 of 250 armies that left for Resupply were
+    # back in the muster's states within 120 s, 6 later; Pm sat 0.4-0.7M against Da 0.3-0.5M for 1420 s while P was 1.5M). Pm
+    # only, like the leader press: M and the dispatch still treat it as busy. It must pass the life floor and the max-supply
+    # projection (the same tests as an army short of supply now): a trip that would end 400+ out never arrives
+    fb.op('JNotEq', a=mot, b=b.const('i32', RESUPPLY), offset='m_bz2')
+    fb.op('JSGte', a=gph, b=b.const('i32', 2), offset='m_bz2')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset='m_bz2')
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_bz2', 'm_brk', full=True)
+    fb.op('Add', dst=xbk, a=xbk, b=q)
+    fb.op('Add', dst=pm, a=pm, b=q)
+    fb.op('Add', dst=pmo, a=pmo, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_BRESK))
+    _flux(fb, b, cx, a, scode, bcmx, fids, ffrm, fto, fmore)
+    fb.op('JAlways', offset='ma')  # Pm only: never the near power (`m_nn` adds an in-circle army to `bcpm`)
+    fb.label('m_bz2')
     fb.op('Add', dst=xbz, a=xbz, b=q)
     fb.op('JEq', a=mot, b=b.const('i32', RESUPPLY), offset='m_br')
     fb.op('JEq', a=mot, b=b.const('i32', MILITARY), offset='m_bm')
+    fb.op('JEq', a=mot, b=b.const('i32', DEFENSE), offset='m_bd')
+    fb.op('JEq', a=mot, b=b.const('i32', DISCOVERY), offset='m_bi')
     fb.op('JSGt', a=mot, b=b.const('i32', 0), offset='m_bo')
     hcp, hcv = fb.reg(cx.t('f64')), b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
     fb.op('JNull', reg=hcv, offset='m_bo')
@@ -352,6 +371,14 @@ def _emit_numbers(c):
     fb.label('m_bm')
     fb.op('Add', dst=xbm, a=xbm, b=q)
     fb.op('Mov', dst=scode, src=b.const('i32', FLUX_BMIL))
+    fb.op('JAlways', offset='m_nn')
+    fb.label('m_bd')
+    fb.op('Add', dst=xbd, a=xbd, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_BDEF))
+    fb.op('JAlways', offset='m_nn')
+    fb.label('m_bi')
+    fb.op('Add', dst=xbi, a=xbi, b=q)
+    fb.op('Mov', dst=scode, src=b.const('i32', FLUX_BDIS))
     fb.op('JAlways', offset='m_nn')
     fb.label('m_bo')
     fb.op('Add', dst=xbo, a=xbo, b=q)
@@ -424,7 +451,7 @@ def _emit_numbers(c):
     fb.label('pq_d')
     _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pmx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('busy', xbz), ('gate', xgt),
-                                          ('gfar', xgf), ('sh', xsh), ('br', xbr), ('bh', xbh), ('bm', xbm), ('bo', xbo), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
+                                          ('gfar', xgf), ('sh', xsh), ('br', xbr), ('brk', xbk), ('bh', xbh), ('bm', xbm), ('bd', xbd), ('bi', xbi), ('bo', xbo), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
     fb.label('pmx_d')
     # the go ends on the strongest member's M (maps `bcmm` / `bcmmt` faction -> M / when, fresh <= BC_D_FRESH s; match
     # 65: Harkonnen, at war with Fremen, counted only its own 313k and ended the shared go 30 s in, while Fremen's 857k
