@@ -2,19 +2,19 @@
 
 Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](docs/REVERSING.md). Commands and
 log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; git log holds the history.
-Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161849`, `151125`.
+Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165117`, `161849`.
 
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - No behavior switches (user, 2026-12-16): a change is the behavior, a live match judges it, git reverts it. Only
   `VANILLA_FACTIONS` stays as config.
-- `165117` (killplan, 3acaa6c): HEALTH OK, 0 traps, win row at 10.5 real min. Atreides named g1280, won by hegemony
-  g4295. Members mustered (phase 1 g1515) but the kit wait held the go ~600 s (32 `kitwait`, 9 `kittimeout`, phase 2 at
-  g2135; the 161849 pass of the kit wait was premature: its muster never met the bars); six rings at (590, 957) all
-  `kabort`ed, base 100 -> 88. Leader-village steer: `bklv` n 0 in 83 of 89 rows; `bkpress` `ar` > 0 with `ay` 0 for
-  Harkonnen / Smugglers (launch readiness empties every reach). `bstall` r 157 > 2 per 900 s at 12 of 39 villages.
-  Harkonnen 10 `wfail InsufficientSupply` (tgt null). Agents on the go stage, the leader villages and the ban.
+- `173548` (killplan, 7df2bed): HEALTH OK, 0 traps, win row at 12.4 real min. Atreides named g1440; the first strike
+  landed (`kstrike` plateau g3475, melt g3755, 5 `wave`s, Arrakeen 99 -> 29 g3435-4065, the deepest yet), then no
+  strike for ~1000 s; Atreides held at 27.9-29.3k from g3000, but Fremen (a member) overtook it g4680 and won by
+  hegemony g5250 while the leader stayed Atreides until g5120. Phase 0 lasted g1440-2860. Passed and deleted: the
+  full-village ban, `hadd` tax 1000 / 1200, Mass `n80` (max 10) and `take` (neutral only), Harkonnen `wfail
+  InsufficientSupply` (0). Agents on: the second strike, the leader handoff, Pm, leader-village raids, the foothold stall.
 - `161849` (killplan, 74148a1): HEALTH OK, 0 traps, ended on the `win` row (11.3 real min). Atreides won by hegemony
   g4239 (24.3k at g2400). Arrakeen hp 99 all game: no wave, members in phase 0 g850-2390 with P 1.7M > D 1.2M but
   M <= 0.6M, Pm <= 0.28M (`skip refill` Smugglers 232). Harkonnen / Smugglers placed no order on an Atreides village in
@@ -102,11 +102,10 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   g3320, then 1-3 free armies (vanilla Annex sieges); Smugglers 700-800 out (supply). A wave decayed 7 -> 1 in 90 s:
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
   clears `bcdpa` (re-enters through the ring), a late member waits for the pack bar (`_late_member_wave`); rows `bcp`
-  `n300`, `skip` `bo`. The 45 ready radius leaves out 0-3 fringe armies: not the limit. Check: `n80` >= 8 in a late
-  wave, no one-army `wave` `K` rows. Harkonnen's busy armies (57 of 59 rows in 134810) sat in vanilla priority-3
+  `n300`, `skip` `bo`. The 45 ready radius leaves out 0-3 fringe armies: not the limit. Check: no one-army `wave` `K` rows. Harkonnen's busy armies (57 of 59 rows in 134810) sat in vanilla priority-3
   Annex sieges of neutral villages 578-1259 from Arrakeen; the go's dispatch now takes such an army (`bcamp take`,
   f7323b2), never from a leader-village siege; M / Pm count such an army available (`shared._takeable`, 91ac76e).
-  Check live: Harkonnen `state` `M`, `pmx` `busy`, `take` `vil` neutral only, whether vanilla re-picks the freed army.
+  Check live: whether vanilla re-picks the freed army.
   151125 gap g2640-4065 (no go): the first wave died in combat (K 314k vs D 1.2M, `stranded` / `doomed`; `sup` on
   `kabort` is support power, not supply), the next go failed to regather (`kabort` g2635: ring 147k vs floor 170k),
   `kitwait` g2760-2860, Pm 1.1M -> 0.1M while armies healed, phase 0 g2880 (before the forced truce), then Fremen's 12 armies (692-807k) sat in Atreides-village sieges that Pm excluded, under the ~1.0M entry bar
@@ -134,22 +133,6 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   wait` there, then 97%); `keepact` / `opz` never arose. Check: did `keepact` sieges complete or did an owner army arrive; `opz` pause then resume; `cfire choice wait`
   `ph` 5 (does Action fail by itself under Cease Fire?). Open: the Aldalus stall (g3485-3730, `dn` 0, ended by a Cease
   Fire cast), read from the new `sfire` rows.
-- Full-village ban (769663e, 1c1e56c, e1d460e, a8fa801 unrun): a 2nd refusal of k bans (village, k) and every kind
-  there (`bstc` `*`) for 900 s while `getEmptyOutpostSlots <= 0`. 165117 had two holes: the scorer read k's own entry
-  first and skipped `*` once that entry had expired (87 of 92 refusals inside a running ban were such kinds; village
-  894 MilitaryFactory g2014 / g2029 / g3289), and any Success removed `*` though its slot made the village full again
-  (894: 4 kinds in 620 s). Now either entry running bans; Success keeps `*`. Check: `bstall` r 157 <= 2 per village
-  per 900 s, none inside a running ban, none right after a `bstart` at that village; `esteer why full` for every kind.
-  Open (needs a live match): the 900 s expiry lets a full village be refused once per 900 s with no capacity change
-  (130 cycles over 39 villages in 165117), and each refusal can trigger vanilla's replace (REVERSING: the lowest
-  building whose vanilla score is below the pick's, no margin, pick drawn from the top N, is removed and the pick
-  queued). Built (fb1408f, unrun): row `rdem` (f, s, k demolished, sc%, pk pick, ps%, sl empty slots before). Read:
-  gain `ps` - `sc` per row and whether `pk` gets a `bstart` at that `s` within ~300 s; most rows small gains or no
-  `bstart` -> drop the expiry (ban while `getEmptyOutpostSlots <= 0`); most built upgrades -> keep it.
-- Hegemony per tax interval: the tax is 1000 x 1.2 with a Research Center, plus level sources (`setProd`: villages,
-  regions, buildings) moving with captures; the planner already reads the modified tax. New `hadd` row (every discrete
-  `HegemonyData.addValue`, not the per-tick site); `econjoin.heg` splits passive / payments / level change. Check: `hadd`
-  ImperialTaxPaid 1200 / 1000, log bytes per game minute unchanged (a caller-name miss would flood).
 - `raid` abort `weak` `H` /
   `M` are percent now; `join` `win` 280 = an enemy-faction village (`siege_window`). `VP_KILL_D` / `VP_KEEP` /
   `VP_DAMAGED` untuned (`vplan kr` 0-2 in 134810 was the `KILL_DAYS_DIV` test lever; `vheg td` is floored days).
@@ -369,6 +352,8 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 - One owner per army per order stage: spos stamps its step and micro yields; the Flee Move owner ends at arrival; the
   leash owns its occupier. Do not add another writer; fix the owner.
 - A captured leader village cuts its hegemony once (600 medium map, +1000 special region; a level, about 15 days of tax).
+- The full-village ban keeps its 900 s expiry (173548: `bstall` r 157 <= 1 per village per 900 s at 43 villages, one
+  `rdem`: ResearchHub 1571 -> Marketplace 2100, built within 300 s). Dropping the expiry is ruled out without new rows.
 - No link between abrupt defense readings and backward phase changes; no Smuggler micro-None anomaly, unbounded map leak,
   harvester re-entry into a hot field or missing special-village reach: do not reopen without new evidence.
 - Vanilla `isEnemy` is `!isAlly`, so truce partners count as enemies in vanilla Defense groups, worm tests and
