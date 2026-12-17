@@ -60,8 +60,14 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    UHQ in a leader village (`uhqres` shows the Annex reserve refusing installs at Authority 27-136); the `intervene`
    decision does not read campaign reach. Agent running: raids / presses on the leader's villages mostly `refuse` weak
    / ready, `bkpress` best% 50-90 against 120 (the live disrupt). `heal` noslot 84 (114800: 9). Diplomatic
-   Congresses ballot fix (57769f9, unseen): live `cnact` r DiplomaticCongresses `want` > 0 summing to `ld` - `sd`,
-   `cnr` wk not the leader.
+   Killplan `122247` (main decf974, pushed: + ballot, CHOAM, worm reach; not the drop credit / foothold):
+   `end: win Hegemony Atreides g3398`, 8.9 min, green. CHOAM: `chbuy` only Smugglers / Harkonnen (m stake), `choam`
+   lim held 11, no `rl choam`. Worm: `wplan` reach 3, ride 3; `wstall plan InvalidThumperSlots` 2, Fremen
+   InsufficientSupply 1. No Diplomatic Congresses vote (ballot fix unseen). The campaign moved this time: muster
+   g2105, go g2125, `kstrike why plateau` g2290 (Fremen M 845k vs D 1.14M), but the strike came in drips: Fremen's
+   wave K 183k, Harkonnen's waves K 18-36k from g2450 to g2740, Smugglers `direct` n 0 throughout; base hp 100 -> 87,
+   back to phase 0 at g2915 (agent running). `trap` retreat.build_retreat `Null access .pathGrid` 7 (agent running).
+   Atreides forced peace on Smugglers at g3370 (`pdec` force).
    CHOAM (0ef758e, unseen; engine: shares move only pool -> buyer and holder -> pool, a buy shrinks `openShares`, so
    what other holders keep caps a leader's reach without lowering its ratio; win = > 0.5 after `sendShares`). 114800:
    Atreides 7 and Fremen 16 `chbuy` m route, peaks 20.6 / 17.8 / 13.8 / 13.5%, nobody near 50%; `chfin` 99 read as a
