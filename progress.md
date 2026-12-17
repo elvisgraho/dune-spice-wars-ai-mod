@@ -83,10 +83,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   Base kill diagnosed, no code change: phase 0 held by `Pm` < 1.65 Da (Pm 0.24-0.92M, P 1.5-1.8M; Smugglers' 460-660k
   all `gfar`, `footx` why 4 x33, `footann` only Zay-dak g2775); the g2140 entry was Smugglers' Za-iel raid counted in Pm
   (gone by g2205). Lone strikes were the full ready force (Fremen ring 518k = 93% of M; Smugglers `nogo` low 8, Harkonnen
-  busy / refill / worm); both waves were scattered by worm flee (17 Fremen `wflee` 170-200 out g2327-2415, `direct` n 3
-  -> 1; 32 Smugglers `wflee` after the g2980 `melt`). `Ms` triple-counts partner armies. Kit `eta` 1e9 = no Landsraad 2
-  post (Fremen lost it g2514, Smugglers g1836, Harkonnen L2 only g2874); `kit_eta` per day is right. Agent on: worm
-  flee dissolving strikes.
+  busy / refill / worm). Kit `eta` 1e9 = no Landsraad 2
+  post (Fremen lost it g2514, Smugglers g1836, Harkonnen L2 only g2874); `kit_eta` per day is right.
+  Worm flee did not dissolve the strikes: `direct` n counts walkers only (Smugglers n 12 -> 0 at g3005, 5 s before the
+  first `wflee`); 207 `wflee` vs 5 `weaten` within 260 of the base, armies re-sent ~5 s after a flee. The waves lost to
+  defenders: armies chased them 60-130 out (micro Attack(Army)), hp 12-50, then Resupply (`busy` bo 4); hp 99 -> 86.
+  116 of 274 `wflee` / 3 of 8 `weaten` lay within 70 of the ring (590, 816), open sand with rock 19-20 away. Built
+  (865d944, unrun): a ring bearing open to worms loses `BC_KS_SAND` 0.5 key (`kring` `sand`); `direct` `nf` (fighting
+  near the base); `Ms` renamed `Msum` (each member's M counts partners, not a coalition total). Check: `kring` sand 0,
+  flee / eaten near the ring fall, `direct` `nf`. Agent on: wave armies drawn off the base by defenders.
   Foothold lost to raids: `footx` `nc` 0 g1445-2150 was every step candidate Devastated (Run-riyah by Smugglers' own
   raids g1210 / g1910, Za-iel by Fremen g1456 and Smugglers g2147, Zay-dak by Harkonnen g1178 / g1913; ~630 s each);
   both Run-riyah `footgo`s joined the raid's Pillage siege, so no `footann`; no `footcap` g2130-2685 because the go held
