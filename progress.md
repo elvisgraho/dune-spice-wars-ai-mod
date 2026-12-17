@@ -53,7 +53,9 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
   a rotation release kept its wave stamp and went in alone; a late member's first arrival left alone. Now a release
   clears `bcdpa` (re-enters through the ring), a late member waits for the pack bar (`_late_member_wave`); rows `bcp`
   `n300`, `skip` `bo`. The 45 ready radius leaves out 0-3 fringe armies: not the limit. Check: `n80` >= 8 in a late
-  wave, no one-army `wave` `K` rows. Agent on: Harkonnen's Annex sieges vs the base.
+  wave, no one-army `wave` `K` rows. Harkonnen's busy armies (57 of 59 rows in 134810) sat in vanilla priority-3
+  Annex sieges of neutral villages 578-1259 from Arrakeen; the go's dispatch now takes such an army (`bcamp take`,
+  f7323b2), never from a leader-village siege. Agent on: M / Pm credit the same takeable armies.
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
   keep `weak` (59 in Action, 42 with no owner army within 130), `drain` ~81, fight retreat 53, worm flee 21, `raid` `weak`
