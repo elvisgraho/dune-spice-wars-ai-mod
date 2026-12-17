@@ -137,8 +137,7 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   for leader villages; never in phase 2 (the go claims all; strike mass counts); the keep `camp` drop fires once the go
   is on or a strike committed; `bkpress` `ah`. Engine: Annex / Liberate stops the village's Crafts Workshop (8/day) for
   the owner. Check: `spare` rows in phase 1 / 3 only, `ah` and `ay` > 0, orders on leader villages, `camp` drops only
-  after `phase` to 2 / `strike`, go rows unchanged. Open: phase 0 Smugglers supply refusals (`as` 40 of 85); Resupply-
-  order armies (`bo` 4) not raidable.
+  after `phase` to 2 / `strike`, go rows unchanged. Phase 0 supply refusals: checked right (Killplan 190306 above).
   Crafts-aware press. Built (764feb6, unrun): `rules/vheg.py` weight = `HEG_SPEC_W` 1.0 (special region) + `HEG_CRAFT_W`
   0.5 per working Crafts Workshop (`Structure.buildings`, `get_isWorking`); the press pick divides a leader village's
   distance by 1 + `HEG_PREF` x weight; the village-reach steer boosts stones x (1 + `HEG_STEER` 0.5 x weight); rows
@@ -321,7 +320,7 @@ Strategy and diplomacy (`STRATEGY-FEEDBACK.md`, `STRATEGY-EVIDENCE.md`, `AUTONOM
 - Strategy review (75db530): per-faction push-to-victory lines and bad-action ledger (`tools/strategypush.py`),
   binding-obstacle `next:`, window list, `strategyagg` (`summarize_cache`, `--by`), `strategyexp` history store. A
   refused `dsend ForcePeace` (`r` != 1) is no longer counted as bought: Atreides' four g3440-3800 attempts in 134810 all
-  failed with MissingResources at `pdec inf` 114 vs quote 100 (agent on it). `strategyagg` per-group feasible /
+  failed with MissingResources at `pdec inf` 114 vs quote 100 (fixed 1bf2fbc: sent only at the whole price). `strategyagg` per-group feasible /
   assessed / unknown windows and counterexamples; `pilotcheck <archive>` (and a review block) compares the launch with
   effective boots, controls, start stock (AI seats get `startResourcesByDifficulty` added, Insane +1000 Solari / +400
   Plascrete; the slot none; `Player.finalize`), victory rules. Open (live): one `bench.py --tier enabled` seed, then
