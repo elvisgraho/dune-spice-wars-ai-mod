@@ -97,6 +97,15 @@ def _drop_credit(fb, b, cx, fac, be, yes):
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSLte', a=q, b=b.const('f64', SD_FRESH), offset=yes)
     fb.label(u + 'z')
+    # a drop held at all (`sdhd`): the reservation above starts only in phase 1 / 2, and phase 1 needs the projection to reach the
+    # base, so a projection that ignored the held drop could never start the muster that reserves it (killplan 120610:
+    # 66% of P failed the arrival gate for 85 days with ready drops going to trips, no muster, no drop cast)
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_HELD), fb.dyn(fac))
+    fb.op('JNull', reg=v, offset=u + 'h')
+    fb.op('SafeCast', dst=q, src=v)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSLte', a=q, b=b.const('f64', SD_FRESH), offset=yes)
+    fb.label(u + 'h')
     z = b.call('ent.Entity.get_zone', be)
     fb.op('JNull', reg=z, offset=u + 'n')
     zv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(z))

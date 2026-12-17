@@ -512,7 +512,9 @@ The campaign uses direct commands and a shared strike against the main base.
   land walks the whole distance). It needs `BC_DEP_SUP` of its max on arrival to be dispatched or counted, but only
   `DR_HOLD_SUP` once on the march: a dispatched army belongs to the wave and `refill` pulls it only when it can no longer
   arrive above the starving floor (life under `BC_DEP_LIFE` still pulls it). A Supply Drop credited to the campaign
-  (`shared._drop_credit`: `sdrop` holds a ready one reserved for the live campaign, map `sdcamp` seen within `SD_FRESH`, or our drop
+  (`shared._drop_credit`: `sdrop` holds a ready one reserved for the live campaign, map `sdcamp` seen within `SD_FRESH`, a complete unused
+  one at all, map `sdhd` (the reservation starts only in phase 1 / 2 and phase 1 needs Pm: without this credit the entry projection
+  never reached a base 450 off our land and no drop was ever reserved, killplan 120610), or our drop
   already runs on the base's zone, `sdz`) ends the projection `BC_DROP_IN` (60) from the base, inside the zone where the drop
   refills 80 / day and stops the drain, and lets an army arrive down to `DR_HOLD_SUP`; the drop is cast on the base's zone once
   `BC_SD_N` armies off our land stand within `BC_SD_R` of the base, at any supply (the zone effect lasts 90 s: it serves the

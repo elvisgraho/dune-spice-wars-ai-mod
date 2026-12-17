@@ -100,7 +100,12 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     camp = _global_map(fb, b, cx, bks.DROP_CAMP)
     b.call('haxe.ds.ObjectMap.remove', camp, fb.dyn(fac))
     lk = _global_map(fb, b, cx, bks.DROP_LOCK)
+    # a drop held at all (the entry projection of the base-kill muster counts it: the reservation below starts only once the
+    # muster has begun, and the muster begins only when the projection reaches the base; killplan 120610)
+    held = _global_map(fb, b, cx, bks.DROP_HELD)
+    b.call('haxe.ds.ObjectMap.remove', held, fb.dyn(fac))
     nd = _ready_drops(fb, b, cx, fac, 'nodrop')
+    b.call('haxe.ds.ObjectMap.set', held, fb.dyn(fac), fb.dyn(t))
     zi, zero, one_f = b.const('i32', 0), b.const('f64', 0), b.const('f64', 1)
 
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')

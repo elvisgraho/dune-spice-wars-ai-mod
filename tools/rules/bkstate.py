@@ -112,6 +112,8 @@ DROP_LOCK = 'sdlk'     # faction -> the order its Supply Drop is locked to (rule
 DROP_FREE = 'sdfree'   # faction -> last time it held a free Supply Drop (rules/sdrop.py; raids and hunts read it)
 DROP_CAMP = 'sdcamp'   # faction -> last sdrop pass that held a ready Supply Drop reserved for its live campaign (rules/sdrop.py
                        # writes it; the campaign's supply projection `shared._drop_credit` reads it within SD_FRESH)
+DROP_HELD = 'sdhd'     # faction -> last sdrop pass that found a complete, unused Supply Drop (whatever it is locked to): the muster's
+                       # entry projection counts it, because the reservation (`sdcamp`) only starts once the muster has begun
 
 # ---- the per-faction campaign target (docs/AI-POLICY.md "Campaign target"). The enemy faction is the faction's own victory
 # decision (`V_TGT`, read through common `_bk_target`); these two name the exact base and the generation.
