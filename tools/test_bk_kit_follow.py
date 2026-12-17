@@ -11,7 +11,7 @@ class KitFollow(unittest.TestCase):
         p = Probe.shared()
         fac, base = Obj(kind='Fremen'), Obj(posx=0, posy=0)
         p.setup('_emit_phase', fac=fac, be=base, ph=0, nph=0, dd=1000.0, dg=600.0, mm_=2000.0, mn=0.0,
-                pp=2000.0, thr=0.0, dda=400.0, kpot=1.0, kkill=1.5, el=10.0, t=100.0, urg=False, kit=False, ksab=False, zero=0.0)
+                pp=2000.0, pm=2000.0, thr=0.0, dda=400.0, kpot=1.0, kkill=1.5, el=10.0, t=100.0, urg=False, kit=False, ksab=False, zero=0.0)
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.assertIn(p.run('p0', {'p_none', 'p_cond'}), {'p_none', 'p_cond'})
 
