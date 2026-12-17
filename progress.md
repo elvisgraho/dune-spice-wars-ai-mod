@@ -209,8 +209,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    read 134 instead of ~410; one 40-Spice deal settled and Smugglers, the only partner, was then locked by TR_RETRY.
    The CHOAM buy (1791 Solari g2227) was not the cause. Built (680bdaa, unrun, `trade.py`): net production
    (`getCachedResNetProd`) in tgap; a settled deal frees its pair; a partial ask when partners together cover the gap;
-   `snap` `spn` / `spp`. Agent on: why Harkonnen's net Spice was ~0 from g2040 and the 270 drop near g1900 (no spend
-   row). Check: `snap` `spn` < `spp`, `tneed set` `amt` = cost - stk at zero income, `tpay` ok 1.
+   `snap` `spn` / `spp`. Net ~0 from g2040: vanilla `checkSpiceExchange` keeps `missing / (raw production x time left)`
+   of production as Spice (`missing` = cost x 1.1-1.15 - stock) and sells the rest at the report rate; when production
+   x time < missing it sets 0 and sells all. At g2050 the buffered missing ~486 beat production ~386 (unbuffered gap
+   only ~28), so it sold everything. Built (c6fadd9, unrun): `spice-hold` raises the ratio to what the unbuffered need
+   takes, to 1 only when production + partners' pooled share cover it, else leaves vanilla (row `spxhold`). Open: the
+   -270 Spice / +2.2k Solari event at g1903-1920 (no row, no stock-sale path found). Check: `spxhold`, `snap` `spn` < `spp`, `tneed set` `amt` = cost - stk at zero income, `tpay` ok 1.
    L press confirmed by its lines (655f10d, unrun): `h2d.Console.runCommand` trace rows (`call` fn Console.runCommand,
    `a1` the line), `match.ps1` re-presses L when none of its lines ran (WARN on a partial run: a grant would double),
    `launch.match.driver_log` keeps the driver's lines, pilotcheck row `scenario L macro lines`. Check on the next
