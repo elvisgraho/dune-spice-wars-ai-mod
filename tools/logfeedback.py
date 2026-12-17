@@ -509,13 +509,17 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
 
     campaigns = {}
     for e in timed:
-        # `hp` on a bcamp row is the base's life, except `kitend` (older logs: the wave's lost base share): not the base's
-        if e.get('e') != 'bcamp' or e.get('act') == 'kitend' or not isinstance(e.get('tgt'), dict) or not number(e.get('hp')):
+        # base life percent: a `bcp` row's raw `life` / `lifemax`; any other act's `hp` is the base's percent, except `skip`
+        # (the skipped ARMY's life) and `kitend` (older logs: the wave's lost base share)
+        if e.get('e') != 'bcamp' or e.get('act') in ('kitend', 'skip') or not isinstance(e.get('tgt'), dict):
+            continue
+        life, lifemax = e.get('life'), e.get('lifemax')
+        hp = 100.0 * life / lifemax if number(life) and number(lifemax) and lifemax > 0 else e.get('hp')
+        if not number(hp):
             continue
         key, at = target_key(e['tgt']), time_of(e)
         c = campaigns.setdefault(key, {'target': label(e['tgt']), 'owner': e['tgt'].get('o'), 'first_hp': None,
                                        'last_hp': None, 'min_hp': None, 'go_windows': [], 'active': None})
-        hp = e.get('hp')
         if number(hp):
             if c['first_hp'] is None:
                 c['first_hp'] = hp
