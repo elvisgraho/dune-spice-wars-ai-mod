@@ -714,6 +714,12 @@ The campaign uses direct commands and a shared strike against the main base.
   was tested alone; Harkonnen / Smugglers lost the same way). `footx` `np` / `pb` / `pn` say how many it refused and by how much.
   The first capture is what makes a member's armies count in Pm at all (`gfar`), so a pick that ends without one keeps the
   campaign in attrition.
+- Foothold candidates are held against raids: a neutral village the scan counted as a candidate (past owner / siege /
+  Devastated, before the Annex cost test) is stamped (`bcffc`, `FOOT_CAND`) and `raid.py` skips it for `FOOT_HOLD` 30 s
+  (`raid skip` why `foot`). Killplan 190306: Smugglers' own `raid start` on Run-riyah (Pillage as the siege action) was
+  joined by both `footgo`s, so the occupation had an action already and no `footann` ran; Fremen pillaged Za-iel (g1456) and
+  Harkonnen Zay-dak (g1178, g1913); Devastated 20 days (~630 s) = no candidate (`footx` why 4 `nc` 0) g1445-2150. A leader's
+  village stays raidable (the press); a candidate already Devastated leaves the scan as before.
 - `muster.py` stages on friendly land and can seek a foothold. In `go.py` the ring can commit
   against D, against the strongest fresh M, or against both Da and a share of M. The ring
   counts only ready attackers: armies on the ring point that pass `shared._ready_gate` (no

@@ -511,6 +511,7 @@ SCOUT_NEED = {1: (2, 0), 2: (3, 2), 3: (2, 2)}  # scout wait (rules/annex.py): s
                    # Annex candidates needed (Fremen / Vernius, others) before an early village is taken ...
 SCOUT_WAIT = 120   # s: ... at most this long, then take it
 ALONE_HOLD = 60    # s: raid skips a village the Annex value dropped as a plain lone candidate this recently
+FOOT_HOLD = 30     # s: raid skips a neutral village a base-kill member's foothold / step scan held as a candidate this recently (bkstate FOOT_CAND)
 DIST_COST_ATB = _attr_index('Outpost_DistanceCost_MRatio')  # Outpost_DistanceCost_MRatio: Annex cost grows with distance (> 0); Smugglers don't have it
 FAR_ZONES = 1      # extra zones of siege-target reach for a faction without that cost (vanilla AI: 1 zone total)
 RAID_ZONES = 1     # ... and this many more for raid's own pillage scan (any faction): raids judge their trip by the

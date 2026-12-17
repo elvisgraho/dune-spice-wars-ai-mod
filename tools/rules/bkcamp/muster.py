@@ -343,6 +343,12 @@ def _emit_muster(c):
     fb.op('JEq', a=ffbf, b=fac, offset='ffl_pay')
     fb.op('JEq', a=ffof, b=fac, offset='ffl_pay')
     _has_trait(fb, b, cx, ffs, 'Devastated', 'ffl')
+    # a neutral candidate is held against every faction's raid (map `bcffc`, FOOT_HOLD in rules/raid.py): killplan 190306 Smugglers'
+    # own raid pillaged Run-riyah under both its `footgo`s (the raid's Pillage was the siege action, so no `footann`), Fremen / Harkonnen
+    # pillaged Za-iel / Zay-dak: Devastated 20 days, the pick found no candidate (`footx` why 4 nc 0) from g1445 to g2150
+    fb.op('JNotNull', reg=ffo, offset='ffl_nc')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_CAND), fb.dyn(ffc), fb.dyn(t))
+    fb.label('ffl_nc')
     if pinned:
         ffcs, ffau = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
         fb.op('Mov', dst=ffcs, src=_annex_cost(fb, b, cx, ffs, fac))
