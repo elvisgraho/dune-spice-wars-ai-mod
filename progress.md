@@ -97,14 +97,16 @@ Last checked against archives: `20261217-165117` (build 3acaa6c, killplan), `161
   until `urg` g4035. Built (c6c27ad, unrun): Pm in phases 0-1 counts a leader-village press (`_leader_press`; M and the
   dispatch unchanged). Check: `phase 0 -> 1` near g3550-3650, `strat drop why camp` after it, no earlier `skip` /
   `wave`.
-- Leader-village reach (e9b052b, unrun): in 161849 Harkonnen / Smugglers placed 0 orders on Atreides villages in 3400 s:
-  their land stood 267-579 from them, past the siege supply walk; `bkpress` soft 11 of 49 (Harkonnen), 0 of 46
-  (Smugglers, though 42 rows had armies in reach); the campaign held no armies in phase 0. Now a level-2 member at war
-  with the leader whose land is farther than `LV_R` from every leader village scores neutral Annex candidates `LV_MIN`..`LV_R`
-  from one x `LV_W` (`annex/scoring.py`, guesses 200 / 90 / 2.0; a score steer only, no army moves), row `bklv`;
-  `bkpress` gained `ar` (armies in reach) / `ay` (of those, launch-ready) / `bq` / `bh` at the best village. Check: `bklv`
-  r > 200, a neutral village annexed within 200 of a leader village, then `raid` `ready` n > 0 and a leader-village
-  press; `ar` > 0 with `ay` 0 names the gate. Open: Authority may starve it like the base foothold.
+- Leader-village reach (e1cfb05, unrun): in 165117 the steer of e9b052b scored nothing (`bklv` n 0 in 83 of 89 rows):
+  it only re-scores vanilla's Annex list (villages within 1 + `ANNEX_ZONES` zones of our land), and the walk vanilla's
+  siege supply check admits is ~1.33 x army supply (Harkonnen max supply 95-265, Smugglers 160-310) against leader
+  villages 232-416 from their land; `bkpress` `ar` 24-96 with `ay` 0. Now the steer's walk W is read from our armies'
+  mean max supply (`LV_R` 200 removed); `bklv` gained `w` / `nc` (neutral candidates listed) / `dm` (nearest of them to
+  a leader village); `bkpress` gained `as` (refused only by the supply budget) / `am` (of those, a refill would walk it).
+  Check: `nc` 0 or `dm` > `w` every row -> vanilla lists no stepping stone: remove the steer and widen reach another
+  way; `n` > 0 -> a neutral annex near a leader village, then `r` < `w` and `raid` `ready` n > 0; `as` - `am` large ->
+  geometry, `am` large -> refill first, `ar` - `ay` - `as` large -> life / order / campaign claims. Open (needs those
+  rows): a Supply Drop kept for presses (165117: every drop went to the base campaign, `sdrop` why `basekill`).
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
   keep `weak` (59 in Action, 42 with no owner army within 130), `drain` ~81, fight retreat 53, worm flee 21, `raid` `weak`
