@@ -106,6 +106,12 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   31 away at the end, no order kind in the rows). Pm / `pmo` count an army short of supply only now (d1b167c, `sh`).
   Check: `brk` > 0, Pm / Da above 1.5 earlier. Open (needs the rows): count Defense / Discovery if `mflux` 13 / 14 come
   back within ~120 s; heal trips stay busy (3 samples). Ring armies' `skip refill`: read `hp%` / `su%` (35d0d4f).
+- Member Hegemony stalls (173548): Harkonnen sat at 21-23k g3300-5100 (`vheg` `p` 0, 2 taxes, `structs` 11 flat;
+  Authority 5.6/d refilled to the 376 Annex cost only at g4400, then capped at 500 unspent; both Qadram Annex sieges
+  cancelled by Defense within 35 s) while Fremen climbed to 30k on crafts (`p` 1140-1368) and captures. The route research
+  request and the Annex focus were off for coalition members (`route_objective`: lead / accelerate only, e841bd8, no
+  evidence). Built (d90e006, unrun): any response but `none` with the faction's own route `heg`. Check: a member's `rsteer`
+  `req` bit 2, `afocus` rows, `vheg h` +800 per capture; `bcamp state Larm` and `kstrike` timing unchanged.
 - Leader overtaken (173548): the `LEAD_KEEP` band kept Atreides as leader after Fremen passed it (28818 vs 28598 at
   g4680, real finishes tied 17 / 17 -> 9 / 9) until g5120; members traded with Fremen (`dsend` g4440 / 4880 / 4960) and
   struck Atreides; Fremen won g5250. Trades already follow the plan target (`ST_LEADER`). Built (c0aa06b, unrun): `bkill`
