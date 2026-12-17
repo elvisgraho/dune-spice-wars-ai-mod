@@ -580,6 +580,19 @@ def _emit_muster(c):
     fb.op('JNull', reg=fgw, offset='ffgz_d')
     fb.op('Mov', dst=fgz, src=b.call('world.World.getZoneAt', fgw, gpx, gpy))
     fb.label('ffgz_d')
+    # the refill gate projects the walk to where the muster sends the army: our capture village (or the partner's foothold we
+    # back), else the base. Projected to the base, Harkonnen / Smugglers (a base 700-800 off their land) were refused every pass
+    # (`skip refill` 308 / 216, killplan 20261217-151125), so no army was claimed, the pack K never formed and `footcap` on
+    # Zay-dak (10 rows, g850-1140) never reached `footgo`: the capture is a short walk off our land, the base is not
+    mgt = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=mgt, src=be)
+    fb.op('JNotNull', reg=ffv, offset='mgt_f')
+    fb.op('JNull', reg=fsv, offset='mgt_d')
+    fb.op('Mov', dst=mgt, src=fsv)
+    fb.op('JAlways', offset='mgt_d')
+    fb.label('mgt_f')
+    fb.op('Mov', dst=mgt, src=ffv)
+    fb.label('mgt_d')
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
     # A fight at our capture suspends commands, not ownership. Only renew an existing
@@ -596,7 +609,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffv, offset='muw_g')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='muw_ok')
     fb.label('muw_g')
-    _arrive_gate(fb, b, cx, helpers, x, be, 'mu', 'muw_ok')
+    _arrive_gate(fb, b, cx, helpers, x, mgt, 'mu', 'muw_ok')
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset='mu_ok')
     # a member in a live Resupply order refills first: not renewed, its claim lapses and vanilla's Resupply(1, 1)
