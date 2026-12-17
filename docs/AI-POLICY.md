@@ -897,7 +897,16 @@ The campaign uses direct commands and a shared strike against the main base.
   DEN_MIN_D bounds; only the HQ cap reads it (hold = the dearer of the two readings); neutral Annex scoring is unchanged (no
   flip: the denial reading's why-5 exit stands). `footx` carries `ca` (cheapest candidate cost, affordable or not), `cp` (chain
   reading posted), `nf` / `rf` (armies the last power test left out: not free / sent to refill). Unbuilt for lack of evidence: the
-  step rank (gain only, affordable candidates only; no step was ever reached) and the power bar (`BC_FF_MIL` 150k x `BC_FF_K`). The Supply Drop's `opveto` rows are vanilla's own launch being
+  step rank (gain only, affordable candidates only; no step was ever reached) and the power bar (`BC_FF_MIL` 150k x `BC_FF_K`).
+  Armies side (killplan 20261217-203635, build 4c3f656, Smugglers `footcap` x22 / no `footann`): the pick held Marnit (a step, 366 from
+  the staging Damwahad) from g2235 to g3195 and `footsg` read `ba` false (`Entity.canBeAttacked(us)`: untargetable / dead / NoFight)
+  in 22 of 22 rows with `n` 0 armies near it, so no siege order could start (it ends at once, REVERSING `ArmySiege ends`) while the
+  muster claimed up to 17 armies for the pack (`muster` n 17 -> 1, `claimx` held 65, `ownrel` mission Marnit reassign) and the pick
+  alternated with `footx` why 5 as the free power read 245-787k and then 85-214k. 201717 had the same on Harkonnen's Tuo (`vl` 0,
+  `ba` false, `n` 0-4 idle, g2730-3310); Fremen / Harkonnen picks that worked read `ba` true. That is the deadlock: the held armies
+  waited for a capture that could not start. The candidate scan now drops a village `canBeAttacked(us)` refuses (not one we already
+  besiege / occupy) and counts it (`footx` `ub`), so the pick moves to the next candidate. Why Marnit stayed unattackable is not read
+  from the rows (the Devastated trait test passed): check `ub` and `footsg` `ba` live. The Supply Drop's `opveto` rows are vanilla's own launch being
   vetoed by design (`ops.py`: vanilla never launches military ops; the drop is cast by `sdrop.py`); casts follow the drops held
   (Fremen 3 in 1000 s, the others' `see` n 0: their armies stay home), and the wave stood at 71-99% supply, so a drop was never
   what limited the siege (it gives supply, not life).
