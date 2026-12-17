@@ -79,7 +79,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 army = Obj(posx=450, posy=0, power=power, free=True)
                 p = self.p.setup('_emit_muster', ffc=Obj(posx=500, posy=0), my=[army], mlen=1, orders=[], att=False,
                                  fac=Obj(kind='Fremen'), zero=0.0, t=100.0, ffnp=0.0, ffpb=0.0, ffpn=float(1 << 30),
-                                 ffof=None)
+                                 ffof=None, ffcc=0.0, ffca=0.0)
                 p.handlers[p.frame['helpers']['threat']] = lambda fac, e, r, th=threat: th
                 stop = p.run('ffl_cl', {'ffl_pw', 'ffl'})
                 self.assertEqual(stop, 'ffl_pw' if holds else 'ffl')
