@@ -26,7 +26,7 @@ spf -> its owner, spa -> annex mode, spt -> start time. Annex mode also lifts th
 vanilla tries it now.
 Logs `strat` on every posture / target change and at least every STRAT_LOG s: post, S, need, T, tgt, mode, hold,
 reach, war = [{f, ds (desiredStatus toward it), pw (its army power)}] per at-war faction; `strat` act drop on a
-dropped press (why done | gone | truce | slow | weak; + hn = raiders at it, the keep test's forecast fields,
+dropped press (why done | gone | truce | camp | slow | weak; + hn = raiders at it, the keep test's forecast fields,
 pr = our occupation progress, rem = its remaining s, -1 when not occupying). Fails safe: in a trap."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -39,6 +39,34 @@ POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # ind
 
 
 PRESS_FC_T = 60  # s: the press keep's forecast window before our occupation of it runs
+
+
+def _camp_holds(fb, b, cx, fac, ve, held):
+    """held (bool register) = True when the base-kill campaign has the armies of faction fac and village ve is its leader's:
+    fac is a member (level >= 2), the campaign bound to the leader's base is live (a member ran it within BK_LIVE_T, map
+    `bcseen`: the phase map keeps a stale phase) and past attrition (muster, go or regroup: it claims every free army of
+    the members, P_RALLY, and counts them for the go). The base outranks the village: its armies never walk to a leader
+    village (no new press: `_press_reach` 0) and a press still walking is dropped (strat keep `camp`). Attrition (phase 0:
+    Pm under the muster entry bar, the base out of reach) and a faction outside the campaign leave the armies to the press."""
+    u = _uid('cph')
+    fb.op('Bool', dst=held, value=False)
+    bkt = _bk_target(fb, b, cx, fac, u + 'n')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=bkt, offset=u + 'n')
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=lv, offset=u + 'n')
+    li = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JSLt', a=li, b=b.const('i32', 2), offset=u + 'n')
+    cb = bks.camp_base(fb, b, cx, fac, bkt, u + 'n')
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
+    fb.op('JNull', reg=pv, offset=u + 'n')
+    ph = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ph, src=pv)
+    fb.op('JEq', a=ph, b=b.const('i32', 0), offset=u + 'n')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.SEEN), cb, b.field(_state(fb, b, cx), 'time'), u + 'n')
+    fb.op('JSGt', a=age, b=b.const('f64', BK_LIVE_T), offset=u + 'n')
+    fb.op('Bool', dst=held, value=True)
+    fb.label(u + 'n')
 
 
 def _press_reach(fb, b, cx, fac, ve, prr):
@@ -61,6 +89,12 @@ def _press_reach(fb, b, cx, fac, ve, prr):
     fb.label(u + 'att')
     fb.op('Mov', dst=prr, src=b.const('f64', BK_ATT_PRESS_R))
     fb.label(u + 'nb')
+    # the campaign holds the base's armies (muster / go / regroup): no spare army of a member counts for a leader village
+    held = fb.reg(cx.t('bool'))
+    _camp_holds(fb, b, cx, fac, ve, held)
+    fb.op('JFalse', cond=held, offset=u + 'x')
+    fb.op('Mov', dst=prr, src=b.const('f64', 0))
+    fb.label(u + 'x')
 
 
 def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip):
@@ -410,6 +444,14 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JSLte', a=b.field(klu, 'length'), b=zi, offset='kl')
     fb.op('Bool', dst=klive, value=True)
     fb.label('kld')
+    # the base outranks the village: a leader-village press still walking when the campaign holds the armies (muster / go /
+    # regroup) is released to it; an occupation under way finishes (it is the part of the leader's hegemony this press cuts)
+    kch = fb.reg(cx.t('bool'))
+    _camp_holds(fb, b, cx, fac, ve, kch)
+    fb.op('JTrue', cond=kocc, offset='kcamp_ok')
+    fb.op('Mov', dst=why, src=fb.string('camp'))
+    fb.op('JTrue', cond=kch, offset='drop')
+    fb.label('kcamp_ok')
     fb.op('Mov', dst=why, src=fb.string('slow'))
     fb.op('JTrue', cond=kocc, offset='kslow')
     fb.op('JTrue', cond=klive, offset='kslow')
