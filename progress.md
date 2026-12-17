@@ -71,7 +71,9 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    `aimod_jsync`) and a nearer partner waits (`raid refuse why sync`, `dly`) so members arrive together; tool
    `tools/leaderpress.py <log>`. Live: `sync` rows, 2+ members' starts on one leader village within a walk time,
    fewer `abort weak`. Open: Supply Drops for Harkonnen / Smugglers raids; no force that pins the stack; a Pillage
-   leaves village hegemony (a level), only Liberate cuts it, so the base kill is still the real finish. `heal` noslot 84 (114800: 9). Diplomatic
+   leaves village hegemony (a level), only Liberate cuts it, so the base kill is still the real finish. `heal` noslot 84 / 89 (114800: 9): not a regression, all on allied SietchNeutral approached from a side with no
+   slot (PENALTY only, the army heals at the next structure; no Waiting cancel of a sietch Resupply); more Fremen
+   armies hurt west of the sietches (`tools/noslotscan.py`). Diplomatic
    Killplan `122247` (main decf974, pushed: + ballot, CHOAM, worm reach; not the drop credit / foothold):
    `end: win Hegemony Atreides g3398`, 8.9 min, green. CHOAM: `chbuy` only Smugglers / Harkonnen (m stake), `choam`
    lim held 11, no `rl choam`. Worm: `wplan` reach 3, ride 3; `wstall plan InvalidThumperSlots` 2, Fremen
