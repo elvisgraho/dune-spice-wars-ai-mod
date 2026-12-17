@@ -1773,10 +1773,10 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertIn('act', r)
             if r['act'] == 'vote':
                 # a vote row is written right after its own setVotes (which may be 0: a deny replaces vanilla's ballot,
-                # a lost Congress ballot keeps the Influence)
+                # a lost Diplomatic Congresses ballot keeps the Influence)
                 self.assertIn((r['r'], r['want']), [(k, n) for k, _, n in sets])
 
-    def test_council_vote_congress_runs_to_its_exit(self):
+    def test_council_vote_diplomatic_congresses_runs_to_its_exit(self):
         # a Diplomatic Congresses faction vote on the agenda while our plan has a war on the leader: the ballot code runs
         # to the end on both the covered and the uncovered margin and logs its row (which candidate, how many: live)
         two = lambda f: [(0, self._ballot_rival), (0, self._ballot_third), (0, f)]
@@ -1784,7 +1784,7 @@ class EmittedSectionsRun(unittest.TestCase):
             self.p.logs = []
             _, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=left,
                                               level=1)
-            self.assertEqual([(r['act'], r['r'], r['obj']) for r in rows], [('vote', 'DiplomaticCongresses', 'congress')])
+            self.assertEqual([(r['act'], r['r'], r['obj']) for r in rows], [('vote', 'DiplomaticCongresses', 'diplomatic_congresses')])
 
     def test_council_ballots_are_well_formed_for_every_objective(self):
         no, yes = (1, False), (1, True)
