@@ -41,7 +41,14 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    past the next three and the window rate is gone (caf21e9; replay over 16 archives: MAE 0.25-0.33 at 17-25k vs
    0.55-1.28; live: `vheg` fin < 999 and smooth, `bthreat` d with no 30-day jumps); open: the capture scan counts
    captures that never happen (25-30k error); unit deaths cancel a column before Action; Atreides' forced truce restarts a 10-day grace.
-2. Killplan `132825` (main a4a0649, pushed: + strike re-arm, leader-village captures; not 1ecb7bb):
+2. Killplan `134810` (merge-batch d3955c2, whole strategy batch; checks: bcheck 0, suite 9 test-side failures fixed
+   since): `end: win Hegemony Atreides g3973 blk1` (132825: g3002), no `trap`. Best campaign so far: all three members
+   went muster at g2860-2875 and go at g2985-3000 (bkreach phases {0: 12, 1: 2, 2: 12-16}, Pm/Da mean 1.09-1.30, max
+   2.2-3.7, gate 0.39-0.44 of P vs 0.68-0.71), and stayed in go to the end; Arrakeen life 99 -> 75 (g3360) -> 48
+   (g3950), never killed. Harkonnen / Smugglers footholds still `why 4 all unaffordable` (22-25 rows). Leader villages:
+   Fremen `refuse ready` 28 / `weak` 14 (median 0.44), one Liberate Birnin cancelled after 11 g; Smugglers Liberate
+   Aldalus g3360 ran 370 g. Next read: why ~1000 g of go took only half the base (strike, losses, refill).
+   Before: `132825` (main a4a0649, pushed: + strike re-arm, leader-village captures; not 1ecb7bb):
    `end: win Hegemony Atreides g3002`, green, no `trap`. Failure: the coalition never passed muster. Phases {0: 27,
    1: 4} per member (only Harkonnen mustered, g2700), no go, no `kstrike`; bkreach Pm/Da mean 0.32-0.38 (max 1.43) vs
    BC_POT 1.65, `gate` 0.68-0.71 of P (120610 again; 125641 had Pm/Da 1.13-1.19), drops cast 1 / 0 / 0; raids on the
@@ -173,8 +180,15 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    digest. Check live: `gcap` (`rq` 4, `v` 3), then `mod.cmd goal request FACTION --match TOKEN --observed G --expires
    G+300` -> `gack` accepted, `greq attempt` + `settled` (`owner hook`); same rid -> `duplicate`; `proposeTrade` ->
    `rejected unsupported`. Next: trade and council owners register `proposeTrade` / `allocateBallot`. Any new
-   declaration writer must call `aimod_rpban`. Running: Spice-shortfall trading (`rules/trade.py`), forward territory
-   vs the leader, Atreides rebel defense at Rabnah.
+   declaration writer must call `aimod_rpban`. Spice-shortfall
+   trading merged, never run: `rules/trade.py` (need = tax cost - stock - projected harvest within 270 s of the tax;
+   partner with Spice above its own tax, not at war, not the leader; give with the lowest opportunity cost; one executor
+   `aimod_texec` that refuses locked treaties and checks tradable resources and item slots after construction; incoming
+   mod-faction valuation between the peace gate and vanilla). Rows `tneed tcand tdec tsend tsettle tpay tin`. Check:
+   `spiceshort` (Harkonnen buys the gap, `tsend` r 1, `tpay` ok), `spicenone` (`tdec nopartner`, no offer). Open:
+   `getCurrentContractCost` = the paid amount; whether a partner's Spice and tax are visible to a rival; TR_* untuned;
+   adviser `proposeTrade` executor (call `helpers['texec']`); vanilla initiation still runs. Running: forward territory
+   vs the leader, Atreides rebel defense at Rabnah, goals.py build fix (bcheck on 254c502 stopped in `_one_of`).
 4. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 5. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
