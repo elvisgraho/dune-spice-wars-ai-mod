@@ -46,8 +46,15 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
    1: 4} per member (only Harkonnen mustered, g2700), no go, no `kstrike`; bkreach Pm/Da mean 0.32-0.38 (max 1.43) vs
    BC_POT 1.65, `gate` 0.68-0.71 of P (120610 again; 125641 had Pm/Da 1.13-1.19), drops cast 1 / 0 / 0; raids on the
    leader's villages `refuse weak` 42 (median 0.39 of the bar) while Atreides went 2.4k (g310) -> 27.4k (g2400).
-   leaderpress names Fremen as leader (tool suspect). Agent running: gate root cause + the user's leader-territory
-   nuance. Check + killplan on d3955c2 (whole strategy batch) running.
+   Cause (agent, no behavior change): Atreides' Da was 0.81M (125641: 0.55M), so entry needed 0.74-0.81 of all member
+   power through the gate; the gate admitted 0.13-0.17. Harkonnen / Smugglers stage 800-1200 from Arrakeen, the walk
+   costs 290-420 supply against max 65-440, and a Drop credit can't cover it. Their footholds fail on the Annex cost
+   (`footx` why 4, every candidate unaffordable, 84 of 87 rows; Authority goes to neutral Annexes first). Fremen's
+   leader-village `refuse weak` / `ready` were correct (0.62 of the bar, median). leaderpress named Fremen (most-raided
+   owner): fixed, it reads `bkill act leader`. Added `pmx` `gfar` (gate-refused even at full supply), bkreach `need` /
+   `gfar` / `footx`. Live: if `gate` is mostly `gfar` the walk is unaffordable (footholds help); if small, counting
+   refillable armies in Pm is the candidate. Open: Authority for footholds vs neutral Annexes; a Drop kept for leader
+   raids (`sdfree` readers); whether Liberate / Pillage cut the leader's Hegemony rate (vheg around a capture).
    Before: `125641` (main 1b0fb5b; every fix through the joint press): `end: win Hegemony Atreides g4501`,
    12.8 min (120610: g3615, 122247: g3398); bcheck / opzone / suite green, no `trap`. Seen: the drop credit (Pm/Da
    mean 1.13-1.19, was 0.27; drops cast 3 / 2 / 2 why basekill), phases up to 3, `footx` why 3 / 4 / 5, `kstrike why
