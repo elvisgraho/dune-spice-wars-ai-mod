@@ -401,10 +401,12 @@ launcher reads it. For the village under pressure, trace these distinct checks.
    same neutral candidates: they cost 123-258 against `DEN_CHEAP` 0.35 x `need` 104-246 (a capture that cannot start while
    every leader village is out of the walk), `bkden` n 3-5 in the same minutes. Vanilla's launch then ended `Invalid` (34 x
    from g1429; no candidate left) or, when one survived, `MissingResources` Authority (25 x) / `NotEnoughArmies` (14 x); the
-   only orders on neutral villages from g1420 were Pillages. Now the denial drop skips a candidate in the steer's band
-   (`LV_MIN`..w from a leader village) while the steer is active; nothing else of the drop changes, and no army, claim or
-   Authority hold is touched, so the base campaign is neither stopped nor starved. Not changed (own areas): the base
-   campaign's `footx` Authority hold (`bcamp au` 102 vs `cm` 445) and busy armies stay the other limit on the annex.
+   only orders on neutral villages from g1420 were Pillages. The reading keeps Authority for the base campaign's FOOTHOLD
+   capture (muster.py; `footx` `den` 1, `cm` 104-246 against `au` 58-225), so a stone must not eat it: Smugglers' foothold
+   came at g3140 (`footann`), the reading up g1420-2300. Now the denial drop keeps a steer stone (`LV_MIN`..w from a leader
+   village) only when Authority minus its cost still covers the reading's `need`; otherwise it is dropped as before. No
+   army, claim or campaign state is touched. Attribution is partial: `Invalid` coincides with `bkden` n 2-5 (Smugglers
+   g1429-1973, Harkonnen g2161-3157) but Smugglers also had 83 `untgt` Annex drops; no `sxblock` / `lreach` rows.
 2. **Launch.** Annex and raid use different paths. The director's pillage mode can produce a
    Liberate. Inspect the actual action. Vanilla's enemy-village gate in `siege.py` uses an
    ETA-based forecast over walk and siege before final selection. The `sfc` log is throttled.

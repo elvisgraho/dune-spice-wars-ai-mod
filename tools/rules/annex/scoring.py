@@ -344,6 +344,8 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='dnv_d')
     dnn = bks.denial_need(fb, b, cx, 1, 'dnv_d')
     dnth = fb.reg(cx.t('f64'))
+    dnaf = fb.reg(cx.t('f64'))  # Authority we hold above the capture's need: what a stepping stone may cost
+    fb.op('Sub', dst=dnaf, a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)), b=dnn)
     fb.op('Mul', dst=dnth, a=dnn, b=_ratio(fb, b, DEN_CHEAP))
     dnmb = b.call('ent.Faction.get_mainBase', 1)
     fb.op('JNull', reg=dnmb, offset='dnv_d')
@@ -362,10 +364,12 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', dne), offset='dnv')   # the leader's / another's: stays
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset='dnv')
     fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnth, offset='dnv')
-    # a stepping stone of the village reach steer (LV_MIN..w from a leader village) is no delay to the capture: the capture
-    # cannot start while every leader village is out of the armies' walk, and this annex is what brings one in (killplan
-    # 20261217-173548: bklv n 1-3 and bkden n 3-5 in the same minutes, 0 Annex orders, vanilla's launch ended Invalid 34 x)
+    # a stepping stone of the village reach steer (LV_MIN..w from a leader village) stays only when it does not delay the
+    # foothold capture the reading keeps Authority for (muster.py: the foothold near the leader's base, bound by Authority):
+    # our Authority after paying it still covers the capture's `need`. Smugglers' foothold came at g3140 with the reading
+    # up g1420-2300, so a stone that took that Authority would have held the base attack back (killplan 20261217-173548)
     fb.op('JSLte', a=lvon, b=b.const('i32', 0), offset='dnv_x')
+    fb.op('JSGt', a=_annex_cost(fb, b, cx, dns, 1), b=dnaf, offset='dnv_x')   # the stone would eat the capture's Authority: dropped
     fb.op('Mov', dst=lvk, src=b.const('i32', 0))
     b.loop_head('dnv_s')
     fb.op('JSGte', a=lvk, b=b.field(lvs, 'length'), offset='dnv_x')
