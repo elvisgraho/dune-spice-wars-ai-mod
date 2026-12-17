@@ -53,6 +53,10 @@ BC_KS_DECIDE_T = 150  # ... from this many s into the go, ring + arriving power 
 BC_KS_SAND = 0.5     # ... a safe bearing whose ring point is open to worms (sand in a zone with worm activity) loses this much key (the key of a safe
                      # bearing is the dot product with the away direction + 2: 22 degrees off costs 0.08, 60 degrees 0.5): killplan 190306: 116 of the
                      # game's 274 `wflee` rows and 3 of its 8 `weaten` stood within 70 of the ring point (590, 816), worms 0-8 from armies on it
+BC_KS_DRAIN = 0.05   # ... an army waiting on the point off our land this close (share of its max supply) to the gate's starving floor
+                     # commits the ring that stands (`kstrike why drain`, `krdv` at the rendezvous): the wait is paid in supply, 0.5-0.6 % of
+                     # max a second, and the refill gate pulls the army home at ~40 % (killplan 194621 go 2: eight Smugglers armies on the
+                     # rendezvous g2145-2175, ring 535k against a floor of 171k, `skip refill` su 41 % at g2190, ring 42k at g2195, no strike)
 KS_BEARINGS = 16
 KS_COS, KS_SIN = math.cos(2 * math.pi / KS_BEARINGS), math.sin(2 * math.pi / KS_BEARINGS)
 KS_SCALE = 1000000  # the bearing step's cos / sin enter as int / KS_SCALE (constants are i32)
@@ -320,6 +324,8 @@ def _emit_go(c):
     gpn, gp80 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=gpn, src=b.const('i32', 0))
     fb.op('Mov', dst=gp80, src=b.const('i32', 0))
+    gdrn = fb.reg(cx.t('i32'))  # ... and of them the ones off our land that waiting a little longer would pull home (`BC_KS_DRAIN`)
+    fb.op('Mov', dst=gdrn, src=b.const('i32', 0))
     # the strike point (apx, apy) (march, then strike: user 2026-10-24): the edge of our own land on the line from our
     # staging structure to the base (sampled every BC_AP_STEP, one sample back from the first one off our land, never
     # nearer the base than BC_APPROACH): vanilla's walk plan rallies a structure attack on our own land (cell flag 1,
@@ -528,6 +534,11 @@ def _emit_go(c):
     fb.op('Add', dst=gprs, a=gprs, b=gqx)
     fb.op('Incr', dst=gpn)
     b.call('hl.types.ArrayObj.push', grdy, fb.dyn(y))
+    _arrive_gate(fb, b, cx, helpers, y, be, 'gr_dn', 'gr_dk', reserve=BC_KS_DRAIN)  # places 'gr_dk' itself: a pass falls through
+    fb.op('JAlways', offset='gr_dd')
+    fb.label('gr_dn')
+    fb.op('Incr', dst=gdrn)
+    fb.label('gr_dd')
     i8d = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=i8d, src=b.call('ent.Entity.getDistTo', y, be))
     fb.op('JSGt', a=i8d, b=b.const('f64', BC_GUN_R), offset='gr_d')
@@ -943,6 +954,21 @@ def _emit_go(c):
     fb.op('Mov', dst=ksw, src=fb.string('melt'))
     fb.op('JAlways', offset='ks_go')
     fb.label('ks_rs')
+    # ... or the ring holds the floor and waiting costs more than it can bring: an army on the point off our land is within BC_KS_DRAIN of
+    # the refill gate's starving floor (`drain`: the wait is paid in supply, the gate pulls it home and the ring melts, killplan 194621
+    # go 2), or the pack released from the rendezvous stands on the ring with nothing still arriving (`pack`: it walked in together,
+    # BC_KS_DECIDE_T / the plateau waited for it at the rendezvous already). The mass bar and the arrivals no longer hold the commit
+    fb.op('JSLt', a=rsum, b=kfl, offset='ks_dn')
+    fb.op('JSGt', a=gdrn, b=b.const('i32', 0), offset='ks_dr')
+    fb.op('JFalse', cond=rdl, offset='ks_dn')
+    fb.op('Mul', dst=rq2, a=kneed, b=_ratio(fb, b, BC_KS_GROW))
+    fb.op('JSGt', a=rsarr, b=rq2, offset='ks_dn')
+    fb.op('Mov', dst=ksw, src=fb.string('pack'))
+    fb.op('JAlways', offset='ks_go')
+    fb.label('ks_dr')
+    fb.op('Mov', dst=ksw, src=fb.string('drain'))
+    fb.op('JAlways', offset='ks_go')
+    fb.label('ks_dn')
     # ... or the arrivals stopped: the ring holds the floor and has not grown for BC_KS_PLATEAU s (from BC_KS_DECIDE_T on)
     fb.op('JSLt', a=q, b=b.const('f64', BC_KS_DECIDE_T), offset='ks_gl')
     fb.op('JSLt', a=rsum, b=kfl, offset='ks_gl')
@@ -954,7 +980,7 @@ def _emit_go(c):
     # what the bar needs judged: Da / Dg, M / Mn, this member's armies on the ring and inside 80
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'gather'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('ring', rsum), ('D', dd),
                                           ('Da', kda), ('Dg', dg), ('M', gm), ('Msum', rms), ('Mn', mn), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80)),
-                                          ('arr', rsarr), ('sup', gsup), ('hold', ghold), ('need', kneed), ('rdv', rdl)])
+                                          ('arr', rsarr), ('sup', gsup), ('hold', ghold), ('need', kneed), ('rdv', rdl), ('dr', fb.dyn(gdrn))])
     fb.op('JAlways', offset='gap')
     fb.label('go_nr')
     _throttle(fb, b, cx, 'bcng', fac, 30, 'gap')  # the log only: the march still runs (review 2026-10-25)

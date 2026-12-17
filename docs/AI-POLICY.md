@@ -781,6 +781,15 @@ The campaign uses direct commands and a shared strike against the main base.
   `BC_KS_RDV_MAX` 450 (go.py `rv_s`, sampled every `BC_AP_STEP`, `_nodrain_zone`); none in reach keeps the 250 point. Each member's own land sets its own
   point, so members of different land wait apart and the release walks them in from there. Not built: a drop cast on the rendezvous (it lasts 90 s, the
   wait up to 300).
+  The wait is paid in supply (killplan 194621, go 2 g2020-2345): the rendezvous stayed at 250 (no own ground on the bearing), eight Smugglers armies stood
+  on it from g2145, ring 535k against the floor 171k and the mass bar 0.65 x M 1.16M = 752k (M carried Fremen armies that were `skip refill` / `busy`
+  Resupply); their share fell ~0.55 % a second to 41 % at g2190 (`skip refill`: the gate asks 0.15 max + 0.35 x the 150 still to walk), vanilla's
+  Resupply took them 250-450 back across Atreides land (su 28 -> 15), ring 42k at g2195. The plateau / decide clocks (150 s from the latest member
+  dispatch: Harkonnen's first `approach` of the go was g2195, so `kabort` came at g2345) are 4-5 x the wait the armies can afford. `drain`
+  (go.py `gdrn`, `BC_KS_DRAIN` 0.05): a ready army on the point off our land (`_arrive_gate(reserve=)`: the starving floor + 0.05 of max, never read on
+  our own ground) counts as draining; with the ring at the floor (`kneed`) the commit fires at once (`kstrike` / `krdv` `why drain`), the mass bar and the
+  arrivals no longer hold it. `pack`: the pack released from the rendezvous stands on the ring (ring at the floor, `arr` under `BC_KS_GROW` x the floor)
+  and commits without the second `BC_KS_DECIDE_T` / plateau wait at the base's door. `gather` carries `dr` (draining armies on the point).
 - `raze.py` sends waves at the base. Check `direct`, `in80`, `bcp`, operation timing and
   reinforcements. The wave retreat hold and rotation can change which armies stay exposed.
   Wave chase (killplan 190306, Smugglers g2980-3020): a base takes damage only from armies whose fight state targets it
