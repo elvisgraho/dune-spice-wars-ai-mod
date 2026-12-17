@@ -114,7 +114,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   occupations). `opsbrain/ceasefire.py` 2b casts on the base zone at life < `OPS_CFB_LIFE` 0.75 (a guess), enemy power near
   >= `RALLY_MIN_H`, forecast < `OPS_CF_HOPE`; Harkonnen Toxic Vapors got the same base case (`vapors.py` a2). Live:
   `opcast MCeaseFire why base`, then the base's life flat 90 s. Agents on: siege spending and reinforcement, the besieged
-  leader's diplomacy, the attackers' response to a Cease Fire on their target.
+  leader's diplomacy.
+- Attackers under a Cease Fire on the target base (user: "cease fire should stop, so our ai must be smart enough to maybe
+  pivot to a village meanwhile or retreat and regroup"). Built 8e1423c: `bkcamp/cfhold.py` (phase 2, base zone carries
+  `TCeaseFire`) stands the go's clocks still (`bcgdu` = the block's end; `bcsdt` / `bcsat` refreshed, `bcsbd` / `bcsgu`
+  cleared: no `kspent`, `kitend` or regroup from the block) and, while the time left exceeds the stack's walk `bcget`, sends
+  the member pass to the muster (staging refill, foothold capture); then the go resumes. `opsbrain/bkjam.py`: a Smugglers
+  member jams the base zone (`opcast why cfbase`). Live: `cfhold` hold then resume, no kspent / kitend in the block. Open
+  (live): P_RAZE claims at the ring vs the muster's pull-back; Patrol over a direct ArmySiege; the jam accepted on a base
+  zone.
   Live only: healing at home under the base's guns (every village near the ring read `heal avoid`).
 - No-drain ground (user live 1bfa15c: "fremen just gathered at neutral territory for no reason"): the engine's
   `Army.isInHostileZone` drains everywhere but own / team `alliedZones`, and a Peace partner's zone only with attr 456
