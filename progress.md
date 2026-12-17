@@ -36,8 +36,10 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
 
 ## Open: seen live and wrong (rows contradict the fix)
 
-- Leader containment holds the plan (one `vplan` transition per faction, 0 accelerate, `peace accept why coalition` only
-  among members in 125641 / 132825 / 134810) but not the win: the leader is named g1010-2110 (spec ~g900), wins g3002-4501.
+- Leader naming (c194cfb, unrun): in 134810 / 125641 Atreides was the late hegemony top (20.1k / 20.6k, 3.2k ahead, eta
+  161 vs 259 = 0.62) from g~800 but named only g2110 / g1870, when its days fell to `ETA_Q` 80 (`LEAD_HEG` 3500 read
+  3.2k). Fix: `ETA_Q` no longer bounds the hegemony top at >= `LATE_HEG`; `LEAD_RATIO` names it. Check: `bkill act
+  leader` ~g900, no re-crown g1400-1700 (margin 0.55k), `vplan` lvl >= 1 from g~900; plans now start ~1000 g earlier.
 - Diplomatic Congresses g3001 (132825, 134810): Smugglers and Fremen voted Harkonnen the winner; its ForceTruce made
   peace with Atreides (`dstat` War -> Peace, `nowar` g3005-3305, re-declared g3320). Cause:
   `council._pick_diplomatic_congresses` falls back to the first candidate when all are at war with the leader (2e954bf
