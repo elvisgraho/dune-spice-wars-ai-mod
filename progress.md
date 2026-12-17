@@ -205,8 +205,11 @@ Base kill and armies:
   `camp_base`.
 - Joint press: `jp` > 0 seen (13 of 65 `bkpress`); want two members on one leader village within ~60 s. 151125 g3330:
   Smugglers on Tab-Al'nun, Fremen on Arn-Al'nit (`jp` 0): `JOINT_PREF` applied only once an ally pressed. Built
-  (06c3614, unrun): `jcn` also counts allies with power posted in reach. Agent on: a common public order over shared
-  candidates, `rw nolist`, Atreides `refuse ready`.
+  (06c3614, 342ff4e, unrun): `jcn` also counts allies with power posted in reach; a shared village (`jcn` > 0) ranks
+  before every other by the posted coalition total (list order on a tie), the same order for every member. Check: two
+  members' `strat post press` on one `tgt` within ~60 s, `bkpress` `jn` > 0. Open: posts going stale unevenly; `rw
+  nolist` on live `weak` drops (agent decompiling `getSiegeableVillages`). `refuse ready` is the generic no-ready-army
+  gate, all factions (151125: 46-81 each).
 - Retreat ownership: after arrival the old Flee Move must not block attacks; no stop Move after a strike ends in a
   retreat; no army alternating Flee and ArmySiege; compare strike starts (`n`) with successful `dact` ArmyFight rows;
   a lower `ring` bar on a second `kstrike` at hp < 100 (`kspent` re-arm itself is seen). `rot back` stays as is (6 of 7
