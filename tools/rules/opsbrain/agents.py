@@ -6,7 +6,7 @@ scores for categories outside the faction's table.
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
-from rules.opsbrain.designate import kit_preparer
+from rules.opsbrain.designate import kit_preparer, land_level
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
 from rules.vgate import gate_site
 
@@ -150,4 +150,61 @@ def build_agent_steer(cx, helpers, new_ids):
     if len(sites) != 1:
         raise ValueError(f'agent-steer: expected 1 agentAssignments call in checkAgentAssignments, found {len(sites)}')
     gate_site(cx, sites[0], w, new_ids, 1, ())  # rules/vgate.py
-    return {'agent-steer': 1}
+    return {'agent-steer': 1, 'agent-kick': build_agent_kick(cx, helpers, new_ids)}
+
+
+AG_KICK_T = 120   # s between two kicks of one faction (a reroll puts a Landsraad agent in at once, so a second needs a reason)
+
+
+def build_agent_kick(cx, helpers, new_ids):
+    """agent-kick: Spying.checkAgentAssignments (the call in regularUpdate) -> wrapper. Vanilla moves a placed agent only in
+    `rerollAgentAssignments`: when `rerollAgentsTime` passes (AI_Spying_RerollAgents_Cooldown_Days 20 = 600 s on Medium) it
+    unassigns every agent and the checks re-pick them one by one, through agent-steer (docs/REVERSING.md "Agent
+    assignment"). The kit preparer (designate.kit_preparer; own plan level >= 2) that holds no agent on Landsraad, has a
+    Landsraad slot and no unassigned agent would wait out that cooldown (151125 Harkonnen: plan level 2 g1200-1600, reroll
+    g1802, Landsraad 2 g1906). The wrapper sets `rerollAgentsTime` to 0, so the call that follows is the vanilla reroll and
+    agent-steer puts the first re-picked agent on Landsraad. Reassigning costs nothing (Agent_AssignCooldown 0). Row
+    `agkick` (f, lvl) at most every AG_KICK_T s per faction. A vanilla faction (VANILLA_FACTIONS) reaches vanilla."""
+    from rules.common import _redirect
+    orig = cx.fn('logic.ai.Spying.checkAgentAssignments')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    fac = b.field(0, 'f')
+    fb.op('JNull', reg=fac, offset='end')
+    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=blv, offset='end')
+    bli = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=bli, src=blv)
+    fb.op('JSLt', a=bli, b=b.const('i32', 2), offset='end')
+    bkl = _bk_target(fb, b, cx, fac, 'end')
+    kit_preparer(fb, b, cx, _state(fb, b, cx), fac, bkl, 'end')
+    lv = land_level(fb, b, cx, fac)
+    fb.op('JSGte', a=lv, b=b.const('i32', 2), offset='end')
+    gaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
+    gaf_a = [a_.value for a_ in cx.code.types[gaf.type.value].definition.args]
+    tn = fb.reg(gaf_a[1])
+    fb.op('Null', dst=tn)
+    asg = fb.reg(cx.code.types[gaf.type.value].definition.ret.value)
+    fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tn)
+    spm = b.call('ent.Faction.get_spyManager', fac)
+    fb.op('JNull', reg=spm, offset='end')
+    fb.op('JSLte', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg), b=b.const('i32', 0), offset='end')
+    fb.op('JSGt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg), b=b.const('i32', 0), offset='end')
+    free = b.cast(b.call('logic.faction.SpyManager.getAgentsUnassigned', spm), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=free, offset='end')
+    fb.op('JSGt', a=b.field(free, 'length'), b=b.const('i32', 0), offset='end')  # a free agent: agent-steer places it
+    _throttle(fb, b, cx, 'agkick', fac, AG_KICK_T, 'end')
+    fb.op('SetField', obj=0, field=cx.field(args[0], 'rerollAgentsTime'), src=b.const('f64', 0))
+    _log_ev(fb, b, cx, helpers, 'agkick', [('f', fb.get(fac, 'kind')), ('lvl', fb.dyn(lv))])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Call1', dst=void, fun=orig.findex.value, arg0=0)  # vanilla, outside any trap
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    new_ids.add(w)
+    _redirect(cx, 'logic.ai.Spying.checkAgentAssignments', ['logic.ai.Spying.regularUpdate'], w, new_ids, arg=0, path=('@ai',))
+    return 1
