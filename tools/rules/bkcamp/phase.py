@@ -4,7 +4,7 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
-from rules.bkcamp.go import BC_GATHER_MAX, BC_KS_GATHER_MAX, BC_KS_DA_K, _emit_da
+from rules.bkcamp.go import BC_KS_DA_K, _emit_da
 
 BC_GO_NEAR = BC_KS_DA_K  # muster -> go also needs this x Da of M already in the staging circle (a ring's worth)
 BC_KILL = 1.5       # muster -> go: the mustered power >= this x the defense
@@ -258,7 +258,6 @@ def _emit_phase(c):
     dg = c.dg
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
-    shift = BC_KS_GATHER_MAX - BC_GATHER_MAX  # kit strike: the go's time caps start after the longer gather
     kit, ksab, keta = _emit_kit_posts(fb, b, cx, fac, be, st, t)
     # the change's hold timer is per member (map `bccs` faction -> base -> since): one member's view held BC_HOLD s
     # moves the shared phase (a shared timer was reset by members seeing other numbers: Smugglers / Harkonnen read
@@ -519,41 +518,22 @@ def _emit_phase(c):
     fb.op('JAlways', offset='p_set')
     fb.label('p2_ng')
     _emit_spent(fb, b, cx, helpers, fac, be, t, nph)  # a spent strike re-arms the go (below the time caps: they bound a go, not a campaign)
-    # the go's time caps count from the pack's last step, as the strike's own clocks do (go.py `ks_qd` / `ks_qr`): the latest member
-    # dispatch of this go (map `bcapt`) and the rendezvous release (`bcsrd`). Killplan 20261217-182854: the re-armed go (g2580)
-    # sent its armies off Resupply / Annex sieges at g2665-2690, released the pack at g2890 (`krdv`, 310 s into the go) and was
-    # regrouped by this cap at g3030 (450 s), 140 s after the release, when the ring leg still needed its BC_KS_DECIDE_T
+    # the go's time caps count from the stack's planned arrival on the ring (map `bcgdu`, go.py `kdue`: the go time + the longest member walk,
+    # fixed at the first pass with a walk), as the strike's own clocks do: the march is not a wait (killplan 20261217-182854: the re-armed go
+    # was regrouped by a cap counted from its go time 140 s after the pack's release, while the ring leg still needed its decide time).
+    # Before the arrival the cap reads negative; no posted arrival (no member could walk to the base yet) counts from the go time
     elc = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=elc, src=el)
     elq = fb.reg(cx.t('f64'))
-    efs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=efs, offset='p2_ed')
-    ek_ = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=ek_, src=b.const('i32', 0))
-    b.loop_head('p2_el')
-    fb.op('JSGte', a=ek_, b=b.field(efs, 'length'), offset='p2_ed')
-    efx = b.call('hl.types.ArrayObj.getDyn', efs, ek_)
-    fb.op('Incr', dst=ek_)
-    bks.same_base(fb, b, cx, efx, be, 'p2_el')
-    eav = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), efx)
-    fb.op('JNull', reg=eav, offset='p2_el')
-    fb.op('SafeCast', dst=elq, src=eav)
-    fb.op('JSLte', a=elq, b=since, offset='p2_el')  # an older go's dispatch
-    fb.op('Sub', dst=elq, a=t, b=elq)
-    fb.op('JSGte', a=elq, b=elc, offset='p2_el')
-    fb.op('Mov', dst=elc, src=elq)
-    fb.op('JAlways', offset='p2_el')
-    fb.label('p2_ed')
-    _age(fb, b, cx, _global_map(fb, b, cx, bks.KS_RDV), be, t, 'p2_er', dst=elq)  # cleared with each new go
-    fb.op('JSGte', a=elq, b=elc, offset='p2_er')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.GO_DUE), be, t, 'p2_er', dst=elq)
     fb.op('Mov', dst=elc, src=elq)
     fb.label('p2_er')
-    fb.op('JSLt', a=elc, b=b.const('f64', BC_GO_MAX + shift), offset='p2k')
+    fb.op('JSLt', a=elc, b=b.const('f64', BC_GO_MAX), offset='p2k')
     gcap = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP + shift))
+    fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP))
     # a damaged base (no regen: REVERSING 'Main-base Raze') keeps the go longer
     fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', be), b=_ratio(fb, b, BC_DMG_HP), offset='gcap_d')
-    fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP_DMG + shift))
+    fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP_DMG))
     fb.label('gcap_d')
     fb.op('JSGte', a=elc, b=gcap, offset='p_set')  # never longer than the cap
     # time is up, unless a member's direct raze of this go (map `bcdr` faction -> last pass, launched at >= the go
@@ -626,7 +606,7 @@ def _emit_phase(c):
     fb.op('JNotEq', a=nph, b=b.const('i32', 2), offset='p_log')
     b.call('haxe.ds.ObjectMap.set', bcgo, fb.dyn(be), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))  # a new go: the strike starts over
-    for n_ in (bks.KS_RING_T, bks.KS_RDV, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD, bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_RING_PK, bks.KS_DMG_HP, bks.KS_DMG_T):  # ... the ring, the wave count's peak, the strike life, the trade timer, the arrival plateau (peak + timer) and the damage clock
+    for n_ in (bks.KS_RING_T, bks.GO_DUE, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD, bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_RING_PK, bks.KS_DMG_HP, bks.KS_DMG_T):  # ... the ring, the wave count's peak, the strike life, the trade timer, the arrival plateau (peak + timer) and the damage clock
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('from', fb.dyn(ph)),

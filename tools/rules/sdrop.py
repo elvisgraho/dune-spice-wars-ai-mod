@@ -347,9 +347,6 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     cpi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=cpi, src=cpv)
     fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='emerg2')
-    # not while the pack waits at the go's rendezvous (bkcamp/go.py BC_KS_RDV = 250 = BC_SD_R: half of it stands inside the radius, and the
-    # drop's 90 s would run out before the strike): from the pack's release (map `bcsrd`, reset with the go) on
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_RDV), fb.dyn(cbe)), offset='emerg2')
     csv =b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(cbe))
     fb.op('JNull', reg=csv, offset='emerg2')
     cq = fb.reg(cx.t('f64'))

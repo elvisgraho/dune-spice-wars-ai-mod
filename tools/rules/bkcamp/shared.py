@@ -168,7 +168,7 @@ def build_ndland(cx):
     return fb.build()
 
 
-def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, reserve=0.0):
+def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring with
     enough supply; label `ok` is placed after the test (an army without supply passes). Arrival supply = supply - SUP_U x
     the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit);
@@ -179,10 +179,7 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, reserve=0
     arrive above DR_HOLD_SUP (the starving floor the raze keeps its armies down to). Replaces the plain supply share, which let
     armies leave just above 0.5 and fall under it crossing enemy land (match 20261217-022227: 80 `skip refill` at 230-390 out).
     `full`: the same projection for the army at its max supply and any life (diagnostic split of the gate's refusals in the
-    `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now).
-    `reserve` (a share of max supply, default none): the starving floor of an army on the march is raised by it, so the gate
-    refuses an army that waiting `reserve` longer would put under it (go.py `gdrn`: the ring's wait is paid in supply). An army
-    on our own land (no drain there) never reads it."""
+    `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now)."""
     u = _uid('ag')
     if not full:
         fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=refill)
@@ -212,7 +209,7 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, reserve=0
     fb.op('Mov', dst=leg, src=b.const('f64', 0))
     fb.label(u + 'p')
     fb.op('JSLte', a=la, b=b.const('f64', BC_STAGE_AT), offset=u + 'on')
-    fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP + reserve))  # on the march
+    fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP))  # on the march
     fb.op('JAlways', offset=u + 'c')
     fb.label(u + 'on')  # on our land: only the part from its edge to the ring is off it
     fb.op('Mov', dst=fl, src=_ratio(fb, b, BC_DEP_SUP))

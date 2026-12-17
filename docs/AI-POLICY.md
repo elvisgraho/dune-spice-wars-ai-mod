@@ -758,10 +758,9 @@ The campaign uses direct commands and a shared strike against the main base.
   `BC_SD_N` armies off our land stand within `BC_SD_R` of the base, at any supply (the zone effect lasts 90 s: it serves the
   strike and its step-in, not the walk). A plain 0.5 share would let armies leave just above it and
   fall under it crossing enemy land. A staging whose walk off our land costs more than the army's supply (Smugglers 600+, max supply 155-200)
-  never counts. The early commit (`bar`) needs the ring at BC_KS_RING_M x the strongest M or more; the plateau, decide-time and timeout commits need only the floor (`kneed`): since c4e8166 / 1ecb7bb the mass bar was also their floor and killplan 165117 ended all six rings in `kabort` (356k / 429k / 165k / 0 / 0 / 0 against floors of 0.7-1.0M, zero strikes in 2100 s, base 100 -> 88). No faction kills the base on the first try; a strike that takes part of its life and retreats is progress (125641: ring 307k took 100 -> 85, a 165k wave 85 -> 66), so only a ring under the defenders' power (the floor) restages. `ks_mt` (`kstrike why melt`, map `bcsrp` = the ring's peak this go, `BC_KS_MELT`): a ring that holds the Da bar, is under the mass bar and has shrunk by that share from its peak commits at once, because armies waiting on the ring are fought where they stand without a wave (165117: ring 872k at g2230, the defender's 520-740k on it from g2234, 356k at g2305); M itself counts a claimed army in the go only while no foreign order holds it (Patrol is not one, as for `aimod_free`) and, when it stands beyond BC_MUSTER_R, only if it passes the arrival gate (killplan 122247: strikes of 183k and 18-36k against 1.14M with M 845k, Harkonnen 82 `skip busy` at its staging, Smugglers' armies 800 out `skip busy` / `refill`). A plateau commit waits `BC_KS_DECIDE_T` s from the dispatch even with the ring at the floor: the arrivals still
-  on the way size the wave (only the 0.6 x Da bar commits earlier). These clocks (`BC_KS_DECIDE_T`, the plateau read,
-  `BC_KS_GATHER_MAX`) count from the base's latest member dispatch (map `bcapt`, a member's first `approach` pass of this go), not
-  from the go time: a member whose armies left late (e.g. a foothold wait) is not counted out. The ring, arriving power and floor are already sums over every member
+  never counts. The early commit (`bar`) needs the ring at BC_KS_RING_M x the strongest M or more; the plateau, decide-time and timeout commits need only the floor (`kneed`): since c4e8166 / 1ecb7bb the mass bar was also their floor and killplan 165117 ended all six rings in `kabort` (356k / 429k / 165k / 0 / 0 / 0 against floors of 0.7-1.0M, zero strikes in 2100 s, base 100 -> 88). No faction kills the base on the first try; a strike that takes part of its life and retreats is progress (125641: ring 307k took 100 -> 85, a 165k wave 85 -> 66), so only a ring under the defenders' power (the floor) restages. `ks_mt` (`kstrike why melt`, map `bcsrp` = the ring's peak this go, `BC_KS_MELT`): a ring that holds the Da bar, is under the mass bar and has shrunk by that share from its peak commits at once, because armies waiting on the ring are fought where they stand without a wave (165117: ring 872k at g2230, the defender's 520-740k on it from g2234, 356k at g2305); M itself counts a claimed army in the go only while no foreign order holds it (Patrol is not one, as for `aimod_free`) and, when it stands beyond BC_MUSTER_R, only if it passes the arrival gate (killplan 122247: strikes of 183k and 18-36k against 1.14M with M 845k, Harkonnen 82 `skip busy` at its staging, Smugglers' armies 800 out `skip busy` / `refill`). The clocks (`BC_KS_DECIDE_T`, the plateau read, `BC_KS_GATHER_MAX`) count from the stack's planned arrival `kdue` (map `bcgdu`: the go
+  time + the longest member walk; negative while the stacks still march, so a march is never a wait nor a `kabort`), not from a dispatch (see
+  "March" below). The ring, arriving power and floor are already sums over every member
   of the base, so a `kabort` (`bcsgu`) is the whole base's ring under the floor, never one member's; the go cap in phase.py bounds
   the wait. It commits
   a ring at the floor, else aborts. A member not at war with the target (peace, grace after
@@ -772,39 +771,33 @@ The campaign uses direct commands and a shared strike against the main base.
   route); each wave logs `wave` (base life `hp%`, `since` the previous wave, `nw` surviving
   wave armies); `direct` carries `age`, the time since the wave left. Inspect `kring`,
   `gather`, `kstrike` reason, ring strength and participating members before relaxing the bar.
-  Rendezvous (`go.py` `BC_KS_RDV` 250, map `bcsrd`): until the first commit of a go the point every member marches to, counts its ring on and
-  waits at lies on the ring's bearing 250 from the base; the commit there (bar / plateau / timeout / melt: the same tests) releases the pack
-  (`bcamp krdv`, `why` = the reason: the point becomes the ring, the ring peak / plateau / clocks restart) and the strike commits at the ring.
-  Why (killplan 20261217-173548, re-arm g4035-4335): armies of 450-1000 out reach a ring at 100 staggered by their distances; 3 Fremen armies
-  stood alone on it, vanilla's fight micro (`AIUnits.unitMicroManagement` Attack site, not our rule; micro.py holds only Reposition for
-  campaign armies) took them into the defenders and they were dead at hp 4 while 20 Smugglers / Harkonnen armies were still `skip refill` /
-  `busy` / `worm`: ring 17-71k against 133-183k. The armies that wait are now 150 farther out and the leg in is walked by the whole pack. The go's time caps in phase.py (`BC_GO_MAX` / `BC_GO_CAP` + shift) count from the latest member dispatch (`bcapt`) and the release (`bcsrd`), like the strike's own clocks (killplan 182854: a re-armed go released its pack at g2890 and was regrouped at g3030, 450 s after the re-arm, mid ring leg). Not
-  built: a stance that stops an idle ring army from answering an attacker (it would die idle; the Attack site stays vanilla's).
-  Kit timing: Defense Breaches / Sabotage (`opsbrain/casting.py` `_bk_wave_arrival`, `BC_BREACH_R` 250) need a wave stamp (`bcdpa`), which only the direct
-  raze sets after the strike commit, so the pack at the rendezvous does not fire them; the base-kill Supply Drop (`sdrop.py` `BC_SD_R` 250, 3 armies, no
-  stamp) waits for `bcsrd` (the release).
-  Where the pack waits (killplan 182854): armies standing at 230-300 out lose ~0.6 % of max supply a second (data `Army_Supply_DailyDrain` 50 / 30 s day),
-  `_arrive_gate` pulls them back to refill ~50 s after arrival and the walk home (own land 330-450 out for Smugglers) killed several at supply 0, while the go
-  waited 300 s for its arrivals. The rendezvous therefore sits on our own no-drain ground on the ring's bearing when there is any from `BC_KS_RDV` out to
-  `BC_KS_RDV_MAX` 450 (go.py `rv_s`, sampled every `BC_AP_STEP`, `_nodrain_zone`); none in reach keeps the 250 point. Each member's own land sets its own
-  point, so members of different land wait apart and the release walks them in from there. Not built: a drop cast on the rendezvous (it lasts 90 s, the
-  wait up to 300).
-  The wait is paid in supply (killplan 194621, go 2 g2020-2345): the rendezvous stayed at 250 (no own ground on the bearing), eight Smugglers armies stood
-  on it from g2145, ring 535k against the floor 171k and the mass bar 0.65 x M 1.16M = 752k (M carried Fremen armies that were `skip refill` / `busy`
-  Resupply); their share fell ~0.55 % a second to 41 % at g2190 (`skip refill`: the gate asks 0.15 max + 0.35 x the 150 still to walk), vanilla's
-  Resupply took them 250-450 back across Atreides land (su 28 -> 15), ring 42k at g2195. The plateau / decide clocks (150 s from the latest member
-  dispatch: Harkonnen's first `approach` of the go was g2195, so `kabort` came at g2345) are 4-5 x the wait the armies can afford. `drain`
-  (go.py `gdrn`, `BC_KS_DRAIN` 0.05): a ready army on the point off our land (`_arrive_gate(reserve=)`: the starving floor + 0.05 of max, never read on
-  our own ground) counts as draining; with the ring at the floor (`kneed`) the commit fires at once (`kstrike` / `krdv` `why drain`), the mass bar and the
-  arrivals no longer hold it. `pack`: the pack released from the rendezvous stands on the ring (ring at the floor, `arr` under `BC_KS_GROW` x the floor)
-  and commits without the second `BC_KS_DECIDE_T` / plateau wait at the base's door. `gather` carries `dr` (draining armies on the point).
-  Clocks and M (killplan 194621): the decide / plateau / max clocks count from the latest first dispatch among the members with armies on the ring
-  (go.py `ksp`; none on it yet: the latest of all as before), so a member whose armies are still marching in (Harkonnen g2195, 750 out) no longer restarts
-  them. Before the strike is committed (`bcsk`) a campaign-claimed army counts in M only through the same refill gate as the dispatch's
-  (numbers.py `m_own0`; the wave after the commit still counts as it is): Fremen armies at su 26-38 % held a claim and inflated M to 1.157M.
-  The rendezvous stays at 250 where no own ground exists: Atreides' defenders idled 100-250 out and fought the coalition at 190-340 (`fight` rows,
-  g2100-2760), so 250 sits in their band, but a point beyond it costs 0.35 x (d - 100) supply for the leg alone (>= 52 at 250, 105 at 400, against
-  max supply 100-230) and the gate would pull the armies on arrival; the bounded wait above is the remedy.
+  March (user 2026-12-17: gathering and waiting on enemy land is inefficient; players move one big stack and plow through, annexing villages on the way or
+  pushing the base; killplan 194621: three goes, no strike; armies waited at a rendezvous 250 out on Atreides land and at a ring ~100 out, bled ~0.5 %
+  of max supply a second, were pulled home by `refill` / vanilla Resupply and engaged at 190-340 out, ring 535k -> 42k in 20 s). Each member forms its
+  stack on its own no-drain ground (the muster's staging) and the stack leaves as one and keeps marching to the ring point (`kring`), 100 from the base on
+  the safe bearing: there is no rendezvous and no wait on enemy land. The members are coordinated by departure time, not by a point: every member whose
+  armies can walk to the base posts the walk of its stack (map `bcget`, `walk` on the `approach` row: the farthest of its `garr` armies passing
+  `_arrive_gate(full=True)`, to the ring, at `CONTEST_SPD`, frozen at its departure); the go's planned arrival is `kdue` = go time + the longest posted walk
+  (map `bcgdu`, fixed at the first pass that has a walk: a member that becomes reachable later joins late, the wave's `_late_member_wave` path); a member
+  keeps its claimed armies at staging until `kdue` less its own walk (`gdep`), so a shorter walk leaves later and the stacks reach the ring together;
+  `bcapt` stamps the departure and releases late armies at once. Rows: `approach` (`n` armies sent, `walk` s, `left` s to the planned arrival, `wait` s
+  held after the go time), `onring` (a stack's ready power `p` on the ring, `since` its departure), `gather` / `nogo` carry `due`. The walk speed
+  is the mod's CONTEST_SPD (6 u/s, aw `spd` 6-8.4), not the engine's per-army speed (the `MobileEntity.moveSpeed` writer is not traced): check `walk`
+  against `onring` `since` (a faster army idles at the door, a slower one arrives after `kdue`). The commit tests are unchanged except for the
+  wait: the stack due on the ring (`q` = now - `kdue` >= 0) with the ring at the floor and nothing arriving commits at once (`kstrike` `why arrive`);
+  the mass bars, `melt`, `plateau` and `timeout` stand; the ring under the floor `BC_KS_DECIDE_T` after the arrival ends the go (`kabort`). The go's
+  time caps in phase.py (`BC_GO_MAX` / `BC_GO_CAP`) count from `kdue` too. Where the walk would starve the stack (`gfar`: its armies cannot reach the
+  base even at max supply) it advances by extending its own ground instead: the muster's foothold / stepping-stone Annex (`gofoot`, `footcap` /
+  `footgo` / `footann`: each captured village is no-drain ground, the next pick is taken from it, `_foot_reach`), and its armies join as a late
+  member when the base is in reach. Removed with this design (each was the answer to a wait on enemy land): the rendezvous at 250 / on own ground to
+  450 (89af93c, c2c2752: no wait, no point; the 194621 point had no own ground on its bearing), `krdv` and its `bcsrd` release, the `drain` / `pack`
+  commits and `_arrive_gate`'s `reserve` (f033980), the `ksp` on-ring dispatch clock (66fd0ba) and the dispatch-based clocks of 4300bd4 (clocks and
+  go caps now count from the planned arrival). The base-kill Supply Drop (`sdrop.py` `BC_SD_R` 250, 3 armies) no longer waits for a release: the
+  stack is inside 250 only for the last ~25 s of the march and strikes on the ring, within the drop's 90 s. Not built: a stance that stops an
+  idle ring army from answering an attacker (the Attack site stays vanilla's); a hero attacking the ring (Fremen vs hero, 190306 g2290) is
+  fought as before.
+  Kit timing: Defense Breaches / Sabotage (`opsbrain/casting.py` `_bk_wave_arrival`, `BC_BREACH_R` 250) need a wave stamp (`bcdpa`), which only the
+  direct raze sets after the strike commit, so the stack on its march does not fire them.
 - `raze.py` sends waves at the base. Check `direct`, `in80`, `bcp`, operation timing and
   reinforcements. The wave retreat hold and rotation can change which armies stay exposed.
   Wave chase (killplan 190306, Smugglers g2980-3020): a base takes damage only from armies whose fight state targets it
@@ -815,7 +808,7 @@ The campaign uses direct commands and a shared strike against the main base.
   farther than BK_ENGAGE_R (70 = siege stand-off 31 + Hawk range 35) from the base (micro.py `wave_chase`, log `wchase`), and a
   wave member fighting beyond it is counted not fighting: `raze.py` re-sends ArmySiege at the idle cadence (`dchase`). A defender
   that engages the siege at the base (inside 70) is still fought. The ring's armies and walkers outside a wave stay vanilla's (a
-  hero attacking the Fremen ring, g2290, is not covered: see Rendezvous). Check: `wchase` rows, `direct` `nf` / `n` while the
+  hero attacking the Fremen ring, g2290, is not covered: see March). Check: `wchase` rows, `direct` `nf` / `n` while the
   wave stands, `micro` Attack(ent.Army) on targets > 70 from the base for wave armies = none, base hp per wave.
   In `phase._emit_trade`, `kitend.lost` measures the fall from peak wave presence in the
   campaign area. A withdrawal can look like a death. Compare actual losses, damage retained

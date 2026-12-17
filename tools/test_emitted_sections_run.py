@@ -548,24 +548,28 @@ class EmittedSectionsRun(unittest.TestCase):
             self.reaches(p, label, {loop})
 
     def test_go_arrival_plateau_runs(self):
-        """The kit strike's arrival plateau (go.py `ks_pl`): still arriving waits, a plateau under the floor ends the go
-        (`ks_ab`), a plateau at the floor commits (`ks_rs` falls to `ks_go`); a regen window defers the commit (`gap`)."""
+        """The kit strike's arrival plateau (go.py `ks_pl`): the clocks count from the stack's planned arrival `kdue`. A stack
+        still marching (not due) is never read as a plateau; a due ring + arrivals under the floor with no growth ends the go
+        (`ks_ab`); a plateau at the floor commits (`ks_rs` falls to `ks_go`); a regen window defers the commit (`gap`)."""
+        from rules.bkcamp.go import BC_KS_DECIDE_T, BC_KS_GATHER_MAX
         base = Obj(posx=0, posy=0)
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, rdl=False, ksq=0.0, ksp=0.0)
+        mid = (BC_KS_DECIDE_T + BC_KS_GATHER_MAX) / 2  # s after the planned arrival: past the decide time, before the timeout
+        kw = dict(t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0)
+        p = self.p.setup('_emit_go', kdue=200.0 - mid, **kw)
         self.reaches(p, 'ks_pl', {'go_ef'})  # the first pass of a go sets the peak: the timer starts
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, rdl=False, ksq=0.0, ksp=0.0)
+        p = self.p.setup('_emit_go', kdue=200.0 - mid, **kw)
         p.maps[p.map_ids['bcsap']][base] = 0.0
         p.maps[p.map_ids['bcsat']][base] = 100.0
         self.reaches(p, 'ks_pl', {'ks_ab'})
-        # a member whose armies left late (its dispatch at 150, 50 s ago): the gather clock reads 50 s, under BC_KS_DECIDE_T
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=0.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, rdl=False, ksq=150.0, ksp=0.0)
+        # the stack is still marching (due in 50 s): the same plateau reads as waiting, and the clock is negative
+        p = self.p.setup('_emit_go', kdue=250.0, **kw)
         p.maps[p.map_ids['bcsap']][base] = 0.0
         p.maps[p.map_ids['bcsat']][base] = 100.0
         self.reaches(p, 'ks_pl', {'go_ef'})
-        self.assertEqual(p.regs[p.frame['q']], 50.0)
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, q=200.0, plq=100.0, gdrn=0, rdl=False)
+        self.assertEqual(p.regs[p.frame['q']], -50.0)
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=50.0, kneed=100.0, kfl=100.0, zero=0.0, q=200.0, plq=100.0)
         self.reaches(p, 'ks_rs', {'ks_go'})
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=0.0, kneed=100.0, kfl=100.0, zero=0.0, q=200.0, plq=10.0, gdrn=0, rdl=False)
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=150.0, rsarr=50.0, kneed=100.0, kfl=100.0, zero=0.0, q=200.0, plq=10.0)
         self.reaches(p, 'ks_rs', {'ks_gl'})
         for atb, stop in (({523: 0.05}, 'gap'), ({}, 'ks_nw')):
             p = self.p.setup('_emit_go', t=200.0, fac=Obj(kind='F'), be=Obj(posx=0, posy=0, atb=atb), zero=0.0, q=200.0,
@@ -573,55 +577,76 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
             self.reaches(p, 'ks_go', {stop})
 
-    def test_go_drain_and_pack_commit_runs(self):
-        """A ring at the floor commits at once when a ready army off our land is draining (`ks_dr`, `ksw` drain) or the pack released
-        from the rendezvous stands on the ring with nothing arriving (`ks_rs` -> `ks_go`, `ksw` pack); a ring under the floor, or a
-        rendezvous pack with no draining army, or a released one with arrivals, keeps waiting (`ks_gl`)."""
+    def test_go_arrive_commit_runs(self):
+        """A ring at the floor commits at once when the stack is due and nothing is still arriving (`ks_rs` -> `ks_go`, `ksw`
+        arrive); a stack still marching (q < 0), a ring under the floor or arrivals still coming keep it waiting (`ks_gl`)."""
         base = Obj(posx=0, posy=0)
-        for rsum, gdrn, rdl, rsarr, why in ((150.0, 1, False, 0.0, 'drain'), (150.0, 0, True, 0.0, 'pack'), (50.0, 1, False, 0.0, None),
-                                            (150.0, 0, False, 0.0, None), (150.0, 0, True, 50.0, None)):
-            with self.subTest(rsum=rsum, gdrn=gdrn, rdl=rdl, rsarr=rsarr):
-                p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=rsum, rsarr=rsarr, kneed=100.0, kfl=100.0, zero=0.0, q=10.0, plq=10.0,
-                                 gdrn=gdrn, rdl=rdl)
+        for rsum, q, rsarr, why in ((150.0, 10.0, 0.0, 'arrive'), (150.0, -10.0, 0.0, None), (50.0, 10.0, 0.0, None),
+                                    (150.0, 10.0, 50.0, None)):
+            with self.subTest(rsum=rsum, q=q, rsarr=rsarr):
+                p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=rsum, rsarr=rsarr, kneed=100.0, kfl=100.0, zero=0.0, q=q,
+                                 plq=10.0)
                 self.reaches(p, 'ks_rs', {'ks_go'} if why else {'ks_gl'})
                 if why:
                     self.assertEqual(p.regs[p.frame['ksw']], why)
 
-    def test_go_rendezvous_release_runs(self):
-        """The commit at the rendezvous (go.py `ks_nw`) releases the pack (`gap`, map `bcsrd` set, the ring peaks dropped); the
-        commit at the ring (rdl) strikes (`ks_rl`)."""
-        for rdl, stop in ((False, 'gap'), (True, 'ks_rl')):
-            with self.subTest(rdl=rdl):
-                base = Obj(posx=0, posy=0)
-                p = self.p.setup('_emit_go', t=200.0, fac=Obj(kind='F'), be=base, zero=0.0, q=200.0, ksring=0.0, rdl=rdl, ksw='bar',
-                                 dd=0.0, gm=0.0, rms=0.0, ksnm=0, rsarr=0.0, gsup=0.0, ghold=0.0)
-                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
-                p.maps[p.map_ids['bcsrp']][base] = 5.0
-                self.reaches(p, 'ks_nw', {stop})
-                if not rdl:
-                    self.assertEqual(p.maps[p.map_ids['bcsrd']][base], 200.0)
-                    self.assertNotIn(base, p.maps[p.map_ids['bcsrp']])
+    def test_go_departure_follows_the_longest_walk_runs(self):
+        """The members' stacks leave so that they arrive together (go.py `rsd` .. `dp_e`): the planned arrival is the go time + the
+        longest posted walk, fixed once set; a member leaves at that time less its own walk, so a shorter walk leaves later; a member
+        that already left (`bcapt` of this go) is released at once; with no walk posted everyone leaves at the go time."""
+        fac, base = Obj(kind='F'), Obj(posx=0, posy=0)
 
-    def test_go_rendezvous_moves_onto_own_land_runs(self):
-        """The rendezvous (`rv_mv`) is the BC_KS_RDV point of the ring's bearing, or the first sample outward from it (every
-        BC_AP_STEP, to BC_KS_RDV_MAX) on our own no-drain ground; none in reach keeps the BC_KS_RDV point. Never the distances."""
-        from rules.bkcamp.go import BC_KS_RDV, BC_KS_RDV_MAX
-        fid = lambda suffix: next(i for i, n in self.p.names.items() if n.endswith(suffix))
-        mid = (BC_KS_RDV + BC_KS_RDV_MAX) / 2
-        for why, edge, want in (('own ground farther out', mid, None), ('own ground at the point', 0, BC_KS_RDV),
-                                ('none in reach', 10000, BC_KS_RDV)):
-            with self.subTest(why=why):
-                fac = Obj(kind='F')
-                ours, theirs = Obj(owner=fac), Obj(owner=Obj())
-                self.p.handlers[fid('World.getZoneAt')] = lambda wd, x, y, e=edge: ours if x >= e else theirs
-                p = self.p.setup('_emit_go', fac=fac, be=Obj(posx=0.0, posy=0.0), apx=100.0, apy=0.0)
-                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(world=Obj()))
-                self.reaches(p, 'rv_mv', {'rv_d'})
-                got = p.regs[p.frame['apx']]
-                if want is None:  # on that ground, within reach; the sampling step is a tuning, not pinned
-                    self.assertTrue(edge <= got <= BC_KS_RDV_MAX, got)
-                else:
-                    self.assertEqual(got, want)
+        def go(own=None, longest=100.0, due=None, left=None):
+            self.p.maps = {i: {} for i in self.p.map_ids.values()}
+            p = self.p.setup('_emit_go', t=50.0, gt=10.0, fac=fac, be=base, rsum=0.0, kdm=longest, zero=0.0)
+            if own is not None:
+                p.maps[p.map_ids['bcget']][fac] = own
+            if due is not None:
+                p.maps[p.map_ids['bcgdu']][base] = due
+            if left is not None:
+                p.maps[p.map_ids['bcapt']][fac] = left
+            self.reaches(p, 'rsd', {'dp_e'})
+            return p.regs[p.frame['kdue']], p.regs[p.frame['gdep']], p.maps[p.map_ids['bcgdu']][base]
+
+        kdue, gdep, posted = go(own=100.0)
+        self.assertEqual((kdue, gdep, posted), (110.0, 10.0, 110.0))  # the longest walk leaves at the go time
+        kdue, gdep, _ = go(own=40.0)
+        self.assertEqual((kdue, gdep), (110.0, 70.0))  # a shorter one leaves later, to arrive with it
+        kdue, gdep, _ = go(own=40.0, longest=500.0, due=110.0)
+        self.assertEqual((kdue, gdep), (110.0, 70.0))  # the planned arrival does not move once set
+        kdue, gdep, _ = go(own=40.0, left=30.0)
+        self.assertEqual(gdep, 10.0)  # left already: its late armies follow at once
+        kdue, gdep, _ = go(longest=0.0)
+        self.assertEqual((kdue, gdep), (10.0, 10.0))  # no walk posted: no wait
+
+    def test_go_stack_walk_post_runs(self):
+        """A member posts the walk of its stack (`bcget`: the farthest of its armies that can reach the base, to the ring) until it
+        has left, then it is frozen; a member with no army that can reach the base posts none. Never the speed."""
+        fac, base = Obj(kind='F'), Obj(posx=0, posy=0)
+
+        def post(nrch, far, left=None, own=None):
+            self.p.maps = {i: {} for i in self.p.map_ids.values()}
+            p = self.p.setup('_emit_go', t=50.0, gt=10.0, fac=fac, be=base, nrch=nrch, gmd=far, zero=0.0)
+            if left is not None:
+                p.maps[p.map_ids['bcapt']][fac] = left
+            if own is not None:
+                p.maps[p.map_ids['bcget']][fac] = own
+            self.reaches(p, 'et_a', {'et_d'})
+            return p.maps[p.map_ids['bcget']].get(fac)
+
+        near, far = post(1, 400.0), post(1, 800.0)
+        self.assertGreater(far, near)  # a farther stack walks longer
+        self.assertGreaterEqual(post(1, 50.0), 0.0)  # inside the ring: due at once, never negative
+        self.assertIsNone(post(0, 800.0, own=99.0))  # nobody can reach the base: no part in the sync
+        self.assertEqual(post(1, 800.0, left=30.0, own=99.0), 99.0)  # left already: frozen
+        self.assertEqual(post(1, 800.0, left=5.0), far)  # an older go's departure does not freeze the post
+
+    def test_go_departure_hold_runs(self):
+        """An army of the stack is claimed and held on its own ground until the member's departure (`gz_el`: `gdep`), then it marches."""
+        for t, gdep, stop in ((100.0, 150.0, 'gz'), (100.0, 50.0, 'gz_out')):
+            with self.subTest(t=t, gdep=gdep):
+                p = self.p.setup('_emit_go', t=t, gdep=gdep)
+                self.reaches(p, 'gz_el', {stop})
 
     def test_go_melt_commit_runs(self):
         """A ring that holds the Da bar, is under the mass bar and has shrunk far under its peak this go commits (`ks_mt` falls

@@ -84,10 +84,13 @@ def build_bk_campaign(cx, helpers, pw, free):
     - this member's part (no movement code of its own, 7c): muster / regroup: each free army (aimod_free) farther than
       BC_STAGE_AT from our staging structure (ours on a no-drain zone, nearest B, BC_STAGE_MIN..BC_STAGE_MAX from it) gets a Patrol order
       there, at most every BC_MOVE_T s; every free army is claimed P_RALLY each pass (on its way or there); go: no
-      orders. Every member's free armies (claimed P_RALLY) march to the strike point (our land's edge on the line from
-      the staging structure to B, never nearer B than BC_APPROACH; log act approach) and, once the gathered force
-      commits the strike (map `bcsk`: the members' present power >= BC_RING_K x D, or >= BC_RING_M x M, or
-      BC_GATHER_MAX s into the go), raze B directly (bkcamp/raze.py: ArmySiege on B, then the occupation Raze; map `bcl`
+      orders. Every member's stack (its free armies, claimed P_RALLY, formed on its own ground at its staging) leaves
+      at its departure time, the go's planned arrival less its own walk (map `bcget` / `bcgdu`, log act approach: `walk`,
+      `left`, `wait`), so the members' stacks reach the ring point (BC_KS_RING from B) together, and keeps marching to it:
+      no rendezvous, no wait on enemy land. A member whose armies cannot walk to B at all extends its ground (foothold /
+      stepping-stone Annex, act gofoot) and joins late. The ring commits the strike (map `bcsk`) when the stack is due and
+      holds the floor with nothing arriving (`arrive`), earlier on the mass bars, else at the plateau / timeout; then raze B
+      directly (bkcamp/raze.py: ArmySiege on B, then the occupation Raze; map `bcl`
       faction -> the time it direct-razed; tasks.py marks the siege: doctrine Siege mode).
     Logs `bcamp` act phase (from, to, D, M, P, hp) on a change; act muster (n sent, s staging) per 30 s; act strike /
     direct / raze. Fails safe: in a trap.

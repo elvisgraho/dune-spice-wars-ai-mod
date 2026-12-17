@@ -77,7 +77,7 @@ PREP_FRESH = 15        # s: a kit / Landsraad post counts this long for the desi
 KS_RING_X = 'bcsrx'    # B -> the assembly ring point (x), shared by every member of the go
 KS_RING_Y = 'bcsry'    # B -> ... (y)
 KS_RING_T = 'bcsrt'    # B -> the go time it was picked for
-KS_RDV = 'bcsrd'       # B -> the time the pack was released from the rendezvous to the ring (go.py `krdv`; reset with the go)
+GO_DUE = 'bcgdu'       # B -> the time the coalition's stacks are due on the ring: the go time + the longest member walk (go.py `kdue`, fixed at the first pass with a walk; reset with the go)
 KS_WAVE = 'bcsw'       # faction -> wave armies of this go still in its campaign area (posted every go pass)
 KS_WAVE_T = 'bcswt'    # faction -> when KS_WAVE was posted
 KS_PEAK = 'bcspk'      # B -> the most wave armies the coalition had at once in this go
@@ -89,7 +89,8 @@ KS_RING_PK = 'bcsrp'  # B -> the most ring power (armies on the ring) this go ha
 KS_ARR_T = 'bcsat'     # B -> when that power last grew by BC_KS_GROW x the floor (the plateau timer; reset with the go)
 KS_DMG_HP = 'bcsdh'   # B -> B's life ratio at the strike's last damage reading (phase.py `kspent`: the strike is spent when it stops dropping)
 KS_DMG_T = 'bcsdt'    # B -> when that reading was taken (reset with the go)
-GO_APPR = 'bcapt'     # faction -> time its armies were first sent on the ring march this go (go.py `approach`; the gather clock starts there; older than the go time = not yet)
+GO_APPR = 'bcapt'     # faction -> time its armies were first sent on the ring march this go (go.py `approach`: the stack's departure; older than the go time = not yet)
+GO_ETA = 'bcget'      # faction -> s its stack needs from its staging to the ring (go.py `walk`; posted until it leaves, then frozen; removed when no army of it can walk to the base)
 KS_GIVEUP = 'bcsgu'   # B -> time a member found the ring plus the arriving power under the floor: the phase regroups the go (read at p2)
 KIT_TO = 'bckto'      # B -> time a member's kit wait ran out (phase.py kit_gate): the wait is over for the whole muster (the phase start <= this), whatever the l2 / kit posts read on later passes
 REL_ARMY = 'bcrl'    # army -> last time the kit wait release left it unclaimed (muster.py): once the release ends the muster takes it back out of its own order (a siege / raid) for the go
