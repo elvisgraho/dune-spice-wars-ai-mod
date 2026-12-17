@@ -521,6 +521,20 @@ The campaign uses direct commands and a shared strike against the main base.
   commit time): an exit bar under the go bar (it was 1.3 Da against 1.5 Da) leaves a reach where the muster can neither go nor leave,
   and Da moves +-20% inside one muster (killplan 050843). The late parity check uses full D. Check urgency, kit availability,
   the commitment period and timed exits before attributing a transition to a ratio.
+- Feasibility reading (`tools/bkreach.py`: `need`, `gfar`, `footx`). The entry bar needs BC_POT x Da of reachable power Pm, so
+  `need` = BC_POT x Da / P of the members' total power must pass the arrival gate. Killplan 125641 (Da 0.55M, P 1.73M) needed
+  0.53-0.64 and entered on spikes of 0.35-0.5; 132825 (Da 0.81M, P 1.81M: the leader's army 1.47x) needed 0.74-0.81 against
+  a gate-admitted 0.13-0.17 and never entered, so the same code gave go / strike in one match and phase 0 in the other.
+  The gate was right, not a projection bug: Harkonnen's staging (Walgah) stood 830 and Smugglers' 800-1200 from Arrakeen, the
+  walk off our land costs `SUP_U` 0.35 per unit (290-420 supply) against a max supply of 65-440, and a Supply Drop credit
+  only lowers the floor to `DR_HOLD_SUP` and ends the leg 60 out, which does not make a 700-unit walk affordable. Only the
+  Fremen (staging within 350, `footx` why 3) arrive. What brings the others in is a foothold, and every candidate of the
+  Harkonnen / Smugglers pick was refused on the Annex cost (`footx` why 4 with `ncost` = `nc`, 84 of 87 rows: Authority
+  16-270 spent on neutral Annexes first; the Annex scoring owner, `rules/annex/`, not the campaign). `pmx` `gfar` is the part of
+  `gate` refused even at max supply; the rest is supply short now. A base the coalition cannot reach stays in attrition by
+  design and the leader's villages are the denial (§5b); the denial's refusals were right there too (Fremen `weak`: ready
+  power 0.62 of the bar at the median, the leader's stack at Ulval answers in ~65 s; `ready`: no army within 1.54 x supply).
+  `leaderpress.py` takes the leader from the `bkill act leader` rows (it named the most raided owner, Fremen, before).
 - Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
   `cacheData.alliedZones` (own zone, team zones, and for Smugglers its UHQ zones, attr 1320). A UHQ zone can stage an army and

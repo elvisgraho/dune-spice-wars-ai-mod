@@ -166,7 +166,7 @@ def build_ndland(cx):
     return fb.build()
 
 
-def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
+def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False):
     """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring with
     enough supply; label `ok` is placed after the test (an army without supply passes). Arrival supply = supply - SUP_U x
     the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit);
@@ -175,9 +175,12 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
     not dispatched yet) walks the part of the way from the base's distance to our land, and must arrive with BC_DEP_SUP of its
     max; one already off our land is on the march (the wave's, whole way off our land) and stays unless it can no longer
     arrive above DR_HOLD_SUP (the starving floor the raze keeps its armies down to). Replaces the plain supply share, which let
-    armies leave just above 0.5 and fall under it crossing enemy land (match 20261217-022227: 80 `skip refill` at 230-390 out)."""
+    armies leave just above 0.5 and fall under it crossing enemy land (match 20261217-022227: 80 `skip refill` at 230-390 out).
+    `full`: the same projection for the army at its max supply and any life (diagnostic split of the gate's refusals in the
+    `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now)."""
     u = _uid('ag')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=refill)
+    if not full:
+        fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=refill)
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=b.const('f64', 0), offset=ok)
     fac = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=fac, src=b.call('ent.Entity.get_owner', a))
@@ -219,7 +222,7 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
     fb.op('Mov', dst=leg, src=lb)
     fb.label(u + 'c')
     fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
-    fb.op('Sub', dst=leg, a=b.call('ent.Army.get_supply', a), b=leg)  # supply on arrival
+    fb.op('Sub', dst=leg, a=b.call('ent.Army.get_maxSupply' if full else 'ent.Army.get_supply', a), b=leg)  # supply on arrival
     fb.op('Mul', dst=fl, a=fl, b=b.call('ent.Army.get_maxSupply', a))
     fb.op('JSLt', a=leg, b=fl, offset=refill)
     fb.label(ok)

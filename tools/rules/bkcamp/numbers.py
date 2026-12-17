@@ -107,8 +107,8 @@ def _emit_numbers(c):
     # army, where the reporter's own orders showed an ally's busy army as free), the campaign's claim map and the scratch registers
     orders = fb.reg(cx.t('hl.types.ArrayObj'))
     # power the muster can't reach this pass, by reason (the `pmx` row): busy, gate, life, nostg
-    xbz, xgt, xlf, xns = (fb.reg(cx.t('f64')) for _ in range(4))
-    for xr in (xbz, xgt, xlf, xns):
+    xbz, xgt, xlf, xns, xgf = (fb.reg(cx.t('f64')) for _ in range(5))
+    for xr in (xbz, xgt, xlf, xns, xgf):
         fb.op('Mov', dst=xr, src=zero)
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     mok, mage = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
@@ -246,6 +246,12 @@ def _emit_numbers(c):
     fb.label('m_rf')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset='m_lf')
     fb.op('Add', dst=xgt, a=xgt, b=q)
+    # `gfar`, a part of `gate`: refused even at max supply (the walk off our land costs more than the army carries, a Supply
+    # Drop's credit included); the rest of `gate` is an army that is only short now and arrives once it is resupplied
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_gf', 'm_gp', full=True)
+    fb.op('JAlways', offset='m_nn')
+    fb.label('m_gf')
+    fb.op('Add', dst=xgf, a=xgf, b=q)
     fb.op('JAlways', offset='m_nn')
     fb.label('m_lf')
     fb.op('Add', dst=xlf, a=xlf, b=q)
@@ -255,7 +261,7 @@ def _emit_numbers(c):
     # faction per 60 s)
     _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('act', 'pmx'), ('tgt', be), ('busy', xbz), ('gate', xgt),
-                                          ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp)])
+                                          ('gfar', xgf), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp)])
     fb.label('pmx_d')
     # the go ends on the strongest member's M (maps `bcmm` / `bcmmt` faction -> M / when, fresh <= BC_D_FRESH s; match
     # 65: Harkonnen, at war with Fremen, counted only its own 313k and ended the shared go 30 s in, while Fremen's 857k
