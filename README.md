@@ -27,6 +27,8 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
 - [AI-POLICY.md](docs/AI-POLICY.md) explains decision ownership, current behavior and known limits.
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
+- [STRATEGY-FEEDBACK.md](docs/STRATEGY-FEEDBACK.md) proposes how to review four-player decisions and test whether patches improve winning chances.
+- [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md) designs autonomous trade, treaty and council decisions with optional LLM steering.
 - [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md): what is still unbuilt in autonomous strategy (release gate, adviser kinds).
 - [strategy/GENERAL.md](docs/strategy/GENERAL.md) and the faction files: game knowledge;
   [DOCTRINE.md](docs/strategy/DOCTRINE.md) and [ARMORY-OPS.md](docs/strategy/ARMORY-OPS.md): unit and gear tables read

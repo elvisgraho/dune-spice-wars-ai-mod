@@ -1,7 +1,9 @@
 # Autonomous strategy and diplomacy: what is not built yet
 
-The autonomous strategy (victory decision, pair decisions, trades, CHOAM, Governor, per-faction campaigns, roleplay
-bans) is built; [AI-POLICY.md](AI-POLICY.md) describes it and [progress.md](../progress.md) lists its open live checks.
+Victory decisions, pair decisions, CHOAM, Governor, campaigns and declaration bans have local implementations.
+Ordinary trades still rely on vanilla for generation and much of acceptance. [Autonomous diplomacy](AUTONOMOUS-DIPLOMACY.md)
+describes the remaining trade and adviser work. [AI-POLICY.md](AI-POLICY.md) describes current behavior and
+[progress.md](../progress.md) lists open live checks.
 Principle that stays: every faction must form objectives, change partners, compare routes and finish a match with no
 provider, sidecar, goals file or log reader running. Roleplay and adviser input only narrow or request choices; the same
 local rules decide in all cases.
@@ -46,9 +48,8 @@ changing targets); keep roleplay adherence apart from competitive evaluation.
 
 ## Unverified design points from the first audit
 
-- `tools/rules/peace.py` counts treaties on both sides (`nt=2` is one bilateral pact); its coalition shortcut checks only
-  `receiveRes.list` / `.agents`, never treaty kinds, and skips vanilla's upkeep-trait refusal; its leader refusal
-  precedes the general defensive exception. A Guarantee of Safety may deserve a different evaluation from a
-  non-aggression pact. Recheck against the code before relying on this.
+- `tools/rules/peace.py` now limits the coalition shortcut to exactly one ImproveRelations on each side and no
+  resources or agents either way. Check whether the assumed partner still shares the objective. Evaluate a Guarantee
+  of Safety separately from a non-aggression pact.
 - Default Conflict is weak evidence of a diversion (`common._bk_split`); compare visible engagement and arrival windows
   before discounting a leader's forces.
