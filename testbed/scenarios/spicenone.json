@@ -1,0 +1,150 @@
+{
+ "_doc": "Variant of `spiceshort` where declining is the sensible answer: every faction starts with no Spice, so nobody has Spice above its own tax to sell. Expected: `tneed` set for several factions, `tdec` act none why nopartner (or wait / dear), no `tsend` of Spice for Spice anywhere, `tpay` ok 0 or 1 by the harvest. Forces no action.",
+ "startResources": {
+  "Solari": 25000,
+  "Plascrete": 6000,
+  "Manpower": 1500,
+  "Authority": 1500,
+  "Influence": 1200,
+  "Intel": 1500,
+  "Agent": 12,
+  "GuildFavor": 300
+ },
+ "armies": {
+  "Atreides": [
+   "A_Trooper",
+   "A_Trooper",
+   "A_Trooper",
+   "A_Trooper",
+   "A_Soldier",
+   "A_Soldier",
+   "A_Soldier",
+   "A_Soldier"
+  ],
+  "Harkonnen": [
+   "H_Trooper",
+   "H_Trooper",
+   "H_Trooper",
+   "H_Trooper",
+   "H_Soldier",
+   "H_Soldier",
+   "H_Soldier",
+   "H_Demo",
+   "H_Demo",
+   "H_Demo",
+   "H_Elite",
+   "H_Elite"
+  ],
+  "Smugglers": [
+   "S_Trooper",
+   "S_Trooper",
+   "S_Trooper",
+   "S_Trooper",
+   "S_Sneak",
+   "S_Sneak",
+   "S_Sneak",
+   "S_Sneak",
+   "S_Demo",
+   "S_Demo",
+   "S_Elite",
+   "S_Elite"
+  ],
+  "Fremen": [
+   "F_Trooper",
+   "F_Trooper",
+   "F_Trooper",
+   "F_Trooper",
+   "F_Sneak",
+   "F_Sneak",
+   "F_Sneak",
+   "F_Special",
+   "F_Special",
+   "F_Demo",
+   "F_Elite",
+   "F_Elite"
+  ],
+  "Corrino": [
+   "C_Trooper",
+   "C_Trooper",
+   "C_Trooper",
+   "C_Soldier",
+   "C_Soldier",
+   "C_Soldier",
+   "C_Special",
+   "C_Elite"
+  ],
+  "Ecaz": [
+   "E_Trooper",
+   "E_Trooper",
+   "E_Trooper",
+   "E_Soldier",
+   "E_Soldier",
+   "E_Soldier",
+   "E_Special",
+   "E_Elite"
+  ],
+  "Vernius": [
+   "V_Soldier",
+   "V_Soldier",
+   "V_Soldier",
+   "V_Trooper",
+   "V_Trooper",
+   "V_Special",
+   "V_Elite",
+   "V_Elite"
+  ]
+ },
+ "humanSlot": 1,
+ "macros": {
+  "O": [
+   "seed 5705907",
+   "allFactionsNewGame {humanSlot}"
+  ],
+  "P": [
+   "ai true",
+   "speed 4"
+  ],
+  "K": [
+   "fog"
+  ],
+  "L": [
+   "speed 4"
+  ],
+  "F9": [
+   "speed 2"
+  ],
+  "F10": [
+   "speed 4"
+  ]
+ },
+ "lateMinutes": 1,
+ "grantDevelopments": {
+  "Harkonnen": [
+   "SupportStructures"
+  ],
+  "Smugglers": [
+   "SupportStructures"
+  ],
+  "Fremen": [
+   "SupportStructures"
+  ]
+ },
+ "speed": 8,
+ "factionResources": {
+  "Harkonnen": {
+   "Spice": 0
+  },
+  "Atreides": {
+   "Spice": 0
+  },
+  "Smugglers": {
+   "Spice": 0
+  },
+  "Fremen": {
+   "Spice": 0
+  },
+  "Corrino": {
+   "Spice": 0
+  }
+ }
+}

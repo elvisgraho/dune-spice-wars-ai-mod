@@ -1,0 +1,829 @@
+"""Autonomous trade (docs/AUTONOMOUS-DIPLOMACY.md section 2, docs/AI-POLICY.md "Trade"): a faction short of Spice before its
+tax finds the gap, buys what it needs and checks it paid. No sidecar, goal file or provider is read.
+
+**Need** (`aimod_tgap(fac, dSpice, harvest) -> gap`): stock + dSpice + harvest x (Spice per day / DAY x seconds to the tax)
+against `Faction.getCurrentContractCost` (the cost vanilla's own guard reads); gap > 0 is a shortfall. Confirmed inflows are
+the stock itself (an offer not yet accepted adds nothing, and the sender's escrow has already left the stock, so it is never
+subtracted again). The conservative case takes TR_HARVEST of the harvest, the credible case all of it. The tick publishes
+the conservative gap as a small expiring record (map `tneed`: amt, dl, cq, own, t; dead after TR_TTL) while the tax is within
+TR_WINDOW. A gap only the conservative case shows waits for TR_LATE (the no-deal plan: the harvest may close it).
+
+**Offer** (`aimod_ttick`, chain entry): every living faction is a candidate except itself, an at-war faction, the leader our
+victory response targets (stance), a pair with an open offer of the pair dispatcher (`pto`), our own offer within TR_RETRY, a
+pair the engine refuses (`checkStartTrade`) and a partner whose Spice above its own tax cannot cover the ask. The partner's
+Spice and tax are what the trade window shows (a public fact); no other mod AI's maps are read. Acceptance is estimated apart
+from value: the prior is vanilla's weight rule (the draft is checked with the engine's `recalcWeights`), divided by 1 + the
+refusals this pair gave us (`trf`). The partner with the largest acceptance-weighted surplus wins. We give the resource with
+the lowest opportunity cost: the largest stock over its keep (TR_KEEP_*), above the council Influence reserve for Influence,
+sized to the ask by the vanilla unit weights x a premium learned from the engine's own weights (`tpm`). The concession is
+bounded by TR_PEN_W (what a missed tax costs). Nothing is sent when no partner or give fits (`tdec` why).
+
+**Executor** (`aimod_texec(fac, x, give, gq, ask, aq, treaty, wmin, askIdx) -> code`): the one path to the engine
+(`checkStartTrade`, `startTrade`, `addResource`, `addTreaty`, `sendTrade`); the tick and any later caller (adviser exact
+request) send through it. Per faction one attempt at a time (`tbusy`, marked before the engine call: a reply can arrive inside
+the send). Rejects a duplicate, a non-finite or non-positive quantity, a resource the engine does not list as tradable for
+that direction, a treaty the sender has not unlocked, and an unsent draft of someone else (time 0 with items); builds only
+then; counts the items per side after construction (`HTrade.getItemCount`, the engine-expanded terms: addTreaty mirrors and may
+add ImproveRelations; Trading_MaxConcurrentItems); checks the weights (wmin > 0); resets only the draft it just started when the
+send is not made; reads whether the offer settled at the send (a pending one is followed by the tick). Code: >= 0 the EReason
+index (Success sent), -1 bad arguments, -2 busy, -3 foreign draft, -4 no draft, -5 item count, -6 weights, -7 not tradable,
+-8 treaty not unlocked. Row `tsend` for every attempt past the argument check.
+
+**Incoming** (`aimod_tin`, wraps `tradeRequestReceived` between the peace gate and vanilla): a mod faction reads the exact
+bundle with roles reversed: the Spice we would pay and receive against the same gap (`aimod_tgap`), the Influence we would pay
+against the council reserve. A deal that deepens a shortfall within TR_IN_WIN of the tax, or takes Influence below the reserve,
+is refused through the engine (`refuseTrade`); anything else, any treaty bundle (peace.py's) and every vanilla faction go to the
+vanilla judgement unchanged. Row `tin` on a refusal.
+
+**Verification**: the contract's pay history grows by one entry per tax; the tick writes `tpay` (ok, entries) when it does.
+
+Rows (docs/LOG-CONTRACT.md): `tneed` `tcand` `tdec` `tsend` `tsettle` `tpay` `tin`. Fails safe: each section in a trap."""
+from rules.common import *  # noqa: F401,F403
+from rules.game_data import game_rows
+from rules.vgate import vanilla_gate
+from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
+from rules.council import inf_reserve
+from rules.bkstate import (DAY, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK,
+                           T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN)
+
+NONE = -1000000000  # tgap's answer when there is no tax to project
+C_BAD, C_BUSY, C_DRAFT, C_NODRAFT, C_ITEMS, C_WEIGHT, C_TRADABLE, C_UNLOCK = -1, -2, -3, -4, -5, -6, -7, -8
+GIVES = ('Solari', 'Plascrete', 'Intel', 'Influence')
+KEEPS = {'Solari': TR_KEEP_SOLARI, 'Plascrete': TR_KEEP_PLASCRETE, 'Intel': TR_KEEP_INTEL, 'Influence': TR_KEEP_INFLUENCE}
+
+
+def _max_items():
+    return int(next(r['value'] for r in game_rows('constant') if r['id'] == 'Trading_MaxConcurrentItems'))
+
+
+def _f(fb, cx):
+    return fb.reg(cx.t('f64'))
+
+
+def _i(fb, cx):
+    return fb.reg(cx.t('i32'))
+
+
+def _nul(fb, t):
+    r = fb.reg(t)
+    fb.op('Null', dst=r)
+    return r
+
+
+def _mset(fb, b, m, key, val):
+    b.call('haxe.ds.ObjectMap.set', m, fb.dyn(key), fb.dyn(val))
+
+
+def _ceil_unit(fb, b, cx, x, dst):
+    """dst (f64) = ceil(x / TR_UNIT) x TR_UNIT for x > 0."""
+    q = _f(fb, cx)
+    fb.op('SDiv', dst=q, a=x, b=b.const('f64', TR_UNIT))
+    fb.op('Add', dst=q, a=q, b=_ratio(fb, b, 0.999))
+    fb.op('ToSFloat', dst=dst, src=b.to_int(q))
+    fb.op('Mul', dst=dst, a=dst, b=b.const('f64', TR_UNIT))
+
+
+def build_trade_gap(cx):
+    """aimod_tgap(fac, dSpice, harvest) -> f64: tax cost - (stock + dSpice + harvest x production x time to the tax); NONE
+    without a tax. Sets maps trem / tcst / tstk / tprd for `fac` (module doc)."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('f64'), cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    res, zero = _f(fb, cx), b.const('f64', 0)
+    fb.op('Mov', dst=res, src=b.const('f64', NONE))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    cm = b.call('ent.Faction.get_contractManager', 0)
+    fb.op('JNull', reg=cm, offset='end')
+    cost = b.call('ent.Faction.getCurrentContractCost', 0)
+    fb.op('JSLte', a=cost, b=zero, offset='end')
+    rem = _f(fb, cx)
+    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(_state(fb, b, cx), 'time'))
+    fb.op('JSLte', a=rem, b=zero, offset='end')
+    stock = b.call('ent.Faction.getResource', 0, b.const('i32', 0))
+    prod = _f(fb, cx)
+    fb.op('SDiv', dst=prod, a=b.call('ent.Faction.getCachedResProd', 0, b.const('i32', 0)), b=b.const('f64', DAY))
+    fb.op('JSGte', a=prod, b=zero, offset='pok')
+    fb.op('Mov', dst=prod, src=zero)
+    fb.label('pok')
+    x = _f(fb, cx)
+    fb.op('Mul', dst=x, a=prod, b=rem)
+    fb.op('Mul', dst=x, a=x, b=2)
+    fb.op('Add', dst=x, a=x, b=stock)
+    fb.op('Add', dst=x, a=x, b=1)
+    fb.op('Sub', dst=res, a=cost, b=x)
+    for name, v in ((T_REM, rem), (T_COST, cost), (T_STOCK, stock), (T_PROD, prod)):
+        _mset(fb, b, _global_map(fb, b, cx, name), 0, v)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def build_trade_give(cx):
+    """aimod_tgive(fac, resIdx, unitWeight, keep, extraKeep, needWeight) -> f64: the units of resource resIdx (a multiple of
+    TR_UNIT) worth needWeight, or -1 when stock - keep - extraKeep cannot cover them."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('i32'), cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    res = _f(fb, cx)
+    fb.op('Mov', dst=res, src=b.const('f64', -1))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JSLte', a=2, b=b.const('f64', 0), offset='end')
+    units, q = _f(fb, cx), _f(fb, cx)
+    fb.op('SDiv', dst=q, a=5, b=2)
+    _ceil_unit(fb, b, cx, q, units)
+    av = _f(fb, cx)
+    fb.op('Sub', dst=av, a=b.call('ent.Faction.getResource', 0, 1), b=3)
+    fb.op('Sub', dst=av, a=av, b=4)
+    fb.op('JSLt', a=av, b=units, offset='end')
+    fb.op('Mov', dst=res, src=units)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def _listed(fb, b, cx, sender, other, name, no):
+    """Jump to `no` unless resource id `name` (String register) is in Faction.getTradableResources(sender, other), the list
+    implSendTrade matches every resource of that side against."""
+    lp = _uid('tls')
+    arr = b.call('ent.Faction.getTradableResources', sender, other)
+    fb.op('JNull', reg=arr, offset=no)
+    n, i = b.field(arr, 'length'), b.const('i32', 0)
+    b.loop_head(lp)
+    fb.op('JSGte', a=i, b=n, offset=no)
+    e = b.call('hl.types.ArrayObj.getDyn', arr, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=lp)
+    idr = fb.get(e, 'id')
+    fb.op('JNull', reg=idr, offset=lp)
+    fb.op('JNotEq', a=b.call('String.__compare', b.call('$Std.string', idr), name), b=b.const('i32', 0), offset=lp)
+
+
+def _unlocked(fb, b, cx, fac, name, no):
+    """Jump to `no` unless faction `fac` has unlocked treaty `name` (Entity.hasUnlocked(ETTreaty(name)): implSendTrade's
+    check on the sender)."""
+    ent = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ent, src=fac)
+    et = cx.code.types[cx.fn('ent.Entity.hasUnlocked').type.value].definition.args[1].value
+    cons = cx.code.types[et].definition.constructs
+    k = [c.name.resolve(cx.code) for c in cons].index('ETTreaty')
+    if [p.value for p in cons[k].params] != [cx.t('String')]:
+        raise ValueError('trade: ETTreaty takes one String')
+    kind = fb.reg(et)
+    fb.op('MakeEnum', dst=kind, construct=k, args=[name])
+    fb.op('JFalse', cond=b.call('ent.Entity.hasUnlocked', ent, kind), offset=no)
+
+
+def build_trade_exec(cx, helpers):
+    """aimod_texec (module doc). Arguments: 0 fac, 1 x, 2 give id, 3 give qty, 4 ask id, 5 ask qty, 6 treaty id (null: none),
+    7 minimum send / receive weight (0: unchecked), 8 the ask resource row (settlement read)."""
+    names = _reasons(cx)
+    succ, pend = names.index('Success'), names.index('AlreadyPendingTrade')
+    sendt = cx.fn('logic.TradeManager.sendTrade')
+    style_t = cx.code.types[sendt.type.value].definition.args[2].value
+    normal_k = [c.name.resolve(cx.code) for c in cx.code.types[style_t].definition.constructs].index('Normal')
+    mx = _max_items()
+    args = [cx.t('ent.Faction'), cx.t('ent.Faction'), cx.t('String'), cx.t('f64'), cx.t('String'), cx.t('f64'),
+            cx.t('String'), cx.t('f64'), cx.t('i32')]
+    fb = FB(cx, args, cx.t('i32'))
+    b = B(fb)
+    res = _i(fb, cx)
+    fb.op('Mov', dst=res, src=b.const('i32', C_BAD))
+    sw, rw, a0, dl = _f(fb, cx), _f(fb, cx), _f(fb, cx), _f(fb, cx)
+    for r_ in (sw, rw, a0, dl):
+        fb.op('Mov', dst=r_, src=b.const('f64', 0))
+    stl = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=stl, src=fb.string('-'))
+    otd = _nul(fb, cx.t('dyn'))
+    xo = fb.reg(cx.t('ent.Object'))
+    zero = b.const('f64', 0)
+    t = _f(fb, cx)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=2, offset='end')
+    fb.op('JNull', reg=4, offset='end')
+    fb.op('JEq', a=0, b=1, offset='end')
+    for q in (3, 5):  # NaN is not equal to itself; infinity and absurd sizes are cut by the ceiling
+        fb.op('JNotEq', a=q, b=q, offset='end')
+        fb.op('JSLte', a=q, b=zero, offset='end')
+        fb.op('JSGt', a=q, b=b.const('f64', 1000000000), offset='end')
+    fb.op('JEq', a=b.call('String.__compare', 2, 4), b=b.const('i32', 0), offset='end')
+    tm = b.field(0, 'tradeManager')
+    fb.op('JNull', reg=tm, offset='end')
+    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    busy = _global_map(fb, b, cx, T_BUSY)
+    ag = _age(fb, b, cx, busy, 0, t, 'free')
+    fb.op('JSGte', a=ag, b=b.const('f64', TR_BUSY), offset='free')
+    fb.op('Mov', dst=res, src=b.const('i32', C_BUSY))
+    fb.op('JAlways', offset='end')
+    fb.label('free')
+    _mset(fb, b, busy, 0, t)  # marked BEFORE the first engine call that changes anything
+    fb.op('Mov', dst=res, src=b.const('i32', C_TRADABLE))
+    _listed(fb, b, cx, 0, 1, 2, 'fin')
+    _listed(fb, b, cx, 1, 0, 4, 'fin')
+    fb.op('Mov', dst=res, src=b.const('i32', C_UNLOCK))
+    fb.op('JNull', reg=6, offset='tok')
+    _unlocked(fb, b, cx, 0, 6, 'fin')
+    fb.label('tok')
+    fb.op('Mov', dst=xo, src=1)
+    ri = _i(fb, cx)
+    fb.op('EnumIndex', dst=ri, value=b.call('logic.TradeManager.checkStartTrade', tm, xo))
+    fb.op('JEq', a=ri, b=b.const('i32', succ), offset='cok')
+    fb.op('Mov', dst=res, src=ri)
+    fb.op('JAlways', offset='fin')
+    fb.label('cok')
+    # a draft of someone else: unsent (time 0 / null) with items. A sent one keeps its time; an empty one is free.
+    fb.op('Mov', dst=res, src=b.const('i32', C_DRAFT))
+    cur = b.field(tm, 'activeTrade')
+    fb.op('JNull', reg=cur, offset='dok')
+    ct = fb.get(cur, 'time')
+    fb.op('JNull', reg=ct, offset='dchk')
+    cf = _f(fb, cx)
+    fb.op('SafeCast', dst=cf, src=ct)
+    fb.op('JSGt', a=cf, b=zero, offset='dok')
+    fb.label('dchk')
+    ci = b.call('$HTrade.getItemCount', fb.get(cur, 'sendRes'))
+    fb.op('Add', dst=ci, a=ci, b=b.call('$HTrade.getItemCount', fb.get(cur, 'receiveRes')))
+    fb.op('JSGt', a=ci, b=b.const('i32', 0), offset='fin')
+    fb.label('dok')
+    fb.op('Mov', dst=a0, src=b.call('ent.Faction.getResource', 0, 8))
+    b.call('logic.TradeManager.startTrade', tm, xo)
+    trade = b.field(tm, 'activeTrade')
+    fb.op('Mov', dst=res, src=b.const('i32', C_NODRAFT))
+    fb.op('JNull', reg=trade, offset='fin')
+    # from here the draft is ours: every unsent exit resets it ('rst')
+    b.call('logic.TradeManager.addResource', tm, 2, 3, 0)
+    b.call('logic.TradeManager.addResource', tm, 4, 5, 1)
+    fb.op('JNull', reg=6, offset='tdone')
+    b.call('logic.TradeManager.addTreaty', tm, 6, 0)
+    fb.label('tdone')
+    fb.op('Mov', dst=res, src=b.const('i32', C_ITEMS))
+    n1 = b.call('$HTrade.getItemCount', fb.get(trade, 'sendRes'))
+    n2 = b.call('$HTrade.getItemCount', fb.get(trade, 'receiveRes'))
+    for n in (n1, n2):
+        fb.op('JSGt', a=n, b=b.const('i32', mx), offset='rst')
+        fb.op('JSLt', a=n, b=b.const('i32', 1), offset='rst')
+    b.call('logic.TradeManager.recalcWeights', tm, trade)
+    swd, rwd = fb.get(trade, 'sendRes', 'weight'), fb.get(trade, 'receiveRes', 'weight')
+    fb.op('JNull', reg=swd, offset='rst')
+    fb.op('JNull', reg=rwd, offset='rst')
+    fb.op('SafeCast', dst=sw, src=swd)
+    fb.op('SafeCast', dst=rw, src=rwd)
+    fb.op('JSLte', a=sw, b=zero, offset='wdone')
+    wr = _f(fb, cx)
+    fb.op('SDiv', dst=wr, a=rw, b=sw)
+    _mset(fb, b, _global_map(fb, b, cx, T_WRATIO), 0, wr)
+    fb.label('wdone')
+    fb.op('Mov', dst=res, src=b.const('i32', C_WEIGHT))
+    fb.op('JSLte', a=7, b=zero, offset='wok')
+    need = _f(fb, cx)
+    fb.op('Mul', dst=need, a=rw, b=7)
+    fb.op('JSLt', a=sw, b=need, offset='rst')
+    fb.label('wok')
+    style = fb.reg(style_t)
+    fb.op('MakeEnum', dst=style, construct=normal_k, args=[])
+    fb.op('EnumIndex', dst=ri, value=b.call('logic.TradeManager.sendTrade', tm, trade, style))
+    fb.op('Mov', dst=res, src=ri)
+    fb.op('JNotEq', a=ri, b=b.const('i32', succ), offset='rst')
+    fb.op('Mov', dst=otd, src=fb.get(trade, 'time'))
+    _mset(fb, b, _global_map(fb, b, cx, T_OT), 0, otd)
+    # settlement at the send: a reply can arrive inside it (a mod or vanilla AI answers at once), a human's waits
+    fb.op('EnumIndex', dst=ri, value=b.call('logic.TradeManager.checkStartTrade', tm, xo))
+    fb.op('JEq', a=ri, b=b.const('i32', pend), offset='spend')
+    fb.op('Sub', dst=dl, a=b.call('ent.Faction.getResource', 0, 8), b=a0)  # the ask stock gained
+    thr = _f(fb, cx)
+    fb.op('Mul', dst=thr, a=5, b=_ratio(fb, b, 0.9))
+    fb.op('JSGte', a=dl, b=thr, offset='sset')
+    fb.op('Mov', dst=stl, src=fb.string('refused'))
+    ref = _pair_map(fb, b, cx, T_REFUSED, 0)
+    cnt = _f(fb, cx)
+    fb.op('Mov', dst=cnt, src=b.const('f64', 0))
+    _map_val(fb, b, cx, ref, 1, 'rnew', dst=cnt)
+    fb.label('rnew')
+    fb.op('Add', dst=cnt, a=cnt, b=b.const('f64', 1))
+    _mset(fb, b, ref, 1, cnt)
+    fb.op('JAlways', offset='sdone')
+    fb.label('sset')
+    fb.op('Mov', dst=stl, src=fb.string('settled'))
+    fb.op('JAlways', offset='sdone')
+    fb.label('spend')
+    fb.op('Mov', dst=stl, src=fb.string('pending'))
+    _mset(fb, b, _global_map(fb, b, cx, T_BASE), 0, a0)
+    _mset(fb, b, _global_map(fb, b, cx, T_PEER), 0, 1)
+    _mset(fb, b, _global_map(fb, b, cx, T_ASK), 0, 5)
+    fb.label('sdone')
+    _mset(fb, b, _global_map(fb, b, cx, T_SETTLE), 0, stl)
+    fb.op('JAlways', offset='fin')
+    fb.label('rst')  # an unsent exit with our draft: reset it (the engine's own, emptied; never another's)
+    b.call('logic.TradeManager.resetTrade', tm, trade)
+    fb.label('fin')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, T_BUSY), fb.dyn(0))
+    fb.label('end')
+    fb.end_try(guard)
+    g2 = fb.try_()
+    fb.op('JEq', a=res, b=b.const('i32', C_BAD), offset='lend')
+    fb.op('JNull', reg=0, offset='lend')
+    _log_ev(fb, b, cx, helpers, 'tsend', [('f', fb.get(0, 'kind')), ('to', fb.get(1, 'kind')), ('r', res), ('gv', 2), ('gq', 3),
+                                          ('aq', 5), ('ot', otd), ('sw', sw), ('rw', rw), ('stl', stl)])
+    fb.label('lend')
+    fb.end_try(g2)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def _sum_res(fb, b, cx, lst, name, dst):
+    """dst (f64) += the qty of every entry of the trade list `lst` (ArrayObj register, may be null) whose res is `name`."""
+    lp, done = _uid('tsl'), _uid('tsd')
+    fb.op('JNull', reg=lst, offset=done)
+    n, i = b.field(lst, 'length'), b.const('i32', 0)
+    b.loop_head(lp)
+    fb.op('JSGte', a=i, b=n, offset=done)
+    e = b.call('hl.types.ArrayObj.getDyn', lst, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=lp)
+    r = fb.get(e, 'res')
+    q = fb.get(e, 'qty')
+    fb.op('JNull', reg=r, offset=lp)
+    fb.op('JNull', reg=q, offset=lp)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(r, 'String'), fb.dyn(fb.string(name))), b=b.const('i32', 0), offset=lp)
+    qf = _f(fb, cx)
+    fb.op('SafeCast', dst=qf, src=q)
+    fb.op('Add', dst=dst, a=dst, b=qf)
+    fb.op('JAlways', offset=lp)
+    fb.label(done)
+
+
+def build_trade_incoming(cx, helpers, gap, new_ids):
+    """Wrapper of AIController.tradeRequestReceived for mod factions (module doc, Incoming); redirects the callers that
+    exist when it is built (the peace gate's fall-through, or the engine's own call site)."""
+    orig = cx.fn('logic.ai.AIController.tradeRequestReceived')
+    tid = orig.findex.value
+    args = [a.value for a in cx.code.types[orig.type.value].definition.args]
+    ret_t = cx.code.types[orig.type.value].definition.ret.value
+    fb = FB(cx, args, ret_t, fun_type=orig.type.value)
+    b = B(fb)
+    res = fb.reg(ret_t)
+    invalid_reason(fb, cx, res)
+    done = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=done, value=False)
+    zero = b.const('f64', 0)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fac = b.field(0, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    vanilla_gate(fb, b, fac, 'end')
+    params = b.call('$Type.enumParameters', b.field(1, 'fkind'))
+    fb.op('JNull', reg=params, offset='end')
+    fb.op('JSLte', a=b.call('hl.types.ArrayDyn.get_length', params), b=b.const('i32', 0), offset='end')
+    trade = b.call('hl.types.ArrayDyn.getDyn', params, b.const('i32', 0))
+    fb.op('JNull', reg=trade, offset='end')
+    k = _i(fb, cx)
+    for side in ('sendRes', 'receiveRes'):  # a treaty bundle is peace.py's and vanilla's
+        tl, skip = fb.get(trade, side, 'treaties', 'length'), _uid('tit')
+        fb.op('JNull', reg=tl, offset=skip)
+        fb.op('SafeCast', dst=k, src=tl)
+        fb.op('JSGt', a=k, b=b.const('i32', 0), offset='end')
+        fb.label(skip)
+    so = fb.get(trade, 'sendRes', 'object')
+    fb.op('JNull', reg=so, offset='end')
+    fb.op('JFalse', cond=b.call('hl.BaseType.check', _faction_class_of(fb, cx), so), offset='end')
+    sender = b.cast(so, 'ent.Faction')
+    fb.op('JEq', a=sender, b=fac, offset='end')
+    get_l = b.cast(fb.get(trade, 'sendRes', 'list'), 'hl.types.ArrayObj')
+    pay_l = b.cast(fb.get(trade, 'receiveRes', 'list'), 'hl.types.ArrayObj')
+    gs, ps, pi = _f(fb, cx), _f(fb, cx), _f(fb, cx)
+    for r_ in (gs, ps, pi):
+        fb.op('Mov', dst=r_, src=zero)
+    _sum_res(fb, b, cx, get_l, 'Spice', gs)
+    _sum_res(fb, b, cx, pay_l, 'Spice', ps)
+    _sum_res(fb, b, cx, pay_l, 'Influence', pi)
+    why = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=why, src=fb.string('-'))
+    gb, ga, d = _f(fb, cx), _f(fb, cx), _f(fb, cx)
+    h = _ratio(fb, b, TR_HARVEST)
+    fb.op('Call3', dst=gb, fun=gap, arg0=fac, arg1=zero, arg2=h)
+    fb.op('Sub', dst=d, a=gs, b=ps)
+    fb.op('Call3', dst=ga, fun=gap, arg0=fac, arg1=d, arg2=h)
+    rem = _f(fb, cx)
+    fb.op('Mov', dst=rem, src=zero)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, T_REM), fac, 'nrem', dst=rem)
+    fb.label('nrem')
+    # a deal that deepens (or opens) a shortfall within the window, by more than the slack
+    fb.op('JSGt', a=rem, b=b.const('f64', TR_IN_WIN), offset='inf')
+    fb.op('JSLte', a=rem, b=zero, offset='inf')
+    fb.op('JSLte', a=ga, b=zero, offset='inf')
+    lim = _f(fb, cx)
+    fb.op('Add', dst=lim, a=gb, b=b.const('f64', TR_IN_EPS))
+    fb.op('JSLte', a=ga, b=lim, offset='inf')
+    fb.op('Mov', dst=why, src=fb.string('tax'))
+    fb.op('JAlways', offset='act')
+    fb.label('inf')  # Influence below the council reserve (it pays the ballot)
+    fb.op('JSLte', a=pi, b=zero, offset='end')
+    stock, rsv = _f(fb, cx), _f(fb, cx)
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    inf_reserve(fb, b, cx, fac, rsv)
+    fb.op('Sub', dst=stock, a=stock, b=pi)
+    fb.op('JSGte', a=stock, b=rsv, offset='end')
+    fb.op('Mov', dst=why, src=fb.string('reserve'))
+    fb.label('act')
+    tm = b.field(fac, 'tradeManager')
+    fb.op('JNull', reg=tm, offset='end')
+    fb.op('Bool', dst=done, value=True)  # consumed BEFORE the mutating call: a trap inside it never replays vanilla
+    fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm, sender))
+    _log_ev(fb, b, cx, helpers, 'tin', [('f', fb.get(fac, 'kind')), ('from', fb.get(sender, 'kind')), ('act', 'refuse'),
+                                        ('why', why), ('gb', gb), ('ga', ga), ('rem', rem), ('ps', ps), ('pi', pi)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('JTrue', cond=done, offset='ret')
+    fb.op('Call2', dst=res, fun=tid, arg0=0, arg1=1)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    sites = [(f, op) for f in cx.code.functions if f.findex.value != w for op in f.ops
+             if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == tid]
+    if not sites:
+        raise ValueError('trade-incoming: no tradeRequestReceived call site to redirect')
+    for _, op in sites:
+        op.df['fun'].value = w
+    return w
+
+
+def _faction_class_of(fb, cx):
+    r = fb.reg(cx.t('ent.$Faction'))
+    fb.op('GetGlobal', dst=r, **{'global': cx.global_of('ent.$Faction')})
+    return r
+
+
+def build_trade_tick(cx, helpers, stance, gap, give, execf):
+    """aimod_ttick(mil, dt): need, decision, offer, follow-up and payment check (module doc)."""
+    names = _reasons(cx)
+    succ, pend = names.index('Success'), names.index('AlreadyPendingTrade')
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    zero, one = b.const('f64', 0), b.const('f64', 1)
+    t, rem, gk, gc, nd, key = (_f(fb, cx) for _ in range(6))
+    ask, askf, cap, best, bsur, wsp, prem, tries = (_f(fb, cx) for _ in range(8))
+    guard = fb.try_()
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    st = _state(fb, b, cx)
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    _tick(fb, b, cx, t, TR_T, 'end')
+    tm = b.field(fac, 'tradeManager')
+    fb.op('JNull', reg=tm, offset='end')
+    cm = b.call('ent.Faction.get_contractManager', fac)
+    fb.op('JNull', reg=cm, offset='end')
+    nulldyn = _nul(fb, cx.t('dyn'))
+    # ---- paid on time: the pay history grew by one entry
+    g1 = fb.try_()
+    arr = fb.get(cm, 'contract', 'payHistory', 'array')
+    n = fb.get(cm, 'contract', 'payHistory', 'array', 'length')
+    fb.op('JNull', reg=n, offset='nopay')
+    ni = _i(fb, cx)
+    fb.op('SafeCast', dst=ni, src=n)
+    phm = _global_map(fb, b, cx, T_PAYN)
+    oi = _i(fb, cx)
+    _map_val(fb, b, cx, phm, fac, 'pfirst', dst=oi)
+    fb.op('JSLte', a=ni, b=oi, offset='nopay')
+    s = b.call('$Std.string', arr)
+    lt = b.call('String.lastIndexOf', s, fb.string('true'), nulldyn)
+    lf = b.call('String.lastIndexOf', s, fb.string('false'), nulldyn)
+    okv = _i(fb, cx)
+    fb.op('Mov', dst=okv, src=b.const('i32', 0))
+    fb.op('JSLte', a=lt, b=lf, offset='pnot')
+    fb.op('Mov', dst=okv, src=b.const('i32', 1))
+    fb.label('pnot')
+    trs = _f(fb, cx)
+    fb.op('Mov', dst=trs, src=zero)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, T_TRIES), fac, 'ptr', dst=trs)
+    fb.label('ptr')
+    _log_ev(fb, b, cx, helpers, 'tpay', [('f', fb.get(fac, 'kind')), ('ok', okv), ('n', ni), ('sent', trs)])
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, T_TRIES), fb.dyn(fac))
+    fb.label('pfirst')
+    _mset(fb, b, phm, fac, ni)
+    fb.label('nopay')
+    fb.end_try(g1)
+    # ---- an offer still waiting for its answer (a human partner): nothing new until it ends
+    sm = _global_map(fb, b, cx, T_SETTLE)
+    sv = b.call('haxe.ds.ObjectMap.get', sm, fb.dyn(fac))
+    fb.op('JNull', reg=sv, offset='nofol')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(sv, 'String'), fb.dyn(fb.string('pending'))), b=b.const('i32', 0), offset='nofol')
+    px = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, T_PEER), fb.dyn(fac)), 'ent.Faction')
+    fb.op('JNull', reg=px, offset='fdrop')
+    xo0 = fb.reg(cx.t('ent.Object'))
+    fb.op('Mov', dst=xo0, src=px)
+    fi = _i(fb, cx)
+    fb.op('EnumIndex', dst=fi, value=b.call('logic.TradeManager.checkStartTrade', tm, xo0))
+    fb.op('JEq', a=fi, b=b.const('i32', pend), offset='end')
+    base, aq0, dlt = _f(fb, cx), _f(fb, cx), _f(fb, cx)
+    fb.op('Mov', dst=base, src=zero)
+    fb.op('Mov', dst=aq0, src=zero)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, T_BASE), fac, 'fb0', dst=base)
+    fb.label('fb0')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, T_ASK), fac, 'fq0', dst=aq0)
+    fb.label('fq0')
+    fb.op('Sub', dst=dlt, a=b.call('ent.Faction.getResource', fac, b.const('i32', 0)), b=base)
+    fr = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=fr, src=fb.string('settled'))
+    fb.op('Mul', dst=aq0, a=aq0, b=_ratio(fb, b, 0.9))
+    fb.op('JSGte', a=dlt, b=aq0, offset='fset')
+    fb.op('Mov', dst=fr, src=fb.string('refused'))
+    rm = _pair_map(fb, b, cx, T_REFUSED, fac)
+    rc = _f(fb, cx)
+    fb.op('Mov', dst=rc, src=zero)
+    _map_val(fb, b, cx, rm, px, 'rc0', dst=rc)
+    fb.label('rc0')
+    fb.op('Add', dst=rc, a=rc, b=one)
+    _mset(fb, b, rm, px, rc)
+    fb.label('fset')
+    _log_ev(fb, b, cx, helpers, 'tsettle', [('f', fb.get(fac, 'kind')), ('to', fb.get(px, 'kind')), ('r', fr), ('d', dlt)])
+    fb.label('fdrop')
+    b.call('haxe.ds.ObjectMap.remove', sm, fb.dyn(fac))
+    fb.label('nofol')
+    # ---- the need
+    fb.op('Call3', dst=gk, fun=gap, arg0=fac, arg1=zero, arg2=_ratio(fb, b, TR_HARVEST))
+    fb.op('Call3', dst=gc, fun=gap, arg0=fac, arg1=zero, arg2=one)
+    fb.op('Mov', dst=rem, src=zero)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, T_REM), fac, 'nr0', dst=rem)
+    fb.label('nr0')
+    fb.op('Add', dst=nd, a=t, b=rem)
+    nm = _global_map(fb, b, cx, T_NEED)
+    fb.op('JSLte', a=gk, b=zero, offset='clear')
+    fb.op('JSGt', a=rem, b=b.const('f64', TR_WINDOW), offset='clear')
+    rec = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=rec)
+    b.put(rec, 'amt', gk)
+    b.put(rec, 'dl', nd)
+    b.put(rec, 'cq', fb.string('tax'))
+    b.put(rec, 'own', fb.string('trade'))
+    b.put(rec, 't', t)
+    _mset(fb, b, nm, fac, rec)
+    lm = _global_map(fb, b, cx, T_LOGGED)
+    lg = _f(fb, cx)
+    fb.op('Mov', dst=lg, src=b.const('f64', -1000))
+    _map_val(fb, b, cx, lm, fac, 'lg0', dst=lg)
+    fb.label('lg0')
+    fb.op('Sub', dst=lg, a=nd, b=lg)
+    fb.op('JSGt', a=lg, b=b.const('f64', TR_T * 2), offset='nlog')
+    fb.op('JSLt', a=lg, b=b.const('f64', -TR_T * 2), offset='nlog')
+    fb.op('JAlways', offset='needok')
+    fb.label('nlog')
+    _mset(fb, b, lm, fac, nd)
+    _log_ev(fb, b, cx, helpers, 'tneed', [('f', fb.get(fac, 'kind')), ('act', 'set'), ('amt', gk), ('gc', gc),
+                                          ('rem', rem), ('stk', b.call('ent.Faction.getResource', fac, b.const('i32', 0))),
+                                          ('cost', b.call('ent.Faction.getCurrentContractCost', fac))])
+    fb.op('JAlways', offset='needok')
+    fb.label('clear')
+    had = b.call('haxe.ds.ObjectMap.get', nm, fb.dyn(fac))
+    fb.op('JNull', reg=had, offset='end')
+    b.call('haxe.ds.ObjectMap.remove', nm, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, T_LOGGED), fb.dyn(fac))
+    _log_ev(fb, b, cx, helpers, 'tneed', [('f', fb.get(fac, 'kind')), ('act', 'clear'), ('amt', gk), ('gc', gc), ('rem', rem),
+                                          ('stk', b.call('ent.Faction.getResource', fac, b.const('i32', 0))),
+                                          ('cost', b.call('ent.Faction.getCurrentContractCost', fac))])
+    fb.op('JAlways', offset='end')
+    fb.label('needok')
+    fb.op('JSLt', a=rem, b=b.const('f64', TR_MINREM), offset='end')
+
+    def decide(code, act, why, to=None):
+        """One `tdec` row per change of (tax, code) for the faction."""
+        skip = _uid('tdx')
+        dm = _global_map(fb, b, cx, T_DKEY)
+        fb.op('Mul', dst=key, a=nd, b=b.const('f64', 100))
+        fb.op('Add', dst=key, a=key, b=b.const('f64', code))
+        old = b.call('haxe.ds.ObjectMap.get', dm, fb.dyn(fac))
+        nw = _uid('tdn')
+        fb.op('JNull', reg=old, offset=nw)
+        of = _f(fb, cx)
+        fb.op('SafeCast', dst=of, src=old)
+        fb.op('Sub', dst=of, a=of, b=key)
+        fb.op('JSGt', a=of, b=_ratio(fb, b, 0.5), offset=nw)
+        fb.op('JSLt', a=of, b=_ratio(fb, b, -0.5), offset=nw)
+        fb.op('JAlways', offset=skip)
+        fb.label(nw)
+        _mset(fb, b, dm, fac, key)
+        _log_ev(fb, b, cx, helpers, 'tdec', [('f', fb.get(fac, 'kind')), ('act', act), ('why', why),
+                                             ('to', fb.get(to, 'kind') if to is not None else fb.dyn(fb.string('-'))),
+                                             ('amt', gk), ('gc', gc), ('rem', rem), ('ask', ask)])
+        fb.label(skip)
+
+    fb.op('Mov', dst=ask, src=zero)
+    fb.op('JSGt', a=gc, b=zero, offset='certain')
+    fb.op('JSLte', a=rem, b=b.const('f64', TR_LATE), offset='certain')
+    decide(1, 'none', 'wait')  # the credible harvest covers it and the tax is not close: the no-deal plan
+    fb.op('JAlways', offset='end')
+    fb.label('certain')
+    # the tax these offers belong to
+    tcm = _global_map(fb, b, cx, T_TRIES)
+    kd = _global_map(fb, b, cx, T_TAXKEY)
+    fb.op('Mov', dst=tries, src=zero)
+    old = b.call('haxe.ds.ObjectMap.get', kd, fb.dyn(fac))
+    fb.op('JNull', reg=old, offset='knew')
+    ok_ = _f(fb, cx)
+    fb.op('SafeCast', dst=ok_, src=old)
+    fb.op('Sub', dst=ok_, a=nd, b=ok_)
+    fb.op('JSGt', a=ok_, b=b.const('f64', TR_T * 2), offset='knew')
+    fb.op('JSLt', a=ok_, b=b.const('f64', -TR_T * 2), offset='knew')
+    _map_val(fb, b, cx, tcm, fac, 'kt0', dst=tries)
+    fb.label('kt0')
+    fb.op('JAlways', offset='kdone')
+    fb.label('knew')
+    _mset(fb, b, kd, fac, nd)
+    b.call('haxe.ds.ObjectMap.remove', tcm, fb.dyn(fac))
+    fb.label('kdone')
+    fb.op('JSLt', a=tries, b=b.const('f64', TR_TRIES), offset='triesok')
+    decide(2, 'none', 'tries')
+    fb.op('JAlways', offset='end')
+    fb.label('triesok')
+    _ceil_unit(fb, b, cx, _add(fb, b, cx, gk, TR_MARGIN), askf)
+    ask2 = _f(fb, cx)
+    fb.op('Mov', dst=ask2, src=b.const('f64', TR_UNIT))
+    fb.op('JSLte', a=gc, b=zero, offset='a2')
+    _ceil_unit(fb, b, cx, _add(fb, b, cx, gc, TR_MARGIN), ask2)
+    fb.label('a2')
+    # ---- partners
+    emit = fb.reg(cx.t('bool'))
+    cl = _global_map(fb, b, cx, T_CAND)
+    fb.op('Bool', dst=emit, value=True)
+    cv = b.call('haxe.ds.ObjectMap.get', cl, fb.dyn(fac))
+    fb.op('JNull', reg=cv, offset='cl0')
+    cf = _f(fb, cx)
+    fb.op('SafeCast', dst=cf, src=cv)
+    fb.op('Sub', dst=cf, a=nd, b=cf)
+    fb.op('JSGt', a=cf, b=b.const('f64', TR_T * 2), offset='cl0')
+    fb.op('JSLt', a=cf, b=b.const('f64', -TR_T * 2), offset='cl0')
+    fb.op('Bool', dst=emit, value=False)
+    fb.label('cl0')
+    _mset(fb, b, cl, fac, nd)
+    bx = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=bx)
+    fb.op('Mov', dst=best, src=zero)
+    fb.op('Mov', dst=bsur, src=zero)
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset='end')
+    pto = _pair_map(fb, b, cx, 'pto', fac)
+    att = _pair_map(fb, b, cx, T_ATT, fac)
+    trf = _pair_map(fb, b, cx, T_REFUSED, fac)
+    x = fb.reg(cx.t('ent.Faction'))
+    xo = fb.reg(cx.t('ent.Object'))
+    i, ri, stc = _i(fb, cx), _i(fb, cx), _i(fb, cx)
+    sp, cp, sur, q, acc, sc, rc2 = (_f(fb, cx) for _ in range(7))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('tpl')
+    fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='tpe')
+    fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=x, offset='tpl')
+    fb.op('JEq', a=x, b=fac, offset='tpl')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='tpl')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='tpl')
+    fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)
+    fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='tpl')
+    _age_skip = _uid('tpa')
+    a_ = _age(fb, b, cx, pto, x, t, _age_skip, dst=q)
+    fb.op('JSLte', a=a_, b=b.const('f64', PD_HOLD), offset='tpl')
+    fb.label(_age_skip)
+    a2_ = _uid('tpb')
+    _age(fb, b, cx, att, x, t, a2_, dst=q)
+    fb.op('JSLt', a=q, b=b.const('f64', TR_RETRY), offset='tpl')
+    fb.label(a2_)
+    fb.op('Mov', dst=xo, src=x)
+    fb.op('EnumIndex', dst=ri, value=b.call('logic.TradeManager.checkStartTrade', tm, xo))
+    fb.op('JNotEq', a=ri, b=b.const('i32', succ), offset='tpl')
+    fb.op('Mov', dst=sp, src=b.call('ent.Faction.getResource', x, b.const('i32', 0)))
+    fb.op('Mov', dst=cp, src=b.call('ent.Faction.getCurrentContractCost', x))
+    fb.op('Sub', dst=sur, a=sp, b=cp)
+    fb.op('JSLte', a=sur, b=zero, offset='tpl')
+    fb.op('Mov', dst=rc2, src=zero)
+    r0 = _uid('tpr')
+    _map_val(fb, b, cx, trf, x, r0, dst=rc2)
+    fb.label(r0)
+    fb.op('Add', dst=acc, a=rc2, b=one)
+    fb.op('SDiv', dst=acc, a=one, b=acc)  # acceptance prior 1, divided by 1 + this pair's refusals
+    fb.op('Mul', dst=sc, a=sur, b=acc)
+    nl = _uid('tpn')
+    fb.op('JFalse', cond=emit, offset=nl)
+    _log_ev(fb, b, cx, helpers, 'tcand', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('sp', sp), ('cp', cp),
+                                          ('acc%', acc), ('ask', askf)])
+    fb.label(nl)
+    fb.op('JSLte', a=sc, b=best, offset='tpl')
+    fb.op('Mov', dst=best, src=sc)
+    fb.op('Mov', dst=bx, src=x)
+    fb.op('Mul', dst=bsur, a=sur, b=_ratio(fb, b, TR_SHARE))
+    fb.op('JAlways', offset='tpl')
+    fb.label('tpe')
+    fb.op('JNotNull', reg=bx, offset='hasp')
+    decide(3, 'none', 'nopartner')
+    fb.op('JAlways', offset='end')
+    fb.label('hasp')
+    # ask = what the best partner can spare, up to the gap; it must still cover the credible gap
+    fb.op('Mov', dst=ask, src=askf)
+    fb.op('JSLte', a=ask, b=bsur, offset='asz')
+    fb.op('SDiv', dst=q, a=bsur, b=b.const('f64', TR_UNIT))
+    fb.op('ToSFloat', dst=ask, src=b.to_int(q))
+    fb.op('Mul', dst=ask, a=ask, b=b.const('f64', TR_UNIT))
+    fb.label('asz')
+    fb.op('JSGte', a=ask, b=ask2, offset='askok')
+    decide(3, 'none', 'nopartner', bx)
+    fb.op('JAlways', offset='end')
+    fb.label('askok')
+    # ---- what we give
+    sr = b.field(st, 'spiceReport')
+    fb.op('Mov', dst=wsp, src=one)
+    fb.op('JNull', reg=sr, offset='wsp0')
+    fb.op('Mul', dst=wsp, a=b.call('logic.state.SpiceReport.getRate', sr), b=_ratio(fb, b, 1.5))
+    fb.op('Add', dst=wsp, a=wsp, b=one)
+    fb.label('wsp0')
+    fb.op('Mov', dst=prem, src=_ratio(fb, b, TR_PREM))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, T_PREM), fac, 'pm0', dst=prem)
+    fb.label('pm0')
+    needw = _f(fb, cx)
+    fb.op('Mul', dst=needw, a=ask, b=wsp)
+    fb.op('Mul', dst=needw, a=needw, b=prem)
+    fb.op('JSLte', a=needw, b=b.const('f64', TR_PEN_W), offset='bound')
+    decide(4, 'none', 'dear', bx)  # the concession exceeds what a missed tax costs
+    fb.op('JAlways', offset='end')
+    fb.label('bound')
+    rsv = _f(fb, cx)
+    inf_reserve(fb, b, cx, fac, rsv)
+    gnm = fb.reg(cx.t('String'))
+    fb.op('Null', dst=gnm)
+    gq, gbest, gu = _f(fb, cx), _f(fb, cx), _f(fb, cx)
+    fb.op('Mov', dst=gbest, src=zero)
+    fb.op('Mov', dst=gq, src=zero)
+    for res_ in GIVES:
+        nx = _uid('tgn')
+        extra = rsv if res_ == 'Influence' else zero
+        gargs = [fac, b.const('i32', TR_RES[res_]), b.const('f64', TR_WEIGHT[res_]), b.const('f64', KEEPS[res_]), extra, needw]
+        fb.op('CallN', dst=gu, fun=give, args=gargs)
+        fb.op('JSLt', a=gu, b=zero, offset=nx)
+        fb.op('SDiv', dst=sc, a=b.call('ent.Faction.getResource', fac, b.const('i32', TR_RES[res_])),
+              b=b.const('f64', KEEPS[res_]))
+        fb.op('JSLte', a=sc, b=gbest, offset=nx)  # the largest stock over its keep: the lowest opportunity cost
+        fb.op('Mov', dst=gbest, src=sc)
+        fb.op('Mov', dst=gq, src=gu)
+        fb.op('Mov', dst=gnm, src=fb.string(res_))
+        fb.label(nx)
+    fb.op('JNotNull', reg=gnm, offset='gok')
+    decide(5, 'none', 'nogive', bx)
+    fb.op('JAlways', offset='end')
+    fb.label('gok')
+    # ---- send: the attempt is marked before the engine call and rolled back when the offer was never made
+    _mset(fb, b, att, bx, t)
+    fb.op('Add', dst=tries, a=tries, b=one)
+    _mset(fb, b, tcm, fac, tries)
+    for name in (T_OT, T_SETTLE):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(fac))
+    code = _i(fb, cx)
+    fb.op('CallN', dst=code, fun=execf, args=[fac, bx, gnm, gq, fb.string('Spice'), ask, nulldyn_str(fb, cx), one,
+                                               b.const('i32', 0)])
+    decide(6, 'offer', 'tax', bx)
+    fb.op('JEq', a=code, b=b.const('i32', succ), offset='end')
+    b.call('haxe.ds.ObjectMap.remove', att, fb.dyn(bx))
+    fb.op('Sub', dst=tries, a=tries, b=one)
+    _mset(fb, b, tcm, fac, tries)
+    fb.op('JNotEq', a=code, b=b.const('i32', C_WEIGHT), offset='end')
+    wr = _f(fb, cx)
+    fb.op('Mov', dst=wr, src=one)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, T_WRATIO), fac, 'wr0', dst=wr)
+    fb.label('wr0')
+    fb.op('Mul', dst=prem, a=prem, b=wr)
+    fb.op('Mul', dst=prem, a=prem, b=_ratio(fb, b, 1.03))
+    fb.op('JSLte', a=prem, b=b.const('f64', TR_PREM_MAX), offset='pmok')
+    fb.op('Mov', dst=prem, src=b.const('f64', TR_PREM_MAX))
+    fb.label('pmok')
+    _mset(fb, b, _global_map(fb, b, cx, T_PREM), fac, prem)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def nulldyn_str(fb, cx):
+    r = fb.reg(cx.t('String'))
+    fb.op('Null', dst=r)
+    return r
+
+
+def _add(fb, b, cx, x, c):
+    r = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=r, a=x, b=b.const('f64', c))
+    return r
+
+
+def build_trade(cx, helpers, stance, new_ids):
+    """Build the trade sections; returns the chain entry (rules/behave.py). Order: after the peace gate (the incoming wrapper
+    sits between it and vanilla) and before the diplomacy observer (it wraps our sendTrade / refuseTrade call sites)."""
+    gap = build_trade_gap(cx)
+    give = build_trade_give(cx)
+    execf = build_trade_exec(cx, helpers)
+    helpers['texec'] = execf  # the one entry for complete terms (module doc): rules/trade.py `aimod_texec`
+    build_trade_incoming(cx, helpers, gap, new_ids)
+    tick = build_trade_tick(cx, helpers, stance, gap, give, execf)
+    new_ids.update({gap, give, execf, tick})
+    return tick

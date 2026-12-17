@@ -653,3 +653,8 @@ For example, evaluate a pressure fix by **enemy objectives completed and retaine
 with losses and home territory as costs. Also report opportunities, launches and cancellations so
 fewer attempts cannot masquerade as better execution. Use normal-resource runs for economic claims
 and boosted setups for the mechanism they exercise. A blocked victory mode cannot measure win rate.
+
+
+### Trade (rules/trade.py)
+
+The Spice shortfall is the first autonomous trade. Each faction projects its Spice at the next tax: stock (escrow has left it, an unanswered offer adds nothing) plus the harvest, conservatively at TR_HARVEST of it, against `getCurrentContractCost`; a gap inside TR_WINDOW is published as an expiring need (map `tneed`: amount, deadline, consequence `tax`, owner `trade`). A gap only the conservative case shows waits until TR_LATE: the harvest may close it. Partners are the rivals not at war with us, not the leader our victory response targets, with Spice above their own tax; the ask is sized to the gap and capped at TR_SHARE of that surplus; acceptance is the vanilla weight rule (checked with the engine's `recalcWeights`) divided by 1 + refusals counted from the pair. We give the resource furthest above its keep (TR_KEEP_*; Influence only above the council reserve), bounded by TR_PEN_W. One executor (`aimod_texec`) builds and sends; the incoming wrapper reads the same gap and the council reserve and refuses through the engine what would deepen the shortfall or spend the ballot. Not yet: agreements, a no-deal plan other than the harvest, vanilla's own initiation for mod factions (still `Trading.regularUpdate`), a human partner's acceptance model.

@@ -1,0 +1,150 @@
+{
+ "_doc": "Autonomous trade check (rules/trade.py, TESTBED 'Spice shortfall'). `fast`'s setup without the L macro's wars or Hegemony grant (factions start at peace; a pair at war is never a partner). Factions start with no Spice, so `factionResources` gives Harkonnen none and every other faction 1500: Harkonnen is short before the first tax (g 1530) and three partners have Spice above their own tax. Expected rows (Harkonnen): `tneed` set at tax-270 s, `tcand` x up to 3, `tdec` offer, `tsend` r 1 with `stl`, `dsend` / `dans` joined by `ot`, `tneed` clear, `tpay` ok 1 after g 1530. Forces no action: nothing here orders a trade; the AI may decline.",
+ "startResources": {
+  "Solari": 25000,
+  "Plascrete": 6000,
+  "Manpower": 1500,
+  "Authority": 1500,
+  "Influence": 1200,
+  "Intel": 1500,
+  "Agent": 12,
+  "GuildFavor": 300
+ },
+ "armies": {
+  "Atreides": [
+   "A_Trooper",
+   "A_Trooper",
+   "A_Trooper",
+   "A_Trooper",
+   "A_Soldier",
+   "A_Soldier",
+   "A_Soldier",
+   "A_Soldier"
+  ],
+  "Harkonnen": [
+   "H_Trooper",
+   "H_Trooper",
+   "H_Trooper",
+   "H_Trooper",
+   "H_Soldier",
+   "H_Soldier",
+   "H_Soldier",
+   "H_Demo",
+   "H_Demo",
+   "H_Demo",
+   "H_Elite",
+   "H_Elite"
+  ],
+  "Smugglers": [
+   "S_Trooper",
+   "S_Trooper",
+   "S_Trooper",
+   "S_Trooper",
+   "S_Sneak",
+   "S_Sneak",
+   "S_Sneak",
+   "S_Sneak",
+   "S_Demo",
+   "S_Demo",
+   "S_Elite",
+   "S_Elite"
+  ],
+  "Fremen": [
+   "F_Trooper",
+   "F_Trooper",
+   "F_Trooper",
+   "F_Trooper",
+   "F_Sneak",
+   "F_Sneak",
+   "F_Sneak",
+   "F_Special",
+   "F_Special",
+   "F_Demo",
+   "F_Elite",
+   "F_Elite"
+  ],
+  "Corrino": [
+   "C_Trooper",
+   "C_Trooper",
+   "C_Trooper",
+   "C_Soldier",
+   "C_Soldier",
+   "C_Soldier",
+   "C_Special",
+   "C_Elite"
+  ],
+  "Ecaz": [
+   "E_Trooper",
+   "E_Trooper",
+   "E_Trooper",
+   "E_Soldier",
+   "E_Soldier",
+   "E_Soldier",
+   "E_Special",
+   "E_Elite"
+  ],
+  "Vernius": [
+   "V_Soldier",
+   "V_Soldier",
+   "V_Soldier",
+   "V_Trooper",
+   "V_Trooper",
+   "V_Special",
+   "V_Elite",
+   "V_Elite"
+  ]
+ },
+ "humanSlot": 1,
+ "macros": {
+  "O": [
+   "seed 5705907",
+   "allFactionsNewGame {humanSlot}"
+  ],
+  "P": [
+   "ai true",
+   "speed 4"
+  ],
+  "K": [
+   "fog"
+  ],
+  "L": [
+   "speed 4"
+  ],
+  "F9": [
+   "speed 2"
+  ],
+  "F10": [
+   "speed 4"
+  ]
+ },
+ "lateMinutes": 1,
+ "grantDevelopments": {
+  "Harkonnen": [
+   "SupportStructures"
+  ],
+  "Smugglers": [
+   "SupportStructures"
+  ],
+  "Fremen": [
+   "SupportStructures"
+  ]
+ },
+ "speed": 8,
+ "factionResources": {
+  "Harkonnen": {
+   "Spice": 0
+  },
+  "Atreides": {
+   "Spice": 1500
+  },
+  "Smugglers": {
+   "Spice": 1500
+  },
+  "Fremen": {
+   "Spice": 1500
+  },
+  "Corrino": {
+   "Spice": 1500
+  }
+ }
+}

@@ -231,3 +231,26 @@ def member_of(fb, b, cx, ao, ld, be, no):
     tg = _bk_target(fb, b, cx, ao, no)
     fb.op('JNotEq', a=tg, b=ld, offset=no)
     same_base(fb, b, cx, fb.dyn(ao), be, no)
+
+
+# ---- trade state (rules/trade.py): every map is faction -> value unless noted
+T_NEED = 'tneed'    # the published Spice need, a dyn object {amt, dl, cq, own, t}: amount (conservative gap), deadline (game s), consequence
+                    # ('tax'), owner ('trade'), publish time; dead once older than TR_TTL
+T_REM = 'trem'      # s to the next Spice tax, as the last `aimod_tgap` read it
+T_COST = 'tcst'     # its cost
+T_STOCK = 'tstk'    # Spice stock then
+T_PROD = 'tprd'     # Spice harvest per game second then
+T_BUSY = 'tbusy'    # time a trade attempt of the faction was marked in progress (before the engine call)
+T_OT = 'tot'        # the offer id (trade.time) of its last sent offer
+T_SETTLE = 'tstl'   # String: settled | refused | pending (the last sent offer's outcome at the send)
+T_BASE = 'tpb'      # its ask resource stock before the send; T_PEER the partner (`tpx`); T_ASK the quantity (`tpq`)
+T_PEER, T_ASK = 'tpx', 'tpq'
+T_WRATIO = 'tws'    # receive weight / send weight of its last draft (the engine's recalcWeights)
+T_PREM = 'tpm'      # learned give-weight premium
+T_TRIES = 'tcn'     # offers sent for the current tax; T_TAXKEY (`tcd`) the tax they belong to
+T_TAXKEY = 'tcd'
+T_ATT = 'tat'       # pair map: partner -> time of the last offer; T_REFUSED (`trf`) partner -> refusals counted
+T_REFUSED = 'trf'
+T_LOGGED = 'tlr'    # the tax whose need row was written; T_DKEY (`tdk`) the last decision row's key; T_CAND (`tcl`) the tax whose candidates were listed
+T_DKEY, T_CAND = 'tdk', 'tcl'
+T_PAYN = 'tph'      # length of the contract's pay history at the last pass

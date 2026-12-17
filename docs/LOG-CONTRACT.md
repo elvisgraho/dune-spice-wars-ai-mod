@@ -159,3 +159,18 @@ villages of `n`). Joins: a detection episode = `opsurv` rows of one f between m 
 arrival (read the order rows), the per-agent assignment (`opag` is the offered top, the pick is vanilla's random), a Guarantee of Safety cancel
 apart from `opatk` cancel with ic > 0.
 
+
+
+## Trade rows (rules/trade.py; the Spice shortfall, always on; nothing reads them)
+
+One decision chain per faction and tax; `f` is the faction, `to` the partner. Sparse: a row on a decision or an outcome.
+
+| row | when | fields |
+|---|---|---|
+| `tneed` | the need appears for a tax (`act` set), or ends (`act` clear: covered, paid or out of the window) | amt (conservative gap), gc (credible gap), rem (s to the tax), stk, cost |
+| `tcand` | once per tax, per partner considered | sp / cp (partner Spice and tax), acc% (acceptance estimate x100), ask |
+| `tdec` | the decision changes (act offer / none) | why: offer `tax`; none `wait` (credible harvest covers it, tax not close) `tries` `nopartner` `dear` `nogive`; to, amt, gc, rem, ask |
+| `tsend` | every executor attempt past the argument check (`rules/trade.py` `aimod_texec`) | r = code: >= 0 EReason index (1 Success = sent), -2 busy, -3 foreign draft, -4 no draft, -5 item count, -6 weights, -7 not tradable, -8 treaty not unlocked; gv / gq give, aq ask, ot offer id (join to `dsend` / `dans`), sw / rw engine weights, stl settled / refused / pending / `-` |
+| `tsettle` | a pending offer (human partner) ended | r settled / refused, d Spice gained |
+| `tpay` | the contract's pay history grew | ok 1 paid, n entries, sent offers this tax |
+| `tin` | a mod faction refused an incoming offer through the engine | from, act refuse, why tax / reserve, gb / ga gap before / after, rem, ps Spice we would pay, pi Influence |

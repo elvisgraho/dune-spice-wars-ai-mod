@@ -913,6 +913,31 @@ PD_STATUS = 300    # s: wake delay after IsAlly / tribute refusals (only a statu
 PD_SLACK = 1       # s: added to a legal window so the retry lands after it, not on its last second
 PD_LOG = 60        # s: `pdec` act=wait log period per pair
 
+# ---- autonomous trade (rules/trade.py, docs/AI-POLICY.md "Trade"): the Spice shortfall before a tax
+TR_T = 10            # s: trade pass per faction
+TR_WINDOW = 270      # s before the tax inside which a shortfall is acted on (9 game days: inside dipobs LEAD_TAX_D, so the Spice we buy stays allowed)
+TR_LATE = 90         # s: a shortfall only the conservative case shows waits until the tax is this close
+TR_MINREM = 8        # s: closer than this nothing is sent (the tax lands first)
+TR_HARVEST = 0.7     # conservative share of the credible harvest (raids, a lost harvester)
+TR_UNIT = 10         # resource.stats.tradeUnit: quantities are multiples of it
+TR_MARGIN = 10       # Spice bought above the conservative gap
+TR_PREM = 1.15       # first give-weight premium over the ask (the engine's own recalcWeights corrects it: map `tpm`)
+TR_PREM_MAX = 3      # cap of the learned premium
+TR_SHARE = 0.5       # of a partner's Spice above its own tax that one ask may take (vanilla asks 0.5 of the stock)
+TR_PEN_W = 2500      # trade weight a missed tax is worth at most (Imperial Tax unpaid: no +1000 Hegemony, -20 Influence, -20 Standing): the concession bound
+TR_RETRY = 150       # s: no second offer to a pair sooner (a refusal is not retried by the clock alone)
+TR_TRIES = 3         # offers per faction and tax
+TR_TTL = 60          # s: a published need not refreshed is dead
+TR_BUSY = 3          # s: a trade attempt marked in progress blocks a second one this long
+TR_IN_WIN = 450      # s before the tax inside which an incoming deal is read against the shortfall (15 game days)
+TR_IN_EPS = 5        # Spice: an incoming deal that deepens the gap by no more than this passes
+TR_KEEP_SOLARI = 1000    # stock kept before a resource is offered (the lowest-opportunity-cost give is the one furthest above its keep)
+TR_KEEP_PLASCRETE = 300
+TR_KEEP_INTEL = 150
+TR_KEEP_INFLUENCE = 100  # above the council reserve (rules/council.py inf_reserve)
+TR_WEIGHT = {'Solari': 2, 'Plascrete': 2, 'Intel': 5, 'Influence': 25}  # resource.stats.tradeValue[0] (data/original); Spice: 1 + 1.5 x CHOAM rate
+TR_RES = {'Solari': 1, 'Plascrete': 2, 'Intel': 54, 'Influence': 10}    # resource sheet rows (ent.Faction.getResource)
+
 # ---- Landsraad council observation and Governor finish estimate (rules/council.py; REVERSING "Landsraad council")
 CN_RES_STANDING = 8   # resource sheet row Standing (the Governor's non-Fremen prerequisite: >= 450)
 CN_RES_VOTE = 12      # resource sheet row CouncilVote: LandsraadManager.getFactionSpendableVotes = floor(net rate of this + Influence stock)

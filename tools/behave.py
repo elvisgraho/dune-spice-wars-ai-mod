@@ -40,6 +40,7 @@ from rules.deploy import *  # noqa: F401,F403
 from rules.peace import *  # noqa: F401,F403
 from rules.dipobs import build_dip_observer
 from rules.offercap import build_offer_cap
+from rules.trade import build_trade
 from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide, build_order_war, build_order_nowar
 from rules.worm import *  # noqa: F401,F403
 from rules.optest import build_op_test
@@ -382,6 +383,7 @@ def _install(cx, helpers, new_ids):
     bkill = build_bkill_tick(cx, helpers)  # rules/bkill.py: victory observation (routes, ETAs, leader)
     victory = build_victory_tick(cx, helpers)  # rules/victory.py: the one victory decision, level = its projection
     bkprop = build_bkill_propose(cx, helpers)  # rules/bkill.py: proposals: war on the leader, coalition truce offers
+    trtick = build_trade(cx, helpers, stance, new_ids)  # rules/trade.py: Spice need, offer, executor, incoming (after the peace gate, before the dip observer)
     pdec = build_pair_decide(cx, helpers, fpow, stance, pwake)  # rules/pairs.py: the one decision per pair (after every producer)
     # the campaign's own entry test: life / supply at its refill floor (BC_DEP_*), not vanilla's 0.9 (an army between the floors
     # fell to vanilla's Resupply trip, 400-900 away, while M counted it); below the floor vanilla heals it
@@ -389,7 +391,7 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, bkfree)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
-    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
+    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, trtick, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, sengage, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
     new_ids.update({bunker, drain, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spos,
                     memory, intel, ops, tick})
