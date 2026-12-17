@@ -175,7 +175,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    783 s (`vplan disrupt`, `rej kill`, `rch` -1, `bkpress` front / soft 0, no `bkden` / `bklv` rows) while Atreides
    took two neutrals next to its base; Fremen re-ordered the Annex of Rab-mur 3x (`wfail InsufficientSupply` 84 vs 99)
    at its 500 Authority cap; Harkonnen paid no tax at g2251 (Solari 855 -> 250). Agents on: the Rab-mur repeat, the
-   missed tax; next: the coalition's inaction in `disrupt`.
+   missed tax. Coalition inaction causes: plan level 1 (`disrupt`, kill rejected kd 672) and the annex village steer /
+   denial reading are level 2 only (`annex/scoring.py` `lvi < 2`), so no `bklv` / `bkden` rows; `bkpress` `ay` 0, `as`
+   = `ar`, `am` 0 (no army passes `raidsup`; nearest leader village 231 / 494 / 687 from each member's land); Fremen's
+   Ulval pick refused by `sfc` (413k vs 736k, right), Alifin zeroed by valuation (`vs` 0); the `ArmyFight` orders were
+   local fights on ownerless raiders. Built (cf4f37e, unrun): `raid.py` ranks the leader's forecast neutral captures
+   (`vhu1`-`vhu3`) CAP_RAID_W 0.5 x nearer for level >= 1 members (Pillage = Devastated, Untargetable 20 d, so the
+   leader cannot siege it). Agent on: the steer / denial gate at level 1, the Alifin zeroing. Check: `raid` start on a
+   `vhu` village; `bklv` rows at level 1.
    L press confirmed by its lines (655f10d, unrun): `h2d.Console.runCommand` trace rows (`call` fn Console.runCommand,
    `a1` the line), `match.ps1` re-presses L when none of its lines ran (WARN on a partial run: a grant would double),
    `launch.match.driver_log` keeps the driver's lines, pilotcheck row `scenario L macro lines`. Check on the next
