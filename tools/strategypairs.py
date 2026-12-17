@@ -308,7 +308,7 @@ def _classify(ix, c, offers_by_pair, grace_s, last_g):
                 rec['detail']['decision'] = {'why': pd[0].get('why'), 'stance': pd[0].get('st'), 'line': pd[0].get('_line')}
                 ev.append(_ev(pd[0]))
             if tend:
-                rec['detail']['broke_truce_age_s'] = (_num(tend[0].get('age%')) or 0) / 100.0
+                rec['detail']['broke_truce_age_s'] = (_num(tend[0].get('age')) or 0) / 100.0
                 ev.append(_ev(tend[0]))
             rec['constrained'] = [_barred(x, y, 'force_peace', 'WarGracePeriod', g, grace_s, last_g)
                                   for x, y in ((a, b), (b, a))]
@@ -316,7 +316,7 @@ def _classify(ix, c, offers_by_pair, grace_s, last_g):
             rec['detail']['note'] = ('war with no dwar at this tick: treason (Faction.onHostileAction), an effect or a console '
                                      'call; `named_first` is only the faction the engine call names first')
             if tend:
-                rec['detail']['ended_truce_age_s'] = (_num(tend[0].get('age%')) or 0) / 100.0
+                rec['detail']['ended_truce_age_s'] = (_num(tend[0].get('age')) or 0) / 100.0
                 rec['detail']['note'] += '; ImproveRelations has no duration in the data, so this is no expiry'
                 ev.append(_ev(tend[0]))
             rec['constrained'] = [_barred(x, y, 'force_peace', 'WarGracePeriod (stamp not proven: no dwar)', g, grace_s, last_g)
@@ -590,7 +590,7 @@ def pair_histories(rows, day_s=DAY_S, grace_days=GRACE_DAYS, trade_days=None, re
         a, b = _name(r.get('f')), _name(r.get('to'))
         p = pairs.get(_pair(a, b)) if a and b else None
         if p is not None and r.get('k') != 'ImproveRelations':
-            p['treaties'].append(dict(_ev(r), kind=r['e'], k=r.get('k'), renewed=r.get('re'), age_s=_num(r.get('age%')) / 100.0 if _num(r.get('age%')) is not None else None))
+            p['treaties'].append(dict(_ev(r), kind=r['e'], k=r.get('k'), renewed=r.get('re'), age_s=_num(r.get('age')) / 100.0 if _num(r.get('age')) is not None else None))
     for p in pairs.values():
         mine = [changes[i] for i in p['changes']]
         p['status_after_last_change'] = mine[-1]['st1'] if mine else None

@@ -99,10 +99,10 @@ class Attribution(unittest.TestCase):
         self.assertEqual(c['detail']['ballots'][0]['v'], 290)
 
     def test_a_declared_war_is_an_explicit_declaration_and_a_war_without_dwar_is_unattributed(self):
-        rows = [row('dtend', 2130, 1, f=H, to=A, k='ImproveRelations', **{'age%': 105295}),
+        rows = [row('dtend', 2130, 1, f=H, to=A, k='ImproveRelations', **{'age': 105295}),
                 row('dstat', 2130, 2, f=H, to=A, st0='Peace', st1='War'),
                 row('dwar', 2130, 3, f=H, to=A, r=1, st0='Peace', st1='War'),
-                row('dtend', 3006.6, 4, f=A, to=F, k='ImproveRelations', **{'age%': 46000}),
+                row('dtend', 3006.6, 4, f=A, to=F, k='ImproveRelations', **{'age': 46000}),
                 row('dstat', 3006.6, 5, f=A, to=F, st0='Peace', st1='War')]
         c0, c1 = sp.pair_histories(rows)['changes']
         self.assertEqual((c0['category'], c0['actor'], c0['target']), ('explicit_declaration', H, A))

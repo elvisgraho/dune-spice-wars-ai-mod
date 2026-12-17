@@ -389,7 +389,7 @@ def _live_rot(ev):
         return []
     acts = collections.Counter(e.get('act') for e in rows)
     back = [e for e in rows if e.get('act') == 'back']
-    regained = [h - h0 for h, h0 in ((_n(e.get('hp%')), _n(e.get('hp0'))) for e in back) if h is not None and h0 is not None]
+    regained = [h - h0 for h, h0 in ((_n(e.get('hp')), _n(e.get('hp0'))) for e in back) if h is not None and h0 is not None]
     dead = [e for e in rows if e.get('act') == 'dead']
     out = acts.get('out', 0)
     return ['rotation: ' + ', '.join(f'{k} {n}' for k, n in sorted(acts.items(), key=lambda kv: str(kv[0])))
@@ -425,7 +425,7 @@ def _live_basekill(ev):
                        + (f' need {_rng(_vals(rows, "need"))}' if a == 'gather' else '') + f' ring {_rng(_vals(rows, "ring"))}')
     if by['wave']:
         w = by['wave']
-        out.append(f'  wave (arrivals {len(w)}): target hp% {_rng(_vals(w, "hp%"))} since {_rng(_vals(w, "since"))} '
+        out.append(f'  wave (arrivals {len(w)}): target hp% {_rng(_vals(w, "hp"))} since {_rng(_vals(w, "since"))} '
                    f'nw {_rng(_vals(w, "nw"))} K {_rng(_vals(w, "K"))} A {_rng(_vals(w, "A"))}')
     if by['direct']:
         d = by['direct']
@@ -461,7 +461,7 @@ def _live_victory(ev):
     wl = _cnt(str(e.get('why')) + ':' + _cnt([e.get('lvl')]).split(' ')[0] for e in vp)
     return [f'victory: vplan rows {len(vp)}, why:lvl {wl}'
             f' | vs the bkill level in force compared {pairs}, mismatch {bad}' + (' [' + '; '.join(ex) + ']' if ex else '')
-            + f' | kd {_rng(_vals(vp, "kd"), 1)} target hp% {_rng(_vals(vp, "hp%"))} mode {_cnt(e.get("mode") for e in vp)}'
+            + f' | kd {_rng(_vals(vp, "kd"), 1)} target hp% {_rng(_vals(vp, "hp"))} mode {_cnt(e.get("mode") for e in vp)}'
             # the one decision (rules/victory.py): a denial with no counter implemented (gap), a leader's finish within
             # IMMINENT_D days (imm), the routes the game enables, the nearest finish with no leader needed
             + f' | gap {_cnt(e.get("gap") for e in vp if e.get("gap") not in (None, "-"))} imm {sum(1 for e in vp if _n(e.get("imm")))}'
@@ -573,7 +573,7 @@ def _live_diplomacy(ev):
             f'refused {len(ref) - len(exp)}, expired {len(exp)}, refused after a failed confirm {sum(1 for e in da if e.get("why") == "confirm")} '
             f'| dwar {len(dw)} (declared {len(wars)} by {_cnt(e.get("f") for e in wars)}; refused {_cnt(_er(e.get("r")) for e in dw if _n(e.get("r")) != 1)}) '
             f'| treaties started {len(dt)} (kinds {_cnt(e.get("k") for e in dt)}, renewed {sum(1 for e in dt if _n(e.get("re")) == 1)}) '
-            f'ended {len(de)} (age% {_rng(_vals(de, "age%"))})']
+            f'ended {len(de)} (age x100 {_rng(_vals(de, "age"))})']
 
 
 def _live_choam(ev):

@@ -100,6 +100,15 @@ class Push(unittest.TestCase):
         self.assertTrue(any(x['kind'] == 'fed_leader_trade' for x in led))
         self.assertEqual(match([tr])['push']['leader_basis'], 'hindsight')
 
+    def test_force_peace_bought_by_the_leader_is_not_the_targets_pact(self):
+        fp = {'e': 'dans', 'f': 'Fremen', 'from': 'Atreides', 'act': 'confirm', 'why': 'orig', 'r': 1, 'ot': 40.0, 'g': 45.0, 'stl': 'ForcePeace',
+              'sres': [{'qty': 100, 'res': 'Influence'}], 'rres': []}
+        led = match([dict(fp)])['push']['ledger']
+        self.assertEqual(led['Fremen'], [])
+        self.assertFalse(any(x['kind'] == 'truce_with_leader' for x in led['Atreides']))
+        mine = dict(fp, f='Atreides', **{'from': 'Fremen'})   # Fremen buys it on the leader: Fremen's own choice
+        self.assertTrue(any(x['kind'] == 'truce_with_leader' for x in match([mine])['push']['ledger']['Fremen']))
+
     def test_siege_cancel_by_the_world_or_a_deliberate_redeploy_is_not_a_bad_action(self):
         tgt = {'id': 5, 'k': 'Village', 'o': None, 'p': 'V'}
         o = {'e': 'order', 'oid': 1, 'f': 'Fremen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex', 'tgt': tgt, 'g': 20.0}
