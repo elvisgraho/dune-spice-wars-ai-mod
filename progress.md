@@ -22,30 +22,25 @@ log rows: [TESTBED.md](docs/TESTBED.md). Done items are deleted, not annotated; 
 
 ## Next, in order
 
-1. Matches stop on the win condition (c4bac01, unseen): `aimod_wavail` lets the engine's own victory tests
-   (`State.checkVictoryConditions`, `ChoamMarket.checkVictory`) run for a blocked victory until the match's `win` row
-   (`v`, `f`, `blk`) is out; `aimod_win` logs it and calls winPlayer only when the victory is allowed (`checkWin`
-   Supremacy always). match.ps1 polls `tools/winrow.py` every 5 s: `end: win <v> <f> g<g>` or `end: time`. Live:
-   killplan ends near the leader's 30000 (`blk 1`); govlead / choamlead end at their real win (`blk 0`). Not hooked:
-   campaign `Objective.onStepEnd` wins.
-2. Leader containment fails (killplan `105315`): Atreides 20.9k at g870 (4-5k lead), 30k at g3130 = a lost game.
-   `vplan intervene` only at g1960 (~23.5k, `bkill leader` eta_l 60 days, real 39), and after it nothing cost Atreides
-   Hegemony (`vheg` never dips; `raid refuse` weak / ready, `strat` expand, Smugglers `bkpress` soft 0, `bcamp pmx`
-   pm 0). Trigger fixed (be06dfa, 73ccef3, 5bc46cf, unseen; bkill.py): a 999 finish counted as an estimate, so
-   the observed-rate fallback never ran, and no lead test existed. Now a faction >= LATE_HEG with >= LEAD_HEG 3500 lead
-   is the leader (kept to 0.7 x), takes route `heg` with its best days; the rate `bkr` is a window from 2.5k spanning
-   1-2 spice periods (750-1500 s; replay: 278 / 185 / 61 / 165 per day at g1100 / 1500 / 2000 / 2600 vs real 52 / 97 /
-   173 / 199). Expected: leader named ~g900, not g1960. Open: unknown days (999) make the others read `accelerate`
-   (victory.py es <= 1.25 x el). Response (dc91311, unseen): Atreides lost 0 villages g1960-3130; Fremen's 5
-   Liberates all ended before Action (3 `stop src checkRegroupOrder` ph 3, 5-6 s after a micro Attack; 1 unit deaths;
-   1 `wfail` InsufficientSupply at Rabnah); Harkonnen stayed at peace with the leader 1240 s (MissingResources: quote
-   ~52 vs Influence 8-49, the council ballot paid 20-30 each time). Now `wrsv` (bkill) = the war quote while in the
-   plan and not at war, `inf_reserve` = max(cnres, wrsv), `placeVotes` trims vanilla's ballot to it (`cnact trim obj
-   none`); strike pass 2 refreshes `lastSufficientPathMovementTime` of order armies fighting on a Regroup / Engage
-   march. Live: `bkill leader` at a 3.5k lead, `vplan` `rl heg` with finite `elr`, `dwar` bk soon after `pdec` why bk,
-   no ph 3 `checkRegroupOrder` stop within 10 s of a micro Attack, leader villages lost > 0, the leader's `vheg` slope
-   down. Open: unit deaths cancel a column before Action; raid launch vs walk-plan supply; Atreides' forced truce
-   restarts a 10-day grace.
+1. Leader containment fails (killplan `112322`, main 4a8d589; stop on win works: `end: win Hegemony Atreides g3601`,
+   closed after 9.2 min; not hooked: campaign `Objective.onStepEnd` wins). Leader named g850 (was g1960), yet Atreides
+   won at g3601 (`105315`: g3130). `vheg` 21.4k at g990, flat to ~g1480, 24.4k g2210, 30k g3601. `vplan` flips:
+   Harkonnen accelerate g890 -> intervene g1030 -> accelerate rl choam el 103 g1560 (while the leader stalled) -> heg
+   g1700 -> intervene g1760 -> accelerate g1960 -> intervene g2160; lead Atreides g860, Fremen g1760, Atreides g2130.
+   No `pdec` why bk before g2130; `dwar` Smugglers g2130, Harkonnen g2220 (blocked r 16 g2130, r 28 g3010 after a
+   likely Congress truce); `bcamp` phases from g2500 (1 strike, 1 wave). Agents running: plan flips and war timing
+   (bkill / victory tick / pairs); muster that never goes (`050843`: Smugglers in muster 1100 s, M 0-848k vs Da
+   789k); `trap` destinations.safe_heal Null access .pathGrid every match since `103134` (59-96 rows). Still open:
+   unit deaths cancel a column before Action; raid launch vs walk-plan supply; Atreides' forced truce restarts a
+   10-day grace.
+2. Audit batch (merge-batch, unseen). Live checks: victory.py unknown own finish no longer races (9998414): no
+   `vplan` accelerate with el = es >= 999. strat.py `slow` spares a press with a live Military order (aa0bf1f): no
+   `strat drop why slow` while it stands. micro.py Flee Move owner (53e694e): no alternating `dact` Move points per
+   army, `fskip` rows. econ.py bres stall per village and kind (61e0eed): `bstall` for main-base kinds. build.py
+   spice-first demolition (2e30241): `sdem`, then a Refinery `bpick` there. world.py defend hysteresis scales the
+   commit bar (3ea4680): `dhope` M/H <= 0.84 within 90 s of a `rally` commit. council.py Diplomatic Congresses
+   (2e954bf, `Faction_ForceTruce` = winner at peace with all): `cnact` obj congress, no bk war ended by a Congress.
+   Tests: choice-pinning asserts replaced by invariants (b731a4b, 72ae74e), rule sharpened in README (e29027b).
 3. Read the `cost` block of the next fast8 (`redir.X - vanilla.X`, `hook.*`); then killplan for the go bar and the
    mass kit (base-kill items below), roleplay_adviser, govhold, diplocase.
 4. A winnable campaign strike (see "Open: base kill"), then the step 4 release gate (`STRATEGIC-PLANS.md`).
