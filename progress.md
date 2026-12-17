@@ -91,7 +91,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   1.65 / 1.5 from baseline 9c4f928): a leader at >= `BC_LATE_H` 18k Hegemony takes the 1.2 / 1.25 Da bars at any ETA
   (`phase` `late` / `kp` / `kk`, `state` `kp` / `kk`); `urg` unchanged. Check: `phase` 0 -> 1 well before g2930,
   a strike per go, base hp falls. Reopen: the 20 s hold never holds (then a smoothed Pm), muster exits after 600 s.
-  Agent on: the far members' foothold Annexes starved of Authority.
+  Far members' Authority: income ~0.2/s, a step ~1000 s. Harkonnen was cost-bound g1670-2610 (no leak), then had au
+  223-405 idle with its armies fighting at home; Smugglers completed no Annex after g1229 and put ~270 of ~380 Authority
+  into six Underworld HQ installs (`uhqx` n 8 -> 14) because the HQ hold read only the denial reading, dropped on why 5.
+  Built (f0e29db, unrun): the chain reading (`bcfnt` / `bcfnd`, the cheapest candidate's cost on why 4 / 5) caps the HQ
+  installs; `footx` `ca` / `cp` / `nf` / `rf`. Armies side (log 203635): Smugglers' pick held Marnit g2235-3195
+  (`footcap` x22, no `footann`) with `footsg` `ba` false (`canBeAttacked`) in 22 of 22 rows while the muster claimed up
+  to 17 armies for it (Harkonnen's Tuo the same in 201717). Built (500d644, unrun): the candidate scan drops a village
+  `canBeAttacked` refuses (not one we already besiege), `footx` `ub`. Check: no HQ install at au reaching `ca`; `ub` > 0
+  then a `footcap` with `ba` true, `footgo`, `footann`; `nf` / `rf` explain `pb` if it stays under `pn`.
 - Killplan 194621 (build ff6cbf0: stones vs HQ Authority, foothold raid hold, ring off sand, go foothold, wave chase):
   lost, Atreides Hegemony g3001 (h 23.3k g1200 flat to g1800, 26.8k g2100, 30.1k g3000; `p` 1960 from g1500). `phase`
   0 -> 1 at g1420 (190306: g2140). Three goes, no `kstrike`, three `kabort` with `ring` 0-120k: go 1 g1565-1870 (Fremen,
