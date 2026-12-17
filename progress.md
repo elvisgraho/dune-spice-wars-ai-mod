@@ -237,7 +237,10 @@ Base kill and armies:
   target beyond SPOS_FIGHT_R (6 of 24 spos steps in 151125 were followed by one); check no vanilla `ArmyFight` > 60 away
   within 20 g of a spos step. The Flee site does not clash (0 in 151125). Muster refill loop (050843 g1740-2030; 151125
   Smugglers g1955-2055, 5 of 5 armies, 3 cycles): claimed muster armies at 95-100% supply get vanilla Resupply(1,1)
-  mid-march, go home, and are re-sent; DR_HOLD_SUP is only the starving floor. Agent on the vanilla source and the hold.
+  mid-march (checkUnits' second `getUnits`, which `no_regen_heal` wraps, so the campaign hold at `bc_go` is
+  reached), go home, and are re-sent. Release is one of: `CLAIMED` older than CLAIM_TTL 8 s (muster exits before
+  `_claim_member`: `_arrive_gate`, `ffcap`, BC_ATT_R), life < 0.25, supply < 0.15. Built (b5f3e31, unrun): `bcgo` row
+  (`age` `hp%` `sup%`). Check: `age` > 8 -> fix the muster exits; `age` <= 8 above both floors -> another path.
 - Worm rides: `InvalidThumperSlots` 4 in the four 2026-12-17 logs (n 10-13, 283-373 out): the thumper point
   (the flooded cell nearest the armies) had no n own-sand cells within 30. Built (209cbc5, unrun): `_ride_slots`
   replays the engine's four queries; a refusal walks (`wplan` why `slots`). Check: no `wstall` `InvalidThumperSlots`,
