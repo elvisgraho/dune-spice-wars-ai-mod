@@ -118,16 +118,15 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   until `urg` g4035. Built (c6c27ad, unrun): Pm in phases 0-1 counts a leader-village press (`_leader_press`; M and the
   dispatch unchanged). Check: `phase 0 -> 1` near g3550-3650, `strat drop why camp` after it, no earlier `skip` /
   `wave`.
-- Leader-village reach (e1cfb05, unrun): in 165117 the steer of e9b052b scored nothing (`bklv` n 0 in 83 of 89 rows):
-  it only re-scores vanilla's Annex list (villages within 1 + `ANNEX_ZONES` zones of our land), and the walk vanilla's
-  siege supply check admits is ~1.33 x army supply (Harkonnen max supply 95-265, Smugglers 160-310) against leader
-  villages 232-416 from their land; `bkpress` `ar` 24-96 with `ay` 0. Now the steer's walk W is read from our armies'
-  mean max supply (`LV_R` 200 removed); `bklv` gained `w` / `nc` (neutral candidates listed) / `dm` (nearest of them to
-  a leader village); `bkpress` gained `as` (refused only by the supply budget) / `am` (of those, a refill would walk it).
-  Check: `nc` 0 or `dm` > `w` every row -> vanilla lists no stepping stone: remove the steer and widen reach another
-  way; `n` > 0 -> a neutral annex near a leader village, then `r` < `w` and `raid` `ready` n > 0; `as` - `am` large ->
-  geometry, `am` large -> refill first, `ar` - `ay` - `as` large -> life / order / campaign claims. Open (needs those
-  rows): a Supply Drop kept for presses (165117: every drop went to the base campaign, `sdrop` why `basekill`).
+- Leader-village reach (e1cfb05 + 4906091, unrun): in 173548 the steer scored (`bklv` n 1-3 in 19 of 27 Smugglers rows, 8
+  of 32 Harkonnen) but no stepping stone was annexed: no Annex order for Harkonnen g1331-4557 or Smugglers after g345, 0
+  orders on Atreides villages. Vanilla's Annexation ended `Invalid` 24 x (Smugglers) / 8 x (Harkonnen) with `bkden`
+  dropping 2-5 neutral candidates in the same minutes (Smugglers also 83 `untgt`), `MissingResources` Authority 25 x.
+  `bkden` keeps Authority for the base foothold (`footx` `den` 1, `cm` 104-246 vs `au` 58-225 g1420-2300; Smugglers'
+  in-reach foothold g3140), so stones must not take it. Built (4906091): a steer stone passes the drop only if Authority
+  minus its cost still covers the reading's `need`. Check: an `order` Annex on a stone only with that surplus, `footann`
+  no later than 173548, `Invalid` falling. Open: per-candidate drop reasons are not logged; Harkonnen had no stone within
+  `w` after g1880; a Supply Drop kept for presses (every drop went to `basekill`).
 - Leader-village Liberate (91 of 788 over 60 archives; Atreides-owned 15%, Harkonnen-owned 62%): mostly cancelled in
   Action with healthy armies (`ah` 0.92 at 120 s; median 90 s in Action vs 224 s for successes). Cancellers: `strat`
   keep `weak` (59 in Action, 42 with no owner army within 130), `drain` ~81, fight retreat 53, worm flee 21, `raid` `weak`
