@@ -54,7 +54,14 @@ minor behavior bugs). Its sequence steps are deleted from it as they ship; shipp
   blocked reads 7 on purpose for the boosted scenarios). Scenario `closerace`: Atreides vs Harkonnen only, Hegemony
   only, 27900 vs 27300 at the L boost, first tax g1530. Live (TESTBED "Close race, no leader"): `vplan en 1`, no
   `chbuy` / `cnobj` / `cnact`, no leader, no deny / disrupt, `td` 0 at g1530; a two-faction start is itself untried.
-- [ ] Step 3 exit check (batch 6): `mod log` line `plan consistency:` counts double responses, contradictory
+- [ ] Step 3 exit check (batch 13, unchecked): `mod log --score` adds `diplomacy cases:` (counts per case: was each
+  exercised) beside `plan consistency:` (verdicts, all 0). Nine archives (202515-015705): both-sides truce 30
+  clusters (22 neither could pay, 8 one sent, 0 both sent); sender-side unaffordable pact 90 (37 signed by the other
+  side within 120 s); third-party treaty 50 (10 with a live third-party order, none stopped by it); war -> peace 48
+  (9 with a live order, all stopped the same second). Not reachable between AIs: an answer after a leader change and a
+  receiver whose confirm lacks the resources, because an AI answers inside `proposeTrade` (about 1 s) and asks at most
+  the partner's stock; both need a human party (the mixed-play match). New `diplocase` (fast + Influence cap 1200,
+  Fremen 0 Influence) to reach `both sent`. `mod log` line `plan consistency:` counts double responses, contradictory
   declarations and stale offensive orders. 225407 / 222507: 0 double, 0 stale; 3 / 1 wars on a peace partner
   (`dtend` and `dwar` st0 Peace in the same second; judge each by its `pdec` why). Open: `bcamp` rows have no
   target faction; forgone gain is only `pdec` `lost`/`hold`. Kept peace coded (batch 7, unchecked): a peace we

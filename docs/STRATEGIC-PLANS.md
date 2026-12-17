@@ -318,7 +318,10 @@ tribute exception: neither moves strength to the leader, and a war on an ally is
 
 **Exit check.** Exercise both sides initiating a truce, a partner's unaffordable bundle, a third-party
 treaty, an old offer after a leader change and an enemy becoming a partner. Record the chosen action and
-forgone gain. No double response, contradictory declaration or stale offensive command.
+forgone gain. No double response, contradictory declaration or stale offensive command. Read `diplomacy cases:`
+(was each case exercised) and `plan consistency:` (verdicts at 0) of a `diplocase` or `fast` match (TESTBED "Step 3
+diplomacy cases"). Ordinary matches exercise four cases except both sides actually paying; an answer after a leader
+change and a receiver short at confirm need a human party, since an AI answers inside the proposal.
 
 ### 4. Prove autonomous parallel work and mid-match replanning
 

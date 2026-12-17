@@ -953,6 +953,93 @@ def _live_consistency(ev):
             + ex('issued', first(issued))]
 
 
+def _live_treatycases(ev):
+    """The step 3 exit-check cases that `plan consistency:` does not count (docs/TESTBED.md "Step 3 diplomacy cases"); each
+    count says the case happened, the verdicts stay with `plan consistency:`. Both sides offered: pact offers of one pair in
+    both directions within 60 s, by how many were sent. Unaffordable: a pact offer refused locally for MissingResources and
+    whether the pair signed within 120 s anyway (the other side paid). Third-party treaty: a `dtrt` of two factions while a
+    third has an ArmySiege / ArmyFight order on one of them; `stopped` = that order ended within 1 s by `AIOrders.onEvent`
+    (treaty-scope must leave it alone). War -> peace: `dtrt` from War with a live offensive order of the pair, `alive`
+    = still running 1 s later. Offers spanning a leader change: a sent offer whose answer came after a `vplan` sweep with
+    another `lead` than at the send (AI receivers answer within about 1.4 s, so only a forced delay produces one)."""
+    pacts = [e for e in ev['dsend'] if _pact_offer(e)]
+    trts = ev['dtrt']
+    if not (pacts or trts):
+        return []
+    pair = lambda e: frozenset((e.get('f'), e.get('to')))  # noqa: E731
+    short = lambda e: f"{e.get('f')}->{e.get('to')} g{int(_g(e))}"  # noqa: E731
+
+    by = collections.defaultdict(list)
+    for e in sorted(pacts, key=_g):
+        by[pair(e)].append(e)
+    both = []
+    for rows in by.values():
+        i = 0
+        while i < len(rows):
+            win = [r for r in rows[i:] if _g(r) - _g(rows[i]) <= 60]
+            if len({r.get('f') for r in win}) > 1:
+                both.append(win)
+                i += len(win)
+            else:
+                i += 1
+    outcome = lambda win: ('none sent', 'one sent', 'both sent')[len({r.get('f') for r in win if _n(r.get('r')) == 1})]  # noqa: E731
+    mr = [e for e in pacts if _er(e.get('r')) == 'MissingResources']
+    paid = [e for e in mr if any(pair(d) == pair(e) and 0 <= _g(d) - _g(e) <= 120 for d in trts)]
+
+    end = {}
+    for e in sorted(ev['stop'] + ev['end'], key=_g):
+        if e.get('oid') is not None:
+            end.setdefault(e['oid'], (_g(e), e.get('src')))
+    orders = [e for e in ev['order'] if e.get('act') in ('ArmySiege', 'ArmyFight') and isinstance(e.get('tgt'), dict)]
+
+    def live(f_ok, foe_ok, g, delay=0):
+        return [o for o in orders if f_ok(o.get('f')) and o['tgt'].get('o') in foe_ok and _g(o) <= g + delay
+                and end.get(o.get('oid'), (float('inf'),))[0] >= g - 1]
+
+    seen, third, killed = set(), [], []
+    inv = collections.defaultdict(set)
+    for d in trts:
+        inv[int(_g(d))] |= {d.get('f'), d.get('to')}
+    for d in trts:
+        key = (pair(d), int(_g(d)))
+        if key in seen:
+            continue
+        seen.add(key)
+        g = _g(d)
+        for o in live(lambda f: f not in inv[int(g)], pair(d), g):
+            third.append((d, o))
+            at, src = end.get(o.get('oid'), (float('inf'), None))
+            if abs(at - g) <= 1 and src == 'AIOrders.onEvent':
+                killed.append((d, o))
+    wp = [d for d in trts if d.get('st0') == 'War' and d.get('st1') == 'Peace']
+    wp_live = [(d, o) for d in wp for o in live(lambda f, d=d: f in pair(d), pair(d), _g(d)) if o['tgt'].get('o') != o.get('f')]
+    wp_alive = [(d, o) for d, o in wp_live if end.get(o.get('oid'), (float('inf'),))[0] > _g(d) + 1]
+
+    sweeps = sorted({(int(_g(e)), e.get('lead')) for e in ev['vplan']})
+    def lead_at(g):
+        row = [s for s in sweeps if s[0] <= g]
+        return frozenset(x for t, x in row if x and t == row[-1][0]) if row else frozenset()
+    sends = {(e.get('f'), e.get('to'), e.get('ot')): e for e in ev['dsend'] if _n(e.get('r')) == 1 and e.get('ot') is not None}
+    span = []
+    for a in ev['dans']:
+        s = sends.get((a.get('from'), a.get('f'), a.get('ot')))
+        if s is None or a.get('act') not in ('confirm', 'refuse') or (a.get('act') == 'confirm' and _n(a.get('r')) != 1):
+            continue
+        if any(_g(s) < t <= _g(a) and lead_at(t) != lead_at(_g(s)) for t, _ in sweeps):
+            span.append((s, a))
+    ex = lambda label, items: f' [{label} {items[0]}]' if items else ''  # noqa: E731
+    return [f'diplomacy cases: both sides offered {len(both)} ({_cnt(outcome(w) for w in both)}) '
+            f'| unaffordable pact offer {len(mr)} (pair signed within 120 s {len(paid)}) '
+            f'| third-party treaty {len(seen)} (live order of a third faction on a party {len(third)}, stopped by it {len(killed)}) '
+            f'| war->peace {len(wp)} (live offensive order of the pair {len(wp_live)}, alive 1 s later {len(wp_alive)}) '
+            f'| offers spanning a leader change {len(span)} ({_cnt(a.get("act") for _, a in span)})'
+            + ex('both', [f"{short(w[0])} " + ' / '.join(f"{r['f']} {_er(r.get('r'))}" for r in w[:2]) for w in both[:1]])
+            + ex('unpaid', [short(e) for e in mr[:1]])
+            + ex('stopped', [f"{o.get('f')} {o.get('act')} on {o['tgt'].get('o')} by treaty {short(d)}" for d, o in killed[:1]])
+            + ex('alive', [f"{o.get('f')} {o.get('act')} on {o['tgt'].get('o')} after {short(d)}" for d, o in wp_alive[:1]])
+            + ex('spanning', [f"{short(s)} answered g{int(_g(a))} {a.get('act')}" for s, a in span[:1]])]
+
+
 def _live_opvan(ev):
     ov = ev['opvan']
     if not ov:
@@ -1014,7 +1101,7 @@ def livecheck(events):
     for fn in (_live_worm, _live_rot, _live_basekill, _live_victory, _live_oppress, _live_construction, _live_liberate,
                _live_war, _live_diplomacy, _live_choam, _live_council, _live_survival, _live_misc_rows,
                _live_offercap, _live_hegfinish, _live_afocus, _live_pdec, _live_opvan, _live_leadfund, _live_consistency,
-               _live_roleplay):
+               _live_treatycases, _live_roleplay):
         try:
             out.extend(fn(ev))
         except Exception as exc:  # noqa: BLE001 - one malformed row must not hide the other areas

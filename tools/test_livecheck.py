@@ -148,6 +148,26 @@ class LiveCheck(unittest.TestCase):
             self.assertIn(word, out)
         self.assertNotIn('plan consistency', '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}])))
 
+    def test_diplomacy_cases_line(self):
+        tgt = lambda o: {'id': 1, 'k': 'Village', 'o': o}
+        pact = {'stre': '[ImproveRelations]', 'rtre': '[ImproveRelations]'}
+        ev = [{'e': 'dsend', 'f': 'Fremen', 'to': 'Smugglers', 'r': 16, **pact, 'ot': 0.0, 'g': 100.0},
+              {'e': 'dsend', 'f': 'Smugglers', 'to': 'Fremen', 'r': 1, **pact, 'ot': 105.0, 'g': 105.0},
+              {'e': 'dtrt', 'f': 'Smugglers', 'to': 'Fremen', 'k': 'ImproveRelations', 'st0': 'War', 'st1': 'Peace', 'g': 106.0},
+              {'e': 'order', 'oid': 1, 'f': 'Harkonnen', 'tgt': tgt('Fremen'), 'act': 'ArmySiege', 'g': 50.0},
+              {'e': 'order', 'oid': 2, 'f': 'Smugglers', 'tgt': tgt('Fremen'), 'act': 'ArmySiege', 'g': 50.0},
+              {'e': 'stop', 'oid': 2, 'src': 'AIOrders.onEvent', 'g': 106.0},
+              {'e': 'stop', 'oid': 1, 'src': 'AIOrders.onEvent', 'g': 106.0},
+              {'e': 'vplan', 'f': 'Fremen', 'lead': None, 'g': 90.0}, {'e': 'vplan', 'f': 'Fremen', 'lead': 'Atreides', 'g': 130.0},
+              {'e': 'dsend', 'f': 'Harkonnen', 'to': 'Fremen', 'r': 1, 'ot': 120.0, 'g': 120.0},
+              {'e': 'dans', 'f': 'Fremen', 'from': 'Harkonnen', 'act': 'refuse', 'ot': 120.0, 'g': 135.0}]
+        out = next(x for x in scorecard.livecheck(ev) if x.startswith('diplomacy cases'))
+        for word in ('both sides offered 1 (one sent 1)', 'unaffordable pact offer 1 (pair signed within 120 s 1)',
+                     'third-party treaty 1 (live order of a third faction on a party 1, stopped by it 1)',
+                     'war->peace 1 (live offensive order of the pair 1, alive 1 s later 0)', 'offers spanning a leader change 1 (refuse 1)'):
+            self.assertIn(word, out)
+        self.assertEqual([x for x in scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}]) if x.startswith('diplomacy cases')], [])
+
     def test_vanilla_offer_and_ended_order_are_not_contradictions(self):
         pair = {'f': 'Harkonnen', 'to': 'Atreides'}
         trade = {'e': 'dsend', **pair, 'r': 1, 'stl': None, 'stre': '[TradeAgreement,PoliticalAgreement]', 'rtre': '[TradeAgreement,PoliticalAgreement]', 'g': 100.0}
