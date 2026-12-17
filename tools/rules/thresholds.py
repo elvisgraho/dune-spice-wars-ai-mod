@@ -871,6 +871,10 @@ CH_BID = 'chbid'       # map: faction -> 1 while its bid is on (hysteresis latch
 # pass half of the total within CH_NONE days (its shares only come from the pool; REVERSING "CHOAM market"), and what that costs
 CH_BLOCK = 'chblk'     # map: faction -> shares the others must still add (absent: nothing to add = already held, or no estimate)
 CH_BLOCK_COST = 'chblc'  # map: faction -> Solari those shares cost at the quote with the price impact
+CH_RIVAL_MIN = 0.10    # share of the total at which a holder counts as a CHOAM buyer whatever its kind (the 0.1 level of CMarket_Bonus_Thresholds: it
+                       # has bought up to the first bonus); a CHOAM-suited kind (CH_STAKE) of ours is a buyer from the start
+CH_CAP = 'chcap'       # map: faction -> shares its Solari stock + net rate x CH_NONE days buy at its own quote (0: not a buyer)
+CH_TAKE = 'chtake'     # map: faction -> shares the OTHER buyers take from the pool by the horizon (their money, at most the supply)
 CH_BLOCK_PX = 600      # most a share may cost on average for a block (first value: between the route ceiling and the bid's)
 CH_BUY_LOT = 5         # shares per purchase (CMarket_Transaction_Options 5, the engine's small option)
 CH_KEEP_SOL = 400      # Solari a purchase never takes below, on top of vanilla's reserve (sres)
