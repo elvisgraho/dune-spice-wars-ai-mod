@@ -115,7 +115,12 @@ def memory_line(metadata):
     timed = [s for s in mem['samples'] if s[1] is not None]
     growth = ''
     if len(timed) >= 2 and timed[-1][1] > timed[0][1]:
-        rate = (timed[-1][2] - timed[0][2]) / (timed[-1][1] - timed[0][1]) * 3600
+        # Least-squares slope over every sample: the first sample is the load transient (it can sit 300 MB above or
+        # below the settled level), so a last-minus-first rate swung +175..+550 MB/h on the same build.
+        n = len(timed)
+        mean_t, mean_w = sum(s[1] for s in timed) / n, sum(s[2] for s in timed) / n
+        rate = (sum((s[1] - mean_t) * (s[2] - mean_w) for s in timed)
+                / sum((s[1] - mean_t) ** 2 for s in timed) * 3600)
         growth = f', working set growth {rate:+.0f} MB per game hour'
     return (f"memory: ws start/peak/last {ws['start']:.0f}/{ws['peak']:.0f}/{ws['last']:.0f} MB, "
             f"private {priv['start']:.0f}/{priv['peak']:.0f}/{priv['last']:.0f} MB{growth}")
