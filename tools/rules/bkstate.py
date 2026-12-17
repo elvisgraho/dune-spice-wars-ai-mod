@@ -157,6 +157,8 @@ FIGHT_ORDER = 'bcfo'   # order -> B: never written since the order-Raze path was
 # annex/valuation.py, strat.py and sdrop.py through `denial_need`
 DENY = 'bcden'         # faction -> game time of its last denial reading (absent or older than DEN_FRESH: none)
 DENY_NEED = 'bcdnk'    # faction -> the Authority cost of the capture the campaign wants (the cheapest refused candidate, or the running one)
+CHAIN = 'bcfnt'        # faction -> game time of its last chain reading (absent or older than DEN_FRESH: none)
+CHAIN_NEED = 'bcfnd'   # faction -> the Authority cost of the cheapest candidate of its foothold / step pick (affordable or not; the HQ cap holds it)
 
 
 def denial_need(fb, b, cx, fac, none):
@@ -166,6 +168,17 @@ def denial_need(fb, b, cx, fac, none):
     _age_r = _age(fb, b, cx, _global_map(fb, b, cx, DENY), fac, t, none)
     fb.op('JSGt', a=_age_r, b=b.const('f64', DEN_FRESH), offset=none)
     return _map_val(fb, b, cx, _global_map(fb, b, cx, DENY_NEED), fac, none)
+
+
+def chain_need(fb, b, cx, fac, none):
+    """f64 register: the Authority cost of faction `fac`'s fresh chain reading (map CHAIN within DEN_FRESH); jump to `none`
+    when there is no fresh reading. Read-only: only the campaign's muster pass writes the two maps. Unlike the denial reading
+    it is also posted while the pick is refused on its armies (`footx` why 5), so the Authority that just reached the cost is
+    not spent elsewhere before the armies are free."""
+    t = b.field(_state(fb, b, cx), 'time')
+    _age_r = _age(fb, b, cx, _global_map(fb, b, cx, CHAIN), fac, t, none)
+    fb.op('JSGt', a=_age_r, b=b.const('f64', DEN_FRESH), offset=none)
+    return _map_val(fb, b, cx, _global_map(fb, b, cx, CHAIN_NEED), fac, none)
 
 
 def plan_did(fb, b, cx, fac):
