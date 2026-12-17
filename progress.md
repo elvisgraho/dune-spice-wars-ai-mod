@@ -86,6 +86,14 @@ Last checked against archives: `20261217-173548` (build 7df2bed, killplan), `165
   village with >= `RALLY_MIN_H` within `LOCAL` as overwhelming, so a starving stack's Resupply picks the clear line
   (Arn-Al'nit, not Arslulah past Ulval). Check: `approach` `walk` on bent routes, `skip why refill` at departure (not 250
   out), `heal act avoid`, no su 30-40 tail stranded beside an enemy village.
+  Gap g2230-2835 (no `kwindow` in it): the wave lost ~15 armies (`rot dead`, M 697k -> 125-190k); `kspent` re-armed go 3
+  g2450 with no force test (M 153k vs floor 177k, Pm 438k; 1-2 healed armies walked in alone, `kabort` g2585, 120 s
+  regroup); the unscaled 1.5 / 1.65 bars then held the go until Smugglers' foothold lifted its `gfar` (Pm 886k -> 1.43M
+  g2820); phase 0 g2730 on a healing dip. Built (d2e71ac, unrun; widens cd03fbf): entry / go / exit bars x sqrt(base life
+  ratio), the ring bar's law (`kmk`, 1ecb7bb), one factor for all three (no band, 050843); a re-arm (`kspent` / `kitend`)
+  goes again only at max(M, Pm) >= go bar and M >= `BC_GO_NEAR` x Da, else 2 -> 1 with no regroup (`p_rearm`). Check:
+  `kk` / `kp` fall with hp; after `kspent` 2 -> 2 with M at the near bar or 2 -> 1, no `approach` n 1-2 then `kabort`.
+  Open: rotated wave armies die on the way home (`rot dead` ~15), so the next go is thinner than the bars assume.
 - Killplan 201717 (build 41a6316: drain / pack commits, leader capture contest, on-ring clocks, M via refill gate;
   before the one-stack go): lost, Atreides Hegemony g3752 (h 21.7k g1200, 26.7k g2400, 29.1k g3000; `ImperialTaxPaid`
   +1000 g750 / 1500 / 2250 / 3001 / 3751). Leader g1270, `phase` 0 until g2930: P 1.27-1.92M (2.5-3.5x Da) but Pm

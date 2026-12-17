@@ -293,7 +293,7 @@ class EmittedSectionsRun(unittest.TestCase):
         short of either it musters (phase 1), the muster's hold and exit bar deciding after."""
         from rules.bkcamp.phase import BC_GO_NEAR
         da, kk = 1000.0, 1.25
-        for why, mm, pm, want in (('both', kk * da + 1, 0.0, 2), ('reach by Pm, M in the circle', BC_GO_NEAR * da + 1, kk * da + 1, 2),
+        for why, mm, pm, want in (('both', max(kk, BC_GO_NEAR) * da + 1, 0.0, 2), ('reach by Pm, M in the circle', BC_GO_NEAR * da + 1, kk * da + 1, 2),
                                   ('reach short', BC_GO_NEAR * da + 1, kk * da - 1, 1), ('M short', BC_GO_NEAR * da - 1, kk * da + 1, 1)):
             with self.subTest(why=why):
                 p = self.p.setup('_emit_phase', fac=Obj(), be=Obj(life=0.5), ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk)
