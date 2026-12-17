@@ -172,6 +172,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    winner only as a labelled hindsight fallback); a siege cancel by `tcan` w 5-7 or a `dstop` from raid / drain / disc /
    ops is no bad action; tax times, scenario name and the `%`-scaled keys (`d`, `grem`, `cv`, `hp`, `age`, `pc`: the
    logger strips `%`) are read as logged; a ForcePeace is never the target's `truce_with_leader`.
+   Treason guard (526f3ed, ef3db96, unrun): `Faction.onHostileAction` turns any hostile act on a target whose
+   `get_diplomaticOwner` is not at War into treason (Peace -> War, Traitor, the victim's unit gift); the owner is the
+   Fremen player for a neutral sietch (null without one) and the village owner for militia; no order path checked it.
+   Now `commands._do_on`, micro's Attack, `checkActionOrder`'s doActions (`army.build_treason_action`) and
+   `build_order_war` refuse it; `checkActionOrder`'s entry cancels such an order (`_treason_order_end`, armies freed);
+   muster skips, raze releases (`bcmem` why treason) and guards the Raze start. Check: `dtru` src micro / doact / order /
+   orderend, `dact` why treason, no `dstat` War without `dwar`, a ForcePeace under a siege ends it with a `dstop`.
 2. Base kill, `134810` (hp 99 -> 48 over g3030-3970, no regen). Causes: our council voted Harkonnen the Diplomatic
    Congresses winner at g3001, so its forced truce took it out of the war until g3320; Fremen struck alone 3 times
    (the bar read the strongest single M while 179k of allies were arriving); waves rot out after ~40 s and take 150-190 s
