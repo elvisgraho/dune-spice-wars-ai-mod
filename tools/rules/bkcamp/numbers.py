@@ -164,7 +164,7 @@ def _emit_numbers(c):
     # armies were skipped `refill`, the ring read 0 and the go aborted at 160 s). From the go on the raze's own gate decides
     # (a hurt wave must not end its go by shrinking M). The near-power sum below still takes it.
     fb.op('JSGte', a=gph, b=b.const('i32', 2), offset='m_ng')
-    _refill_gate(fb, b, cx, a, 'm_nn', 'm_rok', q=gq)
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_nn', 'm_rok')
     # ... and the muster must be able to take it (muster.py's entry: `free`, or one the campaign already claimed): an army in a
     # Resupply / Defense / Discovery / Military order, or between BC_DEP_* and vanilla's 0.9 resupply trigger with no claim of ours,
     # is on a heal trip (vanilla sends it 400-900 away, `skip busy`), not mustered. Counting it let the go start on M 1.2-1.5M

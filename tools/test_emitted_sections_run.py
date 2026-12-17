@@ -31,7 +31,7 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def setUp(self):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}
-        self.p.handlers = {}
+        self.p.handlers = {self.p.frames['_emit_numbers']['helpers']['land']: lambda fac, e: 0.0}  # aimod_land: on our land
         self.p.logs = []
         self.p.wars = set()
 
@@ -261,14 +261,19 @@ class EmittedSectionsRun(unittest.TestCase):
         reason string, and an available army falls through to the campaign's own claim and the next label."""
         from rules.thresholds import P_RAZE
         for why, state in (('busy', {}), ('dying', {'life': 0.0}), ('refill', {'supply': 0}), ('hold', {}),
-                           ('worm', {}), ('claim', {}), (None, {})):
-            with self.subTest(why=why):
+                           ('worm', {}), ('claim', {}), (None, {}),
+                           # the supply projection (shared `_arrive_gate`, SUP_U 0.35 per unit off our land, ring 100 out):
+                           # on our land at 700 with the base 500 from our land: 400 off it, 60 - 140 < 0.5 x 100: refill;
+                           # already marching (400 from our land), 200 to walk: arrives with 30 >= 0.15 x 100: ready
+                           ('refill', {'supply': 60, 'posx': 700, 'land': 0}), (None, {'posx': 300, 'land': 400})):
+            with self.subTest(why=why, state=state):
                 a = Obj(isMilitia=False, **state)
                 p = self.p.setup('_emit_go', t=100, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
-                                 bcmc={})
+                                 bcmc={}, be=Obj(posx=0, posy=0, land=500))
                 helpers = p.frame['helpers']
                 p.handlers = {helpers['striking']: lambda army: why == 'hold',
-                              helpers['wormonly']: lambda army: why == 'worm'}
+                              helpers['wormonly']: lambda army: why == 'worm',
+                              helpers['land']: lambda fac, e: e.get('land', 0.0)}
                 if why == 'claim':
                     p.maps[p.map_ids['tkp']][a] = P_RAZE + 1
                     p.maps[p.map_ids['tkt']][a] = 100

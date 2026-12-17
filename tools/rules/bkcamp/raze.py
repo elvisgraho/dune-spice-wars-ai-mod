@@ -112,7 +112,7 @@ def _emit_raze(c):
     drdq = bks.wave_left(fb, b, cx, dx_, 'dr_wk')
     fb.op('JSGte', a=drdq, b=gt, offset='dr_wd')
     fb.label('dr_wk')
-    _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=True)
+    _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=True, be=be)
     fb.op('JAlways', offset='dr_g2')
     fb.label('dr_wd')
     _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=False)

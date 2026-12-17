@@ -499,7 +499,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffv, offset='muw_g')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='muw_ok')
     fb.label('muw_g')
-    _refill_gate(fb, b, cx, x, 'mu', 'muw_ok')
+    _arrive_gate(fb, b, cx, helpers, x, be, 'mu', 'muw_ok')
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset='mu_ok')
     # a member in a live Resupply order refills first: not renewed, its claim lapses and vanilla's Resupply(1, 1)

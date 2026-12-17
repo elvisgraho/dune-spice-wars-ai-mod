@@ -18,7 +18,7 @@ BC_RING_K = 1.0      # the go strikes once the members' ready power >= this x D 
 BC_RING_M = 0.7      # ... or >= this x the strongest member's M (most of the mustered force at the strike points) ...
 BC_GATHER_MAX = 150  # ... or this many s into the go (waiting in enemy land drains supply; below BC_GO_MAX: at 240
                      # the go ended in regroup the moment the lead might strike, no Raze in 4 waves, match 00:00)
-BC_KS_RING = 100     # kit strike: the assembly ring's radius from the base (guns reach 80) ...
+BC_KS_RING = BC_ARR_RING  # (shared.py: the supply projection's ring) kit strike: the assembly ring's radius from the base (guns reach 80) ...
 BC_KS_AT = 45        # ... an army this close to the ring point is on the ring (ready, and stays)
 BC_KS_SAFE = 105     # ... a ring bearing is safe when no turret village lies nearer than this to its point (battery range 80 + pad)
 BC_KS_TUR_R = 220    # ... the leader's villages this close to the base with turret cover count (the retired raze.py field / turret-village targets)
@@ -428,7 +428,7 @@ def _emit_go(c):
     gdq = bks.wave_left(fb, b, cx, y, 'gr_nw')
     fb.op('JSGte', a=gdq, b=gt, offset='gr_d')
     fb.label('gr_nw')
-    _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=True, worm='gr_wm')
+    _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=True, worm='gr_wm', be=be)
     gqx = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=gqx, fun=pw, arg0=y)
     fb.op('JFalse', cond=apok, offset='gr_np')
@@ -551,7 +551,7 @@ def _emit_go(c):
     z = _army_loop(fb, b, garr, b.field(garr, 'length'), zk, 'gz', 'gzd')
     # the dispatch's eligibility is the commit's (`_ready_gate`: orders, life / supply, hold, claim at the raze's priority),
     # then the campaign's own claim; one skip reason per army is logged at `gz_sk`
-    _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=True)
+    _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=True, be=be)
     _claim_member(fb, b, cx, helpers, bcmc, z, t, 'gz_cl')
     fb.op('JAlways', offset='gz_el')
     fb.label('gz_cl')

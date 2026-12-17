@@ -234,7 +234,12 @@ Where death or survival cannot be established, report unknowns.
   98%: the go (g2015) dispatched 14 / 10 / 5 armies, then 80 `skip why refill` at 230-390 from the base pulled them
   out mid-approach (mustered at supply 0.5, they fell under it crossing enemy land); ring 212k >= need 192k once at
   g2105 (75 s after dispatch, no strike), ring 0 and `kabort` at g2185; no second go in 4000 s (plan mostly
-  `disrupt`). Being coded: dispatch on projected arrival supply, no refill pull of a dispatched army. Open: one wave can't kill 40000 hp at 12-24 hp/s;
+  `disrupt`). The g2105 wait was right (ring 212k under the 0.6 x Da commit bar 383k; ring + arr 600k was coming).
+  Coded (batch 14): `shared._arrive_gate` projects arrival supply (supply - 0.35 x the off-land leg to the ring);
+  before dispatch an army must arrive with 0.5 of max, once marching only an arrival under 0.15 (the raze's starving
+  floor) or life under 0.6 pulls it; M, the muster claim and the raze pre-wave read the same gate. Live: `skip
+  refill` near 0 after dispatch, first `gather` ring + `arr` >= 0.5 x M, a `kstrike` within 150 s of dispatch; far
+  stagings (Smugglers 600+ off-land) no longer count. Open: one wave can't kill 40000 hp at 12-24 hp/s;
   the base-zone Supply Drop never cast; Smugglers' staging 640-970 out.
 - [ ] Not built from the kill plan: the switching rule's "kill close" test, and
   the anvil (Plan B: strike when the defender's army `Da` stays under half its median for 60 s; `window` rows are the

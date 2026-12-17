@@ -18,7 +18,8 @@ BC_DR_T = 2          # ... re-sent this often while idle there (an idle army: at
 BC_DR_BUSY_T = 20    # ... and this often while it has an action running (its ArmySiege walk: not restarted)
 BC_DEP_SUP = 0.5     # muster / direct raze before its wave left: below this supply share or BC_DEP_LIFE life an army
 BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
-BC_AT_RING = 120      # an army this close to the strike point is ready to strike
+BC_ARR_RING = 100    # the assembly ring's radius from the base (go.py BC_KS_RING): the march's supply projection ends there
+BC_AT_RING = 120     # an army this close to the strike point is ready to strike
 BC_FOOT_NEAR = 350   # our staging structure this close to the base is the strike point (a foothold: our land)
 BC_FF_GO_T = 180     # ... and the siege, once out (they hold BC_FF_K x H there), stays out this many s
 BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
@@ -72,7 +73,51 @@ def _refill_gate(fb, b, cx, a, refill, ok, q=None):
     fb.label(ok)
 
 
-def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=None):
+def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok):
+    """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring with
+    enough supply; label `ok` is placed after the test (an army without supply passes). Arrival supply = supply - SUP_U x
+    the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit);
+    `aimod_land` = the distance to our nearest structure on our own zone. An army on our land (within BC_STAGE_AT of one:
+    not dispatched yet) walks the part of the way from the base's distance to our land, and must arrive with BC_DEP_SUP of its
+    max; one already off our land is on the march (the wave's, whole way off our land) and stays unless it can no longer
+    arrive above DR_HOLD_SUP (the starving floor the raze keeps its armies down to). Replaces the plain supply share, which let
+    armies leave just above 0.5 and fall under it crossing enemy land (match 20261217-022227: 80 `skip refill` at 230-390 out)."""
+    u = _uid('ag')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=refill)
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=b.const('f64', 0), offset=ok)
+    fac = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=fac, src=b.call('ent.Entity.get_owner', a))
+    e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=e, src=a)
+    bb = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=bb, src=be)
+    la, lb, leg, fl = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Call2', dst=la, fun=helpers['land'], arg0=fac, arg1=e)
+    fb.op('Call2', dst=lb, fun=helpers['land'], arg0=fac, arg1=bb)
+    fb.op('Sub', dst=leg, a=b.call('ent.Entity.getDistTo', e, bb), b=b.const('f64', BC_ARR_RING))
+    fb.op('JSGte', a=leg, b=b.const('f64', 0), offset=u + 'p')
+    fb.op('Mov', dst=leg, src=b.const('f64', 0))
+    fb.label(u + 'p')
+    fb.op('JSLte', a=la, b=b.const('f64', BC_STAGE_AT), offset=u + 'on')
+    fb.op('Mov', dst=fl, src=_ratio(fb, b, DR_HOLD_SUP))  # on the march
+    fb.op('JAlways', offset=u + 'c')
+    fb.label(u + 'on')  # on our land: only the part from its edge to the ring is off it
+    fb.op('Mov', dst=fl, src=_ratio(fb, b, BC_DEP_SUP))
+    fb.op('Sub', dst=lb, a=lb, b=b.const('f64', BC_ARR_RING))
+    fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u + 'm')
+    fb.op('Mov', dst=lb, src=b.const('f64', 0))
+    fb.label(u + 'm')
+    fb.op('JSLte', a=leg, b=lb, offset=u + 'c')
+    fb.op('Mov', dst=leg, src=lb)
+    fb.label(u + 'c')
+    fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
+    fb.op('Sub', dst=leg, a=b.call('ent.Army.get_supply', a), b=leg)  # supply on arrival
+    fb.op('Mul', dst=fl, a=fl, b=b.call('ent.Army.get_maxSupply', a))
+    fb.op('JSLt', a=leg, b=fl, offset=refill)
+    fb.label(ok)
+
+
+def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=None, be=None):
     """The one eligibility of the base-kill strike, for the commit (go.py counts the ready attackers) and the dispatch
     (go.py's march to the ring point, raze.py's waves): the same army ids, the same checks. Jump to `skip` with the reason
     in String register `why` when the army (any order holds it: busy; dying; refilling when `refill`; waiting out a strike
@@ -93,7 +138,7 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     fb.label(u + 'od')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, LIFE_CRIT), offset=u + 'dy')
     if refill:
-        _refill_gate(fb, b, cx, army, u + 'rf', u + 'rk')
+        _arrive_gate(fb, b, cx, helpers, army, be, u + 'rf', u + 'rk')
     e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=e, src=army)
     r = fb.reg(cx.t('bool'))

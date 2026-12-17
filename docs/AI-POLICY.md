@@ -433,7 +433,16 @@ supporter Raze orders, field-target selection and turret-village latch have been
   (`BC_KS_TO_K` x the Da bar) commits (`kstrike why plateau`); under the floor it logs
   `kabort`, sets `bcsgu` and the phase regroups at once (reinforce at the muster, restage
   in a new go); growth keeps waiting. `BC_KS_GATHER_MAX` stays the one fixed max (armies idle
-  in enemy land drain supply, and the go cap must leave the wave time to fight). These clocks (`BC_KS_DECIDE_T`, the plateau read,
+  in enemy land drain supply, and the go cap must leave the wave time to fight). The refill gate of M, the muster and the ring march (`shared._arrive_gate`)
+  projects the supply an army arrives with: supply - `SUP_U` x the leg walked off our land to the ring (100 from the base; an
+  army on our land walks only from its edge, the base's `aimod_land` distance less the ring; one more than `BC_STAGE_AT` off our
+  land walks the whole distance). It needs `BC_DEP_SUP` of its max on arrival to be dispatched or counted, but only
+  `DR_HOLD_SUP` once on the march: a dispatched army belongs to the wave and `refill` pulls it only when it can no longer
+  arrive above the starving floor (life under `BC_DEP_LIFE` still pulls it). A plain 0.5 share let armies leave just above it and
+  fall under it crossing enemy land (match 20261217-022227: 80 `skip refill` at 230-390 out, ring 212k >= need, arrivals
+  gone, `kabort`). A staging whose walk off our land costs more than the army's supply (Smugglers 600+, max supply 155-200)
+  never counts. A plateau commit waits `BC_KS_DECIDE_T` s from the dispatch even with the ring at the floor: the arrivals still
+  on the way size the wave (only the 0.6 x Da bar commits earlier). These clocks (`BC_KS_DECIDE_T`, the plateau read,
   `BC_KS_GATHER_MAX`) count from the base's latest member dispatch (map `bcapt`, a member's first `approach` pass of this go), not
   from the go time: a member whose armies left late (match 20261217-013103: Fremen's foothold wait, 175 s of a 200 s go, then
   `kabort` 25 s after its `approach`) is not counted out. The ring, arriving power and floor are already sums over every member
