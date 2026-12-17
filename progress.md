@@ -26,7 +26,7 @@ Last checked against archives: `20261217-134810` (build d3955c2, killplan) and `
    (the bar read the strongest single M while 179k of allies were arriving); waves rot out after ~40 s and take 150-190 s
    to return (base under fire ~450 of 1000 s); Smugglers never came: its nearest no-drain ground is ~780 from Arrakeen,
    the walk costs more supply than its armies carry (`skip refill` 145; Pm and dispatch agree, `pmx` p / pm are coalition
-   totals), no foothold (`uhqp` lead pay 0, `footx` why 4 Authority). Built, unrun: the go waits for arrivals (`ks_bw`,
+   totals), no foothold (HQs are no foothold: attr 1320 is granted by nothing; `footx` why 4 Authority). Built, unrun: the go waits for arrivals (`ks_bw`,
    0baa899); a member at peace with the target holds its staged armies (`bcamp nowar` `n` / `s`, fd5a8e9); P / Pm =
    own armies + fresh partner posts (`bcpo` / `bcpq`), M by army position, `pmx` `po` / `pmo`; `rot` `hp0%`; `vd` on
    campaign rows. Supply Drop `opveto` is vanilla's own attempt (by design). Kill close (`vplan mode close`,

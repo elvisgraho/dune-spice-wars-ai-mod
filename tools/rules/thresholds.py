@@ -411,13 +411,8 @@ UHQ_EXT_BASE = 10  # extension score = this (vanilla AI_BuildingScore_BaseValue)
                    # when the host produces at least one listed resource's minimum; else no score: the slot waits
 UHQ_HU = 40        # Harvesters' Union (id TraffickingStation, +2% spice for us and allies): first everywhere
 # pay (rules/uhq.py `aimod_uhqpay`): the Annex reserve and the HQ cap protect Authority from filler HQs, not from one that
-# pays. A village of the base-kill target within UHQ_LEAD_R of its main base is a foothold only for a faction with attribute UHQ_ZONE_ATB (no-drain staging
-# ground; one is enough) and passes both; any other host passes the reserve when its best production-extension gain per day reaches
-# UHQ_PAY_PER_AU x the Authority the install costs (escalating cost: income HQs stop on their own around the 12th).
-UHQ_LEAD_R = 450      # foothold: host within this of the target's main base (Arrakeen 107-312 to its villages in the logs)
-UHQ_ZONE_ATB = 1320   # attribute Region_HasUWHQ_AlliedTerritory: an HQ's zone is no-drain ground only for a faction that holds it; no trait or
-                      # development of the data grants it (killplan 134810: nearest no-drain ground 780 with HQs 107-326 from the base), so the lead pay is off
-UHQ_LEAD_PAY = 1000   # pay of a foothold (far above any production gain, so footholds sort first)
+# pays: any host passes the reserve when its best production-extension gain per day reaches UHQ_PAY_PER_AU x the Authority the
+# install costs (escalating cost: income HQs stop on their own around the 12th). No foothold pay: an HQ zone is no no-drain ground.
 UHQ_PAY_PER_AU = 0.25  # income pay needed per Authority of the install (gain / day; extension gains run 2-15)
 UHQ_PAY_FRESH = 1     # s: the placement honours the cap wrapper's pay flag this long (same tick)
 RES_SOLARI, RES_PLASCRETE, RES_FUEL, RES_WATER, RES_KNOWLEDGE, RES_INTEL = 1, 2, 4, 5, 9, 54  # resource sheet rows

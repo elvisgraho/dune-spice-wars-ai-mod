@@ -21,16 +21,11 @@ host-gain extensions were built.
   only, and a full HQ's Harvesters' Union pair at UHQ_HU failed every pick and starved the village buildings. Log
   `uhqx` once per HQ per 60 s.
 - **Pay** (`aimod_uhqpay(v, f)`, read by the cap wrapper and the placement): what an HQ of ours in village v pays: its best
-  production-extension gain per day (income) + UHQ_LEAD_PAY when v belongs to the base-kill target (`_bk_target`) within
-  UHQ_LEAD_R of its main base and none of the target's villages there hosts an HQ of ours yet (a foothold: its zone is
-  no-drain ground for the campaign's staging), **only for a faction that holds attribute 1320** (`Region_HasUWHQ_AlliedTerritory`,
-  the engine's own condition for an HQ zone in `alliedZones`): no trait or development of the data grants it (killplan 134810: HQs
-  at 107-326 from Arrakeen from game second 1110 on, nearest no-drain ground 780), so the lead pay is inert until one does.
-  The cap and the Annex reserve exist to keep filler HQs from eating the
-  Authority; when either binds, a scan of every other faction's villages lets the install through if one pays (a foothold
-  passes both; income passes the reserve at gain >= UHQ_PAY_PER_AU x the install's Authority) and the placement keeps only
-  paying hosts then (flag map `uhqpf`, UHQ_PAY_FRESH). A foothold candidate also wins the placement whenever one is
-  offered, reserve or not. Logs: `uhqres` pay / floor, `uhqp` pay / thr.
+  production-extension gain per day (income). The Annex reserve exists to keep filler HQs from eating the Authority; when it
+  binds, a scan of every other faction's villages lets the install through if one pays at gain >= UHQ_PAY_PER_AU x the install's
+  Authority, and the placement keeps only paying hosts then (flag map `uhqpf`, UHQ_PAY_FRESH). The cap has no lift. There is no
+  foothold pay: an HQ's zone is not no-drain ground (attribute 1320 is granted by nothing, docs/strategy/Smugglers.md).
+  Logs: `uhqres` pay / floor, `uhqp` pay / thr.
 - **Foothold hold** (cap wrapper): while the campaign's foothold Annex is bound by Authority (a fresh denial reading, `bkstate.denial_need`:
   the cost of the cheapest refused candidate or of the running capture), no install that leaves less Authority than that cost. The
   reading used to steer only the Annex scoring; income HQs (pay >= floor) took the Authority first (killplan 134810: Authority
@@ -129,32 +124,9 @@ def build_uhq_best_gain(cx):
     return fb.build()
 
 
-def _base_dist(fb, b, cx, own, v, md):
-    """md (f64) = distance from structure v to faction own's nearest main base (1 << 30 without one)."""
-    fb.op('Mov', dst=md, src=b.const('f64', 1 << 30))
-    bases = b.field(own, 'mainBases')
-    done, loop = _uid('bdd'), _uid('bdl')
-    fb.op('JNull', reg=bases, offset=done)
-    j = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=j, src=b.const('i32', 0))
-    b.loop_head(loop)
-    fb.op('JSGte', a=j, b=b.field(bases, 'length'), offset=done)
-    me = b.cast(b.call('hl.types.ArrayObj.getDyn', bases, j), 'ent.Entity')
-    fb.op('Incr', dst=j)
-    fb.op('JNull', reg=me, offset=loop)
-    d = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', me, v))
-    fb.op('JSGte', a=d, b=md, offset=loop)
-    fb.op('Mov', dst=md, src=d)
-    fb.op('JAlways', offset=loop)
-    fb.label(done)
-
-
 def build_uhq_pay(cx, gain):
     """aimod_uhqpay(v: village, fac: Faction) -> f64 what an HQ of ours in v pays (0: one stands there already, or nothing
-    to gain): the best production-extension gain there (income, Solari-equivalent / day) + UHQ_LEAD_PAY when v belongs
-    to the faction our base-kill plan targets (`_bk_target`: the leader we project force against) and lies within
-    UHQ_LEAD_R of its main base: the zone is no-drain ground the campaign stages on (a foothold)."""
+    to gain): the best production-extension gain there (income, Solari-equivalent / day)."""
     fb = FB(cx, [cx.t('ent.Structure'), cx.t('ent.Faction')], cx.t('f64'))
     b = B(fb)
     res = fb.reg(cx.t('f64'))
@@ -163,37 +135,6 @@ def build_uhq_pay(cx, gain):
     fb.op('JNull', reg=1, offset='end')
     fb.op('JTrue', cond=b.call('ent.Structure.hasUWHeadquarters', 0, 1), offset='end')
     fb.op('Call1', dst=res, fun=gain, arg0=0)
-    # the lead pay is for a zone that really is no-drain ground: the faction holds attribute 1320 (Faction.computeCacheData)
-    has = cx.fn('ent.Object.hasAttribute')
-    hat = [a_.value for a_ in cx.code.types[has.type.value].definition.args]
-    hobj, href, hfac = fb.reg(hat[0]), fb.reg(hat[2]), fb.reg(hat[3])
-    fb.op('Mov', dst=hobj, src=1)
-    fb.op('Null', dst=href)
-    fb.op('Null', dst=hfac)
-    hres = fb.reg(cx.t('bool'))
-    fb.op('Call4', dst=hres, fun=has.findex.value, arg0=hobj, arg1=b.const('i32', UHQ_ZONE_ATB), arg2=href, arg3=hfac)
-    fb.op('JFalse', cond=hres, offset='end')
-    ld = _bk_target(fb, b, cx, 1, 'end')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', 0), b=ld, offset='end')
-    md = fb.reg(cx.t('f64'))
-    _base_dist(fb, b, cx, ld, 0, md)
-    fb.op('JSGt', a=md, b=b.const('f64', UHQ_LEAD_R), offset='end')
-    # one foothold is enough: none of its villages near the base hosts an HQ of ours yet
-    lvs = b.call('ent.Faction.getVillages', ld)
-    fb.op('JNull', reg=lvs, offset='lead')
-    k = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k, src=b.const('i32', 0))
-    b.loop_head('fh')
-    fb.op('JSGte', a=k, b=b.field(lvs, 'length'), offset='lead')
-    w = b.cast(b.call('hl.types.ArrayObj.getDyn', lvs, k), 'ent.Structure')
-    fb.op('Incr', dst=k)
-    fb.op('JNull', reg=w, offset='fh')
-    fb.op('JFalse', cond=b.call('ent.Structure.hasUWHeadquarters', w, 1), offset='fh')
-    _base_dist(fb, b, cx, ld, w, md)
-    fb.op('JSGt', a=md, b=b.const('f64', UHQ_LEAD_R), offset='fh')
-    fb.op('JAlways', offset='end')
-    fb.label('lead')
-    fb.op('Add', dst=res, a=res, b=b.const('f64', UHQ_LEAD_PAY))
     fb.label('end')
     fb.op('Ret', ret=res)
     return fb.build()
@@ -252,7 +193,7 @@ def _count_hqs(fb, b, cx, fac, n, no):
     ln = b.field(structs, 'length')
     i = b.const('i32', 0)
     fb.op('Mov', dst=n, src=b.const('i32', 0))
-    loop, done, skip = _uid('hq'), _uid('hqd'), _uid('hqs')
+    loop, done = _uid('hq'), _uid('hqd')
     b.loop_head(loop)
     fb.op('JSGte', a=i, b=ln, offset=done)
     s = b.cast(b.call('hl.types.ArrayObj.getDyn', structs, i), 'ent.Structure')
@@ -337,18 +278,8 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     near = fb.reg(cx.t('f64'))
     fb.op('Add', dst=near, a=au, b=b.const('f64', UHQ_NEAR_AU))
     fb.op('JSLt', a=near, b=cmf, offset='end')  # the Annex is far off: build
-    def pay_lift(tag):
-        # the cap or the reserve binds: an HQ that pays still goes. A foothold in the base-kill target's land (pay >=
-        # UHQ_LEAD_PAY) passes both; an income HQ passes the reserve (not the cap) when its gain / day reaches
-        # UHQ_PAY_PER_AU x its Authority cost (aimod_uhqpay); the placement then keeps only paying hosts (flag `uhqpf`)
-        _pay_scan(fb, b, cx, fac, pay, best)
-        fb.op('JSLt', a=best, b=b.const('f64', UHQ_LEAD_PAY), offset=tag + 'nl')
-        _flag_pay(fb, b, cx, fac)
-        fb.op('JAlways', offset='end')
-        fb.label(tag + 'nl')
-
     fb.label('strict')  # the reserve binds: au, nxt, cmf are set on every path here
-    pay_lift('rs')
+    _pay_scan(fb, b, cx, fac, pay, best)  # an income HQ passes the reserve when its gain / day reaches the floor (flag `uhqpf`)
     flr = fb.reg(cx.t('f64'))
     _pay_floor(fb, b, cx, n, flr)
     fb.op('JSLt', a=best, b=flr, offset='bind')
@@ -362,8 +293,7 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     _log_ev(fb, b, cx, helpers, 'uhqres', [('f', fb.get(fac, 'kind')), ('n', nf2), ('au', au), ('left', nxt),
                                            ('cmin', cmf), ('pay', best), ('floor', flr)])
     fb.op('JAlways', offset='end')
-    fb.label('capped0')  # the cap binds (Smugglers: only they hold HQs); only a foothold lifts it
-    pay_lift('cp')
+    fb.label('capped0')  # the cap binds (Smugglers: only they hold HQs)
     fb.label('capped')
     fb.op('Bool', dst=stop, value=True)
     _throttle(fb, b, cx, 'uhqcap', fac, 120, 'end')
@@ -433,9 +363,8 @@ def build_uhq_place(cx, helpers, gain, pay, new_ids):
         fb.op('Mov', dst=own, src=b.cast(b.call('ent.Entity.get_owner', v), 'ent.Faction'))
         fb.op('JNull', reg=own, offset=skip)
 
-    # pass 0: the best pay among the candidates (aimod_uhqpay) and the pay a candidate needs to stay: a foothold in the
-    # base-kill target's land (pay >= UHQ_LEAD_PAY) whenever a candidate is one; else, when the cap wrapper let this
-    # install through on its pay (flag `uhqpf`, within UHQ_PAY_FRESH), the income floor of this install. Never drops all
+    # pass 0: the best pay among the candidates (aimod_uhqpay) and the pay a candidate needs to stay: when the cap wrapper
+    # let this install through on its pay (flag `uhqpf`, within UHQ_PAY_FRESH), the income floor of this install. Never drops all
     # (the best candidate meets it): vanilla gets a non-empty map
     zf = b.const('f64', 0)
     mx, thr, pv, fl = (fb.reg(cx.t('f64')) for _ in range(4))
@@ -450,10 +379,6 @@ def build_uhq_place(cx, helpers, gain, pay, new_ids):
     fb.op('Mov', dst=mx, src=pv)
     fb.op('JAlways', offset='p0')
     fb.label('p0d')
-    fb.op('JSLt', a=mx, b=b.const('f64', UHQ_LEAD_PAY), offset='nolead')
-    fb.op('Mov', dst=thr, src=b.const('f64', UHQ_LEAD_PAY))
-    fb.op('JAlways', offset='thd')
-    fb.label('nolead')
     flv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'uhqpf'), fb.dyn(1))
     fb.op('JNull', reg=flv, offset='thd')
     fb.op('SafeCast', dst=fl, src=flv)
