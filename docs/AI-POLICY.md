@@ -33,6 +33,33 @@ Paths below are relative to [tools/rules](../tools/rules/) unless specified.
    transition before adding another veto, multiplier, timer or command writer. Prefer a local
    correction in the existing owner. Generalize only when several callers need the same fact.
 
+### Settled decisions
+
+Decided on live evidence between 2026-12-15 and 2026-12-17. Reopen one only with a new log that contradicts the
+evidence named here; each was changed back and forth before it settled.
+
+- **No behavior switches** (user, 12-16). A change is the behavior, a live match judges it, git reverts it. Only
+  `VANILLA_FACTIONS` stays as configuration (`4aaae99` folded the 20-odd `BC_*` / `WORM_*` / `GOALS_*` switches).
+- **Hegemony finish** is the listed tax steps, then a rate of 1000 per 25 days; no observed-rate window. The window rate
+  read the opening's jumps (el 32 vs real 86 at g1030) and stepped when its baseline rotated; a replay over 16
+  archives gave MAE 0.25-0.33 at 17-25k against 0.55-1.28 (`caf21e9`, after `73ccef3` added it an hour earlier).
+- **A sitting hegemony leader at the late top keeps the role** whatever the rate ETAs say, and accelerate needs our own
+  finish no later than the leader's (`SELF_RACE` 1.0; an unknown own finish never races). Killplan `0a798807` flipped
+  accelerate / intervene six times and sent the leader two peaces; `125641`, `132825`, `134810` show one `vplan`
+  transition per faction and no accelerate.
+- **One reach for the campaign: max(Pm, M).** Muster entry, exit and go read the same reach against the go bar; a
+  separate exit bar left a dead band where a muster could neither go nor leave (`050843`, `d5ed795` -> `d06315d`).
+- **The base outranks the village.** Leader-village presses yield to a live campaign past attrition; only armies the
+  arrival gate refuses take a leader village (user). The strike mass bar scales with the base's remaining life
+  (damage ~ N^2, REVERSING), so do not retune it as a flat ratio.
+- **One owner per army per order stage.** spos stamps its step and micro yields; the Flee Move owner ends at arrival;
+  the leash owns its occupier. A conflict is fixed in the owner, never with another command writer.
+- **Dead armies and structures are handled at the producer**: `hbad` / `heal-dead` are gone, the slot test of heal,
+  Resupply, strand and muster destinations replaced them. `noRender3d` is gone (no speed gain, it caused the memory
+  growth: +1860..2456 MB per game hour, now +175).
+- **No gate on assassination at peace**: `build_order_war` asks only for ArmyFight / ArmySiege. The loop it fixed
+  (745 cancels, `053641`) is gone; the peace case itself has not been seen live.
+
 ## 2. Decision layers
 
 | Decision | Owner | Boundary |
