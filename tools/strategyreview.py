@@ -986,7 +986,8 @@ def short(rev):
                 f'({sum(e["order_ends"].get("Cancel", 0) for e in eps)} cancelled)') if eps else \
             ('leads' if d['plan'] and d['plan']['plan'] == 'lead' else 'no active plan')
         if d.get('lead'):
-            what += f'; lead since {_fmt_g(d["lead"]["since_g"])}, h {d["lead"]["h_then"]:.0f} -> {d["lead"]["h_now"]:.0f}'
+            hs = ['?' if v is None else f'{v:.0f}' for v in (d['lead']['h_then'], d['lead']['h_now'])]  # no reading yet at the lead's start
+            what += f'; lead since {_fmt_g(d["lead"]["since_g"])}, h {hs[0]} -> {hs[1]}'
         r = d['raids']
         what += f'; raids {r["starts"]} starts / {r["refusals"]} refusals'
         if d['cost']:
