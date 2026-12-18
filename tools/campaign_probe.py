@@ -93,7 +93,7 @@ class Probe:
     WANTED = frozenset({'build_force_peace', 'build_uhq_cap', 'build_ndland', 'build_rlen', 'build_rhop', 'build_leave', 'build_unsafe', 'build_vheg', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', '_emit_npstage', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', 'build_focus', '_micro_site',
-                        'build_retreat', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
+                        'build_retreat', 'build_base_alarm', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
                         'build_striking', 'build_empty_resupply', 'build_goals', 'build_goal_weight',
                         'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup', 'build_raidsup', 'build_opzone',
                         'build_op_test', '_vapors', 'build_cfire', '_build_steal_cancel', 'build_bkill_tick', 'build_victory_tick',

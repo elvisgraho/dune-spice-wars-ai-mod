@@ -27,7 +27,7 @@ from rules.world import *  # noqa: F401,F403
 from rules.defend import *  # noqa: F401,F403
 from rules.heal import (
     build_mission, fix_retreat_all, build_retreat, build_unsafe,
-    safe_heal, build_flee_stamp, pick_life, no_regen_heal,
+    safe_heal, build_flee_stamp, pick_life, no_regen_heal, build_base_alarm,
 )
 from rules.hunt import build_hunt
 from rules.siege import *  # noqa: F401,F403
@@ -328,6 +328,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_spice_hold(cx, helpers, new_ids))  # rules/trade.py: vanilla's Spice exchange keeps the share the tax needs
     report.update(build_siege_choam(cx, helpers, new_ids))  # rules/siegespend.py: vanilla's CHOAM share buy waits while our base is besieged
     report.update(build_defense_truce(cx, helpers, new_ids))  # ... a Defense's enemy group never holds a peace partner's army
+    report.update(build_base_alarm(cx, new_ids))  # rules/heal/homehold.py: our main base's Defense at the first enemy within 80, not at the siege
     report.update(build_peace_targets(cx, helpers, new_ids))  # ... no worm ride / ArmyFight action on a peace partner's army
     report.update(build_treason_action(cx, helpers, new_ids))  # ... no ArmyFight / ArmySiege from checkActionOrder on a faction we are not at war with (treason)
     report.update(build_buy_log(cx, helpers, new_ids))  # ... `buyx`: why a unit buy failed (diagnostic)

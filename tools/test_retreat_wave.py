@@ -127,6 +127,17 @@ class RetreatWrapperRuns(unittest.TestCase):
                 bal, logs = w.run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
 
+    def test_the_wrapper_runs_with_our_main_base_at_the_fight(self):
+        """The own-base hold with no Defense order (heal/homehold.py `_rt_mbd`): our main base near the centroid, and far from it."""
+        from rules.thresholds import HOME_HOLD_R
+        p = Probe.shared()
+        for dist in (HOME_HOLD_R // 2, 3 * HOME_HOLD_R):
+            with self.subTest(dist=dist):
+                w = Wrapper(p, raw=0.0)
+                w.fac['mainBase'] = Obj(posx=w.wave.get('posx') + dist, posy=0)
+                bal, logs = w.run()
+                self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
+
     def test_the_wrapper_runs_a_retreat_latch_then_its_release(self):
         """The vanilla retreat latch (heal/vlatch.py): a low balance latches, the next calls run held and released, no trap."""
         p = Probe.shared()
