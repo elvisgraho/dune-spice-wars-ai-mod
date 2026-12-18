@@ -696,6 +696,15 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('deny'))
     # ---- the response sets the level (the one projection), the needs and the fallback
     fb.label('v_set')
+    # the whole kill does not fit a hegemony leader's finish and no strike is out (`press`): the base strike is damage, the finish is cut by
+    # the leader's villages, so the campaign's armies it has not sent to the ring once its own due passed are released to them (bkstate
+    # `press_late`; killplan 20261218-140258: three members held a go that never struck for 400 g while Atreides won by Hegemony, `lnd` the
+    # fresh 11 d against `kd` 77-85 d). The base attack itself is unchanged: only what it will not bring in time is freed. One post, every pass
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(fac))
+    _ne(fb, b, resp, 'intervene', 'v_pcn')
+    _ne(fb, b, mode, 'press', 'v_pcn')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(fac), fb.dyn(t))
+    fb.label('v_pcn')
     _ne(fb, b, resp, 'intervene', 'v_kfx')  # the idle slack belongs to a kill that fits: any other response drops it
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))  # the plan runs again: no floor
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOORL), fb.dyn(fac))

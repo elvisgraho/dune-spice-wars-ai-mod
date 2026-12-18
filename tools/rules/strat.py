@@ -411,6 +411,9 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     kmu = b.field(kmo, 'units')
     fb.op('JNull', reg=kmu, offset=ku + 'o')
     kma = _army_loop(fb, b, kmu, b.field(kmu, 'length'), kj, ku + 'u', ku + 'o')
+    bks.press_late(fb, b, cx, fac, kcb, kma, ku + 'pl')  # released by a `press` response past the go's due: the press keeps it (bkstate)
+    fb.op('JAlways', offset=ku + 'u')
+    fb.label(ku + 'pl')
     _arrive_gate(fb, b, cx, helpers, kma, kcb, ku + 'u', ku + 'k')  # the gate refuses it: the press may keep it
     fb.op('Mov', dst=why, src=fb.string('camp'))
     fb.op('JAlways', offset='drop')  # the campaign counts this army: it goes to the muster

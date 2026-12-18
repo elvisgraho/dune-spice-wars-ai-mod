@@ -9,7 +9,7 @@ level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by c
 PLAN_ETA). The victory observation / decision maps are named below."""
 from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid
 from rules.armyclaims import _bk_target
-from rules.thresholds import CLAIM_TTL, CONTEST_SPD, DEF_FC_T, DEF_GATE, DEN_FRESH, LOCAL, RES_AUTHORITY
+from rules.thresholds import BC_M_R, BC_PRESS_LATE, CLAIM_TTL, CONTEST_SPD, DEF_FC_T, DEF_GATE, DEN_FRESH, LOCAL, RES_AUTHORITY
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -112,6 +112,7 @@ KILL_FIT = 'bckf'     # faction -> game time its kill estimate (victory.py) stop
 KIT_TO = 'bckto'      # B -> time a member's kit wait ran out (phase.py kit_gate): the wait is over for the whole muster (the phase start <= this), whatever the l2 / kit posts read on later passes
 REL_ARMY = 'bcrl'    # army -> last time the kit wait release left it unclaimed (muster.py): once the release ends the muster takes it back out of its own order (a siege / raid) for the go
 SPARE_ARMY = 'bcsa'   # army -> last time the campaign left it unclaimed as spare (member.py quota `spo` / `spq`, muster.py and go.py): strat `_launch_ready` takes it for a leader village while the stamp is fresh (SPARE_FRESH)
+PRESS_CUT = 'bcpc'    # faction -> game time its victory response last read `press` (victory.py: a hegemony leader whose whole base kill does not fit its finish, the campaign still strikes for damage); removed on every other pass. While posted, an army the go has not sent (not on the ring) once the stack's due (GO_DUE) passed with no strike committed is the leader's villages' (`press_late`), not the base's
 
 # ---- maps of other rules the campaign, sdrop and the ops brain read (the strings stay as stored: logs and docs name them)
 PLAN_LEVEL = 'bkv'     # faction -> its military level, the one projection of the victory decision (0 none, 1 disrupt, 2 intervene;
@@ -297,6 +298,25 @@ def plan_level_below(fb, b, cx, fac, level, skip):
 def wave_left(fb, b, cx, army, missing, dst=None):
     """The time `army` left with a wave (map WAVE_LEFT) in an f64 register; jump to `missing` when it never did."""
     return _map_val(fb, b, cx, _global_map(fb, b, cx, WAVE_LEFT), army, missing, dst)
+
+
+def press_late(fb, b, cx, fac, be, army, no):
+    """Fall through when `army` of faction `fac` is released from the base campaign on `be` to the leader's villages; else jump to
+    `no`. The campaign's base strike cannot end a hegemony leader's win in time (victory.py `press`, map PRESS_CUT fresh), so what it
+    holds past its own due serves nothing: no strike committed, the stack's due on the ring (GO_DUE) passed by BC_PRESS_LATE s, and the
+    army is not on the ring (BC_M_R from the base). The go's own gather stays (an army near the base, a marcher: it holds an order the
+    press does not take). Same test for the press's hold (pressready `_launch_ready`), its keep (strat `camp` drop) and the dispatch's
+    take of a leader-village press (shared `_takeable`): one release, no flip between them (docs/AI-POLICY.md "Victory planner" press)."""
+    pc = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, PRESS_CUT), fb.dyn(fac))
+    fb.op('JNull', reg=pc, offset=no)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, STRIKE), fb.dyn(be)), offset=no)
+    dv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_DUE), fb.dyn(be))
+    fb.op('JNull', reg=dv, offset=no)
+    due = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=due, src=dv)
+    fb.op('Add', dst=due, a=due, b=b.const('f64', BC_PRESS_LATE))
+    fb.op('JSLt', a=b.field(_state(fb, b, cx), 'time'), b=due, offset=no)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', army, be), b=b.const('f64', BC_M_R), offset=no)
 
 
 def march_member(fb, b, cx, army, yes, no, be=None, fac=None):
