@@ -260,6 +260,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Killplan `000633` (8bfc0c0): Atreides Hegemony win g3698 (231522: g4406), Arrakeen 100 -> 50%. Atreides kept all
+  five captures after g940 (Sha-dud, Marnit, Damwahad, Arn-Al'nit, Zay-dak): 0 member orders on Atreides assets,
+  `raid skip why race` on each before it fell (race skip runs before the cf4f37e contest), raid `ready` refusals with
+  all power 0, no press (`bkpress wr` 0). Base damaged ~480 of 2830 s after 20k: windows 1-2 aborted at 0.88 / 0.79 of
+  `need` (arrivals ~60 s apart), Smugglers struck alone g2695 (18 points), then 660 s nothing (`skip busy`: Harkonnen's
+  Qadram siege, Smugglers' 4 neutral Pillages), joint strike g3535 (25 points at 0.14 / s). Peel accepts g1371 /
+  g2201 on a leader finish read ~105 d (won ~50 d later); Fremen `accelerate` flips g1730 / g2680 on 135 vs 138 d.
+  Fremen Authority 72 -> 452 unspent (`footx why 3` nc 0, need RACE_REF), Harkonnen 5 of 8 Annexes Cancel and 500 cap.
+  Did not trigger: leader flip 277d06e, Pillage ban 07074f1, press readiness aedb302, contest cf4f37e. Arrival by
+  life fired (`gfar` 0 after g1915 but Harkonnen g3365). Agents on: leader captures (raid race skip, `ready`, press,
+  neutral Pillages), the finish forecast (peel, level flip), base windows (sync, busy, re-form), idle Authority.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
