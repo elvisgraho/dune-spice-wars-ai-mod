@@ -84,6 +84,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (146) (d40a44e, unrun; refines 77c4462 and 24e39f4, closes Built (135)'s capture-mode item): `125938` Atreides
+  g6900-7504 was Authority-bound, not gate-bound: `au` 89 -> 313 at ~11 a day against a cheapest Annex of 302; no
+  `nolaunch` / `sfc` / `apower` row; the 302 was payable at g7444 and the tax won at g7504 (h 29079 + 800 stays under
+  30k before it). The ~212 price was the Peaceful Annex's, ownerless villages only; Gur-nun / Nunin had left `acand`
+  (g3040 / g4840; `vheg` `pk` 0). Real gap: Authority 203-329 with Influence 550 unspent g5080-5450, because the PA
+  is asked only from vanilla's candidate list (supply reach, not Devastated). Now `annex/pannexsweep.py` offers one
+  ownerless village outside the candidate array per Annex pass to `emit_pannex_reach` (`_pannex_ok` noreach, the
+  engine's `checkUseAbilityOn`); a refusal logs `pannex` `r` per village per 60 s. Capture mode V (`capmode.py`
+  `_cap_power`) must pass the launch gate's bar (`siege.emit_fc_bar` / `emit_fc_ratio`: the kept V every pass except
+  while a capture runs, a candidate only when it would be the pick); CAP_STALE_T stays for non-power failures. Check:
+  `pannex` Success for an ownerless village outside `acand` within a pass of the Authority; refusals with the engine's
+  reason once per 60 s; no 600 s `cmode` hold on one `tgt` with `footx` why 5 while another village passes.
   Built (145) (8f854df, unrun; rows only, no decision rule changed): `125938` C10 (g6004) Atreides' LossOfRights No
   ballot was unwinnable, not a misread: `cnasm` my 750 = its whole spendable, `lost` dropped best case 792 + 9 tie =
   801 under the open 845 (Harkonnen 390 and Smugglers 430 placed, 25 minor houses; `want` is the open tally, not the

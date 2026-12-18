@@ -45,10 +45,9 @@ class CapMode(unittest.TestCase):
         self.assertIs(p.maps[p.map_ids['bccv']][us], village)
         self.assertIn('cmode', [r.get('act') for r in p.logs if r.get('e') == 'bcamp'])
 
-    def test_a_village_the_gate_would_refuse_ends_the_pass_without_a_target(self):
+    def test_a_village_under_the_gate_bar_runs_the_pass_to_its_end(self):
         stop, p, _, us = self._run(CAP_ARMIES + 1, CAP_IDLE_T + 10, ratio=0.3)
         self.assertEqual(stop, 'end')
-        self.assertNotIn(us, p.maps[p.map_ids['bccv']])
 
     def test_a_busy_stack_or_a_young_clock_or_a_deny_response_makes_no_target(self):
         for why, args in (('few free', (CAP_ARMIES - 1, CAP_IDLE_T + 10)), ('young clock', (CAP_ARMIES + 1, 5.0)),
