@@ -381,8 +381,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   177 gained), so 135 max supply passed at 78% projected life; the credit is now scaled by route / straight (`route`
   callers: count, march and sweep share the test), a stack that cannot finish goes to `gofoot`. 23 `starved` losses
   (Fremen 11, Smugglers 12). New: `approach` `su`, `strike` `Mc`. Check: no `loss hold` after `strike start why
-  camp`; `pmx gfar` / `gofoot` for 135-supply stacks, no `starved` within 60 s of an `admit`. Agent on raze.py's same
-  `loss hold` release and muster.py:953's `min(rlen, ndland)`. Open: the Fremen column fled strung out at raw 79 vs
+  camp`; `pmx gfar` / `gofoot` for 135-supply stacks, no `starved` within 60 s of an `admit`. 7c39bd2 (unrun): raze.py's
+  wave loop skips `strc` armies too (no other `march_release` caller reads the strike as a hold); muster.py's village
+  refill gate scales its `ndland` credit by `shared._detour`, the one helper `_arrive_gate` uses. Open: the Fremen column fled strung out at raw 79 vs
   387k (retreat knows no marching stack; no evidence for a hold number yet).
 - Choamcouncil `011037` (1062b2c): Fremen Hegemony win g2736 by passive gain after its last tax (29687 at g2280, +42
   per 60 s; nobody past 30k: A 29130, S 25668, H 25200). Held: `tpay` 12/12 ok; `vheg` running slots right (no far
