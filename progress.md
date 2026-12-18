@@ -959,8 +959,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Kul-Al'nin `NotEnoughArmies` / `areach` n 4: vsup's 0.7 x max supply is under the path cost 370+ off land). A level-1
   member now runs the attrition capture (`lo`, ph 0: no numbers, phase, staging or go). Check: level-1 `footx` /
   `footcap` / `footann` / `footgo` rows, no `go` / `strike` for level 1. Open: the engine test behind NotEnoughArmies.
-  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); leader-village raids
-  cancelled (raid.py); Atreides stalled at 25.8k; trade `src` 0 and Influence sold to the winner (trade.py, dipobs.py).
+  Leader-village raids (070433): Tab-lab `weak` abort g2889 and the Zay-dak fight retreat (their side ~805k vs our
+  ~384k) were right stops; Aldalus was liberated g3278 (order 52502 Success); Kul-Al'nin is neutral. Faults: the launch
+  forecast read Atreides at 335k / 270k vs ~830k on contact (raidlaunch), and Aldalus g2200 was cancelled 1.5 g after
+  start `wfail InsufficientSupply` (min sup 128, ld 147: vanilla's cost > 0.7 x 128 vs our price ~77; vsup / world
+  `build_raidsup`). 52df87b: `raid abort why=weak` logs `fo` / `ft`. Agent on both faults.
+  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); raid launch undercount and
+  walk pricing (raidlaunch.py, vsup.py, world.py, ride.py); Atreides stalled at 25.8k; trade `src` 0 and Influence sold to the winner (trade.py, dipobs.py).
   Govlead on 9dd393f (Built 29, 30, g5b, g4b, cg3) running.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
