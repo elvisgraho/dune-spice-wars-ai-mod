@@ -14,8 +14,8 @@ tradable resource (the engine lists none for it): an Authority need can only be 
 resource need is bought with the give of the lowest opportunity cost (one resource, or two halves when one cannot cover it: the
 executor's second give). With no need and no sale an agreement is offered alone (a treaty-only bundle, the same item on both
 sides): the treaty whose `linkedResource` (data: Political Influence, Trade Solari; Research Knowledge has no prodGoals, so it is never sought: REVERSING "compareGoals on a resource with no goals") has its production under
-the faction's goal band, unlocked for us, not active with the partner, Authority above TR_AUTH_MIN and no capture waiting on
-Authority (`denial_need`). Partner: every living faction except an at-war one, the leader our plan targets, a pair with an open
+the faction's goal band, unlocked for us, not active with the partner, Authority above TR_AUTH_MIN, no capture waiting on
+Authority (`denial_need`) and not Authority-bound (`trade.auth_bound`: a fresh Annex reserve above the Authority stock). Partner: every living faction except an at-war one, the leader our plan targets, a pair with an open
 offer of the pair dispatcher or one tried within TR_RETRY, a pair the engine refuses; score = the partner's stock above the
 floor we assume (TR_KEEP_*) x the acceptance estimate x 2 when we refused its offer within TR_CTR_TTL.
 
@@ -47,7 +47,7 @@ from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
-                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra)
+                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, auth_bound, upkeep_free)
 
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)
 TREATY_FOR = (('Influence', 'PoliticalAgreement'), ('Solari', 'TradeAgreement'))  # treaty `linkedResource`
@@ -272,6 +272,11 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
         denial_need(fb, b, cx, fac, nod)  # a capture bound by Authority: the 10 + upkeep is not spent on an agreement
         fb.op('JAlways', offset=nx)
         fb.label(nod)
+        nab = _uid('gta')
+        upkeep_free(fb, b, cx, fac, None, nab)  # our own Jessica: no upkeep on any treaty of ours, only the 10 at the send (TR_AUTH_MIN above)
+        auth_bound(fb, b, cx, fac, nab)  # Authority-bound (a fresh Annex reserve above the stock): the upkeep slows that Annex
+        fb.op('JAlways', offset=nx)
+        fb.label(nab)
         fb.op('Mov', dst=tname, src=trs)
         fb.op('Mov', dst=nown, src=fb.string('income'))
         fb.op('JAlways', offset='tfound')

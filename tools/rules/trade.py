@@ -458,6 +458,53 @@ def _sum_res(fb, b, cx, lst, name, dst):
     fb.label(done)
 
 
+def _has_attr(fb, b, cx, ent, attr, dst):
+    """dst (bool register) = Entity.hasAttribute(attr) on `ent`."""
+    ha = cx.fn('ent.Object.hasAttribute')
+    hat = [a.value for a in cx.code.types[ha.type.value].definition.args]
+    n2, n3, fo = fb.reg(hat[2]), fb.reg(hat[3]), fb.reg(hat[0])
+    fb.op('Null', dst=n2)
+    fb.op('Null', dst=n3)
+    fb.op('Mov', dst=fo, src=ent)
+    fb.op('Call4', dst=dst, fun=ha.findex.value, arg0=fo, arg1=b.const('i32', attr), arg2=n2, arg3=n3)
+
+
+def upkeep_free(fb, b, cx, x, y, free):
+    """Jump to `free` when faction `x` pays no `TreatyUpkeep` on a treaty with `y` (null register: any partner; only what `x` alone
+    guarantees counts). The engine's rule (`DiplomacyManager.startTreaty`, f@14769, for each side f1 with partner f2): the trait is not
+    applied when f2 has Treaty_OtherFaction_NoUpkeep or Treaty_BothFaction_NoUpkeep, or f1 has Treaty_BothFaction_NoUpkeep. Lady
+    Jessica's passive is the only holder (data): an Atreides treaty is free of upkeep for both parties, but its 10 Authority at
+    the send stays (`getTreatyCosts` reads no such attribute)."""
+    h = fb.reg(cx.t('bool'))
+    _has_attr(fb, b, cx, x, ATTR_TREATY_BOTH_NOUPKEEP, h)
+    fb.op('JTrue', cond=h, offset=free)
+    if y is None:
+        return
+    for attr in (ATTR_TREATY_OTHER_NOUPKEEP, ATTR_TREATY_BOTH_NOUPKEEP):
+        _has_attr(fb, b, cx, y, attr, h)
+        fb.op('JTrue', cond=h, offset=free)
+
+
+def auth_bound(fb, b, cx, fac, free):
+    """Fall through when faction `fac` is Authority-bound: a fresh Annex reserve reading (maps `acmin` / `acmt`, annex/valuation.py:
+    the cheapest neutral candidate's Authority cost, within TR_AB_FRESH s of its scoring) above its Authority stock, so each
+    Authority is a step toward that Annex. Jump to `free` otherwise (no reading, a stale one, or the cost is covered). A
+    Trade / Research / Political Agreement costs 10 now and 10 % of Authority production for as long as the pair keeps the
+    peace (treaty `TreatyUpkeep`, both sides); its gain is Solari / Knowledge / Influence the Annex does not need
+    (killplan 20261218-061533: Harkonnen d73-d90 aup 7.2 -> 4.96 for Trade Agreements while its Annex cost was ~188)."""
+    cmv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmin'), fb.dyn(fac))
+    fb.op('JNull', reg=cmv, offset=free)
+    cmt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmt'), fb.dyn(fac))
+    fb.op('JNull', reg=cmt, offset=free)
+    cmf, age, au = _f(fb, cx), _f(fb, cx), _f(fb, cx)
+    fb.op('SafeCast', dst=age, src=cmt)
+    fb.op('Sub', dst=age, a=b.field(_state(fb, b, cx), 'time'), b=age)
+    fb.op('JSGt', a=age, b=b.const('f64', TR_AB_FRESH), offset=free)
+    fb.op('SafeCast', dst=cmf, src=cmv)
+    fb.op('Mov', dst=au, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSGte', a=au, b=cmf, offset=free)
+
+
 def build_trade_incoming(cx, helpers, gap, new_ids):
     """Wrapper of AIController.tradeRequestReceived for mod factions (module doc, Incoming); redirects the callers that
     exist when it is built (the peace gate's fall-through, or the engine's own call site)."""
@@ -529,8 +576,15 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     nag = _uid('tnag')
     fb.op('JFalse', cond=agr, offset=nag)
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, sender), offset='end')
-    war_intent(fb, b, cx, fac, sender, 'end')
+    nwi = _uid('tnw')
+    war_intent(fb, b, cx, fac, sender, nwi)
     fb.op('Mov', dst=why, src=fb.string('war'))
+    fb.op('JAlways', offset='act')
+    fb.label(nwi)
+    # an Agreement while Authority-bound (auth_bound): its upkeep slows the Annex we are saving Authority for; otherwise vanilla decides
+    upkeep_free(fb, b, cx, fac, sender, 'end')  # no upkeep for us with this sender (Jessica on either side): only the 10 at its send, paid by it
+    auth_bound(fb, b, cx, fac, 'end')
+    fb.op('Mov', dst=why, src=fb.string('auth'))
     fb.op('JAlways', offset='act')
     fb.label(nag)
     # a deal that deepens (or opens) a shortfall within the window, by more than the slack

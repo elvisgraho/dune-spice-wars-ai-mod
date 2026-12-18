@@ -317,6 +317,8 @@ TURRET_DEMOLISH = ('Marketplace', 'MaintenanceCenter', 'ResearchHub')  # ... a f
 TRES_T = 300        # s: after such a demolition, other buildings on that village are dropped from the scoring
                     # until its battery stands (vanilla would refill the slot and the next scoring demolish again)
 ATTR_PEACE_FORCE = 30  # attribute row Allow_PeaceForce (Atreides): may impose ImproveRelations for Influence
+ATTR_TREATY_OTHER_NOUPKEEP = 1109  # attribute row Treaty_OtherFaction_NoUpkeep (no holder in the data): its partner pays no treaty upkeep
+ATTR_TREATY_BOTH_NOUPKEEP = 1110   # attribute row Treaty_BothFaction_NoUpkeep (JessicaPassive): neither side of its holder's treaties pays upkeep
 CAP_EST = 90       # s: hunt contest: an occupation's full length before its progress rate is known (Fremen Annex of Tuoiel 72 s)
 CAP_STALE = 300    # s: a progress record older than this is restarted
 CONTEST_SPD = 6    # units/s: army speed for a contest's arrival time (aw spd 6-8.4)
@@ -1047,6 +1049,7 @@ TR_SELL_KEEP = 1.5    # x the next tax stays unsold
 TR_CTR_TTL = 600      # s: a refused incoming offer's sender is a counter-proposal candidate this long
 TR_ACC_N = 2          # pseudo-observations of the acceptance prior (vanilla AI: accepts an overpaying offer; a human: 1 in 2)
 TR_AUTH_MIN = 40      # Authority kept after a treaty proposal (10) and its upkeep before an agreement is offered
+TR_AB_FRESH = 300     # s: the Annex reserve reading (`acmin`) counts as 'Authority-bound' this long after its last scoring (scans pause up to 290 s)
 TR_QUOTE_TTL = 60     # s: a `tquote` (the adviser's menu entry) is offered this long
 TR_NEED_GOAL = {'Solari': 500, 'Plascrete': 150, 'Intel': 75}  # the lump a below-goal resource asks for (the goal's own size is not read)
 
