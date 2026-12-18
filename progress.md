@@ -298,8 +298,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `cand` 0-1 `sel` 0): `armyclaims._pick_filter` refused siege asks 30 against the campaign's held 65 / 90 while the go
   sat `nogo` (`claimx` g3174-3588); `rally` one pass, `nolaunch` never. Harkonnen's Hal-Al'fir (g2368) / Qadlulah
   (g3274) Annexes were cancelled by `retreat act neutral` (`_rt_neutral`, 77faff8: en 214k vs my 130k, 30k vs 9.9k)
-  that the pick's 1.25 militia estimate did not see. Agents on: neutral-army fields on that row, the
-  held armies free for leader-village Annexes while the go is not departing, the defenders' field armies bleeding marchers before the ring (Fremen g2600-2670 sent to Resupply by the
+  that the pick's 1.25 militia estimate did not see; the row now carries the neutral breakdown (d3e2078, unrun: `nn`,
+  strongest `nid` / `nbx` / `nby` / `nbp`, our centroid `nsx` / `nsy`, `nsd`, `nfo` its fighting target is ours).
+  Check: `nfo` 0 and `nsd` > FLEE_R means a third party was counted (restrict `en`); `nfo` 1 with `nn` 1-2 means the
+  launch's estimate was low (neutral-power check at the Annex launch). Agents on: the held armies free for leader-village Annexes while the go is not departing, the defenders' field armies bleeding marchers before the ring (Fremen g2600-2670 sent to Resupply by the
   fight retreat), the re-armed go with no armies free (g2935 -> `kabort` g3095) (10.7 d is Atreides-like), Fremen's Zay-dak focus g3446 -> order g3659 (vanilla's top Hal-Al'fir 175
   never ordered) and Annex launches lost to fight retreats.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
