@@ -1755,9 +1755,11 @@ Base kill and armies:
   `checkRegroupOrder` waits for every member): three F_Elite staged ~130 from the target while F_Sneak 2749 walked from
   435 to 199 (no `stage` row); a partial Engage needed PART_X 2.0 x `req`. `siege-engage` now skips PART_X when every
   missing member is measured and farther than STRAG_R (ENGAGE_R + 180), so the near stack needs the plain `req`. Order 1
-  (86 s, Cancel) lost members mid-regroup to an ArmyFight, the micro Flee and `rsg`. Agent on: `sengage` logs only on
-  success (no refusal row), why the Sneak crawled ~0.9 u/s unstaged, members pulled out of a live regroup, govlead
-  065454's 60-133 s regroups (Fremen Qadram Liberate 133 s).
+  (86 s, Cancel) was drafted from armies already fighting ~430 away (Flee / strike / heal pulled them: real fights).
+  77daf23: `sengref` row (15 s per order) says why siege-engage keeps an order in Regroup; `siege-join`'s add loop no longer
+  drafts an army that `isFighting`. Govlead 065454's 60-134 s regroups are the walk of 360-770 units (Fadak's lone straggler
+  is STRAG_R's case). Open: F_Sneak 2749 covered 236 units in ~257 s with no row of ours or vanilla micro (data: no speed
+  handicap; ~8 u/s elsewhere): read `sengref` `part` / `far` / `M` vs `need` next match.
   Built (51) (4a9121f, unrun): the audit read `rally` H / M backwards (H = hostile): Harkonnen at Qadram (govlead g4398) was
   248k vs 598k, 0.41, rightly conceded; detection at contact (g4363, `dhope`) was on time. The bug: `common._cap_rem` took its
   rate record at progress 0 (militia fight, before the Authority payment), so `rem` read 564 vs 171 real (Qadram), 5763 /
