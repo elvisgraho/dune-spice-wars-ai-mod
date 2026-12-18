@@ -123,7 +123,7 @@ class RetreatWrapperRuns(unittest.TestCase):
                 far = Obj(posx=900, posy=0, power=100, owner=w.fac)
                 w.fac['armies'].append(far)
                 w.state['armies'].append(far)
-                w.fac['aiController']['aiOrders']['orders'].append(Obj(type=(DEFENSE, base), priority=10, units=[far]))
+                w.fac['aiController']['aiOrders']['orders'].append(Obj(type=(DEFENSE, base), priority=10, phase=0, units=[far]))
                 bal, logs = w.run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
 
