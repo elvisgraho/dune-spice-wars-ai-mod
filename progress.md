@@ -131,6 +131,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   gate's bar leaves the Annex pick while another positive candidate stays; the pressed village and the capture focus
   stay; the ratio is read live each fire. Row `apower`. Check: no repeating `sfc` Annex rows at Authority 500 with a
   payable neutral, a neutral Annex launches, a leader village that passes the bar still launches.
+  Not a research gap: Fremen's `RR_P_AUTH` was served (`rsteer` HighCommand req 16 g1894, done g2768) and rightly
+  withdrawn at the cap (`auth_bound` false: the stock covers every Annex).
   Built (134) (479224c, unrun; refines 26502f2 / bb600b8): `125938` Atreides sat at its 650 Influence cap g5743-7486
   because no sink of ours had a price: every usable charter was held or chosen (`nosurp` elig / chosen, `ne` 4); the
   Governor was shut by Standing (419 at n9), then by `LossOfRights` at n10 (all charters revoked; Atreides' own 750
