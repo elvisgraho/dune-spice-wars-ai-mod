@@ -44,6 +44,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.game_data import game_rows
 from rules.vgate import vanilla_gate, gate_site
 from rules.army import _one_site
+from rules.taxprobe import tax_pre_row
 from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
 from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
@@ -671,6 +672,10 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     cm = b.call('ent.Faction.get_contractManager', fac)
     fb.op('JNull', reg=cm, offset='end')
     nulldyn = _nul(fb, cx.t('dyn'))
+    # ---- the `taxpre` rows (rules/taxprobe.py): the tax's numbers 130 s and one pass before it falls due
+    trem = _f(fb, cx)
+    fb.op('Sub', dst=trem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=t)
+    tax_pre_row(fb, b, cx, helpers, fac, cm, trem)
     # ---- paid on time: the pay history grew by one entry
     g1 = fb.try_()
     arr = fb.get(cm, 'contract', 'payHistory', 'array')
