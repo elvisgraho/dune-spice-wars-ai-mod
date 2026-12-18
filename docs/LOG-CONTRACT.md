@@ -149,6 +149,7 @@ and a vanilla start never appears without this row (a `capture` gain with no `ps
 
 ## Siege-engage refusal row (rules/join.py `build_siege_engage`; diagnostic, nothing reads it)
 `sengref` f tgt M need H near far n part soon: an order of ours in Regroup with at least one army within ENGAGE_R of its target stayed in Regroup (one row per order per 15 s; `sengage` is the row for the Engage itself). M = the forecast power of the near armies, H = their side, need = H x req (x PART_X when part > 0); near / far = order armies within / beyond ENGAGE_R, n = all, part = n - near (members missing), soon = 1 when a counted missing member is within STRAG_R (PART_X applies; also when a missing one is not counted: transported or dead).
+`jwait` f tgt dly n (rules/join.py, siege launch's pick): a launch on a village of the base-kill leader emptied because a plan partner's launch there is due later (`aimod_jsync`, `dly` s to wait; the raid's `refuse` why `sync` is the same wait); at most one row per PICK_LOG_T s per faction. A launch that goes records its due time and power (`joint_launch`) for the partners.
 
 ## Retreat row neutral fields (rules/heal/retreat.py `_rt_neutral`; diagnostic, nothing reads them)
 

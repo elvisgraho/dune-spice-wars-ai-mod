@@ -15,7 +15,7 @@ towards the army, judged once the army is on that step within STAGE_SEE (or arri
 the deep desert. The army is moved there now; an army already arrived at vanilla's point stays counted as arrived
 (set back a step, vanilla's 5 s stall test would cancel the whole order while micro holds it in the militia fight). Vanilla then counts arrival at
 the staged point as usual; siege-engage counts armies within ENGAGE_R (> STAGE_R) as at the target, so an early
-Engage still fires when the staged part is strong enough, and Engage sends them in together. Logs `stage` (a, tgt,
+Engage still fires when the staged part is strong enough, and Engage sends them in together. Each order army is stamped as owned by its ring (maps `spt` / `spg`, micro.spos_owned: no micro attack on a turret while it waits). Logs `stage` (a, tgt,
 d = old point's distance, arr = had arrived). In a trap: vanilla's point on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.commands import _move_to
@@ -102,6 +102,11 @@ def build_stage(cx, helpers):
     fb.op('Mov', dst=tx, src=b.field(tgt, 'posx'))
     fb.op('Mov', dst=ty, src=b.field(tgt, 'posy'))
     a = _army_loop(fb, b, units, b.field(units, 'length'), j, 'u', 'o')
+    # the waiting army belongs to its order's ring: micro's attack on a turret / a farther army waits (micro.spos_owned reads the
+    # position stamps `spt` / `spg`, as for spos's step), so it is not drawn into the village's guns one army at a time while the
+    # order gathers (140258 Hay-ur: two Smugglers S_Demos staged at 76-78 went Idle -> Attack(MissileBattery) and died at g6902 / g6915)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'spt'), fb.dyn(a), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'spg'), fb.dyn(a), fb.dyn(tgt))
     pv = b.call('haxe.ds.ObjectMap.get', ups, fb.dyn(a))
     fb.op('JNull', reg=pv, offset='u')
     fb.op('ToVirtual', dst=path, src=pv)
