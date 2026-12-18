@@ -167,7 +167,7 @@ def build_auth_build(cx, helpers, new_ids, inner):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, HOLD_MAP), fb.dyn(1), fb.dyn(res))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, HOLD_T_MAP), fb.dyn(1), fb.dyn(now))
         _throttle(fb, b, cx, 'aauth', 1, 60, 'end')
-        _log_ev(fb, b, cx, helpers, 'aauth', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('g%', gain), ('e', eff),
+        _log_ev(fb, b, cx, helpers, 'aauth', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('gain%', gain), ('eff', eff),
                                               ('w', worth), ('new', res)])
         fb.op('JAlways', offset='end')
         fb.label(no)
