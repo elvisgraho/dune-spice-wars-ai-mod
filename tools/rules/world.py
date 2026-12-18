@@ -642,7 +642,8 @@ def build_raidsup(cx, vcore):
     village). The leg of that check is d_home (the target's distance to our land: the army gathers at a rally point
     on our land and vanilla prices the walk from there) when d_to > RALLY_NONE_R and no worm ride is credited; the
     ride's own leg (d_to less the ride) otherwise. True for armies without supply. ride false (a neutral target):
-    no worm leg (ride.py walks a neutral Pillage)."""
+    no worm leg (ride.py walks a neutral Pillage). A disrupt member (`bkv` 1) striking its leader's own village needs no way
+    home: the way-home term is skipped (arrival and vanilla's check still bind)."""
     fb = FB(cx, [cx.t('ent.Army'), cx.t('f64'), cx.t('f64'), cx.t('bool'), cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     res = fb.reg(cx.t('bool'))
@@ -726,6 +727,24 @@ def build_raidsup(cx, vcore):
     fb.op('JSLte', a=arrive, b=ms, offset='capped')
     fb.op('Mov', dst=arrive, src=ms)
     fb.label('capped')
+    # a disrupt member's strike on the leader's own village is one-way (user, killplan 20261218-052625: Fremen's 15 armies at
+    # supply 175-205, 141-232 from its land, `refuse ready` ns 15 n 0 for g3410-3800 while Atreides sat at 29.3k: the engine check
+    # above passes them, the way-home term below asks 0.7 x (walk in + walk back) = 285+, more than any of them holds): the
+    # village taken or liberated is the point, the army does not walk home. They arrive with RAID_ARRIVE (the check above); the
+    # engine's InsufficientSupply check (vok) still binds. Level 1 only (disrupt): a base-kill member (level 2) keeps its stack
+    sdo = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=sdo, src=b.call('ent.Entity.get_owner', 4))
+    fb.op('JNull', reg=sdo, offset='ow_no')
+    fb.op('JNull', reg=rown, offset='ow_no')
+    owl = _bk_target(fb, b, cx, rown, 'ow_no')
+    fb.op('JNotEq', a=sdo, b=owl, offset='ow_no')
+    owv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(rown))
+    owi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=owi, src=owv)
+    fb.op('JSGt', a=owi, b=b.const('i32', 1), offset='ow_no')
+    fb.op('Bool', dst=res, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('ow_no')
     fb.op('Mul', dst=q, a=2, b=su)
     need = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=need, src=_ratio(fb, b, SUP_RESERVE))

@@ -647,6 +647,16 @@ class EmittedSectionsRun(unittest.TestCase):
             p.regs = {0: Obj(maxSupply=300, supply=300, owner=owner, posx=0, posy=0), 1: 30.0, 2: 400.0, 3: owned,
                       4: Obj()}
             self.reaches(p, 0, {'end'})
+        # a disrupt member's strike on its leader's own village (the one-way path): runs to its exit too
+        leader = Obj()
+        p = self.p.setup('build_raidsup')
+        p.handlers[p.frame['vcore']] = lambda a, d, lift, s: True
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.maps[p.map_ids['bkv']][owner] = 1
+        p.maps[p.map_ids['vtgt']][owner] = leader
+        p.regs = {0: Obj(maxSupply=300, supply=300, owner=owner, posx=0, posy=0), 1: 30.0, 2: 400.0, 3: True,
+                  4: Obj(owner=leader)}
+        self.reaches(p, 0, {'end'})
 
     # capture / go / claim
     def test_capture_observation_runs(self):
