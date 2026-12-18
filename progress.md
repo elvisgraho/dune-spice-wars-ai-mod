@@ -1009,7 +1009,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (`allowVictories`): `vplan` / `bkill` none all game, no `vheg`. (g5b) no flip cycle (`cnobj` only the seed rows), but
   Harkonnen, the only eligible (cap 1200), read hopeless against 3 x 1200 from g241, never pursued, and lost its charter
   at C7 g4203 (CouncilSpeaker 1240 v 1419): no DuneGovernor ballot all game. With equal caps every candidate is poorer than
-  the others together, so nobody ever pursues the Governor (agent). (g4b) held: 17 `lost`, none where the dropped side won.
+  the others together, so nobody ever pursues the Governor. User: a Governor or charter resolution is picked for a
+  council only if factions spend Influence on it in the Landsraad beforehand; no `invest` row all game (agent: verify,
+  document in GENERAL.md / AI-POLICY, build). (g4b) held: 17 `lost`, none where the dropped side won.
   (cg3) not clean: C8 Diplomatic Congresses 579 v 575, Smugglers 520 for Fremen and Fremen 530 for Smugglers (each the
   other's backer and rival; `ld` 1609 vs n 520) (agent). (29) not exercised (`sfc` bar 1 all game: no Hegemony route).
   (30) one `pannex` Success (Atreides Qal-ur g4600), Atreides Authority-bound; Fremen / Harkonnen / Smugglers probe
