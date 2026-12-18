@@ -633,9 +633,10 @@ def _vreach(fb, b, cx, own, s, dst):
 def build_raidsup(cx, vcore):
     """aimod_raidsup(a, d_to, d_home, ride, s) -> a can raid a village d_to away that lies d_home from our land (a free Supply
     Drop, rules/sdrop.py: non-mech armies need only SUP_RESERVE on arrival and get SD_REFILL more): it arrives
-    with >= RAID_ARRIVE supply (supply - SUP_U x d_to; fighting the militia drains too), occupying doesn't
-    drain (Army.isInHostileZone is false in occupation range), a finished pillage refills OCC_REFILL x max
-    (data Army_Supply_Resupply_OccupationRatio), and then it still has the budget home (SUP_U x d_home +
+    with >= RAID_ARRIVE supply (supply - SUP_U x d_to, RAID_WALK_U at an owned village; fighting the militia drains too), occupying doesn't
+    drain (Army.isInHostileZone is false in occupation range), a finished pillage of a neutral village refills OCC_REFILL x max
+    (data Army_Supply_Resupply_OccupationRatio; not counted at an owned village, whose armies stall the siege and where
+    the refill comes only with its end), and then it still has the budget home (SUP_U / RAID_WALK_U x d_home +
     SUP_RESERVE), and its walk passes vanilla's siege supply check (aimod_vsupc: leg off our land x SUP_U x
     VSUP_PATH <= SD_VAN_K x supply, a free drop lifting the cap only for a target beyond vanilla's reach: s, the
     village). The leg of that check is d_home (the target's distance to our land: the army gathers at a rally point
@@ -650,7 +651,12 @@ def build_raidsup(cx, vcore):
     ms = b.call('ent.Army.get_maxSupply', 0)
     fb.op('JSLte', a=ms, b=b.const('f64', 0), offset='end')
     fb.op('Bool', dst=res, value=False)
-    su = _ratio(fb, b, SUP_U)
+    # an owned village: the walk is priced at the raid's own measure (killplan 030945: RAID_WALK_U), a neutral one at SUP_U as before
+    su = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=su, src=_ratio(fb, b, SUP_U))
+    fb.op('JFalse', cond=3, offset='swk')
+    fb.op('Mov', dst=su, src=_ratio(fb, b, RAID_WALK_U))
+    fb.label('swk')
     arrive, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     # a worm ride available (rules/ride.py): only the walking leg there costs supply
     dto, dto0 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -707,8 +713,13 @@ def build_raidsup(cx, vcore):
     fb.op('Call4', dst=vok, fun=vcore, arg0=0, arg1=vleg, arg2=lift, arg3=4)  # the shared vanilla check (build_vsup_core)
     fb.op('JFalse', cond=vok, offset='end')
     fb.op('JSLt', a=arrive, b=q, offset='end')
+    # an owned village: the refill is earned only when the siege ends, and the owner's armies stall it (Smugglers' Liberate of
+    # Qadwaz: 3 Fremen armies in the circle, 110 s at no progress, armies 444 from home at 6-34 supply): the way home must be
+    # carried, so no refill is counted there (a neutral pillage is militia only and short: it keeps the credit)
+    fb.op('JTrue', cond=3, offset='noocc')
     fb.op('Mul', dst=q, a=ms, b=_ratio(fb, b, OCC_REFILL))
     fb.op('Add', dst=arrive, a=arrive, b=q)
+    fb.label('noocc')
     fb.op('JFalse', cond=sdok, offset='sdnr')
     fb.op('Add', dst=arrive, a=arrive, b=b.const('f64', SD_REFILL))  # the drop refills during the pillage
     fb.label('sdnr')

@@ -19,6 +19,9 @@ the refill stay, else the weakest; the rest are released; logged act split). Fir
 - home: hostile armies free to strike are closer to our land than the target + HOME_M (aimod_home) and our armies
   at home without the raid's (aimod_homeown) x OWN_T fall below ABORT x them;
 - annex (our raid in Action, an Annex ending for lack of armies within RAID_ANNEX_MAX; the `vtgt` leader's village exempt): split, one army finishes (docs/AI-POLICY.md);
+- starve (our own Liberate in Action at no progress, `rord`: every army that still has supply above the way home (RAID_WALK_U x its
+  distance to our land + SUP_RESERVE) is within RAID_STALL of that line; one army with more keeps the siege; armies already
+  below the line are ignored; logs H armies on the line, M armies; a pillage is never judged: its refill ends the stall);
 - weak (still walking, phase < Engage; only raids we launched, map `rord`: vanilla's sieges are siege-join's): the battle forecast (rules/forecast.py) with the raid's armies over RAID_FC_T
   below ABORT (relief arrived; in the fight the vanilla fight retreat decides). The launch's final gate is the same
   forecast with the picked armies at RAID_FC_ENTER (refuse why fc).
@@ -172,7 +175,49 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # in Action the militia fight (progress 0) is never broken off, and an occupation under way is split, not
     # cancelled (ab_* below): one army finishes it (removeUnit cancels an order only before Action or when empty)
     fb.op('JNotEq', a=ph, b=b.const('i32', ACTION), offset='running')
-    fb.op('JSLte', a=pr, b=zero, offset='ord')
+    fb.op('JSGt', a=pr, b=zero, offset='running')
+    # ... except `starve`: our own Liberate stalled at no progress (the owner's armies / militia in the circle) whose armies have
+    # spent the supply above the way home (RAID_WALK_U x their distance to our land + SUP_RESERVE): it can still be walked
+    # home now, and 6 days of siege cannot be carried on what is left (Smugglers' Liberate of Qadwaz, killplan 030945: 110 s at
+    # no progress, 471 -> 6-34 supply 444 from home, 3 of 11 armies lost, no village). Called off while ANY army still has
+    # RAID_STALL above that line (the siege goes on), only when every army sits between the line and the line + RAID_STALL
+    # (stranded ones are ignored: nothing left to save); a pillage is not judged (its refill ends the stall)
+    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Liberate'))), b=zi, offset='ord')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rord'), fb.dyn(o)), offset='ord')
+    svu = b.field(o, 'units')
+    fb.op('JNull', reg=svu, offset='ord')
+    svn = b.field(svu, 'length')
+    sv_edge, sv_ok = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=sv_edge, src=zi)
+    fb.op('Mov', dst=sv_ok, src=zi)
+    sva = _army_loop(fb, b, svu, svn, j, 'sv', 'svdone')
+    fb.op('Mov', dst=hp, src=b.call('ent.Army.get_maxSupply', sva))
+    fb.op('JSLte', a=hp, b=zero, offset='sv_ok')  # an army without supply never starves
+    fb.op('Mov', dst=ye, src=sva)
+    fb.op('Call2', dst=hl, fun=land, arg0=fac, arg1=ye)
+    fb.op('Mul', dst=q, a=hl, b=_ratio(fb, b, RAID_WALK_U))
+    fb.op('Add', dst=q, a=q, b=_ratio(fb, b, SUP_RESERVE))
+    fb.op('Sub', dst=r, a=b.call('ent.Army.get_supply', sva), b=q)  # supply above the way home
+    fb.op('JSLt', a=r, b=zero, offset='sv')  # stranded already
+    fb.op('JSLt', a=r, b=_ratio(fb, b, RAID_STALL), offset='sv_edge')
+    fb.label('sv_ok')
+    fb.op('Incr', dst=sv_ok)
+    fb.op('JAlways', offset='sv')
+    fb.label('sv_edge')
+    fb.op('Incr', dst=sv_edge)
+    fb.op('JAlways', offset='sv')
+    fb.label('svdone')
+    fb.op('JSGt', a=sv_ok, b=zi, offset='ord')
+    fb.op('JSLte', a=sv_edge, b=zi, offset='ord')
+    fb.op('Call2', dst=sd, fun=land, arg0=fac, arg1=ve)
+    fb.op('ToSFloat', dst=h, src=sv_edge)
+    fb.op('ToSFloat', dst=m, src=svn)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'jlv'), fb.dyn(fac))  # its press is off: no partner waits on it
+    _order_change(fb, b, cx, o, 'stop', cancel)
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'abort'), ('why', 'starve'),
+                                         ('tgt', ve), ('H', h), ('M', m), ('ph', ph), ('pr%', pr),
+                                         ('sd', sd), ('n', svn), ('sa', sa)])  # H armies on the line, M armies in the order
+    fb.op('JAlways', offset='ord')
     fb.label('running')
     units = b.field(o, 'units')
     fb.op('JNull', reg=units, offset='ord')

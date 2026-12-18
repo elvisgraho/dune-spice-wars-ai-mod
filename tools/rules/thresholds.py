@@ -404,6 +404,10 @@ SD_VAN_K = 0.7     # vanilla siege supply check (AIOrders.hx:1943): Insufficient
                    # 100% max health per day, data Army_Supply_NoSupplies_MaxHealthDamageRatio)
 SD_REFILL = 80 * 2  # supply a drop refills during a 2-day pillage (TSupplyDrop_Armies +80 / day): the raid budget
                    # counts it toward the walk home
+RAID_WALK_U = 0.7  # raid supply budget (aimod_raidsup): supply per map unit walked off our land, the raid's own measure (SUP_U x 2;
+                   # vanilla's mirror `aimod_vsupc` keeps SUP_U). Killplan 030945: 8 raids of 3 factions (Smugglers, Harkonnen) spent
+                   # 0.76-1.02 per unit from the order's rally point to Action (116-472 units, the first clearing fight in it)
+RAID_STALL = SUP_DRAIN_S * 20  # supply an army must keep above the way home before a stalled Liberate is called off (raid.py `starve`)
 SD_ZONES = 1      # extra zones of siege-target reach while we hold a free (unlocked) drop: vanilla lists targets within
                    # ~1 zone of our land; the drop is what makes a far Annex / Liberation / pillage affordable (a leader's
                    # land, Smugglers' far Annexes). Locked or used: back to normal reach (`sdfree` stops)
