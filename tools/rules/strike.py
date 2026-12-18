@@ -224,6 +224,12 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('SafeCast', dst=cq, src=cmv)
     fb.op('Sub', dst=cq, a=t, b=cq)
     fb.op('JSGt', a=cq, b=b.const('f64', STRIKE_BC_T), offset='cg')
+    # ... and only a protected marcher of this go (`bks.march_member`, admitted at its departure): an army the campaign claimed on its
+    # own ground and holds until the stack's departure (go.py `gdep`) is no marcher yet. Killplan 20261218-000633 g2546: Fremen's held
+    # stack went `strike why camp` at Atreides troopers 150-300 out, drifted to the base one army at a time and bled in the field fights
+    # before its walk (due g2653) began
+    bks.march_member(fb, b, cx, ca, 'cg_mm', 'cg', be=cbase)
+    fb.label('cg_mm')
     # the siege owns a wave member of this go within BC_DR_AT of the base (the raze's ArmySiege and micro's fight at the base:
     # COMBAT-PUSH 2): the en-route strike never recruits it, and a strike it was in ends (`siege`, pass 1)
     cgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(fac))
