@@ -20,6 +20,7 @@ Authority gained, `pg` the Annex cost gap, `pr` the price in votes, `cap` the mo
 `propaganda`. Not here: Diplomatic Congresses, Governor and charter ballots (their own objectives)."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _open_votes, _null_arg
+from rules.councilterr import emit_terr_ballot  # noqa: F401  (called by build_council_vote next to emit_prop_ballot)
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'

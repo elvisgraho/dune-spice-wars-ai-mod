@@ -1130,6 +1130,8 @@ CN_TENT_MARGIN = 30   # votes: what a faction that has placed a ballot but not c
 PROP_AUTH_RATIO = 0.3   # Res_ImperialPropaganda: TRes_Prod_ARatio 0.3 on Authority production (data `trait`), to the winner of the faction vote (resolution `ImperialPropaganda`, type 2, 20 days)
 PROP_DAYS = 20          # days the trait lasts (`resolution` props.duration 20; trait duration 600 s)
 PROP_VOTES_PER_AUTH = 6.0  # votes (one Influence each beyond the free ones) an Authority-bound faction pays at most per Authority the resolution gives (a guess: the Influence it holds idle has no other Authority use, GENERAL "Authority sources and sinks"); the price is the best rival's reach + 1
+TERR_HEG = 500   # Res_TerritoryContest: THegemony_BaseGain_Flat 500 per controlled special region, to every faction at the next council (data `trait`; hadd src TerritoryContest)
+TERR_VOTES_PER_HEG = 0.1  # votes (one Influence each beyond the free ones) a faction pays at most per Hegemony point of its gain over its reference on the Territory Contest vote (a guess: 500 Hegemony, about half an Annex's ~800, is worth 50 votes; judge live, docs/AI-POLICY.md)
 CN_TOPUP_MAX = 60     # votes: the most a ballot is raised by one `topup` (the last faction to commit, `cnact` act `topup`); also bounded by `getFactionVotesLeft` and by the Influence above the reserve. A guess
 CN_SURPLUS_KEEP = 0.75  # share of the Influence cap (`getMaxResStock`) a faction keeps as its ballot bank before it buys a charter onto the agenda with the rest (rules/councilinv.py `emit_surplus_invest`; govlead 065454: all four sat at their cap nearly all game)
 SP_T = 10         # s: the Standing pact producer's pass (rules/standpact.py `aimod_spact`; its proposal lives PD_TTL = 30 s)
