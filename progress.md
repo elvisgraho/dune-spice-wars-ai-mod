@@ -664,7 +664,24 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Check (govlead): no `cnpay` on charter ballots with `cnv` `w : false`, `lost` by the poorer faction in later calls, no
   leading ballot of ours dropped.
   Killplan `040226` (d5799d2: the five 030945 fixes): `end: win Hegemony Atreides g3401` (Arrakeen not killed; 030945
-  destroyed it at g2922); HEALTH OK, closed normally. Analysis running. Micro flee
+  destroyed it at g2922); HEALTH OK, closed normally. Arrakeen 100 -> 75% in three waves (g1590, g2195, g2586-2690),
+  each committed with a ring at 16-50% of Atreides' home D (1.06-1.49M, 11-14 armies) and annihilated (`wzb` 3000x
+  after). Worked: vanilla latch (no `wzb` adj 0 at raw > 100, high-hp flee losses 35 -> 17, all after low `mbal` st);
+  own-base hold partly (`stay why home` 8, Defense orders lived 2-76 s, no `stop src unitMicroManagement` on a
+  priority-10 Defense; Flee still 196 vs Attack 163 near the base); raid gate exercised (15 `refuse ready` with `ns`),
+  no raid / `starve` abort. Wrong (sent to fix agents): (1) piecemeal commit: `kstrike arrive` / `melt` at ring 210-552k
+  vs D 1.1-1.3M with the other members ~500 away (`bkcamp/go.py`); (2) Harkonnen marchers on `take` of villages
+  1310 / 1193 during the strike windows g2220-2260, g2480; (3) Fremen phase 2 -> 0 `stale age 45` at g3400, M 1.44M vs D
+  1.06M, just before the third go (`bkcamp/phase.py`); (4) Smugglers' march starved en route (12 `bcmem loss starved`
+  g1535-1585, `approach su` 44-58%); (5) the kit (DefenseSabotage) never rebought after g1700: `opbuy` `kr` 500 against
+  Intel 211-492, waves 2 and 3 without it, `kitwait eta` 692-813, `kittimeout`; (6) `victory.py`: after the first damage
+  `pfl` is false, so every re-muster (450-600 g each) counted kd 1; all three held `intervene` g1260-3400 with `es` 65-175
+  vs `elr` 57, `rej kill` / `disrupt` only at el <= 1, no denial on Atreides' villages (`raid skip rcamp` 294); (7)
+  Atreides Landsraad fell 2 -> 1 at the g2102 reroll again and 11 `agkick` (every 120 s) never raised it (Field 2/3, SG
+  2/2, CHOAM 3/3, Landsraad 1/2; Cease Fire left the held list g2634-2694, no `opcfb`); (8) home defense: at
+  g2586-2596 the base fought alone at raw 0-12 vs 730-865k while two priority-10 Defense orders were cancelled by
+  `checkRegroupOrder` within 6 s. Open: `vret` nm > 0 with adj < 65 (g1649, g2196, g2638); Smugglers' Birnin raid
+  refused for supply 16 of 16 from g2300 (RAID_WALK_U fit to 8 raids). Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
