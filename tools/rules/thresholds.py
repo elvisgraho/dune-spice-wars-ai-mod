@@ -73,6 +73,7 @@ DECAY_FLOOR = 0.4  # ... never below this (The Desolation: 40% / day)
 ENEMY_T = 0.8      # terrain factor on an at-war faction's zone: they heal, we drain (attack there needs 1.5/0.8)
 RETREAT_LATCH_T = 10  # s: a forced retreat of ours (heal.py disengage / trespass) holds its fight at 0 this long
 RETREAT = 0.65     # = data AI_WarzonePowerEstimation_RetreatRatio (patches/data.json); balance x terrain is compared
+RETREAT_RELEASE = 1.0  # balance above which the latch of vanilla's own retreat ends before RETREAT_LATCH_T s (even odds: we are no longer the weaker side; heal/vlatch.py)
 FLEE_ETA = 3       # s: 'imminent' = hostiles in contact range or able to get there within this
 FLEE_R = 80        # contact range around a structure / army (warzone radius is 80)
 AT_HOME_R = 120    # an army this close to a healing structure is 'at home': it stays unless attack is imminent

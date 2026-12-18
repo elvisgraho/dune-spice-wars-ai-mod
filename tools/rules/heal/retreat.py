@@ -8,6 +8,7 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T, _take, _give
 from rules.rotate import rotate_block
 from rules.heal.homehold import _rt_mbd, _rt_homehold
+from rules.heal.vlatch import vanilla_latch
 
 
 
@@ -1131,23 +1132,6 @@ def _rt_wave(rc):
     _wave_hold(fb, b, cx, helpers, bal, zforce)
     rotate_block(fb, b, cx, helpers, bal, zforce)
 
-def _rt_vlatch(rc):
-    """Act: vanilla's own retreat (balance <= RETREAT) is latched RETREAT_LATCH_T s too."""
-    (fb, zforce, bal, b, cx,) = _take(rc, 'fb zforce bal b cx')
-    # vanilla's own retreat (the balance we return is <= RETREAT) is held RETREAT_LATCH_T s like ours (map `rlatch`):
-    # a balance hovering at the bar flipped armies Attack / Flee every 0.5 s (user 2026-10-25, match 74: Fremen's
-    # armies ran around clicking; F_Hero_1 flipped 43 times in 160 s, F_Sneak 28). Not over a deliberate 0 (already
-    # latched there)
-    g5 = fb.try_()
-    fb.op('JTrue', cond=zforce, offset='lv_d')
-    fb.op('JNull', reg=0, offset='lv_d')
-    fb.op('JNull', reg=1, offset='lv_d')
-    fb.op('JSGt', a=bal, b=_ratio(fb, b, RETREAT), offset='lv_d')
-    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'rlatch', 1), fb.dyn(0),
-           fb.dyn(b.field(_state(fb, b, cx), 'time')))
-    fb.label('lv_d')
-    fb.end_try(g5)
-
 def _rt_wzb(rc):
     """Log: the `wzb` diagnostic, every fight's balance once per WZB_T s per warzone."""
     (fb, b, cx, helpers, raw, bal,) = _take(rc, 'fb b cx helpers raw bal')
@@ -1216,7 +1200,7 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     Military order: balance 0 (log act `trivial`; overrides stranded: a stack held in enemy land for a dying army
     starves under their turrets, which the balance doesn't count).
     Emitted as one function by the stage emitters `_rt_*` above, in order (life, latch, zone, supply, pursuit, trivial,
-    capside, approach, log; neutral, orders, defense, campaign, disengage; strike, bkbal, march, directraze, wave, vlatch, wzb,
+    capside, approach, log; neutral, orders, defense, campaign, disengage; strike, bkbal, march, directraze, vlatch (heal/vlatch.py), homehold (heal/homehold.py), wave, wzb,
     install), which share the prologue's registers through `rc` (`_take` / `_give`, as rules/bkcamp)."""
     orig = cx.fn('$HAI.getWarzonePowerBalance')
     args = [a.value for a in cx.code.types[orig.type.value].definition.args]
@@ -1259,9 +1243,9 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     _rt_bkbal(rc)
     _rt_march(rc)
     _rt_directraze(rc)
+    vanilla_latch(rc)  # before the home hold: a held vanilla latch must not undo a defender at its own base
     _rt_homehold(rc)
     _rt_wave(rc)
-    _rt_vlatch(rc)
     _rt_wzb(rc)
     _rt_install(rc)
     return rc.report
