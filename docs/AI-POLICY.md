@@ -407,7 +407,15 @@ a live order balance under the retreat ratio (`WORM_CUT_B`) is cancelled with th
 remnant are free together and the next launch sizes the capture again, instead of 2-3 armies fighting the militia at b 0.03
 (choamcouncil 011037, Atreides' Tuo-Al'mah Annex: 9 of 12 left in one pass at g1733 because the worm sat on the trailing
 stack 270 from the village, the 3 that had arrived died or fled worn 110 s later). The retreat judge cannot do it:
-its village balance only raises (`bkbal`) and the warzone counts no militia. **Worm rides.** `ride.py` supplies transport to a legal order. Keep the walking fallback and avoid
+its village balance only raises (`bkbal`) and the warzone counts no militia. The cut is only for a siege whose capture has not
+started (progress 0) and never for a main base (a base strike wears the base down with progress 0 on purpose; `bkbal` judges it
+two-sided). It is deliberately not a general rule "a siege in Action under RETREAT with no progress is cancelled": the live order
+balance is no verdict on a siege (killplan / choamcouncil / govlead logs 2026-12-17..18: of ~40 Action sieges at b < 0.65 for 30 s
+or more, 14 ended `Success` at b 0.003-0.1 with 0 deaths, one 3-army Annex 97 s at b 0.004-0.018; a Liberate of Tab-lab won in
+333 s with the order at 1 army and b 0.001-0.05 once its capture progressed; of 40 `drain` holds 29 ended `Success`, also at
+fc 9-11%); the fight retreat or `drain` ended every other losing siege within 20-100 s, 26662 was the only one that bled
+110 s. A general cut needs a wear signal that the successes lack (deaths: Success 0, but Sand-fir 43397 lost one army at
+b 0.08-0.4 and won) and is not built. **Worm rides.** `ride.py` supplies transport to a legal order. Keep the walking fallback and avoid
 spending a thumper on neutral pillage. The engine refuses a ride plan unless a flood from the target reaches sand of our own
 zones inside the worm range (REVERSING "Worm ride thumper slots"): the plan gate and the supply filters ask the engine's
 own flood (`common._ride_reach`) and credit no ride for a target it refuses, so those orders are judged on their walk.

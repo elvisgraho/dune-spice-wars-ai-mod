@@ -345,7 +345,10 @@ def _remnant_cut(fb, b, cx, helpers, ctrl, fac, o, cancel):
     """After a worm-threatened army left the siege `o` in Action (its other armies stay, see module doc): when the
     order's live balance (vanilla getOrderPowerBalance: the armies still in it vs the defenders, militia included)
     is below WORM_CUT_B the remnant cannot hold the target, so the order is cancelled and its armies are free again;
-    the fled armies and the remnant are picked up together by the next launch. Atreides' 12-army Annex of Tuo-Al'mah
+    the fled armies and the remnant are picked up together by the next launch. Never a capture under way (progress
+    > 0: Atreides' Tab-lab Liberate, killplan 000633 g941, fell 12 -> 1 army at b 0.026 with the capture at 10% and won
+    at b 0.001-0.05, 333 s; b is no verdict on a siege that already progresses) and never a main base (a base strike
+    wears the base down with progress 0 on purpose: retreat's two-sided `bkbal` judges it, user rule). Atreides' 12-army Annex of Tuo-Al'mah
     (choamcouncil 011037, g1729-1733: the stack's 9 trailing armies stood 270 from the village on worm sand while
     3 had reached it) lost 9 in one pass: b 4.1 -> 0.03, and the 3 sat in the militia's fire 110 s (2 died, the
     last left at 34% life) because nothing judged them: retreat's village balance only raises, the warzone counts no
@@ -358,6 +361,18 @@ def _remnant_cut(fb, b, cx, helpers, ctrl, fac, o, cancel):
     fb.op('Mov', dst=ob, src=b.call('logic.ai.AIUnits.getOrderPowerBalance', aiu, o))
     fb.op('JSLte', a=ob, b=b.const('f64', 0), offset=end)
     fb.op('JSGte', a=ob, b=b.const('f64', WORM_CUT_B), offset=end)
+    ns_ = _uid('wcut_ns')  # a hunt (army target): no structure gates
+    wst = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', ns_)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', wst), offset=end)
+    wpr = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=wpr, src=b.const('f64', 0))
+    wsg = b.field(wst, 'siege')
+    np_ = _uid('wcut_np')
+    fb.op('JNull', reg=wsg, offset=np_)
+    fb.op('Mov', dst=wpr, src=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', wsg))
+    fb.label(np_)
+    fb.op('JSGt', a=wpr, b=b.const('f64', 0), offset=end)
+    fb.label(ns_)
     _log_ev(fb, b, cx, helpers, 'wcut', [('f', fb.get(fac, 'kind')), ('oid', fb.get(o, '__uid')),
                                          ('n', b.field(b.field(o, 'units'), 'length')), ('b', ob)])
     _order_change(fb, b, cx, o, 'stop', cancel)
