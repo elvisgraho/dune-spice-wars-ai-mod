@@ -2957,7 +2957,7 @@ class EmittedSectionsRun(unittest.TestCase):
             'obj', 'keep', 'elig', 'gov', 'chosen', 'top', 'inc', 'cost', 'rival', 'refused') for r in rows))
 
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
-                        committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0, again=False):
+                        committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0, again=False, auth=None):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
         index of `choices`): (the setVotes calls, the logged rows). `side` (faction kind -> [(choice, votes)]) makes the
         open ballot readable: the other factions' votes, `minors` the minor houses', `left` what the leader may still cast
@@ -3018,6 +3018,8 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.map_ids['cnobj']][self._ballot_third] = third_obj
         p.maps[p.map_ids['vtgt']][us] = rival if target else None
         p.maps[p.map_ids['cnres']][us] = reserve
+        if auth is not None and 'acmin' in p.map_ids:  # Authority-bound (`trade.auth_bound`): (cheapest Annex cost, scored just now)
+            p.maps[p.map_ids['acmin']], p.maps[p.map_ids['acmt']] = {us: auth}, {us: 90.0}
         if level is not None:  # our plan's level on the leader (map bkv, rules/bkill.py)
             p.maps[p.map_ids['bkv']][us] = level
         if war is not None:  # the war chest (map wrsv, rules/bkill.py): the quote of the war on the leader
@@ -3081,6 +3083,16 @@ class EmittedSectionsRun(unittest.TestCase):
             sets, rows, _ = self._council_ballot('none', ['DiplomaticCongresses'], [two], pv=0, side={}, left=200,
                                                  level=1, third_war=True, cg_pv=cast)
             self._assert_ballot(sets, ['DiplomaticCongresses'], rows, left=200)
+
+    def test_council_vote_imperial_propaganda_runs_to_its_exit(self):
+        # an Authority-bound faction with Imperial Propaganda on the agenda: the ballot code runs to the end on a covered, an
+        # uncovered and a no-rival ballot (which side and how many votes are the AI's choice, live); not bound: vanilla's ballot
+        two = lambda f: [(0, self._ballot_rival), (0, f)]
+        for auth, left, choices in ((300.0, 0, two), (300.0, 80, two), (300.0, 80, lambda f: [(0, f)]), (None, 80, two)):
+            with self.subTest(auth=auth, left=left):
+                self.p.logs = []
+                sets, rows, _ = self._council_ballot('none', ['ImperialPropaganda'], [choices], pv=0, side={}, left=left, auth=auth)
+                self._assert_ballot(sets, ['ImperialPropaganda'], rows)
 
     def _ballot_request(self, **act):
         """The `goalrq` record of an admitted `allocateBallot` request for the faction of `_council_ballot` (set by the

@@ -46,6 +46,7 @@ from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_t
 from rules.dipobs import _shell, _call_orig, _nul
 from rules.councilsteer import emit_lost_drop, emit_shed, emit_surplus_cut
 from rules.councilpool import emit_pursue_ask, emit_cg_share
+from rules.councilprop import emit_prop_ballot
 from rules.councilpay import emit_pay_before, emit_pay_after
 from rules.vgate import vanilla_gate
 from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, emit_skip_own_charter, LM
@@ -591,7 +592,7 @@ def build_council_vote(cx, helpers, new_ids):
     # against a worse rival that can reach votes; the ballot is sized against that rival below (nothing at stake: no vote)
     fb.label('cv_cg')
     _ne(fb, b, obj, 'none', 'cv_trim')
-    fb.op('JNull', reg=cg, offset='cv_trim')
+    fb.op('JNull', reg=cg, offset='cv_pp')  # no Diplomatic Congresses vote: an Authority-bound faction's Imperial Propaganda ballot (rules/councilprop.py)
     # our own ballot on it (vanilla's, which may back a candidate that ends our war) is zeroed first: the tally is the others'
     cgz = fb.reg(i32)
     fb.op('Mov', dst=cgz, src=b.call(CR + 'getPlayerVotes', cg, fac))
@@ -615,6 +616,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=cng, src=one)
     fb.op('Mov', dst=obj, src=fb.string('diplomatic_congresses'))
     fb.op('JAlways', offset='cv_go')  # the first call goes on to the ballot (the block below is a later call's only)
+    emit_prop_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, ch, rvf, rvc, cng, shr, obj)
     # a later call of the council (`again`) re-reads the open ballot only; `tr` is the objective's resolution it placed in the
     # first call (the same pick as above), so the trim below can leave that ballot alone
     fb.label('cv_ag')
