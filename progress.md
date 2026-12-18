@@ -12,8 +12,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(99). Agents on: the 55-day muster with no foothold; the go as strips; the foothold siege
-  left or idle under Cease Fire; level 1 with no target and the leader's public slots; Administrative Hall unbuilt. Not taken: late Crafts
+  Merged after: Built (92)-(102), test fixes 7cf9b81. Agents on: a member's Authority hold while another member is
+  the bottleneck; Built (87)'s `Mc`; the foothold siege left or idle under Cease Fire; the leader's campaign-live siege
+  flag; Plascrete for a waiting main pick; the `fin` slot churn. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
@@ -72,6 +73,29 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (102) (0194b13, unrun; narrows Built (82)'s `kfbad`): killplan 100309 go 2 regrouped the whole go on one stack's
+  `mtrd` (g2249, S 444k vs E 768k) while other stacks still walked, and the go's P_RALLY re-claim hid Fremen's 13-18 `gfar`
+  armies from 42 Annex launches. `kfbad` now regroups only when no other member has sent armies this go without its own
+  stamp (`kfbad keep` 1 / 0); the stamped member runs the muster's part; the re-claim skips armies `_arrive_gate` refuses.
+  Agent on: Built (87)'s `Mc` is read once at phase 1->2 and Fremen's 11 armies went M -> GFAR in that pass (`mflux`
+  g1620.167). Check: `kfbad keep`, Annex `nolaunch` NoAvailableArmy for a `gofoot` member.
+  Built (101) (bbb9094, unrun; extends 35d7d0c / Built (90) and 514ce0a / Built (89)): 100309 g2520-3089, the leader's last
+  Hegemony source Marnit (`vheg pu1`/`pu3`, 1000+ from every member) was in no member's Annex or raid list: vanilla's
+  `getSiegeableVillages` keeps only `isInSupplyRange` villages. `rules/hegsrc.py`: the `isInSupplyRange` wrapper (strat.py)
+  says yes in a member's own `ascan` / `rscan` for a counted public slot of its plan leader at LATE_HEG; raid ranks it first
+  (HS_RAID_W 0.02, a guess); Annex first, Pillage otherwise (Devastated aborts a Peaceful Annex). Victory: a rejected kill
+  keeps its finish (`VK_EJ` / `VK_ET` / `VK_EH`); a later fresh reading above it aged by the days since, at leader Hegemony
+  not lower, is held to it (`fin` 13 -> 31 -> 16 with no capture flipped level 1 -> 2 -> 1 g2670-2830). Check: `acand` /
+  `raid` rows on `pu` villages for members at leader h >= 20k; no `bkill level` flip within ~150 g. Unverified: far
+  villages may be unreconned (then not listed).
+  Built (100) (271090d, unrun; overturns e2cc238's `defend` filter for Authority kinds only): Atreides (`aup` 7.4-12.6 vs
+  `acand` 264-321) and Smugglers (`aup` 7.7) never built `Main_AdministrativeHall` (+30% Authority). Atreides' pair was NaN
+  `esteer` why `defend` g849-2854 and its Plascrete sat at 32-428 while fifteen 150-Plascrete village buildings took every
+  150 and the 500-Plascrete main picks waited at `bres` r 16; Smugglers' hall scored -1..1. `rules/authbuild.py`
+  `auth-build`: any building whose data adds Authority production, while `trade.auth_bound`, scores max(vanilla, 0) +
+  AUTHB_HEG_SCORE x the Authority gained over (days left - days to save its cost) in Hegemony (the UHQ's terms); while it
+  stands, lower-scored pairs costing a resource it lacks are NaN (`ahold`). Check: `aauth`, `ahold`, a hall `bstart` within
+  ~300 s, `aup` +30%.
   Built (99) (75c3986, unrun; keeps Built (89) 514ce0a and `annex_now`): killplan 100309 Smugglers pillaged the neutral
   Ara-Al'sud at Authority 113 vs Annex cost 149 (g730; `annex_now`'s 45 s window missed it); the cost read 298 to the end
   and the village was never annexed; Qadwaz / Ara-Al'sud again g2171-3015. Data: a Pillage gives 0 Hegemony
