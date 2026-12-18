@@ -736,7 +736,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Built (g1) (fb66d0b, unrun; narrows d810fe1): the answer test of `emit_lost_drop` now applies only to a ballot behind
   the open ballot (`ours <= best`) with paid votes (`mine > getFreeVotes`); a leading or free ballot is kept. 033747's C5
   shape (behind, the leader raised) still drops. Check (govlead): no `cnact lost` on a leading ballot; each `lost`
-  against the session's `cnr`. Micro flee
+  against the session's `cnr`.
+  Built (g3) (8fb0519, unrun; narrows f7e2124's kept contest reserve to winnable contests): `rsv` (opp reach - vote
+  income, clamped to stock) became Harkonnen's whole 1500 stock C5-C9 because Fremen's 1750 alone beat anything it could
+  hold: income lost at the cap, a leading WaterSellerUnion ballot trimmed (148 vs 151), no click ever released. A
+  `pursue` / `hold` reserve is now 0 when (Influence cap `getMaxResStock`, or the stock if higher) + vote income < reach
+  + 9 + CN_PURSUE_MARGIN + 1 (`pursue/wait`, no click); below the cap a bank the cap would make enough is still saved.
+  Check: `rsv` 0 against a richer opposition, Influence spent on ballots it can win, no trim of leading ballots, `cnact
+  invest` when winnable. Open: whether `deny` needs the same test. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
