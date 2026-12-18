@@ -2326,12 +2326,14 @@ class EmittedSectionsRun(unittest.TestCase):
         village = Obj(owner=Obj(kind='Harkonnen'))
         zone = Obj(traits=Obj({'TCeaseFire': 1, 'applications': Obj(array=Arr([Obj(id='TCeaseFire', style=(2, 90.0))]))}))
         village['zone'] = zone
-        from rules.thresholds import ACTION, CF_WAIT_ACT, CF_WAIT_T
+        from rules.thresholds import ACTION, CF_WAIT_T
         # the wrapper runs to its return whatever the phase and the time left; a `cfire` row and the cancel agree. Which cases wait
         # and which drop is the rule's choice (judged live): the cases only straddle the two bounds as inputs
-        for phase, left in ((ACTION, CF_WAIT_ACT - 10), (ACTION, CF_WAIT_ACT + 10), (ACTION - 2, CF_WAIT_T - 10),
-                            (ACTION - 2, CF_WAIT_T + 10)):
-            with self.subTest(phase=phase, left=left):
+        alt = Obj(owner=Obj(kind='Harkonnen'), posx=60, posy=0)
+        for phase, left, progress, villages in ((ACTION, 90, 0.0, [alt]), (ACTION, 90, 0.8, [alt]), (ACTION, 90, 0.0, []),
+                                                (ACTION - 2, CF_WAIT_T - 10, 0.0, [alt]), (ACTION - 2, CF_WAIT_T + 10, 0.0, [alt])):
+            with self.subTest(phase=phase, left=left, progress=progress, villages=len(villages)):
+                village['siege'] = Obj(progress=progress)
                 called = []
                 by_name = {'logic.ai.AIOrder.get_faction': lambda o: fac, 'ent.Entity.canBeAttacked': lambda e, f: False,
                            'logic.state.State.areAtPeace': lambda *a: False,
@@ -2339,7 +2341,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p.setup('build_cfire')
                 p.logs = []
                 p.regs.update({0: Obj({'siegeAction': 'Annex', 'target': village, 'phase': phase, '__uid': 7}), 1: 2})
-                p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, villages=Arr(villages))))
                 p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
                 p.handlers[frame['fid']] = lambda *a: called.append(a)
                 self.reaches(p, 0, {'ret'})

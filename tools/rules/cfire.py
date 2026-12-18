@@ -11,14 +11,19 @@ again).
 
 Rule: wrapper on that one cancel call (site CF_SITE of the closure's cancel calls, after term-cancel's wrapper). The cancel is
 skipped, the order kept, when the order is a siege order cancelled with reason Cancel, the target is not attackable by the
-owner, the owners are not at Peace, and the target's zone (or the structure) carries TCeaseFire whose application ends within
-CF_WAIT_T s (opzone `_op_left`: the longest application's end - now; no end known reads OPZ_OP_T, a full block). Longer
-blocks: vanilla's cancel runs, the armies are free and the planner (annex scoring drops untargetable structures: `untgt`)
-picks the best other target; no second owner is created here. A recast while waiting raises `left` past CF_WAIT_T and the next
-closure pass cancels. Fails safe: the vanilla cancel on any error.
-Row `cfire`: f, oid, sa, tgt, op (the trait), left s, ph, choice (wait: cancel skipped; drop: vanilla cancel runs), why
-(short: left <= CF_WAIT_T; long), once per order per CF_LOG_T s.
-UNVERIFIED live: what the order's Action does to a blocked target while kept (it may end itself Fail)."""
+owner, the owners are not at Peace, and the target's zone (or the structure) carries TCeaseFire. `left` = opzone `_op_left` (the
+longest application's end - now; no end known reads OPZ_OP_T, a full block). Not in Action (marching, regrouping): nothing is
+kept at the village, a tail of at most CF_WAIT_T s is waited out (`short`), a longer block lets vanilla's cancel run (`long`).
+In Action the gauge pauses under the block and keeps its progress (live 20261218-091121 g3240-3300: `pr` 43 flat 60 s, then
+Success), while armies that leave lose it. Waiting costs `left` idle seconds; releasing them costs the gauge (progress x the
+action's length CAP_DAYS_OWNED x CAP_DAY) plus the walk to the nearest village that is not ours, not at Peace with us and not under
+Cease Fire, there and back (distance / CONTEST_SPD). Wait (`gauge`) unless `left` exceeds that sum: then the cancel runs (`pivot`),
+the armies are free and the planner (annex scoring drops untargetable structures: `untgt`) picks the best other target; no second
+owner is created here. No such village: wait (`noalt`). A recast while waiting raises `left` and the next closure pass re-reads.
+Fails safe: the vanilla cancel on any error.
+Row `cfire`: f, oid, sa, tgt, op (the trait), left s, ph, pr% (the occupation progress, Action only), walk s (one way, Action
+only), choice (wait: cancel skipped; drop: vanilla cancel runs), why (short / long / gauge / pivot / noalt), once per order per CF_LOG_T s.
+UNVERIFIED live: what the order's Action does to a blocked target while kept (it may end itself Fail); that the planner pivots."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.opzone import _op_left
 from rules.orders import _closure
@@ -90,23 +95,80 @@ def build_cfire(cx, helpers, new_ids):
     fb.label('cf_t')
     _op_left(fb, b, cx, te, hid, now, left)
     fb.label('cf_d')
+    pr, walk, dmin, dq, need = (fb.reg(cx.t('f64')) for _ in range(5))
+    have = fb.reg(cx.t('bool'))
+    for r in (pr, walk):
+        fb.op('Mov', dst=r, src=b.const('f64', 0))
     fields = [('f', fb.get(fac, 'kind')), ('oid', fb.get(0, '__uid')), ('sa', sa), ('tgt', te), ('op', CF_TRAIT),
-              ('left', left), ('ph', fb.dyn(b.field(0, 'phase')))]
-    # in Action the armies stand at the village with the gauge kept: a full block is cheaper than the 198+ s siege again (134810 g3730:
-    # Smugglers' Liberate of Aldalus, 245 s in Action, dropped `long` at left 89 of a fresh 90 s cast)
-    wt = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=wt, src=b.const('f64', CF_WAIT_T))
-    fb.op('JNotEq', a=b.field(0, 'phase'), b=b.const('i32', ACTION), offset='cf_thr')
-    fb.op('Mov', dst=wt, src=b.const('f64', CF_WAIT_ACT))
-    fb.label('cf_thr')
-    fb.op('JSGt', a=left, b=wt, offset='cf_drop')
+              ('left', left), ('ph', fb.dyn(b.field(0, 'phase'))), ('pr%', pr), ('walk', walk)]
+
+    def verdict(choice, why):
+        _throttle(fb, b, cx, 'cfirel', 0, CF_LOG_T, 'orig')
+        _log_ev(fb, b, cx, helpers, 'cfire', fields + [('choice', choice), ('why', why)])
+        fb.op('JAlways', offset='orig')
+
+    fb.op('JEq', a=b.field(0, 'phase'), b=b.const('i32', ACTION), offset='cf_act')
+    # on the march or regrouping nothing is at risk: a short tail is waited out, a longer block frees the armies
+    fb.op('JSGt', a=left, b=b.const('f64', CF_WAIT_T), offset='cf_long')
     fb.op('Bool', dst=keep, value=True)
-    _throttle(fb, b, cx, 'cfirel', 0, CF_LOG_T, 'orig')
-    _log_ev(fb, b, cx, helpers, 'cfire', fields + [('choice', 'wait'), ('why', 'short')])
-    fb.op('JAlways', offset='orig')
-    fb.label('cf_drop')
-    _throttle(fb, b, cx, 'cfirel', 0, CF_LOG_T, 'orig')
-    _log_ev(fb, b, cx, helpers, 'cfire', fields + [('choice', 'drop'), ('why', 'long')])
+    verdict('wait', 'short')
+    fb.label('cf_long')
+    verdict('drop', 'long')
+    # in Action the armies stand at the village and the occupation gauge pauses and keeps its progress under the block (live 091121
+    # g3240-3300: `pr` 43 flat for 60 s, then 51 -> 85 -> Success), while one that walks away decays. Waiting costs `left` idle
+    # seconds; releasing the armies to another village costs the gauge (progress x the action's length) and the walk there and back
+    # (the planner picks the target after the cancel; the walk is to the nearest village that is neither ours, at Peace with us nor
+    # under Cease Fire). Wait unless the block outlasts that
+    fb.label('cf_act')
+    st = b.as_a(te, 'ent.Structure', 'cf_np')
+    sg = b.field(st, 'siege')
+    fb.op('JNull', reg=sg, offset='cf_np')
+    fb.op('Mov', dst=pr, src=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg))
+    fb.label('cf_np')
+    fb.op('Bool', dst=have, value=False)
+    vl = b.field(_state(fb, b, cx), 'villages')
+    fb.op('JNull', reg=vl, offset='cf_av')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    ve = fb.reg(cx.t('ent.Entity'))
+    b.loop_head('cf_vl')
+    fb.op('JSGte', a=k, b=b.field(vl, 'length'), offset='cf_av')
+    w = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, k), 'ent.Structure')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=w, offset='cf_vl')
+    fb.op('Mov', dst=ve, src=w)
+    fb.op('JEq', a=ve, b=te, offset='cf_vl')
+    wo = b.call('ent.Entity.get_owner', ve)
+    fb.op('JEq', a=wo, b=fac, offset='cf_vl')
+    fb.op('JNull', reg=wo, offset='cf_vp')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), fac, wo), offset='cf_vl')
+    fb.label('cf_vp')
+    wz = b.call('ent.Entity.get_zone', ve)
+    fb.op('JNull', reg=wz, offset='cf_vs')
+    _has_trait(fb, b, cx, wz, CF_TRAIT, 'cf_vl')
+    fb.label('cf_vs')
+    _has_trait(fb, b, cx, ve, CF_TRAIT, 'cf_vl')
+    fb.op('Mov', dst=dq, src=b.call('ent.Entity.getDistTo', te, ve))
+    fb.op('JFalse', cond=have, offset='cf_vn')
+    fb.op('JSGte', a=dq, b=dmin, offset='cf_vl')
+    fb.label('cf_vn')
+    fb.op('Mov', dst=dmin, src=dq)
+    fb.op('Bool', dst=have, value=True)
+    fb.op('JAlways', offset='cf_vl')
+    fb.label('cf_av')
+    fb.op('Bool', dst=keep, value=True)
+    fb.op('JFalse', cond=have, offset='cf_noalt')
+    fb.op('SDiv', dst=walk, a=dmin, b=b.const('f64', CONTEST_SPD))
+    fb.op('Mul', dst=need, a=pr, b=b.const('f64', CAP_DAYS_OWNED * CAP_DAY))
+    fb.op('Add', dst=need, a=need, b=walk)
+    fb.op('Add', dst=need, a=need, b=walk)
+    fb.op('JSGt', a=left, b=need, offset='cf_pivot')
+    verdict('wait', 'gauge')
+    fb.label('cf_noalt')
+    verdict('wait', 'noalt')
+    fb.label('cf_pivot')
+    fb.op('Bool', dst=keep, value=False)
+    verdict('drop', 'pivot')
     fb.label('orig')
     fb.end_try(guard)
     fb.op('JTrue', cond=keep, offset='ret')
