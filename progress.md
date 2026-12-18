@@ -563,7 +563,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   the tenure; all-in when the reach is above `want` (`fl reach`; TESTBED's all-in line updated); (4) a leader's placed
   ballot counts CN_TENT_MARGIN in deny `ld`; (5) LossOfRights revokes all charters (`Charters_LoseAllActive`), so
   govlead cannot re-grant after council 2: read the late rules from govhold. Check (govlead): `cnact block` before the
-  score reaches 50, `fl pool` rows summing to ~ld + 1 - sd, Harkonnen `fl size` / `reach`, its `cnpay` and council 2. Micro flee
+  score reaches 50, `fl pool` rows summing to ~ld + 1 - sd, Harkonnen `fl size` / `reach`, its `cnpay` and council 2.
+  Govlead `023737` (ee21445, time cap g5453): commit hold, `cnvt`, `topup`, early `block` (g360, score 34) and deny
+  followers seen working; `fl pool`, `fl size` / `reach` not exercised. Found (sent to three fix agents): (a) `council.py`
+  `cv_trim` drops the objective's own sized ballot on every later call (C7 / C9 Governor `trim n 0` for Atr / Fre after
+  their `vote` rows; the vote fell to income votes) and zeroes income-covered ballots (C1: Harkonnen's own CouncilSpeaker
+  ballot trimmed to 0, the charter lost 26-1, `inel` g601-g4810: the race lost); (b) Influence for nothing: `_pending`
+  counts a faction that placed 0 after its first call as its whole bank (C3 Har 1040 on 1044-6), `cut` skips faction
+  votes, the fixed commit order leaves Harkonnen the blind first mover; (c) the charter race: the pursuer clicks once a
+  pass to best + 1 and loses 56-58 to the blocker's last answer with 1220 idle Influence; blocks with nobody eligible
+  (g601); the C1-banked 56 handed Fremen the Governor slot at g3998 with no deny until g4119; the C9 last-pass lead of 1
+  lost to Fremen's next click; C8 one poor blocker alone. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
