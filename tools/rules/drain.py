@@ -17,6 +17,7 @@ is cancelled and the target goes into lost-siege memory (`slost`, no second assa
 village gets `nbump` instead). Logs `drain` act cancel (f, s, hp% mean now, hp0% mean start, pr% progress, n armies)."""
 from rules.commands import _order_change, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.tasks import _pay_row
 
 DRAIN_CHECK = 2
 DRAIN_FC_T = 60   # s: the forecast window for the healthy armies left holding a capture after a split
@@ -203,6 +204,7 @@ def build_drain(cx, helpers, militia, cover):
     fb.label('dr_log')
     _log_ev(fb, b, cx, helpers, 'drain', [('f', fb.get(fac, 'kind')), ('s', tgt), ('hp%', avg), ('hp0%', h0),
                                           ('pr%', pr), ('n', fb.dyn(n)), ('bump', nb), ('act', 'cancel')])
+    _pay_row(fb, b, cx, helpers, o, 'drain')  # a paid capture's cancel: what it would refund (docs/LOG-CONTRACT.md `apay`)
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
