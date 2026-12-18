@@ -928,8 +928,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   154 -> 382 unspent, 0 raid starts; Atreides 25.8k g2200-4000, broke (au 41-262), 118 `space Annex stuck`, gate 1d fc
   24-80. Landsraad: ~440 Influence lost on 6 paid ballots; Smugglers / Harkonnen sold Influence to Fremen 7 times (it won
   C5 / C6 with it). Atreides' forced peace on Smugglers (g2620) ended their 15-army siege of Aldalus for 300 g.
-  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); late retarget to the finisher
-  (bkill.py); kill dropped after one wave (victory.py kd); slow finish forecast (hegfinish.py); Harkonnen idle past 20k
+  Built (31) (675967c, unrun): the late retarget was not SWITCH_RATIO (non-hegemony routes only) but the overtake rule
+  (277d06e) comparing Hegemony, not finishes: Fremen 25.3k at 27-31 d vs the sitting Atreides 25.8k at 35-44 d from
+  g3500. Now a `heg_contender` whose Hegemony finish is strictly the nearest, <= NEAR_D 45 d and <= NEAR_RATIO 0.75 x the
+  leader's days replaces it after LEAD_CONFIRM (keep band 0.75-1.33; far days as in killplan 231522 stay out). Would have
+  named Fremen ~g3690. Check: `bkill act leader` for a contender that is not the `vheg` top, no flips inside the band,
+  `raid start` on the new leader's villages after.
+  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); kill dropped after one wave (victory.py kd); slow finish forecast (hegfinish.py); Harkonnen idle past 20k
   (raidlaunch.py, muster.py; judges Built (24)); leader-village raids cancelled (raid.py); Atreides stalled at 25.8k;
   trade `src` 0 and Influence sold to the winner (trade.py, dipobs.py); idle under Atreides' forced truce.
   Govlead on 9dd393f (Built 29, 30, g5b, g4b, cg3) running.
