@@ -43,7 +43,7 @@ Landsraad seat), so its only charter is the Governor's (Fremen-only conditions: 
 76% of the sietches not Devastated, no prerequisite charter); its Influence bank (cap 1200 + 50 per allied sietch) is the vote
 of that route and its No votes against sole candidates, and its overflow has no charter sink. Standing for the others comes from
 the Embassy (+10 / council), Propaganda Cell (+1), Intelligence Network (+10 on a won resolution), a Non-aggression Pact (+4 per
-council each), ImperialAudit (+30, a Landsraad seat is needed) and CrashedShip rewards, none bought with Influence directly"""
+council each), ImperialAudit (+30, a Landsraad seat is needed) and CrashedShip rewards, none bought with Influence directly; a Non-aggression Pact's price is Influence, so the cap Influence of a faction under 250 buys one: rules/standpact.py"""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _null_arg, _choice_faction
 from rules.dipobs import _nul

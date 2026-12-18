@@ -11,6 +11,8 @@ The diplomatic producers no longer call the engine themselves. Each only reads i
 - PK_TRUCE  rules/bkill.py `aimod_bkprop`: a Non-aggression Pact offer to a coalition member at war with us;
 - PK_FORCE  rules/peace.py `aimod_fpeace`: ForcePeace over a structure we gave up (`pps`: the structure), or over the
             attacker of our besieged main base once a Normal offer to it went unanswered (a force-capable faction);
+- PK_STAND  rules/standpact.py `aimod_spact`: a Normal Non-aggression Pact offer to the cheapest at-war faction that is no target and no
+            fight of ours, bought with Influence above the surplus floor by a faction whose Standing no charter admits (+4 per council);
 - PK_BREAK  rules/peace.py `aimod_fpeace`: a Normal Non-aggression Pact offer to the cheapest, least threatening faction
             besieging our main base (the coalition break, AI-POLICY "Own base under a coalition"); no stance condition
             but the leader we target (we are the besieged one, usually the leader itself).
@@ -18,7 +20,7 @@ The diplomatic producers no longer call the engine themselves. Each only reads i
 `aimod_pdec` (build_pair_decide, last in the chain after every producer, every PD_T s per faction) takes every other
 living faction in turn: our facts (at war, outstanding offer of ours, the pair's wake records), the proposals no older
 than PD_TTL (a dead one is simply not read), the stance (`aimod_pstance`), then ONE action: the first proposal in
-priority BKWAR > TRUCE > BREAK > FORCE > GUARD > DMZ that is legal now. A proposal is consumed whatever happens; a producer
+priority BKWAR > TRUCE > BREAK > FORCE > GUARD > DMZ > STAND that is legal now. A proposal is consumed whatever happens; a producer
 that still holds writes it again. Only one engine mutation per pair per pass: declareWar, or one sendTrade. The other
 live proposals are the forgone ones (`lost`). Vanilla's own war on a new order's peace target (`build_order_war`) is decided the same way. Every decision reads only public state and our own maps: another
 faction's proposals, plans and wake records are never read (every map is `faction -> pair map`).
@@ -58,8 +60,10 @@ from rules.bkstate import DAY, T_BUSY, V_TGT, heg_contender, plan_did
 from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 from rules.commands import HOSTILE_ACTIONS, _treason_target, _treason_log
 
-PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK = 1, 2, 3, 4, 5, 6
-PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force', PK_BREAK: 'break'}
+PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND = 1, 2, 3, 4, 5, 6, 7
+PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force', PK_BREAK: 'break',
+           PK_STAND: 'stand'}
+SP_FLOOR = 'spfl'  # faction -> the Influence its Standing pact proposal keeps (rules/standpact.py writes it, the dispatcher reads it)
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
 ST_NONE, ST_LEADER, ST_PARTNER = 0, 1, 2
 ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
@@ -439,7 +443,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     mp = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
     rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))  # the council reserve (0: none), read once per pass
-    kinds = (PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK)
+    kinds = (PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND)
     pp = {k: _pair_map(fb, b, cx, f'pp{k}', fac) for k in kinds}
     pwk = {c: _pair_map(fb, b, cx, f'pw{c}', fac) for c in (WAR, TRUCE, FORCE)}
     pfn = {c: _pair_map(fb, b, cx, f'pf{c}', fac) for c in (WAR, TRUCE, FORCE)}
@@ -533,8 +537,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'war'), ('tgt', to_), ('r', fb.dyn(ri))])
         elif k == PK_TRUCE:
             _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'truce'), ('to', to_), ('r', fb.dyn(ri))])
-        elif k == PK_BREAK:
-            pass  # the `pdec` row (act truce, why break) is the record
+        elif k in (PK_BREAK, PK_STAND):
+            pass  # the `pdec` row (act truce, why break / stand) is the record
         else:
             _log_ev(fb, b, cx, helpers, 'fpeace', [('f', f_), ('to', to_), ('s', sv), ('r', ri)])
 
@@ -680,10 +684,12 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('JNull', reg=tm, offset=nxt)
         if k == PK_TRUCE:
             fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset=nxt)  # members only (stance re-read now)
+        elif k == PK_STAND:
+            fb.op('JNotEq', a=stc, b=b.const('i32', ST_NONE), offset=nxt)  # neither the leader we target nor a coalition member (their own pacts)
         else:
             fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # never peace with the plan's target (force, break)
         wake_ok(cls, nxt)
-        if k in (PK_TRUCE, PK_BREAK):
+        if k in (PK_TRUCE, PK_BREAK, PK_STAND):
             # an equivalent offer of theirs is already waiting in our requests (sendRes.object = them): the peace gate
             # answers it (accepts a member's exact pact), so a second offer of ours would be a double response
             il, idn = _uid('inl'), _uid('ind')
@@ -709,6 +715,10 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         # (MissingResources), so nothing is sent; one `pdec` act wait why `quote` per PD_LOG s and pair
         pq, pgo = _uid('pqo'), _uid('pqg')
         pquote = _pact_quote(fb, b, cx, tm, fac, x, k == PK_FORCE)
+        if k == PK_STAND:  # only the Influence above the floor its producer kept (the surplus path's: reserves, Annex price, keep share of the cap)
+            sfl = fb.reg(cx.t('f64'))
+            _map_val(fb, b, cx, _global_map(fb, b, cx, SP_FLOOR), fac, nxt, dst=sfl)
+            fb.op('Add', dst=pquote, a=pquote, b=sfl)
         fb.op('JSGte', a=inf, b=pquote, offset=pq)
         _age(fb, b, cx, lgm, x, t, pgo, dst=q)
         fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
@@ -767,7 +777,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             (PK_BREAK, lambda nx: offer_pact(PK_BREAK, TRUCE, normal, nx)),
             (PK_FORCE, lambda nx: offer_pact(PK_FORCE, FORCE, force, nx)),
             (PK_GUARD, lambda nx: war(PK_GUARD, nx)),
-            (PK_DMZ, lambda nx: war(PK_DMZ, nx))]
+            (PK_DMZ, lambda nx: war(PK_DMZ, nx)),
+            (PK_STAND, lambda nx: offer_pact(PK_STAND, TRUCE, normal, nx))]
     fb.op('Mov', dst=acted, src=zero)
     for k, emit in plan:
         nx = _uid('nx')
