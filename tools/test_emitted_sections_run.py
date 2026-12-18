@@ -2696,6 +2696,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: rival,
                    'logic.state.CouncilResolution.getPlayerVotes': lambda r, f: r['pv'],
                    'logic.state.CouncilResolution.getFreeVotes': lambda r, f: 0,
+                   'logic.state.CouncilResolution.getSpentPlayerVotes': lambda r, f: r['pv'],  # no free votes here: all placed votes are paid
                    'logic.state.LandsraadManager.getFactionVotesLeft': lambda lm, r, f, c: 80 if f is us else left,
                    'logic.state.LandsraadManager.hasCommited': lambda lm, f: committed,
                    'logic.state.CouncilResolution.getPlayerVoteDetails':
