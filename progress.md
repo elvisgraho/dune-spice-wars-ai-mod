@@ -761,7 +761,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (`emit_shed` `lead`), the rest is clamped to the room (`setVotes` refuses a short room); a `want` 0 deny keeps only the
   war / break chests. `topup res 0` at C8 was the undo test comparing total placed Influence with stock - reserve (~5
   margin): a raise paid by income votes now stays. Check: `zero fl room` only when the Governor `vote` `pl` < reach, no
-  `zero fl fit` at `want` 0, `topup res 1` matching `cnv`. council.py is at 1295 / 1300 lines. Micro flee
+  `zero fl fit` at `want` 0, `topup res 1` matching `cnv`. council.py is at 1295 / 1300 lines.
+  Killplan `043714` (57a7e64: Built (1) march pull, (3) pause, (5) kit Intel pool, (6) observed kill pace): `end: win
+  Hegemony Atreides g3001` (040226: g3401), boost seen (max 1600 -> 20900), HEALTH OK, closed normally; the report reads
+  "Smugglers disrupt vs Atreides g2120-g3001: stalled at mobilization". Analysis running. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
