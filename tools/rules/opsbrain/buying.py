@@ -7,7 +7,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.vgate import gate_site
 from rules.opsbrain.designate import kit_due, kit_preparer
-from rules.opsbrain.asnrace import emit_need
+from rules.opsbrain.asnrace import emit_need, mission_present
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
 
@@ -25,32 +25,7 @@ CF_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MCeaseFire
 
 def _cf_present(fb, b, cx, mm, yes):
     """Jump to `yes` when a Cease Fire is started or held (complete, unused) in mission manager `mm`; else fall through."""
-    u = _uid('cfp')
-    gsm = cx.fn('logic.faction.MissionManager.getStartedMissions')
-    snull = fb.reg(cx.code.types[gsm.type.value].definition.args[1].value)
-    fb.op('Null', dst=snull)
-    gcm = cx.fn('logic.faction.MissionManager.getCompleteMissions')
-    fnull = fb.reg(cx.code.types[gcm.type.value].definition.args[1].value)
-    fb.op('Null', dst=fnull)
-    for k_, raw in enumerate((b.call('logic.faction.MissionManager.getStartedMissions', mm, snull),
-                              b.call('logic.faction.MissionManager.getCompleteMissions', mm, fnull))):
-        w = f'{u}{k_}'
-        fb.op('JNull', reg=raw, offset=w + 'd')
-        arr = b.call('hl.types.ArrayObj.copy', raw)  # the engine's mission arrays are shared statics
-        i = fb.reg(cx.t('i32'))
-        fb.op('Mov', dst=i, src=b.const('i32', 0))
-        b.loop_head(w)
-        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=w + 'd')
-        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
-        fb.op('Incr', dst=i)
-        fb.op('JNull', reg=m, offset=w)
-        if k_:
-            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=w)
-        mi = b.field(m, 'id')
-        fb.op('JNull', reg=mi, offset=w)
-        fb.op('JEq', a=b.call('String.__compare', mi, fb.dyn(fb.string('MCeaseFire'))), b=b.const('i32', 0), offset=yes)
-        fb.op('JAlways', offset=w)
-        fb.label(w + 'd')
+    mission_present(fb, b, cx, mm, 'MCeaseFire', yes)
 
 
 OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage')  # wanted ops vanilla's candidate filter drops wrongly: added back

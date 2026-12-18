@@ -79,7 +79,13 @@ class AssassinRows(unittest.TestCase):
                     '$HSpying.getAssignmentFromInfiltration': lambda c, f: 3,
                     'logic.faction.SpyManager.getCurrentLevel': lambda s, c, r: 1,
                     'logic.faction.SpyManager.getNbCounterIntelAgents': lambda s: 0,
-                    'logic.ai.Spying.rerollAgentAssignments': lambda s: None})
+                    'logic.ai.Spying.rerollAgentAssignments': lambda s: None,
+                    # asnrace.paid_intel reads the held / started missions: a bought, unused Assassination here
+                    'ent.Faction.get_missionManager': lambda f: Obj(),
+                    'logic.faction.MissionManager.getStartedMissions': lambda mm, t: [],
+                    'logic.faction.MissionManager.getCompleteMissions': lambda mm, t: [Obj(id='Assassination', hasBeenUsed=False)],
+                    'hl.types.ArrayObj.copy': list,
+                    'String.__compare': lambda a, b: (a > b) - (a < b)})
         for days in (500.0, 0.0):
             with self.subTest(days=days):
                 sp = Obj(f=self.us, assassinationTarget=None)
