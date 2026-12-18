@@ -354,6 +354,12 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     fb.op('Mov', dst=rr, src=b.const('f64', BC_DROP_IN))
     fb.op('Mov', dst=fc, src=b.const('f64', 0))
     fb.label(u + 'nc')
+    if march:
+        # an army already walking is pulled only when the rest of the WALK runs it dry past the life floor, not for the ring fight's drain: the
+        # entry test (count / send) charges the fight, and the pull must not (killplan 20261218-040226: 12 Smugglers marchers `bcmem loss
+        # starved` 50-170 from the ring point at supply 58 %, the stack that passed the entry test at 100 %; released there they stood in the
+        # open and Fremen's ring went in alone, 552k vs D 1.12M). Turning back costs the same walk's drain and forfeits the fight
+        fb.op('Mov', dst=fc, src=b.const('f64', 0))
     fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=bb)
     if route:  # the walk the campaign's movers order: the zone route's hops (aimod_rlen), not the straight line
         fb.op('Call3', dst=leg, fun=helpers['rlen'], arg0=e, arg1=bb, arg2=b.const('f64', BC_ARR_RING + BC_KS_AT))
