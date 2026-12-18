@@ -48,8 +48,8 @@ AI type only). It adds to the defend owner, which stays the siege's (e2cc238).
 
 The reach owner (`_reach_request`) asks for a water source (`Key('effect', TRes_Prod_Flat, Water)`: Desert Trekkers / Army
 Logistics, +10 water a day, one level-1 military slot) at RR_P_REACH, over the expansion request's, while the faction is held
-back by its reach (rules/reachwater.py: its last launch ended NotEnoughArmies / ArmyNotStrongEnough and its net water is below
-REACH_WAT). Max supply is the faction's base + attribute x net water, so every walk off our land costs more of it the lower the
+back by its reach (rules/reachwater.py: its last launch ended NotEnoughArmies / ArmyNotStrongEnough and the max supply it lacked for a failed walk is within
+REACH_NEED_MS). Max supply is the faction's base + attribute x net water, so every walk off our land costs more of it the lower the
 water is (killplan 20261218-091121: Fremen 5.3 water / day g1000-2460, 10-17 Annex candidates dropped as unreachable every 60 s,
 au 500, no Annex g372-g2533; the grow owner's picks (Outpost Logistics, Call to Arms, Support Structures, Water Sellers
 Contacts, High Command, then Sky Gazing) came first, Desert Trekkers at g2198-2504, and the next Annex order 29 s later). Vanilla weighs
