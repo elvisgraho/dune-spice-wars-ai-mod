@@ -38,6 +38,7 @@ BC_KS_NOPREP = 120   # s: with no member holding / starting Defense Breaches and
 BC_REL_K = 1.2       # kit wait release: the muster holds this x the go bar (BC_KILL x Da) across the coalition, split by each member's Pm share; its other armies are free for its own asks
 BC_REL_BACK = 150    # ... and only while the wait has this many s left (the march back from a far Annex / raid: ~130 s) ...
 BC_REL_ETA = 270     # ... and the soonest Landsraad 2 member's kit ETA (`kit_eta`: s until it pays Defense Breaches) is over this (was: best Intel under 400 = 100 Intel at ~0.37/s). Guesses, one run (killplan 590cda3d)
+BC_KS_LEAD = 150     # s from the go to its first damage: the approach walk (`approach` walk 84-86 in killplan 043714) and the ring's decide time. The kit wait counts it behind the kit's ETA against the kill's own clock (victory.py KILL_FIT). A guess
 BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs every BC_T)
 BC_KS_LOST_MIN = 3   # kit strike: the trade is read once this many wave armies are gone from the campaign area ...
 BC_KS_TRADE = 0.6    # ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
@@ -456,6 +457,28 @@ def _emit_phase(c):
         fb.op('Mov', dst=lim, src=b.const('f64', BC_KS_NOPREP))
         fb.label(f'kg_l{tag}')
         fb.op('JSGte', a=el, b=lim, offset=to_)
+        # the kill's own clock (victory.py KILL_FIT, the time the kill estimate stops fitting the leader's finish while the campaign
+        # idles): the wait stands only while the kit can come, and the wave walk and strike after it, inside that. Waiting past it ends in
+        # `rej kill` (disrupt, no wave at all) instead of a wave without the kit; killplan 043714: wave 1 took the base to 74 %, the
+        # re-muster met its bars at g1855 and waited 215 s for a kit 90-700 s away, kd 15 -> 29 against elr 38 -> 31, `rej kill` g2070.
+        # No post (a kill with all the time there is) leaves the wait as it was. The go stays this muster's (KIT_TO)
+        kfv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac))
+        fb.op('JNull', reg=kfv, offset=f'kg_nf{tag}')
+        kfq, krm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=kfq, src=kfv)
+        fb.op('Sub', dst=kfq, a=kfq, b=t)
+        fb.op('Sub', dst=krm, a=lim, b=el)
+        fb.op('JSLte', a=krm, b=keta, offset=f'kg_kr{tag}')
+        fb.op('Mov', dst=krm, src=keta)
+        fb.label(f'kg_kr{tag}')
+        fb.op('Add', dst=krm, a=krm, b=b.const('f64', BC_KS_LEAD))
+        fb.op('JSGte', a=kfq, b=krm, offset=f'kg_nf{tag}')
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_TO), fb.dyn(be), fb.dyn(t))
+        _throttle(fb, b, cx, 'bckwf', fac, 30, ok_)
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kitfit'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
+                                              ('M', mm_), ('D', dd), ('eta', keta), ('fit', kfq), ('rem', krm)])
+        fb.op('JAlways', offset=ok_)
+        fb.label(f'kg_nf{tag}')
         # the wait goes on: the muster holds only this member's share of the go bar while the kit is still far (BC_REL_*), the
         # rest of its armies serve its own Annex / raid / discovery / defense asks and come back when the release ends
         rnr = f'kg_nr{tag}'

@@ -173,6 +173,8 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=need, src=_ratio(fb, b, (VP_FULL_D + VP_ASM_D) * VP_SAFE))
     raw, dd, xs, ob = (fb.reg(cx.t('f64')) for _ in range(4))  # the kill days (raw: before the factors), their damage part, scratch
     fb.op('Mov', dst=raw, src=b.const('f64', 0))
+    dtr = fb.reg(cx.t('f64'))  # days since the first damage when the observed pace is in use, else 0 (the kill's idle slack below)
+    fb.op('Mov', dst=dtr, src=b.const('f64', 0))
     resp, rl, rs, rj, mode, nd, fbk, gap, cl = (fb.reg(cx.t('String')) for _ in range(9))
     for r_, s_ in ((resp, 'none'), (rl, 'none'), (rs, 'none'), (rj, '-'), (mode, '-'), (nd, '-'), (fbk, '-'), (gap, '-'),
                    (cl, '-')):
@@ -292,6 +294,7 @@ def build_victory_tick(cx, helpers):
     fb.op('JSLt', a=ob, b=_ratio(fb, b, 0.01), offset='v_nobs')
     fb.op('Sub', dst=xs, a=t, b=xs)
     fb.op('SDiv', dst=xs, a=xs, b=b.const('f64', DAY))  # days since the first damage (a cycle in progress counts)
+    fb.op('Mov', dst=dtr, src=xs)
     fb.op('Mul', dst=xs, a=xs, b=lr)
     fb.op('SDiv', dst=xs, a=xs, b=ob)  # the main base's days left at that pace
     fb.op('Mov', dst=dd, src=xs)
@@ -402,6 +405,19 @@ def build_victory_tick(cx, helpers):
     fb.op('SafeCast', dst=rcr, src=rrv)
     fb.label('v_rcd')
     fb.op('JSGt', a=need, b=elr, offset='v_rej')
+    # the kill fits now; how long can the campaign idle before it stops fitting (map KILL_FIT, read by bkcamp/phase.py `kit_gate`)? Idle
+    # days move both sides: the leader's finish `elr` falls one day per day, and with the observed pace `need` grows in proportion to the
+    # days since the first damage (need / dtr per day); on the prior or the assembly count it stands. Killplan 043714: the kit wait of
+    # 215 s after wave 1 (kd 15 -> 29 against elr 38 -> 31) ran the plan into `rej kill` before the kit (still 90 s away) came
+    fb.op('Sub', dst=xs, a=elr, b=need)
+    fb.op('JSLte', a=dtr, b=b.const('f64', 0), offset='v_kfn')
+    fb.op('SDiv', dst=ob, a=need, b=dtr)
+    fb.op('Add', dst=ob, a=ob, b=_ratio(fb, b, 1))
+    fb.op('SDiv', dst=xs, a=xs, b=ob)
+    fb.label('v_kfn')
+    fb.op('Mul', dst=xs, a=xs, b=b.const('f64', DAY))
+    fb.op('Add', dst=xs, a=xs, b=t)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(xs))
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_rej')
@@ -435,6 +451,11 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('deny'))
     # ---- the response sets the level (the one projection), the needs and the fallback
     fb.label('v_set')
+    _ne(fb, b, resp, 'intervene', 'v_kfx')  # the idle slack belongs to a kill that fits: any other response drops it
+    fb.op('JAlways', offset='v_kfk')
+    fb.label('v_kfx')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac))
+    fb.label('v_kfk')
     lvl = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=lvl, src=b.const('i32', 0))
     for name, n in LEVEL.items():
