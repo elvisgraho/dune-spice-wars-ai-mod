@@ -430,23 +430,45 @@ def _emit_phase(c):
     fb.op('Mul', dst=spq, a=dda, b=_ratio(fb, b, BC_KILL * BC_SPARE_K))
     fb.op('Mul', dst=spq, a=spq, b=pmo)
     fb.op('SDiv', dst=spq, a=spq, b=pm)
-    # a `press` response (map PRESS_CUT, victory.py) splits the pool villages first: the base campaign's share is the go bar itself
-    # (BC_PRESS_SPARE_K) times what part of it the pooled reachable power meets, (pm / bar)^3 below the bar (M is part of pm, so a pool
-    # under the bar cannot make a go: the claim fades out, the rest is the villages'), continuous at the bar so a pool moving around it
-    # moves the quota by little instead of switching the whole claim (no step to flip on). The base attack is never blocked: a go in
-    # phase 2 and a committed strike are not capped (the guards above), and the share is the full bar whenever the pool meets it.
-    # killplan 20261218-144005: pooled Pm 1.25M against 1.5 x the bar 1.26M left no army spare
+    # a `press` response (map PRESS_CUT, victory.py) splits the pool villages first. The leader's villages' share R of the pooled reachable
+    # power is the force a real village capture needs (map `spn`, strat.py: their side x BK_PRESS of the posted target, else of the cheapest
+    # leader village one of our armies reaches, held or not: a pick needs a free army, so with every army claimed no target could post its
+    # need, killplan 20261218-153731 `bkpress` `ah` = `ar` for 900 g, `bq` 0), and 0 when no leader village is reachable. The base campaign
+    # claims what the pool leaves up to the go bar itself (BC_PRESS_SPARE_K x min(bar, Pm - R) x pmo / Pm): the full bar whenever the pool
+    # meets bar + R, and continuous in Pm and R (no step to flip on). Pm between bar and bar + R: the capture is first, the base muster
+    # gets Pm - R (< bar) until the village falls or the pool grows. A go in phase 2 and a committed strike are not capped (the guards
+    # above); a kill that fits never posts `bcpc`
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(fac)), offset='sp_pk')
-    spg, sprho = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    spg, spr, spe = (fb.reg(cx.t('f64')) for _ in range(3))
+    sptn = fb.reg(cx.t('i32'))  # 1 = the villages' share is a posted target's need
+    fb.op('Mov', dst=sptn, src=b.const('i32', 0))
     fb.op('Mul', dst=spg, a=dda, b=kkill)  # the go bar, as the slow-muster release below reads it
-    fb.op('Mul', dst=spq, a=spg, b=_ratio(fb, b, BC_PRESS_SPARE_K))
+    fb.op('Mov', dst=spr, src=zero)
+    sppn = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spn'), fb.dyn(fac))
+    fb.op('JNull', reg=sppn, offset='sp_pr')  # no leader village the coalition reaches: nothing is held back
+    sppv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spv'), fb.dyn(fac))
+    fb.op('JNull', reg=sppv, offset='sp_pu')  # no target posted: `spn` is the scan's cheapest reachable leader village
+    sppf = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spf'), fb.dyn(fac))
+    fb.op('JNull', reg=sppf, offset='sp_pr')
+    fb.op('JNotEq', a=b.cast(sppf, 'ent.Faction'), b=ld, offset='sp_pr')  # a target of another owner: not the leader's village
+    fb.label('sp_pu')
+    fb.op('SafeCast', dst=spr, src=sppn)
+    fb.op('Mov', dst=sptn, src=b.const('i32', 1))
+    fb.label('sp_pr')
+    fb.op('Sub', dst=spe, a=pm, b=spr)
+    fb.op('JSLte', a=spe, b=spg, offset='sp_pb')
+    fb.op('Mov', dst=spe, src=spg)
+    fb.label('sp_pb')
+    fb.op('JSGte', a=spe, b=zero, offset='sp_pq')
+    fb.op('Mov', dst=spe, src=zero)
+    fb.label('sp_pq')
+    fb.op('Mul', dst=spq, a=spe, b=_ratio(fb, b, BC_PRESS_SPARE_K))
     fb.op('Mul', dst=spq, a=spq, b=pmo)
     fb.op('SDiv', dst=spq, a=spq, b=pm)
-    fb.op('JSGte', a=pm, b=spg, offset='sp_pk')
-    fb.op('SDiv', dst=sprho, a=pm, b=spg)
-    fb.op('Mul', dst=spq, a=spq, b=sprho)
-    fb.op('Mul', dst=spq, a=spq, b=sprho)
-    fb.op('Mul', dst=spq, a=spq, b=sprho)
+    # the press state, one row per 30 s and member: the pool, the go bar, the villages' share and the base's quota (`bcpc` is a map)
+    _throttle(fb, b, cx, 'bcpcl', fac, 30, 'sp_pk')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'press'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
+                                          ('ph', fb.dyn(ph)), ('pm', pm), ('bar', spg), ('rv', spr), ('tn', fb.dyn(sptn)), ('rq', spq)])
     fb.label('sp_pk')
     # a `press` response (victory.py: the whole kill does not fit the leader's finish; map PRESS_CUT) holds the muster only while the go can
     # still land: KILL_FIT less now = the seconds left before the next strike would not land (the leader's finish less the strike's own days),

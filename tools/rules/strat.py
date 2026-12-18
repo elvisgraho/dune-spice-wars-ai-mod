@@ -214,7 +214,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
         fb.op('Add', dst=dst, a=dst, b=q)
 
     def clear_press():
-        for mp in (spv, spf, spa, spt, _global_map(fb, b, cx, 'prw')):
+        for mp in (spv, spf, spa, spt, _global_map(fb, b, cx, 'spn'), _global_map(fb, b, cx, 'prw')):
             b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
         joint_clear(fb, b, cx, fac)  # the press is over: its power is not on offer
 
@@ -562,6 +562,23 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     kdu = _uid('ksd')
     kbq, kbh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kbq, src=b.const('f64', 0))
+    # the cheapest leader village the coalition's armies reach: its need (their side x BK_PRESS), posted as `spn` at the scan's end for the
+    # base campaign's muster share (bkcamp/phase.py), 0 = none reachable. Computed for a village with an army of ours in reach even when
+    # none is free, which is the case the campaign's claim creates (a pick needs a free army, so no target could post its need)
+    kmn, kab = fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kmn, src=b.const('f64', 0))
+    fb.op('Mov', dst=kab, src=zi)
+    kmq = fb.reg(cx.t('f64'))
+
+    def need_min():
+        u = _uid('nmn')
+        fb.op('Mul', dst=kmq, a=h, b=_ratio(fb, b, BK_PRESS))
+        fb.op('JSLte', a=kmq, b=b.const('f64', 0), offset=u + 'nm')
+        fb.op('JSLte', a=kmn, b=b.const('f64', 0), offset=u + 'sm')
+        fb.op('JSGte', a=kmq, b=kmn, offset=u + 'nm')
+        fb.label(u + 'sm')
+        fb.op('Mov', dst=kmn, src=kmq)
+        fb.label(u + 'nm')
     fb.op('Mov', dst=kbh, src=b.const('f64', 0))
     # Hegemony weight of the leader village (rules/vheg.py: special region, working Crafts Workshops), its divisor and the best one's (`hw`)
     vhw, vhd, best_hw = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -628,6 +645,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JSGte', a=psd, b=ksd, offset=kdu + 'n')
     fb.op('Mov', dst=ksd, src=psd)
     fb.label(kdu + 'n')
+    fb.op('Mov', dst=kab, src=kar)
     y = _army_loop(fb, b, my_armies, mlen, j, 'rc', 'rcdone')
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='rc')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', y, ve))
@@ -664,10 +682,17 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.label('rcdone')
     fb.op('JSLt', a=dm, b=big, offset='rcok')  # none of our spare armies in reach
     fb.op('JFalse', cond=bkp, offset='v')
+    fb.op('JSLte', a=kar, b=kab, offset='kn_nr')  # an army of ours (held or not) in reach: this village's need counts for the base's share
+    their_side(h, v)
+    need_min()
+    fb.label('kn_nr')
     fb.op('Incr', dst=kr)
     fb.op('JAlways', offset='v')
     fb.label('rcok')
     their_side(h, v)
+    fb.op('JFalse', cond=bkp, offset='kn_nb')
+    need_min()
+    fb.label('kn_nb')
     fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', ve))
     fb.op('Mul', dst=q, a=m, b=tf)
     vs_yield(fb, b, cx, fac, t, vo, ve, 'v', own=q, their=h, gate=bkp)  # a strike member presses only V, unless its own power alone is sure (bkcamp/vstrike.py)
@@ -761,6 +786,13 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
         fb.op('Mov', dst=dst, src=src)
     fb.op('JAlways', offset='v')
     fb.label('vdone')
+    # the scan's cheapest reachable leader village: the need the base campaign leaves its pool for (a held target posts its own below)
+    fb.op('JSLte', a=kmn, b=b.const('f64', 0), offset='kmn_no')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'spn'), fb.dyn(fac), fb.dyn(kmn))
+    fb.op('JAlways', offset='kmn_d')
+    fb.label('kmn_no')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'spn'), fb.dyn(fac))
+    fb.label('kmn_d')
     fb.op('JSLte', a=kn, b=zi, offset='kb_nolog')
     _throttle(fb, b, cx, 'bkpress', fac, 60, 'kb_nolog')
     _log_ev(fb, b, cx, helpers, 'bkpress', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('n', fb.dyn(kn)), ('front', fb.dyn(kf)),
@@ -852,8 +884,13 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=reach, src=best_m)
     fb.op('Mov', dst=jpw, src=bj)
 
-    # pressing: annex mode lifts the Annexation gauge so vanilla tries the (score-boosted) village now
+    # pressing: the force this target needs, posted for the base campaign's muster share (map `spn`, bkcamp/phase.py: the villages' share
+    # of the pool is this, the base gets the rest up to its go bar). Their side x BK_PRESS, the leader's soft ratio; every press pass
     fb.label('pressing')
+    spnr = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=spnr, a=hold, b=_ratio(fb, b, BK_PRESS))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'spn'), fb.dyn(fac), fb.dyn(spnr))
+    # pressing: annex mode lifts the Annexation gauge so vanilla tries the (score-boosted) village now
     fb.op('JFalse', cond=annex, offset='log')
     gauges = b.cast(fb.get(0, 'gauges'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=gauges, offset='log')
