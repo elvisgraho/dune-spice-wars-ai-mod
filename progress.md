@@ -1688,7 +1688,6 @@ Base kill and armies:
   a capture (`snap` au vs `nolaunch` Annex NotEnoughArmies / NoAvailableArmy): killplan Harkonnen d73-134 no capture (au 32
   -> 398), Fremen d60-105 au 209-434 (`nlarm` ms 12: armies in vanilla Military orders); govlead Fremen at the 500 cap
   d136-175 (Built 44); research order (Built 47). Agents on:
-  Harkonnen Trade Agreements cut its Authority income ~31 % (d73-100, `dtrt`, aup 7.2 -> 4.96) while Authority-bound.
   Built (43) (cb3e6cf, unrun; overturns d666feb / e2cc238, which skipped vanilla's lots only in a base siege): vanilla's
   `checkCHOAMShares` 20-lots took 95k / 66.5k / 24k / 11.5k Solari (govlead Smugglers / Atreides / Harkonnen / Fremen) for
   28.6 / 25.7 / 14.8 / 7.7 %; nobody reached the 30 % line, shares pay no dividend (only the 10 / 30 / 50 % lines and
@@ -1736,7 +1735,16 @@ Base kill and armies:
   the chosen charter is already one it is eligible for, or an eligible rival (the leader included) has the votes. Test
   trimmed to breakage. Check govlead: `cnact surp` before councils, never DuneGovernor, never under 0.75 x cap; the charter
   in `cnr` and our `cnv`; `lost` after a `surp` = waste. Open: Fremen (Standing 0) and Standing < 250 have no charter to
-  buy; outbidding a useless chosen charter; our own charter ballot.
+  buy; outbidding a useless chosen charter; our own charter ballot (agent on).
+  Built (49) (75940f6 + 5fac90b, unrun): killplan Harkonnen proposed Trade Agreements (tradegoods: Solari production under
+  its band, stock 1134 idle) to Smugglers d73 / Fremen d75 while Authority-bound (~120 vs Annex ~188); `TreatyUpkeep` -10 %
+  Authority production per treaty on both sides, agreements never expire: `aup` 7.2 -> 4.96. `trade.auth_bound` (a fresh
+  `acmin` above the Authority stock, TR_AB_FRESH 300) stops proposing (tradegoods) and accepting (trade incoming, `tin` why
+  `auth`) an agreement with upkeep; `trade.upkeep_free` mirrors `DiplomacyManager.startTreaty` (attribute 1110 on either
+  side, Jessica's `Treaty_BothFaction_NoUpkeep`, or 1109 on the sender) so Jessica agreements stay open; the 10 at the send
+  is weighed by TR_AUTH_MIN. Check: Harkonnen `aup` flat, no `dtrt` agreement while `acand cmin` > Authority, `tin` why
+  `auth`; Atreides-with-Jessica keeps offering. Agent on: the LandsraadRepresentative charter's upkeep 0 is not read;
+  existing treaties are not cancelled.
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
   Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
