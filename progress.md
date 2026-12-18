@@ -7,6 +7,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed ec674c5 (checked: bcheck, opzone, suite 761 OK): Built (150)-(180). `153731` (normal start, Normal AI,
+  ec674c5): Atreides won by Hegemony g6751 (144005: g7502) at 29829 with Fremen at 29861 (the consensus leader since
+  g6550), Smugglers 18341, Harkonnen 16100. Arrakeen: one sustained attack 87:05-88:55, 1 point of damage. Analysis
+  agents on: the race, military, economy against the Check lines of (150)-(180).
 - Pushed d11fa3c (checked: bcheck, opzone, suite 760 OK): Built (148)-(149). `144005` (normal start, Normal AI,
   d11fa3c): Atreides won by Hegemony g7502 (19.9 min; 140258: g7559). Arrakeen HP 100 -> 98% (two windows); Atreides
   ended on ~20.5k free Solari, Harkonnen 287, Smugglers 14. Built (150)-(169) were not in it. Found: the Resupply /
