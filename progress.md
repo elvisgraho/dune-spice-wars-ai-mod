@@ -7,6 +7,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed 07c724c (checked: bcheck incl. `chain`, opzone, suite 769 OK): Built (212)-(213). `182515` (normal start,
+  Normal AI, 07c724c): ran past g 66 ((213) holds); Atreides won by Hegemony g6751 at 29882; Fremen 27599, Harkonnen
+  19100, Smugglers 18281 (20k: Fremen g4540, Atreides g4660). `soldis` 38 (Smugglers 36, Harkonnen 2; 164535: 150).
 - Pushed 85283c0 (checked: bcheck, opzone, suite 767 OK): Built (200)-(211). The `normal` match exited silently at
   g 66 (172756, 173139): the building-score chain's summed frames, (213).
 - Pushed eb7e553 (checked: bcheck, opzone, suite 767 OK): Built (181)-(199). `164535` (normal start, Normal AI,
