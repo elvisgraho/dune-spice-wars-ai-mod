@@ -13,17 +13,24 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   HP 100 -> 99% (one attack window 117:00-120:55); Smugglers never took Atreides' Hay-ur (id 1239, 177 from Arkanim) after
   g4918, `sfc` fc median 49%, user: "they could have at least liberated idk, the atredies were far off their territory
   too close to smugs". Verdicts on the Check lines (the build had (131)-(147)): worked (132) no sale loop, (137) for the
-  finisher, (139) Underworld HQ half (Water 100 by g7560), (142) Atreides' Command Post g3631, (143) the black market call
+  finisher, (142) Atreides' Command Post g3631, (143) the black market call
   pays, (145), (146) (`pannex` Success Mim-kus g5490); not reached (131) (no Governor on any agenda; c13 would open g7800),
-  (133) (0 `cfire` rows), (136) for Harkonnen; partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
+  (133) (0 `cfire` rows), (136) for Harkonnen; wrong premise (139) (Smugglers `watn` 44 -> 101, Fremen 92; user: "100
+  is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
   Agents on: no threat in a close race (Atreides and Fremen level 20k-28k, `vplan` none until g6850); the base campaign
   holding every army while it could not stop the win; one besieger per strike village; the Liberate forecast (Harkonnen
-  counted as Hay-ur's defence, the gate judging a force the order cannot field); racing a rival's Peaceful Annex; the
-  Harkonnen Tuoin loop; LossOfRights stripping held charters; charter clicks (sole-candidate No bloc, lead, Judge, snapshot
-  rival test); Smugglers' Solari debt (10-day carry hides a falling net); Fremen's 3 missed Spice taxes (any two would
+  counted as Hay-ur's defence, the gate judging a force the order cannot field); the supply reach model and the water chase
+  of Built (139); the Harkonnen Tuoin loop; LossOfRights stripping held charters; charter clicks (sole-candidate No bloc, lead, Judge, snapshot
+  rival test); Fremen's 3 missed Spice taxes (any two would
   have won); idle Manpower and Solari, CHOAM stake unreachable; the public Authority ledger over-reading Smugglers; Crafts
   Workshops late (Atreides) or never (Harkonnen); pillage held for an unaffordable Annex.
+  Dead end (Hay-ur): racing a rival's Peaceful Annexation. Its capture is shown to the capturer and allies only
+  (`CaptureState.getActiveCapture`, `BannerVillage.hasCapture`; REVERSING), so no race rule may read it. Atreides' g4767
+  start landed g4918; Smugglers' Annex from au 205 (g4815) plus the walk and 1.5 days lands about g4937. The Tuoin `aswap`
+  (g4710) cost no Authority (cancelled g4829 by a Harkonnen army before the occupation; au 176 -> 238). Open: the
+  leader forecast (`hegfinish._live_annex`, `capcontest`, raid's race skip) reads a non-allied Peaceful Annexation that
+  a human cannot see (AI-POLICY 3a), to be replaced by what is public once the ledger and pillage agents land.
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
@@ -45,6 +52,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (150) (ce9ada4, unrun; refines Built (136) 02ba896 + 24d30c1): `140258` Smugglers were below 0 Solari in 34 of
+  1012 snaps (g810-1620 to -154; g3120-3600 to -179): `solari_carry`'s 10-day mean read +17..+41 (g484-1135) while the
+  instant net fell +20 -> -20, and +8 against -100..-32 at g3255, so `sol-recruit`, `uhq-gate` and the Traffic Station
+  spends passed and `sol-balance` shed late. `net` is now the lower of the 10-day mean (`solema`) and a 3-day mean
+  (`solemf`); `credit_net` adds a shed army's upkeep to both. Check: `solgate` / `soldis` `net` near the same g's `soln`;
+  Smugglers stay at or above 0; Harkonnen does not over-shed on its swings.
   Built (149) (d318af6, unrun; refines Built (145) 8f854df): decompiled, `125938` C10 LossOfRights stayed on the agenda
   through a vanilla gap: `Politics.checkSpeaker` rerolls it only when the Speaker holds the Governor charter, so
   Atreides (Speaker + four charters, no Governor) kept it. `rules/councilspk.py` wraps `checkSpeaker`: an AI of ours
