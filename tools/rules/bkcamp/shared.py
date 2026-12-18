@@ -362,7 +362,7 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
         fb.op('Mov', dst=fc, src=b.const('f64', 0))
     fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=bb)
     if route:  # the walk the campaign's movers order: the zone route's hops (aimod_rlen), not the straight line
-        fb.op('Call3', dst=leg, fun=helpers['rlen'], arg0=e, arg1=bb, arg2=b.const('f64', BC_ARR_RING + BC_KS_AT))
+        fb.op('Call3', dst=leg, fun=helpers['rlenw'], arg0=e, arg1=bb, arg2=b.const('f64', BC_ARR_RING + BC_KS_AT))
     else:  # a vanilla order (a village press / siege): vanilla paths it
         fb.op('Mov', dst=leg, src=b.call('ent.Entity.getDistTo', e, bb))
     dtr = _detour(fb, b, cx, e, bb, leg) if route else _detour(fb, b, cx, None, None, None)
