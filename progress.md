@@ -94,6 +94,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Tooling (520385f): namecheck `reg_rebinds` flags a register name rebound by a `for` / `with` / `except` target or a
   non-register assignment and read after (cf4f37e's `for k in range(3)` in `build_raid` turned the launch loop's counter
   into register 2: bcheck `Int void`, fixed 8bfc0c0); bcheck type issues now name the rule and source line.
+  c84cea9 / 572b445: it also flags a register name read, then rebound to another kind of register (another `fb.reg`
+  type, helper or builder method) and read again (retreat.py's `nsn` f64 count rebound to the army array length; bcheck
+  Add / SDiv i32 vs f64, fixed 3818240). `_f` / `_i` / `_nul` / `_arr` / `_nan` / `_age` count as bindings; a deliberate
+  reuse takes `# reg-rebind: why` on its line; 12 distinct-value rebinds renamed. A wrong same-kind rebind is not caught.
   Hegemony threat picture (b303022, 01abc23, unrun): choamcouncil 223720 Fremen won g1566 by an Annex (order g1451,
   Action ~g1491) while every `vheg` read it 19 days out (c1-c3 from the nearest villages), and Atreides' `c2` 5 -> 3 had
   no order behind it. Now two pictures in `victory.py`: the published `fin` / `bkd` (vplan, leader, coalition, raids)
@@ -214,17 +218,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    on the no-order path. Open (needs rows): why the idle selection was empty. Check: `wplan why slots` instead of
    `wstall InvalidThumperSlots` on far Fremen Annexes; `nolaunch` r with armies in Resupply / Patrol; `raid` start on a `vhu` village; `bklv` rows at level 1; `space why supply`, one `wfail` per
    change; Fremen `acand` on Atreides spice villages `s` > 0.
-   Spice tax miss (Harkonnen g2251, `tpay ok 0`, stock 353 vs bill ~725-800, the whole stock lost; the only one in 9
-   faction-taxes across 233212 and 231522): `aimod_tgap` projected harvest from the raw `getCachedResProd`, so the need
-   read 134 instead of ~410; one 40-Spice deal settled and Smugglers, the only partner, was then locked by TR_RETRY.
-   The CHOAM buy (1791 Solari g2227) was not the cause. Built (680bdaa, unrun, `trade.py`): net production
-   (`getCachedResNetProd`) in tgap; a settled deal frees its pair; a partial ask when partners together cover the gap;
-   `snap` `spn` / `spp`. Net ~0 from g2040: vanilla `checkSpiceExchange` keeps `missing / (raw production x time left)`
-   of production as Spice (`missing` = cost x 1.1-1.15 - stock) and sells the rest at the report rate; when production
-   x time < missing it sets 0 and sells all. At g2050 the buffered missing ~486 beat production ~386 (unbuffered gap
-   only ~28), so it sold everything. Built (c6fadd9, unrun): `spice-hold` raises the ratio to what the unbuffered need
-   takes, to 1 only when production + partners' pooled share cover it, else leaves vanilla (row `spxhold`). Open: the
-   -270 Spice / +2.2k Solari event at g1903-1920 (no row, no stock-sale path found). Check: `spxhold`, `snap` `spn` < `spp`, `tneed set` `amt` = cost - stk at zero income, `tpay` ok 1.
+   Spice tax (680bdaa net production in `tgap`, c6fadd9 `spice-hold`): confirmed live in choamcouncil `003120`
+   (61c38ed): 12 of 12 `tpay ok 1`; Harkonnen's `spxhold` fired 14x (g1784 / g1845 tr 0 -> want 100, the 233212
+   failure mode). Open: the -270 Spice / +2.2k Solari event at g1903-1920 of 233212 (no row, no stock-sale path found).
+   Choamcouncil `003120` (61c38ed, Atreides win g2635 by the Sha-dud Annex; Fremen at 29522 would have won at the
+   g3001 tax): no tax missed, no Pillage of a leader village, `wstall InvalidThumperSlots` 0 (95dc133 holds); `bklv`
+   ran but scored nothing (leader villages out of supply reach); 83381a1 `block` / `zero` never fired (no Governor
+   objective here). Agents on: Harkonnen (225-372 Authority g1440-2074, one Annex) and Smugglers (188-235 until g2135)
+   annexing once or twice while Harkonnen Pillaged neutral Qadlulah / Qadwaz with 5-6 armies (`pick` sim sel 2-6, no
+   order; `nolaunch` NoAvailableArmy / NotEnoughArmies); ~600 Influence paid on Landsraad ballots already decided (C3,
+   C4: all four on one side); `vheg` reading Atreides' running Sha-dud capture 77-79 d away (it landed in < 2 d).
+   Live only: Atreides Sha-dud `nolaunch` NotEnoughArmies g2420-2478 (~75 s, the idle-selection item above).
    L press confirmed by its lines (655f10d, unrun): `h2d.Console.runCommand` trace rows (`call` fn Console.runCommand,
    `a1` the line), `match.ps1` re-presses L when none of its lines ran (WARN on a partial run: a grant would double),
    `launch.match.driver_log` keeps the driver's lines, pilotcheck row `scenario L macro lines`. Check on the next
