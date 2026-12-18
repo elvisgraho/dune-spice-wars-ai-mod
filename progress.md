@@ -798,6 +798,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `weak` (hold 160k -> 555k; Atreides alone 725-885k vs members 326-510k). Do not re-tune the race skip or the `weak`
   gate on this log. Open (agent running): Smugglers (aggr 0, Authority 243-250, annex focus on Damwahad c 175, a
   stepping stone `bklv` dm 216 < w 333) issued no Annex after g380; Harkonnen only 3 after g2000, all in its own east.
+  Built (14) (a0e3f6e, unrun; drops the BC_STEP_R 450 floor 46b2f0d kept from 9c4f928): Harkonnen's 13 armies (max
+  supply 150, all `gfar`) stood home g1535-1850: the pick took Tuo-Al'mah / Za-iel by the 450 floor from staging while
+  the 150-supply reach is 237; `footgo` fired 3 times on a pack `K` 290-320k counting armies the claim gate refuses,
+  `footsg n` stayed 0, and the P_RALLY claim (`claimx held 65`, 216 `whold`) kept the stack out of Resupply and vanilla
+  Annex (62 `nolaunch NotEnoughArmies`, `nlarm` fr 13 vs id 1). `muster._village_leg` is now the one leg test of the
+  pick (from staging at the largest max supply), `_ff_power`, the pack count and the claim gate; row `bcamp act mskip`
+  (gl / gs / n / tgt) names a refusing gate. Check: `footsg n` > 0 within ~60 s of `footgo`, or `footx` why 4 / 5 with
+  the armies freed; no repeating `nolaunch Annex NotEnoughArmies`. Open: which gate (life or leg) refused them.
   Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
   though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
   base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
