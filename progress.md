@@ -773,7 +773,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Built (5)'s three `own kit` offers were all `refused` at `tsettle` and Fremen sent Intel away (g1800, g2340) while
   short; after the switch `disrupt` did nothing (58 raid `refuse`, `ready` M 0 n 0; one Fremen Annex of Ulval lost hp
   113 -> 29, Cancel; no village taken; Atreides `fin` pace unchanged); `kd` grows ~2x the clock and jumps 31 -> 48 at
-  the switch (mode `fresh`). Built (3) not exercised.
+  the switch (mode `fresh`). Built (3) not exercised. The `kd` numbers are the design: `kr` = elapsed x lr / (LS - lr)
+  (2.85 x elapsed at a 26% loss; kr 19 / 30 / 37 at g1860 / 1990 / 2060), kd = kr x VP_KEEP 0.8 on `run`, x VP_SAFE 1.25
+  on `fresh` (the 31 -> 48 jump on a continuous kr 37 -> 39); killplan's KILL_DAYS_DIV 200 makes VP_ASM_D ~0, so a real
+  `fresh` kd adds 11 x 1.25. Harkonnen's 10 s flip at g1920 read an `elr` dip 35 -> 17 -> 35 as an Atreides capture
+  landed (`vheg` c1 = 0); open: why the finish estimate dips there (agent running).
   Built (7) (6c982a4, unrun; overturns the `agkick` reroll of 949e117 / f3604af): 040226 ran Insane (BestCount 1, 300 s
   reroll); by decompile the reroll unassigns all and re-picks one per agent with the top score, so the steer should have
   given Landsraad 2, yet it read 1 and 11 forced rerolls changed nothing (per-category agent counts were never logged).
