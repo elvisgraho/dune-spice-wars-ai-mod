@@ -19,9 +19,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
   Agents on: the supply reach model and the water chase of Built (139); a home Defense (rebels) leaving a distant Annex
-  the armies it keeps (the cancels (161) leaves); the charter No bloc priced as placed shares, charter order and the
-  LossOfRights exposure (159); the field pool (JOIN_R, busy rule, the 270k source of (157)); partner-siege arrival sync
-  (158). Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed
+  the armies it keeps (the village-level Defense still open in (165)); the charter No bloc priced as placed shares,
+  charter order and the LossOfRights exposure (159); the field pool (JOIN_R, busy rule, the 270k source of (157)).
+  Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed
   (rule-size limit).
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
@@ -44,6 +44,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (166) (merge 34c7e63, unrun; extends (158), spos ownership): siege armies waiting in the ring. Hay-ur `140258`:
+  Smugglers' staged S_Demos (order in Regroup, `ph 3`, 76-116 from the village) were pulled out of the ring by vanilla
+  micro (`Idle -> Attack(MissileBattery)`; `odead` 44239 g6915 by the battery), not by an early Engage (`sengref`
+  refused every time). `stage` stamps every army of an order in Regroup on a foreign structure (`spt` / `spg`), and
+  `micro.spos_owned` holds micro's attack on a turret, or on an army farther than SPOS_FIGHT_R 60, for 20 s after the
+  stamp. The `join` launch on a leader village waits on `aimod_jsync` and records `joint_launch` like raid's `jcr` (step
+  6, row `jwait`). Check: no `micro Attack(Building)` for staged armies before `sengage`; no turret `odead` with `ph 3`;
+  `jwait` then the launch.
   Built (165) (2bfa90c, unrun; extends (161)): `heal/picks.py` `_home_spare`: the main-base Defense pick (prio >= 10)
   leaves our Military sieges before Action on the march when no faction besieges or occupies the base (as
   `bkstate.base_raiders_only`) and the home armies alone pass DEF_GATE (`dspare` f n fc%). Cause (`140258` Harkonnen):
