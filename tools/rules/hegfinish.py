@@ -82,6 +82,9 @@ VH_PKM = 'vhpk'    # faction (+ 'p' public) -> mask (1 / 2 / 4) of the capture s
 PA_DAYS = 5        # D ability `PeacefullyAnnex` otherEffects `CaptureDuration` (days; x `Capture_Duration_MRatio` of Embrace Culture, ignored)
 PA_KIND = 'PeacefullyAnnex'  # `CaptureComponent.captures` entry kind (`Structure.capture`; REVERSING "Peaceful annexation")
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
+VH_ACT = 'vhact'   # faction -> game time of its last PUBLIC capture activity: a village gained (`VH_OWN` count rose) or an Annex occupation / Peaceful
+#                    Annexation of its running (public scan). The published guess lag is at least the days since (`vheg` `ix`): killplan 20261218-052625
+VH_OWN = 'vhown'   # faction -> number of villages it owned at the last public scan (a rise is a capture landed)
 
 
 def _tail_start(fb, b, cx, caps):
@@ -405,6 +408,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     # the villages still to take (not ours, not a main base): the continuing captures past the slots stop when none remain
     nfree, cmax = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=nfree, src=b.const('f64', 0))
+    nown = fb.reg(cx.t('f64'))  # the villages x owns (public scan: a rise is a landed capture)
+    fb.op('Mov', dst=nown, src=b.const('f64', 0))
     fb.op('Mov', dst=cmax, src=b.const('f64', 0))
     fb.op('Mov', dst=j, src=b.const('i32', 0))
     fl, fd = _uid('vhfl'), _uid('vhfd')
@@ -414,12 +419,29 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     fb.op('Incr', dst=j)
     fb.op('JNull', reg=fw, offset=fl)
     fb.op('Mov', dst=we, src=fw)
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=fl)
+    if pub:
+        own_n = _uid('vhow')
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=own_n)
+        fb.op('Add', dst=nown, a=nown, b=b.const('f64', 1))
+        fb.op('JAlways', offset=fl)
+        fb.label(own_n)
+    else:
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=fl)
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', fw), offset=fl)
     fb.op('Add', dst=nfree, a=nfree, b=b.const('f64', 1))
     fb.op('JAlways', offset=fl)
     fb.label(fd)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_FREE + sfx), fb.dyn(x), fb.dyn(nfree))
+    if pub:  # a village gained since the last public scan is a capture: the faction's pace is read off what it really landed
+        ow1, pf = _uid('vhwn'), fb.reg(cx.t('f64'))
+        omap = _global_map(fb, b, cx, VH_OWN)
+        pv = b.call('haxe.ds.ObjectMap.get', omap, fb.dyn(x))
+        fb.op('JNull', reg=pv, offset=ow1)
+        fb.op('SafeCast', dst=pf, src=pv)
+        fb.op('JSLte', a=nown, b=pf, offset=ow1)
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_ACT), fb.dyn(x), fb.dyn(t))
+        fb.label(ow1)
+        b.call('haxe.ds.ObjectMap.set', omap, fb.dyn(x), fb.dyn(nown))
     for k, name in enumerate(VH_CAPS):
         name = name + sfx
         best = fb.reg(cx.t('ent.Structure'))
@@ -523,6 +545,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         lvk = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=lvk, src=b.const('i32', 1))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x), fb.dyn(lvk))
+        if pub:  # an Annex occupation / Peaceful Annexation of x is running: it is capturing now
+            b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_ACT), fb.dyn(x), fb.dyn(t))
         fb.op('JAlways', offset=tail)
         fb.label(guess)
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x))
@@ -679,6 +703,19 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv, pub=True)  # the public picture (no order read)
     fb.label(scan_done)
     _drop_landed(fb, b, cx, x)
+    # days since x last captured (public): the pace its guess captures are read at (see the lag below). The first pass starts the clock.
+    idle, ac_ = fb.reg(cx.t('f64')), _uid('vhac')
+    fb.op('Mov', dst=idle, src=b.const('f64', 0))
+    amap = _global_map(fb, b, cx, VH_ACT)
+    av = b.call('haxe.ds.ObjectMap.get', amap, fb.dyn(x))
+    fb.op('JNotNull', reg=av, offset=ac_)
+    b.call('haxe.ds.ObjectMap.set', amap, fb.dyn(x), fb.dyn(t))
+    fb.op('JAlways', offset=ac_ + 'e')
+    fb.label(ac_)
+    fb.op('SafeCast', dst=idle, src=av)
+    fb.op('Sub', dst=idle, a=t, b=idle)
+    fb.op('SDiv', dst=idle, a=idle, b=b.const('f64', DAY))
+    fb.label(ac_ + 'e')
     pr = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pr, src=prod)
     pok = _uid('vhp')
@@ -795,6 +832,12 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.op('JSLt', a=ph_, b=b.const('f64', win), offset=lgd)
         fb.op('Mov', dst=lagr, src=b.const('f64', VH_GUESS_LAG_WIN))
         fb.label(lgd)
+        # a faction that has captured nothing for `idle` days is not capturing at the model's pace: its next order is no sooner than
+        # the wait it has already shown (killplan 20261218-052625: Atreides' guess read 1-3 days for 33 days, no order, fin 4-7 vs 23)
+        lgi = _uid('vhli')
+        fb.op('JSGte', a=lagr, b=idle, offset=lgi)
+        fb.op('Mov', dst=lagr, src=idle)
+        fb.label(lgi)
         fb.op('Add', dst=l_, a=l_, b=lagr)
         spk = _uid('vhsp')
         fb.op('Add', dst=sp_, a=pg, b=b.const('f64', VH_ORDER_GAP))
@@ -857,7 +900,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     _throttle(fb, b, cx, 'vhegl', x, VH_LOG, end)
     row = [('f', fb.get(x, 'kind')), ('h', h), ('p%', pr), ('tx', fb.dyn(pay)), ('td', tt[0]), ('tn', fb.dyn(tn)),
            ('cn', fb.dyn(cn)), ('cm', fb.dyn(cm_)), ('c1', cd[0]), ('c2', cd[1]), ('c3', cd[2]), ('w1', am[0]), ('w2', am[1]), ('w3', am[2]), ('fin', fg),
-           ('fin0', f0), ('sv', sv), ('fr', f1), ('lv', fb.dyn(lvm)), ('lq', fb.dyn(lpm))]
+           ('fin0', f0), ('sv', sv), ('fr', f1), ('lv', fb.dyn(lvm)), ('lq', fb.dyn(lpm)), ('ix', idle)]
     # the slot villages (`__uid`, the `id` of an entity in the log; -1 none) of the own and the public picture: what the leader contest
     # (capcontest.py) reads, so the slot choice can be checked against the captures that landed
     for pre, sf_ in (('u', ''), ('pu', 'p')):
