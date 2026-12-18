@@ -113,6 +113,17 @@ class RetreatWrapperRuns(unittest.TestCase):
                 bal, logs = w.run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
 
+    def test_the_wrapper_runs_a_retreat_latch_then_its_release(self):
+        """The vanilla retreat latch (heal/vlatch.py): a low balance latches, the next calls run held and released, no trap."""
+        p = Probe.shared()
+        w = Wrapper(p, raw=0.3)
+        w.march(FLEE_R // 2)
+        for raw in (0.3, 0.3, 3.0, 3.0):
+            with self.subTest(raw=raw):
+                w.p.handlers[w.fid['$HAI.getWarzonePowerBalance']] = lambda wz, fac, x, v=raw: v
+                bal, logs = w.run()
+                self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
+
 
 if __name__ == '__main__':
     unittest.main()
