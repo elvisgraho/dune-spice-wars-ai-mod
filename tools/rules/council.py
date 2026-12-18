@@ -44,7 +44,7 @@ from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
 from rules.dipobs import _shell, _call_orig, _nul
-from rules.councilsteer import emit_watch, emit_outbid, emit_lost_drop, emit_shed
+from rules.councilsteer import emit_watch, emit_outbid, emit_lost_drop, emit_shed, emit_surplus_cut
 from rules.councilpay import emit_pay_before, emit_pay_after
 from rules.vgate import vanilla_gate
 
@@ -1211,7 +1211,9 @@ def build_council_vote(cx, helpers, new_ids):
     # choice voted is not readable, so a ballot cannot be scaled down.
     fb.label('cv_trim')
     # vanilla's paid ballots that the open ballot already decides against are removed first (`cnact` act `lost`)
-    emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_tl')
+    emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_ts')
+    fb.label('cv_ts')  # then the ones that win by more than the opposition can still add are cut to the margin (`cut`)
+    emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, gv, cg, 'cv_tl')
     fb.label('cv_tl')
     zf = b.const('f64', 0)
     rv = fb.reg(f64)

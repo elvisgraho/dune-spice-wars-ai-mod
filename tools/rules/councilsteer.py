@@ -1,4 +1,4 @@
-"""Council Influence discipline, split from rules/council.py (the 1,300-line rule limit). Three emitters, each called once by
+"""Council Influence discipline, split from rules/council.py (the 1,300-line rule limit). Four emitters, each called once by
 council.py (docs/AI-POLICY.md "Council steering"):
 
 - `emit_watch` (estimate pass, `_objective`): the reserve of a faction with no council objective of its own while another
@@ -9,7 +9,9 @@ council.py (docs/AI-POLICY.md "Council steering"):
   in the strongest other eligible charter (`investOnCharter`, the click a human makes) when that costs less than the
   reserve the ballot would need. Row `cnact` act `block`.
 - `emit_lost_drop` (placeVotes wrapper, `cv_trim`): vanilla's paid ballots that cannot win any more are removed. Row `cnact`
-  act `lost`."""
+  act `lost`.
+- `emit_surplus_cut` (same place, after the `lost` drop): a paid ballot on the side that already wins by more than the opposition
+  can still add is cut to the margin that keeps it safe. Row `cnact` act `cut`."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _null_arg, _open_votes, _same_choice
 
@@ -324,3 +326,102 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal):
         fb.op('JAlways', offset=lp)
         fb.label(pe)
     fb.label(end)
+
+
+def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip1, skip2, end):
+    """Each yes / no resolution of the agenda (`arr`, `np_` entries; not the resolutions in registers `skip1` / `skip2`, the
+    faction votes, whose compiled tally is scaled per candidate) where `fac` holds paid votes (vanilla's ballot, one choice)
+    and its side leads the open ballot by more than the opposition can still add is cut to the votes that keep it safe, or
+    to the free votes (0 when none): Influence is charged once at the close for every vote beyond the income and a ballot can
+    be replaced until the faction commits (docs/REVERSING.md "Vote timing and the open ballot"), so a vote past the margin
+    only costs. The opposition's reach = the best other choice's votes now (every holder) + what each faction that has not
+    committed may still cast there (`getFactionVotesLeft`, all of it against us; a later voter that joins us only adds)
+    + CN_TIE_VOTES + CN_CUT_MARGIN. The kept ballot is the smallest step above `reach + 1 - (our side without our own paid
+    votes)`. Later voters see this ballot and size theirs on it the same way, so the cuts add up safely: every one is
+    against the full reach of the factions still to vote. Jumps to `end` when done; row `cnact` act `cut` (`n` the ballot
+    before, `want` after, `ld` the reach, `sd` the side's votes without ours, `cap` the best other choice's votes)."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi = b.const('i32', 0)
+    facs, nf = _faction_list(fb, b, st, end)
+    crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
+    r, mine_c, c = fb.reg(crt), fb.reg(ect), fb.reg(ect)
+    y = fb.reg(cx.t('ent.Faction'))
+    j, k, iy, ours, best, cv, reach, mine, base, need, keep, free = (fb.reg(i32) for _ in range(12))
+    q, stock = fb.reg(f64), fb.reg(f64)
+    nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
+    nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
+    lp, ck, cd, diff, yl, yd, pos, kp = (_uid(p) for p in ('scur', 'scuk', 'scud', 'scuf', 'scuy', 'scuz', 'scup', 'scux'))
+    fb.op('Mov', dst=j, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=j, b=np_, offset=end)
+    fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=r, offset=lp)
+    fb.op('JEq', a=r, b=skip1, offset=lp)
+    fb.op('JEq', a=r, b=skip2, offset=lp)
+    fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
+    fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
+    fb.op('JSLte', a=mine, b=free, offset=lp)  # nothing paid there
+    det = b.call(CR + 'getPlayerVoteDetails', r, fac)
+    fb.op('JNull', reg=det, offset=lp)
+    fb.op('JSLte', a=b.field(det, 'length'), b=zi, offset=lp)
+    e0 = b.call('hl.types.ArrayObj.getDyn', det, zi)
+    fb.op('JNull', reg=e0, offset=lp)
+    o0 = fb.get(e0, 'voteOption')
+    fb.op('JNull', reg=o0, offset=lp)
+    fb.op('Mov', dst=mine_c, src=b.cast(o0, 'EResolutionChoice'))
+    _open_votes(fb, b, cx, r, facs, nf, mine_c, ours)
+    ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ca, offset=lp)
+    fb.op('Mov', dst=best, src=zi)
+    fb.op('Mov', dst=k, src=zi)
+    b.loop_head(ck)
+    fb.op('JSGte', a=k, b=b.field(ca, 'length'), offset=cd)
+    fb.op('Mov', dst=c, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, k), 'EResolutionChoice'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=c, offset=ck)
+    _same_choice(fb, b, cx, c, mine_c, diff)
+    fb.op('JAlways', offset=ck)  # our own choice
+    fb.label(diff)
+    _open_votes(fb, b, cx, r, facs, nf, c, cv)
+    fb.op('JSLte', a=cv, b=best, offset=ck)
+    fb.op('Mov', dst=best, src=cv)
+    fb.op('JAlways', offset=ck)
+    fb.label(cd)
+    # reach = best other + everything the factions that have not committed may still cast + the tie-breaker + the margin
+    fb.op('Mov', dst=reach, src=best)
+    fb.op('Mov', dst=iy, src=zi)
+    b.loop_head(yl)
+    fb.op('JSGte', a=iy, b=nf, offset=yd)
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, iy), 'ent.Faction'))
+    fb.op('Incr', dst=iy)
+    fb.op('JNull', reg=y, offset=yl)
+    fb.op('JEq', a=y, b=fac, offset=yl)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=yl)
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, y), offset=yl)
+    fb.op('Add', dst=reach, a=reach, b=b.call(LM + 'getFactionVotesLeft', lm, r, y, nl3))
+    fb.op('JAlways', offset=yl)
+    fb.label(yd)
+    fb.op('Add', dst=reach, a=reach, b=b.const('i32', CN_TIE_VOTES + CN_CUT_MARGIN))
+    # the side without our own ballot; the smallest step that still beats the reach (a ballot is never below the free votes)
+    fb.op('Sub', dst=base, a=ours, b=mine)
+    fb.op('Sub', dst=need, a=reach, b=base)
+    fb.op('Incr', dst=need)
+    fb.op('Mov', dst=keep, src=zi)
+    fb.op('JSLte', a=need, b=zi, offset=pos)
+    fb.op('ToSFloat', dst=q, src=need)
+    fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP))
+    fb.op('Mul', dst=keep, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
+    fb.label(pos)
+    fb.op('JSGte', a=keep, b=free, offset=kp)
+    fb.op('Mov', dst=keep, src=free)
+    fb.label(kp)
+    fb.op('JSGte', a=keep, b=mine, offset=lp)  # nothing to cut
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    b.call('logic.ai.Politics.setVotes', 0, r, mine_c, keep)
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', 'cut'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', mine),
+             ('want', keep), ('cap', best), ('ld', reach), ('sd', base), ('inf', stock),
+             ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)), ('obj', obj), ('res', b.const('i32', 1))])
+    fb.op('JAlways', offset=lp)
