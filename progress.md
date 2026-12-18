@@ -839,8 +839,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   ended by Atreides' Diplomatic Congresses (Peace with all three at g3000; attackers cast n 0 / `fl keep`); then all three
   `disrupt` (`rej kill`: `vheg` fin 4-7 / fr 1-3 d g3510-4490 vs a real 33 d) for 1300 g, raids `refuse ready` M 0, no
   wave 2; Harkonnen never joined (`gofoot`, `footx why 4` Authority 197 vs ~280, x51); `loss flee` Fre 33 / Smu 24
-  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the aborted gos (and go.py's `late` skip, below),
-  `disrupt` idle 1300 g. Built (24) (a59c4fd, unrun): Harkonnen was not Authority-bound: all 51 `footx` why 4 had `nc` 0
+  (Atreides roaming armies hit marchers 150-250 out). Agent running on `disrupt` idle 1300 g. Built (25) (fb658ba,
+  unrun): the three `kabort` gos (g1800 / 2285 / 2615) left each member's armies together at `gdep` from 100-640 out, so
+  they stood strung ~480 along the route; the defenders (0.4-0.6M) met the leading armies alone at the hops (`retreat` raw
+  0-33, 12 of 12 / 17 of 18 marchers fled), `onring` n 1 against floors 170-193k. Go 2 held 218k against a 170k floor
+  until it melted to 0 (melt needed the Da bar). Each army now leaves at the due less its own walk (`zdp`; a marcher or an
+  army on the ring keeps `gdep`), so the stack converges on the route; a ring at the floor melts like one at the Da bar
+  (narrows 2f76ae6); the `late` bar covers only members whose stack left (narrows 240fea0; Harkonnen's ready Zay-dak stack
+  sat out g2530-2905). Its test pinned which rings commit and was cut to a run check (68bb0ef). Check: `approach` `left`
+  ~0 per army, `onring` n growing, few `loss flee` in the first 60 s, `kstrike why melt` at ring >= floor, `skip late`
+  only for members with `approach` rows. Open: Smugglers' 12 armies `skip refill` at su 99 (gfar test at max supply
+  passes, dispatch refuses; check `pmx` vs `skip refill`). Built (24) (a59c4fd, unrun): Harkonnen was not Authority-bound: all 51 `footx` why 4 had `nc` 0
   (no candidate; the Authority-bound rows were Smugglers'). From Hal-Al'fir (628) the villages in reach (max supply
   130-185, reach 222-337) were Fremen's; after Zay-dak (g2237, 533) the base sat at the reach's edge; Za-iel (leader's,
   446, 273 from staging) missed BC_STEP_GAIN 150 by 63. A village under the step gain is now a step when its capture puts
