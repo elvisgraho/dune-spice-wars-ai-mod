@@ -43,6 +43,14 @@ evidence named here; each was changed back and forth before it settled.
 - **Hegemony finish** is the listed tax steps, then a rate of 1000 per 25 days; no observed-rate window. The window rate
   read the opening's jumps (el 32 vs real 86 at g1030) and stepped when its baseline rotated; a replay over 16
   archives gave MAE 0.25-0.33 at 17-25k against 0.55-1.28 (`caf21e9`, after `73ccef3` added it an hour earlier).
+- **A capture slot of the finish forecast is a village the faction's power can take.** `_scan_captures` skips, per slot, a
+  candidate the launch would refuse: an enemy village below the gate's bar (`siege.emit_fc_bar` / `emit_fc_ratio`, the
+  forecast the `sfc` row reads), a neutral one below the siege keep's bar (`SIEGE_KEEP_BAR`), one another faction besieges;
+  a Peaceful Annexation (a neutral village, Atreides) needs no test, a live order is kept as it is. The same test the Annex
+  pick's power drop runs, now on the capture slots too (killplan 20261218-164535: Fremen's 3 slots sat on villages held by
+  1.1-1.9M against its 0.3-0.5M, `c1` 1 day for ~1100 s, `fin` 6 against `fin0` 63, while its Hegemony fell; the others read the
+  phantom race: level 1 for ~1000 s, wars and refused peaces on a racer that was not racing). Own and public pictures run
+  the same test, so a rival is read as the board allows; the verdict is one per village per scan (map `vhweak`).
 - **A sitting hegemony leader at the late top keeps the role** whatever the rate ETAs say, and accelerate needs our own
   finish no later than the leader's (`SELF_RACE` 1.0; an unknown own finish never races). Killplan `0a798807` flipped
   accelerate / intervene six times and sent the leader two peaces; `125641`, `132825`, `134810` show one `vplan`
