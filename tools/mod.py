@@ -142,7 +142,7 @@ def apply_data_patches(db, strict=True):
             for key in c['path'][:-1]:
                 target = target[key]
             key = c['path'][-1]
-            current = target[key]
+            current = target[key] if key in target or not c.get('add') else None   # 'add': a key vanilla does not have
         except (SystemExit, KeyError, IndexError, TypeError):
             if strict:
                 raise

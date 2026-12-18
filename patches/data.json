@@ -308,6 +308,330 @@
       "expected": 0.2,
       "value": 0,
       "why": "Vanilla AIMilitary.tryAction reserves 0.2 x the missing Authority on EVERY unaffordable Annex try (ERRManual(id), priority 3: newReserve = missing x ratio + the old reserve, no cap) and frees it only when a launch makes an order (tryArmyAction, after NotEnoughArmies / ArmyNotStrongEnough returns). With no army in reach the launch never makes one, so the sum grows for good: AIController.hasResources(cost, 0) then fails for the ability PeacefullyAnnex (no ai.prio = 0) while the stock covers it (getMissingResources ignores reserves: `MissingResources([])`, Atreides killplan 082449 Authority 435-500 for 1000 g). The mod's own Authority holds (annex-spacing `ares`, goalhold) do the saving. See docs/AI-POLICY.md 'Peaceful Annex refused by a stale Annex reserve'."
+    },
+    {
+      "sheet": "building",
+      "id": "Main_AdministrativeHall",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "Vanilla's checkAddUpgrade holds a pick to its building aiPrio and counts every reservation of a higher priority against it (ResourceManager.getReservedResources: priority strictly above). The spice-field Refinery reservation (ERRStructureBuilding, aiPrio 4, no timer, freed only when that Refinery goes up) kept 400 Plascrete from every Main_* pick (aiPrio none = 0): 125938 Atreides' Command Post went up only at stock 900, g5161, 3000 s after its first pick. 5 is above every village kind (4) and under AI_ReservedResources_MaxPrio 10. 'add': the key is absent in vanilla (tools/mod.py adds it)."
+    },
+    {
+      "sheet": "building",
+      "id": "Main_RecyclingVats",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_RecyclingVats_Fremen",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_ChoamBranch",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_HarvesterWorks",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_SpiceLaboratory",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_MasonGuild",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_RecruitCenter",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_Barracks",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_FusionPlant",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_MilitaryAcademy",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_Command",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_ResearchCenter",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_Embassy",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_Embassy_Fremen",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_Bazaar",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_Temple",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_LandsraadQuarters",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_IntelAgency",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_CouncilChamber",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_InterrogationCenter",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_BlackMarketBranch",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_Monument",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_MuseumOfUnboundArts",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_NeuralCore",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_WeaponsFactory",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "building",
+      "id": "Main_Fortifications",
+      "path": [
+        "props",
+        "aiPrio"
+      ],
+      "add": true,
+      "expected": null,
+      "value": 5,
+      "why": "see the first Main_ entry"
     }
   ]
 }
