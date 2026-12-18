@@ -98,6 +98,7 @@ from rules.board import build_board
 from rules.tasks import build_claim, build_held, build_tasks_tick
 from rules.authbuild import build_auth_build
 from rules.reserve import build_reserve_hold
+from rules.solcarry import build_sol_recruit, build_sol_balance
 from rules.econ import build_econ_score, build_bres, build_demo_gate, build_goal_smooth, build_pcdump
 from rules.ride import build_wplan, build_wride, build_ride_tick
 from rules.ops import *  # noqa: F401,F403
@@ -364,6 +365,8 @@ def _install(cx, helpers, new_ids):
     report.update(build_mp_gate(cx, helpers, new_ids))  # ... unit picks ignore the Manpower goals
     report.update(build_cp_need(cx, helpers, new_ids))  # ... CP building scored when the army is capped
     report.update(build_cp_defense(cx, helpers, new_ids))  # ... no all-in defense because CP is full
+    report.update(build_sol_recruit(cx, helpers, new_ids))  # rules/solcarry.py: no recruit the Solari net + stock cannot carry
+    report.update(build_sol_balance(cx, helpers, new_ids, pw))  # ... in debt the armies with least power per upkeep are disbanded
     report.update(build_quest_hold(cx, helpers, new_ids))  # rules/questhold.py: a Spice-costing quest waits while the tax would go uncovered
     report.update(build_spice_hold(cx, helpers, new_ids))  # rules/trade.py: vanilla's Spice exchange keeps the share the tax needs
     report.update(build_tax_settle(cx, helpers, new_ids))  # rules/taxprobe.py: log the contract's numbers at the settle (`taxat`)
