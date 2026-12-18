@@ -12,8 +12,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(111), test fixes 7cf9b81 / 1d92f27. Agents on: the muster's lapsed claims at its capture
-  village; the Plascrete need term. Not taken: late Crafts
+  Merged after: Built (92)-(113), test fixes 7cf9b81 / 1d92f27 / 15aed18. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
@@ -72,6 +71,23 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (113) (f7accb6, unrun; refines 68247e9 and 27e6ad0): 100309 Fremen at Arn-Al'nit g1840-1858. `footcap` g1840 P
+  835684 vs bar 834709; the siege fight cost 3% power, so g1845 `footx` why 5 (pb 811791 < pn 834709) ended the pick
+  before the occupation, and 68247e9's occupier exemption could not hold it. That pass claimed nobody, the member stamps
+  aged past CLAIM_TTL (`bcgo` age 8 g1848), and the claim loop's fight gate renews only a live stamp, so the fighting
+  armies were never claimed again after the g1850 `footann`; vanilla's Resupply took them g1857-1858.
+  `bkcamp/capkeep.py`: the power test (scan and pick) is skipped for a village whose siege we hold (occupier or
+  `besiegingFaction`); the claim loop renews an army the `bccap` record holds for the village whatever its stamp says.
+  Check: no `footx` between `footcap` and `footann` while `footsg` bs is ours; no `bcgo` near the capture; the capture
+  lands within the Annex time. Unverified: `besiegingFaction` at g1845 (inferred from bs at g1840).
+  Built (112) (4ded5fa, unrun; refines the baseline RES_VALUE reading): 100309: the value model priced the Atreides
+  Plascrete Factory (+10 Plascrete, 20 Solari + 2 Water upkeep) at -20..-52 all match (345 `esteer value` rows): the need
+  term read a flat 30 / day target against `pcn` +60-83 (a surplus) while the 500-Plascrete picks waited g848-2717, and
+  read 18-25k idle Solari at `soln` -199 as short (value 2). `rules/need.py` (from `econ._res_value`): the target rises
+  by the waiting pick's shortfall / 10 days (map `rvq`, beside `rvs`), the bank rises to its cost, and stock above the
+  bank counts as income over 10 days. Check: `rwait`, then `esteer` PlascreteFactory `new` > 0 while `rhold` stands,
+  `bstart` factory, `pcn` up; Solari-upkeep buildings not priced down by idle Solari. Unverified: the stock-as-income
+  effect on Manpower / Influence / Intel prices.
   Built (111) (68a2729, unrun; extends Built (110)): 100309 `sk` read 55-73 over `econ au` at g190-250; the sinks were
   two army Annex siege starts (au 467 -> 415 g184, 423 -> 374 g246), seen by the ledger a scan late and at the price read
   then. An army Annex occupation is now debited at the price its start paid (`_paid_annex`:
@@ -96,16 +112,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   the days left (`rwait`) and by the Authority pair; the outermost score wrapper NaNs lower-valued pairs costing a held
   resource (`rhold`); ends on Success, RESERVE_T 75 s lapse, out of reach, or a `bstall` ban. Check: `rwait`, `rhold`, no
   village-building `bstart` while a record stands, the pick's `bstart` within `w` days, +100 pairs still built.
-  Agent on: econ priced the Plascrete Factory at -20..-52 all match (345 `esteer value` rows): the need term reads a
-  30 / day target, not the waiting picks' demand.
   Built (108) (a265114, unrun; corrects Built (103)'s supply reading): 100309 Fremen on Arn-Al'nit: 14 armies at 63%
   supply in occupation range (`oc` Arn-Al'nit, `hz` false, supply flat 135 / 139 g1850 -> g1860) got vanilla Resupply
   8 s after the first `footann` (their claims had lapsed: `ownrel` why `order` prio 30), walked 150 to Qafwan, the gauge
   fell, the capture landed g3020. Engine: `isInHostileZone` is false in occupation range, so an occupation drains no
   supply; vanilla's Resupply pulls below 0.9 supply / life (`AI_UnitSupply_LowValue`). `rules/occhold.py`
   `aimod_occhold`: an army occupying a non-main-base village its faction occupies (action running, in range, life >=
-  LIFE_CRIT, supply >= DR_HOLD_SUP) is kept off the Resupply pull in `no_regen_heal` (`stay` why `occupy`). Agent on:
-  why the muster's claims on armies at its own capture village lapsed. Check: `stay why occupy` after `footann`, no
+  LIFE_CRIT, supply >= DR_HOLD_SUP) is kept off the Resupply pull in `no_regen_heal` (`stay` why `occupy`). Check: `stay why occupy` after `footann`, no
   Resupply `order` for in-range armies, the capture within the Annex time, no second `footann`.
   Built (107) (07f071e, unrun; extends 4d417a7 / Built (104) and 3289c71 / Built (97)): a reach- or power-held member
   posted no `bcdne`, so every other member read `bkden eta` -1. A reach-held member (`footx` why 4, nc 0, `reach_short`)
@@ -148,8 +161,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   serves orders (`cfire src` order) and the campaign (`aimod_cfocc`, src camp, every muster pass); a waited block leaves
   every army beyond the CF_KEEP_N 3 nearest to vanilla's planner while one stays within 20 (the gauge falls only with no
   army in range); a drop ends the pick as `footalt` does. `footann` Success is the Annex action starting, not the
-  capture. Agent on: the g1850-1890 loss of the same capture, 14 armies leaving for vanilla Resupply (orders 29094 /
-  29097 / 29110, g1858) 8 s after the first `footann`, then `footx` why 5. Check: `cfire src` camp rows, `footsg` `ni`
+  capture. Check: `cfire src` camp rows, `footsg` `ni`
   falling with one army kept in range, a `pivot` followed by a pick elsewhere.
   Built (102) (0194b13, unrun; narrows Built (82)'s `kfbad`): killplan 100309 go 2 regrouped the whole go on one stack's
   `mtrd` (g2249, S 444k vs E 768k) while other stacks still walked, and the go's P_RALLY re-claim hid Fremen's 13-18 `gfar`
