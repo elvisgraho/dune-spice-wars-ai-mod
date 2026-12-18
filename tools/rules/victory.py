@@ -16,7 +16,8 @@ gov / none), the routes the game enables (`bken`) and the nearest real finish wi
 `bkns`).
 
 The response, from the leader's ETA `el` and ours `es` (padded days, the ratio) and the leader's real finish `elr`:
-- lead        we are the leader: our own route. No military level.
+- lead        we are the leader and no other faction races us (map `bkrv` empty): our own route. No military level. With a rival (the
+              other racer, rules/bkill.py) the leader decides about it like any member about the leader: the response below, target the rival.
 - accelerate  es <= el x SELF_RACE x LVL_ENTER to start (a clear lead), kept while es <= el x SELF_RACE (x LVL_HYST until the review):
               we race, we do not join a coalition. The one
               edge: the old bkill race edge (1.25) and the old vplan accelerate edge (x1.1) disagreed, so a leader at 10
@@ -202,6 +203,14 @@ def build_victory_tick(cx, helpers):
     # ---- the numbers (padded ETAs for the ratio, the leader's real finish for the deadline)
     cur = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', bkl, sk), 'ent.Faction'))
+    # the leader of a RACE (rules/bkill.py map `bkrv`: the other racer, late and within LEAD_HEG of it) decides about that rival the way
+    # every other faction decides about the leader (accelerate when clearly ahead, else the kill / disrupt): the racers act against each
+    # other, a leader that only builds leaves the other racer's finish alone. No rival: it is `lead`, as before
+    fb.op('JNotEq', a=cur, b=fac, offset='v_nrv')
+    rvv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.RIVAL), sk)
+    fb.op('JNull', reg=rvv, offset='v_nrv')
+    fb.op('Mov', dst=cur, src=b.cast(rvv, 'ent.Faction'))
+    fb.label('v_nrv')
     el, es, elr, lr, need, q = (fb.reg(cx.t('f64')) for _ in range(6))
     fb.op('Mov', dst=el, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=es, src=b.const('f64', ETA_MAX))

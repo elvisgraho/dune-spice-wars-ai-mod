@@ -139,6 +139,17 @@ LATE_KEEP = 0.9    # ... and the sitting leader stays "late" down to this x LATE
 OVERTAKE_K = 0.175  # = LEAD_HEG x LEAD_KEEP / (H_WIN - LATE_HEG): the lead another faction needs over the sitting leader to replace it is
 #                    this x its own distance to the win line (1750 at LATE_HEG, 1100 at 23.7k, 260 at 28.5k): a jump (a tax, an Annex, our
 #                    own denial) is ~1-2k, so far from 30k a lead of a few hundred is a race, not a new leader; near it a few hundred decide
+RACE_LEAD = 1      # a RACE (the second faction is past LATE_HEG too, bkill.py): the late hegemony top is the leader at any lead, not only at
+#                    LEAD_HEG. Killplans 125938 / 140258 (normal, Atreides won by Hegemony both times): Atreides 20.7k vs Fremen 21.1k at g5090,
+#                    24.5k vs 26.1k g6010, 26.4k vs 27.3k g6630, a tie crowned nobody, every `vplan` read none / level 0 for 58 game days
+#                    of 20k-30k and the first `bkill act leader` came g6850; the game ends at 30k, so two factions past 20k are both threats
+RIVAL_KEEP = 1.4   # the sitting rival (the other racer) is kept while the leader leads it by less than LEAD_HEG x this (4900): above
+#                    LEAD_HEG the race is decided on position and the leader stands alone (a lead that wanders around the edge must not
+#                    flip the leader's own response between race war and `lead`)
+RIVAL = 'bkrv'         # State -> the leader's rival, the other racer (late, within LEAD_HEG of the leader; absent: the leader races alone).
+                       # Written by rules/bkill.py `build_bkill_tick`; read only by rules/victory.py, which makes the rival the TARGET of the
+                       # leader's own decision (the leader is no target of itself): every reader of a faction's target (`_bk_target`, the
+                       # stance, the truces, the campaign) then follows it
 REAL_ETA = 'bkd'       # faction -> days to its nearest enabled finish, not padded (a deadline; `bke` is the padded ratio ETA)
 ROUTE_HEG = 'bkdh'     # faction -> days to its Hegemony finish (absent: route off or no rate)
 ROUTE_CHOAM = 'bkdc'   # faction -> days to its CHOAM finish (absent: route off or under CHOAM_SEEN of the shares)

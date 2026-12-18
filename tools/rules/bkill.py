@@ -31,6 +31,9 @@ order, every BK_T s per faction, and share their state through global maps (rule
    and confirms on the next pass. A tie of imminent finishes crowns nobody.
    A clear LATE hegemony lead (the top faction >= LATE_HEG and >= LEAD_HEG ahead of the second, kept down to LEAD_KEEP x) is
    the third qualifier, whatever the ETAs say (GENERAL "Leader containment": ~3-4k ahead).
+   A RACE (the top and the second faction both >= LATE_HEG): the top is the leader at any lead (RACE_LEAD), so a tie of ETAs no longer
+   leaves 20k-30k without a response (killplan 140258); the other racer is the leader's RIVAL (map `bkrv`, `bkill act rival` /
+   `rival_off`; within LEAD_HEG x RIVAL_KEEP of it), and rules/victory.py makes the rival the target of the leader's own decision.
 2. `rules/victory.py` `build_victory_tick` DECIDES: the one owner of the response, target, reason, needs and the level
    (map `bkv`: 0 none, 1 disrupt, 2 intervene, a projection of the response). Rows `bkill` act level and `vplan`.
 3. `build_bkill_propose` (`aimod_bkprop`) PROPOSES (stage 2, level >= 1, so disrupt or intervene; a `deny` label alone
@@ -43,7 +46,8 @@ order, every BK_T s per faction, and share their state through global maps (rule
 Fails safe: each in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D, H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K, heg_contender  # noqa: F401
+from rules.bkstate import (BK_T, DAY, ETA_MAX, IMMINENT_D, H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K,  # noqa: F401
+                           RACE_LEAD, RIVAL, RIVAL_KEEP, heg_contender)
 from rules.pairs import propose, _war_cost, _pact_quote, _reasons, PK_BKWAR, PK_TRUCE
 from rules.choam import choam_finish
 from rules.councilobj import gov_finish
@@ -175,8 +179,10 @@ def build_bkill_tick(cx, helpers):
     bi1, bi2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the two nearest REAL finishes, a consensus leader or not
     lead1, leadi = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     hl1 = fb.reg(cx.t('ent.Faction'))  # the faction with the most hegemony, and the two highest values (LEAD_HEG)
+    hl2 = fb.reg(cx.t('ent.Faction'))  # the faction with the second most (the rival of a race, below `lv`)
     hb1, hb2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Null', dst=hl1)
+    fb.op('Null', dst=hl2)
     fb.op('Mov', dst=hb1, src=b.const('f64', 0))
     fb.op('Mov', dst=hb2, src=b.const('f64', 0))
     fb.op('Null', dst=lead1)
@@ -205,11 +211,13 @@ def build_bkill_tick(cx, helpers):
     fb.op('JSGte', a=hb2, b=h, offset='hh_d')
     fb.op('JSGte', a=hb1, b=h, offset='hh_2')
     fb.op('Mov', dst=hb2, src=hb1)
+    fb.op('Mov', dst=hl2, src=hl1)
     fb.op('Mov', dst=hb1, src=h)
     fb.op('Mov', dst=hl1, src=x)
     fb.op('JAlways', offset='hh_d')
     fb.label('hh_2')
     fb.op('Mov', dst=hb2, src=h)
+    fb.op('Mov', dst=hl2, src=x)
     fb.label('hh_d')
     fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 7)))
     # r: the cached passive production per day (logged `bthreat` r). Not an observed rate: a Hegemony total that gains in jumps
@@ -476,6 +484,13 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=v2, src=b.const('f64', LATE_HEG * LATE_KEEP))
     fb.label('cr_g')
     fb.op('JSLt', a=hb1, b=v2, offset='cand_d')
+    # a RACE: the second faction is late too (v2 is the band's own edge, the sitting holder's lower one): both are within reach of the 30k
+    # that ends the game, so the top is the leader at any lead (RACE_LEAD) and the others act against it now; waiting for LEAD_HEG or an
+    # ETA gap left 58 game days of 20k-30k with no response (killplan 140258). A tie still crowns nobody; the sitting leader is kept down
+    # to LEAD_HEG x LEAD_KEEP and replaced only by the overtake rule above, so a close race does not swap leaders on every tax
+    fb.op('JSLt', a=hb2, b=v2, offset='cr_n')
+    fb.op('Mov', dst=q, src=b.const('f64', RACE_LEAD))
+    fb.label('cr_n')
     fb.op('Sub', dst=d, a=hb1, b=hb2)
     fb.op('JSLt', a=d, b=q, offset='cand_d')
     fb.op('Mov', dst=cand, src=hl1)
@@ -532,6 +547,49 @@ def build_bkill_tick(cx, helpers):
     _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'leader'), ('tgt', fb.get(cand, 'kind')),
                                           ('eta_l', best), ('eta_2', best2), ('real', bi1), ('real_2', bi2)])
     fb.label('lv')
+    # the leader's RIVAL (map `bkrv`, read by rules/victory.py only): the other racer. In a race (the leader and the next hegemony faction
+    # both late, the second less than LEAD_HEG behind: a lead of LEAD_HEG or more is a lone leader, above) the leader's own response is
+    # against that faction, as every other faction's is against the leader: the racers act against each other, not only build (user:
+    # "if the ai did nothing between 20 and 30k it clearly screwed up"). Hysteresis on both edges (LATE_KEEP, RIVAL_KEEP): the rival
+    # stays while it is within the wider band, so a tax or a cut of a village does not flip the leader between a race war and `lead`
+    bkrv = _global_map(fb, b, cx, RIVAL)
+    rvf, rvo = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
+    rvh, rvq, rvg = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=rvo, src=b.cast(b.call('haxe.ds.ObjectMap.get', bkrv, sk), 'ent.Faction'))
+    fb.op('Null', dst=rvf)
+    fb.op('JFalse', cond=eh, offset='rv_d')
+    fb.op('JNull', reg=cur, offset='rv_d')
+    fb.op('Mov', dst=rvf, src=hl1)
+    fb.op('Mov', dst=rvh, src=hb1)
+    fb.op('JNotEq', a=hl1, b=cur, offset='rv_c')
+    fb.op('Mov', dst=rvf, src=hl2)
+    fb.op('Mov', dst=rvh, src=hb2)
+    fb.label('rv_c')
+    fb.op('JNull', reg=rvf, offset='rv_d')
+    fb.op('Mov', dst=rvq, src=b.const('f64', LATE_HEG))
+    fb.op('Mov', dst=rvg, src=b.const('f64', LEAD_HEG))
+    fb.op('JNotEq', a=rvo, b=rvf, offset='rv_t')
+    fb.op('Mov', dst=rvq, src=b.const('f64', LATE_HEG * LATE_KEEP))
+    fb.op('Mov', dst=rvg, src=b.const('f64', LEAD_HEG * RIVAL_KEEP))
+    fb.label('rv_t')
+    fb.op('JSLt', a=rvh, b=rvq, offset='rv_n')
+    fb.op('Mov', dst=rvq, src=b.call('ent.Faction.getResource', cur, b.const('i32', 7)))
+    fb.op('JSLt', a=rvq, b=b.const('f64', LATE_HEG * LATE_KEEP), offset='rv_n')
+    fb.op('Sub', dst=rvq, a=rvq, b=rvh)
+    fb.op('JSGte', a=rvq, b=rvg, offset='rv_n')
+    fb.op('JAlways', offset='rv_d')
+    fb.label('rv_n')
+    fb.op('Null', dst=rvf)
+    fb.label('rv_d')
+    fb.op('JEq', a=rvf, b=rvo, offset='rv_w')
+    fb.op('JNull', reg=rvf, offset='rv_x')
+    b.call('haxe.ds.ObjectMap.set', bkrv, sk, fb.dyn(rvf))
+    _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'rival'), ('tgt', fb.get(rvf, 'kind'))])
+    fb.op('JAlways', offset='rv_w')
+    fb.label('rv_x')
+    b.call('haxe.ds.ObjectMap.remove', bkrv, sk)
+    _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'rival_off'), ('tgt', fb.get(rvo, 'kind'))])
+    fb.label('rv_w')
     # the leader that holds the late hegemony top (>= LATE_HEG, within LEAD_HEG x LEAD_KEEP of the top faction: the same band that
     # keeps it) is a hegemony threat by definition: route `heg` even while its heg days are unknown (no finish, no rate yet), else
     # its nearest finish reads choam d 99 and the response is deny (killplan 0a798807 g1560-1700: Atreides 22.4k, 1.9k ahead,
