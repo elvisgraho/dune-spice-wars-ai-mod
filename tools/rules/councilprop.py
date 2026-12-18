@@ -20,18 +20,20 @@ Authority gained, `pg` the Annex cost gap, `pr` the price in votes, `cap` the mo
 `propaganda`. Not here: Diplomatic Congresses, Governor and charter ballots (their own objectives)."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _open_votes, _null_arg
-from rules.councilterr import emit_terr_ballot
+from rules.councilterr import emit_terr_ballot  # noqa: F401  (re-exported: build_council_vote calls it next to emit_prop_ballot)
 from rules.councillead import emit_lead_ballot
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'
 
 
-def emit_free_ballots(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
-    """The ballots of a faction with no council objective that fall through to the Diplomatic Congresses and Imperial Propaganda
-    branches (called first by `build_council_vote`; jumps to `skip` unless `obj` is `none`): Territory Contest
-    (rules/councilterr.py), then the leader ballot (rules/councillead.py)."""
-    emit_terr_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip)
+def emit_lost_then_lead(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
+    """`cv_trim`'s first `lost` drop (rules/councilsteer.py), then the leader ballot (rules/councillead.py) with the votes the surplus
+    `cut` and the drop freed (vanilla places the whole bank first, so earlier it has no room); jumps to `skip` unless `obj` is `none`."""
+    from rules.councilsteer import emit_lost_drop   # councilsteer reads council: late
+    after = _uid('cllt')
+    emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, after)
+    fb.label(after)
     emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip)
 
 

@@ -21,19 +21,27 @@ the default is 2, for our own candidacy when the AI type is in `yesMeTypes` and 
 candidate whose `noOtherTypes` holds our type and whose war status is not the default), so the three trailers of 144005 cast
 0-20 votes a council on them while their Influence sat at the 200-300 cap and the leader took none of the Malus ones.
 
-`emit_lead_ballot` (called from `councilprop.emit_free_ballots`, after the Territory Contest ballot): a faction with no council
-objective, not the public leader (map `bkl`), runs every agenda resolution of the two lists above that has a candidate to back.
-Malus: it backs the leader's candidacy, against the best other candidate's open votes (nobody defends the target: the leader's own
-interest in its own candidacy is the default). Bonus: it backs its OWN candidacy, against the leader's open votes plus the leader's
-`getFactionVotesLeft` while the leader has not committed (the leader backs itself at interest 2). The ballot is the cheapest
-sufficient one (opposition + 1 less the votes already on our choice, rounded up to CN_VOTE_STEP), cast only when the whole margin
-is within the free votes + the Influence above the idle line, the votes `getFactionVotesLeft` still takes and LEAD_VOTES_MAX;
-otherwise only the free votes (they cost nothing) are set. The idle line is the larger of `inf_reserve` and CN_SURPLUS_KEEP x
-cap less the income of a whole council cycle (CN_CYCLE_DAYS x the net Influence rate): the stock a faction refills before the
-next council anyway. Our vanilla ballot on that resolution is replaced. Several trailers pool without a message: each reads the
-votes already on the open ballot. Row `cnact` act `lead` (`r`, `ch` malus / bonus, `ld` opposition open votes, `sd` ours, `rc`
-reach to come, `gp` margin, `cap` the most worth paying, `lim` what we may pay, `want` votes set, `res` 1 when they stand).
-Only public facts. Own trap: a failure here never costs the other ballots."""
+`emit_lead_ballot` (called from `councilprop.emit_lost_then_lead`, in `cv_trim` right after the surplus `cut` and the first `lost`
+drop): a faction with no council objective runs every agenda resolution of the two lists above that has a candidate to back. Targets
+are the racers: the public leader (map `bkl`) and its rival (map `bkrv`, the other racer), never ourselves (a racer aims at the
+other one). Malus: it backs the candidacy of the racer with the most Hegemony, against the best other candidate's open votes
+(nobody defends the target: a faction's interest in its own candidacy on a Malus vote is the default). Bonus: it backs its OWN
+candidacy, against the open votes on either racer's candidacy plus the `getFactionVotesLeft` of each racer that has not
+committed (a racer backs itself at interest 2). The ballot is the cheapest sufficient one (opposition + 1 less the votes already on
+our choice, rounded up to CN_VOTE_STEP), cast only when the whole margin is within the free votes + the Influence above the idle
+line and the votes `getFactionVotesLeft` still takes; otherwise only the free votes (they cost nothing) are set. There is no
+worth cap: Influence above the idle line has no other price (the surplus buy, the Standing pact and the charters are all
+refused or paid first). The idle line is the larger of `inf_reserve` and CN_SURPLUS_KEEP x cap less the income of a whole council
+cycle (CN_CYCLE_DAYS x the net Influence rate): the stock a faction refills before the next council anyway.
+
+Why it runs in `cv_trim` and not first (match 153731, Built (180) ran first and every row said `want` 0): vanilla's `placeVotes`
+spends the whole bank over the agenda before our code runs (Atreides g5401: 590 of 592 votes on CouncilEye), and
+`getFactionVotesLeft` = spendable votes - every vote placed on any resolution + free votes left, so `lv` was ~0 and the ballot
+could not be set. The surplus `cut` (CouncilEye 590 -> 209) and the `lost` drop give those votes back; the leader ballot takes them
+after. Our vanilla ballot on that resolution is replaced. Several trailers pool without a message: each reads the votes already
+on the open ballot. Row `cnact` act `lead` (`r`, `ch` malus / bonus, `tg` the faction backed, `ld` opposition open votes, `sd` ours,
+`rc` reach to come, `gp` margin, `gr` margin in steps, `lv` votes we may still place, `fl` free votes, `lim` what we may pay, `want`
+votes set, `res` 1 when they stand). Only public facts. Own trap: a failure here never costs the other ballots."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _open_votes, _null_arg
 from rules.dipobs import _nul
@@ -54,6 +62,7 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     from rules.councilobj import inf_reserve, _ne   # council imports this module's caller: late
     from rules.council import _pick_choice
     from rules.councilpay import emit_inf_cap
+    from rules.siege import RES_HEGEMONY
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     step = b.const('f64', CN_VOTE_STEP)
@@ -61,10 +70,25 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     done, nxt = _uid('cld'), _uid('clr')
     g = fb.try_()
     lead = fb.reg(cx.t('ent.Faction'))
+    rival = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=lead, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
-    fb.op('JNull', reg=lead, offset=done)   # no public leader
-    fb.op('JEq', a=lead, b=fac, offset=done)   # the leader does not vote against itself
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', lead), offset=done)   # eliminated
+    fb.op('Mov', dst=rival, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkrv'), fb.dyn(st)), 'ent.Faction'))
+    # the racers: the public leader and its rival (a race: both are the targets); a racer's target is the other one, never itself,
+    # an eliminated one is none
+    for x in (lead, rival):
+        nx, ok = _uid('clt'), _uid('cle')
+        fb.op('JNull', reg=x, offset=ok)
+        fb.op('JEq', a=x, b=fac, offset=nx)
+        fb.op('JNotNull', reg=b.call('ent.Faction.get_mainBase', x), offset=ok)
+        fb.label(nx)
+        fb.op('Null', dst=x)
+        fb.label(ok)
+    nl = _uid('cll')
+    fb.op('JNotNull', reg=lead, offset=nl)
+    fb.op('Mov', dst=lead, src=rival)   # no leader left: the rival is the target
+    fb.op('Null', dst=rival)
+    fb.label(nl)
+    fb.op('JNull', reg=lead, offset=done)   # no racer to aim at
     facs, nf = _faction_list(fb, b, st, done)
     crt = cx.t('logic.state.CouncilResolution')
     tr = fb.reg(crt)
@@ -91,9 +115,15 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     # the faction we back: the leader on a Malus vote, ourselves on a Bonus vote
     xf = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=xf, src=lead)
-    kbn = _uid('clk')
-    fb.op('JEq', a=isb, b=zi, offset=kbn)
+    kbn, kmx = _uid('clk'), _uid('clm')
+    fb.op('JEq', a=isb, b=zi, offset=kmx)
     fb.op('Mov', dst=xf, src=fac)
+    fb.op('JAlways', offset=kbn)
+    fb.label(kmx)   # Malus: the racer with the most Hegemony takes it
+    fb.op('JNull', reg=rival, offset=kbn)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', lead, b.const('i32', RES_HEGEMONY)),
+          b=b.call('ent.Faction.getResource', rival, b.const('i32', RES_HEGEMONY)), offset=kbn)
+    fb.op('Mov', dst=xf, src=rival)
     fb.label(kbn)
     ch = _nul(fb, cx.t('EResolutionChoice'))
     _pick_choice(fb, b, cx, tr, 'self', fb.dyn(b.cast(fb.get(xf, 'kind'), 'String')), ch)
@@ -127,9 +157,12 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
     fb.op('JNull', reg=te, offset=lq)
     fb.op('JEq', a=te, b=xf, offset=lq)   # the choice we back is not its own opposition
-    anyc = _uid('cla')
+    anyc, anyb = _uid('cla'), _uid('clq')
     fb.op('JEq', a=isb, b=zi, offset=anyc)
-    fb.op('JNotEq', a=te, b=lead, offset=lq)   # Bonus: only the leader's candidacy is what we answer
+    fb.op('JEq', a=te, b=lead, offset=anyb)
+    fb.op('JNull', reg=rival, offset=lq)
+    fb.op('JNotEq', a=te, b=rival, offset=lq)   # Bonus: only a racer's candidacy is what we answer
+    fb.label(anyb)
     fb.label(anyc)
     _open_votes(fb, b, cx, tr, facs, nf, e, acc)
     fb.op('JSLte', a=acc, b=theirs, offset=lq)
@@ -143,6 +176,12 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, lead), offset=rz)   # placed: already on the open ballot
     fb.op('Mov', dst=reach, src=b.call(LM + 'getFactionVotesLeft', lm, tr, lead, _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
     fb.label(rz)
+    rz2 = _uid('clv')
+    fb.op('JEq', a=isb, b=zi, offset=rz2)
+    fb.op('JNull', reg=rival, offset=rz2)
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, rival), offset=rz2)
+    fb.op('Add', dst=reach, a=reach, b=b.call(LM + 'getFactionVotesLeft', lm, tr, rival, _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    fb.label(rz2)
     gap, gapr = fb.reg(i32), fb.reg(i32)
     fb.op('Add', dst=gap, a=theirs, b=reach)
     fb.op('Add', dst=gap, a=gap, b=one)
@@ -191,10 +230,8 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('Mov', dst=want, src=zi)
     fb.label(wz)
     keep = _uid('clp')
-    capi = b.const('i32', LEAD_VOTES_MAX)
     fb.op('JSLte', a=gapr, b=zi, offset=keep)
     fb.op('JSGt', a=gapr, b=lim, offset=keep)
-    fb.op('JSGt', a=gapr, b=capi, offset=keep)
     fb.op('JSGt', a=gapr, b=lv, offset=keep)
     fb.op('Mov', dst=want, src=gapr)
     fb.label(keep)
@@ -216,8 +253,9 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('Mov', dst=nat, src=fb.string('bonus'))
     fb.label(lnat)
     _log_ev(fb, b, cx, helpers, 'cnact',
-            [('f', fb.get(fac, 'kind')), ('act', 'lead'), ('r', kd), ('ch', nat), ('ld', theirs), ('sd', mine), ('rc', reach),
-             ('gp', gap), ('cap', capi), ('lim', lim), ('want', want), ('obj', 'leader'), ('res', ok)])
+            [('f', fb.get(fac, 'kind')), ('act', 'lead'), ('r', kd), ('ch', nat), ('tg', fb.get(xf, 'kind')), ('ld', theirs), ('sd', mine),
+             ('rc', reach), ('gp', gap), ('gr', gapr), ('lv', lv), ('fl', fl), ('lim', lim), ('want', want), ('obj', 'leader'),
+             ('res', ok)])
     fb.op('JAlways', offset=nxt)
     fb.label(done)
     fb.end_try(g)
