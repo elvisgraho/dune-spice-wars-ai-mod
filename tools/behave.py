@@ -118,6 +118,7 @@ from rules.taxprobe import build_tax_settle  # noqa: E402
 from rules.oppress import build_oppress
 from rules.orders import *  # noqa: F401,F403
 from rules.cfire import build_cfire, build_cfdec, build_cfocc, build_cfspare
+from rules.occhold import build_occhold
 
 
 def install(cx, helpers, new_ids):
@@ -353,6 +354,8 @@ def _install(cx, helpers, new_ids):
     new_ids.update({helpers['wormheld'], helpers['wormonly']})
     report.update(pick_life(cx, helpers, idle, new_ids))
     report.update(build_flee_stamp(cx, helpers, new_ids))  # rules/heal.py: map `fled` for the retreat lock
+    helpers['occhold'] = build_occhold(cx, helpers)  # rules/occhold.py: an occupier in range stays out of vanilla's Resupply (no_regen_heal reads it)
+    new_ids.add(helpers['occhold'])
     report.update(no_regen_heal(cx, helpers, new_ids))
     report.update(build_cp_overflow(cx, helpers, new_ids))  # rules/army.py: CP overflow disbands temporaries first
     report.update(build_mp_gate(cx, helpers, new_ids))  # ... unit picks ignore the Manpower goals
