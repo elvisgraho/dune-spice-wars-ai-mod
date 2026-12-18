@@ -1011,7 +1011,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   at C7 g4203 (CouncilSpeaker 1240 v 1419): no DuneGovernor ballot all game. With equal caps every candidate is poorer than
   the others together, so nobody ever pursues the Governor. User: a Governor or charter resolution is picked for a
   council only if factions spend Influence on it in the Landsraad beforehand; no `invest` row all game (agent: verify,
-  document in GENERAL.md / AI-POLICY, build). (g4b) held: 17 `lost`, none where the dropped side won.
+  document in GENERAL.md / AI-POLICY, build). Agent (77a8c24): the rule is the engine's (`chooseNextCharter`: the one
+  charter slot goes to the highest invested score, min 50) and is now in GENERAL.md / AI-POLICY; `_drop_hopeless` (g5b)
+  stands (033747 / 050737: pooled deniers beat a poorer pursuer; the test reads the others' current usable votes, so the
+  route opens when they spend down); C7 rightly not outbid. Scenario `govopen` (the others start at Influence 0) runs the
+  invest -> agenda -> ballot chain: check `cnobj pursue` `tg` > 0, `cnact invest` before C1, DuneGovernor in `cnr` C1-C3,
+  no 240 s flip. Open: all four sat at the Influence cap all game (a spender for the overflow; with the economy analysis).
+  (g4b) held: 17 `lost`, none where the dropped side won.
   (cg3) not clean: C8 Diplomatic Congresses 579 v 575, Smugglers 520 for Fremen and Fremen 530 for Smugglers (each the
   other's backer and rival; `ld` 1609 vs n 520). (29) not exercised (`sfc` bar 1 all game: no Hegemony route).
   Built (cg4) (c0b9c4a, unrun): at C8 Smugglers voted first against Atreides, who had not placed (`ld` 1609 = its uncast
