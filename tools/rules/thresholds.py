@@ -840,6 +840,9 @@ FC_REACT_T = REACT_R // CONTEST_SPD  # s: the sizing window of `_fc_theirs` (the
 BK_SPLIT = 0.6     # base-kill plan: the leader's armies that aren't already at a place count this share there (user:
                    # the leader can be in one place only; its stack parked, every coalition member held home against all
                    # of it and none attacked: match 2026-10-24 12:2x)
+BK_SPLIT_R = CONTEST_SPD * 90  # ... only beyond this from the village (= siege.OWNER_REACH_R: what an army walks in half a 180 s Annex).
+                   # Inside it the leader's army is not tied up by the other members: it walks in within the window (match 153731: Atreides'
+                   # idle Patrol stack, 11 armies 404 from Gur-nun, counted x0.6 at launch, stood at the ring 25 s after: H 515k -> 806k)
 
 
 BK_OPS = ('MDefenseSabotage', 'MAdministrativeBurden')  # base-kill ops (main base only, need 4; user: the base attack
