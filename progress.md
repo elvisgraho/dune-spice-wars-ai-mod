@@ -396,6 +396,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   top target while a cheaper one is affordable (Fremen Ulval 87 dropped `why late` for Kul 139 g2280; Atreides Tuo
   168 over Birnin 142 g1590-1698); Harkonnen's 12 idle armies g1391-1561 (`au` 262-312, `nolaunch` NotEnoughArmies /
   ArmyNotStrongEnough, `nlarm` all 0 from g1503); Smugglers' three unexplained -35 Authority drops.
+  Raids vs an affordable Annex (b9126b3, unrun): the Annex idle query (f41297) never offers an army whose order is in
+  Action at a besieged structure, whatever its priority (raid orders are priority 1), so the Ulval Liberate held 11
+  armies ~350 s; `annexwait` only blocked new raids. Now `raid abort` / `split` / `keep` why `annex` frees our Action
+  raids (one army finishes, the rest go) while `anea` is fresh within RAID_ANNEX_MAX; skip why `annex` also covers
+  enemy villages; `annex_afford` reads every scored neutral candidate against stock + RAID_ANNEX_SOON 45 s of
+  production. The `vtgt` leader's villages are exempt (the denial play: Atreides' Tuo Liberate on Fremen stays). Check:
+  `raid abort why annex` after the first `nolaunch` of a streak, then an Annex `order` within seconds; none on a
+  `vtgt` village. Hook for the focus agent: `valuation.py` aswap `goalhold` (`an_lgb0`) should let an affordable
+  second candidate through when the dearer focus is not paid soon (Ulval 87 vs Kul 47 short); Atreides' cost-0
+  Zay-dak focus never got an Annex attempt (no `nolaunch`).
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
