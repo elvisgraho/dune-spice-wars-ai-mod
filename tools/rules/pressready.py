@@ -64,16 +64,19 @@ def _camp_holds(fb, b, cx, fac, ve, held, base):
     fb.label(u + 'n')
 
 
-def _press_reach(fb, b, cx, fac, ve, prr):
+def _press_reach(fb, b, cx, fac, ve, prr, fc=False):
     """prr = how far from village ve a spare army may stand and still count for the press: PRESS_R, BK_PRESS_R for
     the base-kill leader's village, BK_ATT_PRESS_R while the campaign's bound base is in attrition (phase 0: its
     reachable power Pm is under the muster entry bar, so the base is out of reach and the leader's villages are the
     denial; the walk is still bounded by `_launch_ready`'s supply budget). Muster and later phases (the armies are the
-    campaign's claims) read BK_PRESS_R again. The pick, the keep and raid's launch use this one reach."""
+    campaign's claims) read BK_PRESS_R again. The pick, the keep and raid's launch use this one reach. `fc`: ve is a NEUTRAL village
+    among the leader's counted forecast captures (capcontest `_forecast_capture`), reached as if it were the leader's own village
+    (killplan 20261218-071904: Yanit, 447 from Arrakeen, the leader's last +800, stood 500-800 from every member's army, RAID_R 400)."""
     u = _uid('prr')
     fb.op('Mov', dst=prr, src=b.const('f64', PRESS_R))
     bkt = _bk_target(fb, b, cx, fac, u + 'nb')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=bkt, offset=u + 'nb')
+    if not fc:
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=bkt, offset=u + 'nb')
     fb.op('Mov', dst=prr, src=b.const('f64', BK_PRESS_R))
     cb = bks.camp_base(fb, b, cx, fac, bkt, u + 'nb')
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))

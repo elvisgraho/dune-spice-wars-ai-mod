@@ -368,6 +368,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.label('notrecent')
     # not a village our own Underworld HQ exploits (a pillage devastates our income there)
     fb.op('JTrue', cond=b.call('ent.Structure.hasUWHeadquarters', v, fac), offset='v')
+    fb.op('Bool', dst=fcap, value=False)  # set below on the not-pressed path; the pressed one skips it (reach reads it)
     fb.op('Bool', dst=pref, value=False)
     fb.op('JNull', reg=pvd, offset='notpress')
     fb.op('JNotEq', a=fb.dyn(ve), b=pvd, offset='notpress')
@@ -669,6 +670,13 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JFalse', cond=pref, offset='rrd')
     _press_reach(fb, b, cx, fac, ve, rr)
     fb.label('rrd')
+    # a leader forecast capture is reached like the leader's own village (BK_PRESS_R, BK_ATT_PRESS_R in attrition), not RAID_R: only spare
+    # armies count (`_launch_ready` keeps the live campaign's), so the base push loses none (user: the denial must never stop the base
+    # attack). killplan 20261218-071904: Yanit g2340-2770 (counted in `vheg` u1-u3 from g2340, 21 days ahead of its Peaceful Annex) had no
+    # army within 400 of it: Smugglers 511, Fremen 690, Harkonnen 830 at best, so no raid row ever named it
+    fb.op('JFalse', cond=fcap, offset='rrf')
+    _press_reach(fb, b, cx, fac, ve, rr, fc=True)
+    fb.label('rrf')
     y = _army_loop(fb, b, my_armies, mlen, k, 'y', 'ydone')
     fb.op('Mov', dst=ye, src=y)
     fb.op('Mov', dst=ly, src=big)
