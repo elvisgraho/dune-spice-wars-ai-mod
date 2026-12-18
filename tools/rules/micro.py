@@ -471,9 +471,18 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     # first sent less than STICK_MAX s ago -> skip. Logs `astick` (f, a, n) per army per FSKIP_T s
     fb.label('stick')
     fb.op('JTrue', cond=fgok, offset='send')  # the group's focus is the group pass's, not the old pick's stickiness
-    lga = b.as_a(lg, 'ent.Army', 'send')  # armies only: away from a structure (a turret) to an army is a real switch
+    # an army or a structure held; away from a structure (a turret) to an army is a real switch. A structure held and
+    # another structure picked is the same stick: two fights' picks (Fremen 2808 / 21263, MissileBatteries 7476 / 17582,
+    # match 2026-12-18 02:09: 50 ArmyFight sends in 12 s, one per pick per tick) otherwise re-ordered the army every 0.5 s
     lge = fb.reg(cx.t('ent.Entity'))
+    lga = b.as_a(lg, 'ent.Army', 'st_s')
     fb.op('Mov', dst=lge, src=lga)
+    fb.op('JAlways', offset='st_h')
+    fb.label('st_s')
+    lgs = b.as_a(lg, 'ent.Structure', 'send')
+    b.as_a(te, 'ent.Structure', 'send')
+    fb.op('Mov', dst=lge, src=lgs)
+    fb.label('st_h')
     _check_cached_target(fb, b, cx, 3, lge, 'send')
     # the old target is no reason to stay on it once the same decision refuses it (it ran back toward its base, the army
     # walked on): the new target (judged above) goes out
