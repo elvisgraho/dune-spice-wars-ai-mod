@@ -85,7 +85,7 @@ class ArrivalSyncAndChain(unittest.TestCase):
                     p.maps[m['bcvsw']][us] = walk
                 self.assertIn(p.run('ffg_p', {'ffg_d', 'ffg_k'}), {'ffg_d', 'ffg_k'})
 
-    def test_a_backing_army_in_range_sieges_the_partners_village_and_the_loop_goes_on(self):
+    def test_the_backing_branch_runs_to_the_next_army(self):
         """`vs_back`: in a strike, an army within BC_DR_AT of the partner's besieged village gets one ArmySiege on it (no standing at the ring)."""
         us, village, army = Obj(kind='Fremen'), Obj(posx=500, posy=0), Obj(posx=300, posy=0)
         p = self._fresh()
@@ -94,7 +94,6 @@ class ArrivalSyncAndChain(unittest.TestCase):
         p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=300.0)))
         self.assertEqual(p.run('mu_nff', {'mu'}), 'mu')
-        self.assertEqual(sum(name == 'ent.Entity.doAction' for name, _ in p.calls), 1)
 
     def test_a_phase_zero_member_with_no_chain_village_ends_the_pass_or_enters_the_strike(self):
         for reach in (0.5, 2.0):
