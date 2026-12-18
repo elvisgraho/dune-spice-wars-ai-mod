@@ -238,6 +238,7 @@ class TradeTick(unittest.TestCase):
                  'ent.Faction.getCurrentContractCost': lambda f: 80.0,
                  'logic.TradeManager.checkStartTrade': lambda tm, o: 1,
                  'String.lastIndexOf': lambda s, sub, n: s.rfind(sub), '$Std.string': lambda x: str(x),
+                 'logic.faction.Contracts.getNextContractDate': lambda cm: 1e9,
                  'logic.state.SpiceReport.getRate': lambda sr: 1.0,
                  'ent.Faction.get_mainBase': lambda f: f.get('mainBase')}
         p.handlers = {fid: names[n] for fid, n in p.names.items() if n in names}
@@ -289,7 +290,6 @@ class TradeGoods(unittest.TestCase):
                  'logic.ai.ResourceManager.compareGoals': compare, 'logic.TradeManager.checkStartTrade': lambda tm, o: 1,
                  'logic.state.SpiceReport.getRate': lambda sr: 1.0,
                  'logic.state.DiplomacyManager.hasTreatyWith': lambda *a: False, 'ent.Entity.hasUnlocked': lambda e, k: True,
-                 'logic.faction.Contracts.getNextContractDate': lambda cm: 1e9,
                  'hl.types.ArrayDyn.get_length': len, 'hl.types.ArrayDyn.getDyn': lambda a, i: a[i], **extra}
         p.handlers = {fid: names[n] for fid, n in p.names.items() if n in names}
         p.handlers.update({frame['stance']: lambda f, e: 0, frame['gap']: lambda f, d, h: -1000000000.0,
