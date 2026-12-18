@@ -52,7 +52,7 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   opcell: f, why (det / end / bkdrop / kitdrop), drop, n, sl, det (held op cancelled for a Cell Search slot, verified gone; rules/opsbrain/slots.py)
   opcfail: f, why, drop, er (EReason of the refusal), n, sl, det (the cancel was not verified; should never occur)
   opsurv: f, p, m (survival mask before / after: 1 assassination detected, 2 Cell Search started, 4 held), det, by, pc% (x100), bys / pcs (all attackers), ci, n, sl, sol (one row per mask or detection-count change)
-  opatg / opatk / opag / opinv / opcsf: assassination target, attacker lifecycle, agent category, investigation, Cell Search filter rows (docs/LOG-CONTRACT.md 'Assassination rows')
+  opatg / opatk / asnstop / opag / opinv / opcsf: assassination target, attacker lifecycle, agent category, investigation, Cell Search filter rows (docs/LOG-CONTRACT.md 'Assassination rows')
   ophold: f, intel, ag, slots, held, started (every 60 s per faction)
   opfz: f, opp, M, H, n, nl (a fight of ours with >= OPS_FIGHT_H visible enemy power, 20 s per faction)
   opcf: f, s, pr%, M, H (Atreides: our village under capture the Cease Fire trigger judged, 20 s per village)

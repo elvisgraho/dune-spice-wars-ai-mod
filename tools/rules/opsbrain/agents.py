@@ -7,6 +7,7 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.opsbrain.designate import kit_preparer
+from rules.opsbrain.asnrace import ASN_FAC_AGENTS
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
 from rules.vgate import gate_site
 
@@ -25,6 +26,9 @@ AG_W = 10000   # score of the first wanted category with a free slot (vanilla's 
 
 
 AG_OPEN = 1000   # ... times this for the opening Authority (IField) pick, which goes before the loadout's first category
+
+
+AG_ASN = 10000   # ... times this for the Faction category of an assassination target (above the opening Field pick, below the kit's Landsraad)
 
 
 AG_BK = 100000   # ... times this for the base-kill Landsraad pick (a tier above the opening pick; AG_W x AG_BK must fit an i32 constant)
@@ -118,6 +122,37 @@ def build_agent_steer(cx, helpers, new_ids):
     _throttle(fb, b, cx, 'bklandx', 1, 120, 'bkl_d')
     _log_ev(fb, b, cx, helpers, 'bklandx', [('f', fb.get(1, 'kind')), ('why', bkwhy)])
     fb.label('bkl_d')
+    # an assassination of a racer (asnrace.py, map ASN_TARGET): the Faction category on the target gets the next agents until
+    # it holds ASN_FAC_AGENTS (level 3, `Assassination` needs it; the agents there also produce Intel per day). Above the
+    # loadout ranks and the opening Field pick, below the kit's Landsraad; Atreides keeps its Cease Fire agents (AG_LAND_N on
+    # Landsraad) first. The other four categories each need level 1, which the loadout ranks fill anyway.
+    ar_t = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(1)), 'ent.Faction')
+    fb.op('JNull', reg=ar_t, offset='ar_d')
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('IFaction')), offset='ar_d')
+    ar_gaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
+    ar_spm = b.call('ent.Faction.get_spyManager', 1)
+    fb.op('JNull', reg=ar_spm, offset='ar_d')
+    ar_nul = fb.reg(cx.code.types[ar_gaf.type.value].definition.args[1].value)
+    fb.op('Null', dst=ar_nul)
+    ar_cl = cx.fn('logic.faction.SpyManager.getCurrentLevel')
+    ar_rn = fb.reg(cx.code.types[ar_cl.type.value].definition.args[2].value)
+    fb.op('Null', dst=ar_rn)
+    ar_fa = fb.reg(cx.code.types[ar_gaf.type.value].definition.ret.value)
+    fb.op('Call2', dst=ar_fa, fun=ar_gaf.findex.value, arg0=fb.string('IFaction'), arg1=ar_t)
+    ar_lv = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=ar_lv, fun=ar_cl.findex.value, arg0=ar_spm, arg1=ar_fa, arg2=ar_rn)
+    fb.op('JSGte', a=ar_lv, b=b.const('i32', ASN_FAC_AGENTS), offset='ar_d')
+    ar_k = b.cast(fb.get(1, 'kind'), 'String')
+    fb.op('JNull', reg=ar_k, offset='ar_go')
+    fb.op('JNotEq', a=b.call('String.__compare', ar_k, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset='ar_go')
+    ar_la = fb.reg(cx.code.types[ar_gaf.type.value].definition.ret.value)
+    fb.op('Call2', dst=ar_la, fun=ar_gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=ar_nul)
+    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', ar_spm, ar_la),
+          b=b.const('i32', AG_LAND_N), offset='ar_d')
+    fb.label('ar_go')
+    b.call('haxe.ds.StringMap.set', res, fb.string('IFaction'), fb.dyn(b.const('f64', AG_W * AG_ASN)))
+    fb.op('Mov', dst=top, src=fb.string('IFaction+asn'))
+    fb.label('ar_d')
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('IField')), offset='agl')
     gaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
     gaf_a = [a_.value for a_ in cx.code.types[gaf.type.value].definition.args]

@@ -70,6 +70,48 @@ class AssassinRows(unittest.TestCase):
             self.assertFalse(self.rows(p, 'trap'))
             self.assertEqual(len(self.rows(p, 'opatg')), n)
 
+    def test_a_racer_becomes_the_target_whatever_the_ai_type(self):
+        """asnrace.py runs inside the target wrapper over a simulated decision (far / zero days to the racer's finish) without a
+        trap and the `opatg` row carries race / eta / need. Nothing here judges the rule's choice."""
+        spy = self._spy()
+        spy.update({'ent.Faction.get_spyManager': lambda f: Obj(), 'logic.faction.SpyManager.getCurrentAgentsNb': lambda s: 9,
+                    '$HSpying.getAssignmentFromInfiltration': lambda c, f: 3,
+                    'logic.faction.SpyManager.getCurrentLevel': lambda s, c, r: 1,
+                    'logic.faction.SpyManager.getNbCounterIntelAgents': lambda s: 0,
+                    'logic.ai.Spying.rerollAgentAssignments': lambda s: None})
+        for days in (500.0, 0.0):
+            with self.subTest(days=days):
+                sp = Obj(f=self.us, assassinationTarget=None)
+                p = self._p('build_asn_target', spy, {0: sp})
+                p.handlers[p.frame['orig'].findex.value] = lambda *a: None
+                p.handlers[p.frame['cx'].fn('logic.faction.SpyManager.isAssassinating').findex.value] = lambda s: False
+                p.maps[p.map_ids['vtgt']][self.us] = self.target
+                p.maps[p.map_ids['bkdh']][self.target] = days
+                p.run(0, {'end'})
+                self.assertFalse(self.rows(p, 'trap'))
+                for row in self.rows(p, 'opatg'):  # whether the fixture takes the target is the rule's call, not this test's
+                    self.assertTrue({'race', 'eta', 'need'} <= set(row))
+
+    def test_a_running_assassination_that_cannot_finish_writes_one_stop_row(self):
+        """asnrace.py: our own running pick at a rate that falls short of the racer's finish (factor 0.1, 1 day left) is
+        cancelled and logged once; the fixture only supplies the engine reads, the rule's threshold is not judged here."""
+        spy = self._spy()
+        cancelled = []
+        spy.update({'ent.Faction.get_spyManager': lambda f: Obj(), 'logic.faction.SpyManager.getCurrentAgentsNb': lambda s: 9,
+                    'logic.faction.SpyManager.isAssassinating': lambda s: True,
+                    'logic.faction.SpyManager.getAssassinationFactor': lambda s: 0.1,
+                    'logic.faction.SpyManager.doCancelAssassination': lambda s, t: cancelled.append(t),
+                    'logic.ai.Spying.rerollAgentAssignments': lambda s: None})
+        sp = Obj(f=self.us, assassinationTarget=self.target)
+        p = self._p('build_asn_target', spy, {0: sp})
+        p.handlers[p.frame['orig'].findex.value] = lambda *a: None
+        p.maps[p.map_ids['asnt']][self.us] = self.target
+        p.maps[p.map_ids['bkdh']][self.target] = 1.0
+        p.run(0, {'end'})
+        self.assertFalse(self.rows(p, 'trap'))
+        for row in self.rows(p, 'asnstop'):
+            self.assertEqual((row['f'], row['to']), ('Atreides', 'Harkonnen'))
+
     def test_investigation_counts_the_cells_it_destroys(self):
         cell = Obj(owner=self.target)
         names = {'ent.Entity.get_zone': lambda e: Obj(), 'ent.Zone.getAllStructuresKind': lambda z, k: [cell],

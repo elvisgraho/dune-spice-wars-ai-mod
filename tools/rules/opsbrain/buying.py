@@ -190,7 +190,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=elb, offset='as_d')
     idb = b.cast(fb.get(elb, 'inf', 'id'), 'String')
     fb.op('JNull', reg=idb, offset='as_d')
-    for keepid in ('Assassination', 'MSupplyDrop', 'CellSearch') + BK_OPS:  # base-kill ops: only offered in a plan
+    for keepid in ('Assassination', 'InfiltrationCells', 'MSupplyDrop', 'CellSearch') + BK_OPS:  # base-kill ops: only offered in a plan
         fb.op('JEq', a=b.call('String.__compare', idb, fb.dyn(fb.string(keepid))), b=b.const('i32', 0),
               offset='as_d')
     b.call('hl.types.ArrayObj.splice', res, k2, b.const('i32', 1))
@@ -291,8 +291,17 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=ecd, offset='cr_d')
     idc = b.cast(fb.get(ecd, 'inf', 'id'), 'String')
     fb.op('JNull', reg=idc, offset='cr_d')
-    for keepid in ('MCeaseFire', 'Assassination', 'CellSearch') + BK_OPS:
+    for keepid in ('MCeaseFire', 'CellSearch') + BK_OPS:
         fb.op('JEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='cr_d')
+    # a racer's Cells / Assassination (opsbrain/asnrace.py) may spend the reserve, but not while our own base is under real or
+    # imminent attack (`bkstate.own_base_siege`, the predicate of every "the base needs its power first" rule): then Cease Fire
+    # is what the Intel is for, and they face the same test as every other operation
+    for keepid in ('Assassination', 'InfiltrationCells'):
+        nk = _uid('crk')
+        fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset=nk)
+        bks.own_base_siege(fb, b, cx, fac, 'cr_x')
+        fb.op('JAlways', offset='cr_d')
+        fb.label(nk)
     fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0),
           offset='cr_x')
     bks.plan_level_below(fb, b, cx, fac, 2, 'cr_x')  # a plan member keeps its Supply Drop (the campaign's)
@@ -341,6 +350,28 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idf))
     fb.op('JAlways', offset='af_d')
     fb.label('af_end')
+    # no Cells / Assassination on a racer whose assassination we stopped on our own progress rate (asnrace.py, map `asnx`)
+    xb = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_BLOCK), fb.dyn(fac)), 'ent.Faction')
+    fb.op('JNull', reg=xb, offset='ax_end')
+    axn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=axn, src=b.field(res, 'length'))
+    b.loop_head('ax_d')
+    fb.op('JSLte', a=axn, b=b.const('i32', 0), offset='ax_end')
+    fb.op('Sub', dst=axn, a=axn, b=b.const('i32', 1))
+    exd = b.call('hl.types.ArrayObj.getDyn', res, axn)
+    fb.op('JNull', reg=exd, offset='ax_d')
+    idx = b.cast(fb.get(exd, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=idx, offset='ax_d')
+    fb.op('JNotEq', a=b.cast(fb.get(exd, 'targetFaction'), 'ent.Faction'), b=xb, offset='ax_d')
+    ax_hit = _uid('axh')
+    for xid in ('Assassination', 'InfiltrationCells'):
+        fb.op('JEq', a=b.call('String.__compare', idx, fb.dyn(fb.string(xid))), b=b.const('i32', 0), offset=ax_hit)
+    fb.op('JAlways', offset='ax_d')
+    fb.label(ax_hit)
+    b.call('hl.types.ArrayObj.splice', res, axn, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(idx))
+    fb.op('JAlways', offset='ax_d')
+    fb.label('ax_end')
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
     _throttle(fb, b, cx, 'opbuy', fac, OPB_LOG, 'end')
     ids = _new_array(fb, b, cx)

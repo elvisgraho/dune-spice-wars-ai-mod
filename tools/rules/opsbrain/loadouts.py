@@ -114,6 +114,18 @@ def ops_scores(fb, b, cx, res, fac):
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('MSupplyDrop')), offset=sdl)
     b.call('haxe.ds.StringMap.set', res, fb.string('MSupplyDrop'), fb.dyn(b.const('f64', OPS_W + 2 * OPS_W_STEP)))
     fb.label(sdl)
+    # a racer taken as the assassination target (asnrace.py): vanilla scores its Infiltration Cells and Assassination only for a
+    # Statecraft AI (data aiWeights), so another type would never pick them over a want; here the cells go first, the start
+    # above everything but the assassination answer (Cell Search). Both are candidates only for the engine's own target.
+    asx = _uid('asx')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac)), offset=asx)
+    for mid, k_ in (('InfiltrationCells', 4), ('Assassination', 5)):
+        sk2 = _uid('asy')
+        fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(mid)), offset=sk2)
+        b.call('haxe.ds.StringMap.set', res, fb.string(mid), fb.dyn(b.const('f64', OPS_W + k_ * OPS_W_STEP)))
+        fb.label(sk2)
+    fb.label(asx)
+
     # a payable Annex that no army reaches (annex/dropwant.py stamps map `sdwant` while it drops one, a faction without the
     # Peaceful Annexation): the Supply Drop is what lifts the walk, so it goes first for SD_WANT_T (Harkonnen ranks it fifth and
     # bought Combat Drugs / Scavenger Team with its 100 Intel while Pelesek sat out of reach at Authority 500, 153731)

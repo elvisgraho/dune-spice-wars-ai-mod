@@ -9,9 +9,10 @@ attack. Every wrapper below calls vanilla first (or reads before it) and logs fr
 uses; it consumes no randomness and scans nothing the engine does not already scan.
 
 Rows (sparse: on change, never a heartbeat):
-  `opatg` f, to, was, lv, ag, cia: the assassination target of a faction changed (to / was null = none). lv = the
+  `opatg` f, to, was, lv, ag, cia, race, eta, need: the assassination target of a faction changed (to / was null = none). lv = the
          attacker's Faction infiltration level on `to` (3 needed), ag = its agents, cia = the target's counter-intel
-         agents (ground truth read from the engine; the attacker's own view of it is not logged).
+         agents (ground truth read from the engine; the attacker's own view of it is not logged). race 1 = the target was taken by
+         the racer rule (asnrace.py: eta = the racer's days to its Hegemony finish, need = the days an assassination needs).
   `opatk` f, ev, to, pc, det, ic, dc, uin, uso, intel, sol: the attacker's assassination changed. ev `start`
          (`startAssassination`), `det` (first detected), `prog` (progress crossed a fifth of the cap), `cancel`
          (`doCancelAssassination`, whoever called it: ic 0 = vanilla's cells-lost cancel, ic > 0 = a treaty effect, the
@@ -35,6 +36,7 @@ passes vanilla's list through (an empty list would hand `pickMapWeight` nothing)
 (`VANILLA_FACTIONS`) keeps vanilla's list (vgate)."""
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import gate_site
+from rules.opsbrain.asnrace import emit_race
 
 ASN_BANDS = 5   # `opatk` prog rows: one per fifth of the cap (progress / Const.valueCache[492])
 CSF_LOG = 30    # s: `opcsf` period per faction
@@ -255,6 +257,19 @@ def build_asn_target(cx, helpers, new_ids):
     fb.label('pre_end')
     fb.end_try(g1)
     fb.op('CallN', dst=void, fun=orig.findex.value, args=list(range(len(args))))
+    # a racer to 30k that our decision names and that finishes after an assassination could (rules/opsbrain/asnrace.py): the
+    # target is set here whatever the AI type; `race` 1 / `eta` / `need` ride on the `opatg` row below
+    race, eta, need = fb.reg(cx.t('i32')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=race, src=b.const('i32', 0))
+    fb.op('Mov', dst=eta, src=b.const('f64', 0))
+    fb.op('Mov', dst=need, src=b.const('f64', 0))
+    g4 = fb.try_()
+    fb.op('JNull', reg=0, offset='rc_end')
+    rf = b.field(0, 'f')
+    fb.op('JNull', reg=rf, offset='rc_end')
+    emit_race(fb, b, cx, helpers, 0, rf, race, eta, need, 'rc_end')
+    fb.label('rc_end')
+    fb.end_try(g4)
     g2 = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     cur = b.field(0, 'assassinationTarget')
@@ -279,7 +294,7 @@ def build_asn_target(cx, helpers, new_ids):
     fb.label('emit')
     _log_ev(fb, b, cx, helpers, 'opatg', [('f', fb.get(f, 'kind')), ('to', fb.get(cur, 'kind')),
                                           ('was', fb.get(prev, 'kind')), ('lv', fb.dyn(lv)), ('ag', fb.dyn(ag)),
-                                          ('cia', fb.dyn(cia))])
+                                          ('cia', fb.dyn(cia)), ('race', fb.dyn(race)), ('eta', eta), ('need', need)])
     fb.label('end')
     fb.end_try(g2)
     fb.op('Ret', ret=void)
