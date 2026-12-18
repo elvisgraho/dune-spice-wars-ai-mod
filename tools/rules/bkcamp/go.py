@@ -8,6 +8,7 @@ from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.member import BC_GUN_R
 from rules.bkcamp.numbers import BC_D_FRESH
+from rules.bkcamp.screen import emit_kroute, emit_screen
 from rules.worm import _no_worm_zone
 
 BC_AP_STEP = 25      # strike point: the staging -> base line sampled this often (our land's edge, deep desert)
@@ -405,6 +406,9 @@ def _emit_go(c):
     fb.op('JNull', reg=awz, offset='apz_d')
     fb.op('Mov', dst=apz, src=b.call('world.World.getZoneAt', awz, apx, apy))
     fb.label('apz_d')
+    # the route to the ring zone is screened against the defender's standing villages (screen.py, travel.py `aimod_route`): filled here, before the
+    # first walk length of the pass (`rlen` of the departure times and the supply gate) and the movers read it
+    emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t)
     # vanilla's siege supply check (AIOrders estimateSupplyCost > SD_VAN_K x the lowest order army's supply cancels the
     # whole order in Waiting): an army whose walk off our land (min(distance, its + the base's distance to our land)
     # x SUP_U) fails it stays out, a free Supply Drop or not (match 2026-10-24 17:00: Fremen's 24-army Raze at M 2.0M
@@ -921,6 +925,7 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(be), fb.dyn(kdue))
     fb.label('ad_done')
     _throttle(fb, b, cx, 'bcapl', fac, 30, 'end')
+    emit_kroute(fb, b, cx, helpers, fac, be, stg, apz)  # the route's hops and the standing power on them (`kroute`)
     gev2, gev3 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Sub', dst=gev2, a=kdue, b=t)
     fb.op('Sub', dst=gev3, a=gdep, b=gt)

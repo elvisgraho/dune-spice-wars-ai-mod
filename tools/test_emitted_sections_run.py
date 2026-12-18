@@ -894,6 +894,21 @@ class EmittedSectionsRun(unittest.TestCase):
                     else:
                         self.assertAlmostEqual(p.regs[p.frame['tot']], want, places=3)
 
+    def test_route_screened_pass_runs(self):
+        """`build_route` (aimod_route) with the screened pass: two equal paths A-B-D and A-C-D, the standing power map naming B above the
+        column's own power for the ring zone D, then the same with no entry for D and with an unscreened zone (smoke only: every engine
+        call the passes make is answered and the function reaches its end; which hop it returns is judged live, `kroute`)."""
+        zd = Obj(n=4, neighbors=Arr([]))
+        zb, zc = Obj(n=2, neighbors=Arr([zd])), Obj(n=3, neighbors=Arr([zd]))
+        za = Obj(n=1, neighbors=Arr([zb, zc]))
+        for why, own, blocked in (('screened', 100.0, {zb: 500.0}), ('no entry', None, {zb: 500.0}), ('clear', 100.0, {zb: 50.0})):
+            with self.subTest(why=why):
+                p = self.p.setup('build_route')
+                p.maps[p.map_ids['bcsrb']] = dict(blocked)
+                p.maps[p.map_ids['bcsrz']] = {} if own is None else {zd: own}
+                p.regs[0], p.regs[1] = za, zd
+                self.reaches(p, 0, {'end'})
+
     def test_route_hop_row_runs(self):
         """`build_rhop` (aimod_rhop, the `rhop` row of a march's zone hop): every engine call it makes is answered, the row is
         written once and a second call of the same army inside RHOP_T s writes none (smoke only: no judgement of the route)."""

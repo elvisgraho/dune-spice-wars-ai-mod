@@ -201,6 +201,9 @@ def build_ddline(cx):
     return fb.build()
 
 
+ROUTE_SCR_EXTRA = 0  # screened route (below): it may take this many more zone hops than the plain worm pass (a guess: Built 62 measured a 76 s detour costing 59 supply, 100 -> 41, and the supply projection of the movers reads this same route; one more hop is ~40 s)
+
+
 def build_route(cx, worm=True):
     """aimod_route(from, to) -> ent.Zone: the next zone on a shortest zone path (Zone.neighbors, breadth first) from
     zone `from` to zone `to` that never enters a deep desert zone other than `to` itself (`from` may be one: the
@@ -209,7 +212,11 @@ def build_route(cx, worm=True):
     Two passes: first a path that also avoids zones with current worm activity (Zone.getCurrentWormActivity > 0, `to`
     excepted), else the deep-desert-only one (match 53: Harkonnen's 12 campaign armies crossed worm sand, fled to
     rock again and again (`wflee` 46, `whold` 310 in 5 min) and never reached Arrakeen). worm=False: the
-    deep-desert pass only (aimod_route_nw: callers fall back to it when the worm pass leads backwards)."""
+    deep-desert pass only (aimod_route_nw: callers fall back to it when the worm pass leads backwards).
+    Screened pass (worm=True only, first): when map `bcsrz` has an entry for `to` (go.py / screen.py: the base-kill column's own power on its way
+    to the ring zone), the worm pass is first run again skipping every zone whose standing defender power (map `bcsrb` zone -> power x the
+    strike start ratio) is above it; its path is the answer when it has at most ROUTE_SCR_EXTRA more hops than the plain worm / desert pass
+    (never a longer walk than the supply gate counted), else the plain path: a screened route is a choice, never a refusal."""
     fb = FB(cx, [cx.t('ent.Zone'), cx.t('ent.Zone')], cx.t('ent.Zone'))
     b = B(fb)
     res = fb.reg(cx.t('ent.Zone'))
@@ -224,8 +231,23 @@ def build_route(cx, worm=True):
     z, nb = fb.reg(cx.t('ent.Zone')), fb.reg(cx.t('ent.Zone'))
     c, p = fb.reg(cx.t('ent.Zone')), fb.reg(cx.t('ent.Zone'))
     v = fb.reg(cx.t('void'))
-    for ps, worm in ((('a', True), ('b', False)) if worm else (('b', False),)):
-        nxt = 'end' if ps == 'b' else 'pass_b'
+    scr = worm  # the screened pass belongs to the worm-pass builder (`route`), not to `route_nw`
+    sres = fb.reg(cx.t('ent.Zone'))  # the screened pass's first hop (null: none) and its path's hop count
+    fb.op('Null', dst=sres)
+    sdep, steps, own, tmp = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Mov', dst=sdep, src=b.const('f64', 0))
+    fb.op('Mov', dst=steps, src=b.const('f64', 0))
+    fb.op('Mov', dst=own, src=b.const('f64', 0))
+    fb.op('Mov', dst=tmp, src=b.const('f64', 0))
+    if scr:
+        blk = _global_map(fb, b, cx, 'bcsrb')
+        ovv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrz'), fb.dyn(1))
+        fb.op('JNull', reg=ovv, offset='pass_a')
+        fb.op('SafeCast', dst=own, src=ovv)
+        fb.op('JSLte', a=own, b=b.const('f64', 0), offset='pass_a')
+    passes = ((('s', True), ('a', True), ('b', False)) if scr else (('b', False),)) if worm else (('b', False),)
+    for ps, worm in passes:
+        nxt = {'s': 'pass_a', 'a': 'pass_b', 'b': 'end'}[ps]
         prev = fb.reg(cx.t('haxe.ds.ObjectMap'))
         fb.op('New', dst=prev)
         fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=prev)
@@ -251,21 +273,41 @@ def build_route(cx, worm=True):
         fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', nb), offset=ps + 'n')
         if worm:
             fb.op('JSGt', a=b.call('ent.Zone.getCurrentWormActivity', nb), b=b.const('f64', 0), offset=ps + 'n')
+        if ps == 's':
+            bqv = b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(nb))
+            fb.op('JNull', reg=bqv, offset=ps + 'n_ok')
+            bqq = fb.reg(cx.t('f64'))
+            fb.op('SafeCast', dst=bqq, src=bqv)
+            fb.op('JSLte', a=bqq, b=own, offset=ps + 'n_ok')  # standing power under the column's own: clear
+            fb.op('JAlways', offset=ps + 'n')  # a standing defender group above it: the zone is skipped
         fb.label(ps + 'n_ok')
         b.call('haxe.ds.ObjectMap.set', prev, fb.dyn(nb), fb.dyn(z))
         b.call('hl.types.ArrayObj.push', q, fb.dyn(nb))
         fb.op('JNotEq', a=nb, b=1, offset=ps + 'n')
         # found: walk back from `to` to the zone right after `from`
         fb.op('Mov', dst=c, src=1)
+        fb.op('Mov', dst=steps, src=b.const('f64', 0))
         b.loop_head(ps + 'w')
         fb.op('Mov', dst=p, src=b.cast(b.call('haxe.ds.ObjectMap.get', prev, fb.dyn(c)), 'ent.Zone'))
         fb.op('JNull', reg=p, offset=nxt)
         fb.op('JEq', a=p, b=0, offset=ps + 'w_d')
         fb.op('Mov', dst=c, src=p)
+        fb.op('Add', dst=steps, a=steps, b=b.const('f64', 1))
         fb.op('JAlways', offset=ps + 'w')
         fb.label(ps + 'w_d')
-        fb.op('Mov', dst=res, src=c)
-        fb.op('JAlways', offset='end')
+        if ps == 's':
+            fb.op('Mov', dst=sres, src=c)  # kept: taken by the plain pass below when it is no longer than that + ROUTE_SCR_EXTRA hops
+            fb.op('Mov', dst=sdep, src=steps)
+            fb.op('JAlways', offset='pass_a')
+        else:
+            fb.op('Mov', dst=res, src=c)
+            fb.op('JNull', reg=sres, offset='end')
+            fb.op('Add', dst=tmp, a=steps, b=b.const('f64', ROUTE_SCR_EXTRA))
+            fb.op('JSGt', a=sdep, b=tmp, offset='end')
+            fb.op('Mov', dst=res, src=sres)
+            fb.op('JAlways', offset='end')
+        if ps == 's':
+            fb.label('pass_a')
         if ps == 'a':
             fb.label('pass_b')
     fb.label('end')
