@@ -928,6 +928,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   154 -> 382 unspent, 0 raid starts; Atreides 25.8k g2200-4000, broke (au 41-262), 118 `space Annex stuck`, gate 1d fc
   24-80. Landsraad: ~440 Influence lost on 6 paid ballots; Smugglers / Harkonnen sold Influence to Fremen 7 times (it won
   C5 / C6 with it). Atreides' forced peace on Smugglers (g2620) ended their 15-army siege of Aldalus for 300 g.
+  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); late retarget to the finisher
+  (bkill.py); kill dropped after one wave (victory.py kd); slow finish forecast (hegfinish.py); Harkonnen idle past 20k
+  (raidlaunch.py, muster.py; judges Built (24)); leader-village raids cancelled (raid.py); Atreides stalled at 25.8k;
+  trade `src` 0 and Influence sold to the winner (trade.py, dipobs.py); idle under Atreides' forced truce.
+  Govlead on 9dd393f (Built 29, 30, g5b, g4b, cg3) running.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
   ballots and hopeless drops (13 `lost`, none free) but 3 paid ballots were lost, ~2010 Influence (050737: ~510):
