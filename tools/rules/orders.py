@@ -31,7 +31,7 @@ episode), then vanilla's cancel. Logs `bkeep` (f, tgt, n units, ph) once per ord
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.commands import _unlink_army
 from rules.vgate import gate_site, vanilla_gate
-from rules.tasks import _release_owner
+from rules.tasks import _pay_row, _release_owner
 
 MILITARY_T = 1     # AIOrderType Military
 KEEP_MIN = 4       # order-keep: only orders of at least this many armies ...
@@ -935,6 +935,7 @@ def build_stop_stamps(cx, helpers, new_ids):
                                                ('why', 'retreat'), ('n', fb.dyn(b.field(b.field(0, 'units'), 'length')))])
         fb.label('sxr_end')
         fb.end_try(g3)
+        _pay_row(fb, b, cx, helpers, 0, 'retreat')  # a paid capture the fight retreat stops (`apay`)
         fb.op('Call2', dst=res2, fun=callee, arg0=0, arg1=1)  # what the site called (the ai-log wrapper when traced)
         fb.op('Ret', ret=res2)
         return fb.build()

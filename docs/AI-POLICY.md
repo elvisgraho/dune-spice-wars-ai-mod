@@ -294,6 +294,23 @@ justify proposing an action. It cannot grant permission to move another mission'
   position, n = the order's armies): rally takes no such structure as its gather point; heal keys, strand, rsguard, muster and the Resupply wrappers likewise. The discovery gate refuses a trip when
   `findPositions` beside the event returns null (`disc` act `noslot`), so no order is made.
 
+- Annex payment and cancel (engine, choamcouncil `003120` analysis, build 1062b2c). The Authority is charged when the occupation action
+  STARTS (`SiegeComponent.implStartOccupationAction` -> `Faction.useResources`), not at the order or at Action: from then on the
+  structure's `occupationAction` is non-null with the cost in its `sunkCost`. `AIOrder.stop` (drain, micro's fight retreat, any cancel)
+  only ends each army's ArmySiege action; it does not stop the occupation. With no army of ours in `Siege_Occupation_Distance` (20) the
+  progress falls by 1 / `Siege_Occupation_Retake_Days` (1 day = 30 s) per game second, and once it is <= 0 the next pass calls
+  `endOccupation(null)` -> `stopOccupationAction(cancel = true)` -> `addResources(sunkCost)`: the WHOLE cost (Authority has no
+  `noRefund` line) comes back after the armies leave, whatever the progress reached. So a cancel never costs the Authority, only the
+  progress made, the armies' health and the time; the order's Authority is lost only when the capture finishes (it then bought the
+  village). Both readings the analysis called a lost Annex were not: Harkonnen's Gdak Annex (paid ~g1640, cost 229) finished at about
+  the cancel second (Gdak Harkonnen's by g1695, hegemony 22600 -> 23400), the retreat only ended the armies' action as it completed;
+  Atreides' Tuo-Al'mah Annex never started (`sfire` `pr` 0 / `oc` 0 to the cancel, no refund, no hegemony), its Authority fall
+  g1840-1860 (222 -> 28) was another spend (cause not in the log; the hero rebuild at g1838 took 1000 Solari, not Authority).
+  Consequences: no rule holds a paid Annex against drain's or micro's cancel (refund is whole; drain already spares a capture past
+  `DRAIN_PR`); the lever against a lost fight is the launch strength test (a neutral village beside an enemy village is guarded by
+  that village's armies: Gdak's `sact` `fta` 231k from Ey-ron was read at Action, not at the launch), not the cancel. `apay` rows
+  (docs/LOG-CONTRACT.md) mark the payment second (`why paid`, within TASK_T) and a stop of a paid capture with its refundable amount.
+
 ### 5a. Faction goals and field decisions
 
 **Defense and relief.** Check the race to finish occupation against defenders' arrival, airfields,

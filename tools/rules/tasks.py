@@ -163,6 +163,60 @@ def _siege_memory(fb, b, cx, helpers, fac, o, t, units):
     fb.label(u + 'd')
 
 
+def _pay_row(fb, b, cx, helpers, o, why, once=False):
+    """Log `apay` for Military order o (a register of type AIOrder) when its target structure's siege component runs an
+    occupation action, i.e. the capture's cost is already paid (engine: `implStartOccupationAction` -> `useResources` at
+    the occupation's start; no row marked that second before). Fields: f, s the target, sa the siege action, why (`paid`
+    the first pass that sees it, once per order via map `apd`; `retreat` the fight retreat's stop of the order; `drain`
+    drain.py's cancel), pr% the occupation's progress, ref the Authority the action would refund (its `sunkCost`; a stop
+    that ends the occupation with no army of ours in range refunds it whole: `endOccupation` -> `stopOccupationAction`
+    cancel), au the faction's Authority stock now, n the order's armies. Nothing is logged for an unpaid order. Own trap."""
+    u = _uid('ap')
+    g = fb.try_()
+    fb.op('JNull', reg=o, offset=u + 'e')
+    fac = b.field(b.field(o, 'orders'), 'controller')
+    fb.op('JNull', reg=fac, offset=u + 'e')
+    fac = b.field(fac, 'owner')
+    fb.op('JNull', reg=fac, offset=u + 'e')
+    tg = b.call('logic.ai.AIOrder.getTarget', o)
+    st = b.as_a(tg, 'ent.Structure', u + 'e')
+    fb.op('JNull', reg=st, offset=u + 'e')
+    sg = b.field(st, 'siege')
+    fb.op('JNull', reg=sg, offset=u + 'e')
+    oa = b.field(sg, 'occupationAction')
+    fb.op('JNull', reg=oa, offset=u + 'e')
+    if once:
+        _throttle(fb, b, cx, 'apd', o, 100000, u + 'e')
+    ref, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ref, src=b.const('f64', 0))
+    arr = b.field(oa, 'sunkCost')
+    fb.op('JNull', reg=arr, offset=u + 'sd')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(u + 'sl')
+    fb.op('JSGte', a=k, b=b.field(arr, 'length'), offset=u + 'sd')
+    ent = b.call('hl.types.ArrayObj.getDyn', arr, k)
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=ent, offset=u + 'sl')
+    rs = b.cast(fb.get(ent, 'res'), 'String')
+    fb.op('JNull', reg=rs, offset=u + 'sl')
+    fb.op('JNotEq', a=b.call('String.__compare', rs, fb.dyn(fb.string('Authority'))), b=b.const('i32', 0),
+          offset=u + 'sl')
+    qd = fb.get(ent, 'qty')
+    fb.op('JNull', reg=qd, offset=u + 'sl')
+    fb.op('SafeCast', dst=q, src=qd)
+    fb.op('Add', dst=ref, a=ref, b=q)
+    fb.op('JAlways', offset=u + 'sl')
+    fb.label(u + 'sd')
+    _log_ev(fb, b, cx, helpers, 'apay', [
+        ('f', fb.get(fac, 'kind')), ('s', st), ('sa', fb.get(o, 'siegeAction')), ('why', why),
+        ('pr%', b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg)), ('ref', ref),
+        ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
+        ('n', fb.dyn(b.field(b.field(o, 'units'), 'length')))])
+    fb.label(u + 'e')
+    fb.end_try(g)
+
+
 def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielded):
     """Compare the campaign's accepted objective to every live order holding its member (`kind` = the order type).
     Only a Military Annex of the same village executes the capture. Never change a claim here. A member in a Patrol / Discovery order (the order predates the claim: the muster
@@ -280,6 +334,7 @@ def build_tasks_tick(cx, helpers):
     fb.op('JSLt', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='set')
     fb.op('Mov', dst=pr, src=b.const('f64', P_CAPTURE))
     _siege_memory(fb, b, cx, helpers, fac, o, t, units)
+    _pay_row(fb, b, cx, helpers, o, 'paid', once=True)  # the capture's cost is paid once an occupation action runs
     fb.label('set')
     a = _army_loop(fb, b, units, b.field(units, 'length'), j, 'u', 'o', transported=True)
     fb.op('EnumIndex', dst=ix, value=ot)

@@ -124,6 +124,15 @@ when the expiry changes. A replacement's new `rpon` follows at the same game tim
 
 Share-change attribution (rules/choam.py; read-only, no market call, no decision re-run, no random draw). `choam` rows gain `can5` (the refusal reason of the lot WE buy; `can` stays the 20-lot vanilla tries), `dk` (`buy` / `sale` / `dil` = CHOAMDilution: shares and total both fell / `tot` = only the total moved / `none`) and the deltas against the faction's previous pass `dsh` shares, `dtot` total, `dopn` pool, `dsol` Solari (all 0 at the first sight). A `can` / `can5` of 8 is `BlockedBy` (Portfolio Scrutiny: `Res_EconomicInvestigation` blocks buying; a sale then pays Hegemony instead of Solari, `qs` 0, `dsol` 0); the row is also written when `can` or `can5` changes. `chtx`, all fields present, one row per settled transaction of the engine's own record (`transactionHistories`, written when `buyShares` / `sellShares` succeeds, whoever calls it): `f` faction kind, `src` (`mod` a buy at the game time of our own purchase, `ai` any other routine of an AI faction such as vanilla's checkCHOAMShares, `human`), `q` signed lot, `px` settled price per share x100, `cost` q x price, `tt` the record's game time. Join a `choam` row's `dsh` to the `chtx` rows between the two passes; a change with no `chtx` row (`dil`, a defeat, a generation) has no buyer.
 
+## Paid capture row (rules/tasks.py `_pay_row`; read-only, nothing reads it)
+
+`apay`, all fields present: `f` faction kind, `s` the target structure, `sa` the order's siege action, `why` (`paid` the first refresher pass
+(TASK_T 2 s) that sees an occupation action running on the target of a Military order in Action, once per order; `retreat` the fight
+retreat (`unitMicroManagement`'s `AIOrder.stop`) stopping such an order; `drain` drain.py's cancel of one), `pr` the occupation's progress x100,
+`ref` the Authority its `sunkCost` would refund (a stop that leaves no army of ours in range ends the occupation within about a day (30 s) and
+refunds it whole), `au` the faction's Authority stock at the row, `n` the order's armies. No row for an order whose target runs no occupation
+(unpaid). Read the refund as the `snap` / `econ` `au` rising by `ref` within ~60 s after a stop; a capture that finishes keeps the cost.
+
 ## Retreat row neutral fields (rules/heal/retreat.py `_rt_neutral`; diagnostic, nothing reads them)
 
 `retreat` rows with `act` neutral carry what the neutral count `en` rests on; every other act logs them as 0: `nn` neutral armies counted,
