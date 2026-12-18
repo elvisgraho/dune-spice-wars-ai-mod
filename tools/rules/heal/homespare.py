@@ -2,6 +2,7 @@
 from rules.common import *  # noqa: F401,F403
 from rules.common import _order_of, _ratio, _throttle, _log_ev
 from rules.defend import _renegades_at
+from rules.bkstate import own_base_siege
 
 
 def home_spare(fb, b, cx, helpers, cand, fac, site, done):
@@ -98,7 +99,8 @@ def home_spare(fb, b, cx, helpers, cand, fac, site, done):
 def clear_idle_alarm(fb, b, cx, helpers, fac, res, real):
     """Main-base Defense pick (priority >= 10, `res` = the getUnits result): when none of our active main bases is under a real attack the
     list is emptied, so checkStructures makes no order; jumps to `real` (the caller's label) when one is. Real = what the engine's own
-    Defense termination keeps alive (checkOrderTerminations, case Defense: `Success` when `!siege.isUnderSiege && besiegers.length <= 0
+    Defense termination keeps alive, or a base in a fight below full life / with an at-war force at its door that it does not hold
+    (`bkstate.own_base_siege`). The engine's termination (checkOrderTerminations, case Defense: `Success` when `!siege.isUnderSiege && besiegers.length <= 0
     && occupier == null`). Vanilla's `isUnderAttack` is `isUnderSiege || occupier != null`, so a base the `base-alarm` wrapper
     (homehold.py) calls attacked while none of that holds gets a prio-10 Defense of every idle army that the engine ends `Success` in
     Waiting 0.1-0.5 s later; `AIOrders.addOrder` first removed those armies from every lower order (a Resupply died `ph 1`, a Tuoin
@@ -124,6 +126,11 @@ def clear_idle_alarm(fb, b, cx, helpers, fac, res, real):
     fb.op('JSGt', a=b.field(bs, 'length'), b=b.const('i32', 0), offset=real)
     fb.op('JAlways', offset='cq_l')
     fb.label('cq_go')
+    # no siege flag: the engine ends a Defense without one within 0.5 s whatever stands at the door, but a base losing life in a fight
+    # or with at-war armies at its door that its side does not hold (`own_base_siege`, the one predicate of "the base needs its
+    # fighting power first") is no quiet base: its all-in Defense and the armies' claim on the idle list stay (match 153731: Fremen's
+    # Tabr 97 -> 92% under Atreides' strike with no siege flag, `dquiet` n 19)
+    own_base_siege(fb, b, cx, fac, real)
     n = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n, src=b.field(res, 'length'))
     b.call('hl.types.ArrayObj.splice', res, b.const('i32', 0), n)
