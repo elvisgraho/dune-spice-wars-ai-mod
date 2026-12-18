@@ -57,7 +57,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     against the current total on every pass. Rows `chbuy` for a purchase and, throttled, for a pass that did not buy.
 
     Mode (row `m`): `stake` CH_STAKE, ceiling CH_STAKE_PX (Harkonnen / Smugglers: the first level line CH_LINE_1, bought only while the whole
-    path to it is paid (rules/chstake.py: else held `path` or sold `sold`), and the CH_STAKE line only while the whole block to it is open,
+    path to it is paid (rules/chstake.py: else nothing is bought or sold, why `path`), and the CH_STAKE line only while the whole block to it is open,
     cheap and paid with the war's Solari kept, see "the stake line" below); `route` (bkrt choam) CH_ROUTE_STAKE, ceiling CH_ROUTE_PX; `bid`
     when the route is choam and this pass's own finish estimate `d` is within CH_BID_D days (CH_BID_HYST x that while the
     map CH_BID latch holds): target 0.5, bought while shares <= half of the total (strictly more wins), ceiling
@@ -278,7 +278,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=why, src=fb.string('defend'))
     fb.op('JAlways', offset=note)
     fb.label(sg)
-    path_check(fb, b, cx, market, x, kind, mode, tgt, s, tot, qb, free, net, wr, why, nlog, minem, t, note)
+    path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, net, wr, why, note)
     pool_ok, px_ok = _uid('chpo'), _uid('chpx')
     fb.op('JSGte', a=lv, b=one, offset=pool_ok)  # an empty pool: nothing to buy, nothing called
     fb.op('Mov', dst=why, src=fb.string('pool'))
