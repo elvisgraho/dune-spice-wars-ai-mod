@@ -7,6 +7,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.annex.hold import focus_yields, ring_yields
+from rules.annex.pick import drop_unaffordable, wake_gauge
 
 
 def _annex_value(fb, b, cx, helpers, res, mine, mn):
@@ -1137,7 +1138,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     aswt = _global_map(fb, b, cx, 'aswt')  # faction -> since when the best is unaffordable
     affordable(t1, 'af1no', miss1)
     b.call('haxe.ds.ObjectMap.remove', aswt, fb.dyn(fac))
-    fb.op('JAlways', offset='an_lgb0')  # the best is affordable: vanilla takes it
+    fb.op('JAlways', offset='an_dro')  # the best is affordable: vanilla takes it (rules/annex/pick.py: only a payable draw)
     fb.label('af1no')
     if helpers.get('goalhold') is not None:  # an external capture goal's target stands (rules/goals.py)
         gh = fb.reg(cx.t('bool'))
@@ -1195,9 +1196,9 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('afswap')
     fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.99))
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t1), fb.dyn(q))
-    _throttle(fb, b, cx, 'aswap', fac, ASCORE_T, 'an_lgb0')
+    _throttle(fb, b, cx, 'aswap', fac, ASCORE_T, 'an_dro')
     _log_ev(fb, b, cx, helpers, 'aswap', [('f', fb.get(fac, 'kind')), ('from', t1), ('to', pick), ('s', ps_)])
-    fb.op('JAlways', offset='an_lgb0')
+    fb.op('JAlways', offset='an_dro')
     # nothing affordable in the top 3 for ASWAP_WAIT s: the best affordable candidate anywhere, every (unaffordable)
     # one scored above it drops just below it (Atreides waited 28 min on Arn-lab, c 131-148, with cheaper candidates
     # at cmin 105-123 in the list; vanilla reserves Authority for its pick and launches nothing meanwhile)
@@ -1244,9 +1245,14 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(sw), fb.dyn(q))
     fb.op('JAlways', offset='aw5')
     fb.label('aw5d')
-    _throttle(fb, b, cx, 'aswap', fac, ASCORE_T, 'an_lgb0')
+    _throttle(fb, b, cx, 'aswap', fac, ASCORE_T, 'an_dro')
     _log_ev(fb, b, cx, helpers, 'aswap', [('f', fb.get(fac, 'kind')), ('from', t1), ('to', pick), ('s', ps_),
                                           ('wait', wq)])
+    # a payable candidate exists (the best, or the swap's pick): the unaffordable ones leave the map, or the weighted draw over
+    # the top N takes one half the time (the swap kept the best at 0.99 x); and a gauge that last ended MissingResources fires now
+    fb.label('an_dro')
+    drop_unaffordable(fb, b, cx, fac, n, res, i, se, prs2, gld, affordable)
+    wake_gauge(fb, b, cx, helpers, fac, n)
     fb.label('an_lgb0')
     fb.op('JNotNull', reg=best, offset='an_lgb')
     fb.op('JSLte', a=nh, b=zi, offset='end')  # held with no ring candidate (its Annex runs): still logged
