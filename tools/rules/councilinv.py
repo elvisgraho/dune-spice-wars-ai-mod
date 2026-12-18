@@ -24,8 +24,16 @@ margin, nothing else to buy). Target, in this order:
    CN_CHARTER_MIN). The surplus path used to leave the Governor to `pursue` / `deny` (route `gov` only), so a faction that
    was eligible for it with 650 Influence on a `hold`-less route (c563968 Atreides from g6013) never clicked it. The ballot is
    then vanilla's (own candidacy, interest 4) and a win makes it the sitting governor, `hold`.
-2. Otherwise the best other charter it is eligible for (CouncilSpeaker, CouncilEye, WaterSellerUnion;
-   CouncilJudge only trains Landsraad soldiers, not bought).
+2. Otherwise one other charter it is eligible for (CouncilSpeaker, CouncilEye, WaterSellerUnion; CouncilJudge only trains
+   Landsraad soldiers, not bought), in this ORDER: the Speaker first, whatever the scores (its one reroll per council,
+   `rules/councilspk.py`, is the only defence of a charter holder against `LossOfRights`, which revokes every active charter
+   and passed in 16 of 18 appearances, REVERSING "LossOfRights interest"); then, with a charter already held, an EXTRA charter
+   (Eye, WaterSellerUnion) only when the Speaker is held. The extra one is worth 2000 Solari + 20 Standing once (the kind's
+   first election, `isFirstElectionAvailable`) and its effect (Eye 2 agents, WaterSellerUnion 2 Solari per net Water), about
+   200 Influence of clicks and the ballot; without the Speaker it opens `LossOfRights` (it needs `Game_ActiveCharters` >= 2:
+   one held charter alone cannot list it, two of ours can) and a 3-AI No of 1000+ against our 500-750 revokes the first
+   charter too, the prerequisite of the Governor. The first charter has no such exposure and is any (the best score). Row
+   `nosurp` why `expo` when only extras were left.
 The target carries a lead: the best other score + 1 + the score the other seats can still add before the lock
 (`infplan.emit_charter_reach`, the sum of one click a pass per faction at the falling yield). 125938: Atreides' Governor
 (61) and CouncilJudge (51) ran a duel g7215-g7486, the rival's score +17 a pass (30 -> 196), ours bought back to +1 once a pass
@@ -41,13 +49,14 @@ When nothing is bought, `emit_surplus_invest` logs why (`cnact` act `nosurp`, on
 income to the council, `flr` the floor): `why` obj (a plan of its own holds the Influence: `obj`), keep (the stock does not
 clear the floor `flr`), elig (no charter it passes `isEligible` for: `sd` its Standing, `ne` how many it is eligible for), gov
 (the Governor race is `deny`'s), chosen (the chosen charter is ours to win), top / inc / cost (the target is met, no
-increment, the clicks cost more than `sp`), rival (the opposition `orv` beats our votes `us` after the clicks), refused (the
+increment, the clicks cost more than `sp`), expo (only an extra charter, with no Speaker held, was left), rival (the opposition `orv` beats our votes `us` after the clicks), refused (the
 engine took no click).
 
 Opposition (`emit_charter_opposition`): the best usable votes AT THE BALLOT (`emit_ballot_votes`: today's plus the income to
 the council, at the cap; ours the same) among the other factions eligible for the charter; with none (a sole candidate, the
-engine offers a No) a third (CN_AGENDA_SLOTS) of the ineligible AIs' ballot votes, the No bloc they spread over the agenda (see
-the function: bb600b8 counted the field's whole votes, 26502f2 none; 140258 c10 No 0, c11 No 166 of 726). The price the
+engine offers a No) CN_NO_SHARE (0.78) of the ineligible AIs' ballot votes, the share `placeVotes` puts on the No against the
+agenda's other two resolutions (see the function: bb600b8 counted the field's whole votes, 26502f2 none, de8827a a third;
+140258 c11 placed 720 against our 691). The price the
 rival test charges is the clicks to the target AND its lead (22 clicks, 210 Influence at 140258 c11, not the base 10). A
 chosen CouncilJudge is no use, so it does not make the slot "useful as it is" (140258 c10: 420 s idle at the cap). Outbid a rival's slot: the chosen charter is also not "useful as
 it is" when we are eligible for it and a richer rival is eligible too (`chlose`): the clicks then go onto
@@ -72,7 +81,16 @@ from rules.vgate import vanilla_gate
 LM = 'logic.state.LandsraadManager.'
 RM = 'logic.state.ResolutionManager.'
 CR = 'logic.state.CouncilResolution.'
-CN_AGENDA_SLOTS = 3  # Landsraad_Resolutions_Propositions_Count: the resolutions of one council (the chosen charter is slot 1); an AI's bank is spread over them
+CN_AGENDA_SLOTS = 3  # Landsraad_Resolutions_Propositions_Count: the resolutions of one council (the chosen charter is slot 1)
+# `Politics.placeVotes` (f@8484, decompiled): the votes an AI places on a choice = its spendable votes x coeff / sum of the coeffs of
+# the choices it keeps, coeff = `AI_Landsraad_VoteCoeff_BaseValues`[interest] (Interesting 1, Important 3, Essential 5; Default 0) +
+# Math.random() (mean 0.5). No percentage cap: `AI_Landsraad_VotesPercentage` is not read by the function; it places the whole bank.
+CN_NO_COEFF = 3.5  # the No on a sole candidate (interest 3, Important): 3 + the mean random 0.5
+CN_FILL_COEFF = 0.5  # one of the council's other resolutions at the default interest 1 (base 0): the mean random 0.5
+# the No's share of an ineligible AI's bank on an agenda with no LossOfRights: 3.5 / (3.5 + 2 x 0.5) = 0.78 (140258 c11: Smugglers
+# 250 of 450, Fremen 220 of 300, Harkonnen 250 of 367 = 0.55-0.73, one interest-2 pick or rounding to 10 below it). A LossOfRights
+# Yes at interest 3 halves it, at 4 (another faction governs) takes all of it: the price is the upper read.
+CN_NO_SHARE = CN_NO_COEFF / (CN_NO_COEFF + (CN_AGENDA_SLOTS - 1) * CN_FILL_COEFF)
 
 
 def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
@@ -142,6 +160,24 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Mov', dst=gel, src=zi)
     fb.op('Mov', dst=gxel, src=zi)
     fb.op('Mov', dst=chel, src=zi)
+    # the charters this faction holds and whether the Speaker is one of them (the order of purchase, see the module doc)
+    held, hspk, kspk, xsk, hj = (fb.reg(i32) for _ in range(5))
+    for r in (held, hspk, kspk, xsk, hj):
+        fb.op('Mov', dst=r, src=zi)
+    hl, hd = _uid('cvhl'), _uid('cvhd')
+    b.loop_head(hl)
+    fb.op('JSGte', a=hj, b=n, offset=hd)
+    he = b.call('hl.types.ArrayObj.getDyn', av, hj)
+    fb.op('Incr', dst=hj)
+    fb.op('JNull', reg=he, offset=hl)
+    hid = fb.get(he, 'id')
+    fb.op('JNull', reg=hid, offset=hl)
+    fb.op('JNotEq', a=b.call(RM + 'getCharterOwner', res, b.cast(hid, 'String')), b=x, offset=hl)
+    fb.op('Incr', dst=held)
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('CouncilSpeaker'), b.cast(hid, 'String')), b=zi, offset=hl)
+    fb.op('Mov', dst=hspk, src=one)
+    fb.op('JAlways', offset=hl)
+    fb.label(hd)
     chosen = fb.get(lm, 'data', 'choosenCharter')
     # the chosen charter is one this faction is eligible for but a rival out-votes it: the slot feeds the rival (chlose 1), so
     # it is not "useful as it is" and not a charter to buy (same opposition as the target's, emit_charter_opposition)
@@ -202,7 +238,21 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.label(nk)
     fb.op('JEq', a=b.call('String.__compare', fb.string('CouncilJudge'), eid), b=zi, offset=loop)  # no use for Landsraad soldiers
     fb.op('JEq', a=b.call(RM + 'getCharterOwner', res, b.cast(eid, 'String')), b=x, offset=loop)  # it already holds it
+    # the order: the Speaker first (its reroll guards LossOfRights for every charter bought after it); any other charter is an
+    # EXTRA one when we already hold a charter, and it is bought only with the Speaker held (module doc)
+    spk, kok, ktake = _uid('cvsk0'), _uid('cvsk1'), _uid('cvsk2')
+    fb.op('JEq', a=b.call('String.__compare', fb.string('CouncilSpeaker'), eid), b=zi, offset=spk)
+    fb.op('JNotEq', a=kspk, b=zi, offset=loop)  # the Speaker is already the pick
+    fb.op('JEq', a=held, b=zi, offset=kok)  # the first charter: any
+    fb.op('JNotEq', a=hspk, b=zi, offset=kok)
+    fb.op('Mov', dst=xsk, src=one)  # an extra charter with no Speaker held: left (LossOfRights would revoke every one)
+    fb.op('JAlways', offset=loop)
+    fb.label(kok)
     fb.op('JSLte', a=ps, b=kscore, offset=loop)
+    fb.op('JAlways', offset=ktake)
+    fb.label(spk)
+    fb.op('Mov', dst=kspk, src=one)
+    fb.label(ktake)
     fb.op('Mov', dst=kscore, src=ps)
     fb.op('Mov', dst=kid, src=b.cast(eid, 'String'))
     fb.op('Mov', dst=krow, src=e)
@@ -218,6 +268,10 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('JAlways', offset=loop)
     fb.label(aft)
     mark(5, 'elig')  # no charter this faction passes `isEligible` for (Standing, XP, water, agents) and can use
+    xok = _uid('cvsx0')
+    fb.op('JEq', a=xsk, b=zi, offset=xok)
+    mark(13, 'expo')  # one it passes for was left: an extra charter with no Speaker held
+    fb.label(xok)
     # eligible for the Governor's own charter: it is the bid, the one the user's rule is about (the investment before the
     # council); the slot is not "useful as it is" unless it already is the Governor's
     gnb, gset = _uid('cvsx'), _uid('cvse')
@@ -382,13 +436,17 @@ def emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, dst):
     `krow` must beat. With a rival eligible for the charter: the best of them (the leader included), and no No (two candidates
     offer none). With NO rival eligible, `x` is the sole candidate and the engine offers `RCSupport(false)`: every ineligible
     AI backs it at interest 3 (`Politics.getInterestLevel`, REVERSING "No bloc on a sole candidate"), so `dst` = the No bloc
-    estimate: the sum of the ineligible factions' ballot votes (a ceiling) / CN_AGENDA_SLOTS, the council's resolutions among
-    which an AI spreads its bank (`placeVotes` keeps only the highest interest tier of the agenda: an essential choice such as
-    LossOfRights takes all of it). 140258: the No on a sole candidate was 0 at c10 (Judge, the banks on LossOfRights) and
-    166 at c11 (Speaker; Harkonnen 140 of its 230, Smugglers 250 and Fremen 220 nothing) against ceilings of 726; c563968
-    42 / 103 / 6 against 289 / 326 / 315. Counting the whole ceiling (bb600b8, undone by 26502f2) blocked every purchase,
-    not counting it at all (26502f2, 479224c) bought a Speaker slot that the ballot then lost; a third of the ceiling is an
-    upper read of every one of those six ballots. Not counted: a rival's allies, a human's choices, the minor houses'
+    estimate: the sum of the ineligible factions' ballot votes x CN_NO_SHARE, the engine's own placement
+    (`Politics.checkVotingResolutions` keeps only the highest interest tier of the agenda, one choice per resolution, and
+    `placeVotes` spreads the WHOLE spendable bank over the kept choices by coefficient: base[interest] + random; the AI
+    vote rate is not read there). With the No the only interest-3 choice and the council's other two resolutions at the
+    default interest 1 it takes 3.5 / 4.5 of the bank; a LossOfRights Yes (interest 3 or 4) takes half or all of it, an
+    interest-2 pick a little. The agenda is not built when we buy (`CouncilOpening`), so the price is the no-LossOfRights
+    read. Refines de8827a (Built (152): a third, CN_AGENDA_SLOTS, fitted FINAL No tallies, which our own `lost` drop and a
+    LossOfRights on the agenda had already cut: 140258 c11 placed 250 + 220 + 250 = 720 against our 691 and fell to 166 only
+    when we dropped; c563968 42 / 103 / 6 against 289 / 326 / 315). Counting the whole ceiling (bb600b8, undone by
+    26502f2) blocked every purchase, not counting it at all (26502f2, 479224c) bought a Speaker slot that the ballot then
+    lost. Not counted: a rival's allies, a human's choices, the minor houses'
     votes (up to the tie-breaker margin the caller adds)."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, zero = b.const('i32', 0), b.const('f64', 0)
@@ -418,7 +476,7 @@ def emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, dst):
     fb.op('JAlways', offset=rl)
     fb.label(rd)
     fb.op('JNotEq', a=nel, b=zi, offset=no)  # a rival candidate: no No on the ballot
-    fb.op('SDiv', dst=dst, a=bank, b=b.const('f64', CN_AGENDA_SLOTS))
+    fb.op('Mul', dst=dst, a=bank, b=b.const('f64', CN_NO_SHARE))
     fb.label(no)
 
 
