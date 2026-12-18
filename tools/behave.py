@@ -94,6 +94,7 @@ from rules.joint import build_joint, build_jsync
 from rules.value import build_sval, build_aval
 from rules.board import build_board
 from rules.tasks import build_claim, build_held, build_tasks_tick
+from rules.authbuild import build_auth_build
 from rules.econ import build_econ_score, build_bres, build_demo_gate, build_goal_smooth, build_pcdump
 from rules.ride import build_wplan, build_wride, build_ride_tick
 from rules.ops import *  # noqa: F401,F403
@@ -325,7 +326,9 @@ def _install(cx, helpers, new_ids):
     report['spice-first'] = 1
     eco = build_econ_score(cx, helpers, new_ids, spf)  # stall bans, water need, extractor / intel (rules/econ.py)
     report['econ-score'] = 1
-    rwt = build_reach_water(cx, helpers, new_ids, eco)  # a water producer first while the reach is short (rules/build.py)
+    aub = build_auth_build(cx, helpers, new_ids, eco)  # Authority buildings by the Authority they add, their Plascrete / Solari held (rules/authbuild.py)
+    report['auth-build'] = 1
+    rwt = build_reach_water(cx, helpers, new_ids, aub)  # a water producer first while the reach is short (rules/build.py)
     report['reach-water'] = 1
     wnd = build_wonder(cx, helpers, new_ids, rwt)  # wonders: near our base, away from the middle, on discounts (rules/build.py)
     report['wonder-steer'] = 1
