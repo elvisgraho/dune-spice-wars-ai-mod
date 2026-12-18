@@ -9,8 +9,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
   min); no strike reached Arrakeen (life 39925/40000). Working: Built (68), (72), (73). Contradicted: (71) -> Built
-  (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Agent on: Authority-bound play
-  with idle Solari and Influence (Atreides 25-27k Solari, Smugglers UHQ vs Annex). Merged after: Built (81)-(91);
+  (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Agents on: Smugglers Underworld HQ
+  installs past a fresh Annex reserve; the Imperial Propaganda ballot with idle Influence. Merged after: Built (81)-(92); fa15e6b
+  (probe stubs);
   f87a11c (`mtrd` repeated `en`); b398512 (cfire `cf_np` placed twice). Frame: `_arrive_gate` is emitted once per flag
   set (`aimod_agate_*`, `bkcamp/shared.py build_agate`, built in behave.py after `ndland`; the probe runs it,
   `Probe.agate`, smoke `test_agate_runs.py`): `build_bk_campaign` 16810 -> 13506 registers (bcheck budget 16384).
@@ -64,6 +65,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (92) (8182db9, unrun): Atreides sat at `aup` 7-10/day with Solari 25k, Influence 300-550 and Manpower 300 idle
+  (`areach` MissingResources 10-237 g830-3880); Smugglers at cp 65 / cpf 0 g1080-3510 under a 202 Annex, no HighCommand.
+  Nothing converts an idle resource into Authority (GENERAL "Authority sources and sinks"). The cap owner asks for
+  HighCommand (Military Propaganda, +20% Authority while no faction fields more CP) at RR_P_AUTH 41 while
+  `trade.auth_bound` holds. Check: `rsteer` `pick HighCommand` `req` 16 while au < `acand` cmin; `aup` +20% after.
 - Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
   g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
   at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
