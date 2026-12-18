@@ -875,8 +875,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   pull (floor BC_DEP_LIFE 0.6, the entry floor, zero slack) then sent them to vanilla Resupply 400+ away. `refill` is the
   wave loop's knock-on. A marcher is now pulled only while its way back to our land (`aimod_ndland` x the route detour)
   is shorter than the walk still ahead; nearer the ring it walks on; dying (< LIFE_CRIT) still releases. Check:
-  `starved` near 0 within 200 of the ring, ring n growing, no `dying` spike. Open: the departure estimate has no worm /
-  focus delay term; Fremen's ~14 `bcmem loss flee` (g1570-1635, micro retreat) not examined.
+  `starved` near 0 within 200 of the ring, ring n growing, no `dying` spike. Built (19) (c2af5b5, unrun): the departure
+  estimate charges the worm hold: 043714 / 040226 Smugglers marchers ran 3.0-3.7 toward the base vs 4.4-4.8 clean, ~28 s
+  (~47 supply) behind at the ring, 1-3 `wflee` each, 21-23 s median flee -> next Move (WORM_HOLD 20); the route avoids
+  worm ground only at hop zones (`rhop` `md` 23 of 29). `aimod_rlenw` adds RLEN_WORM_D (~95) once when the army's zone, a
+  hop zone or a leg midpoint has worm activity; `_arrive_gate(route=True)` and `_village_leg` read it. Focus costs no
+  measurable rate (3.9-5.3), no term. Check: `starved` / `refill` near 0 within 200 of the ring, no `gfar` stall from
+  over-refusal. Open: flee displacement and repeat flees (~8 of the 28 s); Fremen's ~14 `bcmem loss flee` (g1570-1635,
+  micro retreat) not examined.
   Built (7) (6c982a4, unrun; overturns the `agkick` reroll of 949e117 / f3604af): 040226 ran Insane (BestCount 1, 300 s
   reroll); by decompile the reroll unassigns all and re-picks one per agent with the top score, so the steer should have
   given Landsraad 2, yet it read 1 and 11 forced rerolls changed nothing (per-category agent counts were never logged).
