@@ -997,9 +997,9 @@ def build_council_vote(cx, helpers, new_ids):
     # the other paid ballots kept must fit what the stock can pay beyond the reserve: a ballot we could not cover (`fre`)
     # leaves the objective's reserve unused this council, so only the war / break chests count
     sfl, sfa = fb.reg(f64), fb.reg(f64)
-    fb.op('JSLte', a=want, b=zi, offset='cvs_rn')  # nothing to fund (the deniers' public ballots cover it): the objective's reserve is unused
+    fb.op('JSLte', a=want, b=zi, offset='cvs_rw')  # nothing to fund (the deniers' public ballots cover it): the objective's reserve is unused
     fb.op('JEq', a=fre, b=zi, offset='cvs_rf')
-    fb.label('cvs_rn')
+    fb.label('cvs_rw')
     inf_reserve(fb, b, cx, fac, sfl, False)
     fb.op('JAlways', offset='cvs_ra')
     fb.label('cvs_rf')
