@@ -423,6 +423,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `to`; `ascore` `hold` 0 on those scans. Not the hold: Atreides g1570-1698 (`aswap` ran, Tuo became affordable) and
   Zay-dak (best on `ascore`, cost 18 -> 0, no Annex launch attempt g1850-2070; the Tuo Liberate held the armies from
   g1940): the launch path never logs an attempt it did not make (sent to the scoring.py agent).
+  Annex Authority (123d24c, unrun): the premise was wrong, no hold rule. Engine: charged when the occupation starts
+  (`implStartOccupationAction` -> `useResources`); `AIOrder.stop` only ends the armies' ArmySiege; with no army of ours in
+  range the occupation reverts in ~30 s and `endOccupation` -> `stopOccupationAction(cancel)` refunds the whole
+  `sunkCost` (a cancel costs time and health, never the Authority). Harkonnen's Gdak Annex (229, paid ~g1640) finished
+  at the g1689 retreat (ours g1695, h +800); Atreides' Tuo-Al'mah Annex never started (`sfire` pr 0 / oc 0) and its au
+  222 -> 28 at g1840-1860 was another spend (cause open). New row `apay` (why paid / retreat / drain; pr, ref, au, n).
+  Check: `apay paid` then au -= ref; a stop with pr < 100 then au += ref. Open: Gdak's launch (g1589 `pick` req 1.25)
+  read only the militia (`sact` H 29.6k) while Ey-ron's 231k relief (`fta`) was next door.
 - Govlead `012646` (1062b2c, time cap g5481, no win): Harkonnen `cnest` `el` 1 g241, `vplan` gov / charter, `cnobj`
   `pursue` g271 with 8 invest rows, DuneGovernor won at C1 1523-219 (paid 1250 of 1250 vs ~150 real opposition), then
   C2 LossOfRights passed 343-335 (Atreides 180 Influence) with Harkonnen at 210: tenure ended ~300 s short of a
