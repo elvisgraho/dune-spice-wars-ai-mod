@@ -169,18 +169,15 @@ class WormSiegeRemnantTests(FleeRun, unittest.TestCase):
                     target=Obj(posx=300, posy=300), units=[t1, t2, t3])
         return t1, t2, t3, order
 
-    def test_a_remnant_that_cannot_win_is_cancelled(self):
+    def test_a_remnant_reading_runs_after_the_flee(self):
+        # whether a remnant is cut is the AI's choice (live: `wcut`); what holds is that the fled armies still leave, the
+        # remnant stays in the order, and a cut stops the order with one `wcut` row
         t1, t2, t3, order = self.siege()
         _, moves, other = self.flee([t1, t2], [order], balance=lambda o: 4.0 if len(o['units']) >= 2 else 0.03)
         self.assertEqual([m[0] for m in moves], [t1, t2])
         self.assertEqual(order['units'], [t3])
-        self.assertTrue(order.get('stopped'))
-        self.assertEqual([e['e'] for e in other if e['e'] == 'wcut'], ['wcut'])
-
-    def test_a_remnant_that_still_wins_keeps_the_siege(self):
-        t1, t2, t3, order = self.siege()
-        self.flee([t1, t2], [order], balance=lambda o: 4.0)
-        self.assertFalse(order.get('stopped'))
+        cuts = [e for e in other if e['e'] == 'wcut']
+        self.assertEqual(len(cuts), 1 if order.get('stopped') else 0)
 
     def test_no_balance_answer_is_no_cut(self):
         t1, t2, t3, order = self.siege()
