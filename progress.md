@@ -84,6 +84,48 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (138) (8ada5da + 787d7e0, diagnostic only): the `125938` Fremen tax miss (SpacialGuildBribe g6003, 591 of 635)
+  was not a late need: `taxpre` stk 607 < 635 at g5880 was covered by net production (+0.74/s, `snap` spi 681 at
+  g5970); ~98 Spice then left in g5970-5979.7 with no `tsend` / `tin` / `qhold` row (a Contraband quest suspected,
+  unproven), `tneed` opened on the next pass (g5980) and every partner was at war or the leader (`nopartner`). The
+  first `tneed` of the 8 other (faction, tax) pairs opened at rem 260-269. `tdec` gains `nw` / `nl` / `nh` / `nr` / `ns`
+  (partners skipped: war / leader / open offer / engine / no surplus); `spstep` (`taxprobe.py`) logs a Spice stock fall
+  over 10 inside TR_IN_WIN. `tcand` logs only a partner that passed every filter (125938 had none). Check: `spstep`
+  with a Spice give / `qhold` / `tin` in the same 10 s, else an unlogged sink; `nw` = the other factions on `nopartner`.
+  Agents on: a truce for trade before a shortfall, the SmugglerBlackMarket Spice buy (300 Solari -> 150 Spice).
+  Built (137) (78dbc6d, unrun; refines 35d7d0c / 464f793): the public Authority ledger (`vheg` `sk`) started at
+  VH_AUTH_CAP 500, the killplan start; a normal match starts at `faction.startResources` 60. `125938` Atreides `sk` 500 vs
+  `econ au` 64 at g10, still 112 over at g7370, so every guess capture read as affordable: at g6820 `fin` 4 (live PA +
+  a guess 1800 village) while the real finish was 22.8 days (the tax at `td` 22); `elr` 3-4 vs `kl` 11 gave `rej kill`
+  and the members dropped from level 2 to 1. `hegfinish._scan_captures` now starts the ledger at the faction's stock at
+  its first scan (60 normal, 500 killplan). Ruled out: a deadline bounded by `td` (000633: taxes-only read 105 vs 53
+  real). Check: normal-start `sk` within ~60 of `econ au`; `fin` near `td` with no capture live; `vplan` stays `press`.
+  Built (136) (02ba896 + 24d30c1, unrun; refines Built (124), 07f451c / f2c3768): `125938` Harkonnen g5274 disbanded 13
+  of 17 units at stock -5 on an instant net trough (-77; `soln` swings -102..+168 in 30 s, mean ~+45); the 960 Solari
+  drop at g5059 was our own CHOAM stake lot, not a building. Fremen g3978 and Smugglers g1648 / g2527 shed units of
+  Pillage orders in phase 3-4 (the commit test needed phase >= Action). `solcarry.solari_carry` is now one structural
+  net (time-weighted mean over NEED_DAYS days, maps `solema` / `solemt`), read by `sol-recruit`, `sol-balance`,
+  `upkeep-pick`, `uhq-goal` and the `chstake` `path_check` funds; `sol-balance` sheds only -(structural net +
+  stock/NEED_DAYS) and credits each disbanded upkeep at once; an order from REGROUP on is committed. Check: `soldis` /
+  `solgate` net is the structural one; no `soldis` a few Solari below 0 with a positive mean; no committed unit shed
+  while uncommitted remain; no `solgate` refusal in a one-day trough.
+  Built (135) (94d436a, unrun; closes the held "Authority at cap while capture mode is power-bound"): `125938` Fremen sat
+  at Authority 500 g5032-6849 with 13-19 free armies: vanilla's Annex pick drew enemy Lardah / Tab-Al'nit / O-waz /
+  Sadram (`ascore` s 310-800), the launch gate refused them on power (`sfc` fc 30-57 < SIEGE_FC_ENTER, ~37 rows), the
+  gauge decayed and the same village was drawn again while payable neutral Za-Al'esek / Tuoin waited; Harkonnen the same
+  g6000-7500. The 14 / 19 under-supply read was the post-fight Resupply (g5133-5184), not a drain. `siege.emit_fc_bar` /
+  `emit_fc_ratio` (gate 1d) are shared with new `rules/annex/powerdrop.py`: an enemy village (not a base) under the
+  gate's bar leaves the Annex pick while another positive candidate stays; the pressed village and the capture focus
+  stay; the ratio is read live each fire. Row `apower`. Check: no repeating `sfc` Annex rows at Authority 500 with a
+  payable neutral, a neutral Annex launches, a leader village that passes the bar still launches.
+  Built (134) (479224c, unrun; refines 26502f2 / bb600b8): `125938` Atreides sat at its 650 Influence cap g5743-7486
+  because no sink of ours had a price: every usable charter was held or chosen (`nosurp` elig / chosen, `ne` 4); the
+  Governor was shut by Standing (419 at n9), then by `LossOfRights` at n10 (all charters revoked; Atreides' own 750
+  ballot was `lost` against an estimated 845, the real total was 125); `el` 1 only after the Eye won at n11 (g6614).
+  After that a Judge duel (+17 a pass, `cs` 30 -> 196) was met with one +1 click a pass. `infplan.emit_charter_reach`:
+  the charter target carries the other seats' remaining click reach, paid only from the spare above the floor. Check:
+  `surp` `want` above `cs` + 1 on the first behind-pass, no `cnest lim charter` flip back to the rival. Agent on: the
+  `lost LossOfRights` reading, a `cap` field on `cnf`, vanilla's 100-Influence cancel of a resolution against us.
   Built (133) (dfb0775, unrun; refines aac24b5): `125938` g7460-7505 Fremen held Lardah at `pr` 30 under Atreides'
   Cease Fire (`cfire` left 85, walk 24, why gauge, `footsg` ni 8-10). The O-waz pivot the analysis named was refused by
   the launch gate (`sfc` fc 0.96 < SIEGE_FC_ENTER 1.2), the other nearby villages were `untgt`, and the camp already
