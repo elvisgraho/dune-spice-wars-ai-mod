@@ -685,7 +685,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `_ready_gate` pulling armies out of a vanilla Resupply (`bo 4`) at Harkonnen's own villages back into the campaign
   (the row's `ph` is the order phase); no code releases a go member to a capture. Harkonnen missed the g2195 strike
   because all 12 armies were below the life floor (`nogo low 12`, due 2172, `dep -205`; `skip late` hp 6-90, 319-411
-  away): a strike-gate / heal-timing matter, handed to (1). Micro flee
+  away): a strike-gate / heal-timing matter, handed to (1).
+  Built (3) (3822bf0, unrun): the g3400 `stale age 45` came from victory's level flip (`vdec` 3350-3360 `disrupt lvl 1`,
+  back at 3400): every member's pass left at `PLAN_LEVEL < 2` before stamping `bcseen` (age is game s). A gap over
+  `BC_STALE` now pauses instead of resetting to attrition: muster / regroup clocks (`since`, `bcpt`) move on by the gap,
+  a go re-arms at `p_rearm`'s force test (go again with a new go time, else muster); row `phase from=to why paused age`.
+  Check: no `why stale`; after a plan flip with a go up, `paused` then `2->2` with M over the bar. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
