@@ -8,6 +8,7 @@ from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.annex.valuation import _annex_value
 from rules.annex.pannexreach import emit_pannex_reach
+from rules.annex.dropwant import emit_drop_want
 from rules.annex.pannexsweep import emit_pannex_sweep
 from rules.annex.supplyblock import build_supply_block  # noqa: F401  re-exported (rules/annex/__init__.py)
 from rules.goals import _capture_focus
@@ -818,6 +819,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JTrue', cond=rkok, offset='rkc')
     fb.op('JAlways', offset='rka')
     fb.label('rkrm')
+    emit_drop_want(fb, b, cx, helpers, rke)  # a faction without the ability: a payable village behind supply wants a Supply Drop (annex/dropwant.py)
     emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw)  # neutral: the Peaceful Annexation first (annex/pannexreach.py)
     fb.op('JFalse', cond=rkg, offset='rkc')  # the focus stays a candidate: an army that comes within reach still annexes it
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(rke))
