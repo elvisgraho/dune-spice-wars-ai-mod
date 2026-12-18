@@ -79,6 +79,19 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (124) (07f451c + f2c3768, unrun; refines the RES_VALUE reading of Built (112); the CommandPoint `prodGoals` patch
+  "max out the army" stays): 112940 Fremen Solari below 0 g1590-6090 (-1034), Smugglers g2550-5880 (-1289), `soln` ~0;
+  41 / 29 buildings started in debt (+519 / +309 Solari a day; MissileBattery x14, RecruitmentOffice, ResearchHub): the
+  econ score priced only producers of valued resources, a vanilla filler pick (-3..0) never carried its upkeep. A
+  deficit breaks village buildings and makes units desert (Built (123)). `rules/solcarry.py`: carry = net + stock /
+  NEED_DAYS; upkeep-pick (NaN why `carry`; non-producers pay upkeep at the Solari value), sol-recruit (CommandPoint +1
+  when carry < the cheapest unit upkeep), sol-balance (in debt with net < 0: disband least power per Solari; committed
+  armies, i.e. march member, live claim >= P_RAZE, order in Action, last). In a real base siege (`own_base_siege`, now
+  with a forecast leg: our side does not hold) recruits are never refused and committed armies and armies within
+  SIEGE_NEAR_R are no candidates, so armies away from the fight are shed first (user: wear them down and re-recruit).
+  `need.py` reads a debt. Check: `soldis` / `solgate` / `esteer` why carry|upkeep / `sgfc`; no `bstart` in debt;
+  `snap sol` >= 0. Unverified: the 10-day carry horizon, upkeep counted from construction start, the forecast on an
+  early raid (Smugglers' first Refinery g613 on a passing raid). Not built: selling a building (no worth reading).
   Built (123) (c066f16, docs): the 112940 Smugglers Spice collapse (`spp` 58.6 -> 0, g4110-5100, then the missed Spice
   tax of Built (118)) was the Solari deficit, not harvesters, villages or a worm: data `SolariDeficit` breaks village
   buildings (alert `BuildingDestroyedDeficit`) and makes units desert. Both Refineries fell (vanilla `null harvester's
