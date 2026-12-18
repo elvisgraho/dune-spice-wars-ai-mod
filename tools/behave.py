@@ -214,9 +214,6 @@ def _install(cx, helpers, new_ids):
     homeown = build_home(cx, pw, land, own=True)
     helpers['fopen'] = build_fopen(cx, helpers)  # rules/fopen.py: Fremen opening scout hold (read by the launch gate)
     new_ids.add(helpers['fopen'])
-    spacing = build_spacing(cx, helpers, defend, land, home, homeown, new_ids)
-    new_ids.add(spacing)
-    report['annex-spacing'] = 1
     threat_stats = build_threat(cx, pw, stats=True)
     new_ids.add(threat_stats)
     report.update(build_turret_stats(cx, cover, silence, threat_stats, new_ids, pw))
@@ -233,6 +230,10 @@ def _install(cx, helpers, new_ids):
     helpers['vsupd'] = build_vsup(cx, land, helpers['trip'], vcore, lifted=True)  # first: campaign_probe keeps the LAST build's frame (the plain one)
     helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
     new_ids.update({vcore, helpers['vsup'], helpers['vsupd']})
+    # after vsupd: the launch gate refuses a neutral Pillage of a village we can annex now (capcontest.annex_now)
+    spacing = build_spacing(cx, helpers, defend, land, home, homeown, new_ids)
+    new_ids.add(spacing)
+    report['annex-spacing'] = 1
     helpers['route'] = build_route(cx)  # rules/travel.py: next zone on a path around the deep desert
     helpers['route_nw'] = build_route(cx, worm=False)  # ... the same without the worm-activity pass
     helpers['ddline'] = build_ddline(cx)  # rules/travel.py: a straight line crosses deep desert

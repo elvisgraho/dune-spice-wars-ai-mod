@@ -29,6 +29,43 @@ def _forecast_capture(fb, b, cx, ld, ve, no):
     fb.label(yes)
 
 
+def _annex_soon(fb, b, cx, fac):
+    """f64 register: the Authority fac can pay within RAID_ANNEX_SOON s (stock + that long of its non-negative net production)."""
+    zero = b.const('f64', 0)
+    u = _uid('aso')
+    prod = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSGte', a=prod, b=zero, offset=u)
+    fb.op('Mov', dst=prod, src=zero)
+    fb.label(u)
+    soon = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=soon, a=prod, b=b.const('f64', RAID_ANNEX_SOON))
+    fb.op('Add', dst=soon, a=soon, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    return soon
+
+
+def annex_now(fb, b, cx, helpers, fac, c, ce, soon, no):
+    """Falls through when fac can annex village c (Structure register; ce = the same as Entity) now: its cost is above 0 and no more
+    than `soon` (_annex_soon), and an army of ours reaches it (aimod_vsupd, the supply check `areach` uses, a Supply Drop credited);
+    else jumps to `no`. One test for annex_afford's okc and for the launch gate's neutral Pillage refusal (siege.py build_spacing)."""
+    u = _uid('anw')
+    zero = b.const('f64', 0)
+    j = fb.reg(cx.t('i32'))
+    rok = fb.reg(cx.t('bool'))
+    cost = _annex_cost(fb, b, cx, c, fac)
+    fb.op('JSLte', a=cost, b=zero, offset=no)
+    fb.op('JSLt', a=soon, b=cost, offset=no)
+    # an army that passes the supply check reaches it (the check `areach` runs: non-harvester armies, Supply Drop credited)
+    arr, alen = _my_armies(fb, b, fac, no)
+    fb.op('Bool', dst=rok, value=False)
+    ay = _army_loop(fb, b, arr, alen, j, u + 'a', u + 'd')
+    fb.op('JNotNull', reg=b.field(ay, 'harvestComponent'), offset=u + 'a')
+    fb.op('Call3', dst=rok, fun=helpers['vsupd'], arg0=fac, arg1=ay, arg2=ce)
+    fb.op('JFalse', cond=rok, offset=u + 'a')
+    fb.label(u + 'd')
+    fb.op('JFalse', cond=rok, offset=no)
+
+
 def annex_afford(fb, b, cx, helpers, fac, ranked, sc, aff, okc):
     """Fills okc (ArrayObj of Structure, new and empty from the caller) with the neutral villages of `ranked` (raid.py: every
     candidate of vanilla's Annex scan) that we can annex now: cost no more than the Authority stock plus RAID_ANNEX_SOON s of its net
@@ -44,20 +81,12 @@ def annex_afford(fb, b, cx, helpers, fac, ranked, sc, aff, okc):
     fb.op('Bool', dst=aff, value=False)
     fb.op('JNull', reg=ranked, offset=u + 'x')
     fb.op('JNull', reg=sc, offset=u + 'x')
-    prod = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
-    fb.op('JSGte', a=prod, b=zero, offset=u + 'p')
-    fb.op('Mov', dst=prod, src=zero)
-    fb.label(u + 'p')
-    soon = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=soon, a=prod, b=b.const('f64', RAID_ANNEX_SOON))
-    fb.op('Add', dst=soon, a=soon, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
-    i, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    soon = _annex_soon(fb, b, cx, fac)
+    i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     scored = fb.reg(cx.t('bool'))
     sf = fb.reg(cx.t('f64'))
     ce = fb.reg(cx.t('ent.Entity'))
-    rok = fb.reg(cx.t('bool'))
     b.loop_head(u + 'l')
     fb.op('JSGte', a=i, b=b.field(ranked, 'length'), offset=u + 'x')
     c = b.cast(b.call('hl.types.ArrayObj.getDyn', ranked, i), 'ent.Structure')
@@ -78,18 +107,7 @@ def annex_afford(fb, b, cx, helpers, fac, ranked, sc, aff, okc):
     fb.op('JSLte', a=sf, b=zero, offset=u + 'l')
     fb.op('Bool', dst=scored, value=True)
     fb.label(u + 'k')
-    cost = _annex_cost(fb, b, cx, c, fac)
-    fb.op('JSLte', a=cost, b=zero, offset=u + 'l')
-    fb.op('JSLt', a=soon, b=cost, offset=u + 'l')
-    # an army that passes the supply check reaches it (the check `areach` runs: non-harvester armies, Supply Drop credited)
-    arr, alen = _my_armies(fb, b, fac, u + 'l')
-    fb.op('Bool', dst=rok, value=False)
-    ay = _army_loop(fb, b, arr, alen, j, u + 'a', u + 'ad')
-    fb.op('JNotNull', reg=b.field(ay, 'harvestComponent'), offset=u + 'a')
-    fb.op('Call3', dst=rok, fun=helpers['vsupd'], arg0=fac, arg1=ay, arg2=ce)
-    fb.op('JFalse', cond=rok, offset=u + 'a')
-    fb.label(u + 'ad')
-    fb.op('JFalse', cond=rok, offset=u + 'l')
+    annex_now(fb, b, cx, helpers, fac, c, ce, soon, u + 'l')
     b.call('hl.types.ArrayObj.push', okc, fb.dyn(c))
     fb.op('JFalse', cond=scored, offset=u + 'l')
     fb.op('Bool', dst=aff, value=True)
