@@ -914,8 +914,13 @@ def _emit_muster(c):
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
     fb.op('JNotNull', reg=ffv, offset='fs_go')
     vs_l2(fb, b, cx, fac, t, lo, vsm, vs2, ffnk)  # level 2, phase 0, no chain village and the entry bar unmet: the leader's strike village instead of idling
-    fb.op('JTrue', cond=att, offset='end')  # attrition without a capture: nothing of ours to do
+    # a partner's siege to back (`fsv`, set only outside attrition or in a village strike) keeps the muster: the pick yielded to it (`footx` why 1)
+    # and the armies standing at the village stay claimed, one owner across the switch from our own capture of it to backing it. Tested before
+    # the attrition exit: 153731 Atreides' Eyno capture (`footcap` jc 357k, 12 of 15 armies in the ring, claim won over a Patrol) ended `footx`
+    # why 1 once Harkonnen's siege began (g5635); the exit below ended the pass with nobody claimed, the claims lapsed after CLAIM_TTL, a Patrol
+    # took the armies (`ownrel` why order prio 10, g5670) and `jc` fell to 0
     fb.op('JNotNull', reg=fsv, offset='fs_go')
+    fb.op('JTrue', cond=att, offset='end')  # attrition without a capture: nothing of ours to do
     fb.op('JNull', reg=stg, offset='end')  # nowhere to stage: attrition tools only
     fb.label('fs_go')
     # our capture as one pack (match 68: Fremen's armies reached Eyno one or two at a time, fought its militia and
