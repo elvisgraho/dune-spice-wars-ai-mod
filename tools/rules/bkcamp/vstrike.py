@@ -315,7 +315,7 @@ def vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed):
     fb.label(skip)
 
 
-def vs_launch(fb, b, cx, st, t, fac, vsm, ffv, be, ffgk, dst):
+def vs_launch(fb, b, cx, helpers, st, t, fac, vsm, ffv, be, ffgk, ffneed, dst):
     """dst = the power the pack's launch test reads: ours gathered, plus (strike village) the partners' fresh gathered posts; ours is posted. The
     launch (`bcffgo`, per village) is then every partner's: their packs send too. Also posts the arrival sync's reading: map `bcvsd` village =
     the longest walk (`vs_walk`) among the gathered packs, ours and the partners' (`vs_shift` turns it into each member's wait)."""
@@ -332,6 +332,13 @@ def vs_launch(fb, b, cx, st, t, fac, vsm, ffv, be, ffgk, dst):
     vs_credit(fb, b, cx, st, t, fac, ffv, bks.VS_GATH, gc, wmx=wd)
     fb.op('Add', dst=dst, a=dst, b=gc)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.VS_DLY), fb.dyn(ffv), fb.dyn(wd))
+    # `vswait` (f, tgt V, K ours gathered, gc the partners' fresh gathered posts, need, wd the longest walk): once per VS_LOG_T s per faction while
+    # the pack's launch test runs: the gap between the power test's pooled free power (`footcap` P) and the gathered power that opens the launch.
+    # 153731 g5930-5990: Harkonnen and Atreides stood 8-10 armies each at Eyno (`footsg` ni) on P 1.03-1.06M against a bar of 0.97M for 60+ s with
+    # no `footgo` and no row naming the shortfall
+    _throttle(fb, b, cx, 'bcvsw2', fac, VS_LOG_T, skip)
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'vswait'), ('tgt', ffv),
+                                          ('K', ffgk), ('gc', gc), ('need', ffneed), ('wd', wd)])
     fb.label(skip)
 
 

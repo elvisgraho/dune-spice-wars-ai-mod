@@ -269,3 +269,5 @@ A `proposeTrade` request's stages are `greq` rows (owner `trade`); its `link` is
 `bcamp` act `kstrike` (bkcamp/go.py) also carries `near` (max of the summed ring power and the members' near-base power `gsup`, map `bcgps`) and `pk` (the go's peak of it, map `bcsrp`); `why melt` needs `near` < 0.9 x `pk` with `ring` at the floor.
 
 `raid` act `skip` why `foot` on the strike village V (bkcamp/vstrike.py `vs_released`): held only while a pack can launch on V; once V is picked for `BC_FF_GO_T` + `bcvsd` s with no `footgo` on it the row stops and the raid may take V (a Liberate). `footcap` `jc` after a launch is the partners' power at V or within `VS_ARR_T` s of it (`vs_held`), not their claimed power.
+
+`bcamp` act `vswait` (bkcamp/vstrike.py `vs_launch`; village strike, while the pack's launch test runs, once per VS_LOG_T s per faction): `f`, `vd`, `tgt` V, `K` our gathered power, `gc` the partners' fresh gathered posts, `need` the launch bar (BK_PRESS x H), `wd` the longest gathered walk (s). `K + gc` below `need` while `footcap` P (pooled free power) is above it is the gap that kept 153731 Eyno from launching g5930-5990.
