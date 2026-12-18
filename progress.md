@@ -19,12 +19,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
   Agents on: no threat in a close race (Atreides and Fremen level 20k-28k, `vplan` none until g6850); the base campaign
-  holding every army while it could not stop the win; one besieger per strike village; the Liberate forecast (Harkonnen
+  holding every army while it could not stop the win (go part built (151)); one besieger per strike village; the Liberate forecast (Harkonnen
   counted as Hay-ur's defence, the gate judging a force the order cannot field); the supply reach model and the water chase
   of Built (139); the Harkonnen Tuoin loop; LossOfRights stripping held charters; charter clicks (sole-candidate No bloc, lead, Judge, snapshot
-  rival test); Fremen's 3 missed Spice taxes (any two would
+  rival test, built (152)); Fremen's 3 missed Spice taxes (any two would
   have won); idle Manpower and Solari, CHOAM stake unreachable; the public Authority ledger over-reading Smugglers; Crafts
-  Workshops late (Atreides) or never (Harkonnen); pillage held for an unaffordable Annex.
+  Workshops late (Atreides) or never (Harkonnen); the phase-1 muster hold and `kl` while overdue in `press` mode; the
+  charter `lost` drop reading the whole open No bloc (c11); Smugglers' Annex pace (about 1 per 700 g at au near cost).
   Dead end (Hay-ur): racing a rival's Peaceful Annexation. Its capture is shown to the capturer and allies only
   (`CaptureState.getActiveCapture`, `BannerVillage.hasCapture`; REVERSING), so no race rule may read it. Atreides' g4767
   start landed g4918; Smugglers' Annex from au 205 (g4815) plus the walk and 1.5 days lands about g4937. The Tuoin `aswap`
@@ -52,6 +53,25 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (153) (769fa06, unrun; overturns b9126b3's enemy-village annex hold and the unconditional `choices` hold):
+  `140258` Smugglers logged 283 `raid skip why annex` against 8 pillage starts; the `aa` block skipped every village while
+  any Annex was affordable (cmin 123-149 against au 100-200). A Pillage costs no Authority and gives about 1k Solari, 0
+  Hegemony; it takes that village's own Annex (Devastated 20 d, our cost +100% for 90 d). `aa` is gone; `dn` holds a village,
+  enemy too (not the leader's), only while `annex_now` says we can pay it now and an army reaches it; a `choices` pick
+  is held only when enemy and `annex_now`, or neutral and `pillage_dear`. Check: `skip annex` only with au + 45 s of
+  production >= cost; Smugglers pillage enemy Hay-ur and unaffordable neutrals; Annex success not lower.
+  Built (152) (de8827a, unrun; overturns the "no No bloc" of 26502f2 / 479224c, not bb600b8's whole field): charter clicks
+  (`councilinv.py`). A sole candidate's No bloc is a third (`CN_AGENDA_SLOTS` 3) of the ineligible AIs' ballot votes
+  (No 0 / 166 / 42 / 103 / 6 against ceilings 726 / 289 / 326 / 315), a price check, not a block; the rival test charges
+  the clicks to the target plus its lead; a chosen CouncilJudge no longer makes the slot "useful as it is"; rivals and
+  we are judged at the ballot (`emit_ballot_votes`: usable + income to the council, capped by room under the cap). Check:
+  `cnact` `surp`, `nosurp` why rival with `orv` near a third of the ineligible banks, then `cnr`; a chosen Judge leaves
+  `surp` clicks for another charter.
+  Built (151) (b841752, unrun): press release. `victory.py` posts `bcpc` on `mode press`; `bkstate.press_late` frees a
+  campaign army off the ring once `GO_DUE` + `BC_PRESS_LATE` 30 s passed with no strike (`pressready._launch_ready`, the
+  `strat` `camp` drop, `_takeable`). `140258` g6850-7255: three members held a go that never struck (`nogo` low, `dep`
+  -14..-230 s, `kr` 96-107 against `elr` 22 -> 10). Check: after `bcamp nogo` `dep` < -30, `strat` launches on leader
+  villages and `bkpress` `ah` < `ar`, no `strat drop why camp` for those armies; a campaign that strikes is unchanged.
   Built (150) (ce9ada4, unrun; refines Built (136) 02ba896 + 24d30c1): `140258` Smugglers were below 0 Solari in 34 of
   1012 snaps (g810-1620 to -154; g3120-3600 to -179): `solari_carry`'s 10-day mean read +17..+41 (g484-1135) while the
   instant net fell +20 -> -20, and +8 against -100..-32 at g3255, so `sol-recruit`, `uhq-gate` and the Traffic Station
