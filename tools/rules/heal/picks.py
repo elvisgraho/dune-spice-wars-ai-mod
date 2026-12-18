@@ -706,6 +706,17 @@ def no_regen_heal(cx, helpers, new_ids):
                                          ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'capture')])
     fb.op('JAlways', offset='l')
     fb.label('cp_go')
+    # an occupier of a village its faction is taking stays whatever its claim says (rules/occhold.py `aimod_occhold`: in range, no drain, the
+    # captured village resupplies it; killplan 100309 g1858: 14 armies at 63% supply walked 150 to Qafwan, the gauge fell). Logs `stay` why occupy
+    ocq = fb.reg(cx.t('bool'))
+    fb.op('CallN', dst=ocq, fun=helpers['occhold'], args=[a])
+    fb.op('JFalse', cond=ocq, offset='oc_go')
+    b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+    _throttle(fb, b, cx, 'stay', a, 30, 'l')
+    _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
+                                         ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'occupy')])
+    fb.op('JAlways', offset='l')
+    fb.label('oc_go')
     # a direct-raze army (rules/bkill.py map `bcdk`: sent by the base-kill campaign within DR_HOLD_T s) stays in the
     # attack: vanilla resupplies any idle army below AI_UnitSupply_LowValue / AI_UnitLife_LowValue 0.9, and an
     # orderless raze army is idle whenever it isn't shooting (match 53: Fremen's 13 and Smugglers' 10 at Arrakeen left

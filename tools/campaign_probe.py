@@ -97,7 +97,7 @@ class Probe:
                         'build_retreat', 'build_base_alarm', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
                         'build_striking', 'build_empty_resupply', 'build_goals', 'build_goal_weight',
                         'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup', 'build_raidsup', 'build_opzone',
-                        'build_op_test', '_vapors', 'build_cfire', 'build_cfdec', 'build_cfocc', 'build_cfspare', '_build_steal_cancel', 'build_bkill_tick', 'build_victory_tick',
+                        'build_op_test', '_vapors', 'build_cfire', 'build_cfdec', 'build_cfocc', 'build_cfspare', 'build_occhold', '_build_steal_cancel', 'build_bkill_tick', 'build_victory_tick',
                         'build_bkill_propose', 'build_dip_send', 'build_dip_answer', 'build_dip_war',
                         'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_dip_stat', 'build_research_steer', 'build_reach_water', 'build_auth_build', 'build_research_start', 'build_research_done', 'build_build_start', 'build_build_done', 'build_rdem', 'build_heg_add', 'build_research_cut', 'build_annex_focus', 'build_choam_tick', 'build_siege_choam', 'build_spice_hold', 'build_quest_hold', 'build_tax_settle',
                         'build_council_tick', 'build_council_close', 'build_council_vote', 'build_council_commit',
@@ -295,6 +295,10 @@ class Probe:
             return args[0].get('zone')
         if name.endswith('getOccupierFaction'):
             return args[0].get('occupier')
+        if name.endswith('isInOccupationRange'):  # (siege component, army): a fixture army is in range unless it says otherwise
+            return args[1].get('inrange', True)
+        if name.endswith('Structure.get_isMainBase'):  # a fixture structure is no main base unless it says so
+            return args[0].get('mainBase', False)
         if name.endswith('isDeepDesert'):
             return args[0].get('desert', False)
         if name.endswith('isVisibleForFaction'):
@@ -327,7 +331,7 @@ class Probe:
             return 0
         if self.built.get(fid, ('',))[0].endswith('build_cfocc'):  # aimod_cfocc(fac, v): 0 = no Cease Fire on the capture's village (rules/cfire.py)
             return 0
-        if self.built.get(fid, ('',))[0].endswith(('build_cfspare', 'build_cfdec')):  # aimod_cfspare(fac, army, v): False = claimed as usual; aimod_cfdec: 0
+        if self.built.get(fid, ('',))[0].endswith(('build_cfspare', 'build_cfdec', 'build_occhold')):  # aimod_cfspare(fac, army, v): False = claimed as usual; aimod_cfdec: 0; aimod_occhold(army): False = not an occupier
             return False
         if self.built.get(fid, ('',))[0].endswith('build_unsafe'):  # aimod_unsafe(s, self, sticky, fac): 0 = safe
             return 0
