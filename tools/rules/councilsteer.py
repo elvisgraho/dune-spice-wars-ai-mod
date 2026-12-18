@@ -521,7 +521,10 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lea
     carry itself; govlead 042317 C9: Atreides zeroed a leading 1300 TaxNegociations ballot for a 550 pooled Governor share
     that the others' caps (3268 vs a reach of 1626) carried anyway, and the charter fell 39 vs 30). fit False: the votes the
     leading ballots must still free (`getFactionVotesLeft` reaching it ends the pass, 0 skips it); fit True: the pass runs
-    only when `lead` is 0 (no pooled share). The caller clamps the ballot to the room left."""
+    only when `lead` is 0 (no pooled share). The second pass also spares every leading charter ballot (`HResolutions.isCharter`)
+    when the objective's ballot `tr` is no charter: what a ballot wins ranks charter over none, so the Governor ballot is
+    never zeroed to fund a Diplomatic Congresses ballot (125938 C12 g7206: Atreides' winning DuneGovernor 870 v 688 zeroed
+    for a 20-vote ballot, refines 7dbb60a). The caller clamps the ballot to the room left."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi = b.const('i32', 0)
     end = _uid('shde')
@@ -537,6 +540,8 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lea
         fb.op('Mov', dst=j, src=zi)
         if p == 1 and fit:
             fb.op('JSGt', a=lead, b=zi, offset=end)
+        if p == 1:
+            tkd = b.cast(fb.get(tr, 'kind'), 'String')
         b.loop_head(lp)
         if fit:
             fb.op('ToSFloat', dst=pif, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
@@ -548,6 +553,11 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lea
         fb.op('Incr', dst=j)
         fb.op('JNull', reg=r, offset=lp)
         fb.op('JEq', a=r, b=tr, offset=lp)
+        if p == 1:  # what each ballot wins: a charter outranks a resolution that is none, so a leading charter ballot never funds one
+            shok = _uid('shok')
+            fb.op('JFalse', cond=b.call('$HResolutions.isCharter', b.cast(fb.get(r, 'kind'), 'String')), offset=shok)
+            fb.op('JFalse', cond=b.call('$HResolutions.isCharter', tkd), offset=lp)
+            fb.label(shok)
         fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
         fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)  # nothing paid there
         det = b.call(CR + 'getPlayerVoteDetails', r, fac)
