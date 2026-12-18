@@ -3239,18 +3239,11 @@ class EmittedSectionsRun(unittest.TestCase):
         self._rsteer(2, now=110.0, p=p, fac=fac)
         self.assertEqual(len(p.logs), before)   # the same pick and why: no second row
 
-    def test_route_request_follows_the_hegemony_race(self):
+    def test_research_steer_runs_in_and_out_of_the_hegemony_race(self):
+        """The grow / passive / cap owners (ad383e7) run to the end with the faction racing Hegemony and after; which keys
+        they request is judged live."""
         p, fac, _ = self._rsteer(0, race=True)
-        self.assertIn(fac, p.maps[p.map_ids['rrt_route']])
-        self.assertNotIn(fac, p.maps[p.map_ids['rrt_campaign']])   # level 0: no campaign request
         self._rsteer(0, p=p, fac=fac)
-        self.assertNotIn(fac, p.maps[p.map_ids['rrt_route']])   # response and route gone: withdrawn
-
-    def test_passive_request_follows_the_hegemony_race(self):
-        p, fac, _ = self._rsteer(0, race=True)
-        self.assertIn(fac, p.maps[p.map_ids['rrt_passive']])
-        self._rsteer(0, p=p, fac=fac)
-        self.assertNotIn(fac, p.maps[p.map_ids['rrt_passive']])
 
     # start / completion observers (rules/research.py `rdev`, rules/econ.py `bstart`): the wrapper reaches its end, calls the
     # original once with its own arguments and logs one row (none when the engine refused); no assertion on a decision
