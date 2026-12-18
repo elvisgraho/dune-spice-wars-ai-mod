@@ -244,7 +244,7 @@ def build_term_cancel(cx, helpers, new_ids):
 
 
 def _build_steal_cancel(cx, helpers, new_ids):
-    """Diagnostic (no decision): the other `stop src <none>` cancel of a Military siege order. addOrder's completion
+    """Steal keep + diagnostic: the other `stop src <none>` cancel of a Military siege order (kept for a large order, see the end). addOrder's completion
     closure (f41113 in hlboot, f41060 in hlbootdx: found by shape, see below)
     on Success of a NEW order (a Defense taking armies, planning done ~0.3 s after its `order` row) cancels every other
     order before Action that still holds one of that order's units (`var6.stop(Cancel)`, no caller name, no `tcan`:
@@ -304,6 +304,10 @@ def _build_steal_cancel(cx, helpers, new_ids):
     fb.op('JNull', reg=u0, offset='orig')
     ords = b.field(b.field(b.field(fac, 'aiController'), 'aiOrders'), 'orders')
     byid, bt, bp, bn, sh = (fb.reg(cx.t('i32')) for _ in range(5))
+    sord = fb.reg(order_t)  # the sharing order (`by`), for the keep below
+    fb.op('Null', dst=sord)
+    kept = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=kept, value=False)
     for r_ in (byid, bt, bp, bn, sh):
         fb.op('Mov', dst=r_, src=b.const('i32', -1))
     fb.op('Mov', dst=sh, src=b.const('i32', 0))
@@ -329,6 +333,7 @@ def _build_steal_cancel(cx, helpers, new_ids):
     fb.label('sc_cnt')
     fb.op('JSLte', a=c, b=b.const('i32', 0), offset='sc_lo')  # shares none: the next older order
     fb.op('Mov', dst=sh, src=c)
+    fb.op('Mov', dst=sord, src=o)
     fb.op('Mov', dst=byid, src=b.cast(fb.get(o, '__uid'), 'i32'))
     fb.op('EnumIndex', dst=bt, value=b.field(o, 'type'))
     fb.op('Mov', dst=bp, src=b.field(o, 'priority'))
@@ -338,9 +343,36 @@ def _build_steal_cancel(cx, helpers, new_ids):
                                          ('ph', fb.dyn(b.field(0, 'phase'))), ('n', fb.dyn(b.field(u0, 'length'))),
                                          ('tgt', te), ('by', fb.dyn(byid)), ('bt', fb.dyn(bt)), ('bp', fb.dyn(bp)),
                                          ('bn', fb.dyn(bn)), ('sh', fb.dyn(sh))])
+    # keep (as take-keep above, the other path of the same cancel): a siege of at least KEEP_MIN armies before Action that loses
+    # at most 1 / KEEP_SHARE of them to the completing order gives up the shared armies and goes on, instead of the whole order
+    # cancelled for one shared army (match 140258: Harkonnen's 13-army Annex of Tuoin walked 83 s, `ocan` sh 1 by a Defense of 4)
+    fb.op('JSLt', a=byid, b=b.const('i32', 0), offset='orig')
+    fb.op('JSGte', a=b.field(0, 'phase'), b=b.const('i32', ACTION), offset='orig')
+    kn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kn, src=b.field(u0, 'length'))
+    fb.op('JSLt', a=kn, b=b.const('i32', KEEP_MIN), offset='orig')
+    kq, kr = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Sub', dst=kq, a=kn, b=sh)
+    fb.op('Mul', dst=kq, a=kq, b=b.const('i32', KEEP_SHARE))
+    fb.op('Mul', dst=kr, a=kn, b=b.const('i32', KEEP_SHARE - 1))
+    fb.op('JSLt', a=kq, b=kr, offset='orig')
+    sou = b.field(sord, 'units')
+    fb.op('JNull', reg=sou, offset='orig')
+    b.loop_head('sc_k')  # backwards: the removal shifts the tail
+    fb.op('JSLte', a=kn, b=b.const('i32', 0), offset='sc_kd')
+    fb.op('Sub', dst=kn, a=kn, b=b.const('i32', 1))
+    ku = b.cast(b.call('hl.types.ArrayObj.getDyn', u0, kn), 'ent.Unit')
+    fb.op('JNull', reg=ku, offset='sc_k')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', sou, fb.dyn(ku)), offset='sc_k')
+    _unlink_army(fb, b, cx, 0, ku)
+    fb.op('JAlways', offset='sc_k')
+    fb.label('sc_kd')
+    fb.op('Bool', dst=kept, value=True)
     fb.label('orig')
     fb.end_try(guard)
+    fb.op('JTrue', cond=kept, offset='sc_ret')
     fb.op('Call2', dst=void, fun=fid, arg0=0, arg1=1)
+    fb.label('sc_ret')
     fb.op('Ret', ret=void)
     w = fb.build()
     new_ids.add(w)
