@@ -26,12 +26,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   have won); idle Manpower and Solari (built (155); the partner's weight at its own Manpower cap open); the public Authority ledger over-reading Smugglers; Crafts
   Workshops late (Atreides) or never (Harkonnen); the phase-1 muster hold and `kl` while overdue in `press` mode; the
   charter `lost` drop reading the whole open No bloc (c11); Smugglers' Annex pace (about 1 per 700 g at au near cost).
-  Dead end (Hay-ur): racing a rival's Peaceful Annexation. Its capture is shown to the capturer and allies only
-  (`CaptureState.getActiveCapture`, `BannerVillage.hasCapture`; REVERSING), so no race rule may read it. Atreides' g4767
-  start landed g4918; Smugglers' Annex from au 205 (g4815) plus the walk and 1.5 days lands about g4937. The Tuoin `aswap`
-  (g4710) cost no Authority (cancelled g4829 by a Harkonnen army before the occupation; au 176 -> 238). Open: the
-  leader forecast (`hegfinish._live_annex`, `capcontest`, raid's race skip) reads a non-allied Peaceful Annexation that
-  a human cannot see (AI-POLICY 3a), to be replaced by what is public once the ledger and pillage agents land.
+  Hay-ur race: a rival's Peaceful Annexation is visible to every player (user: "i can see peaceful annexes as a homan of
+  other faction"; the agent's HUD-only reading was wrong). An Annex landing first aborts it (full refund to the rival).
+  In 140258 Atreides' g4767 start landed g4918; Smugglers' Annex from au 205 (g4815) plus the walk and 1.5 days lands
+  about g4937 (lost by ~20 s). The Tuoin `aswap` (g4710) cost no Authority (cancelled g4829 before the occupation).
+  Agent on: racing a visible rival Peaceful Annexation where an Annex can land first.
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
