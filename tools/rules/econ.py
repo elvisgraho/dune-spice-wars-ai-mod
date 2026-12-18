@@ -67,6 +67,9 @@ Landsraad resolutions, revolts) and it must not panic over it).
   does not price pays its upkeep at the Solari value (`esteer` why `upkeep`). Also `sol-recruit` / `sol-balance` there.
 - need (rules/need.py, `_res_value`): the target rate rises by what the highest-valued waiting pick is short of (map `rvq`), the bank to its cost, and stock above the
   bank counts as income over NEED_DAYS: a resource every main pick waits on is not read as a surplus, a rich stock is not read as short.
+- RES_CAPPED (Manpower, `Faction.getMaxResStock`): a producer's day of output counts up to the room left under the cap, so a
+  Recruitment Office at 300 Manpower scores its vanilla score only (20261218-182515: 5 Atreides / 2 Fremen offices at the cap, 150
+  Plascrete each, while a Main_* building waited on Plascrete).
 - Manpower (user: +4 / +11 a day can't rebuild a wiped army): its RES_VALUE target 20 / day and bank 300 price
   Recruitment Offices up while short; vanilla's Manpower goals stay (raising them would starve crews / militia).
 Fails safe: every wrapper returns vanilla's value on error."""
@@ -127,6 +130,7 @@ RES_GATE = {'FuelCell': 'dfuel'}  # valued only for a faction whose doctrine sty
 BANK_W = 0.5        # stock shortfall weight in need
 ECON_K = 1.0        # value -> score units (vanilla building scores ~10-40)
 PROD_REFS = ('TRes_Prod_Flat', 'TRes_ProdPerRegionWind_Flat')
+RES_CAPPED = ('Manpower',)  # resources whose stock stops at `Faction.getMaxResStock`: a producer's output counts only up to the room left
 NO_DEMO = ('Manpower', 'Plascrete')  # vanilla surplus demolition off (Recruitment Office: army at the CP cap;
                                      # plascrete: `pcdump` keeps the quirk villages' factories)
 
@@ -677,6 +681,21 @@ def build_econ_score(cx, helpers, new_ids, inner):
                 fb.op('Mul', dst=amt, a=amt, b=wf)
                 fb.label(wk)
             fb.op('Mul', dst=amt, a=amt, b=fct)
+            if game_rows('resource', False)[ri]['id'] in RES_CAPPED:
+                # a stock that cannot grow past its cap stores only what fits (user rule: the Recruitment Office's +3 Manpower a day
+                # at the 300 cap is lost): the day's output counts up to the room left
+                cu = _uid('cp')
+                croom = fb.reg(cx.t('f64'))
+                cxm = b.call('ent.Faction.getMaxResStock', 1, fb.string(game_rows('resource', False)[ri]['id']))
+                fb.op('JNull', reg=cxm, offset=cu)
+                fb.op('SafeCast', dst=croom, src=cxm)
+                fb.op('JSLte', a=croom, b=b.const('f64', 0), offset=cu)   # no cap known
+                fb.op('Sub', dst=croom, a=croom, b=b.call('ent.Faction.getResource', 1, b.const('i32', ri)))
+                fb.op('JSGte', a=croom, b=amt, offset=cu)
+                fb.op('Mov', dst=amt, src=croom)
+                fb.op('JSGte', a=amt, b=b.const('f64', 0), offset=cu)
+                fb.op('Mov', dst=amt, src=b.const('f64', 0))
+                fb.label(cu)
             _res_value(fb, b, cx, 1, ri, rv)
             fb.op('Mul', dst=amt, a=amt, b=rv)
             fb.op('Add', dst=acc, a=acc, b=amt)
