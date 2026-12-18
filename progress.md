@@ -79,6 +79,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (122) (83578ce, unrun; refines 75c3986 / Built (99)): 112940 Smugglers finished last (15.9k vs 22-28k). The UHQ
+  sink was not the cause: one regular UHQ stood all match (id 7056, g637; `uhqpass` n 1 in 585 rows; the 103 `uhqx` rows
+  are its extension scoring, the 107 `uhqp` rows placement calls). Authority was income-bound (`aup` 6 a day, Annex
+  76-259 = 25-45 days), the armies supply-bound (water 8-16 a day, `ms` 90-130, `trippick` cst 120-140 > cap 103, then
+  NotEnoughArmies). `pillcost` refused all 90 Pillages by construction: `lost` >= village Hegemony 800 against `gain`
+  166 whenever the Annex is payable by the finish (`d` 307-319 days). Now `pillage_dear` horizon min(finish, PILL_DAYS
+  90, the `Pillaged` trait's life); a village the last Annex scoring pass did not list (`acsc`, `rules/annexstamp.py`)
+  is free; the pass's pick (`acbs`) keeps the full price; other candidates are free while the others (`acnn` - 1) cover
+  reach / cref. Smugglers' grow owner asks Guerrilla Tactics (+15 water) then Illicit Methods (`research.GROW_EXTRA`,
+  KEYS 9). Check: Smugglers `rsteer` picks, `snap wat` / `selfsup ms` rising, `raid` act launch on neutrals, `pillcost`
+  rows only for the pick. Unverified: `others >= reach / cref` ignores supply reachability.
   Built (121) (1be14e2, unrun; refines a383747's days-left horizon): 112940 main-base buildings: Fremen none, Smugglers
   g6783, Harkonnen Hall g1947, Atreides Hall g3784 with 11k idle Solari at the end. The reservation horizon was the days
   left to the finish (`rwait` left 632), so Solari was held for ~0 income; `BSTALL_RES_T` 300 s banned every Hall wait
