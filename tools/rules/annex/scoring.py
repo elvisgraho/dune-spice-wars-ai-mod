@@ -761,6 +761,8 @@ def build_scoring(cx, new_ids, helpers):
     # per candidate and both outcomes (drop, Peaceful Annexation) follow from it (annex/pannexreach.py)
     rkg = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rkg, value=False)
+    rkt = fb.reg(cx.t('i32'))  # the focus village's `__uid` (read only when rkg is false; 0 on the drop path)
+    fb.op('Mov', dst=rkt, src=b.const('i32', 0))
     rkv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aend'), fb.dyn(1))
     rk_yes, rk_pa, rk_body = _uid('rky'), _uid('rkq'), _uid('rkb')
     fb.op('JNull', reg=rkv, offset=rk_pa)
@@ -771,6 +773,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_no)
     _pannex_holder(fb, b, cx, 1, rk_no)
     _fx, rktg, _rev = _capture_focus(fb, b, cx, 1, rk_no)
+    fb.op('Mov', dst=rkt, src=rktg)
     fb.op('JAlways', offset=rk_body)
     fb.label(rk_yes)
     fb.op('Bool', dst=rkg, value=True)
@@ -792,7 +795,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNull', reg=rke, offset='rkc')
     rkuo = _uid('rku')
     fb.op('JTrue', cond=rkg, offset=rkuo)
-    fb.op('JNotEq', a=b.cast(fb.get(rke, '__uid'), 'i32'), b=rktg, offset='rkc')  # no drop: only the focus is judged
+    fb.op('JNotEq', a=b.cast(fb.get(rke, '__uid'), 'i32'), b=rkt, offset='rkc')  # no drop: only the focus is judged
     fb.label(rkuo)
     rka, rkl = _my_armies(fb, b, 1, 'rkc')
     rky = _army_loop(fb, b, rka, rkl, rkj, 'rka', 'rkrm')
