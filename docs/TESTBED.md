@@ -670,7 +670,7 @@ governor is re-elected, a new count after another faction wins. `cnest` `lim` `h
 `d%` equal to `grem%`, `inel` for a faction below Standing 450 or owning no other charter (a Fremen: the region and
 sietch conditions), `charter` / `next` for an eligible one with `sc` the Governor charter's score (50 = chosen at the
 next council: `ch` = DuneGovernor). Maps for rules: `cnfin` (faction -> days to its earliest Governor win), `cnlim`
-(faction -> limiter); `rules.council.gov_finish` loads one. Zero `trap` rows from `rules/council.py`. Unverified until
+(faction -> limiter); `rules.councilobj.gov_finish` loads one. Zero `trap` rows from `rules/council.py`. Unverified until
 run: that `EnumField` of the winning choice reads (`wi` / `wk` null means the cast of the Dyn to `EResolutionChoice`
 failed), and that the `closeVotes` call site was found (the build refuses to build otherwise).
 Live check lines (`_live_council`): `council:` councils seen, per resolution the winner and the votes, the Governor holder and `grem%`, `cnest` `lim` per faction, and the `us` = floor(`cv` + `inf`) mismatch count.

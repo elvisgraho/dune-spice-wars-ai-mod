@@ -43,7 +43,7 @@ Rows (docs/LOG-CONTRACT.md): `tneed` (variant res / own), `tdec` (variant res / 
 safe: each section in a trap."""
 from rules.common import *  # noqa: F401,F403
 from rules.pairs import _pair_map, _reasons, ST_LEADER
-from rules.council import inf_reserve
+from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,

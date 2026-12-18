@@ -45,7 +45,7 @@ from rules.game_data import game_rows
 from rules.vgate import vanilla_gate, gate_site
 from rules.army import _one_site
 from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
-from rules.council import inf_reserve
+from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (DAY, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK,
                            T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN, T_NEEDS, T_SETTLED,

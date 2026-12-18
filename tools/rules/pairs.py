@@ -55,7 +55,7 @@ the base-kill war waits, act wait why `reserve`, while inf - the engine's own qu
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
 from rules.bkstate import DAY, T_BUSY, V_TGT, heg_contender, plan_did
-from rules.council import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
+from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 from rules.commands import HOSTILE_ACTIONS, _treason_target, _treason_log
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK = 1, 2, 3, 4, 5, 6

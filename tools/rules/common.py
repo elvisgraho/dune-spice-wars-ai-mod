@@ -826,7 +826,7 @@ def _pannex_ok(fb, b, cx, fac, s, no):
     checkPeacefulAnnexation, rules/pannex.py): we own >= PANNEX_MIN_VILLAGES villages, hold >= PANNEX_INF Influence
     PLUS the council reserve (rules/council.py `inf_reserve`: the Annex spends Influence the council objective needs)
     and s's zone lies >= PANNEX_HOPS zones from our main base (no main base: any distance)."""
-    from rules.council import inf_reserve  # lazy: council.py star-imports this module
+    from rules.councilobj import inf_reserve  # lazy: council.py star-imports this module
     fb.op('JSLt', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', PANNEX_MIN_VILLAGES),
           offset=no)
     inf = fb.reg(cx.t('f64'))

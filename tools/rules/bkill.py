@@ -44,7 +44,7 @@ from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D, H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K, heg_contender  # noqa: F401
 from rules.pairs import propose, _war_cost, PK_BKWAR, PK_TRUCE
 from rules.choam import choam_finish
-from rules.council import gov_finish
+from rules.councilobj import gov_finish
 from rules.hegfinish import emit_heg_finish
 
 # H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K: rules/bkstate.py (the stance and the truce read the same band)

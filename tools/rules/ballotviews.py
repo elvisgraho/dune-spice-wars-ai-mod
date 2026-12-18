@@ -188,7 +188,7 @@ def _assess(fb, b, cx, helpers, fac, st, lm, arr, np_, gov):
     ldc = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction')
     stock, rv = fb.reg(f64), fb.reg(f64)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
-    from rules.council import inf_reserve  # council imports this module: late, not at the top
+    from rules.councilobj import inf_reserve  # council imports this module: late, not at the top
     inf_reserve(fb, b, cx, fac, rv)
     pi, us = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=pi, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac,
