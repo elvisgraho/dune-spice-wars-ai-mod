@@ -2960,7 +2960,8 @@ class EmittedSectionsRun(unittest.TestCase):
             'obj', 'keep', 'elig', 'gov', 'chosen', 'top', 'inc', 'cost', 'rival', 'refused') for r in rows))
 
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
-                        committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0, again=False, auth=None):
+                        committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0, again=False, auth=None,
+                        zones=None, lead=None):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same
         index of `choices`): (the setVotes calls, the logged rows). `side` (faction kind -> [(choice, votes)]) makes the
         open ballot readable: the other factions' votes, `minors` the minor houses', `left` what the leader may still cast
@@ -2979,6 +2980,9 @@ class EmittedSectionsRun(unittest.TestCase):
             state['factions'] = Arr([us, rival, self._ballot_third])
         sets, restored = [], []
         self._ballot_restored = restored
+        if zones is not None:  # special regions per faction kind (Territory Contest): a zone's `sp` is Zone.getSpecialHegemonyProduction
+            for f in (us, rival, self._ballot_third):
+                f['zones'] = Obj(array=Arr([Obj(sp=sp) for sp in zones.get(f['kind'], [])]))
 
         def set_votes(pol, r, c, n):
             sets.append((r['kind'], c, n))
@@ -3007,6 +3011,9 @@ class EmittedSectionsRun(unittest.TestCase):
                    '$String.__add__': lambda a, b: a + b,
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
                    'ent.Faction.getResource': lambda f, i: 100.0}
+        if zones is not None:
+            by_name['ent.Zone.getSpecialHegemonyProduction'] = lambda z: z['sp']
+            by_name['ent.Faction.get_mainBase'] = lambda f: Obj()
         p.setup('build_council_vote')
         if third_war:  # the third faction is publicly at war with the leader (a possible partner, its choice unknown)
             p.wars = {frozenset({self._ballot_third, rival})}
@@ -3014,6 +3021,8 @@ class EmittedSectionsRun(unittest.TestCase):
         p.handlers.update({fid: (lambda f, viewer: 100.0) for fid, v in p.built.items() if v[0].endswith('build_fpow')})  # equal power (`_judge_congress`)
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
         p.maps[p.map_ids['cnobj']][us] = obj
+        if lead is not None:  # the public leader (map bkl, keyed by the state)
+            p.maps[p.map_ids['bkl']][state] = {'rival': rival, 'third': self._ballot_third}[lead]
         p.maps[p.map_ids['cnvt']] = {us: 2.0} if again else {}  # the council number of our last full run (the stub says 2)
         if getattr(self, '_request_record', None) is not None:
             p.maps[p.map_ids['goalrq']][us] = self._request_record
@@ -3096,6 +3105,26 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.p.logs = []
                 sets, rows, _ = self._council_ballot('none', ['ImperialPropaganda'], [choices], pv=0, side={}, left=left, auth=auth)
                 self._assert_ballot(sets, ['ImperialPropaganda'], rows)
+
+    def test_council_vote_territory_contest_runs_to_its_exit(self):
+        # a faction with no objective and Territory Contest on the agenda: the ballot code runs to the end for a faction ahead of /
+        # behind / level with the reference (the public leader, or the strongest other), covered and uncovered, with the others
+        # to commit; which side it backs and how many votes are the AI's choice (live)
+        yn = lambda f: [(1, True), (1, False)]
+        cases = ((3, 1, 'rival'), (1, 3, 'rival'), (2, 2, 'rival'), (3, 1, None), (0, 0, None), (1, 3, 'third'))
+        for mine, theirs, lead in cases:
+            for left in (0, 80):
+                with self.subTest(mine=mine, theirs=theirs, lead=lead, left=left):
+                    self.p.logs = []
+                    zones = {'Atreides': [1.0] * mine, 'Harkonnen': [1.0] * theirs, 'Fremen': [0.0, 1.0]}
+                    sets, rows, _ = self._council_ballot('none', ['TerritoryContest'], [yn], pv=0, side={}, left=left,
+                                                         zones=zones, lead=lead)
+                    self._assert_ballot(sets, ['TerritoryContest'], rows, left=left)
+                    for r in rows:
+                        if r['act'] == 'terr':
+                            self.assertEqual(r['r'], 'TerritoryContest')
+                            for key in ('ch', 'me', 'rf', 'dg', 'ld', 'sd', 'rc', 'gp', 'cap', 'lim', 'want', 'res'):
+                                self.assertIn(key, r)
 
     def _ballot_request(self, **act):
         """The `goalrq` record of an admitted `allocateBallot` request for the faction of `_council_ballot` (set by the
