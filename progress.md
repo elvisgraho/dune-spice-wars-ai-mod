@@ -401,7 +401,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   abort why annex`, `nrel` / `nowar`, Cease Fire (Atreides never cast it). Base: the only siege was Fremen alone at
   g1160 (40000 -> 31944, allies ~100 s late); goes 1635-3330 dissolved (late `dep`, worm flees, `kabort`); no Atreides
   village taken. Fix agents on: go wave cohesion, leader-village Annex starvation (second case), worm-fled marchers
-  and the `dact` ArmyFight re-issue spam (Fremen 2808 / 21263, 50 in 12 s g1845).
+  Micro, one owner across warzones (a86f638, 7b5054a, unrun): vanilla `unitMicroManagement` runs one micro pass per
+  warzone the army is in (`cf.armies` = `warzone.getEntities`), each with its own target / Reposition point, so a
+  multi-warzone army got 2-3 orders a tick (Fremen 2808 / 21263: ArmyFight 7476, ArmyFight 17582, ArmySiege 2122; 198
+  same-(army, kind, target) repeats within 1 s, all flips with another target between, no `_resend_pre` bypass). The
+  attack stick now also holds a structure against another structure pick; `_repos_pre` skips a Reposition to another
+  point while the accepted one (`rpt`, REPOS_OWN_T) is fresh. Check: `dact` rows without `src` with two ArmyFight
+  targets or two Move points in one army-tick (46 / 12 in 020953) near 0; `astick` with a structure `tgt`.
   Worm-held marchers (309ead1, unrun): 4 of 7 waves lost 6-13 marchers to `bcmem loss worm` 330-410 from the base; the
   released army then met the go's `late` gate (59-70% of its later skips) or a vanilla Resupply and never rejoined. Now
   a member the gate refuses only for `wormonly` keeps its record and claim (go.py `gz_wm`, raze.py `dr_wm`), neither
