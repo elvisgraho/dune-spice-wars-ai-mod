@@ -1092,11 +1092,18 @@ def build_spice_hold(cx, helpers, new_ids):
     so it flips to "cannot meet" while the tax itself is still within reach of production plus a small trade (choamcouncil
     20261217-233212, Harkonnen: `tneed` g2050 stk 309 cost 723 rem 200 raw 1.93 / s, gap 28 credible; the ratio went to 0, the
     stock sat at 309-353 to the g2251 tax, which `Contract.nextContract` then took whole, `tpay ok 0`). After vanilla's call the
-    ratio is raised to what the TAX (no buffer) needs, `need x (1 + SPX_MARGIN) / (production x time left)`; when that exceeds 1
-    all the production is kept only if production plus what the partners can credibly spare (their Spice above their own tax x
-    TR_SHARE, rivals not at war: the trade rule's own reading) covers the gap, else vanilla's ratio stands (a tax nothing can
-    reach is no reason to keep Spice the engine then takes whole). Never lowered; a stock that covers the tax leaves vanilla's
-    ratio. Row `spxhold` (f, tr% vanilla's ratio, want%, need, rem, pd raw Spice per day, pool) when it raises, once per
+    ratio is raised to what vanilla's own target needs, `(cost x storedSpiceMultiplier - stock) / (production x time left)`
+    (at least the tax's own gap), capped at 1: the buffer is the margin that was a share of the gap (SPX_MARGIN, da2e76b; killplan
+    20261218-082449, Harkonnen g2234: gap 10 left a 10 % margin of 1 Spice, the tax missed by 1: `taxat` cost 584 stock 583),
+    which shrinks with the gap to nothing at the moment the estimate matters. When production alone cannot reach the buffer the
+    ratio is 1 (all kept; the tax is the reason to hold, the Solari of the last seconds' sale is not). It applies only
+    while production plus what the partners can credibly spare (their Spice above their own tax x TR_SHARE, rivals not at war:
+    the trade rule's own reading) covers the tax gap, else vanilla's ratio stands (a tax nothing can reach is no reason to keep
+    Spice the engine then takes whole). The tax itself is fixed for the period (`Contract.nextContract` sets `currentProdTax` from
+    the harvest of the period just ended, so the cost read now is the cost at the due time; it grows from tax to tax, not
+    inside one: killplan 20261218-082449 `taxpre` w 0 / w 1 / `taxat` read the same cost). Never lowered; a stock that covers
+    the tax leaves vanilla's ratio. Row `spxhold` (f, tr% vanilla's ratio, want%, need, buf, rem, pd raw Spice per day, pool)
+    when it raises, once per
     SPX_LOG_T s."""
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkSpiceExchange')
     fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
@@ -1109,9 +1116,16 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     cm = b.call('ent.Faction.get_contractManager', fac)
     fb.op('JNull', reg=cm, offset='end')
-    need, rem, pd, want, tr, cov, pool = (_f(fb, cx) for _ in range(7))
-    fb.op('Sub', dst=need, a=b.call('ent.Faction.getCurrentContractCost', fac), b=b.call('ent.Faction.getResource', fac, b.const('i32', 0)))
+    need, rem, pd, want, tr, cov, pool, buf = (_f(fb, cx) for _ in range(8))
+    cost = b.call('ent.Faction.getCurrentContractCost', fac)
+    stock = b.call('ent.Faction.getResource', fac, b.const('i32', 0))
+    fb.op('Sub', dst=need, a=cost, b=stock)
     fb.op('JSLte', a=need, b=zero, offset='end')  # the stock covers the tax: vanilla's ratio stands
+    fb.op('Mul', dst=buf, a=cost, b=b.field(0, 'storedSpiceMultiplier'))  # vanilla's own target: the tax x its stored-Spice buffer
+    fb.op('Sub', dst=buf, a=buf, b=stock)
+    fb.op('JSGte', a=buf, b=need, offset='bufok')
+    fb.op('Mov', dst=buf, src=need)
+    fb.label('bufok')
     st = _state(fb, b, cx)
     fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(st, 'time'))
     fb.op('JSLte', a=rem, b=zero, offset='end')
@@ -1144,7 +1158,7 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JSLt', a=cov, b=need, offset='end')  # out of reach: vanilla's ratio stands
     fb.op('Mov', dst=want, src=one)
     fb.op('JSLte', a=pd, b=zero, offset='wset')
-    fb.op('Mul', dst=want, a=need, b=_ratio(fb, b, 1 + SPX_MARGIN))
+    fb.op('Mov', dst=want, src=buf)
     fb.op('SDiv', dst=want, a=want, b=pd)
     fb.op('SDiv', dst=want, a=want, b=rem)
     fb.op('JSLte', a=want, b=one, offset='wset')
@@ -1153,7 +1167,7 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JSGte', a=tr, b=want, offset='end')
     b.call('logic.faction.Contracts.setTradeRatio', cm, want)
     _throttle(fb, b, cx, 'spxhold', fac, SPX_LOG_T, 'end')
-    _log_ev(fb, b, cx, helpers, 'spxhold', [('f', fb.get(fac, 'kind')), ('tr%', tr), ('want%', want), ('need', need),
+    _log_ev(fb, b, cx, helpers, 'spxhold', [('f', fb.get(fac, 'kind')), ('tr%', tr), ('want%', want), ('need', need), ('buf', buf),
                                             ('rem', rem), ('pd', pd), ('pool', pool)])
     fb.label('end')
     fb.end_try(guard)

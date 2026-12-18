@@ -1050,7 +1050,6 @@ TR_RETRY = 150       # s: no second offer to a pair sooner (a refusal is not ret
 TR_TRIES = 3         # offers per faction and tax
 TR_TTL = 60          # s: a published need not refreshed is dead
 TR_BUSY = 3          # s: a trade attempt marked in progress blocks a second one this long
-SPX_MARGIN = 0.1     # Spice kept above the tax's gap by the exchange hold (rules/trade.py `build_spice_hold`): the harvest is an estimate
 SPX_LOG_T = 60       # s: `spxhold` log throttle per faction (a diagnostic pace)
 TR_IN_WIN = 450      # s before the tax inside which an incoming deal is read against the shortfall (15 game days)
 TR_IN_EPS = 5        # Spice: an incoming deal that deepens the gap by no more than this passes
