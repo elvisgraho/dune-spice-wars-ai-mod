@@ -27,25 +27,59 @@ BC_PASS_T = 10       # s: one `bcpass` row per faction this often
 
 
 def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
-    """A member at peace with the target while its plan still holds level 2 (a forced peace or its grace): keep the armies
-    that are mustered at its staging structure (or on their way there with our live claim) claimed there, so vanilla's
-    picks, heals and sieges don't spread them while the peace lasts; no numbers, no phase, no go. A free army joins only
-    when it already stands within BC_STAGE_AT of the staging (nothing is recruited or walked in peace); one under the
-    refill floors, in a strike or waiting out a worm is left to vanilla. Log `bcamp` act `nowar` (tgt the base, s the staging,
-    n the armies held), once per 30 s. The claims lapse CLAIM_TTL s after the plan or the pass stops."""
+    """A member at peace with the target while its plan still holds level 2 (a forced peace or its grace): no numbers, no phase,
+    no go. Two modes, by the peace's time left (`left` s: the engine's PeaceGracePeriod on the pair,
+    `$HDiplomacy.getRemainingPeaceOfferingGracePeriod`, read rounded down; the pair re-declares when it ends, rules/pairs.py)
+    against BC_NP_BACK (the time an army needs for a capture trip and the walk back to staging):
+    - left above it (release): the campaign lets the armies go. Their claims are not renewed (they lapse in CLAIM_TTL s), a
+      protected marcher's membership ends (`bcmem` act release why peace: it would hold P_RAZE for the whole peace) and the
+      campaign stamp is dropped, so Annex picks, neutral captures and the rest of strat can use them (killplan
+      20261218-005819: Smugglers' 9 armies stood at staging for the whole 300 s peace, `nowar` n 5-9, while the leader went
+      27k -> 28k). Log `bcamp` act `nrel` (tgt the base, n released this pass, na all armies, left s of the peace), once per 30 s.
+    - left within it (recall): the armies that are mustered at the staging structure (or on their way there with our live
+      claim) stay claimed there, and a free army outside BC_STAGE_AT walks to it (plain Move, every BC_MOVE_T s, after the refill
+      floors and the strike skips; one in a strike, a waiting worm or an order of its own is left to vanilla), so the stack
+      stands at staging when the war returns. Log `bcamp` act `nowar` (tgt the base, s the staging, n the armies held), once
+      per 30 s. The claims lapse CLAIM_TTL s after the plan or the pass stops."""
     u = 'npst_'  # fixed labels: emitted once, and the smoke test starts at `npst_s`
     fb.label(u + 's')
     n = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n, src=b.const('i32', 0))
+    rel, rc = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=rel, value=False)
+    fb.op('Bool', dst=rc, value=False)
+    left = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=left, src=b.const('f64', 0))
     fb.op('JNull', reg=stg, offset=u + 'e')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset=u + 'e')
     my, mlen = _my_armies(fb, b, fac, u + 'e')
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
+    # the peace's time left against the walk back; no reading (no owner): hold, never recall
+    fb.op('JNull', reg=be, offset=u + 'nl')
+    ow = b.call('ent.Entity.get_owner', be)
+    fb.op('JNull', reg=ow, offset=u + 'nl')
+    fb.op('Mul', dst=left, a=b.call('$HDiplomacy.getRemainingPeaceOfferingGracePeriod', fac, ow), b=b.const('f64', bks.DAY))
+    fb.op('Bool', dst=rc, value=True)
+    fb.op('JSLte', a=left, b=b.const('f64', BC_NP_BACK), offset=u + 'nl')
+    fb.op('Bool', dst=rc, value=False)
+    fb.op('Bool', dst=rel, value=True)
+    fb.label(u + 'nl')
+    fb.op('JFalse', cond=rel, offset=u + 'h')
+    k2 = fb.reg(cx.t('i32'))
+    x2 = _army_loop(fb, b, my, mlen, k2, u + 'rl', u + 'e')
+    bks.march_release(fb, b, cx, helpers, x2, 'release', 'peace')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', bcmc, fb.dyn(x2)), offset=u + 'rl')
+    b.call('haxe.ds.ObjectMap.remove', bcmc, fb.dyn(x2))
+    fb.op('Incr', dst=n)
+    fb.op('JAlways', offset=u + 'rl')
+    fb.label(u + 'h')
     k = fb.reg(cx.t('i32'))
     ok = fb.reg(cx.t('bool'))
+    far = fb.reg(cx.t('bool'))
     ocq, d = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     x = _army_loop(fb, b, my, mlen, k, u + 'l', u + 'e')
+    fb.op('Bool', dst=far, value=False)
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset=u + 'l')
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset=u + 'f')
@@ -54,17 +88,28 @@ def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
     _rallying(fb, b, cx, x, t, u + 'o', u + 'l')
     fb.label(u + 'f')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, stg))
-    fb.op('JSGt', a=d, b=b.const('f64', BC_STAGE_AT), offset=u + 'l')
+    fb.op('JSLte', a=d, b=b.const('f64', BC_STAGE_AT), offset=u + 'o')
+    fb.op('JFalse', cond=rc, offset=u + 'l')  # outside the staging: walked in only in the recall window
+    fb.op('Bool', dst=far, value=True)
     fb.label(u + 'o')
     _refill_gate(fb, b, cx, x, u + 'l', u + 'rg')
     _skip_striking(fb, b, cx, helpers, x, u + 'l')
     _claim_member(fb, b, cx, helpers, bcmc, x, t, u + 'l')
     fb.op('Incr', dst=n)
+    fb.op('JFalse', cond=far, offset=u + 'l')
+    _throttle(fb, b, cx, 'bcnm', x, BC_MOVE_T, u + 'l')
+    _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'e')
+    fb.op('JTrue', cond=rel, offset=u + 'r')
     _throttle(fb, b, cx, 'bcnw', fac, 30, u + 'd')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nowar'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
                                           ('s', stg), ('n', fb.dyn(n))])
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'r')
+    _throttle(fb, b, cx, 'bcnr', fac, 30, u + 'd')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nrel'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
+                                          ('n', fb.dyn(n)), ('na', fb.dyn(mlen)), ('left', left)])
     fb.label(u + 'd')
 
 
@@ -135,8 +180,8 @@ def build_bk_campaign(cx, helpers, pw, free):
     # Plan membership can precede a successful declaration. Never take armies for a peaceful target.
     # A member out of war with the target (a forced peace and its grace period: Diplomatic Congress winner, PeaceGracePeriod)
     # is no member of the numbers (bkcamp/numbers.py leaves its armies out of P / M, no pass of it reaches the ring, its `bcgp` post
-    # goes stale in 2 x BC_T s), but it is not released either: `_emit_npstage` keeps its armies at the staging structure for the
-    # moment the war returns (pairs.py re-declares when the grace ends; killplan 134810: Harkonnen's pass ended at `nowar`, its
+    # goes stale in 2 x BC_T s); `_emit_npstage` releases its armies while the peace lasts longer than BC_NP_BACK and keeps / recalls them
+    # at the staging structure for the moment the war returns (pairs.py re-declares when the grace ends; killplan 134810: Harkonnen's pass ended at `nowar`, its
     # claims lapsed, its armies went to vanilla's picks and walked in one to three at a time 300 s later)
     npc = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=npc, value=False)
