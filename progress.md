@@ -424,7 +424,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   winnable); C1 deny deadlock (`council.py` `cvs_fre`: no single denier covers the ~1500 margin, each casts free votes
   only, pooled they had 3744; pivot4 C8 6214920 must hold); the pursue ballot goes all-in; `emit_surplus_cut` counts
   Smugglers' idle 880-1160 bank as opposition, so C3 Atreides 960 / Fremen 1030 went on landslides. Sent the cut and
-  all-in evidence to the Landsraad early-voter agent; deny timing / deadlock next once council* is free. Micro flee
+  all-in evidence to the Landsraad early-voter agent. Built (0152d5b, unrun): `checkAction("Votes")` placed and
+  committed an uncommitted faction's ballot in one call, so early voters never saw later ballots; `build_council_commit`
+  (wraps `LandsraadManager.commitAction`; empty phase = clean hold) holds an AI faction's Votes commit until council
+  time left <= CN_COMMIT_S + CN_COMMIT_GAP per pending AI faction, one commit per turn; the placeVotes wrapper's first
+  call per council (marker `cnvt`) is the full logic, later calls only trim; an uncommitted faction with a placed ballot
+  counts CN_TENT_MARGIN, not its whole `getFactionVotesLeft` (the idle-bank case); `topup` (last committer only,
+  CN_TOPUP_MAX, within stock - reserve) raises a ballot short of the reach (SisterhoodInvolvement 106/105); order is
+  cut / topup, then lost (changes ea8081c). Check: `cnact` `commit` staggered, `cut` rows for early voters, `topup`
+  `res` 1 vs the `cnr` winner, `cnpay` `pi` below H 1330 / A 1380 / S 1190 / F 1400, no `cnasm` repeats. Open: the
+  Governor pursue all-in (TESTBED ~688), `deny` sizing against the leader's whole votesLeft, the live tick / phase end;
+  deny timing / deadlock next. Micro flee
   dither (Atreides #2178: Flee point 3-6 from the army inside FLEE_ARRIVE_R 20, Attack / Flee / Idle every ~1.5 s,
   `micro.py` `_flee_pre` / `flee_owned`) next once micro.py is free.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
