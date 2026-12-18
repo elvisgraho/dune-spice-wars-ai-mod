@@ -70,6 +70,24 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (216) (9357ab5, unrun; extends a840ef3): research cuts the Crafts Workshop unlock development from vanilla's
+  score map (RR_W, as the CHOAM cut) while no special-region village is owned or lands within RR_PASSIVE_SOON days; the
+  passive request and the cut share `_passive_live`; row `rpass` (f, live, on change). 182515: Harkonnen's vanilla pick
+  took Symbols of Authority (403, g4251-4886) with no special village all match. Smugglers' Valuable Trinkets
+  (g2224-3069) was legitimate (Hay-ur special, owned g2210-~3900). Check: `rpass` live 0 with no special village and no
+  SymbolsOfAuthority `rdev start`; `rsteer` req 4 only at live 1.
+  Built (215) (93526f1, unrun; refines 675967c): `bkill.py` `NEAR_D` 45 is removed. A Hegemony contender strictly the
+  nearest real finish at <= NEAR_RATIO 0.75 x the sitting leader's days is crowned at any distance after `NEAR_HOLD` 180
+  s held without a break. 182515: Atreides 74 vs Fremen 105 d at g4720 (0.70), 62 vs 98 at g4970; the cap kept Fremen
+  the leader g4430-5470. 231522's flip was the position overtake (`OVERTAKE_K`), not this rule. Check: `bkill act
+  leader` / `rival` follow the nearer finish ~180 s after the ratio holds, no flip within 600 s, `dlead` and `bcamp`
+  `tf` follow.
+  Built (214) (6e63a21, unrun; refines 2576b22 / Built (200)): racer assassination counts paid Intel as sunk. 182515:
+  Fremen bought the Assassination at g4917; `asnrace.emit_need` still counted 600 Intel (87 d vs eta 74), dropped the
+  target, and the mission sat held ~1700 s unused (`opatk` 0 rows). `paid_intel` takes the start's 500 (mission held or
+  running) and the cells' 100 (InfiltrationCells held / started, or cells placed) off the gap; the Intel bank in
+  buying.py reads the same need. `mission_present` is shared with buying's Cease Fire test. Check: `opbuy`
+  Assassination, then `opatg` race 1 with no `asnskip` why 2, `ophold` held -> started, `opatk` start / prog / done.
   Built (213) (e0837ee, unrun): the silent game exit about 5 real s into `normal` at g 65.6 / 66.0 (172756 and 173139,
   the first building pass; no exception, dump or Windows event) was the building-score wrapper chain's summed frames:
   each wrapper keeps its frame while the inner one runs (reserve-hold > turret-steer > airfield > wonder > main-rank >
@@ -974,6 +992,29 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- `182515` (normal, 07c724c), found and not built (the loop stopped 2026-12-18 at the user's word):
+  (a) CHOAM `choam._stake_buy` takes `want` < one lot as the stake reached: Atreides stopped at 160 of 1649 shares (9.70 %,
+  line 164.9) after ~5.7k Solari, then sat on 5-10k Solari to the end; a line stake is done only over the line.
+  (b) Diplomatic Congresses ballot `ballotviews._judge_congress` credits +16 per war a win ends, though the voter's own `dmz`
+  / base-kill plan or the winner re-declares it at the grace end: Fremen paid 60 (g2401, re-declared g2735 by its `dmz`) and
+  260 (g5403, Harkonnen-Atreides and Harkonnen-Fremen re-declared ~310 s later), freeing the race leader; (203) failed.
+  (c) `RenegadeControl` villages count as capture slots (`hegfinish._scan_captures`, `pannexsweep._pannex_ok`): Atreides'
+  `u1` Sadram g5210 to the end, 172 `pannex` BlockedBy(RenegadeControl) on Sadram / Aynha / Dalval; `fin` ~590 s early.
+  (d) `sol-balance` shed Smugglers' Qafdud defence (10 `soldis` g2500) as Harkonnen's campaign on it opened (`bcamp` vd 10
+  g2505, `footgo` g2710); it reads no threat on the village the army holds.
+  (e) Fremen's O-waz Annex g5789 at `sfc` `ta` 354k while `thp` was 835k and Atreides' 1.0-1.35M stack stood ~130 away;
+  `sinc` cancel g5912 with no `sengcut` first ((193) failed); the Gur-nun strike muster fell 590k -> 175k.
+  (f) Atreides' finishing Annexes 800+ away (Nunin g6373, Alifras g6662) while Fremen took its Sablat (g6610, `cneed`
+  `dm` 876): the finishing bar weighs no home-defence cost.
+  (g) No joint strike on the leader: three coalitions g4730-6750, Fremen `footx` why 5 every sample, `vswait` g5715
+  K 334k + gc 605k < need 1.22M while pooled P 1.33M sat at 12 places; each member waits on `K + gc >= need` alone.
+  (h) Atreides' 14-19 free armies idle in capture mode g4770-5705 (`footx` why 4, Authority 6-108 vs `cm` 262-357).
+  (i) Harkonnen's Odnun Annexes (g3890, 4419, 5373) cancelled 50-70 s in by its own prio-5 Defense orders; the `afu`
+  `stuck` back-off held g5068-5220 with Authority 438-472 over the 444 need.
+  (j) Smugglers never scored a Crafts Workshop at Hay-ur after Valuable Trinkets finished (g3069; slot-full /
+  `econ._passive_swap` path).
+  (k) Influence idle at the cap: Smugglers 46 of 161 snaps from g1800, Harkonnen paid 0 in 11 councils.
+  (l) (206) `abort weak` within 30 s twice (Harkonnen g3710, Atreides g4128): H rose 3.6-6x, the start estimate undercounts.
 - Killplan `071904` (210e9ee): Atreides Hegemony win g2925. Open: Built (59) / (60) / (74) below; Cease Fire never
   castable (no Diplomatic Congresses ballot); `raid refuse why ready` `nf` / `nl` / `nk` (d1b273c): which of the three
   dominates Harkonnen's `n` 0 of `nr` 4-14; `footx` `eta` (3b137d8): `den` vs `eta` while the real finish is 10+ d.
