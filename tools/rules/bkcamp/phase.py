@@ -31,7 +31,7 @@ BC_GO_MAX = 300      # s: a try lasts at most this, then regroup (300: a Raze de
 BC_GO_CAP = 600      # s: a go held by its live Raze ends after this anyway ...
 BC_GO_CAP_DMG = 1200 # ... this long once the base is below BC_DMG_HP of its life (keep pressing)
 BC_DMG_HP = 0.97
-BC_STALE = 30       # s: a campaign no member ran this long starts over in attrition
+BC_STALE = 30       # s: a campaign no member ran this long is paused: its clocks stand still, a go re-arms at its force test
 BC_KS_KIT_WAIT = 600  # kit strike: a go waits for Defense Breaches held by a member this long into the muster
 BC_KS_NOPREP = 120   # s: with no member holding / starting Defense Breaches and none at Landsraad 2 (nobody can buy it), a go waits only this long
                      # (151125: ~540 s wait for a kit the designated member, at Landsraad 0 with every agent placed, could not start; a guess)
@@ -280,22 +280,29 @@ def _emit_phase(c):
     fb.op('JNull', reg=sv, offset='pt_n')
     fb.op('SafeCast', dst=since, src=sv)
     fb.label('pt_n')
-    # a campaign nobody ran for BC_STALE s (the plan stopped: level drop, truce) starts over in attrition (map
-    # `bcseen` base -> last pass; a stale muster / go phase fired its timeouts at once on resume; review 2026-10-24)
+    # a campaign nobody ran for BC_STALE s (the plan stopped: level drop, truce) is paused, not over (map `bcseen` base -> last
+    # pass). What a pause breaks is the clocks: a muster / regroup timer counted the gap (fired its timeouts at once on resume;
+    # review 2026-10-24), and a go's armies were released with its claims. So the clocks stand still (phase 1 / 3: `since` moves
+    # on by the gap) and a go is a try that ended: it re-arms in place at the go's own force test (`p_rearm`: go again with a new
+    # go time, else muster). The old reset to attrition threw away a muster that had reached the go bar: killplan 040226 g3400,
+    # Fremen 2 -> 0 `stale age 45` with M 1.44M against D 1.06M, the plan's decision flipped to level 1 for 45 s (g3355-3400)
+    # and back, all three members' passes stopped for it
+    gone = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=gone, value=False)
     bcseen = _global_map(fb, b, cx, bks.SEEN)
     snq = _age(fb, b, cx, bcseen, be, t, 'seen_ok')
     fb.op('JSLte', a=snq, b=b.const('f64', BC_STALE), offset='seen_ok')
-    # the reset is a phase change like any other: one row (`why stale`, `age` s since the last pass; killplan 090152 read
-    # ph 1 -> 0 across a 295 s gap with no row). Phase 0 resets nothing, so it logs nothing; the first member to see the gap
-    # logs, the others read the phase it set
-    fb.op('JEq', a=ph, b=b.const('i32', 0), offset='st_nl')
+    # one row (`why paused`, `age` s since the last pass); the first member to see the gap logs, the others read the phase /
+    # clocks it kept. Attrition has no clock: nothing to pause, no row
+    fb.op('JEq', a=ph, b=b.const('i32', 0), offset='seen_ok')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('from', fb.dyn(ph)),
-                                          ('to', fb.dyn(b.const('i32', 0))), ('why', 'stale'), ('age', snq)])
-    fb.label('st_nl')
-    fb.op('Mov', dst=ph, src=b.const('i32', 0))
-    fb.op('Mov', dst=since, src=t)
-    b.call('haxe.ds.ObjectMap.set', bcp, fb.dyn(be), fb.dyn(ph))
-    b.call('haxe.ds.ObjectMap.set', bcpt, fb.dyn(be), fb.dyn(t))
+                                          ('to', fb.dyn(ph)), ('why', 'paused'), ('age', snq)])
+    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset='st_fz')
+    fb.op('Bool', dst=gone, value=True)
+    fb.op('JAlways', offset='seen_ok')
+    fb.label('st_fz')
+    fb.op('Add', dst=since, a=since, b=snq)
+    b.call('haxe.ds.ObjectMap.set', bcpt, fb.dyn(be), fb.dyn(since))
     fb.label('seen_ok')
     b.call('haxe.ds.ObjectMap.set', bcseen, fb.dyn(be), fb.dyn(t))
     el = fb.reg(cx.t('f64'))
@@ -473,6 +480,10 @@ def _emit_phase(c):
         _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kittimeout'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
                                               ('M', mm_), ('D', dd), ('sab', ksab)])
         fb.label(ok_)
+    fb.op('JFalse', cond=gone, offset='p_ng')  # a go the pause left behind: the re-arm's force test, not the go's timers
+    fb.op('Mov', dst=nph, src=b.const('i32', 2))
+    fb.op('JAlways', offset='p_rearm')
+    fb.label('p_ng')
     for n_ in range(4):
         fb.op('JEq', a=ph, b=b.const('i32', n_), offset=f'p{n_}')
     fb.op('JAlways', offset='p_none')
