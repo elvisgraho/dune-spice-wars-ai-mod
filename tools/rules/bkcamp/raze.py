@@ -30,6 +30,7 @@ def _emit_raze(c):
     _late_member_wave(fb, b, cx, fac, be, t, gt, BC_WAVE_JOIN)  # a member late to the committed strike waits for the pack bar (shared.py)
     # no walk timers: the wave leaves the ring together
     dwq, dwm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # scratch below
+    djx, djy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the stack's fight point a walker is called to (`_march_join`)
     fb.label('dw_go')
     dns, dfg = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n, src=b.const('i32', 0))
@@ -218,7 +219,8 @@ def _emit_raze(c):
     fb.label('dr_wv_ok')
     _dist2(fb, b, dx_, apx, apy, dpq, dwm)
     fb.op('JSLte', a=dpq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='dr_sp')
-    _throttle(fb, b, cx, 'bcdm', dx_, BC_MOVE_T, 'dr_actn')
+    _march_slot(fb, b, cx, 'bcdm', dx_, 'dr_actn')
+    _march_join(fb, b, cx, dx_, fac, t, djx, djy, 'dr_jn')  # the engaged stack calls its marchers in, as go.py's march does
     _route_move(dx_, None, 'dr_spd', 'dr', tzone=apz, tx=apx, ty=apy)
     fb.label('dr_spd')
     _move_to(fb, b, cx, dx_, apx, apy, fac)
@@ -314,10 +316,14 @@ def _emit_raze(c):
     b.call('haxe.ds.ObjectMap.set', bccw, fb.dyn(dx_), fb.dyn(t))
     fb.op('JAlways', offset='dr_actn')
     fb.label('dr_mv')
-    _throttle(fb, b, cx, 'bcdm', dx_, BC_MOVE_T, 'dr_actn')
+    _march_slot(fb, b, cx, 'bcdm', dx_, 'dr_actn')
+    _march_join(fb, b, cx, dx_, fac, t, djx, djy, 'dr_jn')
     _route_move(dx_, dob, 'dr_dir', 'dr', fail='dr_mf')
     fb.label('dr_dir')
     _move_to(fb, b, cx, dx_, b.field(dob, 'posx'), b.field(dob, 'posy'), fac, rejected='dr_mf')
+    fb.op('JAlways', offset='dr_actn')
+    fb.label('dr_jn')
+    _move_to(fb, b, cx, dx_, djx, djy, fac, rejected='dr_mf')
     fb.label('dr_actn')
     # a member of this go that sent, waited for the column or was throttled: the accepted departure / explicit admission (a refused
     # send went to `dr_mf`: released, sent again next pass)

@@ -213,6 +213,16 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.map_ids['bccw']][a] = 100
         self.reaches(p, 'dr_cc', {'dr_mv', 'dr_actn'})
 
+    def test_raze_column_walker_joins_the_stacks_fight_runs(self):
+        """The engaged stack's fight point (`mfx` / `mfy` / `mft`, heal/retreat.py `_rt_march`) calls a wave walker in reach straight in
+        (`dr_jn`, shared.py `_march_join`); smoke only: the section runs, no choice is pinned."""
+        a, fac = Obj(posx=300, posy=0), Obj()
+        a['zone'] = Obj(owner=fac)
+        p = self.p.setup('_emit_raze', drear=0, dq=400, dx_=a, fac=fac, t=230, gt=50)
+        for nm, v in (('mfx', 0.0), ('mfy', 0.0), ('mft', 225.0)):
+            p.maps[p.map_ids[nm]][fac] = v
+        self.reaches(p, 'dr_mv', {'dr_jn', 'dr_actn'})
+
     def test_raze_wave_chase_is_not_a_fight_at_the_base(self):
         """A wave member of this go (`bcdpa` >= the go time) fighting a target the shared decision refuses (aimod_leave < 0)
         is on a chase: `dr_nf` (ArmySiege re-sent); one it allows is micro's (`dr_fg`); a fight with no army target keeps

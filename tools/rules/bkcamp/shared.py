@@ -623,6 +623,50 @@ def _log_skip(fb, b, cx, helpers, fac, be, army, why, done):
                                           ('bo', bo), ('hp%', sk_hp), ('su%', sk_su)])
 
 
+def _march_slot(fb, b, cx, name, z, skip):
+    """The march's send slot for walker `z` (map `name`): a walker whose Move ended (no action) is sent its next hop at once; one still
+    walking at most every BC_MOVE_T s (jumps to `skip` otherwise). A hop ends where the zone route's next centre is, and the old fixed slot left
+    every army idle from its arrival to the next slot: armies whose hops are long enough to fill the slot never idled (killplan 020953 go 2380,
+    Harkonnen: hop 231 for the westmost army, 152 for the other six, which stood 12 s per slot at the zone edge; 150 behind after two slots,
+    then a lone army met 51k Atreides at raw 6). Walking continuously, a stack keeps the spacing it left with. go.py's march and raze.py's
+    wave loop use it."""
+    u = _uid('ms')
+    fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', z), offset=u + 'i')
+    _throttle(fb, b, cx, name, z, BC_MOVE_T, skip)
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'i')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(z), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    fb.label(u + 'd')
+
+
+def _march_join(fb, b, cx, z, fac, t, zx, zy, join):
+    """The stack's fight (heal/retreat.py `_rt_march`: a fight with one of our marchers that the whole march holds, map `mfx` / `mfy` / `mft`
+    by faction, fresh for MARCH_JOIN_T s) calls the marcher `z` between FLEE_R and MARCH_JOIN_R of it straight in, not by its own route hop:
+    a stack plows through fights as one stack (killplan 020953: the front half fought, the rear half walked on to a waypoint 100-135 away).
+    Sets (zx, zy) to the fight point and jumps to `join`; otherwise falls through. The one join both march loops use (go.py `gz_mv`, raze.py's
+    wave loop)."""
+    u = _uid('mj')
+    jmx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mfx'), fb.dyn(fac))
+    fb.op('JNull', reg=jmx, offset=u)
+    jmy = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mfy'), fb.dyn(fac))
+    fb.op('JNull', reg=jmy, offset=u)
+    jmt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mft'), fb.dyn(fac))
+    fb.op('JNull', reg=jmt, offset=u)
+    jfx, jfy, jft, jd, jd2 = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('SafeCast', dst=jfx, src=jmx)
+    fb.op('SafeCast', dst=jfy, src=jmy)
+    fb.op('SafeCast', dst=jft, src=jmt)
+    fb.op('Sub', dst=jft, a=t, b=jft)
+    fb.op('JSGt', a=jft, b=b.const('f64', MARCH_JOIN_T), offset=u)
+    _dist2(fb, b, z, jfx, jfy, jd, jd2)
+    fb.op('JSLte', a=jd, b=b.const('f64', FLEE_R * FLEE_R), offset=u)  # already in the fight
+    fb.op('JSGt', a=jd, b=b.const('f64', MARCH_JOIN_R * MARCH_JOIN_R), offset=u)
+    fb.op('Mov', dst=zx, src=jfx)
+    fb.op('Mov', dst=zy, src=jfy)
+    fb.op('JAlways', offset=join)
+    fb.label(u)
+
+
 def _late_member_wave(fb, b, cx, fac, be, t, gt, join):
     """A member that has not launched in this go `join` s after the strike commit is a late member (a far member whose
     armies walk in one by one: killplan 134810, Harkonnen's three `wave` rows K 26k / 26k / 58k, each one army alone into the
