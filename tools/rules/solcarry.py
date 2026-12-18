@@ -80,14 +80,46 @@ def unit_floor():
 
 
 def solari_carry(fb, b, cx, fac):
-    """(net, stock, carry) f64 registers of faction register `fac`: carry = net Solari a day + stock / NEED_DAYS (a debt counts
-    negative)."""
-    net, stock, carry = (fb.reg(cx.t('f64')) for _ in range(3))
+    """(net, stock, carry) f64 registers of faction register `fac`: net = the STRUCTURAL net Solari a day, carry = net + stock /
+    NEED_DAYS (a debt counts negative). The one reading every Solari decision shares (sol-recruit, sol-balance, upkeep-pick, the
+    CHOAM stake's path funding, uhq-gate): the instant `getCachedResNetProd` swings -102 .. +168 within 30 s (125938 Harkonnen
+    g4770-4800), so it is a time-weighted mean of it over NEED_DAYS days (maps `solema` / `solemt`, updated by every reader; a
+    reader at the same instant adds nothing). `credit_net` adds an upkeep the caller has just removed."""
+    net, stock, carry, ema, al, dn, tnow = (fb.reg(cx.t('f64')) for _ in range(7))
+    u = _uid('sn')
+    emap, emt = _global_map(fb, b, cx, 'solema'), _global_map(fb, b, cx, 'solemt')
     fb.op('Mov', dst=net, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
+    fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
+    fb.op('Mov', dst=ema, src=net)
+    ev = b.call('haxe.ds.ObjectMap.get', emap, fb.dyn(fac))
+    fb.op('JNull', reg=ev, offset=u + 's')
+    fb.op('SafeCast', dst=ema, src=ev)
+    _age(fb, b, cx, emt, fac, tnow, u + 's', dst=al)
+    fb.op('SDiv', dst=al, a=al, b=b.const('f64', NEED_DAYS * bks.DAY))
+    fb.op('JSLt', a=al, b=b.const('f64', 1), offset=u + 'a')
+    fb.op('Mov', dst=al, src=b.const('f64', 1))
+    fb.label(u + 'a')
+    fb.op('JSGte', a=al, b=b.const('f64', 0), offset=u + 'b')   # a clock that went back
+    fb.op('Mov', dst=al, src=b.const('f64', 0))
+    fb.label(u + 'b')
+    fb.op('Sub', dst=dn, a=net, b=ema)
+    fb.op('Mul', dst=dn, a=dn, b=al)
+    fb.op('Add', dst=ema, a=ema, b=dn)
+    fb.label(u + 's')
+    b.call('haxe.ds.ObjectMap.set', emap, fb.dyn(fac), fb.dyn(ema))
+    b.call('haxe.ds.ObjectMap.set', emt, fb.dyn(fac), fb.dyn(tnow))
+    fb.op('Mov', dst=net, src=ema)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
     fb.op('SDiv', dst=carry, a=stock, b=b.const('f64', NEED_DAYS))
     fb.op('Add', dst=carry, a=carry, b=net)
     return net, stock, carry
+
+
+def credit_net(fb, b, cx, fac, net, upkeep):
+    """Add the Solari upkeep a day just removed (a disbanded army) to the structural net `net` (a register of `solari_carry`) and
+    store it: the mean lags, and the next pass must not shed the same upkeep twice."""
+    fb.op('Add', dst=net, a=net, b=upkeep)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'solema'), fb.dyn(fac), fb.dyn(net))
 
 
 def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
@@ -182,32 +214,10 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('JNull', reg=fac, offset='orig')
     zero = b.const('f64', 0)
     ks, ki = b.const('i32', RES_SOLARI), b.const('i32', CP_RES)
-    net, stock, _ = solari_carry(fb, b, cx, fac)
+    net, stock, cv = solari_carry(fb, b, cx, fac)   # net: the structural net; cv: its carry, the debt repaid over the horizon or not
     tnow = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
-    # the structural net: a time-weighted mean of the instant net over NEED_DAYS days (the net swings -102 .. +168 within 30 s: 125938
-    # Harkonnen g4770-4800), updated on every pass, so a trough or a one-off spend is not read as the income
-    ema, emap, emt = fb.reg(cx.t('f64')), _global_map(fb, b, cx, 'solema'), _global_map(fb, b, cx, 'solemt')
-    fb.op('Mov', dst=ema, src=net)
-    ev = b.call('haxe.ds.ObjectMap.get', emap, fb.dyn(fac))
-    fb.op('JNull', reg=ev, offset='emset')
-    fb.op('SafeCast', dst=ema, src=ev)
-    al = _age(fb, b, cx, emt, fac, tnow, 'emset')
-    fb.op('SDiv', dst=al, a=al, b=b.const('f64', NEED_DAYS * bks.DAY))
-    fb.op('JSLt', a=al, b=b.const('f64', 1), offset='alok')
-    fb.op('Mov', dst=al, src=b.const('f64', 1))
-    fb.label('alok')
-    dn = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=dn, a=net, b=ema)
-    fb.op('Mul', dst=dn, a=dn, b=al)
-    fb.op('Add', dst=ema, a=ema, b=dn)
-    fb.label('emset')
-    b.call('haxe.ds.ObjectMap.set', emap, fb.dyn(fac), fb.dyn(ema))
-    b.call('haxe.ds.ObjectMap.set', emt, fb.dyn(fac), fb.dyn(tnow))
     fb.op('JSGte', a=stock, b=zero, offset='orig')   # no debt
-    cv = fb.reg(cx.t('f64'))   # the carry on the structural net: the debt is repaid over the horizon, or it is not
-    fb.op('SDiv', dst=cv, a=stock, b=b.const('f64', NEED_DAYS))
-    fb.op('Add', dst=cv, a=cv, b=ema)
     fb.op('JSGte', a=cv, b=zero, offset='orig')
     _throttle(fb, b, cx, 'solbal', fac, SOL_BAL_T, 'orig')
     sg = fb.reg(cx.t('bool'))   # a real base siege (bkstate.own_base_siege with its forecast leg): committed armies are no candidates
@@ -293,9 +303,8 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     b.call('hl.types.ArrayObj.remove', cands, fb.dyn(best))
     upb = b.call('ent.Entity.getUpkeep', best, ks, nul)
     fb.op('Add', dst=got, a=got, b=upb)
-    fb.op('Add', dst=ema, a=ema, b=upb)   # the structural net already counts the shed upkeep (it lags): the next pass must not shed it twice
-    b.call('haxe.ds.ObjectMap.set', emap, fb.dyn(fac), fb.dyn(ema))
-    _log_ev(fb, b, cx, helpers, 'soldis', [('f', fb.get(fac, 'kind')), ('a', best), ('sol', upb), ('net', ema), ('stock', stock)])
+    credit_net(fb, b, cx, fac, net, upb)
+    _log_ev(fb, b, cx, helpers, 'soldis', [('f', fb.get(fac, 'kind')), ('a', best), ('sol', upb), ('net', net), ('stock', stock)])
     b.call('ent.Unit.disband', best)
     fb.op('JAlways', offset='sel')
     fb.label('orig')

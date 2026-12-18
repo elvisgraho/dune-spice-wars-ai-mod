@@ -278,7 +278,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=why, src=fb.string('defend'))
     fb.op('JAlways', offset=note)
     fb.label(sg)
-    path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, net, wr, why, note)
+    path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note)
     pool_ok, px_ok = _uid('chpo'), _uid('chpx')
     fb.op('JSGte', a=lv, b=one, offset=pool_ok)  # an empty pool: nothing to buy, nothing called
     fb.op('Mov', dst=why, src=fb.string('pool'))

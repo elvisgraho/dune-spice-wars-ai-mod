@@ -23,6 +23,7 @@ the quote outran the model, the test failed after 40 shares and the sale paid 0.
 over. Held shares cost nothing (no upkeep, no dividend, the pool they left stays out), a sale always costs the spread, so a faction
 holds what it bought and never sells; it starts only a run that the Solari in hand and the income of the run itself pay."""
 from rules.common import *  # noqa: F401,F403
+from rules.solcarry import solari_carry
 
 CH_RUN_IMPACT = 10     # quote growth per unit of kb / total: ln(3473 / 2497) / (35 / 1058) = 10 (match 20261218-125938, g1528-1558, open 236 -> 191)
 CH_COOLDOWN_D = 25     # days: the same-direction cooldown of the whole market (CMarket_Transaction_Same_Cooldown, docs/REVERSING.md "Cooldown")
@@ -37,7 +38,7 @@ def null_arg(fb, cx, fn_name, index):
     return r
 
 
-def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, net, wr, why, note):
+def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note):
     """Emitted inside `_stake_buy` before the lot is priced. Falls through when the faction buys on (not in plain stake mode,
     a Corrino, at or past the first line, or the whole path to the line is paid). Else sets `why` (`path`) and jumps to `note`:
     nothing is bought, nothing is sold."""
@@ -62,6 +63,7 @@ def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, net, wr, why, no
     fb.op('Add', dst=avg, a=avg, b=one)
     fb.op('Mul', dst=avg, a=avg, b=qb)
     fb.op('Mul', dst=c0, a=avg, b=kb)
+    net, _, _ = solari_carry(fb, b, cx, x)   # the structural net (rules/solcarry.py): a one-day trough does not stop a run, a spike does not start one
     # what funds it: the free Solari less the war's own and the kept floor, plus the income of the run's own days
     fb.op('Sub', dst=f, a=free, b=wr)
     fb.op('Sub', dst=f, a=f, b=b.const('f64', CH_KEEP_SOL))
