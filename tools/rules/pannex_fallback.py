@@ -58,6 +58,7 @@ def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
     fb.label('pa_free')
     pabm = b.call('ent.Faction.get_abilities', pfac)
     fb.op('JNull', reg=pabm, offset='pa_no')
+    _pannex_holder(fb, b, cx, pfac, 'pa_no')  # a faction without the ability is never asked (pa stays null, not `Invalid`)
     # candidates: the pick (pi -1), then every village of the state; one passing neutral village per pass, the pick at
     # once, else the one nearest our main base
     pbest, pcv = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))

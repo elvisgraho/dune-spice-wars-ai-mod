@@ -861,6 +861,19 @@ def _pannex_ok(fb, b, cx, fac, s, no, why=None):
         fb.label(ok)
 
 
+def _pannex_holder(fb, b, cx, fac, no):
+    """Jump to `no` unless faction register `fac` may hold PeacefullyAnnex: the engine's own test
+    `AbilityManager.isAbilityForFaction(Data.ability.byId.get('PeacefullyAnnex'), fac)` (the ability's props
+    `onlyForFactions` / `notForFactions` against `fac.kind`; vanilla: Atreides only; checkDisplayable answers `Invalid` to
+    everyone else). Read from the data at run time, so a modded faction that gets the ability is probed, one that does
+    not is skipped. A missing ability row counts as no holder."""
+    data = fb.reg(cx.t('$Data'))
+    fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
+    inf = b.call('haxe.ds.StringMap.get', b.field(b.field(data, 'ability'), 'byId'), fb.string('PeacefullyAnnex'))
+    fb.op('JNull', reg=inf, offset=no)
+    fb.op('JFalse', cond=b.call('logic.faction.$AbilityManager.isAbilityForFaction', inf, fac), offset=no)
+
+
 def _pannex_call(fb, b, cx, pabm, st, use=False):
     """EReason register: `AbilityManager.checkUseAbilityOn` (Success is enum index 1; the other constructs are the refusal)
     or, `use`, `useAbilityOn` of 'PeacefullyAnnex' on ent.Structure register `st` (args {src: DisplayTarget.Structure(st),
