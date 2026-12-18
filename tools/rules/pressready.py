@@ -118,6 +118,21 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_ski
     fb.label(u + 'n')
     tdy = fb.reg(cx.t('f64'))  # the walk's supply distance: deep desert at its real drain (rules/travel.py)
     fb.op('Call2', dst=tdy, fun=helpers['trip'], arg0=y, arg1=ve)
+    # only the leg off our land drains (GENERAL.md; vsup.py prices the engine's check the same way): an army standing inside
+    # our land pays the army's distance to our land + the village's (sd), not the straight line through our own ground.
+    # Killplan 070433: Harkonnen's 12 armies sat 235-288 from Zay-dak, 146 off our land, and every `refuse ready` read ns = nr
+    # because the whole straight line was priced at 0.7 per unit against max supply ~100-130
+    stt, lgl = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    ye = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ye, src=y)
+    fb.op('Mov', dst=stt, src=b.call('ent.Entity.getDistTo', ye, ve))
+    fb.op('JSLte', a=stt, b=b.const('f64', 1), offset=u + 'nl')
+    fb.op('Call2', dst=lgl, fun=helpers['land'], arg0=cho, arg1=ye)
+    fb.op('Add', dst=lgl, a=lgl, b=sd)
+    fb.op('JSGte', a=lgl, b=stt, offset=u + 'nl')
+    fb.op('Mul', dst=tdy, a=tdy, b=lgl)
+    fb.op('SDiv', dst=tdy, a=tdy, b=stt)
+    fb.label(u + 'nl')
     fb.op('CallN', dst=ok, fun=helpers['raidsup'], args=[y, tdy, sd, rdo, ve])
     fb.op('JFalse', cond=ok, offset=sup_skip or skip)
 
