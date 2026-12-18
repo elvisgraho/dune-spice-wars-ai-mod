@@ -264,6 +264,8 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JNotEq', a=b.field(z, 'owner'), b=eo, offset='away')
     fb.op('JSGt', a=sd, b=home_r, offset='cand')  # on its own land: only right next to us
     fb.label('away')
+    v = fb.reg(cx.t('ent.Structure'))  # the contest village (b); null on a chase (a), where _late is not reached
+    fb.op('Null', dst=v)
     fb.op('Mov', dst=pf, src=eo)
     fb.op('Mov', dst=anc, src=e)
     fb.op('Mov', dst=prey, src=e)
@@ -279,7 +281,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('vcand')
     fb.op('JSGte', a=i, b=vlen, offset='vdone')
-    v = b.cast(b.call('hl.types.ArrayObj.getDyn', villages, i), 'ent.Structure')
+    fb.op('Mov', dst=v, src=b.cast(b.call('hl.types.ArrayObj.getDyn', villages, i), 'ent.Structure'))
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=v, offset='vcand')
     fb.op('Bool', dst=minor, value=False)
