@@ -1013,7 +1013,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   council only if factions spend Influence on it in the Landsraad beforehand; no `invest` row all game (agent: verify,
   document in GENERAL.md / AI-POLICY, build). (g4b) held: 17 `lost`, none where the dropped side won.
   (cg3) not clean: C8 Diplomatic Congresses 579 v 575, Smugglers 520 for Fremen and Fremen 530 for Smugglers (each the
-  other's backer and rival; `ld` 1609 vs n 520) (agent). (29) not exercised (`sfc` bar 1 all game: no Hegemony route).
+  other's backer and rival; `ld` 1609 vs n 520). (29) not exercised (`sfc` bar 1 all game: no Hegemony route).
+  Built (cg4) (c0b9c4a, unrun): at C8 Smugglers voted first against Atreides, who had not placed (`ld` 1609 = its uncast
+  stock + later free votes), paid 280 Influence for n 520 as a pool share, counting on Fremen; Fremen scored its own win
+  -48 (ends its three wars) vs Smugglers' -16 and backed Smugglers (579 v 575); each sizing was locally right. `council.py`
+  pays no pool share while the rival's own votes to come (`ldp`, before `_later_free`) exceed CN_TENT_MARGIN: `fl keep`,
+  the last voter decides (d4bf3db's 052625 pool faced placed votes, still pooled). Check: no `fl pool` against an
+  unplaced rival, no Influence spent on a lost Diplomatic Congresses ballot.
   (30) one `pannex` Success (Atreides Qal-ur g4600), Atreides Authority-bound; Fremen / Harkonnen / Smugglers probe
   PeacefullyAnnex (Atreides-only) and log `pa Invalid` 12-58 times (agent). Traps: the `tsettle` alert scan cast param 0
   before the kind filter; the scan is gone since 8856f73. Race: Fremen 20.1k g3000 -> 25.2k end, sat at Authority 500
