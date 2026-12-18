@@ -3126,7 +3126,7 @@ class EmittedSectionsRun(unittest.TestCase):
                                                           eligible=lambda f, row: False)
         rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'nosurp']
         self.assertTrue(all(r['f'] == 'Atreides' and r['why'] in (
-            'obj', 'keep', 'elig', 'gov', 'chosen', 'top', 'inc', 'cost', 'rival', 'refused') for r in rows))
+            'obj', 'keep', 'elig', 'gov', 'chosen', 'top', 'inc', 'cost', 'expo', 'rival', 'refused') for r in rows))
 
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
                         committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0, again=False, auth=None,
