@@ -355,6 +355,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   capture orders -> `nowar` -> `dwar` with the armies at staging. Smugglers' Aldalus Annex (oid 48567) sieged 297 s
   with 2 armies at 11-12 hp after Atreides took the village (g2833, `sfire pr 0`; no enemy-village Annex completed in
   the log): agent on cancelling / re-pricing an Annex whose target turns into a war enemy's.
+  Peaceful Annexation in the forecast (e0ae095, unrun): it is a capture on the neutral village (`Structure.capture`
+  `.captures` kind `PeacefullyAnnex`, `startTime` / `duration` 5 d x `Capture_Duration_MRatio`, cost paid at start,
+  readable by every AI); a Pillage (Devastated: refund 1) or any owner change aborts it, war does not; the log's five
+  were vanilla `checkPeacefulAnnexation` (0 `pannex` rows). `_live_annex` reads a running one (paid: no Authority
+  wait); `_peace_ok` gives Atreides a likely-next route (Authority wait + PA_DAYS 5, no walk). `vheg` gains `u1`-`u3` /
+  `pu1`-`pu3` slot village ids and `pk` / `pq` Peaceful masks; the contest (`rcamp` bypass, CAP_RAID_W, DEN_CAP_W)
+  follows the slots unchanged, `_camp_holds` keeps the base push's armies. Check: `u1` = the village that lands, `rcamp`
+  skips stop there, `raid start` Pillages of `u` villages, a CaptureAborted alert.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
