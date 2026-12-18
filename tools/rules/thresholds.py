@@ -449,22 +449,17 @@ PANNEX_HOPS = 2   # ... and only on a village this many zones or more from our m
 # Authority went into HQs) and scores regular extensions only by cdb aiWeights (Whisperers Lair on no-Intel villages).
 UHQ_MIN = 3        # HQ cap = max(UHQ_MIN, UHQ_PER_VILLAGE x our villages); built ones are never removed
 UHQ_PER_VILLAGE = 3
-UHQ_AUTH = 5       # Annex reserve: next HQ's Authority = this x (HQs + 1) (data: InstallUWHeadquarter 5 + 5 per existing)
-UHQ_SOFT_PER_VILLAGE = 2  # Annex reserve only from this x our villages HQs on (below: HQs go up while the Annex is far)
-UHQ_NEAR_AU = 180  # ... or while Authority is within this of the cheapest Annex (~13 min of Smugglers income 0.23/s). Was 60: choamcouncil 011037, three installs of 35 (g2205, g2396, g2603) took each ~200 s of income with the Annex 124-181 short, one Annex in 1360 s; an install must not eat the income of an Annex that is saved for within ~13 min
-UHQ_RES_T = 120    # ... the cheapest Annex cost (annex.py `acmin`) counts this long after its last scoring
-UHQ_LV_T = 300     # ... and this long (and no pay bypass) while a village-reach stone was scored that recently (`lvst`): scans pause up to 290 s
+UHQ_AUTH = 5       # an install's Authority = this x (HQs + 1) at face (data: InstallUWHeadquarter 5 + RCostPerExistingHQ 5 per existing; Criminal Barons / Foot in the Door cut it, killplan 091121 paid ~0.68 of it)
+UHQ_HEG_DAY = 1.0  # Hegemony per day one HQ yields (GENERAL; killplan 091121 `vheg` p rose 120 per HQ per game hour = 1 a day)
+UHQ_DAYS_UNKNOWN = 120  # days of a match when no faction has a finish forecast yet (`vhfin0`): the horizon counts from this less the days played
 UHQ_MB_R = 500     # placement: a host village within this of its owner's main base scores up to ...
 UHQ_MB_W = 1.0     # ... x (1 + this) at the base (falls linearly to x 1 at UHQ_MB_R): hardly ever recaptured there
 UHQ_PLACE_W = 1.0  # placement: + this x the best production-extension gain at the village (vanilla score ~20-60)
 UHQ_EXT_BASE = 10  # extension score = this (vanilla AI_BuildingScore_BaseValue) + gain (Solari-equivalent / day), only
                    # when the host produces at least one listed resource's minimum; else no score: the slot waits
 UHQ_HU = 40        # Harvesters' Union (id TraffickingStation, +2% spice for us and allies): first everywhere
-# pay (rules/uhq.py `aimod_uhqpay`): the Annex reserve and the HQ cap protect Authority from filler HQs, not from one that
-# pays: any host passes the reserve when its best production-extension gain per day reaches UHQ_PAY_PER_AU x the Authority the
-# install costs (escalating cost: income HQs stop on their own around the 12th). No foothold pay: an HQ zone is no no-drain ground.
-UHQ_PAY_PER_AU = 0.25  # income pay needed per Authority of the install (gain / day; extension gains run 2-15)
-UHQ_PAY_FRESH = 1     # s: the placement honours the cap wrapper's pay flag this long (same tick)
+# An install is weighed against the Annex it delays (rules/uhq.py "Weigh"): it passes when days left x UHQ_HEG_DAY / its Authority
+# reaches the village's Hegemony / the Annex's Authority. The old age gates (UHQ_RES_T / UHQ_LV_T), the soft / near gates and the Solari pay lift are gone.
 RES_SOLARI, RES_PLASCRETE, RES_FUEL, RES_WATER, RES_KNOWLEDGE, RES_INTEL = 1, 2, 4, 5, 9, 54  # resource sheet rows
 # extension id -> flat score, or [(resource row, share of the host's production, Solari-equivalent weight, minimum host
 # production / day for the extension to qualify: any one listed resource at its minimum)]; an id not

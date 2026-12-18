@@ -181,30 +181,33 @@ class EmittedSectionsRun(unittest.TestCase):
                     self.assertEqual(need[fac], 180.0)
 
     def test_uhq_hold_runs_and_its_row_matches_its_stop(self):
-        """The Underworld HQ cap wrapper runs to its return with and without a fresh denial reading (`bcden` / `bcdnk`); its
-        stop flag is set exactly when a `uhqhold` row with f, n, left and need was written for the hold. Whether holding is
-        right is judged live."""
+        """The Underworld HQ cap wrapper runs to its return with and without a fresh denial reading (`bcden` / `bcdnk`) and with few
+        and many HQs; its stop flag is set exactly when a `uhqhold` row with f, n, left and need was written for the weigh, and a
+        pass that can install writes a `uhqpass` row with its `why`. Whether holding is right is judged live."""
         by_name = {n: f for f, n in self.p.names.items()}
         for need in (200.0, 20.0, None):
-            with self.subTest(need=need):
-                fac = Obj(kind='Smugglers', structures=Obj(array=[]))
-                p = self.p.setup('build_uhq_cap')
-                p.regs[0] = Obj(owner=fac)
-                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
-                if need is not None:
-                    p.maps[p.map_ids['bcden']][fac] = 100.0
-                    p.maps[p.map_ids['bcdnk']][fac] = need
-                p.handlers = {by_name['ent.Faction.getVillages']: lambda f: [Obj()], by_name['ent.Faction.getResource']: lambda f, i: 100.0,
-                              p.frame['orig'].findex.value: lambda *a: None}  # vanilla checkUWHeadquarters: not simulated here
-                for fid, v in p.built.items():  # rules/cost.py `split`: the wrapper's vanilla call goes through a timing proxy of its own
-                    if v[0].endswith('build_uhq_cap') and fid != p.frame['w']:
-                        p.handlers[fid] = lambda *a: None
-                p.logs = []
-                self.reaches(p, 0, {'ret'})
-                rows = [r for r in p.logs if r.get('e') == 'uhqhold']
-                self.assertEqual(bool(p.regs[p.frame['stop']]), bool(rows))
-                for r in rows:
-                    self.assertTrue({'f', 'n', 'left', 'need'} <= set(r))
+            for hqs in (0, 15):
+                with self.subTest(need=need, hqs=hqs):
+                    fac = Obj(kind='Smugglers', structures=Obj(array=[Obj(kind='UWHeadquarters') for _ in range(hqs)]))
+                    p = self.p.setup('build_uhq_cap')
+                    p.regs[0] = Obj(owner=fac)
+                    p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                    if need is not None:
+                        p.maps[p.map_ids['bcden']][fac] = 100.0
+                        p.maps[p.map_ids['bcdnk']][fac] = need
+                    p.handlers = {by_name['ent.Faction.getVillages']: lambda f: [Obj()], by_name['ent.Faction.getResource']: lambda f, i: 100.0,
+                                  p.frame['orig'].findex.value: lambda *a: None}  # vanilla checkUWHeadquarters: not simulated here
+                    for fid, v in p.built.items():  # rules/cost.py `split`: the wrapper's vanilla call goes through a timing proxy of its own
+                        if v[0].endswith('build_uhq_cap') and fid != p.frame['w']:
+                            p.handlers[fid] = lambda *a: None
+                    p.logs = []
+                    self.reaches(p, 0, {'ret'})
+                    rows = [r for r in p.logs if r.get('e') == 'uhqhold']
+                    self.assertEqual(bool(p.regs[p.frame['stop']]), bool(rows))
+                    for r in rows:
+                        self.assertTrue({'f', 'n', 'left', 'need'} <= set(r))
+                    for r in (r for r in p.logs if r.get('e') == 'uhqpass'):
+                        self.assertTrue({'f', 'n', 'why', 'au', 'left', 'cref', 'days', 'vhq', 'van'} <= set(r))
 
     # raze
     def test_raze_column_wait_runs(self):
