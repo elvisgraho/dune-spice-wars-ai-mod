@@ -229,6 +229,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    order; `nolaunch` NoAvailableArmy / NotEnoughArmies); ~600 Influence paid on Landsraad ballots already decided (C3,
    C4: all four on one side); `vheg` reading Atreides' running Sha-dud capture 77-79 d away (it landed in < 2 d).
    Live only: Atreides Sha-dud `nolaunch` NotEnoughArmies g2420-2478 (~75 s, the idle-selection item above).
+   Ballot surplus built (ea8081c, unrun): `councilsteer.emit_surplus_cut` (act `cut`, after `lost`): a paid vanilla
+   ballot on a yes/no resolution is cut to the smallest step that still beats the reach (best other choice + every
+   uncommitted faction's `getFactionVotesLeft` + 9 + CN_CUT_MARGIN 10), never below the free votes; Influence is
+   charged only in `closeVotes`, so a cut needs no refund. Early voters see the whole field uncommitted and keep their
+   ballot. Check: `cnact cut` (`n`, `want`, `ld`, `sd`), outcomes unchanged, late voters' `cnpay` `pi` vs 61c38ed.
+   Open: Governor / Diplomatic Congresses ballots not cut; whether CN_CUT_MARGIN covers the vote-scaling attributes
+   1104 / 1105 / 1142.
    L press confirmed by its lines (655f10d, unrun): `h2d.Console.runCommand` trace rows (`call` fn Console.runCommand,
    `a1` the line), `match.ps1` re-presses L when none of its lines ran (WARN on a partial run: a grant would double),
    `launch.match.driver_log` keeps the driver's lines, pilotcheck row `scenario L macro lines`. Check on the next
