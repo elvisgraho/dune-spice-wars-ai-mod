@@ -64,7 +64,7 @@ class Economy(unittest.TestCase):
     def test_one_off_and_unaffordable(self):
         e = lambda g, sol, **kw: row('econ', g, f='A', sol=sol, soln=0, dsol=99, sres=0, sfr=sol, vo=0, ve=0, **kw)
         rows = [e(0, 1000), row('bstart', 10, f='A', s=1, k='K', d=0), e(30, 400),
-                row('bres', 40, f='A', s=1, k='J', r=41)]
+                row('bres', 40, f='A', s=1, k='J', r=16)]
         r = ej.economy(rows)['A']
         self.assertEqual(len(r['one_off']), 1)
         self.assertEqual(r['one_off'][0]['rows'], {'bstart': 1})

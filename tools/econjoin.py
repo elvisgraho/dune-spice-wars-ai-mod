@@ -39,7 +39,15 @@ import logdata  # noqa: E402
 DAY_S = 30.0                  # game seconds per day (rules/bkstate.DAY)
 RES_DAYS = 20                 # resolution duration, data (props.duration 20)
 RESOLUTIONS = ('ScientificCongress', 'EconomicInvestigation')   # Military +50% / Economy -50% completion speed, data
-MISSING = 41                  # EReason index of MissingResources when work/eresult.json is absent (bres r)
+def _missing_index():
+    """EReason index of MissingResources: work/eresult.json (the engine's enum, 16), 16 when the file is absent (41 is ConstructionInProgress)."""
+    try:
+        return json.loads((Path(__file__).resolve().parents[1] / 'work' / 'eresult.json').read_text(encoding='utf-8')).index('MissingResources')
+    except (OSError, ValueError):
+        return 16
+
+
+MISSING = _missing_index()    # bres r of a refusal for resources
 SUCCESS = 1
 TAX = 1000.0                  # base tax reward (docs/strategy/GENERAL.md); modifiers and grants are the residual
 TAX_TOL = 0.5                 # a residual of at least this x TAX in an interval holding a tax crossing is the tax

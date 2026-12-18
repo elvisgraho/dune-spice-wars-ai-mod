@@ -307,7 +307,10 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     _days_left(fb, b, cx, days)
     fb.op('Sub', dst=eff, a=days, b=worst)
     fb.op('JSLte', a=eff, b=b.const('f64', 0), offset='end')
-    fb.op('JSGt', a=worst, b=b.const('f64', RESERVE_DAYS), offset='end')   # the income does not support it: not held, stalls as before
+    from rules.mainrank import reach_days   # local: mainrank imports this module
+    horizon = fb.reg(cx.t('f64'))
+    reach_days(fb, b, cx, fac, ks, horizon)   # RESERVE_DAYS; the Command Post at the CP cap: the days left
+    fb.op('JSGt', a=worst, b=horizon, offset='end')   # the income does not support it: not held, stalls as before
     zero = b.const('f64', 0)
     hkr, hkq = fb.reg(cx.t('String')), _uid('rhq')   # who held the longest-wait resource before this write (rwait `hk`; '' = none)
     fb.op('Mov', dst=hkr, src=fb.string(''))
