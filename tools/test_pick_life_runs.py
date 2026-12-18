@@ -17,6 +17,7 @@ class DefensePickBlock(unittest.TestCase):
         by_name = {'hl.types.ArrayObj.splice': lambda a, pos, n: [a.pop(pos) for _ in range(min(n, len(a) - pos))]}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.logs = []
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # own_base_siege reads the clock
         p.regs.update({0: Obj(controller=Obj(owner=us)), p.frame['res']: picked, p.frame['prio']: 10})
         return p.run('mbsp', {'sp_end', 'sp_real'})
 

@@ -65,6 +65,7 @@ class ArrivalSyncAndChain(unittest.TestCase):
         p.setup('_emit_muster', fac=us, st=Obj(factions=[us, partner]), t=300.0, vsm=True, ffv=village, be=village, ffgk=500.0, ffneed=float(1 << 40),
                 ffgo=True, gpq=0.0, fftu=0.0, ffjc=0.0)
         m = p.map_ids
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=300.0)))  # the vswait row reads the clock
         p.maps[m['bcvsw']][us] = 10.0
         p.maps[m['bcvsw']][partner] = 30.0
         p.maps[m['bcvsg']][partner], p.maps[m['bcvsgv']][partner], p.maps[m['bcvsgt']][partner] = 1000.0, village, 295.0
@@ -100,7 +101,7 @@ class ArrivalSyncAndChain(unittest.TestCase):
             with self.subTest(reach=reach):
                 us = Obj(kind='Fremen')
                 p = self._fresh()
-                p.setup('_emit_muster', fac=us, t=300.0, ffv=None, att=True, lo=False, vsm=False, vs2=False, ffnk=0.0)
+                p.setup('_emit_muster', fac=us, t=300.0, ffv=None, fsv=None, att=True, lo=False, vsm=False, vs2=False, ffnk=0.0)
                 p.maps[p.map_ids[bks.REACH]][us] = reach
                 p.maps[p.map_ids[bks.REACH_T]][us] = 299.0
                 self.assertIn(p.run('ff_xd', {'vsx_s', 'end'}), {'vsx_s', 'end'})

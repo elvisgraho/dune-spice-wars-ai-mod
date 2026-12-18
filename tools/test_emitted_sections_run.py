@@ -831,12 +831,13 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_go_departure_follows_the_longest_walk_runs(self):
         """The members' stacks leave so that they arrive together (go.py `rsd` .. `dp_e`): the planned arrival is the go time + the
         longest posted walk, fixed once set; a member leaves at that time less its own walk, so a shorter walk leaves later; a member
-        that already left (`bcapt` of this go) is released at once; with no walk posted everyone leaves at the go time."""
+        that already left (`bcapt` of this go) is released at once; with no walk posted everyone leaves at the go time. The clock is
+        the go time: a dispatch that starts late moves the due (`dp_n`, 082d348), which these cases do not exercise."""
         fac, base = Obj(kind='F'), Obj(posx=0, posy=0)
 
         def go(own=None, longest=100.0, due=None, left=None):
             self.p.maps = {i: {} for i in self.p.map_ids.values()}
-            p = self.p.setup('_emit_go', t=50.0, gt=10.0, fac=fac, be=base, rsum=0.0, kdm=longest, zero=0.0,
+            p = self.p.setup('_emit_go', t=10.0, gt=10.0, fac=fac, be=base, rsum=0.0, kdm=longest, zero=0.0,
                              bcet=self.p.maps[self.p.map_ids['bcget']])
             if own is not None:
                 p.maps[p.map_ids['bcget']][fac] = own
@@ -853,7 +854,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual((kdue, gdep), (110.0, 70.0))  # a shorter one leaves later, to arrive with it
         kdue, gdep, _ = go(own=40.0, longest=500.0, due=110.0)
         self.assertEqual((kdue, gdep), (110.0, 70.0))  # the planned arrival does not move once set
-        kdue, gdep, _ = go(own=40.0, left=30.0)
+        kdue, gdep, _ = go(own=40.0, left=10.0)
         self.assertEqual(gdep, 10.0)  # left already: its late armies follow at once
         kdue, gdep, _ = go(longest=0.0)
         self.assertEqual((kdue, gdep), (10.0, 10.0))  # no walk posted: no wait
