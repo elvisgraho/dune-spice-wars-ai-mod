@@ -2495,6 +2495,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(kinds.count('cnf'), 2)
         self.assertEqual(kinds.count('cnr'), 1)
         self.assertEqual(kinds.count('cnv'), 1)
+        self.assertEqual(kinds.count('cnpay'), 2)  # one per faction with a main base (rules/councilpay.py)
 
     # council steering (rules/council.py `_objective`, `build_council_vote`): the objective / reserve maps, one investment
     # click and the ballot move. No assertion on whether the objective is a good idea.
