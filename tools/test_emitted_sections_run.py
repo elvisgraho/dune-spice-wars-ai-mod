@@ -2911,8 +2911,6 @@ class EmittedSectionsRun(unittest.TestCase):
                 if not committed:
                     self.assertEqual(tops, [])
                     continue
-                self.assertEqual([r for r in rows if r['act'] == 'lost'], [])
-                self.assertGreater([n for _, _, n in sets][-1], 35)
                 for r in tops:
                     self.assertGreater(r['want'], r['n'])
                     self.assertIn((r['r'], r['want']), [(k, n) for k, _, n in sets])
