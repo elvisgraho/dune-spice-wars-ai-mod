@@ -45,7 +45,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.pairs import _pair_map, _reasons, ST_LEADER
 from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
-from rules.bkstate import (T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
+from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
                          _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked)
 
@@ -151,12 +151,20 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.label('nar')
     held = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=held, value=False)
-    for R in NEED_RES:
+    for R in ('Influence', 'Kit') + NEED_RES[1:]:
         nx = _uid('gnx')
-        stock = b.call('ent.Faction.getResource', fac, b.const('i32', TR_RES[R]))
         m = _f(fb, cx)
-        if R == 'Influence':
-            fb.op('Sub', dst=m, a=rsv, b=stock)
+        if R == 'Kit':
+            # the kit preparer's Intel gap to the Defense Breaches quote (opsbrain/buying.py, map bckn): the Intel need of the
+            # base kill, ahead of the goal needs; asked as Intel (the offered / retry marks below are Intel's)
+            kg = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_NEED), fb.dyn(fac))
+            fb.op('JNull', reg=kg, offset=nx)
+            fb.op('SafeCast', dst=m, src=kg)
+            fb.op('JSLte', a=m, b=zero, offset=nx)
+            own, cq = 'kit', 'saving'
+            R = 'Intel'
+        elif R == 'Influence':
+            fb.op('Sub', dst=m, a=rsv, b=b.call('ent.Faction.getResource', fac, b.const('i32', TR_RES[R])))
             fb.op('JSLte', a=m, b=zero, offset=nx)
             own, cq = 'council', 'ballot'
         else:

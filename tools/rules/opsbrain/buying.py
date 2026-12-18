@@ -206,6 +206,8 @@ def build_ops_buy(cx, helpers, new_ids):
     # assassination: Solari only) and Assassination (a valid use of Intel, never blocked)
     kri = fb.reg(cx.t('f64'))  # the reserve: the quote's Intel (0: no reserve this pass)
     fb.op('Mov', dst=kri, src=b.const('f64', 0))
+    knm = _global_map(fb, b, cx, bks.KIT_NEED)  # the Intel the kit still lacks (tradegoods.py asks for it); gone unless set below
+    b.call('haxe.ds.ObjectMap.remove', knm, fb.dyn(fac))
     fb.op('JFalse', cond=prep, offset='kr_end')
     kmm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=kmm, offset='kr_end')
@@ -226,6 +228,11 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Mov', dst=kri, src=b.call('$HTools.getResAmount', fb.string('Intel'), ckq))
     fb.label('kr_qd')
     fb.op('JSLte', a=kri, b=b.const('f64', 0), offset='kr_end')
+    kgap = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=kgap, a=kri, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))
+    fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
+    b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(kgap))
+    fb.label('kr_ng')
     kn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kn, src=b.field(res, 'length'))
     b.loop_head('kr_d')  # backwards: removal shifts the tail
