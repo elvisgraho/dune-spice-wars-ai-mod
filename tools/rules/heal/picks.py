@@ -408,6 +408,74 @@ def _defense_extras(cx, helpers, idle, new_ids):
 
 
 
+def _home_spare(fb, b, cx, helpers, res, prio):
+    """Main-base Defense (priority >= 10, falls through at `mbsp` from the pick loop; label `end` follows): the armies of our Military
+    sieges still before Action stay on the attack when the base's attack is no faction siege (no besieger / occupier / renegade
+    takeover, like `bkstate.base_raiders_only`) and the home armies that remain (the pick without them) hold it by the Defense gate's
+    own forecast (DEF_GATE over DEF_FC_T, as `dgate`). Match 140258: Harkonnen's Annexes of Tuoin (7 launches, 14-17 armies) were cut
+    one army per order by prio-10 Defense orders made every 0.5 s against rebels at 3 villages next to Carthag (`take-keep` cancels a
+    siege that loses more than 1/4 of its armies; base-alarm makes the base always "under attack", vanilla's main-base Defense takes every
+    idle army and ends Success in Waiting). A human handles rebels with part of the army and annexes with the rest: the Defense gets the
+    others; with none left, or a forecast below the gate, or a faction at the base, the Defense keeps first call as before. Log `dspare`
+    (f, n armies left on the attack, fc the home force's forecast)."""
+    fb.label('mbsp')
+    g = fb.try_()
+    fb.op('JSLt', a=prio, b=b.const('i32', 10), offset='sp_end')
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    fb.op('JNull', reg=fac, offset='sp_end')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset='sp_end')
+    sg = b.field(mb, 'siege')
+    fb.op('JNull', reg=sg, offset='sp_t')
+    fb.op('JNotNull', reg=b.field(sg, 'besiegingFaction'), offset='sp_end')
+    fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), offset='sp_end')
+    fb.label('sp_t')
+    me = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=me, src=mb)
+    from rules.defend import _renegades_at
+    _renegades_at(fb, b, cx, me, 'sp_end')
+    rest = b.call('hl.types.ArrayObj.copy', res)
+    fb.op('JNull', reg=rest, offset='sp_end')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.field(rest, 'length'))
+    ao, ix = fb.reg(cx.t('logic.ai.AIOrder')), fb.reg(cx.t('i32'))
+    b.loop_head('sp_l')  # backwards: removal shifts the tail
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='sp_d')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    sa = b.as_a(b.call('hl.types.ArrayObj.getDyn', rest, k), 'ent.Army', 'sp_l')
+    _order_of(fb, b, cx, fac, sa, ao, 'sp_l')
+    fb.op('EnumIndex', dst=ix, value=b.field(ao, 'type'))
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='sp_l')
+    fb.op('JSGte', a=b.field(ao, 'phase'), b=b.const('i32', ACTION), offset='sp_l')
+    fb.op('JNull', reg=b.cast(fb.get(ao, 'siegeAction'), 'String'), offset='sp_l')
+    b.call('hl.types.ArrayObj.splice', rest, k, b.const('i32', 1))
+    fb.op('JAlways', offset='sp_l')
+    fb.label('sp_d')
+    nl = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nl, src=b.field(rest, 'length'))
+    fb.op('JSLte', a=nl, b=b.const('i32', 0), offset='sp_end')  # no home army: the Defense takes the marchers as before
+    fb.op('JSGte', a=nl, b=b.field(res, 'length'), offset='sp_end')  # none on an attack
+    fa = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fa, value=False)
+    fc = fb.reg(cx.t('f64'))
+    fb.op('CallN', dst=fc, fun=helpers['forecast'], args=[fac, me, b.const('f64', DEF_FC_T), fa, rest])
+    fb.op('JSLt', a=fc, b=_ratio(fb, b, DEF_GATE), offset='sp_end')
+    j = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=j, src=b.field(res, 'length'))
+    b.loop_head('sp_r')
+    fb.op('JSLte', a=j, b=b.const('i32', 0), offset='sp_log')
+    fb.op('Sub', dst=j, a=j, b=b.const('i32', 1))
+    ra = b.call('hl.types.ArrayObj.getDyn', res, j)
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', rest, ra), offset='sp_r')
+    b.call('hl.types.ArrayObj.splice', res, j, b.const('i32', 1))
+    fb.op('JAlways', offset='sp_r')
+    fb.label('sp_log')
+    _throttle(fb, b, cx, 'dspare', fac, 10, 'sp_end')
+    _log_ev(fb, b, cx, helpers, 'dspare', [('f', fb.get(fac, 'kind')), ('n', fb.dyn(nl)), ('fc%', fc)])
+    fb.label('sp_end')
+    fb.end_try(g)
+
+
 def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=fun_type)
     b = B(fb)
@@ -454,7 +522,7 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.field(res, 'length'))
     b.loop_head('l')  # backwards: removal shifts the tail
-    fb.op('JSLte', a=i, b=zi, offset='end')
+    fb.op('JSLte', a=i, b=zi, offset='mbsp' if tag == 'defense' else 'end')
     fb.op('Sub', dst=i, a=i, b=one)
     a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'l')
     if tag == 'defense':
@@ -573,6 +641,8 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
     _log_ev(fb, b, cx, helpers, 'lowpick', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
                                             ('hp%', lr), ('src', tag)])
     fb.op('JAlways', offset='l')
+    if tag == 'defense':
+        _home_spare(fb, b, cx, helpers, res, prio)
     fb.label('end')
     if tag == 'siege':
         # map `sidle` faction -> size of this idle list: empty = vanilla's NoAvailableArmy (tryArmyAction), which
