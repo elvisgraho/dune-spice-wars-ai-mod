@@ -7,6 +7,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.annex.hold import focus_yields, ring_yields
+from rules.annex.rivalpa import rival_race
 from rules.annex.pick import drop_unaffordable, wake_gauge
 from rules.annexstamp import stamp_best, stamp_candidate, stamp_count
 
@@ -1140,6 +1141,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JNull', reg=t2, offset='an_lgb0')
     prs2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spv'), fb.dyn(fac))
     fb.op('JEq', a=fb.dyn(t1), b=prs2, offset='an_lgb0')  # the director's pressed village stands
+    rival_race(fb, b, cx, helpers, fac, t1, sc2, now, res, 'an_lgb0', 'an_dro')  # a rival's Peaceful Annexation of t1 (rivalpa.py)
     aswt = _global_map(fb, b, cx, 'aswt')  # faction -> since when the best is unaffordable
     affordable(t1, 'af1no', miss1)
     b.call('haxe.ds.ObjectMap.remove', aswt, fb.dyn(fac))
