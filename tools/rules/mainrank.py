@@ -85,6 +85,7 @@ def district_count():
     n = [x for x in n if x > 0]
     return min(n) if n else 1
 from rules.authbuild import auth_kinds, _wait_days
+from rules.uhq import _days_left
 
 
 def main_kinds():
@@ -103,19 +104,38 @@ def main_kinds():
     return out
 
 
-def _cp_thr(fb, b, cx, need, need_d):
-    """f64 register: the Command Points the faction's cheapest army unit upkeeps (`need`, by faction kind of register 1)."""
+def _cp_thr(fb, b, cx, need, need_d, fac=1):
+    """f64 register: the Command Points the faction's cheapest army unit upkeeps (`need`, by faction kind of register `fac`)."""
     thr = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=thr, src=b.const('f64', need_d))
     tdone = _uid('mrt')
     for fk_, v_ in sorted(need.items()):
         tn = _uid('mrn')
-        fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(1, 'kind'), 'String'), fb.dyn(fb.string(fk_))), b=b.const('i32', 0), offset=tn)
+        fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(fac, 'kind'), 'String'), fb.dyn(fb.string(fk_))), b=b.const('i32', 0), offset=tn)
         fb.op('Mov', dst=thr, src=b.const('f64', v_))
         fb.op('JAlways', offset=tdone)
         fb.label(tn)
     fb.label(tdone)
     return thr
+
+
+def reach_days(fb, b, cx, fac, ks, dst):
+    """dst (f64 reg) = the days a pick's shortfall may take to pay for the reservation to hold it (`ks`: the kind, a String reg; `fac`:
+    the faction): RESERVE_DAYS, but for the Command Post of a faction at its CP cap (net CommandPoint below the cheapest army unit's
+    upkeep) the days left. The cap is why: no unit fits, so the Solari has no other use than upkeep room, and the Command Post
+    (+10 CP, army Solari upkeep x0.7) is the only building that turns it into fielded armies. 20 days of +12..+50 a day pays 240-1000
+    Solari, so it read unreachable all match (164535: `bres` r16 of Main_Command 1500-2000 s per faction, no `rwait`, the stall
+    streak banning it, while Missile Batteries, Marketplaces, a Refinery and an Airfield took the Plascrete and added Solari upkeep
+    that held the net at ~0); the net itself must still be > 0 (`_wait_days`) and the wait inside the days left."""
+    need = cp_need()
+    need_d = min(need.values()) if need else 3.0
+    done = _uid('mrh')
+    fb.op('Mov', dst=dst, src=b.const('f64', RESERVE_DAYS))
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset=done)
+    thr = _cp_thr(fb, b, cx, need, need_d, fac)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)), b=thr, offset=done)
+    _days_left(fb, b, cx, dst)
+    fb.label(done)
 
 
 def build_main_rank(cx, helpers, new_ids, inner):
@@ -189,7 +209,9 @@ def build_main_rank(cx, helpers, new_ids, inner):
             fb.label(ok_u)
         wait = fb.reg(cx.t('f64'))
         _wait_days(fb, b, cx, 1, kinds[kid], wait, 'end')   # no net production of a short resource: out of reach, not ranked
-        fb.op('JSGt', a=wait, b=b.const('f64', RESERVE_DAYS), offset='end')
+        horizon = fb.reg(cx.t('f64'))
+        reach_days(fb, b, cx, 1, ks, horizon)   # RESERVE_DAYS; the Command Post at the CP cap: the days left
+        fb.op('JSGt', a=wait, b=horizon, offset='end')
         fb.op('JSGte', a=res, b=b.const('f64', 0), offset=f'mp{n_}')
         fb.op('Mov', dst=res, src=b.const('f64', 0))
         fb.label(f'mp{n_}')
