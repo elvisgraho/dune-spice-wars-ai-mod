@@ -1700,8 +1700,9 @@ Base kill and armies:
   `cand` 1-6, `NotEnoughArmies`) while a ready Supply Drop sat idle 1200 g (`sdrop-trip` lifted only targets beyond vanilla's
   `maxSupplyDistZones`). Now `sdrop-trip` also lifts a near order whose plain read fails; `aimod_vsupd` (drop credited)
   feeds siege-join's filters and `areach`; `trippick` logs `ms` / `cst` / `cap`. Check: `sdrop lock why trip` on a near
-  Annex / Liberate, no `wfail InsufficientSupply` after it, a capture and the next hop at `ms` <= 130. Agent on (post-neutral
-  capture): the step / foothold capture is base-kill-only, water is not steered for reach, Zay-dak `req` 2.0 vs fc 1.24.
+  Annex / Liberate, no `wfail InsufficientSupply` after it, a capture and the next hop at `ms` <= 130. Water for reach:
+  ruled out as a steer (RES_SOFT already treats water < 18 as full need; the fall is army upkeep; research is the lever).
+  Zay-dak `req` 2.0 vs fc 1.24 is vanilla's random draw capped at OWNED_REQ_TOP (design, kept).
   Built (45) (ab70233 + 1841d70, unrun; extends ee57401 / b9126b3): govlead Harkonnen pillaged the neutral Gdak (g840) and
   Qadlulah (g1050) at au 350-445 before Instill Fear (annexed d150 / d155): both `space Annex stuck`, so unscored, and
   `annex_afford` (scored candidates only) gave `aa` false (C2 not involved, `fz 0`). The reverse: Fremen's Fadak (403 at
@@ -1740,8 +1741,14 @@ Base kill and armies:
   non-Judge charter it lacks to (best other score + 1, >= 50) in one pass; not while the Governor charter is banked >= 50,
   the chosen charter is already one it is eligible for, or an eligible rival (the leader included) has the votes. Test
   trimmed to breakage. Check govlead: `cnact surp` before councils, never DuneGovernor, never under 0.75 x cap; the charter
-  in `cnr` and our `cnv`; `lost` after a `surp` = waste. Open: Fremen (Standing 0) and Standing < 250 have no charter to
-  buy; outbidding a useless chosen charter; our own charter ballot (agent on).
+  in `cnr` and our `cnv`; `lost` after a `surp` = waste. bb600b8 (unrun): engine `Politics.getInterestLevel`: a charter
+  with ONE eligible candidate offers `RCSupport(false)` and every ineligible faction votes that No at interest 3, so
+  `councilinv.emit_charter_opposition` reads the best eligible rival's usable votes, or the whole field's for a sole
+  candidate (Built 48 read 0). A chosen charter a richer eligible rival out-votes (`chlose`) is not 'useful as it is':
+  the surplus goes to another winnable charter. `emit_skip_own_charter`: the war-chest trim keeps our candidacy on a
+  non-Governor charter. Fremen has no Standing / CouncilVote (`neverAccessToRes`), so no seat and only the Governor's
+  charter; Standing is not sold for Influence. Ruled out: yes ballots on nature-2 resolutions (beneficiary unread). Check:
+  `surp` only against a poorer field, then `cut` / `topup`, no `lost` after it; no Fremen `surp`.
   Built (49) (75940f6 + 5fac90b, unrun): killplan Harkonnen proposed Trade Agreements (tradegoods: Solari production under
   its band, stock 1134 idle) to Smugglers d73 / Fremen d75 while Authority-bound (~120 vs Annex ~188); `TreatyUpkeep` -10 %
   Authority production per treaty on both sides, agreements never expire: `aup` 7.2 -> 4.96. `trade.auth_bound` (a fresh
@@ -1786,8 +1793,14 @@ Base kill and armies:
   length; the race uses the prior from the first progress tick. Check: `race` `rem` ~180 / 198 / 45 right after `apay`.
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
-  Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
-  Authority cap, step / foothold outside base-kill, water for reach); `raid skip why annex` on an affordable but unreachable
+  Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Built (54) (24e39f4, unrun): capture mode
+  (`rules/bkcamp/capmode.py`): a level-0 member not on `deny`, with >= 4 armies free 120 s (or a capture of ours running),
+  takes the at-war village V nearest our no-drain land (the consensus leader's x0.6) as the muster's attrition reference:
+  footholds / steps toward V and V itself (`cpm`), one pack, Annex; the next V after each capture (map `bccv`, 600 s
+  without a capture -> next). Causes read: power (fc 20-67), reach (Built 44), Authority (enemy Annex 136-333 at ~8 / day),
+  and no capture code at level 0. Not built: a Supply Drop credit for the direct siege (+20 % reach, no lock path). Check:
+  `bcamp act cmode` -> `footcap` / `footgo` / `footann` on V -> Annex Success -> next V; `footcap` P / H vs `sfc`; army
+  losses at `footgo`. `raid skip why annex` on an affordable but unreachable
   neutral switched off all enemy raids (Fremen 606 skips vs 2 starts, Harkonnen 572 vs 2; the pillage agent's
   `annex_afford` rework); Fremen Liberate of Tuo-Al'mah beside Arrakeen g1070-1410 (`wzb` without the 12-army home blob,
   7 piecemeal `uleave`, 13 -> 5 armies, Built 53) and Atreides Za-iel g3874-4070 (mutual bleed); Harkonnen Qadram (Built 51); Fremen Kul-Al'nin regroups 86 s / 271 s (killplan
