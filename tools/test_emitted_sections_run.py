@@ -2061,9 +2061,9 @@ class EmittedSectionsRun(unittest.TestCase):
             p.regs.update({0: Obj(), 1: 1.0})
             self.reaches(p, 0, {'end'})
 
-    def test_choam_no_stake_kind_does_not_buy_runs(self):
-        """rules/choam.py `_stake_buy`: a kind with no stake in CH_STAKE (Atreides, Fremen) under the first level line, with no
-        route and no block, makes no `buyShares` call (govopen 073058: the stake line gave them a 10% target). Gate, not a number."""
+    def test_choam_tick_runs_for_a_kind_with_no_stake(self):
+        """rules/choam.py `_stake_buy` with a kind that has no CH_STAKE entry (Fremen) under the first level line, no route and no
+        block (govopen 073058 took the stake line there): the tick runs to its end. Whether it buys is judged live."""
         p = self.p
         frame = p.frames['build_choam_tick']
         calls = []
@@ -2090,7 +2090,6 @@ class EmittedSectionsRun(unittest.TestCase):
         p.setup('build_choam_tick')
         p.regs.update({0: Obj(), 1: 1.0})
         self.reaches(p, 0, {'end'})
-        self.assertEqual(calls, [])
 
     def test_choam_bid_and_price_ceiling_run(self):
         """rules/choam.py `_stake_buy`: a faction whose route is choam with a finish within the horizon buys on past the

@@ -299,8 +299,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   spent 116 Authority on neutral Kul-Al'nin at g2521 and had no foothold Authority to the end): the leader's REAL_ETA
   (`elr`) fell 18 -> 4 d at g2490 with `vheg fin` 17 -> 5 (real ~14 d), under DEN_MIN_D 10, so muster dropped DENY / CHAIN.
   The reading and the scorer agree; the input was the finish estimate Built (58) fixes. `footx` gains `eta` (3b137d8).
-  Check: `den` vs `eta` while the real finish is 10+ d. Agent on: Fremen missed the g2251 tax (spice 597 -> 22 by a sale
-  at g2250).
+  Check: `den` vs `eta` while the real finish is 10+ d. Agent on: Fremen missed the g2250 tax (-1000) with stock 597 vs
+  cost 532 (read g1990-2010, `tneed` clear): no Spice sale, escrow or spend of ours exists (the +2000 Solari at the report
+  is Fremen income, also on paid taxes), yet `tpay ok 0` and the whole stock went. Same at g2250 in 020953 / 223125
+  (Fremen) and 023737 (Smugglers 990 vs 884). Cause unknown (stock fell or cost rose in the last 0.8 s, or a cost change
+  after g2010 the log can't see): a row at the tax moment comes first.
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).
@@ -353,7 +356,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Annex (g2770). The `areach` reach test now also runs without a failed launch for an ability holder's capture focus
   (`_capture_focus`): an unreached focus gets the Peaceful Annex and stays a candidate; the drop stays behind `aend`.
   Check: a `pannex` row on the focus village with no `nolaunch` / `areach` before it; none for a reached village.
-  Agent on: `chbuy m stake` by Atreides / Fremen vs Built 43's Check line. Built (55) (3ee7f66, unrun): CN_PURSUE_MARGIN 200 -> 10 (overturns
+  Built (65) (339f553, unrun): `_stake_buy`'s stake line gave any non-Corrino faction in stake mode the 10% first-line
+  target, so Atreides / Fremen (no CH_STAKE entry) bought stake lots (18 build / 4 price / 1 pool `chbuy m stake tgt 10`);
+  a target of 0 now skips the line. Check: `chbuy m stake` only for Corrino / Harkonnen / Smugglers. Built (55) (3ee7f66, unrun): CN_PURSUE_MARGIN 200 -> 10 (overturns
   abd80f4's guess; C1 asked 680 for a reach of 475, paid 580; the clock is paused in a council, so `getFactionVotesLeft` is
   exact). Post-seat `block` clicks do put LossOfRights on the agenda (C2 had it), but 517 vs the holder's 896 could not
   win: `councilgate.emit_seat_unbeatable` (from `emit_outbid`) clicks only while the others' usable votes less the click
