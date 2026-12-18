@@ -743,7 +743,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `pursue` / `hold` reserve is now 0 when (Influence cap `getMaxResStock`, or the stock if higher) + vote income < reach
   + 9 + CN_PURSUE_MARGIN + 1 (`pursue/wait`, no click); below the cap a bank the cap would make enough is still saved.
   Check: `rsv` 0 against a richer opposition, Influence spent on ballots it can win, no trim of leading ballots, `cnact
-  invest` when winnable. Open: whether `deny` needs the same test. Micro flee
+  invest` when winnable. Open: whether `deny` needs the same test.
+  Built (9) (747d636, unrun): wave 2's Harkonnen stack was not lost to a fight (`wzb` raw 100 throughout): neutral Rebels
+  in Aswmah by its main base drew a priority-10 main-base Defense (g2147.5, `order Defense prio 10 n 14`) and the
+  main-base pick (`P_MAINBASE` 100 over the campaign's 90; `home_late` passes with no base loss seen) took all 12 marchers
+  700 out; they fought a MissileBattery / militia on, and when the Defense ended `Success` (g2161.5) the orderless stack
+  got vanilla Resupply and `disengage`. `bkstate.base_raiders_only` in `heal/picks.py`'s main-base marcher branch now
+  keeps marchers on the go when the base faces raiders only (no besieging / occupying faction, no renegade takeover, no
+  at-war army within LOCAL or heading there: `bcmem keep why raiders`), the village `dkeep` rule; any faction presence
+  keeps the old rule. Built (8)'s base alarm makes such Defenses more frequent, so this is needed with it. Check: a Rebels
+  Defense at a main base lists home armies only, the stack marches on; a real siege still pulls marchers. Open: an
+  orderless ex-marcher after a real Defense gets Resupply rather than rejoining the go. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
