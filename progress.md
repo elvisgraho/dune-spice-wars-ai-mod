@@ -428,7 +428,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   range the occupation reverts in ~30 s and `endOccupation` -> `stopOccupationAction(cancel)` refunds the whole
   `sunkCost` (a cancel costs time and health, never the Authority). Harkonnen's Gdak Annex (229, paid ~g1640) finished
   at the g1689 retreat (ours g1695, h +800); Atreides' Tuo-Al'mah Annex never started (`sfire` pr 0 / oc 0) and its au
-  222 -> 28 at g1840-1860 was another spend (cause open). New row `apay` (why paid / retreat / drain; pr, ref, au, n).
+  222 -> 28 at g1840-1860 was vanilla's peaceful annex of Marnit (see Worm flee remnant). New row `apay` (why paid / retreat / drain; pr, ref, au, n).
   Check: `apay paid` then au -= ref; a stop with pr < 100 then au += ref. Open: Gdak's launch (g1589 `pick` req 1.25)
   read only the militia (`sact` H 29.6k) while Ey-ron's 231k relief (`fta`) was next door.
   Annex launch reach (8320da1, unrun): Harkonnen's 12 idle armies g1391-1589 failed NotEnoughArmies because the picks
@@ -444,7 +444,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Launch sizing (eecfec3, doc only): both premises refuted. Gdak's `join` sized on H 362k including Ey-ron's relief
   (`fta` 231k); only vanilla's pick saw the militia (REVERSING ~85); the join took all 8 spare armies, launched at M 331k
   and won at `b` 149. Atreides' 2-army Tuo Annex was the 12-army order 26662 (g1697) cut to 2 by `worm.build_worm_flee`
-  `dstop` at g1729 (`wesc` per unit), not a sizing miss. Open: why Gdak's pick went `sel` 0 (g1532) -> 4 (g1589) at the
+  `dstop` at g1733 (one pass, 12 -> 3), not a sizing miss.
+  Worm flee remnant (32eb380, unrun): the 9 trailing armies of that order were on sand with the worm 1-13 away and
+  fled together to rock (all `wsafe` in 2-9 s, none eaten), but `worm.py` only removes an army from an Action order and
+  nothing re-adds it (`wresume` covers Regroup / Resupply), while the 3 at the village fought militia 110 s at `b` 0.03
+  -> 0.0001 (2 died, the last `drain`-cancelled g1844 at pr 0). New `worm._remnant_cut`: after a removal in Action, an
+  order balance (`getOrderPowerBalance`) below WORM_CUT_B (= RETREAT) cancels the order (row `wcut`); the next launch
+  sizes the capture again. Atreides' au 222 -> 28 g1840-1860 (Influence -50) was vanilla's peaceful annex of Marnit
+  (200 + 50; ours g1997, h +1.8k), not logged (`checkPeacefulAnnexation` has no row). Hegemony was flat only g1600-1997
+  (29.1k at the end, 870 short); the dead time g1844-2000 is the Zay-dak no-attempt (above). Check: `wcut` then `end`
+  Cancel in the same second after a `wesc` burst on an Action siege; no n 2-3 `fightb` at b < 0.1 for minutes. Open: why Gdak's pick went `sel` 0 (g1532) -> 4 (g1589) at the
   same req / cand.
 - Govlead `012646` (1062b2c, time cap g5481, no win): Harkonnen `cnest` `el` 1 g241, `vplan` gov / charter, `cnobj`
   `pursue` g271 with 8 invest rows, DuneGovernor won at C1 1523-219 (paid 1250 of 1250 vs ~150 real opposition), then
