@@ -18,19 +18,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (133) (0 `cfire` rows), (136) for Harkonnen; wrong premise (139) (Smugglers `watn` 44 -> 101, Fremen 92; user: "100
   is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
-  Agents on: no threat in a close race (built (154)); the base campaign
-  holding every army while it could not stop the win (go part built (151)); one besieger per strike village; the Liberate forecast (Harkonnen
-  counted as Hay-ur's defence, the gate judging a force the order cannot field); the supply reach model and the water chase
-  of Built (139); the Harkonnen Tuoin loop; LossOfRights stripping held charters; charter clicks (sole-candidate No bloc, lead, Judge, snapshot
-  rival test, built (152)); Fremen's 3 missed Spice taxes (any two would
-  have won); idle Manpower and Solari (built (155); the partner's weight at its own Manpower cap open); the public Authority ledger over-reading Smugglers; Crafts
-  Workshops late (Atreides) or never (Harkonnen); the phase-1 muster hold and `kl` while overdue in `press` mode; the
-  charter `lost` drop reading the whole open No bloc (c11); Smugglers' Annex pace (about 1 per 700 g at au near cost).
-  Hay-ur race: a rival's Peaceful Annexation is visible to every player (user: "i can see peaceful annexes as a homan of
-  other faction"; the agent's HUD-only reading was wrong). An Annex landing first aborts it (full refund to the rival).
-  In 140258 Atreides' g4767 start landed g4918; Smugglers' Annex from au 205 (g4815) plus the walk and 1.5 days lands
-  about g4937 (lost by ~20 s). The Tuoin `aswap` (g4710) cost no Authority (cancelled g4829 before the occupation).
-  Agent on: racing a visible rival Peaceful Annexation where an Annex can land first.
+  Agents on: the supply reach model and the water chase of Built (139); a home Defense (rebels) leaving a distant Annex
+  the armies it keeps (the cancels (161) leaves); racing a visible rival Peaceful Annexation where an Annex can land
+  first (user: "i can see peaceful annexes as a homan of other faction"; Atreides' Hay-ur start g4767 landed g4918,
+  Smugglers' Annex from au 205 at g4815 would land ~g4937); the charter No bloc priced as placed shares, charter order
+  and the LossOfRights exposure (159). Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` ->
+  `rules/pcdump.py`, strat.py header trimmed (rule-size limit).
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
@@ -52,6 +45,53 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (163) (b2c60db, unrun; extends Built (137)): the public Authority ledger (`vheg` `sk`) charges Underworld HQ
+  installs. `140258` Smugglers spent 1730 Authority: ~960 in 9 Annexes (seen), ~700 in 15 HQ installs (not seen), so
+  `sk` sat at 500 against `econ au` 6-250 (median over-read +256). Pillage costs 0 Authority (data).
+  `hegfinish._charge_uhq` counts the villages hosting the faction's HQ (`hasUWHeadquarters`, public) each pass; a rise
+  debits the engine's `getCost(InstallUWHeadquarter)` per HQ. Check: Smugglers `sk` within ~60 of `econ au`, dropping at
+  each `uhqtry rs Success`; other factions unchanged.
+  Built (162) (9ab25dc, unrun; overturns 5dd8a06's "Spice cannot be bought with Solari", which predates the black
+  market): Fremen missed 3 of 10 taxes in `140258`. g1930: quest `RM_FindValuables` (300 Spice -> 2000 Solari) completes
+  through `AIQuests.tryResolveSubquest` (group 3, no timer), which the quest hold did not wrap; `questhold.py` wraps
+  both callers. g6752 / g7502: production 26 a day x 25 days = 644 against cost 656; `build_spice_hold` called it out of
+  reach (`cov` 594 < need 653), vanilla's ratio 0 sold the flow and the black market saw a gap of 653 and bought
+  nothing. Reach now adds up to SPX_BUYS 2 black-market purchases the Solari stock pays (`spxhold` / `spxout` gain
+  `bm`). Check: `spxhold` `want%` 100 with `bm` > 0, `spn` ~ `spp`, `bmkt buy` in the window, `taxat ok 1`; `qhold price
+  300` where a 300 `spstep` lump was.
+  Built (161) (c244bcd, unrun; extends 7758832 and 94d436a): neutral sieges judged at the keep's bar. Harkonnen's 7
+  Annexes of Tuoin at Authority 500 ended `sinc` fc 43-61 (2) or Defense takes (5); Smugglers' Tuoin `sinc` fc 65.
+  `join.py` step 4 empties a neutral-village pick below SIEGE_KEEP_BAR x its side (`sweak`); `annex/powerdrop.py` drops
+  a neutral candidate below the same bar while another stays (Tab-Al'nit, Sablat, O-waz etc. were never tried);
+  `orders.py` steal-cancel keeps a siege of >= 4 armies sharing <= 1/4 with a completing Defense. Smugglers' one Annex
+  per ~700 g is Authority income (au < cmin in ~85% of samples), not a loop. PeacefullyAnnex is Atreides-only; `afveto`
+  is the Airfield veto. Check: no `sinc` Cancel on a neutral Annex sized at `join` M/H >= 0.75; `apower` rows with a
+  neutral `tgt`; `ocan` n >= 4 sh <= n/4 and no Cancel.
+  Built (160) (5d660f4, unrun; reverses ad383e7's ordering): Crafts Workshop (8 Hegemony a day, special villages) priced
+  as passive Hegemony: `_passive_worth` = PASSIVE_HEG_PRICE 10 x 8 x (30000 - h) / 30000 for the pick and the swap
+  (replaces CRAFTS_BONUS 40); RR_P_PASSIVE 44 over the cap owners 42 / 41. `140258` Atreides unlocked g2945, built
+  g4218-6026; HighCommand ran first. `bstall` r8 is a Sandstorm. Check: workshop `bdone` within ~300 game s of the
+  unlock `rdev done`; `esteer` passive `new` 50-75 early; Harkonnen builds at a special village.
+  Built (159) (2709cbb, doc): `getInterestLevel` LossOfRights: Yes is interest 3 for every AI whenever any non-ally
+  holds a charter; a holder's No is capped by its own bank (500 / 750 against a Yes reach of 1015 / 1047); passed 16 of
+  18 appearances in 72 logs; no ballot defends charters. Defences: the Speaker reroll (149), fewer than 2 active
+  charters, re-winning a charter in the same council. The `140258` c11 Speaker `lost` drop was correct (696 against a
+  placed No of 726); (145) stands.
+  Built (158) (5af93c9, unrun): village strike, one besieger per village (vanilla `tcan w 7`). Backers of a partner's
+  siege of V fight its defenders with a direct ArmySiege within BC_DR_AT (`vs_back`), no order; V keeps its clock while
+  a partner or we besiege it. Fremen's w 7 at g6890 was S_Demo 74218 attacking the MissileBattery, not Smugglers' order.
+  Test trimmed (a doAction count pinned the choice). Check: `vs_back` rows, backers in the fight, no `tcan w 7` on our
+  launches.
+  Built (157) (3b7ff4f, unrun): the siege launch gate judges the fight that would happen (Hay-ur: Harkonnen armies 3742
+  / 51205 stood ~516 away at g4979, the analysis was wrong). At a structure another faction owns the forecast reads
+  `aimod_dthreat` (a third party at war with the owner counts only within LOCAL); the gate's `units` is `aimod_field`
+  (`rules/fieldable.py`), read by the Annex power drop and capmode too; `emit_besieged` refuses a village another
+  faction besieges (`space why besieged`). `sfc` adds `ta fl tc tm pj thp n`. Check: `sfc` n x avg power ~ ours; `join`
+  M not far below `sfc` ours; no `tcan w 7` on our launches.
+  Built (156) (51e5599, unrun; extends (151)): press muster release. `bkcamp/phase.py` sets the phase-1 spare share to 0
+  while `bcpc` and `bckf` are posted and the muster cannot reach the go bar at its mean gain before the strike would
+  land (`140258` musters reached it in 65-100 s against ~240 s, so they were kept). `kl` is not re-priced: overdue
+  counts in `lnd`. Check: phase-1 holds end when the press is posted and the muster is slow.
   Built (155) (69c6c20, unrun; refines 339f553): idle stock buys what is short. `140258` / `125938`: Atreides at the
   Manpower cap from g4620 and on 3.5k-16.4k Solari while Plascrete was 58-145; goods gives were only Solari, Plascrete,
   Intel, Influence. `tradegoods._pick_give`: capped Manpower (>= `TR_MP_AT` 0.9 of the cap, down to 0.75) is the first
@@ -60,6 +100,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   hoarder). No early CHOAM start: the early window is Solari-bound (Harkonnen free 576 at g900 against a ~4k run), the
   pool sat ~20% open, no win. Check: `tsend gv Manpower` r 1 `stl settled`, `tdec need amt 450` on 6k+ Solari, `chbuy m
   stake tgt 10` outside `CH_STAKE` only with `free` well above the path; no `chbuy path` loop on small stocks.
+  The receiver's weight is cap-blind (`getResourceWeight` reads no stock or cap; REVERSING), so a give of Manpower to a
+  partner at its cap is priced in full and not filtered.
   Built (154) (032d7c4, unrun; refines c194cfb, LEAD_RATIO / LEAD_HEG kept for one late faction): two racers. With the
   second also past 20k the position top is the leader at any lead (`RACE_LEAD`, `LATE_KEEP` hysteresis), the other is
   its rival (`bkrv`, `bkill act rival` / `rival_off`), and `victory.py` makes the rival the target of the leader's own
