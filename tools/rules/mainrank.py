@@ -19,8 +19,7 @@ new villages"; experts build one as soon as 1000 Solari + 500 Plascrete exist (C
   highest-valued main-base building holds, the others wait behind it. A battery at a threatened village (+100) stays above.
 - **Unlocks** (what the building does, not only that it is a main-base building): the Command Post (+10 Command Points) scores one more
   MAINB_RANK while the net CommandPoint is below the cheapest army unit's upkeep (`cp_need`, data: Atreides 4) and its Solari is in stock (125938: Atreides `cp` 55 with `cpf` 0-2 from
-  g1260, 219 `buyx` failures, 20k Solari idle, the Command Post at g5160); Recycling Vats (+10 water, +1 per Dew Collector) one more
-  while `reach_want` reads a supply lack (Smugglers' water 25-33 g720-4300, the Vats at g5123). Both go into the reservation's score.
+  g1260, 219 `buyx` failures, 20k Solari idle, the Command Post at g5160). It goes into the reservation's score.
 - **Districts**: a kind counts as buildable when any district of the main base takes it. The check passed district 0 only; in 125938
   Atreides' Command Post / Intel Agency / Embassy and, after their first buildings, Harkonnen's and Smugglers' main kinds read their
   vanilla score (`rwait` sc 13 / 16 / -13 against 58 for Harkonnen's Command Post), i.e. were not ranked (unverified cause: live check
@@ -30,11 +29,9 @@ Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.build import _af_can
 from rules.reserve import put_cost
-from rules.reachwater import reach_want
 
 CP_RES = 13   # resource sheet index of CommandPoint (net a day = free Command Points)
 _NOT_ARMY = ('Ship', 'Drone', 'Harvester', 'Ornithopter', 'Conquest', 'Aramsham')
-WATER_MAIN = ('Main_RecyclingVats', 'Main_RecyclingVats_Fremen')   # +10 water and 1 per Dew Collector, once (data)
 
 
 def cp_need():
@@ -75,7 +72,7 @@ def main_kinds():
 
 
 def build_main_rank(cx, helpers, new_ids, inner):
-    """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by reach-water instead of `inner`
+    """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by wonder-steer instead of `inner`
     (auth-build under it); see the module doc. NaN is kept. Fails safe: inner's score on error."""
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
@@ -139,11 +136,6 @@ def build_main_rank(cx, helpers, new_ids, inner):
             for ri_, qty_ in kinds[kid]:
                 if rids[ri_] == 'Solari':
                     fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)), b=b.const('f64', qty_), offset=skp)
-            fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
-            fb.label(skp)
-        if kid in WATER_MAIN:   # what it unlocks: max supply, while a walk the faction priced lacked supply
-            skp = _uid('mrw')
-            reach_want(fb, b, cx, 1, skp)
             fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
             fb.label(skp)
         put_cost(fb, b, cx, 1, kinds[kid], rids, ks, res, now)   # the reservation: this pair's score on its cost while it is short of any of it

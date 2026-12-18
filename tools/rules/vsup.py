@@ -2,7 +2,6 @@
 engine's own path, `_vsup_walk`) and `aimod_vsup` (an army's walk to a target through it). Code moved verbatim."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.world import _vreach
-from rules.reachwater import note_reach_need
 
 
 def _nul_args(fb, cx, name, first):
@@ -267,7 +266,6 @@ def build_vsup_core(cx, land):
     # lowest-supply army, so the next InsufficientSupply shows how far our pricing sat from the engine's
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'vsq'), fb.dyn(ae0), fb.dyn(cost))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'vsk'), fb.dyn(ae0), fb.dyn(cap))
-    note_reach_need(fb, b, cx, ae0, cost, cap)  # a failed walk's max supply shortfall: the water gate (rules/reachwater.py)
     fb.op('JSLte', a=cost, b=cap, offset='end')
     fb.op('Bool', dst=res, value=False)
     fb.label('end')
