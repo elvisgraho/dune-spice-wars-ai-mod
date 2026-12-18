@@ -37,8 +37,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
        a short militia fight, while the rest stays free for parallel captures (joining everyone sent 8 armies to a
        33k militia at match start and made captures sequential).
     2b. an owned village the launch gate passed (maps `sfp` / `sfb`, rules/siege.py 1d): the nearest armies of the gate's pool (any
-       distance, rules/fieldable.py) not yet in the pick are added until our power + the joint press reaches the gate's bar x their side
-       / terrain; the pool spent below it -> empty pick, `sweak` (the order fields what the gate judged; no JOIN_R: vanilla has none);
+       distance, rules/fieldable.py) not yet in the pick are added until our power x terrain + the joint press reaches the gate's bar x their side; the pool spent below it -> empty pick, `sweak` (the order fields what the gate judged; no JOIN_R: vanilla has none);
     4. a sietch / renegade base still below ENTER x that side / terrain after joining (our measure; vanilla's own
        estimate passes picks ours puts at 1.4) -> empty pick, logs `sweak` (vanilla: NotEnoughArmies / recruits).
     Simulated picks (simulatePendingArmies: counts armies in recruitment) pass through unchanged. Logs `join` when
@@ -354,7 +353,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     # armies a siege order can take that are in time (rules/fieldable.py, any distance: vanilla's pick has no radius), map `sfp`, and
     # its bar `sfb`; the near top-up above stops at JOIN_R, so a launch passed at 765k marched at 353k (match 140258, Smugglers'
     # Liberate of Hay-ur g6889, fc 186 vs the order's M 353k / H 411k). Here the nearest pool armies not yet in the pick are added
-    # (supply and walk were checked by the pool) until our power + the joint press reaches the bar x their side / terrain; a pool
+    # (supply and walk were checked by the pool) until our power x terrain + the joint press reaches the bar x their side (the gate's own scale: the joint press is added after the terrain); a pool
     # that cannot reach it empties the pick, like step 4's `sweak` (the gate read a side the order cannot field)
     tu_pool = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfp'), fb.dyn(s))
     fb.op('JNull', reg=tu_pool, offset='tu_done')
@@ -367,11 +366,11 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     for mk_ in ('sfp', 'sfb'):  # one launch's record
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, mk_), fb.dyn(s))
     fb.op('JNull', reg=tu_arr, offset='tu_done')
-    fb.op('Mul', dst=tu_e, a=h, b=tu_b)
-    fb.op('SDiv', dst=tu_e, a=tu_e, b=tf)
+    fb.op('Mul', dst=tu_e, a=h, b=tu_b)  # the gate's scale (emit_fc_ratio): (our power x terrain + the joint press) / their side >= bar
     fb.op('Call3', dst=tu_j, fun=helpers['joint'], arg0=fac, arg1=s, arg2=t_true)
     b.loop_head('tu_h')
-    fb.op('Add', dst=tu_m, a=m, b=tu_j)
+    fb.op('Mul', dst=tu_m, a=m, b=tf)
+    fb.op('Add', dst=tu_m, a=tu_m, b=tu_j)
     fb.op('JSGte', a=tu_m, b=tu_e, offset='tu_done')
     fb.op('Null', dst=best)
     fb.op('Mov', dst=bd, src=big)
