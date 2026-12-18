@@ -2986,9 +2986,9 @@ class EmittedSectionsRun(unittest.TestCase):
                 if again:
                     self.assertTrue(all(r['act'] in ('cut', 'topup', 'lost') for r in rows))
 
-    def _commit_call(self, phase, ai=True, pending=(), first=True, ran=True):
+    def _commit_call(self, phase, ai=True, pending=(), first=True, ran=True, council=0):
         """The commitAction wrapper for our AI faction at `phase` with the AI factions of kinds `pending` still to commit
-        (`first`: ours is the first of the faction list; `ran`: the kinds of `pending` that placed their ballot this council,
+        (`first`: ours is the first of the faction list, `council` the council number: the turn starts at its index modulo the list length; `ran`: the kinds of `pending` that placed their ballot this council,
         True for all, False for none; ours always has): the phase the engine's own commit saw."""
         p = self.p
         frame = p.frames['build_council_commit']
@@ -2997,7 +2997,7 @@ class EmittedSectionsRun(unittest.TestCase):
         state = Obj(time=100.0, factions=Arr([us] + others if first else others + [us]))
         by_name = {'logic.state.LandsraadManager.hasCommited': lambda lm, f: False,
                    'logic.state.LandsraadManager.hasAction': lambda lm, f: True,
-                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 1}
+                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: council}
         p.setup('build_council_commit')
         p.logs = []
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
@@ -3016,6 +3016,8 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), ran=False), '')  # one has not placed: held
         self.assertEqual(self._commit_call('Votes', pending=('Harkonnen', 'Fremen'), first=True), 'Votes')  # all placed: its turn
         self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), first=False), '')  # the other's turn
+        self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), first=True, council=1), '')  # the turn rotates
+        self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), first=False, council=1), 'Votes')
         self.assertEqual(self._commit_call('Votes'), 'Votes')  # alone: nobody to wait for
         self.assertEqual(self._commit_call('Decide', pending=('Harkonnen',), ran=False), 'Decide')
         self.assertEqual(self._commit_call('Votes', ai=False, pending=('Harkonnen',), ran=False), 'Votes')  # a human commits for itself

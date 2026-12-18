@@ -1094,7 +1094,11 @@ def build_council_commit(cx, helpers, new_ids):
     faction). Held back = the original is called with an empty phase string, which `implInlineCommitAction` answers `Invalid`
     without touching anything (a human's commit, a vanilla faction's and every other phase pass through). Once all have
     placed (marker CN_VOTED = this council's number, set by our placeVotes wrapper at a faction's first call), one faction
-    commits per turn, the first in the state's faction list that has not (the others wait for the engine's next AI update).
+    commits per turn, the first that has not in the state's faction list read from index (council number mod faction count)
+    on, so the faction that commits first, blind to the later ballots, changes every council (govlead 023737: Harkonnen
+    was the blind first mover at councils 2-4 and paid 230 and 850 Influence for ballots Fremen, always last, then beat
+    at the minimal margin; a ballot is paid at the close win or lose, so the blind first mover carries the loss). The
+    others wait for the engine's next AI update.
     No clock is read: `LandsraadState.isEnded` ends the Votes phase on the clock only in a timed (multiplayer) council
     (`checkEndTime`), and the phase's council time (300 s at the fast config) is not advanced the way game time is, so a
     release on the time left froze the first council of killplan 02:45 (build 5ef16ad). The release here needs only each
@@ -1114,9 +1118,17 @@ def build_council_commit(cx, helpers, new_ids):
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset='cm_end')
     facs, nf = _faction_list(fb, b, st, 'cm_end')
-    n, iy, unr = fb.reg(i32), fb.reg(i32), fb.reg(i32)
+    n, iy, unr, start, dd, bd = (fb.reg(i32) for _ in range(6))
     nwc, pv = fb.reg(f64), fb.reg(f64)
     y, lead = fb.reg(cx.t('ent.Faction')), _nul(fb, cx.t('ent.Faction'))
+    one = b.const('i32', 1)
+    fb.op('Mov', dst=start, src=b.call(LM + 'get_currentCouncilNumber', 0))
+    b.loop_head('cm_sl')  # start = council number mod faction count
+    fb.op('JSLt', a=start, b=nf, offset='cm_sd')
+    fb.op('Sub', dst=start, a=start, b=nf)
+    fb.op('JAlways', offset='cm_sl')
+    fb.label('cm_sd')
+    fb.op('Mov', dst=bd, src=zi)
     fb.op('Mov', dst=n, src=zi)
     fb.op('Mov', dst=unr, src=zi)
     fb.op('Mov', dst=iy, src=zi)
@@ -1137,8 +1149,16 @@ def build_council_commit(cx, helpers, new_ids):
     fb.label('cm_nr')
     fb.op('Incr', dst=unr)  # its ballot is not placed yet this council
     fb.label('cm_ra')
-    fb.op('JNotNull', reg=lead, offset='cm_l')
+    fb.op('Sub', dst=dd, a=iy, b=start)  # the distance of its list index (iy - 1) from the start, cyclic
+    fb.op('Sub', dst=dd, a=dd, b=one)
+    fb.op('JSGte', a=dd, b=zi, offset='cm_dp')
+    fb.op('Add', dst=dd, a=dd, b=nf)
+    fb.label('cm_dp')
+    fb.op('JNull', reg=lead, offset='cm_set')
+    fb.op('JSGte', a=dd, b=bd, offset='cm_l')
+    fb.label('cm_set')
     fb.op('Mov', dst=lead, src=y)
+    fb.op('Mov', dst=bd, src=dd)
     fb.op('JAlways', offset='cm_l')
     fb.label('cm_ld')
     fb.op('JSGt', a=unr, b=zi, offset='cm_hold')  # an AI faction has not placed its ballot yet

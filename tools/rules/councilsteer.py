@@ -220,16 +220,21 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
 
 def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
     """`dst` (i32) += what the factions that have not committed may still put on any one choice of resolution register `r`,
-    `pend` (i32) += 1 for each of them that can still commit (`hasAction`). A faction that has placed a ballot (votes cast
-    anywhere: vanilla re-places the same ballot every tick and our own rules only trim it, so it is its final one but for a
-    late move) adds CN_TENT_MARGIN at most, the ballot itself being read on the open tally; one that has placed nothing adds
-    all it may still cast (`getFactionVotesLeft`). Before the commit deferral (`build_council_commit`) every uncommitted
-    faction counted whole, which kept an early voter's ballot whole."""
+    `pend` (i32) += 1 for each of them that can still commit (`hasAction`). A faction whose first call of this council ran
+    (marker CN_VOTED, set by our placeVotes wrapper, the test `councilpool` uses: vanilla re-places the same ballot every
+    tick and our own rules only trim it, so it is its final one but for a late move) adds CN_TENT_MARGIN at most, the ballot
+    itself being read on the open tally, also when it placed nothing (govlead 023737 C3: Fremen's 0 ballot counted as its
+    974 bank, so Harkonnen kept 1040 for a 6-vote opposition and Atreides never cut 970 on WarOfAssassins); one that has not
+    run yet adds all it may still cast (`getFactionVotesLeft`). Before the commit deferral (`build_council_commit`) every
+    uncommitted faction counted whole, which kept an early voter's ballot whole."""
     i32 = cx.t('i32')
     zi = b.const('i32', 0)
     y = fb.reg(cx.t('ent.Faction'))
     iy, left = fb.reg(i32), fb.reg(i32)
-    yl, yd, kp, na = (_uid(p) for p in ('pnl', 'pnd', 'pnk', 'pna'))
+    nwc, pv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    yl, yd, kp = (_uid(p) for p in ('pnl', 'pnd', 'pnk'))
+    vmg = _global_map(fb, b, cx, CN_VOTED)
+    fb.op('ToSFloat', dst=nwc, src=b.call(LM + 'get_currentCouncilNumber', lm))
     fb.op('Mov', dst=iy, src=zi)
     b.loop_head(yl)
     fb.op('JSGte', a=iy, b=nf, offset=yd)
@@ -240,7 +245,8 @@ def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=yl)
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, y), offset=yl)
     fb.op('Mov', dst=left, src=b.call(LM + 'getFactionVotesLeft', lm, r, y, nl3))
-    fb.op('JSLte', a=b.call(LM + 'getFactionTotalPlacedVotes', lm, y), b=zi, offset=kp)
+    _map_val(fb, b, cx, vmg, y, kp, dst=pv)  # no marker: its first call has not run, all it may cast counts
+    fb.op('JSLt', a=pv, b=nwc, offset=kp)
     fb.op('JSLte', a=left, b=b.const('i32', CN_TENT_MARGIN), offset=kp)
     fb.op('Mov', dst=left, src=b.const('i32', CN_TENT_MARGIN))
     fb.label(kp)
