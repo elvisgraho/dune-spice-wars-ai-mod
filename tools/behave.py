@@ -55,6 +55,7 @@ from rules.roleplay import build_roleplay_adv, build_roleplay_ban, build_rolepla
 from rules.wormtest import build_worm_test
 from rules.goals import build_goal_hold, build_goal_lead, build_goal_weight, build_goals
 from rules.annex.focus import build_annex_focus
+from rules.annex.stall import build_astall
 from rules.desert import *  # noqa: F401,F403
 from rules.stage import *  # noqa: F401,F403
 from rules.gather import *  # noqa: F401,F403
@@ -393,6 +394,7 @@ def _install(cx, helpers, new_ids):
     new_ids.add(akeep)
     ops = build_ops(cx, helpers, pw, threat, cover, militia, land)  # rules/opsbrain/casting.py: our operation casts
     drain = build_drain(cx, helpers, militia, cover)  # rules/drain.py: worn-down sieges called off
+    astall = build_astall(cx, helpers)  # rules/annex/stall.py: an Annex that can't pay or start its capture is called off
     rsguard = build_rsguard(cx, helpers)  # rules/rsguard.py: a resupply walk away from its target turned around
     pcdump = build_pcdump(cx, helpers)  # rules/econ.py: late plascrete factories out of full villages
     leash = build_leash(cx, helpers, cover, pw)  # rules/leash.py: worn chase armies out of enemy land / guns
@@ -416,9 +418,9 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, bkfree)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
-    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, *trtick, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
+    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, *trtick, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
-    new_ids.update({bunker, drain, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, focus, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spos,
+    new_ids.update({bunker, drain, astall, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, focus, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spos,
                     memory, intel, ops, tick})
     report['strand'] = 1
     report['worm-flee'] = 1

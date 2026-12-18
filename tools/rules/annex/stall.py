@@ -1,0 +1,106 @@
+"""Annex stall (`astall`): an Annex order that can neither pay nor start its capture is called off, so its armies are free.
+
+Why (killplan 005819, Smugglers' order 48567 on Aldalus): the village was neutral at launch (Annex cost 205 Authority, stock
+272). Atreides took it at g2833, so the order's target became an enemy village: the engine prices an Annex of a village a
+faction owns higher (`concatAnnexationCostDetails`: x`Annexation_EnemyOutpost_CostFactor` 1.2 and the enemy-village term, about
+295 here: the `ares` rows of the next 300 s reserve 315 = 295 + ANNEX_RISE) while Smugglers' Authority stood at 243-283. The
+cost is paid when the capture starts, not at launch. `AIOrders.checkActionOrder` (SiegeAction phase) calls
+`startOccupationAction` for an idle unit and ignores its refusal (MissingResources, BlockedBy, RequireUnlock: `EReason`), and no
+termination closure looks at it, so the order stood 297 s (a 6-day enemy Annex is 180 s) with `sfire` `od` true (occupied),
+`pr` 0, `ml` false, `dn` 0, its armies at 11-12 hp, until a forced peace cancelled it. No stall rule saw it: `drain` needs
+militia or guns on the target, `release` / `rejoin` need progress > 0, `cfire` is Cease Fire, vanilla has none. Also, `ares`
+counts an Annex with no progress as still owing its price, so the stuck order held 315 of Smugglers' Authority back from every
+other Annex (Damwahad 490, Aranin 520) all that time.
+
+aimod_astall(mil, dt), in the tick chain every ASTALL_CHECK s: each of our Military orders in Action with siege action Annex
+on a structure whose capture has not started (`SiegeComponent.occupationAction` null: a started action is paid and runs) is
+stalled while either holds:
+  price: another faction owns the village and our Authority stock is below its Annex cost for us (what the order now is: an
+         enemy-village Annex at its new price; neutral targets are left to `ares` / vanilla's wait, as before);
+  idle:  our faction occupies it, no militia stands, and still no action runs (whatever the refusal).
+A stall that lasts ASTALL_T s without a break (the stock reaching the cost, the capture starting or the order ending resets
+it: map `astall0` order -> first stalled time) cancels the order (`AIOrder.stop` Cancel, `dstop` src astall): the armies go
+back to the planner, which prices Annex, Liberate, Pillage and the raid choices by what the village is now (vanilla refuses an
+Annex again until the stock covers the cost). No lost-siege memory is set: nothing was lost there but time. A siege that
+progresses (an action running) is never touched, so a siege on the leader's village stays; a stall on it is the only case.
+Row `astall`: f, oid, tgt, why (price / idle), au, cost, age (s stalled). Fails safe: in a trap.
+UNVERIFIED live: that the refusal is MissingResources (the rows fit it: `ares` need - ANNEX_RISE - own price = 295 > stock)."""
+from rules.commands import _order_change
+from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+
+
+def build_astall(cx, helpers):
+    """aimod_astall(mil, dt) (see module doc)."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    ctrl = b.field(0, 'controller')
+    fb.op('JNull', reg=ctrl, offset='end')
+    fac = b.field(ctrl, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    t = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    _tick(fb, b, cx, t, ASTALL_CHECK, 'end')
+    orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
+    fb.op('JNull', reg=orders, offset='end')
+    k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    zi = b.const('i32', 0)
+    au, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    zero = b.const('f64', 0)
+    o = fb.reg(cx.t('logic.ai.AIOrder'))
+    tgt = fb.reg(cx.t('ent.Entity'))
+    owner = fb.reg(cx.t('ent.Faction'))
+    why = fb.reg(cx.t('String'))
+    m0 = _global_map(fb, b, cx, 'astall0')
+    fb.op('Mov', dst=k, src=b.field(orders, 'length'))
+    b.loop_head('o')
+    fb.op('JSLte', a=k, b=zi, offset='end')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    fb.op('Mov', dst=o, src=b.cast(b.call('hl.types.ArrayObj.getDyn', orders, k), 'logic.ai.AIOrder'))
+    fb.op('JNull', reg=o, offset='o')
+    fb.op('EnumIndex', dst=ix, value=b.field(o, 'type'))
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='o')
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='o')
+    sa = b.cast(fb.get(o, 'siegeAction'), 'String')
+    fb.op('JNull', reg=sa, offset='o')
+    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Annex'))), b=zi, offset='o')
+    fb.op('Mov', dst=tgt, src=b.call('logic.ai.AIOrder.getTarget', o))
+    fb.op('JNull', reg=tgt, offset='o')
+    s = b.as_a(tgt, 'ent.Structure', 'o')
+    sg = b.field(s, 'siege')
+    fb.op('JNull', reg=sg, offset='o')
+    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='clr')  # the capture runs: paid, never stalled
+    fb.op('Mov', dst=owner, src=b.call('ent.Entity.get_owner', s))
+    cost = _annex_cost(fb, b, cx, s, fac)  # f64 register: the Annex price for us now
+    fb.op('Call2', dst=au, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
+          arg1=b.const('i32', RES_AUTHORITY))
+    fb.op('Mov', dst=why, src=fb.string('price'))
+    fb.op('JNull', reg=owner, offset='ast_occ')  # neutral: only the idle test
+    fb.op('JEq', a=owner, b=fac, offset='clr')
+    fb.op('JSLt', a=au, b=cost, offset='ast_st')  # another faction's village we cannot pay for
+    fb.label('ast_occ')
+    fb.op('Mov', dst=why, src=fb.string('idle'))
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='clr')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='clr')
+    fb.label('ast_st')
+    _age(fb, b, cx, m0, o, t, 'ast_new', dst=age)
+    fb.op('JSLt', a=age, b=b.const('f64', ASTALL_T), offset='o')
+    _log_ev(fb, b, cx, helpers, 'astall', [('f', fb.get(fac, 'kind')), ('oid', fb.get(o, '__uid')), ('tgt', tgt),
+                                           ('why', why), ('au', au), ('cost', cost), ('age', age)])
+    b.call('haxe.ds.ObjectMap.remove', m0, fb.dyn(o))
+    reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
+    cancel = fb.reg(reason)
+    fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
+    _order_change(fb, b, cx, o, 'stop', cancel)
+    fb.op('JAlways', offset='end')  # one per pass: the order list changed
+    fb.label('ast_new')
+    b.call('haxe.ds.ObjectMap.set', m0, fb.dyn(o), fb.dyn(t))
+    fb.op('JAlways', offset='o')
+    fb.label('clr')
+    b.call('haxe.ds.ObjectMap.remove', m0, fb.dyn(o))
+    fb.op('JAlways', offset='o')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    return fb.build()
