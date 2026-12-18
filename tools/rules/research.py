@@ -106,8 +106,10 @@ WATER_SRC = 'TRes_Prod_Flat'   # Desert Trekkers / Army Logistics (Fremen, Milit
 KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per owned village (Fremen's Freedom Fighters: Solari)
 KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE),
         Key('unlock', PASSIVE_BUILDING), Key('unlock', COMMAND_POST),
-        Key('effect', KNOW, 'Knowledge'), Key('dev', 'HighCommand'), Key('effect', WATER_SRC, 'Water'))   # every key a request may carry (index = the stored key id)
+        Key('effect', KNOW, 'Knowledge'), Key('dev', 'HighCommand'), Key('effect', WATER_SRC, 'Water'),
+        Key('dev', 'AegisoftheUnderworld'))   # every key a request may carry (index = the stored key id)
 GROW_ORDER = (2, 6, 1, 3)   # the grow owner's keys in the order it asks for them (cheapest tier first, Knowledge before the owned-village Annex term); see `_grow_key`
+GROW_EXTRA = {'Smugglers': (8, 9)}   # per faction, after GROW_ORDER: Smugglers' water source (Guerrilla Tactics +15: its walks are paid from water, Annex and Pillage alike) and Illicit Methods (key 9, the `dev` slot of Outpost Logistics: Pillaged +100% x 0, +1 Arrakis agent slot = Authority)
 OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'reach')   # every owner (bit 1 << index in the `req` mask)
 CAMPAIGN, GROW, PASSIVE, DEFEND, CAP, REACH = OWNERS
 REACH_KEY = KEYS.index(Key('effect', WATER_SRC, 'Water'))   # the reach owner's key: a water source
@@ -263,7 +265,7 @@ def _grow_key(fb, b, cx, fac, name, res, pri, now, done):
     faction's tree has a source for and does not have yet (a source researched = absent from the score map `res`); the
     last such key even when had (the pick then reads why `have`); a faction with no source at all posts the first key
     and reads why `tree`. Jumps to `done`."""
-    ks = [k for k in GROW_ORDER if candidates(name, KEYS[k])]
+    ks = [k for k in GROW_ORDER + GROW_EXTRA.get(name, ()) if candidates(name, KEYS[k])]
     if not ks:
         post_research_request(fb, b, cx, fac, GROW, KEYS[GROW_ORDER[0]], pri, None, now)
         fb.op('JAlways', offset=done)

@@ -16,6 +16,14 @@ the faction pays no Pillaged penalty (Instill Fear: FEAR_ATB, `raidfear.py` gove
 village carries the trait already (the doubled cost stands, a refresh adds none inside the match), or the Authority stock plus its
 net production over the days to the earliest forecast finish (`uhq._days_left`) never reaches c: that Annex is never made.
 
+Refined (killplan 20261218-112940, Smugglers: 90 refusals, 0 pillages, `lost` 800 against `gain` 166 on every row since `lost` = village
+Hegemony x c / cref is never below 800 once the Annex is payable by the finish): the loss is only the Annex we would actually make.
+(1) Horizon: the Pillaged +100% lasts PILL_DAYS (90, data 2700 s), so the Authority reached is stock + production x min(days to the
+finish, PILL_DAYS); the forecast alone read 319 days at g3500, the match ended at g6881. (2) A village the faction's last Annex scoring
+pass did not list (map `acsc`, rules/annexstamp.py) is no Annex: free (Sablat / Sadram / Haddad: 27 refusals, never in any `acand` row).
+(3) The pass's own pick (`acbs`) is weighed in full (the first design's case, Ara-Al'sud). (4) Any other candidate is free while the
+other candidates (`acnn` - 1) are at least as many as the Annexes the reachable Authority buys at the cheapest cost (reach / cref): the
+Annex pipeline takes another village at its price, which is the only thing the pillage changes.
 `pillage_dear` falls through when the Pillage costs more than it loots (the caller skips it), else jumps to `no`. Logs `raid`
 act=skip why=pillcost (au, c = the Annex cost, lost / gain in Hegemony, d days to the finish), once per 60 s per village."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -42,16 +50,28 @@ def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
     cost = _annex_cost(fb, b, cx, v, fac)
     fb.op('JSLte', a=cost, b=zero, offset=no)
     _has_trait(fb, b, cx, v, 'Pillaged', no)  # already taxed
-    au, prod, days, reach = (fb.reg(cx.t('f64')) for _ in range(4))
+    au, prod, days, hz, reach = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=au, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
     fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
     fb.op('JSGte', a=prod, b=zero, offset=u + 'p')
     fb.op('Mov', dst=prod, src=zero)
     fb.label(u + 'p')
     _days_left(fb, b, cx, days)
-    fb.op('Mul', dst=reach, a=prod, b=days)
+    fb.op('Mov', dst=hz, src=days)  # the Pillaged +100% lasts PILL_DAYS: only the Authority reached inside that window is taxed
+    fb.op('JSLte', a=hz, b=b.const('f64', PILL_DAYS), offset=u + 'h')
+    fb.op('Mov', dst=hz, src=b.const('f64', PILL_DAYS))
+    fb.label(u + 'h')
+    fb.op('Mul', dst=reach, a=prod, b=hz)
     fb.op('Add', dst=reach, a=reach, b=au)
-    fb.op('JSLt', a=reach, b=cost, offset=no)  # that Annex is never paid before the finish
+    fb.op('JSLt', a=reach, b=cost, offset=no)  # that Annex is never paid inside the window
+    # an Annex candidate? (rules/annexstamp.py: the faction's last scoring pass listed it, a village the scan never lists is no Annex)
+    now, st = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    stv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'acsc', fac), fb.dyn(ve))
+    fb.op('JNull', reg=stv, offset=no)
+    fb.op('SafeCast', dst=st, src=stv)
+    fb.op('Sub', dst=st, a=now, b=st)
+    fb.op('JSGt', a=st, b=b.const('f64', PILL_CAND_FRESH), offset=no)
     cref = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=cref, src=cost)
     cmv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmin'), fb.dyn(fac))
@@ -62,6 +82,20 @@ def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
     fb.op('JSGte', a=q, b=cost, offset=u + 'c')
     fb.op('Mov', dst=cref, src=q)  # the cheapest neutral Annex sets what an Authority buys
     fb.label(u + 'c')
+    # the pass's own pick is the Annex we make next: weighed in full (killplan 100309: Ara-Al'sud, the cheapest, pillaged at Authority 113
+    # of 149). Any other candidate costs nothing while the Authority reached in the window buys fewer Annexes than the OTHER candidates
+    # offer: we take another one at its price (killplan 112940: Mar-dad, Eygah, Nunin of 8-17 candidates, 4 Annexes in reach, 90 refusals)
+    bsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(fac))
+    fb.op('JNull', reg=bsv, offset=u + 'f')
+    fb.op('JEq', a=bsv, b=fb.dyn(ve), offset=u + 'f')
+    ncv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acnn'), fb.dyn(fac))
+    fb.op('JNull', reg=ncv, offset=u + 'f')
+    others, need = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=others, src=ncv)
+    fb.op('Sub', dst=others, a=others, b=b.const('f64', 1))
+    fb.op('SDiv', dst=need, a=reach, b=cref)
+    fb.op('JSGte', a=others, b=need, offset=no)
+    fb.label(u + 'f')
     lost, gain = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=lost, src=_heg_val(fb, b, cx, fac, 'ControlledRegions', VH_VILLAGE))
     fb.op('Mul', dst=lost, a=lost, b=cost)
