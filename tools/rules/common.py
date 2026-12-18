@@ -689,8 +689,9 @@ def _fc_sides(fb, b, cx, fac, ours, theirs, missing):
 
 def _cap_rem(fb, b, cx, v, t, stalled, unknown=None):
     """Remaining s of the occupation at village v (anyone's: contest hunt, release): (1 - progress) / the progress
-    rate since v was first judged (maps `cpgt` / `cpgp`; restarted when progress drops or the record is older than
-    CAP_STALE), (1 - progress) x CAP_EST before a rate is known (< 5 s). Jumps to `stalled` when v has no siege or
+    rate since v was first judged (maps `cpgt` / `cpgp`; restarted when progress drops, the record is older than
+    CAP_STALE, or the record's progress was 0 and progress now runs: the clock starts with the occupation, not the
+    militia fight), (1 - progress) x CAP_EST before a rate is known (< 5 s). Jumps to `stalled` when v has no siege or
     its occupation makes no progress. Returns the (remaining, progress) registers (0 on the stalled path).
     unknown: jump there instead of using the CAP_EST guess while no rate is measured yet (the rally race conceded on
     the guess: 90 s for captures that took 100-370 s)."""
@@ -706,6 +707,14 @@ def _cap_rem(fb, b, cx, v, t, stalled, unknown=None):
     fb.op('JNull', reg=vt, offset=u + 'new')
     fb.op('SafeCast', dst=lp0, src=b.call('haxe.ds.ObjectMap.get', cpgp, fb.dyn(v)))
     fb.op('JSLt', a=lp, b=lp0, offset=u + 'new')  # a new capture there: restart
+    # the record was taken before the occupation began (progress 0: the militia fight / the Authority payment) and
+    # progress runs now: restart the clock here. Averaged over the fight, the rate read 3x too slow (Qadram: rem 564 s
+    # at the apay + 8 s, the Liberate ended 171 s later; Aldalus: rem 5763 and 14213 s at progress ~0), the race's
+    # window grew to every army anywhere and it conceded villages it could hold
+    fb.op('JSLte', a=lp, b=b.const('f64', 0), offset=u + 'cl')
+    fb.op('JSGt', a=lp0, b=b.const('f64', 0), offset=u + 'cl')
+    fb.op('JAlways', offset=u + 'new')
+    fb.label(u + 'cl')
     fb.op('SafeCast', dst=lq, src=vt)
     fb.op('Sub', dst=lq, a=t, b=lq)
     fb.op('JSGt', a=lq, b=b.const('f64', CAP_STALE), offset=u + 'new')
