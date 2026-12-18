@@ -167,6 +167,35 @@ def _open_votes(fb, b, cx, r, facs, nf, e, acc):
     fb.label(dn)
 
 
+def _later_free(fb, b, cx, lm, r, fac, skip, facs, nf, on, acc):
+    """Adds to i32 register `acc` (the rival's reach `ldr`), when i32 register `on` is not 0, the free votes
+    (`CouncilResolution.getFreeVotes`, a cost-free ballot on any choice: a candidate of a Diplomatic Congresses ballot may vote for another candidate) that the factions still to commit can put on resolution
+    register `r`, beyond what they already placed on it: every faction but `fac` and the faction register `skip` (null ok;
+    counted whole by its caller) that has not committed (`hasCommited`). Whatever choice they take, the ballot sized
+    against the rival must cover these (govlead 054923: the backed candidate's 10 free votes made 801 v 799); read-only."""
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    lp, dn = _uid('lfl'), _uid('lfd')
+    iy, fr = fb.reg(i32), fb.reg(i32)
+    fb.op('JEq', a=on, b=zi, offset=dn)
+    y = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=iy, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=iy, b=nf, offset=dn)
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, iy), 'ent.Faction'))
+    fb.op('Incr', dst=iy)
+    fb.op('JNull', reg=y, offset=lp)
+    fb.op('JEq', a=y, b=fac, offset=lp)
+    fb.op('JEq', a=y, b=skip, offset=lp)
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, y), offset=lp)
+    fb.op('Mov', dst=fr, src=b.call(CR + 'getFreeVotes', r, y))
+    fb.op('Sub', dst=fr, a=fr, b=b.call(CR + 'getPlayerVotes', r, y))
+    fb.op('JSLte', a=fr, b=zi, offset=lp)
+    fb.op('Add', dst=acc, a=acc, b=fr)
+    fb.op('JAlways', offset=lp)
+    fb.label(dn)
+
+
 def _assess(fb, b, cx, helpers, fac, st, lm, arr, np_, gov):
     """Row `cnasm`: faction `fac`'s assessment of the open council, one row per resolution on the agenda, written before
     its own ballot changes anything (observation only, nothing reads it). It names what the outcome that leads the open
