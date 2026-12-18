@@ -12,9 +12,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(97). Agents on: the 55-day muster with no foothold; the go as strips; the foothold siege
-  left or idle under Cease Fire; level 1 with no target and the leader's public slots;
-  Fremen missed the g1500 tax; Administrative Hall unbuilt; repeated Pillage of a neutral. Not taken: late Crafts
+  Merged after: Built (92)-(98). Agents on: the 55-day muster with no foothold; the go as strips; the foothold siege
+  left or idle under Cease Fire; level 1 with no target and the leader's public slots; Administrative Hall unbuilt; repeated Pillage of a neutral. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
@@ -73,6 +72,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (98) (b8920ac, unrun; overturns 7e54758's tgap `rem <= 0 -> no tax` and 9b469fd's quest hold `rem <= 0 ->
+  vanilla`): Fremen missed the g1500 tax (killplan 100309: `taxat` stk 305 cost 365; `snap` spi 405 -> 305, exactly a
+  100-Spice Contraband Supply quest `CSW_*`, inferred: no row marks the completion). All 12 taxes in that log were paid
+  0.3-1.4 s after `getNextContractDate`, and every reading dropped the tax in those seconds. `rules/taxreading.py` is now
+  the one reserve reading (due and unpaid = rem 0 plus `late` s; `nextContract` moves the date on pay or miss); the trade
+  gap, the incoming wrapper and the quest hold use it. Check: `qhold` rows with `late` > 0 or rem < 8 and `slack`; Fremen
+  `taxat` ok 1 and `hadd` ImperialTaxPaid; `tin` why `tax` through the due time.
   Built (97) (3289c71, unrun; corrects Built (91)'s gate): killplan 100309, the first Built (91) run. `aimod_vsup` prices
   the walk against 0.7 x supply: `trippick` `cst` > `cap` in all 224 Fremen rows g600-2100, so `NotEnoughArmies` was the
   supply filter dropping every army (no army or CP shortage). Water rose 9 -> 41 (max supply 104 -> 245); the nearest
