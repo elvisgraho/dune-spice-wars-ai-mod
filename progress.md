@@ -11,7 +11,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   eb7e553): Atreides won by Hegemony g7064 at 29902; Fremen 24201, Harkonnen 22844, Smugglers 19839 (20k: Fremen g4670,
   Atreides g4860, Harkonnen g5290). No `opatg` race row and no `opatk` all match: (199) never started; `opbuy` `cand`
   empty in all 236 rows. Built (200)-(211) from it. Agents on: the Solari net swings and permanent upkeep against
-  a one-off stock, vanilla's Resupply pull on an own-village contest, the power drop's window against join's.
+  a one-off stock.
 - Pushed ec674c5 (checked: bcheck, opzone, suite 761 OK): Built (150)-(180). `153731` (normal start, Normal AI,
   ec674c5): Atreides won by Hegemony g6751 (144005: g7502) at 29829 with Fremen at 29861 (the consensus leader since
   g6550), Smugglers 18341, Harkonnen 16100. Arrakeen: one sustained attack 87:05-88:55, 1 point of damage. Found: no
@@ -102,15 +102,20 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   armies or the order (Shatar 11 -> 4, Hay-ur 12 -> 5, Arkanim 7 -> 4, Eshsud 10 -> 7, Pelesek cancelled after 82 s,
   Alifras after 44 s): `join` H is the armies that can come in 90 s plus militia (240-550k where `sengage`'s militia
   read 40-65k). Step 2a tops up from every supply-checked candidate first (Pelesek had 6 left). Check: no neutral `join`
-  / `sgo` below the bar, no `sweak` with `cand` > `sel`, fewer neutral Annexes losing >= 3 armies. Follow-up (agent on):
-  `powerdrop`'s 280 s window against `join`'s 90 s.
+  / `sgo` below the bar, no `sweak` with `cand` > `sel`, fewer neutral Annexes losing >= 3 armies. The power drop judges
+  a neutral candidate as the launch does (ad5175d + 7180af7): their side over `siege.NEUTRAL_FC_T` 90 s (= JOIN_FC_T),
+  ours the whole fieldable pool at any distance (`emit_fc_ratio` `pool_t`); enemy villages keep the 280 s Annex window.
+  `apower` carries `kfc%`, the best kept judged ratio (LOG-CONTRACT declares the row): `kfc%` >= `bar` means a payable
+  village was kept.
   Built (206) (4a50e5e, unrun): a contest of our own besieged village (`dwn`) enters at DEF_HOPE_IN x their side /
   terrain (parity, as the floor, sizing and forecast already were), not ENTER; M and the force count `aimod_dfree`
   armies (life >= PICK_LIFE, a Resupply order not busy). 164535: Fremen's Gur-nun `hunt nogo cneed` at M 652k vs H 652k
   (need 1.154 x H), Resupply / refilling armies uncounted, lost by Liberate; user: "just standing still when my base
   drops substantially or avoiding combat if enemy is too strong can bring me to a loss". Check: no `cneed` on own
   villages with M >= H / terrain; `hunt start` n / Ms with refilling armies; no `abort weak` / `supply` within 30 s.
-  Follow-up (agent on): vanilla's Resupply pull on contest members; `running.py`'s objective check at the 0.9 life.
+  Engine: `checkUnits` gives Resupply only to an army with no order of priority >= 1, and the contest is priority 5, so
+  its members are never pulled. The running objective check (`running.py`) mirrors the start for our own villages
+  (`dfree`, DEF_HOPE_IN; 5f34cae).
   Built (205) (181c007 + fba7337, unrun; re-tunes c563968's RESERVE_DAYS for Main_Command, refines 76488ec): at the CP
   cap (net CommandPoint below the cheapest unit's upkeep) the Command Post is ranked and recorded with the days left as
   horizon (`mainrank.reach_days`, reserve writer). 164535: first Command Post g3186-3893, `cpf` 0-2 from g917-2300 and
