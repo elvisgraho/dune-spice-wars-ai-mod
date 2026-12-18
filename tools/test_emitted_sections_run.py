@@ -237,6 +237,28 @@ class EmittedSectionsRun(unittest.TestCase):
                     for r in (r for r in p.logs if r.get('e') == 'uhqpass'):
                         self.assertTrue({'f', 'n', 'why', 'au', 'left', 'cref', 'days', 'vhq', 'van'} <= set(r))
 
+    def test_uhq_goal_gate_and_try_rows_run(self):
+        """The Underworld HQ install's compareGoals wrapper (rules/uhqgate.py) runs to its return for a refusing and a passing vanilla
+        answer, and the useAbilityOn wrapper for a success and a refusal; smoke only: no answer is pinned."""
+        by_name = {n: f for f, n in self.p.names.items()}
+        fac = Obj(kind='Smugglers')
+        for van in (-2, 1):
+            with self.subTest(goal=van):
+                p = self.p.setup('build_uhq_goal')
+                p.regs[0] = Obj(controller=Obj(owner=fac))
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.handlers = {p.frame['site'].df['fun'].value: lambda *a, v=van: v, by_name['ent.Faction.getResource']: lambda f, i: 100.0,
+                              by_name['logic.ai.ResourceManager.getReservedResources']: lambda *a: 0.0}
+                p.logs = []
+                self.reaches(p, 0, {'end'})
+        for res in (0, 1):
+            with self.subTest(result=res):
+                p = self.p.setup('build_uhq_try')
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.handlers = {p.frame['site'].df['fun'].value: lambda *a, v=res: v}
+                p.logs = []
+                self.reaches(p, 0, {'end'})
+
     # raze
     def test_raze_column_wait_runs(self):
         a, fac = Obj(), Obj()

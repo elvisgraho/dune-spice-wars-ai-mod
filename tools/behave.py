@@ -65,6 +65,7 @@ from rules.spos import *  # noqa: F401,F403
 from rules.tension import *  # noqa: F401,F403
 from rules.build import *  # noqa: F401,F403
 from rules.uhq import *  # noqa: F401,F403
+from rules.uhqgate import build_uhq_goal, build_uhq_try  # Underworld HQ install: Solari goal gate, refusal rows
 from rules.sdiag import *  # noqa: F401,F403
 from rules.release import *  # noqa: F401,F403
 from rules.bunker import *  # noqa: F401,F403
@@ -333,6 +334,8 @@ def _install(cx, helpers, new_ids):
     report.update(build_uhq_cap(cx, helpers, uhqpay, new_ids))
     report.update(build_orni(cx, helpers, new_ids, land))  # rules/orni.py: 4+ ornithopters, harvester escorts in safe mode
     report.update(build_uhq_place(cx, helpers, uhqgain, uhqpay, new_ids))
+    report.update(build_uhq_goal(cx, helpers, new_ids))  # rules/uhqgate.py: the install is not refused by the Solari goals
+    report.update(build_uhq_try(cx, helpers, new_ids))  # rules/uhqgate.py: row of the install's result
     uhqx = build_uhq_ext(cx, helpers, uhqval, new_ids)
     report['uhq-ext'] = 1
     spf = build_spice_first(cx, helpers, new_ids, uhqx)  # Refinery first on a spice village (rules/build.py)
