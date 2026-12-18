@@ -6,7 +6,7 @@ A charter reaches a council only through Influence invested on it in the Landsra
 goes to the eligible charter with the highest invested score (at least CN_CHARTER_MIN), and without a click only the random
 per-council scores raise a charter (~6 councils with no click at all). What a charter is worth, by data (resolution /
 trait rows): CouncilSpeaker one resolution reroll per council, CouncilEye 2 council agents, WaterSellerUnion 2 Solari per
-positive Water, LandsraadRepresentative +100 Influence cap and no treaty cost, every one the first election's 2000 Solari +
+positive Water, (LandsraadRepresentative +100 Influence cap and no treaty cost: never available while the Political victory is on, `ResolutionManager.isCharterAvailable`, so never a candidate), every one the first election's 2000 Solari +
 20 Standing and the Governor's prerequisite (`Me_HasCharterCount` >= 1); CouncilJudge only trains Landsraad soldiers, which
 no rule of ours uses, so it is not bought.
 
@@ -24,7 +24,7 @@ margin, nothing else to buy). Target, in this order:
    CN_CHARTER_MIN). The surplus path used to leave the Governor to `pursue` / `deny` (route `gov` only), so a faction that
    was eligible for it with 650 Influence on a `hold`-less route (c563968 Atreides from g6013) never clicked it. The ballot is
    then vanilla's (own candidacy, interest 4) and a win makes it the sitting governor, `hold`.
-2. Otherwise the best other charter it is eligible for (CouncilSpeaker, CouncilEye, WaterSellerUnion, LandsraadRepresentative;
+2. Otherwise the best other charter it is eligible for (CouncilSpeaker, CouncilEye, WaterSellerUnion;
    CouncilJudge only trains Landsraad soldiers, not bought).
 The target carries a lead: the best other score + 1 + the score the other seats can still add before the lock
 (`infplan.emit_charter_reach`, the sum of one click a pass per faction at the falling yield). 125938: Atreides' Governor
@@ -131,7 +131,6 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     krow, gkrow = _nul(fb, dyn), _nul(fb, dyn)
     fb.op('Mov', dst=i, src=zi)
     fb.op('Mov', dst=n, src=b.field(av, 'length'))
-    emit_repr_probe(fb, b, cx, helpers, x, lm, res, av, n)
     fb.op('Mov', dst=mx1, src=b.const('i32', -1))
     fb.op('Mov', dst=mx2, src=b.const('i32', -1))
     fb.op('Mov', dst=kscore, src=b.const('i32', -1))
@@ -331,57 +330,6 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(x, 'kind')), ('act', 'nosurp'), ('why', why), ('n', cnum), ('inf', stock), ('flr', fl), ('sp', sp),
              ('sd', sd), ('ic', icm), ('ne', ne), ('ks', kscore), ('tg', tgt), ('cost', cost), ('orv', orv), ('us', us), ('obj', obj)])
-    fb.label(fin)
-
-
-def emit_repr_probe(fb, b, cx, helpers, x, lm, res, av, n):
-    """Row `cnact` act `repr`, once per faction and change: where the LandsraadRepresentative charter stops for faction `x`
-    (`st` 0 not in `getAvailableCharters`, 1 listed but `isCharterEligible` false, 2 charter-eligible but `isEligible` false
-    for `x`, 3 both; `ow` who owns it: 0 nobody, 1 another faction, 2 `x`; `sd` Standing). By data it asks Standing 350 and one
-    charter held (`Me_HasCharterCount` 1), yet 125938 never put it on an agenda in 12 councils and `nosurp` `ne` stayed 4
-    (the Speaker / Judge / Eye / Water Seller Union) while Atreides held Standing 380-486 and a charter (g4811, g6644). No
-    rule of ours skips it (the only skip is CouncilJudge), so the engine's own test is what excludes it; this row says which."""
-    i32 = cx.t('i32')
-    zi, one = b.const('i32', 0), b.const('i32', 1)
-    lp, dn, nw, skip = (_uid(p) for p in ('cvrl', 'cvrd', 'cvrw', 'cvrs'))
-    i, st, ow, key, old = (fb.reg(i32) for _ in range(5))
-    for r in (i, st, ow):
-        fb.op('Mov', dst=r, src=zi)
-    b.loop_head(lp)
-    fb.op('JSGte', a=i, b=n, offset=dn)
-    e = b.call('hl.types.ArrayObj.getDyn', av, i)
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=e, offset=lp)
-    eid = fb.get(e, 'id')
-    fb.op('JNull', reg=eid, offset=lp)
-    fb.op('JNotEq', a=b.call('String.__compare', fb.string('LandsraadRepresentative'), eid), b=zi, offset=lp)
-    fb.op('Mov', dst=st, src=one)
-    fb.op('JFalse', cond=b.call(LM + 'isCharterEligible', lm, e), offset=dn)
-    fb.op('Mov', dst=st, src=b.const('i32', 2))
-    fb.op('JFalse', cond=b.call(RM + 'isEligible', res, x, e), offset=dn)
-    fb.op('Mov', dst=st, src=b.const('i32', 3))
-    fb.label(dn)
-    own = b.call(RM + 'getCharterOwner', res, fb.string('LandsraadRepresentative'))
-    fb.op('JNull', reg=own, offset=nw)
-    fb.op('Mov', dst=ow, src=one)
-    fb.op('JNotEq', a=own, b=x, offset=nw)
-    fb.op('Mov', dst=ow, src=b.const('i32', 2))
-    fb.label(nw)
-    fb.op('Mul', dst=key, a=b.call(LM + 'get_currentCouncilNumber', lm), b=b.const('i32', 16))
-    fb.op('Mul', dst=old, a=st, b=b.const('i32', 4))
-    fb.op('Add', dst=key, a=key, b=old)
-    fb.op('Add', dst=key, a=key, b=ow)
-    km = _global_map(fb, b, cx, 'cnrp')
-    pv = b.call('haxe.ds.ObjectMap.get', km, fb.dyn(x))
-    fb.op('JNull', reg=pv, offset=skip)
-    fb.op('SafeCast', dst=old, src=pv)
-    fin = _uid('cvrf')
-    fb.op('JEq', a=old, b=key, offset=fin)  # unchanged since the last row
-    fb.label(skip)
-    b.call('haxe.ds.ObjectMap.set', km, fb.dyn(x), fb.dyn(key))
-    _log_ev(fb, b, cx, helpers, 'cnact',
-            [('f', fb.get(x, 'kind')), ('act', 'repr'), ('n', b.call(LM + 'get_currentCouncilNumber', lm)), ('st', st), ('ow', ow),
-             ('sd', b.call('ent.Faction.getResource', x, b.const('i32', CN_RES_STANDING)))])
     fb.label(fin)
 
 
