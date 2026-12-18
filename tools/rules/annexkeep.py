@@ -95,7 +95,8 @@ def build_annex_wait(cx, helpers, new_ids):
     """Annex waiting for armies: every call of AIMilitary.onActionEnd (vanilla's, ours, the ai-log trace) -> wrapper.
     k "Annexation" ending NotEnoughArmies / ArmyNotStrongEnough / NoAvailableArmy -> map `anea` faction -> now (and
     `anea0` -> start of that failure streak, kept until a Success); Success -> both cleared. Read by raid's gauge
-    hold. Then the original. In a trap. Returns the number of redirected call sites."""
+    hold; MissingResources -> map `amiss` faction -> now, any other end clears it (rules/annex/pick.py wake_gauge). Then the
+    original. In a trap. Returns the number of redirected call sites."""
     orig = cx.fn('logic.ai.AIMilitary.onActionEnd')
     args = [a.value for a in cx.code.types[orig.type.value].definition.args]
     fb = FB(cx, args, cx.t('void'), fun_type=orig.type.value)
@@ -112,6 +113,14 @@ def build_annex_wait(cx, helpers, new_ids):
     ri = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=2)
     am, a0 = _global_map(fb, b, cx, 'anea'), _global_map(fb, b, cx, 'anea0')
+    # a fire that ended MissingResources arms map `amiss` (faction -> time): the first scan with a payable candidate lifts the
+    # gauge once (rules/annex/pick.py wake_gauge); any other Annexation end disarms it
+    amiss = _global_map(fb, b, cx, 'amiss')
+    fb.op('JNotEq', a=ri, b=b.const('i32', names.index('MissingResources')), offset='amx')
+    b.call('haxe.ds.ObjectMap.set', amiss, fb.dyn(fac), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    fb.op('JAlways', offset='orig')
+    fb.label('amx')
+    b.call('haxe.ds.ObjectMap.remove', amiss, fb.dyn(fac))
     fb.op('JEq', a=ri, b=b.const('i32', names.index('Success')), offset='clr')
     for nm in ('NotEnoughArmies', 'ArmyNotStrongEnough', 'NoAvailableArmy'):
         fb.op('JEq', a=ri, b=b.const('i32', names.index(nm)), offset='rec')
