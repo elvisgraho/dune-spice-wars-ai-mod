@@ -1688,7 +1688,6 @@ Base kill and armies:
   -> 398), Fremen d60-105 au 209-434 (`nlarm` ms 12: armies in vanilla Military orders); govlead Fremen at the 500 cap
   d136-175 (Built 44). Agents on: expansion research late or
   never (LayoftheLand d136-171 / never, LocalDialect after the CHOAM chain, OutpostLogistics only Fremen / Harkonnen);
-  Atreides researched WaterSellers d41 but built no Crafts Workshop (first pick d107, `bstall` r157 village slots full);
   Harkonnen Trade Agreements cut its Authority income ~31 % (d73-100, `dtrt`, aup 7.2 -> 4.96) while Authority-bound;
   Influence at the cap (govlead Harkonnen 109 d, Fremen 73 d; user's Landsraad agenda rule).
   Built (43) (cb3e6cf, unrun; overturns d666feb / e2cc238, which skipped vanilla's lots only in a base siege): vanilla's
@@ -1714,6 +1713,13 @@ Base kill and armies:
   capture); the global skip counts only scored reachable ones. Check: `raid skip why annex` on an affordable reachable
   neutral; enemy raids start while an Annex target is out of reach. Agent on: Smugglers' siege-join Pillage of Gdak (g1581 /
   g2405, `siege.py` opgate), why Gdak / Qadlulah went stuck.
+  Built (46) (46a8424, unrun): Atreides researched Water Sellers d41, but the Crafts Workshop scored vanilla -2 (Fremen
+  13-17), first picked d101-106; its special villages were full (Sha-dud FuelCellFactory / ResearchHub / MilitaryBase /
+  Marketplace by d44). Vanilla's replace path compares vanilla scores, so the route-gated +40 never freed a slot.
+  CRAFTS_BONUS now applies to every faction; `econ._passive_swap` demolishes the first of PASSIVE_DEMOLISH (Marketplace,
+  MaintenanceCenter: a guess standing in for a value comparison of existing buildings) at a full special village without a
+  workshop when it is affordable (`cdem`, why `swap` for TRES_T). Check: `cdem` then `bstart` CraftsWorkshop within ~120 g,
+  `esteer` why `passive`, no r157 repeats, `vheg` `p` > 0 from d40-60.
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
   Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
