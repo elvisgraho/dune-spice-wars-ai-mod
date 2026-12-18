@@ -7,6 +7,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed 1666380 (checked: bcheck incl. `chain`, opzone, suite 770 OK): Built (214)-(218) from `182515`, all unrun. The
+  loop stopped 2026-12-18 at the user's word: the next `normal` match checks (214)-(218); the 182515 findings not built
+  head "Open: seen live and wrong".
 - Pushed 07c724c (checked: bcheck incl. `chain`, opzone, suite 769 OK): Built (212)-(213). `182515` (normal start,
   Normal AI, 07c724c): ran past g 66 ((213) holds); Atreides won by Hegemony g6751 at 29882; Fremen 27599, Harkonnen
   19100, Smugglers 18281 (20k: Fremen g4540, Atreides g4660). `soldis` 38 (Smugglers 36, Harkonnen 2; 164535: 150).
