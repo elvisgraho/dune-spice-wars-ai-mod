@@ -127,6 +127,7 @@ from rules.questhold import build_quest_hold  # noqa: E402
 from rules.taxprobe import build_tax_settle  # noqa: E402
 from rules.oppress import build_oppress
 from rules.orders import *  # noqa: F401,F403
+from rules.defkeep import build_defense_keep
 from rules.cfire import build_cfire, build_cfdec, build_cfocc, build_cfspare
 from rules.occhold import build_occhold
 
@@ -398,6 +399,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_term_cancel(cx, helpers, new_ids))  # rules/orders.py (before siege-keep): logs `tcan` (canBeAttacked / isUnderSiege / areAtPeace) at every siege cancel of the termination closure
     report.update(build_cfire(cx, helpers, new_ids))  # rules/cfire.py (after term-cancel): a siege on a Cease Fire target waits out a short block
     report.update(build_siege_keep(cx, helpers, new_ids))  # rules/orders.py: a dead lone besieger doesn't scrap the siege (before order-keep: it finds the closure by its removeUnits call)
+    report.update(build_defense_keep(cx, helpers, new_ids))  # rules/defkeep.py (before order-keep: it finds the closure by its removeUnits call): the main base's Defense is not ended Success while the base is really attacked
     report.update(build_order_keep(cx, helpers, new_ids))  # rules/orders.py: one dead unit doesn't scrap a siege before Action
     report.update(build_win_end(cx, helpers, new_ids))  # rules/winend.py: the `win` row at the first victory the game would have given (match.ps1 ends the match there)
     report.update(build_elim(cx, helpers, new_ids))  # rules/elim.py: the `elim` row at a faction's elimination, no result screen (it stops game time), so the match plays on
