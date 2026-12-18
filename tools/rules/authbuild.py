@@ -18,8 +18,9 @@ leader it did all match (a base-kill campaign live on it; Arrakeen at 39925 / 40
   resource with no net production is out of reach: no value). The Annex it buys is the next one (`acmin`): worth = that
   Authority x Hegemony of a village (`ControlledRegions`) / the Annex's Authority, the same Hegemony per Authority the UHQ
   weighing uses (rules/uhq.py "Weigh"). The pair scores max(vanilla, 0) + AUTHB_HEG_SCORE x worth. Log `aauth`.
-- **Reservation** (rules/reserve.py, which generalises 271090d's hold of this pair's Plascrete / Solari): while the pair can go up
-  and is Authority-bound, each scoring notes its score on every resource it is short of (`reserve.put`, records `rvs` / `rvt`); the
+- **Reservation** (rules/reserve.py, which generalises 271090d's hold of this pair's Plascrete / Solari): while the pair can go up,
+  is Authority-bound and its shortfall is payable within RESERVE_DAYS (normal stock: 500 Plascrete at +30-35 a day; the horizon
+  was the days left, 632 on `rwait`, which held Solari for hundreds of days of ~0 income), each scoring notes its score on every resource it is short of (`reserve.put`, records `rvs` / `rvt`); the
   outermost score wrapper `reserve-hold` then makes every lower-valued pair that costs such a resource NaN until it is paid. The
   hall is held by the same rule from a higher-valued pick (the Command Post under siege, a battery at a threatened village).
 - **Siege**: econ-score's `defend` filter lets Authority kinds through (`econ.siege_keep` names them); this wrapper then NaNs the pair
@@ -28,7 +29,7 @@ Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.build import _af_can, _nan_f
-from rules.reserve import put, rec_maps, qty_map
+from rules.reserve import put, rec_maps, qty_map, kind_map
 from rules.hegfinish import _heg_val, VH_VILLAGE
 from rules.uhq import _days_left
 
@@ -143,14 +144,17 @@ def build_auth_build(cx, helpers, new_ids, inner):
         fb.op('Add', dst=res, a=res, b=cmf)
         hsm, htm = rec_maps(fb, b, cx, 1)    # the reservation: this pair's score on each resource it is short of
         hqm = qty_map(fb, b, cx, 1)
+        hkm = kind_map(fb, b, cx, 1)
+        fb.op('JSGt', a=wait, b=b.const('f64', RESERVE_DAYS), offset=f'ah{n_}')   # the income does not support it: scored, not held
         for ri, qty in cost:
             ok = _uid('apk')
             have, short = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
             fb.op('Mov', dst=have, src=b.call('ent.Faction.getResource', 1, b.const('i32', ri)))
             fb.op('JSGte', a=have, b=b.const('f64', qty), offset=ok)
             fb.op('Sub', dst=short, a=b.const('f64', qty), b=have)
-            put(fb, b, cx, hsm, htm, hqm, fb.string(rids[ri]), res, short, now)
+            put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rids[ri]), ks, res, short, now)
             fb.label(ok)
+        fb.label(f'ah{n_}')
         _throttle(fb, b, cx, 'aauth', 1, 60, 'end')
         _log_ev(fb, b, cx, helpers, 'aauth', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('gain%', gain), ('eff', eff),
                                               ('w', worth), ('new', res)])

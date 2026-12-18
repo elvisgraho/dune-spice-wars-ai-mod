@@ -50,7 +50,7 @@ class ReserveRuns(unittest.TestCase):
                     self._hold(kind, record, age, score)
 
     def _wait(self, add, net=8.0, missing=True, noted=True, record=None):
-        fac = Obj(kind='Atreides', aiController=Obj())
+        fac = Obj(kind='Atreides', aiController=Obj(resourceManager=Obj()))
         up = Obj(entity=Obj(owner=fac))
         names = json.loads((Path(__file__).resolve().parents[1] / 'work' / 'eresult.json').read_text(encoding='utf-8'))
         p = self._setup('build_reserve_wait', {})
@@ -62,6 +62,8 @@ class ReserveRuns(unittest.TestCase):
             ids['logic.Upgrades.getCost']: lambda *a: [Obj(res='Plascrete', qty=500.0)],
             ids['logic.ai.AIController.getMissingResources']: lambda *a: [Obj(res='Plascrete', qty=300.0)] if missing else [],
             ids['ent.Faction.getCachedResNetProd']: lambda f, i: net,
+            ids['ent.Faction.getResource']: lambda f, i: 40.0,
+            ids['logic.ai.ResourceManager.getReservedResources']: lambda rm, k, prio: 0.0,
         })
         p.maps[p.map_ids['rsc']] = {up: {'Main_Command': 13.0}} if noted else {}
         p.maps[p.map_ids['rvs']] = {fac: {'Plascrete': record} if record is not None else {}}
@@ -73,7 +75,7 @@ class ReserveRuns(unittest.TestCase):
 
     def test_the_wait_writer_runs_to_its_end_for_every_answer(self):
         for add in ('MissingResources', 'Success', 'VillageUpgradesLimitReached'):
-            for kw in ({}, {'net': 0.0}, {'net': 0.001}, {'missing': False}, {'noted': False}, {'record': 20.0}, {'record': 5.0}):
+            for kw in ({}, {'net': 0.0}, {'net': 0.001}, {'net': 0.1}, {'missing': False}, {'noted': False}, {'record': 20.0}, {'record': 5.0}):
                 with self.subTest(add=add, **kw):
                     self._wait(add, **kw)
 

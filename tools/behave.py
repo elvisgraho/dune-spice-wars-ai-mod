@@ -97,6 +97,7 @@ from rules.value import build_sval, build_aval
 from rules.board import build_board
 from rules.tasks import build_claim, build_held, build_tasks_tick
 from rules.authbuild import build_auth_build
+from rules.mainrank import build_main_rank
 from rules.reserve import build_reserve_hold
 from rules.econ import build_econ_score, build_bres, build_demo_gate, build_goal_smooth, build_pcdump
 from rules.ride import build_wplan, build_wride, build_ride_tick
@@ -340,7 +341,9 @@ def _install(cx, helpers, new_ids):
     report['econ-score'] = 1
     aub = build_auth_build(cx, helpers, new_ids, eco)  # Authority buildings by the Authority they add, noted into the reservation (rules/authbuild.py)
     report['auth-build'] = 1
-    rwt = build_reach_water(cx, helpers, new_ids, aub)  # a water producer first while the reach is short (rules/build.py)
+    mrk = build_main_rank(cx, helpers, new_ids, aub)  # main-base buildings above village buildings once the income supports them, noted into the reservation (rules/mainrank.py)
+    report['main-rank'] = 1
+    rwt = build_reach_water(cx, helpers, new_ids, mrk)  # a water producer first while the reach is short (rules/build.py)
     report['reach-water'] = 1
     wnd = build_wonder(cx, helpers, new_ids, rwt)  # wonders: near our base, away from the middle, on discounts (rules/build.py)
     report['wonder-steer'] = 1
