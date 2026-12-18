@@ -8,6 +8,7 @@ from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.annex.valuation import _annex_value
+from rules.annex.pannexreach import emit_pannex_reach
 from rules.hegfinish import VH_STAT, VH_UIDS
 
 
@@ -886,6 +887,10 @@ def build_scoring(cx, new_ids, helpers):
     fb.label(rk_yes)
     rkd = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=rkd, src=b.const('i32', 0))
+    rkused = fb.reg(cx.t('bool'))  # a Peaceful Annexation was started this pass (one at a time)
+    fb.op('Bool', dst=rkused, value=False)
+    rkpw = fb.reg(cx.t('String'))  # why the ability was not used on the last neutral village dropped (row `areach`)
+    fb.op('Null', dst=rkpw)
     rki, rkj = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=rki, src=b.const('i32', 0))
     rke = fb.reg(cx.t('ent.Entity'))
@@ -902,6 +907,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JTrue', cond=rkok, offset='rkc')
     fb.op('JAlways', offset='rka')
     fb.label('rkrm')
+    emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw)  # neutral: the Peaceful Annexation first (annex/pannexreach.py)
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(rke))
     fb.op('Incr', dst=rkd)
     fb.op('JAlways', offset='rkc')
@@ -910,7 +916,7 @@ def build_scoring(cx, new_ids, helpers):
     _throttle(fb, b, cx, 'areach', 1, 60, rk_no)
     rkf = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=rkf, src=rkd)
-    _log_ev(fb, b, cx, helpers, 'areach', [('f', fb.get(1, 'kind')), ('n', rkf)])
+    _log_ev(fb, b, cx, helpers, 'areach', [('f', fb.get(1, 'kind')), ('n', rkf), ('pa', rkpw)])
     fb.label(rk_no)
     # press (rules/strat.py): the gates are opened for the pressed village's owner only; among its villages only the
     # pressed one stays; its Annex score x PRESS_W in annex mode (vanilla picks at random among the top scores), and
