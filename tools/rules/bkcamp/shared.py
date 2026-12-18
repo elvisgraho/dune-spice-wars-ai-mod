@@ -326,7 +326,7 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     the base-kill callers pass it, the village presses (vanilla orders) keep the straight line.
     `march`: the same projection for an army already on the march (the sweep's, the go's and the wave's starving test: one test decides
     who is counted, sent and pulled, no count -> march -> pull flip-flop): no entry life floor, the life it has now less the days it would
-    walk dry is the test.
+    walk dry is the test; and only while the way back to our land is shorter than the walk still ahead (nearer the ring than home, it walks on).
     `full`: the same projection for the army at its max supply and whole (diagnostic split of the gate's refusals in the
     `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now)."""
     u = _uid('ag')
@@ -389,6 +389,16 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     fb.op('JSLte', a=leg, b=lb, offset=u + 'c')
     fb.op('Mov', dst=leg, src=lb)
     fb.label(u + 'c')
+    if march:
+        # past the point of no return: an army that is nearer the ring than our land is pulled by nothing the projection says. Turning back
+        # walks the same dry ground farther (home 400+ against a ring 60-190 away) and gives up the fight, so the release only moved the army
+        # from a late ring to a dry walk home (killplan 20261218-043714: Smugglers' 10 of 13 marchers `bcmem loss starved` / `refill` 72-87
+        # and 192-199 from the ring, at 20 % supply, 75 % life; two worm flees and the focus detours had cost ~40 s of drain the
+        # straight-line SUP_U never charged; the ring got 2). Dying (< LIFE_CRIT) still releases it (`_march_sweep`)
+        bk = fb.reg(cx.t('f64'))
+        fb.op('Call2', dst=bk, fun=helpers['ndland'], arg0=fac, arg1=e)
+        fb.op('Mul', dst=bk, a=bk, b=dtr)  # the same route detour the credit of our land carries
+        fb.op('JSLt', a=leg, b=bk, offset=ok)
     # supply on arrival, less the fight's cost: what is short is walked at 0 supply, up to the whole max health a day
     # (DRY_DEATH_D / REVERSING "Supply Drop", `Army_Supply_NoSupplies_MaxHealthDamageRatio` 1: 50 supply short = 1 day = all the life)
     fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
