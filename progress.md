@@ -839,8 +839,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   ended by Atreides' Diplomatic Congresses (Peace with all three at g3000; attackers cast n 0 / `fl keep`); then all three
   `disrupt` (`rej kill`: `vheg` fin 4-7 / fr 1-3 d g3510-4490 vs a real 33 d) for 1300 g, raids `refuse ready` M 0, no
   wave 2; Harkonnen never joined (`gofoot`, `footx why 4` Authority 197 vs ~280, x51); `loss flee` Fre 33 / Smu 24
-  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the aborted gos, Harkonnen's foothold, `disrupt`
-  idle 1300 g. Built (23) (b821c34, unrun; follow-up of Built (10)): `tsettle` still read a stock delta (d 31 / -24 /
+  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the aborted gos (and go.py's `late` skip, below),
+  `disrupt` idle 1300 g. Built (24) (a59c4fd, unrun): Harkonnen was not Authority-bound: all 51 `footx` why 4 had `nc` 0
+  (no candidate; the Authority-bound rows were Smugglers'). From Hal-Al'fir (628) the villages in reach (max supply
+  130-185, reach 222-337) were Fremen's; after Zay-dak (g2237, 533) the base sat at the reach's edge; Za-iel (leader's,
+  446, 273 from staging) missed BC_STEP_GAIN 150 by 63. A village under the step gain is now a step when its capture puts
+  the base in reach and the staging does not (`_foot_reach`). Check: `footcap` step / `rch` true, `footgo`, `footsg` n > 0,
+  `pmx` `gfar` falling. go.py's `late` rule kept the ready Zay-dak stack (supply 100, life 100) out g2530-2905 while vanilla
+  used almost none of it (3 Military vs 15 Patrol orders): sent to the go agent. Built (23) (b821c34, unrun; follow-up of Built (10)): `tsettle` still read a stock delta (d 31 / -24 /
   -405 on offers with `dans confirm r 1`); the follow-up now reads the engine's answer, the sender's last `TradeAccepted` /
   `TradeDeclined` alert for the partner (`implConfirmTrade` / `implRefuseTrade`), row `src` 1 / 2, 0 when no alert was
   left and the `tpw` stock reading decided. Check: `tsettle` `src` 1 / 2 matching `dans`; if `src` 0 is common, the `dans`
