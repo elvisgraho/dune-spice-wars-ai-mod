@@ -24,7 +24,10 @@ AGENT_CATS = {
 AG_W = 10000   # score of the first wanted category with a free slot (vanilla's weights are far below)
 
 
-AG_STEP = 1000  # ... minus this per rank
+AG_OPEN = 1000   # ... times this for the opening Authority (IField) pick, which goes before the loadout's first category
+
+
+AG_BK = 1000000  # ... times this for the base-kill Landsraad pick (a tier above the opening pick)
 
 
 AG_AUTH_N = 2   # opening: Arrakis (IField, +1 Authority per agent) first until it holds this many agents (user)
@@ -32,10 +35,14 @@ AG_AUTH_N = 2   # opening: Arrakis (IField, +1 Authority per agent) first until 
 
 def build_agent_steer(cx, helpers, new_ids):
     """agent-steer: Spying.checkAgentAssignments' HScoring.agentAssignments call -> wrapper: vanilla's category
-    scores, then each category of the faction's AGENT_CATS still offered (it has a free slot) scores AG_W - rank x
-    AG_STEP, so agents fill the infiltrations the loadout ops need (Cease Fire: Landsraad 2, Sleeper Agent: Field 2,
-    Extraction Network: Spacing Guild 2, Communication Jamming / Awaken the People: CHOAM 2) before any other;
-    Counter-Intel and faction slots follow by vanilla's weights."""
+    scores, then the first category of the faction's AGENT_CATS still offered (it has a free slot) scores AG_W, so
+    agents fill the infiltrations the loadout ops need (Cease Fire: Landsraad 2, Sleeper Agent: Field 2, Extraction
+    Network: Spacing Guild 2, Communication Jamming / Awaken the People: CHOAM 2) in rank order; the later ranks keep
+    vanilla's weights and move up as each category fills. `pickMapWeight` picks by weight among the top scores, so a
+    linear AG_W - rank x step (the first build) gave the first rank only ~1/4 of the picks: killplan 030945 Atreides'
+    5 agents re-picked at the g2101 reroll put one on Landsraad, its level (agent count rounded: getRawLevelCap) fell
+    2 -> 1, Cease Fire (Landsraad 2) was refunded and never castable on the razed base. Counter-Intel and faction slots
+    follow by vanilla's weights."""
     orig = cx.fn('logic.ai.$HScoring.agentAssignments')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -52,11 +59,11 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('Null', dst=top)
 
     def steer(cats):
-        for rank, cat in enumerate(cats):
+        for cat in cats:
             sk = _uid('ag')
             fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(cat)), offset=sk)
-            b.call('haxe.ds.StringMap.set', res, fb.string(cat), fb.dyn(b.const('f64', AG_W - rank * AG_STEP)))
-            fb.op('JNotNull', reg=top, offset=sk)
+            fb.op('JNotNull', reg=top, offset=sk)  # a lower rank keeps vanilla's weight until the ones above it are full
+            b.call('haxe.ds.StringMap.set', res, fb.string(cat), fb.dyn(b.const('f64', AG_W)))
             fb.op('Mov', dst=top, src=fb.string(cat))
             fb.label(sk)
 
@@ -102,7 +109,7 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('JSGte', a=bmy, b=b.const('i32', 2), offset='bkl_x')  # ours already
     fb.op('Mov', dst=bkwhy, src=fb.string('notme'))
     kit_preparer(fb, b, cx, _state(fb, b, cx), 1, bkl, 'bkl_x')
-    b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W + 2 * AG_STEP)))
+    b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W * AG_BK)))
     fb.op('Mov', dst=top, src=fb.string('ILandsraad+bk'))
     _throttle(fb, b, cx, 'bkland', 1, 60, 'bkl_d')
     _log_ev(fb, b, cx, helpers, 'bkland', [('f', fb.get(1, 'kind')), ('lvl', fb.dyn(bmy))])
@@ -122,7 +129,7 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('JNull', reg=spm, offset='agl')
     nf = b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg)
     fb.op('JSGte', a=nf, b=b.const('i32', AG_AUTH_N), offset='agl')
-    b.call('haxe.ds.StringMap.set', res, fb.string('IField'), fb.dyn(b.const('f64', AG_W + AG_STEP)))
+    b.call('haxe.ds.StringMap.set', res, fb.string('IField'), fb.dyn(b.const('f64', AG_W * AG_OPEN)))
     fb.op('Mov', dst=top, src=fb.string('IField+open'))
     # row `opag` per change of the top category (the pick among the offered ones stays vanilla's weighted random)
     fb.label('agl')
@@ -160,8 +167,9 @@ def build_agent_kick(cx, helpers, new_ids):
     """agent-kick: Spying.checkAgentAssignments (the call in regularUpdate) -> wrapper. Vanilla moves a placed agent only in
     `rerollAgentAssignments`: when `rerollAgentsTime` passes (AI_Spying_RerollAgents_Cooldown_Days 20 = 600 s on Medium) it
     unassigns every agent and the checks re-pick them one by one, through agent-steer (docs/REVERSING.md "Agent
-    assignment"). The kit preparer (designate.kit_preparer; own plan level >= 2) that holds no agent on Landsraad, has a
-    Landsraad slot and no unassigned agent would wait out that cooldown (151125 Harkonnen: plan level 2 g1200-1600, reroll
+    assignment"). The kit preparer (designate.kit_preparer; own plan level >= 2) and Atreides (Cease Fire, Landsraad 2)
+    holding fewer than the 2 Landsraad agents level 2 needs (level = agents on the category rounded, getRawLevelCap), with
+    a Landsraad slot and no unassigned agent, would wait out that cooldown (151125 Harkonnen: plan level 2 g1200-1600, reroll
     g1802, Landsraad 2 g1906). The wrapper sets `rerollAgentsTime` to 0, so the call that follows is the vanilla reroll and
     agent-steer puts the first re-picked agent on Landsraad. Reassigning costs nothing (Agent_AssignCooldown 0). Row
     `agkick` (f, lvl) at most every AG_KICK_T s per faction. A vanilla faction (VANILLA_FACTIONS) reaches vanilla."""
@@ -175,6 +183,9 @@ def build_agent_kick(cx, helpers, new_ids):
     guard = fb.try_()
     fac = b.field(0, 'f')
     fb.op('JNull', reg=fac, offset='end')
+    # Atreides always wants Landsraad 2 (Cease Fire, AGENT_CATS rank 0), not only as a base-kill kit preparer
+    fb.op('JEq', a=b.call('String.__compare', b.cast(fb.get(fac, 'kind'), 'String'), fb.dyn(fb.string('Atreides'))),
+          b=b.const('i32', 0), offset='lchk')
     blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
     fb.op('JNull', reg=blv, offset='end')
     bli = fb.reg(cx.t('i32'))
@@ -182,6 +193,7 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.op('JSLt', a=bli, b=b.const('i32', 2), offset='end')
     bkl = _bk_target(fb, b, cx, fac, 'end')
     kit_preparer(fb, b, cx, _state(fb, b, cx), fac, bkl, 'end')
+    fb.label('lchk')
     lv = land_level(fb, b, cx, fac)
     fb.op('JSGte', a=lv, b=b.const('i32', 2), offset='end')
     gaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
@@ -193,7 +205,7 @@ def build_agent_kick(cx, helpers, new_ids):
     spm = b.call('ent.Faction.get_spyManager', fac)
     fb.op('JNull', reg=spm, offset='end')
     fb.op('JSLte', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg), b=b.const('i32', 0), offset='end')
-    fb.op('JSGt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg), b=b.const('i32', 0), offset='end')
+    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg), b=b.const('i32', 2), offset='end')
     free = b.cast(b.call('logic.faction.SpyManager.getAgentsUnassigned', spm), 'hl.types.ArrayObj')
     fb.op('JNull', reg=free, offset='end')
     fb.op('JSGt', a=b.field(free, 'length'), b=b.const('i32', 0), offset='end')  # a free agent: agent-steer places it
