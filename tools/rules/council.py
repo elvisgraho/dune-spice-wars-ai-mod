@@ -681,7 +681,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=dfn, src=zi)
     abk = fb.reg(cx.t('String'))  # their kinds, the row's `ak`
     fb.op('Mov', dst=abk, src=fb.string(''))
-    pf, szf = fb.reg(i32), fb.reg(i32)  # pf: 1 when a deny ballot that no one covers alone pays its share of the pool (`fl pool`); szf: 1 when a pursue ballot was sized to the opposition's reach (`fl size`), 2 when the reach is beyond every vote we can take (`fl reach`)
+    pf, szf = fb.reg(i32), fb.reg(i32)  # pf: 1 when a deny ballot that no one covers alone pays its share of the pool (`fl pool`); szf: 1 when a pursue ballot was sized to the opposition's reach (`fl size`), 2 when the reach is beyond every vote we can take (`fl wait`: only the free votes)
     fb.op('Mov', dst=pf, src=zi)
     fb.op('Mov', dst=szf, src=zi)
     fb.op('JNotEq', a=cng, b=zi, offset='cvs_dn')
@@ -1017,7 +1017,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JEq', a=szf, b=zi, offset=flz)
     fb.op('Mov', dst=fls, src=fb.string('size'))
     fb.op('JNotEq', a=szf, b=b.const('i32', 2), offset=flz)
-    fb.op('Mov', dst=fls, src=fb.string('reach'))
+    fb.op('Mov', dst=fls, src=fb.string('wait'))
     fb.label(flz)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),

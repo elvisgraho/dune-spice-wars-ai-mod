@@ -4,9 +4,11 @@ later call, `again`, jumps to `cv_trim` and only trims; marker CN_VOTED), when t
 sized against the opposition's reach, not the open votes: the best other choice's votes now + what the factions publicly at war
 with us that have not committed may still cast (the deny pool's public test, no private `cnobj`: CN_TENT_MARGIN for one whose
 ballot already ran this council, `getFactionVotesLeft` for one that has not; a neutral bank is not opposition) + the
-tie-breaker + CN_PURSUE_MARGIN. A reach above every vote we can take keeps the all-in (the only chance: a coalition's stock is
-only potential, govlead 012646 won 1523-219 that way). What the stock holds above that stays for
-the next council's hold (govlead 012646: 1250 of 1250 paid, 210 left, LossOfRights lost 343-335, ~300 s short of a win)."""
+tie-breaker + CN_PURSUE_MARGIN. A reach above every vote we can take waits (`fl wait`): only the free votes, the bank stays for a council it can win and for
+the owned charters' renewals (govlead 033747: the all-in 1270 lost by 3 against ~3700 in the other banks, 33 Influence
+left, the CouncilSpeaker renewal lost at C2, `inel` to the end; overturns 32a46aa's all-in, made on govlead 012646 when the
+deniers could not pool: 1523-219 won against a stock that was only potential, `cvs_fre` pools it now). What the stock holds
+above the ask stays for the next council's hold (012646: 1250 of 1250 paid, 210 left, LossOfRights lost 343-335)."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _open_votes, _same_choice, _null_arg
 
@@ -19,8 +21,9 @@ def emit_pursue_ask(fb, b, cx, fac, st, lm, tr, ch, want, isd, szf, end):
     """Lowers i32 register `want` (every vote the engine still takes) to the reach of the opposition on resolution `tr`
     (our choice `ch`) in vote steps: best other choice's open votes (every holder) + what the factions publicly at war with us
     that have not committed may still cast + CN_TIE_VOTES + CN_PURSUE_MARGIN + 1. Sets `isd` (replaces vanilla's ballot even by
-    fewer votes) and `szf` to 1 (`fl size`) when it lowered `want`. A reach above `want` leaves `want` whole (all-in, `szf` 2,
-    `fl reach`): a coalition's stock is only potential, and paying less loses for certain. Never below the free votes.
+    fewer votes) and `szf` to 1 (`fl size`) when it lowered `want`. A reach above `want` (cannot be won this council) lowers it to
+    the free votes (`szf` 2, `fl wait`): the pooled deniers answer a placed ballot, so an all-in is paid and lost. Never below
+    the free votes.
     Falls through otherwise; jumps to `end` without a faction list or choices."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
@@ -81,7 +84,12 @@ def emit_pursue_ask(fb, b, cx, fac, st, lm, tr, ch, want, isd, szf, end):
     fb.op('Mul', dst=ask, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
     fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', tr, fac))
     fb.op('JSLte', a=ask, b=want, offset=ok)
-    fb.op('Mov', dst=szf, src=b.const('i32', 2))  # beyond every vote we can take: all-in, `want` stays whole
+    # beyond every vote we can take: this council cannot be won, so the bank waits for the next one (only the free votes,
+    # which cost nothing): the deniers pool and answer a placed ballot (govlead 033747), the stock is paid win or lose
+    fb.op('Mov', dst=szf, src=b.const('i32', 2))
+    fb.op('JSLte', a=want, b=free, offset=fin)
+    fb.op('Mov', dst=want, src=free)
+    fb.op('Mov', dst=isd, src=one)
     fb.op('JAlways', offset=fin)
     fb.label(ok)
     fb.op('JSGte', a=ask, b=free, offset=nlo)  # a ballot is never below the free votes

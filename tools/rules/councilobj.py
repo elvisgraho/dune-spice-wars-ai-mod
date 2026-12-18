@@ -5,7 +5,7 @@ from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
 from rules.dipobs import _nul
-from rules.councilsteer import emit_watch, emit_outbid
+from rules.councilsteer import emit_watch, emit_outbid, CN_TIE_VOTES
 from rules.vgate import vanilla_gate
 
 LM = 'logic.state.LandsraadManager.'
@@ -83,7 +83,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     (`cs`, read by the estimate pass; it only grows at a council's end, so it is fixed for the wait). The clicks to
     the target cost CN_INV_COST each: when the Influence stock does not pay them all, the charter cannot make the
     agenda and the Influence is held (no click, no click or vote reserve; `cnobj` obj `pursue/wait`), re-read every
-    pass. A tie is not modelled (target cs + 1: one extra click at worst).
+    pass; the same hold, with the contest-sized reserve kept, when the usable votes left after the clicks fall short of the
+    opposition's reach + tie-breaker + CN_PURSUE_MARGIN + 1 (a council it cannot win is not bought, 033747). A tie is not modelled (target cs + 1: one extra click at worst).
 
     The reserve (CN_RESERVE, row `rsv`) is sized by the contest: the usable votes (`getFactionSpendableVotes`, the engine's
     own floor(vote income + Influence)) of the side we must beat, less our own vote income, plus the clicks the charter still
@@ -102,12 +103,13 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
         _uid(p) for p in ('cnoc', 'cnow', 'cnos', 'cnok', 'cnop', 'cnoi', 'cnoe', 'cnoj', 'cnou', 'cnoa', 'cnob', 'cnod',
                           'cnog', 'cnof', 'cnot', 'cnox'))
     obj, rs, xr, tag = fb.reg(string), fb.reg(string), fb.reg(string), fb.reg(string)
-    rsv, rem, per, cv, tgt, inf0, inf1 = (fb.reg(f64) for _ in range(7))
+    rsv, rem, per, cv, tgt, inf0, inf1, cv2 = (fb.reg(f64) for _ in range(8))
+    wnok = _uid('cnow2')
     afd = fb.reg(i32)
     fb.op('Mov', dst=afd, src=one)
     tgf = _nul(fb, cx.t('ent.Faction'))  # the leader we deny (set on the deny / dilute path only)
     fb.op('Mov', dst=tag, src=fb.string('none'))
-    for r64 in (tgt, rem, per, cv, inf0, inf1):  # every register is written on every path before it is read
+    for r64 in (tgt, rem, per, cv, inf0, inf1, cv2):  # every register is written on every path before it is read
         fb.op('Mov', dst=r64, src=zero)
     er, sc2 = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=er, src=zi)
@@ -226,6 +228,17 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('Mov', dst=rsv, src=zero)
     fb.op('JAlways', offset=skipi)
     fb.label(afok)
+    # the clicks are paid win or lose: the faction's usable votes after them must beat the side's reach by what the Governor
+    # ballot asks (`emit_pursue_ask`: the tie-breaker + CN_PURSUE_MARGIN + 1), or the charter would be bought for a council
+    # that cannot be won (govlead 033747: Fremen ~210 in clicks over three lost races). Held, not spent: the contest-sized
+    # reserve stays (the stock is the bank of the next council), no click
+    fb.op('ToSFloat', dst=cv2, src=b.call(LM + 'getFactionSpendableVotes', lm, x, nulu))
+    fb.op('Sub', dst=cv2, a=cv2, b=cv)
+    fb.op('Add', dst=per, a=opp, b=b.const('f64', CN_TIE_VOTES + CN_PURSUE_MARGIN + 1))
+    fb.op('JSGte', a=cv2, b=per, offset=wnok)
+    fb.op('Mov', dst=afd, src=zi)
+    fb.op('JAlways', offset=skipi)
+    fb.label(wnok)
     fb.op('Add', dst=rsv, a=rsv, b=cv)
     fb.label(skipi)
     fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
