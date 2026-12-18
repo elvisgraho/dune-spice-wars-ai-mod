@@ -79,6 +79,28 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (117) (68f98ee, unrun; overturns f268f14's pace prior, extends 35d7d0c's `VK_FLOOR`): 112940 Atreides led g5270
+  -> win g6881 with `elr` 54 -> 0; H / F / S read `kr` 538, `kd` 672, `rej kill`, `disrupt`, level 1, no base campaign
+  in 1600 s. `VP_FULL_D` 527 (23 hp/s x 11% duty from three no-kill matches) priced every fresh kill past a normal
+  finish; `KILL_DAYS_DIV` 200 hid it in every killplan (its thresholds comment is now a scenario-lever note). Evidence:
+  20 archived campaigns, 733% of a base in 704 days = `VP_PACE` 1.04%/day (96 days a whole base); kills 211827 (26 d),
+  030945 (31 d), 221611 (96% in 52 d), 173548 (71% in 28 d); damage persists between strikes (regen needs the
+  SpacingGuildRessources window). A hegemony leader's plan now also stands while the campaign's next strike (`lnd`:
+  assembly, pre-strike days, the go due or the 19-day `VP_REARM_D`) lands within `elr` (mode `press`, `vplan kl`,
+  `VK_FLOORL` against 1/2 flips); `disrupt` only in the last days. CHOAM / Governor leaders unchanged. Check: `vplan`
+  mode `press`, `kl` <= `elr`, `bkill` level 2 and `bcamp` rows right after the crowning; no level flip. Unverified: the
+  normal-start pace (the evidence is killplan matches), the post-strike `lnd` read.
+  Built (116) (26502f2, unrun; refines 9220c71, bb600b8, ba36a91): 112940 no Governor in 11 councils. Data: the Governor
+  asks Standing 450 + one charter (the others 250 / 350); Atreides reached 450 only at g6013 and never clicked it
+  (`cnobj` none / watch, the surplus buy skipped the Governor). The flat floor `CN_SURPLUS_KEEP` x cap (487 of 650)
+  starved the buy (`nosurp keep` / `cost`), and the whole-field No bloc on a sole candidate (bb600b8, govlead 065454 at
+  caps 1200-1500) refused buys the field never contested (observed No 42 / 103 / 6 against ~300 usable). `rules/
+  infplan.py`: one floor for the charter buy and the Standing pact, max(reserve + PANNEX_INF, 0.75 x cap - income to the
+  next council). An eligible faction with no objective bids on the Governor charter by investment (the user's rule); the
+  charter opposition counts only an eligible rival. `SP_GOAL` stays 250 (450 is Embassy income, pacts give +4). Not
+  built: Influence on a rival's resolution at the cap (ControlledMarkets #11; the beneficiary is unread, ruled out).
+  Check: `nosurp ic` / `flr` falling toward the council, `surp r DuneGovernor` once `cnest el` 1, `cnobj hold`, no
+  `lost`, Influence under the cap at each `cnf`. Unverified: `getCachedResNetProd` Influence is per day.
   Built (115) (0e36a58, unrun; refines 71cad88c): 112940 `pdec Smugglers -> Atreides blocked why bk r 16` is
   `MissingResources` (inf 35 < war quote 50, then 35 -> 0; the cause of that fall is with the economy reading), not a
   pact block, and the chest held Influence for that unpayable war while Smugglers was at war with coalition members
