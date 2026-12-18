@@ -71,7 +71,7 @@ class SolCarryRuns(unittest.TestCase):
             ids['ent.Faction.getResource']: lambda f, i: stock,
             ids['ent.Entity.getUpkeep']: lambda a, i, nul: ups[a][i],
             ids['hl.types.ArrayObj.remove']: lambda arr, x: arr.remove(x),
-            ids['ent.Unit.disband']: lambda a: gone.append(a),
+            ids['ent.Unit.disband']: lambda a: gone.append(a) or 1,  # EReason Success (index 1): sol-balance credits only a Success
             ids['logic.ai.ResourceManager.checkManpower']: lambda rm: None,
         }
         self._clock(p)
