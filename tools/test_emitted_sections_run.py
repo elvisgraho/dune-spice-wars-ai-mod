@@ -822,7 +822,7 @@ class EmittedSectionsRun(unittest.TestCase):
         """An army of the stack is claimed and held on its own ground until the member's departure (`gz_el`: `gdep`), then it marches."""
         for t, gdep, stop in ((100.0, 150.0, 'gz'), (100.0, 50.0, 'gz_out')):
             with self.subTest(t=t, gdep=gdep):
-                p = self.p.setup('_emit_go', t=t, gdep=gdep)
+                p = self.p.setup('_emit_go', t=t, gdep=gdep, zdp=gdep)
                 self.reaches(p, 'gz_el', {stop})
 
     def test_go_melt_commit_runs(self):
@@ -989,7 +989,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac = Obj(kind='F')
                 a = Obj(isMilitia=False, owner=fac, **state)
                 bz = Obj()
-                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
+                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, spd_ref=None, zero=0.0, fac=fac, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
                                  bcmc={}, be=Obj(posx=0, posy=0, land=500, zone=bz))
                 if drop == 'sdcamp':
                     p.maps[p.map_ids['sdcamp']][fac] = 98.0
@@ -1016,7 +1016,7 @@ class EmittedSectionsRun(unittest.TestCase):
         fac, leader = Obj(kind='F'), Obj(kind='L')
         be = Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader, mainBase=True)
         a = Obj(isMilitia=False, owner=fac)
-        p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, garr=[a], orders=[], bcmc={}, be=be, fac=fac)
+        p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, spd_ref=None, zero=0.0, garr=[a], orders=[], bcmc={}, be=be, fac=fac)
         helpers, cx = p.frame['helpers'], p.frame['cx']
         p.logs.clear()
         p.handlers = {helpers['striking']: lambda army: False, helpers['wormonly']: lambda army: True,
@@ -1042,7 +1042,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac, leader = Obj(kind='F'), Obj(kind='L')
                 a, other = Obj(isMilitia=False, owner=fac), Obj(isMilitia=False, owner=fac)
                 order = Obj(units=[a, other], type=MILITARY, priority=prio, phase=ph, target=Obj(owner=leader if mine else None))
-                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, garr=[a], orders=[order], bcmc={},
+                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, spd_ref=None, zero=0.0, fac=fac, garr=[a], orders=[order], bcmc={},
                                  be=Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader))
                 helpers, cx = p.frame['helpers'], p.frame['cx']
                 p.logs.clear()  # the probe's log is shared by every subtest: a `take` row of an earlier case is not this one's
