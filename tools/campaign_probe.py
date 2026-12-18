@@ -91,7 +91,7 @@ ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 
 
 class Probe:
     # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
-    WANTED = frozenset({'build_agate', 'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_ndland', 'build_denwait', 'build_rlen', 'build_rhop', 'build_route_scr', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_muster', '_emit_go', '_emit_raze',
+    WANTED = frozenset({'build_agate', 'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_ndland', 'build_denwait', 'build_rlen', 'build_rhop', 'build_route_scr', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_vstrike', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', '_emit_npstage', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', 'build_focus', '_micro_site',
                         'build_retreat', 'build_base_alarm', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
@@ -338,6 +338,8 @@ class Probe:
         if self.built.get(fid, ('',))[0].endswith('build_unsafe'):  # aimod_unsafe(s, self, sticky, fac): 0 = safe
             return 0
         if self.built.get(fid, ('',))[0].endswith('build_threat'):  # aimod_threat(fac, p, r): no hostile army near (bkstate.own_base_siege's near leg)
+            return 0.0
+        if self.built.get(fid, ('',))[0].endswith(('build_cover', 'build_vheg')):  # aimod_cover(fac, e, exclude, own, res): no turret in reach (muster `vs_turret`); aimod_vheg(v): a plain village
             return 0.0
         if self.built.get(fid, ('',))[0].endswith('build_owner_pw'):  # aimod_owner_pw(fac, s): the owner's armies in reach (0: no floor; siege smoke runs it)
             return 0.0

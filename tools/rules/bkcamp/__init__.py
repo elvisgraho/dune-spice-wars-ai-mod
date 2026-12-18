@@ -12,6 +12,7 @@ from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.numbers import _emit_numbers
 from rules.bkcamp.cfhold import _emit_cfhold
 from rules.bkcamp.capmode import _emit_capmode
+from rules.bkcamp.vstrike import _emit_vstrike
 from rules.bkcamp.phase import _emit_phase
 from rules.bkcamp.member import _emit_member
 from rules.bkcamp.muster import _emit_muster
@@ -120,7 +121,8 @@ def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
 def build_bk_campaign(cx, helpers, pw, free):
     """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3, first slice). Every BC_T s per
     faction at level 2 (assault) against its target L (its own victory decision) with the base B it is bound to (map `bcb`):
-    (A level-1 (disrupt) member runs only the attrition capture of the muster part: `lo`.)
+    (A level-1 (disrupt) member runs only the attrition capture of the muster part: `lo`, aimed at the coalition's one village strike target of the
+    leader, vstrike.py `vsm`, else at the base's foothold chain.)
     - the numbers (every member computes the same ones, so all reach the same phase without messaging): D = the
       battle forecast's their side at B (BC_FC_T: its guns, L's armies that can be there; common._fc_theirs; shared:
       the trimmed mean of the members' fresh readings), P = the power of every member's armies (members: level >= 2 against
@@ -184,11 +186,13 @@ def build_bk_campaign(cx, helpers, pw, free):
     lo = fb.reg(cx.t('bool'))
     cpm = fb.reg(cx.t('bool'))
     npc = fb.reg(cx.t('bool'))
+    vsm = fb.reg(cx.t('bool'))  # the coalition village strike (vstrike.py): `be` is the leader's village every member goes for
     ld = fb.reg(cx.t('ent.Faction'))
     be = fb.reg(cx.t('ent.Entity'))
     fb.op('Bool', dst=lo, value=False)
     fb.op('Bool', dst=cpm, value=False)
     fb.op('Bool', dst=npc, value=False)
+    fb.op('Bool', dst=vsm, value=False)
     fb.op('Null', dst=ld)
     fb.op('Null', dst=be)
     # level 0 (lead / accelerate / deny / none: no plan): capture mode, the attrition capture toward an at-war faction's village when
@@ -196,6 +200,11 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('JSGte', a=li, b=b.const('i32', 1), offset='lv_pl')
     _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, npc, 'be_d', 'end')
     fb.label('lv_pl')
+    # level 1 (disrupt: the kill is rejected, no base strike runs): the coalition takes the leader's best village together (rules/bkcamp/vstrike.py);
+    # it sets ld / be / lo / cpm / npc / vsm and jumps to `be_d`, or falls through to the plan's own attrition capture below
+    fb.op('JNotEq', a=li, b=b.const('i32', 1), offset='lv_vs')
+    _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, 'be_d', 'lv_vs')
+    fb.label('lv_vs')
     # a level-1 (disrupt) member runs the attrition part only (its own foothold / step capture, muster.py): the plan fell from
     # intervene to disrupt and 12 armies plus 382 Authority sat idle g3130-4076 (killplan 070433, Harkonnen: no capture path at level 1)
     fb.op('JSGte', a=li, b=b.const('i32', 2), offset='lv_ok')
