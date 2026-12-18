@@ -44,7 +44,7 @@ from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
 from rules.dipobs import _shell, _call_orig, _nul
-from rules.councilsteer import emit_watch, emit_outbid, emit_lost_drop
+from rules.councilsteer import emit_watch, emit_outbid, emit_lost_drop, emit_shed
 from rules.councilpay import emit_pay_before, emit_pay_after
 from rules.vgate import vanilla_gate
 
@@ -56,14 +56,15 @@ CR = 'logic.state.CouncilResolution.'
 HRES = '$HResolutions.'
 
 
-def inf_reserve(fb, b, cx, fac, dst):
+def inf_reserve(fb, b, cx, fac, dst, objective=True):
     """f64 register `dst` = the Influence faction `fac` must keep for its council objective (CN_RESERVE) or for the war
     on the leader its plan names (WAR_RESERVE) or for the pact on the attacker of its besieged main base (BREAK_RESERVE, the
     largest of the three), 0 when it has none. The one reader other Influence
     spenders call: they add it to their own floor (docs/AI-POLICY.md council, war chest)."""
     fb.op('Mov', dst=dst, src=b.const('f64', 0))
     done = _uid('cnrs')
-    _map_val(fb, b, cx, _global_map(fb, b, cx, CN_RESERVE), fac, done, dst=dst)
+    if objective:  # False: the chests alone (the objective's reserve has no use this council)
+        _map_val(fb, b, cx, _global_map(fb, b, cx, CN_RESERVE), fac, done, dst=dst)
     fb.label(done)
     # the war chest (WAR_RESERVE): the quote of the war on the leader our plan names, until it is declared. The larger of
     # the two holds: the same stock pays for either.
@@ -867,7 +868,10 @@ def build_council_vote(cx, helpers, new_ids):
     fb.label('cv_go')
     fb.op('JNull', reg=ch, offset='cv_trim')
     fb.op('JNull', reg=tr, offset='cv_trim')
-    # room: zero the paid votes vanilla put on the other resolutions
+    # room: the other resolutions' paid votes stay unless the ballot needs the room (`emit_shed`, below); `oth` is what zeroing
+    # them all would free (6137e0c zeroed them all first; pivot4 C6 dropped a winning CHOAMNegotiations ballot for nothing)
+    oth = fb.reg(i32)
+    fb.op('Mov', dst=oth, src=zi)
     fb.op('Mov', dst=j, src=zi)
     b.loop_head('cv_z')
     fb.op('JSGte', a=j, b=np_, offset='cv_zd')
@@ -875,18 +879,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Incr', dst=j)
     fb.op('JNull', reg=r, offset='cv_z')
     fb.op('JEq', a=r, b=tr, offset='cv_z')
-    fb.op('JSLte', a=b.call(CR + 'getPlayerVotes', r, fac), b=b.call(CR + 'getFreeVotes', r, fac), offset='cv_z')
-    ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=ca, offset='cv_z')
-    fb.op('JSLte', a=b.field(ca, 'length'), b=zi, offset='cv_z')
-    c0 = b.cast(b.call('hl.types.ArrayObj.getDyn', ca, zi), 'EResolutionChoice')
-    fb.op('JNull', reg=c0, offset='cv_z')
-    zv = fb.reg(i32)
-    fb.op('Mov', dst=zv, src=b.call(CR + 'getPlayerVotes', r, fac))
-    b.call('logic.ai.Politics.setVotes', 0, r, c0, zi)
-    # the dropped ballot (pivot4 C6: Atreides' 100 / 120 on CHOAMNegotiations / LossOfRights went silently, and CHOAMNegotiations went to a rival)
-    _log_ev(fb, b, cx, helpers, 'cnact', [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', zv),
-                                          ('inf', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))), ('obj', obj), ('res', one)])
+    fb.op('Add', dst=oth, a=oth, b=b.call(CR + 'getSpentPlayerVotes', r, fac))
     fb.op('JAlways', offset='cv_z')
     fb.label('cv_zd')
     # the ballot: every vote the engine will still take, in steps of CN_VOTE_STEP
@@ -895,6 +888,7 @@ def build_council_vote(cx, helpers, new_ids):
     tot = fb.reg(i32)
     fb.op('Add', dst=tot, a=cur, b=b.call(LM + 'getFactionVotesLeft', lm, tr, fac,
                                           _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    fb.op('Add', dst=tot, a=tot, b=oth)
     step = b.const('f64', CN_VOTE_STEP)
     q = fb.reg(f64)
     fb.op('ToSFloat', dst=q, src=tot)
@@ -1139,8 +1133,24 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JNotEq', a=isd, b=zi, offset='cvs_set')  # deny replaces vanilla's ballot on the resolution, even by fewer votes
     fb.op('JSLte', a=want, b=cur, offset='cv_end')
     fb.label('cvs_set')
+    exr = fb.reg(i32)
+    fb.op('Sub', dst=exr, a=want, b=cur)
+    fb.op('JSLte', a=exr, b=zi, offset='cvs_ro')
+    emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, False, exr)  # room for the ballot
+    fb.label('cvs_ro')
     inf0 = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
     b.call('logic.ai.Politics.setVotes', 0, tr, ch, want)
+    # the other paid ballots kept must fit what the stock can pay beyond the reserve: a ballot we could not cover (`fre`)
+    # leaves the objective's reserve unused this council, so only the war / break chests count
+    sfl, sfa = fb.reg(f64), fb.reg(f64)
+    fb.op('JEq', a=fre, b=zi, offset='cvs_rf')
+    inf_reserve(fb, b, cx, fac, sfl, False)
+    fb.op('JAlways', offset='cvs_ra')
+    fb.label('cvs_rf')
+    inf_reserve(fb, b, cx, fac, sfl)
+    fb.label('cvs_ra')
+    fb.op('Sub', dst=sfa, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)), b=sfl)
+    emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, True, sfa)
     now = b.call(CR + 'getPlayerVotes', tr, fac)
     pi = b.call(LM + 'getFactionPlacedInfluence', lm, fac, _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2))
     ok = fb.reg(i32)

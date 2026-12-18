@@ -251,3 +251,76 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
             [('f', fb.get(fac, 'kind')), ('act', 'lost'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', mine),
              ('want', best), ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one)])
     fb.op('JAlways', offset=lp)
+
+
+def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal):
+    """Zero vanilla's paid ballots on the agenda's other resolutions (not `tr`, the objective's) only as far as `goal` asks,
+    the ones that are not leading the open ballot first (their choice's votes, every holder, not above the best other
+    choice's), then the leading ones: a ballot that is winning a charter is the last to go. Before 2026-12-18 every one went
+    first (6137e0c, `build_council_vote` "room"); pivot4 C6 dropped Atreides' CHOAMNegotiations ballot (100 paid votes,
+    leading 131 vs 55) for a Governor ballot of income votes alone, with 253 Influence unspent.
+    fit False: `goal` (i32) = the votes the target ballot still needs beyond `getFactionVotesLeft`; stops once the engine
+    leaves that room. fit True: `goal` (f64) = the Influence the placed votes may cost (`getFactionPlacedInfluence`); stops
+    once they cost no more. Row `cnact` act `zero` (`fl` room / fit) per ballot dropped."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi = b.const('i32', 0)
+    end = _uid('shde')
+    facs, nf = _faction_list(fb, b, st, end)
+    crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
+    r, mine_c, c = fb.reg(crt), fb.reg(ect), fb.reg(ect)
+    j, k, ours, best, cv, mine = (fb.reg(i32) for _ in range(6))
+    pif = fb.reg(f64)
+    nulv = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
+    nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
+    for p in (0, 1):
+        lp, ck, cd, diff, pe = (_uid(s) for s in ('shl', 'shk', 'shd', 'shf', 'shp'))
+        fb.op('Mov', dst=j, src=zi)
+        b.loop_head(lp)
+        if fit:
+            fb.op('ToSFloat', dst=pif, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+            fb.op('JSLte', a=pif, b=goal, offset=end)
+        else:
+            fb.op('JSGte', a=b.call(LM + 'getFactionVotesLeft', lm, tr, fac, nulv), b=goal, offset=end)
+        fb.op('JSGte', a=j, b=np_, offset=pe)
+        fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
+        fb.op('Incr', dst=j)
+        fb.op('JNull', reg=r, offset=lp)
+        fb.op('JEq', a=r, b=tr, offset=lp)
+        fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
+        fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)  # nothing paid there
+        det = b.call(CR + 'getPlayerVoteDetails', r, fac)
+        fb.op('JNull', reg=det, offset=lp)
+        fb.op('JSLte', a=b.field(det, 'length'), b=zi, offset=lp)
+        e0 = b.call('hl.types.ArrayObj.getDyn', det, zi)
+        fb.op('JNull', reg=e0, offset=lp)
+        o0 = fb.get(e0, 'voteOption')
+        fb.op('JNull', reg=o0, offset=lp)
+        fb.op('Mov', dst=mine_c, src=b.cast(o0, 'EResolutionChoice'))
+        if p == 0:  # the first pass leaves a ballot that leads the open ballot
+            _open_votes(fb, b, cx, r, facs, nf, mine_c, ours)
+            ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+            fb.op('JNull', reg=ca, offset=lp)
+            fb.op('Mov', dst=best, src=zi)
+            fb.op('Mov', dst=k, src=zi)
+            b.loop_head(ck)
+            fb.op('JSGte', a=k, b=b.field(ca, 'length'), offset=cd)
+            fb.op('Mov', dst=c, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, k), 'EResolutionChoice'))
+            fb.op('Incr', dst=k)
+            fb.op('JNull', reg=c, offset=ck)
+            _same_choice(fb, b, cx, c, mine_c, diff)
+            fb.op('JAlways', offset=ck)
+            fb.label(diff)
+            _open_votes(fb, b, cx, r, facs, nf, c, cv)
+            fb.op('JSLte', a=cv, b=best, offset=ck)
+            fb.op('Mov', dst=best, src=cv)
+            fb.op('JAlways', offset=ck)
+            fb.label(cd)
+            fb.op('JSGt', a=ours, b=best, offset=lp)
+        b.call('logic.ai.Politics.setVotes', 0, r, mine_c, zi)
+        _log_ev(fb, b, cx, helpers, 'cnact',
+                [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', mine),
+                 ('inf', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))), ('obj', obj),
+                 ('fl', 'fit' if fit else 'room'), ('res', b.const('i32', 1))])
+        fb.op('JAlways', offset=lp)
+        fb.label(pe)
+    fb.label(end)
