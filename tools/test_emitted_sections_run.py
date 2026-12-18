@@ -2738,6 +2738,17 @@ class EmittedSectionsRun(unittest.TestCase):
                     self.assertTrue(all(r['r'] == 'Rival' for r in blocks))
                     self.assertTrue(0.0 <= maps[self.p.map_ids['cnres']].get(us, 0.0) <= inf)
 
+    def test_council_watcher_may_block_a_banked_governor_charter_only_on_another_charter_of_ours(self):
+        # a faction with no objective of its own, a rival publicly eligible and the Governor charter banked: whether it
+        # blocks is the AI's choice (live); the contracts: a click is ours on the other charter, logged once as `block`
+        for gov, other in ((60, 50), (60, 0)):
+            with self.subTest(gov=gov, other=other):
+                invested, maps, logs, us, _ = self._council_estimate(None, {'DuneGovernor': gov, 'Rival': other}, inf=100.0)
+                self.assertNotIn(us, maps[self.p.map_ids['cnobj']])
+                self.assertTrue(all(f is us and k == 'Rival' for f, k in invested))
+                blocks = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'block']
+                self.assertEqual(len(blocks), len(invested))
+
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
                         committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0, again=False):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same

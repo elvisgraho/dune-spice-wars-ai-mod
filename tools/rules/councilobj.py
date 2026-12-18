@@ -242,7 +242,14 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     # no objective of its own: no CN_OBJ entry, but a rival publicly eligible for the Governor keeps its reserve (`watch`)
     fb.label(clear)
     b.call('haxe.ds.ObjectMap.remove', objm, fb.dyn(x))
-    emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag)
+    fb.op('Null', dst=tgf)  # the watcher's own rival (emit_watch sets it), not a deny target of the path that fell through
+    emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag, tgf)
+    # a rival is publicly eligible and the Governor charter's banked score is at the minimum: the slot is judged now, not
+    # when the victory plan names a deny (govlead 023737 C7: Fremen eligible at g3998, the deny only at g4119)
+    fb.op('JSLt', a=sc, b=b.const('i32', CN_CHARTER_MIN), offset=pubd)
+    fb.op('JNull', reg=tgf, offset=pubd)
+    fb.op('JSLte', a=rsv, b=zero, offset=pubd)
+    fb.op('Mov', dst=obj, src=fb.string('watch'))
     fb.op('JAlways', offset=pubd)
     fb.label(off)
     b.call('haxe.ds.ObjectMap.remove', objm, fb.dyn(x))
@@ -260,11 +267,19 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
             [('f', fb.get(x, 'kind')), ('obj', tag), ('rs', rs), ('rsv', rsv), ('sc', sc), ('cs', cs), ('tg', tgt),
              ('rdy', rdy), ('el', el), ('hold', hold)])
     fb.label(norow)
-    # ---- the investment click
+    # ---- the investment clicks: as many as the target needs, in one pass. The charter's yield falls a day's worth with every
+    # pass (a click scores ceil(days left)) and a blocker answers each click, so a pursuer that clicks once a pass pays more
+    # for less and loses the last answer (govlead 023737 C1: one click a pass, 56-58 lost with 1220 Influence idle). It
+    # stops at the target (max(minimum, best other + 1)), when the engine refuses or nothing was paid.
     _ne(fb, b, obj, 'pursue', idone)
     fb.op('JSGte', a=rdy, b=one, offset=idone)
     fb.op('JSLt', a=afd, b=one, offset=idone)  # the stock does not pay the clicks to the target: held
     fb.op('JTrue', cond=b.call(LM + 'isInCouncil', lm), offset=idone)
+    clk = _uid('cnoq')
+    b.loop_head(clk)
+    fb.op('Mov', dst=sc2, src=b.call(LM + 'getCharterPriority', lm, gk))
+    fb.op('ToSFloat', dst=rem, src=sc2)
+    fb.op('JSGte', a=rem, b=tgt, offset=idone)  # at the target
     fb.op('JFalse', cond=b.call(LM + 'canInvestOnCharter', lm, x, gk), offset=idone)
     fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
     fb.op('EnumIndex', dst=er, value=b.call(LM + 'investOnCharter', lm, x, gk))
@@ -273,6 +288,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(x, 'kind')), ('act', 'invest'), ('r', gk), ('n', sc2), ('want', b.to_int(tgt)),
              ('inf', inf0), ('inf2', inf1), ('obj', obj), ('cs', cs), ('tg', tgt), ('res', er)])
+    fb.op('JSGte', a=inf1, b=inf0, offset=idone)  # nothing was paid: the engine refused
+    fb.op('JAlways', offset=clk)
     fb.label(idone)
     # ---- deny: keep the Governor charter off the next agenda by out-investing it, when that is cheaper than the ballot
     emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
