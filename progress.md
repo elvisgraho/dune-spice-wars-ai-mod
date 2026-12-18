@@ -829,7 +829,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   removed the unpayable top village, so `akeep` lost it to raid / Pillage while a lesser one was annexed; its scores call
   now sets map `akrank`, under which the drop is skipped (the wake still runs; the draw still takes only a payable one).
   Check: while the top `ascore` `tgt` is unpayable and a lesser one payable, no raid / Pillage `order` on `tgt`.
-  Killplan `052625` (65f0855: Built (7), (10)-(16)): Atreides won on Hegemony at g4501. Analysis running.
+  Killplan `052625` (65f0855: Built (7), (10)-(16)): Atreides won on Hegemony at g4501 (20k+ from g860; nobody else
+  above 25k). Worked: (11) `starved` 0 (043714: 10 of 13); (7) Smugglers `agmove` x8, Atreides Landsraad 3 from g1534.
+  Not worked: (10) 3 confirmed `own kit` offers again `tsettle refused` (`d` is a stock delta, negative once the kit
+  casts or other spending eats the Intel). Not exercised: (12), (13), (15), (16) (Smugglers' 8 MissingResources ends had no
+  payable candidate: Annex price 175 -> 334 vs Authority ~0.24/g). (14) partly: 11 `mskip`, all the leg gate (gs).
+  Story: kill decided g940; kitwait to g1225; 3 gos aborted (`kabort` g1800 / 2285 / 2615, ring 0-5, arr 49-168k vs need
+  150-190k) = ~1300 g of march-and-gather with no damage; one wave g2910-3005 (kit cast, base 99.7 -> 73.1 %, ~133 hp/g)
+  ended by Atreides' Diplomatic Congresses (Peace with all three at g3000; attackers cast n 0 / `fl keep`); then all three
+  `disrupt` (`rej kill`: `vheg` fin 4-7 / fr 1-3 d g3510-4490 vs a real 33 d) for 1300 g, raids `refuse ready` M 0, no
+  wave 2; Harkonnen never joined (`gofoot`, `footx why 4` Authority 197 vs ~280, x51); `loss flee` Fre 33 / Smu 24
+  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the forecast, the peace vote, wave 2 after
+  peace, the aborted gos, the own-kit settle, Harkonnen's foothold.
   Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, no trap. No Governor ballot all game:
   Harkonnen's Governor charter rose 51 -> 119 (C5-C9) with no click, and the three deniers clicked another charter above
   it every council (144 `block` clicks = 1435 Influence; C9 121 vs 119). g3 worked (Harkonnen `rsv` 0, stock never at
