@@ -717,8 +717,9 @@ misses every deadline, `pick` the score was raised), `pick` (development id, `-`
 pick serves: 1 campaign), `n` unresearched chain items left, `eta` the chain time in days, `dl` days to the deadline (0:
 none). Scenario: force a level-2 campaign (the two-boost leader scenario of "Measuring") and read the first `rsteer` of
 the faction: `pick SupportStructures req 1 n 4` for a faction with no progress, then the chain researched in `n` steps
-with no second row. A faction racing Hegemony (`vplan` plan lead / accelerate, rs heg) posts the `route` request too:
-`req 2` (bit 2) with `pick OutpostLogistics`, Atreides / Smugglers `tree`. Row `afocus` (f, st set / drop, why heg / score / late / gone / swap, sl
+with no second row. Every faction posts the `grow` request from its first pick (no plan needed): `req 2` (bit 2), `pick LocalDialectStudies`
+then `LayoftheLand` (none for Fremen / Corrino) then `OutpostLogistics` (Atreides `EmbraceCulture`); a capped army (`snap` `cpf` < 5)
+posts `cap` (bit 16): `pick CalltoArms` (its faction row) then `HighCommand`; `passive` is bit 4. Row `afocus` (f, st set / drop, why heg / score / late / gone / swap, sl
 the vhc slot and lt its landing game time on heg / late, tx the next payable tax game time, tgt village uid, sc its score) at each change of the faction's own Annex focus, next to its `gfx` rows (`boost`, `wait`, `holdend`, `done`; `done` counts only a focus still held when the village turns ours; the focus is kept while our own launch on it is under AFOC_TTL old):
 one `set` per race, `wait` rows with a falling `qty` while Authority is short, `drop` only when the village stopped being
 a candidate, `done` once it is ours. Step 6 checks: a faction whose `vplan` plan is lead / accelerate with route heg gets a focus (a disrupt / intervene faction has none by design); a `why score` focus followed by `drop why swap` + `set why heg` once a counted village (`vheg` c1-c3 with w1-w3 = its Hegemony, 1600 in a special region) appears; `lt` at most `tx` on a `why heg` row when a tax is payable; `afocus` set / drop counts per faction stay in single digits per match and no `drop late` is followed by a `set` of the same tgt; `gfx holdend` only after 300 s with no `wait` qty shrinking. A deadline that the chain misses reads `late` and vanilla picks. Atreides read `tree`. Check that a

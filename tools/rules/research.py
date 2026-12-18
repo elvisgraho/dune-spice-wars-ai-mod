@@ -11,8 +11,10 @@ Request = (owner, key, priority, deadline), posted by `post_research_request` fr
 by `withdraw_research_request`; an owner that stops posting lapses after RR_TTL s. One live request per owner (a new post
 replaces the owner's old one). Owners and keys are compile-time lists here (`OWNERS`, `KEYS`): a new owner adds its name,
 a new key its `Key`. A key is typed:
-- `Key('effect', attribute id)`: any development that grants the attribute (resolved on the faction's EFFECTIVE tree: a
-  replacement that lacks the effect, e.g. Atreides' Proud Liberator for Siege Incentives, is not a source; why `tree`);
+- `Key('effect', attribute id[, resource])`: any development that grants the attribute (resolved on the faction's EFFECTIVE
+  tree: a replacement that lacks the effect, e.g. Atreides' Proud Liberator for Siege Incentives, is not a source; why
+  `tree`); with a resource only an attribute on that resource counts (Fremen's Freedom Fighters carry the same
+  per-village attribute as Lay of the Land, but on Solari);
   once any source is researched the effect counts as had (why `have`: bonuses are never stacked from a second source);
 - `Key('unlock', building id)`: any development that unlocks the building (`Unlock_TBuilding`, resolved on the faction's
   effective tree like an effect: Harkonnen's Symbols of Authority replaces Wonders of the Desert as the Crafts Workshop
@@ -39,24 +41,33 @@ rest unchanged. Research costs Knowledge speed only (no Authority, Solari or Inf
 The defend owner (`_defend_request`) asks for the Command Post's unlock while the faction's own base is besieged or a
 campaign is live on it, at RR_P_DEFEND (the scale's 100, over every other owner).
 
+The cap owner (`_cap_request`) asks for more Command Points while the faction's free CP are below CP_SHORT (its army is at
+its cap): the Command Post unlock slot at RR_P_CAP, then with it had the Military T3 +10 CP slot at RR_P_CAP2 (govlead
+065454 / killplan 061533: cp 40 for most of the match with Manpower and Solari idle; vanilla weighs the slots for the Military
+AI type only). It adds to the defend owner, which stays the siege's (e2cc238).
+
 The base-kill campaign is the first owner: while its plan level is 2 (intervene) and the leader is another faction, it
 requests the development that grants Unit_DamageVsMainBases_ARatio (Siege Incentives) at the leader's REAL finish minus
 the faction's kill days (rules/victory.py `VK_RAW`) / gain (gain 1 + the attribute), RR_P_CAMPAIGN; at any other level it withdraws.
 
 The passive owner asks for the development that unlocks the Crafts Workshop (`PASSIVE_BUILDING`; the data names the
-source per faction: Valuable Trinkets, Harkonnen's Symbols of Authority behind Instill Fear and Monitoring Networks)
-while the faction races its own Hegemony route (`route_objective`), at RR_P_PASSIVE (under the campaign, over the
-cheaper-Annex route request: workshops yield Hegemony without Authority), no deadline (killplan 590cda3d: Harkonnen
-researched Symbols of Authority only from g4559, `vheg` `p` 0 all game, flat 21-23k g3300-5100, while Fremen's workshops
-gave `p` 1140-1368).
+source per faction: Valuable Trinkets, Harkonnen's Symbols of Authority behind Instill Fear and Monitoring Networks) from
+the first pick on, at RR_P_PASSIVE (under the campaign and the expansion request, over nothing else: workshops yield
+Hegemony without Authority), no deadline (killplan 590cda3d: Harkonnen researched Symbols of Authority only from g4559,
+`vheg` `p` 0 all game, flat 21-23k g3300-5100, while Fremen's workshops gave `p` 1140-1368).
 
 Log `rsteer` once per pick change per faction (f, why, pick, req, n, eta%, dl%): why none / tree / have / nospeed / late /
 pick, pick the development id raised ('-' none), req the served owners' bit mask (OWNERS order, bit 1 first), n the
 unresearched chain items left of the pick, eta% its chain time T in days x100, dl% the days left to the deadline x100
 (0: none). Fails safe: vanilla's score map is returned unchanged from a trap.
 
-The route owner asks for the faction's own cheaper-Annex source (`_route_key`, order ROUTE_ORDER: Local Dialect Studies,
-Outpost Logistics, Atreides' Embrace Culture), the first not yet had; a faction with none (Smugglers) reads why `tree`.
+The grow owner (expansion research) asks from the first pick on, with no deadline and no victory-response gate, for the
+faction's own next expansion source (`_grow_key`, order GROW_ORDER: Local Dialect Studies, Lay of the Land, Outpost
+Logistics, Atreides' Embrace Culture), the first not yet had; a faction with none of them reads why `tree`. Why it is
+unconditional (govlead 065454, killplan 5df3d8a7): every `vplan` plan was `none` all game, so the old route / passive
+owners (victory response + a deadline of half the real finish ETA) never posted: Lay of the Land came d136-171 or never,
+Local Dialect Studies behind the CHOAM chain, Outpost Logistics only for Fremen / Harkonnen. Annex is Authority-bound for
+every faction and each village is +600 Hegemony and +0.5 Knowledge a day, so the savings pay from the first village.
 `rdev` (observer, every faction): the engine's own research start / completion (`build_research_start` / `_done`), with the
 last pick (maps `rrpk` / `rrsv`, written at every pick call, not only on a change); see docs/TESTBED.md. `rdev` act `cut`
 (`build_research_cut`): a rival's patent interrupted the faction's research or queue."""
@@ -74,17 +85,20 @@ from rules.victory import VK_RAW
 from rules.vgate import gate_site
 
 BONUS = 'Unit_DamageVsMainBases_ARatio'
-Key = namedtuple('Key', 'kind ref')
+Key = namedtuple('Key', 'kind ref res', defaults=(None,))
 ANNEX_COST = 'Outpost_NumberCost_MRatio'   # Outpost Logistics: the owned-village term of every Annex cost x0.7
 ANNEX_ALL = 'Faction_Outpost_Cost_MRatio'   # Local Dialect Studies (T0, not replaced for Atreides): every Annex cost x0.85
 ANNEX_PEACE = 'Outpost_PeacefulAnnex_TRes_Cost_MRatio'   # Atreides' Embrace Culture (replaces Outpost Logistics): PeacefullyAnnex x0.8
 PASSIVE_BUILDING = 'CraftsWorkshop'   # the passive-Hegemony building (GENERAL: 8 / day each, special regions only)
 COMMAND_POST = 'Main_Command'   # the Command Post: +10 CP (data `building` Main_Command), unlocked by the Military T1 development (+5 CP)
+KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per owned village (Fremen's Freedom Fighters: Solari)
 KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE),
-        Key('unlock', PASSIVE_BUILDING), Key('unlock', COMMAND_POST))   # every key a request may carry (index = the stored key id)
-ROUTE_ORDER = (2, 1, 3)   # the route owner's keys in the order it asks for them (cheapest tier first); see `_route_key`
-OWNERS = ('campaign', 'route', 'passive', 'defend')   # every owner (bit 1 << index in the `req` mask)
-CAMPAIGN, ROUTE, PASSIVE, DEFEND = OWNERS
+        Key('unlock', PASSIVE_BUILDING), Key('unlock', COMMAND_POST),
+        Key('effect', KNOW, 'Knowledge'), Key('dev', 'HighCommand'))   # every key a request may carry (index = the stored key id)
+GROW_ORDER = (2, 6, 1, 3)   # the grow owner's keys in the order it asks for them (cheapest tier first, Knowledge before the owned-village Annex term); see `_grow_key`
+OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap')   # every owner (bit 1 << index in the `req` mask)
+CAMPAIGN, GROW, PASSIVE, DEFEND, CAP = OWNERS
+CAP_STAGES = (5, 7)   # the cap owner's keys in order: the Command Post unlock (Military T1: +5 CP, the building's +10), then Military Propaganda's slot (HighCommand: +10 CP)
 RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
 WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')   # the code of a pick state: the highest reached wins
 
@@ -110,8 +124,9 @@ def factions():
     return sorted(_tree()[1])
 
 
-def _grants(row, ref):
+def _grants(row, ref, res=None):
     return any(a.get('ref') == ref and isinstance(a.get('val'), (int, float)) and a['val'] > 0
+               and (res is None or (a.get('target') or {}).get('resource') == res)
                for a in row.get('attributes', []))
 
 
@@ -139,7 +154,7 @@ def candidates(fac, key):
     scale = _const('Development_ScalePerStep')['value']
     steps = [v['val'] for v in _const('Development_StepsPerTier')['values']]
     if key.kind == 'effect':
-        slots = [s for s, r in rows.items() if not r.get('faction') and _grants(rows[rp.get(s, s)], key.ref)]
+        slots = [s for s, r in rows.items() if not r.get('faction') and _grants(rows[rp.get(s, s)], key.ref, key.res)]
     elif key.kind == 'unlock':
         slots = [s for s, r in rows.items() if not r.get('faction') and _unlocks(rows[rp.get(s, s)], key.ref)]
     elif key.kind == 'dev':
@@ -212,10 +227,10 @@ def route_objective(fb, b, cx, fac, no):
     """Jump to `no` unless faction register `fac` grows its own Hegemony route: it has a victory response (rules/victory.py
     `vobj`: lead, accelerate, or a coalition member's intervene / disrupt / deny; only `none` is out) and the route of its
     own real finish (`bkrt`, per faction) is heg. A member's armies serve the base attack through the campaign claim
-    (priority above every Annex and Annex focus order, RR_P_ROUTE under RR_P_CAMPAIGN), so its Hegemony keeps growing
+    (priority above every Annex and Annex focus order, the Annex orders' own priority under RR_P_CAMPAIGN), so its Hegemony keeps growing
     with what the attack leaves free (killplan 590cda3d: Harkonnen 21-23k flat g3300-5100 under intervene while Fremen
-    won at 30k). The one predicate of the faction's own expansion objective: the research request below and the Annex
-    focus (rules/annex/focus.py) both read it."""
+    won at 30k). The predicate of the Annex focus (rules/annex/focus.py) and the Crafts Workshop build bonus
+    (rules/econ.py); the research requests no longer read it (they are unconditional, module doc)."""
     rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(fac))
     fb.op('JNull', reg=rv, offset=no)
     resp = b.cast(rv, 'String')
@@ -230,15 +245,14 @@ def route_objective(fb, b, cx, fac, no):
           offset=no)
 
 
-def _route_key(fb, b, cx, fac, name, res, pri, dl, now, done):
-    """The route owner's post for faction `name` (inside its `_is_fac` branch): the first key of ROUTE_ORDER that the
+def _grow_key(fb, b, cx, fac, name, res, pri, now, done):
+    """The grow owner's post for faction `name` (inside its `_is_fac` branch): the first key of GROW_ORDER that the
     faction's tree has a source for and does not have yet (a source researched = absent from the score map `res`); the
     last such key even when had (the pick then reads why `have`); a faction with no source at all posts the first key
-    and reads why `tree` (Smugglers: Local Dialect Studies and Outpost Logistics are both replaced without an Annex
-    cost effect). Jumps to `done`."""
-    ks = [k for k in ROUTE_ORDER if candidates(name, KEYS[k])]
+    and reads why `tree`. Jumps to `done`."""
+    ks = [k for k in GROW_ORDER if candidates(name, KEYS[k])]
     if not ks:
-        post_research_request(fb, b, cx, fac, ROUTE, KEYS[ROUTE_ORDER[0]], pri, dl, now)
+        post_research_request(fb, b, cx, fac, GROW, KEYS[GROW_ORDER[0]], pri, None, now)
         fb.op('JAlways', offset=done)
         return
     for i, k in enumerate(ks):
@@ -246,43 +260,28 @@ def _route_key(fb, b, cx, fac, name, res, pri, dl, now, done):
         if i < len(ks) - 1:
             for t, _ in candidates(name, KEYS[k]):
                 fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t)), offset=nxt)
-        post_research_request(fb, b, cx, fac, ROUTE, KEYS[k], pri, dl, now)
+        post_research_request(fb, b, cx, fac, GROW, KEYS[k], pri, None, now)
         fb.op('JAlways', offset=done)
         fb.label(nxt)
 
 
-def _route_request(fb, b, cx, fac, now, res):
-    """The route owner: while the faction races its own Hegemony route, cheaper Annex is due after RR_ROUTE_FRAC of its
-    real finish ETA; else withdraw. The key is the faction's own source (`_route_key`)."""
-    wd, done = _uid('rrw'), _uid('rrd')
-    route_objective(fb, b, cx, fac, wd)
-    days = _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), fac, wd)
-    dl = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=dl, a=days, b=_ratio(fb, b, RR_ROUTE_FRAC))
-    fb.op('Mul', dst=dl, a=dl, b=b.const('f64', DAY))
-    fb.op('Add', dst=dl, a=dl, b=now)
-    pri = b.const('f64', RR_P_ROUTE)
+def _grow_request(fb, b, cx, fac, now, res):
+    """The grow owner: always (no victory response, no deadline), the faction's next expansion source (`_grow_key`)."""
+    done = _uid('rrd')
+    pri = b.const('f64', RR_P_GROW)
     for name in factions():
         nf = _uid('rrf')
         _is_fac(fb, b, cx, fac, name, nf)
-        _route_key(fb, b, cx, fac, name, res, pri, dl, now, done)
+        _grow_key(fb, b, cx, fac, name, res, pri, now, done)
         fb.label(nf)
-    fb.op('JAlways', offset=done)   # no development rows for this faction kind: no request
-    fb.label(wd)
-    withdraw_research_request(fb, b, cx, fac, ROUTE)
+    withdraw_research_request(fb, b, cx, fac, GROW)   # no development rows for this faction kind: no request
     fb.label(done)
 
 
 def _passive_request(fb, b, cx, fac, now):
-    """The passive owner: while the faction races its own Hegemony route, the development that unlocks the Crafts Workshop
-    (no deadline: workshops pay from the day they stand); else withdraw. A faction that has it reads why `have`."""
-    wd, done = _uid('rpw'), _uid('rpd')
-    route_objective(fb, b, cx, fac, wd)
+    """The passive owner: the development that unlocks the Crafts Workshop (no deadline: workshops pay from the day they
+    stand), always, under the grow owner's. A faction that has it reads why `have`."""
     post_research_request(fb, b, cx, fac, PASSIVE, Key('unlock', PASSIVE_BUILDING), b.const('f64', RR_P_PASSIVE), None, now)
-    fb.op('JAlways', offset=done)
-    fb.label(wd)
-    withdraw_research_request(fb, b, cx, fac, PASSIVE)
-    fb.label(done)
 
 
 def _defend_request(fb, b, cx, fac, now):
@@ -297,6 +296,38 @@ def _defend_request(fb, b, cx, fac, now):
     fb.op('JAlways', offset=done)
     fb.label(yes)
     post_research_request(fb, b, cx, fac, DEFEND, Key('unlock', COMMAND_POST), b.const('f64', RR_P_DEFEND), None, now)
+    fb.label(done)
+
+
+def _cap_request(fb, b, cx, fac, now, res):
+    """The cap owner: while the faction's free Command Points are below CP_SHORT (rules/army.py: its army is at its cap and
+    no unit fits) it asks for more CP, the Military T1 slot (Command Post: +5 CP and the building's +10; Atreides'
+    Post-Trauma Reintegration, Ecaz' Martial Perfectionism, Vernius' Guild Collaboration) at RR_P_CAP, then, with that
+    source had and still capped, the Military T3 slot (HighCommand: +10 CP, `dev` key, its own faction rows) at RR_P_CAP2;
+    else withdraw. Free CP is the engine's net CommandPoint production, the same reading as `cp-need`. The `effect` form
+    does not fit: bonuses are never stacked from a second source, but these two add. Vanilla weighs both slots for the
+    Military AI type alone (data aiWeights), so Atreides / Smugglers held cp 40 and Harkonnen all of killplan 061533 with
+    Manpower full and 1-5k Solari idle (govlead 065454). Research costs Knowledge only."""
+    from rules.army import CP_RES, CP_SHORT   # local: army does not import research, but the build rules it reaches may
+    yes, done = _uid('rcy'), _uid('rcd')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)), b=b.const('f64', CP_SHORT),
+          offset=yes)
+    withdraw_research_request(fb, b, cx, fac, CAP)
+    fb.op('JAlways', offset=done)
+    fb.label(yes)
+    for name in factions():
+        nf = _uid('rcf')
+        _is_fac(fb, b, cx, fac, name, nf)
+        (t1, _), = candidates(name, KEYS[CAP_STAGES[0]])
+        nxt = _uid('rcn')
+        fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t1)), offset=nxt)   # source not yet researched
+        post_research_request(fb, b, cx, fac, CAP, KEYS[CAP_STAGES[0]], b.const('f64', RR_P_CAP), None, now)
+        fb.op('JAlways', offset=done)
+        fb.label(nxt)
+        post_research_request(fb, b, cx, fac, CAP, KEYS[CAP_STAGES[1]], b.const('f64', RR_P_CAP2), None, now)
+        fb.op('JAlways', offset=done)
+        fb.label(nf)
+    withdraw_research_request(fb, b, cx, fac, CAP)
     fb.label(done)
 
 
@@ -475,9 +506,10 @@ def build_research_steer(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='end')
     now = b.field(_state(fb, b, cx), 'time')
     _campaign_request(fb, b, cx, 1, now, gain)
-    _route_request(fb, b, cx, 1, now, res)
+    _grow_request(fb, b, cx, 1, now, res)
     _passive_request(fb, b, cx, 1, now)
     _defend_request(fb, b, cx, 1, now)
+    _cap_request(fb, b, cx, 1, now, res)
     owners = [_load_owner(fb, b, cx, 1, now, o) for o in OWNERS]
     dvl = b.call('ent.Faction.get_developments', 1)
     fb.op('JNull', reg=dvl, offset='end')

@@ -134,10 +134,10 @@ def first_use(rows, day_s=DAY_S):
         if r.get('act') != 'done' or not req:
             continue
         f, g = r['f'], r['g']
-        for bit, owner in ((2, 'route'), (1, 'campaign')):
+        for bit, owner in ((2, 'grow'), (1, 'campaign')):
             if not req & bit:
                 continue
-            if owner == 'route':
+            if owner == 'grow':
                 use = next((x for x in by['order'] if x.get('f') == f and x['g'] > g and x.get('sa') == 'Annex'), None)
             else:
                 use = next((x for x in by['bcamp'] if x.get('f') == f and x['g'] > g and x.get('act') == 'state'

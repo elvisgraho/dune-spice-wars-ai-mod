@@ -920,11 +920,12 @@ RR_W = 1000           # added to the picked development's score: vanilla's score
 RR_TTL = 120          # s a request stays live after its owner last posted it (an owner posts every tick or withdraws)
 RR_P_CAMPAIGN = 50    # priority of the base-kill campaign's request (Siege Incentives); 0-100: 100 survival, 50 campaign, 10 opportunistic
 RR_MAX_OWNERS = 6     # owners in rules/research.py OWNERS (the `req` log mask and pick signature hold 6 bits)
-RR_P_ROUTE = 30       # priority of the Hegemony-race request (cheaper Annex), under the campaign's
+RR_P_GROW = 45        # priority of the expansion request (cheaper Annex, Lay of the Land), under the campaign's, over the passive's
 CRAFTS_BONUS = 40     # Crafts Workshop building score + this while its faction races its own Hegemony route (rules/econ.py; Water Extractor's WX_BONUS is 50)
-RR_P_PASSIVE = 40     # priority of the Crafts Workshop unlock request (passive Hegemony): under the campaign's, over the route's
+RR_P_PASSIVE = 40     # priority of the Crafts Workshop unlock request (passive Hegemony): under the campaign's and the expansion request's
+RR_P_CAP = 42         # priority of the capped army's request for the Command Post unlock (+CP): under the expansion request's, over the passive's
+RR_P_CAP2 = 35        # ... for the Military T3 +10 CP slot: under every other owner but the campaign's deadline-less misses
 RR_P_DEFEND = 100     # priority of the besieged base's request for the Command Post (its CP cap): the scale's own 100 = survival
-RR_ROUTE_FRAC = 0.5   # the route request is due after this share of our own real finish ETA (a later saving is not worth it)
 AFOC_TTL = 300        # s the autonomous Annex focus (rules/annex/focus.py) lives without a refresh while its objective stands
 AFOC_W = 1.5          # its Annex score weight (the external goal's is GOAL_W 3 / 10): a lean, not a command
 
