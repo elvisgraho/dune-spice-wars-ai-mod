@@ -303,6 +303,8 @@ class Probe:
             return args[0].get('traits')
         if name.endswith('get_abilities'):
             return args[0].get('abilities', {})
+        if name.endswith('AbilityManager.getCost'):  # (abilities, ability row, DisplayTarget, ref): a fixture's `abilityCost` [{res, qty}] (rules/hegfinish.py `_pa_auth_cost`)
+            return list(args[0].get('abilityCost', [])) if hasattr(args[0], 'get') else []
         if name.endswith('TraitsManager.has'):
             return args[1] in args[0]
         if name.endswith('areAtWar'):
