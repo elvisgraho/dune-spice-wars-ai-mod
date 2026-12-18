@@ -9,6 +9,7 @@ from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_releas
 from rules.capcontest import _annex_soon, _forecast_capture, _forecast_lands_soon, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
+from rules.pillagecost import pillage_dear
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
 RAID_FC_T_OWN = 150  # s: ... against an owned village: the owner's whole stack comes to defend it (Liberate of Zay-dak, killplan
@@ -871,11 +872,16 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JTrue', cond=pref, offset='dn_ok')
     fb.op('JTrue', cond=fcsoon, offset='dn_ok')
     fb.op('JEq', a=ve, b=fzt, offset='dn_ok')
-    annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'dn_ok')
+    annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'dn_dear')
     _throttle(fb, b, cx, 'raann', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
                                          ('why', fb.string('annex')), ('tgt', ve),
                                          ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
+    fb.op('JAlways', offset='v')
+    # an Annex payable later is weighed too (rules/pillagecost.py: the Pillaged +100% against the loot, in Hegemony; the same
+    # exceptions as above reached here already); a refusal logs why=pillcost
+    fb.label('dn_dear')
+    pillage_dear(fb, b, cx, helpers, fac, v, ve, 'dn_ok')
     fb.op('JAlways', offset='v')
     fb.label('dn_ok')
     for dst, src in ((best, ve), (best_d, eff), (best_h, h), (best_sd, sd), (best_tf, tf),

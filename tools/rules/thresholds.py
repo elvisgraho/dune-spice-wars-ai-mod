@@ -718,6 +718,8 @@ FEAR_TRAIT = 'InstillFear'  # the village trait each pillage stacks (stackingLim
 FEAR_STACKS = 9    # its stacking limit (data)
 FEAR_MIN_D = 24    # days: a pillage locks the village 22 days (Devastated 20 + the 2-day pillage; no Annex meanwhile), so it only
                    # helps while the missing Authority at our production takes longer than this; shorter: wait and annex
+PILL_ATB = _attr_index('AnnexationCost_PillagePenalty_MRatio')  # attribute only Smugglers' Illicit Methods carries (data AegisoftheUnderworld): its owner pays no Pillaged +100%
+PILL_LOOT = 1000   # Solari a neutral Pillage looted (killplan 20261218-100309 `econ` sol across the end of Smugglers' Pillages: +987 Ara-Al'sud g818, +968 Qadwaz g2809, +1494 Ara-Al'sud g3015; GENERAL lists 500 at the neutral's start, the rest is its production)
 RAID_RETRY = 150   # s: a village our raid left (aborted, or cancelled at once by vanilla) isn't raided again this soon
                    # (was 60: Atreides' Tab-Al'tar raid aborted `weak` 62:03 as Harkonnen's 423k came, relaunched 63:30 at
                    # 240k vs 230k and lost it, match 2026-10-04 23:14; a relief stays longer than a minute)
