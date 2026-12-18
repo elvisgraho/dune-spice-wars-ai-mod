@@ -340,6 +340,14 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
         fb.op('Call3', dst=leg, fun=helpers['rlen'], arg0=e, arg1=bb, arg2=b.const('f64', BC_ARR_RING + BC_KS_AT))
     else:  # a vanilla order (a village press / siege): vanilla paths it
         fb.op('Mov', dst=leg, src=b.call('ent.Entity.getDistTo', e, bb))
+    dtr, dst_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the walk's detour: route length / straight distance (>= 1; 1 when no route is read)
+    fb.op('Mov', dst=dtr, src=b.const('f64', 1))
+    if route:
+        fb.op('Mov', dst=dst_, src=b.call('ent.Entity.getDistTo', e, bb))
+        fb.op('JSLte', a=dst_, b=b.const('f64', 0), offset=u + 'nd')
+        fb.op('JSLte', a=leg, b=dst_, offset=u + 'nd')
+        fb.op('SDiv', dst=dtr, a=leg, b=dst_)
+        fb.label(u + 'nd')
     fb.op('Sub', dst=leg, a=leg, b=rr)
     fb.op('JSGte', a=leg, b=b.const('f64', 0), offset=u + 'p')
     fb.op('Mov', dst=leg, src=b.const('f64', 0))
@@ -356,6 +364,10 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u + 'm')
     fb.op('Mov', dst=lb, src=b.const('f64', 0))
     fb.label(u + 'm')
+    # the credit for our land is a straight distance (the base to our nearest structure), but the army walks the zone route to it and on: the
+    # same detour applies to the ground it walks off our land (killplan 20261218-005819 go 3: Smugglers' route ran 1.3 x the straight
+    # line, the projection let 135 max supply walk and the tail starved 222 from the base)
+    fb.op('Mul', dst=lb, a=lb, b=dtr)
     fb.op('JSLte', a=leg, b=lb, offset=u + 'c')
     fb.op('Mov', dst=leg, src=lb)
     fb.label(u + 'c')

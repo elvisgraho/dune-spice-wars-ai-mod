@@ -603,7 +603,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     cnf = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=cnf, src=cnn)
     _log_ev(fb, b, cx, helpers, 'strike', [('f', fb.get(fac, 'kind')), ('act', 'start'), ('why', 'camp'), ('a', a3),
-                                           ('en', e), ('M', m), ('H', h), ('d', dn), ('n', cnf)])
+                                           ('en', e), ('M', m), ('H', h), ('d', dn), ('n', cnf), ('Mc', csent)])
     fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=a3, arg1=e, arg2=cbase)
     divert_log(fb, b, cx, helpers, fac, a3, 'start', 'strike', e, code=lv)
     fb.op('JAlways', offset='cu')

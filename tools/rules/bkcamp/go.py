@@ -697,6 +697,8 @@ def _emit_go(c):
     # Harkonnen and Smugglers sat at their staging points 550-670 away while Fremen's 10 armies razed Arrakeen alone
     # and retreated at 0.75)
     fb.label('gap')
+    gsm = fb.reg(cx.t('f64'))  # the lowest supply share among the armies this pass sent (`approach` row `su`)
+    fb.op('Mov', dst=gsm, src=b.const('f64', 1))
     zk = fb.reg(cx.t('i32'))
     z = _army_loop(fb, b, garr, b.field(garr, 'length'), zk, 'gz', 'gzd')
     # the dispatch's eligibility is the commit's (`_ready_gate`: orders, life / supply, hold, claim at the raze's priority),
@@ -706,6 +708,11 @@ def _emit_go(c):
     # logged `skip refill` on the way)
     bks.march_member(fb, b, cx, z, 'gz_mk', 'gz_nm', be=be, fac=fac)
     fb.label('gz_mk')
+    # a marcher in the campaign's own en-route strike (strike.py pass 3, map `strc`) is neither sent nor released: the gate below reads its
+    # strike as `hold` and released it (`bcmem loss hold` + `skip hold`), and the strike, which recruits members only, ended `owner` a second
+    # later with the column off its walk (killplan 20261218-005819 g1304: Fremen's 11 marchers, re-admitted 10 s on). It keeps its membership
+    # and the strike hands the march back when it ends
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strc'), fb.dyn(z)), offset='gz')
     _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=False)
     _arrive_gate(fb, b, cx, helpers, z, be, 'gz_st', 'gz_g2x', route=True, march=True)  # the gate's projection (one test: count, send, pull)
     fb.op('JAlways', offset='gz_g2')
@@ -809,6 +816,10 @@ def _emit_go(c):
     _move_to(fb, b, cx, z, zx, zy, fac, rejected='gz_mf')
     _march_admit(fb, b, cx, helpers, z, fac, be)  # the accepted departure
     fb.op('Incr', dst=n)
+    gsq_ = _supply_share(fb, b, cx, z, 'gz_nsm')
+    fb.op('JSGte', a=gsq_, b=gsm, offset='gz_nsm')
+    fb.op('Mov', dst=gsm, src=gsq_)
+    fb.label('gz_nsm')
     fb.op('JAlways', offset='gz')
     fb.label('gz_mf')  # a refused send: no membership, the army stays where it is and is sent again next pass
     bks.march_release(fb, b, cx, helpers, z, 'loss', 'rejected')
@@ -839,7 +850,7 @@ def _emit_go(c):
     fb.op('Sub', dst=gev2, a=kdue, b=t)
     fb.op('Sub', dst=gev3, a=gdep, b=gt)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'approach'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
-                                          ('n', fb.dyn(n)), ('walk', gwk), ('left', gev2), ('wait', gev3)])
+                                          ('n', fb.dyn(n)), ('walk', gwk), ('left', gev2), ('wait', gev3), ('su%', gsm)])
     fb.op('JAlways', offset='end')
     fb.label('go_raze')
     # our foothold Annex still running (map `bcfan` faction -> village, set at footann): this member sits the go out,
