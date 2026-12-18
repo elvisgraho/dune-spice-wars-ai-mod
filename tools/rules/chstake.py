@@ -38,20 +38,14 @@ def null_arg(fb, cx, fn_name, index):
     return r
 
 
-def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note):
-    """Emitted inside `_stake_buy` before the lot is priced. Falls through when the faction buys on (not in plain stake mode,
-    a Corrino, at or past the first line, or the whole path to the line is paid). Else sets `why` (`path`) and jumps to `note`:
-    nothing is bought, nothing is sold."""
+def line_cost(fb, b, cx, s, tot, qb, skip):
+    """(kb, kf, c0) f64 registers: the shares still short of the first line (kb), kb / total (kf) and the whole path to the line at
+    the quote `qb` x the mean of exp(x) over the run (c0, Solari). Jumps to `skip` when the stake stands at or past the line."""
     f64 = cx.t('f64')
-    skip, lf = _uid('chps'), _uid('chpf')
-    zero, one, zi = b.const('f64', 0), b.const('f64', 1), b.const('i32', 0)
-    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=skip)
-    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=zi, offset=skip)
-    fb.op('JSLte', a=tgt, b=zero, offset=skip)
-    line, kb, kf, xv, avg, c0, f, inc = (fb.reg(f64) for _ in range(8))
+    line, kb, kf, xv, avg, c0 = (fb.reg(f64) for _ in range(6))
     fb.op('Mul', dst=line, a=_ratio(fb, b, CH_LINE_1), b=tot)
     fb.op('Sub', dst=kb, a=line, b=s)
-    fb.op('JSLte', a=kb, b=zero, offset=skip)  # at the line: only dilution to rebuy, the lot logic decides
+    fb.op('JSLte', a=kb, b=b.const('f64', 0), offset=skip)  # at the line: only dilution to rebuy, the lot logic decides
     # the whole path: the quote times the mean of exp(x) over the run, x = CH_RUN_IMPACT x kb / total (1 + x/2 + x^2/6 + x^3/24)
     fb.op('SDiv', dst=kf, a=kb, b=tot)
     fb.op('Mul', dst=xv, a=kf, b=b.const('f64', CH_RUN_IMPACT))
@@ -60,9 +54,44 @@ def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note):
     fb.op('Mul', dst=avg, a=avg, b=xv)
     fb.op('Add', dst=avg, a=avg, b=b.const('f64', 0.5))
     fb.op('Mul', dst=avg, a=avg, b=xv)
-    fb.op('Add', dst=avg, a=avg, b=one)
+    fb.op('Add', dst=avg, a=avg, b=b.const('f64', 1))
     fb.op('Mul', dst=avg, a=avg, b=qb)
     fb.op('Mul', dst=c0, a=avg, b=kb)
+    return kb, kf, c0
+
+
+def hoard_target(fb, b, cx, kind, mode, tgt, s, tot, qb, free, wr, done):
+    """Emitted in `_stake_buy` after the war's Solari (`wr`) is known, before the stake line. A kind with no CH_STAKE entry (tgt 0, plain
+    stake mode) takes the first line as its target only while the whole path to it costs at most CH_HOARD_SHARE of the idle Solari
+    (free less the war's and the kept floor): the stock is then idle, not the faction's plan. Every pass tests the same ratio, which
+    stays true while the run goes on (a lot lowers the path and the stock by the same Solari), so a run is not stranded between the
+    lines. Else tgt stays 0 and the faction buys nothing (jump `done`)."""
+    f64 = cx.t('f64')
+    zero = b.const('f64', 0)
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=b.const('i32', 0), offset=done)
+    fb.op('JSGt', a=tgt, b=zero, offset=done)
+    idle = fb.reg(f64)
+    fb.op('Sub', dst=idle, a=free, b=wr)
+    fb.op('Sub', dst=idle, a=idle, b=b.const('f64', CH_KEEP_SOL))
+    fb.op('JSLte', a=idle, b=zero, offset=done)
+    _, _, c0 = line_cost(fb, b, cx, s, tot, qb, done)
+    fb.op('Mul', dst=idle, a=idle, b=b.const('f64', CH_HOARD_SHARE))
+    fb.op('JSGt', a=c0, b=idle, offset=done)
+    fb.op('Mov', dst=tgt, src=_ratio(fb, b, CH_LINE_1))
+
+
+def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note):
+    """Emitted inside `_stake_buy` before the lot is priced. Falls through when the faction buys on (not in plain stake mode,
+    a Corrino, at or past the first line, or the whole path to the line is paid). Else sets `why` (`path`) and jumps to `note`:
+    nothing is bought, nothing is sold."""
+    f64 = cx.t('f64')
+    skip, lf = _uid('chps'), _uid('chpf')
+    zero, zi = b.const('f64', 0), b.const('i32', 0)
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=skip)
+    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=zi, offset=skip)
+    fb.op('JSLte', a=tgt, b=zero, offset=skip)
+    f, inc = fb.reg(f64), fb.reg(f64)
+    kb, kf, c0 = line_cost(fb, b, cx, s, tot, qb, skip)
     net, _, _ = solari_carry(fb, b, cx, x)   # the structural net (rules/solcarry.py): a one-day trough does not stop a run, a spike does not start one
     # what funds it: the free Solari less the war's own and the kept floor, plus the income of the run's own days
     fb.op('Sub', dst=f, a=free, b=wr)
