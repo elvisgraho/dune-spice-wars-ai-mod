@@ -806,6 +806,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   pick (from staging at the largest max supply), `_ff_power`, the pack count and the claim gate; row `bcamp act mskip`
   (gl / gs / n / tgt) names a refusing gate. Check: `footsg n` > 0 within ~60 s of `footgo`, or `footx` why 4 / 5 with
   the armies freed; no repeating `nolaunch Annex NotEnoughArmies`. Open: which gate (life or leg) refused them.
+  Built (15) (693ae85, unrun; refines 1392c68's LV_BLOCK): `aimod_leave`'s `LV_BLOCK` (the enemy no farther from the
+  base than the army) held for every defender, so focus / micro / strike pulled marchers 250-290 out off their walk to
+  the ring: Smugglers 2435 `ArmyFight` on the hero at the base (g1602), `ArmySiege` on Arrakeen from 250 out (g1606,
+  g1642), fights on a Marauder 100 past the ring and an A_Demo (g1640-1646): ~150 units in 60 g, then the dry drain;
+  Fremen marchers sent at A_Soldiers 100 west of the route ended in lone fights and the 11 `bcmem loss flee`. A marcher
+  beyond BC_ARR_RING + BC_KS_AT of the base now judges the enemy against the leg to the go's ring point: beside the
+  route it is refused (`LV_OFFROUTE`, extra walk > LV_BLOCK_X 35, a guess), on the leg it still blocks; focus's release
+  no longer sends such a marcher `ArmySiege`. Wave members, ring armies, `LV_FIRE` and the worm escape unchanged.
+  Check: marchers advance 5-6 / g toward `kring`, no focus `ArmyFight` / `ArmySiege` 175-300 out except on the leg,
+  `loss flee` / `starved` near 0 before the ring; a real blocker within 35 of the route still fought.
   Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
   though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
   base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
