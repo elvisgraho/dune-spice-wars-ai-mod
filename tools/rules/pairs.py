@@ -35,7 +35,7 @@ a ForcePeace offer, a war is not declared within PD_HOLD s of our own offer to t
 offered while their equivalent offer waits in our requests (the peace gate answers it). A war on a faction other than the leader our response targets (intervene / disrupt / deny, `_bk_target`) waits, `pdec` act wait
 why `plan` (dmz, pguard and the order war; the plan's own war does not ask). A kept peace keeps its purpose:
 the force act records `pbk` (e -> the structure it saved) and a dmz / guard / order war on `e` waits (`pdec` act wait why
-`bought`) while that structure is ours and we are at peace; the base-kill war on the leader does not wait. The pact act
+`bought`) while that structure is ours and we are at peace; the base-kill war on the leader does not wait. A guard / DMZ war waits (`pdec` act wait why `afford`) while the Annex of the village it is about (Liberate of E's) costs more Authority than we hold. The pact act
 records `ppt` (e -> the leader our plan targeted); the stance stays 2 for `e` while our `vtgt` is still that leader, until
 war or an unanswered offer older than PD_HOLD s.
 
@@ -626,6 +626,30 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('JAlways', offset=nxt)
         fb.label(free)
 
+    def afford_wait(nxt):
+        """A guard / DMZ war is funded only for the action it serves, one we can start now (`sv`, the village the proposal is about:
+        the Annex of a neutral one, the Liberate of E's): below its cost in Authority the war waits, `pdec` act wait why `afford`
+        (throttled PD_LOG s per pair; the proposal is written again while its producer holds). Atreides' g3405 pguard on Lardah
+        broke a pact with 20-36 Authority, bought nothing in 600 s and Harkonnen took the village. No village: no gate."""
+        ok, go = _uid('afk'), _uid('afg')
+        need = fb.reg(cx.t('f64'))
+        fb.op('JNull', reg=sv, offset=ok)
+        act_l, act_d = _uid('afl'), _uid('afd')
+        fb.op('JNull', reg=b.call('ent.Entity.get_owner', sv), offset=act_l)
+        fb.op('Mov', dst=need, src=_annex_cost(fb, b, cx, sv, fac, 'Liberate'))
+        fb.op('JAlways', offset=act_d)
+        fb.label(act_l)
+        fb.op('Mov', dst=need, src=_annex_cost(fb, b, cx, sv, fac, 'Annex'))
+        fb.label(act_d)
+        fb.op('JSLte', a=need, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset=ok)
+        _age(fb, b, cx, lgm, x, t, go, dst=q)
+        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+        fb.label(go)
+        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+        row('wait', 'afford')
+        fb.op('JAlways', offset=nxt)
+        fb.label(ok)
+
     def war(k, nxt):
         fb.op('JFalse', cond=has[k], offset=nxt)
         fb.op('JTrue', cond=aw, offset=nxt)  # already at war: the proposal is obsolete
@@ -650,6 +674,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             plan_wait(nxt)
             bought_wait(nxt)
             reserve_wait(nxt)
+            afford_wait(nxt)
         wake_ok(WAR, nxt)
         armies_wait(nxt)
         ck =b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, x)

@@ -529,9 +529,9 @@ def _throttle(fb, b, cx, name, key, period, skip):
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(t))
 
 
-def _annex_cost(fb, b, cx, st, fac):
-    """f64 register: structure `st`'s Annex cost for faction `fac` (sum of the cost entries' qty, as rules/annex.py
-    reads it; 0 when it has no siege component or no cost)."""
+def _annex_cost(fb, b, cx, st, fac, action='Annex'):
+    """f64 register: structure `st`'s `action` (Annex, Liberate) cost for faction `fac` (sum of the cost entries' qty, as
+    rules/annex.py reads it; 0 when it has no siege component or no cost)."""
     oc = cx.fn('ent.comp.SiegeComponent.getOccupationActionCost')
     ft = cx.code.types[oc.type.value].definition
     onull = fb.reg(ft.args[2].value)
@@ -542,7 +542,7 @@ def _annex_cost(fb, b, cx, st, fac):
     sg = b.field(st, 'siege')
     fb.op('JNull', reg=sg, offset=done)
     arr = fb.reg(ft.ret.value)
-    fb.op('Call4', dst=arr, fun=oc.findex.value, arg0=sg, arg1=fb.string('Annex'), arg2=onull, arg3=fac)
+    fb.op('Call4', dst=arr, fun=oc.findex.value, arg0=sg, arg1=fb.string(action), arg2=onull, arg3=fac)
     fb.op('JNull', reg=arr, offset=done)
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))

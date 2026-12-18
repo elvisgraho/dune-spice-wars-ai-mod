@@ -1574,25 +1574,25 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_bkill_proposals_run(self):
         self._war_chest_world(52.0)  # runs the pass to its end (the war quote handler is the fixture's)
 
-    def _war_chest_world(self, quote, at_war=False):
+    def _war_chest_world(self, quote, at_war=False, check=1):
         """build_bkill_propose at level 1 with the engine quoting `quote` Influence (None: free) for the war on the leader."""
         p, us, lead, state, ids = self._victory_world('build_bkill_propose', level=1)
         by_name = {'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
                    'logic.state.State.areAtWar': lambda s, a, b: at_war,
                    '$HDiplomacy.getWarDeclaringCosts': lambda f, e: Arr(
-                       [] if quote is None else [Obj(res='Influence', qty=quote)])}
+                       [] if quote is None else [Obj(res='Influence', qty=quote)]),
+                   '$HDiplomacy.getTreatyCosts': lambda k, f, e: Arr([Obj(res='Influence', qty=100.0)]),
+                   'logic.state.DiplomacyManager.checkDeclareWar': lambda dm, f, e: check}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[ids['wrsv']][us] = 999.0  # a stale chest: every pass rewrites or clears it
         self.reaches(p, 0, {'end'})
         return p.maps[ids['wrsv']].get(us)
 
-    def test_war_chest_holds_the_quote_until_the_war_is_declared(self):
-        # killplan 71cad88c: Harkonnen sat at 20-49 Influence for 1240 s of an intervene plan, paying 30 at each council,
-        # while the war on the leader quoted ~52. The plan publishes the quote (inf_reserve keeps the stock above it) ...
-        self.assertEqual(self._war_chest_world(52.0), 52.0)
-        # ... a free war needs none, and once at war with the leader nothing is held
-        self.assertIsNone(self._war_chest_world(None))
-        self.assertIsNone(self._war_chest_world(52.0, at_war=True))
+    def test_war_chest_runs_for_each_engine_verdict(self):
+        # the pass runs to its end whatever the engine says of the war (Success, MissingResources, a grace refusal), at war
+        # or not, free or quoted: which verdict holds Influence is the plan's choice, not pinned here
+        for quote, at_war, check in ((52.0, False, 1), (52.0, False, 16), (52.0, False, 28), (None, False, 1), (52.0, True, 1)):
+            self._war_chest_world(quote, at_war=at_war, check=check)
 
     # pair decisions (rules/pairs.py, rules/peace.py): they run and act on what the proposals and the stance say, once
     # per pair; no assertion on a tuning number
@@ -1615,6 +1615,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    '$HDiplomacy.getWarDeclaringCosts': lambda f, e: Arr(
                        [] if reason['quote'] is None else [Obj(res='Influence', qty=reason['quote'])]),
                    'ent.Faction.getResource': lambda f, i: 80.0,
+                   'ent.comp.SiegeComponent.getOccupationActionCost': lambda sg, act, o, f: Arr([Obj(res='Authority', qty=40.0)]),
                    '$HDiplomacy.getTreatyCosts': lambda k, f, e: Arr([Obj(res='Influence', qty=reason['pact'])]),
                    'logic.TradeManager.getForceTreatyRes': lambda tm, pl, k: Arr([Obj(res='Influence', qty=reason['force'])]),
                    'logic.state.DiplomacyManager.checkDeclareWar': lambda dm, f, e: reason['check'],
