@@ -2821,6 +2821,16 @@ class EmittedSectionsRun(unittest.TestCase):
                 # a lost Diplomatic Congresses ballot keeps the Influence)
                 self.assertIn((r['r'], r['want']), [(k, n) for k, _, n in sets])
 
+    def test_council_vote_reserve_trim_runs_on_a_later_call(self):
+        # the reserve exceeds what the stock leaves for the placed votes: the trim of a later call of the council runs to its
+        # `trim` row without a trap, with and without an objective (how far a ballot is cut is the AI's choice, live)
+        for obj in ('none', 'deny', 'pursue'):
+            with self.subTest(obj=obj):
+                self.p.logs = []
+                mine = lambda f: [(0, f)]
+                sets, rows, _ = self._council_ballot(obj, ['Other', 'DuneGovernor'], [mine, mine], pv=30, side={}, reserve=95.0, again=True)
+                self._assert_ballot(sets, ['Other', 'DuneGovernor'], rows)
+
     def test_council_vote_diplomatic_congresses_runs_to_its_exit(self):
         # a Diplomatic Congresses faction vote on the agenda while our plan has a war on the leader: the ballot code runs
         # to the end on both the covered and the uncovered margin and logs its row (which candidate, how many: live)

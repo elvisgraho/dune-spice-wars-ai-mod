@@ -539,7 +539,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=gv, src=r)
     fb.op('JAlways', offset='cv_f')
     fb.label('cv_fd')
-    fb.op('JNotEq', a=again, b=zi, offset='cv_trim')
+    fb.op('JNotEq', a=again, b=zi, offset='cv_ag')
     # the target resolution and choice by objective
     ch = _nul(fb, cx.t('EResolutionChoice'))
     fkd = fb.dyn(b.cast(fb.get(fac, 'kind'), 'String'))
@@ -614,6 +614,28 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=tr, src=cg)
     fb.op('Mov', dst=cng, src=one)
     fb.op('Mov', dst=obj, src=fb.string('diplomatic_congresses'))
+    # a later call of the council (`again`) re-reads the open ballot only; `tr` is the objective's resolution it placed in the
+    # first call (the same pick as above), so the trim below can leave that ballot alone
+    fb.label('cv_ag')
+    _ne(fb, b, obj, 'dilute', 'cv_ag1')
+    fb.op('Mov', dst=tr, src=dil)
+    fb.op('JAlways', offset='cv_trim')
+    fb.label('cv_ag1')
+    _ne(fb, b, obj, 'deny', 'cv_ag2')
+    fb.op('Mov', dst=tr, src=gv)
+    fb.op('JNull', reg=lor, offset='cv_trim')
+    fb.op('JNull', reg=gov, offset='cv_trim')
+    fb.op('JEq', a=gov, b=fac, offset='cv_trim')
+    fb.op('Mov', dst=tr, src=lor)
+    fb.op('JAlways', offset='cv_trim')
+    fb.label('cv_ag2')
+    _ne(fb, b, obj, 'hold', 'cv_ag3')
+    fb.op('Mov', dst=tr, src=lor)
+    fb.op('JAlways', offset='cv_trim')
+    fb.label('cv_ag3')
+    _ne(fb, b, obj, 'pursue', 'cv_trim')
+    fb.op('Mov', dst=tr, src=gv)
+    fb.op('JAlways', offset='cv_trim')
     fb.label('cv_go')
     fb.op('JNull', reg=ch, offset='cv_trim')
     fb.op('JNull', reg=tr, offset='cv_trim')
@@ -1025,9 +1047,16 @@ def build_council_vote(cx, helpers, new_ids):
             [('f', fb.get(fac, 'kind')), ('act', 'abstain'), ('r', 'DiplomaticCongresses'), ('n', ab0), ('want', zi),
              ('obj', 'diplomatic_congresses'), ('res', ab2), ('fl', 'abstain')])
     # the objective's resolution is not on the agenda: vanilla's ballot stands, but the Influence it pays must leave the
-    # reserve (CN_RESERVE, the contest-sized stock the objective needs at its next council) in the stock. Whole ballots of
-    # vanilla's are dropped, in agenda order, until the paid part fits: the engine's `setVotes` replaces a ballot and the
-    # choice voted is not readable, so a ballot cannot be scaled down.
+    # reserve (CN_RESERVE, the contest-sized stock the objective needs at its next council) in the stock. The reserve is for
+    # the objective's NEXT council, so this council's ballots are cut only as far as the paid part needs, in agenda order: a
+    # ballot's choice is readable (`getPlayerVoteDetails`) and `setVotes` replaces it, so it is scaled down by the votes the
+    # excess Influence buys (the paid part is the cast votes beyond the vote income, `getFactionPlacedInfluence`), never
+    # below the votes the vote income covers (they cost nothing). Never touched: the objective's own resolution `tr`
+    # (sized by the rules in the first call, set again for a later call at `cv_ag`) and a charter we own (a refresh).
+    # Overturns the whole-ballot drop (1b1d2ad "cannot be scaled down": the choice IS readable, REVERSING "Vote timing"), made
+    # harmful by 0152d5b, which runs it again on every later call of the council (C1 govlead 023737: the 1020 on CouncilSpeaker, the Governor
+    # prerequisite, went to 0 though 100 income votes alone beat the minor houses' 26; C7 / C9: the deny ballot sized in the
+    # first call vanished in the second).
     fb.label('cv_trim')
     zf = b.const('f64', 0)
     rv = fb.reg(f64)
@@ -1061,16 +1090,46 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
     fb.op('Incr', dst=j)
     fb.op('JNull', reg=r, offset='cv_t')
+    fb.op('JEq', a=r, b=tr, offset='cv_t')  # the objective's own ballot, sized by the rules
     fb.op('JEq', a=bkx, b=zi, offset='cv_ns')
     fb.op('JEq', a=r, b=cg, offset='cv_t')
     fb.label('cv_ns')
-    fb.op('JSLte', a=b.call(CR + 'getPlayerVotes', r, fac), b=b.call(CR + 'getFreeVotes', r, fac), offset='cv_t')
-    ca2 = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=ca2, offset='cv_t')
-    fb.op('JSLte', a=b.field(ca2, 'length'), b=zi, offset='cv_t')
-    c1 = b.cast(b.call('hl.types.ArrayObj.getDyn', ca2, zi), 'EResolutionChoice')
-    fb.op('JNull', reg=c1, offset='cv_t')
-    b.call('logic.ai.Politics.setVotes', 0, r, c1, zi)
+    fb.op('JEq', a=b.call(RM + 'getCharterOwner', resm, b.cast(fb.get(r, 'kind'), 'String')), b=fac, offset='cv_t')  # our own charter
+    tmn, tfr, tkp = fb.reg(i32), fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=tmn, src=b.call(CR + 'getPlayerVotes', r, fac))
+    fb.op('Mov', dst=tfr, src=b.call(CR + 'getFreeVotes', r, fac))
+    fb.op('JSLte', a=tmn, b=tfr, offset='cv_t')
+    tdt = b.call(CR + 'getPlayerVoteDetails', r, fac)
+    fb.op('JNull', reg=tdt, offset='cv_t')
+    fb.op('JSLte', a=b.field(tdt, 'length'), b=zi, offset='cv_t')
+    te0 = b.call('hl.types.ArrayObj.getDyn', tdt, zi)
+    fb.op('JNull', reg=te0, offset='cv_t')
+    to0 = fb.get(te0, 'voteOption')
+    fb.op('JNull', reg=to0, offset='cv_t')
+    tmc = fb.reg(cx.t('EResolutionChoice'))
+    fb.op('Mov', dst=tmc, src=b.cast(to0, 'EResolutionChoice'))
+    # votes to shed = the Influence over the allowance / the Influence one paid vote costs (the engine's own charge over the
+    # cast votes beyond the income), up to a step; the ballot keeps at least its free votes
+    tpl, tin, tun, tsh = (fb.reg(f64) for _ in range(4))
+    fb.op('ToSFloat', dst=pif, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('JSLte', a=pif, b=allow, offset='cv_td')
+    fb.op('ToSFloat', dst=tpl, src=b.call(LM + 'getFactionTotalPlacedVotes', lm, fac))
+    fb.op('Mov', dst=tin, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CN_RES_VOTE)))
+    fb.op('Sub', dst=tpl, a=tpl, b=tin)
+    fb.op('JSLte', a=tpl, b=zf, offset='cv_td')
+    fb.op('JSLte', a=pif, b=zf, offset='cv_td')
+    fb.op('SDiv', dst=tun, a=pif, b=tpl)
+    fb.op('Sub', dst=tsh, a=pif, b=allow)
+    fb.op('SDiv', dst=tsh, a=tsh, b=tun)
+    fb.op('Add', dst=tsh, a=tsh, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=tsh, a=tsh, b=b.const('f64', CN_VOTE_STEP))
+    fb.op('Mul', dst=tkp, a=b.to_int(tsh), b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Sub', dst=tkp, a=tmn, b=tkp)
+    fb.op('JSGte', a=tkp, b=tfr, offset='cv_tk')
+    fb.op('Mov', dst=tkp, src=tfr)
+    fb.label('cv_tk')
+    fb.op('JSGte', a=tkp, b=tmn, offset='cv_t')
+    b.call('logic.ai.Politics.setVotes', 0, r, tmc, tkp)
     fb.op('ToSFloat', dst=pif, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
     fb.op('JSGt', a=pif, b=allow, offset='cv_t')
     fb.label('cv_td')
