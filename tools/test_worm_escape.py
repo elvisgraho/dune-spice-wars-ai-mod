@@ -65,6 +65,8 @@ class FleeRun:
                     'logic.ai.AIOrder.stop': lambda o, why: o.update(stopped=True),
                     'ent.Entity.doAction': move,
                     'logic.ai.AIOrder.getTarget': lambda o: o.get('target'),
+                    'ent.Structure.get_isMainBase': lambda st: st.get('mainBase', False),
+                    'ent.comp.SiegeComponent.getOccupationActionProgress': lambda sg: sg.get('pr', 0.0),
                     'hl.types.ArrayObj.copy': list}
         if balance:
             handlers['logic.ai.AIUnits.getOrderPowerBalance'] = lambda aiu, o: balance(o)
@@ -166,7 +168,7 @@ class WormSiegeRemnantTests(FleeRun, unittest.TestCase):
         t1, t2 = army(0, 0, target=True), army(0, 6, target=True)
         t3 = army(0, 400, target=False)  # on its way, not the worm's target
         order = Obj(__uid=11, type=MILITARY, phase=ACTION, priority=3, targetType=T_STRUCT,
-                    target=Obj(posx=300, posy=300), units=[t1, t2, t3])
+                    target=Obj(posx=300, posy=300, siege=Obj(pr=0.0)), units=[t1, t2, t3])
         return t1, t2, t3, order
 
     def test_a_remnant_reading_runs_after_the_flee(self):
