@@ -982,6 +982,15 @@ The campaign uses direct commands and a shared strike against the main base.
   `TerritoryContest` +500 per special region at the next council and `PortfolioScrutiny` 3 per sold share feed Hegemony, both symmetric
   and never on that match's ballots). Check live: `acand` / `ascore` on a village in the leader's `vheg` c1-c3, a member Annex on it
   before the leader's (`vheg` h of the leader without that +1800).
+  Neutral Pillage vs a paid Annex (killplan 20261218-003120, scenario choamcouncil, ~25k Hegemony from g1376, the game ends at 30k): Harkonnen banked 225-372
+  Authority g1440-2074 (Annex c 141-304) and Pillaged neutral Qadlulah (g1490-1575) / Qadwaz (g1650-1731) with 5-6 armies while its Annex picks (Tuoin,
+  Qadram, Ey-ron: `pick` sim true, sel 2-6) ended `nolaunch` NoAvailableArmy / NotEnoughArmies. A neutral Pillage gives loot and a refill, and denies the
+  leader nothing unless the village is one of its forecast captures (it stays owned by nobody and is Devastated 20 days). Built (`rules/capcontest.py`
+  `annex_afford`, raid.py, unrun): while one of the faction's Annex choices (the top RAID_KEEP) is a neutral village whose cost the Authority stock pays, a
+  neutral village is a raid skip why `annex` (the leader's forecast captures, the Instill Fear target and every enemy village stay candidates; base
+  attack paths are untouched); the `raid` start row carries `aa` (1: an Annex choice was paid). Not built, no evidence in the rows: the later stretch g1731-2074
+  had no Military siege order at all (the stack sat in Resupply / Patrol / Defense / ArmyFight), so the idle query (life / supply >= 0.9, no order of
+  priority >= 3) was empty for another reason; row `nlarm` (units per order kind at each orderless launch) reads it next match.
 - Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
   `cacheData.alliedZones` (own zone, team zones, and its UHQ zones only for a faction holding attr 1320, which no trait or
