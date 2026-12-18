@@ -327,6 +327,8 @@ class Probe:
             return 0
         if self.built.get(fid, ('',))[0].endswith('build_unsafe'):  # aimod_unsafe(s, self, sticky, fac): 0 = safe
             return 0
+        if self.built.get(fid, ('',))[0].endswith('build_threat'):  # aimod_threat(fac, p, r): no hostile army near (bkstate.own_base_siege's near leg)
+            return 0.0
         if self.built.get(fid, ('',))[0].endswith('build_owner_pw'):  # aimod_owner_pw(fac, s): the owner's armies in reach (0: no floor; siege smoke runs it)
             return 0.0
         if name == '$Std.isOfType':

@@ -9,7 +9,7 @@ level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by c
 PLAN_ETA). The victory observation / decision maps are named below."""
 from rules.common import _age, _global_map, _log_ev, _map_val, _state, _throttle, _uid
 from rules.armyclaims import _bk_target
-from rules.thresholds import BK_LIVE_T, CLAIM_TTL, CONTEST_SPD, DEN_FRESH, LOCAL, RES_AUTHORITY
+from rules.thresholds import CLAIM_TTL, CONTEST_SPD, DEN_FRESH, LOCAL, RES_AUTHORITY
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -466,15 +466,25 @@ def base_raiders_only(fb, b, cx, helpers, army, fac, late):
     fb.label(u + 'ok')
 
 
+# ---- own base under real or imminent attack (own_base_siege)
+SIEGE_NEAR_R = LOCAL      # units: the threat radius around a target; at-war armies seen within it of the base, 17% of 52 sampled minutes of killplan
+                          # 20261218-100309 (`aw` rows), 70% at 370 and all 52 at 720 (a build's walk, 4 days x CONTEST_SPD: always on, as the campaign leg was)
+SIEGE_READ_T = 5          # s: the threat reading's age (a loop over every army; the predicate runs per building pair)
+
+
 def own_base_siege(fb, b, cx, fac, yes):
-    """Jump to `yes` when faction `fac`'s own main base is besieged, else fall through (the one predicate of "the base needs
-    its fighting power first"; AI-POLICY "Base siege spending"): (1) the base is in a fight (`Entity.isFighting`: combat
-    infos) and below full life (it heals only inside the Landsraad window, so any loss is damage taken, REVERSING "Base
-    regen window"), or (2) a base-kill campaign is live on it (a member ran the campaign pass for this base within BK_LIVE_T,
-    map SEEN, whatever its phase: the coalition is already forming on it). Reads engine state and the campaign's own post
-    only, never the `own_base_sample` rate maps: those are written by a campaign member's sweep, so a leader that is
-    itself no member never has them. Corrino's second base is not read (`get_mainBase` only)."""
+    """Jump to `yes` when faction `fac`'s own main base is under real or imminent attack, else fall through (the one
+    predicate of "the base needs its fighting power first"; AI-POLICY "Base siege spending"): (1) the base is in a fight
+    (`Entity.isFighting`: combat infos) and below full life (it heals only inside the Landsraad window, so any loss is
+    damage taken, REVERSING "Base regen window"), or (2) enemy armies are at the door: the fog-of-war threat
+    reading (`aimod_threat`: at-war armies, or raiders aimed at `fac`, seen or remembered within SIEGE_NEAR_R = LOCAL of
+    the base, plus movers that arrive within HORIZON s of that ring) is above 0. A campaign that is only planned or mustering far away is neither (it held a leader's whole economy shut
+    for 2000 s with no army near: killplan 20261218-100309, the e2cc238 campaign-live leg). Reads engine state and
+    sightings only, never the `own_base_sample` rate maps (written by a campaign member's sweep); leg 2 is read per
+    faction every SIEGE_READ_T s (maps `sgnt` / `sgnv`). Row `sgnear` (f, th) per base per 30 s when only leg 2 holds.
+    Corrino's second base is not read (`get_mainBase` only)."""
     u = _uid('obg')
+    helpers = cx.helpers
     mb = b.call('ent.Faction.get_mainBase', fac)
     fb.op('JNull', reg=mb, offset=u + 'n')
     me = fb.reg(cx.t('ent.Entity'))
@@ -483,8 +493,22 @@ def own_base_siege(fb, b, cx, fac, yes):
     fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', me), b=b.const('f64', 1), offset=u + 'c')
     fb.op('JAlways', offset=yes)
     fb.label(u + 'c')
-    age = _age(fb, b, cx, _global_map(fb, b, cx, SEEN), me, b.field(_state(fb, b, cx), 'time'), u + 'n')
-    fb.op('JSGt', a=age, b=b.const('f64', BK_LIVE_T), offset=u + 'n')
+    t = b.field(_state(fb, b, cx), 'time')
+    tm, vm = _global_map(fb, b, cx, 'sgnt'), _global_map(fb, b, cx, 'sgnv')
+    th, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _age(fb, b, cx, tm, fac, t, u + 'rd', dst=age)
+    fb.op('JSGte', a=age, b=b.const('f64', SIEGE_READ_T), offset=u + 'rd')
+    _map_val(fb, b, cx, vm, fac, u + 'rd', dst=th)
+    fb.op('JAlways', offset=u + 't')
+    fb.label(u + 'rd')
+    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=me, arg2=b.const('f64', SIEGE_NEAR_R))
+    b.call('haxe.ds.ObjectMap.set', tm, fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', vm, fb.dyn(fac), fb.dyn(th))
+    fb.op('JSLte', a=th, b=b.const('f64', 0), offset=u + 'n')
+    _throttle(fb, b, cx, 'sgnr', me, 30, u + 't')
+    _log_ev(fb, b, cx, helpers, 'sgnear', [('f', fb.get(fac, 'kind')), ('th', th)])
+    fb.label(u + 't')
+    fb.op('JSLte', a=th, b=b.const('f64', 0), offset=u + 'n')
     fb.op('JAlways', offset=yes)
     fb.label(u + 'n')
 

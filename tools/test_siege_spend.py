@@ -4,9 +4,7 @@ split is right is judged in a live match."""
 import unittest
 
 from campaign_probe import Obj, Probe
-from rules.bkstate import SEEN
 from rules.research import COMMAND_POST, Key, candidates, factions
-from rules.thresholds import BK_LIVE_T
 
 CALLED = 'logic.ai.AIController.checkCHOAMShares'
 
@@ -22,9 +20,9 @@ class BesiegedChoam(unittest.TestCase):
     def tearDownClass(cls):
         cls.p = None  # one build is ~1.1 GB
 
-    def run_wrapper(self, base, seen_age=None, now=1000.0):
-        """(vanilla's purchase ran, rows) for a faction whose main base is `base`; `seen_age` = seconds since a campaign member
-        last ran its pass for that base (None: no campaign)."""
+    def run_wrapper(self, base, threat=0.0, now=1000.0):
+        """(vanilla's purchase ran, rows) for a faction whose main base is `base`; `threat` = what the threat query reads at it
+        (hostile power at its door)."""
         called = []
         fac = Obj(kind='Atreides')
         fac['base'] = base
@@ -33,11 +31,10 @@ class BesiegedChoam(unittest.TestCase):
         p.logs = []
         p.regs.update({0: Obj(owner=fac)})
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
-        if seen_age is not None:
-            p.maps[p.map_ids[SEEN]][base] = now - seen_age
         by_name = {'ent.Faction.get_mainBase': lambda f: f.get('base')}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.handlers[frame['fid']] = lambda *a: called.append(a)
+        p.handlers[frame['helpers']['threat']] = lambda *a: threat
         self.assertEqual(p.run(0, {'r'}), 'r')
         return bool(called), [r for r in p.logs if r.get('e') == 'sphold']
 
@@ -54,10 +51,12 @@ class BesiegedChoam(unittest.TestCase):
                 self.assertFalse(ran)
                 self.assertEqual(rows, [])
 
-    def test_a_live_campaign_on_the_base_logs_the_siege_hold_only_while_a_member_still_runs_it(self):
+    def test_the_near_leg_runs_to_its_end_with_and_without_hostile_armies_near(self):
+        """Smoke: the threat reading (fresh and, the second pass, from its per-faction record) ends the section either way."""
         base = Obj(isFighting=False, life=1.0)
-        self.assertEqual(len(self.run_wrapper(base, seen_age=BK_LIVE_T - 1)[1]), 1)
-        self.assertEqual(self.run_wrapper(base, seen_age=BK_LIVE_T + 1)[1], [])
+        for threat in (0.0, 5000.0):
+            with self.subTest(threat=threat):
+                self.run_wrapper(base, threat=threat)
 
 
 class SiegeData(unittest.TestCase):
