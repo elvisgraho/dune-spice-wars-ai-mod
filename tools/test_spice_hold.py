@@ -32,7 +32,7 @@ class SpiceHold(unittest.TestCase):
         p = self.p.setup('build_spice_hold')
         frame = p.frame
         p.logs = []
-        p.regs.update({0: Obj(controller=Obj(owner=fac))})
+        p.regs.update({0: Obj(controller=Obj(owner=fac), storedSpiceMultiplier=1.1)})
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now, factions=Arr([]))))
         by_name = {'ent.Faction.get_contractManager': lambda f: cm,
                    'ent.Faction.getCurrentContractCost': lambda f: cost,
