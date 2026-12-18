@@ -9,7 +9,7 @@ Expert play knowledge for AI work, distilled from `docs/transcripts/` (tournamen
 Mechanics every faction plays by; the faction files list only deviations.
 
 - **Time:** 1 game day ≈ 30 s (derived: D `Pillaged` duration 2700 s = W 90 days). Landsraad Council every 20 days; operations last ~3 days, a spying mission (to acquire one) 3 days, 3 operation slots by default.
-- **Hegemony sources:** village 600 (medium map) / 1000 (small map), special region +1000, spice tax paid 1000, completed event 300, crafts workshop 8/day, Research Center main-base building +20% on tax and daily hegemony. Milestones: 2.5k main-base buildings, 5k elite units / air units / major buildings (+ faction bonus), 10k hero (+ faction bonus), 30k win.
+- **Hegemony sources:** village 800 (small map) / 600 (medium) / 430 (large) (data `hegemony.ControlledRegions`; the testbed's 130-cell map reads 800 in `vheg`), special region +1000 on top, spice tax paid 1000, completed event 300, crafts workshop 8/day, Research Center main-base building +20% on tax and daily hegemony. Milestones: 2.5k main-base buildings, 5k elite units / air units / major buildings (+ faction bonus), 10k hero (+ faction bonus), 30k win.
 - **Siege actions** (owner units in the circle pause progress):
 
 | Action | Neutral village | Enemy village | Result |
