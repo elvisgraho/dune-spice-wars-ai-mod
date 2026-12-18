@@ -33,7 +33,11 @@ stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; 
 - `sol-balance`: in debt (stock < 0) every SOL_BAL_T s per faction, when the structural carry is negative (the instant net is a trough
   or a peak: it swung -102 .. +168 in 30 s, 125938 Harkonnen g4770-4800; the structural net is the lower of its time-weighted means over NEED_DAYS and FAST_DAYS
   days, maps `solema` / `solemf` / `solemt`, so a fall shows within days; every disbanded upkeep is added to both means at once so the next pass does not shed it twice),
-  armies with CP and Solari upkeep are disbanded, least power per Solari of upkeep first (`aimod_pw` / upkeep), until their upkeep
+  it reads the HIGHER of the two means (`solari_carry(persist=True)`): a disband is the one irreversible step (a unit's 30-50 Manpower, 164535: 38 Fremen / 56 Smugglers /
+  56 Harkonnen units shed, 30-50% of each faction's Manpower income, 14 Harkonnen units at g4676 on a ~120 s dip, `soln` +39 -> -108 -> +42; a debt of 10-130 Solari costs
+  Knowledge for a minute), so it cuts only a fall both means show (one that lasted NEED_DAYS), while every spend still reads the lower. This refines ce9ada4, which took the
+  lower for the cut too (140258: slow mean +17..+41 while the net fell to -20, debts to -179); that debt is the price, a unit is not refunded.
+  Armies with CP and Solari upkeep are disbanded, least power per Solari of upkeep first (`aimod_pw` / upkeep), until their upkeep
   covers -(structural net + stock / NEED_DAYS) (both per day: `Unit.doGetUpkeepDetail` sums the data's upkeep). A committed army
   (march member, live claim >= P_RAZE, an order from REGROUP on: Regroup / Engage / Action / Retreat) goes last; while
   `own_base_siege` holds (the forecast leg) it is no candidate at all, nor is an army within
@@ -98,7 +102,7 @@ def _alpha(fb, b, dst, age, span, u):
     fb.label(u + 'b')
 
 
-def solari_carry(fb, b, cx, fac):
+def solari_carry(fb, b, cx, fac, persist=False):
     """(net, stock, carry) f64 registers of faction register `fac`: net = the STRUCTURAL net Solari a day, carry = net + stock /
     NEED_DAYS (a debt counts negative; the Solari a waiting pick holds, `reserve.held`, is not part of the stock that carries). The one reading every Solari decision shares (sol-recruit, sol-balance, upkeep-pick, the
     CHOAM stake's path funding, uhq-gate): the instant `getCachedResNetProd` swings -102 .. +168 within 30 s (125938 Harkonnen
@@ -106,7 +110,9 @@ def solari_carry(fb, b, cx, fac):
     over NEED_DAYS days (map `solema`) and a fast one over FAST_DAYS days (`solemf`), both stamped in `solemt`, updated by every reader
     (a reader at the same instant adds nothing). The slow mean alone read +17..+41 for 300 s while the net fell 20 -> -20
     (140258 Smugglers g484-g1135) and +8 against an instant -100..-32 after a spike (g3255); the fast one follows a fall within
-    days, and a rise is only believed at the slow pace. `credit_net` adds an upkeep the caller has just removed."""
+    days, and a rise is only believed at the slow pace. `persist`: the HIGHER of the two means instead (only `sol-balance` asks: it cuts
+    only a fall both means show, i.e. one that lasted NEED_DAYS; every spend reads the lower, so a dip never funds a spend and never
+    sheds a unit). `credit_net` adds an upkeep the caller has just removed."""
     net, stock, carry, ema, emf, al, dn, tnow, age = (fb.reg(cx.t('f64')) for _ in range(9))
     u = _uid('sn')
     emap, efm, emt = _global_map(fb, b, cx, 'solema'), _global_map(fb, b, cx, 'solemf'), _global_map(fb, b, cx, 'solemt')
@@ -136,7 +142,7 @@ def solari_carry(fb, b, cx, fac):
     b.call('haxe.ds.ObjectMap.set', efm, fb.dyn(fac), fb.dyn(emf))
     b.call('haxe.ds.ObjectMap.set', emt, fb.dyn(fac), fb.dyn(tnow))
     fb.op('Mov', dst=net, src=ema)
-    fb.op('JSLte', a=ema, b=emf, offset=u + 'm')
+    fb.op('JSGte' if persist else 'JSLte', a=ema, b=emf, offset=u + 'm')   # spend on the lower mean, cut (persist) on the higher
     fb.op('Mov', dst=net, src=emf)
     fb.label(u + 'm')
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
@@ -268,7 +274,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('JNull', reg=fac, offset='orig')
     zero = b.const('f64', 0)
     ks, ki = b.const('i32', RES_SOLARI), b.const('i32', CP_RES)
-    net, stock, cv = solari_carry(fb, b, cx, fac)   # net: the structural net; cv: its carry, the debt repaid over the horizon or not
+    net, stock, cv = solari_carry(fb, b, cx, fac, persist=True)   # net: the persistent net (both means agree on a fall); cv: its carry, the debt repaid over the horizon or not
     tnow = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('JSGte', a=stock, b=zero, offset='orig')   # no debt
