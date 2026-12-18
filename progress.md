@@ -19,8 +19,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   700 s, all 8 later sieges on far-east neutrals, no Fremen Liberate); (c) piecemeal strikes at ~1:1 (g1906-1926 three
   separate contacts, coalition 1.6M -> 0.8M vs Atreides -0.4M) and Built (64)'s hold; (d) forced peace: no defect (below); (e) -> Built (70).
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
-  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) Atreides `areach pa
-  MissingResources([])` x9 at au 435-500, 22-24 idle armies; (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
+  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
   `rally race rem` 303-535; (45) / (52) -> Built (69). (54), (57),
   (61): no Annex / Pillage on a `vhu` village or an Atreides one; (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5
   armies for base 38.4k -> 36.2k): wait for the kill analysis.
@@ -362,6 +361,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Built (66) (7a27458, unrun; overturns da2e76b's margin): `build_spice_hold` keeps to vanilla's own target `cost x
   storedSpiceMultiplier - stock` (at least the gap), capped at 1; SPX_MARGIN gone; `spxhold` gains `buf`. Check: `taxpre`
   w 1 `stk` >= `cost`, `taxat` `has` 1.
+  Built (73) (f540e51, unrun; data patch): Atreides' Peaceful Annex refused `MissingResources([])` at Authority 435-500
+  (g2438-2760, g3100-3710, 22-24 idle armies). An empty list = the stock covers the cost and the AI's own reserve blocks:
+  the ability tests `AIController.hasResources(cost, prio 0)` (every reservation counts), and vanilla `AIMilitary.tryAction`
+  adds 0.2 x the missing Authority to `ERRManual` on EVERY unaffordable Annex try, uncapped, freed only when a launch makes
+  an order, which a village no army reaches never gets. Patch: `militaryGauge.Annexation.missingResourceReserveRatio`
+  0.2 -> 0 (our `ares` / `goalhold` hold the Annex Authority). Check: no `pa MissingResources([])` at au >= cost with 50
+  Influence, `pannex` follows; other factions' `ares` and Annex timing unchanged. Risk: Liberate / Pillage / abilities
+  no longer wait on that reserve.
   Built (72) (9b469fd, unrun): Atreides' ~100 Spice steps every 900 s (g1410-1440, 2310-2340, 3210-3240; the g1500 tax
   240 vs 273) are vanilla `AIQuests.checkQuests` auto-completing Contraband Supply subquests (`CSW_*`: condition
   `Me_HasTRes` Spice 100, effect `TRes_Lose` it, for 30-100 Manpower / Influence / Intel / Authority / Favor; spawned
