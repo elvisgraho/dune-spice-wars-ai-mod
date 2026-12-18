@@ -51,6 +51,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (170) (b519e7e, unrun): the `bstall` streak (`tstall` branch of `econ.build_bres`) restarts when the pair's last
+  refusal (map `bstl`) is more than BSTALL_GAP 90 s (3 pick passes) back, as the full-village branch already did with
+  FULL_BAN. 144005 had non-full `bstall` rows with `for` 418-4057 (Harkonnen Talron PlascreteFactory 3965,
+  MonitoringStation 4057) from a first refusal far in the past, banning the kind for BSTALL_BAN. Check: no non-full
+  `bstall` with `for` above BSTALL_T / BSTALL_RES_T plus one pass (~150 s, ~330 s for r 16); real stalls (Main_Command r
+  16 `for` 300) still fire.
   Built (169) (3b7ff4f + ccc6793 + 0814ad0, unrun; refines (157)): `aimod_field` is the engine's own idle list for the
   siege kind (`getUnits` with `HAI.getDefaultUnitQueryArgs(kind)`: an army in an order of priority >= the kind's
   `aiPrio` is busy, a lower one such as Resupply 0 is free), less the pick wrapper's removals (life under PICK_LIFE, a
