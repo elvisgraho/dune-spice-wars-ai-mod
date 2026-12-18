@@ -885,10 +885,6 @@ BC_PRESS_LATE = 30
 # seconds before, and no siege order hit an Atreides village in the match (Atreides won by Hegemony g7502). A guess: the go bar is what
 # a go needs; the 0.5 slack was the refill margin of a base attack that now only does damage
 BC_PRESS_SPARE_K = 1.0
-# the leader's villages' share of the pooled reachable power under a `press` response while strat has posted no target (map `spn` is the
-# exact need once one is): a village is picked only from armies the campaign left free, so with every army claimed no target is ever
-# picked (killplan 20261218-153731: `ah` = `ar` over g4450-4880, `bq` 0, pool 1.07 x the go bar). A guess; the base gets the rest
-BC_PRESS_VIL = 0.3
 
 
 # ---- task claims (rules/tasks.py, AI-POLICY Task claims)
