@@ -15,7 +15,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   g3720); its gains after g900 were 5 neutral villages (Za-iel and Rabnah +1800 each, by Peaceful Annex); Fremen was
   closest (26.1k, own finish ~23 d). Findings: (a) -> Built (77); (b) -> Built (75); (c) -> Built (74); (d) forced peace: no defect (below); (e) -> Built (70).
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
-  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) -> Built (80); (51) `rally race rem` 303-535: agent on; (45) / (52) -> Built (69). (54), (57),
+  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) -> Built (80); (51) `rally race rem` 303-535: no defect shown (none of the three occupations completed, Ulval's rem did not fall over
+  92 s: paused, so rem read short if anything; `_cap_rem` unchanged; check at the next capture's `end` row); (45) / (52) -> Built (69). (54), (57),
   (61) -> Built (75), (78), (79); (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5 armies for base 38.4k -> 36.2k;
   pooled `mbal` `st` 5050-47187% at raw 5-10): agent on. Strike 2's three columns met three defender groups apart: agent
   on route screening (`kroute`).
