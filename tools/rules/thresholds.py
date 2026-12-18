@@ -921,7 +921,10 @@ RR_TTL = 120          # s a request stays live after its owner last posted it (a
 RR_P_CAMPAIGN = 50    # priority of the base-kill campaign's request (Siege Incentives); 0-100: 100 survival, 50 campaign, 10 opportunistic
 RR_MAX_OWNERS = 6     # owners in rules/research.py OWNERS (the `req` log mask and pick signature hold 6 bits)
 RR_P_ROUTE = 30       # priority of the Hegemony-race request (cheaper Annex), under the campaign's
-CRAFTS_BONUS = 40     # Crafts Workshop building score + this while its faction races its own Hegemony route (rules/econ.py; Water Extractor's WX_BONUS is 50)
+CRAFTS_BONUS = 40     # Crafts Workshop building score + this for every faction (rules/econ.py; Water Extractor's WX_BONUS is 50)
+PASSIVE_DEMOLISH = ('Marketplace', 'MaintenanceCenter')  # a full special village without a workshop demolishes the first of
+                      # these present for it (rules/econ.py `_passive_swap`, log `cdem`; data: Marketplace +4 / day no upkeep,
+                      # MaintenanceCenter an allied-villages trait for 2 Water, aiWeight -6; the workshop is 8 Hegemony / day for 25 Solari + 2 Water; a guess)
 RR_P_PASSIVE = 40     # priority of the Crafts Workshop unlock request (passive Hegemony): under the campaign's, over the route's
 RR_P_DEFEND = 100     # priority of the besieged base's request for the Command Post (its CP cap): the scale's own 100 = survival
 RR_ROUTE_FRAC = 0.5   # the route request is due after this share of our own real finish ETA (a later saving is not worth it)
