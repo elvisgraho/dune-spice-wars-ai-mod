@@ -639,7 +639,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   fall under the way home. Open (live): a Qadwaz-sized Liberate still launches (the abort is the real stop); the
   constants come from 8 raids.
   Govlead `033747` (41c6a37: Landsraad trim keeps the objective, idle bank / commit rotation, charter-slot race): 14 min,
-  HEALTH OK, closed normally. Analysis running. Micro flee
+  HEALTH OK, closed normally. Nobody won Governor: all four Governor votes denied by 3-16 votes. Worked: no trim
+  zeroed an objective ballot (C7 later-call `trim` kept `pl` 320 = `vote`), `cnact commit` rotates H A S F -> A S F H
+  -> ..., `cut` `ld` near the real opposition after the blind first mover (C3 79-94, was 1040), several `invest` a pass
+  (Fremen 10 at one tick), no `block` while all `inel`. Not exercised: `watch` block, `topup`, `request`, `abstain`.
+  Wrong (sent to fix agents): (a) hopeless all-in pursue ballots: Harkonnen C1 1270 against 3700 in other banks (lost
+  by 3), Fremen C7 1040 / C8 200 / C9 200 + ~210 in clicks, all lost; the pursuer kept nothing, so Harkonnen (2 then
+  33 Influence) lost its CouncilSpeaker renewal at C2 and was `inel` g1203 to the end; (b) Influence on lost ballots:
+  Smugglers C5 390 on two faction-choice charters (lost by 22 / 28; `lost` judged against the leader's placed ballot
+  before the last mover's cut), Harkonnen C9 120 on a non-winning choice, Smugglers C4 700 on the Diplomatic
+  Congresses for Fremen (650 Influence, no war of its ended). Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
