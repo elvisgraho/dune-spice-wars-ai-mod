@@ -9,8 +9,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed ec674c5 (checked: bcheck, opzone, suite 761 OK): Built (150)-(180). `153731` (normal start, Normal AI,
   ec674c5): Atreides won by Hegemony g6751 (144005: g7502) at 29829 with Fremen at 29861 (the consensus leader since
-  g6550), Smugglers 18341, Harkonnen 16100. Arrakeen: one sustained attack 87:05-88:55, 1 point of damage. Analysis
-  agents on: the race, military, economy against the Check lines of (150)-(180).
+  g6550), Smugglers 18341, Harkonnen 16100. Arrakeen: one sustained attack 87:05-88:55, 1 point of damage. Found: no
+  village of either racer captured or liberated from g4380 (zero Liberate orders; late `raid refuse ready` mostly the
+  supply check), the trailers targeted only the ETA leader Fremen and kept treaties with Atreides to g6500 while selling
+  it 910 Influence; Fremen's Gur-nun siege launched at M/H 1.06 then waited 85 s in the ring; a vanilla ArmyFight took 5
+  armies off Atreides' Eyno capture; Fremen's Arrakeen go lost 4 armies to a strung column and a `kfbad` abort on
+  ready-only power; net Solari ~0 for all (Harkonnen no Command Post, Authority at its cap 39% of snaps); (171) Defense
+  still ended within 1 s 5 times, `dquiet` while Tabr lost HP; (155) Manpower give untradable; (176), (178), (180) did
+  not convert. Agents on: each of those, the passive-unlock research gate, uncast held operations, the workshop's
+  FuelCell delay.
 - Pushed d11fa3c (checked: bcheck, opzone, suite 760 OK): Built (148)-(149). `144005` (normal start, Normal AI,
   d11fa3c): Atreides won by Hegemony g7502 (19.9 min; 140258: g7559). Arrakeen HP 100 -> 98% (two windows); Atreides
   ended on ~20.5k free Solari, Harkonnen 287, Smugglers 14. Built (150)-(169) were not in it. Found: the Resupply /
@@ -53,6 +60,30 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (183) (5b67a3e, unrun; reading of (176) in 153731): `vs_held` / `vs_released` behaved as designed: Harkonnen's
+  `footcap` jc 740,220 was Atreides' power really standing at Eyno (`footsg` ni 7-12), jc 0 at g5680 followed army theft
+  (`claimx held 65 ask 10 src patrol` x9 g5640, `ownrel mission Eyno why order prio 10` g5670; the capture agent has
+  it), Harkonnen's lone 0.54x siege annexed Eyno (`footann` Success g5715), and the `raid skip why foot` rows were
+  neutral villages. New row `bcamp` act `vswait` (K ours gathered, gc partners' gathered, need, wd): g5930-5990 both
+  members stood 8-10 armies at Eyno with P 1.03-1.06M over a 0.97M bar and no `footgo` for 60+ s, and no row named which
+  gathered term fell short. Check (live only): `vswait` where P passes with no `footgo`; fix the short term from it.
+  Built (182) (0a002bf, unrun; refines (157), (161), (169)): a launched siege engages at the bar it launched at.
+  `siege-engage` (rules/join.py) judged every owned village at ENTER 1.5 (x PART_X 2.0 while members were missing) while
+  the launch gate 1d judges SIEGE_FC_ENTER 1.2, or SIEGE_FC_FINISH 0.75 for the finishing Annex (`sfc` `bar : 0` is 0.75
+  truncated). 153731: Fremen's finishing Annex of Gur-nun passed at fc 84, `sengref` read M 150-431k against need
+  1.2-1.55M for 85 s, `sinc` fc 46 cancelled after Atreides' H grew 515k -> 806k. Now an owned non-main-base village
+  engages at `emit_fc_bar` (the gate's call); PART_X, neutral, sietch and main-base bars unchanged. Follow-up (agent
+  on): where the 290k Atreides armies the gate's forecast did not see came from, and whether a siege facing a growing
+  side commits or leaves before `sinc`. Check: `sengref` `need` / H = 1.2 (0.75 finishing), x2 when `part` > 0;
+  `sengage` follows the last member reaching ENGAGE_R when M/H meets it.
+  Built (181) (00e495d, unrun; refines (171)): `clear_idle_alarm` also treats a main base as under attack when
+  `bkstate.own_base_siege` says so (in a fight below full life, or an at-war force at its door that its side does not
+  hold), not only on the siege flags. 153731: Fremen's Tabr went 97 -> 92% under Atreides' strike with no `isUnderSiege`
+  / besieger / occupier and `dquiet` n 19 emptied the Defense; the 5 prio-10 Defenses that ended within ~1 s were the
+  engine's own Success / Cancel on siege-flag flicker (it ends any Defense without a siege flag within 0.5 s), not a
+  loop. Follow-up (agent on): a lasting fight order for the idle armies near a base hit without a siege flag, plus
+  re-recruiting. Check: no `dquiet` while the base loses life; `sgnear` / `sgfc` rows with the kept Defenses; `dquiet`
+  still for a quiet base with rebels near.
   Built (180) (7662e59, unrun): the leader ballot (`rules/councillead.py` `emit_lead_ballot`, from
   `councilprop.emit_free_ballots`): a trailing faction with no council objective backs the public leader (`bkl`) on the
   Malus faction votes ArchitecturalSurveys / VehicleRegulation / SaleIncentive / ControlledMarkets (a faction vote's
