@@ -791,6 +791,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   keeps the wait. Check: `kitfit` soon after a wave on a damaged base in a tight race, wave 2 within ~150 s, no `rej
   kill` between waves, `kitwait` unchanged in a loose race. Open: a kit-less wave's damage, the BC_KS_LEAD guess, `asm`
   mode slack approximate.
+  043714 `disrupt` (no code change, ~950 g = 32 days of it): the `refuse ready` rows (M 0 / n 0) are the supply budget
+  (ns = nr, nh 0; the leader's nearest villages at `sd` 364-365 vs a walk `w` 213-333; disrupt holds no armies below
+  level 2). The 122 `skip race` rows hit villages Atreides never forecast; its real captures (Rabnah, Birnin) were out
+  of every member's reach, and its tax (fixed cadence) cannot be denied by a village take. Fremen's Ulval press dropped
+  `weak` (hold 160k -> 555k; Atreides alone 725-885k vs members 326-510k). Do not re-tune the race skip or the `weak`
+  gate on this log. Open (agent running): Smugglers (aggr 0, Authority 243-250, annex focus on Damwahad c 175, a
+  stepping stone `bklv` dm 216 < w 333) issued no Annex after g380; Harkonnen only 3 after g2000, all in its own east.
   Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
   though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
   base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
