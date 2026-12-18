@@ -236,6 +236,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    ballot. Check: `cnact cut` (`n`, `want`, `ld`, `sd`), outcomes unchanged, late voters' `cnpay` `pi` vs 61c38ed.
    Open: Governor / Diplomatic Congresses ballots not cut; whether CN_CUT_MARGIN covers the vote-scaling attributes
    1104 / 1105 / 1142.
+   Running-capture forecast (ec8e589, unrun): the 77-79 d read on Sha-dud was the overdue clock, not the walk or the
+   Authority wait: c grew 1 d/d from a stale `vhdue` entry of g~210 (guess-era, 155b9e6; e410e70 already removed that
+   source). A cancelled executing order still left the entry, so `vhseen` (90 s) restarts the clock when a capture was
+   not seen executing; `vheg` `ck` / `ua` = the own slots whose day the clock / the unpaid Authority wait decided.
+   Check: a re-ordered capture reads walk + siege with `ck` 0; `ua` set only while Authority is below the cost.
    L press confirmed by its lines (655f10d, unrun): `h2d.Console.runCommand` trace rows (`call` fn Console.runCommand,
    `a1` the line), `match.ps1` re-presses L when none of its lines ran (WARN on a partial run: a grant would double),
    `launch.match.driver_log` keeps the driver's lines, pilotcheck row `scenario L macro lines`. Check on the next
