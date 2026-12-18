@@ -401,7 +401,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   abort why annex`, `nrel` / `nowar`, Cease Fire (Atreides never cast it). Base: the only siege was Fremen alone at
   g1160 (40000 -> 31944, allies ~100 s late); goes 1635-3330 dissolved (late `dep`, worm flees, `kabort`); no Atreides
   village taken. Fix agents on: go wave cohesion, leader-village Annex starvation (second case), worm-fled marchers
-  rejoining the go, and the `dact` ArmyFight re-issue spam (Fremen 2808 / 21263, 50 in 12 s g1845).
+  and the `dact` ArmyFight re-issue spam (Fremen 2808 / 21263, 50 in 12 s g1845).
+  Worm-held marchers (309ead1, unrun): 4 of 7 waves lost 6-13 marchers to `bcmem loss worm` 330-410 from the base; the
+  released army then met the go's `late` gate (59-70% of its later skips) or a vanilla Resupply and never rejoined. Now
+  a member the gate refuses only for `wormonly` keeps its record and claim (go.py `gz_wm`, raze.py `dr_wm`), neither
+  sent nor released, and marches on when the hold ends. The zone route already avoids zones with worm activity; the
+  engine's `Move` takes a point only (fixed sand cost), so no finer avoidance. Check: after `wflee` on a marcher no
+  `bcmem loss why worm`, `bcamp skip why worm` only while the hold lasts, then `approach` / position toward the base,
+  no `skip late`. Left: why the route crossed the worm sand at x 800-940 y 780-1000 (fallback pass, or a worm entering
+  the hop zone after the hop was chosen).
   Influence at the cap: nothing to fix. The cap is real (base 200, +200 CHOAM 30%, +50 per Landsraad agent / allied
   sietch with Al-Gaib). Fremen sat at 200 ~2040 s (~600 income lost), Smugglers at 550 from g3000 (~80). Every `cnasm`
   shows `rv 0`; Fremen's `lost` / `cut` ballots were unwinnable or already won; no one was Governor-eligible and no
