@@ -69,6 +69,7 @@ Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.build import _nan_f, _write_names, redirect_all
+from rules.authbuild import auth_kinds
 from rules import bkstate as bks
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
@@ -121,7 +122,7 @@ NO_DEMO = ('Manpower', 'Plascrete')  # vanilla surplus demolition off (Recruitme
 
 def siege_keep():
     """The building ids a besieged base still builds: the data's Military domain plus the Plascrete factories (the Command Post costs Plascrete)."""
-    return sorted({r['id'] for r in game_rows('building', False) if r.get('domain') == 'Military'} | set(PC_BUILD))
+    return sorted({r['id'] for r in game_rows('building', False) if r.get('domain') == 'Military'} | set(PC_BUILD) | set(auth_kinds()))  # + the Authority kinds: `auth-build` scores them
 
 
 def _is(fb, b, ks, ids, yes):
