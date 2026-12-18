@@ -65,11 +65,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `_cp_thr`; Influence capacity / charter / vote kinds below CN_SURPLUS_KEEP of the cap); row `mdead`. Ruled out:
   main-base dismantle-and-replace (no refund found, full price again). Check: Atreides `bres` r 77 on Main_* = 0
   (144005: 14); `mdead` why use for RecruitCenter / MilitaryAcademy while `cpf` < 4.
-  Built (176) (016d94f, unrun; narrows the (140) reading of 951fde3): the village strike's partner credit after the
-  launch is the power at V or within VS_ARR_T 45 s of it (`vs_held`), not the claimed power; the raid's `foot` hold on V
-  ends (`vs_released`) when no `footgo` came within BC_FF_GO_T + `bcvsd` of V's pick. 144005: lone sieges at 0.33x
-  (Smugglers Mimha) on credit from armies at home; `raid skip why foot` x8 with no launch. Check: `footcap` `jc` after a
-  `footgo` = members' power at V; `raid skip why foot` stops ~180 s + `bcvsd` after a `vstrike` with no `footgo`.
+  Built (176) (016d94f + 0d83073, unrun; narrows the (140) reading of 951fde3): the village strike's partner credit
+  after the launch is the power at V or within VS_ARR_T 45 s of it (`vs_held`), not the claimed power; the raid's `foot`
+  hold on V ends (`vs_released`) when no `footgo` came within BC_FF_GO_T + `bcvsd` of V's pick. 144005: lone sieges at
+  0.33x (Smugglers Mimha) on credit from armies at home; `raid skip why foot` x8 with no launch. The capture's `ff_alt`
+  fallback for V is Annex, else Liberate, never Pillage (a Devastated village keeps the leader's workshop passive;
+  overturns cc8f8b5 for V only). Check: `footcap` `jc` after a `footgo` = members' power at V; `raid skip why foot`
+  stops ~180 s + `bcvsd` after a `vstrike` with no `footgo`; `footalt` rows on V show a Liberate, none a Pillage.
   Built (175) (d237f7a, unrun; refines 2f76ae6): the go's melt peak and test read max(ring, members' near-base power
   `gsup`, map `bcgps`); `kstrike` carries `near` and `pk`. Check: `kstrike why melt` only with `near` < 0.9 x `pk`.
   Built (174) (037b300, unrun): `build_spice_first` affordability counts reservations above REFINERY_PRIO 4 (vanilla's
