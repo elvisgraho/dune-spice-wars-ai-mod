@@ -7,12 +7,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed fa15e6b (checked: bcheck, opzone, suite 717 OK): Built (81)-(91), the frame split, the probe stubs. `100309`
+  (killplan, fa15e6b): Atreides won by hegemony g3089 (9.3 real min); verdict and macro agents on it. Merged after:
+  Built (92), (93). Agents on: Smugglers Underworld HQ installs past a fresh Annex reserve; the TerritoryContest vote.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
   min); no strike reached Arrakeen (life 39925/40000). Working: Built (68), (72), (73). Contradicted: (71) -> Built
-  (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Agent on: Smugglers Underworld HQ
-  installs past a fresh Annex reserve. Merged after: Built (81)-(93); fa15e6b
-  (probe stubs);
-  f87a11c (`mtrd` repeated `en`); b398512 (cfire `cf_np` placed twice). Frame: `_arrive_gate` is emitted once per flag
+  (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Fixed after it: f87a11c
+  (`mtrd` repeated `en`); b398512 (cfire `cf_np` placed twice); 1c2b3f6 (bcheck reads); fa15e6b (probe stubs). Frame: `_arrive_gate` is emitted once per flag
   set (`aimod_agate_*`, `bkcamp/shared.py build_agate`, built in behave.py after `ndland`; the probe runs it,
   `Probe.agate`, smoke `test_agate_runs.py`): `build_bk_campaign` 16810 -> 13506 registers (bcheck budget 16384).
   Built (83) (aac24b5, unrun; overturns the Action wait of 3c1d971): Fremen's Annex of Ur-Al'gah waited out two
