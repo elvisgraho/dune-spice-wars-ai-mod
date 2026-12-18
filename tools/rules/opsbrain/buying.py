@@ -7,6 +7,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.vgate import gate_site
 from rules.opsbrain.designate import kit_preparer
+from rules.opsbrain.asnrace import emit_need
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
 
@@ -372,6 +373,42 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idx))
     fb.op('JAlways', offset='ax_d')
     fb.label('ax_end')
+    # the Intel bank of a racer assassination (asnrace.py, killplan 164535): while the faction holds a racer as its target, an
+    # operation is not offered when buying it would leave the assassination too late for the racer's finish (the same days
+    # `asnrace.emit_need` counts, with the operation's Intel added to what is still missing). The racer's ETA decides, so the
+    # loadout buys freely while there is slack and stops only as the slack ends. Kept: the assassination chain, Cell Search,
+    # Cease Fire (its own reserve above) and the base-kill kit.
+    ab = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac)), 'ent.Faction')
+    fb.op('JNull', reg=ab, offset='ab_end')
+    abe = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_HEG), fb.dyn(ab))
+    fb.op('JNull', reg=abe, offset='ab_end')
+    abd = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=abd, src=abe)
+    abm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=abm, offset='ab_end')
+    abn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=abn, src=b.field(res, 'length'))
+    b.loop_head('ab_d')
+    fb.op('JSLte', a=abn, b=b.const('i32', 0), offset='ab_end')
+    fb.op('Sub', dst=abn, a=abn, b=b.const('i32', 1))
+    abl = b.call('hl.types.ArrayObj.getDyn', res, abn)
+    fb.op('JNull', reg=abl, offset='ab_d')
+    abi = b.cast(fb.get(abl, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=abi, offset='ab_d')
+    for keepid in ('Assassination', 'InfiltrationCells', 'CellSearch', 'MCeaseFire') + BK_OPS:
+        fb.op('JEq', a=b.call('String.__compare', abi, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='ab_d')
+    abc = b.call('logic.faction.MissionManager.getMissionCost', abm, fb.get(abl, 'inf'),
+                 b.cast(fb.get(abl, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=abc, offset='ab_d')
+    abq = b.call('$HTools.getResAmount', fb.string('Intel'), abc)
+    fb.op('JSLte', a=abq, b=b.const('f64', 0), offset='ab_d')  # costs no Intel
+    abx = fb.reg(cx.t('f64'))
+    emit_need(fb, b, cx, fac, abq, abx)
+    fb.op('JSGte', a=abd, b=abx, offset='ab_d')  # still on time with it bought
+    b.call('hl.types.ArrayObj.splice', res, abn, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(abi))
+    fb.op('JAlways', offset='ab_d')
+    fb.label('ab_end')
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
     _throttle(fb, b, cx, 'opbuy', fac, OPB_LOG, 'end')
     ids = _new_array(fb, b, cx)

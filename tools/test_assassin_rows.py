@@ -91,6 +91,8 @@ class AssassinRows(unittest.TestCase):
                 self.assertFalse(self.rows(p, 'trap'))
                 for row in self.rows(p, 'opatg'):  # whether the fixture takes the target is the rule's call, not this test's
                     self.assertTrue({'race', 'eta', 'need'} <= set(row))
+                for row in self.rows(p, 'asnskip'):  # the refusal row names its inputs
+                    self.assertTrue({'to', 'why', 'eta', 'need', 'ag', 'intel'} <= set(row))
 
     def test_a_running_assassination_that_cannot_finish_writes_one_stop_row(self):
         """asnrace.py: our own running pick that cannot add the cap share left before the racer's finish (1 day) is
