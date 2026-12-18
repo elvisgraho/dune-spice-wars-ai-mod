@@ -713,6 +713,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   is different: Harkonnen's 12 marchers left ready (`su 100`, Pm 534k) at g2100 and were all lost at g2150 (`bcmem loss
   claim`, then `skip late` `bo 4` hp 6-90, 320-410 from the base) to vanilla Resupply after a fight on the way; to fix
   after the heal batch (it touches heal/*). Check: `bcmem loss starved` near 0 within 200 of the ring.
+  Built (8) (7236007, unrun): `checkRegroupOrder` cancels any phase-3 order 5 s after an army stops path progress, so
+  the fighting defenders' stale clock killed main-base Defenses 1-5 s in (g2611 / g2615); `strike.py` pass 1b now sets
+  the stall clock of fighting armies in every Regroup order (dc91311 did it for Military-on-structure only). Vanilla
+  `checkStructures` made the base Defense only at `SiegeComponent.isUnderAttack`, so the ring fight g2586-2610 (11-14
+  armies home, raw 0-12) had no order, no hold, and fled: `heal/homehold.py` `build_base_alarm` answers true for an
+  active main base (vanilla then makes the priority-10 Defense at the first at-war unit within 80), and `_rt_mbd` holds
+  any fight within `HOME_HOLD_R` (2 x FLEE_R) of our main base. Check: Defense `order` before the siege dacts, no `stop
+  src checkRegroupOrder` on a fighting Defense, `stay why home` at each strike, `micro` Attack over Flee near the base.
+  Open (live): Defense pulls on a lone scout / neutral raider; `vret` nm > 0 with adj < 65.
   Govlead `042317` (4a05a8f: Governor pursue f7e2124, lost-ballot answer d810fe1): ended on time, closed normally.
   Analysis running. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
