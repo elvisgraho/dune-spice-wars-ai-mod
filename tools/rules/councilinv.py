@@ -44,9 +44,12 @@ clear the floor `flr`), elig (no charter it passes `isEligible` for: `sd` its St
 increment, the clicks cost more than `sp`), rival (the opposition `orv` beats our votes `us` after the clicks), refused (the
 engine took no click).
 
-Opposition (`emit_charter_opposition`): the best usable votes among the other factions eligible for the charter (0 with none).
-The No bloc of a sole candidate is NOT counted: see the function (bb600b8 counted the field's whole votes; c563968's normal
-start put 42 / 103 / 6 on three sole candidacies). Outbid a rival's slot: the chosen charter is also not "useful as
+Opposition (`emit_charter_opposition`): the best usable votes AT THE BALLOT (`emit_ballot_votes`: today's plus the income to
+the council, at the cap; ours the same) among the other factions eligible for the charter; with none (a sole candidate, the
+engine offers a No) a third (CN_AGENDA_SLOTS) of the ineligible AIs' ballot votes, the No bloc they spread over the agenda (see
+the function: bb600b8 counted the field's whole votes, 26502f2 none; 140258 c10 No 0, c11 No 166 of 726). The price the
+rival test charges is the clicks to the target AND its lead (22 clicks, 210 Influence at 140258 c11, not the base 10). A
+chosen CouncilJudge is no use, so it does not make the slot "useful as it is" (140258 c10: 420 s idle at the cap). Outbid a rival's slot: the chosen charter is also not "useful as
 it is" when we are eligible for it and a richer rival is eligible too (`chlose`): the clicks then go onto
 another charter we can win, never onto the chosen one. Our candidacy on a bought charter is kept out of the war-chest trim of
 `build_council_vote` (`emit_skip_own_charter`): `cut` / `topup` / `lost` judge it.
@@ -63,12 +66,13 @@ from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _null_arg, _choice_faction
 from rules.dipobs import _nul
 from rules.councilsteer import CN_TIE_VOTES
-from rules.infplan import emit_inf_floor, emit_charter_reach
+from rules.infplan import emit_inf_floor, emit_charter_reach, emit_council_income
 from rules.vgate import vanilla_gate
 
 LM = 'logic.state.LandsraadManager.'
 RM = 'logic.state.ResolutionManager.'
 CR = 'logic.state.CouncilResolution.'
+CN_AGENDA_SLOTS = 3  # Landsraad_Resolutions_Propositions_Count: the resolutions of one council (the chosen charter is slot 1); an AI's bank is spread over them
 
 
 def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
@@ -159,7 +163,7 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Mov', dst=crow, src=pe)
     fb.op('JFalse', cond=b.call(RM + 'isEligible', res, x, pe), offset=pred)
     emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, crow, pco)
-    fb.op('ToSFloat', dst=pus, src=b.call(LM + 'getFactionSpendableVotes', lm, x, _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)))
+    emit_ballot_votes(fb, b, cx, lm, x, pus)
     fb.op('Add', dst=pco, a=pco, b=b.const('f64', CN_TIE_VOTES + 1))
     fb.op('JSGte', a=pus, b=pco, offset=pred)
     fb.op('Mov', dst=chlose, src=one)
@@ -187,6 +191,9 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Incr', dst=ne)  # a charter this faction passes the engine's eligibility test for
     fb.op('JNull', reg=chosen, offset=nxt)
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(eid, 'String'), chosen), b=zi, offset=nxt)
+    # a chosen CouncilJudge is no charter of use (never bought, line below): it must not make the slot "useful as it is" and
+    # block every other buy (140258 c10: Atreides idled at its cap 420 s while the slot went to a random Judge)
+    fb.op('JEq', a=b.call('String.__compare', fb.string('CouncilJudge'), eid), b=zi, offset=nxt)
     fb.op('Mov', dst=chel, src=one)  # the chosen charter is one this faction is eligible for
     fb.label(nxt)
     nk = _uid('cvsj')
@@ -255,11 +262,11 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     # stops there)
     rch = fb.reg(f64)
     emit_charter_reach(fb, b, cx, x, lm, facs, nf, rch)
-    tgl, need = fb.reg(i32), fb.reg(i32)
+    tgl, need, lneed = fb.reg(i32), fb.reg(i32), fb.reg(i32)
     fb.op('Add', dst=tgl, a=tgt, b=b.to_int(rch))
-    fb.op('Sub', dst=need, a=tgl, b=kscore)
-    fb.op('JSLte', a=need, b=zi, offset=done)  # already the highest, the lead included
-    fb.op('Sub', dst=need, a=tgt, b=kscore)  # the clicks the price and the rivals' vote test judge: the base target's
+    fb.op('Sub', dst=lneed, a=tgl, b=kscore)  # the clicks the loop below makes: to the target AND its lead
+    fb.op('JSLte', a=lneed, b=zi, offset=done)  # already the highest, the lead included
+    fb.op('Sub', dst=need, a=tgt, b=kscore)  # the clicks the affordability test judges: the base target's (the lead is paid as far as the stock above the floor goes)
     nneed = _uid('cvsn0')
     fb.op('JSGt', a=need, b=zi, offset=nneed)
     fb.op('Mov', dst=need, src=zi)
@@ -278,11 +285,23 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('ToSFloat', dst=cost, src=b.to_int(fn))
     fb.op('Mul', dst=cost, a=cost, b=b.const('f64', CN_INV_COST))
     fb.op('JSLt', a=sp, b=cost, offset=done)
-    # ---- the rivals: nobody may out-vote us (the leader included: it must not be fed); see emit_charter_opposition
+    # what the rival test charges: the clicks to the target AND its lead (the loop makes them, 140258: 22 clicks / 210 Influence
+    # for a base cost of 10), as far as the stock above the floor pays
+    fb.op('ToSFloat', dst=fn, src=lneed)
+    fb.op('Add', dst=fn, a=fn, b=fi)
+    fb.op('Sub', dst=fn, a=fn, b=b.const('f64', 1))
+    fb.op('SDiv', dst=fn, a=fn, b=fi)
+    fb.op('ToSFloat', dst=cost, src=b.to_int(fn))
+    fb.op('Mul', dst=cost, a=cost, b=b.const('f64', CN_INV_COST))
+    paid = _uid('cvsl0')
+    fb.op('JSLte', a=cost, b=sp, offset=paid)
+    fb.op('Mov', dst=cost, src=sp)
+    fb.label(paid)
+    # ---- the rivals: nobody may out-vote us (the leader included: it must not be fed), judged at the BALLOT (our usable votes
+    # and theirs after the income to the council, each at its cap), not at this click: see emit_charter_opposition
     mark(11, 'rival')
-    nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
     emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, orv)
-    fb.op('ToSFloat', dst=us, src=b.call(LM + 'getFactionSpendableVotes', lm, x, nulu))
+    emit_ballot_votes(fb, b, cx, lm, x, us)
     fb.op('Sub', dst=us, a=us, b=cost)
     fb.op('Add', dst=orv, a=orv, b=b.const('f64', CN_TIE_VOTES + 1))
     fb.op('JSLt', a=us, b=orv, offset=done)
@@ -333,25 +352,54 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.label(fin)
 
 
+def emit_ballot_votes(fb, b, cx, lm, y, dst):
+    """f64 register `dst` = the usable votes (`getFactionSpendableVotes`) faction `y` will have at the council's ballot: today's
+    plus the Influence its income refills until then (`infplan.emit_council_income`), at most up to its Influence cap
+    (`getMaxResStock`; no cap read: the whole income). The click and the ballot are up to a council apart (140258: Smugglers
+    judged Atreides at 307 / 215 votes, dipped by its own spending, and lost the ballot 485 v 31). The income is the net rate
+    now; what `y` spends on the way (charters, pacts, other ballots) is not known."""
+    f64 = cx.t('f64')
+    zero = b.const('f64', 0)
+    inc, room, cv = (fb.reg(f64) for _ in range(3))
+    addi, ok = _uid('cvbi'), _uid('cvbk')
+    fb.op('ToSFloat', dst=dst, src=b.call(LM + 'getFactionSpendableVotes', lm, y, _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)))
+    emit_council_income(fb, b, cx, y, lm, inc)
+    fb.op('JSLte', a=inc, b=zero, offset=ok)
+    mxi = b.call('ent.Faction.getMaxResStock', y, fb.string('Influence'))
+    fb.op('JNull', reg=mxi, offset=addi)
+    fb.op('SafeCast', dst=cv, src=mxi)
+    fb.op('Sub', dst=room, a=cv, b=b.call('ent.Faction.getResource', y, b.const('i32', RES_INFLUENCE)))
+    fb.op('JSLte', a=room, b=zero, offset=ok)
+    fb.op('JSLte', a=inc, b=room, offset=addi)
+    fb.op('Mov', dst=inc, src=room)
+    fb.label(addi)
+    fb.op('Add', dst=dst, a=dst, b=inc)
+    fb.label(ok)
+
+
 def emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, dst):
-    """f64 register `dst` = the usable votes (`getFactionSpendableVotes`) a ballot of faction `x` on the charter row `krow` must
-    beat: the best other faction eligible for it (the leader included), 0 with none. Not counted: the No bloc of a sole
-    candidate (vanilla's `RCSupport(false)`, interest 3 for every ineligible faction, `Politics.getInterestLevel`: bb600b8 read
-    the field's whole usable votes as that bloc, from govlead 065454's testbed caps of 1200-1500); the normal start of
-    c563968 showed the No on three sole candidacies at 42 / 103 / 6 votes (CouncilEye 127 v 42, CouncilJudge 201 v 103,
-    WaterSellerUnion 29 v 6) against fields of 289 / 326 / 315 usable votes, and the whole-field reading blocked every
-    purchase ('rival', orv 524 against 328, council 5) while the engine's random score gave the charter anyway. A lost
-    ballot costs the clicks (30-60 Influence) and its votes are dropped by `lost`. Not counted either: a rival's allies, a
-    human's choices."""
+    """f64 register `dst` = the usable votes at the ballot (`emit_ballot_votes`) a ballot of faction `x` on the charter row
+    `krow` must beat. With a rival eligible for the charter: the best of them (the leader included), and no No (two candidates
+    offer none). With NO rival eligible, `x` is the sole candidate and the engine offers `RCSupport(false)`: every ineligible
+    AI backs it at interest 3 (`Politics.getInterestLevel`, REVERSING "No bloc on a sole candidate"), so `dst` = the No bloc
+    estimate: the sum of the ineligible factions' ballot votes (a ceiling) / CN_AGENDA_SLOTS, the council's resolutions among
+    which an AI spreads its bank (`placeVotes` keeps only the highest interest tier of the agenda: an essential choice such as
+    LossOfRights takes all of it). 140258: the No on a sole candidate was 0 at c10 (Judge, the banks on LossOfRights) and
+    166 at c11 (Speaker; Harkonnen 140 of its 230, Smugglers 250 and Fremen 220 nothing) against ceilings of 726; c563968
+    42 / 103 / 6 against 289 / 326 / 315. Counting the whole ceiling (bb600b8, undone by 26502f2) blocked every purchase,
+    not counting it at all (26502f2, 479224c) bought a Speaker slot that the ballot then lost; a third of the ceiling is an
+    upper read of every one of those six ballots. Not counted: a rival's allies, a human's choices, the minor houses'
+    votes (up to the tie-breaker margin the caller adds)."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, zero = b.const('i32', 0), b.const('f64', 0)
-    nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
-    ut = fb.reg(f64)
-    oi = fb.reg(i32)
+    ut, bank = fb.reg(f64), fb.reg(f64)
+    oi, nel = fb.reg(i32), fb.reg(i32)
     y = fb.reg(cx.t('ent.Faction'))
-    rl, rd = (_uid(p) for p in ('cvor', 'cvod'))
+    rl, rd, el, no = (_uid(p) for p in ('cvor', 'cvod', 'cvoe', 'cvon'))
     fb.op('Mov', dst=dst, src=zero)
+    fb.op('Mov', dst=bank, src=zero)
     fb.op('Mov', dst=oi, src=zi)
+    fb.op('Mov', dst=nel, src=zi)
     b.loop_head(rl)
     fb.op('JSGte', a=oi, b=nf, offset=rd)
     fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, oi), 'ent.Faction'))
@@ -359,12 +407,19 @@ def emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, dst):
     fb.op('JNull', reg=y, offset=rl)
     fb.op('JEq', a=y, b=x, offset=rl)
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=rl)  # eliminated: casts nothing
-    fb.op('JFalse', cond=b.call(RM + 'isEligible', res, y, krow), offset=rl)
-    fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
+    emit_ballot_votes(fb, b, cx, lm, y, ut)
+    fb.op('JTrue', cond=b.call(RM + 'isEligible', res, y, krow), offset=el)
+    fb.op('Add', dst=bank, a=bank, b=ut)  # ineligible: its bank is the No bloc's ceiling
+    fb.op('JAlways', offset=rl)
+    fb.label(el)
+    fb.op('Incr', dst=nel)
     fb.op('JSLte', a=ut, b=dst, offset=rl)
     fb.op('Mov', dst=dst, src=ut)
     fb.op('JAlways', offset=rl)
     fb.label(rd)
+    fb.op('JNotEq', a=nel, b=zi, offset=no)  # a rival candidate: no No on the ballot
+    fb.op('SDiv', dst=dst, a=bank, b=b.const('f64', CN_AGENDA_SLOTS))
+    fb.label(no)
 
 
 def emit_skip_own_charter(fb, b, cx, r, fac, gk, skip):
