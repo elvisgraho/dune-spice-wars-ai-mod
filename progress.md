@@ -723,7 +723,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   active main base (vanilla then makes the priority-10 Defense at the first at-war unit within 80), and `_rt_mbd` holds
   any fight within `HOME_HOLD_R` (2 x FLEE_R) of our main base. Check: Defense `order` before the siege dacts, no `stop
   src checkRegroupOrder` on a fighting Defense, `stay why home` at each strike, `micro` Attack over Flee near the base.
-  Open (live): Defense pulls on a lone scout / neutral raider; `vret` nm > 0 with adj < 65.
+  Open (live): `vret` nm > 0 with adj < 65. Defense pulls on a neutral raider: Built (17).
   Govlead `042317` (4a05a8f: Governor pursue f7e2124, lost-ballot answer d810fe1): ended on time, HEALTH OK. Influence
   paid on lost ballots ~10 (033747: ~1700 + 390 + 120 + 700). Worked: (a) Harkonnen `fl wait` at the C9 Governor
   (would have cast 1626 vs Fremen 1750 + Atreides 550; bank kept 1500), CouncilSpeaker renewed C2 / C5, no `inel` after
@@ -840,8 +840,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   cancelled 3 s into Regroup, 63101, 95302): the stall clock is per army and written only when it moves, so an army that
   joins an order keeps the clock of its earlier fight; strike pass 1b now sets it when an army appears in an order
   (Waiting..Regroup, map `rgo`) and every tick while a Regroup army fights. Check: no `stop src checkRegroupOrder` on a
-  Defense within 10 s of its `order` row. Open (agent running): 62918 / 63101 pulled 11 Atreides armies 500 away out of
-  the Fremen fight at Zay-dak to the main base (who attacked it, was the pull right). Harkonnen's no-click is right (415ece9, docs only): g3's hopeless test held it (`tg` 0); a last-pass
+  Defense within 10 s of its `order` row. Built (17) (44772f9, unrun): 62918 / 63101 were a prio-10 main-base Defense on
+  ONE neutral Rebels army (hp 50 -> 11 %) walking into Arrakeen's fire; vanilla took the 11 armies idle ~530 away at
+  Zay-dak (a won fight: `wzb` raw 145 v Fremen 34, Fremen's annex siege failed g3756.7) for an ~85 s march against a ~17 s
+  threat. `heal/picks.py` now drops every army beyond LOCAL of the base when `base_raiders_only` holds (marchers keep
+  Built (9) and `home_late`), row `bcmem keep why raiders`; any faction at the base keeps take-everyone. Check: a Rebels
+  walk-in takes only home armies; a faction army within LOCAL still pulls far armies. Harkonnen's no-click is right (415ece9, docs only): g3's hopeless test held it (`tg` 0); a last-pass
   volley (~110 clicks) would beat the lock leads (215 v 51, 254 v 67, 279 v 104) for 880-940 Influence, but its 1230
   usable votes at C9 were under each denier alone (1507 / 1524 / 1470) and clicks are paid win or lose. Built (g5)
   (f5b18e9, unrun; extends 8fb0519 / f7e2124): `councilobj._drop_hopeless` removes the `cnfin` entry of an eligible
