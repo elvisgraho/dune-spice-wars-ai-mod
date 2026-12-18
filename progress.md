@@ -577,7 +577,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   whose first call ran (`CN_VOTED`) or that placed a ballot at CN_TENT_MARGIN, so `lost` / `cut` / `topup` no longer
   see an idle bank (faction-choice ballots already went through `cut`; only `gv` / `cg` are skipped); the commit turn
   starts at council number mod faction count, so the blind first mover rotates (a ballot pays at the close, win or
-  lose). Check: `cnact commit` order rotating, C3-like `cut` `ld` near the real opposition, `cnpay` pi. Micro flee
+  lose). Check: `cnact commit` order rotating, C3-like `cut` `ld` near the real opposition, `cnpay` pi. Built (a)
+  (c30a3a0, unrun): later calls (`again`) re-derive the objective's resolution `tr` (`cv_ag`); `cv_trim` skips it and a
+  charter we own (the C1 CouncilSpeaker renewal) and scales other ballots down by the excess Influence (`pif` over the
+  cast votes beyond the vote income, steps of CN_VOTE_STEP, never below the free votes), overturning 1b1d2ad's whole-
+  ballot drop (the choice is readable). Check (govlead): C1 Harkonnen's CouncilSpeaker `cnv` kept, `cnr` yes, no `inel`;
+  C7 / C9 the deny `vote` still in `cnf` `pl` after `trim`; the stock after `cnpay` vs the `cnres` reserve. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
