@@ -1709,8 +1709,14 @@ Base kill and armies:
   `annex_afford` now walks vanilla's whole Annex scan into `okc` (affordable within RAID_ANNEX_SOON, reached by an army
   passing `aimod_vsupd`, scored or stuck-blocked); an `okc` neutral is never pillaged (but the fear target / a forecast
   capture); the global skip counts only scored reachable ones. Check: `raid skip why annex` on an affordable reachable
-  neutral; enemy raids start while an Annex target is out of reach. Agent on: Smugglers' siege-join Pillage of Gdak (g1581 /
-  g2405, `siege.py` opgate), why Gdak / Qadlulah went stuck.
+  neutral; enemy raids start while an Annex target is out of reach.
+  Built (52) (f50fa4e, unrun): Smugglers' Gdak Pillage (g1581, 13 armies) was vanilla's gauge through `tryArmyAction`, not
+  the raid pass (no Illicit Methods; Devastated 20 d blocks the Annex either way). `siege.build_spacing` step 1e refuses a
+  neutral `Pillage` that `capcontest.annex_now` passes (the `okc` test, now one function), `space why annex`; the leader's
+  forecast captures stay. Harkonnen's Gdak / Qadlulah `stuck` (g94-830, doubled to FAIL_MAX) were out-of-reach launches
+  (`trippick` d 223-361 vs sup 130-146) counted against the target; the stuck counter now counts only free armies passing
+  `aimod_vsupd` (`areach` drops the unreachable per launch). Check: no neutral `Pillage` order beside `space why annex` for
+  it; `space why stuck` only on reachable targets; Gdak-like villages get Annex orders once reach opens.
   Built (46) (46a8424, unrun): Atreides researched Water Sellers d41, but the Crafts Workshop scored vanilla -2 (Fremen
   13-17), first picked d101-106; its special villages were full (Sha-dud FuelCellFactory / ResearchHub / MilitaryBase /
   Marketplace by d44). Vanilla's replace path compares vanilla scores, so the route-gated +40 never freed a slot.
