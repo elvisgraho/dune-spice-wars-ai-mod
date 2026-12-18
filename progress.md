@@ -712,7 +712,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   gate on ring + arriving under the mass bar repeats c4e8166 / 1ecb7bb (zero strikes) and was not built. Wave 2's cause
   is different: Harkonnen's 12 marchers left ready (`su 100`, Pm 534k) at g2100 and were all lost at g2150 (`bcmem loss
   claim`, then `skip late` `bo 4` hp 6-90, 320-410 from the base) to vanilla Resupply after a fight on the way; to fix
-  after the heal batch (it touches heal/*). Check: `bcmem loss starved` near 0 within 200 of the ring. Micro flee
+  after the heal batch (it touches heal/*). Check: `bcmem loss starved` near 0 within 200 of the ring.
+  Govlead `042317` (4a05a8f: Governor pursue f7e2124, lost-ballot answer d810fe1): ended on time, closed normally.
+  Analysis running. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
