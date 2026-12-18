@@ -53,6 +53,7 @@ VH_BIG = 1000000  # days: no such tax / capture
 VH_LOG = 60        # s between `vheg` rows per faction
 VH_CAPS = ('vhc1', 'vhc2', 'vhc3')  # faction -> game time its k-th capture lands (absent: none); written by the scan
 VH_UIDS = ('vhu1', 'vhu2', 'vhu3')   # faction -> `__uid` (i32) of that k-th village; written by the scan
+VH_VIL = ('vhv1', 'vhv2', 'vhv3')    # faction -> the k-th village itself (Entity): a slot whose village is now x's has landed (`_drop_landed`)
 VH_STAT = ('vhs1', 'vhs2', 'vhs3')   # faction -> the k-th capture's verdict (absent: none): 1 counted and saves days, 2 dropped
 #                                      (lands after the finish), 3 counted without a saving; rewritten every pass; read by annex/focus.py
 VH_VALS = ('vhw1', 'vhw2', 'vhw3')   # faction -> hegemony the k-th capture adds (village, + VH_SPECIAL in a special region)
@@ -350,6 +351,28 @@ def _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, lpk, t, orders=Tr
     fb.label(done)
 
 
+def _clear_slot(fb, b, cx, x, k, sfx):
+    """Forget capture slot k of faction register `x` (own picture, or the public one for sfx 'p'): its landing, village, value, live flag."""
+    for nm_ in (VH_CAPS[k], VH_UIDS[k], VH_VIL[k], VH_VALS[k], VH_LIVE[k]):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, nm_ + sfx), fb.dyn(x))
+
+
+def _drop_landed(fb, b, cx, x):
+    """Every pass: a forecast slot whose village is now `x`'s has landed, so its Hegemony is in `x`'s stock already (the jump when
+    the Annex completes) and must not be counted again as a pending gain. The scan only runs every VH_T s and leaves the slot in its
+    maps until then; the landing day read as 0 (overdue) and the village's value counted twice: killplan 20261218-043714 Atreides'
+    village landed between g1910 and g1970 (h 23500 -> 25300) and Harkonnen read `elr` 17 for one pass between 36 and 35."""
+    for sfx in ('', 'p'):
+        for k in range(len(VH_CAPS)):
+            nxt = _uid('vhdl')
+            v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_VIL[k] + sfx), fb.dyn(x))
+            fb.op('JNull', reg=v, offset=nxt)
+            ve = b.cast(v, 'ent.Entity')
+            fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=x, offset=nxt)
+            _clear_slot(fb, b, cx, x, k, sfx)
+            fb.label(nxt)
+
+
 def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     """The VH_N neutral or enemy villages (not ours) that land soonest for x (each pick the soonest of the rest; was: nearest to the main base): for each the days until it is ours = max(the nearest army's
     arrival (aimod_eta, walking or by airfield), the Authority wait for the cumulative Annex cost of it and the ones
@@ -607,15 +630,13 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(x), fb.dyn(days))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_UIDS[k] + sfx), fb.dyn(x),
                fb.dyn(b.cast(fb.get(ve, '__uid'), 'i32')))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_VIL[k] + sfx), fb.dyn(x), fb.dyn(ve))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_VALS[k] + sfx), fb.dyn(x), fb.dyn(val))
         picked.append(best)
         nxt = _uid('vhk')
         fb.op('JAlways', offset=nxt)
         fb.label(none)
-        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(x))
-        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_UIDS[k] + sfx), fb.dyn(x))
-        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_VALS[k] + sfx), fb.dyn(x))
-        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x))
+        _clear_slot(fb, b, cx, x, k, sfx)
         fb.label(nxt)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_CKM + sfx), fb.dyn(x), fb.dyn(ckm))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_UAM + sfx), fb.dyn(x), fb.dyn(uam))
@@ -657,6 +678,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv)  # x's own picture (its orders count)
     _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv, pub=True)  # the public picture (no order read)
     fb.label(scan_done)
+    _drop_landed(fb, b, cx, x)
     pr = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pr, src=prod)
     pok = _uid('vhp')
