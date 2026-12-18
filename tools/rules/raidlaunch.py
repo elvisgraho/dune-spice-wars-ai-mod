@@ -461,7 +461,13 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # on Qadlulah / Qadwaz with 225-372 Authority banked, Annex c 141-304, `nolaunch` NoAvailableArmy). Fear target and enemy villages stay
     # a neutral village we can annex now (okc, stuck-blocked ones too; capcontest.annex_afford) is never pillaged unless it is the fear
     # target (Instill Fear: no Pillaged +100%) or a leader forecast capture (user: take it, don't pillage it; govlead 065454 Gdak / Qadlulah)
+    # ... and not at all where the Annex cannot run now: a village the leader can take (`fcap`: a forecast capture, or one it can
+    # Peaceful-Annex near its land, capcontest.pa_near) that is not among our next Annex picks (`choices` / `akeep` below keep those) is
+    # pillaged, not held for an Annex that waits behind others or cannot launch (killplan 20261218-112940: `okc` held every neutral village
+    # at Authority 500, 710 Fremen / 349 Harkonnen `skip annex`, no Pillage; Atreides Peaceful-Annexed 9 villages worth ~800 Hegemony each,
+    # 1800 a special, 5 days each: a Pillage before the start devastates it 20 days, GENERAL "Siege actions")
     fb.op('JTrue', cond=fcsoon, offset='ao_ok')
+    fb.op('JTrue', cond=fcap, offset='ao_ok')
     fb.op('JEq', a=ve, b=fzt, offset='ao_ok')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', okc, fb.dyn(ve)), offset='ao_ok')
     _throttle(fb, b, cx, 'raann', ve, 60, 'v')
@@ -479,6 +485,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JEq', a=vo, b=aald, offset='aa_ok')
     fb.label('aa_nown')
     fb.op('JTrue', cond=fcsoon, offset='aa_ok')
+    fb.op('JTrue', cond=fcap, offset='aa_ok')
     fb.op('JEq', a=ve, b=fzt, offset='aa_ok')
     _throttle(fb, b, cx, 'raann', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
@@ -874,6 +881,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JNotNull', reg=vo, offset='dn_ok')
     fb.op('JTrue', cond=pref, offset='dn_ok')
     fb.op('JTrue', cond=fcsoon, offset='dn_ok')
+    fb.op('JTrue', cond=fcap, offset='dn_ok')  # a leader capture that is not our next pick (the choices skip above ran): denial, no Annex to protect
     fb.op('JEq', a=ve, b=fzt, offset='dn_ok')
     annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'dn_dear')
     _throttle(fb, b, cx, 'raann', ve, 60, 'v')

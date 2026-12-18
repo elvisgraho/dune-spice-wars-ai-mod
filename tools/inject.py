@@ -803,6 +803,10 @@ def _stop_before(fb, d, c):
     tgt = _order_fields(fb, d, o, c)
     put(fb, d, 'why', fb.dyn(c['args'][1]))
     _siege_arm(fb, d, c, o, tgt)
+    from aware import B
+    from rules.heal.rcause import rc_put
+    # `rc`: the retreat stage of ours that forced the fight balance to 0 for this faction within RETREAT_LATCH_T (rules/heal/rcause.py)
+    rc_put(fb, B(fb), fb.cx, fb.get(o, 'orders', 'controller', 'owner'), lambda cause: put(fb, d, 'rc', cause))
 
 
 FIGHT_ROW_GAP = 2  # s of game time: `fightb` / `fpw` rows per order (vanilla evaluates every fight order about 10 x a second)

@@ -10,6 +10,7 @@ from rules.rotate import rotate_block
 from rules.heal.homehold import _rt_mbd, _rt_homehold
 from rules.heal.vlatch import vanilla_latch
 from rules.heal.siegekeep import _rt_sinc
+from rules.heal.rcause import rc_note
 from rules.heal.marchtrade import _march_trade
 
 
@@ -824,6 +825,7 @@ def _rt_disengage(rc):
     fb.op('Bool', dst=zforce, value=True)
     b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'rlatch', 1), fb.dyn(0),
            fb.dyn(b.field(_state(fb, b, cx), 'time')))  # the latch above
+    rc_note(fb, b, cx, 1, dact)  # `stop` row `rc` (heal/rcause.py)
     _throttle(fb, b, cx, 'retreat', 0, 5, 'end')
     wv2, wd2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _wave_near(fb, b, cx, ncx, ncy, wv2, wd2)
