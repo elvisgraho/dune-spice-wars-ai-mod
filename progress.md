@@ -829,10 +829,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, no trap. No Governor ballot all game:
   Harkonnen's Governor charter rose 51 -> 119 (C5-C9) with no click, and the three deniers clicked another charter above
   it every council (144 `block` clicks = 1435 Influence; C9 121 vs 119). g3 worked (Harkonnen `rsv` 0, stock never at
-  the cap, every ballot won). g1 / g2 / (9) not exercised. Influence lost on ballots ~510 (042317 ~10). Open (agents
-  running): `emit_lost_drop`'s hopeless test runs before g1's free-vote gate (7 free ballots dropped); `_answer` counts
-  factions that already acted as able to answer (Fremen 410 paid lost 453 v 482 C8, Atreides 100 paid C6); `trim` after
-  `cut` keeps a hopeless remainder. Built (8b) (245ebfa, unrun): Built (8) did not hold (Defense orders 47065, 62918
+  the cap, every ballot won). g1 / g2 / (9) not exercised. Influence lost on ballots ~510 (042317 ~10), and free ballots
+  dropped. Built (g4) (38eac7e, unrun; narrows fb66d0b / d810fe1): `lost` skips a free ballot before the hopeless test
+  (it ran after it); `_answer` counts only factions that commit after us (`build_council_commit` order: council number mod
+  faction count, cyclic; a human always) and a placed rival at most CN_TENT_MARGIN; fb66d0b's leading-ballot keep is
+  removed (the answer is no longer a whole bank; 050737 C8 Fremen kept a leading 410 paid and lost 453 v 482); the room
+  credit is capped at CN_TOPUP_MAX; `lost` runs again after `trim` (C6 Atreides kept 200, 100 paid). Check: no `lost` on
+  free votes, no paid ballot left behind in `cnr`, no `lost` where the dropped side ends up winning (042317's failure).
+  Built (8b) (245ebfa, unrun): Built (8) did not hold (Defense orders 47065, 62918
   cancelled 3 s into Regroup, 63101, 95302): the stall clock is per army and written only when it moves, so an army that
   joins an order keeps the clock of its earlier fight; strike pass 1b now sets it when an army appears in an order
   (Waiting..Regroup, map `rgo`) and every tick while a Regroup army fights. Check: no `stop src checkRegroupOrder` on a
