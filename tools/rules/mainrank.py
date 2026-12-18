@@ -18,7 +18,7 @@ new villages"; experts build one as soon as 1000 Solari + 500 Plascrete exist (C
   outermost hold (rules/reserve.py `reserve-hold`) keeps that resource from every lower-valued pair until it is paid; the
   highest-valued main-base building holds, the others wait behind it. A battery at a threatened village (+100) stays above.
 - **Unlocks** (what the building does, not only that it is a main-base building): the Command Post (+10 Command Points) scores one more
-  MAINB_RANK while the net CommandPoint is below MAINB_CP_FREE and its Solari is in stock (125938: Atreides `cp` 55 with `cpf` 0-2 from
+  MAINB_RANK while the net CommandPoint is below the cheapest army unit's upkeep (`cp_need`, data: Atreides 4) and its Solari is in stock (125938: Atreides `cp` 55 with `cpf` 0-2 from
   g1260, 219 `buyx` failures, 20k Solari idle, the Command Post at g5160); Recycling Vats (+10 water, +1 per Dew Collector) one more
   while `reach_want` reads a supply lack (Smugglers' water 25-33 g720-4300, the Vats at g5123). Both go into the reservation's score.
 - **Districts**: a kind counts as buildable when any district of the main base takes it. The check passed district 0 only; in 125938
@@ -33,7 +33,21 @@ from rules.reserve import put_cost
 from rules.reachwater import reach_want
 
 CP_RES = 13   # resource sheet index of CommandPoint (net a day = free Command Points)
+_NOT_ARMY = ('Ship', 'Drone', 'Harvester', 'Ornithopter', 'Conquest', 'Aramsham')
 WATER_MAIN = ('Main_RecyclingVats', 'Main_RecyclingVats_Fremen')   # +10 water and 1 per Dew Collector, once (data)
+
+
+def cp_need():
+    """{faction kind: the Command Points its cheapest army unit upkeeps} (data `unit` costs.upkeep CommandPoint; ships, drones, harvesters
+    and event / alternate rows left out): net CommandPoint below it = no recruit fits (Atreides 4, Harkonnen / Fremen / Smugglers 3)."""
+    out = {}
+    for r in game_rows('unit', False):
+        if not r.get('faction') or any(x in str(r['id']) for x in _NOT_ARMY):
+            continue
+        for c in (r.get('costs') or {}).get('upkeep') or []:
+            if c.get('res') == 'CommandPoint' and float(c.get('qty') or 0) > 0:
+                out[r['faction']] = min(out.get(r['faction'], 1e9), float(c['qty']))
+    return out
 
 
 def district_count():
@@ -69,6 +83,8 @@ def build_main_rank(cx, helpers, new_ids, inner):
     b = B(fb)
     kinds = main_kinds()
     nd = district_count()
+    need = cp_need()
+    need_d = min(need.values()) if need else 3.0
     rids = [x['id'] for x in game_rows('resource', False)]
     res = fb.reg(cx.t('f64'))
     fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
@@ -109,7 +125,17 @@ def build_main_rank(cx, helpers, new_ids, inner):
         fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
         if kid == 'Main_Command':   # what it unlocks: +10 Command Points. Capped (no unit fits) with its Solari in stock: above every other main-base building
             skp = _uid('mrc')
-            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=b.const('f64', MAINB_CP_FREE), offset=skp)
+            thr = fb.reg(cx.t('f64'))   # the faction's cheapest army unit in Command Points
+            fb.op('Mov', dst=thr, src=b.const('f64', need_d))
+            tdone = _uid('mrt')
+            for fk_, v_ in sorted(need.items()):
+                tn = _uid('mrn')
+                fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(1, 'kind'), 'String'), fb.dyn(fb.string(fk_))), b=b.const('i32', 0), offset=tn)
+                fb.op('Mov', dst=thr, src=b.const('f64', v_))
+                fb.op('JAlways', offset=tdone)
+                fb.label(tn)
+            fb.label(tdone)
+            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr, offset=skp)
             for ri_, qty_ in kinds[kid]:
                 if rids[ri_] == 'Solari':
                     fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)), b=b.const('f64', qty_), offset=skp)

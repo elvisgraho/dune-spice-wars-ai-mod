@@ -63,6 +63,19 @@ def _spend_table():
     return [(rid, sorted(users[rid])) for rid in (r['id'] for r in game_rows('resource', False)) if rid in users]
 
 
+def ai_prio():
+    """{building id: the aiPrio vanilla's `checkAddUpgrade` holds the pick to} (data `building` props.aiPrio; every `Main_*` row MAIN_AIPRIO,
+    which patches/data.json sets): reservations of a priority strictly above it count against the pick (`getReservedResources`)."""
+    out = {}
+    for r in game_rows('building', False):
+        pr = (r.get('props') or {}).get('aiPrio')
+        if str(r['id']).startswith('Main_'):
+            pr = MAIN_AIPRIO
+        if pr:
+            out[r['id']] = int(pr)
+    return out
+
+
 def _sub(fb, b, cx, name, key):
     from rules.econ import _sub_map   # local: econ imports this module
     return _sub_map(fb, b, cx, name, key)
@@ -232,7 +245,16 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     ctl = b.field(fac, 'aiController')
     fb.op('JNull', reg=ctl, offset='end')
     ks = 1   # the kind (a String argument of checkAddUpgrade)
-    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
+    pr, pdone = fb.reg(cx.t('i32')), _uid('rpd')   # the pick's own priority: vanilla's check counts the reservations above it (no aiPrio = 0)
+    fb.op('Mov', dst=pr, src=b.const('i32', 0))
+    for kid_, p_ in sorted(ai_prio().items()):
+        pnx = _uid('rpn')
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kid_))), b=b.const('i32', 0), offset=pnx)
+        fb.op('Mov', dst=pr, src=b.const('i32', p_))
+        fb.op('JAlways', offset=pdone)
+        fb.label(pnx)
+    fb.label(pdone)
+    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(pr))
     fb.op('JNull', reg=miss, offset='end')
     fb.op('JSLte', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='end')
     # every short resource must be payable from its production within RESERVE_DAYS (and the days left), else nothing is held
@@ -280,11 +302,11 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('JNull', reg=rm, offset=nrm)
     fb.op('Mov', dst=rsv, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, wrs, b.const('i32', -1)))
     fb.label(nrm)
-    rpv = fb.reg(cx.t('f64'))   # vanilla's reservations above priority 3 (data aiPrio 4: Refinery 400 Plascrete, Spice Silos, Dew Collector, Wind Trap, Military Base 150-50): they count against every pick of a lower aiPrio, the Main_* kinds have none
+    rpv = fb.reg(cx.t('f64'))   # vanilla's reservations above the pick's own priority (`ai_prio`): the ones its checkAddUpgrade counts against it
     fb.op('Mov', dst=rpv, src=b.const('f64', 0))
     nrp = _uid('rwp')
     fb.op('JNull', reg=rm, offset=nrp)
-    fb.op('Mov', dst=rpv, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, wrs, b.const('i32', 3)))
+    fb.op('Mov', dst=rpv, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, wrs, pr))
     fb.label(nrp)
     _throttle(fb, b, cx, 'rwait', fac, 60, 'end')
     _log_ev(fb, b, cx, helpers, 'rwait', [('f', fb.get(fac, 'kind')), ('k', 1), ('sc', score), ('w', worst), ('left', eff),
