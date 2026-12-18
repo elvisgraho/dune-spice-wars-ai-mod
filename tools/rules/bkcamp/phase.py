@@ -430,6 +430,21 @@ def _emit_phase(c):
     fb.op('Mul', dst=spq, a=dda, b=_ratio(fb, b, BC_KILL * BC_SPARE_K))
     fb.op('Mul', dst=spq, a=spq, b=pmo)
     fb.op('SDiv', dst=spq, a=spq, b=pm)
+    # a `press` response (map PRESS_CUT, victory.py) splits the pool villages first: the base campaign's share is the go bar itself
+    # (BC_PRESS_SPARE_K), and none while the pooled reachable power is under it (the muster's M is part of it, so no go can come of the
+    # hold). The base attack is never blocked: a go in phase 2 and a committed strike are not capped (the guards above), and the share
+    # is the full bar whenever the pool meets it. killplan 20261218-144005: pooled Pm 1.25M against 1.5 x the bar 1.26M left no army spare
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(fac)), offset='sp_pk')
+    spg = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=spg, a=dda, b=kkill)  # the go bar, as the slow-muster release below reads it
+    fb.op('JSGte', a=pm, b=spg, offset='sp_pc')
+    fb.op('Mov', dst=spq, src=zero)
+    fb.op('JAlways', offset='sp_pk')
+    fb.label('sp_pc')
+    fb.op('Mul', dst=spq, a=spg, b=_ratio(fb, b, BC_PRESS_SPARE_K))
+    fb.op('Mul', dst=spq, a=spq, b=pmo)
+    fb.op('SDiv', dst=spq, a=spq, b=pm)
+    fb.label('sp_pk')
     # a `press` response (victory.py: the whole kill does not fit the leader's finish; map PRESS_CUT) holds the muster only while the go can
     # still land: KILL_FIT less now = the seconds left before the next strike would not land (the leader's finish less the strike's own days),
     # against the time this muster needs to reach the go bar at the rate it gained so far (M / elapsed: an upper bound of the rate, so the

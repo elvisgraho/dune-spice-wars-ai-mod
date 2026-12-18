@@ -878,6 +878,13 @@ BC_NP_BACK = 90
 # leader's villages, the cut that does move Hegemony (killplan 20261218-140258: three members held every army in a go that never struck for
 # 400 g, `nogo` low 4-15, dep -14..-230 s, Atreides won by Hegemony at g7559). A guess: half the ring's decide time (BC_KS_DECIDE_T 60)
 BC_PRESS_LATE = 30
+# ... and its muster share under that response: the base campaign claims only the go bar itself (x1.0, not BC_SPARE_K x1.5) of its members'
+# reachable power, and nothing while the pooled reachable power is under the go bar (the muster's M cannot exceed it, so no go can come of
+# the hold): the rest of the pool is the leader's villages' first. killplan 20261218-144005: Pm 1.25M against 1.5 x the go bar 1.26M left
+# no spare army in 500 g of muster (no `spare` row until g5475), the Fremen Lardah Annex dropped `weak` at reach 26k against 480k ten
+# seconds before, and no siege order hit an Atreides village in the match (Atreides won by Hegemony g7502). A guess: the go bar is what
+# a go needs; the 0.5 slack was the refill margin of a base attack that now only does damage
+BC_PRESS_SPARE_K = 1.0
 
 
 # ---- task claims (rules/tasks.py, AI-POLICY Task claims)
