@@ -39,7 +39,47 @@ def siege_window(kind, atreides=False):
     return SIEGE_WALK_S + SIEGE_ANNEX_S
 
 
-OWNER_F = (1, 0.5, 0.25, 0.1, 0, 0)   # an owner's army by zones away (data AI_PowerScore_EnemyAdditionalArmy_Factor
+def emit_fc_bar(fb, b, cx, fac, kind, fcbar):
+    """`fcbar` = the launch bar on the forecast ratio of an Annex / Liberate / Pillage of an enemy village (the launch gate 1d, and
+    the Annex pick's power drop, rules/annex/powerdrop.py: one bar for both): SIEGE_FC_ENTER, SIEGE_FC_FINISH for an Annex whose
+    village takes our Hegemony to the win (one capture left: the leader's own push, AI-POLICY "Victory plan"; the village's
+    special-region bonus is not counted, so it is a floor). `kind` = the siege kind String register, or None for an Annex."""
+    zi = b.const('i32', 0)
+    fch, fcv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    done = _uid('fcb')
+    fb.op('Mov', dst=fcbar, src=_ratio(fb, b, SIEGE_FC_ENTER))
+    if kind is not None:
+        fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=zi, offset=done)
+    fb.op('Call2', dst=fch, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac, arg1=b.const('i32', RES_HEGEMONY))
+    fb.op('Mov', dst=fcv, src=_heg_val(fb, b, cx, fac, 'ControlledRegions', VH_VILLAGE))
+    fb.op('Add', dst=fch, a=fch, b=fcv)
+    fb.op('JSLt', a=fch, b=b.const('f64', H_WIN), offset=done)
+    fb.op('Mov', dst=fcbar, src=_ratio(fb, b, SIEGE_FC_FINISH))
+    fb.label(done)
+
+
+def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing):
+    """`fcr` = our forecast ratio at the enemy village `s_e` over the window `fct` (rules/forecast.py: every army of ours that can
+    be there in time vs the owner's armies, turrets and militia), `fco` / `fcth` its two sides with the joint press (rules/joint.py:
+    the other plan members pressing this village count on our side) added: the launch gate 1d and the Annex pick's power drop
+    read the same number. Jumps to `missing` when the forecast left no sides."""
+    fcn = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=fcn)
+    fct_true = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fct_true, value=True)
+    fb.op('CallN', dst=fcr, fun=helpers['forecast'], args=[fac, s_e, fct, fct_true, fcn])
+    _fc_sides(fb, b, cx, fac, fco, fcth, missing)
+    fcj = fb.reg(cx.t('f64'))
+    nj = _uid('fcj')
+    fb.op('Call3', dst=fcj, fun=helpers['joint'], arg0=fac, arg1=s_e, arg2=fct_true)
+    fb.op('JSLte', a=fcj, b=b.const('f64', 0), offset=nj)
+    fb.op('JSLte', a=fcth, b=b.const('f64', 0), offset=nj)
+    fb.op('Add', dst=fco, a=fco, b=fcj)
+    fb.op('SDiv', dst=fcr, a=fco, b=fcth)
+    fb.label(nj)
+
+
+OWNER_F =(1, 0.5, 0.25, 0.1, 0, 0)   # an owner's army by zones away (data AI_PowerScore_EnemyAdditionalArmy_Factor
 # 1 / .75 / .5 / .25 / .1 / 0: user, an army zones away gets seen coming and the capture retreats if it returns; Fremen
 # never started on Zayur with Harkonnen's stack 360 away, match 2026-10-04 21:4x); main bases keep vanilla's table
 OWNER_MB_F = (1, 0.8, 0.65, 0.5, 0.2)    # ... _MainBase_Factor (the target is a main base)
@@ -627,33 +667,13 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.label('fc_t')
     # the window per target: siege-join (rules/join.py) sizes the order's force over the same one
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfw'), fb.dyn(s_e), fb.dyn(fct))
-    fcn, fcr = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('f64'))
-    fb.op('Null', dst=fcn)
-    # the bar: SIEGE_FC_ENTER, SIEGE_FC_FINISH for an Annex whose village takes our Hegemony to the win (one capture left: the
-    # leader's own push, AI-POLICY "Victory plan"; the village's special-region bonus is not counted, so it is a floor)
-    fcbar, fch, fcv = (fb.reg(cx.t('f64')) for _ in range(3))
-    fb.op('Mov', dst=fcbar, src=_ratio(fb, b, SIEGE_FC_ENTER))
-    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Annex'))), b=zi, offset='fcf_n')
-    fb.op('Call2', dst=fch, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac, arg1=b.const('i32', RES_HEGEMONY))
-    fb.op('Mov', dst=fcv, src=_heg_val(fb, b, cx, fac, 'ControlledRegions', VH_VILLAGE))
-    fb.op('Add', dst=fch, a=fch, b=fcv)
-    fb.op('JSLt', a=fch, b=b.const('f64', H_WIN), offset='fcf_n')
-    fb.op('Mov', dst=fcbar, src=_ratio(fb, b, SIEGE_FC_FINISH))
-    fb.label('fcf_n')
-    fct_true = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=fct_true, value=True)
-    fb.op('CallN', dst=fcr, fun=helpers['forecast'], args=[fac, s_e, fct, fct_true, fcn])
+    fcr = fb.reg(cx.t('f64'))
+    # the bar and the forecast ratio: emit_fc_bar / emit_fc_ratio (the Annex pick's power drop, rules/annex/powerdrop.py, reads
+    # the same two, so the pick never keeps a village this gate refuses while another one is payable)
+    fcbar = fb.reg(cx.t('f64'))
+    emit_fc_bar(fb, b, cx, fac, 1, fcbar)
     fco, fcth = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    _fc_sides(fb, b, cx, fac, fco, fcth, 'fc_skip')
-    # joint press (rules/joint.py): the other plan members pressing this village count on our side (a member's Annex of a
-    # leader village was refused here on its own armies while the coalition's were near)
-    fcj = fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=fcj, fun=helpers['joint'], arg0=fac, arg1=s_e, arg2=fct_true)
-    fb.op('JSLte', a=fcj, b=b.const('f64', 0), offset='fc_nj')
-    fb.op('JSLte', a=fcth, b=b.const('f64', 0), offset='fc_nj')
-    fb.op('Add', dst=fco, a=fco, b=fcj)
-    fb.op('SDiv', dst=fcr, a=fco, b=fcth)
-    fb.label('fc_nj')
+    emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, 'fc_skip')
     guard_f = fb.try_()
     _throttle(fb, b, cx, 'sfcx', fac, 10, 'fc_nolog')
     # pc: 1 when we are at Peace / Tribute with the owner (checkOrderTerminations cancels a siege on it in Waiting)
