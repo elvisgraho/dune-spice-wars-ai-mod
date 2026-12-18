@@ -20,7 +20,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
   Agents on: the supply reach model and the water chase of Built (139); a home Defense (rebels) leaving a distant Annex
   the armies it keeps (the cancels (161) leaves); the charter No bloc priced as placed shares, charter order and the
-  LossOfRights exposure (159).; the field pool (JOIN_R, busy rule, the 270k source of (157)); partner-siege arrival sync
+  LossOfRights exposure (159); the field pool (JOIN_R, busy rule, the 270k source of (157)); partner-siege arrival sync
   (158); Fremen's unexplained Authority drops, sietch pillage and Annex refunds in the ledger (163). Mechanical:
   `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed (rule-size limit).
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
