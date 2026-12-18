@@ -18,8 +18,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (133) (0 `cfire` rows), (136) for Harkonnen; wrong premise (139) (Smugglers `watn` 44 -> 101, Fremen 92; user: "100
   is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
-  Agents on: the supply reach model and the water chase of Built (139); a home Defense (rebels) leaving a distant Annex
-  the armies it keeps (the village-level Defense still open in (165)); the charter No bloc priced as placed shares,
+  Agents on: the supply reach model and the water chase of Built (139); the charter No bloc priced as placed shares,
   charter order and the LossOfRights exposure (159); the field pool (JOIN_R, busy rule, the 270k source of (157)).
   Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed
   (rule-size limit).
@@ -52,13 +51,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   stamp. The `join` launch on a leader village waits on `aimod_jsync` and records `joint_launch` like raid's `jcr` (step
   6, row `jwait`). Check: no `micro Attack(Building)` for staged armies before `sengage`; no turret `odead` with `ph 3`;
   `jwait` then the launch.
-  Built (165) (2bfa90c, unrun; extends (161)): `heal/picks.py` `_home_spare`: the main-base Defense pick (prio >= 10)
-  leaves our Military sieges before Action on the march when no faction besieges or occupies the base (as
-  `bkstate.base_raiders_only`) and the home armies alone pass DEF_GATE (`dspare` f n fc%). Cause (`140258` Harkonnen):
-  `base-alarm` plus oppression rebels at villages near Carthag made a prio-10 all-in Defense about every 0.5 s (`order`
-  prio 10 n 19-20, `end` Success in Waiting); the steal scan took one army per round from the marching Annex until
-  take-keep cancelled it. Check: a `dspare` row before prio-10 Defense `order` rows, no Annex `uleave` from it, none
-  with a faction at the base; Authority leaves 500.
+  Built (165) (2bfa90c + e417759, unrun; extends (161)): home Defense spares marching sieges. `heal/homespare.py`
+  `home_spare`, shared by the main-base Defense pick (prio >= 10) and the village (`checkStructures`, prio 5) pick: our
+  Military sieges before Action stay on the attack when no faction besieges or occupies the site, the home armies left
+  have >= ENTER x the raiders' `aimod_threat` power within LOCAL (rebels aimed at us count there, not in the forecast)
+  and pass DEF_GATE over DEF_FC_T. Row `dspare` (f n fc% s); `dkeep` unchanged. Cause (`140258` Harkonnen): `base-alarm`
+  plus oppression rebels near Carthag made a prio-10 all-in Defense about every 0.5 s (`order` prio 10 n 19-20, `end`
+  Success in Waiting); the steal scan took one army per round from the marching Annex until take-keep cancelled it.
+  Check: `dspare` before Defense `order` rows at rebel sites; no Annex `stop src AIOrder.removeUnit` from them; none
+  with a faction at the site or home under 1.5x the rebels; a Tuoin-type Annex reaches Action; Authority leaves 500.
   Built (164) (4f2ff7e, unrun): a rival's running Peaceful Annexation is public (user: "i can see peaceful annexes as a
   homan of other faction"), and the Annex choice reads it on its top candidate (`annex/rivalpa.py`, from
   `_annex_value`). It races (the pick stands, no `aswap` walk-away) when Authority eta + 1.5 days of occupation fits the
