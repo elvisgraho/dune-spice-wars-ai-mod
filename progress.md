@@ -703,7 +703,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   wave that does not come in time rejects (`rej kill` -> `disrupt`). The anchor outlives `disrupt` on the same leader
   with its clock frozen (`VK_TP`), so a relaunch needs `elr` to grow ~56% (VP_SAFE / VP_KEEP) or the base to lose life to
   someone else; a healed base or a new leader drops it. Check: `kd` growing between waves, `disrupt` before `el` 1, `kd`
-  constant under `disrupt`, no flip back, raids / Annex on the leader's villages after it. Micro flee
+  constant under `disrupt`, no flip back, raids / Annex on the leader's villages after it.
+  Built (1) (march pull, unrun): wave 1's lone Fremen ring followed 12 Smugglers marchers released `bcmem loss starved`
+  50-170 from the ring at supply 58-72% (they left at 100%): `_arrive_gate(march=True)` charged the ring fight's drain
+  like the entry test; the pull now fires only when the rest of the walk runs the army dry (narrows cd6f526). A
+  coalition departure hold on summed ready power was built and dropped: rebuilt from the rows it would have held none of
+  the three waves. Wave 3 (ring 450k + arriving 554k = 0.8 D, nm 2) was a joint wave too weak, no gate fault; a commit
+  gate on ring + arriving under the mass bar repeats c4e8166 / 1ecb7bb (zero strikes) and was not built. Wave 2's cause
+  is different: Harkonnen's 12 marchers left ready (`su 100`, Pm 534k) at g2100 and were all lost at g2150 (`bcmem loss
+  claim`, then `skip late` `bo 4` hp 6-90, 320-410 from the base) to vanilla Resupply after a fight on the way; to fix
+  after the heal batch (it touches heal/*). Check: `bcmem loss starved` near 0 within 200 of the ring. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
