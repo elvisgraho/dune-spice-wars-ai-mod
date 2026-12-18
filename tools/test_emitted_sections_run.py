@@ -2897,6 +2897,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
                    'logic.state.LandsraadManager.canInvestOnCharter': lambda lm, f, k: True,
                    'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
+                   'ent.Faction.hasAccessToLandsraad': lambda f: True,
                    'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: 200,
                    'ent.Faction.getResource': lambda f, i: 100.0,
                    'ent.Faction.getMaxResStock': lambda f, k: 1000.0,  # the Influence cap (the hopeless-reserve test reads it)
@@ -2946,6 +2947,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
                    'logic.state.LandsraadManager.canInvestOnCharter': lambda lm, f, k: True,
                    'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
+                   'ent.Faction.hasAccessToLandsraad': lambda f: True,
                    'ent.Faction.getResource': lambda f, i: inf,
                    'ent.Faction.getMaxResStock': lambda f, k: 1000.0,  # the Influence cap (the hopeless-reserve test reads it)
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
@@ -2998,6 +3000,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
                    'logic.state.LandsraadManager.canInvestOnCharter': lambda lm, f, k: True,
                    'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
+                   'ent.Faction.hasAccessToLandsraad': lambda f: True,
                    'ent.Faction.getResource': lambda f, i: inf,
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
                    'ent.Faction.getMaxResStock': lambda f, k: 1200.0,

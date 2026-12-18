@@ -26,6 +26,11 @@ margin, nothing else to buy). Target, in this order:
    then vanilla's (own candidacy, interest 4) and a win makes it the sitting governor, `hold`.
 2. Otherwise the best other charter it is eligible for (CouncilSpeaker, CouncilEye, WaterSellerUnion, LandsraadRepresentative;
    CouncilJudge only trains Landsraad soldiers, not bought).
+The target carries a lead: the best other score + 1 + the score the other seats can still add before the lock
+(`infplan.emit_charter_reach`, the sum of one click a pass per faction at the falling yield). 125938: Atreides' Governor
+(61) and CouncilJudge (51) ran a duel g7215-g7486, the rival's score +17 a pass (30 -> 196), ours bought back to +1 once a pass
+(15 `surp` rows of 10, 640 Influence idle at the cap), and the lock goes to the last click; the lead ends it at the first
+purchase and only the stock above the floor pays it.
 Not bought when: the Governor charter is eligible for another faction with a banked score of CN_CHARTER_MIN or more and not
 for us (that race belongs to `deny`, rules/councilobj.py, rules/councilsteer.py); the target is already the next council's
 (for a non-Governor charter only when we are eligible for it and out-voted by no rival); a rival eligible for the charter has
@@ -58,7 +63,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _null_arg, _choice_faction
 from rules.dipobs import _nul
 from rules.councilsteer import CN_TIE_VOTES
-from rules.infplan import emit_inf_floor
+from rules.infplan import emit_inf_floor, emit_charter_reach
 from rules.vgate import vanilla_gate
 
 LM = 'logic.state.LandsraadManager.'
@@ -233,7 +238,7 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('JEq', a=chlose, b=zi, offset=done)  # ours and ours to win: the slot is useful as it is
     fb.label(chok)
     # ---- the target: the best OTHER eligible charter's score + 1, at least the minimum
-    oth, need, inc = (fb.reg(i32) for _ in range(3))
+    oth, inc = (fb.reg(i32) for _ in range(2))
     mark(8, 'top')
     fb.op('Mov', dst=oth, src=mx1)
     fb.op('JNotEq', a=b.call('String.__compare', kid, id1), b=zi, offset=othok)
@@ -244,8 +249,21 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('JSGte', a=tgt, b=b.const('i32', CN_CHARTER_MIN), offset=tmin)
     fb.op('Mov', dst=tgt, src=b.const('i32', CN_CHARTER_MIN))
     fb.label(tmin)
-    fb.op('Sub', dst=need, a=tgt, b=kscore)
-    fb.op('JSLte', a=need, b=zi, offset=done)  # already the highest
+    # the lead: the score the other seats can still add before the lock (`emit_charter_reach`) on top of the best other score + 1,
+    # so the duel of a rival's click a pass is over at the first purchase (125938: Governor 61 v Judge 51 at g7215, Judge 196 at
+    # g7486, one click a pass at +1 while 640 Influence idled at the cap); only the stock above the floor pays it (the click loop
+    # stops there)
+    rch = fb.reg(f64)
+    emit_charter_reach(fb, b, cx, x, lm, facs, nf, rch)
+    tgl, need = fb.reg(i32), fb.reg(i32)
+    fb.op('Add', dst=tgl, a=tgt, b=b.to_int(rch))
+    fb.op('Sub', dst=need, a=tgl, b=kscore)
+    fb.op('JSLte', a=need, b=zi, offset=done)  # already the highest, the lead included
+    fb.op('Sub', dst=need, a=tgt, b=kscore)  # the clicks the price and the rivals' vote test judge: the base target's
+    nneed = _uid('cvsn0')
+    fb.op('JSGt', a=need, b=zi, offset=nneed)
+    fb.op('Mov', dst=need, src=zi)
+    fb.label(nneed)
     mark(9, 'inc')
     fb.op('Mov', dst=inc, src=b.call(LM + 'getInvestmentIncrement', lm, x))
     fb.op('JSLte', a=inc, b=zi, offset=done)
@@ -268,9 +286,10 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Sub', dst=us, a=us, b=cost)
     fb.op('Add', dst=orv, a=orv, b=b.const('f64', CN_TIE_VOTES + 1))
     fb.op('JSLt', a=us, b=orv, offset=done)
-    # ---- the clicks, in one pass (the yield falls a day's worth with every pass): stop at the target, when the engine refuses,
-    # when nothing was paid or when the stock would fall under the floor
+    # ---- the clicks, in one pass (the yield falls a day's worth with every pass): stop at the target and its lead, when the
+    # engine refuses, when nothing was paid or when the stock would fall under the floor
     mark(12, 'refused')  # cleared by the first click's row
+    fb.op('Mov', dst=tgt, src=tgl)
     inf0, inf1 = fb.reg(f64), fb.reg(f64)
     er, sc2 = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=er, src=zi)
