@@ -146,7 +146,9 @@ VH_LIVE = ('vhl1', 'vhl2', 'vhl3')   # faction -> 1 when the k-th capture has a 
 #                                      Preparation..Action on that village, or its own Annex occupation running there); absent: a guess
 VH_AUTH_CAP = 500    # the Authority stock's cap (GENERAL "Authority": sitting at the 500 cap wastes income; every faction's `econ au` tops out there)
 VH_STK = 'vhstk'   # faction -> the PUBLIC ledger of its Authority stock (the stock itself is intel: information AuthorityStock). Public bookkeeping:
-#                    it starts at the cap (every faction holds VH_AUTH_CAP at the start: `econ` `au` 500 in all three killplans), grows by the
+#                    it starts at the stock the faction holds at its FIRST scan (the start stock, nothing spent yet: 60 in a normal match
+#                    (data `faction.startResources`), 500 in a killplan; normal match 20261218-125938: it started at VH_AUTH_CAP always, 440 over the real
+#                    stock at g10 and 112 over it at g7370, so every guess capture read as affordable and Atreides fin 4 read 22.8 d early), grows by the
 #                    faction's income (`getCachedResNetProd`, public, as `_tail` reads it) capped at VH_AUTH_CAP, and pays the Annex cost
 #                    (`_annex_cost`, the engine's own with the faction's modifiers; a Peaceful Annexation's is `_pa_auth_cost`, the ability's own
 #                    price: Cultural Assimilation -20%, killplan 100309 Marnit 212 paid vs 264 read, the ledger 17-42 under `econ` `au`)
@@ -544,7 +546,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     stk = fb.reg(cx.t('f64'))  # the public Authority ledger (VH_STK), brought forward by the income since the last scan
     if pub:
         sn_ = _uid('vhsn')
-        fb.op('Mov', dst=stk, src=b.const('f64', VH_AUTH_CAP))
+        fb.op('Mov', dst=stk, src=stock)  # the first scan: the match's START stock (60 in a normal match, 500 in a killplan; nothing is spent yet)
         sv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STK), fb.dyn(x))
         fb.op('JNull', reg=sv_, offset=sn_)
         fb.op('SafeCast', dst=stk, src=sv_)
