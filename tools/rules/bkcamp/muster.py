@@ -10,7 +10,7 @@ from rules.bkcamp.capkeep import owned_member, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.reachwater import min_lack, note_pick_lack
-from rules.bkcamp.vstrike import vs_if, vs_l2, vs_launch, vs_need, vs_power, vs_shift, vs_turret, vs_walk, vs_xthrottle
+from rules.bkcamp.vstrike import vs_held, vs_if, vs_l2, vs_launch, vs_need, vs_power, vs_shift, vs_turret, vs_walk, vs_xthrottle
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
@@ -1269,6 +1269,7 @@ def _emit_muster(c):
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mud')
+    vs_held(fb, b, cx, fac, vsm, ffv, be, t, rhd)  # a village strike: the power this pass holds claimed is the partners' credit once the launch is out
     # `mskip`: the claim loop's village gate refused armies of a capture / foothold backing (`gl` on life, `gs` on the walk's supply, `n` sent
     # this pass), once per 30 s: a pack that formed (`footgo`) with no army walking names its gate here
     fb.op('JSGt', a=ngl, b=b.const('i32', 0), offset='mu_sk')
