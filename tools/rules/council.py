@@ -47,7 +47,7 @@ from rules.dipobs import _shell, _call_orig, _nul
 from rules.councilsteer import emit_lost_drop, emit_shed, emit_surplus_cut
 from rules.councilpool import emit_pursue_ask, emit_cg_share
 from rules.councilprop import emit_prop_ballot, emit_terr_ballot
-from rules.councilpay import emit_pay_before, emit_pay_after
+from rules.councilpay import emit_pay_before, emit_pay_after, emit_inf_cap
 from rules.vgate import vanilla_gate
 from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, emit_skip_own_charter, LM
 
@@ -274,11 +274,11 @@ def build_council_close(cx, helpers, new_ids):
     us = b.call(LM + 'getFactionSpendableVotes', 0, x, nul_inf)
     pl = b.call(LM + 'getFactionTotalPlacedVotes', 0, x)
     pi = b.call(LM + 'getFactionPlacedInfluence', 0, x, nul_pi)
-    cm = b.call(LM + 'hasCommited', 0, x)
-    acc = b.call('ent.Faction.hasAccessToLandsraad', x)
+    cap = emit_inf_cap(fb, b, cx, x)  # the Influence stock cap: what is left of a stock at it is lost income (rules/councilpay.py)
     _log_ev(fb, b, cx, helpers, 'cnf',
             [('f', fb.get(x, 'kind')), ('n', n), ('inf', inf), ('cv%', cv), ('us', us), ('pl', pl), ('pi', pi),
-             ('cm', cm), ('acc', acc), ('sd', sd)])
+             ('cm', b.call(LM + 'hasCommited', 0, x)), ('acc', b.call('ent.Faction.hasAccessToLandsraad', x)), ('sd', sd),
+             ('cap', cap)])
     emit_pay_before(fb, b, cx, x, inf, pi)
     fb.op('JAlways', offset='cc_f')
     fb.label('cc_pe')

@@ -504,7 +504,7 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     b.call('logic.ai.Politics.setVotes', 0, r, mine_c, zi)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'lost'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', mine),
-             ('want', best), ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one)])
+             ('want', best), ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one), ('ld', pot), ('sd', ours), ('pnd', pnd)])
     fb.op('JAlways', offset=lp)
 
 
