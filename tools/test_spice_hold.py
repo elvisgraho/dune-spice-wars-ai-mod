@@ -3,9 +3,16 @@
 covers the tax sets nothing. Which ratio, and when production cannot reach the tax, is judged in a live match."""
 import unittest
 
-from campaign_probe import Arr, Obj, Probe
+from campaign_probe import Obj, Probe
 
 VANILLA = 'logic.ai.ResourceManager.checkSpiceExchange'
+
+
+class Arr(list):
+    """An ArrayObj: Reflect.field(it, 'array') is the backing array."""
+
+    def get(self, name):
+        return self if name == 'array' else None
 
 
 class SpiceHold(unittest.TestCase):
