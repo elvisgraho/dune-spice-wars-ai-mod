@@ -79,6 +79,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (130) (f33c623 + 6fba72c, unrun): Smugglers' second Underworld HQ never landed in 112940 (`uhq.py` Weigh
+  approved 515 passes with one HQ, none installed). Our rule only weighs; vanilla `checkUWHeadquarters` installs, and
+  its Solari cost line `compareGoals("Solari", ..., prio 2) < 0` returns silently (net vs `prodGoals` + stock vs
+  `stockGoals`, by aiType): Smugglers' net was 4-10 a day by g765 and below 0 from g2295, so 512 of 515 passes were
+  refused before a host was picked (replay of the data goals). Hosts were not the cause (`uhqp` kept 1-26). New
+  `rules/uhqgate.py`: `uhq-goal` overrules that refusal only while the Solari carry (`solcarry.solari_carry`) less the
+  price 50 x (HQs + 1) / NEED_DAYS stays >= 0 (the HQ has no upkeep); `uhq-try` logs the install's EReason. Rows
+  `uhqgoal` (van, sol, net, carry, after, au, rv), `uhqtry` (rs). Check: `uhqgoal` van < 0 with after >= 0, then
+  `uhqtry` Success and a second HQ; `after` < 0 all match = the Solari economy blocks it (Built (124)); `uhqtry`
+  MissingResources at the price = the Authority reserve above priority 2 (`rv`).
   Built (129) (2bce28e + c92b592, unrun; refines 057b243 / Built (127)): the campaign's foothold pick asks for water
   when every candidate is out of supply reach. `bkcamp/muster.py` `_village_leg(lack=)` keeps the smallest shortfall
   over the pass (`reachwater.min_lack`); at the `footx` why 4 exit `reachwater.note_pick_lack` writes it into the same
