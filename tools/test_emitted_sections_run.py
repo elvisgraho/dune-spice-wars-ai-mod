@@ -246,6 +246,8 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(goal=van):
                 p = self.p.setup('build_uhq_goal')
                 p.regs[0] = Obj(controller=Obj(owner=fac))
+                for i in range(1, p.fb._nargs):  # vanilla's own compareGoals arguments, passed through to it
+                    p.regs[i] = None
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
                 p.handlers = {p.frame['site'].df['fun'].value: lambda *a, v=van: v, by_name['ent.Faction.getResource']: lambda f, i: 100.0, by_name['ent.Faction.getCachedResNetProd']: lambda f, i: -5.0,
                               by_name['logic.ai.ResourceManager.getReservedResources']: lambda *a: 0.0}
@@ -254,6 +256,9 @@ class EmittedSectionsRun(unittest.TestCase):
         for res in (0, 1):
             with self.subTest(result=res):
                 p = self.p.setup('build_uhq_try')
+                p.regs[0] = Obj()   # the AbilityManager; the rest are vanilla's useAbilityOn arguments, passed through
+                for i in range(1, p.fb._nargs):
+                    p.regs[i] = None
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
                 p.handlers = {p.frame['site'].df['fun'].value: lambda *a, v=res: v}
                 p.logs = []
