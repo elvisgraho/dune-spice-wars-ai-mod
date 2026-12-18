@@ -302,6 +302,9 @@ def _install(cx, helpers, new_ids):
     hthreat = build_threat(cx, pw, prey=True)
     ttick = build_tension_tick(cx, helpers, threat)
     new_ids.add(ttick)
+    # a contest of our own besieged village also counts and takes the armies refilling at a Resupply order, from PICK_LIFE
+    helpers['dfree'] = build_free(cx, pw, PICK_LIFE, 0, resupply_ok=True)
+    new_ids.add(helpers['dfree'])
     hunt = build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieged, cover, defend, neutral,
                       owner_pw)
     raidable = build_free(cx, pw, RAID_LIFE, 0, resupply_ok=True)

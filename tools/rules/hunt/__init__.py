@@ -171,6 +171,8 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('gapok')
     best_h, best_m, best_s = b.const('f64', 0), b.const('f64', 0), b.const('f64', 0)
     best_d, best_sd = b.const('f64', 0), b.const('f64', 0)
+    bdwn = fb.reg(cx.t('bool'))  # the chosen candidate is a contest of our own village
+    fb.op('Bool', dst=bdwn, value=False)
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)
     best_pf = fb.reg(cx.t('ent.Faction'))
@@ -382,6 +384,15 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # shared evaluation (anc, prey, pf, w, sd = anc's distance to our land): our side first (dmin sets how long
     # the prey's allies have to arrive)
     fb.label('eval')
+    # a contest of our OWN village (dwn): we defend it, our turrets / militia fight beside us, its loss gives the
+    # besieger its Hegemony: every army that can come counts (armies refilling at a Resupply order too, `dfree`) and
+    # the entry is parity (DEF_HOPE_IN, the defense's own bar), not the attacker's ENTER
+    dwn = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=dwn, value=False)
+    fb.op('JNotEq', a=mode, b=one, offset='dwn_x')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', anc), b=fac, offset='dwn_x')
+    fb.op('Bool', dst=dwn, value=True)
+    fb.label('dwn_x')
     cover_at(tm, anc, anc, True)
     fb.op('Mov', dst=m, src=tm)  # our turrets there fight with us
     fb.op('Mov', dst=dmin, src=big)
@@ -396,6 +407,10 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # gathered at Arntah, 185 from Shawahad, never counted for its contest (M 184-360k vs 380-620k needed, `cneed`
     # x 9) while the rally itself gave up `late` twice and Atreides' Liberate took the village (user 2026-10-24)
     fb.op('JNotEq', a=mode, b=one, offset='mloop')
+    fb.op('JFalse', cond=dwn, offset='mnd')
+    fb.op('Call2', dst=ok, fun=helpers['dfree'], arg0=y, arg1=orders)
+    fb.op('JTrue', cond=ok, offset='mfree')
+    fb.label('mnd')
     _capture_record(fb, b, cx, y, 'mloop')  # a running capture's member stays with it (armyclaims `_capture_record`)
     _rallying(fb, b, cx, y, t, 'mfree', 'mloop')
     fb.label('mfree')
@@ -472,6 +487,9 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mul', dst=tq, a=tq, b=_ratio(fb, b, ENTER - TEN_ENTER))
     fb.op('Sub', dst=enx, a=enx, b=tq)
     fb.label('tx')
+    fb.op('JFalse', cond=dwn, offset='txo')
+    fb.op('Mov', dst=enx, src=_ratio(fb, b, DEF_HOPE_IN))
+    fb.label('txo')
     fb.op('Mul', dst=need, a=h, b=enx)
     fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', anc))
     fb.op('SDiv', dst=need, a=need, b=tf)  # their land: 1.5 / 0.8 = 1.9x needed; ours: 1.15x
@@ -546,6 +564,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mov', dst=best, src=prey)
     fb.op('Mov', dst=best_anc, src=anc)
     fb.op('Mov', dst=best_mode, src=mode)
+    fb.op('Mov', dst=bdwn, src=dwn)
     fb.op('Mov', dst=best_pf, src=pf)
     fb.op('Mov', dst=best_far, src=far)
     fb.op('Mov', dst=best_g, src=gtg)
@@ -760,6 +779,10 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Call2', dst=ok, fun=free, arg0=y, arg1=orders)
     fb.op('JTrue', cond=ok, offset='gfree')
     fb.op('JNotEq', a=best_mode, b=one, offset='gloop')  # a contest takes rally-held armies too (see eval)
+    fb.op('JFalse', cond=bdwn, offset='gnd')
+    fb.op('Call2', dst=ok, fun=helpers['dfree'], arg0=y, arg1=orders)
+    fb.op('JTrue', cond=ok, offset='gfree')
+    fb.label('gnd')
     _capture_record(fb, b, cx, y, 'gloop')
     _rallying(fb, b, cx, y, t, 'gfree', 'gloop')
     fb.label('gfree')
