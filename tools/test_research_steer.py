@@ -2,7 +2,7 @@
 built by bcheck / every boot build and smoke-run in test_emitted_sections_run.py; no AI choice is tested here."""
 import unittest
 
-from rules.research import BONUS, CAP_STAGES, KEYS, REACH_KEY, REACH_ORDER, Key, candidates, effect_gain, factions, plan
+from rules.research import BONUS, CAP_STAGES, KEYS, REACH_KEY, WATER_UHQ, WATER_VILLAGE, Key, candidates, effect_gain, factions, plan
 
 
 class ResearchTree(unittest.TestCase):
@@ -61,8 +61,7 @@ class ResearchTree(unittest.TestCase):
         """Data fact: the reach owner's later keys. Local Dialect Studies' water per village is every tree's Expansion T0 row but
         Smugglers' and Vernius' (replaced by rows without it); Smugglers' replacement, Criminal Past, carries Water per Underworld
         HQ instead. So Smugglers' ladder is Guerrilla Tactics then Criminal Past, and research has no other water source."""
-        first, village, hq = (KEYS[k] for k in REACH_ORDER)
-        self.assertEqual(first, KEYS[REACH_KEY])
+        village, hq = Key('effect', WATER_VILLAGE, 'Water'), Key('effect', WATER_UHQ, 'Water')
         self.assertEqual([t for t, _ in candidates('Smugglers', village)], [])
         self.assertEqual([t for t, _ in candidates('Smugglers', hq)], ['CriminalPast'])
         self.assertEqual([t for t, _ in candidates('Atreides', village)], ['LocalDialectStudies'])
