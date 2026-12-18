@@ -83,9 +83,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   own-stock gate, so Atreides joins) after Smugglers / Fremen sank ~205 at C6 (349 of 464); rows `cnpay` (Influence /
   Authority around `closeVotes`, `pi`) and `cnact zero`. Atreides' -144 Influence at C6 was not the count (`pi` 0; its
   CHOAMNegotiations / LossOfRights ballots had been zeroed by our deny wrapper's room loop, 6137e0c); Authority fell 500
-  -> 66 in the same 30 s, spend unidentified. Atreides `inel` after WaterSellerUnion is the engine's truth (Standing
-  300-360 < 450). Agent on: the room loop zeroing a winning vanilla ballot (CHOAMNegotiations) while the Governor
-  ballot is `fl free` and 253 Influence stays unspent. No `vheg` rows is by design
+  -> 66 in the same 30 s: a peaceful annex of Tuo-Al'mah (inferred: village 674 neutral until g3759), let through by
+  `pannex-gate` once the deny reserve ended with the council. Atreides `inel` after WaterSellerUnion is the engine's
+  truth (Standing 300-360 < 450). Room loop (a80d885, unrun; changes 6137e0c, whose evidence was a design note only):
+  `councilsteer.emit_shed` drops other paid ballots only as far as the objective's ballot needs room, then until the
+  kept ones fit stock minus reserve (war / break chests only when the Governor ballot is `fl free`), losing ballots
+  first; C6 would have kept Atreides' winning CHOAMNegotiations ballot. Check: `cnact zero` `fl room` / `fit` only where
+  needed; `cnr` winners vs `cnasm` leaders. No `vheg` rows is by design
   (Hegemony victory off: `vplan` `en` 4, bkill skips `emit_heg_finish`; no trap rows; readers treat absent as none).
   Tooling (520385f): namecheck `reg_rebinds` flags a register name rebound by a `for` / `with` / `except` target or a
   non-register assignment and read after (cf4f37e's `for k in range(3)` in `build_raid` turned the launch loop's counter
