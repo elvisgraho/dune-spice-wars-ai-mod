@@ -3,7 +3,7 @@
 Tags as in [GENERAL.md](GENERAL.md) (T transcript, W wiki, D data, C code). Candidates: [CANDIDATES.md](CANDIDATES.md); overrides O1-O5: GENERAL "Core principle". Shared rules: GENERAL "Shared rules".
 
 ## Identity (T)
-B tier. **Pillage machine with a cheap, fast-replaced army.** Wins by CHOAM (with Smugglers, the best) or a late hegemony spike from instill-feared villages. Weak at passive hegemony (crafts come from Symbols of Authority, so an obfuscated crafts tech doesn't hit it). Knowledge-hungry (30-40 by month 5). Central villages make it easy to 3v1.
+B tier. **Pillage machine with a cheap, fast-replaced army.** Wins by CHOAM (with Smugglers, the best) or a late hegemony spike from instill-feared villages. Weak at passive hegemony (crafts come from Symbols of Authority, which only unlocks the Crafts Workshop and gives +1 Authority per oppressed special region; with no special village there is no passive source at all, so special-region Annexes and a workshop on each are the whole of it; an obfuscated crafts tech doesn't hit it). Knowledge-hungry (30-40 by month 5). Central villages make it easy to 3v1.
 
 ## Reference (W unless tagged)
 **Faction:** Oppression on own villages (+100% production; afterwards -20% local production and a daily chance to rebel); sacrifice an agent to cut a mission's cost and preparation; villages +5% production per active militia; villages -10% production base. **5k:** +50 intel per village pillaged; a free Brainwashed agent after killing 20 non-mech enemy units. **10k:** sacrificed agents may not consume the operation; +1 agent slot in each non-faction field.
