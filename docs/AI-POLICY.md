@@ -773,6 +773,17 @@ Anvil (Plan B, `bkcamp/phase.py` `BC_ANV_NL`): in the muster, when this member's
 
 Commit bar `gm` stays the strongest member's arrival-tested M (not the sum): the sum would raise the bar for members whose M passed the gate at the muster but never arrive (122247: Harkonnen `skip busy`), and the late arrivals are already waited for by observed power (`ks_bw`: ring + `rsarr`). `kstrike` / `gather` / `kabort` rows carry `Msum` (the fresh sum of the members' posted M, was `Ms`; each posted M already counts the partners' armies by position, so it counts them once per member and is no coalition total: the coalition's M is `M`). `vplan kr` 0 = the kill was not evaluated (lead / accelerate); the 0-2 values of 134810 are the testbed's `KILL_DAYS_DIV` 200 (538 / 200). `vheg td` is days to the tax floored in the log: `td 0` is the last day before the tax (the report date advances at the date itself, `SpiceReport.regularUpdate`).
 
+Annex holds yield (rules/annex/hold.py, rows `ayield`): a dearer target the faction saves Authority for stands only while its missing Authority arrives
+within AHOLD_SOON s at the net production (`authority_eta`: (cost - stock) / `getCachedResNetProd`). Cheaper first is never slower when both get taken (Fremen g2184: Ulval c 87 now,
+then Kul 139 - 14 left = 125 short, ~460 s; Kul first at 47 short ~180 s, then Ulval 87 short ~320 s: ~490 s) and the neutral +800 Hegemony lands at once (user: Hegemony jumps
+when a village is annexed). (1) Ring hold (valuation.py: every non-ring candidate is dropped while an uncontested ring is in progress): lifted when the best ring village is
+farther than AHOLD_SOON and another candidate scoring at least AHOLD_SCORE x its score costs no more than the stock (choamcouncil 20261218-011037: `ascore` hold 9-10 had dropped Ulval,
+s 374-392 against Kul 276-294, for ~180 s). (2) `goalhold` keeps a goal target; for the faction's own focus (goalfx rev 0) it does not while the target is that far, so the
+`aswap` walk (top 3, then the best affordable after ASWAP_WAIT) takes an affordable one; an external goal (rev above 0) keeps its hold; a focus paid within the window stays.
+`ayield` (f, why ring / focus, tgt the dearer village, to the affordable one (ring), c the dearer cost, eta s, au stock) once per ASCORE_T. No lock-out: the focus record stays and
+returns to the top once the cheaper village is taken. Atreides g1570-1698 (Tuo c 168-188 over Birnin c 142-158) was not this hold: `aswap` ran (g1570, g1600) and Tuo became affordable
+at au 168; the 100 s without any Annex launch row (first `space` g1672) is the launch path.
+
 Annex focus: under the same objective (`route_objective`), rules/annex/focus.py gives the faction one village to lean on in
 its Annex scans, through the external capture goal's hooks (`goalfx` record rev 0, weight AFOC_W, expiry AFOC_TTL, `goalhold`
 Authority hold, the goal sweep that ends it on ownership). It takes the best valid candidate, keeps it while it stays a
@@ -1015,10 +1026,8 @@ The campaign uses direct commands and a shared strike against the main base.
   for 350 s with 12 `nolaunch` (au 149-295 against costs 116-147). Built (unrun): raid.py abort why `annex` (`rord` raids in Action while `anea` is fresh and the
   streak within RAID_ANNEX_MAX: split, one army finishes; the `vtgt` leader's villages exempt, the denial play stays); the launch skip why `annex` now covers
   enemy villages (not the `vtgt` leader's), and `annex_afford` reads every scored neutral candidate against stock + RAID_ANNEX_SOON s of production (Fremen
-  g2190: Sand-fir Pillage, `aa` 0, Ulval c 87 at au 94-101, Kul 47 short). Hook for the Annex owner (annex/valuation.py `aswap`): while `goalhold` stands on a
-  dearer focus the faction does not annex an affordable second candidate (Ulval +800 sat unannexed 47 s of Authority from Kul); a hold that yields to an
-  affordable counted candidate is the Annex side's call. Atreides' Tuo Liberate (g1940-2050, owner Fremen = the leader) is the denial play and stays; its
-  Zay-dak focus (cost 0) produced no Annex `nolaunch` row, so no raid-side fix is built: the Annex side did not try it.
+  g2190: Sand-fir Pillage, `aa` 0, Ulval c 87 at au 94-101, Kul 47 short). Annex side: built, see "Annex holds yield" (rules/annex/hold.py). Atreides' Tuo Liberate (g1940-2050, owner Fremen = the leader) is the denial play and stays; its
+  Zay-dak focus (cost 0, `acand` s 96-124 the best, `ascore` tgt Zay-dak) shows no Annex attempt at all: the scores were right (vanilla's Birnin sat at vs 6-7), `nlarm` NoAvailableArmy ms 11 from g1973 is the first launch row, so the armies never reached the Annex launch (launch path, not valuation).
 - Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
   `cacheData.alliedZones` (own zone, team zones, and its UHQ zones only for a faction holding attr 1320, which no trait or
