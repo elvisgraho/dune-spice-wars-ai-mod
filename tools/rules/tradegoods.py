@@ -47,7 +47,7 @@ from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
-                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, auth_bound, upkeep_free)
+                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, auth_bound, upkeep_free, atb_zero)
 
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)
 TREATY_FOR = (('Influence', 'PoliticalAgreement'), ('Solari', 'TradeAgreement'))  # treaty `linkedResource`
@@ -267,7 +267,10 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
         fb.op('JSGte', a=pg, b=b.const('i32', 0), offset=nx)
         trs = fb.string(tr)
         _unlocked(fb, b, cx, fac, trs, nx)
+        nfl = _uid('gtf')
+        atb_zero(fb, b, cx, fac, ATTR_TREATY_COST_M, nfl)  # the charter's send cost is 0 (getTreatyCosts factor): no Authority to keep
         fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', AUTH_ROW)), b=b.const('f64', TR_AUTH_MIN), offset=nx)
+        fb.label(nfl)
         nod = _uid('gtd')
         denial_need(fb, b, cx, fac, nod)  # a capture bound by Authority: the 10 + upkeep is not spent on an agreement
         fb.op('JAlways', offset=nx)
