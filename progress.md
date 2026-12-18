@@ -839,8 +839,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   ended by Atreides' Diplomatic Congresses (Peace with all three at g3000; attackers cast n 0 / `fl keep`); then all three
   `disrupt` (`rej kill`: `vheg` fin 4-7 / fr 1-3 d g3510-4490 vs a real 33 d) for 1300 g, raids `refuse ready` M 0, no
   wave 2; Harkonnen never joined (`gofoot`, `footx why 4` Authority 197 vs ~280, x51); `loss flee` Fre 33 / Smu 24
-  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the aborted gos, the own-kit settle, Harkonnen's
-  foothold, `disrupt` idle 1300 g. Built (22) (2a347ba, unrun): `fin0` read the real window (23 d at g3810), but the
+  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the aborted gos, Harkonnen's foothold, `disrupt`
+  idle 1300 g. Built (23) (b821c34, unrun; follow-up of Built (10)): `tsettle` still read a stock delta (d 31 / -24 /
+  -405 on offers with `dans confirm r 1`); the follow-up now reads the engine's answer, the sender's last `TradeAccepted` /
+  `TradeDeclined` alert for the partner (`implConfirmTrade` / `implRefuseTrade`), row `src` 1 / 2, 0 when no alert was
+  left and the `tpw` stock reading decided. Check: `tsettle` `src` 1 / 2 matching `dans`; if `src` 0 is common, the `dans`
+  wrapper (`dipobs.py`) should post the outcome. Built (22) (2a347ba, unrun): `fin0` read the real window (23 d at g3810), but the
   published `fin` read 4-7 g3810-4490 because guess slot `c1` (never ordered: `lq` 0, `nolaunch Annex NotEnoughArmies` on
   Qal-ur; VH_GUESS_LAG_WIN 3 d assumes the faction pushes the winning capture) kept reading 1-3 d; the g3510 forecast of
   8 d failed on an unforeseeable village loss (29361 -> 28582). `hegfinish` tracks days since the last public capture
