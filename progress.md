@@ -937,9 +937,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   usable votes at C9 were under each denier alone (1507 / 1524 / 1470) and clicks are paid win or lose. Built (g5)
   (f5b18e9, unrun; extends 8fb0519 / f7e2124): `councilobj._drop_hopeless` removes the `cnfin` entry of an eligible
   non-governor `bkl` leader whose best bank (cap + vote income) is under the others' summed usable votes + tie-breaker +
-  CN_PURSUE_MARGIN + 1: no Governor route, no `deny` / `watch` / `block` against it, it plays `clear`; a non-leader keeps
-  its entry. Check: no `cnobj pursue/wait` and no `block` for a leader poorer than the others together, a richer leader
-  still `pursue` / `deny`; watch for `cnobj` flips on one faction (leader lost and re-crowned). Built (7) checked (36a3cfc,
+  CN_PURSUE_MARGIN + 1: no Governor route, no `deny` / `watch` / `block` against it, it plays `clear`. Built (g5b)
+  (4cc7f87, unrun; drops g5's `bkl` condition): in 054923 the leader-only drop cycled Harkonnen (250-300 Influence vs
+  3600+) ~20 times at 240 s (crowned on its Governor ETA -> entry dropped -> uncrowned -> others `deny` 30 s with 1200
+  reserves -> `pursue/wait` again); every eligible non-governor is now judged, leader or not. Check: no `cnobj` flip loop,
+  no `deny` / `block` / want=1200 `trim` against a faction poorer than all others, a richer one still `pursue` / `deny`. Built (7) checked (36a3cfc,
   comments / docs only): `opag la` is the count before each pick inside the reroll (0 is its unassign), every pass ends
   with 2 on Landsraad; Atreides' level read 1 g124, 2 g308, 3 g920-4636, then 2 to the end, never under 2 after g308,
   MCeaseFire `held`; the level climbs ~150 s per step (`getInfiltrationIncrease`). The 3 `agmove` (g4621 / 5404 / 5431)
