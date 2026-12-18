@@ -48,6 +48,8 @@ real finish or of the base's life relaunches it, over the VP_SAFE margin).
           deadline jitter does not downgrade and relaunch it.
           Until a strike is committed (no damage taken) the pre-strike days are the campaign's own: muster = prior assembly left, a go on
           the walk (`arr`) = its stack's GO_DUE, overdue counted again; a regrouped go restarts at max(prior, days already taken).
+- floor   a running intervene dropped on its days (`rej kill`) leaves its `raw` as `VK_FLOOR`: the fresh estimate of the same leader is no shorter, so a
+          prior assembly cannot relaunch what the stack's real walk just priced out (the 10 s level flip of killplan 091121).
 It compares against `elr`, the real days (the +1 day of `bke` is for ratios only). `raw` is stored per faction (`VK_RAW`) for
 rules/research.py's deadline.
 
@@ -103,6 +105,11 @@ VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
 VK_T1 = 'vkt1'       # faction -> game time its intervene first saw the base lower than at VK_L0 (the observed pace counts from here)
 VK_TP = 'vktp'       # faction -> time of its last pass here (VK_T1 moves forward by the gap while the response is not intervene)
 VK_LS = 'vkls'       # faction -> the base's life ratio before that damage (VK_L0 then); both outlive a switch to disrupt on the same leader
+VK_FLOOR = 'vkfl'    # faction -> the kill days (`raw`) its running intervene was REJECTED on (a plan dropped for time): the fresh estimate of the same
+#                      leader is no shorter until the plan runs again. Without it the fresh prior (assembly VP_ASM_D) read the kill as fitting the pass
+#                      after a rejection that had priced the stack's real walk (`arr`): killplan 20261218-091121 Harkonnen, `bkill` level 1 <-> 2 every
+#                      10 s (g3250-3360: fresh kd 3 fits, the go on its walk reads kd 10 against elr 6, reject, disrupt, fresh kd 3 again), the campaign
+#                      paused and fell back to phase 1 each time. Cleared when the response is intervene again or the incumbent is none (another leader)
 VK_SC = 'vksc'       # faction -> commit time of the latest strike on the campaign base it saw (map `bcsk`)
 VK_SH = 'vksh'       # faction -> the base's life ratio at that commit
 VK_SL = 'vksl'       # faction -> the lowest life ratio seen since it (SH - SL: what that strike took)
@@ -236,6 +243,9 @@ def build_victory_tick(cx, helpers):
     fb.op('JNotEq', a=b.cast(itv, 'ent.Faction'), b=cur, offset='v_ind')
     fb.op('Mov', dst=inc, src=b.cast(ivv, 'String'))
     fb.label('v_ind')
+    _ne(fb, b, inc, 'none', 'v_nfl')  # no incumbent on this leader: a rejection of another leader's plan is not this one's
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))
+    fb.label('v_nfl')
     held = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=held, value=False)
     rvv = b.call('haxe.ds.ObjectMap.get', vrev, fb.dyn(fac))
@@ -512,6 +522,11 @@ def build_victory_tick(cx, helpers):
     fb.op('JAlways', offset='v_need')
     fb.label('v_nrun')
     fb.op('Add', dst=raw, a=dd, b=_ratio(fb, b, VP_ASM_D))  # a campaign that starts assembles first
+    flr = fb.reg(cx.t('f64'))  # ... and is no shorter than the plan of this leader that was rejected on its days (VK_FLOOR)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_FLOOR), fac, 'v_nfr', dst=flr)
+    fb.op('JSGte', a=raw, b=flr, offset='v_nfr')
+    fb.op('Mov', dst=raw, src=flr)
+    fb.label('v_nfr')
     fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_SAFE))
     fb.op('Mov', dst=mode, src=fb.string('fresh'))
     fb.op('JSGt', a=lr, b=_ratio(fb, b, VP_DAMAGED), offset='v_need')
@@ -564,6 +579,9 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_rej')
+    _ne(fb, b, inc, 'intervene', 'v_rjf')  # the running plan is dropped on these days: the fresh estimate keeps them
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac), fb.dyn(raw))
+    fb.label('v_rjf')
     fb.op('Mov', dst=rj, src=fb.string('kill'))
     fb.label('v_rej2')
     fb.op('JFalse', cond=clo, offset='v_nrs')  # a close kill that does not fit: the plan is about the consensus leader again
@@ -595,9 +613,15 @@ def build_victory_tick(cx, helpers):
     # ---- the response sets the level (the one projection), the needs and the fallback
     fb.label('v_set')
     _ne(fb, b, resp, 'intervene', 'v_kfx')  # the idle slack belongs to a kill that fits: any other response drops it
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))  # the plan runs again: no floor
     fb.op('JAlways', offset='v_kfk')
     fb.label('v_kfx')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac))
+    _ne(fb, b, rj, 'kill', 'v_kfr')  # the floor lives while the kill stays rejected (disrupt, or deny for another route's leader); any other pass forgets it
+    fb.op('JAlways', offset='v_kfs')
+    fb.label('v_kfr')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))
+    fb.label('v_kfs')
     fb.label('v_kfk')
     lvl = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=lvl, src=b.const('i32', 0))
