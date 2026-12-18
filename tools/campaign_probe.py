@@ -435,8 +435,13 @@ class Probe:
                 r[d['dst']] = r[d['src']]
             elif name in ('Add', 'Sub', 'Mul', 'SDiv'):
                 a, b = r[d['a']], r[d['b']]
-                r[d['dst']] = {'Add': lambda: a+b, 'Sub': lambda: a-b,
-                               'Mul': lambda: a*b, 'SDiv': lambda: a/b}[name]()
+                if name == 'SDiv' and b == 0 and isinstance(a + b, float):
+                    # f64 division follows IEEE as HashLink's does: 0/0 is NaN (rules/build.py `_nan_f`), x/0 is +-inf; an
+                    # integer division by zero stays an error
+                    r[d['dst']] = math.nan if a == 0 or a != a else math.copysign(math.inf, a)
+                else:
+                    r[d['dst']] = {'Add': lambda: a+b, 'Sub': lambda: a-b,
+                                   'Mul': lambda: a*b, 'SDiv': lambda: a/b}[name]()
             elif name in ('JNull', 'JNotNull'):
                 jump = (r[d['reg']] is None) == (name == 'JNull')
             elif name in ('JTrue', 'JFalse'):

@@ -54,7 +54,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_muster_member_loop_runs(self):
         a, target = Obj(posx=100, posy=0, isFighting=True, free=False), Obj(posx=100, posy=0)
         p = self.p.setup('_emit_muster', my=[a], mlen=1, ffv=target, bcmc={a: 99}, t=100, orders=[], att=False, cfh=False,
-                         fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0)
+                         fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.maps[p.map_ids['tkp']][a] = 65
         p.maps[p.map_ids['tkt']][a] = 99
         p.maps[p.map_ids['bccap']][a] = target
@@ -676,6 +676,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_go_approach_runs(self):
         for label, loop, actor in (('gc_ok', 'gcl', 'gca'), ('gz_el', 'gz', 'z')):
             p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, gdep=0.0, zdp=0.0, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
+            p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the re-claim's arrival gate (Built (102)) reads the time
             self.reaches(p, label, {loop})
 
     def test_march_membership_sweep_runs(self):
@@ -2329,7 +2330,7 @@ class EmittedSectionsRun(unittest.TestCase):
         a = Obj(isMilitia=False, owner=fac, life=1.0, posx=100, posy=0, isFighting=False, free=False)
         asked = []
         p = self.p.setup('_emit_muster', my=[a], mlen=1, fac=fac, be=be, stg=stg, ffv=None, cfh=True, ph=2, fsv=None, bcmc={a: 99.0}, t=100.0,
-                         orders=[], att=False, zero=0.0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0)
+                         orders=[], att=False, zero=0.0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.handlers[p.frame['helpers']['claim']] = lambda army, rank: (asked.append(rank), True)[1]
         p.maps[p.map_ids[MARCH_GO]][a] = 50.0
         p.maps[p.map_ids[MARCH_BASE]][a] = be
@@ -2349,16 +2350,14 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p
         frame = p.frames['build_cfdec']
         fac = Obj(kind='Atreides')
-        village = Obj(owner=Obj(kind='Harkonnen'))
         zone = Obj(traits=Obj({'TCeaseFire': 1, 'applications': Obj(array=Arr([Obj(id='TCeaseFire', style=(2, 90.0))]))}))
-        village['zone'] = zone
         from rules.thresholds import ACTION, CF_WAIT_T
         alt = Obj(owner=Obj(kind='Harkonnen'), posx=60, posy=0)
         for phase, left, progress, villages in ((ACTION, 90, 0.0, [alt]), (ACTION, 90, 0.8, [alt]), (ACTION, 90, 0.0, []),
                                                 (ACTION - 2, CF_WAIT_T - 10, 0.0, [alt]), (ACTION - 2, CF_WAIT_T + 10, 0.0, [alt])):
             for src in ('order', 'camp'):
                 with self.subTest(phase=phase, left=left, progress=progress, villages=len(villages), src=src):
-                    village['siege'] = Obj(progress=progress)
+                    village = Obj(owner=Obj(kind='Harkonnen'), zone=zone, siege=Obj(progress=progress))  # fresh: the row's throttle is per target
                     by_name = {'ent.Entity.canBeAttacked': lambda e, f: False, 'logic.state.State.areAtPeace': lambda *a: False,
                                'logic.TraitsManager.getAppEndTime': lambda tm, app, end=100.0 + left: end}
                     p.setup('build_cfdec')
@@ -3338,7 +3337,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_a_refused_muster_claim_marks_nothing(self):
         a, owned = Obj(), {}
         p = self.p.setup('_emit_muster', my=[a], mlen=1, ffv=Obj(), bcmc=owned, t=100, orders=[], att=True, ffsp=0, cfh=False,
-                         ffcap=50000, fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0)
+                         ffcap=50000, fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.handlers[p.frame['helpers']['claim']] = lambda army, rank: False
         self.reaches(p, p.fb.labels['mu'] - 1, {'mud'})
         self.assertFalse(owned)
