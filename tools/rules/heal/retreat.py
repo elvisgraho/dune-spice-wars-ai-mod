@@ -9,6 +9,7 @@ from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T, _take, _give
 from rules.rotate import rotate_block
 from rules.heal.homehold import _rt_mbd, _rt_homehold
 from rules.heal.vlatch import vanilla_latch
+from rules.heal.siegekeep import _rt_sinc
 
 
 
@@ -988,86 +989,6 @@ def _rt_bkbal(rc):
                                           ('x', kcx), ('y', kcy)])
     fb.label('kb_end')
     fb.end_try(g3)
-
-def _rt_sinc(rc):
-    """Judge: a running siege of an at-war village whose side can't hold once the owner's force arrives leaves as one; logs `sinc`."""
-    (fb, zforce, b, cx, bal, helpers, raw,) = _take(rc, 'fb zforce b cx bal helpers raw')
-    # incoming force (govlead 065454, g1070-1410: Fremen's 11-army Liberate of Tuo-Al'mah read local b 6-88, the warzone raw
-    # 100 / adj 900-5800 (village militia only), until Atreides' home blob (12 armies, 528k) walked in from 235 away: 7 armies
-    # fled one by one, 13 -> 5 Fremen, the order cancelled with 3 left). The warzone sees only who stands in it. A Military
-    # siege order of ours in Action on an at-war village (not a main base / sietch: their own rules) within SITE_WZ_R of the
-    # fight, one of its armies within BK_BAL_NEAR, is judged by the battle forecast (rules/forecast.py) over SIEGE_INC_T: its
-    # own armies in full vs the owner's armies that can come (seen, remembered, or assumed at its main base), turrets and
-    # militia. Below SIEGE_KEEP_BAR the fight reads 0 and the latch holds it (every army of the siege leaves in the same
-    # ticks, vanilla's retreat then cancels the order: no piecemeal flight into the arriving stack); above it the siege
-    # stays, however the local balance reads. The launch gate (siege.py 1d) judges the same measure over the whole window
-    # at SIEGE_FC_ENTER, so a siege that passed it is not cut by this one unless the other side grew. Logs `sinc`
-    g7 = fb.try_()
-    fb.op('JTrue', cond=zforce, offset='si_end')
-    fb.op('JSLte', a=bal, b=b.const('f64', 0), offset='si_end')
-    sctl = b.field(1, 'aiController')
-    fb.op('JNull', reg=sctl, offset='si_end')
-    sords = b.field(b.field(sctl, 'aiOrders'), 'orders')
-    fb.op('JNull', reg=sords, offset='si_end')
-    sc = b.call('logic.state.Warzone.get_centroid', 0)
-    fb.op('JNull', reg=sc, offset='si_end')
-    scx, scy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=scx, src=b.field(sc, 'x'))
-    fb.op('Mov', dst=scy, src=b.field(sc, 'y'))
-    sk, sx = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    sdx, sdy, sfc = (fb.reg(cx.t('f64')) for _ in range(3))
-    sse = fb.reg(cx.t('ent.Entity'))
-    sT = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=sT, src=b.const('f64', SIEGE_INC_T))
-    sdef = fb.reg(cx.t('bool'))  # attack False: a keep judgement leaves no launch record (forecast.py `sfo` ...)
-    fb.op('Bool', dst=sdef, value=False)
-    fb.op('Mov', dst=sk, src=b.field(sords, 'length'))
-    b.loop_head('sil')
-    fb.op('JSLte', a=sk, b=b.const('i32', 0), offset='si_end')
-    fb.op('Sub', dst=sk, a=sk, b=b.const('i32', 1))
-    so = b.as_a(b.call('hl.types.ArrayObj.getDyn', sords, sk), 'logic.ai.AIOrder', 'sil')
-    fb.op('JNotEq', a=b.field(so, 'phase'), b=b.const('i32', ACTION), offset='sil')
-    fb.op('EnumIndex', dst=sx, value=b.field(so, 'type'))
-    fb.op('JNotEq', a=sx, b=b.const('i32', MILITARY), offset='sil')
-    stt = b.field(so, 'targetType')
-    fb.op('JNull', reg=stt, offset='sil')
-    fb.op('EnumIndex', dst=sx, value=stt)
-    fb.op('JNotEq', a=sx, b=b.const('i32', T_STRUCT), offset='sil')
-    sst = b.as_a(b.call('logic.ai.AIOrder.getTarget', so), 'ent.Structure', 'sil')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', sst), offset='sil')
-    _strong_site(fb, b, sst, 'sil')
-    sow = b.call('ent.Entity.get_owner', sst)
-    fb.op('JNull', reg=sow, offset='sil')  # neutral: no owner's armies to come
-    fb.op('JEq', a=sow, b=1, offset='sil')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, sow), offset='sil')
-    fb.op('Mov', dst=sse, src=sst)
-    fb.op('Sub', dst=sdx, a=b.field(sse, 'posx'), b=scx)
-    fb.op('Sub', dst=sdy, a=b.field(sse, 'posy'), b=scy)
-    fb.op('Mul', dst=sdx, a=sdx, b=sdx)
-    fb.op('Mul', dst=sdy, a=sdy, b=sdy)
-    fb.op('Add', dst=sdx, a=sdx, b=sdy)
-    fb.op('JSGt', a=sdx, b=b.const('f64', SITE_WZ_R * SITE_WZ_R), offset='sil')
-    sun = b.field(so, 'units')
-    fb.op('JNull', reg=sun, offset='sil')
-    su = _army_loop(fb, b, sun, b.field(sun, 'length'), sx, 'siu', 'sil')
-    fb.op('Sub', dst=sdx, a=b.field(su, 'posx'), b=scx)
-    fb.op('Sub', dst=sdy, a=b.field(su, 'posy'), b=scy)
-    fb.op('Mul', dst=sdx, a=sdx, b=sdx)
-    fb.op('Mul', dst=sdy, a=sdy, b=sdy)
-    fb.op('Add', dst=sdx, a=sdx, b=sdy)
-    fb.op('JSGt', a=sdx, b=b.const('f64', BK_BAL_NEAR * BK_BAL_NEAR), offset='siu')
-    _throttle(fb, b, cx, 'sinc', so, SINC_T, 'sil')
-    # the siege's own armies in full (committed), against everything that can be there within SIEGE_INC_T
-    fb.op('CallN', dst=sfc, fun=helpers['forecast'], args=[1, sse, sT, sdef, sun])
-    fb.op('JSGte', a=sfc, b=_ratio(fb, b, SIEGE_KEEP_BAR), offset='sil')
-    fb.op('Mov', dst=bal, src=b.const('f64', 0))
-    fb.op('Bool', dst=zforce, value=True)
-    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'rlatch', 1), fb.dyn(0),
-           fb.dyn(b.field(_state(fb, b, cx), 'time')))  # the latch: _rt_latch holds this fight at 0 for RETREAT_LATCH_T s
-    _log_ev(fb, b, cx, helpers, 'sinc', [('f', fb.get(1, 'kind')), ('tgt', sst), ('raw%', raw), ('fc%', sfc),
-                                         ('n', fb.dyn(b.field(sun, 'length'))), ('x', scx), ('y', scy)])
-    fb.label('si_end')
-    fb.end_try(g7)
 
 def _rt_march(rc):
     """Judge: a fight with one of our protected marchers in it counts the whole march stack (raise only); logs `mbal`."""
