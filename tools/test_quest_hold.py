@@ -40,10 +40,11 @@ class QuestHold(unittest.TestCase):
     def test_runs_to_its_end_for_every_case(self):
         spice = [Obj(target=Obj(resource='Spice'), vals=[Obj(val=100)])]
         other = [Obj(target=Obj(resource='Intel'), vals=[Obj(val=100)])]
-        for name, conds, stock, cost in (('spice, short', spice, 300, 700), ('spice, covered', spice, 900, 700),
-                                         ('no spice', other, 300, 700), ('no conditions', [], 300, 700)):
+        for name, conds, stock, cost, rem in (('spice, short', spice, 300, 700, 300.0), ('spice, covered', spice, 900, 700, 300.0),
+                                              ('no spice', other, 300, 700, 300.0), ('no conditions', [], 300, 700, 300.0),
+                                              ('spice, tax due', spice, 405, 365, -0.5), ('spice, tax due, covered', spice, 900, 365, 0.0)):
             with self.subTest(case=name):
-                end, ran, _rows = self.run_wrapper(conds, stock, cost)
+                end, ran, _rows = self.run_wrapper(conds, stock, cost, rem=rem)
                 self.assertIn(end, {'r', 'h'})
                 self.assertEqual(end == 'r', ran)
 

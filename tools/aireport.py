@@ -73,7 +73,7 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   okeep : f, n, ph (our Military order kept before Action after that removal, n armies left)
   rfail : r, f, at (step probe: the last run of rule r for faction f died at step id `at` = work/crumbs.json source line)
   dfull : f (checkStructures' all-in fallback on full CP blocked; rules/army.py cp-defense)
-  qhold : f, price, stock, cost, rem, net (a Spice-costing quest's auto-completion refused: the tax would go uncovered; rules/questhold.py)
+  qhold : f, price, stock, cost, rem, net, late, slack (a Spice-costing quest's auto-completion refused: the tax would go uncovered; late = s past the due date, slack < 0 = Spice short after paying; rules/questhold.py)
   sphold : f (vanilla's checkCHOAMShares skipped: f's own main base is besieged; rules/siegespend.py)
   dtru  : f, a, to, src (an army a of a faction at Peace with f taken for an enemy and dropped; src defense = checkStructures' Defense group, defworm = addOrder's Defense worm test, action = checkActionOrder's ArmyFight; once per faction per 30 s; rules/army.py defense-truce / peace-targets)
   cpdis : f, a, cp, free (CP overflow: temporary army a disbanded, cp = its CP upkeep, free = net CP before; rules/army.py)
