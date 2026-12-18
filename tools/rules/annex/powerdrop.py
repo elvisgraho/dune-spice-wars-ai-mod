@@ -18,6 +18,10 @@ pick the pass our power covers it, with no timer and no memory (the reading is t
 kill has its own gates), the pressed village and the capture focus stand (their own rules decide, annex/focus.py would drop a
 focus that left the list `gone` and swap back).
 
+A neutral village is judged the same way at SIEGE_KEEP_BAR (the bar of the keep that cancels a running siege, `sinc`; the launch gate
+does not judge neutrals and join.py's step 4 refuses the force it sizes): without it the pick kept a neutral village the keep cancelled
+on arrival (Harkonnen 140258: Tuoin x7 at Authority 500 while Tab-Al'nit / Sablat / O-waz were payable).
+
 Map `apw` (village -> the pass time it was weak): written in the first loop, read in the second, which removes the entries equal to
 the pass time. Log `apower` (f, n dropped, ok = candidates that stay, tgt / fc% / bar of the last one dropped) per 30 s per
 faction."""
@@ -79,10 +83,17 @@ def build_power_drop(cx, helpers, new_ids):
     fb.op('JEq', a=fb.dyn(se), b=prs, offset=st_)
     fb.op('JEq', a=b.cast(fb.get(se, '__uid'), 'i32'), b=fxu, offset=st_)
     ow = b.call('ent.Entity.get_owner', se)
-    fb.op('JNull', reg=ow, offset=st_)  # neutral: the gate does not judge it
+    # a NEUTRAL village is judged too, at the siege keep's bar (SIEGE_KEEP_BAR, rules/heal/siegekeep.py `sinc`): a siege the keep
+    # cancels on arrival (match 20261218-140258: Harkonnen's 7 Annexes of Tuoin at 500 Authority, `sinc` fc 43-61, Smugglers' at fc 65;
+    # the launch gate does not judge neutrals) must not stay the pick while another village is payable
+    fb.op('JNull', reg=ow, offset='pw_neu')
     fb.op('JEq', a=ow, b=fac, offset=st_)
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=st_)  # the base kill has its own gates
     emit_fc_bar(fb, b, cx, fac, None, fcbar)
+    fb.op('JAlways', offset='pw_fc')
+    fb.label('pw_neu')
+    fb.op('Mov', dst=fcbar, src=_ratio(fb, b, SIEGE_KEEP_BAR))
+    fb.label('pw_fc')
     emit_fc_ratio(fb, b, cx, helpers, fac, se, fct, fcr, fco, fcth, st_)  # no reading: it stays
     fb.op('JSGte', a=fcr, b=fcbar, offset=st_)
     b.call('haxe.ds.ObjectMap.set', apw, fb.dyn(se), fb.dyn(now))

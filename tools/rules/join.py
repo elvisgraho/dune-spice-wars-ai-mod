@@ -348,11 +348,24 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     # 4. a sietch / renegade base the joined force can't take at SITE_REQ by our measure (the one siege-engage judges):
     # empty pick (vanilla's own estimate passed Smugglers' whole army, 10 armies, 6 of them Sneaks / Demos / a
     # Drone, at 1.42 on Qaf-tah's 289k militia: -80% in 19 s; Ubanim at 2.1 x terrain 1.3 won)
-    fb.op('JSLte', a=jmin, b=b.const('i32', 0), offset='jlog')
+    # a neutral village (no owner, not a main base): the same empty pick below SIEGE_KEEP_BAR x its side, the bar of the siege keep
+    # (heal/siegekeep.py `sinc`) that cancels the order on arrival otherwise (match 140258: Harkonnen's 7 Annexes of Tuoin sized at
+    # M / H 0.34-0.74 over 90 s, `sinc` fc 43-61 at contact, Smugglers' at fc 65; the launch gate 1d judges only owned villages, so
+    # nothing else compared the force with the keep). Log `sweak` like the sietch's
     e = fb.reg(cx.t('f64'))
+    fb.op('JSGt', a=jmin, b=b.const('i32', 0), offset='jw_site')
+    fb.op('JNotNull', reg=tfw, offset='jlog')
+    fb.op('JNull', reg=st, offset='jlog')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='jlog')
+    fb.op('Mul', dst=e, a=h, b=_ratio(fb, b, SIEGE_KEEP_BAR))
+    fb.op('SDiv', dst=e, a=e, b=tf)
+    fb.op('JSGte', a=m, b=e, offset='jlog')
+    fb.op('JAlways', offset='jw_empty')
+    fb.label('jw_site')
     fb.op('Mul', dst=e, a=h, b=_ratio(fb, b, SITE_REQ))
     fb.op('SDiv', dst=e, a=e, b=tf)
     fb.op('JSGte', a=m, b=e, offset='sgo')
+    fb.label('jw_empty')
     wn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=wn, src=b.field(res, 'length'))
     b.loop_head('jw_pop')
