@@ -412,8 +412,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Harkonnen / Smugglers stacks were cut 300-550 out, 35-140 s after the admit, by worms and by Atreides field armies of
   340-650k fighting each stack alone (Smugglers at 805-845,920-1080 in 5 goes; Harkonnen 855-940,770-850 in 2): `onring`
   never showed them with more than 1-2 armies, and the 2060-2690 goes ended `kabort` at kdue + 61-66 with ring 0.
-  Harkonnen's 39 s late start in go 2060 was a foothold Annex with no posted walk (by design). Agents on: the route
-  over the worm ground, and the stacks beaten one by one by the interceptor.
+  Harkonnen's 39 s late start in go 2060 was a foothold Annex with no posted walk (by design).
+  March stack (9ee6e6c, unrun): in go 2380 Smugglers' front 5 of 10 marchers (raw 0.74 x 0.8 enemy land = 0.59 vs
+  Atreides' 346k at 861,1177) fled army by army while the whole stack was ~2.1 x; the rear half walked on to a hop
+  100-135 away into the same fight alone (also go 1050 / 2060, Fremen go 2380). The warzone balance counts only armies
+  within FLEE_R. Now `heal/retreat.py` `_rt_march` counts our and the plan partners' marchers within MARCH_JOIN_R (250)
+  of a fight that has one of our marchers (raise only, not over a deliberate 0; row `mbal`), and a stack that holds is
+  announced (`mfx` / `mfy` / `mft`): go.py sends its marchers in reach straight to it for MARCH_JOIN_T (15 s). Check:
+  `mbal` raw% / adj% / st% / n; no `bcmem loss flee` while st% > 65; rear `dact` Move to the `mbal` point within ~20 s;
+  `onring` for Harkonnen / Smugglers above 1-2. Open: a lone army strung 300+ ahead of its partners (outside 250);
+  raze.py's wave loop has no join.
   Micro, one owner across warzones (a86f638, 7b5054a, unrun): vanilla `unitMicroManagement` runs one micro pass per
   warzone the army is in (`cf.armies` = `warzone.getEntities`), each with its own target / Reposition point, so a
   multi-warzone army got 2-3 orders a tick (Fremen 2808 / 21263: ArmyFight 7476, ArmyFight 17582, ArmySiege 2122; 198
