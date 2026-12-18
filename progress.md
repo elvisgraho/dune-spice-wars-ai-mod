@@ -1687,12 +1687,17 @@ Base kill and armies:
   a capture (`snap` au vs `nolaunch` Annex NotEnoughArmies / NoAvailableArmy): killplan Harkonnen d73-134 no capture (au 32
   -> 398), Fremen d60-105 au 209-434 (`nlarm` ms 12: armies in vanilla Military orders); govlead Fremen at the 500 cap
   d136-175 (Fremen stall agent; an expansion-duty army out of vanilla Military orders follows its report). Agents on: govlead Harkonnen pillaged neutral Gdak (g840) / Qadlulah (~d35) with au 350-445
-  and `space Annex stuck`, before Instill Fear (d70), annexed only d150 / d155 (raid.py C2 gate); vanilla CHOAM 20-lots spent
-  95k / 66k / 24k / 12k Solari (govlead) for 28.6 / 25.7 / 14.8 / 7.7 %, nobody reached 30 %; expansion research late or
+  and `space Annex stuck`, before Instill Fear (d70), annexed only d150 / d155 (raid.py C2 gate); expansion research late or
   never (LayoftheLand d136-171 / never, LocalDialect after the CHOAM chain, OutpostLogistics only Fremen / Harkonnen);
   Atreides researched WaterSellers d41 but built no Crafts Workshop (first pick d107, `bstall` r157 village slots full);
   Harkonnen Trade Agreements cut its Authority income ~31 % (d73-100, `dtrt`, aup 7.2 -> 4.96) while Authority-bound;
   Influence at the cap (govlead Harkonnen 109 d, Fremen 73 d; user's Landsraad agenda rule).
+  Built (43) (cb3e6cf, unrun; overturns d666feb / e2cc238, which skipped vanilla's lots only in a base siege): vanilla's
+  `checkCHOAMShares` 20-lots took 95k / 66.5k / 24k / 11.5k Solari (govlead Smugglers / Atreides / Harkonnen / Fremen) for
+  28.6 / 25.7 / 14.8 / 7.7 %; nobody reached the 30 % line, shares pay no dividend (only the 10 / 30 / 50 % lines and
+  Corrino's per-1 %), a sale returns 0.8 / 1.4 of the quote, and the lots pushed the quote to ~480 past CH_STAKE_PX 200 (our
+  stake buys answered `price` 43 x). `siegespend.py` now skips the call for every AI of ours; `_stake_buy` is the one buyer.
+  Check: no `chtx src ai` for our AIs, `chbuy` only for Corrino / Harkonnen / Smugglers lines or a block / route.
 - Turret lethality (`TURRET_H` 1500, guess): no turret sample in `sfire` (`cv` 0). Needs one army sieging several 2+
   turret villages with no defenders plus a main-base siege; take TURRET_H from the excess over the 3.1 life/s baseline.
 - Oppression: compare `soln` and rebel armies with a non-casting match on the same seed before raising `OPP_REBEL_DAYS`
@@ -1741,8 +1746,7 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 
 ## Ruled out and constraints
 
-- Vanilla's `checkCHOAMShares` is wrappable at its one `regularUpdate` call site (the "no veto" note covers `buyShares`
-  dispatch only). The CP developments score last for non-Military AI types: only a research request raises the cap.
+- The CP developments score last for non-Military AI types: only a research request raises the cap.
 - Launch patched games through Steam (direct `D4X.exe` can report JIT failures on working builds). Keep every emitted
   function's frame under `bcheck.FRAME_BUDGET` (128 KB; a 528 KB one quit the game); `MakeEnum` must match the parameter count.
 - Use `AIEntityGroup` for ArmyFight and live order scans, not `Unit.aiOrder`. Read contest state from the structure's
