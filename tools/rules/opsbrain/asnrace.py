@@ -37,22 +37,58 @@ ASN_INTEL_DAY = next(q['qty'] for q in _FAC['productionPerAgent'] if q['res'] ==
 # constant is its row index in the data. With 3 agents and no counter-intel agent the run is 50 / 3 days; with one counter-intel agent the
 # progress tends to 3 / 0.065 = 46 < 50 and never completes: only a target without counter-intel agents can be assassinated (`opatg` cia)
 ASN_RUN_D = _const('Assassination_Score_Required') / (_const('Assassination_Progress_Per_Agent') * ASN_FAC_AGENTS)
+ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _const('Assassination_Score_Required')   # share of the cap per day at factor 1
 ASN_LEAD_D = 15    # days: the agent reroll (AI_Spying_RerollAgents_Cooldown_Days, 10 on Hard), cells placed, the assassin's walk
 
 
-def emit_race(fb, b, cx, sp, f, race, eta, need, done):
+def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     """Inside `checkAssassinationTarget`'s wrapper after vanilla ran: register `sp` is the Spying, `f` its faction. Sets
     `race` (i32, 1 = the target is ours by this rule), `eta` / `need` (f64, days: the racer's finish, the assassination)
     for the `opatg` row; jumps to `done` when nothing is to be changed."""
     vanilla_gate_path(fb, b, sp, ('f',), done)  # rules/vgate.py: a vanilla faction keeps vanilla's target
     spm = b.call('ent.Faction.get_spyManager', f)
     fb.op('JNull', reg=spm, offset=done)
-    fb.op('JTrue', cond=b.call('logic.faction.SpyManager.isAssassinating', spm), offset=done)  # never retarget a running one
     asn = _global_map(fb, b, cx, bks.ASN_TARGET)
+    blk = _global_map(fb, b, cx, bks.ASN_BLOCK)
     own = b.cast(b.call('haxe.ds.ObjectMap.get', asn, fb.dyn(f)), 'ent.Faction')
     cur = b.field(sp, 'assassinationTarget')
+    idle = _uid('aridle')
+    fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', spm), offset=idle)
+    # a running one is never retargeted. Ours stops when its own progress rate cannot finish before the racer does: the rate is
+    # (agents on the target x Assassination_Progress_Per_Agent x `assassination.factor`) / cap per day, and the factor only
+    # falls (the target's counter-intel agents, which we cannot see: NbAgents is the total, `information` sheet)
+    fb.op('JNull', reg=own, offset=done)
+    fb.op('JNotEq', a=cur, b=own, offset=done)
+    sev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_HEG), fb.dyn(own))
+    fb.op('JNull', reg=sev, offset=done)
+    fb.op('SafeCast', dst=eta, src=sev)
+    fac_ = b.call('logic.faction.SpyManager.getAssassinationFactor', spm)
+    left = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=left, a=b.const('f64', 1), b=b.call('logic.faction.SpyManager.getAssassinationPercent', spm, own))
+    rate = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=rate, a=fac_, b=b.const('f64', ASN_RATE_K))
+    fb.op('Mul', dst=need, a=rate, b=eta)  # the share of the cap it still adds before the racer finishes
+    fb.op('JSGte', a=need, b=left, offset=done)
+    b.call('logic.faction.SpyManager.doCancelAssassination', spm, own)
+    b.call('haxe.ds.ObjectMap.set', blk, fb.dyn(f), fb.dyn(own))
+    b.call('haxe.ds.ObjectMap.remove', asn, fb.dyn(f))
+    v0 = fb.reg(cx.t('void'))
+    fb.op('Call1', dst=v0, fun=cx.fn('logic.ai.Spying.rerollAgentAssignments').findex.value, arg0=sp)  # the agents go back to the loadout
+    _throttle(fb, b, cx, 'asnstop', f, 30, done)
+    _log_ev(fb, b, cx, helpers, 'asnstop', [('f', fb.get(f, 'kind')), ('to', fb.get(own, 'kind')), ('fac', fac_),
+                                                ('left', left), ('eta', eta)])
+    fb.op('JAlways', offset=done)
+    fb.label(idle)
+    # a stopped racer stays blocked while our decision still names it
+    bv = b.cast(b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(f)), 'ent.Faction')
     t1 = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(f)), 'ent.Faction')
     t2 = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(f)), 'ent.Faction')
+    nb = _uid('arnb')
+    fb.op('JNull', reg=bv, offset=nb)
+    fb.op('JEq', a=bv, b=t1, offset=nb)
+    fb.op('JEq', a=bv, b=t2, offset=nb)
+    b.call('haxe.ds.ObjectMap.remove', blk, fb.dyn(f))
+    fb.label(nb)
     # our own pick stays while it is still a racer of our decision (the setup's agents and Intel are spent)
     keep = _uid('arkeep')
     fb.op('JNull', reg=own, offset=keep)
@@ -78,6 +114,7 @@ def emit_race(fb, b, cx, sp, f, race, eta, need, done):
         fb.op('JNotNull', reg=want, offset=nx)
         fb.op('JNull', reg=t, offset=nx)
         fb.op('JEq', a=t, b=f, offset=nx)
+        fb.op('JEq', a=t, b=bv, offset=nx)  # its assassination was stopped on our own rate
         ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_HEG), fb.dyn(t))
         fb.op('JNull', reg=ev, offset=nx)  # not on the Hegemony route: no racer
         fb.op('SafeCast', dst=eta, src=ev)

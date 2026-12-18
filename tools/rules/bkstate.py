@@ -735,3 +735,4 @@ def heg_contender(fb, b, cx, x, leader, yes):
 
 
 ASN_TARGET = 'asnt'    # faction -> the racer it took as its assassination target (rules/opsbrain/asnrace.py; read by agents.py steering and loadouts.py scores; removed when dropped)
+ASN_BLOCK = 'asnx'     # faction -> the racer whose assassination it stopped because its own progress rate fell short (rules/opsbrain/asnrace.py; no restart, no Cells / Assassination purchase on it while it stays a racer of our decision)

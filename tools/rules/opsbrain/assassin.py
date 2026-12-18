@@ -267,7 +267,7 @@ def build_asn_target(cx, helpers, new_ids):
     fb.op('JNull', reg=0, offset='rc_end')
     rf = b.field(0, 'f')
     fb.op('JNull', reg=rf, offset='rc_end')
-    emit_race(fb, b, cx, 0, rf, race, eta, need, 'rc_end')
+    emit_race(fb, b, cx, helpers, 0, rf, race, eta, need, 'rc_end')
     fb.label('rc_end')
     fb.end_try(g4)
     g2 = fb.try_()
