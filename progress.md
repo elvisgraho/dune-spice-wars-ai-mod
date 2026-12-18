@@ -79,6 +79,22 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (126) (d72decc, unrun; refines cc8f8b5 = Built (120), no earlier rule overturned): the village strike's three open items.
+  (1) Arrival sync: the members' gathering points lay 140-290 from V and one `bcffgo` launched all, so packs landed one at a
+  time. `vs_walk` posts each member's longest pack walk (`bcvsw`: distance less BC_AT_RING over `getSpeed`, the go's clamps),
+  `vs_launch` posts the longest among the gathered packs (`bcvsd`), `vs_shift` makes a member's launch = `bcffgo` + (that - its
+  own); the existing launch / supply gate stay, no second gate. (2) Level 2, phase 0: `vs_l2` (muster, after the chain pick
+  ends with no village) re-enters the pass as a striker for V (`vs2`) when the entry bar is unmet (`bcrr` fresh < 1) and no
+  candidate waits on Authority (`ncost` 0); never with the muster able to start, so no muster / base strike is held. (3) Strat
+  press: `vs_yield`: a strike member presses no leader village but V (pick `bkp` candidates, keep `drop why vs`; an occupation
+  under way finishes). Removed: the press's free choice among the leader's other villages for strike members; raid.py's own
+  leader-village Liberates: its own agent. Check (`normal` match, level 1-2 vs a leader): `bcamp vstrike` with
+  one `tgt` also from a level-2 member in phase 0 (`footx` why 5 just before, `bcrr` < 1); `footgo` rows of the members
+  within the walk difference of each other and `footsg` n > 0 from 2+ members within ~30 s; no `strat press` / `raid start` on
+  a leader village other than `tgt` from a strike member; `strat drop why vs`; no `bcamp phase` 0 -> 1 delayed by a `vstrike`.
+  Unverified: the frame (`build_bk_campaign` +~150 registers), the second run's `be_d` re-entry in a live pass, the speed /
+  distance walk model against the real arrival, a re-launch at the window's end while a late member still waits (it pauses
+  its send until its own time).
   Built (125) (e85357c, unrun; refines 1be14e2 / Built (121) and 4ded5fa `rvq`, the hold rule unchanged): one reservation
   ledger. The 112940 Atreides drops (Plascrete 463 -> 37, Solari 1251 -> 260 g3490-3552) were the Hall itself: Success
   pays at once, `bstart` is logged ~240 game s later (Hall paid g3545, `bstart` g3784); Plascrete is only ever a building
@@ -2466,8 +2482,9 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 
 ## Ruled out and constraints
 
-- A coalition village strike is level 1 only; the base campaign (level 2, its phase-0 foothold chain included) keeps
-  the base. A Pillage of a leader village does not cut its Hegemony (the village stays owned, its workshop runs): the
+- A coalition village strike is level 1, plus a level-2 member in phase 0 only when its foothold chain has no village, the
+  entry bar is unmet and the chain waits on no Authority (`vs_l2`); the base campaign keeps the base: no muster or base strike
+  is ever held for the village, phases 1-3 never enter it. A Pillage of a leader village does not cut its Hegemony (the village stays owned, its workshop runs): the
   strike takes Annex, else Liberate, else Pillage.
 - The CP developments score last for non-Military AI types: only a research request raises the cap.
 - Launch patched games through Steam (direct `D4X.exe` can report JIT failures on working builds). Keep every emitted
