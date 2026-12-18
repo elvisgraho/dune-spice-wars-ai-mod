@@ -116,7 +116,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for why, nk, cm in ((4, 3.0, 150.0), (4, 1.0, 150.0), (4, 3.0, 9999.0), (5, 3.0, 150.0), (0, 0.0, 150.0)):
             with self.subTest(why=why, nk=nk, cm=cm):
                 p = self.p.setup('_emit_muster', ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
-                                 zero=0.0, ffca=cm, ffup=0.0, ffpd=0.0)
+                                 zero=0.0, ffca=cm, ffup=0.0, ffpd=0.0, ffpn=float(1 << 30))
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 self.reaches(p, 'ff_d', {'dn_d'})
                 den, need = p.maps[p.map_ids['bcden']], p.maps[p.map_ids['bcdnk']]
@@ -300,7 +300,8 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 'sp_n3', {'sp_d'})
         # a new go (phase -> 2) drops the last go's arrival plateau (peak + timer): it must not read a plateau at once
         base2 = Obj()
-        p = self.p.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base2, ph=1, nph=2, t=300.0, bcp={}, bcpt={}, bccs={}, bcgo={})
+        p = self.p.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base2, ph=1, nph=2, t=300.0, bcp={}, bcpt={}, bccs={}, bcgo={},
+                         gmc=0)
         p.maps[p.map_ids['bcsap']][base2] = 500.0
         p.maps[p.map_ids['bcsat']][base2] = 100.0
         self.reaches(p, 'p_set', {'p_log'})
