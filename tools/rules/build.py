@@ -824,7 +824,7 @@ WATER_KINDS = ('WindTrap', 'DewCollector')   # the per-wind water producers (dat
 def build_reach_water(cx, helpers, new_ids, inner):
     """Reach water (AI-POLICY "Reach is water"): score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks)
     called by wonder-steer instead of `inner` (the econ score under it). While the faction's reach is short (`reach_short`,
-    rules/reachwater.py: its last launch ended NotEnoughArmies / ArmyNotStrongEnough and its net water is below REACH_WAT) a
+    rules/reachwater.py: its last launch ended NotEnoughArmies / ArmyNotStrongEnough and the max supply it lacked for a failed walk is within REACH_NEED_MS) a
     per-wind water producer (WATER_KINDS) on a village of ours on our land (not a main base) that can go up now, once paid or
     once the fight there ends (checkAddUpgrade Success / MissingResources / TRANSIENT; not full, not under construction) scores
     max(score, 0) + REACH_WATER_W + REACH_WIND_W x the village's wind, so the windier village goes first and the economy's
