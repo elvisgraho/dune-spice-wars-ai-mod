@@ -47,7 +47,7 @@ from rules.army import _one_site
 from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
 from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
-from rules.bkstate import (DAY, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK,
+from rules.bkstate import (DAY, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK, T_ROW, KIT_KEEP,
                            T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN, T_NEEDS, T_SETTLED,
                            T_CTR, T_CTRO, T_GDKEY, T_FIN, denial_need, plan_did)
 
@@ -77,6 +77,18 @@ def _nul(fb, t):
 
 def _mset(fb, b, m, key, val):
     b.call('haxe.ds.ObjectMap.set', m, fb.dyn(key), fb.dyn(val))
+
+
+def kit_extra(fb, b, cx, fac, dst):
+    """dst (f64) = the Intel keep a give adds to KEEPS['Intel']: the kit preparer's Defense Breaches quote (map KIT_KEEP, posted
+    by opsbrain/buying.py while its kit reserve stands) above the plain keep, else 0. Intel under the quote is the base kill's."""
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    u = _uid('kxe')
+    q = _map_val(fb, b, cx, _global_map(fb, b, cx, KIT_KEEP), fac, u)
+    fb.op('Sub', dst=dst, a=q, b=b.const('f64', KEEPS['Intel']))
+    fb.op('JSGt', a=dst, b=b.const('f64', 0), offset=u)
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    fb.label(u)
 
 
 def _ceil_unit(fb, b, cx, x, dst):
@@ -400,6 +412,7 @@ def build_trade_exec(cx, helpers):
     _mset(fb, b, _global_map(fb, b, cx, T_BASE), 0, a0)
     _mset(fb, b, _global_map(fb, b, cx, T_PEER), 0, 1)
     _mset(fb, b, _global_map(fb, b, cx, T_ASK), 0, 5)
+    _mset(fb, b, _global_map(fb, b, cx, T_ROW), 0, 8)
     fb.label('sdone')
     _mset(fb, b, _global_map(fb, b, cx, T_SETTLE), 0, stl)
     fb.op('JAlways', offset='fin')
@@ -636,7 +649,13 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     fb.label('fb0')
     _map_val(fb, b, cx, _global_map(fb, b, cx, T_ASK), fac, 'fq0', dst=aq0)
     fb.label('fq0')
-    fb.op('Sub', dst=dlt, a=b.call('ent.Faction.getResource', fac, b.const('i32', 0)), b=base)
+    # the ask resource's row as of the send (T_ROW; the goods pass asks Intel / Solari / Plascrete, not only Spice: killplan 043714
+    # read the Spice stock against an Intel base, so three accepted kit offers settled as `refused`)
+    arow = _i(fb, cx)
+    fb.op('Mov', dst=arow, src=b.const('i32', 0))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, T_ROW), fac, 'fr0', dst=arow)
+    fb.label('fr0')
+    fb.op('Sub', dst=dlt, a=b.call('ent.Faction.getResource', fac, arow), b=base)
     fr = fb.reg(cx.t('String'))
     fb.op('Mov', dst=fr, src=fb.string('settled'))
     fb.op('Mul', dst=aq0, a=aq0, b=_ratio(fb, b, 0.9))
@@ -873,9 +892,11 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     gq, gbest, gu = _f(fb, cx), _f(fb, cx), _f(fb, cx)
     fb.op('Mov', dst=gbest, src=zero)
     fb.op('Mov', dst=gq, src=zero)
+    kx = _f(fb, cx)
+    kit_extra(fb, b, cx, fac, kx)
     for res_ in GIVES:
         nx = _uid('tgn')
-        extra = rsv if res_ == 'Influence' else zero
+        extra = rsv if res_ == 'Influence' else (kx if res_ == 'Intel' else zero)
         gargs = [fac, b.const('i32', TR_RES[res_]), b.const('f64', TR_WEIGHT[res_]), b.const('f64', KEEPS[res_]), extra, needw]
         fb.op('CallN', dst=gu, fun=give, args=gargs)
         fb.op('JSLt', a=gu, b=zero, offset=nx)

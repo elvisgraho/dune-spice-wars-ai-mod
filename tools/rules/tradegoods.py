@@ -47,7 +47,7 @@ from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
-                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked)
+                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra)
 
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)
 TREATY_FOR = (('Influence', 'PoliticalAgreement'), ('Solari', 'TradeAgreement'))  # treaty `linkedResource`
@@ -80,6 +80,8 @@ def _pick_give(fb, b, cx, fac, give, ex, needw, rsv, gnm, gq):
     fb.op('Mov', dst=gq, src=zero)
     gbest, gu, sc = _f(fb, cx), _f(fb, cx), _f(fb, cx)
     fb.op('Mov', dst=gbest, src=zero)
+    kx = _f(fb, cx)
+    kit_extra(fb, b, cx, fac, kx)  # the kit preparer's Intel under its Defense Breaches quote is not a give
     for res_ in GIVES:
         nx = _uid('pgn')
         for e in ex:
@@ -87,7 +89,7 @@ def _pick_give(fb, b, cx, fac, give, ex, needw, rsv, gnm, gq):
             fb.op('JNull', reg=e, offset=sk)
             fb.op('JEq', a=b.call('String.__compare', e, fb.string(res_)), b=b.const('i32', 0), offset=nx)
             fb.label(sk)
-        extra = rsv if res_ == 'Influence' else zero
+        extra = rsv if res_ == 'Influence' else (kx if res_ == 'Intel' else zero)
         fb.op('CallN', dst=gu, fun=give, args=[fac, b.const('i32', TR_RES[res_]), b.const('f64', TR_WEIGHT[res_]),
                                                b.const('f64', KEEPS[res_]), extra, needw])
         fb.op('JSLt', a=gu, b=zero, offset=nx)
