@@ -119,6 +119,7 @@ def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
 def build_bk_campaign(cx, helpers, pw, free):
     """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3, first slice). Every BC_T s per
     faction at level 2 (assault) against its target L (its own victory decision) with the base B it is bound to (map `bcb`):
+    (A level-1 (disrupt) member runs only the attrition capture of the muster part: `lo`.)
     - the numbers (every member computes the same ones, so all reach the same phase without messaging): D = the
       battle forecast's their side at B (BC_FC_T: its guns, L's armies that can be there; common._fc_theirs; shared:
       the trimmed mean of the members' fresh readings), P = the power of every member's armies (members: level >= 2 against
@@ -178,7 +179,14 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('JNull', reg=lv, offset='end')
     li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=li, src=lv)
-    fb.op('JSLt', a=li, b=b.const('i32', 2), offset='end')
+    fb.op('JSLt', a=li, b=b.const('i32', 1), offset='end')
+    # a level-1 (disrupt) member runs the attrition part only (its own foothold / step capture, muster.py): the plan fell from
+    # intervene to disrupt and 12 armies plus 382 Authority sat idle g3130-4076 (killplan 070433, Harkonnen: no capture path at level 1)
+    lo = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=lo, value=False)
+    fb.op('JSGte', a=li, b=b.const('i32', 2), offset='lv_ok')
+    fb.op('Bool', dst=lo, value=True)
+    fb.label('lv_ok')
     ld = _bk_target(fb, b, cx, fac, 'end')  # this faction's own target (its victory decision), never a State-wide leader
     # Plan membership can precede a successful declaration. Never take armies for a peaceful target.
     # A member out of war with the target (a forced peace and its grace period: Diplomatic Congress winner, PeaceGracePeriod)
@@ -237,13 +245,26 @@ def build_bk_campaign(cx, helpers, pw, free):
     b.call('haxe.ds.ObjectMap.remove', bcsg, fb.dyn(fac))
     fb.label('sg_ok')
     fb.op('JFalse', cond=npc, offset='np_war')
+    fb.op('JTrue', cond=lo, offset='end')  # a disrupt member at peace has no staging to keep
     _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free)
     fb.op('JAlways', offset='end')
     fb.label('np_war')
     c = SimpleNamespace(**locals())  # the context the per-section emitters share (their locals)
+    fb.op('JTrue', cond=lo, offset='lo_in')
     _emit_numbers(c)
     _emit_cfhold(c)
     _emit_phase(c)
+    fb.op('JAlways', offset='lo_j')
+    # level 1: no numbers, no phase (the shared per-base state is the members' own): attrition, so the member part runs only the
+    # capture (it reads these)
+    fb.label('lo_in')
+    fb.op('Mov', dst=c.ph, src=b.const('i32', 0))
+    fb.op('Bool', dst=c.cfh, value=False)
+    fb.op('Bool', dst=c.relo, value=False)
+    fb.op('Mov', dst=c.relq, src=zero)
+    fb.op('Bool', dst=c.spo, value=False)
+    fb.op('Mov', dst=c.spq, src=zero)
+    fb.label('lo_j')
     _emit_member(c)
     _emit_muster(c)
     _emit_go(c)
