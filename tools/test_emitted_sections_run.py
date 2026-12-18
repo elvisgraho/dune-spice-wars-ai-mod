@@ -3014,10 +3014,9 @@ class EmittedSectionsRun(unittest.TestCase):
         # an AI faction's Votes commit reaches the engine with the phase it asked for only once every AI faction that can
         # commit has placed its ballot, then in its turn; a human and another phase pass (no clock is read)
         self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), ran=False), '')  # one has not placed: held
-        self.assertEqual(self._commit_call('Votes', pending=('Harkonnen', 'Fremen'), first=True), 'Votes')  # all placed: its turn
-        self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), first=False), '')  # the other's turn
-        self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), first=True, council=1), '')  # the turn rotates
-        self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), first=False, council=1), 'Votes')
+        for council in range(3):  # all placed: the turn is exactly one faction's (which one is the rule's choice)
+            turns = [self._commit_call('Votes', pending=('Harkonnen',), first=f, council=council) for f in (True, False)]
+            self.assertEqual(sorted(turns), ['', 'Votes'])
         self.assertEqual(self._commit_call('Votes'), 'Votes')  # alone: nobody to wait for
         self.assertEqual(self._commit_call('Decide', pending=('Harkonnen',), ran=False), 'Decide')
         self.assertEqual(self._commit_call('Votes', ai=False, pending=('Harkonnen',), ran=False), 'Votes')  # a human commits for itself

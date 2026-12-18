@@ -223,7 +223,7 @@ def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
     `pend` (i32) += 1 for each of them that can still commit (`hasAction`). A faction whose first call of this council ran
     (marker CN_VOTED, set by our placeVotes wrapper, the test `councilpool` uses: vanilla re-places the same ballot every
     tick and our own rules only trim it, so it is its final one but for a late move) adds CN_TENT_MARGIN at most, the ballot
-    itself being read on the open tally, also when it placed nothing (govlead 023737 C3: Fremen's 0 ballot counted as its
+    itself being read on the open tally, also when it placed nothing (a human with a placed ballot too) (govlead 023737 C3: Fremen's 0 ballot counted as its
     974 bank, so Harkonnen kept 1040 for a 6-vote opposition and Atreides never cut 970 on WarOfAssassins); one that has not
     run yet adds all it may still cast (`getFactionVotesLeft`). Before the commit deferral (`build_council_commit`) every
     uncommitted faction counted whole, which kept an early voter's ballot whole."""
@@ -245,8 +245,11 @@ def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=yl)
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, y), offset=yl)
     fb.op('Mov', dst=left, src=b.call(LM + 'getFactionVotesLeft', lm, r, y, nl3))
+    mg = _uid('pnm')
+    fb.op('JSGt', a=b.call(LM + 'getFactionTotalPlacedVotes', lm, y), b=zi, offset=mg)  # a placed ballot (a human's too)
     _map_val(fb, b, cx, vmg, y, kp, dst=pv)  # no marker: its first call has not run, all it may cast counts
     fb.op('JSLt', a=pv, b=nwc, offset=kp)
+    fb.label(mg)
     fb.op('JSLte', a=left, b=b.const('i32', CN_TENT_MARGIN), offset=kp)
     fb.op('Mov', dst=left, src=b.const('i32', CN_TENT_MARGIN))
     fb.label(kp)

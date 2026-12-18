@@ -1123,6 +1123,7 @@ def build_council_commit(cx, helpers, new_ids):
     y, lead = fb.reg(cx.t('ent.Faction')), _nul(fb, cx.t('ent.Faction'))
     one = b.const('i32', 1)
     fb.op('Mov', dst=start, src=b.call(LM + 'get_currentCouncilNumber', 0))
+    fb.op('JSLte', a=nf, b=zi, offset='cm_sd')  # an empty list: no turn to place (and no endless loop below)
     b.loop_head('cm_sl')  # start = council number mod faction count
     fb.op('JSLt', a=start, b=nf, offset='cm_sd')
     fb.op('Sub', dst=start, a=start, b=nf)
