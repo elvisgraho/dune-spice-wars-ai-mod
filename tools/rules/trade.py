@@ -44,7 +44,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.game_data import game_rows
 from rules.vgate import vanilla_gate, gate_site
 from rules.army import _one_site
-from rules.taxprobe import tax_pre_row
+from rules.taxprobe import tax_pre_row, spice_step_row
 from rules.taxreading import emit_tax_reading
 from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
 from rules.councilobj import inf_reserve
@@ -650,6 +650,7 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     zero, one = b.const('f64', 0), b.const('f64', 1)
     t, rem, gk, gc, nd, key = (_f(fb, cx) for _ in range(6))
     ask, askf, cap, best, bsur, wsp, prem, tries = (_f(fb, cx) for _ in range(8))
+    cwar, clead, chold, cref, csur = (_f(fb, cx) for _ in range(5))  # why `nopartner`: partners skipped at war / as leader / by an open or recent offer / by the engine / without Spice above their tax
     guard = fb.try_()
     fac = b.field(b.field(0, 'controller'), 'owner')
     fb.op('JNull', reg=fac, offset='end')
@@ -665,6 +666,7 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     trem = _f(fb, cx)
     fb.op('Sub', dst=trem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=t)
     tax_pre_row(fb, b, cx, helpers, fac, cm, trem)
+    spice_step_row(fb, b, cx, helpers, fac, trem)
     # ---- paid on time: the pay history grew by one entry
     g1 = fb.try_()
     arr = fb.get(cm, 'contract', 'payHistory', 'array')
@@ -831,11 +833,13 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
         _mset(fb, b, dm, fac, key)
         _log_ev(fb, b, cx, helpers, 'tdec', [('f', fb.get(fac, 'kind')), ('act', act), ('why', why),
                                              ('to', fb.get(to, 'kind') if to is not None else fb.dyn(fb.string('-'))),
-                                             ('amt', gk), ('gc', gc), ('rem', rem), ('ask', ask),
-                                             ('vd', plan_did(fb, b, cx, fac))])
+                                             ('amt', gk), ('gc', gc), ('rem', rem), ('ask', ask), ('nw', cwar), ('nl', clead),
+                                             ('nh', chold), ('nr', cref), ('ns', csur), ('vd', plan_did(fb, b, cx, fac))])
         fb.label(skip)
 
     fb.op('Mov', dst=ask, src=zero)
+    for r_ in (cwar, clead, chold, cref, csur):
+        fb.op('Mov', dst=r_, src=zero)
     fb.op('JSGt', a=gc, b=zero, offset='certain')
     fb.op('JSLte', a=rem, b=b.const('f64', TR_LATE), offset='certain')
     decide(1, 'none', 'wait')  # the credible harvest covers it and the tax is not close: the no-deal plan
@@ -905,24 +909,48 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     fb.op('JNull', reg=x, offset='tpl')
     fb.op('JEq', a=x, b=fac, offset='tpl')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='tpl')
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='tpl')
+    nwar = _uid('tpw')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset=nwar)
+    fb.op('Add', dst=cwar, a=cwar, b=one)
+    fb.op('JAlways', offset='tpl')
+    fb.label(nwar)
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)
-    fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='tpl')
+    nlead = _uid('tpd')
+    fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset=nlead)
+    fb.op('Add', dst=clead, a=clead, b=one)
+    fb.op('JAlways', offset='tpl')
+    fb.label(nlead)
     _age_skip = _uid('tpa')
     a_ = _age(fb, b, cx, pto, x, t, _age_skip, dst=q)
-    fb.op('JSLte', a=a_, b=b.const('f64', PD_HOLD), offset='tpl')
+    nho = _uid('tph')
+    fb.op('JSGt', a=a_, b=b.const('f64', PD_HOLD), offset=nho)
+    fb.op('Add', dst=chold, a=chold, b=one)
+    fb.op('JAlways', offset='tpl')
+    fb.label(nho)
     fb.label(_age_skip)
     a2_ = _uid('tpb')
     _age(fb, b, cx, att, x, t, a2_, dst=q)
-    fb.op('JSLt', a=q, b=b.const('f64', TR_RETRY), offset='tpl')
+    nrt = _uid('tpr')
+    fb.op('JSGte', a=q, b=b.const('f64', TR_RETRY), offset=nrt)
+    fb.op('Add', dst=chold, a=chold, b=one)
+    fb.op('JAlways', offset='tpl')
+    fb.label(nrt)
     fb.label(a2_)
     fb.op('Mov', dst=xo, src=x)
     fb.op('EnumIndex', dst=ri, value=b.call('logic.TradeManager.checkStartTrade', tm, xo))
-    fb.op('JNotEq', a=ri, b=b.const('i32', succ), offset='tpl')
+    nrf = _uid('tpf')
+    fb.op('JEq', a=ri, b=b.const('i32', succ), offset=nrf)
+    fb.op('Add', dst=cref, a=cref, b=one)
+    fb.op('JAlways', offset='tpl')
+    fb.label(nrf)
     fb.op('Mov', dst=sp, src=b.call('ent.Faction.getResource', x, b.const('i32', 0)))
     fb.op('Mov', dst=cp, src=b.call('ent.Faction.getCurrentContractCost', x))
     fb.op('Sub', dst=sur, a=sp, b=cp)
-    fb.op('JSLte', a=sur, b=zero, offset='tpl')
+    nsu = _uid('tps')
+    fb.op('JSGt', a=sur, b=zero, offset=nsu)
+    fb.op('Add', dst=csur, a=csur, b=one)
+    fb.op('JAlways', offset='tpl')
+    fb.label(nsu)
     _accept(fb, b, cx, fac, x, acc)  # the pair's own history over the vanilla-weight prior (module doc)
     fb.op('Mul', dst=sc, a=sur, b=acc)
     fb.op('Mul', dst=q, a=sur, b=_ratio(fb, b, TR_SHARE))
