@@ -303,11 +303,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   The reading and the scorer agree; the input was the finish estimate Built (58) fixes. `footx` gains `eta` (3b137d8).
   Check: `den` vs `eta` while the real finish is 10+ d.
   Missed tax (071904 Fremen g2250, 020953 / 223125 / 023737): the probe (`taxat` / `taxpre`, 011e942) read it in 082449:
-  a real shortfall, no hidden cost. Harkonnen g2250 stock 583 vs cost 584 (`has` 0; w 0 368 vs 584, w 1 578 vs 584),
-  Atreides g1500 240 vs 273 (short at w 0 and w 1). The cost keeps rising to the due time (`ptax` = 0.3 x harvest since
-  the last tax: Fremen 341 -> 702 -> 731 -> 856), and most factions sit under it at w 0 (130 s out), clearing it only in
-  the last ~100 s. No data source changes the cost in play (`Kanly_Global` is scenario-only, `HV_PressureLandsraad` is
-  disabled; `ImperialTax_Success` / `_Fail` move only the Solari rate). Agent on: the stock vs the cost at the due time.
+  a real shortfall. The cost is fixed within a period (`Contract.nextContract` sets `currentProdTax` = 0.3 x the harvest of
+  the period just ended; w 0 / w 1 / `taxat` read the same cost; it grows only tax to tax: Fremen 341 -> 702 -> 731 -> 856).
+  Harkonnen g2250 stock 583 vs 584: the `spice-hold` margin (da2e76b, SPX_MARGIN 10 % of the gap) was ~1 Spice at gap 10.
+  Built (66) (7a27458, unrun; overturns da2e76b's margin): `build_spice_hold` keeps to vanilla's own target `cost x
+  storedSpiceMultiplier - stock` (at least the gap), capped at 1; SPX_MARGIN gone; `spxhold` gains `buf`. Check: `taxpre`
+  w 1 `stk` >= `cost`, `taxat` `has` 1. Agent on: Atreides g1500 240 vs 273: `snap` spi 269 -> 192 between g1410 and
+  g1430 while Solari rose ~90 above its pace (a sale?), no `tsend`, no Spice cost in data.
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).
