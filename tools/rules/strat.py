@@ -1,10 +1,8 @@
 """Strategic director (AI-POLICY §5b): one bird's-eye look per faction every START s decides the posture, and while
 pressing, which weak enemy village the spare armies take.
 
-Vanilla never compares "take the weakly held enemy village next door" with "annex a far neutral one": enemy villages
-are candidates only for the daily diplomatic target (Diplomacy.desiredStatus >= 1) and above aggressiveness 50, and
-every "no candidate" shrinks the Annexation gauge (x0.85), so once neutral land ran out the armies idled for minutes
-(testbed: aggressiveness 100, zero enemy villages targeted, Annexation:Invalid 59-140x per faction).
+Vanilla never weighs a weak enemy village next door against a far neutral one (enemy villages only as the daily target,
+desiredStatus >= 1, above aggressiveness 50; each "no candidate" shrinks the Annexation gauge x0.85, so armies idled).
 
 Picture: S = spare power (our armies free for an offensive: raid-ready, not fighting) minus the home need (ENTER x
 hostile armies within HOME_R of our land / OWN_T); T = our total army power. Postures, first match wins:
@@ -41,7 +39,6 @@ from rules.bkcamp.vstrike import vs_yield
 from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_ready  # noqa: F401  raid.py imports some via strat
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
-
 
 PRESS_FC_T = 60  # s: the press keep's forecast window before our occupation of it runs
 
