@@ -406,7 +406,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Mc`, `starved` 9 (005819: 23). Not exercised: Governor race, `ayield`, `agap`, `astall`, the `apay` refund, `raid
   abort why annex`, `nrel` / `nowar`, Cease Fire (Atreides never cast it). Base: the only siege was Fremen alone at
   g1160 (40000 -> 31944, allies ~100 s late); goes 1635-3330 dissolved (late `dep`, worm flees, `kabort`); no Atreides
-  village taken. Fix agents on: go wave cohesion, leader-village Annex starvation (second case), worm-fled marchers
+  village taken (regroup lend for the Annex starvation: see Annex launch starvation).
   Go cohesion (analysis, no change): departure sync held (each stack admitted in one batch, `approach left` within
   5-15 s of `walk`; Fremen leaves later from ~250 out, as c75ce4e intends). The partners never arrived because the
   Harkonnen / Smugglers stacks were cut 300-550 out, 35-140 s after the admit, by worms and by Atreides field armies of
