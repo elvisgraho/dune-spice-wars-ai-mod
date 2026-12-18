@@ -361,6 +361,13 @@ def _emit_phase(c):
     fb.op('Mul', dst=spq, a=dda, b=_ratio(fb, b, BC_KILL * BC_SPARE_K))
     fb.op('Mul', dst=spq, a=spq, b=pmo)
     fb.op('SDiv', dst=spq, a=spq, b=pm)
+    # regroup (phase 3): the spent wave's go is over and no go can depart before regroup, re-muster and the hold are done, so no
+    # army is held for a departure and none is a share to keep: every free army is spare for a leader village (killplan
+    # 20261218-020953: 18 / 28 / 6 `claimx` refusals at held 65 of the Fremen / Smugglers / Harkonnen Annex picks came in regroup,
+    # the quota 2.25 x Da above `Pm`). Phase 1 keeps the quota: a go there waits on arrivals, so a lent army delays it
+    fb.op('JNotEq', a=ph, b=b.const('i32', 3), offset='sp_n3')
+    fb.op('Mov', dst=spq, src=zero)
+    fb.label('sp_n3')
     fb.op('Bool', dst=spo, value=True)
     fb.label('sp_d')
     # the campaign's reach map (docs/AI-POLICY.md "Campaign reach"): the reachable power's share of the entry bar, posted every
