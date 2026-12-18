@@ -38,7 +38,7 @@ Landsraad resolutions, revolts) and it must not panic over it).
   re-picked one pair every ~30 s for 30-60 min while nothing else went up there (Atreides' Listening Post at Al-mur
   52x 24:02-61:54, Fremen's Plascrete Factory at Tuo-Al'nit 50x, match 2026-10-23 18:17; later logs: 270 of 305
   stalls were full villages, 91 village / building pairs, Research Hub at Rab-mur 16x). Logs `bres` (s, k, r result
-  name index) per village per 60 s, `bstall` (s, k, r, for s since the first refusal).
+  name index) per village per 60 s, `bstall` (s, k, r, for s since the first refusal of an unbroken run: map `bstl` = the pair's last refusal; one further than BSTALL_GAP back starts the run over).
 - `rdem`: vanilla's replace demolition (`build_rdem`, docstring).
 - `demo-gate`: the compareGoals call in BuildingManager.regularUpdate (vanilla demolishes the first aiRelatedBuildings
   building of a resource at a random village every 15 s while its net rate AND stock are above goal (= 2)) ->
@@ -82,6 +82,7 @@ WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / a
 BSTALL_T = 120      # s: the same picked building refused at a village this long (not a full village) is banned there ...
 BSTALL_RES_T = 300  # ... this long while only resources are missing (saving for it)
 BSTALL_BAN = 300    # s: ban length
+BSTALL_GAP = 90     # s: refusals of a pair further apart than this are not one stall: 3 pick passes (`bpick` every ~30 s per village, build.py; the pair is one of 2 best picks, so it can miss one pass or two)
 FULL_BAN = 900      # s: a pair refused twice within this at a full village is out of the scoring while the village is full, this long
 FULL_ALL = '*'    # key in `bstc` of the village-wide full ban (no kind is named like this)
 DEMO_HOLD = 300     # s: vanilla's surplus demolition only after the surplus held this long, then one per this
@@ -847,10 +848,16 @@ def build_bres(cx, helpers, new_ids):
     fb.label('tstall')
     # any other refusal: this kind's own streak (per village and kind: picks that alternate between two kinds must
     # each keep their history, one record per village was reset by every switch and never reached the limit)
-    rm = _sub_map(fb, b, cx, 'bstk', 0)
+    rm, lm = (_sub_map(fb, b, cx, n_, 0) for n_ in ('bstk', 'bstl'))
     sv = b.call('haxe.ds.StringMap.get', rm, 1)
     fb.op('JNull', reg=sv, offset='new')
-    since, el, lim = (fb.reg(cx.t('f64')) for _ in range(3))
+    lv = b.call('haxe.ds.StringMap.get', lm, 1)
+    fb.op('JNull', reg=lv, offset='new')
+    since, el, lim, gp = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('SafeCast', dst=gp, src=lv)
+    fb.op('Sub', dst=gp, a=t, b=gp)
+    b.call('haxe.ds.StringMap.set', lm, 1, fb.dyn(t))   # the pair's last refusal, read above
+    fb.op('JSGt', a=gp, b=b.const('f64', BSTALL_GAP), offset='new')   # a gap: not the same stall, it starts over
     fb.op('SafeCast', dst=since, src=sv)
     fb.op('Sub', dst=el, a=t, b=since)
     fb.op('Mov', dst=lim, src=b.const('f64', BSTALL_T))
@@ -867,6 +874,7 @@ def build_bres(cx, helpers, new_ids):
     fb.op('JAlways', offset='end')
     fb.label('new')
     b.call('haxe.ds.StringMap.set', rm, 1, fb.dyn(t))
+    b.call('haxe.ds.StringMap.set', lm, 1, fb.dyn(t))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=r)
