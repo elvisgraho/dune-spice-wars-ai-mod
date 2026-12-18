@@ -18,12 +18,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (133) (0 `cfire` rows), (136) for Harkonnen; wrong premise (139) (Smugglers `watn` 44 -> 101, Fremen 92; user: "100
   is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
-  Agents on: no threat in a close race (Atreides and Fremen level 20k-28k, `vplan` none until g6850); the base campaign
+  Agents on: no threat in a close race (built (154)); the base campaign
   holding every army while it could not stop the win (go part built (151)); one besieger per strike village; the Liberate forecast (Harkonnen
   counted as Hay-ur's defence, the gate judging a force the order cannot field); the supply reach model and the water chase
   of Built (139); the Harkonnen Tuoin loop; LossOfRights stripping held charters; charter clicks (sole-candidate No bloc, lead, Judge, snapshot
   rival test, built (152)); Fremen's 3 missed Spice taxes (any two would
-  have won); idle Manpower and Solari, CHOAM stake unreachable; the public Authority ledger over-reading Smugglers; Crafts
+  have won); idle Manpower and Solari (built (155); the partner's weight at its own Manpower cap open); the public Authority ledger over-reading Smugglers; Crafts
   Workshops late (Atreides) or never (Harkonnen); the phase-1 muster hold and `kl` while overdue in `press` mode; the
   charter `lost` drop reading the whole open No bloc (c11); Smugglers' Annex pace (about 1 per 700 g at au near cost).
   Dead end (Hay-ur): racing a rival's Peaceful Annexation. Its capture is shown to the capturer and allies only
@@ -53,6 +53,21 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (155) (69c6c20, unrun; refines 339f553): idle stock buys what is short. `140258` / `125938`: Atreides at the
+  Manpower cap from g4620 and on 3.5k-16.4k Solari while Plascrete was 58-145; goods gives were only Solari, Plascrete,
+  Intel, Influence. `tradegoods._pick_give`: capped Manpower (>= `TR_MP_AT` 0.9 of the cap, down to 0.75) is the first
+  give, no `TR_GOOD_W` bound; a Plascrete / Intel need asks 450 / 150 with Solari >= 6000. `chstake.hoard_target`: a kind
+  outside `CH_STAKE` takes the 10% line only while the path costs <= 0.75 of its idle Solari ("not all AIs buy": only a
+  hoarder). No early CHOAM start: the early window is Solari-bound (Harkonnen free 576 at g900 against a ~4k run), the
+  pool sat ~20% open, no win. Check: `tsend gv Manpower` r 1 `stl settled`, `tdec need amt 450` on 6k+ Solari, `chbuy m
+  stake tgt 10` outside `CH_STAKE` only with `free` well above the path; no `chbuy path` loop on small stocks.
+  Built (154) (032d7c4, unrun; refines c194cfb, LEAD_RATIO / LEAD_HEG kept for one late faction): two racers. With the
+  second also past 20k the position top is the leader at any lead (`RACE_LEAD`, `LATE_KEEP` hysteresis), the other is
+  its rival (`bkrv`, `bkill act rival` / `rival_off`), and `victory.py` makes the rival the target of the leader's own
+  response (accelerate, kill or disrupt); third factions keep the one leader. `125938` / `140258`: 58 game days of
+  20k-30k with `vplan` none. TESTBED `closerace` now expects racers. Check: `bkill act leader` within ~90 s of the second
+  crossing 20k, then `rival`; both racers' `vplan` lvl >= 1 or accelerate; `pdec` war between the racers; no
+  `rival` / `rival_off` pair closer than ~120 s. The leader's `vplan` `lead` names its rival.
   Built (153) (769fa06, unrun; overturns b9126b3's enemy-village annex hold and the unconditional `choices` hold):
   `140258` Smugglers logged 283 `raid skip why annex` against 8 pillage starts; the `aa` block skipped every village while
   any Annex was affordable (cmin 123-149 against au 100-200). A Pillage costs no Authority and gives about 1k Solari, 0
