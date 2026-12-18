@@ -121,7 +121,8 @@ def build_base_alarm(cx, new_ids):
     fb.op('JNull', reg=0, offset='end')
     st = b.field(0, 'entity')
     fb.op('JNull', reg=st, offset='end')
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', st), offset='end')
+    fb.op('JFalse', cond=b.is_a(st, 'ent.Structure'), offset='end')  # the component's entity is typed Entity
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(st, 'ent.Structure')), offset='end')
     fb.op('Bool', dst=r, value=True)
     fb.label('end')
     fb.end_try(guard)
