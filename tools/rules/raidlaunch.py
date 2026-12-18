@@ -6,7 +6,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
-from rules.bkcamp.vstrike import vs_yield
+from rules.bkcamp.vstrike import vs_released, vs_yield
 from rules.hegsrc import HS_RAID_W, leader_near
 from rules.capcontest import _annex_soon, _forecast_capture, _forecast_lands_soon, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
@@ -531,6 +531,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('SafeCast', dst=q, src=fcv)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSGte', a=q, b=b.const('f64', FOOT_HOLD), offset='fhok')
+    vs_released(fb, b, cx, t, vo, ve, 'fhok')  # the strike village with no pack launched on it for a siege plus the walk: the raid (a Liberate) may take it
     _throttle(fb, b, cx, 'rfoot', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
                                          ('why', fb.string('foot')), ('tgt', ve)])

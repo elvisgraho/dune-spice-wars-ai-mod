@@ -58,6 +58,7 @@ from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
 VS_STALE_T = 600     # s the strike village holds with no pack launched on it before the next best replaces it
 VS_FRESH = 4 * BC_T  # s a member's post counts (the muster posts every pass, BC_T)
 VS_LOG_T = 30        # s between `vstrike` rows per faction
+VS_ARR_T = 45        # s: a partner's army walking to V counts as the strike's power when it arrives within this walk (`vs_held`)
 
 
 def vs_post(fb, b, cx, fac, ve, t, kind, val):
@@ -279,14 +280,28 @@ def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc):
     fb.label(skip)
 
 
-def vs_held(fb, b, cx, fac, vsm, ffv, be, t, held):
-    """After the muster's claim loop: post `held` (an f64 register: the power of the armies this pass holds claimed for the capture, those
-    gathering, walking and besieging) as the member's committed power for the strike village (`bcvsc`, read by `vs_power` once the launch is out)."""
+def vs_held(fb, b, cx, fac, vsm, ffv, be, t, my, mlen, pw):
+    """After the muster's claim loop: post the member's power AT the strike village as its committed power (`bcvsc`, read by `vs_power` once the
+    launch is out): the power of its armies within BC_DR_AT of V (besieging it or in its ring) and of those walking to it that arrive within
+    VS_ARR_T s (`_walk_s`). Not the power the muster holds claimed: 144005 Mimha g7265-7300 Smugglers sieged alone at 0.33x the bar (`footsg`
+    P 209k vs H 624k) on the credit of Harkonnen and Fremen, whose claimed armies (`footsg` n 0) were mustering at their own villages; Lardah
+    g6905-7055 the pack retreated one army group after another (`retreat trespass`, `disengage`, `ownrel retreat`) on power that never came."""
     skip = _uid('vsh')
     fb.op('JFalse', cond=vsm, offset=skip)
     fb.op('JNull', reg=ffv, offset=skip)
     fb.op('JNotEq', a=ffv, b=be, offset=skip)
-    vs_post(fb, b, cx, fac, ffv, t, bks.VS_CMT, held)
+    sj, sm, sw = fb.reg(cx.t('i32')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=sm, src=b.const('f64', 0))
+    sa = _army_loop(fb, b, my, mlen, sj, skip + 'l', skip + 'd')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', sa, ffv), b=b.const('f64', BC_DR_AT), offset=skip + 'y')
+    _walk_s(fb, b, cx, sa, ffv, sw)
+    fb.op('JSGt', a=sw, b=b.const('f64', VS_ARR_T), offset=skip + 'l')
+    fb.label(skip + 'y')
+    fb.op('Call1', dst=sw, fun=pw, arg0=sa)
+    fb.op('Add', dst=sm, a=sm, b=sw)
+    fb.op('JAlways', offset=skip + 'l')
+    fb.label(skip + 'd')
+    vs_post(fb, b, cx, fac, ffv, t, bks.VS_CMT, sm)
     fb.label(skip)
 
 
@@ -320,6 +335,28 @@ def vs_launch(fb, b, cx, st, t, fac, vsm, ffv, be, ffgk, dst):
     fb.label(skip)
 
 
+def _walk_s(fb, b, cx, a, ve, w):
+    """w (f64 register) = army `a`'s walk to village `ve` in s: its distance less BC_AT_RING over its own speed, clamped as the go's walk times
+    are (`go.py` BC_KS_SPD_MIN / MAX x CONTEST_SPD; no reading: the plan's speed). Straight distance, vanilla's ArmySiege walk."""
+    u = _uid('vwk')
+    q = fb.reg(cx.t('f64'))
+    ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
+    fb.op('Null', dst=ref)
+    fb.op('Mov', dst=q, src=b.call('ent.Unit.getSpeed', a, ref))
+    fb.op('JSGte', a=q, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MIN), offset=u + 'a')
+    fb.op('Mov', dst=q, src=b.const('f64', CONTEST_SPD))  # no reading (a stuck army): the plan's speed
+    fb.label(u + 'a')
+    fb.op('JSLte', a=q, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX), offset=u + 'b')
+    fb.op('Mov', dst=q, src=b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX))
+    fb.label(u + 'b')
+    fb.op('Mov', dst=w, src=b.call('ent.Entity.getDistTo', a, ve))
+    fb.op('Sub', dst=w, a=w, b=b.const('f64', BC_AT_RING))
+    fb.op('JSGte', a=w, b=b.const('f64', 0), offset=u + 'c')
+    fb.op('Mov', dst=w, src=b.const('f64', 0))
+    fb.label(u + 'c')
+    fb.op('SDiv', dst=w, a=w, b=q)
+
+
 def vs_walk(fb, b, cx, fac, t, vsm, a, ve, be):
     """Strike village, inside the launch count's army loop (army `a` is one the pack counts): map `bcvsw` member = the longest walk in s of the
     counted armies to `ve` (their distance less BC_AT_RING over their own speed, clamped as the go's walk times are: `go.py` BC_KS_SPD_MIN /
@@ -330,21 +367,7 @@ def vs_walk(fb, b, cx, fac, t, vsm, a, ve, be):
     fb.op('JNotEq', a=ve, b=be, offset=skip)
     mw, mwt = (_global_map(fb, b, cx, n) for n in bks.VS_WALK)
     w, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
-    fb.op('Null', dst=ref)
-    fb.op('Mov', dst=q, src=b.call('ent.Unit.getSpeed', a, ref))
-    fb.op('JSGte', a=q, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MIN), offset=skip + 'a')
-    fb.op('Mov', dst=q, src=b.const('f64', CONTEST_SPD))  # no reading (a stuck army): the plan's speed
-    fb.label(skip + 'a')
-    fb.op('JSLte', a=q, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX), offset=skip + 'b')
-    fb.op('Mov', dst=q, src=b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX))
-    fb.label(skip + 'b')
-    fb.op('Mov', dst=w, src=b.call('ent.Entity.getDistTo', a, ve))
-    fb.op('Sub', dst=w, a=w, b=b.const('f64', BC_AT_RING))
-    fb.op('JSGte', a=w, b=b.const('f64', 0), offset=skip + 'c')
-    fb.op('Mov', dst=w, src=b.const('f64', 0))
-    fb.label(skip + 'c')
-    fb.op('SDiv', dst=w, a=w, b=q)
+    _walk_s(fb, b, cx, a, ve, w)
     old = b.call('haxe.ds.ObjectMap.get', mwt, fb.dyn(fac))
     fb.op('JNull', reg=old, offset=skip + 'r')
     fb.op('SafeCast', dst=q, src=old)
@@ -380,6 +403,33 @@ def vs_shift(fb, b, cx, fac, vsm, ve, be, age, go, wait, fresh=False):
     fb.op('JSGte', a=age, b=b.const('f64', 0), offset=skip)
     fb.op('Bool', dst=go, value=False)
     fb.op('JAlways', offset=wait)
+    fb.label(skip)
+
+
+def vs_released(fb, b, cx, t, vo, ve, yes):
+    """Raid (the `foot` hold): jump to `yes` when the strike on village `ve` of leader `vo` is not live, so the raid holds off it no longer.
+    V is held against the raids (`bcffc`) for the pack that launches on it; a pack that never launched stays out of the raid's way no longer than
+    one siege plus the walk: V picked, and no launch (`bcffgo`) on it, for BC_FF_GO_T + the longest gathered walk (`bcvsd`) s. 144005: the
+    hold ran Fremen g6820-7240, Harkonnen g6950, Smugglers g7050-7460 (`raid skip why foot` x8 on Lardah / Mimha) with no pack on either.
+    The raid on a leader's village is a Liberate, never a Pillage (raidlaunch.py: Devastated keeps the workshop passive). Falls through for any
+    other village, for a village in a live strike and for a null owner."""
+    skip = _uid('vsr')
+    rl = fb.reg(cx.t('f64'))
+    fb.op('JNull', reg=vo, offset=skip)
+    vv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_VIL), fb.dyn(vo))
+    fb.op('JNull', reg=vv, offset=skip)
+    fb.op('JNotEq', a=b.cast(vv, 'ent.Entity'), b=ve, offset=skip)
+    fb.op('Mov', dst=rl, src=b.const('f64', BC_FF_GO_T))
+    wd = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_DLY), fb.dyn(ve))
+    fb.op('JNull', reg=wd, offset=skip + 'p')
+    q = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=wd)
+    fb.op('Add', dst=rl, a=rl, b=q)
+    fb.label(skip + 'p')
+    pa = _age(fb, b, cx, _global_map(fb, b, cx, bks.VS_VIL_T), vo, t, skip)
+    fb.op('JSLt', a=pa, b=rl, offset=skip)
+    ga = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), ve, t, yes)
+    fb.op('JSGte', a=ga, b=rl, offset=yes)
     fb.label(skip)
 
 
