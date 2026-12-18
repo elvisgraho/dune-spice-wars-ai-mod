@@ -18,9 +18,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (133) (0 `cfire` rows), (136) for Harkonnen; wrong premise (139) (Smugglers `watn` 44 -> 101, Fremen 92; user: "100
   is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
-  Agents on: the supply reach model and the water chase of Built (139); the field pool (JOIN_R, busy rule, the 270k
-  source of (157)). Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py
-  header trimmed (rule-size limit).
+  Agents on: the siege join topping up from the whole in-time pool, so the order fields what the gate judged (g6889:
+  353k fielded against 765k read). Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` ->
+  `rules/pcdump.py`, strat.py header trimmed (rule-size limit).
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
@@ -42,6 +42,23 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (169) (3b7ff4f + ccc6793, unrun; refines (157)): `aimod_field` is the engine's own idle list for the siege kind
+  (`getUnits` with `HAI.getDefaultUnitQueryArgs(kind)`: an army in an order of priority >= the kind's `aiPrio` is busy,
+  a lower one such as Resupply 0 is free), less the pick wrapper's removals (life under PICK_LIFE, a claim above
+  SIEGE_P, harvesters), then ETA <= T and `aimod_vsupd`. Vanilla `pickUnits` has no radius (JOIN_R is only our
+  top-up's). The 270k at g4979 was Harkonnen's armies within 900 of Hay-ur, which `dthreat` drops beyond LOCAL. Check:
+  `sfc` `fl` / `thp` / `n`; `thp - (ta - fl)` ~ 270k at a Hay-ur-like spot.
+  Built (168) (a7d2475, unrun; overturns 619883f, 057b243, d6978e9, 2bce28e / c92b592 and 83578ce's Guerrilla Tactics
+  ask: the water chases of Built (127), (129), (139), (122)): reach is not a water target (user: "100 is ridiculous
+  number, people in real games are fine at 25 water, even far off the map"; `140258` Smugglers `watn` 44 -> 101 while
+  Atreides won at 18-56). Engine: max supply ~50 + 5 x water (25 water = 175); drain 50 a day only off allied ground; 0
+  supply kills in about a day; the vanilla siege gate's path cost under 0.7 x supply gives one hop of ~230 at 175, so
+  the limit is hops, not water. Removed: the research reach owner and water keys, `reach-water`, the Recycling Vats rank
+  and hold exemption, the UHQ reach score, `reachwater.py` and its maps, the Annex scan's per-pass pricing, the foothold
+  pick's lack reading, the denial wait's reach time. Kept: `uhqgate`'s stock condition, `sdrop-trip`, the
+  engine-mirroring reach checks (GENERAL Supply; AI-POLICY "Reach is not a water target"). Check: no `rwater` row, no
+  `rsteer` `req` 32; Smugglers water settles ~25-45; a stack with no village in one hop (`footx` why 4 `nc` 0) takes a
+  stepping stone or a drop trip within ~300 s, not idles.
   Built (167) (beb61c0, unrun; refines Built (152) de8827a): charter No bloc and order. `councilinv.py`: the
   sole-candidate No bloc is CN_NO_SHARE 0.78 of the ineligible AIs' ballot votes (`placeVotes` places the whole bank by
   coefficient; REVERSING "Size of the No bloc"), replacing the /3 that fitted final tallies after our own `lost` drop.
@@ -262,19 +279,6 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   second run's `footx` shared the first run's throttle (`bcffxx`); it has its own (`bcffxv`) and a `v2` field. Check:
   no `drop why vs` 10 s after a pick; `footx` `v2` 1 rows with V's why / nc / pb / pn / nl; two members' `footsg` n>0
   within ~30 s. Partner credit after the launch: Built (144).
-  Built (139) (d6978e9, unrun; refines 619883f / 057b243 and 6fba72c): `125938` Smugglers' water stalled at 25-33
-  g720-4300 (`footx` why 4 `nc` 0, 35 rows g1845-3330; `trippick` lack 96-121 rows per 500 g in g2500-3500). The reach
-  owner was asking all along (`reach_want` held in 26 of 28 windows, `rsteer` why `have` from g2738): research had no
-  source left after Guerrilla Tactics (g625) and Criminal Past (g764). The unused levers were Main Recycling Vats (+10
-  +1 per Dew Collector, picked from g751, held by `bstall` / `rhold`, landed g5123: water 43.4 -> 57.3) and the UHQ
-  Water Thieves (+3..+6 water each; built 5 times from g4902, gated by the 9-water host floor). The reach owner now
-  walks REACH_ORDER (`research._ladder_key`: the Military T1 source, Local Dialect Studies' per village, Criminal Past's
-  per HQ); Water Thieves scores UHQ_EXT_BASE + 0.3 x host water x UHQ_REACH_WATER_W while a fresh lack is read
-  (`uhq._reach_water`, capped by lack / MS_PER_WATER, no host floor); `uhq-goal` also needs the stock to cover the face
-  price (125938: 26 `uhqtry` MissingResources, all `rv` 0, `sol` 234-390 under the price). Check: Smugglers `bstart`
-  WaterSmugglers before g4500 while a `trippick` lack stands; `rsteer` CriminalPast / LocalDialectStudies with `req` bit
-  32 only after the first source is `done`; no `uhqtry` after a `uhqgoal` with `sol` under the price. Agent on: Main
-  Recycling Vats as a water lever and its `rhold`.
   Built (138) (8ada5da + 787d7e0, diagnostic only): the `125938` Fremen tax miss (SpacialGuildBribe g6003, 591 of 635)
   was not a late need: `taxpre` stk 607 < 635 at g5880 was covered by net production (+0.74/s, `snap` spi 681 at
   g5970); ~98 Spice then left in g5970-5979.7 with no `tsend` / `tin` / `qhold` row (a Contraband quest suspected,
@@ -354,15 +358,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   price 50 x (HQs + 1) / NEED_DAYS stays >= 0 (the HQ has no upkeep); `uhq-try` logs the install's EReason. Rows
   `uhqgoal` (van, sol, net, carry, after, au, rv), `uhqtry` (rs). Check: `uhqgoal` van < 0 with after >= 0, then
   `uhqtry` Success and a second HQ; `after` < 0 all match = the Solari economy blocks it (Built (124)). 125938: Smugglers
-  ended with 21 HQs; its 26 MissingResources were the stock under the price (closed by Built (139)).
-  Built (129) (2bce28e + c92b592, unrun; refines 057b243 / Built (127)): the campaign's foothold pick asks for water
-  when every candidate is out of supply reach. `bkcamp/muster.py` `_village_leg(lack=)` keeps the smallest shortfall
-  over the pass (`reachwater.min_lack`); at the `footx` why 4 exit `reachwater.note_pick_lack` writes it into the same
-  `rneed` record, only when candidates were dropped for reach (`nl` > 0) and none was left (`nc` 0): a pick with a
-  reachable candidate asks for nothing. Evidence (112940): Smugglers `footx` why 4 `nc` 0 `nl` 8-12 g1215-1770 (ms
-  125-145, no failed `trippick`, first `rwater` g2966); Atreides g2530-5350; Harkonnen g540-1940. The claim-loop
-  gates (`mskip` `gs` 0 here) test current supply and feed nothing. Check: `rwater` / water research during a `footx`
-  why 4 `nc` 0 stall; none from a pick with `nc` > 0.
+  ended with 21 HQs; its 26 MissingResources were the stock under the price (closed by the `uhqgate` stock condition).
   Built (128) (de54789, unrun; closes Built (126)'s raid item): a strike member's raid leaves the leader's other villages
   to the strike. `rules/raidlaunch.py`'s candidate scan calls `vs_yield` (the strat press's predicate: the member's own
   fresh `bcvsf` post naming the leader's V) after the main-base skip; neutral and non-leader villages unchanged, a
@@ -370,16 +366,6 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   pre-strike build): 326 raid rows on Atreides villages, 87 `refuse weak|ready` on Alifras, Gur-nun, Mimwahad, O-waz,
   Aynha past every candidate filter. Check: with a strike on, a member's raid `start` / `refuse` rows name V or
   non-leader villages only; the strike lands with its full packs.
-  Built (127) (057b243, unrun; refines 619883f's refusal-based reach gate and 3289c71's walk shortfall): proactive
-  water. 112940 Smugglers `trippick` cst 119 / cap 98 at g2081 with no refused launch (`aend`), so no water request at the
-  g2180 research pick; vanilla's Advanced Engineering then held the slot to g4837, Guerrilla Tactics never came (`ms`
-  95-140, `nolaunch NotEnoughArmies` g3680-4049, one Dew Collector g3968). Now `reach_want` (`rules/reachwater.py`: a
-  fresh `rneed` within REACH_NEED_MS, no refusal needed) drives the research reach owner and the `reach-water` build
-  rule; the Annex scan (`annex/scoring.py` `areach`) prices every candidate each pass so the nearest unreachable village
-  writes `rneed` before the faction waits on Authority (drop / Peaceful Annexation still gated on a refusal or focus,
-  `rkfo`). `reach_short` stays the denial wait's reading. Check: `rsteer` why pick for the water source after a
-  `trippick` cst > cap (need <= 180) and before any `nolaunch`; `rwater` earlier; `selfsup ms` +45-90. Watch: the scan's
-  per-pass cost (every candidate x army, A* cached per target per VSUP_WALK_T) in `bench` frame time.
   Built (126) (d72decc, unrun; refines cc8f8b5 = Built (120), no earlier rule overturned): the village strike's three open items.
   (1) Arrival sync: the members' gathering points lay 140-290 from V and one `bcffgo` launched all, so packs landed one at a
   time. `vs_walk` posts each member's longest pack walk (`bcvsw`: distance less BC_AT_RING over `getSpeed`, the go's clamps),
@@ -435,8 +421,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   166 whenever the Annex is payable by the finish (`d` 307-319 days). Now `pillage_dear` horizon min(finish, PILL_DAYS
   90, the `Pillaged` trait's life); a village the last Annex scoring pass did not list (`acsc`, `rules/annexstamp.py`)
   is free; the pass's pick (`acbs`) keeps the full price; other candidates are free while the others (`acnn` - 1) cover
-  reach / cref. Smugglers' grow owner asks Guerrilla Tactics (+15 water) then Illicit Methods (`research.GROW_EXTRA`,
-  KEYS 9). Check: Smugglers `rsteer` picks, `snap wat` / `selfsup ms` rising, `raid` act launch on neutrals, `pillcost`
+  reach / cref. Smugglers' grow owner asks Illicit Methods (`research.GROW_EXTRA`). Check: Smugglers `rsteer` picks,
+  `raid` act launch on neutrals, `pillcost`
   rows only for the pick. Unverified: `others >= reach / cref` ignores supply reachability.
   Built (121) (1be14e2, unrun; refines a383747's days-left horizon): 112940 main-base buildings: Fremen none, Smugglers
   g6783, Harkonnen Hall g1947, Atreides Hall g3784 with 11k idle Solari at the end. The reservation horizon was the days
