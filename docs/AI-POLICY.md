@@ -900,7 +900,14 @@ The campaign uses direct commands and a shared strike against the main base.
   land, `sdm`). With no fresh reading a level-2 member at war with the leader keeps `RACE_REF` 275 (a foothold's cost) as the need: the
   same drop (`rd` 0) with the exception that an Annex we can pay and still hold `RACE_REF` stays. Overturns the release half of 6c0e8e9's
   lapse for neutral non-stone Annexes of a coalition member (the d90e006 own-route growth stays for level 0 and for what the reference
-  leaves affordable). Raid: a plan member (`_bk_target`, level >= 1) pillages a neutral village only when it is a step toward the leader
+  leaves affordable). Reach reading (`bks.FOOT_REACH` `bcrch`, killplan 20261218-000633, Atreides won g3698): Fremen's pick ended `footx` why 3
+  (staging within `BC_FOOT_NEAR` of Arrakeen: no foothold to buy) on all 39 rows, so it never priced one, `RACE_REF` stayed its need
+  and the drop took 6-11 neutral Annexes per pass while Authority climbed 72 -> 452 (one village in 2700 s, five went to Atreides).
+  The muster now stamps the reach on why 3 / 1 (cleared by a priced pick why 4 / 5, a running capture or a rebind); while it stands the
+  Annex drop does not run for that member (need 0: the base is reachable, the Authority goes to the leader's villages / own Hegemony
+  through the normal scores). The exception "an Annex we can pay while still holding the need stays" now covers the reading too
+  (rd 1; was rd 0 only, 2d945da): Harkonnen at the 500 cap g2520-2760 (reading need 215, why 5) lost 6-8 Annexes per pass that left
+  285+ above the need. A cost-bound capture (why 4, au under the need) still holds everything dearer than `DEN_CHEAP`. Raid: a plan member (`_bk_target`, level >= 1) pillages a neutral village only when it is a step toward the leader
   (nearer to a leader village than our land; row `raid` skip why `race`): Smugglers' Aldalus g3740 (449 from Atreides against 403 from its
   land) is dropped, Sand-fir / Run-riyah (365 / 292) stay. A Pillage of a leader village is no denial (it keeps the village owned and its
   Crafts Workshop running, REVERSING "Crafts Workshop reading"; the Devastation blocks the partners' Annex / Liberate 20 days): the brief's

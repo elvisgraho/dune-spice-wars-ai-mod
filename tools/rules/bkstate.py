@@ -170,8 +170,8 @@ DROP_HELD = 'sdhd'     # faction -> last sdrop pass that found a complete, unuse
 CAMP_BASE = 'bcb'      # faction -> the exact base entity its campaign is bound to (bound by bkcamp each pass; a reader without a
                        # bound base, or one whose base left the leader's active main bases, falls to the leader's main base)
 CAMP_GEN = 'bcgn'      # faction -> campaign generation: +1 each time the faction binds to a different base (logged `cg`)
-REBIND_RESET = ('bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt')  # WAVE_GONE WAVE_PW WORM_WAIT LAUNCH RAZE_ACT
-                       # GO_TIME KS_WAVE KS_WAVE_T: the faction's own wave state of the base it left, dropped at a rebind (nobody
+REBIND_RESET = ('bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt', 'bcrch')  # WAVE_GONE WAVE_PW WORM_WAIT LAUNCH RAZE_ACT
+                       # GO_TIME KS_WAVE KS_WAVE_T FOOT_REACH: the faction's own wave state of the base it left, dropped at a rebind (nobody
                        # else's: the shared per-base maps are keyed by the base and stay)
 
 # ---- per order
@@ -189,6 +189,18 @@ CHAIN_NEED = 'bcfnd'   # faction -> the Authority cost of the cheapest candidate
 
 FOOT_COST = 'bcfco'   # faction -> the Authority cost of the last foothold / step candidate it priced (the running capture's, or the cheapest of the pick);
                        # persistent: no freshness, it is the last real cost (written by bkcamp/muster.py, read by annex/scoring.py's race reading)
+
+
+FOOT_REACH = 'bcrch'  # faction -> game time its muster pick last found no foothold needed: our staging already within BC_FOOT_NEAR of
+                       # the base (`footx` why 3) or a partner's foothold backed (why 1). Persistent until a pick prices a foothold, a capture
+                       # runs, or the campaign rebinds (REBIND_RESET); read by annex/scoring.py: nothing to reserve Authority for
+
+
+def foot_reach(fb, b, cx, fac, no):
+    """Jump to `no` unless faction `fac`'s muster last found the base in reach with no foothold to buy (map FOOT_REACH); falls through
+    when it did."""
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, FOOT_REACH), fb.dyn(fac))
+    fb.op('JNull', reg=v, offset=no)
 
 
 def foot_cost(fb, b, cx, fac, none):

@@ -670,6 +670,21 @@ def _emit_muster(c):
     ffdn = fb.reg(cx.t('f64'))
     ffdp = fb.reg(cx.t('f64'))  # 1: this pass posted the reading (logged by `footx`)
     fb.op('Mov', dst=ffdp, src=zero)
+    # reach reading (bks.FOOT_REACH, read by annex/scoring.py's race reference): the pick found no foothold to buy because our staging is
+    # already within BC_FOOT_NEAR of the base (why 3) or a partner's foothold is backed (why 1). Killplan 20261218-000633 Fremen: why 3 on
+    # all 39 rows, never priced a foothold, so RACE_REF 275 stayed its need and dropped every
+    # neutral Annex over 96 Authority while it climbed 72 -> 452 (one village in 2700 s). A priced pick (why 4 / 5) or a running capture
+    # clears it; a pass with no scan (why 0) leaves it
+    fb.op('JNotNull', reg=ffv, offset='rc_no')
+    fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='rc_d')
+    fb.op('JEq', a=ffwy, b=b.const('i32', 1), offset='rc_yes')
+    fb.op('JEq', a=ffwy, b=b.const('i32', 3), offset='rc_yes')
+    fb.label('rc_no')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_REACH), fb.dyn(fac))
+    fb.op('JAlways', offset='rc_d')
+    fb.label('rc_yes')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_REACH), fb.dyn(fac), fb.dyn(t))
+    fb.label('rc_d')
     fb.op('JNotNull', reg=ffv, offset='dn_run')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='dn_d')   # no scan this pass: the last reading stands until it lapses
     # the pick ended on the power test (why 5): the capture is only waiting for armies, and it needs its cost when they come. The reading
