@@ -691,10 +691,10 @@ def _cap_rem(fb, b, cx, v, t, stalled, unknown=None):
     """Remaining s of the occupation at village v (anyone's: contest hunt, release): (1 - progress) / the progress
     rate since v was first judged (maps `cpgt` / `cpgp`; restarted when progress drops, the record is older than
     CAP_STALE, or the record's progress was 0 and progress now runs: the clock starts with the occupation, not the
-    militia fight), (1 - progress) x CAP_EST before a rate is known (< 5 s). Jumps to `stalled` when v has no siege or
+    militia fight), (1 - progress) x the action's length (CAP_DAYS_*: kind and owner; Liberate x CAP_ATR_LIB on an Atreides village) before a rate is known (< 5 s). Jumps to `stalled` when v has no siege or
     its occupation makes no progress. Returns the (remaining, progress) registers (0 on the stalled path).
-    unknown: jump there instead of using the CAP_EST guess while no rate is measured yet (the rally race conceded on
-    the guess: 90 s for captures that took 100-370 s)."""
+    unknown: jump there while no occupation has begun (progress 0: the militia fight; the old flat 90 s guess conceded
+    captures that took 100-370 s). Once progress runs, every caller gets the action's real length until its rate fills."""
     u = _uid('cr')
     sg = b.field(v, 'siege')
     lp, lq, lrem, lp0 = (fb.reg(cx.t('f64')) for _ in range(4))
@@ -718,7 +718,9 @@ def _cap_rem(fb, b, cx, v, t, stalled, unknown=None):
     fb.op('SafeCast', dst=lq, src=vt)
     fb.op('Sub', dst=lq, a=t, b=lq)
     fb.op('JSGt', a=lq, b=b.const('f64', CAP_STALE), offset=u + 'new')
-    fb.op('JSLt', a=lq, b=b.const('f64', 5), offset=unknown or u + 'est')
+    if unknown:
+        fb.op('JSLte', a=lp, b=b.const('f64', 0), offset=unknown)  # no occupation yet (militia fight): nothing to time
+    fb.op('JSLt', a=lq, b=b.const('f64', 5), offset=u + 'est')
     fb.op('Sub', dst=lp0, a=lp, b=lp0)
     fb.op('JSLte', a=lp0, b=b.const('f64', 0), offset=stalled)  # no progress: stalled
     fb.op('SDiv', dst=lp0, a=lp0, b=lq)  # rate per s
@@ -729,10 +731,34 @@ def _cap_rem(fb, b, cx, v, t, stalled, unknown=None):
     b.call('haxe.ds.ObjectMap.set', cpgt, fb.dyn(v), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', cpgp, fb.dyn(v), fb.dyn(lp))
     if unknown:
-        fb.op('JAlways', offset=unknown)
+        fb.op('JSLte', a=lp, b=b.const('f64', 0), offset=unknown)
     fb.label(u + 'est')
+    # the action's full length from its kind and the village's owner (CAP_DAYS_*), until the measured rate fills
+    ds = fb.reg(cx.t('f64'))
+    ve = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ve, src=v)
+    fb.op('Mov', dst=ds, src=b.const('f64', CAP_DAYS_OWNED * CAP_DAY))
+    ow = b.call('ent.Entity.get_owner', ve)
+    fb.op('JNotNull', reg=ow, offset=u + 'ow')
+    fb.op('Mov', dst=ds, src=b.const('f64', CAP_DAYS_NEUTRAL * CAP_DAY))
+    fb.label(u + 'ow')
+    ek = b.call('ent.comp.SiegeComponent.getOccupationActionKind', sg)
+    fb.op('JNull', reg=ek, offset=u + 'dd')
+    fb.op('JNotEq', a=b.call('String.__compare', ek, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset=u + 'nl')
+    fb.op('Mov', dst=ds, src=b.const('f64', CAP_DAYS_PILLAGE_O * CAP_DAY))
+    fb.op('JNotNull', reg=ow, offset=u + 'dd')
+    fb.op('Mov', dst=ds, src=b.const('f64', CAP_DAYS_PILLAGE_N * CAP_DAY))
+    fb.op('JAlways', offset=u + 'dd')
+    fb.label(u + 'nl')
+    fb.op('JNotEq', a=b.call('String.__compare', ek, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0), offset=u + 'dd')
+    fb.op('JNull', reg=ow, offset=u + 'dd')
+    fk = b.cast(fb.get(ow, 'kind'), 'String')
+    fb.op('JNull', reg=fk, offset=u + 'dd')
+    fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset=u + 'dd')
+    fb.op('Mul', dst=ds, a=ds, b=b.const('f64', CAP_ATR_LIB))
+    fb.label(u + 'dd')
     fb.op('Sub', dst=lrem, a=b.const('f64', 1), b=lp)
-    fb.op('Mul', dst=lrem, a=lrem, b=b.const('f64', CAP_EST))
+    fb.op('Mul', dst=lrem, a=lrem, b=ds)
     fb.label(u + 'done')
     return lrem, lp
 
