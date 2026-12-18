@@ -144,7 +144,7 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short):
     from our land the village's own distance to our no-drain ground when that is shorter, scaled by the route's detour (`_detour`)."""
     u = _uid('vleg')
     leg, lnd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=leg, fun=helpers['rlen'], arg0=x, arg1=tgt, arg2=b.const('f64', 0))
+    fb.op('Call3', dst=leg, fun=helpers['rlenw'], arg0=x, arg1=tgt, arg2=b.const('f64', 0))
     fb.op('Call2', dst=lnd, fun=helpers['ndland'], arg0=fac, arg1=x)
     fb.op('JSGt', a=lnd, b=b.const('f64', BC_STAGE_AT), offset=u + 'l')  # already off our land: the whole route is walked off it
     fb.op('Call2', dst=lnd, fun=helpers['ndland'], arg0=fac, arg1=tgt)

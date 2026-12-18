@@ -234,6 +234,8 @@ def _install(cx, helpers, new_ids):
     new_ids.update({helpers['route'], helpers['route_nw'], helpers['ddline']})
     helpers['rlen'] = build_rlen(cx, helpers['route'])  # rules/travel.py: the length of the zone-route walk (the supply projection's leg)
     new_ids.add(helpers['rlen'])
+    helpers['rlenw'] = build_rlen(cx, helpers['route'], worm=True)  # ... plus the worm hold of a walk over worm-prone ground (`_arrive_gate`, `_village_leg`)
+    new_ids.add(helpers['rlenw'])
     helpers['rhop'] = build_rhop(cx, helpers)  # rules/travel.py: the `rhop` row of a route hop (which zone, worm activity)
     new_ids.add(helpers['rhop'])
     helpers['sval'], helpers['aval'] = build_sval(cx), build_aval(cx, pw)  # rules/value.py: task values (step 2 stage 2)
