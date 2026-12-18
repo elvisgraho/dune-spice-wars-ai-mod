@@ -909,9 +909,24 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (kd 8 -> 17 -> 29, base still 73 %, elr 14) and `rej kill` dropped the plan to `disrupt` at g3190; `victory.py`'s clock
   now stands still while we are at peace with the stored target (extends 3c4ed40). Check: `cnact` DiplomaticCongresses
   `fl pool` `nd` > 0; `vplan` stays `intervene` through a forced peace; `bcgo` on the base after the wars return.
-  Killplan 070433 (e59a4c7: Built 19-28): Fremen won on Hegemony at g4076, closed normally; log
-  `20261218-061533-5df3d8a7-74aa61172a.log`, not yet analysed (Built 19-28 rows). Merged after it, unchecked: Built (29),
-  (30), (g5b), (g4b), (cg3).
+  Killplan 070433 (e59a4c7: Built 19-28, log `20261218-061533-5df3d8a7-74aa61172a.log`): Fremen won on Hegemony at
+  g4076 (g4000: Fremen 28.9k, Atreides 28.6k, Harkonnen 21.1k, Smugglers 21.5k). One base-kill go all match (Fremen 12 +
+  Harkonnen 3, g2485-2800): the Fremen stack walked as one clump ((21) worked: `loss flee` 0 vs 12 and 18 before; (25)
+  worked for Fremen: 4 departure batches, `approach` left 66 -> 6, `onring` n 2 -> 7), then waited ~50 g on the ring while
+  5 of 12 starved to su 16-24 (`skip refill`; (19)'s check failed: the cause is the ring wait, 0 `wflee`), committed
+  275k vs D 1.19M by `arrive` at the floor, rotated out one by one at hp 35-77 (`rotate.py`), base hp 93, `kspent`; vplan
+  `rej kill` (kd 70) g2860, no second wave. Harkonnen's 3 armies arrived alone 240 east and fled ((25) failed for them).
+  bkill kept Atreides as target until g4030 although `soon` was Fremen from g3700 (SWITCH_RATIO 0.6); Harkonnen and
+  Smugglers raided Atreides villages to the end, 0 starts on Fremen. (22): `ix` resets on captures, but `fin` 31 d vs 7 d
+  real at g3870. (23) failed: `src` 0 on all 12 rows (the alert is never read; `dipobs.py` must post it). (24) not
+  exercised and its premise is wrong: 11 of 14 Harkonnen `footx` why 4 had nc 1-2 with ncost = nc (Authority-bound, au
+  33-178 vs 204-337). (26) partly: 4 `raid start` on leader villages (0 before), all cancelled (`build_raid` self-stop,
+  `unitMicroManagement` after retreat, forced peace); Harkonnen still refused 45 of 59 `ready`. (27) not exercised
+  (Smugglers never in a go). (28) partly: `jn`/`jp` > 0 in 13 of 62 `bkpress`, no second starter. (20) not exercised (no
+  Diplomatic Congresses, no forced peace on the plan's fighters). Idle: Harkonnen 20.1k g3130 -> end, 12 armies, Authority
+  154 -> 382 unspent, 0 raid starts; Atreides 25.8k g2200-4000, broke (au 41-262), 118 `space Annex stuck`, gate 1d fc
+  24-80. Landsraad: ~440 Influence lost on 6 paid ballots; Smugglers / Harkonnen sold Influence to Fremen 7 times (it won
+  C5 / C6 with it). Atreides' forced peace on Smugglers (g2620) ended their 15-army siege of Aldalus for 300 g.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
   ballots and hopeless drops (13 `lost`, none free) but 3 paid ballots were lost, ~2010 Influence (050737: ~510):
