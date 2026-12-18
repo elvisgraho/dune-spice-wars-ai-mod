@@ -47,7 +47,11 @@ def _capture(wanted, frames):
         if code.co_name not in wanted:
             return mon.DISABLE
         # build_agate runs once per flag set: each frame is kept under ('agate', findex of the function it built)
-        frames[('agate', retval) if code.co_name == 'build_agate' else code.co_name] = dict(sys._getframe(1).f_locals)
+        loc = dict(sys._getframe(1).f_locals)
+        if code.co_name == '_pick_life_wrapper':  # one per getUnits caller: kept under ('pick_life', tag)
+            frames[('pick_life', loc['tag'])] = loc
+            return
+        frames[('agate', retval) if code.co_name == 'build_agate' else code.co_name] = loc
 
     try:
         mon.register_callback(tool, mon.events.PY_RETURN, on_return)
@@ -91,7 +95,7 @@ ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 
 
 class Probe:
     # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
-    WANTED = frozenset({'build_agate', 'build_black_market', 'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_uhq_value', 'build_uhq_goal', 'build_uhq_try', 'build_ndland', 'build_denwait', 'build_rlen', 'build_rhop', 'build_route_scr', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_vstrike', '_emit_muster', '_emit_go', '_emit_raze',
+    WANTED = frozenset({'build_agate', '_pick_life_wrapper', 'build_black_market', 'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_uhq_value', 'build_uhq_goal', 'build_uhq_try', 'build_ndland', 'build_denwait', 'build_rlen', 'build_rhop', 'build_route_scr', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_vstrike', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', '_emit_npstage', 'build_forecast', 'build_field', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', 'build_focus', '_micro_site',
                         'build_retreat', 'build_base_alarm', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
