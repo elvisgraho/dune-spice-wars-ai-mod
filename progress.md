@@ -934,9 +934,28 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   leader's days replaces it after LEAD_CONFIRM (keep band 0.75-1.33; far days as in killplan 231522 stay out). Would have
   named Fremen ~g3690. Check: `bkill act leader` for a contender that is not the `vheg` top, no flips inside the band,
   `raid start` on the new leader's villages after.
-  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); kill dropped after one wave (victory.py kd); slow finish forecast (hegfinish.py); Harkonnen idle past 20k
-  (raidlaunch.py, muster.py; judges Built (24)); leader-village raids cancelled (raid.py); Atreides stalled at 25.8k;
-  trade `src` 0 and Influence sold to the winner (trade.py, dipobs.py); idle under Atreides' forced truce.
+  Built (32) (a1731d8, unrun): `victory.py`'s observed kill pace had no minimum, so one 7% wave read as a pace (`kd` 14
+  -> 36 -> 70 with idle days, `rej kill` g2860 -> `disrupt`, the muster paused as `BC_STALE` to g3940). Under
+  VP_OBS_MIN 0.25 of the base taken the prior stays plus the idle days since first damage (`KILL_FIT` slack the same);
+  keeps ce3e699 / 3c4ed40 / d4bf3db. Check: `vplan` stays `intervene` after the first `kspent`, `kd` ~+1 per idle day, a
+  second `kstrike` follows.
+  Built (33) (a6afd4b, unrun): `pressready._camp_live` was peace-blind (another member's `bcseen` stamp kept it live), so
+  Smugglers' 18 armies skipped neutrals `rcamp` for the whole forced truce g2620-2925. A member at peace with the target
+  is live only in the BC_NP_BACK recall window. Check: `rcamp` rows stop while `left` > 90 g, pillage / Annex orders on
+  neutrals, `nowar` staging in the window.
+  Built (34) (6b0cd8d, unrun; narrows 2a347ba for multi-capture closes): `vheg` `fin` 31 d vs 7 d real came from guess
+  slots lagged by `ix` 19 and spaced VH_ORDER_GAP 10.7 d while all three villages were needed (lq 0, orders marching). When
+  the public slots close the gap together but none alone, each lags VH_GUESS_LAG_WIN 3 d with no `ix` floor or gap (g3870
+  -> ~7 d). Check: such `vheg` rows read ~max(c)+3; a stalled faction showing a false 5-7 d alarm would need a 2nd signal.
+  Built (35) (f1e4358, unrun): `pressready._launch_ready` priced the whole straight army-to-village line (Harkonnen
+  Zay-dak dm 235-288, sd 146: 164-200 supply, `refuse ready` ns = nr all game); it now charges only the leg off our land
+  (army-to-land + village-to-land) as vsup.py does (GENERAL.md:184). Also moves strat's press pick / keep. Check: `refuse
+  ready` ns < nr, `raid start`, no new `InsufficientSupply`. Built (24): premise held only in 052625; here Harkonnen's
+  `footx` why 4 were Authority-bound; the step rule stays (unexercised).
+  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); Harkonnen idle past 20k
+  (follow-up: a disrupt member's capture path, NotEnoughArmies with 12 armies, Authority 33-178); leader-village raids
+  cancelled (raid.py); Atreides stalled at 25.8k; trade `src` 0 and Influence sold to the winner (trade.py, dipobs.py);
+  truce follow-up: raidlaunch's race skip at peace with the target.
   Govlead on 9dd393f (Built 29, 30, g5b, g4b, cg3) running.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
