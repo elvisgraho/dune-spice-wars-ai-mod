@@ -25,6 +25,8 @@ SIEGE_FC_ENTER = 1.2      # launch bar on the forecast ratio (RAID_FC_ENTER: bol
 SIEGE_FC_FINISH = 0.75    # ... for the FINISHING Annex: our Hegemony + this village's reaches H_WIN, so a capture ends the game and the
                           # stack is spent on it (the fight is lost at worst: armies are re-recruited, the win is not); killplan 052625:
                           # Atreides at 29.3k refused Tab-lab 60 times at 0.5-0.88 and won only at the tax, ~1000 g later
+NEUTRAL_FC_T = 90         # s: the window a NEUTRAL village's launch is judged over (walk, militia fight, the 45 s Annex): siege-join's JOIN_FC_T and the
+                          # Annex pick's power drop read it, so a neutral candidate the pick keeps is one the launch takes (an enemy village: siege_window)
 RES_HEGEMONY = 7          # resource sheet index of Hegemony (ent.Faction.getResource)
 
 

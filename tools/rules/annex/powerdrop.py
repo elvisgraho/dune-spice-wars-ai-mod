@@ -30,7 +30,7 @@ faction."""
 from rules.common import *  # noqa: F401,F403
 from rules.common import _global_map, _log_ev, _state, _throttle, _uid
 from rules.goals import _capture_focus
-from rules.siege import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window
+from rules.siege import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window, NEUTRAL_FC_T
 
 
 def build_power_drop(cx, helpers, new_ids):
@@ -88,6 +88,7 @@ def build_power_drop(cx, helpers, new_ids):
     # a NEUTRAL village is judged too, at the launch bar (emit_fc_bar, as join.py's step 4 refuses it): a siege the keep
     # cancels on arrival, or a launch below the bar that loses its armies (match 164535; match 20261218-140258: Harkonnen's 7 Annexes of Tuoin at 500 Authority, `sinc` fc 43-61, Smugglers' at fc 65;
     # the launch gate does not judge neutrals) must not stay the pick while another village is payable
+    fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
     fb.op('JNull', reg=ow, offset='pw_neu')
     fb.op('JEq', a=ow, b=fac, offset=st_)
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=st_)  # the base kill has its own gates
@@ -101,6 +102,7 @@ def build_power_drop(cx, helpers, new_ids):
     fb.op('JAlways', offset='pw_fc')
     fb.label('pw_neu')
     emit_fc_bar(fb, b, cx, fac, None, fcbar)
+    fb.op('Mov', dst=fct, src=b.const('f64', NEUTRAL_FC_T))  # the launch's window (siege-join JOIN_FC_T), not the enemy Annex's 180 s
     fb.label('pw_fc')
     emit_fc_ratio(fb, b, cx, helpers, fac, se, fct, fcr, fco, fcth, st_)  # no reading: it stays
     fb.op('JSGte', a=fcr, b=fcbar, offset=st_)

@@ -6,11 +6,11 @@ from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
 from rules.joint import joint_launch
-from rules.siege import emit_fc_bar
+from rules.siege import emit_fc_bar, NEUTRAL_FC_T
 from rules.commands import _order_change
 
 
-JOIN_FC_T = 90  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture) for every target the
+JOIN_FC_T = NEUTRAL_FC_T  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture) for every target the
                 # launch gate 1d doesn't judge (neutral village, sietch, renegade base, main base) and the task board's
                 # forecast; an owned village is sized over the gate's own window (rules/siege.py siege_window, map `sfw`)
 
