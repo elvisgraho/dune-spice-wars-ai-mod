@@ -33,8 +33,8 @@ def emit_prop_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, ch, rvf, rvc
     from rules.council import _pick_choice   # council imports this module: late
     from rules.trade import auth_bound       # trade reaches the council rules: late
     f64, i32 = cx.t('f64'), cx.t('i32')
-    zi, one = b.const('i32', 0), b.const('i32', 1)
     fb.label('cv_pp')
+    zi, one = b.const('i32', 0), b.const('i32', 1)   # b.const writes where it is called: after the label every path to cv_pp passes
     auth_bound(fb, b, cx, fac, 'cv_trim')
     ex, gap, cap, pf = (fb.reg(f64) for _ in range(4))
     fb.op('Mul', dst=ex, a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)),
