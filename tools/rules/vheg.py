@@ -53,3 +53,27 @@ def build_vheg(cx):
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     return fb.build()
+
+
+def build_stake(cx, vheg):
+    """aimod_stake(v: Structure) -> f64 in [DEF_STAKE_FLOOR, 1]: the factor every defense bar of v is multiplied by,
+    1 / (1 + DEF_STAKE_K x aimod_vheg(v)) (a plain village 1: unchanged; a special-region village 0.5). User: defense
+    must be in proportion to what losing the village costs; Aldalus (special region, 1800 Hegemony) was conceded at
+    0.88 of the besieger's side. Fails safe: 1 in a trap."""
+    fb = FB(cx, [cx.t('ent.Structure')], cx.t('f64'))
+    b = B(fb)
+    res = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=res, src=b.const('f64', 1))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    w = fb.reg(cx.t('f64'))
+    fb.op('Call1', dst=w, fun=vheg, arg0=0)
+    fb.op('Mul', dst=w, a=w, b=_ratio(fb, b, DEF_STAKE_K))
+    fb.op('Add', dst=w, a=w, b=b.const('f64', 1))
+    fb.op('SDiv', dst=res, a=b.const('f64', 1), b=w)
+    fb.op('JSGte', a=res, b=_ratio(fb, b, DEF_STAKE_FLOOR), offset='end')
+    fb.op('Mov', dst=res, src=_ratio(fb, b, DEF_STAKE_FLOOR))
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()

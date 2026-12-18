@@ -144,6 +144,11 @@ DEF_HOPE_OUT = 1.2 # ... below this x their side there; it counts again at this 
 DEF_HOPE_COMMIT = 0.7  # ... and within RALLY_COOL of a rally commit (map `rlyc`), below this only: the commit decided
                    # at >= even, a hopeless flip at even 10 s later dropped it (Harkonnen Eydak 8:55 commit 380k vs 312k,
                    # 9:05 dstop at 362k vs 363k: all armies fled, the 6 freed ones left for an Annex)
+DEF_STAKE_K = 1.0  # defense stake (rules/vheg.py aimod_stake): the village's Hegemony weight (aimod_vheg: special region 1.0,
+                   # Crafts Workshop 0.5 each) divides every defense bar (DEF_HOPE_IN / _OUT / _COMMIT, DEF_GATE, the rally's
+                   # race / here / cap / timeout tests) by 1 + this x weight: losing it costs that much more of the race to 30k
+                   # (Atreides' 1800-Hegemony Aldalus, conceded at forecast 0.88 and 0.71 to 16 Smugglers armies, g3080-3278)
+DEF_STAKE_FLOOR = 0.5  # ... never below this x the bar: a stand against less than half their side is feeding armies, not wearing them down
 BUNKER_MB = 1.5    # Annex score x this for a neutral village within BUNKER_R of our main base (was a hard redirect:
                    # Fremen took 3 such villages before any deep-desert ring village); lost ones are still redirected
 ANNEX_EBASE_R = 200  # Annex score x ANNEX_EBASE_W for another faction's village this close to its owner's active main base

@@ -338,7 +338,10 @@ def _defense_extras(cx, helpers, idle, new_ids):
     gnul = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=gnul)
     fb.op('CallN', dst=gfc, fun=helpers['forecast'], args=[gfac, gse, b.const('f64', DEF_FC_T), gfa, gnul])
-    fb.op('JSGte', a=gfc, b=_ratio(fb, b, DEF_GATE), offset='dg_pick')
+    gsk = fb.reg(cx.t('f64'))  # the stake factor of the village (aimod_stake): a high-Hegemony village is defended at a lower forecast
+    fb.op('Call1', dst=gsk, fun=helpers['stake'], arg0=gst)
+    fb.op('Mul', dst=gsk, a=gsk, b=_ratio(fb, b, DEF_GATE))
+    fb.op('JSGte', a=gfc, b=gsk, offset='dg_pick')
     fb.op('JAlways', offset='dg_cut')
     fb.label('dg_pick')
     # the board (shadow) ranks the Defense that goes on its own armies

@@ -39,6 +39,9 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
     cause must not freeze every offensive (Atreides at Adnih / Tuonah vs 600-900k Fremen sat 4.5 min doing nothing).
     A running Pillage of ours is skipped (user: only captures recall our attacks). Several: the highest stake wins
     (a capture over a siege not yet occupying, then the nearest to our active main base).
+    The bar is scaled by the village's stake (aimod_stake: 1 for a plain village, 0.5 for a special-region one, by its
+    Hegemony weight): Atreides conceded Aldalus (1800 Hegemony) to 16 Smugglers armies at forecast 0.88 (g3080) and lost
+    the race to 30k with it.
     Non-null = defensive posture: no new offensives (vanilla siege actions, chases) until it is resolved."""
     st_t = cx.t('ent.Structure')
     fb = FB(cx, [cx.t('ent.Faction')], st_t)
@@ -53,6 +56,7 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
     fb.op('Null', dst=hn)
     hf, ht, harr = fb.reg(cx.t('bool')), fb.reg(cx.t('bool')), fb.reg(cx.t('hl.types.ArrayObj'))
     hop = fb.reg(cx.t('bool'))
+    hsk = fb.reg(cx.t('f64'))  # the village's stake factor (aimod_stake): scales every bar below
     fb.op('Bool', dst=hf, value=False)
     fb.op('Bool', dst=ht, value=True)
     fb.op('Null', dst=harr)
@@ -73,6 +77,8 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
         fb.label(gok)
         fb.op('Bool', dst=hop, value=False)
         g = fb.try_()
+        fb.op('Mov', dst=hsk, src=b.const('f64', 1))
+        fb.op('Call1', dst=hsk, fun=helpers['stake'], arg0=b.cast(fb.dyn(he), 'ent.Structure'))
         # reinforcements in transit (worm ride, shuttle: _army_loop skips them, they read 0 power): an order of ours
         # defending s, or aimed within GATHER_R of it, with an army in transit -> not hopeless while they ride (Fremen
         # at Sandmur: 4 armies on a worm to its Defense, judged hopeless at 107k vs 277k, the Defense stopped mid-ride
@@ -117,7 +123,7 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
         _fc_sides(fb, b, cx, 0, hm, hh, lout)  # no forecast: counts as defended
         fb.op('Call3', dst=hq, fun=neutral, arg0=0, arg1=he, arg2=b.const('f64', LOCAL))
         fb.op('Add', dst=hh, a=hh, b=hq)
-        fb.op('Mov', dst=hl, src=_ratio(fb, b, DEF_HOPE_IN))
+        fb.op('Mul', dst=hl, a=hsk, b=_ratio(fb, b, DEF_HOPE_IN))
         # committed by the rally within RALLY_COOL: hold the plan down to DEF_HOPE_COMMIT (policy §1.5)
         cmv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rlyc'), fb.dyn(he))
         cmn = _uid('cmn')
@@ -125,7 +131,7 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
         fb.op('SafeCast', dst=hq, src=cmv)
         fb.op('Sub', dst=hq, a=b.field(_state(fb, b, cx), 'time'), b=hq)
         fb.op('JSGt', a=hq, b=b.const('f64', RALLY_COOL), offset=cmn)
-        fb.op('Mov', dst=hl, src=_ratio(fb, b, DEF_HOPE_COMMIT))
+        fb.op('Mul', dst=hl, a=hsk, b=_ratio(fb, b, DEF_HOPE_COMMIT))
         fb.label(cmn)
         dv = b.call('haxe.ds.ObjectMap.get', dhl, fb.dyn(he))  # hopeless at this time, kept while re-judged
         fb.op('JNull', reg=dv, offset=lin)
