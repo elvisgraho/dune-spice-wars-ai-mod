@@ -909,6 +909,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (kd 8 -> 17 -> 29, base still 73 %, elr 14) and `rej kill` dropped the plan to `disrupt` at g3190; `victory.py`'s clock
   now stands still while we are at peace with the stored target (extends 3c4ed40). Check: `cnact` DiplomaticCongresses
   `fl pool` `nd` > 0; `vplan` stays `intervene` through a forced peace; `bcgo` on the base after the wars return.
+  Pushed 08cb694 (checked, unrun live): Built (29), (30), (g5b), (g4b), (cg3).
   Killplan 070433 (e59a4c7: Built 19-28, log `20261218-061533-5df3d8a7-74aa61172a.log`): Fremen won on Hegemony at
   g4076 (g4000: Fremen 28.9k, Atreides 28.6k, Harkonnen 21.1k, Smugglers 21.5k). One base-kill go all match (Fremen 12 +
   Harkonnen 3, g2485-2800): the Fremen stack walked as one clump ((21) worked: `loss flee` 0 vs 12 and 18 before; (25)
