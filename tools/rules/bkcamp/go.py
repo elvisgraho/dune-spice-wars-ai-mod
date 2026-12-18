@@ -665,6 +665,7 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.set', bcgpt, fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_NOW), fb.dyn(fac), fb.dyn(gprs))  # ready power only
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_ARR), fb.dyn(fac), fb.dyn(gparr))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_SUP), fb.dyn(fac), fb.dyn(gsup))
     # wave armies of this go still in the campaign area (`bcsw`): the trade's armies-gone count (phase.py `kitend`)
     kwn, kwq, kwk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kwn, src=zero)
@@ -1018,6 +1019,8 @@ def _emit_go(c):
     # logs the real ring: the members' fresh present power (`bcgpr`, posted at `bcgp` fresh) and those with armies on it
     rsum, rq2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rsum, src=zero)
+    rsup = fb.reg(cx.t('f64'))  # the members' near-base power (`gsup`, posted by each pass), summed beside the ring's
+    fb.op('Mov', dst=rsup, src=zero)
     ksring, ksnm, rsarr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ksnm, src=zero)
     fb.op('Mov', dst=rsarr, src=zero)
@@ -1081,6 +1084,12 @@ def _emit_go(c):
     fb.op('JNull', reg=rpv2, offset='rsl')
     fb.op('SafeCast', dst=rq2, src=rpv2)
     fb.op('Add', dst=rsum, a=rsum, b=rq2)
+    rsv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_SUP), rfx2)
+    fb.op('JNull', reg=rsv2, offset='rsl_ns')
+    rq4 = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rq4, src=rsv2)
+    fb.op('Add', dst=rsup, a=rsup, b=rq4)
+    fb.label('rsl_ns')
     rav2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_ARR), rfx2)  # ... and arriving power
     fb.op('JNull', reg=rav2, offset='rsl_na')
     rq3 = fb.reg(cx.t('f64'))
@@ -1146,14 +1155,21 @@ def _emit_go(c):
     # the ring's peak this go (map `bcsrp`, dropped with the go by phase.py): a ring that stood at the floor and has shrunk since
     # is being fought where it waits (killplan 165117: ring 872k at g2230, defender's armies 520-740k on it from g2234, 356k at
     # g2305), so waiting for the mass or the arrivals only feeds it to the defenders: `ks_mt` commits what is left
-    rpk = fb.reg(cx.t('f64'))
+    # The melt reads the power standing at the base (`rnr`: the ring, or the near-base support when that is more): an army the fight
+    # call or its own order walked off the ring point into the base's fight is not lost, it only left the ring's count (144005:
+    # Harkonnen's strike g6010 read ring 448k -> 333k as melt while 331k were arriving and Fremen's marchers stood in the base's fight)
+    rpk, rnr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rnr, src=rsum)
+    fb.op('JSGte', a=rnr, b=rsup, offset='rn_d')
+    fb.op('Mov', dst=rnr, src=rsup)
+    fb.label('rn_d')
     bcrp = _global_map(fb, b, cx, bks.KS_RING_PK)
     rpv = b.call('haxe.ds.ObjectMap.get', bcrp, fb.dyn(be))
-    fb.op('Mov', dst=rpk, src=rsum)
+    fb.op('Mov', dst=rpk, src=rnr)
     fb.op('JNull', reg=rpv, offset='rp_set')
     fb.op('SafeCast', dst=rpk, src=rpv)
-    fb.op('JSGte', a=rpk, b=rsum, offset='rp_d')
-    fb.op('Mov', dst=rpk, src=rsum)
+    fb.op('JSGte', a=rpk, b=rnr, offset='rp_d')
+    fb.op('Mov', dst=rpk, src=rnr)
     fb.label('rp_set')
     b.call('haxe.ds.ObjectMap.set', bcrp, fb.dyn(be), fb.dyn(rpk))
     fb.label('rp_d')
@@ -1211,7 +1227,7 @@ def _emit_go(c):
     # ... or the ring holds the Da bar, is under the mass bar and has melted below BC_KS_MELT of its peak: commit it now
     fb.label('ks_mt')
     fb.op('Mul', dst=rq2, a=rpk, b=_ratio(fb, b, 1 - BC_KS_MELT))
-    fb.op('JSGte', a=rsum, b=rq2, offset='ks_rs')
+    fb.op('JSGte', a=rnr, b=rq2, offset='ks_rs')
     fb.op('Mov', dst=ksw, src=fb.string('melt'))
     fb.op('JAlways', offset='ks_go')
     fb.label('ks_mf')
@@ -1289,7 +1305,7 @@ def _emit_go(c):
     fb.label('ks_nw')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_HP0), fb.dyn(be), fb.dyn(b.call('ent.Entity.get_lifeRatio', be)))
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kstrike'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', ksw),
-                                          ('s', q), ('D', dd), ('M', gm), ('Msum', rms), ('ring', ksring), ('nm', ksnm), ('arr', rsarr),
+                                          ('s', q), ('D', dd), ('M', gm), ('Msum', rms), ('ring', ksring), ('nm', ksnm), ('arr', rsarr), ('near', rnr), ('pk', rpk),
                                           ('sup', gsup), ('hold', ghold), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KS_GIVEUP), fb.dyn(be))
     fb.label('go_r')
