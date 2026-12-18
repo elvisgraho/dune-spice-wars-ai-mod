@@ -45,6 +45,7 @@ from rules.game_data import game_rows
 from rules.vgate import vanilla_gate, gate_site
 from rules.army import _one_site
 from rules.taxprobe import tax_pre_row
+from rules.taxreading import emit_tax_reading
 from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
 from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
@@ -161,23 +162,11 @@ def build_trade_gap(cx):
     stock sat flat at 309-353 from g2040 to the g2251 tax while the raw rate projected ~3.8 / s). Sets maps trem / tcst / tstk / tprd for `fac` (module doc)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('f64'), cx.t('f64')], cx.t('f64'))
     b = B(fb)
-    res, zero = _f(fb, cx), b.const('f64', 0)
+    res = _f(fb, cx)
     fb.op('Mov', dst=res, src=b.const('f64', NONE))
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
-    cm = b.call('ent.Faction.get_contractManager', 0)
-    fb.op('JNull', reg=cm, offset='end')
-    cost = b.call('ent.Faction.getCurrentContractCost', 0)
-    fb.op('JSLte', a=cost, b=zero, offset='end')
-    rem = _f(fb, cx)
-    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(_state(fb, b, cx), 'time'))
-    fb.op('JSLte', a=rem, b=zero, offset='end')
-    stock = b.call('ent.Faction.getResource', 0, b.const('i32', 0))
-    prod = _f(fb, cx)
-    fb.op('SDiv', dst=prod, a=b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', 0)), b=b.const('f64', DAY))
-    fb.op('JSGte', a=prod, b=zero, offset='pok')
-    fb.op('Mov', dst=prod, src=zero)
-    fb.label('pok')
+    cost, rem, _late, stock, prod = emit_tax_reading(fb, b, cx, 0, 'end')  # rules/taxreading.py: a tax past its date is due now
     x = _f(fb, cx)
     fb.op('Mul', dst=x, a=prod, b=rem)
     fb.op('Mul', dst=x, a=x, b=2)
@@ -603,8 +592,7 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     fb.op('JAlways', offset='act')
     fb.label(nag)
     # a deal that deepens (or opens) a shortfall within the window, by more than the slack
-    fb.op('JSGt', a=rem, b=b.const('f64', TR_IN_WIN), offset='inf')
-    fb.op('JSLte', a=rem, b=zero, offset='inf')
+    fb.op('JSGt', a=rem, b=b.const('f64', TR_IN_WIN), offset='inf')  # (a tax due now reads rem 0: still owed, taxreading.py)
     fb.op('JSLte', a=ga, b=zero, offset='inf')
     lim = _f(fb, cx)
     fb.op('Add', dst=lim, a=gb, b=b.const('f64', TR_IN_EPS))

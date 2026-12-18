@@ -10,12 +10,15 @@ the tax missed at g1500 (`taxat` 240 vs 273).
 The `Subquest.complete` call in `AIQuests.checkQuests` is wrapped. The Spice the subquest takes is read from its own data: the
 `Me_HasTRes` conditions on the Spice resource (`inf.conditions`: target.resource, vals[0].val), the largest. A subquest that takes no
 Spice runs as vanilla. A Spice one is refused (vanilla's `Invalid`; the pending record stays and the next pass asks again until the
-quest expires) when the stock after paying plus the conservative harvest to the tax (net Spice rate x time left x TR_HARVEST, the
-trade rule's own reading, rules/trade.py `build_trade_gap`) is under the cost of the tax (`getCurrentContractCost`). Row `qhold`
-(f, price, stock, cost, rem, net) once per faction per QH_LOG_T s. Fails safe: any error runs vanilla."""
+quest expires) when the stock after paying plus the conservative harvest to the tax (net Spice rate x time left x TR_HARVEST) is
+under the cost of the tax (`getCurrentContractCost`), read through the one reserve reading `rules/taxreading.py`: a tax past its
+date and not yet paid (it is paid 0.3-1.4 s after the date) is due now, time left 0, never "no tax" (killplan 20261218-100309:
+Fremen's quest took 100 Spice at g1500.2-1500.9, `taxat` stk 305 vs cost 365; the old `rem <= 0 -> vanilla` let it through).
+Row `qhold` (f, price, stock, cost, rem, net, late, slack) once per faction per QH_LOG_T s, every 2 s inside TR_MINREM of the date
+and past it (late = seconds past the date, slack = what the stock would be short of the tax after paying). Fails safe: any error runs vanilla."""
 from rules.common import *  # noqa: F401,F403
 from rules.army import _one_site
-from rules.bkstate import DAY
+from rules.taxreading import emit_tax_reading
 from rules.vgate import vanilla_gate
 
 
@@ -35,7 +38,7 @@ def build_quest_hold(cx, helpers, new_ids):
     fac = b.as_a(b.call('logic.faction.Subquest.get_owner', 0), 'ent.Faction', 'e')
     fb.op('JNull', reg=fac, offset='e')
     vanilla_gate(fb, b, fac, 'e')  # a VANILLA_FACTIONS faction runs vanilla's completion unchanged
-    price, v, stock, cost, rem, prod, proj = (fb.reg(cx.t('f64')) for _ in range(7))
+    price, v, proj, slack = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=price, src=zero)
     conds = b.cast(fb.get(0, 'inf', 'conditions'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=conds, offset='e')
@@ -62,26 +65,24 @@ def build_quest_hold(cx, helpers, new_ids):
     fb.op('JAlways', offset='cl')
     fb.label('cd')
     fb.op('JSLte', a=price, b=zero, offset='e')  # takes no Spice: vanilla
-    cm = b.call('ent.Faction.get_contractManager', fac)
-    fb.op('JNull', reg=cm, offset='e')
-    fb.op('Mov', dst=cost, src=b.call('ent.Faction.getCurrentContractCost', fac))
-    fb.op('JSLte', a=cost, b=zero, offset='e')
-    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(_state(fb, b, cx), 'time'))
-    fb.op('JSLte', a=rem, b=zero, offset='e')
-    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', 0)))
-    fb.op('SDiv', dst=prod, a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', 0)), b=b.const('f64', DAY))
-    fb.op('JSGte', a=prod, b=zero, offset='pok')
-    fb.op('Mov', dst=prod, src=zero)
-    fb.label('pok')
+    cost, rem, late, stock, prod = emit_tax_reading(fb, b, cx, fac, 'e')  # rules/taxreading.py: the one tax reserve reading
     fb.op('Mul', dst=proj, a=prod, b=rem)
     fb.op('Mul', dst=proj, a=proj, b=b.const('f64', TR_HARVEST))
     fb.op('Add', dst=proj, a=proj, b=stock)
     fb.op('Sub', dst=proj, a=proj, b=price)
-    fb.op('JSGte', a=proj, b=cost, offset='e')  # the tax stays covered after paying: vanilla
+    fb.op('Sub', dst=slack, a=proj, b=cost)
+    fb.op('JSGte', a=slack, b=zero, offset='e')  # the tax stays covered after paying: vanilla
     fb.op('Bool', dst=held, value=True)
+    # the row of a refusal: every 2 s inside TR_MINREM of the due date (and past it), else every QH_LOG_T s
+    far, go = _uid('qhf'), _uid('qhg')
+    fb.op('JSGt', a=rem, b=b.const('f64', TR_MINREM), offset=far)
+    _throttle(fb, b, cx, 'qhdue', fac, 2, 'e')
+    fb.op('JAlways', offset=go)
+    fb.label(far)
     _throttle(fb, b, cx, 'qhold', fac, QH_LOG_T, 'e')
+    fb.label(go)
     _log_ev(fb, b, cx, helpers, 'qhold', [('f', fb.get(fac, 'kind')), ('price', price), ('stock', stock), ('cost', cost),
-                                         ('rem', rem), ('net', prod)])
+                                         ('rem', rem), ('net', prod), ('late', late), ('slack', slack)])
     fb.label('e')
     fb.end_try(guard)
     fb.op('JTrue', cond=held, offset='h')
