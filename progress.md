@@ -764,7 +764,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `zero fl fit` at `want` 0, `topup res 1` matching `cnv`. council.py is at 1295 / 1300 lines.
   Killplan `043714` (57a7e64: Built (1) march pull, (3) pause, (5) kit Intel pool, (6) observed kill pace): `end: win
   Hegemony Atreides g3001` (040226: g3401), boost seen (max 1600 -> 20900), HEALTH OK, closed normally; the report reads
-  "Smugglers disrupt vs Atreides g2120-g3001: stalled at mobilization". Analysis running.
+  "Smugglers disrupt vs Atreides g2120-g3001: stalled at mobilization". One wave only (g1665: Smugglers ring 242k nm 2
+  + arriving 110k vs D 1.35M, Fremen ring 211k): base 74% then frozen, D 1.02M -> 1.38M by g1945 while M sat 390-465k in
+  muster to g2070 (`kitwait` to g2045, kit never rebought, Intel 402-470 vs 500). Built (6) worked as designed: `rej
+  kill` at g2070-2080 (kd 31 vs elr 31), no flip back; not too early (M 31% of D, kit gone). Open from it (agents
+  running): Harkonnen's 13 armies (Pm ~1M) sat 330 g in `gofoot` with 62 `nolaunch Annex NotEnoughArmies` and never
+  joined wave 1; Built (1) did not stop the starve (Smugglers 6 `starved` + 4 `refill` of 13 at 72-199 from the ring);
+  Built (5)'s three `own kit` offers were all `refused` at `tsettle` and Fremen sent Intel away (g1800, g2340) while
+  short; after the switch `disrupt` did nothing (58 raid `refuse`, `ready` M 0 n 0; one Fremen Annex of Ulval lost hp
+  113 -> 29, Cancel; no village taken; Atreides `fin` pace unchanged); `kd` grows ~2x the clock and jumps 31 -> 48 at
+  the switch (mode `fresh`). Built (3) not exercised.
   Built (7) (6c982a4, unrun; overturns the `agkick` reroll of 949e117 / f3604af): 040226 ran Insane (BestCount 1, 300 s
   reroll); by decompile the reroll unassigns all and re-picks one per agent with the top score, so the steer should have
   given Landsraad 2, yet it read 1 and 11 forced rerolls changed nothing (per-category agent counts were never logged).
