@@ -919,7 +919,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `rej kill` (kd 70) g2860, no second wave. Harkonnen's 3 armies arrived alone 240 east and fled ((25) failed for them).
   bkill kept Atreides as target until g4030 although `soon` was Fremen from g3700 (SWITCH_RATIO 0.6); Harkonnen and
   Smugglers raided Atreides villages to the end, 0 starts on Fremen. (22): `ix` resets on captures, but `fin` 31 d vs 7 d
-  real at g3870. (23) failed: `src` 0 on all 12 rows (the alert is never read; `dipobs.py` must post it). Built (31) (unrun): `dans` posts the answer (`tans` / `tansf`), `tsettle` reads it (alert scan removed; why the alert read failed is not provable offline); `_leader_gate` also counts the State's `bkn` within 40 days as the leader we do not fund (Influence to Fremen x4 at sd 26-30). Check: `tsettle` `src` 1 / 2 matching `dans`; `dlead` rows to the `soon` faction; no Influence sale to it. (24) not
+  real at g3870. (23) failed: `src` 0 on all 12 rows (the alert is never read; `dipobs.py` must post it). (24) not
   exercised and its premise is wrong: 11 of 14 Harkonnen `footx` why 4 had nc 1-2 with ncost = nc (Authority-bound, au
   33-178 vs 204-337). (26) partly: 4 `raid start` on leader villages (0 before), all cancelled (`build_raid` self-stop,
   `unitMicroManagement` after retreat, forced peace); Harkonnen still refused 45 of 59 `ready`. (27) not exercised
@@ -980,8 +980,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (Harkonnen's detachment shared the error). Rotation was right (7 `rot out` at hp 31-37 < ROT_LIFE 0.40, all healed and
   released). Check: no `skip refill` for `bcmem` members on the ring, wave K near A, `onring` n 12 within ~20 s, `approach`
   `left` ~0 at arrival, `walk` = the observed time.
+  Built (39) (8856f73, unrun): (1) `tsettle` `src` 0: the engine does add TradeAccepted to the sender, the cause of the
+  missed alert was not found; the alert scan is gone, `dipobs.build_dip_answer` posts each bot answer by sender (maps
+  `tans` / `tansf`: confirm with Success = accepted, refuse / expiry = declined, cancel nothing), `tsettle` reads it for
+  the stored partner and clears it; the send path clears it at the pending record. (2) Influence to the winner: the
+  funding gate (`_leader_gate`) blocked only `vtgt`; it now also blocks the State-wide `soon` faction within SOON_FEED_D
+  40 d (4 of the 7 sales to Fremen were at `soon` 26-30 d), same response / FEED rules. Check: `src` 1 / 2 matching the
+  `dans` rows; no Influence / Spice sale to `soon` within 40 d from an intervene / disrupt / deny faction (`dlead`).
   Agents running (one each): raid launch undercount and
-  walk pricing (raidlaunch.py, vsup.py, world.py, ride.py); Aldalus lost to a Liberate siege (village defence); trade `src` 0 and Influence sold to the winner (trade.py, dipobs.py).
+  walk pricing (raidlaunch.py, vsup.py, world.py, ride.py); Aldalus lost to a Liberate siege (village defence).
   Govlead on 9dd393f (Built 29, 30, g5b, g4b, cg3) running.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
