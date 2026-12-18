@@ -786,6 +786,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Intel up to it. The asks stay capped at partner Intel above TR_KEEP_INTEL (10 / 5 / 140 of 289 / 5 / 239): the
   remaining limit on pooling. Check: `tsettle` matches `dans`, no preparer Intel `tsend` while the reserve stands,
   Intel at 500 before each wave.
+  Built (11) (66c9ca4, unrun; narrows cd6f526 and Built (1)): 043714's Smugglers marchers (10 of 13 `bcmem loss
+  starved` / `refill` 72-199 from the ring at ~20% supply, 75% life) had left at 100% but lost ~40 g to worm flees
+  (g1619, g1647) and focus ArmyFight / ArmySiege detours (g1602-1646), which the straight-line SUP_U never charges; the
+  pull (floor BC_DEP_LIFE 0.6, the entry floor, zero slack) then sent them to vanilla Resupply 400+ away. `refill` is the
+  wave loop's knock-on. A marcher is now pulled only while its way back to our land (`aimod_ndland` x the route detour)
+  is shorter than the walk still ahead; nearer the ring it walks on; dying (< LIFE_CRIT) still releases. Check:
+  `starved` near 0 within 200 of the ring, ring n growing, no `dying` spike. Open: the departure estimate has no worm /
+  focus delay term; Fremen's ~14 `bcmem loss flee` (g1570-1635, micro retreat) not examined.
   Built (7) (6c982a4, unrun; overturns the `agkick` reroll of 949e117 / f3604af): 040226 ran Insane (BestCount 1, 300 s
   reroll); by decompile the reroll unassigns all and re-picks one per agent with the top score, so the steer should have
   given Landsraad 2, yet it read 1 and 11 forced rerolls changed nothing (per-category agent counts were never logged).
