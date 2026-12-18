@@ -5,7 +5,7 @@ running emits checks for existing hunts into the same builder using explicit
 keyword inputs. support owns shared logging, base proximity and arrival checks.
 """
 from rules.common import *  # noqa: F401,F403
-from rules.armyclaims import _bk_partner, _bk_target, _rallying
+from rules.armyclaims import _bk_partner, _bk_target, _capture_record, _rallying
 from rules.crumbs import _crumb_begin, _crumb_end
 from rules import bkstate as bks
 from rules.commands import _move_to
@@ -396,6 +396,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # gathered at Arntah, 185 from Shawahad, never counted for its contest (M 184-360k vs 380-620k needed, `cneed`
     # x 9) while the rally itself gave up `late` twice and Atreides' Liberate took the village (user 2026-10-24)
     fb.op('JNotEq', a=mode, b=one, offset='mloop')
+    _capture_record(fb, b, cx, y, 'mloop')  # a running capture's member stays with it (armyclaims `_capture_record`)
     _rallying(fb, b, cx, y, t, 'mfree', 'mloop')
     fb.label('mfree')
     # supply for the trip: the walk there off our land (an army at home: ~sd; one already out: ~dy) + the way back
@@ -759,6 +760,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Call2', dst=ok, fun=free, arg0=y, arg1=orders)
     fb.op('JTrue', cond=ok, offset='gfree')
     fb.op('JNotEq', a=best_mode, b=one, offset='gloop')  # a contest takes rally-held armies too (see eval)
+    _capture_record(fb, b, cx, y, 'gloop')
     _rallying(fb, b, cx, y, t, 'gfree', 'gloop')
     fb.label('gfree')
     _trip(y, dg, sd, tripd)

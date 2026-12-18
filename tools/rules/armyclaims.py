@@ -184,6 +184,15 @@ def _rallying(fb, b, cx, a, t, yes, no):
     bks.march_member(fb, b, cx, a, no, yes)
 
 
+def _capture_record(fb, b, cx, a, yes):
+    """Jump to `yes` when army a is a running capture's member (map bkstate.CAPTURE_TARGET: the muster's record, ended by `ownrel` or a
+    refused claim), else fall through. Its claim is P_RALLY like a rally walker's, but it is the capture's pack, not a gatherer: a rule
+    that takes rally walkers for its own task (the hunt's contest) must not take it (match 153731: Atreides' contest of its own Sadram, V 0,
+    took 5 of the 13 armies of the Eyno foothold capture at g6010; the power test then failed, `footx` why 5, and the capture never ran)."""
+    from rules import bkstate as bks  # bkstate imports this module
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a)), offset=yes)
+
+
 def _campaign_owned(fb, b, cx, a, t, yes, no):
     """Jump to `yes` if army a belongs to the base-kill campaign at time t, else to `no`: the campaign claimed it (map
     bkstate.CLAIMED: muster, ring march, strike, direct raze; each pass renews it every BC_T s) within CLAIM_TTL s. The one
