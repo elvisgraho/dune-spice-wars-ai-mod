@@ -84,6 +84,20 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (148) (ebc1b8c, unrun; refines Built (142) 638d791 and 1be14e2): decompiled `checkAddUpgrade` ->
+  `implInlineAddUpgrade`: the district argument is an input index (NotEnoughSpace past the data length or on a full
+  district), so Built (142)'s any-district loop stands; Arrakeen's district 0 has one slot. `rv` 400-550 is vanilla's
+  `BuildingManager.regularUpdate` reservation of a Refinery (`ERRStructureBuilding`, aiPrio 4, 400 Plascrete, no
+  timer) for each discovered spice field, freed only when that Refinery goes up (125938: the contested O-waz one,
+  g2358-6566, inferred from `tresv` / `bpick`), plus queued IsInCombat / IsOccupied picks. `getReservedResources(k,
+  prio)` counts reservations strictly above the pick's aiPrio, and Main_* had none, so the Command Post needed stock
+  900 while 150-Plascrete village picks went up at 550. Now data patch `props.aiPrio` 5 on all 27 Main_* rows
+  (`patches/data.json`; `mod.py` `apply_data_patches` accepts `add` for a key vanilla lacks; applied by `testbed on`);
+  `rwait` `q` / `rp` read the pick's own aiPrio (`reserve.ai_prio`); MAINB_CP_FREE removed: the Command Post lift
+  holds while net CommandPoint is under the faction's cheapest army unit upkeep from data (`mainrank.cp_need`:
+  Atreides 4, Vernius 2, the rest 3). Check: Atreides `rwait` Main_Command `sc` >= 58 with `rp` without the 400,
+  `bstart` Main_Command near stock 500 well before g5160, `buyx` failures gone; Smugglers' Vats `bstart` well before
+  g5123. Watch: a Main_* request queued while the main base is in combat reserves at 5 above Refineries.
   Built (147) (e3e882e + revert 2127187 of Built (141)'s trade pact; refines 7e54758 and e85357c): trade at war.
   Decompiled: `checkStartTrade` f@2450 has no war test; `checkTradeResource` f@23755 / `getDiplomaticReason` f@3434
   pass when the status is in the resource's `diplomaticStatuses` (Spice, Solari, Plascrete, Manpower, Influence,
@@ -143,7 +157,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   the hold never holds Vats then; `rwait` adds `hk` (holder) and `rp` (vanilla reservations above priority 3). Check:
   Atreides `rwait` sc >= 58 for Main_Command, its `bstart` well before g5160, Smugglers Vats `bstart` before g5123 with
   no `rhold` on it while a `trippick` lack stands. Incoming Plascrete requests: Built (147). Agent on: the district
-  argument and vanilla's reservation semantics.
+  argument and vanilla's reservation: Built (148).
   Built (140) (951fde3, unrun; refines d72decc = Built (126) and de54789 = Built (128)): `125938` the village strike
   never landed. (a) `vs_yield` read the member's power post `bcvsf` (written only by a pass that tests V, fresh 20 s);
   Smugglers' g6855 pass ended `footx` why 1, so the press picked Aynha (g6870) and Tuoin (g6940) and dropped each `vs`
