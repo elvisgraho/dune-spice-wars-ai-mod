@@ -696,7 +696,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Harkonnen (no Landsraad 2) sat on 410-490 Intel unused g1040-3062. The reserve now posts the preparer's Intel gap (map
   `bckn`) and the goods pass asks partners above TR_KEEP_INTEL for it (`tneed` / `tdec` `own kit`, after Influence,
   before the goal needs). Check: `own kit` Intel offers to the preparer accepted, its Intel over 500 before each wave, a
-  kit cast per wave, fewer `kittimeout`. Open: the Solari half is not reserved (Fremen was Solari-bound at g2890).
+  kit cast per wave, fewer `kittimeout`. The Solari half needs no reserve (checked on 040226 / 043714): every kit-wanted
+  `opbuy` row had Intel under 500, Solari over it except g2889 040226 (I 481, S 289; recruits `buyx` spent it, a hold
+  would starve the army). Lever if a live `kitwait` shows Intel ready and Solari short: CH_KEEP_SOL while `bckn` is set.
   Built (6) (ce3e699 + 3c4ed40, unrun): the run estimate kept the lever-shrunk prior (`kd` 1-2 vs `elr` 57) because the
   observed pace replaced it only when faster (f268f14). It now replaces it both ways from the first-damage anchor
   (`VK_T1` / `VK_LS`): days since the first damage include re-musters and walks and grow while a re-muster idles, so a
@@ -824,6 +826,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   and the first scan with a payable candidate lifts the gauge to GAUGE_FIRE once (row `alift`). Check: `alift` then an
   Annex `order` within seconds; no `MissingResources` end while a payable `ascore` candidate stands; one `alift` per
   arming. Open: an unaffordable top village leaves `akeep` while something else is payable.
+  Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, closed normally. Analysis running.
   Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
   though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
   base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
