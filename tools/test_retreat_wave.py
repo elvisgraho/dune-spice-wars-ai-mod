@@ -158,11 +158,11 @@ class RetreatWrapperRuns(unittest.TestCase):
         fight, the battle forecast reading low and high. Which side wins is judged live."""
         from rules.thresholds import ACTION, MILITARY, T_STRUCT
         p = Probe.shared()
-        for fc in (0.1, 5.0):
-            with self.subTest(fc=fc):
+        for fc, neutral in ((0.1, False), (5.0, False), (0.1, True)):  # an at-war village, and a neutral one (an Annex race)
+            with self.subTest(fc=fc, neutral=neutral):
                 w = Wrapper(p, raw=2.0)
                 enemy = next(f for f in w.state['armies'] if f is not w.wave).get('owner')
-                village = Obj(posx=w.wave.get('posx') + 10, posy=0, owner=enemy)
+                village = Obj(posx=w.wave.get('posx') + 10, posy=0, owner=None if neutral else enemy)
                 w.fac['aiController']['aiOrders']['orders'].append(
                     Obj(type=(MILITARY,), targetType=(T_STRUCT,), priority=10, phase=ACTION, units=[w.wave], target=village))
                 w.p.handlers[w.fid['logic.ai.AIOrder.getTarget']] = lambda o: o.get('target')
