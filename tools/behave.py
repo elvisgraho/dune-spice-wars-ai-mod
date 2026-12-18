@@ -78,6 +78,7 @@ from rules.intel import build_intel
 from rules.bkill import build_bkill_propose, build_bkill_tick  # noqa: E402
 from rules.choam import build_choam_tick  # noqa: E402
 from rules.council import build_council_tick, build_council_observer  # noqa: E402
+from rules.councilspk import build_council_speaker_observer  # noqa: E402
 from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
 from rules.bkcamp.shared import build_ndland, build_agate  # noqa: E402
@@ -491,6 +492,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_dip_observer(cx, helpers, new_ids))  # rules/dipobs.py: `dsend` `dans` `dwar` `dtrt` `dtend` rows (observer only)
     report.update(build_offer_cap(cx))  # rules/offercap.py: vanilla doTrade's offer gives its own finalQty, not the whole stock
     report.update(build_council_observer(cx, helpers, new_ids))  # rules/council.py: `cnf` `cnr` `cnv` rows at each council's close (observer only)
+    report.update(build_council_speaker_observer(cx, helpers, new_ids))  # rules/councilspk.py: the Speaker rerolls LossOfRights while it holds a charter
     report['undeploy'] = 1
     report['raid'] = 1
     report['bunker-split'] = 1
