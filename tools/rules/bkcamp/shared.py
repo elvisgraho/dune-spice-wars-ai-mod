@@ -311,8 +311,9 @@ def _detour(fb, b, cx, e, bb, leg):
     return dtr
 
 
-def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=False, march=False, idle=False):
-    """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring and fight there
+def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False):
+    """aimod_agate_*(army, base) -> bool: the arrival gate of one flag set, emitted once (not inlined at each of its ~14 call sites: it was a
+    third of `build_bk_campaign`'s frame); true = pass, false = refill. `_arrive_gate` calls it. The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring and fight there
     with enough life; label `ok` is placed after the test (an army without supply passes). Projection: supply on arrival = supply - SUP_U x
     the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit), less the
     ring fight's drain (BC_ARR_FIGHT_S s, none under a Supply Drop); what is short is walked at 0 supply, which costs up to the whole
@@ -336,6 +337,9 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     `sh`) and the dispatch's refill gate: killplan 20261218-052625, go 1: 12 of Smugglers' 15 armies stood 100 s at su 99-93 %
     (no drain on our ground, no trip: vanilla starts one under 90 %), `gfar` passed them at max supply (`sh` 426k, Pm 652k opened the
     go) and the dispatch refused them `skip refill` (the walk missed BC_DEP_LIFE by the 1-7 % share): held, never sent, never `gofoot`."""
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    a, be, refill, ok = 0, 1, 'no', 'yes'  # the arguments' registers; the labels the body jumps to
     u = _uid('ag')
     if not (full or march):
         fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=refill)
@@ -458,6 +462,31 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
         attempt(helpers['rlenw'], ok, refill, 'b')
     else:
         attempt(None, ok, refill, 'a')
+    fb.label(ok)
+    t = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=t, value=True)
+    fb.op('Ret', ret=t)
+    fb.label(refill)
+    f = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=f, value=False)
+    fb.op('Ret', ret=f)
+    return fb.build()
+
+
+def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=False, march=False, idle=False):
+    """Jump to `refill` when army `a` fails the arrival gate toward `be` (`build_agate`, built once per flag set by behave.py), fall through
+    to `ok` (placed here) when it passes."""
+    fn = helpers[('agate', full, route, march, idle)]
+    args = []
+    for r, t in ((a, 'ent.Army'), (be, 'ent.Entity')):
+        if fb.regs[r] != cx.t(t):
+            v = fb.reg(cx.t(t))
+            fb.op('Mov', dst=v, src=r)
+            r = v
+        args.append(r)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=res, fun=fn, arg0=args[0], arg1=args[1])
+    fb.op('JFalse', cond=res, offset=refill)
     fb.label(ok)
 
 

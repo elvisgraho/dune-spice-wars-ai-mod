@@ -36,7 +36,7 @@ class Throw(Exception):
 
 @contextlib.contextmanager
 def _capture(wanted, frames):
-    """frames[name] = the locals of each `wanted` function at its (last) return. sys.monitoring, not sys.setprofile: a
+    """frames[name] = the locals of each `wanted` function at its (last) return (build_agate: one per build, see below). sys.monitoring, not sys.setprofile: a
     profile hook runs on every Python call and made one build 13 -> 22 s; here every other function's return location
     is disabled at its first return."""
     mon = sys.monitoring
@@ -46,7 +46,8 @@ def _capture(wanted, frames):
     def on_return(code, offset, retval):
         if code.co_name not in wanted:
             return mon.DISABLE
-        frames[code.co_name] = dict(sys._getframe(1).f_locals)
+        # build_agate runs once per flag set: each frame is kept under ('agate', findex of the function it built)
+        frames[('agate', retval) if code.co_name == 'build_agate' else code.co_name] = dict(sys._getframe(1).f_locals)
 
     try:
         mon.register_callback(tool, mon.events.PY_RETURN, on_return)
@@ -90,7 +91,7 @@ ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 
 
 class Probe:
     # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
-    WANTED = frozenset({'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_ndland', 'build_rlen', 'build_rhop', 'build_route_scr', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_muster', '_emit_go', '_emit_raze',
+    WANTED = frozenset({'build_agate', 'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_ndland', 'build_rlen', 'build_rhop', 'build_route_scr', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', '_emit_npstage', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', 'build_focus', '_micro_site',
                         'build_retreat', 'build_base_alarm', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
@@ -198,11 +199,23 @@ class Probe:
         amounts = next(r for r in game_rows('hegemony') if r['id'] == key)['amount']
         return float(next((a['val'] for a in amounts if a.get('mapType') == map_type), amounts[0]['val']))
 
+    def agate(self, fid, army, base):
+        """Run the emitted arrival gate `fid` (rules/bkcamp/shared.py build_agate) on (army, base) in a child sharing this probe's
+        maps, handlers and call log: True = it passes (label `yes`), False = it refuses (label `no`)."""
+        from copy import copy
+        child = copy(self)
+        child.frame = self.frames[('agate', fid)]
+        child.fb = child.frame['fb']
+        child.regs, child.traps = {0: army, 1: base}, []
+        return child.run(0, {'yes', 'no'}) == 'yes'
+
     def call(self, fid, args):
         name = self.names.get(fid, str(fid))
         self.calls.append((name, args))
         if fid in self.handlers:
             return self.handlers[fid](*args)
+        if ('agate', fid) in self.frames:
+            return self.agate(fid, *args)
         if fid == self.array_native:
             return []
         if fid == self.array_alloc:
