@@ -286,6 +286,8 @@ def _build_steal_cancel(cx, helpers, new_ids):
     fb = FB(cx, [a.value for a in cx.code.types[fn.type.value].definition.args], void_t, fun_type=fn.type.value)
     b = B(fb)
     void = fb.reg(void_t)
+    kept = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=kept, value=False)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='orig')
     fb.op('JNull', reg=1, offset='orig')
@@ -306,8 +308,6 @@ def _build_steal_cancel(cx, helpers, new_ids):
     byid, bt, bp, bn, sh = (fb.reg(cx.t('i32')) for _ in range(5))
     sord = fb.reg(order_t)  # the sharing order (`by`), for the keep below
     fb.op('Null', dst=sord)
-    kept = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=kept, value=False)
     for r_ in (byid, bt, bp, bn, sh):
         fb.op('Mov', dst=r_, src=b.const('i32', -1))
     fb.op('Mov', dst=sh, src=b.const('i32', 0))

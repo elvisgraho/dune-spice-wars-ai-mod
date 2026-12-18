@@ -24,8 +24,7 @@ def rival_pa_left(fb, b, cx, fac, s, now, left):
     (ent.Entity register) ends (0 when past its end); NONE_S when there is none."""
     fb.op('Mov', dst=left, src=b.const('f64', NONE_S))
     done, fl = _uid('rpd'), _uid('rpf')
-    sv = b.cast(fb.dyn(s), 'ent.Structure')
-    fb.op('JNull', reg=sv, offset=done)
+    sv = b.as_a(fb.dyn(s), 'ent.Structure', done)
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', s), offset=done)
     pcc = b.cast(fb.get(sv, 'capture'), 'ent.comp.CaptureComponent')
     fb.op('JNull', reg=pcc, offset=done)
@@ -76,7 +75,9 @@ def rival_race(fb, b, cx, helpers, fac, t1, sc2, now, res, hold, over):
     fb.op('Mov', dst=n, src=b.const('i32', -1))
     fb.op('JSLte', a=win, b=b.const('f64', 0), offset=lost + 'z')
     arm = fb.reg(cx.t('hl.types.ArrayObj'))
-    fb.op('Call3', dst=arm, fun=helpers['field'], arg0=fac, arg1=t1, arg2=win)
+    fak = fb.reg(cx.t('String'))  # the pool of an Annex order (rules/fieldable.py)
+    fb.op('Mov', dst=fak, src=fb.string('Annex'))
+    fb.op('Call4', dst=arm, fun=helpers['field'], arg0=fac, arg1=t1, arg2=win, arg3=fak)
     fb.op('JNull', reg=arm, offset=none)  # unknown: no change
     fb.op('Mov', dst=n, src=b.field(arm, 'length'))
     fb.op('JSGt', a=n, b=b.const('i32', 0), offset=won)
