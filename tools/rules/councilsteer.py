@@ -415,7 +415,7 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     fb.op('JAlways', offset=lp)
 
 
-def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal):
+def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lead):
     """Zero vanilla's paid ballots on the agenda's other resolutions (not `tr`, the objective's) only as far as `goal` asks,
     the ones that are not leading the open ballot first (their choice's votes, every holder, not above the best other
     choice's), then the leading ones: a ballot that is winning a charter is the last to go. Before 2026-12-18 every one went
@@ -423,7 +423,12 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal):
     leading 131 vs 55) for a Governor ballot of income votes alone, with 253 Influence unspent.
     fit False: `goal` (i32) = the votes the target ballot still needs beyond `getFactionVotesLeft`; stops once the engine
     leaves that room. fit True: `goal` (f64) = the Influence the placed votes may cost (`getFactionPlacedInfluence`); stops
-    once they cost no more. Row `cnact` act `zero` (`fl` room / fit) per ballot dropped."""
+    once they cost no more. Row `cnact` act `zero` (`fl` room / fit) per ballot dropped.
+    `lead` (i32) gates the second pass, the leading ballots (a winning charter is given up only for a vote the deny must
+    carry itself; govlead 042317 C9: Atreides zeroed a leading 1300 TaxNegociations ballot for a 550 pooled Governor share
+    that the others' caps (3268 vs a reach of 1626) carried anyway, and the charter fell 39 vs 30). fit False: the votes the
+    leading ballots must still free (`getFactionVotesLeft` reaching it ends the pass, 0 skips it); fit True: the pass runs
+    only when `lead` is 0 (no pooled share). The caller clamps the ballot to the room left."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi = b.const('i32', 0)
     end = _uid('shde')
@@ -437,12 +442,14 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal):
     for p in (0, 1):
         lp, ck, cd, diff, pe = (_uid(s) for s in ('shl', 'shk', 'shd', 'shf', 'shp'))
         fb.op('Mov', dst=j, src=zi)
+        if p == 1 and fit:
+            fb.op('JSGt', a=lead, b=zi, offset=end)
         b.loop_head(lp)
         if fit:
             fb.op('ToSFloat', dst=pif, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
             fb.op('JSLte', a=pif, b=goal, offset=end)
         else:
-            fb.op('JSGte', a=b.call(LM + 'getFactionVotesLeft', lm, tr, fac, nulv), b=goal, offset=end)
+            fb.op('JSGte', a=b.call(LM + 'getFactionVotesLeft', lm, tr, fac, nulv), b=lead if p == 1 else goal, offset=end)
         fb.op('JSGte', a=j, b=np_, offset=pe)
         fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
         fb.op('Incr', dst=j)
@@ -586,12 +593,15 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     fb.op('JSGt', a=dl, b=b.const('i32', CN_TOPUP_MAX), offset=lp)
     fb.op('JSGt', a=dl, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3), offset=lp)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    pb = fb.reg(f64)
+    fb.op('ToSFloat', dst=pb, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
     b.call('logic.ai.Politics.setVotes', 0, r, mine_c, keep)
     fb.op('ToSFloat', dst=q, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
     fb.op('Sub', dst=q2, a=stock, b=rsv)
     ok = fb.reg(i32)
     fb.op('Mov', dst=ok, src=b.const('i32', 1))
     fb.op('JSLte', a=q, b=q2, offset=tk)
+    fb.op('JSLte', a=q, b=pb, offset=tk)  # the raise costs no Influence (income votes): the reserve is not touched
     b.call('logic.ai.Politics.setVotes', 0, r, mine_c, mine)  # the stock cannot pay it beyond the reserve: undone
     fb.op('Mov', dst=ok, src=zi)
     fb.label(tk)
