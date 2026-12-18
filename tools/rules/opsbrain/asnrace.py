@@ -11,8 +11,7 @@ names a racer to 30k that will not finish before an assassination can complete t
 its AI type, and agent steering (agents.py) and the purchase scores (loadouts.py) follow from the map ASN_TARGET.
 
 The time an assassination needs, from data constants: `ASN_LEAD_D` (agents re-picked at the reroll, cells placed, assassin
-walk) + the run (`Assassination_Score_Required` / (`Assassination_Progress_Per_Agent` x 3 agents on the target, x
-`ASN_RUN_K` for its counter-intel agents) + the Intel still missing for the cells and the start at what 3 agents on the
+walk) + the run (`Assassination_Score_Required` / (`Assassination_Progress_Per_Agent` x 3 agents on the target) + the Intel still missing for the cells and the start at what 3 agents on the
 target's Faction category produce (`IFaction` productionPerAgent, per day). Taken only when the racer's days to its Hegemony
 finish (map ROUTE_HEG) cover it, with at least ASN_AGENTS agents (the required levels' sum). A running assassination is never
 retargeted; a target that stops being a racer is dropped before the start."""
@@ -32,8 +31,12 @@ ASN_AGENTS = sum(q['level'] for q in _ASN['requiredLevels'])  # 3 on the target 
 ASN_FAC_AGENTS = next(q['level'] for q in _ASN['requiredLevels'] if q['category'] == 'IFaction')
 ASN_INTEL = sum(q['qty'] for m in (_ASN, _CELLS) for q in m['cost'] if q['res'] == 'Intel')
 ASN_INTEL_DAY = next(q['qty'] for q in _FAC['productionPerAgent'] if q['res'] == 'Intel') * ASN_FAC_AGENTS  # per day
+# `SpyManager.getAssassinationSpeedProgress` = days x Const.valueCache[490] (Assassination_Progress_Per_Agent, 1) x the agents on the
+# target x `assassination.factor`; `updateAssassinationFactor` multiplies the factor each tick by exp(Assassination_Progress_Per_CounterAgent
+# (-0.065) x the target's counter-intel agents x days). The cap is valueCache[492] (Assassination_Score_Required, 50); the index of a
+# constant is its row index in the data. With 3 agents and no counter-intel agent the run is 50 / 3 days; with one counter-intel agent the
+# progress tends to 3 / 0.065 = 46 < 50 and never completes: only a target without counter-intel agents can be assassinated (`opatg` cia)
 ASN_RUN_D = _const('Assassination_Score_Required') / (_const('Assassination_Progress_Per_Agent') * ASN_FAC_AGENTS)
-ASN_RUN_K = 1.5    # the target's counter-intel agents slow the run (Assassination_Progress_Per_CounterAgent): margin, not a number
 ASN_LEAD_D = 15    # days: the agent reroll (AI_Spying_RerollAgents_Cooldown_Days, 10 on Hard), cells placed, the assassin's walk
 
 
@@ -69,7 +72,7 @@ def emit_race(fb, b, cx, sp, f, race, eta, need, done):
     fb.op('Mov', dst=gap, src=b.const('f64', 0))
     fb.label(ag_)
     fb.op('SDiv', dst=need, a=gap, b=b.const('f64', ASN_INTEL_DAY))
-    fb.op('Add', dst=need, a=need, b=b.const('f64', ASN_LEAD_D + ASN_RUN_D * ASN_RUN_K))
+    fb.op('Add', dst=need, a=need, b=b.const('f64', ASN_LEAD_D + ASN_RUN_D))
     for t in (t1, t2):
         nx = _uid('arn')
         fb.op('JNotNull', reg=want, offset=nx)

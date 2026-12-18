@@ -291,8 +291,17 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=ecd, offset='cr_d')
     idc = b.cast(fb.get(ecd, 'inf', 'id'), 'String')
     fb.op('JNull', reg=idc, offset='cr_d')
-    for keepid in ('MCeaseFire', 'Assassination', 'InfiltrationCells', 'CellSearch') + BK_OPS:
+    for keepid in ('MCeaseFire', 'CellSearch') + BK_OPS:
         fb.op('JEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='cr_d')
+    # a racer's Cells / Assassination (opsbrain/asnrace.py) may spend the reserve, but not while our own base is under real or
+    # imminent attack (`bkstate.own_base_siege`, the predicate of every "the base needs its power first" rule): then Cease Fire
+    # is what the Intel is for, and they face the same test as every other operation
+    for keepid in ('Assassination', 'InfiltrationCells'):
+        nk = _uid('crk')
+        fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset=nk)
+        bks.own_base_siege(fb, b, cx, fac, 'cr_x')
+        fb.op('JAlways', offset='cr_d')
+        fb.label(nk)
     fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0),
           offset='cr_x')
     bks.plan_level_below(fb, b, cx, fac, 2, 'cr_x')  # a plan member keeps its Supply Drop (the campaign's)
