@@ -262,10 +262,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   buildable once district 0 filled. `rv` 400-550 is vanilla's reservation for aiPrio 3-4 buildings (Refinery 400
   Plascrete and the 150s), counted against Main_* picks (no aiPrio); the Command Post waited for stock 900 while
   150-Plascrete village picks kept it under. Now any district counts; the Command Post +MAINB_RANK more while net
-  CommandPoint < MAINB_CP_FREE 3 and its Solari is in stock; Recycling Vats +MAINB_RANK more while `reach_want`, and
-  the hold never holds Vats then; `rwait` adds `hk` (holder) and `rp` (vanilla reservations above priority 3). Check:
-  Atreides `rwait` sc >= 58 for Main_Command, its `bstart` well before g5160, Smugglers Vats `bstart` before g5123 with
-  no `rhold` on it while a `trippick` lack stands. Incoming Plascrete requests: Built (147). Agent on: the district
+  CommandPoint < MAINB_CP_FREE 3 and its Solari is in stock (the Vats rank was removed by (168)); `rwait` adds `hk` (holder) and `rp` (vanilla reservations above priority 3). Check:
+  Atreides `rwait` sc >= 58 for Main_Command, its `bstart` well before g5160. Incoming Plascrete requests: Built (147). Agent on: the district
   argument and vanilla's reservation: Built (148).
   Built (140) (951fde3, unrun; refines d72decc = Built (126) and de54789 = Built (128)): `125938` the village strike
   never landed. (a) `vs_yield` read the member's power post `bcvsf` (written only by a pass that tests V, fresh 20 s);
