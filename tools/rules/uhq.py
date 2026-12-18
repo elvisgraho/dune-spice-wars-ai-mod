@@ -20,23 +20,28 @@ host-gain extensions were built.
   stays NaN; a pair on a full HQ (no empty slot) is NaN too: vanilla scores pairs without slots, picks among its top 2
   only, and a full HQ's Harvesters' Union pair at UHQ_HU failed every pick and starved the village buildings. Log
   `uhqx` once per HQ per 60 s.
-- **Pay** (`aimod_uhqpay(v, f)`, read by the cap wrapper and the placement): what an HQ of ours in village v pays: its best
-  production-extension gain per day (income). The Annex reserve exists to keep filler HQs from eating the Authority; when it
-  binds, a scan of every other faction's villages lets the install through if one pays at gain >= UHQ_PAY_PER_AU x the install's
-  Authority, and the placement keeps only paying hosts then (flag map `uhqpf`, UHQ_PAY_FRESH). The cap has no lift. There is no
-  foothold pay: an HQ's zone is not no-drain ground (attribute 1320 is granted by nothing, docs/strategy/Smugglers.md).
-  Logs: `uhqres` pay / floor, `uhqp` pay / thr.
-- **Foothold hold** (cap wrapper): while the campaign's foothold Annex is bound by Authority (a fresh denial reading, `bkstate.denial_need`:
-  the cost of the cheapest refused candidate or of the running capture), no install that leaves less Authority than that cost. The
-  reading used to steer only the Annex scoring; income HQs (pay >= floor) took the Authority first (killplan 134810: Authority
-  63 -> 116 against the cost, then an HQ took 40-50, five times). Log `uhqhold` (n, left, need); the dearer of the denial reading and the chain
-  reading (bkstate `chain_need`, posted while the pick waits for free armies too: killplan 201717, two installs took 105 of 202
-  Authority the moment it reached a 205 cost).
-- **Stone reserve** (cap wrapper): while the village-reach steer scored a stepping stone lately (map `lvst`, annex/scoring.py `bklv`,
-  UHQ_LV_T), the Annex reserve counts that long after the last scan (it pauses 100-290 s) and no income HQ passes it (`uhqres` pay 0).
+- **Pay** (`aimod_uhqpay(v, f)`): what an HQ of ours in village v pays: its best production-extension gain per day (Solari-equivalent
+  income). Logged only (`uhqp` pay, `uhqres` pay, the placement's `mx`): it no longer lifts anything. It counted Solari while Solari
+  sat at 5-20k, and an HQ's zone is not no-drain ground (docs/strategy/Smugglers.md).
+- **Weigh** (cap wrapper): an install's Authority (UHQ_AUTH x (n + 1), face) is weighed against the Annex it delays. That Annex is
+  the foothold pick's (the dearer of the denial reading `bkstate.denial_need` and the chain reading `chain_need`, posted while the pick
+  waits for free armies too; fresh readings; killplan 134810: Authority 63 -> 116 against the cost, then an HQ took 40-50 five times),
+  else the cheapest neutral candidate of the last Annex scoring (`acmin`, any age: the reading stands until a scoring replaces or
+  removes it). None: nothing to delay, the install passes. The install passes when the Authority left after it still covers that cost,
+  or when its Hegemony per Authority, days left x UHQ_HEG_DAY / its Authority, reaches the Annex's, a village (`ControlledRegions`
+  of the running map, +600..800) / the Annex's Authority. Days left = the earliest finish any faction forecasts (`vhfin0`). A blocked
+  install logs `uhqhold` (foothold reading: n, left, need) or `uhqres` (cheapest Annex: n, au, left, cmin) with days / vhq / van;
+  every pass that can install logs `uhqpass` (`why` 1 no Annex reading, 2 the Annex stays payable, 3 the install wins; n, au, left,
+  cref, days, vhq, van; Authority >= half the face cost, 10 s throttle).
+  Replaced (killplan 20261218-091121, 19 HQs for ~875 Authority): the age gate on `acmin` (UHQ_RES_T 120 s, the baseline commit
+  9c4f928) and the stone's 300 s (UHQ_LV_T, c387c04): Smugglers wrote no Annex scoring row between g810 and g2530, so the reserve was
+  off while six installs took 255 Authority (g1317-1324) and three more went through by g2395; the soft / near gates
+  (UHQ_SOFT_PER_VILLAGE / UHQ_NEAR_AU, 9c4f928): a costly Annex lowers the Annex's value per Authority, which now does that job; the pay
+  lift (3cd5420): Solari-equivalent income against Authority.
 Fails safe: every wrapper runs vanilla on error (trap), and the score wrappers keep vanilla's value."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.hegfinish import _heg_val, VH_VILLAGE
 
 
 def _nan(fb, b, cx):
@@ -174,19 +179,42 @@ def _pay_scan(fb, b, cx, fac, pay, best):
     fb.label(done)
 
 
-def _pay_floor(fb, b, cx, n, out):
-    """out (f64) = the income an HQ must pay per day to be worth its Authority: UHQ_PAY_PER_AU x its Authority cost
-    (UHQ_AUTH x (n + 1) for n HQs of ours)."""
-    fb.op('ToSFloat', dst=out, src=n)
-    fb.op('Add', dst=out, a=out, b=b.const('f64', 1))
-    fb.op('Mul', dst=out, a=out, b=b.const('f64', UHQ_AUTH * UHQ_PAY_PER_AU))
-
-
-def _flag_pay(fb, b, cx, fac):
-    """Mark that the cap wrapper let this install through on its pay (read by the placement within UHQ_PAY_FRESH)."""
-    now = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'uhqpf'), fb.dyn(fac), fb.dyn(now))
+def _days_left(fb, b, cx, out):
+    """out (f64) = days to the earliest Hegemony finish any faction forecasts (map `vhfin0`, rules/hegfinish.py; the game ends
+    when one reaches the win line). No forecast yet (every faction ETA_MAX): UHQ_DAYS_UNKNOWN less the days played; never < 0."""
+    emax, zero = b.const('f64', bks.ETA_MAX), b.const('f64', 0)
+    best, f = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=best, src=emax)
+    done, lf, known, fin, pos = (_uid(x) for x in ('dld', 'dlf', 'dlk', 'dln', 'dlz'))
+    vm = _global_map(fb, b, cx, 'vhfin0')
+    facs = b.cast(fb.get(_state(fb, b, cx), 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset=done)
+    fi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fi, src=b.const('i32', 0))
+    b.loop_head(lf)
+    fb.op('JSGte', a=fi, b=b.field(facs, 'length'), offset=done)
+    of = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction')
+    fb.op('Incr', dst=fi)
+    fb.op('JNull', reg=of, offset=lf)
+    v = b.call('haxe.ds.ObjectMap.get', vm, fb.dyn(of))
+    fb.op('JNull', reg=v, offset=lf)
+    fb.op('SafeCast', dst=f, src=v)
+    fb.op('JSGte', a=f, b=emax, offset=lf)  # no finish forecast for that faction
+    fb.op('JSGte', a=f, b=best, offset=lf)
+    fb.op('Mov', dst=best, src=f)
+    fb.op('JAlways', offset=lf)
+    fb.label(done)
+    fb.op('JSLt', a=best, b=emax, offset=known)
+    fb.op('Mov', dst=out, src=b.field(_state(fb, b, cx), 'time'))
+    fb.op('SDiv', dst=out, a=out, b=b.const('f64', bks.DAY))
+    fb.op('Sub', dst=out, a=b.const('f64', UHQ_DAYS_UNKNOWN), b=out)
+    fb.op('JAlways', offset=fin)
+    fb.label(known)
+    fb.op('Mov', dst=out, src=best)
+    fb.label(fin)
+    fb.op('JSGte', a=out, b=zero, offset=pos)
+    fb.op('Mov', dst=out, src=zero)
+    fb.label(pos)
 
 
 def _count_hqs(fb, b, cx, fac, n, no):
@@ -228,24 +256,27 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     fb.op('JSGte', a=cap, b=b.const('i32', UHQ_MIN), offset='capok')
     fb.op('Mov', dst=cap, src=b.const('i32', UHQ_MIN))
     fb.label('capok')
-    best = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=best, src=b.const('f64', 0))
     fb.op('JSGte', a=n, b=cap, offset='capped0')
-    # Annex reserve: the next HQ costs UHQ_AUTH x (HQs + 1) Authority; no install that leaves less than our cheapest
-    # Annex candidate (annex.py `acmin`, scored within UHQ_RES_T), but only while we hold >= UHQ_SOFT_PER_VILLAGE x
-    # villages HQs or the Annex is near (Authority + UHQ_NEAR_AU >= its cost). Smugglers held 11 HQs (cap 18 at 6 villages) and
-    # sat at 35-94 Authority for 13 min with a 123-cost Annex queued. No candidate scored lately: no reserve
-    # Smugglers only: regularUpdate calls checkUWHeadquarters for every AI faction (vanilla returns at once without
-    # the Smugglers-only ability); the reserve skipped that call and logged `uhqres` n 0 for Atreides / Fremen /
-    # Harkonnen 22 times in one match
+    # Smugglers only: regularUpdate calls checkUWHeadquarters for every AI faction (vanilla returns at once without the
+    # Smugglers-only ability); the old reserve skipped that call and logged `uhqres` n 0 for Atreides / Fremen / Harkonnen
     ukd = b.field(fac, 'kind')
     fb.op('JNull', reg=ukd, offset='end')
     fb.op('JNotEq', a=b.call('String.__compare', ukd, fb.dyn(fb.string('Smugglers'))), b=b.const('i32', 0),
           offset='end')
-    # foothold hold (module doc): a fresh denial reading wants Authority for the campaign's foothold Annex; an HQ that leaves
-    # less than its cost waits (the reading lapses when the capture is made, or when saving no longer fits the time left)
-    # the dearer of the denial reading and the chain reading (bkstate `chain_need`: also posted while the pick waits for free armies, so
-    # an install cannot take the Authority the moment it reaches the cost); none fresh: no hold
+    # Weigh (module doc): the Annex this install delays is the foothold pick's (the dearer of the denial reading and the chain
+    # reading, bkstate) or else the cheapest neutral candidate's (annex.py `acmin`, the last scoring's: no age gate)
+    zero = b.const('f64', 0)
+    au, cost, left, cref, days, vhq, van = (fb.reg(cx.t('f64')) for _ in range(7))
+    for r_ in (cref, days, vhq, van):
+        fb.op('Mov', dst=r_, src=zero)
+    why, src = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=src, src=b.const('i32', 0))
+    nf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=nf, src=n)
+    fb.op('Add', dst=cost, a=nf, b=b.const('f64', 1))
+    fb.op('Mul', dst=cost, a=cost, b=b.const('f64', UHQ_AUTH))
+    fb.op('Call2', dst=au, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac, arg1=b.const('i32', RES_AUTHORITY))
+    fb.op('Sub', dst=left, a=au, b=cost)  # Authority left after the install
     hnd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hnd, src=b.const('f64', 0))
     hdn = bks.denial_need(fb, b, cx, fac, 'hn1')
@@ -255,74 +286,53 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     fb.op('JSGte', a=hnd, b=hcn, offset='hn2')
     fb.op('Mov', dst=hnd, src=hcn)
     fb.label('hn2')
-    fb.op('JSLte', a=hnd, b=b.const('f64', 0), offset='nohold')
-    hau, hcs, hnn = (fb.reg(cx.t('f64')) for _ in range(3))
-    fb.op('Call2', dst=hau, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac, arg1=b.const('i32', RES_AUTHORITY))
-    fb.op('ToSFloat', dst=hnn, src=n)
-    fb.op('Add', dst=hcs, a=hnn, b=b.const('f64', 1))
-    fb.op('Mul', dst=hcs, a=hcs, b=b.const('f64', UHQ_AUTH))
-    fb.op('Sub', dst=hau, a=hau, b=hcs)  # Authority left after the install
-    fb.op('JSGte', a=hau, b=hnd, offset='nohold')
-    fb.op('Bool', dst=stop, value=True)
-    _throttle(fb, b, cx, 'uhqhold', fac, 120, 'end')
-    _log_ev(fb, b, cx, helpers, 'uhqhold', [('f', fb.get(fac, 'kind')), ('n', hnn), ('left', hau), ('need', hnd)])
-    fb.op('JAlways', offset='end')
-    fb.label('nohold')
+    fb.op('JSLte', a=hnd, b=zero, offset='nofoot')
+    fb.op('Mov', dst=cref, src=hnd)
+    fb.op('Mov', dst=src, src=b.const('i32', 1))
+    fb.op('JAlways', offset='haveref')
+    fb.label('nofoot')
     cmv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmin'), fb.dyn(fac))
-    fb.op('JNull', reg=cmv, offset='end')
-    cmt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmt'), fb.dyn(fac))
-    fb.op('JNull', reg=cmt, offset='end')
-    cmf, age, au, nxt = (fb.reg(cx.t('f64')) for _ in range(4))
-    fb.op('SafeCast', dst=age, src=cmt)
-    fb.op('Sub', dst=age, a=b.field(_state(fb, b, cx), 'time'), b=age)
-    # a village-reach stone stands (map `lvst`, annex/scoring.py `bklv`): the reserve counts UHQ_LV_T after the last scoring (the
-    # Annex scan pauses 100-290 s while the armies are busy; killplan 190306 installs at age 97 / 138 passed) and no income HQ
-    # passes it: three installs took 44-86 Authority while a 149-cost stone was 0-40 away (g1272, g1857; none annexed by g2140)
-    lim, lvag = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    lvb = fb.reg(cx.t('bool'))
-    fb.op('Mov', dst=lim, src=b.const('f64', UHQ_RES_T))
-    fb.op('Bool', dst=lvb, value=False)
-    lvt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'lvst'), fb.dyn(fac))
-    fb.op('JNull', reg=lvt, offset='lvq')
-    fb.op('SafeCast', dst=lvag, src=lvt)
-    fb.op('Sub', dst=lvag, a=b.field(_state(fb, b, cx), 'time'), b=lvag)
-    fb.op('JSGt', a=lvag, b=b.const('f64', UHQ_LV_T), offset='lvq')
-    fb.op('Mov', dst=lim, src=b.const('f64', UHQ_LV_T))
-    fb.op('Bool', dst=lvb, value=True)
-    fb.label('lvq')
-    fb.op('JSGt', a=age, b=lim, offset='end')
-    fb.op('SafeCast', dst=cmf, src=cmv)
-    fb.op('Call2', dst=au, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac, arg1=b.const('i32', 6))
-    fb.op('ToSFloat', dst=nxt, src=n)
-    fb.op('Add', dst=nxt, a=nxt, b=b.const('f64', 1))
-    fb.op('Mul', dst=nxt, a=nxt, b=b.const('f64', UHQ_AUTH))
-    fb.op('Sub', dst=nxt, a=au, b=nxt)  # Authority left after the install
-    fb.op('JSGte', a=nxt, b=cmf, offset='end')
-    # looser below the soft count: the reserve holds only while the Annex is near (Authority within UHQ_NEAR_AU of it).
-    # HQs stuck at 7 for 40 min (8:00-50:00) while the cheapest Annex rose 123 -> 500 and took 10-20 min to save for;
-    # an HQ costs 40-55. Past UHQ_SOFT_PER_VILLAGE x villages: strict (more HQs need more villages first)
-    soft = fb.reg(cx.t('i32'))
-    fb.op('Mul', dst=soft, a=b.field(b.call('ent.Faction.getVillages', fac), 'length'),
-          b=b.const('i32', UHQ_SOFT_PER_VILLAGE))
-    fb.op('JSGte', a=n, b=soft, offset='strict')
-    near = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=near, a=au, b=b.const('f64', UHQ_NEAR_AU))
-    fb.op('JSLt', a=near, b=cmf, offset='end')  # the Annex is far off: build
-    fb.label('strict')  # the reserve binds: au, nxt, cmf are set on every path here
-    flr = fb.reg(cx.t('f64'))
-    _pay_floor(fb, b, cx, n, flr)
-    fb.op('JTrue', cond=lvb, offset='bind')  # a stone stands: nothing passes on its pay (`uhqres` logs pay 0)
-    _pay_scan(fb, b, cx, fac, pay, best)  # an income HQ passes the reserve when its gain / day reaches the floor (flag `uhqpf`)
-    fb.op('JSLt', a=best, b=flr, offset='bind')
-    _flag_pay(fb, b, cx, fac)
-    fb.op('JAlways', offset='end')
-    fb.label('bind')
+    fb.op('JNull', reg=cmv, offset='pfree')  # no neutral candidate: no Annex to delay
+    fb.op('SafeCast', dst=cref, src=cmv)
+    fb.op('Mov', dst=src, src=b.const('i32', 2))
+    fb.label('haveref')
+    fb.op('JSGte', a=left, b=cref, offset='pafford')  # the Annex stays payable: nothing is delayed
+    _days_left(fb, b, cx, days)
+    vv = _heg_val(fb, b, cx, fac, 'ControlledRegions', VH_VILLAGE)
+    # Hegemony per Authority: the install yields days left x UHQ_HEG_DAY for its Authority, the Annex a village for its own
+    fb.op('Mul', dst=vhq, a=days, b=b.const('f64', UHQ_HEG_DAY))
+    fb.op('SDiv', dst=vhq, a=vhq, b=cost)
+    fb.op('SDiv', dst=van, a=vv, b=cref)
+    fb.op('JSGte', a=vhq, b=van, offset='pwins')
     fb.op('Bool', dst=stop, value=True)
+    fb.op('JNotEq', a=src, b=b.const('i32', 1), offset='bres')
+    _throttle(fb, b, cx, 'uhqhold', fac, 120, 'end')
+    _log_ev(fb, b, cx, helpers, 'uhqhold', [('f', fb.get(fac, 'kind')), ('n', nf), ('left', left), ('need', cref),
+                                            ('days', days), ('vhq', vhq), ('van', van)])
+    fb.op('JAlways', offset='end')
+    fb.label('bres')
     _throttle(fb, b, cx, 'uhqres', fac, 120, 'end')
-    nf2 = fb.reg(cx.t('f64'))
-    fb.op('ToSFloat', dst=nf2, src=n)
-    _log_ev(fb, b, cx, helpers, 'uhqres', [('f', fb.get(fac, 'kind')), ('n', nf2), ('au', au), ('left', nxt),
-                                           ('cmin', cmf), ('pay', best), ('floor', flr)])
+    best = fb.reg(cx.t('f64'))
+    _pay_scan(fb, b, cx, fac, pay, best)  # logged only: the Solari-equivalent income of the best host
+    _log_ev(fb, b, cx, helpers, 'uhqres', [('f', fb.get(fac, 'kind')), ('n', nf), ('au', au), ('left', left), ('cmin', cref),
+                                           ('days', days), ('vhq', vhq), ('van', van), ('pay', best)])
+    fb.op('JAlways', offset='end')
+    # the exits that let an install through: `why` 1 no Annex reading, 2 Authority still covers the Annex, 3 the install wins
+    fb.label('pfree')
+    fb.op('Mov', dst=why, src=b.const('i32', 1))
+    fb.op('JAlways', offset='plog')
+    fb.label('pafford')
+    fb.op('Mov', dst=why, src=b.const('i32', 2))
+    fb.op('JAlways', offset='plog')
+    fb.label('pwins')
+    fb.op('Mov', dst=why, src=b.const('i32', 3))
+    fb.label('plog')  # only a pass that can install (Authority at least half the face cost: the developments cut it to ~0.68)
+    half = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=half, a=cost, b=b.const('f64', 0.5))
+    fb.op('JSLt', a=au, b=half, offset='end')
+    _throttle(fb, b, cx, 'uhqpass', fac, 10, 'end')
+    _log_ev(fb, b, cx, helpers, 'uhqpass', [('f', fb.get(fac, 'kind')), ('n', nf), ('why', why), ('au', au),
+                                            ('left', left), ('cref', cref), ('days', days), ('vhq', vhq), ('van', van)])
     fb.op('JAlways', offset='end')
     fb.label('capped0')  # the cap binds (Smugglers: only they hold HQs)
     fb.label('capped')
@@ -394,13 +404,10 @@ def build_uhq_place(cx, helpers, gain, pay, new_ids):
         fb.op('Mov', dst=own, src=b.cast(b.call('ent.Entity.get_owner', v), 'ent.Faction'))
         fb.op('JNull', reg=own, offset=skip)
 
-    # pass 0: the best pay among the candidates (aimod_uhqpay) and the pay a candidate needs to stay: when the cap wrapper
-    # let this install through on its pay (flag `uhqpf`, within UHQ_PAY_FRESH), the income floor of this install. Never drops all
-    # (the best candidate meets it): vanilla gets a non-empty map
+    # pass 0: the best pay among the candidates (aimod_uhqpay), logged only: the cap wrapper weighs an install by Hegemony, not by pay
     zf = b.const('f64', 0)
-    mx, thr, pv, fl = (fb.reg(cx.t('f64')) for _ in range(4))
+    mx, pv = (fb.reg(cx.t('f64')) for _ in range(2))
     fb.op('Mov', dst=mx, src=zf)
-    fb.op('Mov', dst=thr, src=zf)
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('p0')
     fb.op('JSGte', a=i, b=cn, offset='p0d')
@@ -410,17 +417,6 @@ def build_uhq_place(cx, helpers, gain, pay, new_ids):
     fb.op('Mov', dst=mx, src=pv)
     fb.op('JAlways', offset='p0')
     fb.label('p0d')
-    flv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'uhqpf'), fb.dyn(1))
-    fb.op('JNull', reg=flv, offset='thd')
-    fb.op('SafeCast', dst=fl, src=flv)
-    fb.op('Sub', dst=fl, a=b.field(_state(fb, b, cx), 'time'), b=fl)
-    fb.op('JSGt', a=fl, b=b.const('f64', UHQ_PAY_FRESH), offset='thd')
-    nhq = fb.reg(cx.t('i32'))
-    _count_hqs(fb, b, cx, 1, nhq, 'thd')
-    _pay_floor(fb, b, cx, nhq, fl)
-    fb.op('JSLt', a=mx, b=fl, offset='thd')
-    fb.op('Mov', dst=thr, src=fl)
-    fb.label('thd')
     # pass 1: does any candidate's owner host none of our HQs yet?
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('p1')
@@ -430,9 +426,6 @@ def build_uhq_place(cx, helpers, gain, pay, new_ids):
     fb.op('JTrue', cond=cov, offset='p1')
     fb.op('Bool', dst=any_new, value=True)
     fb.label('p1d')
-    fb.op('JSLte', a=thr, b=zf, offset='thok')  # a pay filter is on: it replaces the one-per-faction spread
-    fb.op('Bool', dst=any_new, value=False)
-    fb.label('thok')
     # pass 2: drop covered owners' villages while a new faction is available; re-score the rest
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     sc, d, md, f_ = (fb.reg(cx.t('f64')) for _ in range(4))
@@ -442,12 +435,6 @@ def build_uhq_place(cx, helpers, gain, pay, new_ids):
     scv = b.call('haxe.ds.ObjectMap.get', res, fb.dyn(v))
     fb.op('JNull', reg=scv, offset='p2')
     fb.op('SafeCast', dst=sc, src=scv)
-    fb.op('JSLte', a=thr, b=zf, offset='paid')
-    fb.op('Call2', dst=pv, fun=pay, arg0=v, arg1=1)
-    fb.op('JSGte', a=pv, b=thr, offset='paid')
-    b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(v))
-    fb.op('JAlways', offset='p2')
-    fb.label('paid')
     fb.op('JFalse', cond=any_new, offset='keep')
     covered('b')
     fb.op('JFalse', cond=cov, offset='newf')
@@ -492,7 +479,7 @@ def build_uhq_place(cx, helpers, gain, pay, new_ids):
     nc = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=nc, src=cn)
     _log_ev(fb, b, cx, helpers, 'uhqp', [('f', fb.get(1, 'kind')), ('cand', nc), ('kept', nkept), ('newf', nnew),
-                                          ('pay', mx), ('thr', thr)])
+                                          ('pay', mx)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
