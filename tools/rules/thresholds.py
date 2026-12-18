@@ -122,6 +122,10 @@ MARCH_JOIN_R = LOCAL  # fight retreat `mbal` / go join: the marching stack (our 
 MARCH_LAW = 2 + next(r['value'] for r in game_rows('constant') if r['id'] == 'AI_PowerBalance_ArmyLengthFactor')  # exponent of the engine's warzone balance in
                   # the army count (valueCache[1117], 1.8; HPowerScore.computeAgainst: sum potential x sum health x count^factor): the march stack's raise is R^MARCH_LAW, R = power ratio (retreat.py `_rt_march`)
 MARCH_JOIN_T = 15 # s: the engaged stack's fight point (`mfx` / `mfy` / `mft`) draws the marchers within MARCH_JOIN_R this long; the engaged point (`mex` / `mey` / `met`) holds the marchers inside FLEE_R in the fight this long
+MARCH_TRADE_LOSS = 0.25  # the march stack's trade (retreat.py `_rt_march` `mtrd`): read once the stack lost this share of its power peak in the fight (a guess; killplan 082449 Harkonnen 417k -> 302k = 0.28, Fremen 15 -> 5 armies)
+MARCH_TRADE_GAP = 30     # s: a march fight not read for this long is over; the next one starts a new peak
+MARCH_TRADE_BASE = 0.6   # armies per 1% of the base's life taken that a fight earns (the kit strike's bar, phase.py BC_KS_TRADE): the base-damage credit of a trade
+MARCH_BAD_T = 20         # s: a stack whose trade read bad this recently ends its go in regroup (bkcamp/phase.py `kfbad`)
 SITE_WZ_R = 130    # fight retreat: a warzone whose centroid is this close to the sietch / renegade base of our running
                    # strike is that strike's fight (its garrison fights around the structure; = COVER_R)
 OWN_COVER_ATK = 0.5  # our turret cover on an attack target (siege, raid, press) counts this share: a battery hits only
