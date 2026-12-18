@@ -1119,10 +1119,6 @@ TR_NEED_GOAL = {'Solari': 500, 'Plascrete': 150, 'Intel': 75}  # the lump a belo
 # idle stock buys what the faction lacks (rules/tradegoods.py `_pick_give`, the need loop; docs/AI-POLICY.md "Idle stock in goods trades").
 # Match 140258 / 125938: Atreides sat at the Manpower cap from g4620 and on 3.5k-16.4k Solari while Plascrete stood 58-145 (a Command Post
 # waited g3145-3631) and every goods offer was 30-150 Plascrete for 40-180 Solari.
-TR_MP_ROW = 3         # resource sheet row Manpower (tradeValue 4 a unit, diplomaticStatuses War and Peace: REVERSING / progress Built (147))
-TR_MP_WEIGHT = 4      # resource.stats.tradeValue[0] of Manpower (data/original)
-TR_MP_AT = 0.9        # stock / cap from which Manpower is wasted by the cap: it is the first give of a goods need (costs the faction nothing)
-TR_MP_KEEP = 0.75     # share of the cap that stays when Manpower is given (the army's next recruits come out of it)
 TR_RICH_SOL = 6000    # Solari above the held picks from which the stock is idle: a Plascrete / Intel need then asks TR_NEED_RICH, not the lump
 TR_NEED_RICH = {'Plascrete': 450, 'Intel': 150}  # the idle faction's lump (still inside TR_GOOD_W at weight 2 / 5 x the premium 1.15)
 
