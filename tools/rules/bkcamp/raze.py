@@ -110,6 +110,10 @@ def _emit_raze(c):
     dwhy = fb.reg(cx.t('String'))
     dx_ = _army_loop(fb, b, garr, b.field(garr, 'length'), dk, 'dr', 'drd')
     fb.op('JNotNull', reg=b.field(dx_, 'harvestComponent'), offset='dr')
+    # a wave member in the campaign's own en-route strike (strike.py pass 3, map `strc`) is neither sent nor released: `_ready_gate` reads its
+    # strike as `hold` and the release below (`bcmem loss hold`) ended the strike `owner` a second later (go.py's march loop, killplan
+    # 20261218-005819). It keeps its membership; the strike hands the army back when it ends
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strc'), fb.dyn(dx_)), offset='dr')
     # one eligibility for the commit and the dispatch (`_ready_gate`, as go.py counts the ready attackers): an army still at
     # the ring waits only if refilled; a wave member keeps going unless starving. Every refusal logs its reason (`skip`)
     drdq = bks.wave_left(fb, b, cx, dx_, 'dr_wk')
