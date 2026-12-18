@@ -44,6 +44,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (165) (2bfa90c, unrun; extends (161)): `heal/picks.py` `_home_spare`: the main-base Defense pick (prio >= 10)
+  leaves our Military sieges before Action on the march when no faction besieges or occupies the base (as
+  `bkstate.base_raiders_only`) and the home armies alone pass DEF_GATE (`dspare` f n fc%). Cause (`140258` Harkonnen):
+  `base-alarm` plus oppression rebels at villages near Carthag made a prio-10 all-in Defense about every 0.5 s (`order`
+  prio 10 n 19-20, `end` Success in Waiting); the steal scan took one army per round from the marching Annex until
+  take-keep cancelled it. Check: a `dspare` row before prio-10 Defense `order` rows, no Annex `uleave` from it, none
+  with a faction at the base; Authority leaves 500.
   Built (164) (4f2ff7e, unrun): a rival's running Peaceful Annexation is public (user: "i can see peaceful annexes as a
   homan of other faction"), and the Annex choice reads it on its top candidate (`annex/rivalpa.py`, from
   `_annex_value`). It races (the pick stands, no `aswap` walk-away) when Authority eta + 1.5 days of occupation fits the
