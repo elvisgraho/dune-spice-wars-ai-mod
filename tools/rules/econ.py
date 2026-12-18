@@ -468,7 +468,7 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
         fb.op('Mul', dst=q, a=rv[ri], b=b.const('f64', qty))
         fb.op('Sub', dst=wv, a=wv, b=q)
     best, w = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=best, src=b.const('f64', 1e18))
+    fb.op('Mov', dst=best, src=b.const('f64', 1e9))  # integral f64 consts go through the i32 pool
     bestk = fb.reg(cx.t('String'))
     fb.op('Null', dst=bestk)
     buid = fb.reg(cx.t('i32'))
