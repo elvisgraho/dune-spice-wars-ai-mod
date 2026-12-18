@@ -63,10 +63,10 @@ from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
 from rules.strat import _has_action, _press_why
-from rules.pressready import _launch_ready, _press_reach
+from rules.pressready import _launch_ready, _press_reach, _camp_live
+from rules.capcontest import _forecast_capture
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
-from rules.victory import VH_STAT, VH_UIDS
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
 RAID_FC_ENTER = 1.2  # forecast entry for a raid (abort ABORT): bolder than ENTER (user: raids on enemies were too
@@ -569,6 +569,9 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
 
     need, dmin, dall, mh, ly = (fb.reg(cx.t('f64')) for _ in range(5))
     nr, nready = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    # armies near the village that fail only the supply budget (`ns`) / that the live campaign holds (`nh`): the split of `refuse ready`
+    nsup, nhold = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    rej_ns, rej_nh = b.const('i32', 0), b.const('i32', 0)
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)
     best_d, best_h, best_sd, best_tf = b.const('f64', 1 << 30), b.const('f64', 0), b.const('f64', 0), \
@@ -658,6 +661,22 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # 20 days). The ranking below (BK_RAID_NEUTRAL) only orders what is left. Logs act=skip why=race
     fb.op('JNotNull', reg=vo, offset='race_ok')
     rcld = _bk_target(fb, b, cx, fac, 'race_ok')
+    # one of the leader's forecast captures (rules/capcontest.py) is never a race skip: the ranking below sends it nearer (cf4f37e
+    # sat after this skip, which refused every one of them: killplan 20261218-000633 Sha-dud / Damwahad / Arn-Al'nit / Zay-dak,
+    # 12-32 `skip race` rows each, then Atreides captured them). Any other neutral village while the base campaign is live
+    # (muster / go / regroup of a member's campaign) pulls armies the base push needs and denies nothing: Smugglers' Pillages of
+    # Sand-fir / Aldalus / Ara-Al'sud / Aranin g2500-3120 (2 of 4 Cancel, `kabort` g3095). Not a step either: a foothold the push
+    # will use is held (`foot`) and annexed, never pillaged. With no live campaign (attrition) the step test below stays
+    _forecast_capture(fb, b, cx, rcld, ve, 'rc_nfc')
+    fb.op('JAlways', offset='race_ok')
+    fb.label('rc_nfc')
+    rcb = fb.reg(cx.t('ent.Entity'))
+    _camp_live(fb, b, cx, fac, rcld, 'rc_nl', rcb)
+    _throttle(fb, b, cx, 'rrcamp', ve, 60, 'v')
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
+                                         ('why', fb.string('rcamp')), ('tgt', ve)])
+    fb.op('JAlways', offset='v')
+    fb.label('rc_nl')
     rcvs = b.call('ent.Faction.getVillages', rcld)
     fb.op('JNull', reg=rcvs, offset='race_ok')
     rck = fb.reg(cx.t('i32'))
@@ -883,6 +902,8 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mov', dst=dall, src=big)
     fb.op('Mov', dst=nr, src=zi)
     fb.op('Mov', dst=nready, src=zi)
+    fb.op('Mov', dst=nsup, src=zi)
+    fb.op('Mov', dst=nhold, src=zi)
     fb.op('Mov', dst=mh, src=zero)
     fb.op('Mov', dst=rr, src=raid_r)
     fb.op('JFalse', cond=pref, offset='rrd')
@@ -904,7 +925,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mov', dst=dall, src=dy)
     fb.label('yall')
     # in a fight: micro holds it (a new order stalls in Regroup and, being a mission, keeps it chasing)
-    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, 'y')  # the press pick runs the same test
+    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, 'y', 'ysup', 'yhold')  # the press pick runs the same test
     fb.op('JFalse', cond=rec, offset='yrecok')
     fb.op('JSGt', a=dy, b=ly, offset='y')  # recovering: the village must be nearer than our land
     fb.label('yrecok')
@@ -916,6 +937,12 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.label('ynh')
     fb.op('JSGte', a=dy, b=dmin, offset='y')
     fb.op('Mov', dst=dmin, src=dy)
+    fb.op('JAlways', offset='y')
+    fb.label('ysup')
+    fb.op('Incr', dst=nsup)
+    fb.op('JAlways', offset='y')
+    fb.label('yhold')
+    fb.op('Incr', dst=nhold)
     fb.op('JAlways', offset='y')
     fb.label('ydone')
     fb.op('JSGt', a=nr, b=zi, offset='nrnear')
@@ -1019,23 +1046,8 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # make (killplan 20261217-233212: Atreides took Birnin g2286 and Tab-Al'nun g2412, neutral, 150 from its villages, nobody went)
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', ve), offset='cc_d')
     ccl = _bk_target(fb, b, cx, fac, 'cc_d')
-    ccid = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=ccid, src=b.cast(fb.get(ve, '__uid'), 'i32'))
-    for ck in range(3):
-        nx = _uid('ccs')
-        ccs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STAT[ck]), fb.dyn(ccl))
-        fb.op('JNull', reg=ccs, offset=nx)
-        ccq = fb.reg(cx.t('i32'))
-        fb.op('SafeCast', dst=ccq, src=ccs)
-        fb.op('JEq', a=ccq, b=b.const('i32', 2), offset=nx)   # lands after its finish: not a contest
-        ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[ck]), fb.dyn(ccl))
-        fb.op('JNull', reg=ccu, offset=nx)
-        ccw = fb.reg(cx.t('i32'))
-        fb.op('SafeCast', dst=ccw, src=ccu)
-        fb.op('JNotEq', a=ccw, b=ccid, offset=nx)
-        fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, CAP_RAID_W))
-        fb.op('JAlways', offset='cc_d')
-        fb.label(nx)
+    _forecast_capture(fb, b, cx, ccl, ve, 'cc_d')
+    fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, CAP_RAID_W))
     fb.label('cc_d')
     fb.op('JFalse', cond=pref, offset='noeff')
     fb.op('Mov', dst=eff, src=zero)
@@ -1051,7 +1063,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.label('refpd')
     fb.op('JSGte', a=dall, b=rej_d, offset='v')
     for dst, src in ((rej, ve), (rej_d, dall), (rej_h, hq), (rej_c, cq), (rej_mi, mq), (rej_m, m), (rej_tf, tf),
-                     (rej_sd, sd), (rej_nr, nr), (rej_n, nready), (rej_why, rej_why_c), (rej_hh, hh),
+                     (rej_sd, sd), (rej_nr, nr), (rej_n, nready), (rej_ns, nsup), (rej_nh, nhold), (rej_why, rej_why_c), (rej_hh, hh),
                      (rej_ms, ms)):
         fb.op('Mov', dst=dst, src=src)
     fb.op('JAlways', offset='v')
@@ -1065,7 +1077,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'rlogd')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', rej_why),
                                          ('tgt', rej), ('H', rej_h), ('C', rej_c), ('Mi', rej_mi), ('M', rej_m),
-                                         ('tf%', rej_tf), ('nr', rej_nr), ('n', rej_n), ('dm', rej_d),
+                                         ('tf%', rej_tf), ('nr', rej_nr), ('n', rej_n), ('ns', rej_ns), ('nh', rej_nh), ('dm', rej_d),
                                          ('sd', rej_sd), ('hh', rej_hh), ('ms', rej_ms), ('ax', ax), ('nc', vn),
                                          ('rec', rec), ('alt', best), ('bh', nbh)])
     fb.label('rlogd')

@@ -7,32 +7,44 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import _arrive_gate
 
 
+def _camp_live(fb, b, cx, fac, bkt, no, base):
+    """Fall through when fac's base-kill campaign against leader `bkt` (Faction register, from `_bk_target`) is live and past
+    attrition: fac is a member (level >= 2), a member ran the campaign within BK_LIVE_T (map `bcseen`: the phase map keeps a
+    stale phase) and the bound base is in muster, go or regroup (phase != 0). `base` (Entity register) = that base. Else jump to
+    `no` with `base` unspecified."""
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=lv, offset=no)
+    li = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JSLt', a=li, b=b.const('i32', 2), offset=no)
+    cb = bks.camp_base(fb, b, cx, fac, bkt, no)
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
+    fb.op('JNull', reg=pv, offset=no)
+    ph = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ph, src=pv)
+    fb.op('JEq', a=ph, b=b.const('i32', 0), offset=no)
+    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.SEEN), cb, b.field(_state(fb, b, cx), 'time'), no)
+    fb.op('JSGt', a=age, b=b.const('f64', BK_LIVE_T), offset=no)
+    fb.op('Mov', dst=base, src=cb)
+
+
 def _camp_holds(fb, b, cx, fac, ve, held, base):
-    """held (bool register) = True when the base-kill campaign is past attrition and village ve is its leader's: fac is a member
-    (level >= 2), the campaign bound to the leader's base is live (a member ran it within BK_LIVE_T, map `bcseen`: the phase map
-    keeps a stale phase) and in muster, go or regroup. `base` (Entity register) = that base. The campaign then counts and
-    claims the armies its arrival gate (bkcamp `_arrive_gate`) admits; every other army of the member is free for the leader's
-    villages (`_launch_ready`: a press takes only an army the gate refuses; the keep `camp` drop releases a walking press that
-    holds an admitted one). Attrition (phase 0) and a faction outside the campaign leave all armies to the press."""
+    """held (bool register) = True when the base-kill campaign is past attrition (`_camp_live`) and village ve is the leader's
+    or a neutral one: the campaign counts and claims the armies its arrival gate (bkcamp `_arrive_gate`) admits; every other
+    army of the member is free (`_launch_ready`: a siege / pillage takes only an army the gate refuses, or a spare one; the
+    keep `camp` drop releases a walking press that holds an admitted one). A neutral village (a Pillage of the leader's
+    forecast capture, rules/capcontest.py) is the base campaign's cost like the leader's village: killplan 20261218-000633
+    Smugglers pulled 12 armies to Aldalus in go / muster. `base` (Entity register) = the campaign's base. Attrition (phase 0)
+    and a faction outside the campaign leave all armies to the press."""
     u = _uid('cph')
     fb.op('Bool', dst=held, value=False)
     fb.op('Null', dst=base)
     bkt = _bk_target(fb, b, cx, fac, u + 'n')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=bkt, offset=u + 'n')
-    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
-    fb.op('JNull', reg=lv, offset=u + 'n')
-    li = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=li, src=lv)
-    fb.op('JSLt', a=li, b=b.const('i32', 2), offset=u + 'n')
-    cb = bks.camp_base(fb, b, cx, fac, bkt, u + 'n')
-    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
-    fb.op('JNull', reg=pv, offset=u + 'n')
-    ph = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=ph, src=pv)
-    fb.op('JEq', a=ph, b=b.const('i32', 0), offset=u + 'n')
-    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.SEEN), cb, b.field(_state(fb, b, cx), 'time'), u + 'n')
-    fb.op('JSGt', a=age, b=b.const('f64', BK_LIVE_T), offset=u + 'n')
-    fb.op('Mov', dst=base, src=cb)
+    vo = b.call('ent.Entity.get_owner', ve)
+    fb.op('JNull', reg=vo, offset=u + 'o')
+    fb.op('JNotEq', a=vo, b=bkt, offset=u + 'n')
+    fb.label(u + 'o')
+    _camp_live(fb, b, cx, fac, bkt, u + 'n', base)
     fb.op('Bool', dst=held, value=True)
     fb.label(u + 'n')
 
