@@ -356,10 +356,18 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('JNull', reg=best, offset='orig')
     b.call('hl.types.ArrayObj.remove', cands, fb.dyn(best))
     upb = b.call('ent.Entity.getUpkeep', best, ks, nul)
+    # `Unit.disband` answers an EReason (BlockedBy: an attribute that forbids it, NoControl, NoHeroDisband): only a Success
+    # (enum index 1) removed the upkeep, so only then is it credited to the shed total and the means (live match 164535: unit
+    # 74645 was "disbanded" in 4 passes 15 s apart and every pass credited its upkeep again)
+    dr = b.call('ent.Unit.disband', best)
+    ri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ri, value=dr)
+    rf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=rf, src=ri)
+    _log_ev(fb, b, cx, helpers, 'soldis', [('f', fb.get(fac, 'kind')), ('a', best), ('sol', upb), ('net', net), ('stock', stock), ('r', rf)])
+    fb.op('JNotEq', a=ri, b=b.const('i32', 1), offset='sel')   # refused: the next candidate
     fb.op('Add', dst=got, a=got, b=upb)
     credit_net(fb, b, cx, fac, net, upb)
-    _log_ev(fb, b, cx, helpers, 'soldis', [('f', fb.get(fac, 'kind')), ('a', best), ('sol', upb), ('net', net), ('stock', stock)])
-    b.call('ent.Unit.disband', best)
     fb.op('JAlways', offset='sel')
     fb.label('orig')
     fb.end_try(guard)
