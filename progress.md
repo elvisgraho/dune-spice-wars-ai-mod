@@ -79,6 +79,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (125) (e85357c, unrun; refines 1be14e2 / Built (121) and 4ded5fa `rvq`, the hold rule unchanged): one reservation
+  ledger. The 112940 Atreides drops (Plascrete 463 -> 37, Solari 1251 -> 260 g3490-3552) were the Hall itself: Success
+  pays at once, `bstart` is logged ~240 game s later (Hall paid g3545, `bstart` g3784); Plascrete is only ever a building
+  cost (data). The leak was our CHOAM stake reading only vanilla's `sres`: Harkonnen bought five lots g905-925 (Solari
+  1241 -> 493) while its Hall (1000 Solari, `rwait` w 4) waited, Hall `bstart` g1947; Smugglers four lots g1862-1877
+  (1813 -> 717) with its Hall held, never built. The record covered only short resources, so the Hall's covered 1000
+  Solari had none. Now a waiting pick records its whole cost (`rvc`, `reserve.put_cost` / `held`, also from authbuild
+  and mainrank); the stake's `free` and the trade keep (`aimod_tgive` extra) subtract held Solari / Plascrete; the hold
+  wrapper still yields only to a shortfall (`rvq` > 0). Check: `chbuy free` = Solari - `sres` - the waiting pick's
+  Solari; Harkonnen / Smugglers Solari stays >= the Hall's 1000 while its `rwait` stands. Unverified: whether recruits
+  or operations spend held stock (no row showed it; that Check would catch it).
   Built (124) (07f451c + f2c3768, unrun; refines the RES_VALUE reading of Built (112); the CommandPoint `prodGoals` patch
   "max out the army" stays): 112940 Fremen Solari below 0 g1590-6090 (-1034), Smugglers g2550-5880 (-1289), `soln` ~0;
   41 / 29 buildings started in debt (+519 / +309 Solari a day; MissileBattery x14, RecruitmentOffice, ResearchHub): the
