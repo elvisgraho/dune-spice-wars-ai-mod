@@ -10,8 +10,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pushed eb7e553 (checked: bcheck, opzone, suite 767 OK): Built (181)-(199). `164535` (normal start, Normal AI,
   eb7e553): Atreides won by Hegemony g7064 at 29902; Fremen 24201, Harkonnen 22844, Smugglers 19839 (20k: Fremen g4670,
   Atreides g4860, Harkonnen g5290). No `opatg` race row and no `opatk` all match: (199) never started; `opbuy` `cand`
-  empty in all 236 rows. Built (200)-(211) from it. Agents on: the Solari net swings and permanent upkeep against
-  a one-off stock.
+  empty in all 236 rows. Built (200)-(211) from it. Agents on: the recruit gate's lag after a buy, Harkonnen's
+  Oppression gap.
 - Pushed ec674c5 (checked: bcheck, opzone, suite 761 OK): Built (150)-(180). `153731` (normal start, Normal AI,
   ec674c5): Atreides won by Hegemony g6751 (144005: g7502) at 29829 with Fremen at 29861 (the consensus leader since
   g6550), Smugglers 18341, Harkonnen 16100. Arrakeen: one sustained attack 87:05-88:55, 1 point of damage. Found: no
@@ -80,8 +80,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `sol-balance` disbanded 38 Fremen / 56 Smugglers / 56 Harkonnen units (30-50% of each one's Manpower income), e.g. 14
   Harkonnen units at g4676 on a ~120 s `soln` dip (+39 -> -108 -> +42, stock -9). The carry vetoes were not the cause
   (vetoed picks scored 0-24, Plascrete at 300-800, the one valuable Refinery was built). Check: `soldis` counts well
-  under 38 / 56 / 56, none after a recovering dip, `snap` `sol` < 0 never longer than ~300 s, `mp` > 50 more often.
-  Follow-up (agent on): what swings the net +-100 within 100 s; permanent upkeep approved against a one-off stock.
+  under 38 / 56 / 56, none after a recovering dip, `snap` `sol` < 0 never longer than ~300 s, `mp` > 50 more often. Net
+  swings (REVERSING): `getCachedResNetProd(Solari)` is unsmoothed production less consumption; Harkonnen's +39 -> -108
+  -> +42 was its own Oppression income lapsing (`econ` `vo` 2 -> 0, no cast g4494-4679), Smugglers' g3518-3611 slide was
+  recruit upkeep. `upkeep-pick` judges a filler (a kind the value model does not price, not `Main_*`) on the structural
+  net alone, so a one-off stock no longer admits a lasting upkeep (04b9100; refines 07f451c; 3 of 28 filler picks passed
+  on stock). Follow-up (agent on): the recruit gate does not count the upkeep of units it just bought; Harkonnen's
+  Oppression gap.
   Built (209) (2f1a370, unrun): Harkonnen's three power collapses in 164535 (g4676, g5618-5666, g6276-6354; snap armies
   19 -> 5, 20 -> 9, 15 -> 1) were `sol-balance` sheds (`soldis` 14 / 15 / 19), not fights, worms or desertion (`mdead` /
   `odead` 0 / 1 / 2); the Defense / hunt orders ended Cancel n 0 because their members were disbanded. `sol-balance`
