@@ -79,6 +79,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (128) (de54789, unrun; closes Built (126)'s raid item): a strike member's raid leaves the leader's other villages
+  to the strike. `rules/raidlaunch.py`'s candidate scan calls `vs_yield` (the strat press's predicate: the member's own
+  fresh `bcvsf` post naming the leader's V) after the main-base skip; neutral and non-leader villages unchanged, a
+  village with an order is no candidate (an occupation under way finishes), V stays held by `bcffc`. Evidence (112940,
+  pre-strike build): 326 raid rows on Atreides villages, 87 `refuse weak|ready` on Alifras, Gur-nun, Mimwahad, O-waz,
+  Aynha past every candidate filter. Check: with a strike on, a member's raid `start` / `refuse` rows name V or
+  non-leader villages only; the strike lands with its full packs.
   Built (127) (057b243, unrun; refines 619883f's refusal-based reach gate and 3289c71's walk shortfall): proactive
   water. 112940 Smugglers `trippick` cst 119 / cap 98 at g2081 with no refused launch (`aend`), so no water request at the
   g2180 research pick; vanilla's Advanced Engineering then held the slot to g4837, Guerrilla Tactics never came (`ms`
@@ -97,8 +104,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   ends with no village) re-enters the pass as a striker for V (`vs2`) when the entry bar is unmet (`bcrr` fresh < 1) and no
   candidate waits on Authority (`ncost` 0); never with the muster able to start, so no muster / base strike is held. (3) Strat
   press: `vs_yield`: a strike member presses no leader village but V (pick `bkp` candidates, keep `drop why vs`; an occupation
-  under way finishes). Removed: the press's free choice among the leader's other villages for strike members; raid.py's own
-  leader-village Liberates: its own agent. Check (`normal` match, level 1-2 vs a leader): `bcamp vstrike` with
+  under way finishes). Removed: the press's free choice among the leader's other villages for strike members; raid's own
+  leader-village launches: Built (128). Check (`normal` match, level 1-2 vs a leader): `bcamp vstrike` with
   one `tgt` also from a level-2 member in phase 0 (`footx` why 5 just before, `bcrr` < 1); `footgo` rows of the members
   within the walk difference of each other and `footsg` n > 0 from 2+ members within ~30 s; no `strat press` / `raid start` on
   a leader village other than `tgt` from a strike member; `strat drop why vs`; no `bcamp phase` 0 -> 1 delayed by a `vstrike`.
