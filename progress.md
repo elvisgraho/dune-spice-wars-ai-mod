@@ -745,7 +745,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `pursue` / `hold` reserve is now 0 when (Influence cap `getMaxResStock`, or the stock if higher) + vote income < reach
   + 9 + CN_PURSUE_MARGIN + 1 (`pursue/wait`, no click); below the cap a bank the cap would make enough is still saved.
   Check: `rsv` 0 against a richer opposition, Influence spent on ballots it can win, no trim of leading ballots, `cnact
-  invest` when winnable. Open: whether `deny` needs the same test.
+  invest` when winnable. `deny` against a hopeless leader: Built (g5).
   Built (9) (747d636, unrun): wave 2's Harkonnen stack was not lost to a fight (`wzb` raw 100 throughout): neutral Rebels
   in Aswmah by its main base drew a priority-10 main-base Defense (g2147.5, `order Defense prio 10 n 14`) and the
   main-base pick (`P_MAINBASE` 100 over the campaign's 90; `home_late` passes with no base loss seen) took all 12 marchers
