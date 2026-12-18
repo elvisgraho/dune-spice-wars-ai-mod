@@ -18,6 +18,7 @@ the refill stay, else the weakest; the rest are released; logged act split). Fir
   (life >= MIN_LIFE, what the contest hunt takes; supply is the hunt's absolute trip budget, not a share);
 - home: hostile armies free to strike are closer to our land than the target + HOME_M (aimod_home) and our armies
   at home without the raid's (aimod_homeown) x OWN_T fall below ABORT x them;
+- annex (our raid in Action, an Annex ending for lack of armies within RAID_ANNEX_MAX; the `vtgt` leader's village exempt): split, one army finishes (docs/AI-POLICY.md);
 - weak (still walking, phase < Engage; only raids we launched, map `rord`: vanilla's sieges are siege-join's): the battle forecast (rules/forecast.py) with the raid's armies over RAID_FC_T
   below ABORT (relief arrived; in the fight the vanilla fight retreat decides). The launch's final gate is the same
   forecast with the picked armies at RAID_FC_ENTER (refuse why fc).
@@ -57,6 +58,7 @@ Logs `raid` act=start / abort (why defend | home | weak), and once per RAID_GAP 
 refused candidate with our armies within RAID_R when nothing launched or it was nearer than the launched one (alt): why ready (no army passes life / supply budget), weak (H armies, C
 turrets, Mi militia vs M, tf terrain) or home (hh hostile vs ms ours near home). ax = the first excluded Annex choice
 (the top RAID_KEEP 3 by vanilla's Annex scores are excluded, affordable or not), nc = vanilla candidates. Fails safe: in a trap, nothing launched or cancelled on error."""
+from rules import bkstate as bks
 from rules.bkstate import plan_did
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -223,7 +225,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # armies merely near our land don't recall a raid: Harkonnen's 9 armies left by Atreides' Cease Fire at Qal-val
     # never took Anna-ram next door, 360k hostile near home vs 66k there)
     fb.label('a_home')
-    fb.op('JAlways', offset='a_weak')
+    fb.op('JAlways', offset='a_ann')
     fb.op('JTrue', cond=anx, offset='ord')  # an Annex yields for `defend` only
     fb.op('Add', dst=lim, a=sd, b=home_m)
     fb.op('Call2', dst=hh, fun=home, arg0=fac, arg1=lim)
@@ -233,6 +235,37 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('Mul', dst=r, a=hh, b=abort)
     fb.op('JSLt', a=q, b=r, offset='ab_home')
     # weak: still walking and relief arrived at the target (in the fight the vanilla fight retreat decides)
+    # annex: a raid of ours (Pillage / Liberate, not an Annex) in Action while an Annex keeps ending for lack of armies (maps `anea` /
+    # `anea0`, rules/annexkeep.py: fresh within RAID_ANNEX_FRESH, streak within RAID_ANNEX_MAX, the same window as the launch pass's
+    # `annexwait`): vanilla's idle query (AIUnits.getUnits closure f41297) counts an army busy when its order is in Action at a besieged
+    # structure whatever the order's priority, so a priority-1 raid keeps its armies from an Annex (prio 3) that would take them from a
+    # walking raid (priority below 3 is not busy): Fremen's Liberate of Ulval held 11 armies g1220-1570 (`nlarm` ms 11, 12 `nolaunch`,
+    # au 149-295 against Annex costs 116-147). The occupation under way is split, as `defend` does (one army finishes it). The
+    # village of the faction our victory response is about (map `vtgt`, the Hegemony leader) stays: taking it is the denial play (user)
+    fb.label('a_ann')
+    fb.op('JTrue', cond=anx, offset='a_weak')
+    fb.op('JNotEq', a=ph, b=b.const('i32', ACTION), offset='a_weak')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rord'), fb.dyn(o)), offset='a_weak')
+    anq = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'anea'), fb.dyn(fac))
+    fb.op('JNull', reg=anq, offset='a_weak')
+    aqt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=aqt, src=anq)
+    fb.op('Sub', dst=aqt, a=t, b=aqt)
+    fb.op('JSGt', a=aqt, b=b.const('f64', RAID_ANNEX_FRESH), offset='a_weak')
+    anq0 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'anea0'), fb.dyn(fac))
+    fb.op('JNull', reg=anq0, offset='a_weak')
+    fb.op('SafeCast', dst=aqt, src=anq0)
+    fb.op('Sub', dst=aqt, a=t, b=aqt)
+    fb.op('JSGt', a=aqt, b=b.const('f64', RAID_ANNEX_MAX), offset='a_weak')
+    avo = b.call('ent.Entity.get_owner', ve)
+    fb.op('JNull', reg=avo, offset='a_ab')
+    ald = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac)), 'ent.Faction')
+    fb.op('JNull', reg=ald, offset='a_ab')
+    fb.op('JEq', a=avo, b=ald, offset='a_weak')
+    fb.label('a_ab')
+    aus = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=aus, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JAlways', offset='ab_annex')
     fb.label('a_weak')
     # only our own raids (map `rord`): vanilla's sieges were sized by siege-join and are judged by their own rules
     # (siege-engage, drain, fight retreat); the raid's `weak` killed Smugglers' 13-army Liberate of Fasud 2 s after
@@ -267,7 +300,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JSLt', a=wfc, b=abort, offset='ab_weak')
     fb.op('JAlways', offset='ord')
     rel = fb.reg(cx.t('i32'))
-    for why, hr, mr in (('defend', h, r), ('home', hh, ms), ('weak', wfc100, abort100)):  # weak: the forecast and ABORT it fell below, x100
+    for why, hr, mr in (('defend', h, r), ('home', hh, ms), ('annex', aus, zero), ('weak', wfc100, abort100)):  # weak: the forecast and ABORT it fell below, x100
         fb.label(f'ab_{why}')
         if why != 'weak':  # weak is tested while walking only
             # Action, occupation under way: split instead of cancel (aimod_relunits: armies needing the refill stay,

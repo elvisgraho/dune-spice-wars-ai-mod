@@ -240,6 +240,8 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     b.call('haxe.ds.ObjectMap.set', ascan, fb.dyn(fac), nodyn)
     choices = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=choices)
+    allc = fb.reg(cx.t('hl.types.ArrayObj'))  # every scored Annex candidate, best first (annex_afford)
+    fb.op('Null', dst=allc)
     ax = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=ax)
     fb.op('JSLte', a=b.field(ann, 'length'), b=zi, offset='noannex')
@@ -255,9 +257,11 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JNull', reg=sc, offset='noannex')
     pmb = cx.fn('lib.$Extensions_pickMapBest_ent_Structure.pickMapBest')
     pat = [a.value for a in cx.code.types[pmb.type.value].definition.args]
-    cnt, pnull = fb.reg(pat[1]), fb.reg(pat[2])
-    fb.op('ToDyn', dst=cnt, src=b.const('i32', RAID_KEEP))
+    cnt, pnull, cnall = fb.reg(pat[1]), fb.reg(pat[2]), fb.reg(pat[1])
     fb.op('Null', dst=pnull)
+    fb.op('Null', dst=cnall)  # no count: the whole map, sorted
+    fb.op('Call3', dst=allc, fun=pmb.findex.value, arg0=sc, arg1=cnall, arg2=pnull)
+    fb.op('ToDyn', dst=cnt, src=b.const('i32', RAID_KEEP))
     fb.op('Call3', dst=choices, fun=pmb.findex.value, arg0=sc, arg1=cnt, arg2=pnull)
     fb.op('JNull', reg=choices, offset='noannex')
     fb.op('JSLte', a=b.field(choices, 'length'), b=zi, offset='noannex')
@@ -269,7 +273,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fear_pick(fb, b, cx, fac, ax, fzt, fzd, fzk)
     fb.op('Mov', dst=fzo, src=zero)
     aaff, fcap = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))  # an Annex choice is paid for; this candidate is a leader forecast capture
-    annex_afford(fb, b, cx, fac, choices, aaff)
+    annex_afford(fb, b, cx, fac, allc, sc, aaff)
+    aald = fb.reg(cx.t('ent.Faction'))  # the faction our victory response is about (the leader), Null when none
+    fb.op('Mov', dst=aald, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac)), 'ent.Faction'))
 
     need, dmin, dall, mh, ly = (fb.reg(cx.t('f64')) for _ in range(5))
     nr, nready = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
@@ -415,12 +421,19 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # nothing: Pillage leaves it owned by nobody and Devastated 20 d) takes no armies the Annex needs (Harkonnen g1490-1731: 5-6 armies
     # on Qadlulah / Qadwaz with 225-372 Authority banked, Annex c 141-304, `nolaunch` NoAvailableArmy). Fear target and enemy villages stay
     fb.op('JFalse', cond=aaff, offset='aa_ok')
-    fb.op('JNotNull', reg=vo, offset='aa_ok')
+    fb.op('JNull', reg=vo, offset='aa_nown')
+    # an enemy village too (a Liberate / Pillage of it gives less than +800 Hegemony; killplan 20261218 choamcouncil: Fremen's Liberate of
+    # Ulval held 11 armies g1220-1570 while its Hal / Kul Annex found none), except the village of the faction our victory response is
+    # about (map `vtgt`: the Hegemony leader): taking its villages is the denial play and stays (user)
+    fb.op('JNull', reg=aald, offset='aa_nown')
+    fb.op('JEq', a=vo, b=aald, offset='aa_ok')
+    fb.label('aa_nown')
     fb.op('JTrue', cond=fcap, offset='aa_ok')
     fb.op('JEq', a=ve, b=fzt, offset='aa_ok')
     _throttle(fb, b, cx, 'raann', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
-                                         ('why', fb.string('annex')), ('tgt', ve)])
+                                         ('why', fb.string('annex')), ('tgt', ve),
+                                         ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
     fb.op('JAlways', offset='v')
     fb.label('aa_ok')
     # not what we annex next

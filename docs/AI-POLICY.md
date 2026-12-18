@@ -1001,6 +1001,16 @@ The campaign uses direct commands and a shared strike against the main base.
   attack paths are untouched); the `raid` start row carries `aa` (1: an Annex choice was paid). Not built, no evidence in the rows: the later stretch g1731-2074
   had no Military siege order at all (the stack sat in Resupply / Patrol / Defense / ArmyFight), so the idle query (life / supply >= 0.9, no order of
   priority >= 3) was empty for another reason; row `nlarm` (units per order kind at each orderless launch) reads it next match.
+  Read in choamcouncil 20261218-011037 (Fremen g1220-1570, Atreides g1940-2050, g2190): the idle query's busy closure (`AIUnits.getUnits`, f41297) counts an
+  army busy whatever the order priority when its order is in Action (phase 5) at a structure under siege, and only otherwise compares the order priority with the
+  query's (Annex 3): a walking prio-1 raid gives its armies to an Annex, an occupying one never does. Fremen's Liberate of Ulval held 11 armies (`nlarm` ms 11)
+  for 350 s with 12 `nolaunch` (au 149-295 against costs 116-147). Built (unrun): raid.py abort why `annex` (`rord` raids in Action while `anea` is fresh and the
+  streak within RAID_ANNEX_MAX: split, one army finishes; the `vtgt` leader's villages exempt, the denial play stays); the launch skip why `annex` now covers
+  enemy villages (not the `vtgt` leader's), and `annex_afford` reads every scored neutral candidate against stock + RAID_ANNEX_SOON s of production (Fremen
+  g2190: Sand-fir Pillage, `aa` 0, Ulval c 87 at au 94-101, Kul 47 short). Hook for the Annex owner (annex/valuation.py `aswap`): while `goalhold` stands on a
+  dearer focus the faction does not annex an affordable second candidate (Ulval +800 sat unannexed 47 s of Authority from Kul); a hold that yields to an
+  affordable counted candidate is the Annex side's call. Atreides' Tuo Liberate (g1940-2050, owner Fremen = the leader) is the denial play and stays; its
+  Zay-dak focus (cost 0) produced no Annex `nolaunch` row, so no raid-side fix is built: the Annex side did not try it.
 - Land for the campaign means ground where the army's faction loses no supply: the staging pick (`bkcamp/__init__.py`)
   and the arrival projection's off-land leg (`_arrive_gate`) both ask `shared._nodrain_zone`, which reads the game's own
   `cacheData.alliedZones` (own zone, team zones, and its UHQ zones only for a faction holding attr 1320, which no trait or

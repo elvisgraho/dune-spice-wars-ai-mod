@@ -29,25 +29,42 @@ def _forecast_capture(fb, b, cx, ld, ve, no):
     fb.label(yes)
 
 
-def annex_afford(fb, b, cx, fac, choices, aff):
-    """aff (bool register) = one of our Annex `choices` (ArrayObj of Structure, may be Null: raid.py, vanilla's top RAID_KEEP) is a
-    neutral village whose Annex cost the Authority stock already pays. Harkonnen banked 225-372 Authority g1440-2074 (Annex c 141-304)
-    and Pillaged the neutral Qadlulah / Qadwaz with 5-6 armies meanwhile (killplan 20261218-003120): a neutral Pillage that
-    denies the leader nothing may not take the stack an affordable Annex needs (raid.py skip why=annex)."""
+def annex_afford(fb, b, cx, fac, ranked, sc, aff):
+    """aff (bool register) = a neutral village of `ranked` (ArrayObj of Structure, may be Null: raid.py, every candidate of vanilla's
+    Annex scan sorted by the target scores `sc`) with a score above 0 (0 = vanilla's invalid target) costs no more than the Authority
+    stock plus RAID_ANNEX_SOON s of its net production. Harkonnen banked 225-372 Authority g1440-2074 (Annex c 141-304) and Pillaged
+    the neutral Qadlulah / Qadwaz with 5-6 armies meanwhile (killplan 20261218-003120); Fremen's Sand-fir Pillage (10 armies, g2190,
+    `aa` 0) ran while Ulval (c 87, au 94-101) was affordable and Kul (c 139, 47 short, the focus) was 47 s of Authority away
+    (choamcouncil 20261218-011037): the old test read the top RAID_KEEP choices only, which the focus and its hold can fill. A
+    neutral Pillage that denies the leader nothing may not take the stack an affordable or imminent Annex needs (raid.py skip
+    why=annex)."""
     u = _uid('aaf')
     zero = b.const('f64', 0)
     fb.op('Bool', dst=aff, value=False)
-    fb.op('JNull', reg=choices, offset=u + 'x')
+    fb.op('JNull', reg=ranked, offset=u + 'x')
+    prod = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSGte', a=prod, b=zero, offset=u + 'p')
+    fb.op('Mov', dst=prod, src=zero)
+    fb.label(u + 'p')
+    soon = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=soon, a=prod, b=b.const('f64', RAID_ANNEX_SOON))
+    fb.op('Add', dst=soon, a=soon, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head(u + 'l')
-    fb.op('JSGte', a=i, b=b.field(choices, 'length'), offset=u + 'x')
-    c = b.cast(b.call('hl.types.ArrayObj.getDyn', choices, i), 'ent.Structure')
+    fb.op('JSGte', a=i, b=b.field(ranked, 'length'), offset=u + 'x')
+    c = b.cast(b.call('hl.types.ArrayObj.getDyn', ranked, i), 'ent.Structure')
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=c, offset=u + 'l')
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', c), offset=u + 'l')
+    sv = b.call('haxe.ds.ObjectMap.get', sc, fb.dyn(c))
+    fb.op('JNull', reg=sv, offset=u + 'l')
+    sf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sf, src=sv)
+    fb.op('JSLte', a=sf, b=zero, offset=u + 'l')
     cost = _annex_cost(fb, b, cx, c, fac)
     fb.op('JSLte', a=cost, b=zero, offset=u + 'l')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), b=cost, offset=u + 'l')
+    fb.op('JSLt', a=soon, b=cost, offset=u + 'l')
     fb.op('Bool', dst=aff, value=True)
     fb.label(u + 'x')
