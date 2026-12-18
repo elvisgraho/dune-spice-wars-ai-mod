@@ -637,7 +637,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   credit (neutral pillage unchanged); `raid.py` `starve` stops our own stalled Liberate while its armies can still walk
   home. Check (killplan): `raid refuse why ready` `ns` on far leader villages, `raid abort why starve` before armies
   fall under the way home. Open (live): a Qadwaz-sized Liberate still launches (the abort is the real stop); the
-  constants come from 8 raids. Micro flee
+  constants come from 8 raids.
+  Govlead `033747` (41c6a37: Landsraad trim keeps the objective, idle bank / commit rotation, charter-slot race): 14 min,
+  HEALTH OK, closed normally. Analysis running. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
