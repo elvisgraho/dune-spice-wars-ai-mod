@@ -42,7 +42,7 @@ class EmittedSectionsRun(unittest.TestCase):
         hp = self.p.frames['_emit_numbers']['helpers']
         # aimod_land / aimod_ndland (the arrival projection's): on our land
         self.p.handlers = {hp['land']: lambda fac, e: 0.0, hp['ndland']: lambda fac, e: 0.0, hp['rlen']: _rlen, hp['rlenw']: _rlen,
-                           hp['rlenws']: _rlen, hp['rlenm']: _rlen}
+                           hp['rlenws']: _rlen, hp['rlenm']: _rlen, hp['gobasis']: lambda be, lg: -1.0}
         self.p.logs = []
         self.p.wars = set()
 

@@ -77,6 +77,7 @@ from rules.council import build_council_tick, build_council_observer  # noqa: E4
 from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
 from rules.bkcamp.shared import build_ndland, build_agate  # noqa: E402
+from rules.bkcamp.gobasis import build_gobasis  # noqa: E402
 from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP  # noqa: E402
 from rules.micro import fix_micro_inputs  # noqa: E402
 from rules.leave import build_leave  # noqa: E402
@@ -288,6 +289,8 @@ def _install(cx, helpers, new_ids):
     for flags in ((True, True, False, True), (False, True, True, False), (False, True, False, False), (True, True, False, False), (False, False, False, False)):
         helpers[('agate',) + flags] = build_agate(cx, helpers, **dict(zip(('full', 'route', 'march', 'idle'), flags)))  # bkcamp/shared.py: the arrival gate, one function per flag set (`_arrive_gate` calls it)
         new_ids.add(helpers[('agate',) + flags])
+    helpers['gobasis'] = build_gobasis(cx, helpers)  # bkcamp/gobasis.py: the go's sendable power until an army is sent (phase.py `_emit_gobasis`)
+    new_ids.add(helpers['gobasis'])
     relunits = build_relunits(cx, pw)  # rules/release.py: who leaves an occupation under way (release, raid split)
     new_ids.add(relunits)
     raid = build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend, militia, threat, free,

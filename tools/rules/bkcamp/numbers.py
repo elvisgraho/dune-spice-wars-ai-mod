@@ -324,7 +324,10 @@ def _emit_numbers(c):
     fb.op('JFalse', cond=inm, offset='m_nn')
     fb.op('Mov', dst=scode, src=b.const('i32', FLUX_M))  # ... or in M and Pm
     fb.op('Add', dst=mm_, a=mm_, b=q)
+    # `mo` (the go bar's coalition reading, Mc) counts only an army the go can send: the march's reach test (`nrch`), read in this pass
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_mo', 'm_mok', full=True, route=True, idle=True)
     fb.op('Add', dst=mo, a=mo, b=q)
+    fb.label('m_mo')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_M_R), offset='m_nn')
     fb.op('Add', dst=mn, a=mn, b=q)
     fb.label('m_nn')
@@ -437,6 +440,7 @@ def _emit_numbers(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST), fb.dyn(fac), fb.dyn(po))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.PM_POST), fb.dyn(fac), fb.dyn(pmo))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.MO_POST), fb.dyn(fac), fb.dyn(mo))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GF_POST), fb.dyn(fac), fb.dyn(xgf))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST_T), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(fac), fb.dyn(be))
     ppost, ppt, ppq = _global_map(fb, b, cx, bks.P_POST), _global_map(fb, b, cx, bks.P_POST_T), fb.reg(cx.t('f64'))
