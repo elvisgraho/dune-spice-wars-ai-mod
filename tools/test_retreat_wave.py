@@ -113,6 +113,20 @@ class RetreatWrapperRuns(unittest.TestCase):
                 bal, logs = w.run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
 
+    def test_the_wrapper_runs_with_a_main_base_defense_walking_in(self):
+        from rules.thresholds import DEFENSE
+        p = Probe.shared()
+        for raw in (0.0, 0.5):
+            with self.subTest(raw=raw):
+                w = Wrapper(p, raw=raw)
+                base = Obj(posx=w.wave.get('posx') + 10, posy=0)
+                far = Obj(posx=900, posy=0, power=100, owner=w.fac)
+                w.fac['armies'].append(far)
+                w.state['armies'].append(far)
+                w.fac['aiController']['aiOrders']['orders'].append(Obj(type=(DEFENSE, base), priority=10, units=[far]))
+                bal, logs = w.run()
+                self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

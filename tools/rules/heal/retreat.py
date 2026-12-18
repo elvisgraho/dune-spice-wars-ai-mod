@@ -7,6 +7,7 @@ from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T, _take, _give
 from rules.rotate import rotate_block
+from rules.heal.homehold import _rt_mbd, _rt_homehold
 
 
 
@@ -666,7 +667,7 @@ def _rt_neutral(rc):
 
 def _rt_orders(rc):
     """Gather: our armies there by order (`rsp` Resupply, `oth` another order, `dfn` Defense); a mission there ends it."""
-    (fb, cx, b, ex, ncx, ey, ncy, ok, mission, mbd,) = _take(rc, 'fb cx b ex ncx ey ncy ok mission mbd')
+    (fb, cx, b, ex, ncx, ey, ncy, ok, mission,) = _take(rc, 'fb cx b ex ncx ey ncy ok mission')
     fb.label('nwin')
     rsp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rsp, value=False)
@@ -674,8 +675,6 @@ def _rt_orders(rc):
     fb.op('Bool', dst=oth, value=False)
     dfn = fb.reg(cx.t('bool'))  # one of ours there on a Defense order
     fb.op('Bool', dst=dfn, value=False)
-    # ... or a main-base Defense (priority >= 10) of ours at a structure near the fight (`mbd`, build_retreat's)
-    fb.op('Bool', dst=mbd, value=False)
     oix = fb.reg(cx.t('i32'))
     arr5, alen5 = _my_armies(fb, b, 1, 'end')
     i5 = fb.reg(cx.t('i32'))
@@ -698,18 +697,16 @@ def _rt_orders(rc):
     fb.op('Bool', dst=oth, value=True)
     fb.op('JNotEq', a=oix, b=b.const('i32', DEFENSE), offset='npl')
     fb.op('Bool', dst=dfn, value=True)
-    fb.op('JSLt', a=b.field(o5, 'priority'), b=b.const('i32', 10), offset='npl')
-    fb.op('Bool', dst=mbd, value=True)
     fb.op('JAlways', offset='npl')
     fb.label('nprs')
     fb.op('Bool', dst=rsp, value=True)
     fb.op('JAlways', offset='npl')
     fb.label('npdone')
-    _give(rc, dfn=dfn, mbd=mbd, oth=oth, rsp=rsp)
+    _give(rc, dfn=dfn, oth=oth, rsp=rsp)
 
 def _rt_defense(rc):
     """Gather: our Defense orders at a structure near the fight, and Military orders engaged there."""
-    (b, fb, cx, ex, ncx, ey, ncy, dfn, mbd,) = _take(rc, 'b fb cx ex ncx ey ncy dfn mbd')
+    (b, fb, cx, ex, ncx, ey, ncy, dfn,) = _take(rc, 'b fb cx ex ncx ey ncy dfn')
     # ... or a Defense order of ours (with armies, wherever they stand: the one walking in is not in the warzone yet)
     # for a structure within FLEE_R of this fight (Smugglers' 1-army Defense cancelled 168 times from 20:51 while
     # retreating armies stood at the fight, match 2026-10-04 20:27)
@@ -764,8 +761,6 @@ def _rt_defense(rc):
     fb.op('Add', dst=ex, a=ex, b=ey)
     fb.op('JSGt', a=ex, b=b.const('f64', FLEE_R * FLEE_R), offset='dfo')
     fb.op('Bool', dst=dfn, value=True)
-    fb.op('JSLt', a=b.field(dor, 'priority'), b=b.const('i32', 10), offset='dfo')  # a main-base Defense decides below
-    fb.op('Bool', dst=mbd, value=True)
     fb.label('dfo_end')
 
 def _rt_campaign(rc):
@@ -1130,31 +1125,6 @@ def _rt_directraze(rc):
     fb.label('dz_end')
     fb.end_try(g4)
 
-def _rt_homehold(rc):
-    """Judge: a fight at our own main base is not judged by the balance. One of our armies there on a main-base Defense
-    (priority >= 10), or such a Defense of ours for a structure within FLEE_R of the fight whose armies are still
-    walking in, holds the fight whatever the balance: RETREAT + 0.01, so neither vanilla nor our latch retreats it and the
-    retreat cannot cancel the Defense order of the armies on their way (36 of 43 Atreides Defense orders in killplan
-    211827 died to unitMicroManagement 0.5-2 s after their start, the base fell 100 -> 32% with every army 150-300 away;
-    `retreat-all` lets a lost fight of two stragglers cancel the nine walking in). A defender at its own base fights: the
-    base's guns and the attackers' supply drain are on its side and the worn-down ring kills slower (REVERSING "Base-kill
-    arithmetic"). Not over a deliberate 0 (`zforce`: recall of starving armies, disengage). Logs `stay` (f, why home,
-    adj%) once per warzone per 5 s."""
-    (fb, b, cx, helpers, bal, zforce, mbd,) = _take(rc, 'fb b cx helpers bal zforce mbd')
-    g = fb.try_()
-    end = _uid('hhe')
-    fb.op('JTrue', cond=zforce, offset=end)
-    fb.op('JFalse', cond=mbd, offset=end)
-    fb.op('JSGt', a=bal, b=_ratio(fb, b, RETREAT), offset=end)
-    adj = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=adj, src=bal)
-    fb.op('Add', dst=bal, a=_ratio(fb, b, RETREAT), b=_ratio(fb, b, 0.01))
-    _throttle(fb, b, cx, 'whome', 0, 5, end)
-    _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(1, 'kind')), ('why', 'home'), ('adj%', adj)])
-    fb.label(end)
-    fb.end_try(g)
-
-
 def _rt_wave(rc):
     """Judge: the wave hold and the rotation of wave armies out of the gun."""
     (fb, b, cx, helpers, bal, zforce,) = _take(rc, 'fb b cx helpers bal zforce')
@@ -1260,7 +1230,7 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     # (review 2026-10-25: they raised a latched direct-raze fight back in the same tick)
     zforce = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=zforce, value=False)
-    mbd = fb.reg(cx.t('bool'))  # a main-base Defense of ours near the fight: set in _rt_orders, read by _rt_homehold on every path
+    mbd = fb.reg(cx.t('bool'))  # a main-base Defense of ours near the fight: set by homehold._rt_mbd (before the judge), read by _rt_homehold
     fb.op('Bool', dst=mbd, value=False)
     # our power there (_rt_supply) / the retreat ratio: the raise-only passes after the guard (_rt_march) read them on
     # every path, the guard's trap path included (0 there: the pass skips)
@@ -1272,6 +1242,7 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     rc = SimpleNamespace(**locals())  # the context the stage emitters share (their locals), as in rules/bkcamp
     _rt_life(rc)
     _rt_latch(rc)
+    _rt_mbd(rc)
     _rt_zone(rc)
     _rt_supply(rc)
     _rt_pursuit(rc)
