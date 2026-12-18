@@ -1749,8 +1749,10 @@ Base kill and armies:
   `auth`) an agreement with upkeep; `trade.upkeep_free` mirrors `DiplomacyManager.startTreaty` (attribute 1110 on either
   side, Jessica's `Treaty_BothFaction_NoUpkeep`, or 1109 on the sender) so Jessica agreements stay open; the 10 at the send
   is weighed by TR_AUTH_MIN. Check: Harkonnen `aup` flat, no `dtrt` agreement while `acand cmin` > Authority, `tin` why
-  `auth`; Atreides-with-Jessica keeps offering. Agent on: the LandsraadRepresentative charter's upkeep 0 is not read;
-  existing treaties are not cancelled.
+  `auth`; Atreides-with-Jessica keeps offering. df90f09: the LandsraadRepresentative charter (getAtbVal 1164
+  `Treaty_UpkeepCost_MRatio` / 1167 `Treaty_Cost_MRatio` = 0, `trade.atb_zero`) is upkeep-free for its holder and skips
+  TR_AUTH_MIN. Ruled out: breaking an existing agreement (`breakTreaty` 50 Influence, grace 10 days, no standing loss; one
+  treaty saves ~0.72 Authority / day, break-even ~70 days of being Authority-bound, longer than any Annex wait).
   Built (50) (9642e99, unrun): Fremen Kul-Al'nin (killplan 061533) order 2 held 271 s in Regroup (vanilla
   `checkRegroupOrder` waits for every member): three F_Elite staged ~130 from the target while F_Sneak 2749 walked from
   435 to 199 (no `stage` row); a partial Engage needed PART_X 2.0 x `req`. `siege-engage` now skips PART_X when every

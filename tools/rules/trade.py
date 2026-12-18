@@ -469,12 +469,26 @@ def _has_attr(fb, b, cx, ent, attr, dst):
     fb.op('Call4', dst=dst, fun=ha.findex.value, arg0=fo, arg1=b.const('i32', attr), arg2=n2, arg3=n3)
 
 
+def atb_zero(fb, b, cx, ent, attr, zero):
+    """Jump to `zero` when `ent.getAtbVal(attr)` (a multiplier product, 1 with no holder) is 0 or below."""
+    gav = cx.fn('ent.Object.getAtbVal')
+    gat = [a.value for a in cx.code.types[gav.type.value].definition.args]
+    gobj, gref, gfac = fb.reg(gat[0]), fb.reg(gat[2]), fb.reg(gat[3])
+    fb.op('Mov', dst=gobj, src=ent)
+    fb.op('Null', dst=gref)
+    fb.op('Null', dst=gfac)
+    v = fb.reg(cx.t('f64'))
+    fb.op('Call4', dst=v, fun=gav.findex.value, arg0=gobj, arg1=b.const('i32', attr), arg2=gref, arg3=gfac)
+    fb.op('JSLte', a=v, b=b.const('f64', 0), offset=zero)
+
+
 def upkeep_free(fb, b, cx, x, y, free):
     """Jump to `free` when faction `x` pays no `TreatyUpkeep` on a treaty with `y` (null register: any partner; only what `x` alone
     guarantees counts). The engine's rule (`DiplomacyManager.startTreaty`, f@14769, for each side f1 with partner f2): the trait is not
     applied when f2 has Treaty_OtherFaction_NoUpkeep or Treaty_BothFaction_NoUpkeep, or f1 has Treaty_BothFaction_NoUpkeep. Lady
     Jessica's passive is the only holder (data): an Atreides treaty is free of upkeep for both parties, but its 10 Authority at
     the send stays (`getTreatyCosts` reads no such attribute)."""
+    atb_zero(fb, b, cx, x, ATTR_TREATY_UPKEEP_M, free)  # the Landsraad Representative charter: upkeep x 0, whoever the partner
     h = fb.reg(cx.t('bool'))
     _has_attr(fb, b, cx, x, ATTR_TREATY_BOTH_NOUPKEEP, h)
     fb.op('JTrue', cond=h, offset=free)
