@@ -42,6 +42,13 @@ OWNER_F = (1, 0.5, 0.25, 0.1, 0, 0)   # an owner's army by zones away (data AI_P
 # 1 / .75 / .5 / .25 / .1 / 0: user, an army zones away gets seen coming and the capture retreats if it returns; Fremen
 # never started on Zayur with Harkonnen's stack 360 away, match 2026-10-04 21:4x); main bases keep vanilla's table
 OWNER_MB_F = (1, 0.8, 0.65, 0.5, 0.2)    # ... _MainBase_Factor (the target is a main base)
+# aimod_owner_pw only (the forecast's floor of their side; vanilla's pick keeps the zone tables above): an owner army that can be at
+# the village within half the action window (SIEGE_ANNEX_S / 2 x CONTEST_SPD of it, by position: seen -> where it stands,
+# remembered -> its sighting, unseen -> the owner's main base) counts in full whatever its zone count. The zone table says "an
+# army zones away is seen coming and the capture retreats"; a 180 s Liberate gives it the time, and the Atreides home blob
+# (12 armies, 528k, 250-330 from Tuo-Al'mah, never seen) read x 0.5 -> 240k of 528k: Fremen's 11-army Liberate bled out
+# (govlead 065454, g1070-1410). Farther armies keep the table.
+OWNER_REACH_R = CONTEST_SPD * SIEGE_ANNEX_S // 2
 
 
 
@@ -101,6 +108,8 @@ def _owner_armies(fb, b, cx, pw, ai, s, res, fac=None, acc=None):
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='oa_l')
     fb.op('Call1', dst=p, fun=pw, arg0=x)
     fb.op('JSLte', a=p, b=b.const('f64', 0), offset='oa_l')
+    dd2, dq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # squared distance of the army (or its sighting / the main base) to s
+    fb.op('Mov', dst=dd2, src=b.const('f64', 1 << 40))
     fb.op('Bool', dst=bz, value=False)
     fb.op('Bool', dst=bm, value=False)
     fb.op('JTrue', cond=b.call('ent.Entity.isVisibleForFaction', x, fac), offset='oa_vis')
@@ -109,15 +118,29 @@ def _owner_armies(fb, b, cx, pw, ai, s, res, fac=None, acc=None):
     fb.op('JSGt', a=age, b=b.const('f64', SEEN_T), offset='oa_unk')
     fb.op('Mov', dst=z, src=b.call('world.World.getZoneAt', world, _rec_get(fb, b, cx, rec, 'x'),
                                    _rec_get(fb, b, cx, rec, 'y')))
+    if acc is not None:
+        fb.op('Sub', dst=dd2, a=_rec_get(fb, b, cx, rec, 'x'), b=b.field(s, 'posx'))
+        fb.op('Sub', dst=dq, a=_rec_get(fb, b, cx, rec, 'y'), b=b.field(s, 'posy'))
+        fb.op('Mul', dst=dd2, a=dd2, b=dd2)
+        fb.op('Mul', dst=dq, a=dq, b=dq)
+        fb.op('Add', dst=dd2, a=dd2, b=dq)
     fb.op('JSGt', a=age, b=b.const('f64', BUSY_SEEN_T), offset='oa_zone')
     fb.op('JSLt', a=_rec_get(fb, b, cx, rec, 'b'), b=b.const('f64', 1), offset='oa_zone')
     fb.op('Bool', dst=bz, value=True)
     fb.op('JAlways', offset='oa_zone')
     fb.label('oa_unk')
     fb.op('Mov', dst=z, src=mbz)
+    if acc is not None:
+        fb.op('JNull', reg=mbz, offset='oa_unkd')
+        fb.op('Mov', dst=dq, src=b.call('ent.Entity.getDistTo', mbe, s))
+        fb.op('Mul', dst=dd2, a=dq, b=dq)
+        fb.label('oa_unkd')
     fb.op('JAlways', offset='oa_zone')
     fb.label('oa_vis')
     fb.op('Mov', dst=z, src=b.call('ent.Entity.get_zone', x))
+    if acc is not None:
+        fb.op('Mov', dst=dq, src=b.call('ent.Entity.getDistTo', x, s))
+        fb.op('Mul', dst=dd2, a=dq, b=dq)
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', x), offset='oa_vb')
     fb.op('JNotNull', reg=b.field(x, 'occupiedStructure'), offset='oa_vb')
     fb.op('JNotNull', reg=b.field(x, 'contestingStructure'), offset='oa_vb')
@@ -159,6 +182,11 @@ def _owner_armies(fb, b, cx, pw, ai, s, res, fac=None, acc=None):
             if k < len(tbl) - 1:
                 fb.label(nxt)
     fb.label('oa_f')
+    if acc is not None:  # in reach of the village within the window: in full (OWNER_REACH_R)
+        fb.op('JSGte', a=f, b=b.const('f64', 1), offset='oa_fr')
+        fb.op('JSGt', a=dd2, b=b.const('f64', OWNER_REACH_R * OWNER_REACH_R), offset='oa_fr')
+        fb.op('Mov', dst=f, src=b.const('f64', 1))
+        fb.label('oa_fr')
     fb.op('JSLte', a=f, b=b.const('f64', 0), offset='oa_l')
     fb.op('JFalse', cond=bz, offset='oa_nb')
     fb.op('Mul', dst=f, a=f, b=_ratio(fb, b, BUSY_W))
