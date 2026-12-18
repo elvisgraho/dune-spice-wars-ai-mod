@@ -818,11 +818,12 @@ def build_wonder(cx, helpers, new_ids, inner):
     return w
 
 
-def _af_can(fb, b, cx, up, airfield, district=0):
+def _af_can(fb, b, cx, up, airfield, district=0, only=None):
     """Bool register: Upgrades.checkAddUpgrade(up, Airfield) is Success, MissingResources or TRANSIENT (can go up now,
     once paid, or once the village is out of combat / occupation: its pick then is vanilla's reserved request; not full). `district`: the
     district index passed (a village has the one; a main base has several, and a kind that no free slot of district 0 takes
-    answers NoBuildingSlotAvailable there: rules/mainrank.py asks each)."""
+    answers NoBuildingSlotAvailable there: rules/mainrank.py asks each). `only`: result names (instead of those three) that
+    make it true: mainrank asks `('NotEnoughSpace',)`, a full district (the district count is `getAllDistrictSlotTypes`)."""
     ca = cx.fn('logic.Upgrades.checkAddUpgrade')
     cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
     cret = cx.code.types[ca.type.value].definition.ret.value
@@ -841,9 +842,7 @@ def _af_can(fb, b, cx, up, airfield, district=0):
     ok = fb.reg(cx.t('bool'))
     u = _uid('afc')
     fb.op('Bool', dst=ok, value=True)
-    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('Success')), offset=u)
-    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('MissingResources')), offset=u)
-    for tn in TRANSIENT:
+    for tn in (only or ('Success', 'MissingResources') + tuple(TRANSIENT)):
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset=u)
     fb.op('Bool', dst=ok, value=False)
     fb.label(u)

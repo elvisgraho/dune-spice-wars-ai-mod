@@ -24,10 +24,18 @@ new villages"; experts build one as soon as 1000 Solari + 500 Plascrete exist (C
   Atreides' Command Post / Intel Agency / Embassy and, after their first buildings, Harkonnen's and Smugglers' main kinds read their
   vanilla score (`rwait` sc 13 / 16 / -13 against 58 for Harkonnen's Command Post), i.e. were not ranked (unverified cause: live check
   `mrank` rows for Main_Command / Main_IntelAgency).
-Log `mrank`: f, k, sc (vanilla), w (days to pay), new.
+- **Space and use (`mdead`)**: a kind whose every district answers NotEnoughSpace (a district's slots are full: `implInlineAddUpgrade`
+  compares the buildings in the district with `getAllDistrictSlotTypes`, a count per district, no slot type) scores NaN: vanilla scored
+  it 1-3 with no village building to beat it and picked it every pass (144005 d11fa3c: Atreides' LandsraadQuarters x5, ChoamBranch x3,
+  CouncilChamber x2, HarvesterWorks x3 all `bres` r 77 after ten buildings). A kind whose benefit the faction cannot use now scores
+  NaN too, so the slot stays free for one it can: from the data (`main_use`), a kind that gives Manpower or TrainingSlot needs the net
+  CommandPoint to reach the cheapest army unit's upkeep (the Recruit Center and Military Academy at `cpf` <= 3 and Manpower at its
+  cap), a kind that gives Influence capacity, charter cost or vote refund needs the Influence stock at CN_SURPLUS_KEEP of its cap.
+  Re-read every pass: the kind returns when the state changes.
+Log `mrank`: f, k, sc (vanilla), w (days to pay), new. Log `mdead`: f, k, sc (vanilla), why (`space` | `use`).
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.build import _af_can
+from rules.build import _af_can, _nan_f
 from rules.reserve import put_cost
 
 CP_RES = 13   # resource sheet index of CommandPoint (net a day = free Command Points)
@@ -44,6 +52,28 @@ def cp_need():
         for c in (r.get('costs') or {}).get('upkeep') or []:
             if c.get('res') == 'CommandPoint' and float(c.get('qty') or 0) > 0:
                 out[r['faction']] = min(out.get(r['faction'], 1e9), float(c['qty']))
+    return out
+
+
+_RECRUIT_RES = ('Manpower', 'TrainingSlot')
+_BANK_REFS = ('Landsraad_CharterInvestmentCost_MRatio', 'Votes_Loss_VoteRatioToTRes_Flat')
+
+
+def main_use():
+    """{building id: 'recruit' | 'bank'} for the `Main_*` kinds whose benefit has a usable-now test (data `building` first state
+    attributes): 'recruit' = it gives a resource of _RECRUIT_RES (units to field: needs free Command Points), 'bank' = it gives
+    Influence capacity (`TRes_Max_Flat` on Influence) or a charter-cost / vote-refund attribute (needs an Influence bank). A kind with
+    anything else (Barracks, Command Post, Embassy, ...) has no test and is never dropped for use."""
+    out = {}
+    for r in game_rows('building', False):
+        if not str(r['id']).startswith('Main_'):
+            continue
+        for a in ((r.get('states') or [{}])[0].get('attributes') or []):
+            res = (a.get('target') or {}).get('resource')
+            if res in _RECRUIT_RES and a.get('ref') in ('TRes_Prod_Flat', 'TRes_Prod_ARatio', 'TRes_Max_Flat'):
+                out[r['id']] = 'recruit'
+            elif a.get('ref') in _BANK_REFS or (a.get('ref') == 'TRes_Max_Flat' and res == 'Influence'):
+                out.setdefault(r['id'], 'bank')
     return out
 
 
@@ -71,6 +101,21 @@ def main_kinds():
     return out
 
 
+def _cp_thr(fb, b, cx, need, need_d):
+    """f64 register: the Command Points the faction's cheapest army unit upkeeps (`need`, by faction kind of register 1)."""
+    thr = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=thr, src=b.const('f64', need_d))
+    tdone = _uid('mrt')
+    for fk_, v_ in sorted(need.items()):
+        tn = _uid('mrn')
+        fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(1, 'kind'), 'String'), fb.dyn(fb.string(fk_))), b=b.const('i32', 0), offset=tn)
+        fb.op('Mov', dst=thr, src=b.const('f64', v_))
+        fb.op('JAlways', offset=tdone)
+        fb.label(tn)
+    fb.label(tdone)
+    return thr
+
+
 def build_main_rank(cx, helpers, new_ids, inner):
     """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by wonder-steer instead of `inner`
     (auth-build under it); see the module doc. NaN is kept. Fails safe: inner's score on error."""
@@ -79,6 +124,7 @@ def build_main_rank(cx, helpers, new_ids, inner):
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
     b = B(fb)
     kinds = main_kinds()
+    use = main_use()
     nd = district_count()
     need = cp_need()
     need_d = min(need.values()) if need else 3.0
@@ -111,8 +157,26 @@ def build_main_rank(cx, helpers, new_ids, inner):
         okd = _uid('mrd')
         for d_ in range(nd):   # a main base has several districts: the kind goes up if any of them takes it (district 0 alone filled up after the first buildings)
             fb.op('JTrue', cond=_af_can(fb, b, cx, up, ks, d_), offset=okd)
-        fb.op('JAlways', offset='end')
+        for d_ in range(nd):   # none takes it: a full district is NotEnoughSpace; any other refusal is not this rule's (vanilla's score stays)
+            fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks, d_, ('NotEnoughSpace',)), offset='end')
+        fb.op('JAlways', offset='dsp')
         fb.label(okd)
+        if use.get(kid) == 'recruit':   # units to field: net CommandPoint reaches the cheapest army unit's upkeep (as the Command Post's test)
+            ok_u = _uid('mru')
+            thr = _cp_thr(fb, b, cx, need, need_d)
+            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr, offset=ok_u)
+            fb.op('JAlways', offset='duse')
+            fb.label(ok_u)
+        elif use.get(kid) == 'bank':   # Influence at CN_SURPLUS_KEEP of its cap: the capacity / the charter and vote discounts have a bank to work on
+            ok_u = _uid('mru')
+            mx = b.call('ent.Faction.getMaxResStock', 1, fb.string('Influence'))
+            fb.op('JNull', reg=mx, offset=ok_u)
+            cap = fb.reg(cx.t('f64'))
+            fb.op('SafeCast', dst=cap, src=mx)
+            fb.op('Mul', dst=cap, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
+            fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_INFLUENCE)), b=cap, offset=ok_u)
+            fb.op('JAlways', offset='duse')
+            fb.label(ok_u)
         wait = fb.reg(cx.t('f64'))
         _wait_days(fb, b, cx, 1, kinds[kid], wait, 'end')   # no net production of a short resource: out of reach, not ranked
         fb.op('JSGt', a=wait, b=b.const('f64', RESERVE_DAYS), offset='end')
@@ -122,16 +186,7 @@ def build_main_rank(cx, helpers, new_ids, inner):
         fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
         if kid == 'Main_Command':   # what it unlocks: +10 Command Points. Capped (no unit fits) with its Solari in stock: above every other main-base building
             skp = _uid('mrc')
-            thr = fb.reg(cx.t('f64'))   # the faction's cheapest army unit in Command Points
-            fb.op('Mov', dst=thr, src=b.const('f64', need_d))
-            tdone = _uid('mrt')
-            for fk_, v_ in sorted(need.items()):
-                tn = _uid('mrn')
-                fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(1, 'kind'), 'String'), fb.dyn(fb.string(fk_))), b=b.const('i32', 0), offset=tn)
-                fb.op('Mov', dst=thr, src=b.const('f64', v_))
-                fb.op('JAlways', offset=tdone)
-                fb.label(tn)
-            fb.label(tdone)
+            thr = _cp_thr(fb, b, cx, need, need_d)   # the faction's cheapest army unit in Command Points
             fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr, offset=skp)
             for ri_, qty_ in kinds[kid]:
                 if rids[ri_] == 'Solari':
@@ -141,6 +196,12 @@ def build_main_rank(cx, helpers, new_ids, inner):
         put_cost(fb, b, cx, 1, kinds[kid], rids, ks, res, now)   # the reservation: this pair's score on its cost while it is short of any of it
         _throttle(fb, b, cx, 'mrank', 1, 60, 'end')
         _log_ev(fb, b, cx, helpers, 'mrank', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('w', wait), ('new', res)])
+        fb.op('JAlways', offset='end')
+    for lab, why in (('dsp', 'space'), ('duse', 'use')):   # dropped: the pair is not buildable now
+        fb.label(lab)
+        fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
+        _throttle(fb, b, cx, 'mdead', 1, 60, 'end')
+        _log_ev(fb, b, cx, helpers, 'mdead', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('why', why)])
         fb.op('JAlways', offset='end')
     fb.label('end')
     fb.end_try(guard)
