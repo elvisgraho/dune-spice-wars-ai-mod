@@ -591,7 +591,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   richest denier clicks (`rich`). Open (live): a pursuer front-load margin beyond best + 1. Check (govlead): several
   `invest` rows a pass, no `block` while all `inel`, `watch` blocks from the pass after a rival turns eligible.
   Killplan `030945` (4fadf5d: march stack / column, worm-held marchers, micro one owner, regroup lend, `rhop`): Atreides
-  Destroyed g2922 (base kill), then `end: win Hegemony Fremen g4097`; HEALTH OK, closed normally. Analysis running. Micro flee
+  Destroyed g2922 (base kill), then `end: win Hegemony Fremen g4097`; HEALTH OK, closed normally. Seen working: rear
+  `dact` to the `mbal` point, 0 `bcmem loss worm` after 90 `wflee`, micro two-target ticks 3 of 2332 (was 46), `bcamp
+  spare` phase 3 with `nf` > 0 (33), `apay` refund, the three-way base commit (Smugglers `kstrike` melt + two directs
+  within 5 s, 89% -> 0 in 190 g). Wrong / sent to fix agents: (1) Atreides never defended (Defense orders lived < 1 s,
+  `retreat` raw 0 on the base warzone, 442 Flee vs 7 Attack, ~1M power idle 200-320 out at Rabnah, `stay why home` 0);
+  (2) 35 `bcmem loss flee` on 73-100% hp marchers after `mbal` st > 65, every flee a src-less vanilla micro Move;
+  (3) post-kill `vdec intervene` held g3020-3960 on `kd` 3 d while the real go took ~30 days (kittimeout, kabort g3795),
+  `disrupt` only at el 1; (4) Smugglers' Qadwaz Liberate raid sat 110 g at supply 6-34, lost 3 of 11, took nothing;
+  (5) Atreides' Landsraad infiltration fell 2 -> 1 at the g2101 agent re-offer, Cease Fire refunded g2266 and never
+  castable on the base. Not exercised: `astick` structure, `wcut`, `ayield`, `astall`, `dr_jn`, raid abort annex. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
