@@ -639,6 +639,8 @@ VH_ORDER_GAP = 10.7  # days between one faction's Annex orders (same measurement
 #                      killplan 20261217-223720; Atreides' five villages g2761-3693 of killplan 20261218-000633 came every 10.4 days).
 #                      Past the listed capture slots the faction goes on taking one village (the map's village amount) per this; the
 #                      public guesses are spaced by it (one order per gap, not three villages landing together)
+VH_FREE = 'vhfr'   # faction -> number of villages not its own and not a main base (the captures that can still be taken); the tail stops with them
+VH_COST = 'vhcs'   # faction (+ 'p' public) -> the dearest Annex cost (engine `getOccupationActionCost`, its faction modifiers in) among its slots
 VH_DUE = 'vhdue'   # faction -> ObjectMap village -> earliest game time its capture was forecast to land (the overdue clock)
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
 
@@ -661,12 +663,52 @@ def _tail_start(fb, b, cx, caps):
     return ts
 
 
+def _tail(fb, b, cx, x, caps, vv, sfx):
+    """(start, rate, cap) f64 registers of the captures past the slots `caps` of faction `x` (picture `sfx`): from the last slot's
+    landing on, villages of `vv` Hegemony at the SLOWER of two rates: one per VH_ORDER_GAP days (the pace of a faction's
+    orders) and what its Authority pays for, aprod / the dearest slot's Annex cost (the engine's own cost with the faction's
+    modifiers: Smugglers' +50% per village, Atreides' +10%, Local Dialect, Outpost Logistics; an Annex is how every faction takes a
+    village, a Fremen Liberate aside; the Authority STOCK was spent by the slots' own waits, so it counts once). cap = the villages
+    left (not ours, not a main base) beyond the slots x vv: the tail ends when none remain."""
+    ts = _tail_start(fb, b, cx, caps)
+    rate, cst, ap, cap, q = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('SDiv', dst=rate, a=vv, b=b.const('f64', VH_ORDER_GAP))
+    fb.op('Mov', dst=cst, src=b.const('f64', 0))
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_COST + sfx), fb.dyn(x))
+    nc = _uid('vtc')
+    fb.op('JNull', reg=v, offset=nc)
+    fb.op('SafeCast', dst=cst, src=v)
+    fb.label(nc)
+    fb.op('JSLte', a=cst, b=b.const('f64', 0), offset=nc + 'e')  # no cost read: the order gap alone
+    fb.op('Mov', dst=ap, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 6)))
+    fb.op('Mul', dst=ap, a=ap, b=vv)
+    fb.op('SDiv', dst=ap, a=ap, b=cst)  # Hegemony per day the Authority income buys
+    fb.op('JSGte', a=ap, b=rate, offset=nc + 'e')
+    fb.op('Mov', dst=rate, src=ap)
+    fb.label(nc + 'e')
+    fb.op('Mov', dst=cap, src=b.const('f64', 0))
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_FREE + sfx), fb.dyn(x))
+    nf = _uid('vtf')
+    fb.op('JNull', reg=v, offset=nf)
+    fb.op('SafeCast', dst=cap, src=v)
+    for r_ in caps:
+        sk = _uid('vts')
+        fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=sk)
+        fb.op('Sub', dst=cap, a=cap, b=b.const('f64', 1))
+        fb.label(sk)
+    fb.op('JSGte', a=cap, b=b.const('f64', 0), offset=nf)
+    fb.op('Mov', dst=cap, src=b.const('f64', 0))
+    fb.label(nf)
+    fb.op('Mul', dst=cap, a=cap, b=vv)
+    return ts, rate, cap
+
+
 def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out, tax, tail=None):
     """out = the smallest days d in [0, ETA_MAX] with h + pr x d + the taxes and captures landed by d >= win (ETA_MAX when
     none): bisection, the sum is non-decreasing in d. taxes / caps: f64 registers of days (VH_BIG: absent); amts: per
     capture the f64 register of its hegemony (0 counts none); tax: the f64 register of one tax's hegemony; tail: None or
-    (start, rate) f64 registers: past the listed captures the faction goes on taking villages, `rate` Hegemony per day from day
-    `start` on (like the spice taxes past the listed three)."""
+    (start, rate, cap) f64 registers (`_tail`): past the listed captures the faction goes on taking villages, `rate` Hegemony per
+    day from day `start` on, at most `cap` in all (like the spice taxes past the listed three)."""
     lo, hi, mid, tot, trate = (fb.reg(cx.t('f64')) for _ in range(5))
     it = fb.reg(cx.t('i32'))
     fb.op('SDiv', dst=trate, a=tax, b=b.const('f64', VH_PERIOD))  # a tax per report as a rate
@@ -697,6 +739,10 @@ def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out, tax, tail=None):
         fb.op('Sub', dst=tc, a=mid, b=tail[0])
         fb.op('JSLte', a=tc, b=b.const('f64', 0), offset=tcl)
         fb.op('Mul', dst=tc, a=tc, b=tail[1])
+        tcc = _uid('vhcc')
+        fb.op('JSLte', a=tc, b=tail[2], offset=tcc)
+        fb.op('Mov', dst=tc, src=tail[2])
+        fb.label(tcc)
         fb.op('Add', dst=tot, a=tot, b=tc)
         fb.label(tcl)
     fb.op('JSLt', a=tot, b=b.const('f64', win), offset=below)
@@ -840,6 +886,24 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     we, ae, ve = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     picked = []
     due = _fac_map(fb, b, cx, VH_DUE + sfx, x)  # village -> the earliest landing game time forecast for x (the overdue clock below)
+    # the villages still to take (not ours, not a main base): the continuing captures past the slots stop when none remain
+    nfree, cmax = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=nfree, src=b.const('f64', 0))
+    fb.op('Mov', dst=cmax, src=b.const('f64', 0))
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    fl, fd = _uid('vhfl'), _uid('vhfd')
+    b.loop_head(fl)
+    fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=fd)
+    fw = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=fw, offset=fl)
+    fb.op('Mov', dst=we, src=fw)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=fl)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', fw), offset=fl)
+    fb.op('Add', dst=nfree, a=nfree, b=b.const('f64', 1))
+    fb.op('JAlways', offset=fl)
+    fb.label(fd)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_FREE + sfx), fb.dyn(x), fb.dyn(nfree))
     for k, name in enumerate(VH_CAPS):
         name = name + sfx
         best = fb.reg(cx.t('ent.Structure'))
@@ -983,6 +1047,10 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         b.call('haxe.ds.ObjectMap.set', due, fb.dyn(ve), fb.dyn(days))
         fb.label(dn)
         fb.label(nodue)
+        cmk = _uid('vhcm')
+        fb.op('JSLte', a=cost, b=cmax, offset=cmk)  # the dearest slot's cost: what the next village past the slots costs at least
+        fb.op('Mov', dst=cmax, src=cost)
+        fb.label(cmk)
         # what it adds: the village, plus a special region's bonus (its region's aiWeight, as rules/annex/valuation.py)
         val, spd = fb.reg(cx.t('f64')), _uid('vhsp')
         fb.op('Mov', dst=val, src=vv)
@@ -1008,6 +1076,14 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_VALS[k] + sfx), fb.dyn(x))
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x))
         fb.label(nxt)
+    cm0 = _uid('vhcz')
+    cmap = _global_map(fb, b, cx, VH_COST + sfx)
+    fb.op('JSGt', a=cmax, b=b.const('f64', 0), offset=cm0)
+    b.call('haxe.ds.ObjectMap.remove', cmap, fb.dyn(x))
+    fb.op('JAlways', offset=cm0 + 'e')
+    fb.label(cm0)
+    b.call('haxe.ds.ObjectMap.set', cmap, fb.dyn(x), fb.dyn(cmax))
+    fb.label(cm0 + 'e')
 
 
 def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
@@ -1024,8 +1100,8 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     `fin` is the PUBLIC one, from maps `...p` (`_scan_captures(pub=True)`: occupations running, no order read, VH_GUESS_LAG on the rest)). A slot is filled first by the captures x is
     executing (`_live_annex`: its Annex orders in Preparation..Action, its Annex occupations running), then by the nearest
     villages (`_scan_captures`' Authority-wait model, a guess).
-    Captures go on past the listed slots (`_tail_start`, VH_ORDER_GAP: one village per gap from the last slot's landing; not in
-    `vhfin0`), and a guess slot has no overdue clock (only an executing capture does; see `_scan_captures`).
+    Captures go on past the listed slots (`_tail`: from the last slot's landing, the slower of one village per VH_ORDER_GAP and
+    what the Authority income pays for at the dearest slot's Annex cost, at most the free villages left; not in `vhfin0`), and a guess slot has no overdue clock (only an executing capture does; see `_scan_captures`).
     Not run at all when the game blocks the Hegemony victory (rules/bkill.py `eh` false, logged `vplan` `en` without bit 1: a
     Political-only scenario): no `vheg` row, no `vhtx` / `vhfin0` / capture-slot maps; every reader treats an absent key as none."""
     guard = fb.try_()
@@ -1125,10 +1201,8 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.label(vdone)
     zero = b.const('f64', 0)
     f0, f1 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    # past the listed slots the captures go on at one village per VH_ORDER_GAP (own picture from its last slot, public below)
-    crate = fb.reg(cx.t('f64'))
-    fb.op('SDiv', dst=crate, a=vv, b=b.const('f64', VH_ORDER_GAP))
-    tail_o = (_tail_start(fb, b, cx, cd), crate)
+    # past the listed slots the captures go on (`_tail`; own picture from its last slot, public below)
+    tail_o = _tail(fb, b, cx, x, cd, vv, '')
     _bisect(fb, b, cx, h, pr, tt, cd, [zero] * len(cd), win, f0, tax)  # without any capture
     _bisect(fb, b, cx, h, pr, tt, cd, am, win, f1, tax, tail_o)  # with those that land in time
     # the finish without capture k alone: what that capture saves (its verdict below)
@@ -1170,7 +1244,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.op('Add', dst=lvm, a=lvm, b=b.const('i32', 1 << k))
         fb.label(ons_)
     fg = fb.reg(cx.t('f64'))
-    _bisect(fb, b, cx, h, pr, tt, cl, ap, win, fg, tax, (_tail_start(fb, b, cx, cl), crate))
+    _bisect(fb, b, cx, h, pr, tt, cl, ap, win, fg, tax, _tail(fb, b, cx, x, cl, vv, 'p'))
     fb.op('Mov', dst=fin, src=fg)
     # what the finish depends on: the taxes and captures landed by it, the captures it dropped
     tn, cn, cm_ = (fb.reg(cx.t('i32')) for _ in range(3))
