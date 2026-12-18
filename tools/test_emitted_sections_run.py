@@ -259,6 +259,9 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0, mn=0.0,
                          thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, anv=False, anq=-1)
         self.reaches(p, 'p1', {'p_none', 'p_cond'})
+        # regroup's spare block (every free army spare) runs through to the reach map section
+        p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base, ph=3, nph=3, zero=0.0)
+        self.reaches(p, 'sp_n3', {'sp_d'})
         # a new go (phase -> 2) drops the last go's arrival plateau (peak + timer): it must not read a plateau at once
         base2 = Obj()
         p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base2, ph=1, nph=2, t=300.0, bcp={}, bcpt={}, bccs={}, bcgo={})
