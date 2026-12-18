@@ -24,8 +24,9 @@ order, every BK_T s per faction, and share their state through global maps (rule
    hegemony top at >= LATE_HEG: its position, not its days, makes it a threat) and <= LEAD_RATIO x the next best; a sitting leader stays while late and <= ETA_Q x KEEP_K, unless another's ETA <= SWITCH_RATIO x its own.
    A sitting hegemony leader that another faction has overtaken (the top, >= LATE_HEG, more hegemony, real finish no later) is
    replaced by that faction after the same hold; the position band keeps it only while it is the top or the top's finish is later.
-   A hegemony contender whose real finish is strictly the nearest, within NEAR_D days and <= NEAR_RATIO x the sitting hegemony leader's, replaces it
-   after the same hold (the top is not always the first to 30k; killplan 070433).
+   A hegemony contender whose real finish is strictly the nearest, at any distance, and <= NEAR_RATIO x the sitting hegemony leader's, replaces it
+   after NEAR_HOLD s of holding that (the top is not always the first to 30k; killplans 070433, 20261218-182515). The hold, not a
+   distance cap, keeps a jumpy estimate out (an Annex step, a tax): any pass where the contender is not the strictly nearest by the ratio restarts it.
    A changed candidate must hold LEAD_CONFIRM s before it becomes the leader (log `bkill` act leader). An IMMINENT finish
    (real days <= IMMINENT_D, the strictly nearest) is examined here: it qualifies without the clear-holder / ratio gate
    and confirms on the next pass. A tie of imminent finishes crowns nobody.
@@ -60,10 +61,13 @@ CHOAM_RIVAL = 0.30  # ... while nobody else is close
 ETA_Q = 80         # days: a leader's ETA at most this
 LEAD_RATIO = 0.7   # a new leader's ETA <= this x the next best (crabs: a close race forms no coalition)
 SWITCH_RATIO = 0.6  # another faction replaces the sitting leader only at <= this x its ETA
-NEAR_D = 45        # days: a hegemony contender whose real finish is within this and clearly nearer than the sitting leader's replaces it
-NEAR_RATIO = 0.75  # ... at <= this x the leader's real days (the leader keeps it from 1/this x: a 0.75..1.33 band, no flip-flop). Killplan
-#                    070433: Fremen 25.3k, 27-31 d vs the sitting Atreides 25.8k, 35-44 d from g3500, no switch to g4030; far days
-#                    (73 vs 97 d, killplan 231522, inflated by our own Annex) stay outside NEAR_D and keep SWITCH_RATIO's calm
+NEAR_RATIO = 0.75  # a hegemony contender strictly the nearest real finish at <= this x the sitting leader's real days replaces it (the leader keeps it
+#                    from 1/this x: a 0.75..1.33 band, no flip-flop). Killplan 070433: Fremen 25.3k, 27-31 d vs the sitting Atreides 25.8k,
+#                    35-44 d from g3500, no switch to g4030. Killplan 20261218-182515 (refines 675967c, which capped it at NEAR_D = 45 d):
+#                    Atreides 74 vs Fremen 105 d (0.70) at g4720, 62 vs 98 at g4970, held and growing from real captures and taxes; the
+#                    cap kept Fremen the leader to g5470 (SWITCH_RATIO 0.6) and 27 of Atreides' last 74 days went unpressed. The far-days
+#                    swap that 231522 (73 vs 97 d, inflated by our own Annex) guarded against is kept out by NEAR_HOLD, not by distance
+NEAR_HOLD = 180    # s (6 days) a nearer-finish candidate must hold its ratio (twice LEAD_CONFIRM) before it is crowned; a pass that breaks it restarts the hold
 LEAD_CONFIRM = 90  # s a new candidate must hold
 KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= ETA_Q; review: the rate steps every
                    # a rate step, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
@@ -352,6 +356,8 @@ def build_bkill_tick(cx, helpers):
     fb.label('sn_d')
     cur, cand = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=cand)
+    nfc = fb.reg(cx.t('bool'))  # the candidate is the nearer-finish one (NEAR_HOLD, below)
+    fb.op('Bool', dst=nfc, value=False)
     fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', bkl, sk), 'ent.Faction'))
     # the sitting leader was eliminated (its base was the kill): there is no leader to keep and nothing to confirm a replacement
     # against, so the seat is empty at once (the victory decision reads none: level 0, no target) and the next leader is
@@ -419,11 +425,10 @@ def build_bkill_tick(cx, helpers):
     fb.label('ot_k')
     # nearer finish: the hegemony top is not always the one that wins first (taxes and captures land on the lower faction): a
     # contender of the leader (heg_contender band) whose hegemony finish is its nearest, strictly the nearest real finish of all,
-    # within NEAR_D days and <= NEAR_RATIO x the leader's real days becomes the candidate (LEAD_CONFIRM hold below)
+    # at any distance and <= NEAR_RATIO x the leader's real days becomes the candidate (NEAR_HOLD hold below)
     fb.op('JNull', reg=leadi, offset='nf_d')
     fb.op('JEq', a=leadi, b=cur, offset='nf_d')
     fb.op('JSGte', a=bi1, b=bi2, offset='nf_d')
-    fb.op('JSGt', a=bi1, b=b.const('f64', NEAR_D), offset='nf_d')
     heg_contender(fb, b, cx, leadi, cur, 'nf_c')
     fb.op('JAlways', offset='nf_d')
     fb.label('nf_c')
@@ -437,6 +442,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mul', dst=otc, a=otc, b=_ratio(fb, b, NEAR_RATIO))
     fb.op('JSGt', a=otr, b=otc, offset='nf_d')
     fb.op('Mov', dst=cand, src=leadi)
+    fb.op('Bool', dst=nfc, value=True)
     fb.op('JAlways', offset='cand_d')
     fb.label('nf_d')
     fb.op('Sub', dst=q, a=hb1, b=v2)
@@ -496,7 +502,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('JSLt', a=d, b=q, offset='cand_d')
     fb.op('Mov', dst=cand, src=hl1)
     fb.label('cand_d')
-    # confirmation: a changed candidate holds LEAD_CONFIRM s before it replaces the leader (an imminent one: the next pass)
+    # confirmation: a changed candidate holds LEAD_CONFIRM s (a nearer-finish one NEAR_HOLD s) before it replaces the leader (an imminent one: the next pass)
     pcv = b.call('haxe.ds.ObjectMap.get', bkcand, sk)
     pc = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=pc, src=b.cast(pcv, 'ent.Faction'))
@@ -519,6 +525,9 @@ def build_bkill_tick(cx, helpers):
     fb.op('Sub', dst=q, a=t, b=q)
     wcf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=wcf, src=b.const('f64', LEAD_CONFIRM))
+    fb.op('JFalse', cond=nfc, offset='cf_nh')
+    fb.op('Mov', dst=wcf, src=b.const('f64', NEAR_HOLD))
+    fb.label('cf_nh')
     fb.op('JNotEq', a=cand, b=leadi, offset='cf_w')
     fb.op('JSGte', a=bi1, b=bi2, offset='cf_w')
     fb.op('JSGt', a=bi1, b=b.const('f64', IMMINENT_D), offset='cf_w')
