@@ -214,7 +214,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
         fb.op('Add', dst=dst, a=dst, b=q)
 
     def clear_press():
-        for mp in (spv, spf, spa, spt, _global_map(fb, b, cx, 'prw')):
+        for mp in (spv, spf, spa, spt, _global_map(fb, b, cx, 'spn'), _global_map(fb, b, cx, 'prw')):
             b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
         joint_clear(fb, b, cx, fac)  # the press is over: its power is not on offer
 
@@ -852,8 +852,13 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=reach, src=best_m)
     fb.op('Mov', dst=jpw, src=bj)
 
-    # pressing: annex mode lifts the Annexation gauge so vanilla tries the (score-boosted) village now
+    # pressing: the force this target needs, posted for the base campaign's muster share (map `spn`, bkcamp/phase.py: the villages' share
+    # of the pool is this, the base gets the rest up to its go bar). Their side x BK_PRESS, the leader's soft ratio; every press pass
     fb.label('pressing')
+    spnr = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=spnr, a=hold, b=_ratio(fb, b, BK_PRESS))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'spn'), fb.dyn(fac), fb.dyn(spnr))
+    # pressing: annex mode lifts the Annexation gauge so vanilla tries the (score-boosted) village now
     fb.op('JFalse', cond=annex, offset='log')
     gauges = b.cast(fb.get(0, 'gauges'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=gauges, offset='log')
