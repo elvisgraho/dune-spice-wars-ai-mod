@@ -1686,7 +1686,7 @@ Base kill and armies:
 - Macro audit govlead 065454 / killplan 061533 (agent; day = g/30): taxes paid on time (5/5, 7/7). Banked Authority without
   a capture (`snap` au vs `nolaunch` Annex NotEnoughArmies / NoAvailableArmy): killplan Harkonnen d73-134 no capture (au 32
   -> 398), Fremen d60-105 au 209-434 (`nlarm` ms 12: armies in vanilla Military orders); govlead Fremen at the 500 cap
-  d136-175 (Fremen stall agent). Agents on: govlead Harkonnen pillaged neutral Gdak (g840) / Qadlulah (~d35) with au 350-445
+  d136-175 (Fremen stall agent; an expansion-duty army out of vanilla Military orders follows its report). Agents on: govlead Harkonnen pillaged neutral Gdak (g840) / Qadlulah (~d35) with au 350-445
   and `space Annex stuck`, before Instill Fear (d70), annexed only d150 / d155 (raid.py C2 gate); vanilla CHOAM 20-lots spent
   95k / 66k / 24k / 12k Solari (govlead) for 28.6 / 25.7 / 14.8 / 7.7 %, nobody reached 30 %; expansion research late or
   never (LayoftheLand d136-171 / never, LocalDialect after the CHOAM chain, OutpostLogistics only Fremen / Harkonnen);
