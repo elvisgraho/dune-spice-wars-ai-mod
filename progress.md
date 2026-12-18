@@ -1769,8 +1769,11 @@ Base kill and armies:
   the same floor. (2) `heal/retreat.py` `_rt_sinc`: a running Military siege in Action at an at-war village (no main base /
   sietch) with a fight near is judged by the forecast over SIEGE_INC_T 60 s with its own armies; below SIEGE_KEEP_BAR 0.75
   the fight reads 0 and latches, so the siege leaves as one (`sinc`). Check: `space why fc` or another pick beside a home
-  blob; `sinc` 20-40 s before the first `uleave`, none on sieges that end `Success`. Agent on: retreat.py over 1300 lines
-  (split), Atreides Za-iel, bringing the rest of the stack.
+  blob; `sinc` 20-40 s before the first `uleave`, none on sieges that end `Success`. `_rt_sinc` lives in
+  rules/heal/siegekeep.py (b2ed915). Atreides' Za-iel Liberate (g3874-4070, `sfc` 171: 576k vs 337k) met 506-558k unseen
+  Fremen within 1000; the floor counts them only if the Fremen main base is within 540 (fog, no sighting: not guessed).
+  Join already sizes to the corrected H x JOIN_TO, so the whole stack goes or the gate refuses. Check: `sinc` at a Za-iel-
+  like siege g4040-4070; `sfc` refusals beside an unseen home blob.
   Built (51) (4a9121f, unrun): the audit read `rally` H / M backwards (H = hostile): Harkonnen at Qadram (govlead g4398) was
   248k vs 598k, 0.41, rightly conceded; detection at contact (g4363, `dhope`) was on time. The bug: `common._cap_rem` took its
   rate record at progress 0 (militia fight, before the Authority payment), so `rem` read 564 vs 171 real (Qadram), 5763 /
