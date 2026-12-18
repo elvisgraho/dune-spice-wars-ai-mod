@@ -12,8 +12,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(110), test fixes 7cf9b81 / 1d92f27. Agents on: the muster's lapsed claims at its capture
-  village; the Plascrete need term; the early Authority sink the finish ledger misses. Not taken: late Crafts
+  Merged after: Built (92)-(111), test fixes 7cf9b81 / 1d92f27. Agents on: the muster's lapsed claims at its capture
+  village; the Plascrete need term. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
@@ -72,6 +72,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (111) (68a2729, unrun; extends Built (110)): 100309 `sk` read 55-73 over `econ au` at g190-250; the sinks were
+  two army Annex siege starts (au 467 -> 415 g184, 423 -> 374 g246), seen by the ledger a scan late and at the price read
+  then. An army Annex occupation is now debited at the price its start paid (`_paid_annex`:
+  `Structure.factionData.map[faction].lastCaptureCost` + `lastCaptureNoRefund`, replicated state); no private sink was
+  found (the stock stays intel). Check: `vheg sk` against `econ au` right after an army Annex start.
   Built (110) (5966a91, unrun; refines 35d7d0c / Built (90) and 47863e5; Built (101)'s `VK_EJ` bound stays): 100309
   Atreides `vheg fin` read 13 -> 31 at g2710 -> 2770 because the public Authority queue was in pick order: Marnit (1800)
   went from `pu1` to `pu3` as the armies moved, and every Peaceful candidate tied at 5.0 days (array order broke it). The
@@ -79,8 +84,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   212 taken, 0.803: Cultural Assimilation -20%). Now the guess queue reads a set (`_guess_queue`: each slot waits for
   its cost plus every slot worth more Hegemony, against the ledger after all debits), a landing-day tie goes to the
   village worth more (`_village_value`), and a Peaceful Annex is charged at `AbilityManager.getCost` (`_pa_auth_cost`).
-  Tax date and amount were right (`taxat` g2251.4 / g3001.45; `td` is floored in the log). Agent on: the ledger read
-  55-73 above `au` at g190-250 (an Authority sink it does not see). Check: `vheg sk` vs `econ au` after each `pstart`;
+  Tax date and amount were right (`taxat` g2251.4 / g3001.45; `td` is floored in the log). Check: `vheg sk` vs `econ au` after each `pstart`;
   special villages in `pu1`-`pu3`; `fin` steady when slots reorder.
   Built (109) (a383747, unrun; generalises 271090d / Built (100)'s Authority-only hold): vanilla reserves nothing for a
   pick short of resources: `checkBuildings` weights one pick per pass, `checkAddUpgrade` answers MissingResources, and
