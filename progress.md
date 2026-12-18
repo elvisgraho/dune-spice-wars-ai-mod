@@ -7,6 +7,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed c563968 (checked: bcheck, opzone, suite 732 OK): Built (92)-(113), the testbed `aiDifficulty` knob and the
+  realistic `normal` scenario (the game's own start, Normal AI on every seat, all victories). `112940` (normal, c563968,
+  the first realistic match): Atreides won by Hegemony g6881 (18 real min). `vheg h` A / F / H / S: g3600 14000 / 14022 /
+  14408 / 10776; g4800 19679 / 19618 / 17532 / 13769; g6600 28621 / 22314 / 21104 / 15928. First leader response g5270
+  (Atreides about 24k): all three `bkill` lvl 1 disrupt / deny villages, none higher. Debt: Fremen Solari -614 (g3600),
+  Smugglers -1051 (g4200); Authority idle at the 500 cap (Harkonnen, Fremen); Atreides 11k Solari and 650 Influence idle
+  at the end. Agents reading it: the leader response, the economy at normal stock, expansion and army use, the
+  Landsraad / CHOAM / agents.
 - Pushed fa15e6b (checked: bcheck, opzone, suite 717 OK): Built (81)-(91), the frame split, the probe stubs. `100309`
   (killplan, fa15e6b): Atreides won by hegemony g3089 (9.3 real min); base 40000 -> 38016. Failed: (87) `Mc` counted
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
