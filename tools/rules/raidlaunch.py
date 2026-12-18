@@ -368,7 +368,13 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # a member of the coalition village strike (its own fresh `bcvsf` post names V) leaves the leader's other villages to the strike, as the
     # strat press does (bkcamp/vstrike.py `vs_yield`): a new occupation there would take the armies the strike needs at V; a village with an
     # order on it is no candidate, so an occupation under way finishes; neutral villages and other owners are unchanged
+    # (the strat press's own pick is the exception: it already passed the press's yield, which lets a village our own power alone beats at
+    # BK_PRESS stand; raid is its executor, so the pressed village is no candidate to skip: 125938 Smugglers pressed Tuoin, raid started it
+    # at g6940.1 and the press dropped it `vs` 10 s later)
     fb.op('JNull', reg=vo, offset='vs_n')
+    fb.op('JNull', reg=pvd, offset='vs_y')
+    fb.op('JEq', a=fb.dyn(ve), b=pvd, offset='vs_n')
+    fb.label('vs_y')
     vs_yield(fb, b, cx, fac, b.field(state, 'time'), vo, ve, 'v')
     fb.label('vs_n')
     sg = b.field(v, 'siege')

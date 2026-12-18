@@ -36,6 +36,12 @@ class VillageStrike(unittest.TestCase):
         stop, _, _, _ = self._run(1)
         self.assertIn(stop, {'be_d', 'lv_vs'})
 
+    def test_a_strike_pass_posts_its_membership_before_anything_reads_it(self):
+        # the press / raid read `bcvsm` (vs_yield); the pass posts it at its entry, not with the power test
+        stop, p, village, us = self._run(1)
+        if stop == 'be_d':
+            self.assertIs(p.maps[p.map_ids[bks.VS_MEM[0]]].get(us), village)
+
     def test_no_target_leaves_the_plans_own_capture(self):
         stop, p, _, _ = self._run(1, with_target=False)
         self.assertEqual(stop, 'lv_vs')
@@ -88,6 +94,21 @@ class ArrivalSyncAndChain(unittest.TestCase):
                 p.maps[p.map_ids[bks.REACH]][us] = reach
                 p.maps[p.map_ids[bks.REACH_T]][us] = 299.0
                 self.assertIn(p.run('ff_xd', {'vsx_s', 'end'}), {'vsx_s', 'end'})
+
+    def test_the_second_run_of_a_pass_logs_its_own_footx_row(self):
+        """`footx` of the second run (`vs2`) has its own throttle: the first run's row of the same pass does not hide it."""
+        by_name = {'ent.Faction.getResource': lambda f, i: 100.0, 'ent.Faction.getCachedResNetProd': lambda f, i: 5.0}
+        us = Obj(kind='Fremen')
+        p = self._fresh()
+        p.setup('_emit_muster', vsm=True, vs2=True, fftu=0.0, ffjc=0.0, ffv=None, cpm=True, ffwy=5, ffnc=1.0, ffnk=0.0, ffnl=0.0, ffms=0.0, ffng=0.0,
+                ffnl2=0.0, ffcm=1048576.0, t=100.0, fac=us, ld=Obj(), zero=0.0, be=Obj(posx=0, posy=0), ffnp=1.0, ffpb=1.0, ffpn=2.0, ffca=150.0,
+                ffnf=0.0, ffrf=0.0, ffub=0.0, ffup=0.0, ffpd=0.0, fful=0.0)
+        p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.maps[p.map_ids['bcffxx']][us] = 99.0  # the first run's row, 1 s ago
+        self.assertEqual(p.run('ff_d', {'ff_xd'}), 'ff_xd')
+        row = next(r for r in p.logs if r.get('act') == 'footx')
+        self.assertTrue(row['v2'])
 
 
 if __name__ == '__main__':

@@ -416,7 +416,6 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JAlways', offset='drop')  # the campaign counts this army: it goes to the muster
     fb.label(ku + 'od')
     fb.label('kcamp_ok')
-    vs_yield(fb, b, cx, fac, t, po, ve, 'drop', hold=kocc, why=why)  # a press walking to a leader village that is not the strike village V is released to the strike (an occupation under way finishes)
     fb.op('Mov', dst=why, src=fb.string('slow'))
     fb.op('JTrue', cond=kocc, offset='kslow')
     fb.op('JTrue', cond=klive, offset='kslow')
@@ -441,6 +440,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     _fc_sides(fb, b, cx, fac, reach, hold, 'pressing')
     fb.op('Call3', dst=hn, fun=neutral, arg0=fac, arg1=ve, arg2=local)
     fb.op('Add', dst=hold, a=hold, b=hn)
+    vs_yield(fb, b, cx, fac, t, po, ve, 'drop', hold=kocc, why=why, own=reach, their=hold)  # released to the strike's V unless our own armies there are sure (vstrike.py)
     # joint press: what we hold there goes on offer to the other members; theirs pressing the same village counts here
     joint_post(fb, b, cx, fac, ve, reach, t)
     fb.op('Call3', dst=jq, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=t_true)
@@ -586,7 +586,6 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JNotEq', a=vo, b=bkt, offset='v')
     fb.op('Bool', dst=bkp, value=True)
     fb.op('Incr', dst=kn)
-    vs_yield(fb, b, cx, fac, t, vo, ve, 'v')  # a member of the coalition's village strike presses only its village V (bkcamp/vstrike.py), never a second leader village
     fb.label('bkp_d')
     vsg = b.field(v, 'siege')
     fb.op('JNull', reg=vsg, offset='v')
@@ -671,6 +670,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     their_side(h, v)
     fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', ve))
     fb.op('Mul', dst=q, a=m, b=tf)
+    vs_yield(fb, b, cx, fac, t, vo, ve, 'v', own=q, their=h, gate=bkp)  # a strike member presses only V, unless its own power alone is sure (bkcamp/vstrike.py)
     # joint press (rules/joint.py): a leader village's power in reach goes on offer to the other plan members, and theirs
     # (pressing nothing or this village, fresh) counts here: the softness no longer rests on one member's armies
     fb.op('Mov', dst=jq, src=zero)
