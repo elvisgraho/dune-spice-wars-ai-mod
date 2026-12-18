@@ -12,7 +12,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   20.5k); snaps with Solari below 0: 34 of 1012; Smugglers 32 structures. Seen at once: 20 `bcamp act vstrike` rows, Arrakeen
   HP 100 -> 99% (one attack window 117:00-120:55); Smugglers never took Atreides' Hay-ur (id 1239, 177 from Arkanim) after
   g4918, `sfc` fc median 49%, user: "they could have at least liberated idk, the atredies were far off their territory
-  too close to smugs". Analysis agents read it against the Check lines of Built (131)-(149).
+  too close to smugs". Verdicts on the Check lines (the build had (131)-(147)): worked (132) no sale loop, (137) for the
+  finisher, (139) Underworld HQ half (Water 100 by g7560), (142) Atreides' Command Post g3631, (143) the black market call
+  pays, (145), (146) (`pannex` Success Mim-kus g5490); not reached (131) (no Governor on any agenda; c13 would open g7800),
+  (133) (0 `cfire` rows), (136) for Harkonnen; partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
+  at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
+  Agents on: no threat in a close race (Atreides and Fremen level 20k-28k, `vplan` none until g6850); the base campaign
+  holding every army while it could not stop the win; one besieger per strike village; the Liberate forecast (Harkonnen
+  counted as Hay-ur's defence, the gate judging a force the order cannot field); racing a rival's Peaceful Annex; the
+  Harkonnen Tuoin loop; LossOfRights stripping held charters; charter clicks (sole-candidate No bloc, lead, Judge, snapshot
+  rival test); Smugglers' Solari debt (10-day carry hides a falling net); Fremen's 3 missed Spice taxes (any two would
+  have won); idle Manpower and Solari, CHOAM stake unreachable; the public Authority ledger over-reading Smugglers; Crafts
+  Workshops late (Atreides) or never (Harkonnen); pillage held for an unaffordable Annex.
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
