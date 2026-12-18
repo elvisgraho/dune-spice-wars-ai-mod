@@ -941,9 +941,9 @@ RR_P_CAMPAIGN = 50    # priority of the base-kill campaign's request (Siege Ince
 RR_MAX_OWNERS = 6     # owners in rules/research.py OWNERS (the `req` log mask and pick signature hold 6 bits)
 RR_P_GROW = 45        # priority of the expansion request (cheaper Annex, Lay of the Land), under the campaign's, over the passive's
 CRAFTS_BONUS = 40     # Crafts Workshop building score + this for every faction (rules/econ.py; Water Extractor's WX_BONUS is 50)
-PASSIVE_DEMOLISH_REF = 'Marketplace'  # a full special village without a workshop demolishes its lowest-value building worth at most this one
-                      # (rules/econ.py `passive_victims` / `_passive_swap`, log `cdem`; data: Marketplace +4 / day no upkeep; the workshop is
-                      # 8 Hegemony / day for 25 Solari + 2 Water; the benchmark is a guess, the ranking reads the data)
+HEG_PRICE = 6         # Solari-equivalent value of 1 Hegemony point, for the Crafts Workshop swap only (rules/econ.py `_passive_swap`): the workshop is worth
+                      # HEG_PRICE x its Hegemony / day (data THegemony_BaseGain_Flat 8) minus its upkeep at live resource values; a full special village
+                      # without one demolishes its priced building worth least when that is below it. No code prices Hegemony in resources: a guess
 RR_P_PASSIVE = 40     # priority of the Crafts Workshop unlock request (passive Hegemony): under the campaign's and the expansion request's
 RR_P_CAP = 42         # priority of the capped army's request for the Command Post unlock (+CP): under the expansion request's, over the passive's
 RR_P_CAP2 = 35        # ... for the Military T3 +10 CP slot: under every other owner but the campaign's deadline-less misses
