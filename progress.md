@@ -60,6 +60,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (183) (5b67a3e, unrun; reading of (176) in 153731): `vs_held` / `vs_released` behaved as designed: Harkonnen's
+  `footcap` jc 740,220 was Atreides' power really standing at Eyno (`footsg` ni 7-12), jc 0 at g5680 followed army theft
+  (`claimx held 65 ask 10 src patrol` x9 g5640, `ownrel mission Eyno why order prio 10` g5670; the capture agent has
+  it), Harkonnen's lone 0.54x siege annexed Eyno (`footann` Success g5715), and the `raid skip why foot` rows were
+  neutral villages. New row `bcamp` act `vswait` (K ours gathered, gc partners' gathered, need, wd): g5930-5990 both
+  members stood 8-10 armies at Eyno with P 1.03-1.06M over a 0.97M bar and no `footgo` for 60+ s, and no row named which
+  gathered term fell short. Check (live only): `vswait` where P passes with no `footgo`; fix the short term from it.
   Built (182) (0a002bf, unrun; refines (157), (161), (169)): a launched siege engages at the bar it launched at.
   `siege-engage` (rules/join.py) judged every owned village at ENTER 1.5 (x PART_X 2.0 while members were missing) while
   the launch gate 1d judges SIEGE_FC_ENTER 1.2, or SIEGE_FC_FINISH 0.75 for the finishing Annex (`sfc` `bar : 0` is 0.75
