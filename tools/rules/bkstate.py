@@ -40,6 +40,7 @@ GO_PW = 'bcgp'         # faction -> its go power (armies that can launch: supply
 GO_PW_T = 'bcgpt'      # faction -> when GO_PW was posted
 GO_PW_NOW = 'bcgpr'    # faction -> its ready power on the ring point (the gate's armies, not the support near the base)
 GO_PW_ARR = 'bcgpa'    # faction -> its power through the gate still on its way to the ring point
+GO_PW_DEP = 'bcgpd'    # faction -> the power of its campaign armies that pass the ready gate wherever they stand (at staging, marching or on the ring): the coalition's departure hold sums it (go.py `gdh`)
 STAGING = 'bcsg'       # faction -> its staging structure
 GO_TIME = 'bcgt'       # faction -> the go time of its current go (heal.py's wave test)
 
