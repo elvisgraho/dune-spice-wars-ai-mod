@@ -8,8 +8,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed fa15e6b (checked: bcheck, opzone, suite 717 OK): Built (81)-(91), the frame split, the probe stubs. `100309`
-  (killplan, fa15e6b): Atreides won by hegemony g3089 (9.3 real min); verdict and macro agents on it. Merged after:
-  Built (92)-(96). Agent on: the denial `need` reads the cheapest candidate, not the pick's cost.
+  (killplan, fa15e6b): Atreides won by hegemony g3089 (9.3 real min); base 40000 -> 38016. Failed: (87) `Mc` counted
+  `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
+  Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
+  Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
+  Merged after: Built (92)-(96). Agents on: the 55-day muster with no foothold; the go as strips; the foothold siege
+  left or idle under Cease Fire; level 1 with no target and the leader's public slots; Fremen reach (not water);
+  Fremen missed the g1500 tax; Administrative Hall unbuilt; repeated Pillage of a neutral. Not taken: late Crafts
+  Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
+  own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
   min); no strike reached Arrakeen (life 39925/40000). Working: Built (68), (72), (73). Contradicted: (71) -> Built
   (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Fixed after it: f87a11c
