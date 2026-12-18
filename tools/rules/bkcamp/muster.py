@@ -848,10 +848,16 @@ def _emit_muster(c):
     fb.op('JSLte', a=ffnc, b=zero, offset='ffx_a')
     fb.op('Mov', dst=ffxa, src=ffca)
     fb.label('ffx_a')
+    # `eta`: the leader's real days to its finish as the denial reading tests it (DEN_MIN_D). Killplan 071904 Fremen: `elr` fell 18 -> 4 d at
+    # g2490 (`vheg` fin 17 -> 5, fin0 15; Atreides won g2925), `den` / `cp` went 0 under DEN_MIN_D and the held neutral Annexes were released
+    ffet = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ffet, src=b.const('f64', bks.ETA_MAX))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ld, 'fx_eta', dst=ffet)
+    fb.label('fx_eta')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
                                           ('ncost', ffnk), ('nclaim', ffnl), ('np', ffnp), ('pb', ffpb), ('pn', ffxn),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
-                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub), ('up', ffup), ('ul', fful)])
+                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub), ('up', ffup), ('ul', fful), ('eta', ffet)])
     fb.label('ff_xd')
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
