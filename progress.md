@@ -415,6 +415,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `vtgt` village. Hook for the focus agent: `valuation.py` aswap `goalhold` (`an_lgb0`) should let an affordable
   second candidate through when the dearer focus is not paid soon (Ulval 87 vs Kul 47 short); Atreides' cost-0
   Zay-dak focus never got an Annex attempt (no `nolaunch`).
+  Annex holds yield (bc1addd, unrun): Fremen's Ulval (c 87, s 374-392) was dropped by the ring hold (`ascore` `hold`
+  9-10) for the ring village Kul (c 139, 47 short at ~0.25/s, ~180 s), and `goalhold` also keeps a far own focus. New
+  `annex/hold.py`: the ring hold lifts, and an own focus (rev 0) lets the `aswap` walk run, when the dearer target is
+  more than AHOLD_SOON 60 s of Authority away and a candidate scoring >= AHOLD_SCORE 0.5 of it is affordable now (row
+  `ayield`; the ring hold dates to the baseline / 038c84a, no later tuning). Check: `ayield` then an Annex `order` on
+  `to`; `ascore` `hold` 0 on those scans. Not the hold: Atreides g1570-1698 (`aswap` ran, Tuo became affordable) and
+  Zay-dak (best on `ascore`, cost 18 -> 0, no Annex launch attempt g1850-2070; the Tuo Liberate held the armies from
+  g1940): the launch path never logs an attempt it did not make (sent to the scoring.py agent).
 - Govlead `012646` (1062b2c, time cap g5481, no win): Harkonnen `cnest` `el` 1 g241, `vplan` gov / charter, `cnobj`
   `pursue` g271 with 8 invest rows, DuneGovernor won at C1 1523-219 (paid 1250 of 1250 vs ~150 real opposition), then
   C2 LossOfRights passed 343-335 (Atreides 180 Influence) with Harkonnen at 210: tenure ended ~300 s short of a
