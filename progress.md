@@ -629,7 +629,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `heal/vlatch.py` `vanilla_latch`: own map `rvlatch`, read after the raises and before the home hold, released
   above `RETREAT_RELEASE` 1.0; row `vret` (nm / nj marchers in / near the fight). Check (killplan): no `wzb` adj 0 at
   raw >> 100 after `mbal` st > 65, fewer high-hp `bcmem loss flee`, lost fights still flee. Open (live): what dips
-  a raised balance on the first tick (`vret` nm > 0 with adj% < 65). Micro flee
+  a raised balance on the first tick (`vret` nm > 0 with adj% < 65).
+  Built (4) (f3504d3, unrun): Qadwaz stalled at `pr` 0 (`sfire` `dn` 3 Fremen armies in the circle, then `ml`), supply
+  ~124 at Action -> 6-34; all 8 raids of the log spent 0.76-1.02 supply per unit to Action against SUP_U 0.35, and the
+  abort pass never judged Action at progress 0 (only `strat drop weak` ended it). Liberate refills like Pillage, but
+  only when the 6 days end. `world.py` `aimod_raidsup` prices an owned village's walk at RAID_WALK_U 0.7 with no refill
+  credit (neutral pillage unchanged); `raid.py` `starve` stops our own stalled Liberate while its armies can still walk
+  home. Check (killplan): `raid refuse why ready` `ns` on far leader villages, `raid abort why starve` before armies
+  fall under the way home. Open (live): a Qadwaz-sized Liberate still launches (the abort is the real stop); the
+  constants come from 8 raids. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
