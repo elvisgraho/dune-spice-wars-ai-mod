@@ -187,7 +187,10 @@ def build_agent_kick(cx, helpers, new_ids):
     preparer, designate.kit_preparer) and fewer than min(AG_LAND_N, slots) agents are on it, the first donor category in
     AG_DONORS that keeps more agents than its floor gives one (`Spying.getRandomAgentInAssignment`, then `Agent.assign`
     with every flag null, exactly the AI's own call; Agent_AssignCooldown is 0). The level follows the agent count, so
-    it is held even through the 300 s reroll (the next call restores it). Row `agmove` (f, src, n: agents on Landsraad
+    it is held even through the 300 s reroll: the reroll unassigns and re-picks inside one call, and the level only
+    walks toward its target per tick (getInfiltrationIncrease), so a restored count never shows as a dip. Row `opag`'s
+    `la` is read inside that pass, before each pick: 0 on the first rows is the unassign, not the held state (050737:
+    la 0 -> 2 in every pass, ophold level Landsraad >= 2 from g308 to the end, Cease Fire held). Row `agmove` (f, src, n: agents on Landsraad
     after) per move; nothing logs when no donor can give. A vanilla faction (VANILLA_FACTIONS) reaches vanilla."""
     from rules.common import _redirect
     orig = cx.fn('logic.ai.Spying.checkAgentAssignments')
@@ -233,7 +236,7 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.op('Mov', dst=want, src=b.const('i32', AG_LAND_N))
     fb.label(w2)
     have = b.call(nb_on, spm, land)
-    fb.op('JSGte', a=have, b=want, offset='end')  # agents are what the level follows (no lag): enough already
+    fb.op('JSGte', a=have, b=want, offset='end')  # the level's target follows the agent count (the level itself climbs ~1 per 150-300 s): enough already
     nofac = fb.reg(cx.code.types[cx.fn('logic.ai.Spying.getRandomAgentInAssignment').type.value].definition.args[2].value)
     fb.op('Null', dst=nofac)
     asg_fn = cx.fn('logic.faction.Agent.assign')
