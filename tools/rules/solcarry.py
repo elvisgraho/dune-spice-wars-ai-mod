@@ -12,7 +12,13 @@ producers of valued resources (its value model), so a MissileBattery (vanilla sc
 `resource.CommandPoint.prodGoals` low 1 / high 0 (patches/data.json, the user rule "always max out the army") removed vanilla's
 free-CP reserve with its `cp == 0` Solari test, so nothing in the buy path reads the Solari net.
 
-One reading carries all of it: carry = net Solari a day + stock / NEED_DAYS (rules/need.py: the days a stock is spread over; a
+Held Solari is no carry (153731 Harkonnen: 944-956 Solari kept for the 1000-Solari Command Post carried +95 a day, so Marketplaces,
+MaintenanceCenters, MonitoringStations and recruits passed on it, the net stayed -30..-190 and the stock fell to 36; the hold only
+yields building pairs that COST Solari, and upkeep is no cost): the stock that carries is stock - `reserve.held` (the ledger of
+rules/reserve.py), so while a main-base pick waits on Solari the upkeep it would take is priced against the net alone. The Command
+Post also cuts army Solari upkeep by 30%: it is the build that lifts the net. This overturns nothing in killplan 112940's carry
+design (the carry is still net + stock / NEED_DAYS); it only takes the pot another rule has already spoken for out of the stock.
+One reading carries all of it: carry = net Solari a day + free stock / NEED_DAYS (rules/need.py: the days a stock is spread over; a
 stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; it is carried when carry - U >= 0.
 
 - `upkeep-pick` (`emit_upkeep_pick`, called at the top of `econ-score`'s pair scoring): a building kind whose first state costs
@@ -38,6 +44,7 @@ Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.army import _one_site
 from rules import bkstate as bks
+from rules import reserve
 from rules.need import NEED_DAYS
 from rules.vgate import gate_site
 
@@ -93,7 +100,7 @@ def _alpha(fb, b, dst, age, span, u):
 
 def solari_carry(fb, b, cx, fac):
     """(net, stock, carry) f64 registers of faction register `fac`: net = the STRUCTURAL net Solari a day, carry = net + stock /
-    NEED_DAYS (a debt counts negative). The one reading every Solari decision shares (sol-recruit, sol-balance, upkeep-pick, the
+    NEED_DAYS (a debt counts negative; the Solari a waiting pick holds, `reserve.held`, is not part of the stock that carries). The one reading every Solari decision shares (sol-recruit, sol-balance, upkeep-pick, the
     CHOAM stake's path funding, uhq-gate): the instant `getCachedResNetProd` swings -102 .. +168 within 30 s (125938 Harkonnen
     g4770-4800), so it is smoothed, but never so that a fall is hidden: net = the lower of two time-weighted means of it, a slow one
     over NEED_DAYS days (map `solema`) and a fast one over FAST_DAYS days (`solemf`), both stamped in `solemt`, updated by every reader
@@ -133,7 +140,21 @@ def solari_carry(fb, b, cx, fac):
     fb.op('Mov', dst=net, src=emf)
     fb.label(u + 'm')
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
-    fb.op('SDiv', dst=carry, a=stock, b=b.const('f64', NEED_DAYS))
+    # the Solari a waiting building pick holds for itself (rules/reserve.py ledger `held`) is no carry: it is saved for that pick, not
+    # spread over NEED_DAYS as upkeep room (153731 Harkonnen: 944-956 Solari held for a 1000 Command Post carried +95 a day, so
+    # village fillers, Marketplaces and recruits passed on it and the stock fell to 36 at -50..-190 a day, the Command Post never
+    # paid). A debt (stock below 0) holds nothing.
+    hv = fb.reg(cx.t('f64'))
+    reserve.held(fb, b, cx, fac, 'Solari', hv)
+    u2 = _uid('sh')
+    fb.op('JSLte', a=hv, b=stock, offset=u2 + 'a')
+    fb.op('Mov', dst=hv, src=stock)
+    fb.label(u2 + 'a')
+    fb.op('JSGte', a=hv, b=b.const('f64', 0), offset=u2 + 'b')
+    fb.op('Mov', dst=hv, src=b.const('f64', 0))
+    fb.label(u2 + 'b')
+    fb.op('Sub', dst=hv, a=stock, b=hv)   # the stock free to carry upkeep
+    fb.op('SDiv', dst=carry, a=hv, b=b.const('f64', NEED_DAYS))
     fb.op('Add', dst=carry, a=carry, b=net)
     return net, stock, carry
 
