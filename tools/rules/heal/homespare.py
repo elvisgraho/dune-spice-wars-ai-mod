@@ -93,3 +93,41 @@ def home_spare(fb, b, cx, helpers, cand, fac, site, done):
     _throttle(fb, b, cx, 'dspare', me, 10, done)
     _log_ev(fb, b, cx, helpers, 'dspare', [('f', fb.get(fac, 'kind')), ('n', fb.dyn(b.field(gone, 'length'))), ('fc%', fc),
                                            ('s', me)])
+
+
+def clear_idle_alarm(fb, b, cx, helpers, fac, res, real):
+    """Main-base Defense pick (priority >= 10, `res` = the getUnits result): when none of our active main bases is under a real attack the
+    list is emptied, so checkStructures makes no order; jumps to `real` (the caller's label) when one is. Real = what the engine's own
+    Defense termination keeps alive (checkOrderTerminations, case Defense: `Success` when `!siege.isUnderSiege && besiegers.length <= 0
+    && occupier == null`). Vanilla's `isUnderAttack` is `isUnderSiege || occupier != null`, so a base the `base-alarm` wrapper
+    (homehold.py) calls attacked while none of that holds gets a prio-10 Defense of every idle army that the engine ends `Success` in
+    Waiting 0.1-0.5 s later; `AIOrders.addOrder` first removed those armies from every lower order (a Resupply died `ph 1`, a Tuoin
+    Annex bled one army per round, an Aynha capture lost 18 armies; matches 140258 / 144005) and `checkUnits` / `checkStructures`
+    repeated it every 0.5 s. With the pick empty vanilla creates no order (`selectedUnits.length` 0: it recruits, or selects the empty
+    idle list) and still lists the base in `undefendedStructures`. A real siege, besieger or occupier keeps the all-in Defense.
+    Log `dquiet` (f, n armies kept out of the pick) per 10 s."""
+    bases = b.field(fac, 'mainBases')
+    fb.op('JNull', reg=bases, offset=real)  # unreadable: treated as a real attack
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.field(bases, 'length'))
+    b.loop_head('cq_l')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='cq_go')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    mb = b.as_a(b.call('hl.types.ArrayObj.getDyn', bases, k), 'ent.Structure', 'cq_l')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mb), offset='cq_l')
+    sg = b.field(mb, 'siege')
+    fb.op('JNull', reg=sg, offset='cq_l')
+    fb.op('JTrue', cond=b.field(sg, 'isUnderSiege'), offset=real)
+    fb.op('JNotNull', reg=b.field(sg, 'occupier'), offset=real)
+    bs = b.field(b.field(sg, 'besiegers'), 'array')
+    fb.op('JNull', reg=bs, offset='cq_l')
+    fb.op('JSGt', a=b.field(bs, 'length'), b=b.const('i32', 0), offset=real)
+    fb.op('JAlways', offset='cq_l')
+    fb.label('cq_go')
+    n = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=n, src=b.field(res, 'length'))
+    b.call('hl.types.ArrayObj.splice', res, b.const('i32', 0), n)
+    fb.op('JSLte', a=n, b=b.const('i32', 0), offset='cq_end')
+    _throttle(fb, b, cx, 'dquiet', fac, 10, 'cq_end')
+    _log_ev(fb, b, cx, helpers, 'dquiet', [('f', fb.get(fac, 'kind')), ('n', fb.dyn(n))])
+    fb.label('cq_end')

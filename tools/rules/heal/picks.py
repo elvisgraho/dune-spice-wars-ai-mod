@@ -4,7 +4,7 @@ from rules.armyclaims import _claimed, _rallying, _campaign_owned, _pick_filter
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.tasks import _release_owner
-from rules.heal.homespare import home_spare
+from rules.heal.homespare import home_spare, clear_idle_alarm
 
 
 def build_flee_stamp(cx, helpers, new_ids):
@@ -601,6 +601,10 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('JNull', reg=spf, offset='sp_end')
         spm = b.call('ent.Faction.get_mainBase', spf)
         fb.op('JNull', reg=spm, offset='sp_end')
+        # a base nothing real attacks gets no Defense (the engine would end it at once): empty pick; a real one: the spare rule below
+        clear_idle_alarm(fb, b, cx, helpers, spf, res, 'sp_real')
+        fb.op('JAlways', offset='sp_end')
+        fb.label('sp_real')
         home_spare(fb, b, cx, helpers, res, spf, spm, 'sp_end')
         fb.label('sp_end')
         fb.end_try(gsp)
