@@ -60,6 +60,14 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.map_ids['bccap']][a] = target
         self.reaches(p, p.fb.labels['mu'] - 1, {'mud'})
 
+    def test_muster_member_loop_runs_for_a_recorded_member_with_a_lapsed_stamp(self):
+        """A fighting army the capture record (`bccap`) holds for the village, its member stamp gone, runs the claim loop to its end."""
+        a, target = Obj(posx=100, posy=0, isFighting=True, free=False), Obj(posx=100, posy=0)
+        p = self.p.setup('_emit_muster', my=[a], mlen=1, ffv=target, bcmc={}, t=100, orders=[], att=False, cfh=False,
+                         fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
+        p.maps[p.map_ids['bccap']][a] = target
+        self.reaches(p, p.fb.labels['mu'] - 1, {'mud'})
+
     def test_muster_gathering_point_is_no_drain_ground(self):
         """The foothold pack gathers on the staging's side of the village only where its armies don't drain: a point on neutral
         or enemy ground is refused and the pack gathers at our staging structure; our own ground is accepted."""

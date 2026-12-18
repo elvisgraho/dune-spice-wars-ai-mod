@@ -6,6 +6,7 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT
+from rules.bkcamp.capkeep import owned_member, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
@@ -574,10 +575,12 @@ def _emit_muster(c):
     # candidate, not the end of the pick. The pin is judged after the loop (`pinx` why power).
     if pinned:
         fb.op('JTrue', cond=ffpin, offset='ffl_pw')
-    # a village we already occupy (its Annex running) is not re-tested on power: killplan 173548 Zay-dak, the threat bar rose to
-    # 286710 while our free power read 285471 right after `footann` (g2865), the pick ended (`footx` why 5), the claims lapsed,
-    # vanilla's Resupply took all 11 armies home and the Annex (Authority already paid) was abandoned; the re-siege cost ~300 s
+    # a village whose siege we hold (we occupy it, its Annex running, or are its besieging faction) is not re-tested on power: killplan
+    # 173548 Zay-dak, the bar rose to 286710 while our free power read 285471 right after `footann` (g2865), the pick ended (`footx` why 5),
+    # the claims lapsed, vanilla's Resupply took all 11 armies home and the Annex was abandoned (68247e9: occupier only). 100309 Arn-Al'nit:
+    # the same test, before the occupation (the siege fight cost 3%: P 811791 < 834709, g1845), ended the pick (capkeep.py)
     fb.op('JEq', a=ffof, b=fac, offset='ffl_pw')
+    fb.op('JEq', a=ffbf, b=fac, offset='ffl_pw')
     _ff_power(ffc, 'c')
     fb.op('JSGte', a=ffp, b=ffq, offset='ffl_pw')
     fb.op('Add', dst=ffnp, a=ffnp, b=b.const('f64', 1))
@@ -640,10 +643,7 @@ def _emit_muster(c):
     # strong enough: our free muster power vs the at-war armies near it + a militia (the candidate loop's test, for the pick:
     # `ffh` feeds the attrition send cap and the pack's bar below)
     _ff_power(ffv, '')
-    ffo3s = b.field(b.cast(fb.dyn(ffv), 'ent.Structure'), 'siege')  # occupied by us: kept whatever the power reads (see the loop)
-    fb.op('JNull', reg=ffo3s, offset='ff_pt')
-    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', ffo3s), b=fac, offset='ff_ok')
-    fb.label('ff_pt')
+    siege_ours(fb, b, cx, fac, ffv, 'ff_ok')  # we hold its siege (occupier or besieging faction): kept whatever the power reads (see the loop)
     fb.op('JSGte', a=ffp, b=ffq, offset='ff_ok')
     if pinned:
         fb.op('JFalse', cond=ffpk, offset='ff_pwn')  # the pin was the pick: the power test drops it
@@ -1068,6 +1068,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffv, offset='mu')
     _treason_target(fb, b, cx, fac, ffv, 'mu')  # a village of a faction we are not at war with (a peace landed): the army is not taken, its ArmySiege would be treason
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='mu')
+    owned_member(fb, b, cx, x, ffv, 'mu_att')  # a recorded member of this capture stays, its stamp lapsed or not (capkeep.py)
     _ours_claimed(x, 'mu_att', 'mu')
     fb.label('mu_ready')
     # refill first (user 2026-10-25: Harkonnen turned back with bleeding units; it could have resupplied first): below
@@ -1129,6 +1130,7 @@ def _emit_muster(c):
     fb.op('JAlways', offset='mu')
     fb.label('mu_nrs')
     fb.op('JTrue', cond=cfm, offset='mu_ok')  # held marcher: ours whatever its stamp says
+    owned_member(fb, b, cx, x, ffv, 'mu_ok')  # ... a recorded member of this capture too (capkeep.py)
     _ours_claimed(x, 'mu_ok', 'mu')
     fb.label('mu_ok')
     fb.op('JFalse', cond=att, offset='mu_att')
