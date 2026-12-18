@@ -970,7 +970,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   32-90 vs Ulval 500-597, refused by gate 1d (fc 0.33-0.88) every scan, so neither the armies (supply) nor step 4 ever
   asked them. A counted-slot focus now leads (`hi` 1, `build_goal_lead`); vanilla-score focus stays a lean. Check:
   `afocus set heg`, `gfx lead`, the pick / `pannex` on the slot village. The 118 `space Annex stuck` rows were g230-1670.
-  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); raid launch undercount and
+  Built (38) (fba3332, unrun): the 070433 wave went in with 7 of 12. The 5 slow armies (east group, ~710 walked, su 81 ->
+  16-24 %) were still walking, not waiting: go.py counted them by the ENTRY gate (`_ready_gate refill=True`: a 30 s ring
+  fight + worm hold on top of the walk), so `arr` fell 406k -> 35k, `arrive` fired at ring 275k, and raze.py refused them
+  `skip refill`. Go marchers are now counted (go.py `gr_mk`) and dispatched (raze.py `dr_ent`) by the march gate
+  (`bks.march_member`), non-marchers keep the entry gate. The 30-65 s ring spread: `aimod_rlen(army, base)` routed to the
+  base's zone while the movers walk to the ring point's (far side): west est ~31 s walked 61, east est 61-66 walked ~125;
+  `travel.build_rlen` with `near` > 0 now routes to the ring point's zone (`bcsrx` / `bcsry`) + its distance to the base
+  (Harkonnen's detachment shared the error). Rotation was right (7 `rot out` at hp 31-37 < ROT_LIFE 0.40, all healed and
+  released). Check: no `skip refill` for `bcmem` members on the ring, wave K near A, `onring` n 12 within ~20 s, `approach`
+  `left` ~0 at arrival, `walk` = the observed time.
+  Agents running (one each): raid launch undercount and
   walk pricing (raidlaunch.py, vsup.py, world.py, ride.py); Aldalus lost to a Liberate siege (village defence); trade `src` 0 and Influence sold to the winner (trade.py, dipobs.py).
   Govlead on 9dd393f (Built 29, 30, g5b, g4b, cg3) running.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the

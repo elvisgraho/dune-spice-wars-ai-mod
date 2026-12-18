@@ -120,6 +120,14 @@ def _emit_raze(c):
     drdq = bks.wave_left(fb, b, cx, dx_, 'dr_wk')
     fb.op('JSGte', a=drdq, b=gt, offset='dr_wd')
     fb.label('dr_wk')
+    # a protected marcher of this go that stands on the ring is judged by the march's projection (`dr_wd`: the one test of the go's count, send
+    # and pull), not by the entry's: the entry gate charges the ring fight's supply (BC_ARR_FIGHT_S) and the worm hold again, so a marcher that
+    # had walked 600+ and reached the ring at 16-24 % supply was `skip refill`-refused here and lost its membership (`bcmem loss refill`) at
+    # the wave's first dispatch, 5 of Fremen's 12 in killplan 20261218-070433 g2675: they stood on, or walked off the ring, and the wave went in
+    # with 7. Standing, fighting or walking home drains alike (`Army_Supply_DrainCombatRatio` 1), so the walk it has made is not a reason to refuse
+    # it the fight; only an army that never marched (or lost its membership) takes the entry's
+    bks.march_member(fb, b, cx, dx_, 'dr_wd', 'dr_ent', be=be, fac=fac)
+    fb.label('dr_ent')
     _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=True, be=be)
     fb.op('JAlways', offset='dr_g2')
     fb.label('dr_wd')
