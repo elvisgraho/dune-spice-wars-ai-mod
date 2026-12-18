@@ -12,8 +12,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(106), test fixes 7cf9b81. Agents on: Plascrete for a waiting main pick; the `fin` slot churn; a foothold Annex lost to Resupply; a ready time for a
-  reach- or power-bound member. Not taken: late Crafts
+  Merged after: Built (92)-(106), test fixes 7cf9b81. Agents on: Plascrete for a waiting main pick; the `fin` slot
+  churn; a foothold Annex lost to Resupply; a ready time for a reach- or power-bound member. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
