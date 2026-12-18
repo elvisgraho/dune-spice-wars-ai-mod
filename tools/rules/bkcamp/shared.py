@@ -46,6 +46,8 @@ BC_FOOT_NEAR = 350   # our staging structure this close to the base is the strik
 BC_FF_GO_T = 180     # ... and the siege, once out (they hold BC_FF_K x H there), stays out this many s
 BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
 BC_PRIO = 4          # the assault's order priority (vanilla's Raze)
+BC_TAKE_LIFE = 0.9   # a Resupply order of an army at this life or more is a trip for supply (vanilla's checkUnits sends the heal trip below 0.9): the dispatch takes it, as it takes a
+                     # neutral siege (a guess: killplan 20261218-000633, 33 busy rows of Fremen / Smugglers armies at 90-100 % life on Resupply with supply that reaches the base)
 
 
 def _take(c, names):
@@ -438,6 +440,14 @@ def _takeable(fb, b, cx, army, ot, oo, be, no):
     20261217-194621, Fremen's 829k of Pm sat in its Ulval siege and started the go; nor a neutral village within
     BC_FOOT_NEAR of the base: a foothold Annex vanilla picked by the FOOT_W weight), else jumps to `no`."""
     u_ok = _uid('tk')
+    # a Discovery (scouting, claim priority 10) is never worth an army the campaign wants; a Resupply of an army at BC_TAKE_LIFE or more
+    # is a supply trip, not a heal (killplan 20261218-000633: 20 Discovery and ~30 Resupply busy rows of healthy armies of Fremen / Smugglers
+    # while the coalition's ring read 0-16k). The refill gate that follows in `_ready_gate` still decides whether it can arrive
+    fb.op('JEq', a=ot, b=b.const('i32', DISCOVERY), offset=u_ok)
+    fb.op('JNotEq', a=ot, b=b.const('i32', RESUPPLY), offset=u_ok + 'm')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, BC_TAKE_LIFE), offset=no)
+    fb.op('JAlways', offset=u_ok)
+    fb.label(u_ok + 'm')
     fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=no)
     fb.op('JSGte', a=b.field(oo, 'priority'), b=b.const('i32', BC_PRIO), offset=no)
     vs = b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', no)
@@ -545,8 +555,13 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
         fb.op('Mov', dst=fo, src=b.call('ent.Entity.get_owner', army))
         te, ta = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=ta, src=army)
-        fb.op('Mov', dst=te, src=b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', u + 'tx'))
-        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', ta), ('vil', te)])
+        # a Resupply / Discovery order has no structure target to name: logged without `vil`, taken all the same
+        fb.op('Mov', dst=te, src=b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', u + 'tn'))
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', ta), ('vil', te), ('bo', ot)])
+        fb.op('JAlways', offset=u + 'tk')
+        fb.label(u + 'tn')
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', ta), ('bo', ot)])
+        fb.label(u + 'tk')
         _take_army(fb, b, cx, oo, army)
     fb.label(u + 'tx')
 
