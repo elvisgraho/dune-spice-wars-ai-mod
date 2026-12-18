@@ -1712,7 +1712,7 @@ Base kill and armies:
   `annex_afford` now walks vanilla's whole Annex scan into `okc` (affordable within RAID_ANNEX_SOON, reached by an army
   passing `aimod_vsupd`, scored or stuck-blocked); an `okc` neutral is never pillaged (but the fear target / a forecast
   capture); the global skip counts only scored reachable ones. Check: `raid skip why annex` on an affordable reachable
-  neutral; enemy raids start while an Annex target is out of reach. Left: Smugglers' siege-join Pillage of Gdak (g1581 /
+  neutral; enemy raids start while an Annex target is out of reach. Agent on: Smugglers' siege-join Pillage of Gdak (g1581 /
   g2405, `siege.py` opgate), why Gdak / Qadlulah went stuck.
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
