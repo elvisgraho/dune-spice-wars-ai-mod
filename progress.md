@@ -7,7 +7,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
-- - Pushed ec674c5 (checked: bcheck, opzone, suite 761 OK): Built (150)-(180). `153731` (normal start, Normal AI,
+- Pushed eb7e553 (checked: bcheck, opzone, suite 767 OK): Built (181)-(199). `164535` (normal start, Normal AI,
+  eb7e553): Atreides won by Hegemony g7064 at 29902; Fremen 24201, Harkonnen 22844, Smugglers 19839 (20k: Fremen g4670,
+  Atreides g4860, Harkonnen g5290). No `opatg` race row and no `opatk` all match: (199) never started; `opbuy` `cand`
+  empty in all 236 rows. Agents on: the leader race 20k-30k, the assassination start, economy pace, military
+  execution, Landsraad.
+- Pushed ec674c5 (checked: bcheck, opzone, suite 761 OK): Built (150)-(180). `153731` (normal start, Normal AI,
   ec674c5): Atreides won by Hegemony g6751 (144005: g7502) at 29829 with Fremen at 29861 (the consensus leader since
   g6550), Smugglers 18341, Harkonnen 16100. Arrakeen: one sustained attack 87:05-88:55, 1 point of damage. Found: no
   village of either racer captured or liberated from g4380 (zero Liberate orders; late `raid refuse ready` mostly the
