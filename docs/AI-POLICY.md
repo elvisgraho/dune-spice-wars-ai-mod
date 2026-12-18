@@ -630,6 +630,16 @@ Overtake margin and contenders (killplan `20261217-231522`, Atreides 22.4k after
 
 Live captures in the Hegemony forecast (`hegfinish.py` `_live_annex`, `_scan_captures`; killplan `20261217-223720` choamcouncil: every AI's finish was 18 days
 wrong because the capture slots were filled from the 3 villages nearest the main base with an Authority-wait model while the real Annex was under way).
+Peaceful Annexation in the slots (`hegfinish.py` `_live_annex`, `_peace_ok`; killplan `20261218-005819`: Atreides won g3839 on Kul-Al'nin, Qadram, Aldalus, Damwahad,
+Aranin with 5 ArmySiege in the whole match, no Annex order after g521, no `pannex` row = vanilla's own `checkPeacefulAnnexation`; 528 `raid skip rcamp` rows covered all five because
+none was a forecast slot). Engine (`CaptureComponent`, REVERSING "Peaceful annexation"): the village keeps owner null while `Structure.capture.captures` holds an entry
+`{kind PeacefullyAnnex, faction, startTime, duration}` (5 days = 150 s, x `Capture_Duration_MRatio`); it is replicated state of every village (the code has no vision gate, the HUD shows it to the capturer
+and allies only), so both pictures read it. A running capture is a LIVE slot (days = (startTime + duration - now) / DAY; its cost was paid at the start: no Authority wait, not added to the
+cumulative cost). The likely next one: for an Atreides, a neutral village that is not Devastated / HostileVillage and passes `_pannex_ok` competes with the army route as
+(Authority wait of the own picture, none in the public one) + `PA_DAYS` 5, no walk; the sooner wins (mask `vhpk` / `vhpk` + `p`, logged `pk` / `pq`). What stops it: the village turning Devastated (a
+Pillage: Untargetable + `TAbility_Block` abort the capture with a full refund, `CaptureComponent.update`), an owner change by anyone's Annex (`clear`), Sanctuary; war does not. So the leader contest
+(`capcontest.py` reading `vhu1`-`vhu3`) now sees these villages and a plan member may Pillage one (0.5 d on a neutral village) or Annex it first; the base push keeps its armies as before (`pressready._camp_holds`: a
+neutral forecast capture counts as the campaign's cost, a Pillage / Annex takes only spare or refused armies), no new gate on a base attack. Row `vheg` carries the slot villages (`u1`-`u3` own, `pu1`-`pu3` public, `__uid`, -1 none) to check the choice.
 Two pictures per faction, scanned together every `VH_T` s:
 - PUBLIC (maps `vhc1p`.., `vhw1p`.., `vhl1p`..; the only one the published finish `fin` reads, hence `bkdh` / `bkd`, the leader, coalition, vplan, raids): a
   capture slot is a village whose `SiegeComponent.getOccupierFaction` is the faction with `getOccupationActionKind` "Annex" running (a human's too), days = (1 -
