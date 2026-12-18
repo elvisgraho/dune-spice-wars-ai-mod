@@ -187,6 +187,10 @@ FIGHT_ORDER = 'bcfo'   # order -> B: never written since the order-Raze path was
 # annex/valuation.py, strat.py and sdrop.py through `denial_need`
 DENY = 'bcden'         # faction -> game time of its last denial reading (absent or older than DEN_FRESH: none)
 DENY_NEED = 'bcdnk'    # faction -> the Authority cost of the capture the campaign wants (the cheapest refused candidate, or the running one)
+DEN_READY = 'bcdne'    # faction -> the game time its foothold capture can start as far as Authority goes (now + days to save the missing cost at its net
+                       # production; now when its pick needs no foothold, `footx` why 3 / 1). Absent = unknown: a power / reach bound pick (why 5, no
+                       # candidate, a running capture) or no reading. Posted by bkcamp/muster.py, read through rules/denwait.py `aimod_denwait`
+DEN_READY_T = 'bcdnt'  # faction -> game time DEN_READY was posted (absent or older than DEN_FRESH: unknown)
 CHAIN = 'bcfnt'        # faction -> game time of its last chain reading (absent or older than DEN_FRESH: none)
 CHAIN_NEED = 'bcfnd'   # faction -> the Authority cost of the cheapest candidate of its foothold / step pick (affordable or not; the HQ cap holds it)
 

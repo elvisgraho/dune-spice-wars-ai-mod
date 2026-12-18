@@ -472,6 +472,23 @@ def build_scoring(cx, new_ids, helpers):
     # e800bce (its repay time counted only from the Authority covering the cost, and stood alone: now the stock above the need adds to it)
     dnip = bks.foot_idle_made(fb, b, cx, 1)
     fb.op('Add', dst=dnip, a=dnip, b=dnaf)
+    # the coalition's wait (rules/denwait.py, Built (100)): the go cannot start before the LAST member's foothold is affordable, so a member
+    # whose own capture is ready earlier regains what it spends before then: its production over the gap to the latest member's time adds to
+    # the allowance. The latest member (`eta` -2) and any member with an unknown wait (`eta` -1: reach / power bound, no reading) get no
+    # extension: today's hold. Killplan 100309 Harkonnen saved 77 -> 208 Authority g1167-1534 under the cost-bound hold with no Annex row
+    # while its foothold landed within ~30 g of Fremen's, whose reach held the go: the hold bought nothing. Refines e800bce (Built 85) and
+    # 17faba5 (Built 95): the allowance there is the stock above the need plus the idle wait's production, the same quantity extended to the
+    # wait the coalition really has
+    dnwt = fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=dnwt, fun=helpers['denwait'], arg0=1, arg1=bkt)
+    fb.op('JSLte', a=dnwt, b=b.const('f64', 0), offset='dnv_nw')
+    dnwp = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dnwp, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSLte', a=dnwp, b=b.const('f64', 0), offset='dnv_nw')
+    fb.op('Mul', dst=dnwp, a=dnwp, b=dnwt)
+    fb.op('SDiv', dst=dnwp, a=dnwp, b=b.const('f64', bks.DAY))
+    fb.op('Add', dst=dnip, a=dnip, b=dnwp)
+    fb.label('dnv_nw')
     fb.op('Mul', dst=dnth, a=dnn, b=_ratio(fb, b, DEN_CHEAP))
     dnmb = b.call('ent.Faction.get_mainBase', 1)
     fb.op('JNull', reg=dnmb, offset='dnv_d')
@@ -520,7 +537,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.label('dnv_l')
     fb.op('JSLte', a=dnc, b=b.const('i32', 0), offset='dnv_d')
     _throttle(fb, b, cx, 'bkden', 1, 60, 'dnv_d')
-    _log_ev(fb, b, cx, helpers, 'bkden', [('f', fb.get(1, 'kind')), ('need', dnn), ('n', fb.dyn(dnc)), ('rd', fb.dyn(dnrd)), ('ip', dnip)])
+    _log_ev(fb, b, cx, helpers, 'bkden', [('f', fb.get(1, 'kind')), ('need', dnn), ('n', fb.dyn(dnc)), ('rd', fb.dyn(dnrd)), ('ip', dnip), ('eta', dnwt)])
     fb.label('dnv_d')
     fb.op('JSLte', a=bkn, b=b.const('i32', 0), offset='bk_d')
     _throttle(fb, b, cx, 'bkpart', 1, 60, 'bk_d')

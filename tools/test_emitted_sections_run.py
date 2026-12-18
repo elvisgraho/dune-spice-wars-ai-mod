@@ -870,6 +870,26 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 0, {'end'})
                 self.assertEqual(p.regs[p.frame['best']], want)
 
+    def test_denwait_runs(self):
+        """`build_denwait` (aimod_denwait, the denial reading's coalition wait): runs to its end over a member with a ready time of its own
+        and one other member; the result is a slack, -1 (the other has no estimate) or -2 (the member is the latest). Not a pick."""
+        for why, own, other, posted in (('earlier than the other', 110.0, 150.0, True), ('the latest', 150.0, 120.0, True),
+                                        ('other without an estimate', 110.0, None, True), ('other not posting', 110.0, 150.0, False)):
+            with self.subTest(why=why):
+                fac, ld, x = Obj(kind='Harkonnen'), Obj(kind='Atreides'), Obj(kind='Smugglers')
+                p = self.p.setup('build_denwait')
+                cx = p.frame['cx']
+                p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, factions=Arr([fac, ld, x]))))
+                m = p.map_ids
+                p.maps[m['bcdne']][fac], p.maps[m['bcdnt']][fac] = own, 100.0
+                if other is not None:
+                    p.maps[m['bcdne']][x], p.maps[m['bcdnt']][x] = other, 100.0
+                if posted:
+                    p.maps[m['bcpot']][x] = 100.0
+                p.wars = {frozenset({x, ld}), frozenset({fac, ld})}
+                p.regs[0], p.regs[1] = fac, ld
+                self.reaches(p, 0, {'end'})
+
     def test_route_length_follows_the_zone_hops(self):
         """`build_rlen` (aimod_rlen, the base-kill supply projection's leg; the probe keeps the `worm=True` build, aimod_rlenw): the
         walk through the zone route's hop centres is longer than the straight line when the route bends; no path, a missing zone
