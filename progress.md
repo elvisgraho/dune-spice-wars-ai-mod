@@ -11,9 +11,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   min); no strike reached Arrakeen (life 39925/40000). Working: Built (68), (72), (73). Contradicted: (71) -> Built
   (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Agent on: Authority-bound play
   with idle Solari and Influence (Atreides 25-27k Solari, Smugglers UHQ vs Annex). Merged after: Built (81)-(91);
-  f87a11c (`mtrd` repeated `en`). Not pushed: bcheck frame
-  `build_bk_campaign` 16810 registers over 16384 (Built 81's gate inlined 9x); agent on the split (`_arrive_gate` as
-  emitted functions).
+  f87a11c (`mtrd` repeated `en`); b398512 (cfire `cf_np` placed twice). Frame: `_arrive_gate` is emitted once per flag
+  set (`aimod_agate_*`, `bkcamp/shared.py build_agate`, built in behave.py after `ndland`; the probe runs it,
+  `Probe.agate`, smoke `test_agate_runs.py`): `build_bk_campaign` 16810 -> 13506 registers (bcheck budget 16384).
   Built (83) (aac24b5, unrun; overturns the Action wait of 3c1d971): Fremen's Annex of Ur-Al'gah waited out two
   `MCeaseFire` blocks (g3104, g3230, `cfire wait short`, ~180 s; `sfire` `pr` 43 kept across the block). `cfire.py` in
   Action now waits (`gauge`) unless the block outlasts progress x 180 s + the walk to the nearest other village and back
