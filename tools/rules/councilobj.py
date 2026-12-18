@@ -92,6 +92,10 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     `hold` -> the SUM of the factions publicly at war with us, all the others while we are the State's public leader
     (public facts only: another faction's own objective `cnobj` is its private plan and is never read; they are not known to
     vote one choice together, so this is the worst case of the open opposition, not a forecast of who denies). `build_council_vote` enforces it on vanilla's ballot.
+    A `pursue` / `hold` reserve that no stock can win keeps nothing (rsv 0; the pursue is `pursue/wait`, no click): the
+    Influence cap (`getMaxResStock`) + the vote income must beat the reach + tie-breaker + CN_PURSUE_MARGIN + 1 (govlead 042317:
+    rsv 1500 = the cap against Fremen 1750 alone, income lost, a winning ballot trimmed). Below the cap, a bank the cap would
+    make enough is kept. `deny` / `dilute` are unchanged.
     No objective of its own (`clear`): `emit_watch` keeps the reserve against a rival publicly eligible for the Governor (row obj `watch`, no CN_OBJ entry);
     `deny` also calls `emit_outbid` (the cheaper deny: out-invest the Governor charter on the best other charter)."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
@@ -202,6 +206,32 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('JSGte', a=rsv, b=zero, offset=noinv)
     fb.op('Mov', dst=rsv, src=zero)
     fb.label(noinv)
+    # a reserve that can never win keeps nothing (govlead 042317: Harkonnen's rsv sat at its 1500 cap from C5 to C9 against
+    # Fremen 1750 alone: income lost, a leading ballot trimmed to the free votes and lost 148 vs 151, no click). pursue / hold:
+    # the best the bank can be is the Influence cap (`getMaxResStock`) + the vote income; if that does not beat the side's reach
+    # by what the ballot asks (tie-breaker + CN_PURSUE_MARGIN + 1), no stock ever wins this contest: reserve 0 (the Influence
+    # is free for ballots it can win, other spenders' floors) and no click (it only buys the charter of a lost council). Below
+    # the cap with the cap enough, the bank is kept: it is still being saved up
+    hlchk = _uid('cnoh')
+    fb.op('JEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('pursue'))), b=zi, offset=hlchk)
+    _ne(fb, b, obj, 'hold', 'cnohok')
+    fb.label(hlchk)
+    fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('Mov', dst=cv2, src=inf0)  # the best stock: the cap when known and above the stock, else the stock
+    mxi = b.call('ent.Faction.getMaxResStock', x, fb.string('Influence'))
+    fb.op('JNull', reg=mxi, offset='cnohnc')
+    fb.op('SafeCast', dst=cv, src=mxi)
+    fb.op('JSLte', a=cv, b=inf0, offset='cnohnc')
+    fb.op('Mov', dst=cv2, src=cv)
+    fb.label('cnohnc')
+    fb.op('Add', dst=per, a=cv2, b=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', CN_RES_VOTE)))
+    fb.op('Add', dst=rem, a=opp, b=b.const('f64', CN_TIE_VOTES + CN_PURSUE_MARGIN + 1))
+    fb.op('JSGte', a=per, b=rem, offset='cnohok')
+    fb.op('Mov', dst=rsv, src=zero)
+    _ne(fb, b, obj, 'pursue', skipi)  # hold keeps its tag; a hopeless pursue is `pursue/wait` with rsv 0
+    fb.op('Mov', dst=afd, src=zi)
+    fb.op('JAlways', offset=skipi)
+    fb.label('cnohok')
     _ne(fb, b, obj, 'pursue', skipi)
     fb.op('JSGte', a=rdy, b=one, offset=skipi)
     fb.op('Mov', dst=tgt, src=b.const('f64', CN_CHARTER_MIN))  # the score to reach: beat the best other charter
