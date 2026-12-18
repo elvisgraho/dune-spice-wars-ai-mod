@@ -273,9 +273,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   the contest ranking; now a forecast capture (`vhu1`-`vhu3`, `vhs` 1/3, `capcontest.py`) is never a race skip, other
   neutral Pillages skip `rcamp` while the campaign is in phase 1-3, `_camp_holds` keeps admitted armies off neutral
   villages; `refuse` gains `ns` / `nh`. The press was not broken: the muster (`ph` 1, Pm 450k vs D 1.2M ~2800 g) held
-  50-77% of in-reach armies (`ah`), `refuse ready` zeros are unmeasured. Agents on: the finish forecast (peel, level
-  flip), base windows (sync, busy, re-form, the long under-bar muster holding armies), idle Authority. Check: `raid
-  skip why rcamp`, a member launch on a `vheg` c1-c3 village, `ns` / `nh`.
+  50-77% of in-reach armies (`ah`), `refuse ready` zeros are unmeasured. Check: `raid skip why rcamp`, a member
+  launch on a `vheg` c1-c3 village, `ns` / `nh`. Reach reading (68ebdf8, unrun): Fremen's `footx why 3` means staging
+  already within BC_FOOT_NEAR of the base (no foothold to buy), so RACE_REF 275 dropped every Annex over 96 while au
+  went 72 -> 452; muster stamps `bks.FOOT_REACH` (`bcrch`) on why 3/1 (cleared by why 4/5, a capture, a rebind) and
+  `annex/scoring.py` runs no race drop while it stands; the "pay and still hold the need" exception covers `rd` 1 too
+  (Harkonnen at the 500 cap, need 215; overturns 2d945da's rd-0-only). Harkonnen's cancels were not ours: removeUnit
+  (armies taken by a higher order) and fight retreat in Action; Zay-dak `tcan w 7`. Check: no `bkden` for a why-3
+  member, Annexes at au >= cost. Agents on: the finish forecast (peel, level flip), base windows (sync, busy, re-form,
+  the long under-bar muster holding armies), Fremen's Zay-dak focus g3446 -> order g3659 (vanilla's top Hal-Al'fir 175
+  never ordered) and Annex launches lost to fight retreats.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
