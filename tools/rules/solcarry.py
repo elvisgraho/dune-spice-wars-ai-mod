@@ -19,16 +19,29 @@ rules/reserve.py), so while a main-base pick waits on Solari the upkeep it would
 Post also cuts army Solari upkeep by 30%: it is the build that lifts the net. This overturns nothing in killplan 112940's carry
 design (the carry is still net + stock / NEED_DAYS); it only takes the pot another rule has already spoken for out of the stock.
 One reading carries all of it: carry = net Solari a day + free stock / NEED_DAYS (rules/need.py: the days a stock is spread over; a
-stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; it is carried when carry - U >= 0.
+stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; it is carried when carry - U >= 0. A spend that adds a
+LASTING upkeep (a unit, a building) reads carry with the stock above 0 left out (`lasting`): only a net that persists carries it.
 
 - `upkeep-pick` (`emit_upkeep_pick`, called at the top of `econ-score`'s pair scoring): a building kind whose first state costs
-  Solari upkeep beyond the flat Solari it makes (data) scores NaN (why `carry`, row `esteer`) when carry - U < 0; for a filler (a kind the value model does not price, not a `Main_*` kind) the carry is the structural net alone, because its upkeep lasts the match and a one-off stock pays only a debt (164535: 3 of 28 such picks passed on stock at instant net < U; refines 07f451c). A kind that
-  lowers army upkeep (Command Post, `Army_TResUpkeep_MRatio` 0.7) is exempt. A kind the value model does not price (every
-  kind but the producers of valued resources) also scores - U x the Solari value (`_res_value`: the need rises as the net and
-  the stock fall, and with a debt, rules/need.py), row `esteer` why `upkeep`; the producers keep the model's own upkeep term.
+  Solari upkeep beyond the flat Solari it makes (data) scores NaN (why `carry`, row `esteer`) when the LASTING carry - U < 0. Every
+  upkeep lasts the match, so a one-off stock does not carry it: lasting carry = the structural net (+ a debt / NEED_DAYS,
+  `solari_carry(lasting=True)`; one-time costs, uhq-gate / CHOAM stake / black market, keep net + stock / NEED_DAYS). This replaces
+  07f451c's stock-assisted carry for priced producers and `Main_*` kinds, which 04b9100 had left it to (164535: RecruitmentOffice 20 at
+  g5224 / g5497 / g6241 and DataCenter 12 at g5683 admitted on stock 541-714 at soln -9 .. -33; soln fell to -52). U is the upkeep
+  LESS the Solari the pick's own Spice brings (`upkeep_table`): the Refinery (`Harvester_Prod_MRatio`) deploys a harvester making
+  data constant `Spice_Production_Base` 25 Spice a day, and a Spice is worth the CHOAM rate, the middle of data `choamValueMin` /
+  `choamValueMax` (2): the engine sells the share of the raw production the faction does not keep at that rate
+  (`Contracts.getIncoming`), and what it keeps pays the Spice tax (REVERSING "Spice exchange"). 50 against 12 Solari: a pick with
+  U <= 0 is carried whatever the net, a broke faction is never kept from the building that funds it (164535: Smugglers' later
+  Refineries scored NaN 127 times, g913-g6425, `04b9100` having read the Refinery, which `econ.RES_VALUE` does not price, as a filler: upkeep
+  and no income; `spp` 28 against 55-77, tax cost 80 -> 557 against `spn` +20). A kind that lowers army upkeep (Command Post,
+  `Army_TResUpkeep_MRatio` 0.7) is exempt. A kind the value model does not price (every kind but the producers of valued
+  resources) also scores - (U x the Solari value) (`_res_value`: the need rises as the net and the stock fall, and with a debt,
+  rules/need.py; positive for the Refinery: its score rises by the Spice), row `esteer` why `upkeep`; the producers keep the model's own upkeep term.
 - `sol-recruit`: the `compareGoals("CommandPoint")` calls in `checkCommandPoint` (the buy) and `AIUnits.buyUnit` (every other
-  recruit path, e.g. `requestUnitRecruitment`) answer +1 (nothing to buy) when carry < the cheapest unit upkeep in the data
-  (the smallest Solari upkeep of a unit with CP upkeep). The CP patch stays: the army still fills the cap whenever the Solari
+  recruit path, e.g. `requestUnitRecruitment`) answer +1 (nothing to buy) when the LASTING carry (the persistent net, no one-off stock) < the cheapest unit upkeep in the data
+  (the smallest Solari upkeep of a unit with CP upkeep; 164535 Smugglers g2300-2330: 10 units admitted on a pillage stock of 607, carry +50 at
+  soln -23, then soln -101 as they finished training and `sol-balance` shed 10-11 at g2500; again g3497, g4577). The CP patch stays: the army still fills the cap whenever the Solari
   carries it. Row `solgate` (f, carry, sol, net) once per faction per SOLGATE_LOG_T s.
 - `sol-buy` (`build_sol_buy`): the `Structure.recruit` call of `AIUnits.buyUnit` debits a Success's upkeep (`Faction.getUnitResUpkeep`) from both means at once, so
   the next `sol-recruit` read sees the recruits already started (their upkeep reaches the net only when training ends). Row: none (`solgate` carry falls within a burst).
@@ -65,10 +78,30 @@ def _qty(fb, b, v):
     return b.const('f64', int(v)) if v == int(v) else _ratio(fb, b, v)
 
 
+def spice_solari():
+    """Solari one Spice is worth: the middle of the CHOAM exchange rate's range (data `resource.Spice.props.choamValueMin` /
+    `choamValueMax`; `SpiceReport.changeSolariValue` starts the rate at that middle and draws every later one inside the range).
+    The engine pays the share of the raw Spice production the faction does not keep at that rate (`Contracts.getIncoming` =
+    (1 - ratio) x `getCachedResProd(Spice)` x `getOutValue` = `SpiceReport.rate` x the CHOAM_SolariRate factors), and what it
+    keeps pays the Spice tax, which it would otherwise have to buy with that same sale: a Spice is worth its rate in Solari either way."""
+    pr = next(r for r in game_rows('resource', False) if r['id'] == 'Spice')['props']
+    return (float(pr['choamValueMin']) + float(pr['choamValueMax'])) / 2
+
+
+def harvest_base():
+    """Spice one harvester makes a day before any factor: data constant `Spice_Production_Base` (`HarvestComponent.getSpiceProduction`
+    multiplies it by `Const.valueCache[190]`; a Refinery holds one harvester, `Refinery.getMaxHarvesters`)."""
+    return float(next(r['value'] for r in game_rows('constant', False) if r['id'] == 'Spice_Production_Base'))
+
+
 def upkeep_table(priced):
-    """{building id: (Solari upkeep a day it adds, priced)} from the data in effect: the first state's Solari upkeep less its
-    flat unconditional Solari production (`TRes_Prod_Flat`), for the kinds that add some; a kind that cuts army Solari upkeep
-    (`Army_TResUpkeep_MRatio` below 1: the Command Post) is left out. `priced`: the kinds the value model already prices."""
+    """{building id: (Solari upkeep a day it adds, priced, Solari a day its Spice adds)} from the data in effect: the first state's
+    Solari upkeep less its flat unconditional Solari production (`TRes_Prod_Flat`), for the kinds that add some; a kind that cuts
+    army Solari upkeep (`Army_TResUpkeep_MRatio` below 1: the Command Post) is left out. `priced`: the kinds the value model
+    already prices. The income is the Spice the building makes possible, in Solari (`spice_solari`): a kind that carries
+    `Harvester_Prod_MRatio` (the Refinery: it deploys the harvester, `harvest_base` x that ratio a day) has no production attribute
+    of its own, so the value model cannot price it, yet its Spice pays its upkeep several times over (data: 25 x 2 = 50 a day
+    against 12)."""
     out = {}
     for r in game_rows('building', False):
         st = (r.get('states') or [{}])[0]
@@ -78,8 +111,9 @@ def upkeep_table(priced):
                    if a.get('ref') == 'TRes_Prod_Flat' and not a.get('faction') and (a.get('target') or {}).get('resource') == 'Solari')
         cut = any(a.get('ref') == 'Army_TResUpkeep_MRatio' and (a.get('target') or {}).get('resource') == 'Solari'
                   and float(a.get('val') or 0) < 1 for a in attrs)
+        spice = sum(float(a.get('val') or 0) for a in attrs if a.get('ref') == 'Harvester_Prod_MRatio' and not a.get('faction'))
         if qty - gain > 0 and not cut:
-            out[r['id']] = (qty - gain, r['id'] in priced)
+            out[r['id']] = (qty - gain, r['id'] in priced, spice * harvest_base() * spice_solari())
     return out
 
 
@@ -104,7 +138,7 @@ def _alpha(fb, b, dst, age, span, u):
     fb.label(u + 'b')
 
 
-def solari_carry(fb, b, cx, fac, persist=False):
+def solari_carry(fb, b, cx, fac, persist=False, lasting=False):
     """(net, stock, carry) f64 registers of faction register `fac`: net = the STRUCTURAL net Solari a day, carry = net + stock /
     NEED_DAYS (a debt counts negative; the Solari a waiting pick holds, `reserve.held`, is not part of the stock that carries). The one reading every Solari decision shares (sol-recruit, sol-balance, upkeep-pick, the
     CHOAM stake's path funding, uhq-gate): the instant `getCachedResNetProd` swings -102 .. +168 within 30 s (125938 Harkonnen
@@ -114,7 +148,9 @@ def solari_carry(fb, b, cx, fac, persist=False):
     (140258 Smugglers g484-g1135) and +8 against an instant -100..-32 after a spike (g3255); the fast one follows a fall within
     days, and a rise is only believed at the slow pace. `persist`: the HIGHER of the two means instead (only `sol-balance` asks: it cuts
     only a fall both means show, i.e. one that lasted NEED_DAYS; every spend reads the lower, so a dip never funds a spend and never
-    sheds a unit). `credit_net` adds an upkeep the caller has just removed."""
+    sheds a unit). `lasting`: for a spend that adds upkeep (a recruit, a building: `sol-recruit`, `upkeep-pick`) a stock above 0 is
+    left out, carry = net (+ a debt / NEED_DAYS): a one-off stock pays debts and one-time costs (the other readers, which keep it),
+    not an upkeep that lasts. `credit_net` adds an upkeep the caller has just removed."""
     net, stock, carry, ema, emf, al, dn, tnow, age = (fb.reg(cx.t('f64')) for _ in range(9))
     u = _uid('sn')
     emap, efm, emt = _global_map(fb, b, cx, 'solema'), _global_map(fb, b, cx, 'solemf'), _global_map(fb, b, cx, 'solemt')
@@ -162,6 +198,13 @@ def solari_carry(fb, b, cx, fac, persist=False):
     fb.op('Mov', dst=hv, src=b.const('f64', 0))
     fb.label(u2 + 'b')
     fb.op('Sub', dst=hv, a=stock, b=hv)   # the stock free to carry upkeep
+    if lasting:
+        # a lasting upkeep (a unit, a building) runs for the rest of the match: a one-off stock (a pillage windfall: 607 after
+        # VillagePillaged +449, 164535 Smugglers g2237, then 10 units admitted on carry +50 at net -23) does not carry it, only a
+        # net that persists does; a debt still counts, it is repaid out of the net
+        fb.op('JSLte', a=hv, b=b.const('f64', 0), offset=u2 + 'l')
+        fb.op('Mov', dst=hv, src=b.const('f64', 0))
+        fb.label(u2 + 'l')
     fb.op('SDiv', dst=carry, a=hv, b=b.const('f64', NEED_DAYS))
     fb.op('Add', dst=carry, a=carry, b=net)
     return net, stock, carry
@@ -195,34 +238,39 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
         return
     u = _uid('uk')
     zero = b.const('f64', 0)
-    cu, pu, fl = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    cu, ci, pu = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=cu, src=zero)
+    fb.op('Mov', dst=ci, src=zero)
     fb.op('Mov', dst=pu, src=zero)
-    fb.op('Mov', dst=fl, src=zero)
-    for n_, (kind, (qty, pr)) in enumerate(sorted(table.items())):
+    for n_, (kind, (qty, pr, inc)) in enumerate(sorted(table.items())):
         fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kind))), b=b.const('i32', 0), offset=f'{u}k{n_}')
         fb.op('Mov', dst=cu, src=_qty(fb, b, qty))
+        if inc:
+            fb.op('Mov', dst=ci, src=_qty(fb, b, inc))
         if not pr:
-            fb.op('Mov', dst=pu, src=_qty(fb, b, qty))
-            if not kind.startswith('Main_'):
-                fb.op('Mov', dst=fl, src=_qty(fb, b, qty))
+            fb.op('Mov', dst=pu, src=cu)   # the value model prices no output of it: upkeep less income is its score term
         fb.op('JAlways', offset=u + 't')
         fb.label(f'{u}k{n_}')
     fb.op('JAlways', offset=u + 'x')
     fb.label(u + 't')
-    net, _, carry = solari_carry(fb, b, cx, 1)
-    # a filler (a kind the value model does not price: upkeep and no income) lasts the whole match, so a one-off stock does not
-    # carry it: only the structural net does. A priced producer keeps the stock-assisted carry (its output pays it); a `Main_*`
-    # kind is one pick paid out of the reserve ledger and keeps it too.
-    fb.op('JSLte', a=fl, b=zero, offset=u + 'p')
-    fb.op('Mov', dst=carry, src=net)
-    fb.label(u + 'p')
+    # the upkeep the pick adds beyond the Solari its own Spice brings (`ci`): a pick that pays for itself (Refinery 50 against 12)
+    # is carried whatever the net, a broke faction is never kept from the building that funds it
+    fb.op('Sub', dst=cu, a=cu, b=ci)
+    fb.op('Sub', dst=pu, a=pu, b=ci)
+    fb.op('JSLte', a=cu, b=zero, offset=u + 'ok')
+    # every upkeep lasts the match (a building until it is razed, a unit until it is shed): the net that persists carries it, not a
+    # one-off stock (`lasting`; 164535: RecruitmentOffice / DataCenter admitted on stock 541-714 at soln -9 .. -33)
+    net, _, carry = solari_carry(fb, b, cx, 1, lasting=True)
     fb.op('Sub', dst=carry, a=carry, b=cu)
     fb.op('JSGte', a=carry, b=zero, offset=u + 'ok')
     fb.op('Mov', dst=why, src=fb.string('carry'))
     fb.op('JAlways', offset='nan')
     fb.label(u + 'ok')
-    fb.op('JSLte', a=pu, b=zero, offset=u + 'x')
+    # an unpriced kind pays its upkeep less its Spice income at the Solari value (negative: the Refinery's Spice adds to its score)
+    fb.op('JSGt', a=pu, b=zero, offset=u + 'pp')
+    fb.op('JSLt', a=pu, b=zero, offset=u + 'pp')
+    fb.op('JAlways', offset=u + 'x')
+    fb.label(u + 'pp')
     rv = fb.reg(cx.t('f64'))
     price(fb, b, cx, 1, RES_SOLARI, rv)
     fb.op('Mul', dst=pu, a=pu, b=rv)
@@ -259,7 +307,7 @@ def build_sol_recruit(cx, helpers, new_ids):
     fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
     fb.op('JNull', reg=fac, offset='end')
     bks.own_base_siege(fb, b, cx, fac, 'end')   # the existential fight first: a real siege re-recruits whatever the carry
-    net, stock, carry = solari_carry(fb, b, cx, fac)
+    net, stock, carry = solari_carry(fb, b, cx, fac, lasting=True)   # a unit's upkeep lasts: the persistent net carries it, not a one-off stock
     fb.op('JSGte', a=carry, b=_qty(fb, b, unit_floor()), offset='end')
     fb.op('Mov', dst=r, src=b.const('i32', 1))
     _throttle(fb, b, cx, 'solgate', fac, SOLGATE_LOG_T, 'end')
