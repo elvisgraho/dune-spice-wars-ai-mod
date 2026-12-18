@@ -10,7 +10,7 @@ from rules.bkcamp.capkeep import owned_member, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.reachwater import min_lack, note_pick_lack
-from rules.bkcamp.vstrike import vs_held, vs_if, vs_l2, vs_launch, vs_need, vs_power, vs_shift, vs_turret, vs_walk, vs_xthrottle
+from rules.bkcamp.vstrike import vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_need, vs_power, vs_shift, vs_turret, vs_walk, vs_xthrottle
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
@@ -1219,6 +1219,7 @@ def _emit_muster(c):
     fb.op('JAlways', offset='mu')
     fb.label('mu_nff')
     fb.op('JNull', reg=fsv, offset='mu_st')
+    vs_back(fb, b, cx, fac, vsm, x, fsv, n, 'mu')  # a village strike: within BC_DR_AT of the partner's besieged village the army fights its defenders (vstrike.py)
     # backing a partner's foothold siege: walk (around the deep desert) to it
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, fsv), b=b.const('f64', BC_AT_RING), offset='mu')
     _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu')
