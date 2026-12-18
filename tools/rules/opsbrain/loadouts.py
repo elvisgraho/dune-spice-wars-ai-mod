@@ -114,6 +114,19 @@ def ops_scores(fb, b, cx, res, fac):
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('MSupplyDrop')), offset=sdl)
     b.call('haxe.ds.StringMap.set', res, fb.string('MSupplyDrop'), fb.dyn(b.const('f64', OPS_W + 2 * OPS_W_STEP)))
     fb.label(sdl)
+    # a payable Annex that no army reaches (annex/dropwant.py stamps map `sdwant` while it drops one, a faction without the
+    # Peaceful Annexation): the Supply Drop is what lifts the walk, so it goes first for SD_WANT_T (Harkonnen ranks it fifth and
+    # bought Combat Drugs / Scavenger Team with its 100 Intel while Pelesek sat out of reach at Authority 500, 153731)
+    sdw = _uid('sdw')
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('MSupplyDrop')), offset=sdw)
+    wv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdwant'), fb.dyn(fac))
+    fb.op('JNull', reg=wv, offset=sdw)
+    wq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=wq, src=wv)
+    fb.op('Sub', dst=wq, a=b.field(state, 'time'), b=wq)
+    fb.op('JSGt', a=wq, b=b.const('f64', SD_WANT_T), offset=sdw)
+    b.call('haxe.ds.StringMap.set', res, fb.string('MSupplyDrop'), fb.dyn(b.const('f64', OPS_W + 3 * OPS_W_STEP)))
+    fb.label(sdw)
     for mid, sc in (('MDefenseSabotage', OPS_W + OPS_W_STEP), ('MAdministrativeBurden', 10)):
         sk = _uid('scb')
         fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(mid)), offset=sk)
