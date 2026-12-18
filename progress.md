@@ -393,6 +393,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   wave loop skips `strc` armies too (no other `march_release` caller reads the strike as a hold); muster.py's village
   refill gate scales its `ndland` credit by `shared._detour`, the one helper `_arrive_gate` uses. Open: the Fremen column fled strung out at raw 79 vs
   387k (retreat knows no marching stack; no evidence for a hold number yet).
+- Killplan `020953` (ef2c1cd: council commit hold on placed ballots, Governor race, annex hold / reach / apay, worm
+  remnant cut, micro flee skip, raids vs Annex, astall, march / go fixes): council 1 passed (no freeze), Atreides
+  Hegemony win g3752 (005819: g3839). Analysis agent on it.
 - Choamcouncil `011037` (1062b2c): Fremen Hegemony win g2736 by passive gain after its last tax (29687 at g2280, +42
   per 60 s; nobody past 30k: A 29130, S 25668, H 25200). Held: `tpay` 12/12 ok; `vheg` running slots right (no far
   read, `ua` 0, `fr` 1 d at g2700); no neutral Pillage with `aa` true; `cut` 7 rows, no outcome flipped (late voters
