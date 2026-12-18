@@ -33,7 +33,9 @@ The response, from the leader's ETA `el` and ours `es` (padded days, the ratio) 
 The days a kill needs depend on the campaign's state (`need`, row field `kd`; lr = the leader's main base life ratio):
 The kill days `raw` = the damage days left + assembly: damage days = (lr + VP_EXTRA per further active main base of the leader,
 a Corrino has up to 2) x VP_FULL_D (a whole base at the measured campaign pace, constants below); assembly VP_ASM_D unless the
-campaign already runs. Once the leader's base has been hit, the observed pace replaces the prior (slower
+campaign already runs. One wave is not a pace: while the campaign has taken less than VP_OBS_MIN of the base's life, the prior stays and
+only the idle days since the first damage (less what the damage is worth at the prior pace) are added, so a re-muster that does not
+come still rejects but one wave's 7% is not extrapolated. Once VP_OBS_MIN is taken off, the observed pace replaces the prior (slower
 or faster): the life ratio taken off (`VK_LS` - now) over the days since the first damage (`VK_T1`), so every re-muster and walk
 between waves counts and the days since the last wave grow while a re-muster idles; the muster before the first wave is not in it
 and the days right after the first wave are about 0, but they grow with the idle re-muster, so a second wave that does not come in time
@@ -101,7 +103,9 @@ VK_T1 = 'vkt1'       # faction -> game time its intervene first saw the base low
 VK_TP = 'vktp'       # faction -> time of its last pass here (VK_T1 moves forward by the gap while the response is not intervene)
 VK_LS = 'vkls'       # faction -> the base's life ratio before that damage (VK_L0 then); both outlive a switch to disrupt on the same leader
 VP_SAFE = 1.25   # a kill that starts must end before the leader's win with this margin
-VP_KEEP = 0.8     # a running campaign continues while the remaining kill x this still fits (hysteresis below VP_SAFE)
+VP_OBS_MIN = 0.25  # life ratio the campaign must have taken off before the observed pace replaces the prior: under it the damage is one wave or
+#                    two, a wave's damage per cycle that no clock can tell from a pace. A guess; the waves of killplan 040226 took 10-15% each
+VP_KEEP = 0.8    # a running campaign continues while the remaining kill x this still fits (hysteresis below VP_SAFE)
 VP_DAMAGED = 0.7  # leader main base life ratio at or below this: a finish of a damaged base, not a fresh campaign
 VR_REVIEW = 120   # s: the next review of a response
 VR_REVIEW_NEAR = 30  # s: ... while the leader's finish is imminent
@@ -293,6 +297,8 @@ def build_victory_tick(cx, helpers):
     fb.op('Mul', dst=dd, a=lr, b=_ratio(fb, b, VP_FULL_D))
     fb.op('Mov', dst=xs, src=b.const('f64', 0))
     fb.op('Mov', dst=ob, src=b.const('f64', 0))
+    idl = fb.reg(cx.t('bool'))  # the damage so far is one wave (under VP_OBS_MIN): the prior plus the idle days is in use
+    fb.op('Bool', dst=idl, value=False)
     otv0 = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
     fb.op('JNull', reg=otv0, offset='v_nobs')
     fb.op('JNotEq', a=b.cast(otv0, 'ent.Faction'), b=cur, offset='v_nobs')  # the anchor is this leader's
@@ -302,6 +308,18 @@ def build_victory_tick(cx, helpers):
     fb.op('JSLt', a=ob, b=_ratio(fb, b, 0.01), offset='v_nobs')
     fb.op('Sub', dst=xs, a=t, b=xs)
     fb.op('SDiv', dst=xs, a=xs, b=b.const('f64', DAY))  # days since the first damage (a cycle in progress counts)
+    # less than VP_OBS_MIN taken off is one wave, not a pace (killplan 070433: the one wave took 7% in 4 days, `kd` 70 against `elr` 33 at
+    # 6 days, `rej kill`, the muster paused 1100 g): the prior stays, plus the days the campaign has idled since the damage began (the days
+    # since the first damage less what the damage taken is worth at the prior pace), so a second wave that does not come still rejects
+    fb.op('JSGte', a=ob, b=_ratio(fb, b, VP_OBS_MIN), offset='v_obsp')
+    fb.op('Mul', dst=ob, a=ob, b=_ratio(fb, b, VP_FULL_D))
+    fb.op('Sub', dst=xs, a=xs, b=ob)
+    fb.op('Bool', dst=idl, value=True)
+    fb.op('JSLte', a=xs, b=b.const('f64', 0), offset='v_nobs')
+    fb.op('Add', dst=dd, a=dd, b=xs)
+    fb.op('JAlways', offset='v_nobs')
+    fb.label('v_obsp')
+    fb.op('Bool', dst=idl, value=False)
     fb.op('Mov', dst=dtr, src=xs)
     fb.op('Mul', dst=xs, a=xs, b=lr)
     fb.op('SDiv', dst=xs, a=xs, b=ob)  # the main base's days left at that pace
@@ -418,6 +436,9 @@ def build_victory_tick(cx, helpers):
     # days since the first damage (need / dtr per day); on the prior or the assembly count it stands. Killplan 043714: the kit wait of
     # 215 s after wave 1 (kd 15 -> 29 against elr 38 -> 31) ran the plan into `rej kill` before the kit (still 90 s away) came
     fb.op('Sub', dst=xs, a=elr, b=need)
+    fb.op('JFalse', cond=idl, offset='v_idn')
+    fb.op('Mov', dst=dtr, src=raw)  # the idle days grow `raw` one for one: need / raw is its growth per day (the same formula below)
+    fb.label('v_idn')
     fb.op('JSLte', a=dtr, b=b.const('f64', 0), offset='v_kfn')
     fb.op('SDiv', dst=ob, a=need, b=dtr)
     fb.op('Add', dst=ob, a=ob, b=_ratio(fb, b, 1))
