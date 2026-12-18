@@ -839,8 +839,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   ended by Atreides' Diplomatic Congresses (Peace with all three at g3000; attackers cast n 0 / `fl keep`); then all three
   `disrupt` (`rej kill`: `vheg` fin 4-7 / fr 1-3 d g3510-4490 vs a real 33 d) for 1300 g, raids `refuse ready` M 0, no
   wave 2; Harkonnen never joined (`gofoot`, `footx why 4` Authority 197 vs ~280, x51); `loss flee` Fre 33 / Smu 24
-  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the forecast, the aborted gos, the own-kit
-  settle, Harkonnen's foothold. Built (20) (d4bf3db, unrun): (1) the Diplomatic Congresses scoring was right (cgs -1 vs
+  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the aborted gos, the own-kit settle, Harkonnen's
+  foothold, `disrupt` idle 1300 g. Built (22) (2a347ba, unrun): `fin0` read the real window (23 d at g3810), but the
+  published `fin` read 4-7 g3810-4490 because guess slot `c1` (never ordered: `lq` 0, `nolaunch Annex NotEnoughArmies` on
+  Qal-ur; VH_GUESS_LAG_WIN 3 d assumes the faction pushes the winning capture) kept reading 1-3 d; the g3510 forecast of
+  8 d failed on an unforeseeable village loss (29361 -> 28582). `hegfinish` tracks days since the last public capture
+  (map `vhact`: `vhown` count rose, or a running Annex occupation) and a guess slot's lag is max(VH_GUESS_LAG / _WIN,
+  idle); `vheg` `ix`. Check: `ix` grows 1 / day with `lq` 0, `fin` = min(`fin0`, `c1` + max(lag, `ix`)). Open: the first
+  ~10 d after a capture still read optimistic (~11 vs 23); Atreides' own Annex stall (`NotEnoughArmies` on a village the
+  model says an army can siege). Built (20) (d4bf3db, unrun): (1) the Diplomatic Congresses scoring was right (cgs -1 vs
   cgr -18), but Atreides stood 343 v 56 after paying 280 and each member needed ~290 against caps 200 / 239 / 250, so all
   kept (`fl keep`); `councilpool.emit_cg_share` lets the at-war pool that has not voted (`pl` / `nd`, the deny pool's
   CN_VOTED / defector checks) pay an equal share, at least what the others cannot carry, at most its cap (`fl pool`;
