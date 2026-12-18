@@ -33,6 +33,7 @@ M_POST_T = 'bcmmt'     # faction -> when M_POST was posted
 M_POST_B = 'bcmmb'     # faction -> the base B its M_POST is for
 P_POST = 'bcpo'       # faction -> its own power P (all its armies), posted for the other members' P (numbers.py)
 PM_POST = 'bcpq'      # faction -> its own reachable power Pm
+MO_POST = 'bcmo'      # faction -> its own mustered power (reachable AND inside the staging circle), posted with PM_POST for the go bar's coalition M
 P_POST_T = 'bcpot'    # faction -> when P_POST / PM_POST were posted
 P_POST_B = 'bcpob'    # faction -> the base B they are for
 NEAR_PW = 'bcpm'       # faction -> its power near B this pass (cleared each pass)
