@@ -991,7 +991,7 @@ def _emit_muster(c):
     fb.op('JAlways', offset='ffgl')
     fb.label('ffgld')
     ffgt = fb.reg(cx.t('f64'))
-    vs_launch(fb, b, cx, st, t, fac, vsm, ffv, be, ffgk, ffgt)  # a village strike: the partners' gathered power counts, ours is posted
+    vs_launch(fb, b, cx, helpers, st, t, fac, vsm, ffv, be, ffgk, ffneed, ffgt)  # a village strike: the partners' gathered power counts, ours is posted
     fb.op('JSLt', a=ffgt, b=ffneed, offset='ffg_d')
     fb.op('JSLte', a=ffgk, b=zero, offset='ffg_d')
     b.call('haxe.ds.ObjectMap.set', ffgm, fb.dyn(ffv), fb.dyn(t))
