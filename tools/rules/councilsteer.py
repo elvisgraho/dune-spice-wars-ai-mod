@@ -286,17 +286,24 @@ def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
     fb.label(yd)
 
 
-def _answer(fb, b, cx, lm, facs, nf, fac, r, mine_c, dst):
+def _answer(fb, b, cx, lm, facs, nf, fac, r, mine_c, dst, start, fd):
     """`dst` (i32) = what the factions that can still commit and already back another choice than register `mine_c` of
     resolution register `r` may still add there: each can raise its ballot to the usable votes it has (`getFactionSpendableVotes`
     less what it cast on `r`), and a faction that can win by it does (a surplus cut answers the opposition to the vote,
-    govlead 033747 C5). A faction without a ballot there is not counted (`_pending` counts it on our side)."""
+    govlead 033747 C5). Only a faction that commits after us counts (an AI faction whose turn in the commit order,
+    `_turn_of`, is before ours has committed by our last call, its ballot is on the open tally; a human has no turn), and
+    one that has placed its ballot this council may move CN_TENT_MARGIN at most, as in `_pending` (govlead 050737: a
+    placed rival's whole bank counted as its answer). A faction without a ballot there is not counted (`_pending` counts
+    it on our side)."""
     i32 = cx.t('i32')
     zi = b.const('i32', 0)
     y = fb.reg(cx.t('ent.Faction'))
     iy, cast, add = fb.reg(i32), fb.reg(i32), fb.reg(i32)
-    yl, yd, nx = (_uid(p) for p in ('ansl', 'ansd', 'ansx'))
+    yl, yd, nx, hm, mg, kp = (_uid(p) for p in ('ansl', 'ansd', 'ansx', 'ansh', 'ansm', 'ansk'))
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
+    dd, nwc, pv = fb.reg(i32), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    vmg = _global_map(fb, b, cx, CN_VOTED)
+    fb.op('ToSFloat', dst=nwc, src=b.call(LM + 'get_currentCouncilNumber', lm))
     fb.op('Mov', dst=dst, src=zi)
     fb.op('Mov', dst=iy, src=zi)
     b.loop_head(yl)
@@ -308,6 +315,10 @@ def _answer(fb, b, cx, lm, facs, nf, fac, r, mine_c, dst):
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=yl)
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, y), offset=yl)
     fb.op('JFalse', cond=b.call(LM + 'hasAction', lm, y), offset=yl)
+    fb.op('JFalse', cond=b.field(y, 'isAI'), offset=hm)  # a human may act at any time
+    _turn_dist(fb, b, iy, start, nf, dd)
+    fb.op('JSLt', a=dd, b=fd, offset=yl)  # commits before us: its ballot is final on the open tally by our last call
+    fb.label(hm)
     fb.op('Mov', dst=cast, src=b.call(CR + 'getPlayerVotes', r, y))
     fb.op('JSLte', a=cast, b=zi, offset=yl)  # no ballot there
     det = b.call(CR + 'getPlayerVoteDetails', r, y)
@@ -322,9 +333,53 @@ def _answer(fb, b, cx, lm, facs, nf, fac, r, mine_c, dst):
     fb.label(nx)
     fb.op('Sub', dst=add, a=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu), b=cast)
     fb.op('JSLte', a=add, b=zi, offset=yl)
+    fb.op('JSGt', a=b.call(LM + 'getFactionTotalPlacedVotes', lm, y), b=zi, offset=mg)  # a placed ballot (a human's too)
+    _map_val(fb, b, cx, vmg, y, kp, dst=pv)  # no marker: its first call has not run, all it may cast counts
+    fb.op('JSLt', a=pv, b=nwc, offset=kp)
+    fb.label(mg)
+    fb.op('JSLte', a=add, b=b.const('i32', CN_TENT_MARGIN), offset=kp)
+    fb.op('Mov', dst=add, src=b.const('i32', CN_TENT_MARGIN))
+    fb.label(kp)
     fb.op('Add', dst=dst, a=dst, b=add)
     fb.op('JAlways', offset=yl)
     fb.label(yd)
+
+
+def _turn_dist(fb, b, iy, start, nf, dst):
+    """i32 `dst` = the distance of the faction at list index `iy` - 1 (`iy` already stepped past it) from list index
+    `start`, cyclic: its place in the commit order of `build_council_commit` (smaller commits first)."""
+    ok = _uid('tdo')
+    fb.op('Sub', dst=dst, a=iy, b=start)
+    fb.op('Sub', dst=dst, a=dst, b=b.const('i32', 1))
+    fb.op('JSGte', a=dst, b=b.const('i32', 0), offset=ok)
+    fb.op('Add', dst=dst, a=dst, b=nf)
+    fb.label(ok)
+
+
+def _turn_of(fb, b, cx, lm, facs, nf, fac, start, fd):
+    """i32 `start` = the council number mod the faction count (where the commit order of `build_council_commit` begins),
+    `fd` = `fac`'s distance from it (`_turn_dist`)."""
+    zi = b.const('i32', 0)
+    sl, sd, fl, fe, fn = (_uid(p) for p in ('tos', 'tod', 'tof', 'toe', 'ton'))
+    y, iy = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=start, src=b.call(LM + 'get_currentCouncilNumber', lm))
+    fb.op('Mov', dst=fd, src=zi)
+    fb.op('JSLte', a=nf, b=zi, offset=fe)
+    b.loop_head(sl)
+    fb.op('JSLt', a=start, b=nf, offset=sd)
+    fb.op('Sub', dst=start, a=start, b=nf)
+    fb.op('JAlways', offset=sl)
+    fb.label(sd)
+    fb.op('Mov', dst=iy, src=zi)
+    b.loop_head(fl)
+    fb.op('JSGte', a=iy, b=nf, offset=fe)
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, iy), 'ent.Faction'))
+    fb.op('Incr', dst=iy)
+    fb.op('JEq', a=y, b=fac, offset=fn)
+    fb.op('JAlways', offset=fl)
+    fb.label(fn)
+    _turn_dist(fb, b, iy, start, nf, fd)
+    fb.label(fe)
 
 
 def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
@@ -342,11 +397,12 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     r, mine_c, c = fb.reg(crt), fb.reg(ect), fb.reg(ect)
     j, k, ours, best, cv, pot, mine, pi0, pnd = (fb.reg(i32) for _ in range(9))
     stock = fb.reg(f64)
-    ans, room = fb.reg(i32), fb.reg(i32)
+    ans, room, start, fd = (fb.reg(i32) for _ in range(4))
+    _turn_of(fb, b, cx, lm, facs, nf, fac, start, fd)
     nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
     nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
-    lp, ck, cd, diff, dr, rk = (_uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldx', 'cldy'))
+    lp, ck, cd, diff, dr, rk, rk2 = (_uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldx', 'cldy', 'cldz'))
     fb.op('Mov', dst=j, src=zi)
     b.loop_head(lp)
     fb.op('JSGte', a=j, b=np_, offset=end)
@@ -363,6 +419,9 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     o0 = fb.get(e0, 'voteOption')
     fb.op('JNull', reg=o0, offset=lp)
     fb.op('Mov', dst=mine_c, src=b.cast(o0, 'EResolutionChoice'))
+    # free votes cost no Influence: dropping them saves nothing (govlead 050737: Smugglers 50 / Atreides 100 free votes
+    # zeroed at C2-C5), so only a ballot that pays is judged
+    fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)
     _open_votes(fb, b, cx, r, facs, nf, mine_c, ours)
     # the best other choice on the open ballot
     ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
@@ -392,16 +451,18 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     # ... and not beaten by the answer of a faction that already backs another choice: the richer rival raises its ballot
     # to what it can pay (govlead 033747 C5: Smugglers kept 230 / 160 against Fremen's placed 280 / 270 with Fremen's 1215
     # Influence unspent; Fremen cut to 270 as the last mover and won, 390 paid for nothing)
-    # an answer is only to be feared by a ballot that is behind: the rival that leads raises to stay ahead. A ballot that leads
-    # the open ballot is kept (govlead 042317: Fremen 250 vs 158 and Harkonnen 200 vs 174 were dropped on the rivals' whole bank
-    # as the answer, yet the deny side only cut or committed and both would have won), and so is one that costs no Influence
-    fb.op('JSGt', a=ours, b=best, offset=lp)
-    fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)
-    _answer(fb, b, cx, lm, facs, nf, fac, r, mine_c, ans)
+    # the answer of a later mover is feared by a leading ballot too (govlead 050737 C8: Fremen kept a leading 410 paid, the
+    # last movers cut to a margin above it and won 482 v 453); 042317's drops were the rivals' whole banks, now bounded
+    _answer(fb, b, cx, lm, facs, nf, fac, r, mine_c, ans, start, fd)
     fb.op('Sub', dst=room, a=b.call(LM + 'getFactionSpendableVotes', lm, fac, nulu), b=mine)
     fb.op('JSGte', a=room, b=zi, offset=rk)
     fb.op('Mov', dst=room, src=zi)
     fb.label(rk)
+    # only what `topup` can raise counts: nothing else puts votes on the ballot (govlead 050737 C8: the whole bank as room
+    # kept a paid 410 that lost by 29)
+    fb.op('JSLte', a=room, b=b.const('i32', CN_TOPUP_MAX), offset=rk2)
+    fb.op('Mov', dst=room, src=b.const('i32', CN_TOPUP_MAX))
+    fb.label(rk2)
     fb.op('Add', dst=room, a=room, b=pot)
     fb.op('Add', dst=ans, a=ans, b=best)
     fb.op('JSGte', a=room, b=ans, offset=lp)  # still winnable

@@ -1088,7 +1088,8 @@ def build_council_vote(cx, helpers, new_ids):
     inf_reserve(fb, b, cx, fac, rv)
     # the ballots that win by more than the opposition can still add are cut to the margin (`cut`), the ones that fall short
     # of it by an affordable step are raised once no faction can answer (`topup`), then the ones the open ballot decides
-    # against whatever is left to add are removed (`lost`)
+    # against whatever is left to add are removed (`lost`), and again after a `trim`, whose remainder may be hopeless
+    # (govlead 050737 C6: 200 votes, 100 paid, lost)
     emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rv, gv, cg, 'cv_ts')
     fb.label('cv_ts')
     emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_tl')
@@ -1161,6 +1162,7 @@ def build_council_vote(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'trim'), ('r', 'none'), ('n', b.to_int(pif)), ('want', b.to_int(rv)),
              ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one)])
+    emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_end')
     fb.label('cv_end')
     fb.end_try(g)
     fb.label('ret')
