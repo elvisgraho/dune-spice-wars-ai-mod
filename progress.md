@@ -289,10 +289,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Killplan `071904` (210e9ee): Atreides Hegemony win g2925 (6.6 real min; macro 12000 vs 8000, Peaceful Annex of
   Birnin g2008 / Yanit g2770 gave the last 1600); the three at peace took no Atreides village all match (all 30 Annex
   Success neutral). Passed: (36) level-1 footholds, (37) `afocus heg` + PA on slot villages, (39)(1) `tsettle src 1`,
-  8161935. Not exercised: (31), (33), (39)(2), (40), (41)(2), Cease Fire (no Diplomatic Congresses ballot). Agents on:
-  deny path takes no leader village (`refuse ready` n 0 every row, Harkonnen `footx why 4 nc 0` 1700 g at au 406, Fremen
-  Ulval foothold `mskip` n 0-1 16 days, Harkonnen 13-15 armies 264 g on one-army Zay-dak) and no joint attack (`bkpress`
-  jn = jp = 0 of 85, ~1.3M together vs one 0.8M stack); Fremen missed the g2251 tax (spice 597 -> 22 by a sale at g2250);
+  8161935. Not exercised: (31), (33), (39)(2), (40), (41)(2), Cease Fire (no Diplomatic Congresses ballot). Deny path
+  read (d1b273c): no joint attack is right (`bkpress` jn = jp = 0): Smugglers (`ns` = `nr`, `sd` 292, `am` 0) and
+  Harkonnen (`sd` 365-494) reach no Atreides village; Fremen alone reads weak at Ulval (466k vs 726-806k) and its foothold
+  bar `pn` 440-577k beat its free 0-256k (`footx` why 5). Smugglers is Authority-bound by income (~7 / day to `cm` 179 at
+  g2695). Harkonnen's 13 armies on Zay-dak are the foothold pack (`footgo` `step true`). Built (d1b273c, unrun): `raid
+  refuse why ready` adds `nf` fighting / `nl` low life / `nk` claimed (Harkonnen `n` 0 of `nr` 4-14 with `ns` / `nh` 0
+  for ~700 g). Check: which of the three dominates for Harkonnen. Agents on: Fremen's `footx` `den` 0 at g2495-2555
+  although `elr` 18-19 d > DEN_MIN_D and `ca` 129 <= au 178, so it spent 145 Authority on neutral Kul-Al'nin at g2521 and
+  had no foothold Authority to the end; Fremen missed the g2251 tax (spice 597 -> 22 by a sale at g2250);
   whether a losing go stack should leave as one body rather than army by army (wave 1: 9 `loss flee` one by one).
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
