@@ -21,8 +21,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Agents on: the supply reach model and the water chase of Built (139); a home Defense (rebels) leaving a distant Annex
   the armies it keeps (the cancels (161) leaves); the charter No bloc priced as placed shares, charter order and the
   LossOfRights exposure (159); the field pool (JOIN_R, busy rule, the 270k source of (157)); partner-siege arrival sync
-  (158); Fremen's unexplained Authority drops, sietch pillage and Annex refunds in the ledger (163). Mechanical:
-  `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed (rule-size limit).
+  (158). Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed
+  (rule-size limit).
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
@@ -56,7 +56,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `sk` sat at 500 against `econ au` 6-250 (median over-read +256). Pillage costs 0 Authority (data).
   `hegfinish._charge_uhq` counts the villages hosting the faction's HQ (`hasUWHeadquarters`, public) each pass; a rise
   debits the engine's `getCost(InstallUWHeadquarter)` per HQ. Check: Smugglers `sk` within ~60 of `econ au`, dropping at
-  each `uhqtry rs Success`; other factions unchanged.
+  each `uhqtry rs Success`; other factions unchanged. Fremen's "unexplained" drops (g1498 62, g2571 116, g4875 266) are
+  Annexes the ledger already charged (`sk` fell with them); Annex refunds (5 jumps, 4 factions) and sietch pillage (40,
+  none in the match) are left unmodelled as too small to matter.
   Built (162) (9ab25dc, unrun; overturns 5dd8a06's "Spice cannot be bought with Solari", which predates the black
   market): Fremen missed 3 of 10 taxes in `140258`. g1930: quest `RM_FindValuables` (300 Spice -> 2000 Solari) completes
   through `AIQuests.tryResolveSubquest` (group 3, no timer), which the quest hold did not wrap; `questhold.py` wraps
