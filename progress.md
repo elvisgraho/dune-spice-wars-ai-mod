@@ -50,8 +50,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   none, `rv` 0) g2400-3240, read Standing 224 / 237 at councils 4-5 (`cnf sd`), under the 250 every non-Governor charter
   needs (Representative 350): no charter passed `isEligible`, and `emit_surplus_invest` left silently. It now logs the
   exit: `cnact` act `nosurp` why obj / keep / elig / gov / chosen / top / inc / cost / rival / refused, once per faction,
-  council and reason (map `cnsk`), with `sd`, `ne`, `ks`, `sp`, `flr`, `orv`, `us`. Test trimmed to breakage. Agent on:
-  a sink for cap Influence while no charter admits the faction. Check: `nosurp elig` with `sd` under 250 at the cap.
+  council and reason (map `cnsk`), with `sd`, `ne`, `ks`, `sp`, `flr`, `orv`, `us`. Test trimmed to breakage. Check:
+  `nosurp elig` with `sd` under 250 at the cap.
+  Built (76) (ba36a91, unrun): the cap Influence's outlet under 250 Standing. A Non-aggression Pact is the only Influence
+  use that moves Standing (+4 per council); `rules/standpact.py` `aimod_spact` (PK_STAND 7, lowest priority in
+  `aimod_pdec`): an AI with a seat, Standing under SP_GOAL 250 and Influence above the surp floor proposes a Normal pact to
+  the cheapest at-war faction that is not the plan's leader or a coalition member, a siege target or besieger, a
+  war-intent faction (`pactkeep.war_intent`), one our offer waits on, FP_SKIP; none during a rally; at most SP_MAX 2 peace
+  partners; sent only when Influence covers the quote + `spfl`. Not built: Influence sales (`_pick_give` already gives
+  Influence above the reserve to a published Solari need). Test trimmed to breakage. Check: `pdec` truce why stand at the
+  cap under 250, `cnf sd` +4 per council, `surp` at 250, no stand pact to the target, no war on a stand partner. Risk: a
+  stand partner later a dmz / guard target (-100 Standing).
   Built (67) (7758832, unrun; extends Built 53 ec6d8bc): Fremen's Annex of Ulval (neutral until Atreides took it g435)
   fell to `fightb` b 0.04 at g380 and lost an army at g406; `sinc` first fired g436 because `_rt_sinc` skipped a village
   with no owner. A neutral village is now judged by the same forecast (SIEGE_INC_T, SIEGE_KEEP_BAR 0.75): a rival
