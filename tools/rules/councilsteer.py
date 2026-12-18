@@ -244,7 +244,7 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     fb.label(done)
 
 
-def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
+def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend, mine_c=None):
     """`dst` (i32) += what the factions that have not committed may still put on any one choice of resolution register `r`,
     `pend` (i32) += 1 for each of them that can still commit (`hasAction`). A faction whose first call of this council ran
     (marker CN_VOTED, set by our placeVotes wrapper, the test `councilpool` uses: vanilla re-places the same ballot every
@@ -252,13 +252,17 @@ def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
     itself being read on the open tally, also when it placed nothing (a human with a placed ballot too) (govlead 023737 C3: Fremen's 0 ballot counted as its
     974 bank, so Harkonnen kept 1040 for a 6-vote opposition and Atreides never cut 970 on WarOfAssassins); one that has not
     run yet adds all it may still cast (`getFactionVotesLeft`). Before the commit deferral (`build_council_commit`) every
-    uncommitted faction counted whole, which kept an early voter's ballot whole."""
+    uncommitted faction counted whole, which kept an early voter's ballot whole.
+    `mine_c` (choice register, when given): a faction whose placed ballot backs another choice than `mine_c` adds nothing to
+    `dst` (its votes are on the other side of the open tally and `_answer` bounds what it may still add there; govlead
+    054923 C2: Harkonnen's placed 1430 against our 1367 was credited to our side, so `lost` judged 1367 + 30 winnable),
+    but still counts in `pend`."""
     i32 = cx.t('i32')
     zi = b.const('i32', 0)
     y = fb.reg(cx.t('ent.Faction'))
-    iy, left = fb.reg(i32), fb.reg(i32)
+    iy, left, cast = fb.reg(i32), fb.reg(i32), fb.reg(i32)
     nwc, pv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    yl, yd, kp = (_uid(p) for p in ('pnl', 'pnd', 'pnk'))
+    yl, yd, kp, sk, cnt = (_uid(p) for p in ('pnl', 'pnd', 'pnk', 'pnq', 'pnc'))
     vmg = _global_map(fb, b, cx, CN_VOTED)
     fb.op('ToSFloat', dst=nwc, src=b.call(LM + 'get_currentCouncilNumber', lm))
     fb.op('Mov', dst=iy, src=zi)
@@ -270,6 +274,22 @@ def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
     fb.op('JEq', a=y, b=fac, offset=yl)
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=yl)
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, y), offset=yl)
+    if mine_c is not None:
+        oth = _uid('pno')
+        fb.op('Mov', dst=cast, src=b.call(CR + 'getPlayerVotes', r, y))
+        fb.op('JSLte', a=cast, b=zi, offset=cnt)  # no ballot: it may still join us
+        det = b.call(CR + 'getPlayerVoteDetails', r, y)
+        fb.op('JNull', reg=det, offset=cnt)
+        fb.op('JSLte', a=b.field(det, 'length'), b=zi, offset=cnt)
+        e0 = b.call('hl.types.ArrayObj.getDyn', det, zi)
+        fb.op('JNull', reg=e0, offset=cnt)
+        o0 = fb.get(e0, 'voteOption')
+        fb.op('JNull', reg=o0, offset=cnt)
+        _same_choice(fb, b, cx, b.cast(o0, 'EResolutionChoice'), mine_c, oth)
+        fb.op('JAlways', offset=cnt)  # backs our choice
+        fb.label(oth)
+        fb.op('JAlways', offset=sk)  # backs another choice: not on our side
+        fb.label(cnt)
     fb.op('Mov', dst=left, src=b.call(LM + 'getFactionVotesLeft', lm, r, y, nl3))
     mg = _uid('pnm')
     fb.op('JSGt', a=b.call(LM + 'getFactionTotalPlacedVotes', lm, y), b=zi, offset=mg)  # a placed ballot (a human's too)
@@ -280,6 +300,7 @@ def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
     fb.op('Mov', dst=left, src=b.const('i32', CN_TENT_MARGIN))
     fb.label(kp)
     fb.op('Add', dst=dst, a=dst, b=left)
+    fb.label(sk)
     fb.op('JFalse', cond=b.call(LM + 'hasAction', lm, y), offset=yl)
     fb.op('Incr', dst=pend)
     fb.op('JAlways', offset=yl)
@@ -388,7 +409,7 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     on our choice (every holder, minor houses included) plus everything the factions that have not committed may still
     cast there (`_pending`: `getFactionVotesLeft`, all of it on our side, or CN_TENT_MARGIN for a faction whose ballot is placed) plus the tie-breaker's CN_TIE_VOTES is below the best other
     choice, and (`_answer`) our choice plus what we can still raise (`getFactionSpendableVotes` less the ballot) is not below the
-    best other choice plus what the uncommitted factions backing it can still raise; that second test applies only to a ballot
+    best other choice plus what the uncommitted factions backing it can still raise (the room credit counts only when no faction can still commit, a faction on another choice adds nothing to our side: govlead 054923 C2); that second test applies only to a ballot
     that does not lead the open ballot and costs Influence (d810fe1 overturned by govlead 042317, lines 26527 / 37128). Only readable public votes enter. Jumps to `end` when done; row `cnact` act `lost` per ballot dropped."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
@@ -402,7 +423,7 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
     nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
-    lp, ck, cd, diff, dr, rk, rk2 = (_uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldx', 'cldy', 'cldz'))
+    lp, ck, cd, diff, dr, rk, rk2, rk3 = (_uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldx', 'cldy', 'cldz', 'cldw'))
     fb.op('Mov', dst=j, src=zi)
     b.loop_head(lp)
     fb.op('JSGte', a=j, b=np_, offset=end)
@@ -444,7 +465,7 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     # everything the factions that have not committed may still add to our choice
     fb.op('Mov', dst=pot, src=zi)
     fb.op('Mov', dst=pnd, src=zi)  # `_pending` adds to it
-    _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, pot, pnd)
+    _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, pot, pnd, mine_c)
     fb.op('Add', dst=pot, a=pot, b=ours)
     fb.op('Add', dst=pot, a=pot, b=b.const('i32', CN_TIE_VOTES))
     fb.op('JSLt', a=pot, b=best, offset=dr)  # cannot win whatever it adds
@@ -463,6 +484,12 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     fb.op('JSLte', a=room, b=b.const('i32', CN_TOPUP_MAX), offset=rk2)
     fb.op('Mov', dst=room, src=b.const('i32', CN_TOPUP_MAX))
     fb.label(rk2)
+    # `topup` raises a ballot only while no faction can still commit (`pnd` 0), so with a later committer the ballot cannot
+    # be raised past what it is: no room credit (govlead 054923 C2: Atreides 1367 v 1433, 60 of room credited, Harkonnen the
+    # last committer cut to 1390 and won; the answer of a later committer is the whole of what it can bring)
+    fb.op('JSLte', a=pnd, b=zi, offset=rk3)
+    fb.op('Mov', dst=room, src=zi)
+    fb.label(rk3)
     fb.op('Add', dst=room, a=room, b=pot)
     fb.op('Add', dst=ans, a=ans, b=best)
     fb.op('JSGte', a=room, b=ans, offset=lp)  # still winnable
