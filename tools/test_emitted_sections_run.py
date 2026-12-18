@@ -171,7 +171,7 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(why=why, nc=nc, running=ffv is not None):
                 fac, ld = Obj(), Obj()
                 p = self.p.setup('_emit_muster', ffv=ffv, ffwy=why, ffnc=nc, ffnk=1.0, ffcm=150.0, ffca=180.0, t=100.0, fac=fac, ld=ld,
-                                 zero=0.0)
+                                 zero=0.0, ffsn=0)  # ffsn: Built (95)'s count of our armies at the capture, written before dn_d
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 self.reaches(p, 'dn_d', {'cr_d'})
                 chain, need = p.maps[p.map_ids['bcfnt']], p.maps[p.map_ids['bcfnd']]
@@ -202,9 +202,9 @@ class EmittedSectionsRun(unittest.TestCase):
                             p.handlers[fid] = lambda *a: None
                     p.logs = []
                     self.reaches(p, 0, {'ret'})
-                    rows = [r for r in p.logs if r.get('e') == 'uhqhold']
-                    self.assertEqual(bool(p.regs[p.frame['stop']]), bool(rows))
-                    for r in rows:
+                    stops = [r for r in p.logs if r.get('e') in ('uhqhold', 'uhqres', 'uhqcap')]  # every exit that sets `stop` logs one
+                    self.assertEqual(bool(p.regs[p.frame['stop']]), bool(stops))
+                    for r in (r for r in stops if r['e'] == 'uhqhold'):
                         self.assertTrue({'f', 'n', 'left', 'need'} <= set(r))
                     for r in (r for r in p.logs if r.get('e') == 'uhqpass'):
                         self.assertTrue({'f', 'n', 'why', 'au', 'left', 'cref', 'days', 'vhq', 'van'} <= set(r))
@@ -3119,7 +3119,7 @@ class EmittedSectionsRun(unittest.TestCase):
                     zones = {'Atreides': [1.0] * mine, 'Harkonnen': [1.0] * theirs, 'Fremen': [0.0, 1.0]}
                     sets, rows, _ = self._council_ballot('none', ['TerritoryContest'], [yn], pv=0, side={}, left=left,
                                                          zones=zones, lead=lead)
-                    self._assert_ballot(sets, ['TerritoryContest'], rows, left=left)
+                    self._assert_ballot(sets, ['TerritoryContest'], rows)  # `left` above is the leader's votes, not our cap
                     for r in rows:
                         if r['act'] == 'terr':
                             self.assertEqual(r['r'], 'TerritoryContest')
