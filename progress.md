@@ -84,6 +84,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (132) (08da5e4, unrun; overturns Built (114)'s sale): `125938` Harkonnen looped 63 times, buying 310 shares
+  for 15,846 and selling 315 for 10,336. The seller was our own `path_check` (every `chtx` sale q -5, our lot; `_txn_rows`
+  labelled sales `ai`), not vanilla, whose `checkCHOAMShares` is skipped for our AIs (cb3e6cf). The start test read
+  income over CH_NONE days and priced the run at CH_IMPACT 0.75 (+6% for 40 shares) while the quote rose 25 -> 34.7; the
+  test then failed, the stake sold at ~0.57 of the buy quote, the pool refilled and the run restarted. `rules/chstake.py`
+  now never sells: a run starts and continues only while quote x mean exp(CH_RUN_IMPACT 10 x kb/total) x kb is paid by
+  free Solari - war Solari - CH_KEEP_SOL plus net income over the run's own 25 x kb/total days (the same-direction
+  cooldown), else `why=path` (hold). Check: no `chbuy why=sold` and no `chtx` q < 0 for our AIs; a started run reaches
+  `sh1` >= 10% of `tot`; the `chtx` `px` rise over a run stays near the model (CH_RUN_IMPACT is from one match).
   Built (131) (fd592c3, unrun; refines 7dbb60a): `125938` C12 g7206 Atreides led DuneGovernor 870 v 688 (`cnasm` ld
   Atreides, lv 886, sv 688); with `obj` diplomatic_congresses the 20-vote ballot needed room, and `emit_shed`'s leading
   pass (`lgl` = `exr` - `shd` = 20, `shd` 0 without a deny) zeroed the whole Governor ballot (`cnact zero fl room`); No
@@ -267,8 +276,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Solari went to 0 (vanilla reserve 1-2k, war 1.8-1.97k, `chbuy why=budget` from g4917) and it stalled ~29 short of the
   line, where shares pay nothing. `_stake_buy` priced only the next lot of 5. `rules/chstake.py`: a stake under the first
   line buys only while the whole shortfall at the quote + price impact is paid by free Solari - war Solari - CH_KEEP_SOL,
-  or net income beats the line's drift inside CH_NONE days; else `chbuy why=path` (hold) or `why=sold` (one lot of 5 a
-  pass, `sellShares`; the sell quote is ~0.57 of the buy quote) when the rest of the path costs more than the shares pay.
+  or net income beats the line's drift inside CH_NONE days; else `chbuy why=path` (hold). Its sale: overturned by
+  Built (132).
   The second-line block test also subtracts the war's Solari and the floor. Check: `chbuy why=path|sold` for a poor
   Harkonnen / Smugglers from g900, `dk sale` in `choam`, a rich faction reaching 10% in a `build` run. Unverified: the
   `sellShares` boot signature (bcheck), the bonus has no Solari price, shares between the lines are never sold.
