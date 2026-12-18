@@ -51,6 +51,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (171) (6c03660, unrun; narrows (165)): the main-base Defense pick is emptied while no active main base is under
+  a real attack (`heal/homespare.clear_idle_alarm`, row `dquiet` f n). Cause (decompile; `140258`, `144005`): the engine
+  ends a Defense Success when `!isUnderSiege && besiegers <= 0 && occupier == null`, the negation of vanilla's
+  `isUnderAttack`; our `base-alarm` forced that true with rebels within 80 of the base, so a prio-10 Defense of every
+  idle army ended in Waiting within 0.5 s while `addOrder` stripped the armies from every lower order (Harkonnen
+  Resupply at Tuoin cancelled `ph 1` 77 times; 18 armies off the Aynha capture at 112:40). An empty pick makes no order;
+  the base stays in `undefendedStructures` (recruiting). A real siege, besieger or occupier keeps the all-in Defense and
+  `home_spare`. Check: no prio-10 Defense `end` Success `ph 1` within 1 s of its `order`; `dquiet` rows; no Resupply
+  `Cancel ph 1 src removeUnit` runs; a real base siege keeps its Defense.
   Built (170) (b519e7e, unrun): the `bstall` streak (`tstall` branch of `econ.build_bres`) restarts when the pair's last
   refusal (map `bstl`) is more than BSTALL_GAP 90 s (3 pick passes) back, as the full-village branch already did with
   FULL_BAN. 144005 had non-full `bstall` rows with `for` 418-4057 (Harkonnen Talron PlascreteFactory 3965,
