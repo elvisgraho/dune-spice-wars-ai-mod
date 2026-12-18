@@ -2138,6 +2138,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
                    'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
                    'logic.state.ChoamMarket.buyShares': buy,
+                   'logic.state.ChoamMarket.sellShares': lambda m, n, f, ref: 1,
                    'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 100.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase'],
                    'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
@@ -2173,6 +2174,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
                    'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
                    'logic.state.ChoamMarket.buyShares': lambda m, n, f, ref: 1,
+                   'logic.state.ChoamMarket.sellShares': lambda m, n, f, ref: 1,
                    'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase'],
                    'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
@@ -2183,6 +2185,41 @@ class EmittedSectionsRun(unittest.TestCase):
                      aiController=Obj(resourceManager=Obj()))
             state = Obj(time=100.0 + 100.0 * i, factions=Arr([us]),
                         choamMarket=Obj(totalShares=1000, openShares=pool, minorHousesShares=500))
+            p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+            p.setup('build_choam_tick')
+            p.regs.update({0: Obj(), 1: 1.0})
+            self.reaches(p, 0, {'end'})
+
+    def test_choam_stake_path_runs(self):
+        """rules/chstake.py `path_check`: a Harkonnen under its first line with too little Solari to pay the path (it sells when
+        the missing part costs more than the shares pay, else holds), a rich one that buys on, and a Corrino (no line) run to the
+        end of the pass. Code path only: no assertion on a sale, a hold or a threshold."""
+        p = self.p
+        frame = p.frames['build_choam_tick']
+        sold = []
+
+        def sell(m, n, f, ref):
+            sold.append(n)
+            return 1
+        by_name = {'logic.state.ChoamMarket.isMarketOpen': lambda m: True,
+                   'logic.state.ChoamMarket.getHolder': lambda m, f: f,
+                   'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: f['shares'] / 1000,
+                   'logic.state.ChoamMarket.getShareBuyPrice': lambda m, f: 40.0,
+                   'logic.state.ChoamMarket.getShareSellPrice': lambda m, f: 25.0,
+                   'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
+                   'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
+                   'logic.state.ChoamMarket.buyShares': lambda m, n, f, ref: 1,
+                   'logic.state.ChoamMarket.sellShares': sell,
+                   'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+                   'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
+                   'ent.Faction.getCachedResNetProd': lambda f, i: f['net']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        for i, (kind, shares, sol, net) in enumerate((('Harkonnen', 10.0, 500.0, -5.0), ('Harkonnen', 90.0, 100.0, 5.0),
+                                                      ('Harkonnen', 40.0, 20000.0, 40.0), ('Corrino', 10.0, 500.0, -5.0))):
+            us = Obj(kind=kind, mainBase=Obj(), shares=shares, sol=sol, net=net, aiController=Obj(resourceManager=Obj()))
+            state = Obj(time=100.0 + 100.0 * i, factions=Arr([us]),
+                        choamMarket=Obj(totalShares=1000, openShares=200, minorHousesShares=500))
             p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
             p.setup('build_choam_tick')
             p.regs.update({0: Obj(), 1: 1.0})
@@ -2206,6 +2243,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
                    'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
                    'logic.state.ChoamMarket.buyShares': buy,
+                   'logic.state.ChoamMarket.sellShares': lambda m, n, f, ref: 1,
                    'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase'],
                    'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
@@ -2242,6 +2280,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
                    'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
                    'logic.state.ChoamMarket.buyShares': buy,
+                   'logic.state.ChoamMarket.sellShares': lambda m, n, f, ref: 1,
                    'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase'],
                    'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
@@ -2286,6 +2325,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
                    'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
                    'logic.state.ChoamMarket.buyShares': buy,
+                   'logic.state.ChoamMarket.sellShares': lambda m, n, f, ref: 1,
                    'haxe.ds.BalancedTree.get': lambda m, key: history,
                    'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase'],
