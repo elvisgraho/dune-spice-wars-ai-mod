@@ -39,6 +39,8 @@ days, `VK_T0` / `VK_L0`) replaces the prior for the main base when it is faster.
 - finish  the base is damaged (lr <= VP_DAMAGED): the same formula (the remaining hp only through lr), label only.
 - run     our response already is intervene on this leader: (raw without assembly) x VP_KEEP, below the start edge, so
           deadline jitter does not downgrade and relaunch it.
+          Until a strike is committed (no damage taken) the pre-strike days are the campaign's own: muster = prior assembly left, a go on
+          the walk (`arr`) = its stack's GO_DUE, overdue counted again; a regrouped go restarts at max(prior, days already taken).
 It compares against `elr`, the real days (the +1 day of `bke` is for ratios only). `raw` is stored per faction (`VK_RAW`) for
 rules/research.py's deadline.
 
@@ -292,6 +294,26 @@ def build_victory_tick(cx, helpers):
     # formed). In attrition (phase 0, or no phase yet) nothing has assembled or arrived: killplan 120610 held `run` for 1700 s with
     # every campaign sample in phase 0 (Pm / Da 0.27 against the entry bar 1.65), the assembly days never counted again
     cbe = bks.camp_base(fb, b, cx, fac, cur, 'v_nrun')
+    # the days before the first strike are the campaign's own, not the prior's, until a strike is committed or the base has lost life
+    # (killplan 030945: the assembly + walk + kit wait took 30 days of a plan that read kd 3 and held `intervene` 940 g): the muster
+    # counts what is left of the prior assembly, an overdue muster counts its overdue again (rules/hegfinish.py's overdue rule: a plan
+    # that is late is no nearer than it is late), a go on the walk counts the stack's due time on the ring (map GO_DUE: the go time + the
+    # longest member walk, this target from where the armies stand), a stack past its due counts the overdue again. A go that regrouped
+    # (no due) restarts: at least the prior assembly, and no less than the decision has already taken
+    pex, pdu = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    pfl = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=pfl, value=False)
+    fb.op('Mov', dst=pex, src=b.const('f64', 0))
+    fb.op('Mov', dst=pdu, src=b.const('f64', 0))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_T0), fac, 'v_pnf', dst=pex)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_L0), fac, 'v_pnf', dst=pdu)
+    fb.op('Sub', dst=pex, a=t, b=pex)
+    fb.op('SDiv', dst=pex, a=pex, b=b.const('f64', DAY))  # days the decision has run
+    fb.op('Sub', dst=pdu, a=pdu, b=lr)  # the life ratio taken off since it began
+    fb.op('JSGt', a=pdu, b=_ratio(fb, b, 0.01), offset='v_pnf')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(cbe)), offset='v_pnf')
+    fb.op('Bool', dst=pfl, value=True)  # no strike yet, no damage: the pre-strike days still count
+    fb.label('v_pnf')
     cph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cbe))
     fb.op('JNull', reg=cph, offset='v_att')
     cpi = fb.reg(cx.t('i32'))
@@ -299,10 +321,33 @@ def build_victory_tick(cx, helpers):
     fb.op('JEq', a=cpi, b=b.const('i32', 0), offset='v_att')
     fb.op('Mov', dst=mode, src=fb.string('run'))
     fb.op('Mov', dst=raw, src=dd)  # assembled already
-    fb.op('Mul', dst=need, a=dd, b=_ratio(fb, b, VP_KEEP))
+    fb.op('JFalse', cond=pfl, offset='v_run')
+    dvv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(cbe))
+    fb.op('JNull', reg=dvv, offset='v_nodue')
+    fb.op('SafeCast', dst=pdu, src=dvv)
+    fb.op('Sub', dst=pdu, a=pdu, b=t)
+    fb.op('SDiv', dst=pdu, a=pdu, b=b.const('f64', DAY))  # days to the stack's due on the ring (negative: overdue)
+    fb.op('Mov', dst=mode, src=fb.string('arr'))
+    fb.op('JAlways', offset='v_pabs')
+    fb.label('v_nodue')
+    fb.op('JNotEq', a=cpi, b=b.const('i32', 1), offset='v_att')  # a go / regroup with no due: restarts as an assembly
+    fb.op('Sub', dst=pdu, a=_ratio(fb, b, VP_ASM_D), b=pex)  # the muster: what is left of the prior assembly (negative: overdue)
+    fb.op('Mov', dst=mode, src=fb.string('asm'))
+    fb.label('v_pabs')
+    fb.op('JSGte', a=pdu, b=b.const('f64', 0), offset='v_pab2')
+    fb.op('Sub', dst=pdu, a=b.const('f64', 0), b=pdu)  # overdue counts again
+    fb.label('v_pab2')
+    fb.op('Add', dst=raw, a=dd, b=pdu)
+    fb.label('v_run')
+    fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_KEEP))
     fb.op('JAlways', offset='v_need')
     fb.label('v_att')  # held, still assembling: the keep factor stays (no relaunch on jitter), the assembly days count
-    fb.op('Add', dst=raw, a=dd, b=_ratio(fb, b, VP_ASM_D))
+    fb.op('Mov', dst=pdu, src=_ratio(fb, b, VP_ASM_D))
+    fb.op('JFalse', cond=pfl, offset='v_atn')
+    fb.op('JSGte', a=pdu, b=pex, offset='v_atn')
+    fb.op('Mov', dst=pdu, src=pex)  # no less than this decision has already taken without a strike
+    fb.label('v_atn')
+    fb.op('Add', dst=raw, a=dd, b=pdu)
     fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_KEEP))
     fb.op('Mov', dst=mode, src=fb.string('asm'))
     fb.op('JAlways', offset='v_need')
