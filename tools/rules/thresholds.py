@@ -1061,6 +1061,7 @@ TR_TRIES = 3         # offers per faction and tax
 TR_TTL = 60          # s: a published need not refreshed is dead
 TR_BUSY = 3          # s: a trade attempt marked in progress blocks a second one this long
 SPX_LOG_T = 60       # s: `spxhold` log throttle per faction (a diagnostic pace)
+QH_LOG_T = 60        # s: `qhold` log throttle per faction (a diagnostic pace; rules/questhold.py)
 TR_IN_WIN = 450      # s before the tax inside which an incoming deal is read against the shortfall (15 game days)
 TR_IN_EPS = 5        # Spice: an incoming deal that deepens the gap by no more than this passes
 TR_KEEP_SOLARI = 1000    # stock kept before a resource is offered (the lowest-opportunity-cost give is the one furthest above its keep)

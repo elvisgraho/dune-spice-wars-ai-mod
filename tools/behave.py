@@ -109,6 +109,7 @@ from rules.doctrine import build_doctrine  # noqa: E402
 from rules.research import build_research_steer  # noqa: E402
 from rules.siegespend import build_siege_choam  # noqa: E402
 from rules.trade import build_spice_hold  # noqa: E402
+from rules.questhold import build_quest_hold  # noqa: E402
 from rules.taxprobe import build_tax_settle  # noqa: E402
 from rules.oppress import build_oppress
 from rules.orders import *  # noqa: F401,F403
@@ -333,6 +334,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_mp_gate(cx, helpers, new_ids))  # ... unit picks ignore the Manpower goals
     report.update(build_cp_need(cx, helpers, new_ids))  # ... CP building scored when the army is capped
     report.update(build_cp_defense(cx, helpers, new_ids))  # ... no all-in defense because CP is full
+    report.update(build_quest_hold(cx, helpers, new_ids))  # rules/questhold.py: a Spice-costing quest waits while the tax would go uncovered
     report.update(build_spice_hold(cx, helpers, new_ids))  # rules/trade.py: vanilla's Spice exchange keeps the share the tax needs
     report.update(build_tax_settle(cx, helpers, new_ids))  # rules/taxprobe.py: log the contract's numbers at the settle (`taxat`)
     report.update(build_siege_choam(cx, helpers, new_ids))  # rules/siegespend.py: vanilla's CHOAM share buy waits while our base is besieged
