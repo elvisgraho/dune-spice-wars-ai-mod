@@ -1040,6 +1040,7 @@ CN_INV_COST = 10      # Landsraad_CharterInvestmentCost: Influence a charter inv
 CN_VOTE_STEP = 10     # Landsraad_VotesStep: ballots move in steps of this many votes
 CN_CONDUCT = 'cncd'   # pair map: faction -> (faction -> game time): a faction publicly at war with the leader that had voted at our Diplomatic Congresses / deny ballot with nothing on our choice (observed conduct, read only by our own ballot: rules/council.py)
 CN_DEF_TTL = 900      # s (30 game days): how long such a record discounts that faction's votes still to come from the plausible support (`pl`; the margin never counted them)
+CN_CUT_MARGIN = 10    # votes: slack above the opposition's reach (+ the tie-breaker) that a surplus cut keeps (`cnact` act `cut`, rules/councilsteer.py): compileVotes scales votes by attributes 1104 / 1105 / 1142 (unread), so the open tally is not exact. A guess, one vote step
 
 # ---- mixed play (rules/vgate.py)
 # Group focus (rules/focus.py, COMBAT-PUSH item 3): which enemy a local group on one mission fights. Provisional, first build.

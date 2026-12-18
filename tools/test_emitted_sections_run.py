@@ -2874,6 +2874,23 @@ class EmittedSectionsRun(unittest.TestCase):
                     if r['act'] == 'lost':
                         self.assertIn((r['r'], 0), [(k, n) for k, _, n in sets])
 
+    def test_council_vote_cut_keeps_a_ballot_that_still_beats_the_opposition(self):
+        # a paid ballot on the winning side may be cut (`cnact` act `cut`), never below what keeps it ahead of the votes
+        # already on the other choice; whether and how far to cut is the AI's choice (live)
+        no, yes = (1, False), (1, True)
+        for mine, rival_votes in ((80, 5), (80, 60), (30, 100)):
+            with self.subTest(mine=mine, rival_votes=rival_votes):
+                self.p.logs = []
+                sets, rows, _ = self._council_ballot(None, ['Other'], [[yes, no]], pv=mine, left=0, committed=True,
+                                                     side={'Atreides': [(yes, mine)], 'Harkonnen': [(no, rival_votes)]})
+                self._assert_ballot(sets, ['Other'], rows)
+                for r in rows:
+                    if r['act'] == 'cut':
+                        self.assertIn((r['r'], r['want']), [(k, n) for k, _, n in sets])
+                        self.assertLess(r['want'], r['n'])
+                        self.assertGreater(r['want'], rival_votes)
+                        self.assertIn('ld', r)
+
     def _vapors_run(self, own_army):
         """Toxic Vapors value / cost decision (rules/opsbrain/vapors.py `_vapors`) on a zone with one standing enemy army
         (and optionally one of ours): which label the zone try reaches, the cast's first op (`MakeEnum`) or its skip."""
