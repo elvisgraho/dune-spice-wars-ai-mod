@@ -395,7 +395,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   387k (retreat knows no marching stack; no evidence for a hold number yet).
 - Killplan `020953` (ef2c1cd: council commit hold on placed ballots, Governor race, annex hold / reach / apay, worm
   remnant cut, micro flee skip, raids vs Annex, astall, march / go fixes): council 1 passed (no freeze), Atreides
-  Hegemony win g3752 (005819: g3839). Analysis agent on it.
+  Hegemony win g3752 (005819: g3839). Seen working: one `cnact commit` per faction at all 6 councils (`cap` 0),
+  `areach` (67), `nlarm` fields, `apay paid` (33), `raid skip why annex` (585), `fskip` (168), `late` (378), `strike
+  Mc`, `starved` 9 (005819: 23). Not exercised: Governor race, `ayield`, `agap`, `astall`, the `apay` refund, `raid
+  abort why annex`, `nrel` / `nowar`, Cease Fire (Atreides never cast it). Base: the only siege was Fremen alone at
+  g1160 (40000 -> 31944, allies ~100 s late); goes 1635-3330 dissolved (late `dep`, worm flees, `kabort`); no Atreides
+  village taken. Fix agents on: go wave cohesion, leader-village Annex starvation (second case), worm-fled marchers
+  rejoining the go, the `dact` ArmyFight re-issue spam (Fremen 2808 / 21263, 50 in 12 s g1845), and Influence idle at
+  its cap (Fremen 200 for ~2900 s).
 - AI-POLICY.md compressed (3d58a5e): 230 -> 198 kB (history narration and per-match evidence cut to one-line "why not
   X" with commit ids; every rule, threshold, row name and docstring-cited heading kept; the kit preparer text fixed to
   `designate.kit_preparer`'s order). A second pass could cut 3b and 5a further.
