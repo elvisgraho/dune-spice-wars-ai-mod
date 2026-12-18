@@ -361,8 +361,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Harkonnen g2250 stock 583 vs 584: the `spice-hold` margin (da2e76b, SPX_MARGIN 10 % of the gap) was ~1 Spice at gap 10.
   Built (66) (7a27458, unrun; overturns da2e76b's margin): `build_spice_hold` keeps to vanilla's own target `cost x
   storedSpiceMultiplier - stock` (at least the gap), capped at 1; SPX_MARGIN gone; `spxhold` gains `buf`. Check: `taxpre`
-  w 1 `stk` >= `cost`, `taxat` `has` 1. Agent on: Atreides g1500 240 vs 273: `snap` spi 269 -> 192 between g1410 and
-  g1430 while Solari rose ~90 above its pace (a sale?), no `tsend`, no Spice cost in data.
+  w 1 `stk` >= `cost`, `taxat` `has` 1.
+  Built (72) (9b469fd, unrun): Atreides' ~100 Spice steps every 900 s (g1410-1440, 2310-2340, 3210-3240; the g1500 tax
+  240 vs 273) are vanilla `AIQuests.checkQuests` auto-completing Contraband Supply subquests (`CSW_*`: condition
+  `Me_HasTRes` Spice 100, effect `TRes_Lose` it, for 30-100 Manpower / Influence / Intel / Authority / Favor; spawned
+  every `Quest_Contraband_CommonDuration` 20 + `GracePeriod` 10 d once attribute 13 is held); the tax never enters it.
+  `rules/questhold.py` wraps that `Subquest.complete`: a subquest whose conditions cost Spice (price from its own
+  `Me_HasTRes` Spice entry, so `RM_FindValuables` 300 too) returns Invalid while stock - price + net x time left x
+  TR_HARVEST is under the tax; vanilla asks again next pass. Row `qhold`. Check: `qhold` near g1410 / 2310 / 3210, no
+  Spice step while short of the tax. Unread (no behavior hangs on it): why only Atreides held attribute 13.
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).
