@@ -84,6 +84,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (140) (951fde3, unrun; refines d72decc = Built (126) and de54789 = Built (128)): `125938` the village strike
+  never landed. (a) `vs_yield` read the member's power post `bcvsf` (written only by a pass that tests V, fresh 20 s);
+  Smugglers' g6855 pass ended `footx` why 1, so the press picked Aynha (g6870) and Tuoin (g6940) and dropped each `vs`
+  10 s later. A membership stamp `bcvsm` / `bcvsmt` is now posted first in every strike pass and the yield reads it; a
+  village the member's own spare power alone beats at BK_PRESS stands (pick, keep, raid's pressed village): Tuoin M
+  715k against H 322k, hw 1, beat walking to V = Sadram (hw 0, H 627-800k, the partners never came). (b) Lone siege:
+  Smugglers' 18 armies rode Fremen's 110 s old `bcffgo` (Fremen retreated at K 143k) and sieged Sadram alone
+  g7015-7055; ForcePeace g7060.1 ended one faction's war for 100 Influence. Decision: packs arrive together within
+  their walk difference (sync kept), no hold at V's ring, a strong pack goes alone; no new launch rule. (c) The `vs_l2`
+  second run's `footx` shared the first run's throttle (`bcffxx`); it has its own (`bcffxv`) and a `v2` field. Check:
+  no `drop why vs` 10 s after a pick; `footx` `v2` 1 rows with V's why / nc / pb / pn / nl; two members' `footsg` n>0
+  within ~30 s. Agent on: `vs_credit` counting a partner's free power while its pack is not coming.
   Built (139) (d6978e9, unrun; refines 619883f / 057b243 and 6fba72c): `125938` Smugglers' water stalled at 25-33
   g720-4300 (`footx` why 4 `nc` 0, 35 rows g1845-3330; `trippick` lack 96-121 rows per 500 g in g2500-3500). The reach
   owner was asking all along (`reach_want` held in 26 of 28 windows, `rsteer` why `have` from g2738): research had no
