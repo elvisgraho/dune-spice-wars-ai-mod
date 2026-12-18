@@ -826,7 +826,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   and the first scan with a payable candidate lifts the gauge to GAUGE_FIRE once (row `alift`). Check: `alift` then an
   Annex `order` within seconds; no `MissingResources` end while a payable `ascore` candidate stands; one `alift` per
   arming. Open: an unaffordable top village leaves `akeep` while something else is payable.
-  Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, closed normally. Analysis running.
+  Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, no trap. No Governor ballot all game:
+  Harkonnen's Governor charter rose 51 -> 119 (C5-C9) with no click, and the three deniers clicked another charter above
+  it every council (144 `block` clicks = 1435 Influence; C9 121 vs 119). g3 worked (Harkonnen `rsv` 0, stock never at
+  the cap, every ballot won). g1 / g2 / (9) not exercised. Influence lost on ballots ~510 (042317 ~10). Open (agents
+  running): `emit_lost_drop`'s hopeless test runs before g1's free-vote gate (7 free ballots dropped); `_answer` counts
+  factions that already acted as able to answer (Fremen 410 paid lost 453 v 482 C8, Atreides 100 paid C6); `trim` after
+  `cut` keeps a hopeless remainder; Built (8) did not hold (4 `stop src checkRegroupOrder` on Defense ArmyFight 3-5.5 s
+  after the order); Harkonnen never clicks for the Governor while the denial holds by 2; Atreides `opag la` alternates
+  0 / 2 and its Landsraad level decays (`agmove` only from g4621).
   Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
   though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
   base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
