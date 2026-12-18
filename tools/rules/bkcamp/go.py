@@ -460,8 +460,9 @@ def _emit_go(c):
     fb.op('JAlways', offset='ga')
     fb.label('gab_d')
     b.call('hl.types.ArrayObj.push', garr, fb.dyn(y))
-    # `gfar` is the pmx row's test (`_arrive_gate(full=True)`): an army that passes it can reach the base once resupplied
-    _arrive_gate(fb, b, cx, helpers, y, be, 'ga_gf', 'ga_gr', full=True, route=True)
+    # `gfar` is the pmx row's test (`_arrive_gate(full=True, idle=True)`): an army that passes it can reach the base: at max supply when vanilla's
+    # idle resupply refills it (under 90 %), at the supply it has otherwise, i.e. the dispatch's own number (killplan 052625: 12 held `skip refill` at su 93-99 %)
+    _arrive_gate(fb, b, cx, helpers, y, be, 'ga_gf', 'ga_gr', full=True, route=True, idle=True)
     fb.op('Incr', dst=nrch)
     fb.op('Call3', dst=gmq, fun=helpers['rlen'], arg0=y, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))  # the walk the march takes (zone route)
     fb.op('Mov', dst=gst, src=b.call('ent.Unit.getSpeed', y, spd_ref))
