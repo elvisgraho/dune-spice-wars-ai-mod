@@ -304,6 +304,12 @@ def _emit_muster(c):
         _emit_pin_alive(fb, b, cx, st, fac, pn, ffpa)
     ffse = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ffse, src=stg)  # null without a staging structure (its reads are behind the same test)
+    # the `footx` row's `ms` / `ng` / `nl` are written before the first exit to `ff_d` (it logs them on every path)
+    ffms = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ffms, src=zero)
+    ffng, ffnl2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ffng, src=zero)
+    fb.op('Mov', dst=ffnl2, src=zero)
     if pinned:
         fb.op('JTrue', cond=ffpa, offset='ff_srch')
     fb.op('JNull', reg=fsv, offset='ff_nf')
@@ -406,8 +412,6 @@ def _emit_muster(c):
     ffbv = _global_map(fb, b, cx, bks.FOOT_CLAIM)
     ffbt = _global_map(fb, b, cx, bks.FOOT_CLAIM_T)
     # our armies' largest max supply: the reach projection of `_foot_reach` (shared.py) uses it, as `_arrive_gate(full=True)` does
-    ffms = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ffms, src=zero)
     ffmj = fb.reg(cx.t('i32'))
     ffma = _army_loop(fb, b, my, mlen, ffmj, 'ffm', 'ffmd')
     fb.op('JNotNull', reg=b.field(ffma, 'harvestComponent'), offset='ffm')
@@ -424,9 +428,6 @@ def _emit_muster(c):
     ffrc = fb.reg(cx.t('bool'))  # the candidate's capture puts the base in reach
     # candidates the scan dropped: `ng` not nearer the base than our staging (a village past FF_MIN, beyond BC_FOOT_NEAR), `nl` out of the
     # stack's supply reach (`_village_leg` with the largest max supply `ms`): `nc` 0 with `nl` > 0 = the reach, not the map
-    ffng, ffnl2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ffng, src=zero)
-    fb.op('Mov', dst=ffnl2, src=zero)
     b.loop_head('ffl')
     fb.op('JSGte', a=ffk, b=b.field(ffvl, 'length'), offset='ffl_d')
     ffs = b.cast(b.call('hl.types.ArrayObj.getDyn', ffvl, ffk), 'ent.Structure')

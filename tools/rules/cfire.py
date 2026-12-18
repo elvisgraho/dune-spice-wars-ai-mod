@@ -126,6 +126,7 @@ def build_cfire(cx, helpers, new_ids):
     fb.op('Mov', dst=pr, src=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg))
     fb.label('cf_pr')
     fb.op('Bool', dst=have, value=False)
+    fb.op('Mov', dst=dmin, src=b.const('f64', 0))  # read only once `have` is set; written here so every path has it (bcheck)
     vl = b.field(_state(fb, b, cx), 'villages')
     fb.op('JNull', reg=vl, offset='cf_av')
     k = fb.reg(cx.t('i32'))
