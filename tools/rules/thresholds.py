@@ -414,7 +414,7 @@ UHQ_MIN = 3        # HQ cap = max(UHQ_MIN, UHQ_PER_VILLAGE x our villages); buil
 UHQ_PER_VILLAGE = 3
 UHQ_AUTH = 5       # Annex reserve: next HQ's Authority = this x (HQs + 1) (data: InstallUWHeadquarter 5 + 5 per existing)
 UHQ_SOFT_PER_VILLAGE = 2  # Annex reserve only from this x our villages HQs on (below: HQs go up while the Annex is far)
-UHQ_NEAR_AU = 60  # ... or while Authority is within this of the cheapest Annex (~4 min of Smugglers income: about to launch)
+UHQ_NEAR_AU = 180  # ... or while Authority is within this of the cheapest Annex (~13 min of Smugglers income 0.23/s). Was 60: choamcouncil 011037, three installs of 35 (g2205, g2396, g2603) took each ~200 s of income with the Annex 124-181 short, one Annex in 1360 s; an install must not eat the income of an Annex that is saved for within ~13 min
 UHQ_RES_T = 120    # ... the cheapest Annex cost (annex.py `acmin`) counts this long after its last scoring
 UHQ_LV_T = 300     # ... and this long (and no pay bypass) while a village-reach stone was scored that recently (`lvst`): scans pause up to 290 s
 UHQ_MB_R = 500     # placement: a host village within this of its owner's main base scores up to ...

@@ -237,6 +237,28 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
     n = b.field(0, 'length')
+    # launch gap (choamcouncil 011037: Atreides' Zay-dak, cost 18 with Authority 28-79, best `ascore` g1850-2070, no launch row
+    # of any kind): every Annex scoring pass is one launch attempt (vanilla's tryAction), so the time since the faction's last one
+    # (map `alat`) is the gauge's dead time. Logs `agap` (f, gap s, n candidates, au) when it passed 90 s, per 30 s
+    ag_no = _uid('agn')
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=ag_no)
+    agt = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=agt, src=b.field(_state(fb, b, cx), 'time'))
+    agv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'alat'), fb.dyn(1))
+    agw = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=agw, src=agt)
+    fb.op('JNull', reg=agv, offset='ag_set')
+    fb.op('SafeCast', dst=agw, src=agv)
+    fb.label('ag_set')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'alat'), fb.dyn(1), fb.dyn(agt))
+    fb.op('Sub', dst=agw, a=agt, b=agw)
+    fb.op('JSLt', a=agw, b=b.const('f64', 90), offset=ag_no)
+    _throttle(fb, b, cx, 'agap', 1, 30, ag_no)
+    agn = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=agn, src=n)
+    _log_ev(fb, b, cx, helpers, 'agap', [('f', fb.get(1, 'kind')), ('gap', agw), ('n', agn),
+                                         ('au', b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)))])
+    fb.label(ag_no)
     # per-pass drop counts for the `annempty` row at the end (what emptied the map of an Annexation that ends Invalid)
     dnc, cut, csx, cre, cst, ldrop = (fb.reg(cx.t('i32')) for _ in range(6))
     for r_ in (dnc, cut, csx, cre, cst, ldrop):
