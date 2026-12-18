@@ -85,6 +85,7 @@ def build_council_speaker(cx, helpers, new_ids):
     fb.label('sp_end')
     fb.end_try(g)
     _call_orig(fb, res, tid, len(args))
+    fb.label('ret')
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
