@@ -589,7 +589,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   rich pursuer is met by the ballot deny, not clicks; a block needs the target publicly eligible (`cnfin`); a `watch`
   faction blocks once the banked Governor score is >= 50 and a rival is eligible (`cnact block` obj `watch`); the
   richest denier clicks (`rich`). Open (live): a pursuer front-load margin beyond best + 1. Check (govlead): several
-  `invest` rows a pass, no `block` while all `inel`, `watch` blocks from the pass after a rival turns eligible. Micro flee
+  `invest` rows a pass, no `block` while all `inel`, `watch` blocks from the pass after a rival turns eligible.
+  Killplan `030945` (4fadf5d: march stack / column, worm-held marchers, micro one owner, regroup lend, `rhop`): Atreides
+  Destroyed g2922 (base kill), then `end: win Hegemony Fremen g4097`; HEALTH OK, closed normally. Analysis running. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
