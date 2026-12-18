@@ -1,0 +1,124 @@
+"""Influence at the cap buys Standing: a Non-aggression Pact for a faction no charter admits (AI-POLICY "Standing pact";
+GENERAL "Treaties"; rules/councilinv.py module doc).
+
+The surplus charter buy (`emit_surplus_invest`) has nothing to buy while a faction's Standing is under the 250 every
+non-Governor charter asks (data `eligibilityConds`), and Standing is not sold for Influence: killplan 77bcb093, Smugglers sat
+at its 200 cap g2400-g3240 with Standing 224 / 237. A Non-aggression Pact (`ImproveRelations`) gives +4 Standing per council
+while it stands and its price is Influence (150, decayed by the war's age to a floor), so the Influence above the floor the
+surplus path keeps is spent there, and the charter buy fires when the Standing reaches 250.
+
+`aimod_spact(mil, dt)` is a PROPOSER (rules/pairs.py: `aimod_pdec` decides, prices and sends; kind PK_STAND, lowest priority,
+so no war proposal is forgone). Every SP_T s, for an AI of ours with a Landsraad seat (Fremen has none and no Standing) whose
+Standing is under SP_GOAL and whose Influence is above the floor (the larger of the council / war / break reserve +
+PANNEX_INF and CN_SURPLUS_KEEP x the cap, the same floor `emit_surplus_invest` keeps), it picks the cheapest `_pact_quote`
+among the at-war factions that are none of: a FP_SKIP faction (treaties broken at no Landsraad cost), the leader our victory
+response targets or a coalition member (`aimod_pstance` != none: their own pact producers), a faction we hold a siege on
+(`psh`; a pact breaks it) or that besieges our structure (`pbs`: the break's case), one we hold a war decision on
+(`pactkeep.war_intent`: dmz, guard, base-kill proposals and their wake records), one our own offer waits on (`pto`); and not
+while a rally of ours stands (`rly`: a danger on our land, the at-war power around it is who we fight). It stops buying
+once SP_MAX peace partners are held (a truce ends our wars on that pair), when the price does not fit above the floor, and
+when Standing reaches SP_GOAL. It keeps the floor in map `spfl` for the dispatcher, which sends only when Influence covers the
+quote plus that floor. Only the Influence above the floor is spent, so council ballots and charter clicks come first.
+Not built here: selling the overflow for Solari (no pact partner, no buyer: partners exclude at-war factions; a Solari need
+already takes Influence above the reserve as a give, rules/tradegoods.py `_pick_give`)."""
+from rules.common import *  # noqa: F401,F403
+from rules.ballotviews import _faction_list
+from rules.councilobj import inf_reserve
+from rules.pairs import _pair_map, _pact_quote, propose, PK_STAND, SP_FLOOR
+from rules.pactkeep import war_intent
+from rules.vgate import vanilla_gate
+
+
+def build_stand_pact(cx, helpers, stance):
+    """aimod_spact(mil, dt): the Standing pact proposer (module doc). Fails safe: in a trap."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    guard = fb.try_()
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=b.field(fac, 'aiController'), offset='end')  # a human buys by hand
+    vanilla_gate(fb, b, fac, 'end')
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='end')
+    t = fb.reg(f64)
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    _tick(fb, b, cx, t, SP_T, 'end')
+    flm = _global_map(fb, b, cx, SP_FLOOR)
+    b.call('haxe.ds.ObjectMap.remove', flm, fb.dyn(fac))  # rewritten below while the proposal holds
+    fb.op('JFalse', cond=b.call('ent.Faction.hasAccessToLandsraad', fac), offset='end')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', CN_RES_STANDING)), b=b.const('f64', SP_GOAL),
+          offset='end')
+    # a rally of ours: the at-war power around our structure is who we fight
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(fac)), offset='end')
+    # the floor: reserves + the Annex price, or the keep share of the cap (the surplus charter buy's, rules/councilinv.py)
+    inf, cap, cv, fl, rs, q, cq, bq = (fb.reg(f64) for _ in range(8))
+    fb.op('Mov', dst=inf, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    fb.op('Mov', dst=cap, src=inf)
+    mxi = b.call('ent.Faction.getMaxResStock', fac, fb.string('Influence'))
+    fb.op('JNull', reg=mxi, offset='spnc')
+    fb.op('SafeCast', dst=cv, src=mxi)
+    fb.op('JSLte', a=cv, b=inf, offset='spnc')
+    fb.op('Mov', dst=cap, src=cv)
+    fb.label('spnc')
+    fb.op('Mul', dst=fl, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
+    inf_reserve(fb, b, cx, fac, rs)
+    fb.op('Add', dst=rs, a=rs, b=b.const('f64', PANNEX_INF))
+    fb.op('JSGte', a=fl, b=rs, offset='spnk')
+    fb.op('Mov', dst=fl, src=rs)
+    fb.label('spnk')
+    fb.op('JSLte', a=inf, b=fl, offset='end')  # nothing above the floor
+    tm = b.field(fac, 'tradeManager')
+    fb.op('JNull', reg=tm, offset='end')
+    facs, nf = _faction_list(fb, b, st, 'end')
+    psh, pbs, pto = (_pair_map(fb, b, cx, n, fac) for n in ('psh', 'pbs', 'pto'))
+    bx = fb.reg(cx.t('ent.Faction'))
+    x = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=bx)
+    fb.op('Mov', dst=bq, src=b.const('f64', 0))
+    i, np_, stc = (fb.reg(i32) for _ in range(3))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    fb.op('Mov', dst=np_, src=b.const('i32', 0))
+    b.loop_head('spl')
+    fb.op('JSGte', a=i, b=nf, offset='spd')
+    fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=x, offset='spl')
+    fb.op('JEq', a=x, b=fac, offset='spl')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='spl')  # eliminated
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='spw')
+    fb.op('Incr', dst=np_)  # a peace partner already
+    fb.op('JAlways', offset='spl')
+    fb.label('spw')
+    for name in FP_SKIP:
+        fb.op('JEq', a=b.call('String.__compare', b.field(x, 'kind'), fb.dyn(fb.string(name))), b=b.const('i32', 0),
+              offset='spl')
+    fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)  # also rewrites the siege record `psh`
+    fb.op('JNotEq', a=stc, b=b.const('i32', 0), offset='spl')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', psh, fb.dyn(x)), offset='spl')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', pbs, fb.dyn(x)), offset='spl')
+    war_intent(fb, b, cx, fac, x, 'spwi', t)
+    fb.op('JAlways', offset='spl')
+    fb.label('spwi')
+    _age(fb, b, cx, pto, x, t, 'spto', dst=q)
+    fb.op('JSLt', a=q, b=b.const('f64', PD_HOLD), offset='spl')  # our own offer still waits for its answer
+    fb.label('spto')
+    fb.op('Mov', dst=cq, src=_pact_quote(fb, b, cx, tm, fac, x, False))
+    fb.op('JNull', reg=bx, offset='sptk')
+    fb.op('JSGte', a=cq, b=bq, offset='spl')  # the cheapest quote
+    fb.label('sptk')
+    fb.op('Mov', dst=bx, src=x)
+    fb.op('Mov', dst=bq, src=cq)
+    fb.op('JAlways', offset='spl')
+    fb.label('spd')
+    fb.op('JNull', reg=bx, offset='end')
+    fb.op('JSGte', a=np_, b=b.const('i32', SP_MAX), offset='end')
+    fb.op('Sub', dst=q, a=inf, b=bq)
+    fb.op('JSLt', a=q, b=fl, offset='end')  # the price does not fit above the floor
+    b.call('haxe.ds.ObjectMap.set', flm, fb.dyn(fac), fb.dyn(fl))
+    propose(fb, b, cx, fac, bx, PK_STAND, t)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    return fb.build()

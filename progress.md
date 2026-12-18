@@ -15,12 +15,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   g3720); its gains after g900 were 5 neutral villages (Za-iel and Rabnah +1800 each, by Peaceful Annex); Fremen was
   closest (26.1k, own finish ~23 d). Agents on, one each: (a) the g2500 stand-down: strike 3 (the first joint one) took
   36.1k -> 22.8k at 135-250 hp/s, then `vdec iv rej bind kill kd 73` (was 21-30 at g2490 `mode run`), every member
-  `bcmem release why go`; (b) no order on the leader's villages or public slots (`bkden rd 1`, `footgo` with no order
-  700 s, all 8 later sieges on far-east neutrals, no Fremen Liberate); (c) piecemeal strikes at ~1:1 (g1906-1926 three
-  separate contacts, coalition 1.6M -> 0.8M vs Atreides -0.4M) and Built (64)'s hold; (d) forced peace: no defect (below); (e) -> Built (70).
+  `bcmem release why go`; (b) -> Built (75); (c) -> Built (74); (d) forced peace: no defect (below); (e) -> Built (70).
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
-  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) Atreides `areach pa
-  MissingResources([])` x9 at au 435-500, 22-24 idle armies; (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
+  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
   `rally race rem` 303-535; (45) / (52) -> Built (69). (54), (57),
   (61): no Annex / Pillage on a `vhu` village or an Atreides one; (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5
   armies for base 38.4k -> 36.2k): wait for the kill analysis.
@@ -361,8 +358,40 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Harkonnen g2250 stock 583 vs 584: the `spice-hold` margin (da2e76b, SPX_MARGIN 10 % of the gap) was ~1 Spice at gap 10.
   Built (66) (7a27458, unrun; overturns da2e76b's margin): `build_spice_hold` keeps to vanilla's own target `cost x
   storedSpiceMultiplier - stock` (at least the gap), capped at 1; SPX_MARGIN gone; `spxhold` gains `buf`. Check: `taxpre`
-  w 1 `stk` >= `cost`, `taxat` `has` 1. Agent on: Atreides g1500 240 vs 273: `snap` spi 269 -> 192 between g1410 and
-  g1430 while Solari rose ~90 above its pace (a sale?), no `tsend`, no Spice cost in data.
+  w 1 `stk` >= `cost`, `taxat` `has` 1.
+  Built (75) (d83778f, unrun; narrows f3e8364 / 2125d85): (1) members read the leader's forecast slots from the PUBLIC
+  maps (`capcontest.public_slot_uid`: `vhu*p` while `vhc*p` lands within the published `bkdh` + CAP_PUB_SLACK_D 1 d), not
+  its own slots plus the own verdict `vhs` (against its own `fr` 3-5 d vs the published `fin` 10-22 d: 18 of 60 slots read
+  late, Hal-Al'fir g2980 `skip race` while in `u2` / `pu2`); feeds raid's race skip and ranking, siege 1e, pressready and
+  the `DEN_CAP_W` Annex contest. (2) Once `footgo` is out, an army already off our land is not refused on walk supply
+  while the way on is no longer than the way back (`_village_leg` `walker`; Harkonnen's Rabnah `footgo` g2770 10 armies,
+  then `mskip gs 7 n 0` g2800, same g3425; `mskip` gains `sp`). Kept: `bkden rd 1` (904bc85 / 6c0e8e9 / 221611); the
+  g3040 Hal-Al'fir Pillage cancel (a prio-10 Defense at home). Check: `mskip` `sp`, an order on `pu` villages after
+  `footgo`, no `skip race` on a public-slot village. Agent on: Rabnah (700+ from every member, no raid row at all).
+  Built (74) (3b156b5, unrun; narrows c75ce4e's fixed due): strike 1 (g1370) sent Fremen's 2 armies (197k vs Da 400k,
+  floor 120k) in alone by `kstrike why arrive`: `kdue` 1255 was fixed by the first pass with a walk while Fremen (foothold
+  hold) and Smugglers' 16 armies (`gofoot`) first left at g1340, so `gr_ar` read Smugglers unable to land by kdue +
+  BC_KS_GATHER_MAX (`arr` 0). A member's first send of a go landing later than `kdue` by at most BC_KS_SLIP_MAX
+  (= BC_FF_GO_T 180 s) moves `kdue` / `bcgdu` to its landing (go.py `ad_set`); the ring floor is unchanged. Check:
+  `kstrike arrive` `nm` = the members that left; `kdue` moves once per late member. Strike 2 (g1906-1926): columns from
+  stagings 250+ apart met separate defender groups 6-26 s before the due; Built (64)'s hold kept (g1953-1989 `en` 502k ->
+  353k vs Fremen's like loss: 1:1 wear-down). Agent on: one fight from columns of different bearings.
+  Built (73) (f540e51, unrun; data patch): Atreides' Peaceful Annex refused `MissingResources([])` at Authority 435-500
+  (g2438-2760, g3100-3710, 22-24 idle armies). An empty list = the stock covers the cost and the AI's own reserve blocks:
+  the ability tests `AIController.hasResources(cost, prio 0)` (every reservation counts), and vanilla `AIMilitary.tryAction`
+  adds 0.2 x the missing Authority to `ERRManual` on EVERY unaffordable Annex try, uncapped, freed only when a launch makes
+  an order, which a village no army reaches never gets. Patch: `militaryGauge.Annexation.missingResourceReserveRatio`
+  0.2 -> 0 (our `ares` / `goalhold` hold the Annex Authority). Check: no `pa MissingResources([])` at au >= cost with 50
+  Influence, `pannex` follows; other factions' `ares` and Annex timing unchanged. Risk: Liberate / Pillage / abilities
+  no longer wait on that reserve.
+  Built (72) (9b469fd, unrun): Atreides' ~100 Spice steps every 900 s (g1410-1440, 2310-2340, 3210-3240; the g1500 tax
+  240 vs 273) are vanilla `AIQuests.checkQuests` auto-completing Contraband Supply subquests (`CSW_*`: condition
+  `Me_HasTRes` Spice 100, effect `TRes_Lose` it, for 30-100 Manpower / Influence / Intel / Authority / Favor; spawned
+  every `Quest_Contraband_CommonDuration` 20 + `GracePeriod` 10 d once attribute 13 is held); the tax never enters it.
+  `rules/questhold.py` wraps that `Subquest.complete`: a subquest whose conditions cost Spice (price from its own
+  `Me_HasTRes` Spice entry, so `RM_FindValuables` 300 too) returns Invalid while stock - price + net x time left x
+  TR_HARVEST is under the tax; vanilla asks again next pass. Row `qhold`. Check: `qhold` near g1410 / 2310 / 3210, no
+  Spice step while short of the tax. Unread (no behavior hangs on it): why only Atreides held attribute 13.
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).

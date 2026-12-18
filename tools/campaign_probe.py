@@ -90,7 +90,7 @@ ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 
 
 class Probe:
     # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
-    WANTED = frozenset({'build_force_peace', 'build_uhq_cap', 'build_ndland', 'build_rlen', 'build_rhop', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_muster', '_emit_go', '_emit_raze',
+    WANTED = frozenset({'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_ndland', 'build_rlen', 'build_rhop', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', '_emit_npstage', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', 'build_focus', '_micro_site',
                         'build_retreat', 'build_base_alarm', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
@@ -98,7 +98,7 @@ class Probe:
                         'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup', 'build_raidsup', 'build_opzone',
                         'build_op_test', '_vapors', 'build_cfire', '_build_steal_cancel', 'build_bkill_tick', 'build_victory_tick',
                         'build_bkill_propose', 'build_dip_send', 'build_dip_answer', 'build_dip_war',
-                        'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_dip_stat', 'build_research_steer', 'build_research_start', 'build_research_done', 'build_build_start', 'build_build_done', 'build_rdem', 'build_heg_add', 'build_research_cut', 'build_annex_focus', 'build_choam_tick', 'build_siege_choam', 'build_spice_hold', 'build_tax_settle',
+                        'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_dip_stat', 'build_research_steer', 'build_research_start', 'build_research_done', 'build_build_start', 'build_build_done', 'build_rdem', 'build_heg_add', 'build_research_cut', 'build_annex_focus', 'build_choam_tick', 'build_siege_choam', 'build_spice_hold', 'build_quest_hold', 'build_tax_settle',
                         'build_council_tick', 'build_council_close', 'build_council_vote', 'build_council_commit',
                         'build_pair_decide', 'build_pair_stance', 'build_cg_war', 'build_pair_wake', 'build_peace_gate', 'build_order_war', 'build_order_nowar',
                         'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets', 'build_treason_action',

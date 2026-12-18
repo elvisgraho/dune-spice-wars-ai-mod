@@ -959,9 +959,13 @@ DEN_MIN_D = 10        # days: a leader finish nearer than this leaves no time fo
 DEN_AUTH_CAP = 500    # the Authority stock cap (GENERAL): a capture dearer than the cap can never be saved for
 DEN_CHEAP = 0.35      # a neutral Annex under this share of the capture's cost delays it by that little (not held back)
 DEN_LEAD_W = 1.6      # the leader's own village: its Annex score x this under the reading (instead of BK_ANX 1.3)
-DEN_CAP_W = 1.5       # a neutral village among the leader's counted captures (`vhu` / `vhs`): its Annex score x this (annex/scoring.py leader capture contest; a guess)
-CAP_RAID_W = 0.5      # raid: a neutral village among the leader's counted captures (`vhu` / `vhs`) ranks this x nearer for a plan member (a guess)
+DEN_CAP_W = 1.5       # a neutral village among the leader's counted captures (public `vhu*p` within the published finish, capcontest.public_slot_uid): its Annex score x this (annex/scoring.py leader capture contest; a guess)
+CAP_RAID_W = 0.5      # raid: a neutral village among the leader's counted captures (public `vhu*p` within the published finish, capcontest.public_slot_uid) ranks this x nearer for a plan member (a guess)
 CAP_ANNEX_RACE_D = 3  # days: a neutral village among the leader's counted captures lands within this: we cannot Annex it first (1.5 d on the spot + the walk), so Pillage it (a guess); later: Annex it ourselves
+CAP_PUB_SLACK_D = 1  # days: a public forecast slot (`vhu*p`) counts as a leader capture while its public landing (`vhc*p`) is within the published
+                     # finish (`bkdh`) + this: the closing capture lands AT the finish by construction and the scan is 30 s (1 d) old (killplan 20261218-082449:
+                     # the own verdict `vhs` read the leader's OWN finish `fr` 3-5 d against the published `fin` 10-22 d and dropped slots 2 / 3, so Hal-Al'fir
+                     # g2980 read `skip race`)
 RACE_REF = 275        # Authority a level-2 member keeps for the foothold while no denial reading is fresh AND the muster never priced a foothold (bks.foot_cost wins; annex/scoring.py race reading; killplan 20261217-231522 `footx` cm 241-309, why-4 cost 275-280)
 DEN_HOLD_GAP = 0.4   # the leader's village is saved for (no swap to a cheaper neutral) while its missing Authority is under this share of its cost
 # Annex holds yield (rules/annex/hold.py): a dearer target saved for (ring village, own focus) stands only while its missing Authority
@@ -1061,6 +1065,7 @@ TR_TRIES = 3         # offers per faction and tax
 TR_TTL = 60          # s: a published need not refreshed is dead
 TR_BUSY = 3          # s: a trade attempt marked in progress blocks a second one this long
 SPX_LOG_T = 60       # s: `spxhold` log throttle per faction (a diagnostic pace)
+QH_LOG_T = 60        # s: `qhold` log throttle per faction (a diagnostic pace; rules/questhold.py)
 TR_IN_WIN = 450      # s before the tax inside which an incoming deal is read against the shortfall (15 game days)
 TR_IN_EPS = 5        # Spice: an incoming deal that deepens the gap by no more than this passes
 TR_KEEP_SOLARI = 1000    # stock kept before a resource is offered (the lowest-opportunity-cost give is the one furthest above its keep)
@@ -1114,6 +1119,9 @@ CN_VOTED = 'cnvt'     # map: faction -> f64 number of the council whose Votes ph
 CN_TENT_MARGIN = 30   # votes: what a faction that has placed a ballot but not committed may still move onto the choice we face (`lost` / `cut` / `topup`: its ballot on the open tally counts as cast, plus this); one that has placed nothing counts its whole `getFactionVotesLeft`. A guess, 3 vote steps
 CN_TOPUP_MAX = 60     # votes: the most a ballot is raised by one `topup` (the last faction to commit, `cnact` act `topup`); also bounded by `getFactionVotesLeft` and by the Influence above the reserve. A guess
 CN_SURPLUS_KEEP = 0.75  # share of the Influence cap (`getMaxResStock`) a faction keeps as its ballot bank before it buys a charter onto the agenda with the rest (rules/councilinv.py `emit_surplus_invest`; govlead 065454: all four sat at their cap nearly all game)
+SP_T = 10         # s: the Standing pact producer's pass (rules/standpact.py `aimod_spact`; its proposal lives PD_TTL = 30 s)
+SP_GOAL = 250     # Standing a non-Governor charter asks (data `eligibilityConds`: CouncilSpeaker / Judge / Eye / WaterSellerUnion 250): below it Influence at the cap has no charter to buy, a Non-aggression Pact's +4 Standing per council is the Influence use that moves it
+SP_MAX = 2        # peace partners (pacts of any purpose) a faction holds before it stops buying Standing: a truce ends our wars on that pair
 CN_PURSUE_MARGIN = 10   # votes: slack above the opposition's reach (open votes + what the uncommitted factions may still cast, + the tie-breaker) that a `pursue` Governor ballot asks for instead of every vote the engine takes (rules/councilpool.py `emit_pursue_ask`). One vote step, for `compileVotes` scaling the open tally by attributes 1104 / 1105 / 1142 (unread; CN_CUT_MARGIN's reason). Nothing is added for Influence the others may gain before the close: the clock is paused while a council is open (`cn_nx`: nx 0) and govopen 073058 C1 placed all four ballots within 0.4 real s at one game time (g600.07), so `getFactionVotesLeft` is exactly what each can still cast. Was 200, a guess (abd80f4: 'covers what ballots still to come may add'); 073058 C1 asked 680 for a reach of 475 (163 + 30 + 189 + 83 + 9 + 1) and the tally ended 730-163
 
 # ---- mixed play (rules/vgate.py)
