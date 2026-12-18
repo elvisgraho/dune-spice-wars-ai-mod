@@ -1,6 +1,7 @@
 """Fight retreat, incoming-force keep of a running siege (`sinc`, stage of heal/retreat.py build_retreat)."""
 from rules.common import *  # noqa: F401,F403
 from rules.bkcamp.shared import _take
+from rules.heal.rcause import rc_note
 
 
 def _rt_sinc(rc):
@@ -76,13 +77,28 @@ def _rt_sinc(rc):
     fb.op('Add', dst=sdx, a=sdx, b=sdy)
     fb.op('JSGt', a=sdx, b=b.const('f64', BK_BAL_NEAR * BK_BAL_NEAR), offset='siu')
     _throttle(fb, b, cx, 'sinc', so, SINC_T, 'sil')
-    # the siege's own armies in full (committed), against everything that can be there within SIEGE_INC_T
+    # the horizon is what the capture still needs, SIEGE_INC_T at most (release.py's reading: an army that cannot walk in before the
+    # occupation ends does not contest it; the forecast's radius is horizon x CONTEST_SPD, at least LOCAL). Killplan 20261218-112940:
+    # 9 Fremen Annexes of neutral villages ended `Cancel` by this keep at `fc` 15-70 in the first seconds of the occupation (`apay` why
+    # retreat `pr` 3, a 1.5-day Annex = 45 s) while the local fight read `fightb` b 2-8000 against militia; the armies it counted stood
+    # 291-330 from Eynun for hundreds of s (the same `aw` coordinates in every row), 60 s x 6 = 360 reached them, 44 s x 6 = 264 does not.
+    # No occupation yet (the militia fight) or a stalled one: the whole SIEGE_INC_T
+    fb.op('Mov', dst=sT, src=b.const('f64', SIEGE_INC_T))
+    snow = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=snow, src=b.field(_state(fb, b, cx), 'time'))
+    srem, _spr = _cap_rem(fb, b, cx, sst, snow, 'sin_tk', 'sin_tk')
+    fb.op('JSLte', a=srem, b=b.const('f64', 0), offset='sin_tk')
+    fb.op('JSGte', a=srem, b=b.const('f64', SIEGE_INC_T), offset='sin_tk')
+    fb.op('Mov', dst=sT, src=srem)
+    fb.label('sin_tk')
+    # the siege's own armies in full (committed), against everything that can be there within that horizon
     fb.op('CallN', dst=sfc, fun=helpers['forecast'], args=[1, sse, sT, sdef, sun])
     fb.op('JSGte', a=sfc, b=_ratio(fb, b, SIEGE_KEEP_BAR), offset='sil')
     fb.op('Mov', dst=bal, src=b.const('f64', 0))
     fb.op('Bool', dst=zforce, value=True)
     b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'rlatch', 1), fb.dyn(0),
            fb.dyn(b.field(_state(fb, b, cx), 'time')))  # the latch: _rt_latch holds this fight at 0 for RETREAT_LATCH_T s
+    rc_note(fb, b, cx, 1, 'sinc')  # the `stop` row of the cancel that follows reads it (`rc`, heal/rcause.py)
     _log_ev(fb, b, cx, helpers, 'sinc', [('f', fb.get(1, 'kind')), ('tgt', sst), ('raw%', raw), ('fc%', sfc),
                                          ('n', fb.dyn(b.field(sun, 'length'))), ('x', scx), ('y', scy)])
     fb.label('si_end')

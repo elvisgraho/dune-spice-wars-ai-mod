@@ -216,6 +216,11 @@ target structure's `siege.besiegers`, `-` when not (always `-` for a target that
 - `order` (addOrder): the existing fields plus `arm` = the armies handed to the order, with their distance, at assignment.
 - `phase` (changePhase / nextPhase; `ph` = the phase before), `stop` (src = the caller) and `end` (`why`): the same `arm` = the armies still in the order at that moment.
   A jam in Regroup reads as the `stop` row (`why` Cancel, src `AIOrders.checkRegroupOrder` or the cancelling closure) with every army's distance and whether one besieges.
+  `arm` is `id/dist/b`: the army's id, its distance to the target, `b` when it is among the target's `siege.besiegers` (inside the occupation circle), `-` when it is not.
+  `stop` src `AIUnits.unitMicroManagement` is vanilla's fight retreat, which tests our wrapper of `getWarzonePowerBalance`; `stop` also carries `rc`, the stage of
+  ours that forced that balance to 0 for the faction within RETREAT_LATCH_T (`sinc` = the siege keep, rules/heal/siegekeep.py, row `sinc` the same second; `disengage` / `trespass`,
+  rules/heal/retreat.py, row `retreat`). No `rc` = another stage (`retreat` / `mbal` rows of that second) or vanilla's own balance (`fightb` b of the order). Killplan
+  20261218-112940: all nine Fremen `stop` rows on Annexes (g1216 ... g4907) have a `sinc` row (fc 15-70) in the same second, and `apay` why `retreat` pr 3.
 - `uleave` (new): one row per call of `AIOrder.removeUnit` / `removeUnits` on a siege order, written before the engine removes them, so the order still lists the army.
   Fields: `via` (`removeUnit` or `removeUnits`), `oid`, `f`, `ph`, `n` (armies in the order before), `tgt` (ent), `arm` (the leaving army / armies in the `arm` format).
   `removeUnit` is logged only for an army that is in the order, `removeUnits` only for a non-empty list (vanilla calls it empty on most order ticks). Callers: vanilla's dead-army sweep (checkOrderTerminations' closure, `removeUnits`), an army taken by
