@@ -60,8 +60,7 @@ Landsraad resolutions, revolts) and it must not panic over it).
   while net Solari > 0) + FACTION_W where
   checkAddUpgrade allows it without a demolition (`esteer` why faction); Nuclear Silo NaN (why nuke).
 - passive Hegemony (Crafts Workshop, 8 / day, special regions only (trait R_SpecialGeneric authorizes it; the unlock is Valuable Trinkets, Harkonnen's Symbols
-  of Authority), 150 Plascrete, upkeep 25 Solari + 2 Water): + `_passive_worth` (PASSIVE_HEG_PRICE x 8 x the share of the race to 30000
-  still ahead) for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
+  of Authority), 150 Plascrete, upkeep 25 Solari + 2 Water): + `_passive_worth` (PASSIVE_HEG_PRICE x 8 x (1 + h / 30000), a day of Hegemony counts more the nearer the finish) for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
   the present priced building of lowest live worth, if below the workshop's (`swap_kinds`, `_res_value` prices, `_passive_worth`;
   `_passive_swap`, log `cdem`, why `swap`: every other pair NaN for TRES_T s, the workshop too until the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
 - Solari carry (rules/solcarry.py `upkeep-pick`): a pair adding Solari upkeep the net + stock / NEED_DAYS cannot carry scores NaN (why `carry`); a kind the model
@@ -358,20 +357,21 @@ def passive_workshop():
 
 def _passive_worth(fb, b, cx, dst):
     """dst = what one passive building is worth the faction (register 1) now, in the score units of the value model: its
-    Hegemony per day (`passive_workshop`) x PASSIVE_HEG_PRICE x the share of the race to H_WIN still ahead, (H_WIN - h) / H_WIN
-    (0 from H_WIN on). A building pays its daily Hegemony for as long as the match runs, so what is left of the match is
-    what it can still earn; the model's other producers are all per day too, so the comparison is per day and the left share
-    is the only time term (killplan 20261218-140258: Atreides' first workshop came 1270 game s after its unlock, 2.1k
-    Hegemony short of the 30k that ends the game)."""
+    Hegemony per day (`passive_workshop`) x PASSIVE_HEG_PRICE x (1 + h / H_WIN) (h / H_WIN capped at 1): a day of Hegemony counts
+    more the nearer the 30k that ends the game, because the other routes (captures, a special region) dry up and the
+    per-day comparison with the model's resource producers has no time term to discount (killplan 20261218-144005: the
+    share-left factor (H_WIN - h) / H_WIN (Built (160)) read 36 at 18.8k, 27 at 20.8k against ~57 of Solari + Water upkeep
+    priced while Solari was short; Harkonnen's only special village, Pelesek, got a Dew Collector and an Airfield instead and
+    stood at 21.1k with 8 Hegemony a day unbuilt; killplan 20261218-140258's early read, 96 at h 0, is unchanged)."""
     heg, _ = passive_workshop()
     hv = b.call('ent.Faction.getResource', 1, b.const('i32', 7))   # Hegemony (siege.py RES_HEGEMONY)
-    fb.op('Mov', dst=dst, src=b.const('f64', bks.H_WIN))
-    fb.op('Sub', dst=dst, a=dst, b=hv)
-    u = _uid('pw')
-    fb.op('JSGte', a=dst, b=b.const('f64', 0), offset=u)
-    fb.op('Mov', dst=dst, src=b.const('f64', 0))
-    fb.label(u)
+    fb.op('Mov', dst=dst, src=hv)
     fb.op('SDiv', dst=dst, a=dst, b=b.const('f64', bks.H_WIN))
+    u = _uid('pw')
+    fb.op('JSLte', a=dst, b=b.const('f64', 1), offset=u)
+    fb.op('Mov', dst=dst, src=b.const('f64', 1))
+    fb.label(u)
+    fb.op('Add', dst=dst, a=dst, b=b.const('f64', 1))
     fb.op('Mul', dst=dst, a=dst, b=b.const('f64', PASSIVE_HEG_PRICE * heg))
 
 
