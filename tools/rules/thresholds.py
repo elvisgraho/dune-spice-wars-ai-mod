@@ -620,6 +620,9 @@ ENGAGE_R = STAGE_R + 30  # siege-engage: order armies this close to the target a
                    # ones are still walking and would arrive one by one (Harkonnen raid on Har-Al'sud)
 PART_X = 2.0      # siege-engage: an early Engage with only part of the order's armies at the target needs this x the
                   # normal ratio (else it waits for the rest: Fremen's 2 of 3 on Haykus at 2.4x est., vanilla 1.5, lost one)
+STRAG_R = ENGAGE_R + 180  # siege-engage: a missing member farther than this from the target (30 s forecast window x ~6 u/s
+                  # beyond ENGAGE_R) doesn't reach the fight; when all missing members are, PART_X is not asked (killplan
+                  # 061533, Fremen on Kul-Al'nin: 3 of 4 armies waited 200 s at the ring for a Sneak, regroup 271 s)
 OCC_REFILL = 0.5   # = data Army_Supply_Resupply_OccupationRatio: share of max supply a finished pillage refills
 NEUTRAL_REQ = 1.25 # siege launch: required ratio on a neutral target (vanilla 1.0). Below ENTER: militia is known and
                    # never reinforced, and siege-join adds the idle armies nearby on top
