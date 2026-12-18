@@ -63,6 +63,8 @@ Landsraad resolutions, revolts) and it must not panic over it).
   for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
   the present priced building of lowest live worth, if below the workshop's (`swap_kinds`, `_res_value` prices, HEG_PRICE;
   `_passive_swap`, log `cdem`, why `swap`: every other pair NaN for TRES_T s, the workshop too until the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
+- need (rules/need.py, `_res_value`): the target rate rises by what the highest-valued waiting pick is short of (map `rvq`), the bank to its cost, and stock above the
+  bank counts as income over NEED_DAYS: a resource every main pick waits on is not read as a surplus, a rich stock is not read as short.
 - Manpower (user: +4 / +11 a day can't rebuild a wiped army): its RES_VALUE target 20 / day and bank 300 price
   Recruitment Offices up while short; vanilla's Manpower goals stay (raising them would starve crews / militia).
 Fails safe: every wrapper returns vanilla's value on error."""
@@ -71,6 +73,7 @@ from rules.vgate import gate_site
 from rules.build import _nan_f, _write_names, redirect_all
 from rules.authbuild import auth_kinds
 from rules import bkstate as bks, reserve
+from rules.need import emit_need
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
 BSTALL_T = 120      # s: the same picked building refused at a village this long (not a full village) is banned there ...
@@ -294,31 +297,9 @@ def _res_value(fb, b, cx, fac, ri, dst, bank=None):
     rid = game_rows('resource', False)[ri]['id']
     base, target, bank0 = RES_VALUE[rid]
     bank = bank0 if bank is None else bank
-    net, need, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    need = fb.reg(cx.t('f64'))
     u = _uid('rv')
-    fb.op('Mov', dst=net, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', ri)))
-    fb.op('Sub', dst=need, a=b.const('f64', target), b=net)
-    fb.op('SDiv', dst=need, a=need, b=b.const('f64', target))
-    if rid in RES_SOFT:
-        flo, w = RES_SOFT[rid]
-        fb.op('JSLt', a=net, b=b.const('f64', flo), offset=u + 'sf')
-        fb.op('JSLte', a=need, b=b.const('f64', 0), offset=u + 'sf')
-        fb.op('Mul', dst=need, a=need, b=_ratio(fb, b, w))
-        fb.label(u + 'sf')
-    fb.op('JSLte', a=need, b=b.const('f64', 1), offset=u + 'hi')
-    fb.op('Mov', dst=need, src=b.const('f64', 1))
-    fb.label(u + 'hi')
-    fb.op('JSGte', a=need, b=b.const('f64', -1), offset=u + 'lo')
-    fb.op('Mov', dst=need, src=b.const('f64', -1))
-    fb.label(u + 'lo')
-    if bank:
-        fb.op('Mov', dst=q, src=b.call('ent.Faction.getResource', fac, b.const('i32', ri)))
-        fb.op('JSGte', a=q, b=b.const('f64', bank), offset=u + 'bk')
-        fb.op('Sub', dst=q, a=b.const('f64', bank), b=q)
-        fb.op('SDiv', dst=q, a=q, b=b.const('f64', bank))
-        fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, BANK_W))
-        fb.op('Add', dst=need, a=need, b=q)
-        fb.label(u + 'bk')
+    emit_need(fb, b, cx, fac, ri, rid, target, bank, RES_SOFT.get(rid), BANK_W, need)   # rules/need.py
     fb.op('Add', dst=dst, a=need, b=b.const('f64', 1))
     fb.op('JSGte', a=dst, b=b.const('f64', 0), offset=u + 'z')
     fb.op('Mov', dst=dst, src=b.const('f64', 0))
