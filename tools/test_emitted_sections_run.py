@@ -114,7 +114,7 @@ class EmittedSectionsRun(unittest.TestCase):
         fac, ld = Obj(), Obj()
         for why, nk, cm in ((4, 3.0, 150.0), (4, 1.0, 150.0), (4, 3.0, 9999.0), (5, 3.0, 150.0), (0, 0.0, 150.0)):
             with self.subTest(why=why, nk=nk, cm=cm):
-                p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
+                p = self.p.setup('_emit_muster', ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, ffca=cm, ffup=0.0, ffpd=0.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 self.reaches(p, 'ff_d', {'dn_d'})
@@ -131,7 +131,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for why, nk, cm, npw in ((4, 3.0, 150.0, 0.0), (4, 0.0, 1048576.0, 0.0), (5, 0.0, 1048576.0, 2.0)):
             with self.subTest(why=why, nk=nk, npw=npw):
                 fac, ld = Obj(kind='Smugglers'), Obj()  # a faction of its own per case: the row is throttled per faction (BC_PINX_T)
-                p = self.p.setup('_emit_muster', ffv=None, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
+                p = self.p.setup('_emit_muster', ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0, ffca=150.0, ffnf=2.0,
                                  ffrf=1.0, ffub=3.0, ffup=0.0, ffpd=0.0, fful=0.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
@@ -2640,7 +2640,7 @@ class EmittedSectionsRun(unittest.TestCase):
         us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
         rival = Obj(kind='Harkonnen', mainBase=Obj())
         state = Obj(time=100.0, factions=Arr([us, rival]), resolutions=Obj(),
-                    landsraad=Obj(data=Obj(choosenCharter=chosen)))
+                    landsraad=Obj(data=Obj(choosenCharter=None)))
         invested = []
         by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor', 'Game.get_gameType': lambda g: 'Default',
                    'logic.state.ResolutionManager.getAvailableCharters': lambda rm: Arr([Obj(id='DuneGovernor')]),
@@ -2867,6 +2867,8 @@ class EmittedSectionsRun(unittest.TestCase):
             r['pv'] = n
         by_name = {'logic.ai.AIModule.get_aiOwner': lambda pol: us,
                    'Game.getGovernorKind': lambda g: 'DuneGovernor',
+                   '$HResolutions.isCharter': lambda k: k in ('DuneGovernor', 'CouncilSpeaker', 'CouncilEye', 'WaterSellerUnion',
+                                                              'LandsraadRepresentative', 'CouncilJudge'),
                    'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: rival,
                    'logic.state.CouncilResolution.getPlayerVotes': lambda r, f: r['pv'],
                    'logic.state.CouncilResolution.getFreeVotes': lambda r, f: 0,
@@ -3201,6 +3203,8 @@ class EmittedSectionsRun(unittest.TestCase):
             ids['logic.faction.Developments.getDevelopmentDuration']: lambda d, k: 8.0,
             ids['logic.faction.Developments.getDevProgress']: lambda d, k: 0.0,
         }
+        if 'ent.Faction.getCachedResNetProd' in ids:  # the free Command Point reading (research `cap` owner)
+            p.handlers[ids['ent.Faction.getCachedResNetProd']] = lambda f, i: 10.0
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=st))
         p.maps[p.map_ids['bkv']] = {fac: level}
         p.maps[p.map_ids[V_TGT]] = {fac: ld}   # the faction's own campaign target (armyclaims._bk_target reads `vtgt`)

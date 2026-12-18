@@ -57,6 +57,7 @@ class Wrapper:
         h[fid['logic.state.Warzone.get_centroid']] = lambda wz: Obj(x=fx, y=0)
         h[fid['world.World.getZoneAt']] = lambda w, x, y: Obj()
         h[fid['ent.Faction.get_mainBase']] = lambda fac: fac.get('mainBase')
+        h[fid['ent.Structure.isSietch']] = lambda st: False
         h[fid['haxe.ds.$ObjectMap.__constructor__']] = lambda m: None
         self.fid = fid
 
