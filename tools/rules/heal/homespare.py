@@ -119,7 +119,7 @@ def clear_idle_alarm(fb, b, cx, helpers, fac, res, real):
     fb.op('JNull', reg=sg, offset='cq_l')
     fb.op('JTrue', cond=b.field(sg, 'isUnderSiege'), offset=real)
     fb.op('JNotNull', reg=b.field(sg, 'occupier'), offset=real)
-    bs = b.field(b.field(sg, 'besiegers'), 'array')
+    bs = b.cast(fb.get(sg, 'besiegers', 'array'), 'hl.types.ArrayObj')  # an ArrayProxy: its `array` (as release.py reads activeMilitia)
     fb.op('JNull', reg=bs, offset='cq_l')
     fb.op('JSGt', a=b.field(bs, 'length'), b=b.const('i32', 0), offset=real)
     fb.op('JAlways', offset='cq_l')
