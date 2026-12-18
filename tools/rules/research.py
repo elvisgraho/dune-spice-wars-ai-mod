@@ -88,7 +88,7 @@ from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _
 from rules.armyclaims import _bk_target
 from rules.build import redirect_all
 from rules.dipobs import _call_orig, _shell
-from rules.reachwater import reach_short
+from rules.reachwater import reach_want
 from rules.denwait import clear_reach_eta, post_reach_eta
 from rules.doctrine import _is_fac
 from rules.game_data import game_rows
@@ -365,10 +365,10 @@ def _cap_request(fb, b, cx, fac, now, res):
 
 
 def _reach_request(fb, b, cx, fac, now):
-    """The reach owner: while `reach_short` (rules/reachwater.py), the water source key at RR_P_REACH, no deadline; else
+    """The reach owner: while `reach_want` (rules/reachwater.py: a walk priced in the last REACH_NEED_T s lacked a max supply one source closes, refused launch or not), the water source key at RR_P_REACH, no deadline; else
     withdraw. A faction that has a source reads why `have`, one with none (Corrino's Imperial Command) why `tree`."""
     no, done = _uid('rhn'), _uid('rhd')
-    reach_short(fb, b, cx, fac, no)
+    reach_want(fb, b, cx, fac, no)
     post_research_request(fb, b, cx, fac, REACH, KEYS[REACH_KEY], b.const('f64', RR_P_REACH), None, now)
     fb.op('JAlways', offset=done)
     fb.label(no)

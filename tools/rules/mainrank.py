@@ -21,7 +21,7 @@ Log `mrank`: f, k, sc (vanilla), w (days to pay), new.
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.build import _af_can
-from rules.reserve import put, rec_maps, qty_map, kind_map
+from rules.reserve import put_cost
 from rules.authbuild import auth_kinds, _wait_days
 
 
@@ -83,17 +83,7 @@ def build_main_rank(cx, helpers, new_ids, inner):
         fb.op('Mov', dst=res, src=b.const('f64', 0))
         fb.label(f'mp{n_}')
         fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
-        hsm, htm = rec_maps(fb, b, cx, 1)    # the reservation: this pair's score on each resource it is short of
-        hqm = qty_map(fb, b, cx, 1)
-        hkm = kind_map(fb, b, cx, 1)
-        for ri, qty in kinds[kid]:
-            ok = _uid('mrk')
-            have, short = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-            fb.op('Mov', dst=have, src=b.call('ent.Faction.getResource', 1, b.const('i32', ri)))
-            fb.op('JSGte', a=have, b=b.const('f64', qty), offset=ok)
-            fb.op('Sub', dst=short, a=b.const('f64', qty), b=have)
-            put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rids[ri]), ks, res, short, now)
-            fb.label(ok)
+        put_cost(fb, b, cx, 1, kinds[kid], rids, ks, res, now)   # the reservation: this pair's score on its cost while it is short of any of it
         _throttle(fb, b, cx, 'mrank', 1, 60, 'end')
         _log_ev(fb, b, cx, helpers, 'mrank', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('w', wait), ('new', res)])
         fb.op('JAlways', offset='end')

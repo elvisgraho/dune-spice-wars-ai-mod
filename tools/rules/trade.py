@@ -48,6 +48,7 @@ from rules.taxprobe import tax_pre_row
 from rules.taxreading import emit_tax_reading
 from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
 from rules.councilobj import inf_reserve
+from rules import reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (DAY, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK, T_ROW, KIT_KEEP,
                            T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN, T_NEEDS, T_SETTLED,
@@ -986,6 +987,9 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     for res_ in GIVES:
         nx = _uid('tgn')
         extra = rsv if res_ == 'Influence' else (kx if res_ == 'Intel' else zero)
+        if res_ in ('Solari', 'Plascrete'):   # what a waiting building pick holds (rules/reserve.py) is not a give
+            extra = _f(fb, cx)
+            reserve.held(fb, b, cx, fac, res_, extra)
         gargs = [fac, b.const('i32', TR_RES[res_]), b.const('f64', TR_WEIGHT[res_]), b.const('f64', KEEPS[res_]), extra, needw]
         fb.op('CallN', dst=gu, fun=give, args=gargs)
         fb.op('JSLt', a=gu, b=zero, offset=nx)

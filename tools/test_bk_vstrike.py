@@ -42,5 +42,53 @@ class VillageStrike(unittest.TestCase):
         self.assertFalse(p.regs.get(p.frame['vsm']))
 
 
+class ArrivalSyncAndChain(unittest.TestCase):
+    """The village strike's arrival sync (`vs_walk` / `vs_launch` / `vs_shift`) and the level-2 phase-0 entry (`vs_l2`) run in the muster's frame
+    to a stop. Smoke only: who waits how long, and whether a stuck member takes the village, is judged in a live match."""
+
+    def _fresh(self):
+        p = Probe.shared()
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.logs = []
+        p.wars = set()
+        return p
+
+    def test_the_launch_post_of_the_walk_and_the_wait_run(self):
+        us, partner, village = Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(posx=500, posy=0)
+        p = self._fresh()
+        p.setup('_emit_muster', fac=us, st=Obj(factions=[us, partner]), t=300.0, vsm=True, ffv=village, be=village, ffgk=500.0, ffneed=float(1 << 40),
+                ffgo=True, gpq=0.0, fftu=0.0, ffjc=0.0)
+        m = p.map_ids
+        p.maps[m['bcvsw']][us] = 10.0
+        p.maps[m['bcvsw']][partner] = 30.0
+        p.maps[m['bcvsg']][partner], p.maps[m['bcvsgv']][partner], p.maps[m['bcvsgt']][partner] = 1000.0, village, 295.0
+        p.maps[m[bks.FOOT_GO]] = {}
+        self.assertEqual(p.run('ffgld', {'ffg_d'}), 'ffg_d')  # (the pack's own bar is out of reach: the launch itself is not run)
+        self.assertIn(village, p.maps[m[bks.VS_DLY]])
+
+    def test_a_launched_pack_waits_or_goes_by_its_own_walk(self):
+        us, village = Obj(kind='Fremen'), Obj(posx=500, posy=0)
+        for walk in (None, 10.0):
+            with self.subTest(walk=walk):
+                p = self._fresh()
+                p.setup('_emit_muster', fac=us, t=300.0, vsm=True, ffv=village, be=village, ffgo=True, gpq=0.0)
+                m = p.map_ids
+                p.maps[m[bks.FOOT_GO]][village] = 290.0
+                p.maps[m[bks.VS_DLY]][village] = 40.0
+                if walk is not None:
+                    p.maps[m['bcvsw']][us] = walk
+                self.assertIn(p.run('ffg_p', {'ffg_d', 'ffg_k'}), {'ffg_d', 'ffg_k'})
+
+    def test_a_phase_zero_member_with_no_chain_village_ends_the_pass_or_enters_the_strike(self):
+        for reach in (0.5, 2.0):
+            with self.subTest(reach=reach):
+                us = Obj(kind='Fremen')
+                p = self._fresh()
+                p.setup('_emit_muster', fac=us, t=300.0, ffv=None, att=True, lo=False, vsm=False, vs2=False, ffnk=0.0)
+                p.maps[p.map_ids[bks.REACH]][us] = reach
+                p.maps[p.map_ids[bks.REACH_T]][us] = 299.0
+                self.assertIn(p.run('ff_xd', {'vsx_s', 'end'}), {'vsx_s', 'end'})
+
+
 if __name__ == '__main__':
     unittest.main()

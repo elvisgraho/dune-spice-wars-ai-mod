@@ -38,6 +38,9 @@ and the dear, higher-valued one never fits. 500 Plascrete is ~8 days (~230 s) of
   `rwait` adds rs (the resource of the longest wait), q (units short of it), st (stock), rv (vanilla reservations of it,
   `getReservedResources(rs, -1)`): q = cost - (st - rv) when vanilla's reservations hold part of the stock (the unexplained r 16 at
   sol 1748 / pc 675-739: w 4-6 days at +32 a day is ~130-190 Plascrete short of a 500 cost).
+- **One ledger (killplan 20261218-112940)**: the record holds the pick's whole cost while it waits (map `rvc`, `put_cost` / the writer), not
+  only what it is short of; `held` is what the other spenders read (stake `rules/choam.py`, trade gives `rules/trade.py` /
+  `tradegoods.py`): they pay from stock - held. The hold wrapper still yields only to a shortfall (`rvq` > 0).
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.build import _nan_f
@@ -45,6 +48,7 @@ from rules.uhq import _days_left
 
 RSV_S, RSV_T, RSV_SC = 'rvs', 'rvt', 'rsc'   # maps: faction -> StringMap resource id -> held score / game time it was noted; Upgrades -> StringMap kind -> last score
 RSV_K = 'rvk'   # map: faction -> StringMap resource id -> kind of the pick that holds it (its own pair is never held by its own record)
+RSV_C = 'rvc'   # map: faction -> StringMap resource id -> the units of it the held pick costs (written for every resource of its cost while it waits, not only the short ones; the ledger's reserved amount)
 RSV_Q = 'rvq'   # map: faction -> StringMap resource id -> what the held pick is still short of (units; rules/need.py reads it as demand)
 
 
@@ -78,11 +82,58 @@ def qty_map(fb, b, cx, fac):
     return _sub(fb, b, cx, RSV_Q, fac)
 
 
-def put(fb, b, cx, hsm, htm, hqm, hkm, key, kind, score, qty, now):
+def cost_map(fb, b, cx, fac):
+    """Faction `fac`'s StringMap resource id -> the units of it the held pick costs (record lifetime: `rvt`)."""
+    return _sub(fb, b, cx, RSV_C, fac)
+
+
+def held(fb, b, cx, fac, rid, dst):
+    """dst (f64 reg) = the units of resource id `rid` (str) that a fresh record's pick holds for itself (map `rvc`), else 0: the
+    ledger every other spender reads (docs/AI-POLICY.md "Resource reservation"): it pays from stock - held, as the picks below the
+    record already yield (`build_reserve_hold`). Records of a faction `fac` (register or object)."""
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    u = _uid('hld')
+    key = fb.string(rid)
+    cv = b.call('haxe.ds.StringMap.get', cost_map(fb, b, cx, fac), key)
+    fb.op('JNull', reg=cv, offset=u)
+    tv = b.call('haxe.ds.StringMap.get', rec_maps(fb, b, cx, fac)[1], key)
+    fb.op('JNull', reg=tv, offset=u)
+    age = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=age, src=tv)
+    fb.op('Sub', dst=age, a=b.field(_state(fb, b, cx), 'time'), b=age)
+    fb.op('JSGt', a=age, b=b.const('f64', RESERVE_T), offset=u)
+    fb.op('SafeCast', dst=dst, src=cv)
+    fb.label(u)
+
+
+def put_cost(fb, b, cx, fac, cost, rids, kind, score, now):
+    """The record of a pick that waits (authbuild, mainrank: `cost` = [(resource index, qty)] constants): when it is short of
+    any resource, every resource of its cost is noted at `score` (`put`): the units still short in `rvq` (0 for one the stock
+    covers: the hold wrapper yields only to a shortfall) and the cost in `rvc` (what the ledger keeps back). Nothing for a pick the stock pays."""
+    hsm, htm = rec_maps(fb, b, cx, fac)
+    hqm, hkm, hcm = qty_map(fb, b, cx, fac), kind_map(fb, b, cx, fac), cost_map(fb, b, cx, fac)
+    go, done = _uid('pcg'), _uid('pcd')
+    for ri, qty in cost:
+        fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', ri)), b=b.const('f64', qty), offset=go)
+    fb.op('JAlways', offset=done)
+    fb.label(go)
+    for ri, qty in cost:
+        short = fb.reg(cx.t('f64'))
+        fb.op('Sub', dst=short, a=b.const('f64', qty), b=b.call('ent.Faction.getResource', fac, b.const('i32', ri)))
+        ok = _uid('pck')
+        fb.op('JSGte', a=short, b=b.const('f64', 0), offset=ok)
+        fb.op('Mov', dst=short, src=b.const('f64', 0))
+        fb.label(ok)
+        put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rids[ri]), kind, score, short, now, hcm, b.const('f64', qty))
+    fb.label(done)
+
+
+def put(fb, b, cx, hsm, htm, hqm, hkm, key, kind, score, qty, now, hcm=None, cost=None):
     """Note `score` as the held score of resource id `key` (String reg) at time `now`, `qty` (f64 reg: what the pick is still
     short of) in `hqm` and `kind` (String reg) in `hkm`, unless a fresh record of a higher score stands. The record's own pick
     (same kind) always replaces it: its score drifts down by the day (days left, Hegemony weight), and a lower score must not
-    leave the older, higher note standing to hold the pick off its own resource (`rhold` k Main_AdministrativeHall sc 435 hs 437)."""
+    leave the older, higher note standing to hold the pick off its own resource (`rhold` k Main_AdministrativeHall sc 435 hs 437).
+    `hcm` / `cost` (f64): the pick's cost of the resource, noted with it (`held`)."""
     go, skip = _uid('rpt'), _uid('rpk')
     cur = b.call('haxe.ds.StringMap.get', hsm, key)
     fb.op('JNull', reg=cur, offset=go)
@@ -105,6 +156,8 @@ def put(fb, b, cx, hsm, htm, hqm, hkm, key, kind, score, qty, now):
     b.call('haxe.ds.StringMap.set', htm, key, fb.dyn(now))
     b.call('haxe.ds.StringMap.set', hqm, key, fb.dyn(qty))
     b.call('haxe.ds.StringMap.set', hkm, key, fb.dyn(kind))
+    if hcm is not None:
+        b.call('haxe.ds.StringMap.set', hcm, key, fb.dyn(cost))
     fb.label(skip)
 
 
@@ -163,6 +216,7 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     hsm, htm = rec_maps(fb, b, cx, fac)
     hqm = qty_map(fb, b, cx, fac)
     hkm = kind_map(fb, b, cx, fac)
+    hcm = cost_map(fb, b, cx, fac)
     rids = [x['id'] for x in game_rows('resource', False)]
     gc = cx.fn('logic.Upgrades.getCost')
     gcn = []
@@ -204,6 +258,10 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('Sub', dst=eff, a=days, b=worst)
     fb.op('JSLte', a=eff, b=b.const('f64', 0), offset='end')
     fb.op('JSGt', a=worst, b=b.const('f64', RESERVE_DAYS), offset='end')   # the income does not support it: not held, stalls as before
+    zero = b.const('f64', 0)
+    # every resource of the cost is held, the stock that covers it too (units short 0, the cost in `rvc`); then the short ones
+    # carry their shortfall (the pick's own record is replaced: `put`)
+    _each_missing(fb, b, cx, cost, rids, lambda i, rid, c: put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rid), ks, score, zero, now, hcm, c))
     _each_missing(fb, b, cx, miss, rids, lambda i, rid, q: put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rid), ks, score, q, now))
     # a pick that waits on income inside the horizon is not stalled: its streak (map `bstk`, rules/econ.py `bres`, which reads it
     # after this wrapper) starts over, as at Success
@@ -232,6 +290,7 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
         b.call('haxe.ds.StringMap.remove', htm, fb.string(rid))
         b.call('haxe.ds.StringMap.remove', hqm, fb.string(rid))
         b.call('haxe.ds.StringMap.remove', hkm, fb.string(rid))
+        b.call('haxe.ds.StringMap.remove', hcm, fb.string(rid))
         fb.label(nxt)
     _each_missing(fb, b, cx, cost, rids, clear)
     fb.label('end')
@@ -274,6 +333,8 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     hsm, htm = rec_maps(fb, b, cx, 1)
     hkm = kind_map(fb, b, cx, 1)
+    hqm = qty_map(fb, b, cx, 1)
+    hq = fb.reg(cx.t('f64'))
     hrs, hk = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
     for rid, users in spend:
         nxt = _uid('rhn')
@@ -284,6 +345,10 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
         fb.op('SafeCast', dst=age, src=ht)
         fb.op('Sub', dst=age, a=now, b=age)
         fb.op('JSGt', a=age, b=b.const('f64', RESERVE_T), offset=nxt)   # lapsed: the pick is built, gone, banned or out of reach
+        hqd = b.call('haxe.ds.StringMap.get', hqm, fb.string(rid))
+        fb.op('JNull', reg=hqd, offset=nxt)
+        fb.op('SafeCast', dst=hq, src=hqd)
+        fb.op('JSLte', a=hq, b=b.const('f64', 0), offset=nxt)   # the stock covers it for the pick: only a shortfall holds a pair off (the ledger's `held` keeps the rest back from the other spenders)
         hkd = b.call('haxe.ds.StringMap.get', hkm, fb.string(rid))
         nok = _uid('rhk')
         fb.op('JNull', reg=hkd, offset=nok)

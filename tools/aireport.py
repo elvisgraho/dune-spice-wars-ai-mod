@@ -79,6 +79,10 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   dtru  : f, a, to, src (an army a of a faction at Peace with f taken for an enemy and dropped; src defense = checkStructures' Defense group, defworm = addOrder's Defense worm test, action = checkActionOrder's ArmyFight; once per faction per 30 s; rules/army.py defense-truce / peace-targets)
   cpdis : f, a, cp, free (CP overflow: temporary army a disbanded, cp = its CP upkeep, free = net CP before; rules/army.py)
   mpgate: f, mp (unit pick that vanilla's Manpower goals would have blocked, let through; once per faction per 60 s)
+  solgate: f, carry, sol, net (a recruit refused: net Solari + stock / 10 below the cheapest unit upkeep; rules/solcarry.py; once per faction per 30 s)
+  soldis : f, a, sol, net, stock (Solari debt: army a disbanded, sol = its Solari upkeep, net / stock before; rules/solcarry.py)
+  sgfc   : f, th, fc (own_base_siege: a threat reading th > 0 at the main base and the battle forecast fc there; fc >= 1 = it holds, no siege)
+  esteer why carry / upkeep: a building kind NaN because its Solari upkeep is not carried / its score less its upkeep at the Solari value (rules/solcarry.py)
   lowpick: f, a, hp, src (siege|defense|discovery: army under PICK_LIFE removed from vanilla's getUnits result; extra: worn
           temporary unit appended to a Defense the healthy armies already carry)
   rally : f, act (rally|off|commit|giveup|here: already at D), s (danger structure), r (rally point), H, M, n (defenders sent), Mall (here: all within RALLY_R; rules/rally.py)

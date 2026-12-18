@@ -29,7 +29,7 @@ Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.build import _af_can, _nan_f
-from rules.reserve import put, rec_maps, qty_map, kind_map
+from rules.reserve import put_cost
 from rules.hegfinish import _heg_val, VH_VILLAGE
 from rules.uhq import _days_left
 
@@ -142,18 +142,8 @@ def build_auth_build(cx, helpers, new_ids, inner):
         fb.label(f'ap{n_}')
         fb.op('Mul', dst=cmf, a=worth, b=b.const('f64', AUTHB_HEG_SCORE))
         fb.op('Add', dst=res, a=res, b=cmf)
-        hsm, htm = rec_maps(fb, b, cx, 1)    # the reservation: this pair's score on each resource it is short of
-        hqm = qty_map(fb, b, cx, 1)
-        hkm = kind_map(fb, b, cx, 1)
         fb.op('JSGt', a=wait, b=b.const('f64', RESERVE_DAYS), offset=f'ah{n_}')   # the income does not support it: scored, not held
-        for ri, qty in cost:
-            ok = _uid('apk')
-            have, short = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-            fb.op('Mov', dst=have, src=b.call('ent.Faction.getResource', 1, b.const('i32', ri)))
-            fb.op('JSGte', a=have, b=b.const('f64', qty), offset=ok)
-            fb.op('Sub', dst=short, a=b.const('f64', qty), b=have)
-            put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rids[ri]), ks, res, short, now)
-            fb.label(ok)
+        put_cost(fb, b, cx, 1, cost, rids, ks, res, now)   # the reservation: this pair's score on its cost while it is short of any of it
         fb.label(f'ah{n_}')
         _throttle(fb, b, cx, 'aauth', 1, 60, 'end')
         _log_ev(fb, b, cx, helpers, 'aauth', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('gain%', gain), ('eff', eff),

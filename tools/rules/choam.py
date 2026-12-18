@@ -36,6 +36,7 @@ Readers (rules/victory.py, rules/bkill.py): ObjectMap CH_FINISH ('chfin'): facti
 faction -> String. Absent while the market is closed or the faction has no main base. `choam_finish` loads one."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
+from rules import reserve
 from rules.vgate import vanilla_gate
 from rules.chstake import null_arg as _null_arg, path_check
 
@@ -52,7 +53,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     to CH_ROUTE_STAKE while map bkrt says its nearest finish is CHOAM) and more than a lot short of `tgt` x total, buy
     CH_BUY_LOT shares through `ChoamMarket.buyShares(n, f, null)`, the call vanilla's checkCHOAMShares makes (same
     EReason gate, same settlement). Budget: the lot's cost incl. price impact + CH_KEEP_SOL + CH_KEEP_D days of a
-    deficit must fit in `free` (stock minus vanilla's reserved Solari). Dilution needs no code: the deficit is measured
+    deficit must fit in `free` (stock minus vanilla's reserved Solari and the Solari a waiting building pick holds: `reserve.held`). Dilution needs no code: the deficit is measured
     against the current total on every pass. Rows `chbuy` for a purchase and, throttled, for a pass that did not buy.
 
     Mode (row `m`): `stake` CH_STAKE, ceiling CH_STAKE_PX (Harkonnen / Smugglers: the first level line CH_LINE_1, bought only while the whole
@@ -529,6 +530,9 @@ def build_choam_tick(cx, helpers):
                                       b.const('i32', -1)))
     fb.label('ch_nr')
     fb.op('Sub', dst=free, a=sol, b=sres)
+    hsol = fb.reg(f64)
+    reserve.held(fb, b, cx, x, 'Solari', hsol)   # the Solari a waiting building pick holds (rules/reserve.py): the stake pays from what is above it
+    fb.op('Sub', dst=free, a=free, b=hsol)
     fb.op('JSGte', a=free, b=zero, offset='ch_fr')
     fb.op('Mov', dst=free, src=zero)
     fb.label('ch_fr')

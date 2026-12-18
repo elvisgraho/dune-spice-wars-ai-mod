@@ -99,7 +99,7 @@ class Probe:
                         'build_goal_hold', 'build_goal_lead', 'build_vsup_core', 'build_vsup', 'build_raidsup', 'build_opzone',
                         'build_op_test', '_vapors', 'build_cfire', 'build_cfdec', 'build_cfocc', 'build_cfspare', 'build_occhold', '_build_steal_cancel', 'build_bkill_tick', 'build_victory_tick',
                         'build_bkill_propose', 'build_dip_send', 'build_dip_answer', 'build_dip_war',
-                        'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_dip_stat', 'build_research_steer', 'build_reach_water', 'build_auth_build', 'build_main_rank', 'build_reserve_wait', 'build_reserve_hold', 'build_sval', 'build_research_start', 'build_research_done', 'build_build_start', 'build_build_done', 'build_rdem', 'build_heg_add', 'build_research_cut', 'build_annex_focus', 'build_choam_tick', 'build_siege_choam', 'build_spice_hold', 'build_quest_hold', 'build_tax_settle',
+                        'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_dip_stat', 'build_research_steer', 'build_reach_water', 'build_auth_build', 'build_main_rank', 'build_sol_recruit', 'build_sol_balance', 'build_reserve_wait', 'build_reserve_hold', 'build_sval', 'build_research_start', 'build_research_done', 'build_build_start', 'build_build_done', 'build_rdem', 'build_heg_add', 'build_research_cut', 'build_annex_focus', 'build_choam_tick', 'build_siege_choam', 'build_spice_hold', 'build_quest_hold', 'build_tax_settle',
                         'build_council_tick', 'build_council_close', 'build_council_vote', 'build_council_commit',
                         'build_pair_decide', 'build_pair_stance', 'build_cg_war', 'build_pair_wake', 'build_peace_gate', 'build_order_war', 'build_order_nowar',
                         'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets', 'build_treason_action',
@@ -231,6 +231,15 @@ class Probe:
             return args[0].pop(args[1], None) is not None
         if name.endswith('ObjectMap.clear'):
             return args[0].clear()
+        if name.endswith('StringMap.__constructor__'):   # the reservation ledger (rules/reserve.py `held`) is read by every spender: a map of its own, empty by default
+            return None
+        if name.endswith('StringMap.get'):
+            return args[0].get(args[1])
+        if name.endswith('StringMap.set'):
+            args[0][args[1]] = args[2]
+            return None
+        if name.endswith('StringMap.remove'):
+            return args[0].pop(args[1], None) is not None
         if name.endswith('ArrayObj.getDyn'):
             return args[0][args[1]]
         if name.endswith('ArrayObj.contains'):
@@ -343,6 +352,8 @@ class Probe:
             return 0.0
         if self.built.get(fid, ('',))[0].endswith(('build_cover', 'build_vheg')):  # aimod_cover(fac, e, exclude, own, res): no turret in reach (muster `vs_turret`); aimod_vheg(v): a plain village
             return 0.0
+        if self.built.get(fid, ('',))[0].endswith('build_forecast'):  # aimod_forecast(fac, place, T, attack, units): FC_NONE = their side 0, ours holds (bkstate.own_base_siege reads it after a threat > 0)
+            return float(1 << 20)
         if self.built.get(fid, ('',))[0].endswith('build_owner_pw'):  # aimod_owner_pw(fac, s): the owner's armies in reach (0: no floor; siege smoke runs it)
             return 0.0
         if name == '$Std.isOfType':

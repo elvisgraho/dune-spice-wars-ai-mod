@@ -79,6 +79,78 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (129) (2bce28e + c92b592, unrun; refines 057b243 / Built (127)): the campaign's foothold pick asks for water
+  when every candidate is out of supply reach. `bkcamp/muster.py` `_village_leg(lack=)` keeps the smallest shortfall
+  over the pass (`reachwater.min_lack`); at the `footx` why 4 exit `reachwater.note_pick_lack` writes it into the same
+  `rneed` record, only when candidates were dropped for reach (`nl` > 0) and none was left (`nc` 0): a pick with a
+  reachable candidate asks for nothing. Evidence (112940): Smugglers `footx` why 4 `nc` 0 `nl` 8-12 g1215-1770 (ms
+  125-145, no failed `trippick`, first `rwater` g2966); Atreides g2530-5350; Harkonnen g540-1940. The claim-loop
+  gates (`mskip` `gs` 0 here) test current supply and feed nothing. Check: `rwater` / water research during a `footx`
+  why 4 `nc` 0 stall; none from a pick with `nc` > 0.
+  Built (128) (de54789, unrun; closes Built (126)'s raid item): a strike member's raid leaves the leader's other villages
+  to the strike. `rules/raidlaunch.py`'s candidate scan calls `vs_yield` (the strat press's predicate: the member's own
+  fresh `bcvsf` post naming the leader's V) after the main-base skip; neutral and non-leader villages unchanged, a
+  village with an order is no candidate (an occupation under way finishes), V stays held by `bcffc`. Evidence (112940,
+  pre-strike build): 326 raid rows on Atreides villages, 87 `refuse weak|ready` on Alifras, Gur-nun, Mimwahad, O-waz,
+  Aynha past every candidate filter. Check: with a strike on, a member's raid `start` / `refuse` rows name V or
+  non-leader villages only; the strike lands with its full packs.
+  Built (127) (057b243, unrun; refines 619883f's refusal-based reach gate and 3289c71's walk shortfall): proactive
+  water. 112940 Smugglers `trippick` cst 119 / cap 98 at g2081 with no refused launch (`aend`), so no water request at the
+  g2180 research pick; vanilla's Advanced Engineering then held the slot to g4837, Guerrilla Tactics never came (`ms`
+  95-140, `nolaunch NotEnoughArmies` g3680-4049, one Dew Collector g3968). Now `reach_want` (`rules/reachwater.py`: a
+  fresh `rneed` within REACH_NEED_MS, no refusal needed) drives the research reach owner and the `reach-water` build
+  rule; the Annex scan (`annex/scoring.py` `areach`) prices every candidate each pass so the nearest unreachable village
+  writes `rneed` before the faction waits on Authority (drop / Peaceful Annexation still gated on a refusal or focus,
+  `rkfo`). `reach_short` stays the denial wait's reading. Check: `rsteer` why pick for the water source after a
+  `trippick` cst > cap (need <= 180) and before any `nolaunch`; `rwater` earlier; `selfsup ms` +45-90. Watch: the scan's
+  per-pass cost (every candidate x army, A* cached per target per VSUP_WALK_T) in `bench` frame time.
+  Built (126) (d72decc, unrun; refines cc8f8b5 = Built (120), no earlier rule overturned): the village strike's three open items.
+  (1) Arrival sync: the members' gathering points lay 140-290 from V and one `bcffgo` launched all, so packs landed one at a
+  time. `vs_walk` posts each member's longest pack walk (`bcvsw`: distance less BC_AT_RING over `getSpeed`, the go's clamps),
+  `vs_launch` posts the longest among the gathered packs (`bcvsd`), `vs_shift` makes a member's launch = `bcffgo` + (that - its
+  own); the existing launch / supply gate stay, no second gate. (2) Level 2, phase 0: `vs_l2` (muster, after the chain pick
+  ends with no village) re-enters the pass as a striker for V (`vs2`) when the entry bar is unmet (`bcrr` fresh < 1) and no
+  candidate waits on Authority (`ncost` 0); never with the muster able to start, so no muster / base strike is held. (3) Strat
+  press: `vs_yield`: a strike member presses no leader village but V (pick `bkp` candidates, keep `drop why vs`; an occupation
+  under way finishes). Removed: the press's free choice among the leader's other villages for strike members; raid's own
+  leader-village launches: Built (128). Check (`normal` match, level 1-2 vs a leader): `bcamp vstrike` with
+  one `tgt` also from a level-2 member in phase 0 (`footx` why 5 just before, `bcrr` < 1); `footgo` rows of the members
+  within the walk difference of each other and `footsg` n > 0 from 2+ members within ~30 s; no `strat press` / `raid start` on
+  a leader village other than `tgt` from a strike member; `strat drop why vs`; no `bcamp phase` 0 -> 1 delayed by a `vstrike`.
+  Unverified: the frame (`build_bk_campaign` +~150 registers), the second run's `be_d` re-entry in a live pass, the speed /
+  distance walk model against the real arrival, a re-launch at the window's end while a late member still waits (it pauses
+  its send until its own time).
+  Built (125) (e85357c, unrun; refines 1be14e2 / Built (121) and 4ded5fa `rvq`, the hold rule unchanged): one reservation
+  ledger. The 112940 Atreides drops (Plascrete 463 -> 37, Solari 1251 -> 260 g3490-3552) were the Hall itself: Success
+  pays at once, `bstart` is logged ~240 game s later (Hall paid g3545, `bstart` g3784); Plascrete is only ever a building
+  cost (data). The leak was our CHOAM stake reading only vanilla's `sres`: Harkonnen bought five lots g905-925 (Solari
+  1241 -> 493) while its Hall (1000 Solari, `rwait` w 4) waited, Hall `bstart` g1947; Smugglers four lots g1862-1877
+  (1813 -> 717) with its Hall held, never built. The record covered only short resources, so the Hall's covered 1000
+  Solari had none. Now a waiting pick records its whole cost (`rvc`, `reserve.put_cost` / `held`, also from authbuild
+  and mainrank); the stake's `free` and the trade keep (`aimod_tgive` extra) subtract held Solari / Plascrete; the hold
+  wrapper still yields only to a shortfall (`rvq` > 0). Check: `chbuy free` = Solari - `sres` - the waiting pick's
+  Solari; Harkonnen / Smugglers Solari stays >= the Hall's 1000 while its `rwait` stands. Unverified: whether recruits
+  or operations spend held stock (no row showed it; that Check would catch it).
+  Built (124) (07f451c + f2c3768, unrun; refines the RES_VALUE reading of Built (112); the CommandPoint `prodGoals` patch
+  "max out the army" stays): 112940 Fremen Solari below 0 g1590-6090 (-1034), Smugglers g2550-5880 (-1289), `soln` ~0;
+  41 / 29 buildings started in debt (+519 / +309 Solari a day; MissileBattery x14, RecruitmentOffice, ResearchHub): the
+  econ score priced only producers of valued resources, a vanilla filler pick (-3..0) never carried its upkeep. A
+  deficit breaks village buildings and makes units desert (Built (123)). `rules/solcarry.py`: carry = net + stock /
+  NEED_DAYS; upkeep-pick (NaN why `carry`; non-producers pay upkeep at the Solari value), sol-recruit (CommandPoint +1
+  when carry < the cheapest unit upkeep), sol-balance (in debt with net < 0: disband least power per Solari; committed
+  armies, i.e. march member, live claim >= P_RAZE, order in Action, last). In a real base siege (`own_base_siege`, now
+  with a forecast leg: our side does not hold) recruits are never refused and committed armies and armies within
+  SIEGE_NEAR_R are no candidates, so armies away from the fight are shed first (user: wear them down and re-recruit).
+  `need.py` reads a debt. Check: `soldis` / `solgate` / `esteer` why carry|upkeep / `sgfc`; no `bstart` in debt;
+  `snap sol` >= 0. Unverified: the 10-day carry horizon, upkeep counted from construction start, the forecast on an
+  early raid (Smugglers' first Refinery g613 on a passing raid). Not built: selling a building (no worth reading).
+  Built (123) (c066f16, docs): the 112940 Smugglers Spice collapse (`spp` 58.6 -> 0, g4110-5100, then the missed Spice
+  tax of Built (118)) was the Solari deficit, not harvesters, villages or a worm: data `SolariDeficit` breaks village
+  buildings (alert `BuildingDestroyedDeficit`) and makes units desert. Both Refineries fell (vanilla `null harvester's
+  refinery` g4091 / g4190, `ostat ref` 2 -> 0, `structs` 12); Smugglers sat below 0 Solari for 3000 s, Fremen 3840 s,
+  and only those two rebuilt buildings with no logged demolition. The 960 s rebuild was the `bstall` ban on a pick
+  waiting for Plascrete, which Built (121) already ends. The deficit goes to the Solari carry. Check: `ostat ref` back
+  within ~300 s of a drop; `snap sol` >= 0.
   Built (122) (83578ce, unrun; refines 75c3986 / Built (99)): 112940 Smugglers finished last (15.9k vs 22-28k). The UHQ
   sink was not the cause: one regular UHQ stood all match (id 7056, g637; `uhqpass` n 1 in 585 rows; the 103 `uhqx` rows
   are its extension scoring, the 107 `uhqp` rows placement calls). Authority was income-bound (`aup` 6 a day, Annex
@@ -2435,8 +2507,9 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 
 ## Ruled out and constraints
 
-- A coalition village strike is level 1 only; the base campaign (level 2, its phase-0 foothold chain included) keeps
-  the base. A Pillage of a leader village does not cut its Hegemony (the village stays owned, its workshop runs): the
+- A coalition village strike is level 1, plus a level-2 member in phase 0 only when its foothold chain has no village, the
+  entry bar is unmet and the chain waits on no Authority (`vs_l2`); the base campaign keeps the base: no muster or base strike
+  is ever held for the village, phases 1-3 never enter it. A Pillage of a leader village does not cut its Hegemony (the village stays owned, its workshop runs): the
   strike takes Annex, else Liberate, else Pillage.
 - The CP developments score last for non-Military AI types: only a research request raises the cap.
 - Launch patched games through Steam (direct `D4X.exe` can report JIT failures on working builds). Keep every emitted

@@ -1,0 +1,281 @@
+"""Solari carry: what a pick adds to the daily upkeep is priced against what the faction can carry (killplan 20261218-112940,
+the first realistic match: 1000 Solari and +75 a day at the start, Normal AI).
+
+Facts (rows, data): Fremen's Solari stock was below 0 from g1590 to g6090 (-701 / -795 / -1034), Smugglers' from g2730 to g5880
+(down to -1289), with `soln` near 0 the whole time, so the debt was never repaid. The data trait `SolariDeficit` stops Knowledge
+production (x0), mechanical units' healing and recruiting, and its `TRes_Deficit_Counter` (1000) deserts units and breaks
+Village buildings. Fremen finished 9 developments to Atreides' 23. While in debt Fremen started 41 buildings (+519 Solari a day
+of upkeep: MissileBattery x14, RecruitmentOffice, WindTrap, ResearchHub, ...) and Smugglers 29 (+309): `econ-score` priced only
+producers of valued resources (its value model), so a MissileBattery (vanilla score -3 .. 0: a filler pick) never carried its
+10 Solari, and vanilla picks the best of what is buildable even at a negative score. Units cost Solari 2 x their CP upkeep (data
+`costs.upkeep`: 8 / 4 for a trooper, 6 / 3, 20 / 5 for an elite); the army is bounded by the CP cap (40-65), but
+`resource.CommandPoint.prodGoals` low 1 / high 0 (patches/data.json, the user rule "always max out the army") removed vanilla's
+free-CP reserve with its `cp == 0` Solari test, so nothing in the buy path reads the Solari net.
+
+One reading carries all of it: carry = net Solari a day + stock / NEED_DAYS (rules/need.py: the days a stock is spread over; a
+stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; it is carried when carry - U >= 0.
+
+- `upkeep-pick` (`emit_upkeep_pick`, called at the top of `econ-score`'s pair scoring): a building kind whose first state costs
+  Solari upkeep beyond the flat Solari it makes (data) scores NaN (why `carry`, row `esteer`) when carry - U < 0. A kind that
+  lowers army upkeep (Command Post, `Army_TResUpkeep_MRatio` 0.7) is exempt. A kind the value model does not price (every
+  kind but the producers of valued resources) also scores - U x the Solari value (`_res_value`: the need rises as the net and
+  the stock fall, and with a debt, rules/need.py), row `esteer` why `upkeep`; the producers keep the model's own upkeep term.
+- `sol-recruit`: the `compareGoals("CommandPoint")` calls in `checkCommandPoint` (the buy) and `AIUnits.buyUnit` (every other
+  recruit path, e.g. `requestUnitRecruitment`) answer +1 (nothing to buy) when carry < the cheapest unit upkeep in the data
+  (the smallest Solari upkeep of a unit with CP upkeep). The CP patch stays: the army still fills the cap whenever the Solari
+  carries it. Row `solgate` (f, carry, sol, net) once per faction per SOLGATE_LOG_T s.
+- `sol-balance`: in debt (stock < 0) with a negative net, every SOL_BAL_T s per faction, armies with CP and Solari upkeep are
+  disbanded, least power per Solari of upkeep first (`aimod_pw` / upkeep), until their upkeep covers the net (both per day: net is
+  per game day, `Unit.doGetUpkeepDetail` sums the data's upkeep). A committed army (march member, live claim >= P_RAZE, an order
+  in Action) goes last; while `own_base_siege` holds (the forecast leg) it is no candidate at all, nor is an army within
+  SIEGE_NEAR_R of the base, and `sol-recruit` refuses nothing: the fight that decides the match comes first, the armies far from
+  it are shed first (the deficit breaks Village buildings and makes units desert: 112940 Smugglers lost both Refineries g4091-4190). Row `soldis` (f, a, sol its upkeep, net, stock). Not built: selling a building (no worth
+  reading for the non-producers to set against an army's power; the pricing above keeps the debt-time picks out).
+Fails safe: every wrapper returns vanilla's value on error."""
+from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.army import _one_site
+from rules import bkstate as bks
+from rules.need import NEED_DAYS
+from rules.vgate import gate_site
+
+CP_RES = 13           # resource sheet index of CommandPoint
+SOLGATE_LOG_T = 30    # s: `solgate` log throttle per faction
+SOL_BAL_T = 15        # s: sol-balance pace per faction (vanilla's CP deficit pacing, rules/army.py CP_DISBAND_T)
+KEEP_LAST = 1000000000   # sol-balance key added to an army holding one of our orders in Action: it goes last
+
+
+def _qty(fb, b, v):
+    return b.const('f64', int(v)) if v == int(v) else _ratio(fb, b, v)
+
+
+def upkeep_table(priced):
+    """{building id: (Solari upkeep a day it adds, priced)} from the data in effect: the first state's Solari upkeep less its
+    flat unconditional Solari production (`TRes_Prod_Flat`), for the kinds that add some; a kind that cuts army Solari upkeep
+    (`Army_TResUpkeep_MRatio` below 1: the Command Post) is left out. `priced`: the kinds the value model already prices."""
+    out = {}
+    for r in game_rows('building', False):
+        st = (r.get('states') or [{}])[0]
+        qty = sum(float(u.get('qty') or 0) for u in st.get('upkeep') or [] if u.get('res') == 'Solari')
+        attrs = st.get('attributes') or []
+        gain = sum(float(a.get('val') or 0) for a in attrs
+                   if a.get('ref') == 'TRes_Prod_Flat' and not a.get('faction') and (a.get('target') or {}).get('resource') == 'Solari')
+        cut = any(a.get('ref') == 'Army_TResUpkeep_MRatio' and (a.get('target') or {}).get('resource') == 'Solari'
+                  and float(a.get('val') or 0) < 1 for a in attrs)
+        if qty - gain > 0 and not cut:
+            out[r['id']] = (qty - gain, r['id'] in priced)
+    return out
+
+
+def unit_floor():
+    """The smallest Solari upkeep of a unit that also costs CP (the cheapest recruit that adds army upkeep), from the data."""
+    best = None
+    for r in game_rows('unit', False):
+        up = {u.get('res'): float(u.get('qty') or 0) for u in ((r.get('costs') or {}).get('upkeep') or [])}
+        if up.get('Solari', 0) > 0 and up.get('CommandPoint', 0) > 0 and (best is None or up['Solari'] < best):
+            best = up['Solari']
+    return best or 1
+
+
+def solari_carry(fb, b, cx, fac):
+    """(net, stock, carry) f64 registers of faction register `fac`: carry = net Solari a day + stock / NEED_DAYS (a debt counts
+    negative)."""
+    net, stock, carry = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=net, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
+    fb.op('SDiv', dst=carry, a=stock, b=b.const('f64', NEED_DAYS))
+    fb.op('Add', dst=carry, a=carry, b=net)
+    return net, stock, carry
+
+
+def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
+    """`upkeep-pick` inside `econ-score` (module doc): `ks` the pair's kind, `se` its village, `v0` vanilla's score, `res` the running
+    score, `why` the log reason; `price(fb, b, cx, fac, ri, dst)` the Solari value (`econ._res_value`); `priced` the kinds the
+    value model prices. Jumps to label `nan` (why carry) when the pick cannot be carried; falls through otherwise."""
+    table = upkeep_table(priced)
+    if not table:
+        return
+    u = _uid('uk')
+    zero = b.const('f64', 0)
+    cu, pu = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=cu, src=zero)
+    fb.op('Mov', dst=pu, src=zero)
+    for n_, (kind, (qty, pr)) in enumerate(sorted(table.items())):
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kind))), b=b.const('i32', 0), offset=f'{u}k{n_}')
+        fb.op('Mov', dst=cu, src=_qty(fb, b, qty))
+        if not pr:
+            fb.op('Mov', dst=pu, src=_qty(fb, b, qty))
+        fb.op('JAlways', offset=u + 't')
+        fb.label(f'{u}k{n_}')
+    fb.op('JAlways', offset=u + 'x')
+    fb.label(u + 't')
+    _, _, carry = solari_carry(fb, b, cx, 1)
+    fb.op('Sub', dst=carry, a=carry, b=cu)
+    fb.op('JSGte', a=carry, b=zero, offset=u + 'ok')
+    fb.op('Mov', dst=why, src=fb.string('carry'))
+    fb.op('JAlways', offset='nan')
+    fb.label(u + 'ok')
+    fb.op('JSLte', a=pu, b=zero, offset=u + 'x')
+    rv = fb.reg(cx.t('f64'))
+    price(fb, b, cx, 1, RES_SOLARI, rv)
+    fb.op('Mul', dst=pu, a=pu, b=rv)
+    fb.op('Sub', dst=res, a=res, b=pu)
+    _throttle(fb, b, cx, 'upk', se, 60, u + 'x')   # its own throttle: `esteer`'s per village is spent by the other pairs
+    _log_ev(fb, b, cx, helpers, 'esteer', [('f', fb.get(1, 'kind')), ('s', se), ('k', ks), ('sc', v0),
+                                           ('why', fb.string('upkeep')), ('new', res)])
+    fb.label(u + 'x')
+
+
+def _sites(cx, caller, target):
+    tid = cx.fn(target).findex.value
+    return [op for op in cx.fn(caller).ops if op.op.startswith('Call') and op.df.get('fun') is not None
+            and op.df['fun'].value == tid]
+
+
+def build_sol_recruit(cx, helpers, new_ids):
+    """`sol-recruit` (module doc): the compareGoals calls of checkCommandPoint (3: Solari, CommandPoint, Manpower) and
+    AIUnits.buyUnit (1: CommandPoint) go through one wrapper that changes only a "CommandPoint" answer of 0 / -1 (buy) to +1."""
+    cg = cx.fn('logic.ai.ResourceManager.compareGoals')
+    sites = (_sites(cx, 'logic.ai.ResourceManager.checkCommandPoint', 'logic.ai.ResourceManager.compareGoals')
+             + _sites(cx, 'logic.ai.AIUnits.buyUnit', 'logic.ai.ResourceManager.compareGoals'))
+    if len(sites) != 4:
+        raise ValueError(f'sol-recruit: expected 4 compareGoals calls in checkCommandPoint + buyUnit, found {len(sites)}')
+    ct = cx.code.types[cg.type.value].definition
+    fb = FB(cx, [x.value for x in ct.args], ct.ret.value, fun_type=cg.type.value)
+    b = B(fb)
+    r = fb.reg(ct.ret.value)
+    fb.op('CallN', dst=r, fun=cg.findex.value, args=list(range(len(ct.args))))
+    guard = fb.try_()
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('CommandPoint'))), b=b.const('i32', 0), offset='end')
+    fb.op('JSGt', a=r, b=b.const('i32', 0), offset='end')   # vanilla already buys nothing
+    fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
+    fb.op('JNull', reg=fac, offset='end')
+    bks.own_base_siege(fb, b, cx, fac, 'end')   # the existential fight first: a real siege re-recruits whatever the carry
+    net, stock, carry = solari_carry(fb, b, cx, fac)
+    fb.op('JSGte', a=carry, b=_qty(fb, b, unit_floor()), offset='end')
+    fb.op('Mov', dst=r, src=b.const('i32', 1))
+    _throttle(fb, b, cx, 'solgate', fac, SOLGATE_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'solgate', [('f', fb.get(fac, 'kind')), ('carry', carry), ('sol', stock), ('net', net)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
+    w = fb.build()
+    for s in sites:
+        gate_site(cx, s, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+    new_ids.add(w)
+    return {'sol-recruit': 1}
+
+
+def build_sol_balance(cx, helpers, new_ids, pw):
+    """`sol-balance` (module doc): the checkManpower call in ResourceManager.checkResources -> wrapper (ResourceManager) -> void."""
+    cm = cx.fn('logic.ai.ResourceManager.checkManpower')
+    site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkManpower')
+    up_t = cx.code.types[cx.fn('ent.Entity.getUpkeep').type.value].definition.args[2].value
+    fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
+    fb.op('JNull', reg=fac, offset='orig')
+    zero = b.const('f64', 0)
+    ks, ki = b.const('i32', RES_SOLARI), b.const('i32', CP_RES)
+    net, stock, _ = solari_carry(fb, b, cx, fac)
+    fb.op('JSGte', a=stock, b=zero, offset='orig')   # no debt
+    fb.op('JSGte', a=net, b=zero, offset='orig')     # the debt is shrinking
+    _throttle(fb, b, cx, 'solbal', fac, SOL_BAL_T, 'orig')
+    sg = fb.reg(cx.t('bool'))   # a real base siege (bkstate.own_base_siege with its forecast leg): committed armies are no candidates
+    fb.op('Bool', dst=sg, value=False)
+    bks.own_base_siege(fb, b, cx, fac, 'sgy')
+    fb.op('JAlways', offset='sgn')
+    fb.label('sgy')
+    fb.op('Bool', dst=sg, value=True)
+    fb.label('sgn')
+    mb = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=mb, src=b.call('ent.Faction.get_mainBase', fac))
+    tnow = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
+    nul = fb.reg(up_t)
+    fb.op('Null', dst=nul)
+    cands = _new_array(fb, b, cx)
+    arr, alen = _my_armies(fb, b, fac, 'orig')
+    i = fb.reg(cx.t('i32'))
+    a = _army_loop(fb, b, arr, alen, i, 'scan', 'pick')
+    fb.op('JSLte', a=b.call('ent.Entity.getUpkeep', a, ki, nul), b=zero, offset='scan')   # fighting units only (harvesters carry no CP)
+    fb.op('JSLte', a=b.call('ent.Entity.getUpkeep', a, ks, nul), b=zero, offset='scan')
+    b.call('hl.types.ArrayObj.push', cands, fb.dyn(a))
+    fb.op('JAlways', offset='scan')
+    fb.label('pick')
+    need, got = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=need, a=zero, b=net)
+    fb.op('Mov', dst=got, src=zero)
+    best, bk, k = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+    b.loop_head('sel')
+    fb.op('JSGte', a=got, b=need, offset='orig')
+    fb.op('Null', dst=best)
+    fb.op('Mov', dst=bk, src=b.const('f64', 2 * KEEP_LAST))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head('mn')
+    fb.op('JSGte', a=k, b=b.field(cands, 'length'), offset='mnd')
+    c = b.cast(b.call('hl.types.ArrayObj.getDyn', cands, k), 'ent.Army')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=c, offset='mn')
+    key = fb.reg(cx.t('f64'))
+    fb.op('Call1', dst=key, fun=pw, arg0=c)   # power per Solari of upkeep: the least of it goes first
+    fb.op('SDiv', dst=key, a=key, b=b.call('ent.Entity.getUpkeep', c, ks, nul))
+    # committed: a protected marcher, a live claim at the raze priority or above (the campaign's members, the main base's defenders),
+    # an army near the base while it is besieged, an army in one of our orders in Action. Its value is the fight it is in: it goes
+    # last, and under a real siege not at all
+    bks.march_member(fb, b, cx, c, 'kl', 'nmk')
+    fb.label('nmk')
+    cpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(c))
+    fb.op('JNull', reg=cpv, offset='ncl')
+    cpf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=cpf, src=cpv)
+    fb.op('JSLt', a=cpf, b=b.const('f64', P_RAZE), offset='ncl')
+    cage = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _global_map(fb, b, cx, 'tkt'), c, tnow, 'ncl', dst=cage)
+    fb.op('JSGt', a=cage, b=b.const('f64', CLAIM_TTL), offset='ncl')
+    fb.op('JAlways', offset='kl')
+    fb.label('ncl')
+    fb.op('JFalse', cond=sg, offset='nnb')
+    fb.op('JNull', reg=mb, offset='nnb')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', c, mb), b=b.const('f64', bks.SIEGE_NEAR_R), offset='nnb')
+    fb.op('JAlways', offset='kl')
+    fb.label('nnb')
+    ords = b.field(b.field(b.field(fac, 'aiController'), 'aiOrders'), 'orders')
+    fb.op('JNull', reg=ords, offset='mk')
+    oi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=oi, src=b.const('i32', 0))
+    b.loop_head('ol')
+    fb.op('JSGte', a=oi, b=b.field(ords, 'length'), offset='mk')
+    oo = b.cast(b.call('hl.types.ArrayObj.getDyn', ords, oi), 'logic.ai.AIOrder')
+    fb.op('Incr', dst=oi)
+    fb.op('JNull', reg=oo, offset='ol')
+    fb.op('JSLt', a=b.field(oo, 'phase'), b=b.const('i32', ACTION), offset='ol')
+    ou = b.field(oo, 'units')
+    fb.op('JNull', reg=ou, offset='ol')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(c)), offset='ol')
+    fb.label('kl')
+    fb.op('JTrue', cond=sg, offset='mn')   # besieged: committed armies are not candidates
+    fb.op('Add', dst=key, a=key, b=b.const('f64', KEEP_LAST))
+    fb.label('mk')
+    fb.op('JSGte', a=key, b=bk, offset='mn')
+    fb.op('Mov', dst=bk, src=key)
+    fb.op('Mov', dst=best, src=c)
+    fb.op('JAlways', offset='mn')
+    fb.label('mnd')
+    fb.op('JNull', reg=best, offset='orig')
+    b.call('hl.types.ArrayObj.remove', cands, fb.dyn(best))
+    upb = b.call('ent.Entity.getUpkeep', best, ks, nul)
+    fb.op('Add', dst=got, a=got, b=upb)
+    _log_ev(fb, b, cx, helpers, 'soldis', [('f', fb.get(fac, 'kind')), ('a', best), ('sol', upb), ('net', net), ('stock', stock)])
+    b.call('ent.Unit.disband', best)
+    fb.op('JAlways', offset='sel')
+    fb.label('orig')
+    fb.end_try(guard)
+    fb.op('Call1', dst=void, fun=cm.findex.value, arg0=0)
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+    new_ids.add(w)
+    return {'sol-balance': 1}

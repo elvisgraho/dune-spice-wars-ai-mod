@@ -122,7 +122,8 @@ def build_bk_campaign(cx, helpers, pw, free):
     """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3, first slice). Every BC_T s per
     faction at level 2 (assault) against its target L (its own victory decision) with the base B it is bound to (map `bcb`):
     (A level-1 (disrupt) member runs only the attrition capture of the muster part: `lo`, aimed at the coalition's one village strike target of the
-    leader, vstrike.py `vsm`, else at the base's foothold chain.)
+    leader, vstrike.py `vsm`, else at the base's foothold chain. A level-2 member in phase 0 with no chain village re-enters the pass once as that
+    village striker: `vs2`, vstrike.py `vs_l2`.)
     - the numbers (every member computes the same ones, so all reach the same phase without messaging): D = the
       battle forecast's their side at B (BC_FC_T: its guns, L's armies that can be there; common._fc_theirs; shared:
       the trimmed mean of the members' fresh readings), P = the power of every member's armies (members: level >= 2 against
@@ -187,8 +188,10 @@ def build_bk_campaign(cx, helpers, pw, free):
     cpm = fb.reg(cx.t('bool'))
     npc = fb.reg(cx.t('bool'))
     vsm = fb.reg(cx.t('bool'))  # the coalition village strike (vstrike.py): `be` is the leader's village every member goes for
+    vs2 = fb.reg(cx.t('bool'))  # the second run of a pass: a level-2 member in phase 0 with no chain village re-enters as a village striker (vstrike.py `vs_l2`)
     ld = fb.reg(cx.t('ent.Faction'))
     be = fb.reg(cx.t('ent.Entity'))
+    fb.op('Bool', dst=vs2, value=False)
     fb.op('Bool', dst=lo, value=False)
     fb.op('Bool', dst=cpm, value=False)
     fb.op('Bool', dst=npc, value=False)
@@ -205,6 +208,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('JNotEq', a=li, b=b.const('i32', 1), offset='lv_vs')
     _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, 'be_d', 'lv_vs')
     fb.label('lv_vs')
+    fb.op('JTrue', cond=vs2, offset='end')  # the second run found no strike village: the first run (the base's) already ran the pass
     # a level-1 (disrupt) member runs the attrition part only (its own foothold / step capture, muster.py): the plan fell from
     # intervene to disrupt and 12 armies plus 382 Authority sat idle g3130-4076 (killplan 070433, Harkonnen: no capture path at level 1)
     fb.op('JSGte', a=li, b=b.const('i32', 2), offset='lv_ok')
@@ -260,6 +264,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('JAlways', offset='sg')
     fb.label('sgd')
     bcsg = _global_map(fb, b, cx, bks.STAGING)
+    fb.op('JTrue', cond=vs2, offset='sg_ok')  # the second run's staging is the village's: the base's post (the first run) stands
     fb.op('JNull', reg=stg, offset='sg_rm')
     b.call('haxe.ds.ObjectMap.set', bcsg, fb.dyn(fac), fb.dyn(stg))
     fb.op('JAlways', offset='sg_ok')
