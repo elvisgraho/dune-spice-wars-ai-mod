@@ -79,6 +79,31 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (120) (cc8f8b5, unrun; extends 70850b0 and 24e39f4): coalition village strike (`rules/bkcamp/vstrike.py`).
+  112940 H / F / S level 1 vs Atreides g5270-6881 took no village: level 1 captured only toward the base (`footx` why 5,
+  pb 150-600k vs pn 500-1000k; `bkpress` best 20-112%, hw 0; `raid refuse weak` M 22-480k vs H 520-870k, n usually 5-15
+  of nr); the partners' power was posted, never brought, while F + H + S held 1.1-1.3M free. Now one leader village V
+  for every member (map `bcvsv`, ndland / (1 + HEG_PREF x vheg)), the whole stack (no BC_ATT_K / BC_ATT_R, the supply
+  leg is the limit), the power test and the pack launch count the partners' fresh free / gathered posts at BK_PRESS 1.2,
+  one member's launch is every partner's, a partner's siege of V is backed, no Annex cost test (Annex, else Liberate,
+  else Pillage via `footalt`). Level 1 only: no base strike is blocked. `_ff_power` adds `aimod_cover` (turrets) to H for
+  every foothold / step capture (`footcap tu`, `jc`): Haddad g5415 P 444k vs H 234k lost 14 units to 5 MissileBatteries.
+  `footdiag.py` holds the `footsg` row (size rule). Test trimmed to a run check (8d0fe5a). Check: `bcamp vstrike` one
+  `tgt` for every member, `footcap jc` > 0, `footgo` then `footsg n` > 0 from 2+ members, `footann` / `footalt`, the
+  leader's `vheg h` -800 at the capture, no `footx` why 5. Unverified: 1.2 x H may still not pass (read `footcap` P / H /
+  jc), the `bcffv` claim flips between members.
+  Built (119) (90870c8, unrun; refines ec6d8bc and 7758832, and Built (89)'s okc skip): all 9 Fremen Annex cancels in
+  112940 (`end` Cancel `src unitMicroManagement` g1216 ... g4907) had a `sinc` row the same second (fc 15-70 < 75, 1.4-3
+  s into a 45 s capture); not Resupply or life (the Resupply `order` follows the cancel; `retreat disengage` 10 s later is
+  an after-effect). The `sinc` forecast over a flat 60 s (r 360) counted Atreides armies parked 291-330 from Eynun.
+  `heal/siegekeep.py`: horizon min(SIEGE_INC_T, `_cap_rem`), radius remaining x 6 >= LOCAL; stacks within 250 still end
+  it. `stop` rows carry `rc` (`heal/rcause.py`: sinc / disengage / trespass). `raidlaunch.py`: a leader capture (`fcap`:
+  forecast capture or `pa_near`) outside our `choices` / `akeep` / `alonev` / foothold is no `skip annex` (710 Fremen /
+  349 Harkonnen skips, 6 raid starts all game; Atreides took 9 villages by Peaceful Annex). Aynha was out of supply
+  reach (cst 522 > cap 348). Check: no `sinc` fc < 75 with the nearest at-war army beyond remaining x 6, neutral Annexes
+  `Success`, `stop rc sinc` only with a `sinc` row, `raid start` on fcap neutrals before the leader's `pstart`.
+  Unverified: "not in choices" as "the Annex cannot run now", the `rc` bytecode, a Pillage landing before the 150 s
+  `pstart`; risk: more neutral Pillages doubling our own later Annex cost.
   Built (118) (5dd8a06, diagnostic only): the 112940 Smugglers `ImperialBribe` misses (g4501, g5251) were not the hold
   or the exchange: `snap spi` sat at 415 (not sold, `spxhold` g4091 tr 42 -> 84 did its job), raw production `spp` fell
   58.7 -> 29.3 -> 0 (g4190-5160) and `pool` was 0 because every partner sits just under its own tax. A miss takes the
@@ -2386,6 +2411,9 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 
 ## Ruled out and constraints
 
+- A coalition village strike is level 1 only; the base campaign (level 2, its phase-0 foothold chain included) keeps
+  the base. A Pillage of a leader village does not cut its Hegemony (the village stays owned, its workshop runs): the
+  strike takes Annex, else Liberate, else Pillage.
 - The CP developments score last for non-Military AI types: only a research request raises the cap.
 - Launch patched games through Steam (direct `D4X.exe` can report JIT failures on working builds). Keep every emitted
   function's frame under `bcheck.FRAME_BUDGET` (128 KB; a 528 KB one quit the game); `MakeEnum` must match the parameter count.
