@@ -10,10 +10,20 @@
   n dropped) once per target per OPG_LOG s.
 Our casts: rules/opsbrain/casting.py (triggers), rules/sdrop.py (Supply Drop)."""
 from rules.common import *  # noqa: F401,F403
-from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission
+from rules.opsbrain.loadouts import OPS_VANILLA, WANTS, WANTS_DEFAULT, _ops_mission
 from rules.vgate import vanilla_gate_path
 
 OPG_LOG = 120  # s between `opgate` rows per target (a refused launch re-fires every 0.5 s)
+# Held ops the 15 day sweep never cancels: the base-kill kit and every loadout op priced >= OPS_KEEP_INTEL Intel (a sweep
+# refunds at Mission_Refund_Ratio 0.5, so each 15 day cycle of an unused 200-500 Intel op burned half its price: killplan
+# 153731, Atreides' Cease Fire held g3854-4218 and refunded, rebought; Fremen / Smugglers cycled Decoy Thumper, Extraction
+# Network ... with ~0 Intel income). Cheaper situational ops keep cycling: that frees their slot and costs 50 Intel.
+OPS_KEEP_INTEL = 200
+OPS_KEPT = tuple(dict.fromkeys(
+    ['MDefenseSabotage', 'MGearSabotage'] +
+    [mid for ws in list(WANTS.values()) + [WANTS_DEFAULT] for mid, _ in ws
+     for r in game_rows('mission') if r['id'] == mid
+     for q in r.get('cost', []) if q['res'] == 'Intel' and q['qty'] >= OPS_KEEP_INTEL]))
 OPV_LOG = 120  # s between `opveto` rows per held mission
 
 
@@ -219,7 +229,7 @@ def build_ops_keep(cx, new_ids):
     """ops-keep: Spying.regularUpdate cancels and refunds every held complete mission its filter (`!isSpecialMission`,
     a static closure) passes once it has been held AI_Spying_MaximumOperationTime days: a finished Defense Breaches
     went uncast between its purchase and the base-kill go. The closure becomes a wrapper that also rejects
-    MDefenseSabotage and MGearSabotage (the base-kill kit), so the sweep neither times nor cancels them. Evidence
+    OPS_KEPT (the base-kill kit and every loadout op priced from OPS_KEEP_INTEL Intel: the sweep refunds at half price), so the sweep neither times nor cancels them. Evidence
     20261217-004150 `ophold`: Fremen and Smugglers each held MGearSabotage 428-432 s (~15 d) and it vanished, three
     cycles in a row, one unused at the 1315 go (the kit strike's -30% gun power never landed)."""
     caller = cx.fn('logic.ai.Spying.regularUpdate')
@@ -247,12 +257,9 @@ def build_ops_keep(cx, new_ids):
     fb.op('JFalse', cond=res, offset='ret')
     mid = b.field(0, 'id')
     fb.op('JNull', reg=mid, offset='ret')
-    fb.op('JNotEq', a=b.call('String.__compare', mid, fb.dyn(fb.string('MDefenseSabotage'))), b=b.const('i32', 0),
-          offset='ks_gs')
-    fb.op('JAlways', offset='ks_no')
-    fb.label('ks_gs')
-    fb.op('JNotEq', a=b.call('String.__compare', mid, fb.dyn(fb.string('MGearSabotage'))), b=b.const('i32', 0),
-          offset='ret')
+    for keep_id in OPS_KEPT:
+        fb.op('JEq', a=b.call('String.__compare', mid, fb.dyn(fb.string(keep_id))), b=b.const('i32', 0), offset='ks_no')
+    fb.op('JAlways', offset='ret')
     fb.label('ks_no')
     fb.op('Bool', dst=res, value=False)
     fb.label('ret')
