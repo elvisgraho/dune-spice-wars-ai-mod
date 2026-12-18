@@ -1263,7 +1263,7 @@ def _emit_muster(c):
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mud')
-    vs_held(fb, b, cx, fac, vsm, ffv, be, t, rhd)  # a village strike: the power this pass holds claimed is the partners' credit once the launch is out
+    vs_held(fb, b, cx, fac, vsm, ffv, be, t, my, mlen, pw)  # a village strike: the power at V (or arriving) is the partners' credit once the launch is out
     # `mskip`: the claim loop's village gate refused armies of a capture / foothold backing (`gl` on life, `gs` on the walk's supply, `n` sent
     # this pass), once per 30 s: a pack that formed (`footgo`) with no army walking names its gate here
     fb.op('JSGt', a=ngl, b=b.const('i32', 0), offset='mu_sk')
