@@ -90,7 +90,7 @@ ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 
 
 class Probe:
     # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
-    WANTED = frozenset({'build_force_peace', 'build_uhq_cap', 'build_ndland', 'build_rlen', 'build_rhop', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_muster', '_emit_go', '_emit_raze',
+    WANTED = frozenset({'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_ndland', 'build_rlen', 'build_rhop', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', '_emit_npstage', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', 'build_focus', '_micro_site',
                         'build_retreat', 'build_base_alarm', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',

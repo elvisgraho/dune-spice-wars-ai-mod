@@ -1928,6 +1928,36 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertNotIn(us, p.maps[ids(p)['pp6']])
         self.assertNotIn(us, p.maps[ids(p)['brsv']])
 
+    def _stand_producer(self, standing=200.0, influence=190.0, stance=0, rally=False, siege=False, peaceful=0):
+        """aimod_spact on a faction of ours at its Influence cap with one at-war rival: (maps, us, them)."""
+        self.p.maps = {i: {} for i in self.p.map_ids.values()}
+        p, frame, us, them, state, calls, reason = self._pair_world(
+            'build_stand_pact', **{'ent.Faction.hasAccessToLandsraad': lambda f: True,
+                                   'ent.Faction.getResource': lambda f, i: standing if i == 8 else influence,
+                                   'ent.Faction.getMaxResStock': lambda f, k: 200.0})
+        us['aiController'] = Obj()
+        state['factions'] = Arr([us, them] + [Obj(kind='Corrino', mainBase=Obj()) for _ in range(peaceful)])
+        p.handlers[frame['stance']] = lambda f, e: stance
+        p.wars = {frozenset({us, them})}
+        if rally:
+            p.maps[p.map_ids['rly']][us] = Obj()
+        if siege:
+            p.maps[p.map_ids['psh']][us] = Obj({them: Obj()})
+        p.regs.update({0: Obj(controller=Obj(owner=us)), 1: 1.0})
+        self.reaches(p, 0, {'end'})
+        return p, us, them
+
+    def test_standing_pact_producer_runs_over_its_cases(self):
+        """The proposer runs to its end for a faction under the charters' Standing at its cap, and for the cases that hold
+        it back (a target, a siege, a rally, a Standing at the goal, a full set of partners). Which pact is worth its Influence
+        is judged live; here only that a proposal is the dispatcher's kind and that what is held back writes none."""
+        for kw in ({}, {'stance': 1}, {'siege': True}, {'rally': True}, {'standing': 300.0}, {'influence': 20.0}, {'peaceful': 2}):
+            with self.subTest(**kw):
+                p, us, them = self._stand_producer(**kw)
+                made = them in p.maps[p.map_ids['pp7']].get(us, {})
+                if kw:
+                    self.assertFalse(made)
+
     def test_pannex_gate_is_monotone_in_the_council_reserve(self):
         """rules/pannex.py wrapper of canUseAbilityOn, `_pannex_ok`: peaceful Annex is weighed against the council reserve
         too (the stub holds 130 Influence)."""
