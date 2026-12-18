@@ -257,8 +257,6 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     b.call('haxe.ds.ObjectMap.set', ascan, fb.dyn(fac), nodyn)
     choices = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=choices)
-    allc = fb.reg(cx.t('hl.types.ArrayObj'))  # every scored Annex candidate, best first (annex_afford)
-    fb.op('Null', dst=allc)
     ax = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=ax)
     sfn = cx.fn('logic.ai.$HScoring.structures')
@@ -275,10 +273,8 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JNull', reg=sc, offset='noannex')
     pmb = cx.fn('lib.$Extensions_pickMapBest_ent_Structure.pickMapBest')
     pat = [a.value for a in cx.code.types[pmb.type.value].definition.args]
-    cnt, pnull, cnall = fb.reg(pat[1]), fb.reg(pat[2]), fb.reg(pat[1])
+    cnt, pnull = fb.reg(pat[1]), fb.reg(pat[2])
     fb.op('Null', dst=pnull)
-    fb.op('Null', dst=cnall)  # no count: the whole map, sorted
-    fb.op('Call3', dst=allc, fun=pmb.findex.value, arg0=sc, arg1=cnall, arg2=pnull)
     fb.op('ToDyn', dst=cnt, src=b.const('i32', RAID_KEEP))
     fb.op('Call3', dst=choices, fun=pmb.findex.value, arg0=sc, arg1=cnt, arg2=pnull)
     fb.op('JNull', reg=choices, offset='noannex')
@@ -291,7 +287,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fear_pick(fb, b, cx, fac, ax, fzt, fzd, fzk)
     fb.op('Mov', dst=fzo, src=zero)
     aaff, fcap = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))  # an Annex choice is paid for; this candidate is a leader forecast capture
-    annex_afford(fb, b, cx, fac, allc, sc, aaff)
+    annex_afford(fb, b, cx, fac, ann, sc, aaff)  # vanilla's whole Annex scan: a stuck-blocked candidate has no score
     aald = fb.reg(cx.t('ent.Faction'))  # the faction our victory response is about (the leader), Null when none
     fb.op('Mov', dst=aald, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac)), 'ent.Faction'))
 
