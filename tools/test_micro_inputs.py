@@ -55,6 +55,7 @@ class MicroInputTests(unittest.TestCase):
 
     def test_failed_moves_do_not_hold_attack_or_suppress_retry(self):
         point, enemy = Obj(x=5, y=4), Obj()
+        self.army.update(posx=5 + 2 * FLEE_ARRIVE_R, posy=4)
         self.assertEqual(self.issue('flee', point, self.failed), self.failed)
         self.issue('reposition', point, None)
         for key in ('fmt', 'fmsent', 'fmx', 'fmy', 'rpt'):
@@ -94,6 +95,16 @@ class MicroInputTests(unittest.TestCase):
         count = len(self.sent)
         self.issue('attack', Obj(), self.ok)
         self.assertEqual(len(self.sent), count)  # ownership can outlast the resend cooldown
+
+    def test_flee_point_already_reached_is_not_sent(self):
+        point = Obj(x=0.0, y=0.0)
+        self.army.update(posx=FLEE_ARRIVE_R / 4, posy=0.0)
+        self.issue('flee', point, self.ok)
+        self.assertEqual(self.sent, [])
+        self.assertNotIn(self.army, self.mapping('fmt'))
+        self.army.update(posx=2 * FLEE_ARRIVE_R)
+        self.issue('flee', point, self.ok)
+        self.assertEqual(self.sent, [point])
 
     def test_capture_leash_owns_the_army_until_it_arrives(self):
         # Supply the leash's stamp directly (spos.py); micro's attack must yield whatever the clock says.

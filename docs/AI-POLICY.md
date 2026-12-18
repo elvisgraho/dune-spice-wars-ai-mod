@@ -362,6 +362,9 @@ act `neutral`), so they leave before vanilla's Resupply pull at ~5% life; a stro
 Micro's fight retreat owns an army on an accepted Flee Move until it reaches the
 point (`micro.flee_owned`: maps `fmt`/`fmx`/`fmy`, within `FLEE_ARRIVE_R`, at most `FLEE_OWN_MAX` s): another fight's
 Attack (attack-resend) and the en-route strike (including its stop move) leave it alone.
+A Flee point the army already stands at (within `FLEE_ARRIVE_R`) is no retreat: the Flee site skips it (`fskip`), so the fight goes on;
+vanilla's other Flee point, farther away, is the real retreat and is sent. Sent, it read as arrived at once, released the site
+and vanilla's Attack came back 0.5 s later (Attack / Flee / Idle every ~1.5 s, Atreides #2178, 20261218-012646).
 Once arrival is observed, clear `fmt` so leaving the point cannot revive the retreat. Keep
 the last accepted send time (`fmsent`) for duplicate Move suppression.
 Let order phases and `micro.py` handle local targeting; the group focus below chooses
