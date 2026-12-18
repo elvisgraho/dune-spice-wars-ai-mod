@@ -458,6 +458,26 @@ def _sum_res(fb, b, cx, lst, name, dst):
     fb.label(done)
 
 
+def auth_bound(fb, b, cx, fac, free):
+    """Fall through when faction `fac` is Authority-bound: a fresh Annex reserve reading (maps `acmin` / `acmt`, annex/valuation.py:
+    the cheapest neutral candidate's Authority cost, within TR_AB_FRESH s of its scoring) above its Authority stock, so each
+    Authority is a step toward that Annex. Jump to `free` otherwise (no reading, a stale one, or the cost is covered). A
+    Trade / Research / Political Agreement costs 10 now and 10 % of Authority production for as long as the pair keeps the
+    peace (treaty `TreatyUpkeep`, both sides); its gain is Solari / Knowledge / Influence the Annex does not need
+    (killplan 20261218-061533: Harkonnen d73-d90 aup 7.2 -> 4.96 for Trade Agreements while its Annex cost was ~188)."""
+    cmv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmin'), fb.dyn(fac))
+    fb.op('JNull', reg=cmv, offset=free)
+    cmt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmt'), fb.dyn(fac))
+    fb.op('JNull', reg=cmt, offset=free)
+    cmf, age, au = _f(fb, cx), _f(fb, cx), _f(fb, cx)
+    fb.op('SafeCast', dst=age, src=cmt)
+    fb.op('Sub', dst=age, a=b.field(_state(fb, b, cx), 'time'), b=age)
+    fb.op('JSGt', a=age, b=b.const('f64', TR_AB_FRESH), offset=free)
+    fb.op('SafeCast', dst=cmf, src=cmv)
+    fb.op('Mov', dst=au, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSGte', a=au, b=cmf, offset=free)
+
+
 def build_trade_incoming(cx, helpers, gap, new_ids):
     """Wrapper of AIController.tradeRequestReceived for mod factions (module doc, Incoming); redirects the callers that
     exist when it is built (the peace gate's fall-through, or the engine's own call site)."""
@@ -529,8 +549,14 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     nag = _uid('tnag')
     fb.op('JFalse', cond=agr, offset=nag)
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, sender), offset='end')
-    war_intent(fb, b, cx, fac, sender, 'end')
+    nwi = _uid('tnw')
+    war_intent(fb, b, cx, fac, sender, nwi)
     fb.op('Mov', dst=why, src=fb.string('war'))
+    fb.op('JAlways', offset='act')
+    fb.label(nwi)
+    # an Agreement while Authority-bound (auth_bound): its upkeep slows the Annex we are saving Authority for; otherwise vanilla decides
+    auth_bound(fb, b, cx, fac, 'end')
+    fb.op('Mov', dst=why, src=fb.string('auth'))
     fb.op('JAlways', offset='act')
     fb.label(nag)
     # a deal that deepens (or opens) a shortfall within the window, by more than the slack

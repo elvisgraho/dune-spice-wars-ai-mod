@@ -1043,6 +1043,7 @@ TR_SELL_KEEP = 1.5    # x the next tax stays unsold
 TR_CTR_TTL = 600      # s: a refused incoming offer's sender is a counter-proposal candidate this long
 TR_ACC_N = 2          # pseudo-observations of the acceptance prior (vanilla AI: accepts an overpaying offer; a human: 1 in 2)
 TR_AUTH_MIN = 40      # Authority kept after a treaty proposal (10) and its upkeep before an agreement is offered
+TR_AB_FRESH = 300     # s: the Annex reserve reading (`acmin`) counts as 'Authority-bound' this long after its last scoring (scans pause up to 290 s)
 TR_QUOTE_TTL = 60     # s: a `tquote` (the adviser's menu entry) is offered this long
 TR_NEED_GOAL = {'Solari': 500, 'Plascrete': 150, 'Intel': 75}  # the lump a below-goal resource asks for (the goal's own size is not read)
 
