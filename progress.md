@@ -12,8 +12,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(106), test fixes 7cf9b81. Agents on: Plascrete for a waiting main pick; the `fin` slot
-  churn; a foothold Annex lost to Resupply; a ready time for a reach- or power-bound member. Not taken: late Crafts
+  Merged after: Built (92)-(107), test fixes 7cf9b81 / 1d92f27. Agents on: Plascrete for a waiting main pick; the `fin` slot
+  churn; a foothold Annex lost to Resupply. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
@@ -72,6 +72,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (107) (07f071e, unrun; extends 4d417a7 / Built (104) and 3289c71 / Built (97)): a reach- or power-held member
+  posted no `bcdne`, so every other member read `bkden eta` -1. A reach-held member (`footx` why 4, nc 0, `reach_short`)
+  posts its water-source research's finish (`rwdn`, set by the research steer when its pick is the reach key's own chain)
+  when `rneed` is within one source (REACH_SRC_MS 45, +10 water x 4.7 max supply). A power-held member (why 5) posts the
+  later of its Authority saving and (`pn` - `pb`) / DEN_PW_MP 1090 less the Manpower stock over net Manpower, while net
+  CP >= CP_SHORT; unknown when `pb` >= `pn` (the bar is enemy armies) or with no Manpower production. Every time is a
+  lower bound. Not built: a time for a stepping-stone capture or a Wind Trap (no row or engine reading gives it); 100309's
+  Fremen shortfall (cst 200-251 vs cap ~70) is beyond one source, so it still reads -1. Check: `rsteer req 32` with `eta`,
+  then `bkden eta` > 0 on the other members; `footx` why 5 `pb` rising toward `pn`.
   Built (106) (101c9af, unrun; refines e2cc238): `bkstate.own_base_siege` no longer counts a live base-kill campaign as
   a siege. 100309: Atreides' non-military builds were shut g849-2854 (112 `esteer why defend`, 86 `sphold`) while no
   enemy order targeted Arrakeen (life 39925/40000); the real fights were three ~150 s episodes (g1768-1802, g2220-2260,
