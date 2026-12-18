@@ -79,6 +79,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (123) (c066f16, docs): the 112940 Smugglers Spice collapse (`spp` 58.6 -> 0, g4110-5100, then the missed Spice
+  tax of Built (118)) was the Solari deficit, not harvesters, villages or a worm: data `SolariDeficit` breaks village
+  buildings (alert `BuildingDestroyedDeficit`) and makes units desert. Both Refineries fell (vanilla `null harvester's
+  refinery` g4091 / g4190, `ostat ref` 2 -> 0, `structs` 12); Smugglers sat below 0 Solari for 3000 s, Fremen 3840 s,
+  and only those two rebuilt buildings with no logged demolition. The 960 s rebuild was the `bstall` ban on a pick
+  waiting for Plascrete, which Built (121) already ends. The deficit goes to the Solari carry. Check: `ostat ref` back
+  within ~300 s of a drop; `snap sol` >= 0.
   Built (122) (83578ce, unrun; refines 75c3986 / Built (99)): 112940 Smugglers finished last (15.9k vs 22-28k). The UHQ
   sink was not the cause: one regular UHQ stood all match (id 7056, g637; `uhqpass` n 1 in 585 rows; the 103 `uhqx` rows
   are its extension scoring, the 107 `uhqp` rows placement calls). Authority was income-bound (`aup` 6 a day, Annex
