@@ -401,8 +401,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   abort why annex`, `nrel` / `nowar`, Cease Fire (Atreides never cast it). Base: the only siege was Fremen alone at
   g1160 (40000 -> 31944, allies ~100 s late); goes 1635-3330 dissolved (late `dep`, worm flees, `kabort`); no Atreides
   village taken. Fix agents on: go wave cohesion, leader-village Annex starvation (second case), worm-fled marchers
-  rejoining the go, the `dact` ArmyFight re-issue spam (Fremen 2808 / 21263, 50 in 12 s g1845), and Influence idle at
-  its cap (Fremen 200 for ~2900 s).
+  rejoining the go, and the `dact` ArmyFight re-issue spam (Fremen 2808 / 21263, 50 in 12 s g1845).
+  Influence at the cap: nothing to fix. The cap is real (base 200, +200 CHOAM 30%, +50 per Landsraad agent / allied
+  sietch with Al-Gaib). Fremen sat at 200 ~2040 s (~600 income lost), Smugglers at 550 from g3000 (~80). Every `cnasm`
+  shows `rv 0`; Fremen's `lost` / `cut` ballots were unwinnable or already won; no one was Governor-eligible and no
+  Influence spend denies Hegemony. Ruled out: a full bank ranked first in the trade give (`_pick_give` stock / keep;
+  drains ~nothing, re-tunes 7e54758). Reopen only if a faction is refused on Solari while its Influence is capped.
 - AI-POLICY.md compressed (3d58a5e): 230 -> 198 kB (history narration and per-match evidence cut to one-line "why not
   X" with commit ids; every rule, threshold, row name and docstring-cited heading kept; the kit preparer text fixed to
   `designate.kit_preparer`'s order). A second pass could cut 3b and 5a further.
