@@ -6,6 +6,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
+from rules.hegsrc import HS_RAID_W, leader_near
 from rules.capcontest import _annex_soon, _forecast_capture, _forecast_lands_soon, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
@@ -853,6 +854,8 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     ccl = _bk_target(fb, b, cx, fac, 'cc_d')
     _forecast_capture(fb, b, cx, ccl, ve, 'cc_d', False)
     fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, CAP_RAID_W))
+    leader_near(fb, b, cx, ccl, 'cc_d')  # the leader holds HS_HEG (rules/hegsrc.py): its slot outranks every other village
+    fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, HS_RAID_W / CAP_RAID_W))
     fb.label('cc_d')
     # a leader village a partner presses or walks to ranks JOINT_PREF x nearer (the strat pick's shared rank): the members' presses meet
     fb.op('JFalse', cond=jpr, offset='jp_d')

@@ -110,6 +110,11 @@ VK_FLOOR = 'vkfl'    # faction -> the kill days (`raw`) its running intervene wa
 #                      after a rejection that had priced the stack's real walk (`arr`): killplan 20261218-091121 Harkonnen, `bkill` level 1 <-> 2 every
 #                      10 s (g3250-3360: fresh kd 3 fits, the go on its walk reads kd 10 against elr 6, reject, disrupt, fresh kd 3 again), the campaign
 #                      paused and fell back to phase 1 each time. Cleared when the response is intervene again or the incumbent is none (another leader)
+VK_EJ = 'vkej'       # faction -> the leader's real finish (days) its last rejected kill read; with VK_ET (the time) and VK_EH (the leader's hegemony then) it bounds
+#                      the next fresh reading: the finish only comes nearer unless the leader lost hegemony (the block before "intervene"). Kept while the kill stays
+#                      rejected, cleared with VK_FLOOR
+VK_ET = 'vket'
+VK_EH = 'vkeh'
 VK_SC = 'vksc'       # faction -> commit time of the latest strike on the campaign base it saw (map `bcsk`)
 VK_SH = 'vksh'       # faction -> the base's life ratio at that commit
 VK_SL = 'vksl'       # faction -> the lowest life ratio seen since it (SH - SL: what that strike took)
@@ -244,7 +249,8 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=inc, src=b.cast(ivv, 'String'))
     fb.label('v_ind')
     _ne(fb, b, inc, 'none', 'v_nfl')  # no incumbent on this leader: a rejection of another leader's plan is not this one's
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))
+    for m_ in (VK_FLOOR, VK_EJ, VK_ET, VK_EH):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
     fb.label('v_nfl')
     held = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=held, value=False)
@@ -298,6 +304,26 @@ def build_victory_tick(cx, helpers):
     fb.op('Bool', dst=clo, value=True)
     fb.op('Mov', dst=inc, src=fb.string('intervene'))
     fb.label('v_nc')
+    # ---- a rejected kill's finish bounds a later reading (VK_EJ): between two passes the leader's real finish only comes nearer unless it
+    # LOST hegemony (a village taken, its capture undone), so a reading above the aged rejected one is the forecast's slot churn, not news
+    # (killplan 100309 g2670-2830: `elr` 12 rejected a kill of 13 days, the next pass read 32 and relaunched an assembly that the next read, 16,
+    # dropped again; the leader's real finish was 12 days at g2710, 8.6 at g2830, `fin` 13 -> 31 -> 16 with no capture between). A running
+    # intervene reads the raw finish (its own VP_KEEP edge is the hysteresis); only a fresh start is held to the bound
+    _ne(fb, b, inc, 'intervene', 'v_ef')
+    fb.op('JAlways', offset='v_efn')
+    fb.label('v_ef')
+    efj, eft, efh = (fb.reg(cx.t('f64')) for _ in range(3))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_EJ), fac, 'v_efn', dst=efj)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_ET), fac, 'v_efn', dst=eft)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_EH), fac, 'v_efn', dst=efh)
+    fb.op('Mov', dst=q, src=b.call('ent.Faction.getResource', ldr, b.const('i32', 7)))
+    fb.op('JSLt', a=q, b=efh, offset='v_efn')  # the leader lost hegemony since: a fresh reading
+    fb.op('Sub', dst=eft, a=t, b=eft)
+    fb.op('SDiv', dst=eft, a=eft, b=b.const('f64', DAY))
+    fb.op('Sub', dst=efj, a=efj, b=eft)  # the rejected finish, aged by the days since
+    fb.op('JSGte', a=efj, b=elr, offset='v_efn')
+    fb.op('Mov', dst=elr, src=efj)
+    fb.label('v_efn')
     # ---- intervene: the kill days still needed against the leader's real finish
     be = bks.camp_base(fb, b, cx, fac, cur, 'v_lr')  # the base our campaign is bound to (a Corrino base that is not its first)
     fb.op('Mov', dst=lr, src=b.call('ent.Entity.get_lifeRatio', be))
@@ -579,6 +605,10 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_rej')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_EJ), fb.dyn(fac), fb.dyn(elr))  # the finish this rejection read (VK_EJ above)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_ET), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_EH), fb.dyn(fac),
+           fb.dyn(b.call('ent.Faction.getResource', ldr, b.const('i32', 7))))
     _ne(fb, b, inc, 'intervene', 'v_rjf')  # the running plan is dropped on these days: the fresh estimate keeps them
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac), fb.dyn(raw))
     fb.label('v_rjf')
@@ -614,6 +644,8 @@ def build_victory_tick(cx, helpers):
     fb.label('v_set')
     _ne(fb, b, resp, 'intervene', 'v_kfx')  # the idle slack belongs to a kill that fits: any other response drops it
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))  # the plan runs again: no floor
+    for m_ in (VK_EJ, VK_ET, VK_EH):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
     fb.op('JAlways', offset='v_kfk')
     fb.label('v_kfx')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac))
@@ -621,6 +653,8 @@ def build_victory_tick(cx, helpers):
     fb.op('JAlways', offset='v_kfs')
     fb.label('v_kfr')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))
+    for m_ in (VK_EJ, VK_ET, VK_EH):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
     fb.label('v_kfs')
     fb.label('v_kfk')
     lvl = fb.reg(cx.t('i32'))

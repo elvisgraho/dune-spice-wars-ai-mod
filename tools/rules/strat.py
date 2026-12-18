@@ -1093,6 +1093,13 @@ def strat_levers(cx, new_ids):
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rscan'), fb.dyn(owner)), offset='noraid')
     fb.op('Add', dst=ext, a=ext, b=b.const('i32', RAID_ZONES))
     fb.label('noraid')
+    # the plan leader's counted slot villages at its HS_HEG Hegemony are in reach of a member's Annex / Pillage scan whatever their distance
+    # (rules/hegsrc.py: Marnit of killplan 100309 sat 170 from the leader's land and in no member's list for 170 days)
+    from rules.hegsrc import source_reach  # lazy: hegsrc imports the chain that imports strat
+    source_reach(fb, b, cx, owner, 1, 'hs_no')
+    fb.op('Bool', dst=res, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('hs_no')
     # vanilla's Annex scan (map `ascan` faction -> the game time of the call, set by the getSiegeableVillages wrapper
     # below; stale next frame): + ANNEX_ZONES for every faction (1-2 candidates per pick gave the Annex value nothing
     # to choose; far ones still pay vanilla's per-zone score, the cost ratio and compactness)
