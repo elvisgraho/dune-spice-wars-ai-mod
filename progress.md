@@ -12,8 +12,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(108), test fixes 7cf9b81 / 1d92f27. Agents on: Plascrete for a waiting main pick; the `fin` slot
-  churn; the muster's lapsed claims at its capture village. Not taken: late Crafts
+  Merged after: Built (92)-(109), test fixes 7cf9b81 / 1d92f27. Agents on: the `fin` slot churn; the muster's lapsed
+  claims at its capture village; the Plascrete need term. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
@@ -72,6 +72,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (109) (a383747, unrun; generalises 271090d / Built (100)'s Authority-only hold): vanilla reserves nothing for a
+  pick short of resources: `checkBuildings` weights one pick per pass, `checkAddUpgrade` answers MissingResources, and
+  the pick is kept only by being re-picked (`bpick` ~31 s) until `bstall` bans it at 300 s. 100309: Atreides' Command
+  Post (500 Plascrete, vanilla 13) waited g848-2717, banned at g1148 / 1749 / 2352 / 2956, while fifteen 150-Plascrete
+  village buildings (vanilla -2..2) took every 150; 500 is ~8 days of its income, inside the ban window. 271090d's hold
+  also sat under the turret / airfield / water / wonder bonuses and NaN'd +100 pairs. `rules/reserve.py`: records
+  `rvs` / `rvt` per faction and resource, noted by the `checkAddUpgrade` wrapper at MissingResources when payable within
+  the days left (`rwait`) and by the Authority pair; the outermost score wrapper NaNs lower-valued pairs costing a held
+  resource (`rhold`); ends on Success, RESERVE_T 75 s lapse, out of reach, or a `bstall` ban. Check: `rwait`, `rhold`, no
+  village-building `bstart` while a record stands, the pick's `bstart` within `w` days, +100 pairs still built.
+  Agent on: econ priced the Plascrete Factory at -20..-52 all match (345 `esteer value` rows): the need term reads a
+  30 / day target, not the waiting picks' demand.
   Built (108) (a265114, unrun; corrects Built (103)'s supply reading): 100309 Fremen on Arn-Al'nit: 14 armies at 63%
   supply in occupation range (`oc` Arn-Al'nit, `hz` false, supply flat 135 / 139 g1850 -> g1860) got vanilla Resupply
   8 s after the first `footann` (their claims had lapsed: `ownrel` why `order` prio 30), walked 150 to Qafwan, the gauge
