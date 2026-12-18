@@ -22,7 +22,7 @@ One reading carries all of it: carry = net Solari a day + free stock / NEED_DAYS
 stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; it is carried when carry - U >= 0.
 
 - `upkeep-pick` (`emit_upkeep_pick`, called at the top of `econ-score`'s pair scoring): a building kind whose first state costs
-  Solari upkeep beyond the flat Solari it makes (data) scores NaN (why `carry`, row `esteer`) when carry - U < 0. A kind that
+  Solari upkeep beyond the flat Solari it makes (data) scores NaN (why `carry`, row `esteer`) when carry - U < 0; for a filler (a kind the value model does not price, not a `Main_*` kind) the carry is the structural net alone, because its upkeep lasts the match and a one-off stock pays only a debt (164535: 3 of 28 such picks passed on stock at instant net < U; refines 07f451c). A kind that
   lowers army upkeep (Command Post, `Army_TResUpkeep_MRatio` 0.7) is exempt. A kind the value model does not price (every
   kind but the producers of valued resources) also scores - U x the Solari value (`_res_value`: the need rises as the net and
   the stock fall, and with a debt, rules/need.py), row `esteer` why `upkeep`; the producers keep the model's own upkeep term.
@@ -191,19 +191,28 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
         return
     u = _uid('uk')
     zero = b.const('f64', 0)
-    cu, pu = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    cu, pu, fl = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=cu, src=zero)
     fb.op('Mov', dst=pu, src=zero)
+    fb.op('Mov', dst=fl, src=zero)
     for n_, (kind, (qty, pr)) in enumerate(sorted(table.items())):
         fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kind))), b=b.const('i32', 0), offset=f'{u}k{n_}')
         fb.op('Mov', dst=cu, src=_qty(fb, b, qty))
         if not pr:
             fb.op('Mov', dst=pu, src=_qty(fb, b, qty))
+            if not kind.startswith('Main_'):
+                fb.op('Mov', dst=fl, src=_qty(fb, b, qty))
         fb.op('JAlways', offset=u + 't')
         fb.label(f'{u}k{n_}')
     fb.op('JAlways', offset=u + 'x')
     fb.label(u + 't')
-    _, _, carry = solari_carry(fb, b, cx, 1)
+    net, _, carry = solari_carry(fb, b, cx, 1)
+    # a filler (a kind the value model does not price: upkeep and no income) lasts the whole match, so a one-off stock does not
+    # carry it: only the structural net does. A priced producer keeps the stock-assisted carry (its output pays it); a `Main_*`
+    # kind is one pick paid out of the reserve ledger and keeps it too.
+    fb.op('JSLte', a=fl, b=zero, offset=u + 'p')
+    fb.op('Mov', dst=carry, src=net)
+    fb.label(u + 'p')
     fb.op('Sub', dst=carry, a=carry, b=cu)
     fb.op('JSGte', a=carry, b=zero, offset=u + 'ok')
     fb.op('Mov', dst=why, src=fb.string('carry'))
