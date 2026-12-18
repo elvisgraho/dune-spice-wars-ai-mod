@@ -219,7 +219,7 @@ def build_scoring(cx, new_ids, helpers):
       doesn't re-pick it, so a re-pick means that order ended at once: fillAttackSteps cancels in Waiting with
       InsufficientSupply (the lowest army supply < AIOrders.estimateSupplyCost of the path) and the gauge, still
       full, re-picked the same village every ~2.5 s (Fremen Pelmah x39). Logs `space` why retry (10 s throttle);
-    - stuck: FAIL_N launches on it within FAIL_WIN that created no order while an army of ours was free to go (map
+    - stuck: FAIL_N launches on it within FAIL_WIN that created no order while an army of ours that reaches it (aimod_vsupd) was free to go (map
       `afu` blocked-until, set by the launch wrapper) -> dropped for FAIL_BLOCK..FAIL_MAX s, logs `space` why stuck;
     - next Annex choices (map `akeep`, rules/raid.py annex-keep: top RAID_KEEP within AKEEP_T): no Pillage target;
     - DMZ (rules/dmz.py, aimod_dmzv): Pillage drops a DMZ village, its Annex / Liberate score x DMZ_W;

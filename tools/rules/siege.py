@@ -1,7 +1,8 @@
 """Vanilla siege and order inputs: turret/third-party-aware power reports, bunker target score, siege launch gate
 (defend / bunker / annex-spacing), discovery gate, busy-siege null fix."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _bk_split
+from rules.armyclaims import _bk_split, _bk_target
+from rules.capcontest import _forecast_capture, _annex_soon, annex_now
 from rules.vgate import gate_site
 from rules.pannex_fallback import emit_pannex_fallback
 from rules.intel import _seen_map, _rec_get, _rec_of
@@ -640,6 +641,25 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('JAlways', offset='done')
     fb.label('fc_skip')
 
+    # 1e. a neutral village we can annex now is not pillaged (Devastated 20 d blocks the Annex, and without Illicit Methods the Pillaged
+    # trait doubles its cost 90 d: Smugglers' siege-join Pillage of Gdak g1581 with 13 armies, `raid skip why annex` 11 s before; the raid
+    # pass adds its own orders and keeps this rule itself, raidlaunch `okc`): the same test (capcontest.annex_now). The leader's forecast
+    # captures stay pillageable, as there. Refusal as `fc`: the gauge decays and re-asks later
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Pillage'))), b=zi, offset='pn_ok')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', 2), offset='pn_ok')
+    fb.op('Mov', dst=s_e, src=2)
+    pnl = _bk_target(fb, b, cx, fac, 'pn_nfc')
+    _forecast_capture(fb, b, cx, pnl, s_e, 'pn_nfc')
+    fb.op('JAlways', offset='pn_ok')
+    fb.label('pn_nfc')
+    annex_now(fb, b, cx, helpers, fac, 2, s_e, _annex_soon(fb, b, cx, fac), 'pn_ok')
+    fb.op('Mov', dst=near, src=s_e)
+    fb.op('Mov', dst=why, src=fb.string('annex'))
+    fb.op('Bool', dst=blocked, value=True)
+    fb.op('Bool', dst=decay, value=True)
+    fb.op('JAlways', offset='done')
+    fb.label('pn_ok')
+
     # 2. bunker: Annex only
     cmp = b.call('String.__compare', 1, fb.dyn(fb.string('Annex')))
     fb.op('JNotEq', a=cmp, b=zi, offset='spacing')
@@ -978,6 +998,13 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fi, fk, fix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fa = _army_loop(fb, b, farr, falen, fi, 'fav', 'fcnt_d')
     fb.op('JNotNull', reg=b.field(fa, 'harvestComponent'), offset='fav')
+    # ... and one that reaches the target (aimod_vsupd, the check `areach` runs): when none does the launch fails for the walk, not for
+    # the target, and `areach` drops it per launch while it lasts. A block would outlive the reach (Harkonnen's Gdak / Qadlulah: 3
+    # NotEnoughArmies at trippick d 223-361 vs sup 130-146 -> `space stuck` g94-830 doubling to FAIL_MAX, still blocked when armies
+    # reached them at Authority 350-445; govlead 065454)
+    fvk = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=fvk, fun=helpers['vsupd'], arg0=ffac, arg1=fa, arg2=s_e3)
+    fb.op('JFalse', cond=fvk, offset='fav')
     fb.op('Mov', dst=fk, src=b.field(ords, 'length'))
     b.loop_head('fao')
     fb.op('JSLte', a=fk, b=b.const('i32', 0), offset='fhave_one')  # free: count it
