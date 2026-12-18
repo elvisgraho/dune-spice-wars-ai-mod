@@ -241,6 +241,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
    source). A cancelled executing order still left the entry, so `vhseen` (90 s) restarts the clock when a capture was
    not seen executing; `vheg` `ck` / `ua` = the own slots whose day the clock / the unpaid Authority wait decided.
    Check: a re-ordered capture reads walk + siege with `ck` 0; `ua` set only while Authority is below the cost.
+   Annex vs neutral Pillage (ee57401, unrun): Harkonnen's Qadlulah (g1490) / Qadwaz (g1650) Pillages took 6 armies
+   each while Tuoin / Qadram were paid (`nolaunch` NoAvailableArmy / NotEnoughArmies g1506-1609): raid.py kept the top
+   RAID_KEEP Annex choices off its list but never asked if one was paid. Now `capcontest.annex_afford`: a neutral
+   village is a skip, why `annex`, while a neutral Annex choice is paid (leader forecast captures, the fear target and
+   enemy villages stay); `raid` start gains `aa`. Row `nlarm` (annex/scoring.py): units per order kind (`ms` `mf` `df`
+   `rs` `pt` `dc` `ot`) at each orderless siege launch. Open (live): g1731-2074 had no siege order at all, `pick` cand
+   0 sel 0 with sim sel 3-6 (the idle query: life >= 0.9, supply >= 0.9, no order of priority >= 3): read `nlarm`;
+   Smugglers' Ye-kus `nolaunch` not read. Check: `raid skip why annex`, neutral `raid start` `aa` 0, `nlarm`.
    L press confirmed by its lines (655f10d, unrun): `h2d.Console.runCommand` trace rows (`call` fn Console.runCommand,
    `a1` the line), `match.ps1` re-presses L when none of its lines ran (WARN on a partial run: a grant would double),
    `launch.match.driver_log` keeps the driver's lines, pilotcheck row `scenario L macro lines`. Check on the next
