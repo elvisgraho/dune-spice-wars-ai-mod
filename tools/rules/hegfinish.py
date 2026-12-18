@@ -77,6 +77,8 @@ def _pa_auth_cost(fb, b, cx, x, s):
     fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
     inf = b.call('haxe.ds.StringMap.get', b.field(b.field(data, 'ability'), 'byId'), fb.string('PeacefullyAnnex'))
     fb.op('JNull', reg=inf, offset=done)
+    vinf = fb.reg(ft.args[1].value)  # the map's Dyn as getCost's virtual parameter (as orders.py reads a unit path)
+    fb.op('ToVirtual', dst=vinf, src=inf)
     dt_t = cx.t('DisplayTarget')
     names = [c.name.resolve(cx.code) for c in cx.code.types[dt_t].definition.constructs]
     pdt = fb.reg(dt_t)
@@ -84,7 +86,7 @@ def _pa_auth_cost(fb, b, cx, x, s):
     nref = fb.reg(ft.args[3].value)
     fb.op('Null', dst=nref)
     arr = fb.reg(ft.ret.value)
-    fb.op('CallN', dst=arr, fun=fn.findex.value, args=[abm, inf, pdt, nref])
+    fb.op('CallN', dst=arr, fun=fn.findex.value, args=[abm, vinf, pdt, nref])
     fb.op('JNull', reg=arr, offset=done)
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
