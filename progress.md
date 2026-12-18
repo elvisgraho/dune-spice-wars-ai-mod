@@ -280,8 +280,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `annex/scoring.py` runs no race drop while it stands; the "pay and still hold the need" exception covers `rd` 1 too
   (Harkonnen at the 500 cap, need 215; overturns 2d945da's rd-0-only). Harkonnen's cancels were not ours: removeUnit
   (armies taken by a higher order) and fight retreat in Action; Zay-dak `tcan w 7`. Check: no `bkden` for a why-3
-  member, Annexes at au >= cost. Agents on: the finish forecast (peel, level flip), base windows (sync, busy, re-form,
-  the long under-bar muster holding armies), Fremen's Zay-dak focus g3446 -> order g3659 (vanilla's top Hal-Al'fir 175
+  member, Annexes at au >= cost. Hegemony finish (e410e70, unrun): the overdue clock (155b9e6) receded unpicked guess
+  slots 1 d/d (Atreides c1 21 -> 29, c2 52 -> 62 over g2030-2280, `lv` = `lq` = 0) and slots stopped at three, so the
+  finish was taxes only (40/d) and one +1800 read as 45 d; now the clock holds only executing captures, captures go on
+  at one village per VH_ORDER_GAP 10.7 d past the last slot (not `fin0`), guesses are spaced a gap apart; `accelerate`
+  enters at LVL_ENTER 0.8 x the leader's finish (holds at 1.0); peel refused for a sender at 18k+. Check: `vheg`
+  Atreides `fin` ~50-65 at g2100, a +1800 moves it ~15 d; no Fremen `accelerate` within 20%; no `peace why peel` at
+  18k+. Agents on: base windows (sync, busy, re-form,
+  the long under-bar muster holding armies), the capture cadence per faction (10.7 d is Atreides-like), Fremen's Zay-dak focus g3446 -> order g3659 (vanilla's top Hal-Al'fir 175
   never ordered) and Annex launches lost to fight retreats.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
