@@ -231,6 +231,15 @@ class Probe:
             return args[0].pop(args[1], None) is not None
         if name.endswith('ObjectMap.clear'):
             return args[0].clear()
+        if name.endswith('StringMap.__constructor__'):   # the reservation ledger (rules/reserve.py `held`) is read by every spender: a map of its own, empty by default
+            return None
+        if name.endswith('StringMap.get'):
+            return args[0].get(args[1])
+        if name.endswith('StringMap.set'):
+            args[0][args[1]] = args[2]
+            return None
+        if name.endswith('StringMap.remove'):
+            return args[0].pop(args[1], None) is not None
         if name.endswith('ArrayObj.getDyn'):
             return args[0][args[1]]
         if name.endswith('ArrayObj.contains'):
