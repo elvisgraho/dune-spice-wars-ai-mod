@@ -2035,8 +2035,12 @@ class EmittedSectionsRun(unittest.TestCase):
         p, frame, us, them, state, calls, reason = self._pair_world(
             'build_stand_pact', **{'ent.Faction.hasAccessToLandsraad': lambda f: True,
                                    'ent.Faction.getResource': lambda f, i: standing if i == 8 else influence,
-                                   'ent.Faction.getMaxResStock': lambda f, k: 200.0})
+                                   'ent.Faction.getMaxResStock': lambda f, k: 200.0,
+                                   'ent.Faction.getCachedResNetProd': lambda f, i: 5.0,
+                                   'logic.state.LandsraadManager.isInCouncil': lambda lm: False,
+                                   'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0})
         us['aiController'] = Obj()
+        state['landsraad'] = Obj()
         state['factions'] = Arr([us, them] + [Obj(kind='Corrino', mainBase=Obj()) for _ in range(peaceful)])
         p.handlers[frame['stance']] = lambda f, e: stance
         p.wars = {frozenset({us, them})}
@@ -2932,7 +2936,7 @@ class EmittedSectionsRun(unittest.TestCase):
         frame = p.frames['build_council_tick']
         us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
         rival = Obj(kind='Harkonnen', mainBase=Obj())
-        state = Obj(time=100.0, factions=Arr([rival, us]), resolutions=Obj(), landsraad=Obj(data=Obj(choosenCharter=None)))
+        state = Obj(time=100.0, factions=Arr([rival, us]), resolutions=Obj(), landsraad=Obj(data=Obj(choosenCharter=chosen)))
         invested = []
         by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor', 'Game.get_gameType': lambda g: 'Default',
                    'logic.state.ResolutionManager.getAvailableCharters':
@@ -3006,7 +3010,8 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_council_surplus_buys_a_charter_it_can_win_only_from_the_influence_above_its_floor(self):
         # breakage only (lead: what it buys and when is judged live): the surplus pass runs to its exit, can click a charter
-        # (never the Governor's), logs one `surp` row per click, and spends nothing a reserve holds (Influence under the floor)
+        # (the Governor's too: a faction eligible for it bids), logs one `surp` row per click, and spends nothing a reserve
+        # holds (Influence under the floor, which reads the income to the council against the cap)
         only_us = lambda f, row: f['kind'] == 'Atreides'
         for name, inf in (('surplus', 1190.0), ('under the floor', 100.0)):
             with self.subTest(name):
@@ -3017,13 +3022,13 @@ class EmittedSectionsRun(unittest.TestCase):
                     self.assertTrue(invested)
                 else:
                     self.assertEqual(invested, [])
-                self.assertTrue(all(f is us and k == 'CouncilSpeaker' for f, k in invested))
+                self.assertTrue(all(f is us for f, k in invested))
                 rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'surp']
                 self.assertEqual(len(rows), len(invested))
 
     def test_council_surplus_runs_with_a_chosen_charter_a_rival_out_votes(self):
         # breakage only: a chosen charter we are eligible for and a richer rival (the opposition test of the charter) and a
-        # sole candidate against the whole field run to the exit; whatever is clicked is ours and never the Governor's
+        # sole candidate run to the exit; whatever is clicked is ours
         only_us = lambda f, row: f['kind'] == 'Atreides'
         for name, chosen, votes in (('rival richer', 'CouncilSpeaker', lambda f: 300 if f['kind'] == 'Atreides' else 5000),
                                     ('rival poorer', 'CouncilSpeaker', lambda f: 1500 if f['kind'] == 'Atreides' else 50),
@@ -3032,7 +3037,19 @@ class EmittedSectionsRun(unittest.TestCase):
                 invested, _, logs, us, _ = self._council_estimate(
                     None, {'DuneGovernor': 0, 'CouncilSpeaker': 60, 'CouncilEye': 0}, inf=1190.0, eligible=only_us,
                     votes=votes, chosen=chosen)
-                self.assertTrue(all(f is us and k not in ('DuneGovernor',) for f, k in invested))
+                self.assertTrue(all(f is us for f, k in invested))
+                rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'surp']
+                self.assertEqual(len(rows), len(invested))
+
+    def test_council_surplus_bid_for_the_governor_runs_to_its_end(self):
+        # breakage only: eligible for the Governor's charter alone, chosen or not, the pass runs to its exit; whatever is
+        # clicked is ours
+        only_us = lambda f, row: f['kind'] == 'Atreides'
+        for name, chosen in (('not chosen', None), ('chosen', 'DuneGovernor')):
+            with self.subTest(name):
+                invested, _, logs, us, _ = self._council_estimate(None, {'DuneGovernor': 0}, inf=1190.0, eligible=only_us,
+                                                                  votes=300, chosen=chosen)
+                self.assertTrue(all(f is us for f, k in invested))
                 rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'surp']
                 self.assertEqual(len(rows), len(invested))
 

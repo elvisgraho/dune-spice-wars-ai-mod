@@ -24,6 +24,7 @@ already takes Influence above the reserve as a give, rules/tradegoods.py `_pick_
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list
 from rules.councilobj import inf_reserve
+from rules.infplan import emit_inf_floor
 from rules.pairs import _pair_map, _pact_quote, propose, PK_STAND, SP_FLOOR
 from rules.pactkeep import war_intent
 from rules.vgate import vanilla_gate
@@ -52,8 +53,9 @@ def build_stand_pact(cx, helpers, stance):
           offset='end')
     # a rally of ours: the at-war power around our structure is who we fight
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(fac)), offset='end')
-    # the floor: reserves + the Annex price, or the keep share of the cap (the surplus charter buy's, rules/councilinv.py)
-    inf, cap, cv, fl, rs, q, cq, bq = (fb.reg(f64) for _ in range(8))
+    # the floor: the Influence plan's (rules/infplan.py): reserves + the Annex price, or the keep share of the cap less the income
+    # to the next council
+    inf, cap, cv, fl, rs, q, cq, bq, icm = (fb.reg(f64) for _ in range(9))
     fb.op('Mov', dst=inf, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     fb.op('Mov', dst=cap, src=inf)
     mxi = b.call('ent.Faction.getMaxResStock', fac, fb.string('Influence'))
@@ -62,12 +64,8 @@ def build_stand_pact(cx, helpers, stance):
     fb.op('JSLte', a=cv, b=inf, offset='spnc')
     fb.op('Mov', dst=cap, src=cv)
     fb.label('spnc')
-    fb.op('Mul', dst=fl, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
     inf_reserve(fb, b, cx, fac, rs)
-    fb.op('Add', dst=rs, a=rs, b=b.const('f64', PANNEX_INF))
-    fb.op('JSGte', a=fl, b=rs, offset='spnk')
-    fb.op('Mov', dst=fl, src=rs)
-    fb.label('spnk')
+    emit_inf_floor(fb, b, cx, fac, b.field(st, 'landsraad'), cap, rs, icm, fl)
     fb.op('JSLte', a=inf, b=fl, offset='end')  # nothing above the floor
     tm = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm, offset='end')
