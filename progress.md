@@ -320,9 +320,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (Fremen / Smugglers on the ring within 10 s of `due`), the plateau was 63 s with arrivals due, re-form after `kabort`
   is army readiness (M 286k g3215 -> 1.11M g3365), phases summed: muster 375-494 s, go 1470-1759 s (no long muster).
   Now the dispatch also takes Discovery orders and Resupply of armies at life >= BC_TAKE_LIFE 0.9 (`take` `bo`).
-  Annex launch starvation: Fremen's Zay-dak / Hal-Al'fir Annexes g3446-3659 died on an empty idle pool (real picks
-  `cand` 0-1 `sel` 0): `armyclaims._pick_filter` refused siege asks 30 against the campaign's held 65 / 90 while the go
-  sat `nogo` (`claimx` g3174-3588); `rally` one pass, `nolaunch` never. Harkonnen's Hal-Al'fir (g2368) / Qadlulah
+  Annex launch starvation (killplan 020953; regroup lend built, unrun): Fremen's Annex picks found `cand` 0 in regroup
+  (phase 3: 18 of its 37 `claimx` siege refusals at held 65; Smugglers 28 of 48, Harkonnen 6) because the spare quota
+  2.25 x Da sat above `Pm`, so nothing was ever spare; phase 3 now spares every free army (`phase.py` `sp_n3`: no go can
+  depart in regroup) for `_launch_ready` and the Annex pick; phase 1 keeps the quota (its go waits on arrivals, so a lent
+  army delays it), phase 2 never. Not claims: Fremen's Ulval try g2482 was the go's own departure (`due` 2483); most other
+  Fremen / Harkonnen Annex `nolaunch` had `lo` + `su` + `rs` 10-14 of 13-18 armies (life / supply under 0.9, Resupply),
+  Harkonnen's with no `claimx`; Smugglers' Dismantle ones mostly `fr` > 0 without `claimx`; `raid skip rcamp` is neutral
+  Pillages only (by design). Check: `bcamp spare` in phase 3 with `nf` > 0, no `claimx` 65 in phase 3, an Annex / press
+  order from a regrouping stack, `take` `bo` 1 when the go departs, no `nogo` slip after. Earlier: Harkonnen's Hal-Al'fir (g2368) / Qadlulah
   (g3274) Annexes were cancelled by `retreat act neutral` (`_rt_neutral`, 77faff8: en 214k vs my 130k, 30k vs 9.9k)
   that the pick's 1.25 militia estimate did not see; the row now carries the neutral breakdown (d3e2078, unrun: `nn`,
   strongest `nid` / `nbx` / `nby` / `nbp`, our centroid `nsx` / `nsy`, `nsd`, `nfo` its fighting target is ours).
@@ -334,7 +340,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   power `bcgp` at the near bar (the spent wave's M read 558k vs ring 16k), else muster without regroup. An army held
   more than BC_HELD_FREE_T 30 s before `gdep` gets no claim (free for Annex picks); the go takes a leader-village siege
   still walking in (not in Action; overturns c6c27ad / 91ac76e "never taken": the press already yields at the go).
-  Open (live): muster / regroup staging claims (65) still refuse siege picks (`claimx` g3174, g3354); freeing them
+  Open (live): muster (phase 1) staging claims (65) still refuse siege picks (`claimx` g3174, g3354; 17 Fremen / 15 Smugglers in 020953); freeing them
   pays only when a muster sits under its bar longer than walk + Annex (6 d): read muster durations. Check: no campaign
   ArmyFight / ArmySiege before `bcmem admit`, `bcamp take` `bo` 1 on a walking leader-village siege, `phase 2->1`
   after a spent strike, Fremen / Smugglers `cand` > 0 in a go's held window.
