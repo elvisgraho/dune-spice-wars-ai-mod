@@ -994,6 +994,81 @@ def _rt_bkbal(rc):
     fb.label('kb_end')
     fb.end_try(g3)
 
+def _rt_march(rc):
+    """Judge: a fight with one of our protected marchers in it counts the whole march stack (raise only); logs `mbal`."""
+    (fb, zforce, b, cx, pw, bal, helpers, raw, tot, r,) = _take(rc, 'fb zforce b cx pw bal helpers raw tot r')
+    # march stack (killplan 020953, go 2380: Smugglers' 10 marchers walked 100-135 long, the front half met Atreides' 346k at
+    # raw 0.74 x 0.8 = 0.59 and fled army by army (`bcmem loss flee`) while the rear half, 736k with it, marched into the same
+    # fight alone; the warzone balance counts only the armies within FLEE_R). The base kill is a plow-through: a fight with
+    # one of our go's marchers (bkstate.march_member) in it also counts our marchers and the plan partners' within
+    # MARCH_JOIN_R of the centroid, who are walking the same route: balance x (tot + they) / tot, raise only, never over a
+    # deliberate 0. A stack that holds this way is announced to the go (`mfx` / `mfy` / `mft`, go.py): its marchers in reach
+    # walk to the fight. Logs `mbal`
+    g6 = fb.try_()
+    zero = b.const('f64', 0)
+    fb.op('JTrue', cond=zforce, offset='mb_end')
+    fb.op('JSGt', a=bal, b=r, offset='mb_end')
+    fb.op('JSLte', a=bal, b=zero, offset='mb_end')
+    fb.op('JSLte', a=tot, b=zero, offset='mb_end')
+    fb.op('JNull', reg=0, offset='mb_end')
+    fb.op('JNull', reg=1, offset='mb_end')
+    mc = b.call('logic.state.Warzone.get_centroid', 0)
+    fb.op('JNull', reg=mc, offset='mb_end')
+    mcx, mcy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=mcx, src=b.field(mc, 'x'))
+    fb.op('Mov', dst=mcy, src=b.field(mc, 'y'))
+    mar = b.field(_state(fb, b, cx), 'armies')
+    fb.op('JNull', reg=mar, offset='mb_end')
+    mhere, mn = fb.reg(cx.t('bool')), fb.reg(cx.t('i32'))
+    fb.op('Bool', dst=mhere, value=False)
+    fb.op('Int', dst=mn, ptr=cx.code.add_i32(0).value)
+    mext, mp, mdx, mdy = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Mov', dst=mext, src=zero)
+    mk = fb.reg(cx.t('i32'))
+    mo = fb.reg(cx.t('ent.Faction'))
+    ma = _army_loop(fb, b, mar, b.field(mar, 'length'), mk, 'mbl', 'mbd')
+    fb.op('JNotNull', reg=b.field(ma, 'harvestComponent'), offset='mbl')
+    fb.op('Mov', dst=mo, src=b.call('ent.Entity.get_owner', ma))
+    fb.op('JNull', reg=mo, offset='mbl')
+    fb.op('JEq', a=mo, b=1, offset='mb_own')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, mo), offset='mbl')
+    _bk_partner(fb, b, cx, 1, mo, 'mb_own')
+    fb.op('JAlways', offset='mbl')
+    fb.label('mb_own')
+    bks.march_member(fb, b, cx, ma, 'mb_m', 'mbl')
+    fb.label('mb_m')
+    _dist2(fb, b, ma, mcx, mcy, mdx, mdy)
+    fb.op('JSGt', a=mdx, b=b.const('f64', MARCH_JOIN_R * MARCH_JOIN_R), offset='mbl')
+    fb.op('JSGt', a=mdx, b=b.const('f64', FLEE_R * FLEE_R), offset='mb_far')
+    fb.op('JNotEq', a=mo, b=1, offset='mbl')  # inside the warzone: vanilla's balance has it; ours marks the fight as the march's
+    fb.op('Bool', dst=mhere, value=True)
+    fb.op('JAlways', offset='mbl')
+    fb.label('mb_far')
+    fb.op('Call1', dst=mp, fun=pw, arg0=ma)
+    fb.op('Add', dst=mext, a=mext, b=mp)
+    fb.op('Incr', dst=mn)
+    fb.op('JAlways', offset='mbl')
+    fb.label('mbd')
+    fb.op('JFalse', cond=mhere, offset='mb_end')
+    fb.op('JSLte', a=mext, b=zero, offset='mb_end')
+    mnew = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=mnew, a=tot, b=mext)
+    fb.op('SDiv', dst=mnew, a=mnew, b=tot)
+    fb.op('Mul', dst=mnew, a=mnew, b=bal)
+    madj = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=madj, src=bal)
+    fb.op('Mov', dst=bal, src=mnew)
+    fb.op('JSLte', a=bal, b=r, offset='mb_log')  # still losing as a stack: nobody is called in
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mfx'), fb.dyn(1), fb.dyn(mcx))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mfy'), fb.dyn(1), fb.dyn(mcy))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mft'), fb.dyn(1), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    fb.label('mb_log')
+    _throttle(fb, b, cx, 'mbal', 0, 5, 'mb_end')
+    _log_ev(fb, b, cx, helpers, 'mbal', [('f', fb.get(1, 'kind')), ('raw%', raw), ('adj%', madj), ('st%', bal), ('n', fb.dyn(mn)),
+                                         ('x', mcx), ('y', mcy)])
+    fb.label('mb_end')
+    fb.end_try(g6)
+
 def _rt_directraze(rc):
     """Judge: our direct raze on the campaign base reads the coalition's balance there (raise only); logs `bkdr`."""
     (fb, zforce, b, cx, pw, bal, helpers, raw,) = _take(rc, 'fb zforce b cx pw bal helpers raw')
@@ -1165,11 +1240,14 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     Pursuit: the at-war power within CONTACT of the centroid lost less than PROGRESS in PURSUIT_T s (per warzone,
     measured all the time), none of our armies there is on a Military order and the fight is off our zone: balance
     0. Micro follows a fleeing army at our own speed forever.
+    March stack: a fight with one of our go's marchers in it also counts our marchers and the plan partners' within
+    MARCH_JOIN_R of the centroid (balance x (tot + they) / tot, raise only: log `mbal`); a stack that holds is announced to
+    the go (maps `mfx` / `mfy` / `mft`, go.py).
     Trivial: off our zone, the at-war power within CONTACT < TRIVIAL x ours within FLEE_R, none of ours there on a
     Military order: balance 0 (log act `trivial`; overrides stranded: a stack held in enemy land for a dying army
     starves under their turrets, which the balance doesn't count).
     Emitted as one function by the stage emitters `_rt_*` above, in order (life, latch, zone, supply, pursuit, trivial,
-    capside, approach, log; neutral, orders, defense, campaign, disengage; strike, bkbal, directraze, wave, vlatch, wzb,
+    capside, approach, log; neutral, orders, defense, campaign, disengage; strike, bkbal, march, directraze, wave, vlatch, wzb,
     install), which share the prologue's registers through `rc` (`_take` / `_give`, as rules/bkcamp)."""
     orig = cx.fn('$HAI.getWarzonePowerBalance')
     args = [a.value for a in cx.code.types[orig.type.value].definition.args]
@@ -1203,6 +1281,7 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     _rt_disengage(rc)
     _rt_strike(rc)
     _rt_bkbal(rc)
+    _rt_march(rc)
     _rt_directraze(rc)
     _rt_homehold(rc)
     _rt_wave(rc)

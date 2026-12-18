@@ -114,6 +114,10 @@ BK_ENGAGE_R = 70  # a wave army of the base kill fights only what engages it at 
                   # Smugglers' 12 wave armies 60-130 from Arrakeen, base 99 -> 86
 BK_DR_LIVE = 15   # s: a direct raze (bkstate RAZE_ACT) that acted this recently is live: it holds the go (bkill)
                   # and fights near its base read the coalition (heal)
+MARCH_JOIN_R = LOCAL  # fight retreat `mbal` / go join: the marching stack (our go's marchers and the plan partners') this close to a
+                  # fight with one of our marchers in it counts as present (a stack that plows through fights as one stack); killplan 020953:
+                  # the column was 100-135 long, the front half read raw 0.74 x 0.8 against 346k and fled while the rear half (stack 2.1 x) marched on
+MARCH_JOIN_T = 15 # s: the engaged stack's fight point (`mfx` / `mfy` / `mft`) draws the marchers within MARCH_JOIN_R this long
 SITE_WZ_R = 130    # fight retreat: a warzone whose centroid is this close to the sietch / renegade base of our running
                    # strike is that strike's fight (its garrison fights around the structure; = COVER_R)
 OWN_COVER_ATK = 0.5  # our turret cover on an attack target (siege, raid, press) counts this share: a battery hits only

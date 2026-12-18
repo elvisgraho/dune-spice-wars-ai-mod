@@ -60,6 +60,22 @@ class Wrapper:
         h[fid['haxe.ds.$ObjectMap.__constructor__']] = lambda m: None
         self.fid = fid
 
+    def march(self, dist):
+        """A second army of ours, a protected marcher of the base's current go, `dist` from the fight; the first one is a marcher too."""
+        from rules.bkstate import GO, MARCH_BASE, MARCH_GO, PHASE
+        p, ids = self.p, self.p.map_ids
+        base = self.fac['aiController'] and next(f for f in self.state['factions'] if f is not self.fac).get('mainBase')
+        base['mainBase'] = True
+        m = Obj(posx=self.wave.get('posx') + dist, posy=0, power=300, owner=self.fac)
+        self.fac['armies'].append(m)
+        self.state['armies'].append(m)
+        p.maps[ids[GO]][base] = 5.0
+        p.maps[ids[PHASE]][base] = 2
+        for a in (self.wave, m):
+            p.maps[ids[MARCH_GO]][a] = 5.0
+            p.maps[ids[MARCH_BASE]][a] = base
+        return m
+
     def run(self):
         p = self.p
         p.setup('build_retreat')
@@ -86,6 +102,15 @@ class RetreatWrapperRuns(unittest.TestCase):
         for kw in ({}, {'wave_left': None}, {'plan': False}, {'in_fight': False}):
             with self.subTest(kw=kw):
                 bal, logs = Wrapper(p, **kw).run()
+                self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
+
+    def test_the_wrapper_runs_with_a_marching_stack_around_the_fight(self):
+        p = Probe.shared()
+        for dist in (2 * FLEE_R, FLEE_R // 2):
+            with self.subTest(dist=dist):
+                w = Wrapper(p)
+                w.march(dist)
+                bal, logs = w.run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
 
 
