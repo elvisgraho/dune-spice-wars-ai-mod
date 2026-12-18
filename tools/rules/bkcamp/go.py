@@ -713,7 +713,7 @@ def _emit_go(c):
     # later with the column off its walk (killplan 20261218-005819 g1304: Fremen's 11 marchers, re-admitted 10 s on). It keeps its membership
     # and the strike hands the march back when it ends
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strc'), fb.dyn(z)), offset='gz')
-    _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=False)
+    _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=False, worm='gz_wm')
     _arrive_gate(fb, b, cx, helpers, z, be, 'gz_st', 'gz_g2x', route=True, march=True)  # the gate's projection (one test: count, send, pull)
     fb.op('JAlways', offset='gz_g2')
     fb.label('gz_st')
@@ -828,6 +828,10 @@ def _emit_go(c):
     fb.op('Mov', dst=gwhy, src=fb.string('route'))
     _log_skip(fb, b, cx, helpers, fac, be, z, gwhy, 'gz_dir')
     fb.op('JAlways', offset='gz_dir')
+    fb.label('gz_wm')  # a marcher waiting out a worm on rock (killplan 20261218-020953: 4 of 7 waves lost 6-13 marchers to `bcmem loss worm`, then `skip late`): neither sent nor released, its claim renewed; the march resumes when the hold ends
+    _claim_member(fb, b, cx, helpers, bcmc, z, t, 'gz_cl', march=(fac, be))
+    _log_skip(fb, b, cx, helpers, fac, be, z, gwhy, 'gz')
+    fb.op('JAlways', offset='gz')
     fb.label('gz_sk')
     bks.march_release(fb, b, cx, helpers, z, 'loss', gwhy)  # a marcher the gate refuses (worm, hold, busy, dying, claim) is its owner's until it rejoins
     _log_skip(fb, b, cx, helpers, fac, be, z, gwhy, 'gz')

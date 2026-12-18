@@ -935,6 +935,27 @@ class EmittedSectionsRun(unittest.TestCase):
                 if why not in (None, 'smoke'):
                     self.assertEqual(p.regs[p.frame['gwhy']], why)
 
+    def test_go_march_member_waiting_out_a_worm_stays_a_member(self):
+        """A marcher the gate refuses only for the worm hold (`wormonly`) is neither sent nor released by go.py's approach loop:
+        its record (and no `bcmem` row) is still there after the pass. Ownership upkeep only, never who marches."""
+        from rules.bkstate import GO, MARCH_BASE, MARCH_GO, PHASE
+        fac, leader = Obj(kind='F'), Obj(kind='L')
+        be = Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader, mainBase=True)
+        a = Obj(isMilitia=False, owner=fac)
+        p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, garr=[a], orders=[], bcmc={}, be=be, fac=fac)
+        helpers, cx = p.frame['helpers'], p.frame['cx']
+        p.logs.clear()
+        p.handlers = {helpers['striking']: lambda army: False, helpers['wormonly']: lambda army: True,
+                      helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen}
+        p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.maps[p.map_ids[MARCH_GO]][a] = 50.0
+        p.maps[p.map_ids[MARCH_BASE]][a] = be
+        p.maps[p.map_ids[GO]][be] = 50.0
+        p.maps[p.map_ids[PHASE]][be] = 2
+        self.reaches(p, 'gap', {'gzd', 'gz_sk', 'gz_el'})
+        self.assertIn(a, p.maps[p.map_ids[MARCH_GO]])
+        self.assertEqual([e for e in p.logs if e.get('e') == 'bcmem'], [])
+
     def test_ready_gate_siege_take_contract(self):
         """`_ready_gate` in the dispatch with an army in a vanilla Military siege order (a neutral village, the base owner's
         village, a priority at the assault's): the section runs to one of its two exits. Whatever it decides, an army taken
