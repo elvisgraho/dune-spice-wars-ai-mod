@@ -13,9 +13,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Arrakeen at 57% and 11-20 armies each, then annexed neutrals only. Atreides `ForcePeace` (g1430) kept Smugglers out to
   g1740; Fremen struck alone at g1370 (`kstrike why arrive`, M 663k vs D 1.17M). Atreides won on its 5th tax (29.7k at
   g3720); its gains after g900 were 5 neutral villages (Za-iel and Rabnah +1800 each, by Peaceful Annex); Fremen was
-  closest (26.1k, own finish ~23 d). Agents on, one each: (a) the g2500 stand-down: strike 3 (the first joint one) took
-  36.1k -> 22.8k at 135-250 hp/s, then `vdec iv rej bind kill kd 73` (was 21-30 at g2490 `mode run`), every member
-  `bcmem release why go`; (b) -> Built (75); (c) -> Built (74); (d) forced peace: no defect (below); (e) -> Built (70).
+  closest (26.1k, own finish ~23 d). Findings: (a) -> Built (77); (b) -> Built (75); (c) -> Built (74); (d) forced peace: no defect (below); (e) -> Built (70).
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
   each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
   `rally race rem` 303-535; (45) / (52) -> Built (69). (54), (57),
@@ -52,6 +50,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   exit: `cnact` act `nosurp` why obj / keep / elig / gov / chosen / top / inc / cost / rival / refused, once per faction,
   council and reason (map `cnsk`), with `sd`, `ne`, `ks`, `sp`, `flr`, `orv`, `us`. Test trimmed to breakage. Check:
   `nosurp elig` with `sd` under 250 at the cap.
+  Built (77) (f66efc1, unrun; adds to 3c4ed40 / ce3e699): the Arrakeen strike was dropped mid-fight when base life
+  crossed VP_OBS_MIN 0.25 taken (g2500, 150-290 hp/s): the whole-history pace (35 d from the first damage g1430, two weak
+  tries and their musters) replaced the prior, `kd` 29 -> 73 vs `elr` 41, `rej kill` -> disrupt (level 1) -> `_march_sweep`
+  `bcmem release why go` for every fighting army. Now a strike committed on the base (phase 2) is priced from its live
+  pace (`vplan mode strike`: life x days since commit / life taken since), held as `intervene` while under VP_LIVE_MIN 1%
+  taken or under a Cease Fire on the base's zone (`cfhold` pivots); its own kspent / kabort / bad-trade rules end it.
+  Between strikes: strikes needed at the last yield x (span + VP_REARM_S 570 s) + overdue days, when faster than the
+  whole history (maps `vksc` / `vksh` / `vksl` / `vkse`). Run and finish read the same days. 082449 at g2550: ~30 d vs
+  `elr` 32, so `intervene` and a re-arm. Check: no `vdec iv rej` / `bcmem release why go` during a `kstrike`; after the
+  retreat `vplan intervene`, then a new `kstrike`. Unmeasured: VP_REARM_S (the phase timetable).
   Built (76) (ba36a91, unrun): the cap Influence's outlet under 250 Standing. A Non-aggression Pact is the only Influence
   use that moves Standing (+4 per council); `rules/standpact.py` `aimod_spact` (PK_STAND 7, lowest priority in
   `aimod_pdec`): an AI with a seat, Standing under SP_GOAL 250 and Influence above the surp floor proposes a Normal pact to
