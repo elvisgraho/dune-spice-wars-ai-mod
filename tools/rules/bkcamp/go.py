@@ -303,6 +303,10 @@ def _emit_go(c):
     fb.op('JTrue', cond=ok, offset='gc_ok')
     _ours_claimed(gca, 'gc_ok', 'gcl')
     fb.label('gc_ok')
+    # an army the go cannot send (`gfar`, the pmx row's test) is not re-claimed at P_RALLY (the renewed claim hid 13-18 armies from Annex launches, P_HEAL 30: 100309, 42 `nolaunch`); the muster's pack claim stays
+    bks.march_member(fb, b, cx, gca, 'gc_pm', 'gc_nm', be=be, fac=fac)
+    fb.label('gc_nm')
+    _arrive_gate(fb, b, cx, helpers, gca, be, 'gcl', 'gc_pm', full=True, route=True, idle=True)
     _claim_member(fb, b, cx, helpers, bcmc, gca, t, 'gcl', march=(fac, be))  # a marcher renews at the assault's priority, every other at the rally's
     fb.op('JAlways', offset='gcl')
     fb.label('gcd')
@@ -707,6 +711,13 @@ def _emit_go(c):
     fb.op('JSLt', a=gw, b=b.const('f64', 2 * BC_T + 1), offset='end')
     # no campaign armies of ours (a far member, user 2026-10-25: Fremen did nothing for a whole go): the muster's
     # part instead (its foothold or stepping-stone capture, else gathering at its staging point)
+    # a member whose stack read a bad trade in this go (`mbbad` >= the go time) while another stack still marches (phase.py `kfbad` keep 1) sits it out
+    gbd = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mbbad'), fb.dyn(fac))
+    fb.op('JNull', reg=gbd, offset='gb_ok')
+    fb.op('SafeCast', dst=q, src=gbd)
+    fb.op('JSLt', a=q, b=gt, offset='gb_ok')
+    fb.op('JAlways', offset='mu_start')
+    fb.label('gb_ok')
     fb.op('JSLte', a=b.field(garr, 'length'), b=b.const('i32', 0), offset='mu_start')
     fb.op('JSGt', a=nrch, b=b.const('i32', 0), offset='go_raze')  # an army that can reach the base: the base attack keeps it
     # every campaign army is `gfar` (its walk to the base costs more supply than it carries: killplan 190306, Smugglers g2205-2680,

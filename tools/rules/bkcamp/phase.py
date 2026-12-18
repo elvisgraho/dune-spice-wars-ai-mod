@@ -280,7 +280,32 @@ def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph):
     fb.op('JSLt', a=tq, b=gt, offset='fb_l')
     fb.op('Sub', dst=q, a=t, b=tq)
     fb.op('JSGt', a=q, b=b.const('f64', MARCH_BAD_T), offset='fb_l')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kfbad'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('age', q)])
+    # a bad trade ends the go only when no other member's stack is left to carry it: a member that has sent its armies in this go (`bcapt`
+    # >= the go time) and has no stamp of this go is still marching, and the ring it joins is judged by the commit's own floor (`kneed`,
+    # `kabort`), not by a fight the others were not in (killplan 20261218-100309 go 2: Fremen's marchers bled before the ring and the
+    # whole go regrouped at g2250 with the other stacks still walking). The stamped member's own part sits out the go (go.py `gobad`)
+    gk = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=gk, src=b.const('i32', 0))
+    gapm = _global_map(fb, b, cx, bks.GO_APPR)
+    b.loop_head('fb_g')
+    fb.op('JSGte', a=gk, b=b.field(fs, 'length'), offset='fb_rg')
+    gx = b.call('hl.types.ArrayObj.getDyn', fs, gk)
+    fb.op('Incr', dst=gk)
+    bks.same_base(fb, b, cx, gx, be, 'fb_g')
+    gav = b.call('haxe.ds.ObjectMap.get', gapm, gx)
+    fb.op('JNull', reg=gav, offset='fb_g')
+    fb.op('SafeCast', dst=tq, src=gav)
+    fb.op('JSLt', a=tq, b=gt, offset='fb_g')  # has not sent an army in this go
+    gbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mbbad'), gx)
+    fb.op('JNull', reg=gbv, offset='fb_kp')
+    fb.op('SafeCast', dst=tq, src=gbv)
+    fb.op('JSLt', a=tq, b=gt, offset='fb_kp')  # no stamp of this go: a stack that still marches
+    fb.op('JAlways', offset='fb_g')
+    fb.label('fb_kp')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kfbad'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('age', q), ('keep', b.const('i32', 1))])
+    fb.op('JAlways', offset='fb_ok')
+    fb.label('fb_rg')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kfbad'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('age', q), ('keep', b.const('i32', 0))])
     fb.op('Mov', dst=nph, src=b.const('i32', 3))
     fb.op('JAlways', offset='p_set')
     fb.label('fb_ok')
