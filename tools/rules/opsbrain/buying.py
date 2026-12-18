@@ -6,13 +6,12 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.vgate import gate_site
-from rules.opsbrain.designate import kit_preparer
+from rules.opsbrain.designate import kit_due, kit_preparer
 from rules.opsbrain.asnrace import emit_need
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
 
 
-KIT_DUE_T = 90  # s: a kit gate post (map KIT_WANT) counts this long as 'the strike is due' (its pass runs every BC_T; as BC_KS_FRESH)
 OPB_CHG = 30  # s: least gap between two `opbuy` rows written for a changed offer
 OPB_LOG = 120  # s: `opbuy` (buy candidates after the loadout filter) log period per faction
 
@@ -113,25 +112,7 @@ def build_ops_buy(cx, helpers, new_ids):
     # the Intel stayed reserved (kit reserve below) but unspent until then. Never a gate on the attack itself: the go and its
     # kit wait are the campaign's (bkcamp/phase.py), a go without the kit goes as before. Atreides' base under siege takes the
     # Intel for Cease Fire first (own_base_siege: the one "the base needs its power first" predicate)
-    bkbe = bks.camp_base(fb, b, cx, fac, bkl, 'bko_nd')
-    bph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(bkbe))
-    fb.op('JNull', reg=bph, offset='bko_nw')
-    bphi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=bphi, src=bph)
-    fb.op('JEq', a=bphi, b=b.const('i32', 2), offset='bko_dy')
-    fb.label('bko_nw')
-    bwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(bkbe))
-    fb.op('JNull', reg=bwv, offset='bko_nd')
-    bwt = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=bwt, src=bwv)
-    fb.op('Sub', dst=bwt, a=b.field(state, 'time'), b=bwt)
-    fb.op('JSGt', a=bwt, b=b.const('f64', KIT_DUE_T), offset='bko_nd')
-    fb.label('bko_dy')
-    bkd = b.cast(fb.get(fac, 'kind'), 'String')
-    fb.op('JNull', reg=bkd, offset='bko_ns')
-    fb.op('JNotEq', a=b.call('String.__compare', bkd, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset='bko_ns')
-    bks.own_base_siege(fb, b, cx, fac, 'bko_nd')
-    fb.label('bko_ns')
+    kit_due(fb, b, cx, state, fac, bkl, 'bko_nd')
     fb.op('Bool', dst=due, value=True)
     fb.label('bko_nd')
     fb.op('JFalse', cond=due, offset='bko_end')

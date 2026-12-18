@@ -35,7 +35,7 @@ the last row.
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
 from rules.common import *  # noqa: F401,F403
-from rules.opsbrain.designate import kit_preparer
+from rules.opsbrain.designate import kit_due, kit_preparer
 
 KEEP_BK = ('MSupplyDrop', 'CellSearch', 'MCeaseFire', 'MGearSabotage') + BK_OPS  # never the victim of the campaign requests (Defense Sabotage is half the kit)
 
@@ -331,6 +331,7 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.op('Sub', dst=kq, a=b.field(kst, 'time'), b=kq)
     fb.op('JSGt', a=kq, b=b.const('f64', bks.PREP_FRESH), offset='sa_end')
     kit_preparer(fb, b, cx, kst, fac, kld, 'sa_end')
+    kit_due(fb, b, cx, kst, fac, kld, 'sa_end')  # the kit is offered only when the strike is due (buying.py): no slot for it before
     _kit_buyable(fb, b, cx, mm, fac, 'sa_end')
     _throttle(fb, b, cx, 'opkit', fac, BKD_T, 'sa_end')
     _cancel(fb, b, cx, helpers, fac, mm, lst, lbk, 'kitdrop', n, sl, ndet, 'sa_end', nofb)
