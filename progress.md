@@ -17,9 +17,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
   each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) -> Built (80); (51) `rally race rem` 303-535: no defect shown (none of the three occupations completed, Ulval's rem did not fall over
   92 s: paused, so rem read short if anything; `_cap_rem` unchanged; check at the next capture's `end` row); (45) / (52) -> Built (69). (54), (57),
-  (61) -> Built (75), (78), (79); (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5 armies for base 38.4k -> 36.2k;
-  pooled `mbal` `st` 5050-47187% at raw 5-10): agent on. Strike 2's three columns met three defender groups apart: agent
-  on route screening (`kroute`).
+  (61) -> Built (75), (78), (79); (64) -> Built (82); strike 2's three columns
+  -> Built (81).
   Built (71) (8c39832, unrun; overturns 46a8424's fixed pair): Built (46) never fired for Atreides (Water Sellers g1185,
   no `cdem`, first workshop `bstart` g3732 on a free slot) because its victims (Marketplace, MaintenanceCenter) were
   absent from its full villages (ResearchHub, DataCenter, MilitaryBase ...). `_passive_swap` now picks at run time among
@@ -50,6 +49,30 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   exit: `cnact` act `nosurp` why obj / keep / elig / gov / chosen / top / inc / cost / rival / refused, once per faction,
   council and reason (map `cnsk`), with `sd`, `ne`, `ks`, `sp`, `flr`, `orv`, `us`. Test trimmed to breakage. Check:
   `nosurp elig` with `sd` under 250 at the cap.
+  Built (82) (9766b27, unrun; adds the floor Built (64) listed as its risk): stacks held at `mbal` `adj` 0-8 while
+  melting (Fremen 15 -> 5 armies g1385-1435 for base 40000 -> 38428; Harkonnen 417k -> 302k g1892-1925 en route vs
+  visible 405-431k). `st` = bal x ((tot + mext) / tot)^3.8 pools only our side, so 1-3 armies at the contact read 50-470x;
+  (64)'s hold kept the fight whatever it read, and `kitend` (wave armies after the commit, 60 s), `kspent` (no base
+  damage) and `kabort` (a pre-commit ring floor) never read it. `heal/marchtrade.py` reads the trade per warzone from the
+  first reading of the fight: S = every march member's power, E = visible at-war power within MARCH_JOIN_R, base life.
+  Bad = S lost MARCH_TRADE_LOSS 0.25 of its peak, more than E's share lost and more than the base damage pays
+  (MARCH_TRADE_BASE 0.6 armies per 1% life, the kit bar, now one constant with BC_KS_TRADE): no raise / hold / call-in,
+  `mbbad` stamp, row `mtrd`; phase.py `kfbad` ends the go into regroup (all marchers released together) on a member's
+  stamp from this go under MARCH_BAD_T 20 s old. A good trade keeps the hold (plow-through at the base). Guesses: 0.25,
+  20 s, MARCH_TRADE_GAP 30 s. Check: `mtrd` -> `kfbad` -> phase 2 -> 3 within 20 s of `lost%` >= 25 with `pay%` below;
+  no `mtrd` while base life falls or `en%` > `lost%`; fewer `loss flee` / `emergency`. Unread: a regroup before the
+  strike commit; one member's bad en-route fight regroups the whole go.
+  Built (81) (44bbaac, unrun; leaves Built 62 / c75ce4e): strike 2 (g1906-1926): three columns from the north, east and
+  south-east each met a standing defender group (Sha-dud 469k, Burval 471k, a patrol at (575,720)) ~180 from the ring
+  at parity. `en` of `retreat` / `mbal` is visible at-war armies only, not cover (`_rt_pursuit`). `bkcamp/screen.py`
+  fills the member's own faction's maps each pass (`bcsrb` zone -> the leader's village power: threat + cover x
+  STRIKE_RATIO within BC_SCR_R 450 of the base, base zone exempt; `bcsrz` own go power; `bcsrd` ring zone; `bcsrt`, stale
+  after 60 s). `aimod_route_scr(fac, from, to)` skips zones above that power; plain `aimod_route` is untouched for every
+  other caller. `_arrive_gate` projects the screened walk first (`aimod_rlenws`), the plain one when the gate refuses
+  it, and marks the army (`bcsrk`); the go's mover and its walk times (`aimod_rlenm`) follow the mark, so a screened
+  route never becomes a `skip starved` hold. Row `bcamp kroute` per send (`nh`, `hmax`, `v`, `hx`, `hy`, `nb`, `pw`).
+  Check: `nb` > 0 then `rhop` hops clear of `v`; no `strike start` at a village group before the due; no new `skip
+  starved` / `refill`. Unread: the patrol round the base is unscreened; no hop bound beyond the gate.
   Built (80) (464f793, unrun; overturns 6b0cd8d's push and 2a347ba's idle floor; reverts 0a324b5's pace queue): the
   public finish models a competent faction. A public guess slot lands at its model day (walk + Authority wait + siege)
   with no lag, floor or spacing, several in parallel when the stock covers them (061533 Fadak / Alifiel overlapped); stock
@@ -420,7 +443,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (= BC_FF_GO_T 180 s) moves `kdue` / `bcgdu` to its landing (go.py `ad_set`); the ring floor is unchanged. Check:
   `kstrike arrive` `nm` = the members that left; `kdue` moves once per late member. Strike 2 (g1906-1926): columns from
   stagings 250+ apart met separate defender groups 6-26 s before the due; Built (64)'s hold kept (g1953-1989 `en` 502k ->
-  353k vs Fremen's like loss: 1:1 wear-down). Agent on: one fight from columns of different bearings.
+  353k vs Fremen's like loss: 1:1 wear-down). The columns' routes -> Built (81).
   Built (73) (f540e51, unrun; data patch): Atreides' Peaceful Annex refused `MissingResources([])` at Authority 435-500
   (g2438-2760, g3100-3710, 22-24 idle armies). An empty list = the stock covers the cost and the AI's own reserve blocks:
   the ability tests `AIController.hasResources(cost, prio 0)` (every reservation counts), and vanilla `AIMilitary.tryAction`
