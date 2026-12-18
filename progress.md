@@ -465,7 +465,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   cut / topup, then lost (changes ea8081c). Check: `cnact` `commit` staggered, `cut` rows for early voters, `topup`
   `res` 1 vs the `cnr` winner, `cnpay` `pi` below H 1330 / A 1380 / S 1190 / F 1400, no `cnasm` repeats. Open: the
   Governor pursue all-in (TESTBED ~688), `deny` sizing against the leader's whole votesLeft, the live tick / phase end;
-  deny timing / deadlock next. Micro flee
+  deny timing / deadlock next.
+  Killplan 5ef16ad (02:45): game time froze at g600 at council 1 for 77 s (match FAIL): with every faction AI the Votes
+  phase waits for the commits while game time stands still, and `build_council_commit` waits on the phase's time left,
+  which never falls: a deadlock. Sent to the Landsraad deny agent (structural fix: release on a clock that advances in
+  a paused council); no match can run until it lands. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
