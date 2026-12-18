@@ -301,9 +301,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   that the pick's 1.25 militia estimate did not see; the row now carries the neutral breakdown (d3e2078, unrun: `nn`,
   strongest `nid` / `nbx` / `nby` / `nbp`, our centroid `nsx` / `nsy`, `nsd`, `nfo` its fighting target is ours).
   Check: `nfo` 0 and `nsd` > FLEE_R means a third party was counted (restrict `en`); `nfo` 1 with `nn` 1-2 means the
-  launch's estimate was low (neutral-power check at the Annex launch). Agents on: the held armies free for leader-village Annexes while the go is not departing, the defenders' field armies bleeding marchers before the ring (Fremen g2600-2670 sent to Resupply by the
-  fight retreat), the re-armed go with no armies free (g2935 -> `kabort` g3095) (10.7 d is Atreides-like), Fremen's Zay-dak focus g3446 -> order g3659 (vanilla's top Hal-Al'fir 175
-  never ordered) and Annex launches lost to fight retreats.
+  launch's estimate was low (neutral-power check at the Annex launch). Held stack
+  (8a50abd, ee0ae8a, unrun): Fremen's "bleeding marchers" were not marching: `strike` pass 3 and `focus` took armies
+  claimed within 20 s (`bcmc`) as the campaign group, so the held stack field-fought and sieged Arrakeen from g2546
+  before `gdep` 2599, one army at a time; both now take admitted march members only. Re-arm also needs the posted ready
+  power `bcgp` at the near bar (the spent wave's M read 558k vs ring 16k), else muster without regroup. An army held
+  more than BC_HELD_FREE_T 30 s before `gdep` gets no claim (free for Annex picks); the go takes a leader-village siege
+  still walking in (not in Action; overturns c6c27ad / 91ac76e "never taken": the press already yields at the go).
+  Open (live): muster / regroup staging claims (65) still refuse siege picks (`claimx` g3174, g3354); freeing them
+  pays only when a muster sits under its bar longer than walk + Annex (6 d): read muster durations. Check: no campaign
+  ArmyFight / ArmySiege before `bcmem admit`, `bcamp take` `bo` 1 on a walking leader-village siege, `phase 2->1`
+  after a spent strike, Fremen / Smugglers `cand` > 0 in a go's held window.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
