@@ -65,6 +65,7 @@ from rules.spos import *  # noqa: F401,F403
 from rules.tension import *  # noqa: F401,F403
 from rules.build import *  # noqa: F401,F403
 from rules.uhq import *  # noqa: F401,F403
+from rules.blackmarket import build_black_market  # Spice tax: the black market's Spice for Solari
 from rules.uhqgate import build_uhq_goal, build_uhq_try  # Underworld HQ install: Solari goal gate, refusal rows
 from rules.sdiag import *  # noqa: F401,F403
 from rules.release import *  # noqa: F401,F403
@@ -465,6 +466,7 @@ def _install(cx, helpers, new_ids):
     victory = build_victory_tick(cx, helpers)  # rules/victory.py: the one victory decision, level = its projection
     bkprop = build_bkill_propose(cx, helpers)  # rules/bkill.py: proposals: war on the leader, coalition truce offers
     trtick = build_trade(cx, helpers, stance, new_ids)  # rules/trade.py: Spice need, offer, executor, incoming (after the peace gate, before the dip observer)
+    bmarket = build_black_market(cx, helpers, new_ids)  # rules/blackmarket.py: a Spice tax gap the markets cannot close is bought from a black market
     pdec = build_pair_decide(cx, helpers, fpow, stance, pwake)  # rules/pairs.py: the one decision per pair (after every producer)
     # the campaign's own entry test: life / supply at its refill floor (BC_DEP_*), not vanilla's 0.9 (an army between the floors
     # fell to vanilla's Resupply trip, 400-900 away, while M counted it); below the floor vanilla heals it
@@ -472,7 +474,7 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, bkfree)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
-    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
+    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, bmarket, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
     new_ids.update({bunker, drain, astall, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, focus, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spact, spos,
                     memory, intel, ops, tick})

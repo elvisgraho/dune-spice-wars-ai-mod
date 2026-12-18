@@ -91,7 +91,7 @@ ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 
 
 class Probe:
     # Every builder any test module reads a frame of, so the default build (Probe.shared) serves them all.
-    WANTED = frozenset({'build_agate', 'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_uhq_goal', 'build_uhq_try', 'build_ndland', 'build_denwait', 'build_rlen', 'build_rhop', 'build_route_scr', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_vstrike', '_emit_muster', '_emit_go', '_emit_raze',
+    WANTED = frozenset({'build_agate', 'build_black_market', 'build_force_peace', 'build_stand_pact', 'build_uhq_cap', 'build_uhq_goal', 'build_uhq_try', 'build_ndland', 'build_denwait', 'build_rlen', 'build_rhop', 'build_route_scr', 'build_leave', 'build_unsafe', 'build_vheg', 'build_stake', '_emit_numbers', '_emit_phase', '_emit_cfhold', '_emit_member', '_emit_capmode', '_emit_vstrike', '_emit_muster', '_emit_go', '_emit_raze',
                         'build_bk_campaign', '_emit_npstage', 'build_forecast', 'build_worm_release', 'build_worm_flee', 'build_claim',
                         '_observe_capture', 'build_worm_test', 'build_rsguard', 'build_strike', 'build_focus', '_micro_site',
                         'build_retreat', 'build_base_alarm', 'build_ops', 'build_ops_block', 'build_ops_keep', '_bk_kit_sabotage', 'build_sdrop',
@@ -261,6 +261,10 @@ class Probe:
             return args[0].get('pathLength')
         if name.endswith('getCurrentWormActivity'):
             return args[0].get('wormActivity', 1)
+        if name.endswith('WorldEventComponent.canStartOrContinueAction'):  # (comp, faction, action type, investigator): the fixture's `canBuy` (default: the engine lets it)
+            return args[0].get('canBuy', True)
+        if name.endswith('WorldEventComponent.startOrContinueAction'):  # (comp, faction, action type, investigator): the EReason index in `buyRs` (default 1 Success); the call is in self.calls
+            return args[0].get('buyRs', 1)
         if name.endswith('hasAttribute'):
             return args[1] in args[0].get('attributes', ())
         if name.endswith('AIOrder.getTarget'):
