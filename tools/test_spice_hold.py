@@ -3,7 +3,7 @@
 covers the tax sets nothing. Which ratio, and when production cannot reach the tax, is judged in a live match."""
 import unittest
 
-from campaign_probe import Obj, Probe
+from campaign_probe import Arr, Obj, Probe
 
 VANILLA = 'logic.ai.ResourceManager.checkSpiceExchange'
 
@@ -26,7 +26,7 @@ class SpiceHold(unittest.TestCase):
         frame = p.frame
         p.logs = []
         p.regs.update({0: Obj(controller=Obj(owner=fac))})
-        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now, factions=Obj(array=Obj(length=0)))))
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now, factions=Arr([]))))
         by_name = {'ent.Faction.get_contractManager': lambda f: cm,
                    'ent.Faction.getCurrentContractCost': lambda f: cost,
                    'ent.Faction.getResource': lambda f, k: stock,
