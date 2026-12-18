@@ -941,11 +941,12 @@ class EmittedSectionsRun(unittest.TestCase):
         leaves exactly that order's `units` and a `bcamp take` row names it (`a`, `vil`); an army not taken leaves the order
         unchanged and writes no `take` row. Which cases take is the rule's choice, judged live."""
         from rules.thresholds import MILITARY
-        for why, prio, mine in (('neutral village', 3, False), ('leader village', 3, True), ('priority 4', 4, False)):
+        for why, prio, mine, ph in (('neutral village', 3, False, REGROUP), ('leader village walking in', 3, True, REGROUP),
+                                    ('leader village in Action', 3, True, ACTION), ('priority 4', 4, False, REGROUP)):
             with self.subTest(why=why):
                 fac, leader = Obj(kind='F'), Obj(kind='L')
                 a, other = Obj(isMilitia=False, owner=fac), Obj(isMilitia=False, owner=fac)
-                order = Obj(units=[a, other], type=MILITARY, priority=prio, target=Obj(owner=leader if mine else None))
+                order = Obj(units=[a, other], type=MILITARY, priority=prio, phase=ph, target=Obj(owner=leader if mine else None))
                 p = self.p.setup('_emit_go', t=100, gdep=0.0, garr=[a], orders=[order], bcmc={},
                                  be=Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader))
                 helpers, cx = p.frame['helpers'], p.frame['cx']
