@@ -120,11 +120,11 @@ def build_cfire(cx, helpers, new_ids):
     # (the planner picks the target after the cancel; the walk is to the nearest village that is neither ours, at Peace with us nor
     # under Cease Fire). Wait unless the block outlasts that
     fb.label('cf_act')
-    st = b.as_a(te, 'ent.Structure', 'cf_np')
+    st = b.as_a(te, 'ent.Structure', 'cf_pr')
     sg = b.field(st, 'siege')
-    fb.op('JNull', reg=sg, offset='cf_np')
+    fb.op('JNull', reg=sg, offset='cf_pr')
     fb.op('Mov', dst=pr, src=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg))
-    fb.label('cf_np')
+    fb.label('cf_pr')
     fb.op('Bool', dst=have, value=False)
     vl = b.field(_state(fb, b, cx), 'villages')
     fb.op('JNull', reg=vl, offset='cf_av')
