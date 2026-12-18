@@ -7,6 +7,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
+  g3751 (9.1 real min). Agents on: Built 43-65 Check lines, the lost kill, the tax shortfall.
 - `221611` (killplan, 5930df2): HEALTH OK, Atreides won by hegemony g4339 (10.5 real min). Arrakeen (`bcp` life)
   40000 -> 30925 (Fremen strike g2235) -> 16255 (Smugglers `kstrike melt` g2995) -> 1593 (4%) at g3830, then flat to the
   end. Lost the kill: (1) piecemeal entry: the Fremen stack bled 100% -> 4-24% in the guns before any `kstrike`
@@ -299,16 +301,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   spent 116 Authority on neutral Kul-Al'nin at g2521 and had no foothold Authority to the end): the leader's REAL_ETA
   (`elr`) fell 18 -> 4 d at g2490 with `vheg fin` 17 -> 5 (real ~14 d), under DEN_MIN_D 10, so muster dropped DENY / CHAIN.
   The reading and the scorer agree; the input was the finish estimate Built (58) fixes. `footx` gains `eta` (3b137d8).
-  Check: `den` vs `eta` while the real finish is 10+ d. Agent on: Fremen missed the g2250 tax (-1000) with stock 597 vs
-  cost 532 (read g1990-2010, `tneed` clear): no Spice sale, escrow or spend of ours exists (the +2000 Solari at the report
-  is Fremen income, also on paid taxes), yet `tpay ok 0` and the whole stock went. Same at g2250 in 020953 / 223125
-  (Fremen) and 023737 (Smugglers 990 vs 884). Cause unknown (stock fell or cost rose in the last 0.8 s, or a cost change
-  after g2010 the log can't see). No data source changes the cost in play (only scenario trait `Kanly_Global` and the
-  disabled quest `HV_PressureLandsraad`; `ImperialTax_Success` / `_Fail` change only the Solari rate). Probe built (011e942,
-  unrun): `taxat` at `Contract.nextContract` (cost, `getTotalCost`, stock, `hasResource`, 879 / 880, `getCostMultiplier`,
-  base, `currentProdTax`, `passedContracts`, `ok`) and `taxpre` (the same at 130 s and the last trade pass before the due
-  time). Check on a g2250 Fremen / Smugglers tax: `has` vs `stk` / `cost`, and whether `taxpre` w 0 / w 1 already show the
-  gap; then fix the cause.
+  Check: `den` vs `eta` while the real finish is 10+ d.
+  Missed tax (071904 Fremen g2250, 020953 / 223125 / 023737): the probe (`taxat` / `taxpre`, 011e942) read it in 082449:
+  a real shortfall, no hidden cost. Harkonnen g2250 stock 583 vs cost 584 (`has` 0; w 0 368 vs 584, w 1 578 vs 584),
+  Atreides g1500 240 vs 273 (short at w 0 and w 1). The cost keeps rising to the due time (`ptax` = 0.3 x harvest since
+  the last tax: Fremen 341 -> 702 -> 731 -> 856), and most factions sit under it at w 0 (130 s out), clearing it only in
+  the last ~100 s. No data source changes the cost in play (`Kanly_Global` is scenario-only, `HV_PressureLandsraad` is
+  disabled; `ImperialTax_Success` / `_Fail` move only the Solari rate). Agent on: the stock vs the cost at the due time.
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).
