@@ -39,6 +39,7 @@ striker for V; never when the muster can start, never while the chain waits on A
 (its membership stamp `bcvsm`, posted first in every strike pass) presses no leader village but V (the pick and the keep), so the factions never split
 their armies over two; except a village the member's own spare power alone beats at the bar V is judged at (a sure capture needs no partner and cuts the
 leader's Hegemony as V would, 125938 Smugglers' Tuoin: M 715k against H 322k, dropped 10 s after the pick for Sadram, hw 0, H 627-800k).
+Partner credit: free power (`bcvsf`) before the coalition's launch, the power its muster holds claimed (`bcvsc`, `vs_held`) once the launch is out (`vs_power`; 125938 Fremen's free 366-628k carried Smugglers' lone siege).
 Launch: the packs arrive together within their walk difference (the sync above); no pack waits at V's ring for a partner (user: gathering and waiting on
 enemy ground is inefficient), a pack strong enough alone goes alone, and one ForcePeace (Atreides, 100 Influence, one faction) then ends one member's
 siege, not the strike (125938: Smugglers sieged Sadram alone g7015-7055, `footalt` Success, ForcePeace g7060, 650 Influence left for six more).
@@ -64,12 +65,18 @@ def vs_post(fb, b, cx, fac, ve, t, kind, val):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mvt), fb.dyn(fac), fb.dyn(t))
 
 
-def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None):
+def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None, late=None):
     """dst (f64 register) = the sum of the other members' fresh posts (`kind`) for village `ve`: factions at war with the leader that are
     not at war with `fac`, posted for this very village within VS_FRESH s. 0 when none. `wmx` (an f64 register): also raised to the longest
-    walk (`vs_walk`) of those partners that posted power (the arrival sync reads it)."""
+    walk (`vs_walk`) of those partners that posted power (the arrival sync reads it). `late` = (a bool register, a post kind): when the
+    bool is true the sum reads that kind instead (the coalition's launch is out: `vs_power`)."""
     u = _uid('vsc')
     mv, mvv, mvt = (_global_map(fb, b, cx, n) for n in kind)
+    if late is not None:
+        fb.op('JFalse', cond=late[0], offset=u + 'k')
+        for r_, n_ in zip((mv, mvv, mvt), late[1]):
+            fb.op('Mov', dst=r_, src=_global_map(fb, b, cx, n_))
+        fb.label(u + 'k')
     fb.op('Mov', dst=dst, src=b.const('f64', 0))
     fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=fs, offset=u + 'd')
@@ -208,14 +215,35 @@ def vs_turret(fb, b, cx, helpers, fac, tgt, ffh, fftu):
 
 def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc):
     """The power test of the strike village (`tgt` = `be`): the bar is BK_PRESS x ffh (the bar the strat press judges a leader village at), ours
-    is posted, and the partners' fresh posts for the same village join ffp (ffjc = their sum)."""
+    is posted, and the partners' fresh posts for the same village join ffp (ffjc = their sum). Before the coalition's launch (`bcffgo` for
+    V, BC_FF_GO_T) a partner's credit is its free power (`bcvsf`: the formation, the packs gather on our own land and the launch itself needs
+    gathered power); once the launch is out it is the power its muster holds claimed for V (`bcvsc`, `vs_held`: gathering, walking or
+    besieging), never the free post: 125938 Smugglers sieged Sadram alone g7015-7055 on Fremen's free 366-628k (`jc`) while its pack was
+    n 1 / 0 (the rest refilling at home, `stay` refill; the pack retreated at K 143k) and Atreides ended it with one ForcePeace."""
     skip = _uid('vsp')
     fb.op('JFalse', cond=vsm, offset=skip)
     fb.op('JNotEq', a=tgt, b=be, offset=skip)
     fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BK_PRESS))
     vs_post(fb, b, cx, fac, tgt, t, bks.VS_FREE, ffp)
-    vs_credit(fb, b, cx, st, t, fac, tgt, bks.VS_FREE, ffjc)
+    lau = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=lau, value=False)
+    ga = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), tgt, t, skip + 'l')
+    fb.op('JSGt', a=ga, b=b.const('f64', BC_FF_GO_T), offset=skip + 'l')
+    fb.op('Bool', dst=lau, value=True)
+    fb.label(skip + 'l')
+    vs_credit(fb, b, cx, st, t, fac, tgt, bks.VS_FREE, ffjc, late=(lau, bks.VS_CMT))
     fb.op('Add', dst=ffp, a=ffp, b=ffjc)
+    fb.label(skip)
+
+
+def vs_held(fb, b, cx, fac, vsm, ffv, be, t, held):
+    """After the muster's claim loop: post `held` (an f64 register: the power of the armies this pass holds claimed for the capture, those
+    gathering, walking and besieging) as the member's committed power for the strike village (`bcvsc`, read by `vs_power` once the launch is out)."""
+    skip = _uid('vsh')
+    fb.op('JFalse', cond=vsm, offset=skip)
+    fb.op('JNull', reg=ffv, offset=skip)
+    fb.op('JNotEq', a=ffv, b=be, offset=skip)
+    vs_post(fb, b, cx, fac, ffv, t, bks.VS_CMT, held)
     fb.label(skip)
 
 
