@@ -72,6 +72,11 @@ VH_ORDER_GAP = 10.7  # days between one faction's Annex orders (same measurement
 VH_FREE = 'vhfr'   # faction -> number of villages not its own and not a main base (the captures that can still be taken); the tail stops with them
 VH_COST = 'vhcs'   # faction (+ 'p' public) -> the dearest Annex cost (engine `getOccupationActionCost`, its faction modifiers in) among its slots
 VH_DUE = 'vhdue'   # faction -> ObjectMap village -> earliest game time its capture was forecast to land (the overdue clock)
+VH_SEEN = 'vhseen'  # faction -> ObjectMap village -> game time the capture was last seen executing (the overdue clock only runs on a capture
+#                    executed without a break: an order cancelled and given again later starts a new clock; killplan 20261218-003120 Atreides'
+#                    Sha-dud read 77 d at its Annex order, 2300 s after a first landing forecast that nobody executed)
+VH_SEEN_GAP = 3 * VH_T  # s: a capture not seen executing for this long (scans come every VH_T) lost its clock
+VH_CKM, VH_UAM = 'vhck', 'vhua'  # faction (+ 'p') -> mask (1 / 2 / 4) of the slots whose day the overdue clock / the Authority wait of an unpaid executing Annex decided (`vheg` `ck` / `ua`)
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
 
 
@@ -316,6 +321,10 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     we, ae, ve = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     picked = []
     due = _fac_map(fb, b, cx, VH_DUE + sfx, x)  # village -> the earliest landing game time forecast for x (the overdue clock below)
+    seen = _fac_map(fb, b, cx, VH_SEEN + sfx, x)  # village -> game time x's capture of it was last seen executing
+    ckm, uam = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # what decided each slot's day (logged by `vheg`)
+    fb.op('Mov', dst=ckm, src=b.const('i32', 0))
+    fb.op('Mov', dst=uam, src=b.const('i32', 0))
     # the villages still to take (not ours, not a main base): the continuing captures past the slots stop when none remain
     nfree, cmax = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=nfree, src=b.const('f64', 0))
@@ -389,6 +398,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('JAlways', offset=lp)
         fb.label(mine)  # ours: the capture landed, its overdue clock ends (a village lost again starts a new one)
         b.call('haxe.ds.ObjectMap.remove', due, fb.dyn(we))
+        b.call('haxe.ds.ObjectMap.remove', seen, fb.dyn(we))
         fb.op('JAlways', offset=lp)
         fb.label(sdone)
         # a capture x is executing (a live Annex order, or its Annex occupation running) comes first, whatever the village's
@@ -409,6 +419,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('SDiv', dst=days, a=days, b=aprod)
         fb.op('JSLte', a=days, b=lbd, offset=lpaid)
         fb.op('Mov', dst=lbd, src=days)
+        fb.op('Add', dst=uam, a=uam, b=b.const('i32', 1 << k))
         fb.label(lpaid)
         fb.op('Mul', dst=days, a=lbd, b=b.const('f64', DAY))
         fb.op('Add', dst=days, a=days, b=t)
@@ -462,7 +473,20 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         # village nobody is taking yet: its landing passing says the faction has not picked it, not that it is blocked, and the
         # clock made every unpicked guess recede at 1 day per day (Atreides c1 21 -> 29 d and c2 52 -> 62 d over g2030-2280 with no
         # live slot, so the finish counted taxes only and read 105 d at g2100 for a real 53: killplan 20261218-000633)
-        l0, od, dcur = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), b.call('haxe.ds.ObjectMap.get', due, fb.dyn(ve))
+        # ... and only one executed without a break: a capture not seen executing for VH_SEEN_GAP (its order was cancelled, the
+        # village is still not ours) starts a new clock, else the old forecast reads as days overdue the moment it is ordered again
+        l0, od = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        ls = b.call('haxe.ds.ObjectMap.get', seen, fb.dyn(ve))
+        fresh, stamp = _uid('vhfs'), _uid('vhst')
+        fb.op('JNull', reg=ls, offset=fresh)
+        fb.op('SafeCast', dst=l0, src=ls)
+        fb.op('Sub', dst=od, a=t, b=l0)
+        fb.op('JSLte', a=od, b=b.const('f64', VH_SEEN_GAP), offset=stamp)
+        fb.label(fresh)
+        b.call('haxe.ds.ObjectMap.remove', due, fb.dyn(ve))
+        fb.label(stamp)
+        b.call('haxe.ds.ObjectMap.set', seen, fb.dyn(ve), fb.dyn(t))
+        dcur = b.call('haxe.ds.ObjectMap.get', due, fb.dyn(ve))
         setn, dn = _uid('vhdn'), _uid('vhdd')
         fb.op('JNull', reg=dcur, offset=setn)
         fb.op('SafeCast', dst=l0, src=dcur)
@@ -472,6 +496,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Add', dst=od, a=od, b=t)
         fb.op('JSGte', a=days, b=od, offset=dn)
         fb.op('Mov', dst=days, src=od)
+        fb.op('Add', dst=ckm, a=ckm, b=b.const('i32', 1 << k))
         fb.op('JAlways', offset=dn)
         fb.label(setn)
         b.call('haxe.ds.ObjectMap.set', due, fb.dyn(ve), fb.dyn(days))
@@ -506,6 +531,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_VALS[k] + sfx), fb.dyn(x))
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x))
         fb.label(nxt)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_CKM + sfx), fb.dyn(x), fb.dyn(ckm))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_UAM + sfx), fb.dyn(x), fb.dyn(uam))
     cm0 = _uid('vhcz')
     cmap = _global_map(fb, b, cx, VH_COST + sfx)
     fb.op('JSGt', a=cmax, b=b.const('f64', 0), offset=cm0)
@@ -722,6 +749,14 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     row = [('f', fb.get(x, 'kind')), ('h', h), ('p%', pr), ('tx', fb.dyn(pay)), ('td', tt[0]), ('tn', fb.dyn(tn)),
            ('cn', fb.dyn(cn)), ('cm', fb.dyn(cm_)), ('c1', cd[0]), ('c2', cd[1]), ('c3', cd[2]), ('w1', am[0]), ('w2', am[1]), ('w3', am[2]), ('fin', fg),
            ('fin0', f0), ('sv', sv), ('fr', f1), ('lv', fb.dyn(lvm)), ('lq', fb.dyn(lpm))]
+    for nm_, r_ in (('ck', VH_CKM), ('ua', VH_UAM)):  # own picture's masks of the last scan (0: no scan yet)
+        mk, mn = fb.reg(cx.t('i32')), _uid('vhmk')
+        fb.op('Mov', dst=mk, src=b.const('i32', 0))
+        mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, r_), fb.dyn(x))
+        fb.op('JNull', reg=mv, offset=mn)
+        fb.op('SafeCast', dst=mk, src=mv)
+        fb.label(mn)
+        row.append((nm_, fb.dyn(mk)))
     _log_ev(fb, b, cx, helpers, 'vheg', row)
     fb.label(end)
     fb.end_try(guard)
