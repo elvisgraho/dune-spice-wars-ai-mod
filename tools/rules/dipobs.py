@@ -70,7 +70,7 @@ Every wrapper first reads its facts in one trap, calls the original, then logs i
 leaves its field null, never the original's call changed."""
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate
-from rules.bkstate import V_RESP, V_TGT, ROUTE_NAME, DAY, T_ANS, T_ANSF, SOON, SOON_D
+from rules.bkstate import V_RESP, V_TGT, ROUTE_NAME, DAY, T_ANS, T_ANSF, SOON, SOON_D, LATE_HEG, LATE_KEEP
 
 SEND, CONFIRM, REFUSE = 'logic.TradeManager.sendTrade', 'logic.TradeManager.confirmTrade', \
     'logic.TradeManager.refuseTrade'
@@ -254,21 +254,34 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
     # the leader is the one we deal with: the one our response targets, or the State-wide nearest finish (`bkn`, the faction
     # every other rule reads as the race's leader) once it is within SOON_FEED_D days (killplan 070433: our plan named Atreides
     # until g4030 while Fremen, `soon` from g3310 at 26-30 days, bought four Influence offers and won)
-    tv, sooner, tgt_ok = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(us)), _uid('lds'), _uid('ldo')
+    # ... or a RACER by state (`they` is late: >= LATE_KEEP x LATE_HEG hegemony, public, and ahead of us): whatever our single
+    # target or response is, we trail it and do not fund it (killplan 153731: Smugglers' target was Fremen, so Atreides, the
+    # other racer, bought 200 Influence of them; Harkonnen and Fremen sold it more, it won by Hegemony at g6751)
+    tv, sooner, tgt_ok, heg_chk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(us)), _uid('lds'), \
+        _uid('ldo'), _uid('ldh')
+    rac = _false(fb, cx)
     fb.op('JNull', reg=tv, offset=sooner)
     fb.op('JEq', a=b.cast(tv, 'ent.Faction'), b=they, offset=tgt_ok)
     fb.label(sooner)
     stt = _state(fb, b, cx)
-    fb.op('JNull', reg=stt, offset=end)
+    fb.op('JNull', reg=stt, offset=heg_chk)
     sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, SOON), fb.dyn(stt))
-    fb.op('JNull', reg=sv, offset=end)
-    fb.op('JNotEq', a=b.cast(sv, 'ent.Faction'), b=they, offset=end)
+    fb.op('JNull', reg=sv, offset=heg_chk)
+    fb.op('JNotEq', a=b.cast(sv, 'ent.Faction'), b=they, offset=heg_chk)
     dv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, SOON_D), fb.dyn(stt))
-    fb.op('JNull', reg=dv, offset=end)
+    fb.op('JNull', reg=dv, offset=heg_chk)
     sdd = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=sdd, src=dv)
-    fb.op('JSGt', a=sdd, b=b.const('f64', SOON_FEED_D), offset=end)
+    fb.op('JSGt', a=sdd, b=b.const('f64', SOON_FEED_D), offset=heg_chk)
+    fb.op('JAlways', offset=tgt_ok)
+    fb.label(heg_chk)
+    theirs = b.call('ent.Faction.getResource', they, b.const('i32', 7))
+    fb.op('JSLt', a=theirs, b=b.const('f64', LATE_HEG * LATE_KEEP), offset=end)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', us, b.const('i32', 7)), b=theirs, offset=end)
+    fb.op('Bool', dst=rac, value=True)
     fb.label(tgt_ok)
+    race_hit = _uid('ldq')
+    fb.op('JTrue', cond=rac, offset=race_hit)
     ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(us))
     fb.op('JNull', reg=ov, offset=end)
     resp = b.cast(ov, 'String')
@@ -277,11 +290,22 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
     fb.op('JAlways', offset=end)
     fb.label(hit)
     fb.op('Mov', dst=rsp, src=fb.dyn(resp))
+    fb.label(race_hit)
     rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ROUTE_NAME), fb.dyn(they))
-    fb.op('JNull', reg=rv, offset=end)
-    route = b.cast(rv, 'String')
+    route, rnone, rgot = fb.reg(cx.t('String')), _uid('ldz'), _uid('ldw')
+    fb.op('JNull', reg=rv, offset=rnone)
+    fb.op('Mov', dst=route, src=b.cast(rv, 'String'))
+    fb.op('JAlways', offset=rgot)
+    fb.label(rnone)
+    fb.op('JFalse', cond=rac, offset=end)
+    fb.op('Mov', dst=route, src=fb.string('heg'))
+    fb.label(rgot)
     fb.op('Mov', dst=rt, src=fb.dyn(route))
     on = {nm: _is(fb, b, cx, route, nm) for nm in ('heg', 'choam', 'gov')}
+    nrh = _uid('ldk')
+    fb.op('JFalse', cond=rac, offset=nrh)
+    fb.op('Bool', dst=on['heg'], value=True)  # a late racer's Hegemony route is open whatever its nearest finish is
+    fb.label(nrh)
     gt = b.call('$Std.string', fb.get(trd, give, 'list'))
     fb.op('JNull', reg=gt, offset=end)
     for res, routes in FEED:  # what we give that the leader's nearest finish needs

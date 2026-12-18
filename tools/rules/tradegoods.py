@@ -11,7 +11,7 @@ pair TR_RETRY), `sell` (Spice stock above TR_SELL_AT of the store's maximum is w
 of the cap and TR_SELL_KEEP x the next tax is offered for the need, else for Solari), `none` rows `nopartner` `nogive` `dear`
 (the concession exceeds TR_GOOD_W; a `tquote` row carries the full terms for an adviser's exact request). Authority is not a
 tradable resource (the engine lists none for it): an Authority need can only be met by production, so it is never an ask. A
-resource need is bought with the give of the lowest opportunity cost (Manpower at its cap first: TR_MP_AT; a rich Solari stock asks the larger lump TR_NEED_RICH) (one resource, or two halves when one cannot cover it: the
+resource need is bought with the give of the lowest opportunity cost (Manpower is not tradable: data flag InitiallyTradable is unset and no Trade_TRes_Allow row names it, so it is never a give; a rich Solari stock asks the larger lump TR_NEED_RICH) (one resource, or two halves when one cannot cover it: the
 executor's second give). With no need and no sale an agreement is offered alone (a treaty-only bundle, the same item on both
 sides): the treaty whose `linkedResource` (data: Political Influence, Trade Solari; Research Knowledge has no prodGoals, so it is never sought: REVERSING "compareGoals on a resource with no goals") has its production under
 the faction's goal band, unlocked for us, not active with the partner, Authority above TR_AUTH_MIN, no capture waiting on
@@ -83,29 +83,6 @@ def _pick_give(fb, b, cx, fac, give, ex, needw, rsv, gnm, gq):
     fb.op('Mov', dst=gbest, src=zero)
     kx = _f(fb, cx)
     kit_extra(fb, b, cx, fac, kx)  # the kit preparer's Intel under its Defense Breaches quote is not a give
-    # Manpower at its cap is wasted by the cap and costs the faction nothing: it is the first give while it covers the ask (the stock
-    # above TR_MP_KEEP of the cap, tradable at war and peace: progress Built (147)); any other give ranks below it by `gbest`
-    nmp = _uid('pgm')
-    for e in ex:
-        sk = _uid('pgms')
-        fb.op('JNull', reg=e, offset=sk)
-        fb.op('JEq', a=b.call('String.__compare', e, fb.string('Manpower')), b=b.const('i32', 0), offset=nmp)
-        fb.label(sk)
-    mxd = b.call('ent.Faction.getMaxResStock', fac, fb.string('Manpower'))
-    fb.op('JNull', reg=mxd, offset=nmp)
-    mcap, mstk, mkeep = _f(fb, cx), _f(fb, cx), _f(fb, cx)
-    fb.op('SafeCast', dst=mcap, src=mxd)
-    fb.op('JSLte', a=mcap, b=zero, offset=nmp)
-    fb.op('Mov', dst=mstk, src=b.call('ent.Faction.getResource', fac, b.const('i32', TR_MP_ROW)))
-    fb.op('Mul', dst=mkeep, a=mcap, b=b.const('f64', TR_MP_AT))
-    fb.op('JSLt', a=mstk, b=mkeep, offset=nmp)  # under the waste line: Manpower is not idle
-    fb.op('Mul', dst=mkeep, a=mcap, b=b.const('f64', TR_MP_KEEP))
-    fb.op('CallN', dst=gu, fun=give, args=[fac, b.const('i32', TR_MP_ROW), b.const('f64', TR_MP_WEIGHT), mkeep, zero, needw])
-    fb.op('JSLt', a=gu, b=zero, offset=nmp)
-    fb.op('Mov', dst=gbest, src=b.const('f64', 1e9))
-    fb.op('Mov', dst=gq, src=gu)
-    fb.op('Mov', dst=gnm, src=fb.string('Manpower'))
-    fb.label(nmp)
     for res_ in GIVES:
         nx = _uid('pgn')
         for e in ex:
@@ -511,7 +488,6 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JAlways', offset='tsend')
     fb.label('bnd')
     fb.op('JSLte', a=needw, b=b.const('f64', TR_GOOD_W), offset='tsend')
-    fb.op('JEq', a=b.call('String.__compare', gnm, fb.string('Manpower')), b=b.const('i32', 0), offset='tsend')  # a Manpower give costs nothing (it is over the cap): no concession bound
     _log_ev(fb, b, cx, helpers, 'tquote', [('f', fb.get(fac, 'kind')), ('to', fb.get(bx, 'kind')), ('gv', gnm), ('gq', gq),
                                            ('gv2', gnm2), ('gq2', gq2), ('av', nres), ('aq', askq), ('qid', t), ('until', _add(fb, b, cx, t, TR_QUOTE_TTL)), ('vd', plan_did(fb, b, cx, fac))])
     decide(4, 'none', 'dear', bx, askq)

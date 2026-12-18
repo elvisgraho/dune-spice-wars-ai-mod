@@ -182,6 +182,24 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     exact_pact('siege')
     confirm('coalition')
     fb.label('siege')
+    # a racer's truce (state, not the plan's single target): the sender is late (>= LATE_HEG x LATE_KEEP hegemony, the race's
+    # line, public) and ahead of us, so we trail it and are at war with it (checked above): a truce frees the faction racing to
+    # 30k (killplan 20261218-153731: Harkonnen and Smugglers accepted Fremen's truce at g6510 while Fremen led by 8 days of
+    # finish; the stance read it as no leader because their plan named Atreides, the other racer). Refused like the leader's
+    # offer, except while one of our structures is besieged (peace may save it, the defensive exception above)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='sgp')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', sender, b.const('i32', 7)), b=b.const('f64', LATE_HEG * LATE_KEEP),
+          offset='sgp')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
+          b=b.call('ent.Faction.getResource', sender, b.const('i32', 7)), offset='sgp')
+    tm2 = b.field(fac, 'tradeManager')
+    fb.op('JNull', reg=tm2, offset='end')
+    fb.op('Bool', dst=done, value=True)
+    fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm2, sender))
+    _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
+                                          ('why', 'racer'), ('nt', nm)])
+    fb.op('JAlways', offset='end')
+    fb.label('sgp')
     # siege protection: the stance holds a record (map `psh`) when one of our Military orders on a structure of the
     # sender is in Engage or Action and none of our structures is besieged (peace may save it, policy §3b: accept when
     # losing). Vanilla's fight retreat cancels a siege that is losing, so an order still there is one we hold.
