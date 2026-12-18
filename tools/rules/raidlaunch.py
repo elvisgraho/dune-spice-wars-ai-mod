@@ -11,8 +11,25 @@ from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
+RAID_FC_T_OWN = 150  # s: ... against an owned village: the owner's whole stack comes to defend it (Liberate of Zay-dak, killplan
+                     # 070433: 270k read at the launch, 806k at contact 9 s later: a 640k blob stood 493-542 from the village, just outside
+                     # the 450 (RAID_FC_T x CONTEST_SPD) / REACT_R 480 count). The window is the radius of their side (forecast.py:
+                     # clamped to FC_MAX_R 900); ours are the order's armies in full whatever the window
 RAID_FC_ENTER = 1.2  # forecast entry for a raid (abort ABORT): bolder than ENTER (user: raids on enemies were too
                      # timid); the window already drops armies that can't come in time
+
+
+def raid_fc_window(fb, b, cx, target):
+    """f64 reg = the forecast window of a raid on `target` (entity reg): RAID_FC_T_OWN against a village somebody owns,
+    RAID_FC_T for a neutral one. The launch's final gate and the walking abort (raid.py `weak`) read the same window."""
+    u = _uid('rfw')
+    w = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=w, src=b.const('f64', RAID_FC_T))
+    ow = b.call('ent.Entity.get_owner', target)
+    fb.op('JNull', reg=ow, offset=u + 'n')
+    fb.op('Mov', dst=w, src=b.const('f64', RAID_FC_T_OWN))
+    fb.label(u + 'n')
+    return w
 
 
 def _behind(fb, b, cx, state, fac, ve, nbh, skip):
@@ -954,7 +971,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     rfc = fb.reg(cx.t('f64'))
     t_atk = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=t_atk, value=True)
-    fb.op('CallN', dst=rfc, fun=helpers['forecast'], args=[fac, fbe, b.const('f64', RAID_FC_T), t_atk, arr])
+    fb.op('CallN', dst=rfc, fun=helpers['forecast'], args=[fac, fbe, raid_fc_window(fb, b, cx, fbe), t_atk, arr])
     fb.op('JFalse', cond=jcr, offset='rjf_n')  # the press / a leader village: the forecast's our side + the other members' power there
     fb.op('Call3', dst=jqc, fun=helpers['joint'], arg0=fac, arg1=fbe, arg2=jt_true)
     fb.op('JSLte', a=jqc, b=zero, offset='rjf_n')
