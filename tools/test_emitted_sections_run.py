@@ -41,7 +41,8 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}
         hp = self.p.frames['_emit_numbers']['helpers']
         # aimod_land / aimod_ndland (the arrival projection's): on our land
-        self.p.handlers = {hp['land']: lambda fac, e: 0.0, hp['ndland']: lambda fac, e: 0.0, hp['rlen']: _rlen, hp['rlenw']: _rlen}
+        self.p.handlers = {hp['land']: lambda fac, e: 0.0, hp['ndland']: lambda fac, e: 0.0, hp['rlen']: _rlen, hp['rlenw']: _rlen,
+                           hp['rlenws']: _rlen, hp['rlenm']: _rlen}
         self.p.logs = []
         self.p.wars = set()
 
@@ -894,19 +895,28 @@ class EmittedSectionsRun(unittest.TestCase):
                     else:
                         self.assertAlmostEqual(p.regs[p.frame['tot']], want, places=3)
 
-    def test_route_screened_pass_runs(self):
-        """`build_route` (aimod_route) with the screened pass: two equal paths A-B-D and A-C-D, the standing power map naming B above the
-        column's own power for the ring zone D, then the same with no entry for D and with an unscreened zone (smoke only: every engine
-        call the passes make is answered and the function reaches its end; which hop it returns is judged live, `kroute`)."""
+    def test_route_scr_runs(self):
+        """`build_route_scr` (aimod_route_scr(fac, from, to), the base-kill column's screened route): two equal paths A-B-D and A-C-D, the
+        faction's standing power map naming B above its own power for the ring zone D; then the same with the readings stale, for another
+        ring zone, with no entry and with B under the power (smoke only: every engine call the pass makes is answered and the function
+        reaches its end; which hop it answers is judged live, `kroute`)."""
         zd = Obj(n=4, neighbors=Arr([]))
         zb, zc = Obj(n=2, neighbors=Arr([zd])), Obj(n=3, neighbors=Arr([zd]))
         za = Obj(n=1, neighbors=Arr([zb, zc]))
-        for why, own, blocked in (('screened', 100.0, {zb: 500.0}), ('no entry', None, {zb: 500.0}), ('clear', 100.0, {zb: 50.0})):
+        fac = Obj(kind='F')
+        cases = (('screened', 100.0, 95.0, zd, {zb: 500.0}), ('stale', 100.0, 5.0, zd, {zb: 500.0}), ('other ring', 100.0, 95.0, za, {zb: 500.0}),
+                 ('no entry', None, 95.0, zd, {zb: 500.0}), ('clear', 100.0, 95.0, zd, {zb: 50.0}))
+        for why, own, at, ring, blocked in cases:
             with self.subTest(why=why):
-                p = self.p.setup('build_route')
-                p.maps[p.map_ids['bcsrb']] = dict(blocked)
-                p.maps[p.map_ids['bcsrz']] = {} if own is None else {zd: own}
-                p.regs[0], p.regs[1] = za, zd
+                p = self.p.setup('build_route_scr')
+                cx = p.frame['cx']
+                p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                p.maps[p.map_ids['bcsrb']] = {fac: dict(blocked)}
+                p.maps[p.map_ids['bcsrd']] = {fac: ring}
+                p.maps[p.map_ids['bcsrt']] = {fac: at}
+                p.maps[p.map_ids['bcsrz']] = {} if own is None else {fac: own}
+                p.handlers[p.frame['route']] = lambda f, t: zb
+                p.regs[0], p.regs[1], p.regs[2] = fac, za, zd
                 self.reaches(p, 0, {'end'})
 
     def test_route_hop_row_runs(self):

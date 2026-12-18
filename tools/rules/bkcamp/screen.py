@@ -2,17 +2,17 @@
 
 The three columns of g1906-1926 left stagings 250+ apart and met three separate standing defender groups (Sha-dud 469k, Burval 471k,
 the patrol at (575,720)) about 180 from the ring, 6-26 s before the due, each at parity alone, and lost 1.6M against 0.4M. The ring and the
-due are one point and one time; the routes were not screened. This module is the data and the choice: each pass of a go, the defender's
+due are one point and one time; the routes were not screened. This module is the data and the row: each pass of a go, the defender's
 villages within BC_SCR_R of the base get their standing power (the forecast's reading: `aimod_threat` of the at-war armies within LOCAL plus
-the cover there: turrets, militia, guns) into map `bcsrb` zone -> power x STRIKE_RATIO (`bcsrv` zone -> the village, `bcsrt` zone -> pass
-time), and the member's own go power (map `bcgp`, the last pass's) into `bcsrz` ring zone -> power. travel.py `aimod_route` then runs its
-worm pass once more skipping the zones above that power and takes that path when it has at most ROUTE_SCR_EXTRA more hops than the plain
-one; else the plain path. It is a route choice: no wait, no refusal, the ring floor and the due are untouched. The supply projection
-(`rlen`) and the movers read the same route, so the walk that is gated is the walk that is made.
+the cover there: turrets, militia, guns) into a fresh map zone -> power x STRIKE_RATIO, kept per FACTION (maps `bcsrb` faction -> that map,
+`bcsrv` faction -> zone -> village, `bcsrz` faction -> the member's own go power, `bcsrd` faction -> the ring zone, `bcsrt` faction -> the
+time; a reading older than travel.py SCR_STALE_T is dropped). travel.py `aimod_route_scr(fac, from, to)` reads them; the plain `aimod_route`
+never does. It is a route choice, never a wait or a refusal: `_arrive_gate` takes the screened walk only when the gate passes it and the
+plain one otherwise (map `bcsrk` army -> 1 / 0); the ring floor and the due are untouched.
 
-`emit_screen` fills the maps (throttled); `emit_kroute` logs `bcamp` act kroute at a member's send: `nh` hops of the route from its staging
-to the ring zone, `hmax` the largest standing power among them (`v` its village, `hx` / `hy` the hop), `nb` hops above the column's own power
-`pw` (what the screen avoids when it can)."""
+`emit_screen` fills the maps (throttled); `emit_kroute` logs `bcamp` act kroute at a member's send: `nh` hops of the screened route from its
+staging to the ring zone, `hmax` the largest standing power among them (`v` its village, `hx` / `hy` the hop), `nb` hops above the column's
+own power `pw` (what the screen avoids when it can)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
@@ -22,8 +22,17 @@ BC_SCR_T = 20    # s: the readings are refreshed this often per member (a standi
 BC_SCR_HOPS = 8  # the `kroute` row follows at most this many hops (a loop bound)
 
 
+def _fresh_map(fb, b, cx):
+    """A new empty haxe.ds.ObjectMap register."""
+    r = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    fb.op('New', dst=r)
+    fb.op('Call1', dst=fb.reg(cx.t('void')), fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=r)
+    return r
+
+
 def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
-    """Fill the screening maps for this pass (see the module doc). Falls through whatever happens."""
+    """Fill this faction's screening maps for the pass (see the module doc): a fresh zone -> power map each refill, so a village that stopped
+    standing there leaves with it. Falls through whatever happens."""
     u = _uid('scr')
     done = u + 'd'
     fb.op('JNull', reg=apz, offset=done)
@@ -35,10 +44,9 @@ def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
     fb.op('JNull', reg=ov, offset=u + 'o')
     fb.op('SafeCast', dst=own, src=ov)
     fb.label(u + 'o')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsrz'), fb.dyn(apz), fb.dyn(own))
     bz = fb.reg(cx.t('ent.Zone'))
     fb.op('Mov', dst=bz, src=b.call('ent.Entity.get_zone', be))
-    blk, stm, vmp = (_global_map(fb, b, cx, n) for n in ('bcsrb', 'bcsrt', 'bcsrv'))
+    blk, vmp = _fresh_map(fb, b, cx), _fresh_map(fb, b, cx)
     ne = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=ne)
     na = fb.reg(cx.t('hl.types.ArrayObj'))
@@ -51,7 +59,7 @@ def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
     fb.op('Mov', dst=si, src=b.const('i32', 0))
     h, hc, q = (fb.reg(cx.t('f64')) for _ in range(3))
     b.loop_head(u + 'l')
-    fb.op('JSGte', a=si, b=b.field(ss, 'length'), offset=done)
+    fb.op('JSGte', a=si, b=b.field(ss, 'length'), offset=u + 'e')
     sst = b.cast(b.call('hl.types.ArrayObj.getDyn', ss, si), 'ent.Structure')
     fb.op('Incr', dst=si)
     fb.op('JNull', reg=sst, offset=u + 'l')
@@ -68,25 +76,22 @@ def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
     fb.op('CallN', dst=hc, fun=helpers['cover'], args=[fac, se, ne, nf, na])
     fb.op('Add', dst=h, a=h, b=hc)
     fb.op('Mul', dst=h, a=h, b=_ratio(fb, b, STRIKE_RATIO))
-    # two villages in one zone: the larger of this pass's readings
-    sv = b.call('haxe.ds.ObjectMap.get', stm, fb.dyn(sz))
-    fb.op('JNull', reg=sv, offset=u + 'w')
-    fb.op('SafeCast', dst=q, src=sv)
-    fb.op('JSLt', a=q, b=t, offset=u + 'w')  # a reading of an earlier pass: replaced
-    ov2 = b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(sz))
+    ov2 = b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(sz))  # two villages in one zone: the larger reading
     fb.op('JNull', reg=ov2, offset=u + 'w')
     fb.op('SafeCast', dst=q, src=ov2)
     fb.op('JSGte', a=q, b=h, offset=u + 'l')
     fb.label(u + 'w')
     b.call('haxe.ds.ObjectMap.set', blk, fb.dyn(sz), fb.dyn(h))
-    b.call('haxe.ds.ObjectMap.set', stm, fb.dyn(sz), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', vmp, fb.dyn(sz), fb.dyn(se))
     fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'e')
+    for name, val in (('bcsrb', blk), ('bcsrv', vmp), ('bcsrz', own), ('bcsrd', apz), ('bcsrt', t)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(fac), fb.dyn(val))
     fb.label(done)
 
 
 def emit_kroute(fb, b, cx, helpers, fac, be, stg, apz):
-    """Log `bcamp` act kroute: the hops of the route from the member's staging structure to the ring zone and the standing power read on them."""
+    """Log `bcamp` act kroute: the hops of the screened route from the member's staging structure to the ring zone and the standing power read on them."""
     u = _uid('krt')
     done = u + 'd'
     fb.op('JNull', reg=apz, offset=done)
@@ -94,10 +99,13 @@ def emit_kroute(fb, b, cx, helpers, fac, be, stg, apz):
     cur = fb.reg(cx.t('ent.Zone'))
     fb.op('Mov', dst=cur, src=b.call('ent.Entity.get_zone', stg))
     fb.op('JNull', reg=cur, offset=done)
-    blk, vmp = _global_map(fb, b, cx, 'bcsrb'), _global_map(fb, b, cx, 'bcsrv')
+    blk = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrb'), fb.dyn(fac)), 'haxe.ds.ObjectMap')
+    fb.op('JNull', reg=blk, offset=done)  # nothing read yet
+    vmp = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrv'), fb.dyn(fac)), 'haxe.ds.ObjectMap')
+    fb.op('JNull', reg=vmp, offset=done)
     own = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=own, src=b.const('f64', 0))
-    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrz'), fb.dyn(apz))
+    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrz'), fb.dyn(fac))
     fb.op('JNull', reg=ov, offset=u + 'o')
     fb.op('SafeCast', dst=own, src=ov)
     fb.label(u + 'o')
@@ -113,7 +121,7 @@ def emit_kroute(fb, b, cx, helpers, fac, be, stg, apz):
     fb.op('JSGte', a=k, b=b.const('i32', BC_SCR_HOPS), offset=u + 'f')
     fb.op('Incr', dst=k)
     fb.op('JEq', a=cur, b=apz, offset=u + 'f')
-    fb.op('Call2', dst=hop, fun=helpers['route'], arg0=cur, arg1=apz)
+    fb.op('Call3', dst=hop, fun=helpers['route_scr'], arg0=fac, arg1=cur, arg2=apz)
     fb.op('JNull', reg=hop, offset=u + 'f')
     fb.op('JEq', a=hop, b=apz, offset=u + 'f')
     fb.op('Add', dst=nh, a=nh, b=b.const('f64', 1))

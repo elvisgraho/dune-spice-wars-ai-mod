@@ -88,7 +88,7 @@ from rules.orni import build_orni
 from rules.rsguard import build_rsguard
 from rules.leash import build_leash
 from rules.opzone import build_opzone
-from rules.travel import build_eta, build_trip, build_route, build_ddline, build_rlen, build_rhop
+from rules.travel import build_eta, build_trip, build_route, build_route_scr, build_ddline, build_rlen, build_rhop
 from rules.forecast import build_forecast
 from rules.joint import build_joint, build_jsync
 from rules.value import build_sval, build_aval
@@ -242,6 +242,11 @@ def _install(cx, helpers, new_ids):
     helpers['route_nw'] = build_route(cx, worm=False)  # ... the same without the worm-activity pass
     helpers['ddline'] = build_ddline(cx)  # rules/travel.py: a straight line crosses deep desert
     new_ids.update({helpers['route'], helpers['route_nw'], helpers['ddline']})
+    helpers['route_scr'] = build_route_scr(cx, helpers['route'])  # ... the base-kill column's screened route (screen.py; the plain one for everyone else)
+    helpers['rlenws'] = build_rlen(cx, helpers['route'], worm=True, mode='scr', route_scr=helpers['route_scr'])  # the gate's first try: the screened walk
+    helpers['rlenm'] = build_rlen(cx, helpers['route'], mode='flag', route_scr=helpers['route_scr'])  # the go's own walk times: the screened walk of an army whose gate took it
+    new_ids.update({helpers['route_scr'], helpers['rlenws'], helpers['rlenm']})
+    # (the plain rlen / rlenw below are built last: campaign_probe keeps the last build's frame)
     helpers['rlen'] = build_rlen(cx, helpers['route'])  # rules/travel.py: the length of the zone-route walk (the supply projection's leg)
     new_ids.add(helpers['rlen'])
     helpers['rlenw'] = build_rlen(cx, helpers['route'], worm=True)  # ... plus the worm hold of a walk over worm-prone ground (`_arrive_gate`, `_village_leg`)

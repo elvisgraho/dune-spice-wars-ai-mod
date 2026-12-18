@@ -472,7 +472,7 @@ def _emit_go(c):
     # idle resupply refills it (under 90 %), at the supply it has otherwise, i.e. the dispatch's own number (killplan 052625: 12 held `skip refill` at su 93-99 %)
     _arrive_gate(fb, b, cx, helpers, y, be, 'ga_gf', 'ga_gr', full=True, route=True, idle=True)
     fb.op('Incr', dst=nrch)
-    fb.op('Call3', dst=gmq, fun=helpers['rlen'], arg0=y, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))  # the walk the march takes (zone route)
+    fb.op('Call3', dst=gmq, fun=helpers['rlenm'], arg0=y, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))  # the walk the march takes (zone route)
     fb.op('Mov', dst=gst, src=b.call('ent.Unit.getSpeed', y, spd_ref))
     fb.op('JSGte', a=gst, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MIN), offset='ga_s1')
     fb.op('Mov', dst=gst, src=b.const('f64', CONTEST_SPD))  # no reading (a stuck army): the plan's speed
@@ -557,7 +557,7 @@ def _emit_go(c):
     fb.op('JSLt', a=ats, b=gt, offset='gr_old')  # a due of an earlier go
     fb.op('Add', dst=ats, a=ats, b=b.const('f64', BC_KS_GATHER_MAX))
     fb.op('Sub', dst=ats, a=ats, b=t)  # s left until the strike is decided
-    fb.op('Call3', dst=arl, fun=helpers['rlen'], arg0=y, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))
+    fb.op('Call3', dst=arl, fun=helpers['rlenm'], arg0=y, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))
     fb.op('Sub', dst=arl, a=arl, b=b.const('f64', BC_KS_RING))
     fb.op('JSGte', a=arl, b=zero, offset='ga_rl')
     fb.op('Mov', dst=arl, src=zero)
@@ -755,7 +755,7 @@ def _emit_go(c):
     # over ~480 along the route at g2510-2530 (g1 (778,1073), (955,1105), (703,1018)); the near ones reached the ring or a hop 40-60 s before
     # the far ones and were fought alone by the defenders' 0.4-0.6M (`retreat` raw 0-3 en 437-597k, `loss flee`), so the ring held 1 army
     # (`onring` n 1) at 44k-125k against a floor of 187k for the whole go and the go ended in `kabort`. The stack now arrives as one
-    fb.op('Call3', dst=gmq, fun=helpers['rlen'], arg0=z, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))  # the walk the march takes (zone route)
+    fb.op('Call3', dst=gmq, fun=helpers['rlenm'], arg0=z, arg1=be, arg2=b.const('f64', BC_KS_RING + BC_KS_AT))  # the walk the march takes (zone route)
     fb.op('Mov', dst=gst, src=b.call('ent.Unit.getSpeed', z, spd_ref))
     fb.op('JSGte', a=gst, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MIN), offset='gzq1')
     fb.op('Mov', dst=gst, src=b.const('f64', CONTEST_SPD))  # no reading (a stuck army): the plan's speed
@@ -858,7 +858,18 @@ def _emit_go(c):
     gaz = b.call('ent.Entity.get_zone', gze)
     fb.op('JNull', reg=gaz, offset='gz_rf')
     ghop = fb.reg(cx.t('ent.Zone'))
+    # the walk the gate took: an army whose gate passed the screened route (`_arrive_gate`, map `bcsrk` army -> 1) takes `aimod_route_scr`'s hop
+    # (screen.py: the zones with a standing defender group above the column's power skipped), every other the plain route's
+    gsk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrk'), fb.dyn(z))
+    fb.op('JNull', reg=gsk, offset='gz_plr')
+    gsf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gsf, src=gsk)
+    fb.op('JSLte', a=gsf, b=zero, offset='gz_plr')
+    fb.op('Call3', dst=ghop, fun=helpers['route_scr'], arg0=fac, arg1=gaz, arg2=gtz)
+    fb.op('JAlways', offset='gz_rd')
+    fb.label('gz_plr')
     fb.op('Call2', dst=ghop, fun=helpers['route'], arg0=gaz, arg1=gtz)
+    fb.label('gz_rd')
     fb.op('JNull', reg=ghop, offset='gz_rf')
     fb.op('JEq', a=ghop, b=gtz, offset='gz_dir')
     ghc = b.call('ent.Zone.getCenter', ghop)

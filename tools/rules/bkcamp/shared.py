@@ -368,67 +368,96 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
         # open and Fremen's ring went in alone, 552k vs D 1.12M). Turning back costs the same walk's drain and forfeits the fight
         fb.op('Mov', dst=fc, src=b.const('f64', 0))
     fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=bb)
-    if route:  # the walk the campaign's movers order: the zone route's hops (aimod_rlen), not the straight line
-        fb.op('Call3', dst=leg, fun=helpers['rlenw'], arg0=e, arg1=bb, arg2=b.const('f64', BC_ARR_RING + BC_KS_AT))
-    else:  # a vanilla order (a village press / siege): vanilla paths it
-        fb.op('Mov', dst=leg, src=b.call('ent.Entity.getDistTo', e, bb))
-    dtr = _detour(fb, b, cx, e, bb, leg) if route else _detour(fb, b, cx, None, None, None)
-    fb.op('Sub', dst=leg, a=leg, b=rr)
-    fb.op('JSGte', a=leg, b=b.const('f64', 0), offset=u + 'p')
-    fb.op('Mov', dst=leg, src=b.const('f64', 0))
-    fb.label(u + 'p')
-    # a damaged base (no regen) is finished by what arrives, not by what arrives whole: killplan 590cda3d, hp 29, Fremen's four armies at
-    # 100% supply 450-480 out went `skip refill` for 300 s while the ring melted. Only a main base target: the muster's foothold village
-    # and the press's village (muster.py `mgt`, strat.py `chb` / `kcb`) are worn down by sieges and keep the normal floor
-    mbs_ = b.as_a(bb, 'ent.Structure', u + 'o3')
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mbs_), offset=u + 'o3')
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', bb), b=_ratio(fb, b, BC_DMG_LIFE), offset=u + 'o3')
-    fb.op('Mov', dst=lf, src=_ratio(fb, b, BC_ARR_LIFE_DMG))
-    fb.label(u + 'o3')
-    fb.op('Sub', dst=lb, a=lb, b=rr)
-    fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u + 'm')
-    fb.op('Mov', dst=lb, src=b.const('f64', 0))
-    fb.label(u + 'm')
-    # the credit for our land is a straight distance (the base to our nearest structure), but the army walks the zone route to it and on: the
-    # same detour applies to the ground it walks off our land (killplan 20261218-005819 go 3: Smugglers' route ran 1.3 x the straight
-    # line, the projection let 135 max supply walk and the tail starved 222 from the base)
-    fb.op('Mul', dst=lb, a=lb, b=dtr)
-    fb.op('JSLte', a=leg, b=lb, offset=u + 'c')
-    fb.op('Mov', dst=leg, src=lb)
-    fb.label(u + 'c')
-    if march:
-        # past the point of no return: an army that is nearer the ring than our land is pulled by nothing the projection says. Turning back
-        # walks the same dry ground farther (home 400+ against a ring 60-190 away) and gives up the fight, so the release only moved the army
-        # from a late ring to a dry walk home (killplan 20261218-043714: Smugglers' 10 of 13 marchers `bcmem loss starved` / `refill` 72-87
-        # and 192-199 from the ring, at 20 % supply, 75 % life; two worm flees and the focus detours had cost ~40 s of drain the
-        # straight-line SUP_U never charged; the ring got 2). Dying (< LIFE_CRIT) still releases it (`_march_sweep`)
-        bk = fb.reg(cx.t('f64'))
-        fb.op('Call2', dst=bk, fun=helpers['ndland'], arg0=fac, arg1=e)
-        fb.op('Mul', dst=bk, a=bk, b=dtr)  # the same route detour the credit of our land carries
-        fb.op('JSLt', a=leg, b=bk, offset=ok)
-    # supply on arrival, less the fight's cost: what is short is walked at 0 supply, up to the whole max health a day
-    # (DRY_DEATH_D / REVERSING "Supply Drop", `Army_Supply_NoSupplies_MaxHealthDamageRatio` 1: 50 supply short = 1 day = all the life)
-    fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
-    sup = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=sup, src=b.call('ent.Army.get_supply', a))
-    if full:
-        if idle:
-            sq = fb.reg(cx.t('f64'))
-            fb.op('SDiv', dst=sq, a=sup, b=b.call('ent.Army.get_maxSupply', a))
-            fb.op('JSGte', a=sq, b=_ratio(fb, b, BC_VAN_SUP), offset=u + 'vs')
-        fb.op('Mov', dst=sup, src=b.call('ent.Army.get_maxSupply', a))
-        if idle:
-            fb.label(u + 'vs')
-    fb.op('Sub', dst=leg, a=sup, b=leg)
-    fb.op('Sub', dst=leg, a=fc, b=leg)  # the supply it falls short of (<= 0: none)
-    fb.op('JSLte', a=leg, b=b.const('f64', 0), offset=ok)
-    fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, 1 / (SUP_DRAIN_S * 30)))  # days at 0 supply = the max health ratio lost
-    if full:  # any life: the projection of the army at its max supply and whole
-        fb.op('Mov', dst=fc, src=_ratio(fb, b, 1))
+    # one attempt = the leg of one route read, then the projection's tail. `_arrive_gate` for a route caller (the base-kill column) tries the SCREENED
+    # walk first (`aimod_rlenws`: the leg of `aimod_route_scr`, screen.py) and, when the gate refuses it, the plain walk: a screened route that
+    # starves the column is never taken, so the screen cannot turn a pass into a `skip starved` hold (the bound is this gate, no constant). The
+    # answer is kept in map `bcsrk` army -> 1 / 0 for the movers and `aimod_rlenm` (the go's walk times)
+    lb0, lf0, fc0 = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=lb0, src=lb)
+    fb.op('Mov', dst=lf0, src=lf)
+    fb.op('Mov', dst=fc0, src=fc)
+
+    def attempt(rl, okl, faill, sfx):
+        u2 = u + sfx
+        fb.op('Mov', dst=lb, src=lb0)
+        fb.op('Mov', dst=lf, src=lf0)
+        fb.op('Mov', dst=fc, src=fc0)
+        if rl is not None:  # the walk the campaign's movers order: the zone route's hops, not the straight line
+            fb.op('Call3', dst=leg, fun=rl, arg0=e, arg1=bb, arg2=b.const('f64', BC_ARR_RING + BC_KS_AT))
+        else:  # a vanilla order (a village press / siege): vanilla paths it
+            fb.op('Mov', dst=leg, src=b.call('ent.Entity.getDistTo', e, bb))
+        dtr = _detour(fb, b, cx, e, bb, leg) if route else _detour(fb, b, cx, None, None, None)
+        fb.op('Sub', dst=leg, a=leg, b=rr)
+        fb.op('JSGte', a=leg, b=b.const('f64', 0), offset=u2 + 'p')
+        fb.op('Mov', dst=leg, src=b.const('f64', 0))
+        fb.label(u2 + 'p')
+        # a damaged base (no regen) is finished by what arrives, not by what arrives whole: killplan 590cda3d, hp 29, Fremen's four armies at
+        # 100% supply 450-480 out went `skip refill` for 300 s while the ring melted. Only a main base target: the muster's foothold village
+        # and the press's village (muster.py `mgt`, strat.py `chb` / `kcb`) are worn down by sieges and keep the normal floor
+        mbs_ = b.as_a(bb, 'ent.Structure', u2 + 'o3')
+        fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mbs_), offset=u2 + 'o3')
+        fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', bb), b=_ratio(fb, b, BC_DMG_LIFE), offset=u2 + 'o3')
+        fb.op('Mov', dst=lf, src=_ratio(fb, b, BC_ARR_LIFE_DMG))
+        fb.label(u2 + 'o3')
+        fb.op('Sub', dst=lb, a=lb, b=rr)
+        fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u2 + 'm')
+        fb.op('Mov', dst=lb, src=b.const('f64', 0))
+        fb.label(u2 + 'm')
+        # the credit for our land is a straight distance (the base to our nearest structure), but the army walks the zone route to it and on: the
+        # same detour applies to the ground it walks off our land (killplan 20261218-005819 go 3: Smugglers' route ran 1.3 x the straight
+        # line, the projection let 135 max supply walk and the tail starved 222 from the base)
+        fb.op('Mul', dst=lb, a=lb, b=dtr)
+        fb.op('JSLte', a=leg, b=lb, offset=u2 + 'c')
+        fb.op('Mov', dst=leg, src=lb)
+        fb.label(u2 + 'c')
+        if march:
+            # past the point of no return: an army that is nearer the ring than our land is pulled by nothing the projection says. Turning back
+            # walks the same dry ground farther (home 400+ against a ring 60-190 away) and gives up the fight, so the release only moved the army
+            # from a late ring to a dry walk home (killplan 20261218-043714: Smugglers' 10 of 13 marchers `bcmem loss starved` / `refill` 72-87
+            # and 192-199 from the ring, at 20 % supply, 75 % life; two worm flees and the focus detours had cost ~40 s of drain the
+            # straight-line SUP_U never charged; the ring got 2). Dying (< LIFE_CRIT) still releases it (`_march_sweep`)
+            bk = fb.reg(cx.t('f64'))
+            fb.op('Call2', dst=bk, fun=helpers['ndland'], arg0=fac, arg1=e)
+            fb.op('Mul', dst=bk, a=bk, b=dtr)  # the same route detour the credit of our land carries
+            fb.op('JSLt', a=leg, b=bk, offset=okl)
+        # supply on arrival, less the fight's cost: what is short is walked at 0 supply, up to the whole max health a day
+        # (DRY_DEATH_D / REVERSING "Supply Drop", `Army_Supply_NoSupplies_MaxHealthDamageRatio` 1: 50 supply short = 1 day = all the life)
+        fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
+        sup = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=sup, src=b.call('ent.Army.get_supply', a))
+        if full:
+            if idle:
+                sq = fb.reg(cx.t('f64'))
+                fb.op('SDiv', dst=sq, a=sup, b=b.call('ent.Army.get_maxSupply', a))
+                fb.op('JSGte', a=sq, b=_ratio(fb, b, BC_VAN_SUP), offset=u2 + 'vs')
+            fb.op('Mov', dst=sup, src=b.call('ent.Army.get_maxSupply', a))
+            if idle:
+                fb.label(u2 + 'vs')
+        fb.op('Sub', dst=leg, a=sup, b=leg)
+        fb.op('Sub', dst=leg, a=fc, b=leg)  # the supply it falls short of (<= 0: none)
+        fb.op('JSLte', a=leg, b=b.const('f64', 0), offset=okl)
+        fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, 1 / (SUP_DRAIN_S * 30)))  # days at 0 supply = the max health ratio lost
+        if full:  # any life: the projection of the army at its max supply and whole
+            fb.op('Mov', dst=fc, src=_ratio(fb, b, 1))
+        else:
+            fb.op('Mov', dst=fc, src=b.call('ent.Entity.get_lifeRatio', a))
+        fb.op('Sub', dst=fc, a=fc, b=leg)
+        fb.op('JSLt', a=fc, b=lf, offset=faill)
+
+    if route:
+        one, zero_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=one, src=b.const('f64', 1))
+        fb.op('Mov', dst=zero_, src=b.const('f64', 0))
+        scr_m = _global_map(fb, b, cx, 'bcsrk')
+        attempt(helpers['rlenws'], u + 'k1', u + 'f1', 'a')
+        fb.label(u + 'k1')
+        b.call('haxe.ds.ObjectMap.set', scr_m, fb.dyn(a), fb.dyn(one))
+        fb.op('JAlways', offset=ok)
+        fb.label(u + 'f1')
+        b.call('haxe.ds.ObjectMap.set', scr_m, fb.dyn(a), fb.dyn(zero_))
+        attempt(helpers['rlenw'], ok, refill, 'b')
     else:
-        fb.op('Mov', dst=fc, src=b.call('ent.Entity.get_lifeRatio', a))
-    fb.op('Sub', dst=fc, a=fc, b=leg)
-    fb.op('JSLt', a=fc, b=lf, offset=refill)
+        attempt(None, ok, refill, 'a')
     fb.label(ok)
 
 

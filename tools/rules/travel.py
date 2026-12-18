@@ -201,9 +201,6 @@ def build_ddline(cx):
     return fb.build()
 
 
-ROUTE_SCR_EXTRA = 0  # screened route (below): it may take this many more zone hops than the plain worm pass (a guess: Built 62 measured a 76 s detour costing 59 supply, 100 -> 41, and the supply projection of the movers reads this same route; one more hop is ~40 s)
-
-
 def build_route(cx, worm=True):
     """aimod_route(from, to) -> ent.Zone: the next zone on a shortest zone path (Zone.neighbors, breadth first) from
     zone `from` to zone `to` that never enters a deep desert zone other than `to` itself (`from` may be one: the
@@ -212,11 +209,7 @@ def build_route(cx, worm=True):
     Two passes: first a path that also avoids zones with current worm activity (Zone.getCurrentWormActivity > 0, `to`
     excepted), else the deep-desert-only one (match 53: Harkonnen's 12 campaign armies crossed worm sand, fled to
     rock again and again (`wflee` 46, `whold` 310 in 5 min) and never reached Arrakeen). worm=False: the
-    deep-desert pass only (aimod_route_nw: callers fall back to it when the worm pass leads backwards).
-    Screened pass (worm=True only, first): when map `bcsrz` has an entry for `to` (go.py / screen.py: the base-kill column's own power on its way
-    to the ring zone), the worm pass is first run again skipping every zone whose standing defender power (map `bcsrb` zone -> power x the
-    strike start ratio) is above it; its path is the answer when it has at most ROUTE_SCR_EXTRA more hops than the plain worm / desert pass
-    (never a longer walk than the supply gate counted), else the plain path: a screened route is a choice, never a refusal."""
+    deep-desert pass only (aimod_route_nw: callers fall back to it when the worm pass leads backwards)."""
     fb = FB(cx, [cx.t('ent.Zone'), cx.t('ent.Zone')], cx.t('ent.Zone'))
     b = B(fb)
     res = fb.reg(cx.t('ent.Zone'))
@@ -231,23 +224,8 @@ def build_route(cx, worm=True):
     z, nb = fb.reg(cx.t('ent.Zone')), fb.reg(cx.t('ent.Zone'))
     c, p = fb.reg(cx.t('ent.Zone')), fb.reg(cx.t('ent.Zone'))
     v = fb.reg(cx.t('void'))
-    scr = worm  # the screened pass belongs to the worm-pass builder (`route`), not to `route_nw`
-    sres = fb.reg(cx.t('ent.Zone'))  # the screened pass's first hop (null: none) and its path's hop count
-    fb.op('Null', dst=sres)
-    sdep, steps, own, tmp = (fb.reg(cx.t('f64')) for _ in range(4))
-    fb.op('Mov', dst=sdep, src=b.const('f64', 0))
-    fb.op('Mov', dst=steps, src=b.const('f64', 0))
-    fb.op('Mov', dst=own, src=b.const('f64', 0))
-    fb.op('Mov', dst=tmp, src=b.const('f64', 0))
-    if scr:
-        blk = _global_map(fb, b, cx, 'bcsrb')
-        ovv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrz'), fb.dyn(1))
-        fb.op('JNull', reg=ovv, offset='pass_a')
-        fb.op('SafeCast', dst=own, src=ovv)
-        fb.op('JSLte', a=own, b=b.const('f64', 0), offset='pass_a')
-    passes = ((('s', True), ('a', True), ('b', False)) if scr else (('b', False),)) if worm else (('b', False),)
-    for ps, worm in passes:
-        nxt = {'s': 'pass_a', 'a': 'pass_b', 'b': 'end'}[ps]
+    for ps, worm in ((('a', True), ('b', False)) if worm else (('b', False),)):
+        nxt = 'end' if ps == 'b' else 'pass_b'
         prev = fb.reg(cx.t('haxe.ds.ObjectMap'))
         fb.op('New', dst=prev)
         fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=prev)
@@ -273,43 +251,117 @@ def build_route(cx, worm=True):
         fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', nb), offset=ps + 'n')
         if worm:
             fb.op('JSGt', a=b.call('ent.Zone.getCurrentWormActivity', nb), b=b.const('f64', 0), offset=ps + 'n')
-        if ps == 's':
-            bqv = b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(nb))
-            fb.op('JNull', reg=bqv, offset=ps + 'n_ok')
-            bqq = fb.reg(cx.t('f64'))
-            fb.op('SafeCast', dst=bqq, src=bqv)
-            fb.op('JSLte', a=bqq, b=own, offset=ps + 'n_ok')  # standing power under the column's own: clear
-            fb.op('JAlways', offset=ps + 'n')  # a standing defender group above it: the zone is skipped
         fb.label(ps + 'n_ok')
         b.call('haxe.ds.ObjectMap.set', prev, fb.dyn(nb), fb.dyn(z))
         b.call('hl.types.ArrayObj.push', q, fb.dyn(nb))
         fb.op('JNotEq', a=nb, b=1, offset=ps + 'n')
         # found: walk back from `to` to the zone right after `from`
         fb.op('Mov', dst=c, src=1)
-        fb.op('Mov', dst=steps, src=b.const('f64', 0))
         b.loop_head(ps + 'w')
         fb.op('Mov', dst=p, src=b.cast(b.call('haxe.ds.ObjectMap.get', prev, fb.dyn(c)), 'ent.Zone'))
         fb.op('JNull', reg=p, offset=nxt)
         fb.op('JEq', a=p, b=0, offset=ps + 'w_d')
         fb.op('Mov', dst=c, src=p)
-        fb.op('Add', dst=steps, a=steps, b=b.const('f64', 1))
         fb.op('JAlways', offset=ps + 'w')
         fb.label(ps + 'w_d')
-        if ps == 's':
-            fb.op('Mov', dst=sres, src=c)  # kept: taken by the plain pass below when it is no longer than that + ROUTE_SCR_EXTRA hops
-            fb.op('Mov', dst=sdep, src=steps)
-            fb.op('JAlways', offset='pass_a')
-        else:
-            fb.op('Mov', dst=res, src=c)
-            fb.op('JNull', reg=sres, offset='end')
-            fb.op('Add', dst=tmp, a=steps, b=b.const('f64', ROUTE_SCR_EXTRA))
-            fb.op('JSGt', a=sdep, b=tmp, offset='end')
-            fb.op('Mov', dst=res, src=sres)
-            fb.op('JAlways', offset='end')
-        if ps == 's':
-            fb.label('pass_a')
+        fb.op('Mov', dst=res, src=c)
+        fb.op('JAlways', offset='end')
         if ps == 'a':
             fb.label('pass_b')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+SCR_STALE_T = 60  # s: a column's screening readings (screen.py, map `bcsrt` faction -> fill time) older than this are dropped (three refresh periods, BC_SCR_T 20)
+
+
+def build_route_scr(cx, route):
+    """aimod_route_scr(fac, from, to) -> ent.Zone: the base-kill column's screened route (killplan 20261218-082449, strike 2: three columns met
+    three standing defender groups alone). Maps, all keyed by the faction `fac` (screen.py fills them each member pass): `bcsrd` -> the ring
+    zone the readings are for, `bcsrt` -> their time, `bcsrz` -> the column's own power, `bcsrb` -> a map zone -> the standing defender
+    power there (the forecast's threat + cover x the strike start ratio). When `to` is that ring zone, the readings are fresh (SCR_STALE_T) and
+    `fac` has own power, the answer is the next zone of a shortest zone path that never enters a deep desert zone, a zone with worm activity
+    or a zone whose standing power is above the own power (`to` excepted: the ring is the walk's end); no such path, or no screening for
+    `fac` / `to`: `route(from, to)` unchanged (this function never answers worse than null where the plain one finds a way). It is a
+    choice of route only; whether the walk is taken is the gate's (`_arrive_gate` runs the screened walk first and the plain one when the gate
+    refuses it, and records which in map `bcsrk` army -> 1 / 0 for the movers and `aimod_rlenm`). Plain `aimod_route` is the one every other caller reads."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Zone'), cx.t('ent.Zone')], cx.t('ent.Zone'))
+    b = B(fb)
+    res = fb.reg(cx.t('ent.Zone'))
+    fb.op('Null', dst=res)
+    guard = fb.try_()
+    for r in (0, 1, 2):
+        fb.op('JNull', reg=r, offset='end')
+    fb.op('Mov', dst=res, src=2)
+    fb.op('JEq', a=1, b=2, offset='end')
+    fb.op('Null', dst=res)
+    # screened at all?
+    dv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrd'), fb.dyn(0))
+    fb.op('JNull', reg=dv, offset='plain')
+    dz = b.cast(dv, 'ent.Zone')
+    fb.op('JNotEq', a=dz, b=2, offset='plain')
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrt'), fb.dyn(0))
+    fb.op('JNull', reg=tv, offset='plain')
+    q, own = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=tv)
+    fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', SCR_STALE_T), offset='plain')
+    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrz'), fb.dyn(0))
+    fb.op('JNull', reg=ov, offset='plain')
+    fb.op('SafeCast', dst=own, src=ov)
+    fb.op('JSLte', a=own, b=b.const('f64', 0), offset='plain')
+    blk = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrb'), fb.dyn(0)), 'haxe.ds.ObjectMap')
+    fb.op('JNull', reg=blk, offset='plain')
+    i, k = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    z, nb, c, p = (fb.reg(cx.t('ent.Zone')) for _ in range(4))
+    v = fb.reg(cx.t('void'))
+    prev = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    fb.op('New', dst=prev)
+    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=prev)
+    qu = _new_array(fb, b, cx)
+    b.call('hl.types.ArrayObj.push', qu, fb.dyn(1))
+    b.call('haxe.ds.ObjectMap.set', prev, fb.dyn(1), fb.dyn(1))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('sq')
+    fb.op('JSGte', a=i, b=b.field(qu, 'length'), offset='plain')  # no clear path: the plain route
+    fb.op('Mov', dst=z, src=b.cast(b.call('hl.types.ArrayObj.getDyn', qu, i), 'ent.Zone'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=z, offset='sq')
+    nbs = b.field(z, 'neighbors')
+    fb.op('JNull', reg=nbs, offset='sq')
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head('sn')
+    fb.op('JSGte', a=k, b=b.field(nbs, 'length'), offset='sq')
+    fb.op('Mov', dst=nb, src=b.cast(b.call('hl.types.ArrayObj.getDyn', nbs, k), 'ent.Zone'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=nb, offset='sn')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', prev, fb.dyn(nb)), offset='sn')
+    fb.op('JEq', a=nb, b=2, offset='sn_ok')
+    fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', nb), offset='sn')
+    fb.op('JSGt', a=b.call('ent.Zone.getCurrentWormActivity', nb), b=b.const('f64', 0), offset='sn')
+    bqv = b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(nb))
+    fb.op('JNull', reg=bqv, offset='sn_ok')
+    bqq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=bqq, src=bqv)
+    fb.op('JSGt', a=bqq, b=own, offset='sn')  # a standing defender group above the column's own power: skipped
+    fb.label('sn_ok')
+    b.call('haxe.ds.ObjectMap.set', prev, fb.dyn(nb), fb.dyn(z))
+    b.call('hl.types.ArrayObj.push', qu, fb.dyn(nb))
+    fb.op('JNotEq', a=nb, b=2, offset='sn')
+    fb.op('Mov', dst=c, src=2)
+    b.loop_head('sw')
+    fb.op('Mov', dst=p, src=b.cast(b.call('haxe.ds.ObjectMap.get', prev, fb.dyn(c)), 'ent.Zone'))
+    fb.op('JNull', reg=p, offset='plain')
+    fb.op('JEq', a=p, b=1, offset='sw_d')
+    fb.op('Mov', dst=c, src=p)
+    fb.op('JAlways', offset='sw')
+    fb.label('sw_d')
+    fb.op('Mov', dst=res, src=c)
+    fb.op('JAlways', offset='end')
+    fb.label('plain')
+    fb.op('Call2', dst=res, fun=route, arg0=1, arg1=2)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
@@ -395,7 +447,7 @@ def _worm_leg(fb, b, world, ax, ay, bx, by, mx, my, z, wx):
     _worm_touch(fb, b, z, wx)
 
 
-def build_rlen(cx, route, worm=False):
+def build_rlen(cx, route, worm=False, mode='plain', route_scr=None):
     """aimod_rlen(a, to, near) -> f64: the length of the walk the base-kill marches send army `a` on toward entity `to`:
     a's position -> the centre of each zone hop of `aimod_route` (the next zone of a desert-free zone path, taken again
     from every hop reached) -> `to`. The march ends its hops where a hop centre lies within `near` of `to` (straight on
@@ -411,7 +463,11 @@ def build_rlen(cx, route, worm=False):
     per walk, as the rows show (1.3 flees per marcher that started on worm ground, 0 for the rest).
     `near` > 0 with a base `to` that has an assembly ring point (maps bcsrx / bcsry): the route runs to the ZONE of that point, as the
     movers' does (go.py `gz_mv`), and the result is the walk to the point plus the point's distance to the base (the callers subtract the
-    ring radius), so the length, the departure times and the supply projection are those of the walk actually made."""
+    ring radius), so the length, the departure times and the supply projection are those of the walk actually made.
+    mode (the base-kill column's screened walk, `aimod_route_scr` / `_arrive_gate`): 'plain' walks `aimod_route` (aimod_rlen / aimod_rlenw, every other
+    caller); 'scr' walks `route_scr` of the army's owner always (aimod_rlenws: the gate's first try); 'flag' walks it only for an army whose gate
+    took the screened walk (map `bcsrk` army -> 1, set by `_arrive_gate`) and the plain route otherwise (aimod_rlenm: the go's own times and
+    arrival tests, the same walk the movers order)."""
     fb = FB(cx, [cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('f64')], cx.t('f64'))
     b = B(fb)
     tot, run, px, py, dx, dy = (fb.reg(cx.t('f64')) for _ in range(6))
@@ -421,9 +477,22 @@ def build_rlen(cx, route, worm=False):
     k = fb.reg(cx.t('i32'))
     cur, tz, hop = (fb.reg(cx.t('ent.Zone')) for _ in range(3))
     fb.op('Mov', dst=tot, src=b.const('f64', 0))
+    fac, use = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('bool'))
+    if mode != 'plain':  # (the plain build is unchanged: these are read by the screened modes only)
+        fb.op('Null', dst=fac)
+        fb.op('Bool', dst=use, value=False)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
+    if mode != 'plain':
+        fb.op('Mov', dst=fac, src=b.call('ent.Entity.get_owner', 0))
+        fb.op('JNull', reg=fac, offset='end')
+        if mode == 'scr':
+            fb.op('Bool', dst=use, value=True)
+        else:
+            fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrk'), fb.dyn(0)), offset='nouse')
+            fb.op('Bool', dst=use, value=True)
+            fb.label('nouse')
     fb.op('Mov', dst=tot, src=b.call('ent.Entity.getDistTo', 0, 1))
     fb.op('Mov', dst=cur, src=b.call('ent.Entity.get_zone', 0))
     fb.op('JNull', reg=cur, offset='end')
@@ -477,7 +546,15 @@ def build_rlen(cx, route, worm=False):
     fb.op('JSGte', a=k, b=b.const('i32', RLEN_HOPS), offset='fin')
     fb.op('Incr', dst=k)
     fb.op('JEq', a=cur, b=tz, offset='fin')
-    fb.op('Call2', dst=hop, fun=route, arg0=cur, arg1=tz)
+    if mode == 'plain':
+        fb.op('Call2', dst=hop, fun=route, arg0=cur, arg1=tz)
+    else:
+        fb.op('JFalse', cond=use, offset='rt_p')
+        fb.op('Call3', dst=hop, fun=route_scr, arg0=fac, arg1=cur, arg2=tz)
+        fb.op('JAlways', offset='rt_j')
+        fb.label('rt_p')
+        fb.op('Call2', dst=hop, fun=route, arg0=cur, arg1=tz)
+        fb.label('rt_j')
     fb.op('JNull', reg=hop, offset='end')  # no path: the straight distance stays
     fb.op('JEq', a=hop, b=tz, offset='fin')
     hc = b.call('ent.Zone.getCenter', hop)
