@@ -2641,6 +2641,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'ent.Faction.getResource': lambda f, i: 100.0,
                    'ent.Faction.getMaxResStock': lambda f, k: 1000.0,  # the Influence cap (the hopeless-reserve test reads it)
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.getMaxResStock': lambda f, k: 1200.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase']}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
@@ -2688,6 +2689,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'ent.Faction.getResource': lambda f, i: inf,
                    'ent.Faction.getMaxResStock': lambda f, k: 1000.0,  # the Influence cap (the hopeless-reserve test reads it)
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.getMaxResStock': lambda f, k: 1200.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase']}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
@@ -2738,6 +2740,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
                    'ent.Faction.getResource': lambda f, i: inf,
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.getMaxResStock': lambda f, k: 1200.0,
                    'ent.Faction.get_mainBase': lambda f: f['mainBase']}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
