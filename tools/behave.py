@@ -31,6 +31,7 @@ from rules.heal import (
 )
 from rules.hunt import build_hunt
 from rules.siege import *  # noqa: F401,F403
+from rules.ddclean import build_ddclean
 from rules.annex import build_supply_block, build_scoring
 from rules.join import *  # noqa: F401,F403
 from rules.disc import *  # noqa: F401,F403
