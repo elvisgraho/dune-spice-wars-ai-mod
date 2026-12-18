@@ -170,6 +170,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     nln, hold, l1s = _uid('chnln'), _uid('chhold'), fb.reg(f64)
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nln)
     fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=zi, offset=nln)
+    fb.op('JSLte', a=tgt, b=zero, offset=nln)  # no stake in CH_STAKE (Atreides, Fremen, ...): no line to hold (govopen 073058: `chbuy m stake` tgt 10)
     c_l1 = _ratio(fb, b, CH_LINE_1)
     fb.op('Mul', dst=l1s, a=c_l1, b=tot)
     fb.op('JSLt', a=s, b=l1s, offset=hold)  # under the first line: that is the target

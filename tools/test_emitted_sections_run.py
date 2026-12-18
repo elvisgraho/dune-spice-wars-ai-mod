@@ -2061,6 +2061,37 @@ class EmittedSectionsRun(unittest.TestCase):
             p.regs.update({0: Obj(), 1: 1.0})
             self.reaches(p, 0, {'end'})
 
+    def test_choam_no_stake_kind_does_not_buy_runs(self):
+        """rules/choam.py `_stake_buy`: a kind with no stake in CH_STAKE (Atreides, Fremen) under the first level line, with no
+        route and no block, makes no `buyShares` call (govopen 073058: the stake line gave them a 10% target). Gate, not a number."""
+        p = self.p
+        frame = p.frames['build_choam_tick']
+        calls = []
+
+        def buy(m, n, f, ref):
+            calls.append(f)
+            return 1
+        by_name = {'logic.state.ChoamMarket.isMarketOpen': lambda m: True,
+                   'logic.state.ChoamMarket.getHolder': lambda m, f: f,
+                   'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: f['shares'] / 1000,
+                   'logic.state.ChoamMarket.getShareBuyPrice': lambda m, f: 40.0,
+                   'logic.state.ChoamMarket.getShareSellPrice': lambda m, f: 25.0,
+                   'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
+                   'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
+                   'logic.state.ChoamMarket.buyShares': buy,
+                   'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
+                   'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+                   'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
+                   'ent.Faction.getCachedResNetProd': lambda f, i: f['net']}
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        us = Obj(kind='Fremen', mainBase=Obj(), shares=50.0, sol=9000.0, net=40.0, aiController=Obj(resourceManager=Obj()))
+        state = Obj(time=100.0, factions=Arr([us]), choamMarket=Obj(totalShares=1000, openShares=300, minorHousesShares=500))
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.setup('build_choam_tick')
+        p.regs.update({0: Obj(), 1: 1.0})
+        self.reaches(p, 0, {'end'})
+        self.assertEqual(calls, [])
+
     def test_choam_bid_and_price_ceiling_run(self):
         """rules/choam.py `_stake_buy`: a faction whose route is choam with a finish within the horizon buys on past the
         45% route stake (mode `bid`, latched in `chbid`); a lot dearer than the mode's ceiling is logged `price` and not
