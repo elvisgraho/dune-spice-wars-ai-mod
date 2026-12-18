@@ -1262,9 +1262,9 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('Bool', dst=zforce, value=False)
     mbd = fb.reg(cx.t('bool'))  # a main-base Defense of ours near the fight: set in _rt_orders, read by _rt_homehold on every path
     fb.op('Bool', dst=mbd, value=False)
+    guard = fb.try_()
     tot, r = fb.reg(cx.t('f64')), _ratio(fb, b, RETREAT)  # our power there (_rt_supply) / the retreat ratio: _rt_march reads them on every path
     fb.op('Mov', dst=tot, src=b.const('f64', 0))
-    guard = fb.try_()
     rc = SimpleNamespace(**locals())  # the context the stage emitters share (their locals), as in rules/bkcamp
     _rt_life(rc)
     _rt_latch(rc)
