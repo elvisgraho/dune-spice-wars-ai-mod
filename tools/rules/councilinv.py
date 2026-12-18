@@ -359,6 +359,8 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Sub', dst=us, a=us, b=cost)
     fb.op('Add', dst=orv, a=orv, b=b.const('f64', CN_TIE_VOTES + 1))
     fb.op('JSLt', a=us, b=orv, offset=done)
+    # ---- the plan is live (the target is set, the surplus pays its clicks and the contest is not lost): posted for rules/mainrank.py
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, CN_PLAN), fb.dyn(x), fb.dyn(b.field(st, 'time')))
     # ---- the clicks, in one pass (the yield falls a day's worth with every pass): stop at the target and its lead, when the
     # engine refuses, when nothing was paid or when the stock would fall under the floor
     mark(12, 'refused')  # cleared by the first click's row

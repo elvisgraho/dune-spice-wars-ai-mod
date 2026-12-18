@@ -30,7 +30,9 @@ new villages"; experts build one as soon as 1000 Solari + 500 Plascrete exist (C
   CouncilChamber x2, HarvesterWorks x3 all `bres` r 77 after ten buildings). A kind whose benefit the faction cannot use now scores
   NaN too, so the slot stays free for one it can: from the data (`main_use`), a kind that gives Manpower or TrainingSlot needs the net
   CommandPoint to reach the cheapest army unit's upkeep (the Recruit Center and Military Academy at `cpf` <= 3 and Manpower at its
-  cap), a kind that gives Influence capacity, charter cost or vote refund needs the Influence stock at CN_SURPLUS_KEEP of its cap.
+  cap), a kind that gives Influence capacity, charter cost or vote refund needs the Influence stock at CN_SURPLUS_KEEP of its cap or a
+  live charter / Governor plan: the council objective's reserve (CN_RESERVE > 0) or a surplus investment (CN_PLAN, posted by
+  rules/councilinv.py within CN_BEAT). Landsraad Quarters halves every click (`getInvestmentCost` multiplies by attribute 834).
   Re-read every pass: the kind returns when the state changes.
 Log `mrank`: f, k, sc (vanilla), w (days to pay), new. Log `mdead`: f, k, sc (vanilla), why (`space` | `use`).
 Fails safe: inner's score on error."""
@@ -175,6 +177,14 @@ def build_main_rank(cx, helpers, new_ids, inner):
             fb.op('SafeCast', dst=cap, src=mx)
             fb.op('Mul', dst=cap, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
             fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_INFLUENCE)), b=cap, offset=ok_u)
+            rv, nores, nopl = fb.reg(cx.t('f64')), _uid('mrv'), _uid('mrp')   # a live plan: the council objective's reserve (Governor / charter, CN_RESERVE) ...
+            _map_val(fb, b, cx, _global_map(fb, b, cx, CN_RESERVE), 1, nores, dst=rv)
+            fb.op('JSGt', a=rv, b=b.const('f64', 0), offset=ok_u)
+            fb.label(nores)
+            age = fb.reg(cx.t('f64'))   # ... or the surplus investment that clicked within a beat (CN_PLAN)
+            _age(fb, b, cx, _global_map(fb, b, cx, CN_PLAN), 1, now, nopl, dst=age)
+            fb.op('JSLte', a=age, b=b.const('f64', CN_BEAT), offset=ok_u)
+            fb.label(nopl)
             fb.op('JAlways', offset='duse')
             fb.label(ok_u)
         wait = fb.reg(cx.t('f64'))
