@@ -732,7 +732,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Governor already decided), and the charter fell to Harkonnen 39 vs 30; `topup` want 60 vs final ballot 50; (3)
   Harkonnen's reserve `rsv` 1500 = its Influence cap from C5 to C9 (income wasted), a leading 1130 WaterSellerUnion
   ballot trimmed to 100 free votes and lost 148 vs 151; no invest click all game (`cnobj pursue/wait` rdy 0 with cs > sc).
-  Not exercised: `request`, `abstain`. Micro flee
+  Not exercised: `request`, `abstain`.
+  Built (g1) (fb66d0b, unrun; narrows d810fe1): the answer test of `emit_lost_drop` now applies only to a ballot behind
+  the open ballot (`ours <= best`) with paid votes (`mine > getFreeVotes`); a leading or free ballot is kept. 033747's C5
+  shape (behind, the leader raised) still drops. Check (govlead): no `cnact lost` on a leading ballot; each `lost`
+  against the session's `cnr`. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
