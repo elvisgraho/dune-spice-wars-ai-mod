@@ -465,12 +465,24 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         # that cannot get home before the base falls (bkstate `home_late`: its walk over the base's observed time to fall; no
         # observed loss: it keeps first call): that marcher stays on the attack
         fb.op('JSLt', a=prio, b=b.const('i32', 10), offset='nmbh')
-        bks.march_member(fb, b, cx, a, 'mbh_m', 'nmbh')
-        fb.label('mbh_m')
         mhf = b.field(b.field(0, 'controller'), 'owner')
         fb.op('JNull', reg=mhf, offset='nmbh')
+        bks.march_member(fb, b, cx, a, 'mbh_m', 'mbh_f')
+        fb.label('mbh_m')
         bks.base_raiders_only(fb, b, cx, helpers, a, mhf, 'mbh_l')  # raiders only at the base: the marcher stays on the attack
         bks.home_late(fb, b, cx, helpers, a, mhf, rlq, 'mbh_l')
+        fb.op('JAlways', offset='nmbh')
+        # any other army beyond LOCAL of the base: raiders only at the base (no faction siege / occupier / takeover, no at-war
+        # army within LOCAL or heading there) are the base's guns' and its home armies' business: a far army (fighting a won
+        # fight, idle at a village) is not walked home for them (killplan 050737: Atreides' 11 armies at Zay-dak, ~530 out and
+        # winning, were taken by a prio-10 Defense for ONE neutral Rebels army at 11% life walking into the base's fire)
+        fb.label('mbh_f')
+        mhb = b.call('ent.Faction.get_mainBase', mhf)
+        fb.op('JNull', reg=mhb, offset='nmbh')
+        mhx, mhy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        _dist2(fb, b, a, b.field(mhb, 'posx'), b.field(mhb, 'posy'), mhx, mhy)
+        fb.op('JSLte', a=mhx, b=b.const('f64', LOCAL * LOCAL), offset='nmbh')
+        bks.base_raiders_only(fb, b, cx, helpers, a, mhf, 'mbh_l')
         fb.op('JAlways', offset='nmbh')
         fb.label('mbh_l')
         b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
