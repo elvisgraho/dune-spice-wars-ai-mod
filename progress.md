@@ -782,6 +782,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (Atreides' village 803 landed g1910-1970, h 23500 -> 25300; Fremen / Smugglers read `elr` 36 at g1920, Harkonnen 17).
   `hegfinish._drop_landed` clears, every pass, an own / public slot whose village (map `vhv1`..`vhv3`) is now the
   faction's. Check: no `vheg` pass with `c1` 0 while `h` jumps, no `elr` dip or `disrupt` flip at a landing.
+  Built (13) (aeb08bf, unrun): after wave 1 the re-muster bars were met from g1855 (Pm 1.07M vs a go bar ~1.0M; D's
+  regrow 1.03M -> 1.38M was matched by ours) and the base does not regen (hp 74 to the end); only `kitwait` held the
+  wave (g1855-2045, eta 724 -> 88, never rebought) while `kd` caught `elr` (`rej kill` g2070, no wave 2). Surviving ring
+  armies were 0-4, so `kspent` re-arming into muster was right. Victory now posts per faction the time the kill stops
+  fitting if the campaign idles (map `bckf` KILL_FIT, from `intervene` passes only), and `kit_gate` ends the wait
+  (`bcamp act kitfit`, `KIT_TO` set) when min(kit ETA, wait left) + BC_KS_LEAD 150 s does not fit before it; no post
+  keeps the wait. Check: `kitfit` soon after a wave on a damaged base in a tight race, wave 2 within ~150 s, no `rej
+  kill` between waves, `kitwait` unchanged in a loose race. Open: a kit-less wave's damage, the BC_KS_LEAD guess, `asm`
+  mode slack approximate.
   Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
   though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
   base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
