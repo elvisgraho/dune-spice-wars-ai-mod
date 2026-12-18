@@ -3,7 +3,7 @@ change): the candidate scan, force pick, test and the launch of one new raid, em
 from rules import bkstate as bks
 from rules.bkstate import plan_did
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _bk_target
+from rules.armyclaims import _bk_target, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_afford
@@ -310,6 +310,11 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     rej_d = b.const('f64', 1 << 30)
     rej_h, rej_c, rej_mi, rej_m, rej_tf, rej_sd, rej_hh, rej_ms = (b.const('f64', 0) for _ in range(8))
     rej_nr, rej_n = b.const('i32', 0), b.const('i32', 0)
+    # why the armies near the village are not ready, beyond `ns` / `nh` (independent counts; an army can be in several): `nf` fighting,
+    # `nl` under RAID_LIFE, `nk` held by a claim above FREE_P or an emergency owner. Killplan 071904: Harkonnen `refuse ready` n 0 of nr 10
+    # with ns 0 nh 0 for ~700 g, and the rows could not say which gate held them
+    nfg, nlf, nck = (fb.reg(cx.t('i32')) for _ in range(3))
+    rej_nf, rej_nl, rej_nk = (b.const('i32', 0) for _ in range(3))
     rej_why, rej_why_c = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
     why_ready, why_weak, why_home = fb.string('ready'), fb.string('weak'), fb.string('home')
     fb.op('Mov', dst=rej_why, src=why_ready)
@@ -670,6 +675,8 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=nready, src=zi)
     fb.op('Mov', dst=nsup, src=zi)
     fb.op('Mov', dst=nhold, src=zi)
+    for r_ in (nfg, nlf, nck):
+        fb.op('Mov', dst=r_, src=zi)
     fb.op('Mov', dst=mh, src=zero)
     fb.op('Mov', dst=rr, src=raid_r)
     fb.op('JFalse', cond=pref, offset='rrd')
@@ -694,6 +701,16 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=dy, src=b.call('ent.Entity.getDistTo', y, ve))
     fb.op('JSGt', a=dy, b=rr, offset='y')
     fb.op('Incr', dst=nr)
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', y), offset='ynfg')
+    fb.op('Incr', dst=nfg)
+    fb.label('ynfg')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', y), b=_ratio(fb, b, RAID_LIFE), offset='ynlf')
+    fb.op('Incr', dst=nlf)
+    fb.label('ynlf')
+    _claimed(fb, b, cx, y, b.const('f64', FREE_P), b.field(_state(fb, b, cx), 'time'), 'ynckh', 'yncke')
+    fb.label('ynckh')
+    fb.op('Incr', dst=nck)
+    fb.label('yncke')
     fb.op('JSGte', a=dy, b=dall, offset='yall')
     fb.op('Mov', dst=dall, src=dy)
     fb.label('yall')
@@ -847,7 +864,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.label('refpd')
     fb.op('JSGte', a=dall, b=rej_d, offset='v')
     for dst, src in ((rej, ve), (rej_d, dall), (rej_h, hq), (rej_c, cq), (rej_mi, mq), (rej_m, m), (rej_tf, tf),
-                     (rej_sd, sd), (rej_nr, nr), (rej_n, nready), (rej_ns, nsup), (rej_nh, nhold), (rej_why, rej_why_c), (rej_hh, hh),
+                     (rej_sd, sd), (rej_nr, nr), (rej_n, nready), (rej_ns, nsup), (rej_nh, nhold), (rej_nf, nfg), (rej_nl, nlf), (rej_nk, nck), (rej_why, rej_why_c), (rej_hh, hh),
                      (rej_ms, ms)):
         fb.op('Mov', dst=dst, src=src)
     fb.op('JAlways', offset='v')
@@ -861,7 +878,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'rlogd')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', rej_why),
                                          ('tgt', rej), ('H', rej_h), ('C', rej_c), ('Mi', rej_mi), ('M', rej_m),
-                                         ('tf%', rej_tf), ('nr', rej_nr), ('n', rej_n), ('ns', rej_ns), ('nh', rej_nh), ('dm', rej_d),
+                                         ('tf%', rej_tf), ('nr', rej_nr), ('n', rej_n), ('ns', rej_ns), ('nh', rej_nh), ('nf', rej_nf), ('nl', rej_nl), ('nk', rej_nk), ('dm', rej_d),
                                          ('sd', rej_sd), ('hh', rej_hh), ('ms', rej_ms), ('ax', ax), ('nc', vn),
                                          ('rec', rec), ('alt', best), ('bh', nbh)])
     fb.label('rlogd')
