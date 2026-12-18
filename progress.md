@@ -15,10 +15,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   g3720); its gains after g900 were 5 neutral villages (Za-iel and Rabnah +1800 each, by Peaceful Annex); Fremen was
   closest (26.1k, own finish ~23 d). Findings: (a) -> Built (77); (b) -> Built (75); (c) -> Built (74); (d) forced peace: no defect (below); (e) -> Built (70).
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
-  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
-  `rally race rem` 303-535; (45) / (52) -> Built (69). (54), (57),
-  (61): no Annex / Pillage on a `vhu` village or an Atreides one; (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5
-  armies for base 38.4k -> 36.2k): wait for the kill analysis.
+  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) -> Built (80); (51) `rally race rem` 303-535: agent on; (45) / (52) -> Built (69). (54), (57),
+  (61) -> Built (75), (78), (79); (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5 armies for base 38.4k -> 36.2k;
+  pooled `mbal` `st` 5050-47187% at raw 5-10): agent on. Strike 2's three columns met three defender groups apart: agent
+  on route screening (`kroute`).
   Built (71) (8c39832, unrun; overturns 46a8424's fixed pair): Built (46) never fired for Atreides (Water Sellers g1185,
   no `cdem`, first workshop `bstart` g3732 on a free slot) because its victims (Marketplace, MaintenanceCenter) were
   absent from its full villages (ResearchHub, DataCenter, MilitaryBase ...). `_passive_swap` now picks at run time among
@@ -49,6 +49,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   exit: `cnact` act `nosurp` why obj / keep / elig / gov / chosen / top / inc / cost / rival / refused, once per faction,
   council and reason (map `cnsk`), with `sd`, `ne`, `ks`, `sp`, `flr`, `orv`, `us`. Test trimmed to breakage. Check:
   `nosurp elig` with `sd` under 250 at the cap.
+  Built (80) (464f793, unrun; overturns 6b0cd8d's push and 2a347ba's idle floor; reverts 0a324b5's pace queue): the
+  public finish models a competent faction. A public guess slot lands at its model day (walk + Authority wait + siege)
+  with no lag, floor or spacing, several in parallel when the stock covers them (061533 Fadak / Alifiel overlapped); stock
+  S = min(500, VH_STOCK_PRIOR 200 + income x days idle), 200 = upper quartile of the stock left after 37 purchases
+  (median 99), chosen to read early. A swapped special village moves `fin` only by its own +1000 (the push flipped
+  Atreides g2710 -> 2770 `fin` 34 -> 17, real 32.7). Atreides' idle Authority g2440-3010 was Built (73)'s bug, not a
+  pace. Replay (own slots as stand-ins): Atreides g3140+ within ~5 d; Fremen g3380-3750 still 5-14 d late (it held 448).
+  Check: close-out `vheg` `fin` vs (end g - g) / 30 from 20 d out, no step > 5 d off a tax / landing. Risk: a faction
+  with a small real stock reads early.
   Built (79) (b719311, unrun; reorders siege step 4's fallback): Rabnah / Za-iel (+1800 each) went to Atreides'
   Peaceful Annex, which data `onlyForFactions` gives Atreides only, so no member of 082449 could answer it. No raid row:
   raid's list is vanilla's Pillage `getSiegeableVillages` (considerSupply, unreconned out; only Annex scans widen via
