@@ -593,6 +593,13 @@ of the leader village it steps toward). Rows: `bkpress` / `strat` / `raid` start
    `siege-join` sizes the order over the same window (`siege_window`: walk + action per kind, map
    `sfw`) for an owned village, so the joined force meets the side the gate judged; other targets keep
    `JOIN_FC_T`. A force that cannot reach `JOIN_TO` x their side still launches as picked (no new gate).
+   Vanilla's own pick counts only the target's structure stats + the owner's armies (REVERSING ~85), so a neutral
+   village next to an enemy village reads as its militia alone (Gdak g1589: sel 4 vs 29.6k); the join's forecast
+   side (`join` H 362k incl. Ey-ron's relief `fta` 231k) is what sizes the launch, and it took all 8 spare armies
+   (M 331k < H 362k, still launched; won at fight b 149, Ey-ron's relief never arrived whole: `sengage` H 150k).
+   Checked 011037: no launch blind spot there; a short force is deliberately not refused (strikes on bases / leaders
+   must not be blocked). The Atreides 2-army Tuo Annex of g1800 was a 12-army order (g1697, M 649k vs H 367k)
+   cut to 2 by `worm.build_worm_flee` removals at g1729, not a sizing miss.
    Raid checks its selected group. Neither a press nor a passing gate proves an order was created.
 3. **Keep.** `_press_force` includes Military orders on the target plus eligible spares. It uses the full-array forecast.
    Check overlap, late arrivals and the smaller window during occupation. A new enemy, loss of a
