@@ -38,6 +38,8 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
        (a sietch / renegade base: and the army floor of 3.):
        a short militia fight, while the rest stays free for parallel captures (joining everyone sent 8 armies to a
        33k militia at match start and made captures sequential).
+    2a. a neutral village still below SIEGE_KEEP_BAR x its side after that (step 4's test): the same loop at any distance, to that
+       bar only; its candidates already passed step 0's supply check (the engine's own, the walk fails it for armies ~350 away at supply 240);
     2b. an owned village the launch gate passed (maps `sfp` / `sfb`, rules/siege.py 1d): the nearest armies of the gate's pool (any
        distance, rules/fieldable.py) not yet in the pick are added until our power x terrain + the joint press reaches the gate's bar x their side; the pool spent below it -> empty pick, `sweak` (the order fields what the gate judged; no JOIN_R: vanilla has none);
     4. a sietch / renegade base still below ENTER x that side / terrain after joining (our measure; vanilla's own
@@ -229,7 +231,12 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('JTrue', cond=sim, offset='done')
     fb.op('JNull', reg=res, offset='done')
     n0 = b.field(res, 'length')
-    fb.op('JSLte', a=n0, b=b.const('i32', 0), offset='done')
+    # an empty pick (vanilla's own power check refused: ArmyNotStrongEnough) goes on only for a neutral village, below (2a)
+    emp = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=emp, value=False)
+    fb.op('JSGt', a=n0, b=b.const('i32', 0), offset='emp_no')
+    fb.op('Bool', dst=emp, value=True)
+    fb.label('emp_no')
     fac = b.field(b.field(0, 'controller'), 'owner')
     fb.op('JNull', reg=fac, offset='done')
     es, _ = _vfield(fb, b, 1, 'enemyStructure')
@@ -244,7 +251,10 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     d_home = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=d_home, fun=land, arg0=fac, arg1=s)
     k = _ratio(fb, b, SUP_ENTER)
-    r = b.const('f64', JOIN_R)
+    r = fb.reg(cx.t('f64'))  # the top-up's radius: JOIN_R, then (2a) any distance
+    fb.op('Mov', dst=r, src=b.const('f64', JOIN_R))
+    wide = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=wide, value=False)
     added = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=added, src=b.const('i32', 0))
     ok = fb.reg(cx.t('bool'))
@@ -299,6 +309,15 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('JTrue', cond=b.call('ent.Structure.isRenegadeBase', st), offset='jmin_done')
     fb.op('Mov', dst=jmin, src=b.const('i32', 0))
     fb.label('jmin_done')
+    # an empty pick: only a neutral village (no owner, not a main base, sietch or renegade base) with candidates left, and only the
+    # keep-bar loop of 2a (the near top-up and its JOIN_TO / square law size a vanilla pick, not a field from nothing)
+    fb.op('JFalse', cond=emp, offset='emp_ok')
+    fb.op('JNotNull', reg=tfw, offset='done')
+    fb.op('JNull', reg=st, offset='done')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='done')
+    fb.op('JSGt', a=jmin, b=b.const('i32', 0), offset='done')
+    fb.op('JSLte', a=cn, b=b.const('i32', 0), offset='done')
+    fb.label('emp_ok')
     # add the nearest eligible idle army until we have q
     best = fb.reg(cx.t('ent.Army'))
     big = b.const('f64', 1 << 30)
@@ -306,6 +325,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     sqm = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=sqm, src=_ratio(fb, b, SQ_MIN))
     _nbump(fb, b, cx, fac, s, sqm)  # a neutral village whose militia beat us lately: a little more
+    fb.op('JTrue', cond=emp, offset='jdone')
     b.loop_head('jo')
     fb.op('JSLt', a=m, b=q, offset='jgo')
     fb.op('JSLt', a=b.field(res, 'length'), b=jmin, offset='jgo')
@@ -351,6 +371,24 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('Add', dst=m, a=m, b=p)
     fb.op('JAlways', offset='jo')
     fb.label('jdone')
+    # 2a. a neutral village (no owner, not a main base or a sietch / renegade base) still below the keep's bar of its side (step 4's
+    # `sweak` test) after the near top-up: the same loop again at any distance, to that bar only (no square law, no JOIN_TO), from the
+    # candidates that passed step 0 (vanilla's idle list less the armies whose walk fails the supply check) and the loop's own supply,
+    # fight and claim tests. Match 153731: Harkonnen's Annex of Sablat g4491-5323, `pick` cand 8 sel 4 (the four left stood beyond JOIN_R),
+    # `sweak` M 117k against H 308k x the bar, while free armies stood idle; it launched only when H fell
+    fb.op('JTrue', cond=wide, offset='jdone2')
+    fb.op('JNotNull', reg=tfw, offset='jdone2')
+    fb.op('JNull', reg=st, offset='jdone2')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='jdone2')
+    fb.op('JSGt', a=jmin, b=b.const('i32', 0), offset='jdone2')
+    fb.op('Mul', dst=q, a=h, b=_ratio(fb, b, SIEGE_KEEP_BAR))
+    fb.op('SDiv', dst=q, a=q, b=tf)
+    fb.op('JSGte', a=m, b=q, offset='jdone2')
+    fb.op('Bool', dst=wide, value=True)
+    fb.op('Mov', dst=r, src=b.const('f64', 1 << 30))
+    fb.op('Mov', dst=sqm, src=b.const('f64', 0))
+    fb.op('JAlways', offset='jo')
+    fb.label('jdone2')
     # 2b. an owned village the launch gate passed: the order fields what the gate judged. The gate read our side over the pool of
     # armies a siege order can take that are in time (rules/fieldable.py, any distance: vanilla's pick has no radius), map `sfp`, and
     # its bar `sfb`; the near top-up above stops at JOIN_R, so a launch passed at 765k marched at 353k (match 140258, Smugglers'
