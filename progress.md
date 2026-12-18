@@ -401,6 +401,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   abort why annex`, `nrel` / `nowar`, Cease Fire (Atreides never cast it). Base: the only siege was Fremen alone at
   g1160 (40000 -> 31944, allies ~100 s late); goes 1635-3330 dissolved (late `dep`, worm flees, `kabort`); no Atreides
   village taken. Fix agents on: go wave cohesion, leader-village Annex starvation (second case), worm-fled marchers
+  Go cohesion (analysis, no change): departure sync held (each stack admitted in one batch, `approach left` within
+  5-15 s of `walk`; Fremen leaves later from ~250 out, as c75ce4e intends). The partners never arrived because the
+  Harkonnen / Smugglers stacks were cut 300-550 out, 35-140 s after the admit, by worms and by Atreides field armies of
+  340-650k fighting each stack alone (Smugglers at 805-845,920-1080 in 5 goes; Harkonnen 855-940,770-850 in 2): `onring`
+  never showed them with more than 1-2 armies, and the 2060-2690 goes ended `kabort` at kdue + 61-66 with ring 0.
+  Harkonnen's 39 s late start in go 2060 was a foothold Annex with no posted walk (by design). Agents on: the route
+  over the worm ground, and the stacks beaten one by one by the interceptor.
   Micro, one owner across warzones (a86f638, 7b5054a, unrun): vanilla `unitMicroManagement` runs one micro pass per
   warzone the army is in (`cf.armies` = `warzone.getEntities`), each with its own target / Reposition point, so a
   multi-warzone army got 2-3 orders a tick (Fremen 2808 / 21263: ArmyFight 7476, ArmyFight 17582, ArmySiege 2122; 198
