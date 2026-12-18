@@ -10,8 +10,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pushed eb7e553 (checked: bcheck, opzone, suite 767 OK): Built (181)-(199). `164535` (normal start, Normal AI,
   eb7e553): Atreides won by Hegemony g7064 at 29902; Fremen 24201, Harkonnen 22844, Smugglers 19839 (20k: Fremen g4670,
   Atreides g4860, Harkonnen g5290). No `opatg` race row and no `opatk` all match: (199) never started; `opbuy` `cand`
-  empty in all 236 rows. Agents on: the leader race 20k-30k, the assassination start, economy pace, military
-  execution, Landsraad.
+  empty in all 236 rows. Built (200)-(211) from it. Agents on: the Solari net swings and permanent upkeep against
+  a one-off stock, vanilla's Resupply pull on an own-village contest, the power drop's window against join's.
 - Pushed ec674c5 (checked: bcheck, opzone, suite 761 OK): Built (150)-(180). `153731` (normal start, Normal AI,
   ec674c5): Atreides won by Hegemony g6751 (144005: g7502) at 29829 with Fremen at 29861 (the consensus leader since
   g6550), Smugglers 18341, Harkonnen 16100. Arrakeen: one sustained attack 87:05-88:55, 1 point of damage. Found: no
@@ -66,6 +66,87 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (211) (cbe510d, unrun; refines (180) 7662e59 / 031182d): leader ballot after 164535. The target's reach is its
+  whole spendable bank less its ballot there (Malus too): Atreides' tentative 583 on CouncilJudge c9 was cut to 93 after
+  `lost` removed the trailers' No. A ballot is cast when the margin is within `lim` + `pool` (`councilden.py`: the room
+  the other uncommitted factions have above their public idle line); the Influence our other ballots pay is off the
+  line. Agenda passes by stake: `LEAD_DENY` (CouncilJudge / CouncilEye / WaterSellerUnion while the public leader is the
+  sole candidate and not Governor-eligible) first, then ArchitecturalSurveys / VehicleRegulation / the Bonus votes, then
+  the CHOAM Malus only against a CHOAM holder. Data: each first election gives +20 Standing and 2000 Solari; the first
+  charter is the Governor prerequisite. The trailers' payable 52-320 against the leader's 500-600 bank leaves most
+  denials uncovered. Check: `cnact` `lead` `ch` `deny`, `pool`, `want`.
+  Built (210) (0016c90, unrun; refines ce9ada4 for the shed only): `sol-balance` sheds on the persistent net
+  (`solari_carry(persist=True)`, the higher of the 10-day and 3-day means); every spend keeps the lower. 164535:
+  `sol-balance` disbanded 38 Fremen / 56 Smugglers / 56 Harkonnen units (30-50% of each one's Manpower income), e.g. 14
+  Harkonnen units at g4676 on a ~120 s `soln` dip (+39 -> -108 -> +42, stock -9). The carry vetoes were not the cause
+  (vetoed picks scored 0-24, Plascrete at 300-800, the one valuable Refinery was built). Check: `soldis` counts well
+  under 38 / 56 / 56, none after a recovering dip, `snap` `sol` < 0 never longer than ~300 s, `mp` > 50 more often.
+  Follow-up (agent on): what swings the net +-100 within 100 s; permanent upkeep approved against a one-off stock.
+  Built (209) (2f1a370, unrun): Harkonnen's three power collapses in 164535 (g4676, g5618-5666, g6276-6354; snap armies
+  19 -> 5, 20 -> 9, 15 -> 1) were `sol-balance` sheds (`soldis` 14 / 15 / 19), not fights, worms or desertion (`mdead` /
+  `odead` 0 / 1 / 2); the Defense / hunt orders ended Cancel n 0 because their members were disbanded. `sol-balance`
+  credited a refused `Unit.disband` (unit 74645 four times while in a fight), so the structural net read -4..+7 while
+  `soln` stayed -65..-102. Now it credits only a Success and moves to the next candidate; `soldis` has `r`. Check:
+  `soldis` `r` 1 on every credited row, a refused id not repeated.
+  Built (208) (f4eceff + df57297, unrun; refines cc8f8b5's strike pick): in a village-strike pass a neutral village, a
+  leader village and the running capture stay muster candidates whatever their direction from V (`vs_open` skips the
+  `ng` direction gate of a96dac3, which defines a step toward the base); with V refused they rank after V by Hegemony
+  weight (`vs_rank`). Base campaign unchanged. 164535: Eyno (neutral, special region) absent from Harkonnen's passes
+  g6795-6825 though its bar (~225k) was under `pn` 673k; Fremen's Sablat capture (K 648k vs H 295k) dropped for Mimwahad
+  g5500-5515. Ruled out: `aimod_owner_pw` over-counting the strike bar (Atreides' `rally` O-waz g5592 M 1.04M vs H 1.12M
+  sent 6 armies). Atreides' g5005 muster "n 1" was the kit wait, (202). Check: after `footx` why 5 on V a `footcap` /
+  `footgo` on a neutral or leader village not nearer V than staging; a running capture not replaced by `vstrike`.
+  Built (207) (3c8df3d, unrun; refines (161) c244bcd and (198) 1c456af): neutral villages launch at the launch bar
+  (`emit_fc_bar`: SIEGE_FC_ENTER 1.2, 0.75 for the finishing Annex) in `join.py` steps 2a / 4 and `annex/powerdrop.py`;
+  SIEGE_KEEP_BAR stays the bar a running siege keeps. 164535: neutral Annexes launched at `join` M/H 0.75-0.91 lost
+  armies or the order (Shatar 11 -> 4, Hay-ur 12 -> 5, Arkanim 7 -> 4, Eshsud 10 -> 7, Pelesek cancelled after 82 s,
+  Alifras after 44 s): `join` H is the armies that can come in 90 s plus militia (240-550k where `sengage`'s militia
+  read 40-65k). Step 2a tops up from every supply-checked candidate first (Pelesek had 6 left). Check: no neutral `join`
+  / `sgo` below the bar, no `sweak` with `cand` > `sel`, fewer neutral Annexes losing >= 3 armies. Follow-up (agent on):
+  `powerdrop`'s 280 s window against `join`'s 90 s.
+  Built (206) (4a50e5e, unrun): a contest of our own besieged village (`dwn`) enters at DEF_HOPE_IN x their side /
+  terrain (parity, as the floor, sizing and forecast already were), not ENTER; M and the force count `aimod_dfree`
+  armies (life >= PICK_LIFE, a Resupply order not busy). 164535: Fremen's Gur-nun `hunt nogo cneed` at M 652k vs H 652k
+  (need 1.154 x H), Resupply / refilling armies uncounted, lost by Liberate; user: "just standing still when my base
+  drops substantially or avoiding combat if enemy is too strong can bring me to a loss". Check: no `cneed` on own
+  villages with M >= H / terrain; `hunt start` n / Ms with refilling armies; no `abort weak` / `supply` within 30 s.
+  Follow-up (agent on): vanilla's Resupply pull on contest members; `running.py`'s objective check at the 0.9 life.
+  Built (205) (181c007 + fba7337, unrun; re-tunes c563968's RESERVE_DAYS for Main_Command, refines 76488ec): at the CP
+  cap (net CommandPoint below the cheapest unit's upkeep) the Command Post is ranked and recorded with the days left as
+  horizon (`mainrank.reach_days`, reserve writer). 164535: first Command Post g3186-3893, `cpf` 0-2 from g917-2300 and
+  no `rwait` for 1500-2000 s (1000 Solari is 20 days only at +45 a day); Plascrete-only fillers with 10-20 Solari upkeep
+  kept lowering the net. Net <= 0 stays out of reach. The structural net is `getCachedResNetProd` smoothed (no missing
+  term); `bstall` now logs it (`sn`). A refused pick ends its build pass (one weighted pair per `checkBuildings`).
+  `econjoin` MissingResources is r16 (41 = ConstructionInProgress). Check: `rwait` Main_Command `left` > 20 at the cap,
+  no Main_Command `bstall` with `sn` > 0.
+  Built (204) (e5828df, unrun; refines (154) / (186)): `hegfinish._scan_captures` takes a village as a capture slot only
+  if the faction's power passes the launch's test (enemy village at the gate bar, neutral at the launch bar, besieged
+  refused; Peaceful Annexation and a live order exempt; one verdict per village per scan, map `vhweak`). 164535:
+  Fremen's slots sat on 1.1-1.9M villages (`c1` 1 day ~1100 s, `fin` 6 vs `fin0` 63, Hegemony falling), so the others
+  read a phantom racer and Fremen chose `accelerate`. Check: `vheg` `fin` near `fin0` for a weak faction; `vdec` levels
+  and `dwar` / peace refusals toward it.
+  Built (203) (8b70a98, unrun; refines 01b1003): Diplomatic Congresses race term (`rules/racewar.py`): a racer is `bkl`
+  or Hegemony >= 18000; a war a win ends with a racer on a side costs 1 for every voter, and `aimod_cgwar` keeps a
+  non-racer's war on a racer unless its structure is besieged. 164535 c8 g4801: Harkonnen won on the Minor Houses 49 to
+  16 and its wars with both racers ended until g5140 (`bkl` null, leader named g4940). Check: trailers' `cnact` `ch`
+  agree; no trailer-racer `dstat` War -> Peace unless a racer won or a besieged faction voted.
+  Built (202) (526257a + 36141bb, unrun; refines 30c9fd9 / 590cda3d / ff3cc3d): the base-kill kit (Defense Breaches
+  `MDefenseSabotage`, `MAdministrativeBurden`) is bought and given a slot only when the strike is due
+  (`designate.kit_due`: the kit gate waited on it within KIT_DUE_T 90 s, map `bckwn`, or the go runs; Atreides under
+  `own_base_siege` not due); otherwise the kit reserve keeps Cease Fire. 164535: Atreides bought Defense Breaches at its
+  first 500 Intel (Pm 110k of bar 703k), held it 29 days, Cease Fire never affordable. `opbuy` is also written on a
+  changed offer (30 s) with `due`. Fremen's go-bar drop g5385-5475 was Atreides' defense reading rising (D 850k ->
+  1.0M), not the kit. Check: `opbuy` `due` true only after a `kitwait` or in a go; no `kitdrop` while `due` false;
+  `MCeaseFire` in `cand` at 500 Intel.
+  Built (201) (a845ebd, unrun; completes (190)): `_leader_gate` ran the racer-by-state test only when the buyer was not
+  our `vtgt` / nearest finish; a response of accelerate / lead / none on that target ended at the response check.
+  164535: Fremen (accelerate, tgt Atreides) sold Atreides 50 Influence at g6020 (no `dlead`) while trailing 22646 to
+  24711. All three paths now fall to the racer test. Check: no `dsend` after a `dlead` `dn` 1 `rsp` null row.
+  Built (200) (2576b22, unrun; refines (199)): the racer assassination as a plan: candidates `vtgt`, `vtg2` and the ETA
+  leader; the run length at the live difficulty's resend threshold (`Const.fValuesCache`, 25.4 days at 0.4, 23.1 at
+  0.5); `buying.py` holds back ops that would push the Intel need past the racer's slack (Cease Fire, Cell Search, the
+  kit and the Cells / Assassination chain exempt); row `asnskip` (why 1-4, eta, need, ag, intel). 164535: no `opatg` /
+  `opatk` all match. Check: `opatg` or `asnskip` on every racer decision, then `opatk` start.
   Built (199) (8bebe76 + 97cc114 + d6ab707 + 2545a1c + ff56e05 + 08c4de6, unrun): assassination of a racer (user: "you
   can be at peace and use assasins for assassination"). A faction whose decision names a racer to 30k (`vtgt` / `vtg2`,
   any AI type) takes it as target (`opsbrain/asnrace.py`, map `asnt`): agents go to its Faction category (agents.py
@@ -84,7 +165,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   candidates; an empty vanilla pick of a neutral village is fielded by step 2a alone (`sweak` empties it only below the
   bar). 153731 Sablat g4491-5323: `cand` 8 `sel` 4, `sweak` M 117k against H 308k; g4766 `cand` 5 `sel` 0. Not a muster
   hold: home Defense fought and Resupplied, the base campaign claimed ~51k of ~365k. Check: a neutral siege's `sweak` M
-  reaches the bar while `cand` > `sel`, no empty pick with candidates left.
+  reaches the bar while `cand` > `sel`, no empty pick with candidates left. The bar is the launch bar since (207).
   Built (197) (ce1d1e3, unrun): `footsg` logs the stack's supply at the ring (`su` / `sm`) and BC_VIL_ARR (`via`);
   LOG-CONTRACT declares the row. Check: whether `su` against `via` is what decides `_village_leg` 0.35 (the 153731
   follow-up of (193)).
@@ -135,7 +216,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Hegemony to g5600 at 25626, Fremen's g5580 one included) fall under the line; the racers stood above 20k from g4360
   and an ETA test would miss the jumps (Fremen `fin` 68 -> 4), so the fixed line stays. Check: `dlead` `dn` 1 on
   Influence / Spice deals toward a faction at 18k+ ahead of the seller and no `dsend` after; `peace` refuse why `racer`
-  on a leader's truce.
+  on a leader's truce. The response-check hole: (201).
   Built (189) (a49312d, unrun): a hunt contest never counts or takes a running capture's members
   (`armyclaims._capture_record`, map `bccap`), only rally walkers. 153731 g5640: Atreides' Eyno capture held 12 of 15
   armies, then lost them; the 42 prio-10 `capconflict` rows were Patrol with capyield (harmless). The muster's Resupply
@@ -201,12 +282,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (153731 `ic` 257 against a real +280), so the `rival` refusals g2405-g5411 stand; the realized No falls far short of
   the banks (153731 c9: 19 against 685 estimated) because later voters drop a lost No and the commit order rotates per
   council (eea9663). The commit order is not readable (050524c, REVERSING): each AI faction has its own ballot timer,
-  the rotation is a real-time frame effect, so the No bloc stays the conservative upper read. Open (live): 153731 c9
-  Harkonnen's 0 on the Eye's No. Data: no vote touches the Spice tax and none cuts Hegemony directly (GENERAL);
-  vanilla's faction ballots do not aim (144005: Malus votes fell on Smugglers / Fremen, never Atreides). The 144005
-  Speaker losses (550 vs 540 c9, 510 vs 501 c11) were No-bloc arithmetic, covered by (167). Check: trailers' `cnact`
-  `lead` with `want` > 0 and `res` 1; `cnr` `wk` = the leader on a Malus vote; no `lead` row for the leader or a faction
-  with a `cnobj` objective.
+  the rotation is a real-time frame effect, so the No bloc stays the conservative upper read. Refined by (211). Open
+  (live): 153731 c9 Harkonnen's 0 on the Eye's No. Data: no vote touches the Spice tax and none cuts Hegemony directly
+  (GENERAL); vanilla's faction ballots do not aim (144005: Malus votes fell on Smugglers / Fremen, never Atreides). The
+  144005 Speaker losses (550 vs 540 c9, 510 vs 501 c11) were No-bloc arithmetic, covered by (167). Check: trailers'
+  `cnact` `lead` with `want` > 0 and `res` 1; `cnr` `wk` = the leader on a Malus vote; no `lead` row for the leader or a
+  faction with a `cnobj` objective.
   Built (179) (4a8615e, unrun; overturns the time term of 5d660f4 / (160)): `_passive_worth` = PASSIVE_HEG_PRICE 12 x 8
   x (1 + h / 30000), for the pick and the swap. 144005 Harkonnen's only special village Pelesek (annexed g4906,
   Authority-bound) got a Dew Collector and an Airfield, the workshop `new` -16..-21, `bres` r157 g6965, `vheg` `p` 0 to
@@ -346,8 +427,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a neutral candidate below the same bar while another stays (Tab-Al'nit, Sablat, O-waz etc. were never tried);
   `orders.py` steal-cancel keeps a siege of >= 4 armies sharing <= 1/4 with a completing Defense. Smugglers' one Annex
   per ~700 g is Authority income (au < cmin in ~85% of samples), not a loop. PeacefullyAnnex is Atreides-only; `afveto`
-  is the Airfield veto. Check: no `sinc` Cancel on a neutral Annex sized at `join` M/H >= 0.75; `apower` rows with a
-  neutral `tgt`; `ocan` n >= 4 sh <= n/4 and no Cancel.
+  is the Airfield veto. Launch bar: (207). Check: no `sinc` Cancel on a neutral Annex sized at `join` M/H >= the launch
+  bar; `apower` rows with a neutral `tgt`; `ocan` n >= 4 sh <= n/4 and no Cancel.
   Built (160) (5d660f4, unrun; reverses ad383e7's ordering): Crafts Workshop (8 Hegemony a day, special villages) priced
   as passive Hegemony: `_passive_worth` = PASSIVE_HEG_PRICE 10 x 8 x (30000 - h) / 30000 for the pick and the swap
   (replaces CRAFTS_BONUS 40); RR_P_PASSIVE 44 over the cap owners 42 / 41. `140258` Atreides unlocked g2945, built
@@ -1158,6 +1239,11 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 
 ## Ruled out and constraints
 
+- Smugglers' late `trippick` cst > cap (164535, 711 rows) is not a reach-rule fault: 700 were Dismantles of renegade
+  bases, 11 the last neutral villages Yein 658 / Eyno 762 off with no stepping stone (a hop costs 200-300 supply
+  against 135-175); `cap` was already the drop-lifted one. The stall was power against owned villages.
+- `aimod_owner_pw` does not over-count a village strike's bar: armies past OWNER_REACH_R 540 already use the zone
+  table x 0.6, and the owner's real response matched it (164535 Atreides `rally` O-waz M 1.04M vs H 1.12M).
 - Manpower as a trade good: its InitiallyTradable flag is unset, so a give is refused Invalid (ad927a3).
 - A coalition village strike is level 1, plus a level-2 member in phase 0 only when its foothold chain has no village, the
   entry bar is unmet and the chain waits on no Authority (`vs_l2`); the base campaign keeps the base: no muster or base strike
