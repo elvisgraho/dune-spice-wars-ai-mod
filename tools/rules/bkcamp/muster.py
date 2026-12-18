@@ -837,10 +837,21 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffcp, src=b.const('f64', 1))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CHAIN), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CHAIN_NEED), fb.dyn(fac), fb.dyn(ffca))
+    # idle foothold (bks.FOOT_IDLE, read by annex/scoring.py's denial reading): the Authority covers the cheapest candidate and the pick still ended
+    # on the armies / power (why 5). Killplan 20261218-091121 Harkonnen: no target g840-3955, why 5 with pb 51k-420k vs pn 1.1-1.5M g2370-2975,
+    # the hold dropped 5-10 neutral Annexes per pass for 66 days. The stamp keeps its first time; any other pass removes it
+    fb.op('JNotEq', a=ffwy, b=b.const('i32', 5), offset='cr_ni')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), b=ffca, offset='cr_ni')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac)), offset='cr_d')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset='cr_d')
+    fb.label('cr_ni')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac))
     fb.op('JAlways', offset='cr_d')
     fb.label('cr_no')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CHAIN), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CHAIN_NEED), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac))
     fb.label('cr_d')
     # `footx`: the pick ended without a village and says why (code above; au = our Authority); once per BC_PINX_T per faction
     fb.op('JNotNull', reg=ffv, offset='ff_xd')

@@ -9,7 +9,7 @@ level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by c
 PLAN_ETA). The victory observation / decision maps are named below."""
 from rules.common import _age, _global_map, _log_ev, _map_val, _state, _throttle, _uid
 from rules.armyclaims import _bk_target
-from rules.thresholds import BK_LIVE_T, CLAIM_TTL, CONTEST_SPD, DEN_FRESH, LOCAL
+from rules.thresholds import BK_LIVE_T, CLAIM_TTL, CONTEST_SPD, DEN_FRESH, LOCAL, RES_AUTHORITY
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -198,6 +198,10 @@ FOOT_REACH = 'bcrch'  # faction -> game time its muster pick last found no footh
                        # the base (`footx` why 3) or a partner's foothold backed (why 1). Persistent until a pick prices a foothold, a capture
                        # runs, or the campaign rebinds (REBIND_RESET); read by annex/scoring.py: nothing to reserve Authority for
 
+FOOT_IDLE = 'bcfid'   # faction -> game time since which its Authority has covered the chain candidate's cost with no capture running (`footx` why 5: the
+                       # foothold waits on armies / power). Set by bkcamp/muster.py's chain block, removed when the chain reading lapses, the cost is not
+                       # covered or a capture runs; read by foot_idle_made (annex/scoring.py's denial reading)
+
 CAP_VIL = 'bccv'      # faction -> its capture-mode target village (an at-war faction's village the stack hops toward; bkcamp/capmode.py)
 CAP_VIL_T = 'bccvt'   # faction -> game time CAP_VIL was picked
 CAP_IDLE = 'bccid'    # faction -> since when its free stack stood idle (capture mode starts after CAP_IDLE_T of it; removed when the stack is busy)
@@ -213,6 +217,23 @@ def foot_reach(fb, b, cx, fac, no):
 def foot_cost(fb, b, cx, fac, none):
     """f64 register: the last foothold cost `fac`'s muster priced (map FOOT_COST); jump to `none` when it never priced one."""
     return _map_val(fb, b, cx, _global_map(fb, b, cx, FOOT_COST), fac, none)
+
+
+def foot_idle_made(fb, b, cx, fac):
+    """f64 register: the Authority faction `fac` produced since its foothold became affordable and stood idle (map FOOT_IDLE;
+    age in days x net production per day); 0 when it is not idle or produces none. An Annex of that cost or less was repaid in the
+    time the foothold has already waited, so holding Authority against it no longer pays (annex/scoring.py denial reading)."""
+    r = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=r, src=b.const('f64', 0))
+    u = _uid('fim')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, FOOT_IDLE), fac, b.field(_state(fb, b, cx), 'time'), u)
+    prod = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSLte', a=prod, b=b.const('f64', 0), offset=u)
+    fb.op('Mul', dst=r, a=age, b=prod)
+    fb.op('SDiv', dst=r, a=r, b=b.const('f64', DAY))
+    fb.label(u)
+    return r
 
 
 def denial_need(fb, b, cx, fac, none):
