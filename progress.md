@@ -149,11 +149,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   assasins for assassination"; a finished one takes the target out of the match, REVERSING). Check: no refund of a held
   op >= 200 Intel; Cease Fire cast when its gate opens.
   Built (184) (3c24886, unrun; refines 112940's carry design): Solari held for a waiting main-base pick
-  (`reserve.held(fac, 'Solari')`) is no carry. 153731: net Solari ~0 for all, Harkonnen built no Command Post. Follow-up
-  (agent on): the Command Post behind the Fusion Plant in the Solari record (sc 58 vs 144), Smugglers' Main_Command
-  `bstall` loop, and a pick short only through vanilla's reservations holding lower picks (Atreides' FuelCell
-  g1890-2521, `rwait` st 419-492 vs rv 400-700). Check: carry net of the held Solari; a Command Post built at the CP
-  cap.
+  (`reserve.held(fac, 'Solari')`) is no carry. 153731: net Solari ~0 for all, Harkonnen built no Command Post.
+  Follow-up: (196). Check: carry net of the held Solari; a Command Post built at the CP cap.
   Built (183) (5b67a3e, unrun; reading of (176) in 153731): `vs_held` / `vs_released` behaved as designed: Harkonnen's
   `footcap` jc 740,220 was Atreides' power really standing at Eyno (`footsg` ni 7-12), jc 0 at g5680 followed army theft
   (`claimx held 65 ask 10 src patrol` x9 g5640, `ownrel mission Eyno why order prio 10` g5670; the capture agent has
