@@ -34,6 +34,7 @@ class TaxSettle(unittest.TestCase):
                    'logic.faction.Contract.getTotalCost': lambda c: 532,
                    'logic.faction.Contract.getBaseAmount': lambda c: 80,
                    'logic.faction.Contract.getCostMultiplier': lambda c: 1.0,
+                   'String.lastIndexOf': lambda s, sub, start: s.rfind(sub),
                    VANILLA: lambda *a: called.append(a)}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         self.assertEqual(p.run(0, {'r'}), 'r')
