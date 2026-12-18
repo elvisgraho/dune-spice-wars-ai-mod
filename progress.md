@@ -286,8 +286,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   at one village per VH_ORDER_GAP 10.7 d past the last slot (not `fin0`), guesses are spaced a gap apart; `accelerate`
   enters at LVL_ENTER 0.8 x the leader's finish (holds at 1.0); peel refused for a sender at 18k+. Check: `vheg`
   Atreides `fin` ~50-65 at g2100, a +1800 moves it ~15 d; no Fremen `accelerate` within 20%; no `peace why peel` at
-  18k+. Agents on: base windows (sync, busy, re-form,
-  the long under-bar muster holding armies), the capture cadence per faction (10.7 d is Atreides-like), Fremen's Zay-dak focus g3446 -> order g3659 (vanilla's top Hal-Al'fir 175
+  18k+. Base windows (8136edc, unrun): `skip busy` was Resupply (`bo` 4), not sieges: Harkonnen at 25-60% supply
+  540-700 out (supply-bound, needs the foothold), Fremen / Smugglers healing after ring fights; the c75ce4e sync held
+  (Fremen / Smugglers on the ring within 10 s of `due`), the plateau was 63 s with arrivals due, re-form after `kabort`
+  is army readiness (M 286k g3215 -> 1.11M g3365), phases summed: muster 375-494 s, go 1470-1759 s (no long muster).
+  Now the dispatch also takes Discovery orders and Resupply of armies at life >= BC_TAKE_LIFE 0.9 (`take` `bo`).
+  Agents on: the defenders' field armies bleeding marchers before the ring (Fremen g2600-2670 sent to Resupply by the
+  fight retreat), the re-armed go with no armies free (g2935 -> `kabort` g3095), the capture cadence per faction (10.7 d is Atreides-like), Fremen's Zay-dak focus g3446 -> order g3659 (vanilla's top Hal-Al'fir 175
   never ordered) and Annex launches lost to fight retreats.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
