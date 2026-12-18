@@ -459,7 +459,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   reads it). Marnit was weighed and judged right (sure, no army, 150 s, +1.8k, while the displaced Tuo Annex never
   paid); the cost is paid at the start, so no pending spend for the Annex rules to count; no cross-gate. Check: `pstart`
   with au falling by `cost` in the same second, the village ours ~150 s later; an Authority drop with no `pstart` = a
-  start path missed. Open: a forecast of an imminent vanilla start only if `pstart` keeps taking an Annex's Authority. Open: why Gdak's pick went `sel` 0 (g1532) -> 4 (g1589) at the
+  start path missed. Open: a forecast of an imminent vanilla start only if `pstart` keeps taking an Annex's Authority.
+  Hopeless-siege audit (07bf1b9, unrun): 26662 was the only Action siege in the killplan / choamcouncil / govlead /
+  pivot4 logs of 12-17..18 that bled > 100 s; every other losing siege was ended by the fight retreat or `drain` within
+  20-100 s. ~14 low-b sieges (< 0.1, n 1-3, 0 deaths) won (Tab-lab 14502 in 333 s at b 0.001-0.05 with 1 army) and 29 of
+  41 `drain` holds ended Success, so no general "b < RETREAT and pr 0" cut (b and the forecast do not separate won from
+  lost; a death trigger would have cut Sand-fir 43397, which won). `worm._remnant_cut` now skips a main base (a base
+  strike has pr 0 on purpose; `bkbal` judges it) and a capture in progress (pr > 0). Check: `wcut` only where `sfire`
+  pr is 0. Open: a wear-based cut (deaths + pr 0 for a settle time) needs a second case from a live match. Open: why Gdak's pick went `sel` 0 (g1532) -> 4 (g1589) at the
   same req / cand.
 - Govlead `012646` (1062b2c, time cap g5481, no win): Harkonnen `cnest` `el` 1 g241, `vplan` gov / charter, `cnobj`
   `pursue` g271 with 8 invest rows, DuneGovernor won at C1 1523-219 (paid 1250 of 1250 vs ~150 real opposition), then
