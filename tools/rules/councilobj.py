@@ -68,6 +68,57 @@ def _ne(fb, b, s, lit, skip):
     fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(lit))), b=b.const('i32', 0), offset=skip)
 
 
+def _drop_hopeless(fb, b, cx, x, hold, el, lm, facs, nf, clear):
+    """The Governor route is a plan only a faction that can win the ballot has. While faction `x` (eligible, not the sitting
+    governor) is the public leader (`bkl`), every other faction denies it, so the side to beat is all of them: when the best its
+    bank can be (the Influence cap `getMaxResStock`, or the stock if higher, + its vote income) cannot beat their usable votes
+    by what the ballot asks (tie-breaker + CN_PURSUE_MARGIN + 1), its `CN_FINISH` entry is removed (the estimate pass sets it
+    every pass, this runs after it): no Governor route (rules/bkill.py), no `deny` against it, no `watch` for it, no `block` clicks
+    on its charter, and `x` falls through to `clear` (its Landsraad play is its charters and resolutions, other routes). A
+    non-leader keeps its entry: nobody denies it, `_objective`'s own test (at-war opposition) judges its pursue (govlead
+    050737: Harkonnen `pursue/wait` g270-g5628 at 1230 usable votes against 4500, 144 `block` clicks of 3 deniers)."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi, one, zero = b.const('i32', 0), b.const('i32', 1), b.const('f64', 0)
+    skip, lp, dn, nc = (_uid(p) for p in ('cnhs', 'cnhl', 'cnhd', 'cnhc'))
+    fb.op('JSGte', a=hold, b=one, offset=skip)
+    fb.op('JSLt', a=el, b=one, offset=skip)
+    stp = _state(fb, b, cx)
+    fb.op('JNull', reg=stp, offset=skip)
+    lcn = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(stp)), 'ent.Faction')
+    fb.op('JNotEq', a=lcn, b=x, offset=skip)
+    opp, ut, inf0, cv, per = (fb.reg(f64) for _ in range(5))
+    oi = fb.reg(i32)
+    y = fb.reg(cx.t('ent.Faction'))
+    nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
+    fb.op('Mov', dst=opp, src=zero)
+    fb.op('Mov', dst=oi, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=oi, b=nf, offset=dn)
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, oi), 'ent.Faction'))
+    fb.op('Incr', dst=oi)
+    fb.op('JNull', reg=y, offset=lp)
+    fb.op('JEq', a=y, b=x, offset=lp)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=lp)  # eliminated: casts nothing
+    fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
+    fb.op('Add', dst=opp, a=opp, b=ut)
+    fb.op('JAlways', offset=lp)
+    fb.label(dn)
+    fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('Mov', dst=per, src=inf0)  # the best stock: the cap when known and above the stock, else the stock
+    mxi = b.call('ent.Faction.getMaxResStock', x, fb.string('Influence'))
+    fb.op('JNull', reg=mxi, offset=nc)
+    fb.op('SafeCast', dst=cv, src=mxi)
+    fb.op('JSLte', a=cv, b=inf0, offset=nc)
+    fb.op('Mov', dst=per, src=cv)
+    fb.label(nc)
+    fb.op('Add', dst=per, a=per, b=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', CN_RES_VOTE)))
+    fb.op('Add', dst=opp, a=opp, b=b.const('f64', CN_TIE_VOTES + CN_PURSUE_MARGIN + 1))
+    fb.op('JSGte', a=per, b=opp, offset=skip)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, CN_FINISH), fb.dyn(x))
+    fb.op('JAlways', offset=clear)
+    fb.label(skip)
+
+
 def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, facs, nf):
     """Faction register `x`'s council objective, its Influence reserve and the charter investment (docs/AI-POLICY.md
     council paragraph), emitted in the estimate pass after the faction's `cnest` row. Only an AI of ours (a human buys by
@@ -123,6 +174,7 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('Mov', dst=rsv, src=zero)
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=off)  # a human / a VANILLA_FACTIONS faction: nothing at all
     vanilla_gate(fb, b, x, off)
+    _drop_hopeless(fb, b, cx, x, hold, el, lm, facs, nf, clear)
     _mstr(fb, b, vobj, x, rs, clear)
     _mstr(fb, b, bkrt, x, xr, clear)
     _ne(fb, b, rs, 'deny', own)
