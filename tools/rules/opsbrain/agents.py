@@ -168,8 +168,8 @@ def build_agent_kick(cx, helpers, new_ids):
     `rerollAgentAssignments`: when `rerollAgentsTime` passes (AI_Spying_RerollAgents_Cooldown_Days 20 = 600 s on Medium) it
     unassigns every agent and the checks re-pick them one by one, through agent-steer (docs/REVERSING.md "Agent
     assignment"). The kit preparer (designate.kit_preparer; own plan level >= 2) and Atreides (Cease Fire, Landsraad 2)
-    holding fewer than the 2 Landsraad agents level 2 needs (level = agents on the category rounded, getRawLevelCap), with
-    a Landsraad slot and no unassigned agent, would wait out that cooldown (151125 Harkonnen: plan level 2 g1200-1600, reroll
+    whose Landsraad is below level 2 (level = agents on the category rounded, getRawLevelCap) and could hold more after a
+    reroll (a free slot and an agent beyond the AG_AUTH_N the opening Field pick takes first; none unassigned), would wait out that cooldown (151125 Harkonnen: plan level 2 g1200-1600, reroll
     g1802, Landsraad 2 g1906). The wrapper sets `rerollAgentsTime` to 0, so the call that follows is the vanilla reroll and
     agent-steer puts the first re-picked agent on Landsraad. Reassigning costs nothing (Agent_AssignCooldown 0). Row
     `agkick` (f, lvl) at most every AG_KICK_T s per faction. A vanilla faction (VANILLA_FACTIONS) reaches vanilla."""
@@ -183,9 +183,17 @@ def build_agent_kick(cx, helpers, new_ids):
     guard = fb.try_()
     fac = b.field(0, 'f')
     fb.op('JNull', reg=fac, offset='end')
-    # Atreides always wants Landsraad 2 (Cease Fire, AGENT_CATS rank 0), not only as a base-kill kit preparer
-    fb.op('JEq', a=b.call('String.__compare', b.cast(fb.get(fac, 'kind'), 'String'), fb.dyn(fb.string('Atreides'))),
-          b=b.const('i32', 0), offset='lchk')
+    # Atreides always wants Landsraad 2 (Cease Fire, AGENT_CATS rank 0), not only as a base-kill kit preparer; its
+    # reroll puts the opening IField pick (AG_OPEN tier) ahead of Landsraad, so `rsv` agents of the re-pick go to Field
+    # first; the kit preparer's Landsraad pick (AG_BK tier) goes first, rsv 0
+    rsv = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=rsv, src=b.const('i32', 0))
+    nat = _uid('kna')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(fac, 'kind'), 'String'), fb.dyn(fb.string('Atreides'))),
+          b=b.const('i32', 0), offset=nat)
+    fb.op('Mov', dst=rsv, src=b.const('i32', AG_AUTH_N))
+    fb.op('JAlways', offset='lchk')
+    fb.label(nat)
     blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
     fb.op('JNull', reg=blv, offset='end')
     bli = fb.reg(cx.t('i32'))
@@ -205,7 +213,18 @@ def build_agent_kick(cx, helpers, new_ids):
     spm = b.call('ent.Faction.get_spyManager', fac)
     fb.op('JNull', reg=spm, offset='end')
     fb.op('JSLte', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg), b=b.const('i32', 0), offset='end')
-    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg), b=b.const('i32', 2), offset='end')
+    # a reroll must be able to raise Landsraad: its count after one is min(slots, agents - rsv); no kick when that is not
+    # above the agents it holds (a lone agent on a 1-slot Landsraad, or the rest absorbed by the Field-open picks)
+    cap = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cap, src=b.call('logic.faction.SpyManager.getNbSlots', spm, asg))
+    tot = fb.reg(cx.t('i32'))
+    fb.op('Call1', dst=tot, fun=cx.fn('logic.faction.SpyManager.getCurrentAgentsNb').findex.value, arg0=spm)
+    fb.op('Sub', dst=tot, a=tot, b=rsv)
+    kb = _uid('knc')
+    fb.op('JSLte', a=cap, b=tot, offset=kb)
+    fb.op('Mov', dst=cap, src=tot)
+    fb.label(kb)
+    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg), b=cap, offset='end')
     free = b.cast(b.call('logic.faction.SpyManager.getAgentsUnassigned', spm), 'hl.types.ArrayObj')
     fb.op('JNull', reg=free, offset='end')
     fb.op('JSGt', a=b.field(free, 'length'), b=b.const('i32', 0), offset='end')  # a free agent: agent-steer places it
