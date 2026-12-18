@@ -7,6 +7,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
+  689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
+  Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
+  Smugglers 34 structures, `spp` 238. Seen at once: 0 `vstrike` rows (the coalition never struck the leader), Atreides
+  ended on 20.5k unspent Solari. Analysis agents read it against the Check lines of Built (114)-(130).
 - Pushed c563968 (checked: bcheck, opzone, suite 732 OK): Built (92)-(113), the testbed `aiDifficulty` knob and the
   realistic `normal` scenario (the game's own start, Normal AI on every seat, all victories). `112940` (normal, c563968,
   the first realistic match): Atreides won by Hegemony g6881 (18 real min). `vheg h` A / F / H / S: g3600 14000 / 14022 /
