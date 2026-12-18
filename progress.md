@@ -839,7 +839,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   ended by Atreides' Diplomatic Congresses (Peace with all three at g3000; attackers cast n 0 / `fl keep`); then all three
   `disrupt` (`rej kill`: `vheg` fin 4-7 / fr 1-3 d g3510-4490 vs a real 33 d) for 1300 g, raids `refuse ready` M 0, no
   wave 2; Harkonnen never joined (`gofoot`, `footx why 4` Authority 197 vs ~280, x51); `loss flee` Fre 33 / Smu 24
-  (Atreides roaming armies hit marchers 150-250 out). Agent running on `disrupt` idle 1300 g. Built (25) (fb658ba,
+  (Atreides roaming armies hit marchers 150-250 out). Built (26) (4fb1508, unrun; narrows f3504d3): in `disrupt` g3190-
+  4500 no raid started on a leader village; Fremen had 15 armies at supply 175-205, 141-232 from its land, in `refuse
+  ready` ns 15 n 0 (g3410-3800): vanilla's check (>= 174) passed them, `aimod_raidsup`'s way-home term (0.7 x (in + back),
+  285+) never could. A level-1 member's strike on its `vtgt` leader's own village now skips the way-home term (arrival and
+  vanilla's check still bind; level 2 and neutral villages keep it). Fremen's Alifin `weak` (H 1.4-1.7M vs M 390-500k) is
+  right; Harkonnen (sd 273-366, `am` 0) is geometry (foothold: Built (24)); Smugglers `am` 8-14 of `as` 36-47 is refill
+  (agent running on `skip refill`). Check: `raid refuse why ready` `ns` on leader villages falls, `raid start` `lib` true or
+  strat Annex on leader villages, no InsufficientSupply cancels, strand / loss rows of one-way strikes. Open (agent
+  running): the members do not pool on one leader village. Agent running: the leader's own Annex stall at 29.3k. Built (25) (fb658ba,
   unrun): the three `kabort` gos (g1800 / 2285 / 2615) left each member's armies together at `gdep` from 100-640 out, so
   they stood strung ~480 along the route; the defenders (0.4-0.6M) met the leading armies alone at the hops (`retreat` raw
   0-33, 12 of 12 / 17 of 18 marchers fled), `onring` n 1 against floors 170-193k. Go 2 held 218k against a 170k floor
