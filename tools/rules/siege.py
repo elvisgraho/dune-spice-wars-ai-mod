@@ -607,9 +607,9 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     # pc: 1 when we are at Peace / Tribute with the owner (checkOrderTerminations cancels a siege on it in Waiting)
     fcpc = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=fcpc, src=b.const('i32', 0))
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), fac, fcow), offset='fc_npc')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), fac, fcow), offset='fc_peace0')
     fb.op('Mov', dst=fcpc, src=b.const('i32', 1))
-    fb.label('fc_npc')
+    fb.label('fc_peace0')
     # the parts of both sides (forecast.py maps `fcp_*`, the pool `aimod_field` built): theirs = ta (their armies, owner floor
     # included) + tc (turrets) + tm (militia) - pj (partner credit); fl = what the owner floor lifted ta by (aimod_owner_pw over
     # the armies measure); thp = the plain at-war-with-us threat over the same radius (thp - (ta - fl) = the owner's rivals dropped
