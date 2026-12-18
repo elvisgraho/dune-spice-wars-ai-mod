@@ -15,11 +15,16 @@ owner, the owners are not at Peace, and the target's zone (or the structure) car
 longest application's end - now; no end known reads OPZ_OP_T, a full block). Not in Action (marching, regrouping): nothing is
 kept at the village, a tail of at most CF_WAIT_T s is waited out (`short`), a longer block lets vanilla's cancel run (`long`).
 In Action the gauge pauses under the block and keeps its progress (live 20261218-091121 g3240-3300: `pr` 43 flat 60 s, then
-Success), while armies that leave lose it. Waiting costs `left` idle seconds; releasing them costs the gauge (progress x the
-action's length CAP_DAYS_OWNED x CAP_DAY) plus the walk to the nearest village that is not ours, not at Peace with us and not under
-Cease Fire, there and back (distance / CONTEST_SPD). Wait (`gauge`) unless `left` exceeds that sum: then the cancel runs (`pivot`),
-the armies are free and the planner (annex scoring drops untargetable structures: `untgt`) picks the best other target; no second
-owner is created here. No such village: wait (`noalt`). A recast while waiting raises `left` and the next closure pass re-reads.
+Success), while armies that leave lose it. The choice is the time to the next capture. Staying = `left` + the gauge's remainder ((1 - progress) x CAP_DAYS_OWNED x CAP_DAY);
+leaving = the best alternative's finish = the walk (distance / CONTEST_SPD) + its own capture length (neutral CAP_DAYS_NEUTRAL, owned
+CAP_DAYS_OWNED), the kept gauge lost and not come back to. Only a village our armies could take is an alternative: not ours, not at
+Peace with us, not under Cease Fire, and its forecast over the Annex window (rules/siege.py, 1d) at SIEGE_FC_ENTER or better (20261218-125938
+g7460: Fremen at Lardah `pr` 30, `left` 85; the nearest village O-waz stood at fc 0.96 and the launch gate refuses it, so the old
+nearest-village walk priced a pivot nothing would take). Wait (`gauge`) unless staying takes longer than the alternative: then the cancel
+runs (`pivot`), the armies are free and the planner picks the target; no second owner is created here. No such village: wait (`noalt`).
+Refines aac24b5 (fixed full block -> gauge at risk vs walk): that compared `left` with progress x length + the walk TWICE (a return to the
+gauge nobody makes) and priced any village; same shape, the alternative is now a capture the gate lets go and the walk counts once. Log
+`stay` / `alt` (s) are the two finishes. A recast while waiting raises `left` and the next closure pass re-reads.
 Fails safe: the vanilla cancel on any error.
 The decision is ONE function, `aimod_cfdec` (`build_cfdec`), read by two callers: the order wrapper above (src `order`) and the campaign's
 foothold capture (src `camp`, `aimod_cfocc`, muster.py after `footsg`). The foothold siege is `bkcamp` ArmySiege + `startOccupationAction`, not
@@ -38,6 +43,7 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.opzone import _op_left
 from rules.orders import _closure
+from rules.siege import siege_window, SIEGE_FC_ENTER
 from rules.vgate import gate_site
 
 CF_SITE = 6   # the closure's cancel call "target can't be attacked": the index counts EVERY (AIOrder, ActionEndReason) call
@@ -85,12 +91,12 @@ def build_cfdec(cx, helpers):
     fb.label('cf_t')
     _op_left(fb, b, cx, 1, hid, now, left)
     fb.label('cf_d')
-    pr, walk, dmin, dq, need = (fb.reg(cx.t('f64')) for _ in range(5))
+    pr, walk, altt, dq, ct, stay, galt, fcv = (fb.reg(cx.t('f64')) for _ in range(8))
     have = fb.reg(cx.t('bool'))
-    for r in (pr, walk):
+    for r in (pr, walk, stay, altt):
         fb.op('Mov', dst=r, src=b.const('f64', 0))
     fields = [('f', fb.get(0, 'kind')), ('src', 3), ('oid', 4), ('tgt', 1), ('op', CF_TRAIT),
-              ('left', left), ('ph', fb.dyn(5)), ('pr%', pr), ('walk', walk)]
+              ('left', left), ('ph', fb.dyn(5)), ('pr%', pr), ('walk', walk), ('stay', stay), ('alt', altt)]
 
     def verdict(code, choice, why):
         fb.op('Mov', dst=res, src=b.const('i32', code))
@@ -116,7 +122,11 @@ def build_cfdec(cx, helpers):
     fb.op('Mov', dst=pr, src=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg))
     fb.label('cf_pr')
     fb.op('Bool', dst=have, value=False)
-    fb.op('Mov', dst=dmin, src=b.const('f64', 0))  # read only once `have` is set; written here so every path has it (bcheck)
+    fb.op('Mov', dst=altt, src=b.const('f64', 0))  # read only once `have` is set; written here so every path has it (bcheck)
+    fcw, fct, fcn = fb.reg(cx.t('f64')), fb.reg(cx.t('bool')), fb.reg(cx.t('hl.types.ArrayObj')),
+    fb.op('Mov', dst=fcw, src=b.const('f64', siege_window('Annex')))
+    fb.op('Bool', dst=fct, value=True)
+    fb.op('Null', dst=fcn)
     vl = b.field(_state(fb, b, cx), 'villages')
     fb.op('JNull', reg=vl, offset='cf_av')
     k = fb.reg(cx.t('i32'))
@@ -131,7 +141,11 @@ def build_cfdec(cx, helpers):
     fb.op('JEq', a=ve, b=1, offset='cf_vl')
     wo = b.call('ent.Entity.get_owner', ve)
     fb.op('JEq', a=wo, b=0, offset='cf_vl')
-    fb.op('JNull', reg=wo, offset='cf_vp')
+    fb.op('Mov', dst=galt, src=b.const('f64', CAP_DAYS_OWNED * CAP_DAY))  # the alternative's own capture length: a neutral village is short
+    fb.op('JNotNull', reg=wo, offset='cf_vh')
+    fb.op('Mov', dst=galt, src=b.const('f64', CAP_DAYS_NEUTRAL * CAP_DAY))
+    fb.op('JAlways', offset='cf_vp')
+    fb.label('cf_vh')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), 0, wo), offset='cf_vl')
     fb.label('cf_vp')
     wz = b.call('ent.Entity.get_zone', ve)
@@ -139,20 +153,29 @@ def build_cfdec(cx, helpers):
     _has_trait(fb, b, cx, wz, CF_TRAIT, 'cf_vl')
     fb.label('cf_vs')
     _has_trait(fb, b, cx, ve, CF_TRAIT, 'cf_vl')
+    # the alternative's finish: the walk from the siege's village + its own capture. Only a village our armies could take
+    # counts (the launch gate's forecast over the same window: rules/siege.py 1d, SIEGE_FC_ENTER), judged only for one that beats
+    # the best so far; 20261218-125938 g7460: the nearest village, O-waz, stood at fc 0.96 and no gate lets an order go there
     fb.op('Mov', dst=dq, src=b.call('ent.Entity.getDistTo', 1, ve))
+    fb.op('SDiv', dst=ct, a=dq, b=b.const('f64', CONTEST_SPD))
+    fb.op('Add', dst=ct, a=ct, b=galt)
     fb.op('JFalse', cond=have, offset='cf_vn')
-    fb.op('JSGte', a=dq, b=dmin, offset='cf_vl')
+    fb.op('JSGte', a=ct, b=altt, offset='cf_vl')
     fb.label('cf_vn')
-    fb.op('Mov', dst=dmin, src=dq)
+    fb.op('CallN', dst=fcv, fun=helpers['forecast'], args=[0, ve, fcw, fct, fcn])
+    fb.op('JSLt', a=fcv, b=_ratio(fb, b, SIEGE_FC_ENTER), offset='cf_vl')
+    fb.op('Mov', dst=altt, src=ct)
+    fb.op('SDiv', dst=walk, a=dq, b=b.const('f64', CONTEST_SPD))
     fb.op('Bool', dst=have, value=True)
     fb.op('JAlways', offset='cf_vl')
     fb.label('cf_av')
     fb.op('JFalse', cond=have, offset='cf_noalt')
-    fb.op('SDiv', dst=walk, a=dmin, b=b.const('f64', CONTEST_SPD))
-    fb.op('Mul', dst=need, a=pr, b=b.const('f64', CAP_DAYS_OWNED * CAP_DAY))
-    fb.op('Add', dst=need, a=need, b=walk)
-    fb.op('Add', dst=need, a=need, b=walk)
-    fb.op('JSGt', a=left, b=need, offset='cf_pivot')
+    # the time to the next capture: staying = the block's rest + what the gauge still lacks; leaving = the alternative's finish
+    # (the kept gauge is lost, the armies do not come back to it). The gauge in hand is worth `pr` x the action's length
+    fb.op('Sub', dst=stay, a=b.const('f64', 1), b=pr)
+    fb.op('Mul', dst=stay, a=stay, b=b.const('f64', CAP_DAYS_OWNED * CAP_DAY))
+    fb.op('Add', dst=stay, a=stay, b=left)
+    fb.op('JSGt', a=stay, b=altt, offset='cf_pivot')
     verdict(V_GAUGE, 'wait', 'gauge')
     fb.label('cf_noalt')
     verdict(V_NOALT, 'wait', 'noalt')
