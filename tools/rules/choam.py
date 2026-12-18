@@ -239,6 +239,34 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mul', dst=keep, a=keep, b=c_kd)
     fb.label(nk)
     fb.op('Add', dst=keep, a=keep, b=c_ksol)
+    # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
+    # target leader's finish. A CHOAM leader (blocking it is the purchase's purpose) and every other mode keep the whole budget
+    wr, nwr = fb.reg(f64), _uid('chwr')
+    fb.op('Mov', dst=wr, src=zero)
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nwr)
+    bks.plan_level_below(fb, b, cx, x, 1, nwr)
+    wl = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x)), 'ent.Faction')
+    fb.op('JNull', reg=wl, offset=nwr)
+    wrt, wnc = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(wl)), _uid('chwn')
+    fb.op('JNull', reg=wrt, offset=wnc)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(wrt, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=wnc)
+    fb.op('JAlways', offset=nwr)
+    fb.label(wnc)
+    fb.op('Mov', dst=wr, src=b.const('f64', CH_WAR_KIT_SOL))
+    wcp = fb.reg(f64)
+    fb.op('Mov', dst=wcp, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
+    fb.op('Mul', dst=wcp, a=wcp, b=b.const('f64', CH_WAR_CP_SOL))
+    fb.op('Add', dst=wr, a=wr, b=wcp)
+    wd, wdn = fb.reg(f64), _uid('chwd')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), wl, wdn, dst=wd)  # days to the leader's finish (absent: none)
+    fb.op('JSGte', a=wd, b=b.const('f64', bks.ETA_MAX), offset=wdn)
+    fb.op('JSGte', a=net, b=zero, offset=wdn)
+    fb.op('Sub', dst=wcp, a=zero, b=net)
+    fb.op('Mul', dst=wcp, a=wcp, b=wd)
+    fb.op('Add', dst=wr, a=wr, b=wcp)
+    fb.label(wdn)
+    fb.op('Add', dst=keep, a=keep, b=wr)
+    fb.label(nwr)
     fb.op('Add', dst=cost, a=cost, b=keep)
     ri, nlog = fb.reg(i32), fb.reg(f64)
     note, buy, ok, lg = _uid('chn'), _uid('chy'), _uid('chok'), _uid('chlg')
@@ -265,6 +293,10 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.label(px_ok)
     fb.op('JSLte', a=cost, b=free, offset=buy)
     fb.op('Mov', dst=why, src=fb.string('budget'))
+    wrc = fb.reg(f64)
+    fb.op('Sub', dst=wrc, a=cost, b=wr)
+    fb.op('JSGt', a=wrc, b=free, offset=note)  # short even without the war's share: plain budget
+    fb.op('Mov', dst=why, src=fb.string('war'))  # affordable but for the war's Solari
     fb.op('JAlways', offset=note)
     fb.label(buy)
     fb.op('EnumIndex', dst=ri, value=b.call('logic.state.ChoamMarket.buyShares', market, li, x,
@@ -291,7 +323,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.label(lg)
     _log_ev(fb, b, cx, helpers, 'chbuy',
             [('f', fb.get(x, 'kind')), ('why', why), ('m', mode), ('px', px), ('ceil', ceil), ('eta', d), ('n', nlog), ('cost', cost), ('sh', s), ('sh1', s1), ('bp', bp),
-             ('bp1', bp1), ('tgt%', tgt), ('can', ri), ('tot', tot), ('open', po), ('free', free),
+             ('bp1', bp1), ('tgt%', tgt), ('can', ri), ('tot', tot), ('open', po), ('free', free), ('war', wr),
              ('vd', bks.plan_did(fb, b, cx, x))])
     fb.label(nb)
 
