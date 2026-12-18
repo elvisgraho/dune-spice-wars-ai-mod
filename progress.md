@@ -796,8 +796,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   level 2). The 122 `skip race` rows hit villages Atreides never forecast; its real captures (Rabnah, Birnin) were out
   of every member's reach, and its tax (fixed cadence) cannot be denied by a village take. Fremen's Ulval press dropped
   `weak` (hold 160k -> 555k; Atreides alone 725-885k vs members 326-510k). Do not re-tune the race skip or the `weak`
-  gate on this log. Open (agent running): Smugglers (aggr 0, Authority 243-250, annex focus on Damwahad c 175, a
-  stepping stone `bklv` dm 216 < w 333) issued no Annex after g380; Harkonnen only 3 after g2000, all in its own east.
+  gate on this log. Smugglers' Annex stall: Built (16); Harkonnen's: Built (14).
   Built (14) (a0e3f6e, unrun; drops the BC_STEP_R 450 floor 46b2f0d kept from 9c4f928): Harkonnen's 13 armies (max
   supply 150, all `gfar`) stood home g1535-1850: the pick took Tuo-Al'mah / Za-iel by the 450 floor from staging while
   the 150-supply reach is 237; `footgo` fired 3 times on a pack `K` 290-320k counting armies the claim gate refuses,
@@ -816,6 +815,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   no longer sends such a marcher `ArmySiege`. Wave members, ring armies, `LV_FIRE` and the worm escape unchanged.
   Check: marchers advance 5-6 / g toward `kring`, no focus `ArmyFight` / `ArmySiege` 175-300 out except on the leg,
   `loss flee` / `starved` near 0 before the ring; a real blocker within 35 of the route still fought.
+  Built (16) (35da128, unrun): Smugglers' 0 Annex g381-3001 (Authority 243-250 at the end): 14 Annexation fires; 9
+  ended `Invalid` g939-1950 under the denial reading (`bkden` need 149 / 175; user design, unchanged), 4 ended
+  `MissingResources` g2144-2806: `tryAction` draws weighted-random over the top N and checks only the drawn village's
+  cost, so Aldalus (c 410) was drawn at Authority 82 / 125 / 211 while Damwahad (c 175) was payable, and the gauge slept
+  from x0.85 ~220 g after each failed fire. No army claim or reserve held it. `annex/pick.py`: with a payable candidate,
+  unpayable ones leave the score map (the pressed village and goal target stay); a `MissingResources` end arms `amiss`
+  and the first scan with a payable candidate lifts the gauge to GAUGE_FIRE once (row `alift`). Check: `alift` then an
+  Annex `order` within seconds; no `MissingResources` end while a payable `ascore` candidate stands; one `alift` per
+  arming. Open: an unaffordable top village leaves `akeep` while something else is payable.
   Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
   though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
   base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
