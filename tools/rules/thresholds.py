@@ -235,6 +235,11 @@ WESC_LATE_D = 30   # worm escape in time: with the worm inside WORM_LET_D a poin
                    # measured over 100 flee legs = 5.5 s, the pre-attack's low end is 5 s) is scored late ...
 WESC_W_LATE = 2    # ... - per unit of walk beyond it, on top of WESC_W_WALK. Match 2026-12-16: first flee walk >= 60
                    # 5 eaten of 35 episodes, under 60 8 of 372; the nearest ring's point is the one that makes it
+WORM_CUT_B = RETREAT  # worm flee: a siege in Action whose live order balance (getOrderPowerBalance, all its armies left vs
+                   # the defenders) falls below this once worm-threatened armies left it is cancelled with its remnant
+                   # (vanilla's own retreat ratio, no new tuning). Choamcouncil 011037: 9 of Atreides' 12 left the Tuo-Al'mah
+                   # Annex in one pass, b 4.1 -> 0.03, the 3 left died / fled worn 110 s later; retreat's village `bkbal`
+                   # only raises and the warzone reads no militia, so nothing else pulled them
 HFLEE_T = 20       # s: an attacked team harvester is released to vanilla's re-route at most this often (it packs up)
 RALLY_T = 2        # s: rally pass (rules/rally.py): gather strength when a structure faces more than we can beat
 RP_SNAP = 120      # rpoint: vanilla's recruit point belongs to our structure this close (its Airfield sits in the village)

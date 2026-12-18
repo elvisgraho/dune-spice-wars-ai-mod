@@ -3,7 +3,7 @@ choices are not pinned here; what is: a throw inside the evaluator still sends e
 import math
 import unittest
 from campaign_probe import Obj, Probe, Throw
-from rules.common import PATROL, REGROUP, RESUPPLY
+from rules.common import ACTION, MILITARY, PATROL, REGROUP, RESUPPLY, T_STRUCT
 
 WORM = Obj(posx=0, posy=-40)
 ROCKS = ((20, 0, 7), (-20, 0, 7), (0, 46, 3))  # (x, y, radius): east, west and a small rock north, away from the worm
@@ -32,8 +32,9 @@ class FleeRun:
     def tearDownClass(cls):
         cls.p = None
 
-    def flee(self, armies, orders, rocks=ROCKS, sand=None, keep_episodes=False):
-        """One worm-flee pass from the function start over `rocks` (sand: World.isSandAt in their place; keep_episodes: the last pass's open episodes stay). Returns
+    def flee(self, armies, orders, rocks=ROCKS, sand=None, keep_episodes=False, balance=None):
+        """One worm-flee pass from the function start over `rocks` (sand: World.isSandAt in their place; keep_episodes: the last pass's open episodes stay; balance: the order
+        balance handler (order -> number) behind AIUnits.getOrderPowerBalance). Returns
         ({army: its wesc log}, [(army, x, y) of each Move], [every other log])."""
         p = self.p.setup('build_worm_flee')
         episodes = self.maps[self.map_ids['wepi']] if keep_episodes else {}  # the open episodes of the last pass
@@ -63,10 +64,13 @@ class FleeRun:
                     'logic.ai.AIOrder.removeAbilitiesOfUnit': lambda o, x: None,
                     'logic.ai.AIOrder.stop': lambda o, why: o.update(stopped=True),
                     'ent.Entity.doAction': move,
+                    'logic.ai.AIOrder.getTarget': lambda o: o.get('target'),
                     'hl.types.ArrayObj.copy': list}
+        if balance:
+            handlers['logic.ai.AIUnits.getOrderPowerBalance'] = lambda aiu, o: balance(o)
         p.handlers = {fid: handlers[name] for fid, name in p.names.items() if name in handlers}
         fac = Obj(kind='Atreides', armies=Obj(array=armies), aiController=Obj(aiOrders=Obj(orders=orders)))
-        p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=orders))), 1: 1.0})
+        p.regs.update({0: Obj(controller=Obj(owner=fac, aiOrders=Obj(orders=orders), aiUnits=Obj() if balance else None)), 1: 1.0})
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.5), world=Obj()))
         p.maps[p.map_ids['mem']] = {fac: {}}  # the faction memory exists: its constructor isn't emulated
         stops = {i for i, op in enumerate(fb.ops) if op.op == 'MakeEnum'} | {'end'}
@@ -152,6 +156,33 @@ class WormEpisodeTests(FleeRun, unittest.TestCase):
         a.update(sand=False, isWormTarget=False)
         self.flee([a], [resupply(7, a)], keep_episodes=True)
         self.assertNotIn(a, self.maps[self.map_ids['wepi']])
+
+
+class WormSiegeRemnantTests(FleeRun, unittest.TestCase):
+    """A siege in Action keeps its place when worm-threatened armies leave it; only a remnant that cannot hold the
+    target (live order balance under the retreat ratio) is cancelled. The balance numbers are fixture inputs."""
+
+    def siege(self):
+        t1, t2 = army(0, 0, target=True), army(0, 6, target=True)
+        t3 = army(0, 400, target=False)  # on its way, not the worm's target
+        order = Obj(__uid=11, type=MILITARY, phase=ACTION, priority=3, targetType=T_STRUCT,
+                    target=Obj(posx=300, posy=300), units=[t1, t2, t3])
+        return t1, t2, t3, order
+
+    def test_a_remnant_reading_runs_after_the_flee(self):
+        # whether a remnant is cut is the AI's choice (live: `wcut`); what holds is that the fled armies still leave, the
+        # remnant stays in the order, and a cut stops the order with one `wcut` row
+        t1, t2, t3, order = self.siege()
+        _, moves, other = self.flee([t1, t2], [order], balance=lambda o: 4.0 if len(o['units']) >= 2 else 0.03)
+        self.assertEqual([m[0] for m in moves], [t1, t2])
+        self.assertEqual(order['units'], [t3])
+        cuts = [e for e in other if e['e'] == 'wcut']
+        self.assertEqual(len(cuts), 1 if order.get('stopped') else 0)
+
+    def test_no_balance_answer_is_no_cut(self):
+        t1, t2, t3, order = self.siege()
+        self.flee([t1, t2], [order], balance=lambda o: 0.0)
+        self.assertFalse(order.get('stopped'))
 
 
 if __name__ == '__main__':
