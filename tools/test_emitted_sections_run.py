@@ -216,11 +216,13 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_raze_column_walker_joins_the_stacks_fight_runs(self):
         """The engaged stack's fight point (`mfx` / `mfy` / `mft`, heal/retreat.py `_rt_march`) calls a wave walker in reach straight in
         (`dr_jn`, shared.py `_march_join`); smoke only: the section runs, no choice is pinned."""
-        a, fac = Obj(posx=300, posy=0), Obj()
+        a, fac = Obj(posx=200, posy=0), Obj()  # between FLEE_R and MARCH_JOIN_R of the fight point
         a['zone'] = Obj(owner=fac)
         p = self.p.setup('_emit_raze', drear=0, dq=400, dx_=a, fac=fac, t=230, gt=50)
         for nm, v in (('mfx', 0.0), ('mfy', 0.0), ('mft', 225.0)):
             p.maps[p.map_ids[nm]][fac] = v
+        p.handlers.update({fid: (lambda e: None) for fid, n in p.names.items() if n == 'ent.Entity.getActionDesc'})  # idle walker
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=230.0)))  # the slot stamp reads the clock
         self.reaches(p, 'dr_mv', {'dr_jn', 'dr_actn'})
 
     def test_raze_wave_chase_is_not_a_fight_at_the_base(self):
