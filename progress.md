@@ -396,6 +396,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Killplan `020953` (ef2c1cd: council commit hold on placed ballots, Governor race, annex hold / reach / apay, worm
   remnant cut, micro flee skip, raids vs Annex, astall, march / go fixes): council 1 passed (no freeze), Atreides
   Hegemony win g3752 (005819: g3839). Analysis agent on it.
+- AI-POLICY.md compressed (3d58a5e): 230 -> 198 kB (history narration and per-match evidence cut to one-line "why not
+  X" with commit ids; every rule, threshold, row name and docstring-cited heading kept; the kit preparer text fixed to
+  `designate.kit_preparer`'s order). A second pass could cut 3b and 5a further.
 - Choamcouncil `011037` (1062b2c): Fremen Hegemony win g2736 by passive gain after its last tax (29687 at g2280, +42
   per 60 s; nobody past 30k: A 29130, S 25668, H 25200). Held: `tpay` 12/12 ok; `vheg` running slots right (no far
   read, `ua` 0, `fr` 1 d at g2700); no neutral Pillage with `aa` true; `cut` 7 rows, no outcome flipped (late voters
