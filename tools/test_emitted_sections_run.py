@@ -582,14 +582,14 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_forecast_runs(self):
         fac, place = Obj(), Obj(zone=None)
         p = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=600000,
-                         tc=100000, tm=300000, st=Obj())
+                         tc=100000, tm=300000, tfl=0, st=Obj())
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         p.regs.update({0: fac, 1: place, 3: True})  # an attack on a structure: the launch record is written
         self.reaches(p, 'nojoint', {'end'})
         self.assertEqual(p.maps[p.map_ids['sfo']][place], 700000)
         self.assertEqual(p.maps[p.map_ids['sfm']][place], 300000)
         p2 = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=0, tc=0,
-                          tm=0, st=Obj())
+                          tm=0, tfl=0, st=Obj())
         p2.maps = p.maps
         p2.regs.update({0: fac, 1: place, 3: True})
         p2.maps[p.map_ids['sfo']][place] = 1

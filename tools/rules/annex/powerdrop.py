@@ -16,7 +16,8 @@ refuses and the gauge decays as before, there is nothing better to pick. Taking 
 that passes the bar keeps its score (the 3x foothold, the leader weights), and it is re-read on every fire, so it is back in the
 pick the pass our power covers it, with no timer and no memory (the reading is the gate's own). A base is never judged (the base
 kill has its own gates), the pressed village and the capture focus stand (their own rules decide, annex/focus.py would drop a
-focus that left the list `gone` and swap back).
+focus that left the list `gone` and swap back). A village another faction we see besieges or occupies counts as too weak (the gate
+refuses it, `space` why besieged: vanilla cancels a siege order on it).
 
 Map `apw` (village -> the pass time it was weak): written in the first loop, read in the second, which removes the entries equal to
 the pass time. Log `apower` (f, n dropped, ok = candidates that stay, tgt / fc% / bar of the last one dropped) per 30 s per
@@ -24,7 +25,7 @@ faction."""
 from rules.common import *  # noqa: F401,F403
 from rules.common import _global_map, _log_ev, _state, _throttle, _uid
 from rules.goals import _capture_focus
-from rules.siege import emit_fc_bar, emit_fc_ratio, siege_window
+from rules.siege import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window
 
 
 def build_power_drop(cx, helpers, new_ids):
@@ -65,7 +66,7 @@ def build_power_drop(cx, helpers, new_ids):
     fb.op('Mov', dst=lastr, src=b.const('f64', 0))   # set on every path: the row reads them after the weak count, which bcheck cannot tie to the write
     fb.op('Mov', dst=lastb, src=b.const('f64', 0))
     fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
-    head, st_, p2 = _uid('pwh'), _uid('pws'), _uid('pw2')
+    head, st_, p2, nbs, wk = _uid('pwh'), _uid('pws'), _uid('pw2'), _uid('pwb'), _uid('pwk')
     b.loop_head(head)
     fb.op('JSGte', a=i, b=n, offset=p2)
     s = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'ent.Structure')
@@ -82,9 +83,16 @@ def build_power_drop(cx, helpers, new_ids):
     fb.op('JNull', reg=ow, offset=st_)  # neutral: the gate does not judge it
     fb.op('JEq', a=ow, b=fac, offset=st_)
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=st_)  # the base kill has its own gates
+    # besieged by another faction we see: the gate refuses it (`space` why besieged, vanilla cancels the order): weak, whatever the power
+    emit_besieged(fb, b, cx, fac, s, nbs)
+    fb.op('Mov', dst=fcr, src=b.const('f64', 0))
+    fb.op('Mov', dst=fcbar, src=b.const('f64', 0))
+    fb.op('JAlways', offset=wk)
+    fb.label(nbs)
     emit_fc_bar(fb, b, cx, fac, None, fcbar)
     emit_fc_ratio(fb, b, cx, helpers, fac, se, fct, fcr, fco, fcth, st_)  # no reading: it stays
     fb.op('JSGte', a=fcr, b=fcbar, offset=st_)
+    fb.label(wk)
     b.call('haxe.ds.ObjectMap.set', apw, fb.dyn(se), fb.dyn(now))
     fb.op('Incr', dst=weak)
     fb.op('Mov', dst=last, src=se)
