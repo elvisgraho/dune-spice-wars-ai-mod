@@ -2,7 +2,7 @@
 built by bcheck / every boot build and smoke-run in test_emitted_sections_run.py; no AI choice is tested here."""
 import unittest
 
-from rules.research import BONUS, KEYS, ROUTE_ORDER, Key, candidates, effect_gain, factions, plan
+from rules.research import BONUS, CAP_STAGES, KEYS, Key, candidates, effect_gain, factions, plan
 
 
 class ResearchTree(unittest.TestCase):
@@ -25,15 +25,27 @@ class ResearchTree(unittest.TestCase):
         self.assertEqual(candidates('Smugglers', KEYS[1]), [])
         self.assertTrue(plan('Fremen'))
 
-    def test_route_sources_follow_each_faction_tree(self):
-        """Data facts only: Atreides keep Local Dialect Studies and have Embrace Culture (peaceful Annex) in place of
-        Outpost Logistics; Smugglers have none of the three (their Local Dialect and Outpost Logistics replacements carry
-        no Annex cost effect); Corrino and Vernius lose Local Dialect Studies only."""
+    def test_grow_sources_follow_each_faction_tree(self):
+        """Data facts only (the keys of GROW_ORDER: 2 Local Dialect Studies, 6 Lay of the Land's Knowledge per village, 1
+        Outpost Logistics, 3 Embrace Culture): Atreides keep the first two and have Embrace Culture in place of Outpost
+        Logistics; Smugglers keep only Lay of the Land (their Local Dialect and Outpost Logistics replacements carry no Annex
+        cost effect); Corrino lose the first two (Imperial Researchers: Knowledge per district, not per village); Fremen's
+        Freedom Fighters carry the per-village attribute on Solari, not Knowledge, so Fremen have no Knowledge source;
+        Vernius lose Local Dialect Studies only."""
         self.assertTrue(candidates('Atreides', KEYS[2]))
         self.assertEqual([t for t, _ in candidates('Atreides', KEYS[3])], ['EmbraceCulture'])
-        self.assertEqual([k for k in ROUTE_ORDER if candidates('Smugglers', KEYS[k])], [])
-        for fac in ('Corrino', 'Vernius'):
-            self.assertEqual([k for k in ROUTE_ORDER if candidates(fac, KEYS[k])], [1], fac)
+        want = {'Atreides': [2, 6, 3], 'Smugglers': [6], 'Corrino': [1], 'Fremen': [2, 1], 'Vernius': [6, 1],
+                'Harkonnen': [2, 6, 1], 'Ecaz': [2, 6, 1]}
+        for fac, ks in want.items():
+            self.assertEqual([k for k in (1, 2, 3, 6) if candidates(fac, KEYS[k])], sorted(ks), fac)  # data, not GROW_ORDER's order
+
+    def test_cap_stages_resolve_for_every_faction(self):
+        """Data fact: each faction has one source per cap stage (Command Post unlock slot, HighCommand slot) and the second
+        chain contains the first's target."""
+        for fac in factions():
+            (t1, c1), = candidates(fac, KEYS[CAP_STAGES[0]])
+            (t2, c2), = candidates(fac, KEYS[CAP_STAGES[1]])
+            self.assertIn(t1, [i for i, _ in c2], fac)
 
     def test_dev_key_maps_the_slot_to_the_faction_row(self):
         (target, chain), = candidates('Vernius', Key('dev', 'HighCommand'))
