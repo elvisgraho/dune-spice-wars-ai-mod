@@ -293,8 +293,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   deny path takes no leader village (`refuse ready` n 0 every row, Harkonnen `footx why 4 nc 0` 1700 g at au 406, Fremen
   Ulval foothold `mskip` n 0-1 16 days, Harkonnen 13-15 armies 264 g on one-army Zay-dak) and no joint attack (`bkpress`
   jn = jp = 0 of 85, ~1.3M together vs one 0.8M stack); Fremen missed the g2251 tax (spice 597 -> 22 by a sale at g2250);
-  the wave's ring
-  route passes ~90 from Atreides' field stack (582,784), so a lead element always meets it first (wave 2 the same).
+  whether a losing go stack should leave as one body rather than army by army (wave 1: 9 `loss flee` one by one).
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).
@@ -320,6 +319,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   the ring once the 15 s join expired. `_rt_march` stamps any fight a marcher is in (`mex` / `mey` / `met`) and
   `_march_join` sends in-fight marchers there. Check: `bkcamp` `dact` Moves of in-fight marchers go to the `mbal` point,
   none to the ring while the stamp is fresh; fewer `loss flee`.
+  Built (62) (5f939dc, unrun): the 5 healthy armies on the ring point (hp 91-100, g1421) were never called into the fight:
+  go.py `gz_apc` admitted an army on the point before `_march_join` ran. The call-in now reads first (`gz_pa`). No ring
+  detour: the defenders were Arrakeen's patrol ~110 around the base (13 `Patrol` Moves g1370), a ring 130 out is in its
+  reach on any bearing, and a detour costs supply (100 -> 41 over 76 s), so the column goes in as one stack. `mbal` st
+  was 174 / 68 / 74 until g1406 (above RETREAT 0.65); the refusal at st 59-64 after was a fair losing read. Check:
+  ring-point armies Move to the `mbal` point while it is fresh; `kstrike` K near A.
 - Govopen `073058` (6d03234): Harkonnen Governor win g1501 (invest g270, ballot 680 at C1, seat, 900 s hold). Works: the
   Governor chain, invest before the council, Built 43 (77 `chtx src mod`, no `src ai`), the deniers' defence (no legal
   winning move: stocks ~44 each vs 1219). Not exercised: Built 48 (`surp`: objective pursue / hold), cg4, Built 42.
