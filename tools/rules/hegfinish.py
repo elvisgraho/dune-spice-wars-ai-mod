@@ -60,12 +60,13 @@ def _village_value(fb, b, cx, ve, vv):
     return val
 
 
-def _pa_auth_cost(fb, b, cx, x, s):
+def _pa_auth_cost(fb, b, cx, x, s, ability='PeacefullyAnnex'):
     """f64 register = the Authority x really pays to Peaceful-Annex structure `s` (ent.Structure register): the Authority entry of the
     engine's own `AbilityManager.getCost(PeacefullyAnnex, DisplayTarget.Structure(s))` (the Annex Authority x `VAnnexCostFactor`
     x the faction's ability cost modifiers: Cultural Assimilation -20%), not `_annex_cost`. Killplan 20261218-100309: Marnit read
     264 (`acand` c) against the 212 `pstart` took (0.803), so the public ledger fell 20-42 under `econ` `au` after every
-    purchase. 0 when the ability or its cost cannot be read (the caller keeps the Annex cost)."""
+    purchase. 0 when the ability or its cost cannot be read (the caller keeps the Annex cost). `ability`: another ability id
+    (`_charge_uhq` prices `InstallUWHeadquarter` so)."""
     fn = cx.fn('logic.faction.AbilityManager.getCost')
     ft = cx.code.types[fn.type.value].definition
     out, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -75,7 +76,7 @@ def _pa_auth_cost(fb, b, cx, x, s):
     fb.op('JNull', reg=abm, offset=done)
     data = fb.reg(cx.t('$Data'))
     fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
-    inf = b.call('haxe.ds.StringMap.get', b.field(b.field(data, 'ability'), 'byId'), fb.string('PeacefullyAnnex'))
+    inf = b.call('haxe.ds.StringMap.get', b.field(b.field(data, 'ability'), 'byId'), fb.string(ability))
     fb.op('JNull', reg=inf, offset=done)
     vinf = fb.reg(ft.args[1].value)  # the map's Dyn as getCost's virtual parameter (as orders.py reads a unit path)
     fb.op('ToVirtual', dst=vinf, src=inf)
@@ -126,7 +127,68 @@ def _paid_annex(fb, b, cx, x, s):
     return out
 
 
-VH_T = 30         # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
+def _charge_uhq(fb, b, cx, x, st):
+    """Every pass: debit the public Authority ledger (VH_STK) with the Underworld Headquarters `x` installed since the last pass. The
+    HQ stands on a village (`Structure.headquarter`, owner x: `hasUWHeadquarters`), so the count of villages hosting x's HQ is public,
+    and a rise is an install (killplan/match 20261218-140258 Smugglers: ~1000 Authority in 15 installs, none in the ledger, which sat
+    at 500 while `econ` `au` was 6-250: the ledger read every guess capture as affordable). The install of the n-th HQ (n - 1 exist) costs
+    the ability's base 5 + 5 per existing HQ (`InstallUWHeadquarter` x `RCostPerExistingHQ`, Smugglers.md), with the faction's cost
+    modifiers (Criminal Barons: ~0.68, killplan 091121): the engine's own `getCost` at the host village, read after the install (the
+    count includes it) and scaled back to the HQs it was paid for: per HQ = cost / (count + 1) x (HQs before + 1). No ledger yet, or
+    no earlier count (the first pass): nothing is charged, the count is stored. Floors the ledger at 0."""
+    u = _uid('vhq')
+    cnt, pf, per, sj, kk = (fb.reg(cx.t('f64')) for _ in range(5))
+    hv = fb.reg(cx.t('ent.Structure'))
+    j = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cnt, src=b.const('f64', 0))
+    fb.op('Null', dst=hv)
+    vl = b.field(st, 'villages')
+    fb.op('JNull', reg=vl, offset=u + 'e')
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=u + 'd')
+    w = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=w, offset=u + 'l')
+    fb.op('JFalse', cond=b.call('ent.Structure.hasUWHeadquarters', w, x), offset=u + 'l')
+    fb.op('Add', dst=cnt, a=cnt, b=b.const('f64', 1))
+    fb.op('Mov', dst=hv, src=w)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
+    omap = _global_map(fb, b, cx, VH_UHQ)
+    pv = b.call('haxe.ds.ObjectMap.get', omap, fb.dyn(x))
+    b.call('haxe.ds.ObjectMap.set', omap, fb.dyn(x), fb.dyn(cnt))
+    fb.op('JNull', reg=pv, offset=u + 'e')  # the first pass: the count is the start
+    fb.op('SafeCast', dst=pf, src=pv)
+    fb.op('JSLte', a=cnt, b=pf, offset=u + 'e')  # no rise: no install
+    fb.op('JNull', reg=hv, offset=u + 'e')
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STK), fb.dyn(x))
+    fb.op('JNull', reg=sv, offset=u + 'e')  # no ledger yet: the first public scan reads the start stock
+    fb.op('Mov', dst=per, src=_pa_auth_cost(fb, b, cx, x, hv, 'InstallUWHeadquarter'))
+    fb.op('JSLte', a=per, b=b.const('f64', 0), offset=u + 'f')  # the engine's price read: its count + 1 HQs of it
+    fb.op('Add', dst=sj, a=cnt, b=b.const('f64', 1))
+    fb.op('SDiv', dst=per, a=per, b=sj)
+    fb.op('JAlways', offset=u + 'g')
+    fb.label(u + 'f')
+    fb.op('Mov', dst=per, src=b.const('f64', UHQ_AUTH))  # the face price
+    fb.label(u + 'g')
+    fb.op('Sub', dst=kk, a=cnt, b=pf)  # installs this pass; the j-th of them was priced at (HQs before + j) x per
+    fb.op('Add', dst=sj, a=cnt, b=pf)
+    fb.op('Add', dst=sj, a=sj, b=b.const('f64', 1))
+    fb.op('Mul', dst=sj, a=sj, b=kk)
+    fb.op('SDiv', dst=sj, a=sj, b=b.const('f64', 2))  # sum of (pf + 1 .. cnt)
+    fb.op('Mul', dst=sj, a=sj, b=per)
+    stk = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=stk, src=sv)
+    fb.op('Sub', dst=stk, a=stk, b=sj)
+    fb.op('JSGte', a=stk, b=b.const('f64', 0), offset=u + 'z')
+    fb.op('Mov', dst=stk, src=b.const('f64', 0))
+    fb.label(u + 'z')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_STK), fb.dyn(x), fb.dyn(stk))
+    fb.label(u + 'e')
+
+
+VH_T = 30        # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
 VH_N = 3           # captures kept: the nearest neutral or enemy villages to the main base, in that order
 VH_TAXES = 3       # spice taxes projected (one per report, the next payable one and the two after it)
 ANNEX_DAYS = 1.5   # GENERAL "Siege actions": a neutral village's Annex siege (units in the circle)
@@ -153,13 +215,15 @@ VH_STK = 'vhstk'   # faction -> the PUBLIC ledger of its Authority stock (the st
 #                    (`_annex_cost`, the engine's own with the faction's modifiers; a Peaceful Annexation's is `_pa_auth_cost`, the ability's own
 #                    price: Cultural Assimilation -20%, killplan 100309 Marnit 212 paid vs 264 read, the ledger 17-42 under `econ` `au`)
 #                    of every capture first SEEN running (a Peaceful
-#                    Annexation's cost is paid at its start, an Annex occupation's at its siege). A guess slot's Authority wait is then
+#                    Annexation's cost is paid at its start, an Annex occupation's at its siege) and of every Underworld Headquarters
+#                    install (`_charge_uhq`: match 140258 Smugglers, ledger 500 against `au` 6-250 for want of them). A guess slot's Authority wait is then
 #                    (cumulative cost - ledger) / income. It replaces `S = min(cap, 200 + income x idle days)` (Built (80), 464f793): a
 #                    prior of 200 after a purchase read the second village of an income-bound faction as free, and the finish landed three
 #                    guess slots together (killplan 20261218-091121 Atreides, `econ` `au` 3 / 19 / 36 / 51 right after its four purchases, 8-9
 #                    Authority a day, Annex ~120-185: `fin` 1-7 against 14-39 real days, the kill rejected for a leader that was 20 days out)
 VH_STT = 'vhstt'   # faction -> game time the ledger was last brought forward
 VH_PAID = 'vhpd'   # faction -> ObjectMap village -> game time its running capture was charged to the ledger (removed when it is the faction's)
+VH_UHQ = 'vhuq'    # faction -> number of villages hosting its Underworld Headquarters at the last pass (a rise is an install, `_charge_uhq`)
 VH_ORDER_GAP = 10.7  # days between one faction's Annex orders (8 orders over 4 factions in 641 s of
 #                      killplan 20261217-223720; Atreides' five villages g2761-3693 of killplan 20261218-000633 came every 10.4 days).
 #                      Past the listed capture slots the faction goes on taking one village (the map's village amount) per this (`_tail`)
@@ -922,6 +986,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     vv = _heg_val(fb, b, cx, x, 'ControlledRegions', VH_VILLAGE)  # the running map's village / tax value, not the Medium figure
     tax = _heg_val(fb, b, cx, x, 'ImperialTaxPaid', VH_TAX)
     _drop_landed(fb, b, cx, x)  # before the scan throttle: a landing forces the scan below
+    _charge_uhq(fb, b, cx, x, st)  # every pass (the scan below brings the ledger forward by income, then reads it)
     _throttle(fb, b, cx, 'vhscan', x, VH_T, scan_done)
     _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv)  # x's own picture (its orders count)
     _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv, pub=True)  # the public picture (no order read)
