@@ -9,7 +9,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed fa15e6b (checked: bcheck, opzone, suite 717 OK): Built (81)-(91), the frame split, the probe stubs. `100309`
   (killplan, fa15e6b): Atreides won by hegemony g3089 (9.3 real min); verdict and macro agents on it. Merged after:
-  Built (92)-(94). Agent on: the TerritoryContest vote.
+  Built (92)-(94). Agents on: the TerritoryContest vote; kill campaign members that stop Annex scoring.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
   min); no strike reached Arrakeen (life 39925/40000). Working: Built (68), (72), (73). Contradicted: (71) -> Built
   (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Fixed after it: f87a11c
@@ -86,7 +86,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   against the Annex it delays (the foothold reading, else `acmin` at any age): it passes when the Authority left still
   covers it, or days left x UHQ_HEG_DAY 1 / cost >= village Hegemony / Annex cost (days from `vhfin0`). Row `uhqpass`
   (why 1 no reading / 2 payable / 3 HQ wins). Check: `uhqpass` why, `uhqres` / `uhqhold` `days` / `vhq` / `van`, HQs
-  stop near 8-10 when <= 40 days remain, Annex count up. Open: why Smugglers scored no Annex g810-2530 (bcamp member).
+  stop near 8-10 when <= 40 days remain, Annex count up.
 - Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
   g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
   at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
