@@ -264,6 +264,23 @@ class EmittedSectionsRun(unittest.TestCase):
                 p.logs = []
                 self.reaches(p, 0, {'end'})
 
+    def test_uhq_extension_value_runs_with_and_without_a_supply_lack(self):
+        """The UHQ extension score (rules/uhq.py `aimod_uhqval`, with the faction's reach reading) runs to its end for the water extension
+        with no lack record, a fresh one, a stale one and a host with no water, and for another extension; smoke only: no score is pinned."""
+        by_name = {n: f for f, n in self.p.names.items()}
+        fac = Obj(kind='Smugglers')
+        for ext, prod, lack, age in (('WaterSmugglers', 12.0, None, 0), ('WaterSmugglers', 12.0, 150.0, 20), ('WaterSmugglers', 3.0, 400.0, 20),
+                                     ('WaterSmugglers', 12.0, 150.0, 500), ('WaterSmugglers', 0.0, 150.0, 20), ('TraffickingStation', 12.0, 150.0, 20)):
+            with self.subTest(ext=ext, prod=prod, lack=lack, age=age):
+                p = self.p.setup('build_uhq_value')
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=1000.0)))
+                if lack is not None:
+                    p.maps[p.map_ids['rneed']] = {fac: lack}
+                    p.maps[p.map_ids['rnt']] = {fac: 1000.0 - age}
+                p.handlers = {by_name['ent.Structure.getResourceProduction']: lambda *a, v=prod: v}
+                p.regs.update({0: Obj(kind='Village'), 1: ext, 2: fac})
+                self.assertEqual(p.run(0, {'end'}), 'end')
+
     # raze
     def test_raze_column_wait_runs(self):
         a, fac = Obj(), Obj()
@@ -3496,7 +3513,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual((a in fled, a in pending), (recorded, recorded))
 
     # research requests (rules/research.py `build_research_steer`): plumbing only, no pick is judged
-    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None, race=False, ends=None, water=10.0, auth=None):
+    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None, race=False, ends=None, water=10.0, auth=None, need=None):
         """One run of the rsteer wrapper after vanilla's score call, for Fremen at plan `level` against a leader with a
         real finish in 40 days. Returns (probe, faction, score map)."""
         fac, ld, st = fac or Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(time=now)
@@ -3518,6 +3535,8 @@ class EmittedSectionsRun(unittest.TestCase):
             p.handlers[ids['ent.Faction.getCachedResNetProd']] = lambda f, i: water
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=st))
         p.maps[p.map_ids['aend']] = dict(ends or {})   # the faction's last launch end (rules/annex/supplyblock.py)
+        if need is not None:   # a fresh max supply lack of a walk the faction priced (rules/reachwater.py `rneed` / `rnt`)
+            p.maps[p.map_ids['rneed']], p.maps[p.map_ids['rnt']] = {fac: need}, {fac: now - 10.0}
         if auth and 'acmin' in p.map_ids:   # (cheapest Annex cost, Authority stock): the reserve reading `trade.auth_bound` reads
             p.maps[p.map_ids['acmin']], p.maps[p.map_ids['acmt']] = {fac: auth[0]}, {fac: now - 10.0}
             p.handlers[ids['ent.Faction.getResource']] = lambda f, i: auth[1]
@@ -3561,6 +3580,15 @@ class EmittedSectionsRun(unittest.TestCase):
         p, _, _ = self._rsteer(0, fac=fac, ends={fac: 'NotEnoughArmies'})
         self._rsteer(0, p=p, fac=fac, ends={fac: 'Success'})
         self._rsteer(0, p=p, fac=fac, ends={fac: 'NotEnoughArmies'}, water=40.0)
+
+    def test_reach_owner_ladder_runs_with_a_source_had_and_not(self):
+        """Smoke only: the reach owner with a fresh supply lack runs to its end down its keys (Smugglers: Guerrilla Tactics, then Criminal
+        Past) with each source still to research, the first had (absent from the score map), both had, and a faction with no source;
+        which key it posts is judged live (`rsteer` why / pick)."""
+        for kind, scores in (('Smugglers', {'GuerrillaTactics': 0.0, 'CriminalPast': 0.0}), ('Smugglers', {'CriminalPast': 0.0}),
+                             ('Smugglers', {}), ('Corrino', {}), ('Fremen', {'DesertTrekkers': 0.0, 'LocalDialectStudies': 0.0})):
+            with self.subTest(kind=kind, scores=sorted(scores)):
+                self._rsteer(0, fac=Obj(kind=kind), scores=Obj(scores), need=120.0)
 
     def test_authority_bound_cap_owner_runs_to_its_end(self):
         """Plumbing only: the cap owner (research) runs to its end with an Annex reserve reading above the Authority stock and

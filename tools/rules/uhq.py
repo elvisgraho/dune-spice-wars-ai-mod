@@ -13,13 +13,20 @@ host-gain extensions were built.
   best production-extension gain there) x (1 + UHQ_MB_W x closeness to the owner's main base within UHQ_MB_R). Vanilla
   still picks among its top 2 at random by weight. Log `uhqp` (throttled).
 - **Extensions** (`uhq-ext`, wrapper under turret-steer on the scoring closure's getBuildingStructureScore call): a pair
-  on a regular HQ of ours scores aimod_uhqval(host village, k): UHQ_EXT table (Harvesters' Union flat UHQ_HU; a
+  on a regular HQ of ours scores aimod_uhqval(host village, k, faction): UHQ_EXT table (Harvesters' Union flat UHQ_HU; a
   production extension UHQ_EXT_BASE + its gain from the host's current production, only once the host produces a
   listed resource at its minimum); anything
   else NaN (dropped: the slot waits until the village produces something worth taking). Vanilla NaN (not buildable)
   stays NaN; a pair on a full HQ (no empty slot) is NaN too: vanilla scores pairs without slots, picks among its top 2
   only, and a full HQ's Harvesters' Union pair at UHQ_HU failed every pick and starved the village buildings. Log
-  `uhqx` once per HQ per 60 s.
+  `uhqx` once per HQ per 60 s (the first scored pair of the HQ, so it shows the leading extension, not every one scored: 125938
+  Smugglers logged Water Thieves 8 times and built it 5 times). The water extension (Water Thieves, 30% of the host's water) has
+  a second score while the faction's reach is short (`reachwater.reach_need`: a fresh max supply lack of a walk it priced, any
+  size): UHQ_EXT_BASE + the host's water x share x UHQ_REACH_WATER_W, at most the water the lack asks for (lack / MS_PER_WATER),
+  with no minimum host production; the higher of the two stands. Effect (125938, data `WaterSmugglers` `UH_OutpostProdRatio` 0.3):
+  Smugglers' first Water Thieves (g4902, Fremen host Damnun) took net water 37.9 -> 43.4, so one extension is +3 to +6 water
+  (15-30 max supply at MS_PER_WATER 5) against a lack of 180-370: it is the third lever behind Guerrilla Tactics (+15) and Recycling
+  Vats (+10, +1 per Dew Collector: 43.4 -> 57.3 at g5123), not a fix of its own.
 - **Pay** (`aimod_uhqpay(v, f)`): what an HQ of ours in village v pays: its best production-extension gain per day (Solari-equivalent
   income). Logged only (`uhqp` pay, `uhqres` pay, the placement's `mx`): it no longer lifts anything. It counted Solari while Solari
   sat at 5-20k, and an HQ's zone is not no-drain ground (docs/strategy/Smugglers.md).
@@ -42,6 +49,7 @@ Fails safe: every wrapper runs vanilla on error (trap), and the score wrappers k
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.hegfinish import _heg_val, VH_VILLAGE
+from rules.reachwater import reach_need
 
 
 def _nan(fb, b, cx):
@@ -86,9 +94,31 @@ def _gain(fb, b, cx, v, spec, out, ok):
         fb.label(skip)
 
 
+def _reach_water(fb, b, cx, v, fac, spec, res):
+    """The supply-bound score of a water extension (spec has a RES_WATER line): while faction register `fac` reads a max supply lack
+    (rules/reachwater.py `reach_need`, any size), the extension is worth the water it adds to the host's water, weighted
+    UHQ_REACH_WATER_W (not the table's 3), at most the water the lack asks for (lack / MS_PER_WATER), no minimum host production:
+    res (f64) is raised to UHQ_EXT_BASE + that when it is NaN or lower. Falls through to the caller's `end` label otherwise
+    (killplan 20261218-125938: Smugglers' Water Thieves, 30% of the host's water, stood unbuilt to g4902 behind the 9-water
+    floor; the first one added +5.5 water at a Fremen host while the lack stood 180-370)."""
+    need, g, ok = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))
+    reach_need(fb, b, cx, fac, need, 'end')
+    (_, share, w, _), = [s_ for s_ in spec if s_[0] == RES_WATER]
+    _gain(fb, b, cx, v, [(RES_WATER, share, UHQ_REACH_WATER_W, 0)], g, ok)
+    fb.op('JFalse', cond=ok, offset='end')
+    cap, fit = fb.reg(cx.t('f64')), _uid('rwc')
+    fb.op('Mul', dst=cap, a=need, b=_ratio(fb, b, UHQ_REACH_WATER_W / MS_PER_WATER))
+    fb.op('JSLte', a=g, b=cap, offset=fit)
+    fb.op('Mov', dst=g, src=cap)
+    fb.label(fit)
+    fb.op('Add', dst=g, a=g, b=b.const('f64', UHQ_EXT_BASE))
+    fb.op('JSGte', a=res, b=g, offset='end')   # NaN res (the table's floor) fails the test
+    fb.op('Mov', dst=res, src=g)
+
+
 def build_uhq_value(cx):
-    """aimod_uhqval(v: village, k: extension id) -> f64 score of extension k on a regular HQ in v (NaN = don't)."""
-    fb = FB(cx, [cx.t('ent.Structure'), cx.t('String')], cx.t('f64'))
+    """aimod_uhqval(v: village, k: extension id, fac: Faction) -> f64 score of extension k on a regular HQ in v (NaN = don't)."""
+    fb = FB(cx, [cx.t('ent.Structure'), cx.t('String'), cx.t('ent.Faction')], cx.t('f64'))
     b = B(fb)
     res = _nan(fb, b, cx)
     fb.op('JNull', reg=0, offset='end')
@@ -101,9 +131,15 @@ def build_uhq_value(cx):
         if isinstance(spec, (int, float)):
             fb.op('Mov', dst=res, src=b.const('f64', spec))
         else:
+            wat = any(s_[0] == RES_WATER for s_ in spec)
+            low = _uid('extl')
             _gain(fb, b, cx, 0, spec, g, ok)
-            fb.op('JFalse', cond=ok, offset='end')
+            fb.op('JFalse', cond=ok, offset=low if wat else 'end')
             fb.op('Add', dst=res, a=g, b=b.const('f64', UHQ_EXT_BASE))
+            if wat:
+                fb.label(low)
+                fb.op('JNull', reg=2, offset='end')
+                _reach_water(fb, b, cx, 0, 2, spec, res)
         fb.op('JAlways', offset='end')
         fb.label(nxt)
     fb.label('end')
@@ -530,7 +566,7 @@ def build_uhq_ext(cx, helpers, val, new_ids):
     ks = b.cast(k, 'String')
     v0 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=v0, src=res)
-    fb.op('Call2', dst=res, fun=val, arg0=host, arg1=ks)
+    fb.op('Call3', dst=res, fun=val, arg0=host, arg1=ks, arg2=1)   # arg2: the faction (reg 1, our HQ's owner): its reach reading
     # log only an extension we'd build (NaN = skip): the first pair scored was always a skipped Bootleg Market, so the
     # per-HQ throttle hid every Harvesters' Union / production pick
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='lg')
