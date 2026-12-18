@@ -70,8 +70,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Built (160) (5d660f4, unrun; reverses ad383e7's ordering): Crafts Workshop (8 Hegemony a day, special villages) priced
   as passive Hegemony: `_passive_worth` = PASSIVE_HEG_PRICE 10 x 8 x (30000 - h) / 30000 for the pick and the swap
   (replaces CRAFTS_BONUS 40); RR_P_PASSIVE 44 over the cap owners 42 / 41. `140258` Atreides unlocked g2945, built
-  g4218-6026; HighCommand ran first. `bstall` r8 is a Sandstorm. Check: workshop `bdone` within ~300 game s of the
-  unlock `rdev done`; `esteer` passive `new` 50-75 early; Harkonnen builds at a special village.
+  g4218-6026; HighCommand ran first. `bstall` r8 is a Sandstorm. PASSIVE_HEG_PRICE 12 (f060877): Fremen g2720-4765 `reserve` held 500 Plascrete for Main_* picks (score 45, `rv` 0,
+  not (148)'s case) over a workshop at 14-37 after upkeep; Smugglers' only special village Eygah got a Missile Battery,
+  Recruitment Office and Dew Collector, the workshop at `new` 3 to -7. Check: workshop `bdone` within ~300 game s of the
+  unlock `rdev done`; `esteer` passive `new` >= 50 early; no `rwait` Main_* with stock > 150 while a workshop `bpick`
+  waits; Harkonnen builds at a special village.
   Built (159) (2709cbb, doc): `getInterestLevel` LossOfRights: Yes is interest 3 for every AI whenever any non-ally
   holds a charter; a holder's No is capped by its own bank (500 / 750 against a Yes reach of 1015 / 1047); passed 16 of
   18 appearances in 72 logs; no ballot defends charters. Defences: the Speaker reroll (149), fewer than 2 active
