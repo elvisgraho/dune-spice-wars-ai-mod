@@ -1,0 +1,138 @@
+"""Spice tax probe (docs/LOG-CONTRACT.md `taxat` / `taxpre`; progress.md killplan 071904: Fremen's third Imperial tax missed with
+597 Spice against a cost of 532 read at g1990-2010, `tpay ok 0`; the same at g2250 in 020953 / 223125 Fremen and 023737 Smugglers).
+Observation only, nothing it reads is changed.
+
+`build_tax_settle` wraps the one call `Contracts.nextContract` makes to `Contract.nextContract` (the moment the engine settles
+the contract: `hasResource(Spice, getCurrentContractCost())`, paid or `doUnpaidEffects`). It reads the contract's numbers just
+before the original call and logs `taxat` after it, with the pay history's last entry read back (`ok` 1 paid, 0 unpaid, -1
+unread). The original runs exactly once with its arguments whatever the reads do. The game-start call (no contract passed yet)
+is not logged.
+
+`tax_pre_row` is the periodic part, called from the trade tick (rules/trade.py `build_trade_tick`): the same numbers as `taxpre`
+once per tax at the first pass inside TAXPRE_FAR s of the due time (`w` 0) and once at the first inside TAXPRE_NEAR s (`w` 1; the
+pass is every TR_T s, so this is the last one before the tax). Together they say whether the cost or the stock moved late."""
+from rules.common import *  # noqa: F401,F403
+from rules.army import _one_site
+from rules.vgate import gate_site
+
+TAXPRE_FAR = 130     # s before the tax: the first of the two `taxpre` reads (the last `tneed` of killplan 071904 was g2010, 240 s out)
+TAXPRE_NEAR = 12     # s before the tax: the second (the trade pass is every TR_T 10 s, so one pass lands inside it)
+TAXPRE_KEY = ('taxprf', 'taxprn')   # throttle maps (one row per tax and faction per window)
+TAXPRE_GAP = 400     # s: a window's row is not repeated inside it (a tax is 750 s apart)
+
+
+def _atb(fb, b, cx, ent, attr):
+    """f64 register = ent.getAtbVal(attr) (a multiplier product: 1 with no holder)."""
+    gav = cx.fn('ent.Object.getAtbVal')
+    gat = [a.value for a in cx.code.types[gav.type.value].definition.args]
+    gobj, gref, gfac = fb.reg(gat[0]), fb.reg(gat[2]), fb.reg(gat[3])
+    fb.op('Mov', dst=gobj, src=ent)
+    fb.op('Null', dst=gref)
+    fb.op('Null', dst=gfac)
+    v = fb.reg(cx.t('f64'))
+    fb.op('Call4', dst=v, fun=gav.findex.value, arg0=gobj, arg1=b.const('i32', attr), arg2=gref, arg3=gfac)
+    return v
+
+
+def _read(fb, b, cx, fac, ct, cm):
+    """Registers filled from the contract `ct` of faction `fac` (contract manager `cm`): the fields of both rows. Call inside a
+    try block: a failed read skips what follows it (the caller logs only after the last read)."""
+    zi = b.const('i32', 0)
+    has = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=has, src=zi)
+    cost = b.call('ent.Faction.getCurrentContractCost', fac)
+    stock = b.call('ent.Faction.getResource', fac, zi)
+    tot = b.call('logic.faction.Contract.getTotalCost', ct)
+    base = b.call('logic.faction.Contract.getBaseAmount', ct)
+    mult = b.call('logic.faction.Contract.getCostMultiplier', ct)
+    ptax = b.field(ct, 'currentProdTax')
+    passed = b.field(cm, 'passedContracts')
+    a879, a880 = _atb(fb, b, cx, fac, 879), _atb(fb, b, cx, fac, 880)
+    hs, he = _uid('txhs'), _uid('txhe')
+    fb.op('JTrue', cond=b.call('ent.Faction.hasResource', fac, zi, cost), offset=hs)  # the call Contract.nextContract makes
+    fb.op('JAlways', offset=he)
+    fb.label(hs)
+    fb.op('Mov', dst=has, src=b.const('i32', 1))
+    fb.label(he)
+    return [('cost', cost), ('tot', tot), ('stk', stock), ('has', has), ('b879%', a879), ('b880%', a880), ('mul%', mult),
+            ('base', base), ('ptax', ptax), ('pc', passed)]
+
+
+def tax_pre_row(fb, b, cx, helpers, fac, cm, rem):
+    """The periodic `taxpre` rows (module doc): `rem` = s to the next contract date (f64 register), `fac` the faction, `cm` its
+    contract manager (non-null). Called inside the trade tick, which already holds its own try block; this opens its own."""
+    g = fb.try_()
+    end = _uid('txpe')
+    ct = b.field(cm, 'contract')
+    fb.op('JNull', reg=ct, offset=end)
+    fb.op('JSLte', a=rem, b=b.const('f64', 0), offset=end)
+    for w, (key, span) in enumerate(zip(TAXPRE_KEY, (TAXPRE_FAR, TAXPRE_NEAR))):
+        nxt = _uid('txpn')
+        fb.op('JSGt', a=rem, b=b.const('f64', span), offset=nxt)
+        _throttle(fb, b, cx, key, fac, TAXPRE_GAP, nxt)
+        fields = _read(fb, b, cx, fac, ct, cm)
+        wr = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=wr, src=b.const('i32', w))
+        _log_ev(fb, b, cx, helpers, 'taxpre', [('f', fb.get(fac, 'kind')), ('w', wr), ('rem', rem)] + fields)
+        fb.label(nxt)
+    fb.label(end)
+    fb.end_try(g)
+
+
+def build_tax_settle(cx, helpers, new_ids):
+    """tax-settle: wrapper of `Contract.nextContract(isGameStart)` at its one call site in `Contracts.nextContract` (module doc)."""
+    site = _one_site(cx, 'logic.faction.Contracts.nextContract', 'logic.faction.Contract.nextContract')
+    of = cx.fn('logic.faction.Contract.nextContract')
+    args = [a.value for a in cx.code.types[of.type.value].definition.args]
+    fb = FB(cx, args, cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    zi = b.const('i32', 0)
+    ok, n = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ok, src=b.const('i32', -1))
+    fb.op('Mov', dst=n, src=zi)
+    logged = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=logged, src=zi)
+    fields = None
+    fac = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=fac)
+    # ---- before the call: the numbers the engine is about to read
+    g = fb.try_()
+    fb.op('Mov', dst=fac, src=b.cast(b.field(0, 'owner'), 'ent.Faction'))
+    fb.op('JNull', reg=fac, offset='pre_end')
+    cm = b.call('ent.Faction.get_contractManager', fac)
+    fb.op('JNull', reg=cm, offset='pre_end')
+    fb.op('JSLte', a=b.field(cm, 'passedContracts'), b=zi, offset='pre_end')  # the game-start call: no contract passed yet
+    fields = _read(fb, b, cx, fac, 0, cm)
+    fb.op('Mov', dst=logged, src=b.const('i32', 1))
+    fb.label('pre_end')
+    fb.end_try(g)
+    # ---- the original, once, with its arguments
+    fb.op('Call2', dst=void, fun=site.df['fun'].value, arg0=0, arg1=1)
+    # ---- after: the pay history's last entry (the engine appends true / false), then the row
+    g2 = fb.try_()
+    fb.op('JEq', a=logged, b=zi, offset='post_end')
+    cm2 = b.call('ent.Faction.get_contractManager', fac)
+    fb.op('JNull', reg=cm2, offset='post_end')
+    arr = fb.get(cm2, 'contract', 'payHistory', 'array')
+    ln = fb.get(cm2, 'contract', 'payHistory', 'array', 'length')
+    fb.op('JNull', reg=ln, offset='post_end')
+    fb.op('SafeCast', dst=n, src=ln)
+    nulldyn = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=nulldyn)
+    s = b.call('$Std.string', arr)
+    lt = b.call('String.lastIndexOf', s, fb.string('true'), nulldyn)
+    lf = b.call('String.lastIndexOf', s, fb.string('false'), nulldyn)
+    fb.op('Mov', dst=ok, src=b.const('i32', 0))
+    fb.op('JSLte', a=lt, b=lf, offset='post_row')
+    fb.op('Mov', dst=ok, src=b.const('i32', 1))
+    fb.label('post_row')
+    _log_ev(fb, b, cx, helpers, 'taxat', [('f', fb.get(fac, 'kind')), ('k', b.field(0, 'kind')), ('ok', ok), ('n', n)] + fields)
+    fb.label('post_end')
+    fb.end_try(g2)
+    fb.label('r')
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    gate_site(cx, site, w, new_ids, 0, ('owner',))  # rules/vgate.py
+    new_ids.add(w)
+    return {'tax-settle': 1}

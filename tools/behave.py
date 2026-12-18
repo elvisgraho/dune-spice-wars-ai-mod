@@ -109,6 +109,7 @@ from rules.doctrine import build_doctrine  # noqa: E402
 from rules.research import build_research_steer  # noqa: E402
 from rules.siegespend import build_siege_choam  # noqa: E402
 from rules.trade import build_spice_hold  # noqa: E402
+from rules.taxprobe import build_tax_settle  # noqa: E402
 from rules.oppress import build_oppress
 from rules.orders import *  # noqa: F401,F403
 from rules.cfire import build_cfire
@@ -332,6 +333,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_cp_need(cx, helpers, new_ids))  # ... CP building scored when the army is capped
     report.update(build_cp_defense(cx, helpers, new_ids))  # ... no all-in defense because CP is full
     report.update(build_spice_hold(cx, helpers, new_ids))  # rules/trade.py: vanilla's Spice exchange keeps the share the tax needs
+    report.update(build_tax_settle(cx, helpers, new_ids))  # rules/taxprobe.py: log the contract's numbers at the settle (`taxat`)
     report.update(build_siege_choam(cx, helpers, new_ids))  # rules/siegespend.py: vanilla's CHOAM share buy waits while our base is besieged
     report.update(build_defense_truce(cx, helpers, new_ids))  # ... a Defense's enemy group never holds a peace partner's army
     report.update(build_base_alarm(cx, new_ids))  # rules/heal/homehold.py: our main base's Defense at the first enemy within 80, not at the siege
