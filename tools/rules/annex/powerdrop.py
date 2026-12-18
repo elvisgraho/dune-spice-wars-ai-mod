@@ -25,12 +25,12 @@ Tuoin x7 at Authority 500 while Tab-Al'nit / Sablat / O-waz were payable). The k
 not a launch's (164535: neutral launches at 0.75-0.9 lost armies).
 
 Map `apw` (village -> the pass time it was weak): written in the first loop, read in the second, which removes the entries equal to
-the pass time. Log `apower` (f, n dropped, ok = candidates that stay, tgt / fc% / bar of the last one dropped) per 30 s per
+the pass time. Log `apower` (f, n dropped, ok = candidates that stay, tgt / fc% / bar of the last one dropped, kfc% = the best ratio among the judged ones that stay) per 30 s per
 faction."""
 from rules.common import *  # noqa: F401,F403
 from rules.common import _global_map, _log_ev, _state, _throttle, _uid
 from rules.goals import _capture_focus
-from rules.siege import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window
+from rules.siege import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window, NEUTRAL_FC_T
 
 
 def build_power_drop(cx, helpers, new_ids):
@@ -71,6 +71,8 @@ def build_power_drop(cx, helpers, new_ids):
     fb.op('Mov', dst=lastr, src=b.const('f64', 0))   # set on every path: the row reads them after the weak count, which bcheck cannot tie to the write
     fb.op('Mov', dst=lastb, src=b.const('f64', 0))
     fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
+    fpt, bestk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the pool's time limit; the best forecast ratio among the judged candidates that stay
+    fb.op('Mov', dst=bestk, src=b.const('f64', 0))
     head, st_, p2, nbs, wk = _uid('pwh'), _uid('pws'), _uid('pw2'), _uid('pwb'), _uid('pwk')
     b.loop_head(head)
     fb.op('JSGte', a=i, b=n, offset=p2)
@@ -88,6 +90,8 @@ def build_power_drop(cx, helpers, new_ids):
     # a NEUTRAL village is judged too, at the launch bar (emit_fc_bar, as join.py's step 4 refuses it): a siege the keep
     # cancels on arrival, or a launch below the bar that loses its armies (match 164535; match 20261218-140258: Harkonnen's 7 Annexes of Tuoin at 500 Authority, `sinc` fc 43-61, Smugglers' at fc 65;
     # the launch gate does not judge neutrals) must not stay the pick while another village is payable
+    fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
+    fb.op('Mov', dst=fpt, src=fct)
     fb.op('JNull', reg=ow, offset='pw_neu')
     fb.op('JEq', a=ow, b=fac, offset=st_)
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=st_)  # the base kill has its own gates
@@ -101,9 +105,13 @@ def build_power_drop(cx, helpers, new_ids):
     fb.op('JAlways', offset='pw_fc')
     fb.label('pw_neu')
     emit_fc_bar(fb, b, cx, fac, None, fcbar)
+    fb.op('Mov', dst=fct, src=b.const('f64', NEUTRAL_FC_T))  # the launch's window (siege-join JOIN_FC_T), not the enemy Annex's 180 s
+    # our side: every army the launch can field, at any distance (siege-join step 2a tops up from the supply-checked idle list with no radius;
+    # the pool's eta <= window read refused neutrals the launch would field); the forecast counts a given pool in full
+    fb.op('Mov', dst=fpt, src=b.const('f64', 1 << 30))
     fb.label('pw_fc')
-    emit_fc_ratio(fb, b, cx, helpers, fac, se, fct, fcr, fco, fcth, st_)  # no reading: it stays
-    fb.op('JSGte', a=fcr, b=fcbar, offset=st_)
+    emit_fc_ratio(fb, b, cx, helpers, fac, se, fct, fcr, fco, fcth, st_, pool_t=fpt)  # no reading: it stays
+    fb.op('JSGte', a=fcr, b=fcbar, offset='pw_kj')
     fb.label(wk)
     b.call('haxe.ds.ObjectMap.set', apw, fb.dyn(se), fb.dyn(now))
     fb.op('Incr', dst=weak)
@@ -111,6 +119,9 @@ def build_power_drop(cx, helpers, new_ids):
     fb.op('Mov', dst=lastr, src=fcr)
     fb.op('Mov', dst=lastb, src=fcbar)
     fb.op('JAlways', offset=head)
+    fb.label('pw_kj')  # judged and kept: the best ratio among them (the row's `kfc%`)
+    fb.op('JSLte', a=fcr, b=bestk, offset=st_)
+    fb.op('Mov', dst=bestk, src=fcr)
     fb.label(st_)
     fb.op('Incr', dst=strong)
     fb.op('JAlways', offset=head)
@@ -134,7 +145,7 @@ def build_power_drop(cx, helpers, new_ids):
     fb.label(nx)
     _throttle(fb, b, cx, 'apower', fac, 30, done)
     _log_ev(fb, b, cx, helpers, 'apower', [('f', fb.get(fac, 'kind')), ('n', fb.dyn(weak)), ('ok', fb.dyn(strong)),
-                                           ('tgt', last), ('fc%', lastr), ('bar', lastb)])
+                                           ('tgt', last), ('fc%', lastr), ('bar', lastb), ('kfc%', bestk)])
     fb.label(done)
     fb.end_try(guard)
     fb.op('Ret', ret=void)

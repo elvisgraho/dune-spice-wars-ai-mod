@@ -25,6 +25,8 @@ SIEGE_FC_ENTER = 1.2      # launch bar on the forecast ratio (RAID_FC_ENTER: bol
 SIEGE_FC_FINISH = 0.75    # ... for the FINISHING Annex: our Hegemony + this village's reaches H_WIN, so a capture ends the game and the
                           # stack is spent on it (the fight is lost at worst: armies are re-recruited, the win is not); killplan 052625:
                           # Atreides at 29.3k refused Tab-lab 60 times at 0.5-0.88 and won only at the tax, ~1000 g later
+NEUTRAL_FC_T = 90         # s: the window a NEUTRAL village's launch is judged over (walk, militia fight, the 45 s Annex): siege-join's JOIN_FC_T and the
+                          # Annex pick's power drop read it, so a neutral candidate the pick keeps is one the launch takes (an enemy village: siege_window)
 RES_HEGEMONY = 7          # resource sheet index of Hegemony (ent.Faction.getResource)
 
 
@@ -78,11 +80,11 @@ def emit_fc_bar(fb, b, cx, fac, kind, fcbar):
     fb.label(done)
 
 
-def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, pool=None, kind=None):
+def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, pool=None, kind=None, pool_t=None):
     """`fcr` = our forecast ratio at the enemy village `s_e` over the window `fct` (rules/forecast.py: every army of ours that can
     be there in time vs the owner's armies, turrets and militia), `fco` / `fcth` its two sides with the joint press (rules/joint.py:
     the other plan members pressing this village count on our side) added: the launch gate 1d and the Annex pick's power drop
-    read the same number. Jumps to `missing` when the forecast left no sides. `pool` (register): receives the armies list; `kind` = the siege kind String register (None: Annex)."""
+    read the same number. Jumps to `missing` when the forecast left no sides. `pool_t` (register): the pool's own time limit when it differs from the window `fct` of the sides (the pool is every army in time within it, counted in full by the forecast). `pool` (register): receives the armies list; `kind` = the siege kind String register (None: Annex)."""
     fcn = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=fcn)
     fct_true = fb.reg(cx.t('bool'))
@@ -93,7 +95,7 @@ def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, po
     if fk is None:  # an Annex (the power drop, capture mode)
         fk = fb.reg(cx.t('String'))
         fb.op('Mov', dst=fk, src=fb.string('Annex'))
-    fb.op('Call4', dst=fcn, fun=helpers['field'], arg0=fac, arg1=s_e, arg2=fct, arg3=fk)
+    fb.op('Call4', dst=fcn, fun=helpers['field'], arg0=fac, arg1=s_e, arg2=fct if pool_t is None else pool_t, arg3=fk)
     if pool is not None:  # the gate's `sfc` row counts it
         fb.op('Mov', dst=pool, src=fcn)
     fb.op('CallN', dst=fcr, fun=helpers['forecast'], args=[fac, s_e, fct, fct_true, fcn])
