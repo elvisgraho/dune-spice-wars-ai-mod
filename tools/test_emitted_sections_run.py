@@ -2241,8 +2241,8 @@ class EmittedSectionsRun(unittest.TestCase):
             self.reaches(p, 0, {'end'})
 
     def test_choam_stake_path_runs(self):
-        """rules/chstake.py `path_check`: a Harkonnen under its first line with too little Solari to pay the path (it sells when
-        the missing part costs more than the shares pay, else holds), a rich one that buys on, and a Corrino (no line) run to the
+        """rules/chstake.py `path_check`: a Harkonnen under its first line with too little Solari to pay the path (it buys nothing and
+        sells nothing), a rich one that buys on, and a Corrino (no line) run to the
         end of the pass. Code path only: no assertion on a sale, a hold or a threshold."""
         p = self.p
         frame = p.frames['build_choam_tick']
