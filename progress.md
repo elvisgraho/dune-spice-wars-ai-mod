@@ -12,8 +12,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(105), test fixes 7cf9b81. Agents on: the leader's campaign-live siege
-  flag; Plascrete for a waiting main pick; the `fin` slot churn; a foothold Annex lost to Resupply; a ready time for a
+  Merged after: Built (92)-(106), test fixes 7cf9b81. Agents on: Plascrete for a waiting main pick; the `fin` slot churn; a foothold Annex lost to Resupply; a ready time for a
   reach- or power-bound member. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
@@ -73,6 +72,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (106) (101c9af, unrun; refines e2cc238): `bkstate.own_base_siege` no longer counts a live base-kill campaign as
+  a siege. 100309: Atreides' non-military builds were shut g849-2854 (112 `esteer why defend`, 86 `sphold`) while no
+  enemy order targeted Arrakeen (life 39925/40000); the real fights were three ~150 s episodes (g1768-1802, g2220-2260,
+  g2586-2620). It holds in a fight (isFighting, life below full) or while `aimod_threat` within LOCAL of the main base is
+  above 0 (fog of war, movers within HORIZON; read per faction every 5 s; row `sgnear`). A build's walk (720) was
+  rejected on the log: at-war armies were within 720 of Arrakeen in 52 of 52 sampled minutes, within 250 in 9. The
+  siege rule itself (CHOAM hold, `defend` filter, Command Post first, recruiting) is unchanged. Check: the leader's
+  non-military `esteer` pairs score normally with no army near; `sgnear`, `sphold`, `chbuy why defend`, `rsteer req 8`
+  at the ring fights; `bdone Main_Command`. Live only: whether LOCAL warns early enough to start the Command Post before
+  a strike lands (`sgnear` lead time against the first damage).
   Built (105) (fa2e233, unrun; fixes Built (87)): `Mc` was read in one pass at phase 1->2 and never again; in 100309
   Fremen's 11 armies read M then GFAR (`mflux` g1620.167) in the start pass, and one member marched (525k). `bcmo` now
   counts only armies that pass the march's reach test in the same pass; while no army of the go is sent, a go started on
