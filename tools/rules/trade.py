@@ -1150,8 +1150,11 @@ def build_spice_hold(cx, helpers, new_ids):
     which shrinks with the gap to nothing at the moment the estimate matters. When production alone cannot reach the buffer the
     ratio is 1 (all kept; the tax is the reason to hold, the Solari of the last seconds' sale is not). It applies only
     while production plus what the partners can credibly spare (their Spice above their own tax x TR_SHARE, rivals not held in a war: a faction at war with us is a partner unless a siege or a war decision of ours holds it,
-    the trade rule's own reading) covers the tax gap, else vanilla's ratio stands (a tax nothing can reach is no reason to keep
-    Spice the engine then takes whole). The tax itself is fixed for the period (`Contract.nextContract` sets `currentProdTax` from
+    the trade rule's own reading) plus the black market (up to SPX_BUYS purchases the Solari stock pays now, `rules/blackmarket.py`: the
+    market sells Spice for Solari, so the stock the miss would take whole is no longer unbuyable; 140258 Fremen g6002-6752: production
+    26 a day x 25 days = 644 against cost 656, stock 2, `spxout` cov 179 / need 653 at the window, vanilla's ratio 0 sold every Spice
+    of the flow for 750 s, the black market then saw a gap of 653 it could not close and bought nothing; the gap was 12) covers the
+    tax gap, else vanilla's ratio stands (a tax nothing can reach is no reason to keep Spice the engine then takes whole). The tax itself is fixed for the period (`Contract.nextContract` sets `currentProdTax` from
     the harvest of the period just ended, so the cost read now is the cost at the due time; it grows from tax to tax, not
     inside one: killplan 20261218-082449 `taxpre` w 0 / w 1 / `taxat` read the same cost). Never lowered; a stock that covers
     the tax leaves vanilla's ratio. Row `spxhold` (f, tr% vanilla's ratio, want%, need, buf, rem, pd raw Spice per day, pool)
@@ -1159,6 +1162,8 @@ def build_spice_hold(cx, helpers, new_ids):
     SPX_LOG_T s. When production plus the pool cannot reach the tax (vanilla's ratio stands: the miss takes the whole stock, so
     keeping part of it buys nothing and its sale is worth Solari) and the tax is inside TR_WINDOW, row `spxout` (f, need, cov
     = production to the tax plus the pool, pool, rem, pd, stk, cost) says so."""
+    from rules.blackmarket import _offer  # here: the black market module is a sibling rule, not an import of this one
+    spice_q, sol_q = _offer()
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkSpiceExchange')
     fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
     b = B(fb)
@@ -1212,6 +1217,18 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.label('spe')
     # ---- the share production needs; all of it only when production plus the partners can close the gap
     fb.op('Add', dst=cov, a=cov, b=pool)
+    # ---- Spice the black market sells for Solari (rules/blackmarket.py, one purchase = spice_q for sol_q): up to SPX_BUYS purchases the
+    # Solari stock pays now count as reach, so a tax production + pool miss by a few purchases keeps the whole flow (140258 Fremen g6002:
+    # stock 2, cost 656, production to the tax 594, vanilla sold all of it, 3.7k Solari idle)
+    bm = _f(fb, cx)
+    fb.op('Mov', dst=bm, src=zero)
+    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSLt', a=sol, b=b.const('f64', sol_q), offset='bmd')
+    fb.op('Mov', dst=bm, src=b.const('f64', spice_q))
+    fb.op('JSLt', a=sol, b=b.const('f64', sol_q * SPX_BUYS), offset='bmd')
+    fb.op('Mov', dst=bm, src=b.const('f64', spice_q * SPX_BUYS))
+    fb.label('bmd')
+    fb.op('Add', dst=cov, a=cov, b=bm)
     fb.op('JSLt', a=cov, b=need, offset='out')  # out of reach: vanilla's ratio stands (row `spxout` names why)
     fb.op('Mov', dst=want, src=one)
     fb.op('JSLte', a=pd, b=zero, offset='wset')
@@ -1225,12 +1242,12 @@ def build_spice_hold(cx, helpers, new_ids):
     b.call('logic.faction.Contracts.setTradeRatio', cm, want)
     _throttle(fb, b, cx, 'spxhold', fac, SPX_LOG_T, 'end')
     _log_ev(fb, b, cx, helpers, 'spxhold', [('f', fb.get(fac, 'kind')), ('tr%', tr), ('want%', want), ('need', need), ('buf', buf),
-                                            ('rem', rem), ('pd', pd), ('pool', pool)])
+                                            ('rem', rem), ('pd', pd), ('pool', pool), ('bm', bm)])
     fb.op('JAlways', offset='end')
     fb.label('out')  # killplan 20261218-112940 Smugglers g4240-4500: need 197, production 0, pool 0 -> no row said why vanilla's ratio stood
     fb.op('JSGte', a=rem, b=b.const('f64', TR_WINDOW), offset='end')  # only inside the trade window: the tax is near and still short
     _throttle(fb, b, cx, 'spxout', fac, SPX_LOG_T, 'end')
-    _log_ev(fb, b, cx, helpers, 'spxout', [('f', fb.get(fac, 'kind')), ('need', need), ('cov', cov), ('pool', pool), ('rem', rem),
+    _log_ev(fb, b, cx, helpers, 'spxout', [('f', fb.get(fac, 'kind')), ('need', need), ('cov', cov), ('pool', pool), ('bm', bm), ('rem', rem),
                                            ('pd', pd), ('stk', stock), ('cost', cost)])
     fb.label('end')
     fb.end_try(guard)

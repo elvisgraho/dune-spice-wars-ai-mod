@@ -1092,6 +1092,7 @@ TR_TRIES = 3         # offers per faction and tax
 TR_TTL = 60          # s: a published need not refreshed is dead
 TR_BUSY = 3          # s: a trade attempt marked in progress blocks a second one this long
 SPX_LOG_T = 60       # s: `spxhold` log throttle per faction (a diagnostic pace)
+SPX_BUYS = 2         # black-market purchases (150 Spice each for 300 Solari) the Spice hold counts as reach when the Solari stock pays them (rules/trade.py `build_spice_hold`)
 QH_LOG_T = 60        # s: `qhold` log throttle per faction (a diagnostic pace; rules/questhold.py)
 TR_IN_WIN = 450      # s before the tax inside which an incoming deal is read against the shortfall (15 game days)
 TR_IN_EPS = 5        # Spice: an incoming deal that deepens the gap by no more than this passes
