@@ -79,6 +79,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (129) (2bce28e + c92b592, unrun; refines 057b243 / Built (127)): the campaign's foothold pick asks for water
+  when every candidate is out of supply reach. `bkcamp/muster.py` `_village_leg(lack=)` keeps the smallest shortfall
+  over the pass (`reachwater.min_lack`); at the `footx` why 4 exit `reachwater.note_pick_lack` writes it into the same
+  `rneed` record, only when candidates were dropped for reach (`nl` > 0) and none was left (`nc` 0): a pick with a
+  reachable candidate asks for nothing. Evidence (112940): Smugglers `footx` why 4 `nc` 0 `nl` 8-12 g1215-1770 (ms
+  125-145, no failed `trippick`, first `rwater` g2966); Atreides g2530-5350; Harkonnen g540-1940. The claim-loop
+  gates (`mskip` `gs` 0 here) test current supply and feed nothing. Check: `rwater` / water research during a `footx`
+  why 4 `nc` 0 stall; none from a pick with `nc` > 0.
   Built (128) (de54789, unrun; closes Built (126)'s raid item): a strike member's raid leaves the leader's other villages
   to the strike. `rules/raidlaunch.py`'s candidate scan calls `vs_yield` (the strat press's predicate: the member's own
   fresh `bcvsf` post naming the leader's V) after the main-base skip; neutral and non-leader villages unchanged, a
