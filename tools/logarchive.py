@@ -197,7 +197,8 @@ def derive_setup(scenario):
         'factions': factions, 'slot': slot, 'slot_faction': slot_faction,
         'seed': int(seeds[-1]) if seeds and seeds[-1].isdigit() else None,
         'controls': {f: ('vanilla' if f in vanilla else 'mod') for f in factions},
-        'difficulty': ('Insane (allFactionsNewGame); the slot faction reads Medium after `ai true`' if new_game else None),
+        'difficulty': (f'{scenario.get("aiDifficulty") or "Insane"} (allFactionsNewGame); the slot faction reads Medium after `ai true`'
+                       if new_game else None),
         'blocking': new_game, 'allow_victories': allow,
         'blocked_victories': [v for v in blockable if v not in allow] if new_game else None,
         'enabled_victories': (allow + ['Supremacy']) if new_game else None,

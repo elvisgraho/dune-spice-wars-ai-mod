@@ -106,6 +106,16 @@ def enum_singletons(code, enum_name):
     return etype, by_name
 
 
+def _new_game_closure(code):
+    """The `allFactionsNewGame` console closure: the one function that sets `gameplay.blockedVictories`."""
+    field = next(i for i, s in enumerate(code.strings.value) if s == 'blockedVictories')
+    hits = [f for f in code.functions
+            if any(op.op == 'DynSet' and op.df['field'].value == field for op in f.ops)]
+    if len(hits) != 1:
+        raise ValueError(f'allFactionsNewGame: expected one function setting blockedVictories, found {len(hits)}')
+    return hits[0]
+
+
 def _blocked_victory_slot(code, name):
     """(function, op index of the `name` slot, filler global) in the `allFactionsNewGame` console closure: it builds
     `gameplay.blockedVictories = [Hegemony, Political, Economy]` from three `GetGlobal` + `SetArray` ops, one global per
@@ -116,12 +126,7 @@ def _blocked_victory_slot(code, name):
         etype, by_name = enum_singletons(code, 'logic.state.EndReason')
     except ValueError:
         raise ValueError('allow-victory: enum logic.state.EndReason not found')
-    field = next(i for i, s in enumerate(code.strings.value) if s == 'blockedVictories')
-    hits = [f for f in code.functions
-            if any(op.op == 'DynSet' and op.df['field'].value == field for op in f.ops)]
-    if len(hits) != 1:
-        raise ValueError(f'allow-victory: expected one function setting blockedVictories, found {len(hits)}')
-    f = hits[0]
+    f = _new_game_closure(code)
     three = ('Hegemony', 'Political', 'Economy')
     if any(n not in by_name for n in three):
         raise ValueError(f'allow-victory: EndReason globals found for {sorted(by_name)}')
@@ -149,10 +154,43 @@ def _allow_victory(name):
     return patch
 
 
+AI_DIFFICULTIES = ('Easy', 'Normal', 'Hard', 'Insane')  # player `ai.difficulty` 0-3 (menu labels Easy / Hard / Insane; data 2 Hard, 3 Insane)
+
+
+def _ai_difficulty(name):
+    """Testbed only (scenario `aiDifficulty`): `allFactionsNewGame` gives every AI seat `ai: {difficulty: 3}` (Insane), one
+    `Int` -> `ToDyn` -> `DynSet difficulty` in its player loop. The `Int` reads the int-table entry of the named level instead,
+    so the AI seats get that level's start bonus (`faction.startResourcesByDifficulty`: Hard +500 Solari +200 Plascrete,
+    Insane +1000 / +400, none below Hard) and read that level's per-difficulty `AI_*` constants."""
+    want = AI_DIFFICULTIES.index(name)
+
+    def patch(code, wormtest=None, campaign_target=None, optest=None, roleplay=None):
+        f = _new_game_closure(code)
+        fields = {i for i, s in enumerate(code.strings.value) if s == 'difficulty'}
+        sets = [i for i, op in enumerate(f.ops) if op.op == 'DynSet' and op.df['field'].value in fields]
+        if len(sets) != 1:
+            raise ValueError(f'ai-difficulty: expected one DynSet difficulty in allFactionsNewGame, found {len(sets)}')
+        src = f.ops[sets[0]].df['src'].value
+        todyn = [k for k in range(sets[0]) if f.ops[k].op == 'ToDyn' and f.ops[k].df['dst'].value == src]
+        if not todyn:
+            raise ValueError('ai-difficulty: no ToDyn writes the difficulty value')
+        reg = f.ops[todyn[-1]].df['src'].value
+        load = [k for k in range(todyn[-1]) if 'dst' in f.ops[k].df and f.ops[k].df['dst'].value == reg]
+        ints = [getattr(v, 'value', v) for v in code.ints]
+        if not load or f.ops[load[-1]].op != 'Int' or ints[f.ops[load[-1]].df['ptr'].value] != 3:
+            raise ValueError('ai-difficulty: the difficulty is not the Int 3 (Insane) this patch expects')
+        if want not in ints:
+            raise ValueError(f'ai-difficulty: no int-table entry {want}')
+        f.ops[load[-1]].df['ptr'].value = ints.index(want)
+        return {'op': load[-1], 'level': want}
+    return patch
+
+
 # Structural patches: id -> fn(code, wormtest, campaign_target) -> report dict (must raise if anything isn't found)
 STRUCTURAL = {
     'ai-log': _ai_log,
     **{f'allow-victory-{n}': _allow_victory(n) for n in ALLOWABLE_VICTORIES},
+    **{f'ai-difficulty-{n}': _ai_difficulty(n) for n in AI_DIFFICULTIES if n != 'Insane'},
 }
 
 

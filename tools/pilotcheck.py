@@ -21,7 +21,7 @@ BASE_CAPS = {'Authority': 500, 'Influence': 200, 'Manpower': 300, 'Plascrete': 5
 # `startResourcesByDifficulty` entry of its aiDifficulty (decompiled; additive, never a replacement). Under allFactionsNewGame the AI seats
 # are Insane (difficulty 3: data row Solari 1000, Plascrete 400); the human slot is not AI at finalize (it is switched by `ai true` later), so it
 # gets no bonus. The sum is then clamped by the storage cap.
-INSANE_BONUS = {'Solari': 1000, 'Plascrete': 400}
+DIFFICULTY_BONUS = {'Hard': {'Solari': 500, 'Plascrete': 200}, 'Insane': {'Solari': 1000, 'Plascrete': 400}}  # data, per AI seat
 CHARTER_BY_G = 700.0   # a macro-granted charter must show before the first council has closed (g 600 + margin)
 FIRST_S = 30.0   # a snap row this early is the start stock
 
@@ -68,14 +68,14 @@ def check(rows, launch, installed_boots=None, source_map_matches=None):
         out.append(_c('start resources', 'unknown', 'no start_resources in the launch record' if not res else f'no snap row within {FIRST_S:g} s'))
     else:
         caps = dict(BASE_CAPS, **((launch.get('scenario') or {}).get('resourceCaps') or {}))
-        insane = str(setup.get('difficulty') or '').startswith('Insane')
+        bonus = DIFFICULTY_BONUS.get(str(setup.get('difficulty') or '').split(' ')[0], {})
         slot = setup.get('slot_faction')
 
         fres = (launch.get('scenario') or {}).get('factionResources') or {}   # per-faction start stock replaces the shared one
 
         def expected(f, k, v):
             v = (fres.get(f) or {}).get(k, v)
-            v = v + (INSANE_BONUS.get(k, 0) if insane and f != slot else 0)
+            v = v + (bonus.get(k, 0) if f != slot else 0)
             return min(v, caps.get(k, v))
         diffs = [f'{f} {k}: expected {expected(f, k, v):g} (launch {v:g}, cap {caps.get(k, "none")}), snap {first[f].get(SNAP_KEYS[k])}' for f in first
                  for k, v in res.items() if k in SNAP_KEYS and isinstance(v, (int, float)) and first[f].get(SNAP_KEYS[k]) != expected(f, k, v)]

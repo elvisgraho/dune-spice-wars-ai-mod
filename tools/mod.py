@@ -511,9 +511,12 @@ def tool_hash():
 
 
 def testbed_patch_ids(sc):
-    """The testbed's boot patches: the fixed set, plus one `allow-victory-<name>` per `allowVictories` entry (never in a plain install)."""
+    """The testbed's boot patches: the fixed set, plus one `allow-victory-<name>` per `allowVictories` entry and
+    `ai-difficulty-<level>` for an `aiDifficulty` below Insane (never in a plain install)."""
+    level = sc.get('aiDifficulty', 'Insane')
     return (TESTBED_BOOT_PATCHES
-            + [f'allow-victory-{n}' for n in sc.get('allowVictories', [])])
+            + [f'allow-victory-{n}' for n in sc.get('allowVictories', [])]
+            + ([f'ai-difficulty-{level}'] if level != 'Insane' else []))
 
 
 def build_boots(todo, patch_ids, wormtest=None, campaign_target=None, optest=None, roleplay=None):
@@ -647,12 +650,14 @@ def scenario_speed(sc):
 
 
 def check_fast_keys(sc):
-    """Validate the fast-testing keys (`speed`, `allowVictories`) before any build."""
+    """Validate the fast-testing keys (`speed`, `allowVictories`, `aiDifficulty`) before any build."""
     scenario_speed(sc)
     import boot  # needs crashlink (.venv)
     allow = sc.get('allowVictories', [])
     if not isinstance(allow, list) or len(set(allow)) != len(allow) or any(n not in boot.ALLOWABLE_VICTORIES for n in allow):
         raise SystemExit(f'ERROR: scenario allowVictories must be a list of distinct names from {list(boot.ALLOWABLE_VICTORIES)}, got {allow!r}')
+    if sc.get('aiDifficulty', 'Insane') not in boot.AI_DIFFICULTIES:
+        raise SystemExit(f'ERROR: scenario aiDifficulty must be one of {list(boot.AI_DIFFICULTIES)}, got {sc.get("aiDifficulty")!r}')
 
 
 def check_roleplay(sc):

@@ -1,0 +1,46 @@
+{
+  "_doc": "Realistic game: the game's own start (faction.startResources, each main base's own start units: `startResources` and `armies` empty), every AI seat on Normal difficulty (`aiDifficulty`: no startResourcesByDifficulty bonus, the Normal AI_* constants; the slot faction reads Medium after `ai true`), Hegemony, Political and Economy victories enabled, no grants, no forced wars, no L, no test switches. Map 130 cells (about the game's Medium map), speed x8. The match ends at the first real victory (`win` blk 0) or the time cap.",
+  "startResources": {},
+  "armies": {},
+  "factions": [
+    "Atreides",
+    "Harkonnen",
+    "Smugglers",
+    "Fremen"
+  ],
+  "humanSlot": 1,
+  "mapCells": 130,
+  "noFog": false,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "info"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "constants": {},
+  "lateMinutes": 0,
+  "speed": 8,
+  "grantDevelopments": {},
+  "allowVictories": [
+    "Hegemony",
+    "Political",
+    "Economy"
+  ],
+  "aiDifficulty": "Normal"
+}
