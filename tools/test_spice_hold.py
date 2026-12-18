@@ -34,7 +34,7 @@ class SpiceHold(unittest.TestCase):
                    'logic.faction.Contracts.getNextContractDate': lambda c: now + rem,
                    'logic.faction.Contracts.setTradeRatio': lambda c, v: sets.append(v)}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
-        p.handlers[frame['fid']] = lambda *a: called.append(a)
+        p.handlers[frame['site'].df['fun'].value] = lambda *a: called.append(a)  # vanilla checkSpiceExchange
         self.assertEqual(p.run(0, {'r'}), 'r')
         return bool(called), sets, [r for r in p.logs if r.get('e') == 'spxhold']
 
