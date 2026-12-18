@@ -42,14 +42,32 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   g2727) and Hal-Al'fir (g3040) went through the leader-forecast exception (`fcsoon`): Atreides' public forecast listed
   both (`c2` 2 / 3 d) with `lq` 0 and no Atreides Annex order g2500-3500, while Harkonnen had Authority 291-366 vs cost
   142-201. `_forecast_lands_soon` now needs a live public capture (`vhl*p`); a guess slot is ours to Annex. `raid start`
-  logs `an` (Annex scan size) and `ak` (`okc` size). Agent on: Harkonnen had no `acand` / `ascore` g2060-3230 while 11
-  armies were free for a raid. Check: no `raid start` on a neutral guess slot; `skip why annex`, then an Annex order.
+  logs `an` (Annex scan size) and `ak` (`okc` size); the scan gap -> Built (78). Check: no `raid start` on a neutral guess slot; `skip why annex`, then an Annex order.
   Built (68) (a575951, unrun; log only): no `cnact surp` in 082449 because Smugglers, at the Influence cap (200, obj
   none, `rv` 0) g2400-3240, read Standing 224 / 237 at councils 4-5 (`cnf sd`), under the 250 every non-Governor charter
   needs (Representative 350): no charter passed `isEligible`, and `emit_surplus_invest` left silently. It now logs the
   exit: `cnact` act `nosurp` why obj / keep / elig / gov / chosen / top / inc / cost / rival / refused, once per faction,
   council and reason (map `cnsk`), with `sd`, `ne`, `ks`, `sp`, `flr`, `orv`, `us`. Test trimmed to breakage. Check:
   `nosurp elig` with `sd` under 250 at the cap.
+  Built (79) (b719311, unrun; reorders siege step 4's fallback): Rabnah / Za-iel (+1800 each) went to Atreides'
+  Peaceful Annex, which data `onlyForFactions` gives Atreides only, so no member of 082449 could answer it. No raid row:
+  raid's list is vanilla's Pillage `getSiegeableVillages` (considerSupply, unreconned out; only Annex scans widen via
+  `ascan`), and Rabnah was 700+ from every member's land; Fremen's Annex list had it (`acand` g2740, `space stuck` x8).
+  Built: a member that holds the ability takes a neutral village in its plan leader's public slots (level >= 1,
+  `_forecast_capture`) as the first Peaceful Annex candidate, from Authority above a fresh `bkden` need only; the engine
+  refuses an occupied or Devastated village; a refused forecast village logs `pannex` `r` (vil / inf / zone / hop / den /
+  ord / refusal). Unread: whether the engine lets a second capture start on a village under the leader's capture. Check
+  (Atreides member, non-Atreides leader): `pannex` Success on a `pu1-3` village, `footgo` timing unchanged.
+  Built (78) (be0812e, unrun; adds to ab70233 / 1841d70 / f50fa4e / ee57401): (1) Harkonnen's Annex scoring g2060-3230 did
+  run: the kill-plan denial (`bkden rd 1`, need 280, `footx` why 4 then 5) dropped every neutral Annex (cost 142-201 >
+  DEN_CHEAP x need and au - need < cost; gauge `Invalid` x54) until au - need reached the cost (Annex g3234); dropped
+  villages are unscored, so `okc` / `aa` missed them and raid pillaged them. Raid now tests the candidate it is about to
+  launch on with `capcontest.annex_now` directly (neutral, not press / fear target / live leader capture; `raid skip why
+  annex` `au`). The denial hold stands (6c0e8e9, 221611). (2) Smugglers' pack idle g1521-1740 (`skip annex` on every village
+  at au 78-107 vs cost 175-205): `_annex_soon` multiplied the per-DAY `getCachedResNetProd` by 45 s (= 45 days, +315); now
+  x RAID_ANNEX_SOON / CAP_DAY (+10). Siege step 1e shares it. Check: no `raid start` on a payable reachable neutral;
+  Smugglers short of Authority raid villages outside their next Annex choices. Live question: Authority idled 298-422
+  under the denial hold while the foothold was power-bound (`footx` `eta` / `pb` / `pn`).
   Built (77) (f66efc1, unrun; adds to 3c4ed40 / ce3e699): the Arrakeen strike was dropped mid-fight when base life
   crossed VP_OBS_MIN 0.25 taken (g2500, 150-290 hp/s): the whole-history pace (35 d from the first damage g1430, two weak
   tries and their musters) replaced the prior, `kd` 29 -> 73 vs `elr` 41, `rej kill` -> disrupt (level 1) -> `_march_sweep`
@@ -384,7 +402,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   while the way on is no longer than the way back (`_village_leg` `walker`; Harkonnen's Rabnah `footgo` g2770 10 armies,
   then `mskip gs 7 n 0` g2800, same g3425; `mskip` gains `sp`). Kept: `bkden rd 1` (904bc85 / 6c0e8e9 / 221611); the
   g3040 Hal-Al'fir Pillage cancel (a prio-10 Defense at home). Check: `mskip` `sp`, an order on `pu` villages after
-  `footgo`, no `skip race` on a public-slot village. Agent on: Rabnah (700+ from every member, no raid row at all).
+  `footgo`, no `skip race` on a public-slot village. Rabnah -> Built (79).
   Built (74) (3b156b5, unrun; narrows c75ce4e's fixed due): strike 1 (g1370) sent Fremen's 2 armies (197k vs Da 400k,
   floor 120k) in alone by `kstrike why arrive`: `kdue` 1255 was fixed by the first pass with a walk while Fremen (foothold
   hold) and Smugglers' 16 armies (`gofoot`) first left at g1340, so `gr_ar` read Smugglers unable to land by kdue +
