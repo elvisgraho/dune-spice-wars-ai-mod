@@ -32,9 +32,10 @@ militia fight, a fight off our land, a stranded army.
 - `sdrop-trip`: the supply read in vanilla's siege supply check (AIOrders.hx:1943: InsufficientSupply when the path
   cost > SD_VAN_K x the lowest army supply; closure found by its estimateSupplyCost call) -> wrapper: for a non-mech
   army whose order holds our lock, or (then locking it: act lock why trip) whose faction holds a free drop and whose
-  target lies beyond vanilla's reach (zones from our territory > maxSupplyDistZones: reached through SD_ZONES), it reads
-  (supply - SUP_RESERVE) / SD_VAN_K: the trip may spend all but the reserve, the drop at the target covers the fight
-  and refills for the way home.
+  target lies beyond vanilla's reach (zones from our territory > maxSupplyDistZones: reached through SD_ZONES), or
+  lies within it but fails the plain read by the shared check (`aimod_vsup`: a faction at max supply 105 reaches ~139 off
+  its land, one zone is 140+; killplan 065454), it reads (supply - SUP_RESERVE) / SD_VAN_K: the trip may spend all but
+  the reserve, the drop at the target covers the fight and refills for the way home.
 Cast = `AbilityManager.canUseAbilityOn` / `useAbilityOn("SupplyDrop", {src: DisplayTarget.Spying(fac), zone})` as
 vanilla's case. Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -552,7 +553,7 @@ def build_sdrop_trip(cx, helpers, new_ids):
     fb.op('SafeCast', dst=ts, src=seen)
     fb.op('Sub', dst=ts, a=b.field(_state(fb, b, cx), 'time'), b=ts)
     fb.op('JSGt', a=ts, b=b.const('f64', SD_FRESH), offset='end')
-    # only a trip beyond vanilla's own reach needs it (near orders keep the normal check and leave the drop free)
+    # a trip beyond vanilla's own reach needs it; a near order only when its plain read fails (below)
     fb.op('JNull', reg=ordr, offset='end')
     tz = b.call('ent.Entity.get_zone', b.call('logic.ai.AIOrder.getTarget', ordr))
     fb.op('JNull', reg=tz, offset='end')
@@ -565,7 +566,16 @@ def build_sdrop_trip(cx, helpers, new_ids):
     _box_true(fb, cx, tr)  # considerAirfields is Null<Bool>: box it (a raw Bool there threw in the trap)
     zd = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=zd, fun=gd.findex.value, arg0=tz, arg1=pf, arg2=tr)
-    fb.op('JSLte', a=zd, b=b.field(mil, 'maxSupplyDistZones'), offset='end')
+    fb.op('JSGt', a=zd, b=b.field(mil, 'maxSupplyDistZones'), offset='tr_far')
+    # a near order (killplan 065454: Fremen at max supply 105, net water 11, every enemy village 143+ off its land, 17 armies and a
+    # ready drop idle for 1200 s) needs the drop exactly when the shared check says its plain read fails: aimod_vsup is the plain
+    # verdict for a near target (the lift counts only beyond vanilla's reach); `aimod_vsupd` (the launch filters) credits the same lift
+    nte = b.call('logic.ai.AIOrder.getTarget', ordr)
+    fb.op('JNull', reg=nte, offset='end')
+    nok = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=nok, fun=helpers['vsup'], arg0=own, arg1=0, arg2=nte)
+    fb.op('JTrue', cond=nok, offset='end')
+    fb.label('tr_far')
     # denial reading (step 2's filter, bkstate `denial_need`): while our foothold capture is bound by Authority and the base
     # is out of reach, a new trip lock only on the leader's village or our foothold capture; a neutral trip keeps vanilla's
     # read and the drop stays free for the raid / the campaign

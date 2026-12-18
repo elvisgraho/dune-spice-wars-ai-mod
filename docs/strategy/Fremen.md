@@ -42,6 +42,8 @@ Good vs Corrino (skirmishers on riflemen), Smugglers (dive on snipers), Ecaz, Ve
 - Worm rides need sand paths (rock blocks them); after 5k rides reach farther: threat ETAs from Fremen armies can be shorter than walking paths suggest (*unverified* in `aimod_threat`).
 - A pillaged allied sietch stops serving as a rally / heal point; plans relying on it re-check after each pillage.
 
+- Reach is water (D, REVERSING "Army max supply"; govlead 065454): max supply 105 at net water 11 against 330 at 50, so every extra army and building shortens how far a siege can walk (139 off land at 105, 440 at 330). A strong Fremen keeps water up (Wind Traps, Desert Trekkers +10) and does not idle 19 armies; ours let net water fall 50 -> 11 while it sat at Authority 500, and its targets (143-205 off its land) fell out of reach. Allied sietches resupply an army standing at them (`canSupply`) but are not no-drain ground.
+
 **Against Fremen:**
 - Pillaging its allied sietches cuts reinforcement, healing and trade income; Fremen restore one for 150 manpower + 1k Solari + 10 days (W).
 - Expect stealth in its territory and near its sietches (Desert Watchers): probes (R1) or contact-only detection.

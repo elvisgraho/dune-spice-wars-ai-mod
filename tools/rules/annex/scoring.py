@@ -903,7 +903,7 @@ def build_scoring(cx, new_ids, helpers):
     rka, rkl = _my_armies(fb, b, 1, 'rkc')
     rky = _army_loop(fb, b, rka, rkl, rkj, 'rka', 'rkrm')
     fb.op('JNotNull', reg=b.field(rky, 'harvestComponent'), offset='rka')
-    fb.op('Call3', dst=rkok, fun=helpers['vsup'], arg0=1, arg1=rky, arg2=rke)
+    fb.op('Call3', dst=rkok, fun=helpers['vsupd'], arg0=1, arg1=rky, arg2=rke)
     fb.op('JTrue', cond=rkok, offset='rkc')
     fb.op('JAlways', offset='rka')
     fb.label('rkrm')

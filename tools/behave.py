@@ -230,8 +230,9 @@ def _install(cx, helpers, new_ids):
     helpers['trip'] = build_trip(cx)  # rules/travel.py: supply distance, deep desert at its real drain
     new_ids.add(helpers['trip'])
     vcore = build_vsup_core(cx, land)  # rules/vsup.py: the vanilla siege supply check, one measure (raidsup, siege-join)
+    helpers['vsupd'] = build_vsup(cx, land, helpers['trip'], vcore, lifted=True)  # first: campaign_probe keeps the LAST build's frame (the plain one)
     helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
-    new_ids.update({vcore, helpers['vsup']})
+    new_ids.update({vcore, helpers['vsup'], helpers['vsupd']})
     helpers['route'] = build_route(cx)  # rules/travel.py: next zone on a path around the deep desert
     helpers['route_nw'] = build_route(cx, worm=False)  # ... the same without the worm-activity pass
     helpers['ddline'] = build_ddline(cx)  # rules/travel.py: a straight line crosses deep desert
