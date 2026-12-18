@@ -47,7 +47,7 @@ from rules.councilobj import inf_reserve
 from rules import reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
-from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
+from rules.trade import (war_trade_skip, C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
                          _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, auth_bound, upkeep_free, atb_zero)
 
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)
@@ -362,6 +362,7 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     xo = fb.reg(cx.t('ent.Object'))
     i, ri, stc = _i(fb, cx), _i(fb, cx), _i(fb, cx)
     fb.op('Mov', dst=i, src=b.const('i32', 0))
+    gpsh, gpbs = _pair_map(fb, b, cx, 'psh', fac), _pair_map(fb, b, cx, 'pbs', fac)
     wskip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=wskip, value=False)
     b.loop_head('gpl')
@@ -371,9 +372,9 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JNull', reg=x, offset='gpl')
     fb.op('JEq', a=x, b=fac, offset='gpl')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='gpl')
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='gpl')
-    fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)
+    fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)  # also rewrites the siege record `psh`
     fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='gpl')
+    war_trade_skip(fb, b, cx, st, fac, x, gpsh, gpbs, t, 'gpl')  # at war is no skip (REVERSING "Trade at war"); a siege or a war decision is
     pa, pb_, pc = _uid('gpa'), _uid('gpb'), _uid('gpc')
     a_ = _age(fb, b, cx, pto, x, t, pa, dst=q)
     fb.op('JSLte', a=a_, b=b.const('f64', PD_HOLD), offset='gpl')
@@ -390,6 +391,7 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JAlways', offset='gpsc')
     fb.label('gptr')
     fb.op('JTrue', cond=b.call('logic.state.DiplomacyManager.hasTreatyWith', dm, tname, fac, x), offset='gpl')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='gpl')  # an Agreement needs a Truce (GENERAL: Trade Agreement); resources do not
     gwi = _uid('gwi')
     war_intent(fb, b, cx, fac, x, gwi, t)  # rules/pactkeep.py: no agreement with a faction we mean to fight (tdec why war)
     fb.op('Bool', dst=wskip, value=True)

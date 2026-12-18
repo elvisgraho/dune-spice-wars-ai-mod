@@ -8,7 +8,7 @@ subtracted again). The conservative case takes TR_HARVEST of the harvest, the cr
 the conservative gap as a small expiring record (map `tneed`: amt, dl, cq, own, t; dead after TR_TTL) while the tax is within
 TR_WINDOW. A gap only the conservative case shows waits for TR_LATE (the no-deal plan: the harvest may close it).
 
-**Offer** (`aimod_ttick`, chain entry): every living faction is a candidate except itself, an at-war faction, the leader our
+**Offer** (`aimod_ttick`, chain entry): every living faction is a candidate except itself, an at-war faction a siege or a war decision of ours holds (the engine trades at war: REVERSING "Trade at war"), the leader our
 victory response targets (stance), a pair with an open offer of the pair dispatcher (`pto`), our own offer within TR_RETRY, a
 pair the engine refuses (`checkStartTrade`) and a partner whose Spice above its own tax cannot cover the ask. The partner's
 Spice and tax are what the trade window shows (a public fact); no other mod AI's maps are read. Acceptance is estimated apart
@@ -154,6 +154,19 @@ def _ctr_link(fb, b, cx, helpers, fac, x, t):
     _log_ev(fb, b, cx, helpers, 'tlink', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('old', old), ('new', new), ('vd', plan_did(fb, b, cx, fac))])
     b.call('haxe.ds.ObjectMap.remove', cm, fb.dyn(x))
     fb.label(no)
+
+
+def war_trade_skip(fb, b, cx, st, fac, x, psh, pbs, t, skip):
+    """Jump to `skip` when `x` is at war with `fac` AND a war the campaign holds: a siege either way (maps `psh` / `pbs`) or a war
+    decision of ours (`pactkeep.war_intent`: dmz, guard, base-kill proposals and their wake records). Falls through otherwise: a
+    faction at war with us is a trade partner like any other (the engine trades at war, REVERSING "Trade at war")."""
+    ok = _uid('wtk')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset=ok)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', psh, fb.dyn(x)), offset=skip)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', pbs, fb.dyn(x)), offset=skip)
+    war_intent(fb, b, cx, fac, x, ok, t)
+    fb.op('JAlways', offset=skip)
+    fb.label(ok)
 
 
 def build_trade_gap(cx):
@@ -601,6 +614,20 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     fb.op('Mov', dst=why, src=fb.string('tax'))
     fb.op('JAlways', offset='act')
     fb.label('inf')  # Influence below the council reserve (it pays the ballot)
+    # Solari / Plascrete a waiting pick holds (rules/reserve.py ledger `rvc`): a request pays only from stock - held, as our own gives do
+    for hres in ('Solari', 'Plascrete'):
+        nhd = _uid('thd')
+        hq, hv, hs = _f(fb, cx), _f(fb, cx), _f(fb, cx)
+        fb.op('Mov', dst=hq, src=zero)
+        _sum_res(fb, b, cx, pay_l, hres, hq)
+        fb.op('JSLte', a=hq, b=zero, offset=nhd)
+        reserve.held(fb, b, cx, fac, hres, hv)
+        fb.op('JSLte', a=hv, b=zero, offset=nhd)
+        fb.op('Sub', dst=hs, a=b.call('ent.Faction.getResource', fac, b.const('i32', TR_RES[hres])), b=hq)
+        fb.op('JSGte', a=hs, b=hv, offset=nhd)
+        fb.op('Mov', dst=why, src=fb.string('held'))
+        fb.op('JAlways', offset='act')
+        fb.label(nhd)
     fb.op('JSLte', a=pi, b=zero, offset='end')
     stock, rsv = _f(fb, cx), _f(fb, cx)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
@@ -895,6 +922,7 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     fb.op('JNull', reg=facs, offset='end')
     pto = _pair_map(fb, b, cx, 'pto', fac)
     att = _pair_map(fb, b, cx, T_ATT, fac)
+    psh, pbs = _pair_map(fb, b, cx, 'psh', fac), _pair_map(fb, b, cx, 'pbs', fac)
     x = fb.reg(cx.t('ent.Faction'))
     xo = fb.reg(cx.t('ent.Object'))
     i, ri, stc = _i(fb, cx), _i(fb, cx), _i(fb, cx)
@@ -909,17 +937,21 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     fb.op('JNull', reg=x, offset='tpl')
     fb.op('JEq', a=x, b=fac, offset='tpl')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='tpl')
-    nwar = _uid('tpw')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset=nwar)
-    fb.op('Add', dst=cwar, a=cwar, b=one)
-    fb.op('JAlways', offset='tpl')
-    fb.label(nwar)
-    fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)
+    fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)  # also rewrites the siege record `psh`
     nlead = _uid('tpd')
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset=nlead)
     fb.op('Add', dst=clead, a=clead, b=one)
     fb.op('JAlways', offset='tpl')
     fb.label(nlead)
+    # at war is no skip (the engine trades at war: REVERSING "Trade at war"); a war the campaign or a siege holds is
+    wsk = _uid('tpk')
+    war_trade_skip(fb, b, cx, st, fac, x, psh, pbs, t, wsk)
+    nwar = _uid('tpw')
+    fb.op('JAlways', offset=nwar)
+    fb.label(wsk)
+    fb.op('Add', dst=cwar, a=cwar, b=one)
+    fb.op('JAlways', offset='tpl')
+    fb.label(nwar)
     _age_skip = _uid('tpa')
     a_ = _age(fb, b, cx, pto, x, t, _age_skip, dst=q)
     nho = _uid('tph')
@@ -1117,7 +1149,7 @@ def build_spice_hold(cx, helpers, new_ids):
     20261218-082449, Harkonnen g2234: gap 10 left a 10 % margin of 1 Spice, the tax missed by 1: `taxat` cost 584 stock 583),
     which shrinks with the gap to nothing at the moment the estimate matters. When production alone cannot reach the buffer the
     ratio is 1 (all kept; the tax is the reason to hold, the Solari of the last seconds' sale is not). It applies only
-    while production plus what the partners can credibly spare (their Spice above their own tax x TR_SHARE, rivals not at war:
+    while production plus what the partners can credibly spare (their Spice above their own tax x TR_SHARE, rivals not held in a war: a faction at war with us is a partner unless a siege or a war decision of ours holds it,
     the trade rule's own reading) covers the tax gap, else vanilla's ratio stands (a tax nothing can reach is no reason to keep
     Spice the engine then takes whole). The tax itself is fixed for the period (`Contract.nextContract` sets `currentProdTax` from
     the harvest of the period just ended, so the cost read now is the cost at the due time; it grows from tax to tax, not
@@ -1156,6 +1188,9 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('Mul', dst=cov, a=pd, b=rem)  # what production brings before the tax
     # ---- what the partners can spare: their Spice above their own tax, TR_SHARE of it, rivals not at war with us
     fb.op('Mov', dst=pool, src=zero)
+    ht = _f(fb, cx)
+    fb.op('Mov', dst=ht, src=b.field(st, 'time'))
+    hpsh, hpbs = _pair_map(fb, b, cx, 'psh', fac), _pair_map(fb, b, cx, 'pbs', fac)
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset='end')
     x = fb.reg(cx.t('ent.Faction'))
@@ -1168,7 +1203,7 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JNull', reg=x, offset='spl')
     fb.op('JEq', a=x, b=fac, offset='spl')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='spl')
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='spl')
+    war_trade_skip(fb, b, cx, st, fac, x, hpsh, hpbs, ht, 'spl')
     fb.op('Sub', dst=sur, a=b.call('ent.Faction.getResource', x, b.const('i32', 0)), b=b.call('ent.Faction.getCurrentContractCost', x))
     fb.op('JSLte', a=sur, b=zero, offset='spl')
     fb.op('Mul', dst=sur, a=sur, b=_ratio(fb, b, TR_SHARE))
