@@ -397,8 +397,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (Fremen 11, Smugglers 12). New: `approach` `su`, `strike` `Mc`. Check: no `loss hold` after `strike start why
   camp`; `pmx gfar` / `gofoot` for 135-supply stacks, no `starved` within 60 s of an `admit`. 7c39bd2 (unrun): raze.py's
   wave loop skips `strc` armies too (no other `march_release` caller reads the strike as a hold); muster.py's village
-  refill gate scales its `ndland` credit by `shared._detour`, the one helper `_arrive_gate` uses. Open: the Fremen column fled strung out at raw 79 vs
-  387k (retreat knows no marching stack; no evidence for a hold number yet).
+  refill gate scales its `ndland` credit by `shared._detour`, the one helper `_arrive_gate` uses. The Fremen column that fled strung out at raw 79
+  vs 387k is covered by the march stack (9ee6e6c, below).
 - Killplan `020953` (ef2c1cd: council commit hold on placed ballots, Governor race, annex hold / reach / apay, worm
   remnant cut, micro flee skip, raids vs Annex, astall, march / go fixes): council 1 passed (no freeze), Atreides
   Hegemony win g3752 (005819: g3839). Seen working: one `cnact commit` per faction at all 6 councils (`cap` 0),
