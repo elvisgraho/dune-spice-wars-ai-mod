@@ -858,8 +858,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   g3748 after `hunt abort why supply` (457 out); the reachable Tab-lab / Ulval read `sfc` 0.5-0.88 against the 1.2 bar
   (`space why fc` 31). Gate 1d's bar for an Annex whose village takes Hegemony to H_WIN is now `SIEGE_FC_FINISH` 0.75 (a
   judgment; `sfc` `bar`; `defend` still first; other captures keep 1.2, 50cb50c). Check: `sfc` `bar` 0.75 then an Annex
-  order at fc 0.75-1.2. Open (agent running): the Peaceful Annexation fallback never fired for Qal-ur / Aldalus / Yanit and
-  Aranin was never a candidate. Agent running: the leader's own Annex stall at 29.3k. Built
+  order at fc 0.75-1.2. Built (30) (ce07e83, e66667c, unrun): 0 `trap` rows; the ability was asked once (g3511 Qal-ur,
+  refused, reason unknown), then Qal-ur went `stuck` and `areach`-dropped and the pick moved to Fremen's Tab-lab (not
+  neutral; its `space`-blocked path skipped step 4); Aranin was Pillaged by Smugglers (Devastated blocks the ability). The
+  win was vanilla's own `pstart` on Damwahad g4350. Now the `areach` drop gives a neutral unreachable Annex candidate the
+  ability (`annex/pannexreach.py`, one per pass) and step 4 runs on a refused launch (not `auth`) and falls back to the
+  neutral village nearest the base (`pannex_fallback.py`, `checkUseAbilityOn`). Field `pa` on `areach` / `nolaunch` /
+  `space` names the refusal; `pannex` gains `for`. Check: `pa` names the g3511-type refusal; `pannex` rows for unreachable
+  neutral villages; no idle Authority > 300 with Influence > 200 while neutral villages stand. Agent running: the leader's own Annex stall at 29.3k. Built
   (27) (d325f79, 927952b, unrun): the member's reach test credited max supply to every army (`_arrive_gate(full=True)`)
   while the dispatch used its own supply; supply refills only at a village (vanilla's Resupply trip under 0.9, or an
   annex), so in go 1 (g1650-1785) 12 of Smugglers' 15 armies at su 93-99 % (d 988-999) were never refilled: `pmx sh` 426k
@@ -903,7 +909,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (kd 8 -> 17 -> 29, base still 73 %, elr 14) and `rej kill` dropped the plan to `disrupt` at g3190; `victory.py`'s clock
   now stands still while we are at peace with the stored target (extends 3c4ed40). Check: `cnact` DiplomaticCongresses
   `fl pool` `nd` > 0; `vplan` stays `intervene` through a forced peace; `bcgo` on the base after the wars return.
-  Killplan 070433 (e59a4c7: Built 19-28) running. Merged after it, unchecked: Built (29), (g5b), (g4b), (cg3).
+  Killplan 070433 (e59a4c7: Built 19-28) running. Merged after it, unchecked: Built (29), (30), (g5b), (g4b), (cg3).
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
   ballots and hopeless drops (13 `lost`, none free) but 3 paid ballots were lost, ~2010 Influence (050737: ~510):
