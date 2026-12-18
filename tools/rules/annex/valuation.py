@@ -1252,9 +1252,9 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     # the top N takes one half the time (the swap kept the best at 0.99 x); and a gauge that last ended MissingResources fires now
     fb.label('an_dro')
     # annex-keep's ranking (map `akrank`, rules/annexkeep.py) keeps the unpayable top village: `akeep` holds what we want most
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'akrank'), fb.dyn(fac)), offset='an_dw')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'akrank'), fb.dyn(fac)), offset='an_dwk')
     drop_unaffordable(fb, b, cx, fac, n, res, i, se, prs2, gld, affordable)
-    fb.label('an_dw')
+    fb.label('an_dwk')
     wake_gauge(fb, b, cx, helpers, fac, n)
     fb.label('an_lgb0')
     fb.op('JNotNull', reg=best, offset='an_lgb')
