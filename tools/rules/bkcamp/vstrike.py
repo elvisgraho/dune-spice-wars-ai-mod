@@ -10,7 +10,7 @@ User 2026-12-18: "when someone is leading hegemony we also can take that faction
 attacking base ... gathering and waiting on enemy territory is usually inefficient, most players have big stacks (all units) and just plow
 through, annexing or pushing base".
 
-What: a level-1 member (kill rejected: no base strike runs, none is ever blocked; a level-2 member and level 0 never enter here) runs the
+What: a level-1 member (kill rejected: no base strike runs, none is ever blocked; a level-2 member enters only through `vs_l2` below, level 0 never) runs the
 muster's attrition capture (`muster.py`: pack at the gathering point, one siege, Annex, else Liberate, else Pillage) with ONE village of
 the leader's as the reference point, the same one for every member: V = the leader's attackable village (not deep desert) with the smallest
 distance to our no-drain land (`aimod_ndland`) / (1 + HEG_PREF x `aimod_vheg`: a special region's level, a working Crafts Workshop; a
@@ -32,12 +32,19 @@ Not touched: the base campaign (level >= 1 plan members at level 2 run their own
 starts), the strat press and raid (they keep the armies this section leaves unclaimed), the denial / chain / reach readings (skipped under
 `cpm`, as in capture mode).
 
+Arrival sync (`vs_walk`, `vs_launch`, `vs_shift`): each member's counted armies post their longest walk to V and the launch test posts the longest one of the
+gathered packs (`bcvsd`); a member's own launch is the coalition's `bcffgo` plus the difference, so the packs land together (the gathering points lay
+140-290 from V). Level 2, phase 0 (`vs_l2`): a member whose foothold pick ended with no village while the entry bar is unmet re-enters the pass as a
+striker for V; never when the muster can start, never while the chain waits on Authority. Strat press (`vs_yield`): a member of the strike presses
+no leader village but V (the pick and the keep), so the factions never split their armies over two.
+
 Log `bcamp` act `vstrike` (f, vd, tf, tgt V, hw its Hegemony weight), once per VS_LOG_T s per faction; the capture logs the usual `footx` /
 `footcap` (with `tu` the turret cover and `jc` the partners' credit) / `footgo` / `footann` rows."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
 
 VS_STALE_T = 600     # s the strike village holds with no pack launched on it before the next best replaces it
 VS_FRESH = 4 * BC_T  # s a member's post counts (the muster posts every pass, BC_T)
@@ -52,9 +59,10 @@ def vs_post(fb, b, cx, fac, ve, t, kind, val):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mvt), fb.dyn(fac), fb.dyn(t))
 
 
-def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst):
+def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None):
     """dst (f64 register) = the sum of the other members' fresh posts (`kind`) for village `ve`: factions at war with the leader that are
-    not at war with `fac`, posted for this very village within VS_FRESH s. 0 when none."""
+    not at war with `fac`, posted for this very village within VS_FRESH s. 0 when none. `wmx` (an f64 register): also raised to the longest
+    walk (`vs_walk`) of those partners that posted power (the arrival sync reads it)."""
     u = _uid('vsc')
     mv, mvv, mvt = (_global_map(fb, b, cx, n) for n in kind)
     fb.op('Mov', dst=dst, src=b.const('f64', 0))
@@ -76,6 +84,11 @@ def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst):
     fb.op('JSGt', a=age, b=b.const('f64', VS_FRESH), offset=u + 'l')
     _map_val(fb, b, cx, mv, g, u + 'l', dst=q)
     fb.op('Add', dst=dst, a=dst, b=q)
+    if wmx is not None:
+        fb.op('JSLte', a=q, b=b.const('f64', 0), offset=u + 'l')  # posted no power: its walk is an old pass's
+        _map_val(fb, b, cx, _global_map(fb, b, cx, bks.VS_WALK[0]), g, u + 'l', dst=q)
+        fb.op('JSLte', a=q, b=wmx, offset=u + 'l')
+        fb.op('Mov', dst=wmx, src=q)
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'd')
 
@@ -207,13 +220,126 @@ def vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed):
 
 def vs_launch(fb, b, cx, st, t, fac, vsm, ffv, be, ffgk, dst):
     """dst = the power the pack's launch test reads: ours gathered, plus (strike village) the partners' fresh gathered posts; ours is posted. The
-    launch (`bcffgo`, per village) is then every partner's: their packs send too, so the stacks leave together."""
+    launch (`bcffgo`, per village) is then every partner's: their packs send too. Also posts the arrival sync's reading: map `bcvsd` village =
+    the longest walk (`vs_walk`) among the gathered packs, ours and the partners' (`vs_shift` turns it into each member's wait)."""
     skip = _uid('vsl')
-    gc = fb.reg(cx.t('f64'))
+    gc, wd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=dst, src=ffgk)
     fb.op('JFalse', cond=vsm, offset=skip)
     fb.op('JNotEq', a=ffv, b=be, offset=skip)
     vs_post(fb, b, cx, fac, ffv, t, bks.VS_GATH, ffgk)
-    vs_credit(fb, b, cx, st, t, fac, ffv, bks.VS_GATH, gc)
+    fb.op('Mov', dst=wd, src=b.const('f64', 0))
+    fb.op('JSLte', a=ffgk, b=b.const('f64', 0), offset=skip + 'w')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.VS_WALK[0]), fac, skip + 'w', dst=wd)
+    fb.label(skip + 'w')
+    vs_credit(fb, b, cx, st, t, fac, ffv, bks.VS_GATH, gc, wmx=wd)
     fb.op('Add', dst=dst, a=dst, b=gc)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.VS_DLY), fb.dyn(ffv), fb.dyn(wd))
     fb.label(skip)
+
+
+def vs_walk(fb, b, cx, fac, t, vsm, a, ve, be):
+    """Strike village, inside the launch count's army loop (army `a` is one the pack counts): map `bcvsw` member = the longest walk in s of the
+    counted armies to `ve` (their distance less BC_AT_RING over their own speed, clamped as the go's walk times are: `go.py` BC_KS_SPD_MIN /
+    MAX x CONTEST_SPD); the stamp map `bcvswt` restarts the maximum on each new pass. The village is vanilla's walk (ArmySiege), as the
+    muster's village gate prices it: the straight distance, not the base column's zone route."""
+    skip = _uid('vsw')
+    fb.op('JFalse', cond=vsm, offset=skip)
+    fb.op('JNotEq', a=ve, b=be, offset=skip)
+    mw, mwt = (_global_map(fb, b, cx, n) for n in bks.VS_WALK)
+    w, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
+    fb.op('Null', dst=ref)
+    fb.op('Mov', dst=q, src=b.call('ent.Unit.getSpeed', a, ref))
+    fb.op('JSGte', a=q, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MIN), offset=skip + 'a')
+    fb.op('Mov', dst=q, src=b.const('f64', CONTEST_SPD))  # no reading (a stuck army): the plan's speed
+    fb.label(skip + 'a')
+    fb.op('JSLte', a=q, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX), offset=skip + 'b')
+    fb.op('Mov', dst=q, src=b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX))
+    fb.label(skip + 'b')
+    fb.op('Mov', dst=w, src=b.call('ent.Entity.getDistTo', a, ve))
+    fb.op('Sub', dst=w, a=w, b=b.const('f64', BC_AT_RING))
+    fb.op('JSGte', a=w, b=b.const('f64', 0), offset=skip + 'c')
+    fb.op('Mov', dst=w, src=b.const('f64', 0))
+    fb.label(skip + 'c')
+    fb.op('SDiv', dst=w, a=w, b=q)
+    old = b.call('haxe.ds.ObjectMap.get', mwt, fb.dyn(fac))
+    fb.op('JNull', reg=old, offset=skip + 'r')
+    fb.op('SafeCast', dst=q, src=old)
+    fb.op('JSGte', a=q, b=t, offset=skip + 'm')  # this pass's maximum
+    fb.label(skip + 'r')
+    b.call('haxe.ds.ObjectMap.set', mwt, fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', mw, fb.dyn(fac), fb.dyn(b.const('f64', 0)))
+    fb.label(skip + 'm')
+    cur = _map_val(fb, b, cx, mw, fac, skip + 's')
+    fb.op('JSGte', a=cur, b=w, offset=skip)
+    fb.label(skip + 's')
+    b.call('haxe.ds.ObjectMap.set', mw, fb.dyn(fac), fb.dyn(w))
+    fb.label(skip)
+
+
+def vs_shift(fb, b, cx, fac, vsm, ve, be, age, go, wait, fresh=False):
+    """Arrival sync of the strike village's pack launch. `age` (f64 register) = s since the coalition's launch (`bcffgo`); this member's own launch is
+    later by its wait = (the longest walk of the gathered packs, map `bcvsd`) - (its own walk, `bcvsw`): the packs land together, not in the
+    order of their walks (killplan 112940: the members' gathering points lay 140-290 from the village, one launch time for all). Shifts `age`
+    by it; while it is still negative the member is waiting: `go` (the launch bool) is cleared and the jump to `wait` is taken. `fresh`: the
+    launch is this very pass (age 0). A member that has posted no walk (it never counted) or a village with no `bcvsd` waits no time."""
+    skip = _uid('vss')
+    fb.op('JFalse', cond=vsm, offset=skip)
+    fb.op('JNotEq', a=ve, b=be, offset=skip)
+    wd, ow = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.VS_DLY), ve, skip, dst=wd)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.VS_WALK[0]), fac, skip, dst=ow)
+    fb.op('Sub', dst=wd, a=wd, b=ow)
+    fb.op('JSLte', a=wd, b=b.const('f64', 0), offset=skip)
+    if fresh:
+        fb.op('Mov', dst=age, src=b.const('f64', 0))
+    fb.op('Sub', dst=age, a=age, b=wd)
+    fb.op('JSGte', a=age, b=b.const('f64', 0), offset=skip)
+    fb.op('Bool', dst=go, value=False)
+    fb.op('JAlways', offset=wait)
+    fb.label(skip)
+
+
+def vs_l2(fb, b, cx, fac, t, lo, vsm, vs2, ffnk):
+    """Muster, phase 0 (attrition) of a level-2 member whose foothold pick ended with no village: it takes the leader's strike village V
+    rather than idle (killplan 112940: `footx` why 5 on every pass). Base outranks the village, so: no strike when the entry bar is met or
+    unread (map `bcrr` fresh and under 1: the muster can start, the phase section posts it every pass), none while the chain waits on
+    Authority (`ffnk` > 0: a refused candidate's Annex cost; V's Annex would spend it), none from level 1 (`lo`, its own section) or in the
+    strike pass itself (`vsm`). The pass re-enters `vsx_s` -> `be_d` as a level-1 member with `be` = V: the numbers / phase / posts of this
+    pass already ran (`lo` skips them), the base state is untouched, `vs2` marks the second run (its staging post and its no-village exit)."""
+    skip = _uid('vsq')
+    fb.op('JTrue', cond=lo, offset=skip)
+    fb.op('JTrue', cond=vsm, offset=skip)
+    fb.op('JSGt', a=ffnk, b=b.const('f64', 0), offset=skip)
+    rq = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REACH), fac, skip)
+    ra = _age(fb, b, cx, _global_map(fb, b, cx, bks.REACH_T), fac, t, skip)
+    fb.op('JSGt', a=ra, b=b.const('f64', bks.REACH_FRESH), offset=skip)
+    fb.op('JSGte', a=rq, b=b.const('f64', 1), offset=skip)
+    fb.op('Bool', dst=vs2, value=True)
+    fb.op('JAlways', offset='vsx_s')
+    fb.label(skip)
+
+
+def vs_yield(fb, b, cx, fac, t, vo, ve, skip, hold=None, why=None):
+    """Strat press (strat.py): jump to `skip` when faction `fac` is in the coalition village strike on leader `vo` (its own fresh post, `bcvsfv`
+    / `bcvsft`, names the leader's strike village) and the village `ve` of that leader is not the strike village. The press then has one leader
+    village, V (its pick drops the others, its keep drops a walking press on another): the members never split their armies over two leader
+    villages. Falls through for V itself, for every other owner and for a faction that is not in the strike. `hold` (a bool register): true falls
+    through too (the keep: an occupation under way finishes); `why` (a String register) is set to 'vs' on the jump."""
+    _, mvv, mvt = (_global_map(fb, b, cx, n) for n in bks.VS_FREE)
+    ok = _uid('vsy')
+    if hold is not None:
+        fb.op('JTrue', cond=hold, offset=ok)
+    vv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_VIL), fb.dyn(vo))
+    fb.op('JNull', reg=vv, offset=ok)
+    pv = b.call('haxe.ds.ObjectMap.get', mvv, fb.dyn(fac))
+    fb.op('JNull', reg=pv, offset=ok)
+    fb.op('JNotEq', a=b.cast(pv, 'ent.Entity'), b=b.cast(vv, 'ent.Entity'), offset=ok)
+    age = _age(fb, b, cx, mvt, fac, t, ok)
+    fb.op('JSGt', a=age, b=b.const('f64', VS_FRESH), offset=ok)
+    fb.op('JEq', a=ve, b=b.cast(vv, 'ent.Entity'), offset=ok)
+    if why is not None:
+        fb.op('Mov', dst=why, src=fb.string('vs'))
+    fb.op('JAlways', offset=skip)
+    fb.label(ok)

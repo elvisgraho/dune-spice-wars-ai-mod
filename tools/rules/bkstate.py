@@ -217,6 +217,8 @@ VS_VIL = 'bcvsv'      # the leader faction -> the village the coalition's villag
 VS_VIL_T = 'bcvst'    # leader -> game time VS_VIL was picked
 VS_FREE = ('bcvsf', 'bcvsfv', 'bcvsft')  # member -> (free muster power it could bring to the strike village, that village, post time)
 VS_GATH = ('bcvsg', 'bcvsgv', 'bcvsgt')  # member -> (power gathered at its gathering point for the strike village, that village, post time)
+VS_WALK = ('bcvsw', 'bcvswt')  # member -> (the longest walk in s of its counted pack armies to the strike village, the pass that summed it; vstrike.py `vs_walk`)
+VS_DLY = 'bcvsd'      # strike village -> the longest walk in s among the coalition's gathered packs at the pass the launch test last read (every member waits its own difference to it)
 
 
 def foot_reach(fb, b, cx, fac, no):

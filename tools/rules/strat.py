@@ -26,7 +26,7 @@ spf -> its owner, spa -> annex mode, spt -> start time. Annex mode also lifts th
 vanilla tries it now.
 Logs `strat` on every posture / target change and at least every STRAT_LOG s: post, S, need, T, tgt, mode, hold,
 reach, war = [{f, ds (desiredStatus toward it), pw (its army power)}] per at-war faction; `strat` act drop on a
-dropped press (why done | gone | truce | camp | slow | weak; + hn = raiders at it, the keep test's forecast fields,
+dropped press (why done | gone | truce | camp | vs | slow | weak; + hn = raiders at it, the keep test's forecast fields,
 pr = our occupation progress, rem = its remaining s, -1 when not occupying). Fails safe: in a trap."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -37,6 +37,7 @@ from rules.vgate import gate_site
 from rules.joint import joint_clear, joint_post, JCN
 from rules.intel import _rec_get, _rec_of, _seen_map
 from rules.bkcamp.shared import _arrive_gate
+from rules.bkcamp.vstrike import vs_yield
 from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_ready  # noqa: F401  raid.py imports some via strat
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
@@ -415,6 +416,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JAlways', offset='drop')  # the campaign counts this army: it goes to the muster
     fb.label(ku + 'od')
     fb.label('kcamp_ok')
+    vs_yield(fb, b, cx, fac, t, po, ve, 'drop', hold=kocc, why=why)  # a press walking to a leader village that is not the strike village V is released to the strike (an occupation under way finishes)
     fb.op('Mov', dst=why, src=fb.string('slow'))
     fb.op('JTrue', cond=kocc, offset='kslow')
     fb.op('JTrue', cond=klive, offset='kslow')
@@ -584,6 +586,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JNotEq', a=vo, b=bkt, offset='v')
     fb.op('Bool', dst=bkp, value=True)
     fb.op('Incr', dst=kn)
+    vs_yield(fb, b, cx, fac, t, vo, ve, 'v')  # a member of the coalition's village strike presses only its village V (bkcamp/vstrike.py), never a second leader village
     fb.label('bkp_d')
     vsg = b.field(v, 'siege')
     fb.op('JNull', reg=vsg, offset='v')

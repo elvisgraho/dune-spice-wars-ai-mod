@@ -9,7 +9,7 @@ from rules.bkcamp.phase import BC_KS_KIT_WAIT
 from rules.bkcamp.capkeep import owned_member, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
-from rules.bkcamp.vstrike import vs_if, vs_launch, vs_need, vs_power, vs_turret
+from rules.bkcamp.vstrike import vs_if, vs_l2, vs_launch, vs_need, vs_power, vs_shift, vs_turret, vs_walk
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
@@ -180,8 +180,8 @@ def _emit_muster(c):
     pack), the staging walk. A scenario `campaignTarget` {faction: village} pins that faction's capture to the village
     (see the foothold capture below); without it nothing here is emitted."""
     (_ours_claimed, _route_move, add, at, att, b, bcmc, be, cfh, cpm, ctrl, cx, fac, fb, ffcap, ffneed, ffsp, free, helpers,
-     j, ld, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, vsm, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh cpm ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
-        'mlen my n ok orders ph pw relo relq spo spq st stg t vsm zero')
+     j, ld, lo, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, vs2, vsm, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh cpm ctrl cx fac fb ffcap ffneed ffsp free helpers j ld lo '
+        'mlen my n ok orders ph pw relo relq spo spq st stg t vs2 vsm zero')
     fb.label('mu_start')  # (also a go member with no campaign armies: it musters / takes its foothold or step)
     # muster / regroup: free armies to our staging structure (found above)
     # a foothold siege (user 2026-10-24: try to take a foothold near the base): a leader village within BC_FOOT_NEAR of
@@ -911,6 +911,7 @@ def _emit_muster(c):
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
     fb.op('JNotNull', reg=ffv, offset='fs_go')
+    vs_l2(fb, b, cx, fac, t, lo, vsm, vs2, ffnk)  # level 2, phase 0, no chain village and the entry bar unmet: the leader's strike village instead of idling
     fb.op('JTrue', cond=att, offset='end')  # attrition without a capture: nothing of ours to do
     fb.op('JNotNull', reg=fsv, offset='fs_go')
     fb.op('JNull', reg=stg, offset='end')  # nowhere to stage: attrition tools only
@@ -955,6 +956,7 @@ def _emit_muster(c):
     fb.label('ffg_p')
     ffgm = _global_map(fb, b, cx, bks.FOOT_GO)
     _age(fb, b, cx, ffgm, ffv, t, 'ffg_k', dst=gpq)
+    vs_shift(fb, b, cx, fac, vsm, ffv, be, gpq, ffgo, 'ffg_d')  # a village strike: this member's own launch is its walk's difference after the coalition's
     fb.op('JSLte', a=gpq, b=b.const('f64', BC_FF_GO_T), offset='ffg_d')  # launched: stays out
     fb.label('ffg_k')
     fb.op('Bool', dst=ffgo, value=False)
@@ -981,6 +983,7 @@ def _emit_muster(c):
     _dist2(fb, b, ffga, gpx, gpy, gpq, gpd)
     fb.op('JSGt', a=gpq, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='ffgl')
     fb.label('ffgl_y')
+    vs_walk(fb, b, cx, fac, t, vsm, ffga, ffv, be)  # a village strike: the pack's longest walk (the arrival sync)
     fb.op('Call1', dst=gpq, fun=pw, arg0=ffga)
     fb.op('Add', dst=ffgk, a=ffgk, b=gpq)
     fb.op('JAlways', offset='ffgl')
@@ -992,6 +995,7 @@ def _emit_muster(c):
     b.call('haxe.ds.ObjectMap.set', ffgm, fb.dyn(ffv), fb.dyn(t))
     fb.op('Bool', dst=ffgo, value=True)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footgo'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('K', ffgk)])
+    vs_shift(fb, b, cx, fac, vsm, ffv, be, gpq, ffgo, 'ffg_d', fresh=True)  # ... also the launching member's own
     fb.label('ffg_d')
     # Route to the gathering point's zone before launch, not into the village's zone.
     fgz = fb.reg(cx.t('ent.Zone'))
