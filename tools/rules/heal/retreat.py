@@ -1053,7 +1053,17 @@ def _rt_march(rc):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mey'), fb.dyn(1), fb.dyn(mcy))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'met'), fb.dyn(1), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.op('JSGt', a=bal, b=r, offset='mb_end')  # the fight stands as it is: nobody needs calling in
-    fb.op('JSLte', a=mext, b=zero, offset='mb_end')
+    # the stack holds this fight as one body (`_wave_hold`'s rule for the committed wave: the balance is no judge of the go, the exits are
+    # the armies' own life / supply floors, the rotation and the go's end): killplan 071904, the retreat latch (the balance hovering at
+    # 0.59-0.74 around RETREAT) was carried out by the idle armies only: at g1402 nine armies were in the fight and one fled, the eight
+    # under our Move orders stayed; at g1419 four fled, so each leaver cut the stack that stayed by ((n - 1) / n) ^ MARCH_LAW. All of it is
+    # called in and held at RETREAT + 0.01 whatever the stack reads, or none is: a one-sided retreat is the worst of the three
+    mhold = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=mhold, a=r, b=_ratio(fb, b, 0.01))
+    fb.op('JSGt', a=mext, b=zero, offset='mb_ext')
+    fb.op('Mov', dst=bal, src=mhold)
+    fb.op('JAlways', offset='mb_end')
+    fb.label('mb_ext')
     mnew = fb.reg(cx.t('f64'))
     fb.op('Add', dst=mnew, a=tot, b=mext)
     fb.op('SDiv', dst=mnew, a=mnew, b=tot)
@@ -1065,13 +1075,16 @@ def _rt_march(rc):
     madj = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=madj, src=bal)
     fb.op('Mov', dst=bal, src=mnew)
-    fb.op('JSLte', a=bal, b=r, offset='mb_log')  # still losing as a stack: nobody is called in
+    mst = fb.reg(cx.t('f64'))  # what the stack reads (logged), whether or not it holds the fight
+    fb.op('Mov', dst=mst, src=bal)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mfx'), fb.dyn(1), fb.dyn(mcx))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mfy'), fb.dyn(1), fb.dyn(mcy))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mft'), fb.dyn(1), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    fb.op('JSGt', a=bal, b=r, offset='mb_log')
+    fb.op('Mov', dst=bal, src=mhold)
     fb.label('mb_log')
     _throttle(fb, b, cx, 'mbal', 0, 5, 'mb_end')
-    _log_ev(fb, b, cx, helpers, 'mbal', [('f', fb.get(1, 'kind')), ('raw%', raw), ('adj%', madj), ('st%', bal), ('n', fb.dyn(mn)),
+    _log_ev(fb, b, cx, helpers, 'mbal', [('f', fb.get(1, 'kind')), ('raw%', raw), ('adj%', madj), ('st%', mst), ('n', fb.dyn(mn)),
                                          ('x', mcx), ('y', mcy)])
     fb.label('mb_end')
     fb.end_try(g6)
