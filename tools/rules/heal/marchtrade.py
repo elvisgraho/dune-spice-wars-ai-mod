@@ -80,6 +80,6 @@ def _march_trade(rc, mall, men, mnf):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mbbad'), fb.dyn(1), fb.dyn(t))
     _throttle(fb, b, cx, 'mtrd', 0, 5, 'mb_end')
     _log_ev(fb, b, cx, helpers, 'mtrd', [('f', fb.get(1, 'kind')), ('lost%', dlo), ('en%', dle), ('base%', dlh), ('pay%', cr),
-                                         ('S', mour), ('en', men), ('n', mnf)])
+                                         ('S', mour), ('E', men), ('n', mnf)])
     fb.op('JAlways', offset='mb_end')
     fb.label('mt_ok')
