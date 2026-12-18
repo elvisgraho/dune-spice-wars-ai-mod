@@ -16,8 +16,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   closest (26.1k, own finish ~23 d). Agents on, one each: (a) the g2500 stand-down: strike 3 (the first joint one) took
   36.1k -> 22.8k at 135-250 hp/s, then `vdec iv rej bind kill kd 73` (was 21-30 at g2490 `mode run`), every member
   `bcmem release why go`; (b) no order on the leader's villages or public slots (`bkden rd 1`, `footgo` with no order
-  700 s, all 8 later sieges on far-east neutrals, no Fremen Liberate); (c) piecemeal strikes at ~1:1 (g1906-1926 three
-  separate contacts, coalition 1.6M -> 0.8M vs Atreides -0.4M) and Built (64)'s hold; (d) forced peace: no defect (below); (e) -> Built (70).
+  700 s, all 8 later sieges on far-east neutrals, no Fremen Liberate); (c) -> Built (74); (d) forced peace: no defect (below); (e) -> Built (70).
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
   each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
   `rally race rem` 303-535; (45) / (52) -> Built (69). (54), (57),
@@ -361,6 +360,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Built (66) (7a27458, unrun; overturns da2e76b's margin): `build_spice_hold` keeps to vanilla's own target `cost x
   storedSpiceMultiplier - stock` (at least the gap), capped at 1; SPX_MARGIN gone; `spxhold` gains `buf`. Check: `taxpre`
   w 1 `stk` >= `cost`, `taxat` `has` 1.
+  Built (74) (3b156b5, unrun; narrows c75ce4e's fixed due): strike 1 (g1370) sent Fremen's 2 armies (197k vs Da 400k,
+  floor 120k) in alone by `kstrike why arrive`: `kdue` 1255 was fixed by the first pass with a walk while Fremen (foothold
+  hold) and Smugglers' 16 armies (`gofoot`) first left at g1340, so `gr_ar` read Smugglers unable to land by kdue +
+  BC_KS_GATHER_MAX (`arr` 0). A member's first send of a go landing later than `kdue` by at most BC_KS_SLIP_MAX
+  (= BC_FF_GO_T 180 s) moves `kdue` / `bcgdu` to its landing (go.py `ad_set`); the ring floor is unchanged. Check:
+  `kstrike arrive` `nm` = the members that left; `kdue` moves once per late member. Strike 2 (g1906-1926): columns from
+  stagings 250+ apart met separate defender groups 6-26 s before the due; Built (64)'s hold kept (g1953-1989 `en` 502k ->
+  353k vs Fremen's like loss: 1:1 wear-down). Agent on: one fight from columns of different bearings.
   Built (73) (f540e51, unrun; data patch): Atreides' Peaceful Annex refused `MissingResources([])` at Authority 435-500
   (g2438-2760, g3100-3710, 22-24 idle armies). An empty list = the stock covers the cost and the AI's own reserve blocks:
   the ability tests `AIController.hasResources(cost, prio 0)` (every reservation counts), and vanilla `AIMilitary.tryAction`
