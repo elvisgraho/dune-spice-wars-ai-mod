@@ -120,8 +120,8 @@ def _cp_thr(fb, b, cx, need, need_d, fac=1):
 
 
 def reach_days(fb, b, cx, fac, ks, dst):
-    """dst (f64 reg) = the days a pick's shortfall may take to pay for the reservation to hold it (`ks`: the kind, a String reg; `fac`:
-    the faction): RESERVE_DAYS, but for the Command Post of a faction at its CP cap (net CommandPoint below the cheapest army unit's
+    """dst (f64 reg) = the days a pick's shortfall may take to pay for the reservation to hold it (`ks`: the kind, a String reg, or None
+    when the caller knows it is the Command Post; `fac`: the faction): RESERVE_DAYS, but for the Command Post of a faction at its CP cap (net CommandPoint below the cheapest army unit's
     upkeep) the days left. The cap is why: no unit fits, so the Solari has no other use than upkeep room, and the Command Post
     (+10 CP, army Solari upkeep x0.7) is the only building that turns it into fielded armies. 20 days of +12..+50 a day pays 240-1000
     Solari, so it read unreachable all match (164535: `bres` r16 of Main_Command 1500-2000 s per faction, no `rwait`, the stall
@@ -131,7 +131,8 @@ def reach_days(fb, b, cx, fac, ks, dst):
     need_d = min(need.values()) if need else 3.0
     done = _uid('mrh')
     fb.op('Mov', dst=dst, src=b.const('f64', RESERVE_DAYS))
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset=done)
+    if ks is not None:
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset=done)
     thr = _cp_thr(fb, b, cx, need, need_d, fac)
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)), b=thr, offset=done)
     _days_left(fb, b, cx, dst)
@@ -167,10 +168,16 @@ def build_main_rank(cx, helpers, new_ids, inner):
     ks = b.cast(k, 'String')
     now = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
-    for n_, kid in enumerate(sorted(kinds)):
-        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kid))), b=b.const('i32', 0), offset=f'mk{n_}')
+    # one body per distinct behaviour (cost, use test, the Command Post's unlock), not per kind: the kinds that share all three are one
+    # group behind one label (25 kinds unrolled took the frame to 115 KB; the chain of wrappers nests every frame, see bcheck CHAIN_BUDGET)
+    groups = {}
+    for kid in sorted(kinds):
+        groups.setdefault((kinds[kid], use.get(kid), kid == 'Main_Command'), []).append(kid)
+    for n_, (_, members) in enumerate(groups.items()):
+        for kid in members:
+            fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kid))), b=b.const('i32', 0), offset=f'mk{n_}')
     fb.op('JAlways', offset='end')
-    for n_, kid in enumerate(sorted(kinds)):
+    for n_, ((cost, kuse, is_cmd), _) in enumerate(groups.items()):
         fb.label(f'mk{n_}')
         s = b.cast(so, 'ent.Structure')
         fb.op('JNull', reg=s, offset='end')
@@ -183,13 +190,13 @@ def build_main_rank(cx, helpers, new_ids, inner):
             fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks, d_, ('NotEnoughSpace',)), offset='end')
         fb.op('JAlways', offset='dsp')
         fb.label(okd)
-        if use.get(kid) == 'recruit':   # units to field: net CommandPoint reaches the cheapest army unit's upkeep (as the Command Post's test)
+        if kuse == 'recruit':   # units to field: net CommandPoint reaches the cheapest army unit's upkeep (as the Command Post's test)
             ok_u = _uid('mru')
             thr = _cp_thr(fb, b, cx, need, need_d)
             fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr, offset=ok_u)
             fb.op('JAlways', offset='duse')
             fb.label(ok_u)
-        elif use.get(kid) == 'bank':   # Influence at CN_SURPLUS_KEEP of its cap: the capacity / the charter and vote discounts have a bank to work on
+        elif kuse == 'bank':   # Influence at CN_SURPLUS_KEEP of its cap: the capacity / the charter and vote discounts have a bank to work on
             ok_u = _uid('mru')
             mx = b.call('ent.Faction.getMaxResStock', 1, fb.string('Influence'))
             fb.op('JNull', reg=mx, offset=ok_u)
@@ -208,24 +215,27 @@ def build_main_rank(cx, helpers, new_ids, inner):
             fb.op('JAlways', offset='duse')
             fb.label(ok_u)
         wait = fb.reg(cx.t('f64'))
-        _wait_days(fb, b, cx, 1, kinds[kid], wait, 'end')   # no net production of a short resource: out of reach, not ranked
+        _wait_days(fb, b, cx, 1, cost, wait, 'end')   # no net production of a short resource: out of reach, not ranked
         horizon = fb.reg(cx.t('f64'))
-        reach_days(fb, b, cx, 1, ks, horizon)   # RESERVE_DAYS; the Command Post at the CP cap: the days left
+        if is_cmd:
+            reach_days(fb, b, cx, 1, None, horizon)   # the Command Post at the CP cap: the days left
+        else:
+            fb.op('Mov', dst=horizon, src=b.const('f64', RESERVE_DAYS))
         fb.op('JSGt', a=wait, b=horizon, offset='end')
         fb.op('JSGte', a=res, b=b.const('f64', 0), offset=f'mp{n_}')
         fb.op('Mov', dst=res, src=b.const('f64', 0))
         fb.label(f'mp{n_}')
         fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
-        if kid == 'Main_Command':   # what it unlocks: +10 Command Points. Capped (no unit fits) with its Solari in stock: above every other main-base building
+        if is_cmd:   # what it unlocks: +10 Command Points. Capped (no unit fits) with its Solari in stock: above every other main-base building
             skp = _uid('mrc')
             thr = _cp_thr(fb, b, cx, need, need_d)   # the faction's cheapest army unit in Command Points
             fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr, offset=skp)
-            for ri_, qty_ in kinds[kid]:
+            for ri_, qty_ in cost:
                 if rids[ri_] == 'Solari':
                     fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)), b=b.const('f64', qty_), offset=skp)
             fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
             fb.label(skp)
-        put_cost(fb, b, cx, 1, kinds[kid], rids, ks, res, now)   # the reservation: this pair's score on its cost while it is short of any of it
+        put_cost(fb, b, cx, 1, cost, rids, ks, res, now)   # the reservation: this pair's score on its cost while it is short of any of it
         _throttle(fb, b, cx, 'mrank', 1, 60, 'end')
         _log_ev(fb, b, cx, helpers, 'mrank', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('w', wait), ('new', res)])
         fb.op('JAlways', offset='end')

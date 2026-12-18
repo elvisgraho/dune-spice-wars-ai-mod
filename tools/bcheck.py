@@ -19,6 +19,13 @@ Add --scenario NAME to lint the scenario's AI build (switches, roleplay, wormTes
   rules threw on every structure target this way until the trap log showed it (2026-12-16).
 - frame: a function whose registers take more than FRAME_BUDGET bytes of stack (frame_bytes). The game quit at the
   first AI frame once the function with 1324 traps reached 209 KB (148 KB ran; TRAP_LOG bisect 2026-12-16).
+- chain: the frames of appended functions that call one another add up on the stack (a wrapper holds its frame while its inner
+  wrapper runs, even if its own body runs after the inner returned). The sum along the heaviest direct-call path of appended
+  functions over CHAIN_BUDGET. Every frame was under FRAME_BUDGET while the building-score chain (reserve-hold, turret-steer,
+  airfield, wonder, main-rank, auth-build, econ-score, spice-first, uhq-ext) summed 197 KB and the game quit silently ~5 s into
+  the match, at the first building pass, no exception, no dump (20261218-172756, 173139). Fix by emitting less per function
+  (one body per distinct behaviour, not per kind), or by moving a wrapper's body into its own function called after the inner
+  returned. Not baselinable.
 - unassigned: a register read on some path before any write (definite assignment over the control-flow graph; a
   trap handler starts from the state at its Trap). The builder pitfall: a forward jump over the code that loads a
   value leaves the register null (pointer: the rule's trap swallows the exception, the rule silently does nothing)
@@ -53,6 +60,8 @@ NL = chr(10)
 BOOTS = ('hlboot.dat', 'hlbootdx.dat')
 BASELINE = Path(__file__).resolve().parent / 'bcheck_baseline.txt'
 FRAME_BUDGET = 128 * 1024  # bytes: below the 148 KB that ran, with room for vanilla's frames under ours
+CHAIN_BUDGET = 160 * 1024  # bytes: the longest chain of nested appended frames. 160 KB ran (the building-score wrappers at 1d1d595);
+#                            196.6 KB quit at the first building pass (4d5733f: main-rank's unrolled kinds 78 -> 115 KB); the limit lies between
 JUMPS = {'JTrue', 'JFalse', 'JNull', 'JNotNull', 'JSLt', 'JSGte', 'JSGt', 'JSLte', 'JULt', 'JUGte', 'JNotLt',
          'JNotGte', 'JEq', 'JNotEq', 'JAlways'}
 
@@ -400,6 +409,38 @@ def _trap_ranges(f):
     return out
 
 
+def chain_issues(code, n0, n1, built):
+    """Issues for the heaviest direct-call path of appended functions whose frames sum over CHAIN_BUDGET (the roots only: a path
+    inside an over-budget path is the same finding). Vanilla's frames under and between ours are not counted."""
+    fns = {f.findex.value: f for f in code.functions[n0:n1]}
+    kids = {i: sorted({t for _, t in _static_calls(f) if t in fns and t != i}) for i, f in fns.items()}
+    memo, busy = {}, set()
+
+    def deep(i):  # (bytes, path) of the heaviest path from i; a call cycle is cut where it closes
+        if i in memo:
+            return memo[i]
+        busy.add(i)
+        best = (0, [])
+        for t in kids[i]:
+            if t not in busy:
+                d = deep(t)
+                if d[0] > best[0]:
+                    best = d
+        busy.discard(i)
+        memo[i] = (frame_bytes(fns[i]) + best[0], [i] + best[1])
+        return memo[i]
+
+    over = {i: deep(i) for i in fns if deep(i)[0] > CHAIN_BUDGET}
+    inner = {t for i in over for t in over[i][1][1:]}
+    out = []
+    for i, (size, path) in sorted(over.items(), key=lambda kv: -kv[1][0]):
+        if i in inner:
+            continue
+        names = ' > '.join(f'f@{j} {built.get(j, ("?",))[0]} {frame_bytes(fns[j]) / 1024:.1f} KB' for j in path)
+        out.append(f'chain {size / 1024:.1f} KB over CHAIN_BUDGET {CHAIN_BUDGET // 1024} KB: {names}')
+    return out
+
+
 DIRECT = frozenset(('Call0', 'Call1', 'Call2', 'Call3', 'Call4', 'CallN'))
 REFERENCES = DIRECT | {'InstanceClosure', 'StaticClosure'}
 
@@ -642,6 +683,7 @@ def lint(code, n0, n1, built):
         for i, o, r, k in _flow(f, nargs, T, cls):
             at = srcs[i] if i < len(srcs) else '?'
             issues.append(f'f@{f.findex.value} {src} op{i} [{at}] {o} reads r{r} ({k}) unassigned on some path')
+    issues += chain_issues(code, n0, n1, built)
     issues += untrapped(code, n0, n1, built)
     issues += dead_traps(code, n0, n1, built)
     # unassigned reads: many are guarded by a separate flag set together with the register (the builder's usual

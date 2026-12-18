@@ -85,6 +85,23 @@ class BcheckTests(unittest.TestCase):
         f = self._resolve(fb)
         self.assertEqual(bcheck._leaks(f, set(), set()), [3, 4])
 
+    def test_chain_sums_the_frames_of_nested_appended_functions(self):
+        # every frame fits FRAME_BUDGET, the path through them does not: a wrapper holds its frame while its inner one runs
+        def fn(i, regs, *calls):
+            fb = self._fb()
+            for t in calls:
+                fb.op('Call1', dst=0, fun=t, arg0=0)
+            return SimpleNamespace(findex=SimpleNamespace(value=i), regs=[0] * regs, ops=fb.ops)
+        big = bcheck.CHAIN_BUDGET // 8 // 2 + 1          # registers: a little over half the budget
+        code = SimpleNamespace(functions=[fn(1, big, 2), fn(2, big, 3), fn(3, 10), fn(4, big)])   # 1 > 2 > 3 over, 4 alone fits
+        issues = bcheck.chain_issues(code, 0, 4, {})
+        self.assertEqual(len(issues), 1)
+        self.assertTrue(issues[0].startswith('chain '), issues[0])
+        self.assertIn('f@1', issues[0])
+        self.assertNotIn('f@4', issues[0])
+        code.functions[0] = fn(1, big)                    # the same two frames with no call between them: fits
+        self.assertEqual(bcheck.chain_issues(code, 0, 4, {}), [])
+
     def test_guarded_covers_the_try_body_but_not_the_ops_after_it(self):
         fb = self._trapfb(lambda f: f.op('Call1', dst=1, fun=3, arg0=0))
         f = self._resolve(fb)
