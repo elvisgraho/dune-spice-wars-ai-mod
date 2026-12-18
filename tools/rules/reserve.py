@@ -15,8 +15,11 @@ and the dear, higher-valued one never fits. 500 Plascrete is ~8 days (~230 s) of
   `rvt`: faction -> StringMap resource id -> value). `_put` replaces it only with a score at least as high or once it is older than
   RESERVE_T. Writers: (1) `build_reserve_wait`, the checkAddUpgrade call of checkBuildings (the picked pair): MissingResources ->
   for every resource `AIController.getMissingResources` lists, noted at the pair's score (map `rsc`: the score the hold wrapper
-  last saw for the pair, Upgrades -> StringMap kind -> score), provided every one can be paid within the days left (shortfall / net
-  production, the longest of them, less than `_days_left`; a short resource with no net production is out of reach: no record);
+  last saw for the pair, Upgrades -> StringMap kind -> score), provided every one can be paid within RESERVE_DAYS (shortfall / net
+  production, the longest of them, at most RESERVE_DAYS and less than `_days_left`; a short resource with no net production is out of
+  reach: no record), and then the pick's stall streak (`bstk`, econ's `bres` reads it after this wrapper) starts over: a pick that waits on
+  income inside the horizon is not banned as stalled (BSTALL_RES_T 300 s = 10 days could never cover a 15-17 day Hall wait at +30-35
+  Plascrete a day; it was tuned on the boosted testbed stock, where the wait was under a day);
   Success -> the records of the resources it cost at or below that score end (it was built). (2) rules/authbuild.py: the Authority pair, at its own
   scoring. Log `rwait` (f, k, sc, w days to pay, left days left over) per faction per 60 s.
 - **Hold** (`build_reserve_hold`, the outermost score wrapper: after every bonus, so the score compared is the one the pick is
@@ -28,12 +31,20 @@ and the dear, higher-valued one never fits. 500 Plascrete is ~8 days (~230 s) of
   is no longer picked is not noted again), cannot be paid within the days left or its production is gone (not noted), or `bstall`
   bans it (econ-score's NaN: it is never picked, so not noted again). It cannot deadlock: the pick itself and every higher-valued
   pair pass the hold, and what the pick waits on is only ever held from lower-valued spends.
+- **Normal stock (killplan 20261218-112940, c563968; supersedes the horizon of the first build, the days left)**: `rwait` read `left`
+  632 days, so Harkonnen / Fremen / Smugglers held Solari for a Hall / Recruit Center / Academy their Solari (< 1000, `soln` ~0) could
+  never pay; RESERVE_DAYS (rules/thresholds.py) bounds it by what the income pays. A record's own kind is never held by it (`rvk`: the
+  Hall's score drifted 437 -> 435 and its own record held it off Plascrete for 75 s: `rhold` k Main_AdministrativeHall hs 437). Log
+  `rwait` adds rs (the resource of the longest wait), q (units short of it), st (stock), rv (vanilla reservations of it,
+  `getReservedResources(rs, -1)`): q = cost - (st - rv) when vanilla's reservations hold part of the stock (the unexplained r 16 at
+  sol 1748 / pc 675-739: w 4-6 days at +32 a day is ~130-190 Plascrete short of a 500 cost).
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.build import _nan_f
 from rules.uhq import _days_left
 
 RSV_S, RSV_T, RSV_SC = 'rvs', 'rvt', 'rsc'   # maps: faction -> StringMap resource id -> held score / game time it was noted; Upgrades -> StringMap kind -> last score
+RSV_K = 'rvk'   # map: faction -> StringMap resource id -> kind of the pick that holds it (its own pair is never held by its own record)
 RSV_Q = 'rvq'   # map: faction -> StringMap resource id -> what the held pick is still short of (units; rules/need.py reads it as demand)
 
 
@@ -57,29 +68,43 @@ def rec_maps(fb, b, cx, fac):
     return _sub(fb, b, cx, RSV_S, fac), _sub(fb, b, cx, RSV_T, fac)
 
 
+def kind_map(fb, b, cx, fac):
+    """Faction `fac`'s StringMap resource id -> kind of the pick that wrote the record."""
+    return _sub(fb, b, cx, RSV_K, fac)
+
+
 def qty_map(fb, b, cx, fac):
     """Faction `fac`'s StringMap resource id -> the units the held pick is still short of (written with the score, same lifetime)."""
     return _sub(fb, b, cx, RSV_Q, fac)
 
 
-def put(fb, b, cx, hsm, htm, hqm, key, score, qty, now):
-    """Note `score` as the held score of resource id `key` (String reg) at time `now`, and `qty` (f64 reg: what the pick is still
-    short of) in `hqm`, unless a fresh record of a higher score stands."""
+def put(fb, b, cx, hsm, htm, hqm, hkm, key, kind, score, qty, now):
+    """Note `score` as the held score of resource id `key` (String reg) at time `now`, `qty` (f64 reg: what the pick is still
+    short of) in `hqm` and `kind` (String reg) in `hkm`, unless a fresh record of a higher score stands. The record's own pick
+    (same kind) always replaces it: its score drifts down by the day (days left, Hegemony weight), and a lower score must not
+    leave the older, higher note standing to hold the pick off its own resource (`rhold` k Main_AdministrativeHall sc 435 hs 437)."""
     go, skip = _uid('rpt'), _uid('rpk')
     cur = b.call('haxe.ds.StringMap.get', hsm, key)
     fb.op('JNull', reg=cur, offset=go)
     ct = b.call('haxe.ds.StringMap.get', htm, key)
     fb.op('JNull', reg=ct, offset=go)
-    age, hv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    age, hv, hk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('String'))
     fb.op('SafeCast', dst=age, src=ct)
     fb.op('Sub', dst=age, a=now, b=age)
     fb.op('JSGt', a=age, b=b.const('f64', RESERVE_T), offset=go)
+    hkd = b.call('haxe.ds.StringMap.get', hkm, key)
+    nok = _uid('rpn')
+    fb.op('JNull', reg=hkd, offset=nok)
+    fb.op('SafeCast', dst=hk, src=hkd)
+    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(hk)), b=b.const('i32', 0), offset=go)
+    fb.label(nok)
     fb.op('SafeCast', dst=hv, src=cur)
     fb.op('JSLt', a=score, b=hv, offset=skip)
     fb.label(go)
     b.call('haxe.ds.StringMap.set', hsm, key, fb.dyn(score))
     b.call('haxe.ds.StringMap.set', htm, key, fb.dyn(now))
     b.call('haxe.ds.StringMap.set', hqm, key, fb.dyn(qty))
+    b.call('haxe.ds.StringMap.set', hkm, key, fb.dyn(kind))
     fb.label(skip)
 
 
@@ -137,6 +162,7 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('SafeCast', dst=score, src=sv)
     hsm, htm = rec_maps(fb, b, cx, fac)
     hqm = qty_map(fb, b, cx, fac)
+    hkm = kind_map(fb, b, cx, fac)
     rids = [x['id'] for x in game_rows('resource', False)]
     gc = cx.fn('logic.Upgrades.getCost')
     gcn = []
@@ -150,11 +176,17 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('JEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='built')
     ctl = b.field(fac, 'aiController')
     fb.op('JNull', reg=ctl, offset='end')
+    ks = 1   # the kind (a String argument of checkAddUpgrade)
     miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
     fb.op('JNull', reg=miss, offset='end')
     fb.op('JSLte', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='end')
-    # every short resource must be payable from its production within the days left, else nothing is held for the pick
+    # every short resource must be payable from its production within RESERVE_DAYS (and the days left), else nothing is held
+    # for the pick and its wait is not excused from the stall ban
     fb.op('Mov', dst=worst, src=b.const('f64', 0))
+    wq, wst, wrs = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('String'))   # the longest wait's resource: units short, stock, id
+    fb.op('Mov', dst=wq, src=b.const('f64', 0))
+    fb.op('Mov', dst=wst, src=b.const('f64', 0))
+    fb.op('Mov', dst=wrs, src=fb.string(''))
 
     def pay(i, rid, q):
         net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', i))
@@ -163,14 +195,29 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
         fb.op('SDiv', dst=w, a=q, b=net)
         fb.op('JSLte', a=w, b=worst, offset=nxt)
         fb.op('Mov', dst=worst, src=w)
+        fb.op('Mov', dst=wq, src=q)
+        fb.op('Mov', dst=wst, src=b.call('ent.Faction.getResource', fac, b.const('i32', i)))
+        fb.op('Mov', dst=wrs, src=fb.string(rid))
         fb.label(nxt)
     _each_missing(fb, b, cx, miss, rids, pay)
     _days_left(fb, b, cx, days)
     fb.op('Sub', dst=eff, a=days, b=worst)
     fb.op('JSLte', a=eff, b=b.const('f64', 0), offset='end')
-    _each_missing(fb, b, cx, miss, rids, lambda i, rid, q: put(fb, b, cx, hsm, htm, hqm, fb.string(rid), score, q, now))
+    fb.op('JSGt', a=worst, b=b.const('f64', RESERVE_DAYS), offset='end')   # the income does not support it: not held, stalls as before
+    _each_missing(fb, b, cx, miss, rids, lambda i, rid, q: put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rid), ks, score, q, now))
+    # a pick that waits on income inside the horizon is not stalled: its streak (map `bstk`, rules/econ.py `bres`, which reads it
+    # after this wrapper) starts over, as at Success
+    b.call('haxe.ds.StringMap.remove', _sub(fb, b, cx, 'bstk', 0), 1)
+    rsv = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rsv, src=b.const('f64', 0))
+    rm = b.field(ctl, 'resourceManager')
+    nrm = _uid('rwr')
+    fb.op('JNull', reg=rm, offset=nrm)
+    fb.op('Mov', dst=rsv, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, wrs, b.const('i32', -1)))
+    fb.label(nrm)
     _throttle(fb, b, cx, 'rwait', fac, 60, 'end')
-    _log_ev(fb, b, cx, helpers, 'rwait', [('f', fb.get(fac, 'kind')), ('k', 1), ('sc', score), ('w', worst), ('left', eff)])
+    _log_ev(fb, b, cx, helpers, 'rwait', [('f', fb.get(fac, 'kind')), ('k', 1), ('sc', score), ('w', worst), ('left', eff),
+                                          ('rs', wrs), ('q', wq), ('st', wst), ('rv', rsv)])
     fb.op('JAlways', offset='end')
     fb.label('built')
 
@@ -184,6 +231,7 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
         b.call('haxe.ds.StringMap.remove', hsm, fb.string(rid))
         b.call('haxe.ds.StringMap.remove', htm, fb.string(rid))
         b.call('haxe.ds.StringMap.remove', hqm, fb.string(rid))
+        b.call('haxe.ds.StringMap.remove', hkm, fb.string(rid))
         fb.label(nxt)
     _each_missing(fb, b, cx, cost, rids, clear)
     fb.label('end')
@@ -225,7 +273,8 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     now, hs, age = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     hsm, htm = rec_maps(fb, b, cx, 1)
-    hrs = fb.reg(cx.t('String'))
+    hkm = kind_map(fb, b, cx, 1)
+    hrs, hk = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
     for rid, users in spend:
         nxt = _uid('rhn')
         hv = b.call('haxe.ds.StringMap.get', hsm, fb.string(rid))
@@ -235,6 +284,12 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
         fb.op('SafeCast', dst=age, src=ht)
         fb.op('Sub', dst=age, a=now, b=age)
         fb.op('JSGt', a=age, b=b.const('f64', RESERVE_T), offset=nxt)   # lapsed: the pick is built, gone, banned or out of reach
+        hkd = b.call('haxe.ds.StringMap.get', hkm, fb.string(rid))
+        nok = _uid('rhk')
+        fb.op('JNull', reg=hkd, offset=nok)
+        fb.op('SafeCast', dst=hk, src=hkd)
+        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(hk)), b=b.const('i32', 0), offset=nxt)   # its own record: never held by it
+        fb.label(nok)
         fb.op('SafeCast', dst=hs, src=hv)
         fb.op('JSGte', a=res, b=hs, offset=nxt)    # worth at least the waiting pick: not held
         fb.op('Mov', dst=hrs, src=fb.string(rid))
