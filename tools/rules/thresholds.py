@@ -1018,6 +1018,9 @@ CH_LINE_1 = 0.10       # the first CHOAM level line (CMarket_Bonus_Thresholds 0.
                        # returns nothing, so the stake of Harkonnen / Smugglers climbs to 0.3 only while the whole remaining block is in the pool,
                        # under CH_STAKE_PX on average and inside the free Solari; otherwise it holds the first line (rules/choam.py `_stake_buy`).
                        # Corrino is not line-bound: CHOAM Manipulation pays per 1% held.
+CH_HOARD_SHARE = 0.75  # a kind with no CH_STAKE entry takes the first line (CH_LINE_1) only while the whole path to it costs at most this share of its idle
+                       # Solari (free less the war's and CH_KEEP_SOL; rules/chstake.py `hoard_target`). Refines 339f553 (no first-line target for Atreides / Fremen):
+                       # a faction on 3.5k-16.4k Solari for 4600 s (140258 / 125938 Atreides, 0.7% of CHOAM) has no better use of the stock; a poor one never starts
 CH_ROUTE_STAKE = 0.45  # a faction whose nearest finish is CHOAM (map bkrt) aims at this until it can bid
 CH_BID_D = 6           # days: a CHOAM-route faction whose own finish estimate (`chfin`) is within this bids: buys on to > 50% (strict)
 CH_BID_HYST = 1.5      # the bid, once on (map CH_BID), holds while the estimate stays within CH_BID_D x this (the lots' own price impact
@@ -1107,6 +1110,15 @@ TR_AUTH_MIN = 40      # Authority kept after a treaty proposal (10) and its upke
 TR_AB_FRESH = 300     # s: the Annex reserve reading (`acmin`) counts as 'Authority-bound' this long after its last scoring (scans pause up to 290 s)
 TR_QUOTE_TTL = 60     # s: a `tquote` (the adviser's menu entry) is offered this long
 TR_NEED_GOAL = {'Solari': 500, 'Plascrete': 150, 'Intel': 75}  # the lump a below-goal resource asks for (the goal's own size is not read)
+# idle stock buys what the faction lacks (rules/tradegoods.py `_pick_give`, the need loop; docs/AI-POLICY.md "Idle stock in goods trades").
+# Match 140258 / 125938: Atreides sat at the Manpower cap from g4620 and on 3.5k-16.4k Solari while Plascrete stood 58-145 (a Command Post
+# waited g3145-3631) and every goods offer was 30-150 Plascrete for 40-180 Solari.
+TR_MP_ROW = 3         # resource sheet row Manpower (tradeValue 4 a unit, diplomaticStatuses War and Peace: REVERSING / progress Built (147))
+TR_MP_WEIGHT = 4      # resource.stats.tradeValue[0] of Manpower (data/original)
+TR_MP_AT = 0.9        # stock / cap from which Manpower is wasted by the cap: it is the first give of a goods need (costs the faction nothing)
+TR_MP_KEEP = 0.75     # share of the cap that stays when Manpower is given (the army's next recruits come out of it)
+TR_RICH_SOL = 6000    # Solari above the held picks from which the stock is idle: a Plascrete / Intel need then asks TR_NEED_RICH, not the lump
+TR_NEED_RICH = {'Plascrete': 450, 'Intel': 150}  # the idle faction's lump (still inside TR_GOOD_W at weight 2 / 5 x the premium 1.15)
 
 # ---- Landsraad council observation and Governor finish estimate (rules/council.py; REVERSING "Landsraad council")
 CN_RES_STANDING = 8   # resource sheet row Standing (the Governor's non-Fremen prerequisite: >= 450)
