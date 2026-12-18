@@ -491,6 +491,12 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=dnrd, src=b.const('i32', 1))
     fb.op('JAlways', offset='dnv_go')
     fb.label('dnv_nr')
+    # reach reading (bks.FOOT_REACH): the muster found the base in reach with no foothold to buy (`footx` why 3 / 1), so no Authority
+    # is kept for one: no drop at all, the stock goes to the leader's villages / own Hegemony captures through the normal scores
+    # (killplan 20261218-000633 Fremen: why 3 on 39 rows, RACE_REF 275 dropped 6-11 Annexes per pass, au 72 -> 452 idle)
+    bks.foot_reach(fb, b, cx, 1, 'dnv_nrc')
+    fb.op('JAlways', offset='dnv_d')
+    fb.label('dnv_nrc')
     dnlv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(1))
     fb.op('JNull', reg=dnlv, offset='dnv_d')
     dnli = fb.reg(cx.t('i32'))
@@ -519,10 +525,11 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', dne), offset='dnv')   # the leader's / another's: stays
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset='dnv')
     fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnth, offset='dnv')
-    # race reference (no reading): an Annex we can pay while still holding the reference need delays nothing
-    fb.op('JSGt', a=dnrd, b=b.const('i32', 0), offset='dnv_nf')
+    # an Annex we can pay while still holding the need (the reading's cost or the race reference) delays nothing. Killplan
+    # 20261218-000633 Harkonnen sat at the 500 Authority cap g2520-2760 (reading need 215, `footx` why 5, armies short) and every
+    # pass dropped 6-8 Annexes that left 285+ above the need: the income past the cap was lost. Extends 2d945da's exception from
+    # the race reference (rd 0) to the reading (rd 1); a cost-bound capture (why 4, au under the need) never passes it
     fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnaf, offset='dnv')
-    fb.label('dnv_nf')
     # a stepping stone of the village reach steer (LV_MIN..w from a leader village) stays only when it does not delay the
     # foothold capture the reading keeps Authority for (muster.py: the foothold near the leader's base, bound by Authority):
     # our Authority after paying it still covers the capture's `need`. Smugglers' foothold came at g3140 with the reading
