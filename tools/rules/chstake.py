@@ -109,3 +109,18 @@ def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note):
     fb.op('Mov', dst=why, src=fb.string('path'))
     fb.op('JAlways', offset=note)
     fb.label(skip)
+
+
+def plan_stamp(fb, b, cx, x, t, s=None, tot=None):
+    """Emitted in `_stake_buy`: map CH_PLAN[faction] = game time `t`, the research steer's stake-plan reading (rules/research.py
+    `_choam_cut` / `_choam_request`: CHOAM Support and CHOAM Integration are worth Knowledge only to a faction that holds shares).
+    Two places stamp: with `s` / `tot` given, shares at or past the first line (`s` >= CH_LINE_1 x `tot`: the stake is held, whatever
+    the plan is now); without them, a pass with a target whose stake path is paid (after `path_check`). An unfunded plan, a besieged
+    base and a kind with no target stamp nothing, so the stamp lapses CH_PLAN_TTL s after the last pass that held or funded a stake."""
+    skip = _uid('chpk')
+    if s is not None:
+        line = fb.reg(cx.t('f64'))
+        fb.op('Mul', dst=line, a=_ratio(fb, b, CH_LINE_1), b=tot)
+        fb.op('JSLt', a=s, b=line, offset=skip)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, CH_PLAN), fb.dyn(x), fb.dyn(t))
+    fb.label(skip)

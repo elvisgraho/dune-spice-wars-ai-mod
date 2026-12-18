@@ -38,7 +38,7 @@ from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules import reserve
 from rules.vgate import vanilla_gate
-from rules.chstake import null_arg as _null_arg, path_check, hoard_target
+from rules.chstake import null_arg as _null_arg, path_check, hoard_target, plan_stamp
 
 
 def choam_finish(fb, b, cx, fac, dst, missing):
@@ -191,6 +191,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     hd = _uid('chhd')
     hoard_target(fb, b, cx, kind, mode, tgt, s, tot, qb, free, wr, hd)  # a kind with no stake takes the first line from idle Solari only
     fb.label(hd)
+    plan_stamp(fb, b, cx, x, t, s, tot)   # shares at the first line: a held stake (the research steer values CHOAM Support)
     nln, hold, l1s = _uid('chnln'), _uid('chhold'), fb.reg(f64)
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nln)
     fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=zi, offset=nln)
@@ -282,6 +283,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('JAlways', offset=note)
     fb.label(sg)
     path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note)
+    plan_stamp(fb, b, cx, x, t)   # the path is paid (or a route / bid / block): a funded stake plan
     pool_ok, px_ok = _uid('chpo'), _uid('chpx')
     fb.op('JSGte', a=lv, b=one, offset=pool_ok)  # an empty pool: nothing to buy, nothing called
     fb.op('Mov', dst=why, src=fb.string('pool'))

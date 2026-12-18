@@ -25,6 +25,15 @@ class ResearchTree(unittest.TestCase):
         self.assertEqual(candidates('Smugglers', KEYS[1]), [])
         self.assertTrue(plan('Fremen'))
 
+    def test_choam_support_slot_resolves_for_every_faction(self):
+        """The choam owner's key (`dev` StructuredWarehouses) has a source in every tree; Corrino's replacement is CHOAM
+        Manipulation, behind CHOAM Integration like the others (data facts)."""
+        key = Key('dev', 'StructuredWarehouses')
+        self.assertIn(key, KEYS)
+        for fac in factions():
+            self.assertTrue(candidates(fac, key), fac)
+        self.assertEqual([t for t, _ in candidates('Corrino', key)], ['CHOAMManipulation'])
+
     def test_grow_sources_follow_each_faction_tree(self):
         """Data facts only (the keys of GROW_ORDER: 2 Local Dialect Studies, 6 Lay of the Land's Knowledge per village, 1
         Outpost Logistics, 3 Embrace Culture): Atreides keep the first two and have Embrace Culture in place of Outpost

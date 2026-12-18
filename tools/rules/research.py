@@ -68,6 +68,9 @@ unconditional (govlead 065454, killplan 5df3d8a7): every `vplan` plan was `none`
 owners (victory response + a deadline of half the real finish ETA) never posted: Lay of the Land came d136-171 or never,
 Local Dialect Studies behind the CHOAM chain, Outpost Logistics only for Fremen / Harkonnen. Annex is Authority-bound for
 every faction and each village is +600 Hegemony and +0.5 Knowledge a day, so the savings pay from the first village.
+The choam owner (`_choam_cut`, `_choam_request`): CHOAM Integration / CHOAM Support lose RR_W in the score map while the faction has no live
+stake plan (map CH_PLAN, rules/chstake.py `plan_stamp`), and with one the owner asks for CHOAM Support (docs/AI-POLICY.md "CHOAM research by
+stake plan"); row `rchoam`.
 `rdev` (observer, every faction): the engine's own research start / completion (`build_research_start` / `_done`), with the
 last pick (maps `rrpk` / `rrsv`, written at every pick call, not only on a change); see docs/TESTBED.md. `rdev` act `cut`
 (`build_research_cut`): a rival's patent interrupted the faction's research or queue."""
@@ -95,12 +98,14 @@ KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per o
 KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE),
         Key('unlock', PASSIVE_BUILDING), Key('unlock', COMMAND_POST),
         Key('effect', KNOW, 'Knowledge'), Key('dev', 'HighCommand'),
-        Key('dev', 'AegisoftheUnderworld'))   # every key a request may carry (index = the stored key id)
+        Key('dev', 'AegisoftheUnderworld'), Key('dev', 'StructuredWarehouses'))   # every key a request may carry (index = the stored key id)
 GROW_ORDER = (2, 6, 1, 3)   # the grow owner's keys in the order it asks for them (cheapest tier first, Knowledge before the owned-village Annex term); see `_grow_key`
 GROW_EXTRA = {'Smugglers': (8,)}   # per faction, after GROW_ORDER: Illicit Methods (key 8, the `dev` slot of Outpost Logistics: Pillaged +100% x 0, +1 Arrakis agent slot = Authority)
-OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap')   # every owner (bit 1 << index in the `req` mask)
-CAMPAIGN, GROW, PASSIVE, DEFEND, CAP = OWNERS
+OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'choam')   # every owner (bit 1 << index in the `req` mask)
+CAMPAIGN, GROW, PASSIVE, DEFEND, CAP, CHOAM = OWNERS
+CHOAM_TECHS = ('GridexPlane', 'StructuredWarehouses')   # CHOAM Integration (Branch building, +1 CHOAM agent slot, rate preview) and CHOAM Support (-15% share price, +0.1 Solari rate per share): worth Knowledge only to a faction with shares
 CAP_STAGES = (5, 7)   # the cap owner's keys in order: the Command Post unlock (Military T1: +5 CP, the building's +10), then Military Propaganda's slot (HighCommand: +10 CP)
+CHOAM_ROW = 'rchl'   # map: faction -> last stake-plan state logged as `rchoam` (1 live / 0 none)
 RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
 WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')   # the code of a pick state: the highest reached wins
 
@@ -377,6 +382,61 @@ def _campaign_request(fb, b, cx, fac, now, gain):
     fb.label(done)
 
 
+def _choam_live(fb, b, cx, fac, now, no):
+    """Jump to `no` unless faction register `fac` has a live CHOAM stake plan: map CH_PLAN (rules/chstake.py `plan_stamp`: shares at
+    the first line, or a stake whose path to it is paid) stamped within CH_PLAN_TTL s."""
+    age = _age(fb, b, cx, _global_map(fb, b, cx, CH_PLAN), fac, now, no)
+    fb.op('JSGt', a=age, b=b.const('f64', CH_PLAN_TTL), offset=no)
+
+
+def _choam_cut(fb, b, cx, helpers, fac, now, res):
+    """The CHOAM tree is worth Knowledge only to a faction that holds or funds shares (`_choam_live`). Without a plan the two
+    techs of CHOAM_TECHS in score map `res` lose RR_W, so vanilla's pick (aiWeights 20 / 25 for the Economy type, killplan
+    144005: Atreides g5924 / g6401 and Harkonnen g4404 / g6009 researched both with 0 lots bought and 10 shares) never takes them;
+    a pick whose own `requires` chain runs through CHOAM Integration (Veteran Crews, Spice Enlightenment) still queues it. Logs
+    `rchoam` (f, plan 0 / 1) on a change."""
+    f64 = cx.t('f64')
+    cut, done, st = _uid('rcc'), _uid('rcd'), fb.reg(f64)
+    fb.op('Mov', dst=st, src=b.const('f64', 1))
+    _choam_live(fb, b, cx, fac, now, cut)
+    fb.op('JAlways', offset=done)
+    fb.label(cut)
+    fb.op('Mov', dst=st, src=b.const('f64', 0))
+    for t in CHOAM_TECHS:
+        nx = _uid('rcn')
+        fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t)), offset=nx)
+        sc = fb.reg(f64)
+        fb.op('SafeCast', dst=sc, src=b.call('haxe.ds.StringMap.get', res, fb.string(t)))
+        fb.op('Sub', dst=sc, a=sc, b=b.const('f64', RR_W))
+        b.call('haxe.ds.StringMap.set', res, fb.string(t), fb.dyn(sc))
+        fb.label(nx)
+    fb.label(done)
+    lm = _global_map(fb, b, cx, CHOAM_ROW)
+    lv, last = b.call('haxe.ds.ObjectMap.get', lm, fb.dyn(fac)), fb.reg(f64)
+    fb.op('Mov', dst=last, src=b.const('f64', -1))
+    nl, same = _uid('rcl'), _uid('rcs')
+    fb.op('JNull', reg=lv, offset=nl)
+    fb.op('SafeCast', dst=last, src=lv)
+    fb.label(nl)
+    fb.op('JEq', a=st, b=last, offset=same)
+    b.call('haxe.ds.ObjectMap.set', lm, fb.dyn(fac), fb.dyn(st))
+    _log_ev(fb, b, cx, helpers, 'rchoam', [('f', fb.get(fac, 'kind')), ('plan', st)])
+    fb.label(same)
+
+
+def _choam_request(fb, b, cx, fac, now):
+    """The choam owner: with a live stake plan (`_choam_live`) the faction asks for CHOAM Support (the `dev` slot; Corrino's
+    CHOAM Manipulation replaces it) at RR_P_CHOAM, no deadline, under every other owner: it pays only as shares are held
+    (+0.1 Solari rate per share, -15% on the next lots). No plan: withdraw."""
+    no, done = _uid('rhn'), _uid('rhd')
+    _choam_live(fb, b, cx, fac, now, no)
+    post_research_request(fb, b, cx, fac, CHOAM, Key('dev', 'StructuredWarehouses'), b.const('f64', RR_P_CHOAM), None, now)
+    fb.op('JAlways', offset=done)
+    fb.label(no)
+    withdraw_research_request(fb, b, cx, fac, CHOAM)
+    fb.label(done)
+
+
 # ---- the pick
 
 def _note(fb, b, why, code):
@@ -533,6 +593,8 @@ def build_research_steer(cx, helpers, new_ids):
     _passive_request(fb, b, cx, 1, now)
     _defend_request(fb, b, cx, 1, now)
     _cap_request(fb, b, cx, 1, now, res)
+    _choam_cut(fb, b, cx, helpers, 1, now, res)
+    _choam_request(fb, b, cx, 1, now)
     owners = [_load_owner(fb, b, cx, 1, now, o) for o in OWNERS]
     dvl = b.call('ent.Faction.get_developments', 1)
     fb.op('JNull', reg=dvl, offset='end')

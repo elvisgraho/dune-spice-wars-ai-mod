@@ -955,6 +955,7 @@ PASSIVE_HEG_PRICE = 12  # score units per Hegemony / day of a passive building (
                       # score 10-40 a day, Water Extractor +50). Must clear the Main_* picks' 45 after the Solari upkeep (25 at value 1) so `reserve` (highest score holds the Plascrete) does not hold the 150 behind a 500 (Fremen g2720-4765, 140258: stock 495 waiting on a Main_ResearchCenter), and Smugglers' Eygah (full special village, workshop `new` 3-12, then -7) got a Missile Battery, Recruitment Office and Dew Collector first. A guess: the match is judged by the 30k that ends it, so a day of passive Hegemony beats a day of any resource
 HEG_PRICE = 6         # Solari-equivalent value of 1 Hegemony point (rules/pillagecost.py only; the workshop swap used it until PASSIVE_HEG_PRICE). A guess
 RR_P_PASSIVE = 44     # priority of the Crafts Workshop unlock request (passive Hegemony): under the campaign's, reach's and the expansion request's, over the cap owners' (killplan 20261218-140258: Atreides' HighCommand (RR_P_AUTH 41) ran g1721-2522, the unlock came g2945; each workshop pays 8 a day, the +20% Authority of HighCommand ~2-5)
+RR_P_CHOAM = 30      # priority of the CHOAM Support request of a faction with a live stake plan (CH_PLAN): under every other owner (rules/research.py `_choam_request`)
 RR_P_CAP = 42         # priority of the capped army's request for the Command Post unlock (+CP): under the expansion request's and the passive's (RR_P_PASSIVE 44)
 RR_P_CAP2 = 35        # ... for the Military T3 +10 CP slot: under every other owner but the campaign's deadline-less misses
 RR_P_DEFEND = 100     # priority of the besieged base's request for the Command Post (its CP cap): the scale's own 100 = survival
@@ -1049,6 +1050,8 @@ CH_WAR_CP_SOL = 20     # Solari per command point of the cap to refill an army a
                        # so 2 x the median covers the Solari-paid units. Re-recruiting is Manpower-limited first (buyx mp 36-125), not Solari
 CH_REFUSE_LOG = 60     # s between `chbuy` rows of one faction that did not buy (budget / refused)
 CH_HIT = 'chhit'       # map: faction -> 1 once it reached its stake (later purchases are maintenance, why `keep`)
+CH_PLAN = 'chplan'     # map: faction -> game time it last held the first CHOAM line or had its stake path paid (rules/chstake.py `plan_stamp`; the research steer reads it)
+CH_PLAN_TTL = 300      # s a stamp counts as a live stake plan (the pass runs every CH_T; a besieged / unfunded pass stamps nothing, so the plan lapses after this)
 CH_REFUSED = 'chbr'    # map: faction -> time of its last unbought `chbuy` row (throttle)
 # share-change attribution (rules/choam.py; LOG-CONTRACT "CHOAM stake row"): who bought, what lot, what the stock did. Read-only observation
 CH_MINE = 'chmine'     # map: faction -> game time of the last purchase WE made for it (a settlement record with that time is ours: `chtx` src mod)
