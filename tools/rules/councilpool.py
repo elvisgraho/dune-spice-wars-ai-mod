@@ -101,3 +101,55 @@ def emit_pursue_ask(fb, b, cx, fac, st, lm, tr, ch, want, isd, szf, end):
     fb.op('JNotEq', a=szf, b=zi, offset=fin)
     fb.op('Mov', dst=szf, src=one)
     fb.label(fin)
+
+
+def emit_cg_share(fb, b, cx, need, want, pl, ndn, step, pf, end):
+    """The Diplomatic Congresses ballot whose margin `need` (i32 register, votes) exceeds what this faction may cast `want` (i32
+    register, free votes + Influence above its reserves). Before, it cast nothing (`fl keep`), and when every faction at war with
+    the rival stood in that spot, none cast and the rival won: killplan 052625 g3000 (Atreides 343 votes to 56 after its 280
+    Influence; Fremen, Harkonnen and Smugglers each needed ~290 against caps 200 / 239 / 250, all three kept: three wars and the
+    base kill Arrakeen 99.7 -> 73.1 % ended, Atreides won on Hegemony). Now the public pool of the factions at war with the rival
+    that have not run their ballot yet (`pl` their votes left, `ndn` their number: the deny ballot's pool, `cvs_fre`) pays it
+    together: this faction casts an equal share of the margin among itself and them, at least what their caps cannot carry, at
+    most `want`; the next voter sees these votes on the open ballot and pays the rest, the last covers what is left (so a
+    faction never pays alone for a margin only the pool covers). When the caps together (`want` + `pl`) fall short, or nobody
+    is left to share with: `want` 0 (the Influence stays for the war chest, as before). Sets `want`, `pf` (1: `fl pool`);
+    always jumps to `end`. Their votes are not counted as covering (01ccfce): only an assumption that they cast their share,
+    the same one the deny pool makes. Overturns nothing in 01ccfce's count of votes on our choice."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    zero, ps, ok = (_uid(p) for p in ('cgsz', 'cgss', 'cgso'))
+    w2, sh, sf2 = (fb.reg(i32) for _ in range(3))
+    q, d = fb.reg(f64), fb.reg(f64)
+    fb.op('JSLte', a=ndn, b=zi, offset=zero)
+    fb.op('Add', dst=sh, a=want, b=pl)
+    fb.op('ToSFloat', dst=q, src=need)
+    fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=q, a=q, b=step)
+    fb.op('Mul', dst=w2, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))  # the margin in vote steps
+    fb.op('JSLt', a=sh, b=w2, offset=zero)  # the caps together fall short
+    fb.op('ToSFloat', dst=q, src=w2)
+    fb.op('ToSFloat', dst=d, src=ndn)
+    fb.op('Add', dst=d, a=d, b=b.const('f64', 1))
+    fb.op('SDiv', dst=q, a=q, b=d)
+    fb.op('SDiv', dst=q, a=q, b=step)
+    fb.op('Add', dst=q, a=q, b=b.const('f64', 0.9999))
+    fb.op('Mul', dst=sh, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))  # the equal share
+    fb.op('Sub', dst=sf2, a=w2, b=pl)
+    fb.op('JSLte', a=sf2, b=zi, offset=ps)
+    fb.op('ToSFloat', dst=q, src=sf2)
+    fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=q, a=q, b=step)
+    fb.op('Mul', dst=sf2, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))  # what the others' caps cannot carry
+    fb.op('JSLte', a=sf2, b=sh, offset=ps)
+    fb.op('Mov', dst=sh, src=sf2)
+    fb.label(ps)
+    fb.op('JSLte', a=sh, b=want, offset=ok)
+    fb.op('Mov', dst=sh, src=want)
+    fb.label(ok)
+    fb.op('Mov', dst=want, src=sh)
+    fb.op('Mov', dst=pf, src=one)
+    fb.op('JAlways', offset=end)
+    fb.label(zero)
+    fb.op('Mov', dst=want, src=zi)
+    fb.op('JAlways', offset=end)

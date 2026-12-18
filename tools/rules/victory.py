@@ -153,8 +153,16 @@ def build_victory_tick(cx, helpers):
     # until the picture changes (the leader's real finish, or the base's life), so it cannot relaunch from a growing idle time
     ov0 = b.call('haxe.ds.ObjectMap.get', vobj, fb.dyn(fac))
     fb.op('JNull', reg=ov0, offset='v_tsd')
-    fb.op('JEq', a=b.call('String.__compare', b.cast(ov0, 'String'), fb.dyn(fb.string('intervene'))), b=b.const('i32', 0),
-          offset='v_tsd')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(ov0, 'String'), fb.dyn(fb.string('intervene'))), b=b.const('i32', 0),
+          offset='v_adv')
+    # an intervene at PEACE with its target (a truce the leader forced, Diplomatic Congresses `Faction_ForceTruce`: no strike is
+    # possible, docs/REVERSING.md) is idle by no fault of the campaign: its clock stands still too, else the peace's days count as
+    # a pace collapse (killplan 052625: kd 8 -> 17 -> 29 at a base that stayed at 73%, elr 14: `rej kill`, disrupt, no wave 2)
+    ptg = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=ptg, src=b.cast(b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac)), 'ent.Faction'))
+    fb.op('JNull', reg=ptg, offset='v_tsd')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ptg), offset='v_tsd')
+    fb.label('v_adv')
     t1v, tpv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _map_val(fb, b, cx, t1m, fac, 'v_tsd', dst=t1v)
     _map_val(fb, b, cx, tpm, fac, 'v_tsd', dst=tpv)
