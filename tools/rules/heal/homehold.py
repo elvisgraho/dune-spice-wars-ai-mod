@@ -1,13 +1,16 @@
 """Own-base fight hold: `_rt_mbd` finds a main-base Defense at the fight, `_rt_homehold` holds the fight (heal/retreat.py stages)."""
 from rules.common import *  # noqa: F401,F403
 from rules.bkcamp.shared import _take
+from rules.army import _one_site
+from rules.vgate import gate_site
 
 MBD_PRIO = 10  # AIOrder priority of a main-base Defense (the base-kill campaign's and vanilla's own-base Defense)
 
 
 def _rt_mbd(rc):
     """Gather: `mbd` = a main-base Defense (priority >= MBD_PRIO) of ours defends a structure within FLEE_R of the fight (its armies
-    may still be walking in, outside the warzone), or one of our armies within FLEE_R of the centroid is on such a Defense. Runs
+    may still be walking in, outside the warzone), or one of our armies within FLEE_R of the centroid is on such a Defense, or
+    our main base itself is within HOME_HOLD_R of the centroid (no order needed: see the last block). Runs
     before the judge on every path: killplan 030945 read it only on the no-enemy-power path (raw 1.0), the retreat path
     ended at its log, so a base fight with raw 0 never held (`stay why home` 0, 39 of 67 Atreides Defense orders < 1 s)."""
     (fb, b, cx, mbd,) = _take(rc, 'fb b cx mbd')
@@ -58,13 +61,22 @@ def _rt_mbd(rc):
     fb.op('JSLt', a=b.field(ao, 'priority'), b=b.const('i32', MBD_PRIO), offset=la)
     fb.op('Bool', dst=mbd, value=True)
     fb.op('JAlways', offset=end)
+    # ... or the fight is at our main base itself, order or not: vanilla makes the base's Defense only once a siege has
+    # started (SiegeComponent.isUnderAttack), so the ring fight before it and every gap after a cancelled order had
+    # none and fled (killplan 040226 g2586-2610: 11-14 armies home, no Defense order, raw 0-12 vs 730-865k)
     fb.label(ld)
+    mb = b.call('ent.Faction.get_mainBase', 1)
+    fb.op('JNull', reg=mb, offset=end)
+    _dist2(fb, b, mb, ccx, ccy, ex, ey)
+    fb.op('JSGt', a=ex, b=b.const('f64', HOME_HOLD_R * HOME_HOLD_R), offset=end)
+    fb.op('Bool', dst=mbd, value=True)
     fb.label(end)
     fb.end_try(g)
 
 
 def _rt_homehold(rc):
-    """Judge: a fight at our own main base is not judged by the balance. One of our armies there on a main-base Defense
+    """Judge: a fight at our own main base is not judged by the balance. A fight within HOME_HOLD_R of our main base (the
+    flag `_rt_mbd` sets), one of our armies there on a main-base Defense
     (priority >= 10), or such a Defense of ours for a structure within FLEE_R of the fight whose armies are still
     walking in, holds the fight whatever the balance: RETREAT + 0.01, so neither vanilla nor our latch retreats it and the
     retreat cannot cancel the Defense order of the armies on their way (36 of 43 Atreides Defense orders in killplan
@@ -87,3 +99,34 @@ def _rt_homehold(rc):
     fb.label(end)
     fb.end_try(g)
 
+
+def build_base_alarm(cx, new_ids):
+    """base-alarm: AIMilitary.checkStructures makes a structure's Defense only when `SiegeComponent.isUnderAttack` (a siege
+    started or an occupier) and then collects the at-war units within 80 of it as the Defense's enemies. Our main base got
+    its priority-10 Defense (every idle army) only when the siege began: the ring fight before it had none (killplan 040226
+    g2586-2610: Smugglers and Harkonnen fought 60 north of Arrakeen, 11-14 Atreides armies at or near home, the first
+    Defense order at g2611 as the siege dacts started), and each cancelled one waited for the next siege tick. That call is
+    wrapped: an active main base counts as under attack; the vanilla loop then finds no enemy unit within 80 (nothing is
+    made, `continue`) or the same group it finds at a siege. Other structures, and the pick, price and filters of the
+    Defense, are vanilla's and ours as before."""
+    ua = cx.fn('ent.comp.SiegeComponent.isUnderAttack')
+    site = _one_site(cx, 'logic.ai.AIMilitary.checkStructures', 'ent.comp.SiegeComponent.isUnderAttack')
+    ft = cx.code.types[ua.type.value].definition
+    fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=ua.type.value)
+    b = B(fb)
+    r = fb.reg(ft.ret.value)
+    fb.op('Call1', dst=r, fun=ua.findex.value, arg0=0)
+    guard = fb.try_()
+    fb.op('JTrue', cond=r, offset='end')
+    fb.op('JNull', reg=0, offset='end')
+    st = b.field(0, 'entity')
+    fb.op('JNull', reg=st, offset='end')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', st), offset='end')
+    fb.op('Bool', dst=r, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
+    w = fb.build()
+    gate_site(cx, site, w, new_ids, 0, ('entity', '@owner'))  # rules/vgate.py
+    new_ids.add(w)
+    return {'base-alarm': 1}

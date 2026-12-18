@@ -6,7 +6,8 @@ The failure: Smugglers' Liberate of Pel-ur (8 armies, ~357k, Engage 45:40-47:29)
 existing warzones and an army walking under a Move never starts one; hunts take free armies only (taking one army
 from an order before Action cancels the whole order).
 
-Tick (every STRIKE_T s per faction), pass 2: our Military orders on a structure in Regroup / Engage. An order army not
+Tick (every STRIKE_T s per faction), pass 1b: every order in Regroup, any type: an army that isFighting gets its stall clock set to now
+(checkRegroupOrder cancels a stalled march; a fight is no jam). Pass 2: our Military orders on a structure in Regroup / Engage. An order army not
 striking: the nearest visible army of a faction at war with us (neutral raiders / militia ignored: they may be on
 their way to someone else) within STRIKE_R (turret range + a little) and no farther from the order's target than our army (+ STRIKE_R / 2: on
 the way, not a chase) starts a strike when the order's armies within STRIKE_JOIN_R (2 x STRIKE_R: the ones that can reach it; user, per army) of it
@@ -422,6 +423,35 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'strend'), fb.dyn(army), fb.dyn(t))
         fb.op('JAlways', offset=retry)
 
+    # ---- pass 1b: stall clock of every order in Regroup, whatever its type (`lastSufficientPathMovementTime`, see strike_skip):
+    # an order army held in a fight (micro's attack, a strike, a Defense at the base) makes no path progress, and
+    # checkRegroupOrder cancels the whole order 5 s later (Fremen's Liberates of Atreides villages 2050 / 2510 / 2940: 9, 82
+    # and 8 s after launch; Atreides' main-base Defenses of killplan 040226 g2611 / g2615: cancelled 1-5 s after their
+    # Regroup began, armies at the base `Idle` / `Attack` with a clock stale from before the order, then fled). A fight is
+    # not a jam: the clock reads now while the army fights, so the cancel only fires on a march that stalls outside one.
+    # It ran in pass 2 for a Military order on a structure only; every order type goes through checkRegroupOrder.
+    fb.op('Mov', dst=i, src=b.field(orders, 'length'))
+    b.loop_head('sco')
+    fb.op('JSLte', a=i, b=zi, offset='scend')
+    fb.op('Sub', dst=i, a=i, b=b.const('i32', 1))
+    fb.op('Mov', dst=o, src=b.cast(b.call('hl.types.ArrayObj.getDyn', orders, i), 'logic.ai.AIOrder'))
+    fb.op('JNull', reg=o, offset='sco')
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='sco')
+    fb.op('Mov', dst=units, src=b.field(o, 'units'))
+    fb.op('JNull', reg=units, offset='sco')
+    fb.op('Mov', dst=un, src=b.field(units, 'length'))
+    sa = _army_loop(fb, b, units, un, j, 'scu', 'sco')
+    fb.op('JNotNull', reg=b.field(sa, 'harvestComponent'), offset='scu')
+    fb.op('Mov', dst=ae, src=sa)
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', ae), offset='scu')
+    gst = fb.try_()
+    mob = b.as_a(ae, 'ent.MobileEntity', 'scue')
+    fb.op('SetField', obj=mob, field=cx.field(fb.regs[mob], 'lastSufficientPathMovementTime'), src=t)
+    fb.label('scue')
+    fb.end_try(gst)
+    fb.op('JAlways', offset='scu')
+    fb.label('scend')
+
     # ---- pass 2: order armies on the march, not striking: the nearest visible at-war army within STRIKE_R
     fb.op('Mov', dst=i, src=b.field(orders, 'length'))
     b.loop_head('o')
@@ -436,18 +466,6 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     a2 = _army_loop(fb, b, units, un, j, 'u', 'o')
     fb.op('JNotNull', reg=b.field(a2, 'harvestComponent'), offset='u')
     fb.op('Mov', dst=ae, src=a2)
-    # stall clock (`lastSufficientPathMovementTime`, see strike_skip): an order army held in a fight (micro's attack,
-    # a strike) makes no path progress, and checkRegroupOrder cancels the whole order 5 s later (Fremen's Liberates of
-    # Atreides villages 2050 / 2510 / 2940: 9, 82 and 8 s after launch, never reaching Action). A fight is not a jam: the
-    # clock reads now while the army fights, so the cancel only fires on a march that stalls outside one.
-    nfst = _uid('nfst')
-    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', ae), offset=nfst)
-    gst = fb.try_()
-    mob = b.as_a(ae, 'ent.MobileEntity', nfst + 'e')
-    fb.op('SetField', obj=mob, field=cx.field(fb.regs[mob], 'lastSufficientPathMovementTime'), src=t)
-    fb.label(nfst + 'e')
-    fb.end_try(gst)
-    fb.label(nfst)
     fb.op('Call1', dst=st, fun=striking, arg0=ae)
     fb.op('JTrue', cond=st, offset='u')
     fb.op('Null', dst=e)
