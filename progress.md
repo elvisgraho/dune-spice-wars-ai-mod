@@ -829,6 +829,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   removed the unpayable top village, so `akeep` lost it to raid / Pillage while a lesser one was annexed; its scores call
   now sets map `akrank`, under which the drop is skipped (the wake still runs; the draw still takes only a payable one).
   Check: while the top `ascore` `tgt` is unpayable and a lesser one payable, no raid / Pillage `order` on `tgt`.
+  Killplan `052625` (65f0855: Built (7), (10)-(16)): Atreides won on Hegemony at g4501. Analysis running.
   Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, no trap. No Governor ballot all game:
   Harkonnen's Governor charter rose 51 -> 119 (C5-C9) with no click, and the three deniers clicked another charter above
   it every council (144 `block` clicks = 1435 Influence; C9 121 vs 119). g3 worked (Harkonnen `rsv` 0, stock never at
