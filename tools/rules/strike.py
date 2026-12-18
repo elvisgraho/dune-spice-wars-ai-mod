@@ -6,7 +6,7 @@ The failure: Smugglers' Liberate of Pel-ur (8 armies, ~357k, Engage 45:40-47:29)
 existing warzones and an army walking under a Move never starts one; hunts take free armies only (taking one army
 from an order before Action cancels the whole order).
 
-Tick (every STRIKE_T s per faction), pass 1b: every order in Regroup, any type: an army that isFighting gets its stall clock set to now
+Tick (every STRIKE_T s per faction), pass 1b: every order (Waiting .. Regroup), any type: an army that joined it since the last tick, or in Regroup isFighting, gets its stall clock set to now
 (checkRegroupOrder cancels a stalled march; a fight is no jam). Pass 2: our Military orders on a structure in Regroup / Engage. An order army not
 striking: the nearest visible army of a faction at war with us (neutral raiders / militia ignored: they may be on
 their way to someone else) within STRIKE_R (turret range + a little) and no farther from the order's target than our army (+ STRIKE_R / 2: on
@@ -423,27 +423,42 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'strend'), fb.dyn(army), fb.dyn(t))
         fb.op('JAlways', offset=retry)
 
-    # ---- pass 1b: stall clock of every order in Regroup, whatever its type (`lastSufficientPathMovementTime`, see strike_skip):
-    # an order army held in a fight (micro's attack, a strike, a Defense at the base) makes no path progress, and
-    # checkRegroupOrder cancels the whole order 5 s later (Fremen's Liberates of Atreides villages 2050 / 2510 / 2940: 9, 82
-    # and 8 s after launch; Atreides' main-base Defenses of killplan 040226 g2611 / g2615: cancelled 1-5 s after their
-    # Regroup began, armies at the base `Idle` / `Attack` with a clock stale from before the order, then fled). A fight is
-    # not a jam: the clock reads now while the army fights, so the cancel only fires on a march that stalls outside one.
-    # It ran in pass 2 for a Military order on a structure only; every order type goes through checkRegroupOrder.
+    # ---- pass 1b: stall clock of every order army (`lastSufficientPathMovementTime`, see strike_skip). checkRegroupOrder
+    # cancels the whole order 5 s after ANY of its armies stops making path progress while it has a move target, and the clock
+    # is per army, written only when the unit moves: (a) an army that joins an order carries a clock from long before it
+    # (Atreides' Defense orders 62918 / 63101 of govlead 050737: cancelled 3 s after their Regroup began, the 11 armies still in
+    # the Fremen fight that made the clock stale, then dragged out of it); (b) an order army held in a fight (micro's attack, a
+    # strike, a Defense at the base) makes no path progress (Fremen's Liberates of Atreides villages 2050 / 2510 / 2940: 9, 82
+    # and 8 s after launch). So the clock reads from the join: map `rgo` army -> the order it last saw, set to now when the
+    # army appears in an order (phase Waiting .. Regroup) it was not in at the last tick, and in Regroup set to now every tick
+    # while the army isFighting. A fight is not a jam and a new task starts a new clock: the cancel only fires on a march
+    # that stalls outside a fight, 5 s after it began. dc91311 did the fight part for a Military order on a structure only,
+    # 7236007 for every Regroup order's fighting armies; the join part is new (an army not fighting at the tick still
+    # tripped on its clock from before the order).
+    rgo = _global_map(fb, b, cx, 'rgo')
+    po = fb.reg(cx.t('logic.ai.AIOrder'))
     fb.op('Mov', dst=i, src=b.field(orders, 'length'))
     b.loop_head('sco')
     fb.op('JSLte', a=i, b=zi, offset='scend')
     fb.op('Sub', dst=i, a=i, b=b.const('i32', 1))
     fb.op('Mov', dst=o, src=b.cast(b.call('hl.types.ArrayObj.getDyn', orders, i), 'logic.ai.AIOrder'))
     fb.op('JNull', reg=o, offset='sco')
-    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='sco')
+    fb.op('JSLt', a=b.field(o, 'phase'), b=b.const('i32', 1), offset='sco')
+    fb.op('JSGt', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='sco')
     fb.op('Mov', dst=units, src=b.field(o, 'units'))
     fb.op('JNull', reg=units, offset='sco')
     fb.op('Mov', dst=un, src=b.field(units, 'length'))
     sa = _army_loop(fb, b, units, un, j, 'scu', 'sco')
     fb.op('JNotNull', reg=b.field(sa, 'harvestComponent'), offset='scu')
     fb.op('Mov', dst=ae, src=sa)
+    fb.op('Mov', dst=po, src=b.cast(b.call('haxe.ds.ObjectMap.get', rgo, fb.dyn(sa)), 'logic.ai.AIOrder'))
+    fb.op('JNotEq', a=po, b=o, offset='scjoin')
+    fb.op('JSLt', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='scu')
     fb.op('JFalse', cond=b.call('ent.Entity.isFighting', ae), offset='scu')
+    fb.op('JAlways', offset='scset')
+    fb.label('scjoin')
+    b.call('haxe.ds.ObjectMap.set', rgo, fb.dyn(sa), fb.dyn(o))
+    fb.label('scset')
     gst = fb.try_()
     mob = b.as_a(ae, 'ent.MobileEntity', 'scue')
     fb.op('SetField', obj=mob, field=cx.field(fb.regs[mob], 'lastSufficientPathMovementTime'), src=t)
