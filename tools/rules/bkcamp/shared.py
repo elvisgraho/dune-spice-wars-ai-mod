@@ -575,6 +575,11 @@ def _takeable(fb, b, cx, army, ot, oo, be, no):
     # "never taken" (the press served the plan only while the campaign stayed in attrition: `strat drop why camp` ends it at the go anyway)
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=u_ok + 'v')
     fb.op('JSGte', a=b.field(oo, 'phase'), b=b.const('i32', ACTION), offset=no)
+    # ... nor once a `press` response released it (the go's due passed with the army not on the ring: bkstate `press_late`), else the go's
+    # dispatch would take back what the press was freed for each pass
+    bks.press_late(fb, b, cx, b.call('ent.Entity.get_owner', army), be, army, u_ok + 'pk')
+    fb.op('JAlways', offset=no)
+    fb.label(u_ok + 'pk')
     fb.op('JAlways', offset=u_ok)
     fb.label(u_ok + 'v')
     # a neutral village within BC_FOOT_NEAR of the base is a foothold / stepping stone (annex/scoring.py FOOT_W weights vanilla's

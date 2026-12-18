@@ -872,6 +872,11 @@ BC_M_R = 450        # a member's armies this close to the base count in the near
 # a campaign member at peace with its target (bkcamp `_emit_npstage`): its armies are released to the rest of the AI while the peace
 # has more than this left (s: a neutral Annex 1.5 days = 45 s plus the walk back to staging; a guess), recalled to the staging below it
 BC_NP_BACK = 90
+# the base campaign of a `press` response (victory.py: the whole kill does not fit a hegemony leader's finish; the strike is damage, not
+# the win's stop): an army it has not sent to the ring this long after the stack's due (GO_DUE) with no strike committed is released to the
+# leader's villages, the cut that does move Hegemony (killplan 20261218-140258: three members held every army in a go that never struck for
+# 400 g, `nogo` low 4-15, dep -14..-230 s, Atreides won by Hegemony at g7559). A guess: half the ring's decide time (BC_KS_DECIDE_T 60)
+BC_PRESS_LATE = 30
 
 
 # ---- task claims (rules/tasks.py, AI-POLICY Task claims)
