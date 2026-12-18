@@ -11,6 +11,8 @@ from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
 
 
+KIT_DUE_T = 90  # s: a kit gate post (map KIT_WANT) counts this long as 'the strike is due' (its pass runs every BC_T; as BC_KS_FRESH)
+OPB_CHG = 30  # s: least gap between two `opbuy` rows written for a changed offer
 OPB_LOG = 120  # s: `opbuy` (buy candidates after the loadout filter) log period per faction
 
 
@@ -91,6 +93,8 @@ def build_ops_buy(cx, helpers, new_ids):
     # leader (rules/opsbrain/designate.py). No other member's plan level or held ops are read (private).
     prep = fb.reg(cx.t('bool'))  # set below: this faction prepares the kit (the Intel reserve further down)
     fb.op('Bool', dst=prep, value=False)
+    due = fb.reg(cx.t('bool'))  # set below: the base-kill ops are on offer (the strike is due)
+    fb.op('Bool', dst=due, value=False)
     bkl = _bk_target(fb, b, cx, fac, 'bko_end')
     bkv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     blv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(fac))
@@ -102,6 +106,34 @@ def build_ops_buy(cx, helpers, new_ids):
     # it can't cast); kit_preparer also tests it
     kit_preparer(fb, b, cx, state, fac, bkl, 'bko_end')
     fb.op('Bool', dst=prep, value=True)
+    # ... but the ops are offered only when the strike they serve is due (`due`): the campaign's kit gate waits on Defense
+    # Breaches (map KIT_WANT, fresh) or the go runs (phase 2). Offered from the plan on they were bought at the first 500 Intel and
+    # sat held uncast for 29 days (20261218-164535: Atreides, Intel 497 -> 2 at g6062, its Cease Fire never available again);
+    # the Intel stayed reserved (kit reserve below) but unspent until then. Never a gate on the attack itself: the go and its
+    # kit wait are the campaign's (bkcamp/phase.py), a go without the kit goes as before. Atreides' base under siege takes the
+    # Intel for Cease Fire first (own_base_siege: the one "the base needs its power first" predicate)
+    bkbe = bks.camp_base(fb, b, cx, fac, bkl, 'bko_nd')
+    bph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(bkbe))
+    fb.op('JNull', reg=bph, offset='bko_nw')
+    bphi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=bphi, src=bph)
+    fb.op('JEq', a=bphi, b=b.const('i32', 2), offset='bko_dy')
+    fb.label('bko_nw')
+    bwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(bkbe))
+    fb.op('JNull', reg=bwv, offset='bko_nd')
+    bwt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=bwt, src=bwv)
+    fb.op('Sub', dst=bwt, a=b.field(state, 'time'), b=bwt)
+    fb.op('JSGt', a=bwt, b=b.const('f64', KIT_DUE_T), offset='bko_nd')
+    fb.label('bko_dy')
+    bkd = b.cast(fb.get(fac, 'kind'), 'String')
+    fb.op('JNull', reg=bkd, offset='bko_ns')
+    fb.op('JNotEq', a=b.call('String.__compare', bkd, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset='bko_ns')
+    bks.own_base_siege(fb, b, cx, fac, 'bko_nd')
+    fb.label('bko_ns')
+    fb.op('Bool', dst=due, value=True)
+    fb.label('bko_nd')
+    fb.op('JFalse', cond=due, offset='bko_end')
     for mid in BK_OPS:
         emit(mid, 0)
     fb.label('bko_end')
@@ -247,6 +279,11 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=idd, offset='kr_d')
     for keepid in ('MDefenseSabotage', 'Assassination', 'CellSearch', 'MSupplyDrop'):
         fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='kr_d')
+    # no strike due: the Intel is not the kit's yet, so Cease Fire (Atreides' defence of the base, same 500 Intel) is not held
+    # back by the kit reserve; with the strike due it is (the kit is on offer then)
+    fb.op('JTrue', cond=due, offset='kr_cf')
+    fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MCeaseFire'))), b=b.const('i32', 0), offset='kr_d')
+    fb.label('kr_cf')
     ckd = b.call('logic.faction.MissionManager.getMissionCost', kmm, fb.get(ekd, 'inf'),
                  b.cast(fb.get(ekd, 'targetFaction'), 'ent.Faction'))
     fb.op('JNull', reg=ckd, offset='kr_d')
@@ -373,7 +410,25 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JAlways', offset='ax_d')
     fb.label('ax_end')
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
+    # The row is read at the first call after its timer, where vanilla has bought what was affordable one call earlier, so a
+    # periodic row alone showed `cand` [] all match (20261218-164535, 236 rows). It is also written when the offer changed (the
+    # candidate or drop count differs from the last row: what was offered, what the filters dropped), at most every OPB_CHG s
+    osg = fb.reg(cx.t('i32'))
+    fb.op('Mul', dst=osg, a=b.field(res, 'length'), b=b.const('i32', 64))
+    fb.op('Add', dst=osg, a=osg, b=b.field(dids, 'length'))
+    osm = _global_map(fb, b, cx, 'opbs')
+    oov = b.call('haxe.ds.ObjectMap.get', osm, fb.dyn(fac))
+    fb.op('JNull', reg=oov, offset='ob_chg')
+    ooi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ooi, src=oov)
+    fb.op('JEq', a=ooi, b=osg, offset='ob_per')
+    fb.label('ob_chg')
+    _throttle(fb, b, cx, 'opbuy2', fac, OPB_CHG, 'ob_per')
+    b.call('haxe.ds.ObjectMap.set', osm, fb.dyn(fac), fb.dyn(osg))
+    fb.op('JAlways', offset='ob_log')
+    fb.label('ob_per')
     _throttle(fb, b, cx, 'opbuy', fac, OPB_LOG, 'end')
+    fb.label('ob_log')
     ids = _new_array(fb, b, cx)
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('lg')
@@ -412,7 +467,7 @@ def build_ops_buy(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'opbuy', [('f', fb.get(fac, 'kind')), ('cand', ids), ('drop', dids),
                                           ('intel', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))),
                                           ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))),
-                                          ('as', fb.get(atf, 'kind')), ('aqi', aqi), ('aqs', aqs), ('kr', kri)])
+                                          ('as', fb.get(atf, 'kind')), ('aqi', aqi), ('aqs', aqs), ('kr', kri), ('due', due)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
