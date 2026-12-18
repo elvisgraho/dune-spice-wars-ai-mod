@@ -373,6 +373,10 @@ def _drop_landed(fb, b, cx, x):
             ve = b.cast(v, 'ent.Entity')
             fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=x, offset=nxt)
             _clear_slot(fb, b, cx, x, k, sfx)
+            # rescan in this very pass: a cleared slot left the finish with one capture fewer until the next scan (up to VH_T s), and
+            # a forecast that lost a slot read 53 days for one pass between 5 and 6 (killplan 20261218-071904, Atreides g2160: elr 54
+            # then 6, the plan went intervene -> disrupt in 10 g)
+            b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'vhscan'), fb.dyn(x))
             fb.label(nxt)
 
 
@@ -462,8 +466,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         # the candidate with the soonest landing, not the nearest to the main base (that missed Rab-mur: a cheap neutral village 384
         # from the army that Fremen took in 3.8 days while the three nearest were costly enemy villages, c 38 / 19 / 37): days =
         # max(the nearest army's straight walk, the Authority wait for its own cost on top of the picks before it) + the siege.
-        # The public picture has no Authority term: a rival's stock is shown only with intel (information AuthorityStock), so the
-        # guess assumes it is not binding and the lag below carries the decision time
+        # The public picture's candidate choice has no Authority term (a rival's stock is intel: information AuthorityStock); the
+        # slot's own days below do (income-based, stock estimated from the idle days)
         vnoa, vh2, nm_, ok2, occ2 = (_uid(p_) for p_ in ('vhna', 'vhn2', 'vhnm', 'vhok', 'vhoc'))
         fb.op('Mov', dst=d, src=b.const('f64', 10 ** 9))
         arr_, alen_ = _my_armies(fb, b, x, vnoa)
@@ -527,7 +531,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, lbest, x))
         lpe = _uid('vhpe')
         fb.op('JNotEq', a=lpk, b=b.const('i32', 0), offset=lpe)  # a running Peaceful Annexation: paid when it started
-        fb.op('Add', dst=cum, a=cum, b=cost)  # its Authority is spent (or about to be): the guesses behind it wait for the rest
+        if not pub:  # its Authority is spent (or about to be): the guesses behind it wait for the rest (public: a running occupation is paid, and idle restarts there)
+            fb.op('Add', dst=cum, a=cum, b=cost)
         lsg = b.field(lbest, 'siege')
         fb.op('JNull', reg=lsg, offset=lpaid)
         fb.op('JSGt', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', lsg), b=b.const('f64', 0), offset=lpaid)
@@ -557,7 +562,20 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Sub', dst=days, a=cum, b=stock)
         fb.op('SDiv', dst=days, a=days, b=aprod)
         if pub:
-            fb.op('Mov', dst=days, src=b.const('f64', 0))  # no Authority term in the public picture (see the candidate choice)
+            # the public picture's Authority term (killplan 20261218-071904): the faction's INCOME is public (`getCachedResNetProd`, as
+            # `_tail` reads it) but its stock is intel, so the stock is estimated as the income since its last capture activity
+            # (`VH_ACT`: it spends the Authority on the capture): wait = cum cost / income - days idle. Atreides (12.5 / day, Annex ~205)
+            # took one village per ~12 days at 28-29k while the guesses read 0 Authority wait: `vheg` fin 5-8 vs 21-27 real
+            fb.op('SDiv', dst=days, a=cum, b=aprod)
+            ia_, ib_ = fb.reg(cx.t('f64')), _uid('vhia')
+            fb.op('Mov', dst=ia_, src=b.const('f64', 0))
+            iv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_ACT), fb.dyn(x))
+            fb.op('JNull', reg=iv_, offset=ib_)
+            fb.op('SafeCast', dst=ia_, src=iv_)
+            fb.op('Sub', dst=ia_, a=t, b=ia_)
+            fb.op('SDiv', dst=ia_, a=ia_, b=b.const('f64', DAY))
+            fb.label(ib_)
+            fb.op('Sub', dst=days, a=days, b=ia_)
         fb.op('Mov', dst=pw, src=days)
         fb.op('Mov', dst=ve, src=best)
         fb.op('Mov', dst=tmin, src=b.const('f64', 10 ** 9))
@@ -698,11 +716,11 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     scan_done = _uid('vhsd')
     vv = _heg_val(fb, b, cx, x, 'ControlledRegions', VH_VILLAGE)  # the running map's village / tax value, not the Medium figure
     tax = _heg_val(fb, b, cx, x, 'ImperialTaxPaid', VH_TAX)
+    _drop_landed(fb, b, cx, x)  # before the scan throttle: a landing forces the scan below
     _throttle(fb, b, cx, 'vhscan', x, VH_T, scan_done)
     _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv)  # x's own picture (its orders count)
     _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv, pub=True)  # the public picture (no order read)
     fb.label(scan_done)
-    _drop_landed(fb, b, cx, x)
     # days since x last captured (public): the pace its guess captures are read at (see the lag below). The first pass starts the clock.
     idle, ac_ = fb.reg(cx.t('f64')), _uid('vhac')
     fb.op('Mov', dst=idle, src=b.const('f64', 0))
