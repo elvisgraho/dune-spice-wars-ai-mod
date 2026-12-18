@@ -1764,8 +1764,10 @@ Base kill and armies:
   14213 vs ~196 (killplan Aldalus, holdable at 0.88 / 0.71), and the race window held every enemy army anywhere (713k vs
   629k instead of 455k vs 404k). The record now restarts at the first progress above 0; callers rally race, hunt `late`,
   gather hold, release read the real time left. Check: `rally race` `rem` within ~15 % of the time to the `end` row, no `rem`
-  > 300, Aldalus-type villages commit at 0.5-1.0. Agent on: the unknown-rate guess is a flat CAP_EST 90 (Liberate ~180 s,
-  Atreides x1.1, enemy Annex 6 days, neutral Annex 1.5 days).
+  > 300, Aldalus-type villages commit at 0.5-1.0. 2299d5c: the flat CAP_EST 90 prior is the action's length by kind and
+  owner (`CAP_DAYS_*`, day 30 s: Annex 1.5 d neutral / 6 d owned, Pillage 0.5 / 2 d, Liberate 6 d x CAP_ATR_LIB 1.1 on an
+  Atreides village; the engine exposes no duration); at progress 0 the rally race still skips, other callers get the full
+  length; the race uses the prior from the first progress tick. Check: `race` `rem` ~180 / 198 / 45 right after `apay`.
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
   Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
