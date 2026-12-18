@@ -918,7 +918,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   mine_c)` skips such a rival's votes (still counted in `pend`) and the room credit is 0 while `pnd` > 0. Check: `lost` for
   a paid ballot trailing a placed later committer, no `lost` where the dropped side wins, `topup` rows as before. Open: a
   first mover outbid by an unplaced faction (C9; counting an unplaced bank repeats 042317); a placed rival's answer bound
-  (CN_TENT_MARGIN 30 vs its `topup` 60). Agent running: the Diplomatic Congresses free-vote margin. Open: Harkonnen Defense orders cancelled by `unitMicroManagement` within 1 s (56 times; vanilla?).
+  (CN_TENT_MARGIN 30 vs its `topup` 60). Built (cg3) (e4aee47, unrun): C7 Diplomatic Congresses, Smugglers backed
+  Atreides with 730 (680 paid) against 791; the backed candidate, uncommitted, cast its 10 free votes for the rival (801 v
+  799). `council.py`'s `need` counted only the rival faction's votes left, none when the rival was us; `ballotviews.
+  _later_free` adds every uncommitted faction's unplaced free votes (`getFreeVotes` minus placed; not us, not the rival's
+  faction) to `ldr` (a candidate may vote for another; paid votes stay unpooled, 114800). Check: Diplomatic Congresses
+  `cnact` `n` covers the rival tally plus later free votes, or `fl keep`; no council lost by fewer than those. Open: Harkonnen Defense orders cancelled by `unitMicroManagement` within 1 s (56 times; vanilla?).
   Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, no trap. No Governor ballot all game:
   Harkonnen's Governor charter rose 51 -> 119 (C5-C9) with no click, and the three deniers clicked another charter above
   it every council (144 `block` clicks = 1435 Influence; C9 121 vs 119). g3 worked (Harkonnen `rsv` 0, stock never at
