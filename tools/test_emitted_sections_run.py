@@ -3544,10 +3544,12 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual((a in fled, a in pending), (recorded, recorded))
 
     # research requests (rules/research.py `build_research_steer`): plumbing only, no pick is judged
-    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None, race=False, ends=None, water=10.0, auth=None):
+    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None, race=False, ends=None, water=10.0, auth=None, villages=None):
         """One run of the rsteer wrapper after vanilla's score call, for Fremen at plan `level` against a leader with a
         real finish in 40 days. Returns (probe, faction, score map)."""
         fac, ld, st = fac or Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(time=now)
+        if villages is not None:
+            st['villages'] = Arr(villages)
         scores = Obj({'SurvivalTraining': 0.0, 'CalltoArms': 0.0, 'GroundCommand': 0.0, 'SupportStructures': 0.0}) \
             if scores is None else scores
         p = (p or self.p).setup('build_research_steer')
@@ -3614,6 +3616,17 @@ class EmittedSectionsRun(unittest.TestCase):
         they request is judged live."""
         p, fac, _ = self._rsteer(0, race=True)
         self._rsteer(0, p=p, fac=fac)
+
+    def test_passive_owner_runs_with_villages_and_a_capture_plan(self):
+        """Plumbing only: the passive owner (research `_passive_request`) runs to its end over a village list (own special,
+        own plain, a rival's) and over a capture plan slot; which it posts is judged live (`esteer` passive rows)."""
+        fac = Obj(kind='Harkonnen')
+        rival = Obj(kind='Fremen')
+        special, plain = Obj(inf=Obj(props=Obj(aiWeight=20))), Obj(inf=Obj(props=Obj(aiWeight=0)))
+        for villages in ([], [Obj(owner=fac, zone=plain), Obj(owner=rival, zone=special)], [Obj(owner=fac, zone=special)]):
+            p, fac, _ = self._rsteer(0, fac=fac, villages=villages)
+        p.maps[p.map_ids['vhc1']], p.maps[p.map_ids['vhw1']] = {fac: 130.0}, {fac: 1600.0}
+        self._rsteer(0, p=p, fac=fac, villages=[])
 
     def test_choam_plan_owner_runs_with_and_without_a_stake_plan(self):
         """Plumbing only: the CHOAM tree cut and the `choam` owner (rules/research.py) run to their end with no stake stamp and
