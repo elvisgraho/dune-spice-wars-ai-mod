@@ -427,8 +427,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   sent nor released, and marches on when the hold ends. The zone route already avoids zones with worm activity; the
   engine's `Move` takes a point only (fixed sand cost), so no finer avoidance. Check: after `wflee` on a marcher no
   `bcmem loss why worm`, `bcamp skip why worm` only while the hold lasts, then `approach` / position toward the base,
-  no `skip late`. Left: why the route crossed the worm sand at x 800-940 y 780-1000 (fallback pass, or a worm entering
-  the hop zone after the hop was chosen).
+  no `skip late`. Route over the worm sand (d21ea26, no route fault): every hop of the 4 hit waves came from
+  `aimod_route`; no worm row within 100-320 s before any hit, the first `wflee` had the worm 2-16 away (it surfaced
+  under the column after the hop was chosen); the same sand ate Atreides' armies; Fremen (north) never hit. Built
+  `rhop` (04bafb7, unrun: army / hop / leg-midpoint zone worm activity `aact` `hact` `mact`, `md`, one per army per
+  20 s). Check: each `bcmem loss why worm`'s last `rhop`: `hact` > 0 = the fallback chose it; `hact` 0, `mact` > 0,
+  `md` = the leg crossed an unchecked zone (check the midpoint zone in the route); all 0 = nothing to fix.
   Influence at the cap: nothing to fix. The cap is real (base 200, +200 CHOAM 30%, +50 per Landsraad agent / allied
   sietch with Al-Gaib). Fremen sat at 200 ~2040 s (~600 income lost), Smugglers at 550 from g3000 (~80). Every `cnasm`
   shows `rv 0`; Fremen's `lost` / `cut` ballots were unwinnable or already won; no one was Governor-eligible and no
