@@ -119,6 +119,8 @@ BK_DR_LIVE = 15   # s: a direct raze (bkstate RAZE_ACT) that acted this recently
 MARCH_JOIN_R = LOCAL  # fight retreat `mbal` / go join: the marching stack (our go's marchers and the plan partners') this close to a
                   # fight with one of our marchers in it counts as present (a stack that plows through fights as one stack); killplan 020953:
                   # the column was 100-135 long, the front half read raw 0.74 x 0.8 against 346k and fled while the rear half (stack 2.1 x) marched on
+MARCH_LAW = 2 + next(r['value'] for r in game_rows('constant') if r['id'] == 'AI_PowerBalance_ArmyLengthFactor')  # exponent of the engine's warzone balance in
+                  # the army count (valueCache[1117], 1.8; HPowerScore.computeAgainst: sum potential x sum health x count^factor): the march stack's raise is R^MARCH_LAW, R = power ratio (retreat.py `_rt_march`)
 MARCH_JOIN_T = 15 # s: the engaged stack's fight point (`mfx` / `mfy` / `mft`) draws the marchers within MARCH_JOIN_R this long
 SITE_WZ_R = 130    # fight retreat: a warzone whose centroid is this close to the sietch / renegade base of our running
                    # strike is that strike's fight (its garrison fights around the structure; = COVER_R)

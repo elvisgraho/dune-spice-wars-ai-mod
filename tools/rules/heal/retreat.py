@@ -1049,6 +1049,10 @@ def _rt_march(rc):
     mnew = fb.reg(cx.t('f64'))
     fb.op('Add', dst=mnew, a=tot, b=mext)
     fb.op('SDiv', dst=mnew, a=mnew, b=tot)
+    # the engine's balance is not linear in the power sum: `HPowerScore.computeAgainst` = (sum potential) x (sum health) x
+    # count^ArmyLengthFactor, so equal armies scale as n^(2 + 1.8) (MARCH_LAW): a stack 1.4 x the armies in the zone is 3.5 x
+    # the balance, not 1.4 x (killplan 043714 g1566: raw 23 with ~10 of 14 Fremen armies in the zone vs Atreides' 14)
+    fb.op('Mov', dst=mnew, src=b.call('hxd.$Math.pow', mnew, b.const('f64', MARCH_LAW)))
     fb.op('Mul', dst=mnew, a=mnew, b=bal)
     madj = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=madj, src=bal)
