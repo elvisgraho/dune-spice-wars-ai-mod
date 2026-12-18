@@ -300,10 +300,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Govopen `073058` (6d03234): Harkonnen Governor win g1501 (invest g270, ballot 680 at C1, seat, 900 s hold). Works: the
   Governor chain, invest before the council, Built 43 (77 `chtx src mod`, no `src ai`), the deniers' defence (no legal
   winning move: stocks ~44 each vs 1219). Not exercised: Built 48 (`surp`: objective pursue / hold), cg4, Built 42.
-  Agents on: Atreides at Authority 490 with 62 `nolaunch NotEnoughArmies` and 4 annexes (others 7-9); the pursue ballot
-  sized stock + CN_PURSUE_MARGIN 200 (580 paid vs reachable ~430); deniers' post-seat `block` clicks on CouncilSpeaker /
-  CouncilEye (~190 Influence; purpose vs LossOfRights unverified); `chbuy m stake` by Atreides / Fremen vs Built 43's
-  Check line.
+  Agents on: Atreides at Authority 490 with 62 `nolaunch NotEnoughArmies` and 4 annexes (others 7-9); `chbuy m stake`
+  by Atreides / Fremen vs Built 43's Check line. Built (55) (3ee7f66, unrun): CN_PURSUE_MARGIN 200 -> 10 (overturns
+  abd80f4's guess; C1 asked 680 for a reach of 475, paid 580; the clock is paused in a council, so `getFactionVotesLeft` is
+  exact). Post-seat `block` clicks do put LossOfRights on the agenda (C2 had it), but 517 vs the holder's 896 could not
+  win: `councilgate.emit_seat_unbeatable` (from `emit_outbid`) clicks only while the others' usable votes less the click
+  beat the holder's + 10. Check govopen: C1 `fl size` n ~490, seat still won; no post-seat `block` while the deniers'
+  pooled votes are below the holder's.
 
 - Killplan `000633` (8bfc0c0): Atreides Hegemony win g3698 (231522: g4406), Arrakeen 100 -> 50%. Atreides kept all
   five captures after g940 (Sha-dud, Marnit, Damwahad, Arn-Al'nit, Zay-dak): 0 member orders on Atreides assets,
