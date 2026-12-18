@@ -21,11 +21,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   16-army pack g1430-1740; (e) the 10% CHOAM stake took ~8k Solari each from Harkonnen / Smugglers mid-plan.
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
   each: (46) Atreides no `cdem` (Crafts Workshop g3732); (48) no `cnact surp` (Smugglers at the cap g2400-3240, obj
-  none); (53) Ulval `sinc` 56 s after the collapse, `footcap` in at `sfc` fc 37-46; (56) / (63) Atreides `areach pa
+  none); (53) -> Built (67); (56) / (63) Atreides `areach pa
   MissingResources([])` x9 at au 435-500, 22-24 idle armies; (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
   `rally race rem` 303-535; (45) / (52) Harkonnen `raid start` Sand-fir `aa false` at au 330-366 vs c 142. (54), (57),
   (61): no Annex / Pillage on a `vhu` village or an Atreides one; (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5
   armies for base 38.4k -> 36.2k): wait for the kill analysis.
+  Built (67) (7758832, unrun; extends Built 53 ec6d8bc): Fremen's Annex of Ulval (neutral until Atreides took it g435)
+  fell to `fightb` b 0.04 at g380 and lost an army at g406; `sinc` first fired g436 because `_rt_sinc` skipped a village
+  with no owner. A neutral village is now judged by the same forecast (SIEGE_INC_T, SIEGE_KEEP_BAR 0.75): a rival
+  annexing it is on the forecast's side. The foothold capture (`footcap` g1125 H 388k = armies within BC_FF_R only;
+  `sfc` theirs 526-666k, Atreides `rally` M 750k) now floors H at `aimod_owner_pw` (the launch gate's floor) + BC_FF_MIL.
+  Check: a neutral-`tgt` `sinc` before the first `uleave`, none on neutral Annexes that end `Success`; `footcap` H near
+  the owner's `rally` M. Risk: a neutral siege beside a strong third party leaves under fc 0.75.
 - `221611` (killplan, 5930df2): HEALTH OK, Atreides won by hegemony g4339 (10.5 real min). Arrakeen (`bcp` life)
   40000 -> 30925 (Fremen strike g2235) -> 16255 (Smugglers `kstrike melt` g2995) -> 1593 (4%) at g3830, then flat to the
   end. Lost the kill: (1) piecemeal entry: the Fremen stack bled 100% -> 4-24% in the guns before any `kstrike`
