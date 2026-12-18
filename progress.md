@@ -11,7 +11,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
   at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
   Arrakeen at 57% and 11-20 armies each, then annexed neutrals only. Atreides `ForcePeace` (g1430) kept Smugglers out to
-  g1740; Fremen struck alone at g1370 (`kstrike why arrive`, M 663k vs D 1.17M). Agent on: the lost kill (analysis).
+  g1740; Fremen struck alone at g1370 (`kstrike why arrive`, M 663k vs D 1.17M). Atreides won on its 5th tax (29.7k at
+  g3720); its gains after g900 were 5 neutral villages (Za-iel and Rabnah +1800 each, by Peaceful Annex); Fremen was
+  closest (26.1k, own finish ~23 d). Agents on, one each: (a) the g2500 stand-down: strike 3 (the first joint one) took
+  36.1k -> 22.8k at 135-250 hp/s, then `vdec iv rej bind kill kd 73` (was 21-30 at g2490 `mode run`), every member
+  `bcmem release why go`; (b) no order on the leader's villages or public slots (`bkden rd 1`, `footgo` with no order
+  700 s, all 8 later sieges on far-east neutrals, no Fremen Liberate); (c) piecemeal strikes at ~1:1 (g1906-1926 three
+  separate contacts, coalition 1.6M -> 0.8M vs Atreides -0.4M) and Built (64)'s hold; (d) forced peace idled Smugglers'
+  16-army pack g1430-1740; (e) the 10% CHOAM stake took ~8k Solari each from Harkonnen / Smugglers mid-plan.
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
   each: (46) Atreides no `cdem` (Crafts Workshop g3732); (48) no `cnact surp` (Smugglers at the cap g2400-3240, obj
   none); (53) Ulval `sinc` 56 s after the collapse, `footcap` in at `sfc` fc 37-46; (56) / (63) Atreides `areach pa
