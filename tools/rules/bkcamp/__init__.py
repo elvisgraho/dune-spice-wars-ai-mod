@@ -264,6 +264,12 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('Mov', dst=c.relq, src=zero)
     fb.op('Bool', dst=c.spo, value=False)
     fb.op('Mov', dst=c.spq, src=zero)
+    # every other register the skipped sections hand on (_give), so no later read is unassigned on this path
+    for r in (c.dd, c.dg, c.gm, c.mm_, c.mn, c.pm, c.pmo, c.pp, c.q, c.kpot, c.kkill):
+        fb.op('Mov', dst=r, src=zero)
+    fb.op('Mov', dst=c.dk, src=b.const('i32', 0))
+    fb.op('Mov', dst=c.sarr, src=b.field(st, 'armies'))
+    fb.op('Mov', dst=c.bcgo, src=_global_map(fb, b, cx, bks.GO))
     fb.label('lo_j')
     _emit_member(c)
     _emit_muster(c)
