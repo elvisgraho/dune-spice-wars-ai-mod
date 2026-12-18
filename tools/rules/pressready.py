@@ -17,6 +17,18 @@ def _camp_live(fb, b, cx, fac, bkt, no, base):
     li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=li, src=lv)
     fb.op('JSLt', a=li, b=b.const('i32', 2), offset=no)
+    # a member at peace with the leader (a forced peace, a truce) runs no campaign pass of its own (bkcamp `_emit_npstage`): the
+    # base's `bcseen` stamp is another member's, so the campaign is live for it only in the recall window (the peace's time
+    # left within BC_NP_BACK: its armies walk back to staging). Before that its armies are released and free for pillages and
+    # the press (killplan 070433: Smugglers at the forced peace g2620-2925 skipped every neutral village `rcamp` for 300 g with
+    # 18 armies idle, the stamp kept fresh by Fremen / Harkonnen)
+    pst = _state(fb, b, cx)
+    npu = _uid('cln')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', pst, fac, bkt), offset=npu + 'w')
+    npl = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=npl, a=b.call('$HDiplomacy.getRemainingPeaceOfferingGracePeriod', fac, bkt), b=b.const('f64', bks.DAY))
+    fb.op('JSGt', a=npl, b=b.const('f64', BC_NP_BACK), offset=no)
+    fb.label(npu + 'w')
     cb = bks.camp_base(fb, b, cx, fac, bkt, no)
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
     fb.op('JNull', reg=pv, offset=no)
