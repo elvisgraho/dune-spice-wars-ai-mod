@@ -41,7 +41,68 @@ def _heg_val(fb, b, cx, x, key, fallback):
     fb.op('Mov', dst=out, src=v)
     fb.label(ok)
     return out
-VH_T = 30          # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
+
+
+def _village_value(fb, b, cx, ve, vv):
+    """f64 register = the Hegemony village `ve` (ent.Entity register) adds when it lands: the map's village amount `vv`, plus VH_SPECIAL
+    when it lies in a special region (its region's props.aiWeight >= 20, as rules/annex/valuation.py)."""
+    val, spd = fb.reg(cx.t('f64')), _uid('vhsp')
+    fb.op('Mov', dst=val, src=vv)
+    zb = b.call('ent.Entity.get_zone', ve)
+    fb.op('JNull', reg=zb, offset=spd)
+    awd = fb.get(zb, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=awd, offset=spd)
+    awf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=awf, src=awd)
+    fb.op('JSLt', a=awf, b=b.const('f64', 20), offset=spd)
+    fb.op('Add', dst=val, a=val, b=b.const('f64', VH_SPECIAL))
+    fb.label(spd)
+    return val
+
+
+def _pa_auth_cost(fb, b, cx, x, s):
+    """f64 register = the Authority x really pays to Peaceful-Annex structure `s` (ent.Structure register): the Authority entry of the
+    engine's own `AbilityManager.getCost(PeacefullyAnnex, DisplayTarget.Structure(s))` (the Annex Authority x `VAnnexCostFactor`
+    x the faction's ability cost modifiers: Cultural Assimilation -20%), not `_annex_cost`. Killplan 20261218-100309: Marnit read
+    264 (`acand` c) against the 212 `pstart` took (0.803), so the public ledger fell 20-42 under `econ` `au` after every
+    purchase. 0 when the ability or its cost cannot be read (the caller keeps the Annex cost)."""
+    fn = cx.fn('logic.faction.AbilityManager.getCost')
+    ft = cx.code.types[fn.type.value].definition
+    out, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=out, src=b.const('f64', 0))
+    done, head = _uid('vpd'), _uid('vpl')
+    abm = b.call('ent.Faction.get_abilities', x)
+    fb.op('JNull', reg=abm, offset=done)
+    data = fb.reg(cx.t('$Data'))
+    fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
+    inf = b.call('haxe.ds.StringMap.get', b.field(b.field(data, 'ability'), 'byId'), fb.string('PeacefullyAnnex'))
+    fb.op('JNull', reg=inf, offset=done)
+    dt_t = cx.t('DisplayTarget')
+    names = [c.name.resolve(cx.code) for c in cx.code.types[dt_t].definition.constructs]
+    pdt = fb.reg(dt_t)
+    fb.op('MakeEnum', dst=pdt, construct=names.index('Structure'), args=[s])
+    nref = fb.reg(ft.args[3].value)
+    fb.op('Null', dst=nref)
+    arr = fb.reg(ft.ret.value)
+    fb.op('CallN', dst=arr, fun=fn.findex.value, args=[abm, inf, pdt, nref])
+    fb.op('JNull', reg=arr, offset=done)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=b.field(arr, 'length'), offset=done)
+    e = b.call('hl.types.ArrayObj.getDyn', arr, k)
+    fb.op('Incr', dst=k)
+    rs = b.cast(fb.get(e, 'res'), 'String')
+    fb.op('JNull', reg=rs, offset=head)
+    fb.op('JNotEq', a=b.call('String.__compare', rs, fb.dyn(fb.string('Authority'))), b=b.const('i32', 0), offset=head)
+    qd = fb.get(e, 'qty')
+    fb.op('JNull', reg=qd, offset=head)
+    fb.op('SafeCast', dst=q, src=qd)
+    fb.op('Add', dst=out, a=out, b=q)
+    fb.op('JAlways', offset=head)
+    fb.label(done)
+    return out
+VH_T = 30         # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
 VH_N = 3           # captures kept: the nearest neutral or enemy villages to the main base, in that order
 VH_TAXES = 3       # spice taxes projected (one per report, the next payable one and the two after it)
 ANNEX_DAYS = 1.5   # GENERAL "Siege actions": a neutral village's Annex siege (units in the circle)
@@ -63,7 +124,9 @@ VH_AUTH_CAP = 500    # the Authority stock's cap (GENERAL "Authority": sitting a
 VH_STK = 'vhstk'   # faction -> the PUBLIC ledger of its Authority stock (the stock itself is intel: information AuthorityStock). Public bookkeeping:
 #                    it starts at the cap (every faction holds VH_AUTH_CAP at the start: `econ` `au` 500 in all three killplans), grows by the
 #                    faction's income (`getCachedResNetProd`, public, as `_tail` reads it) capped at VH_AUTH_CAP, and pays the Annex cost
-#                    (`_annex_cost`, the engine's own with the faction's modifiers) of every capture first SEEN running (a Peaceful
+#                    (`_annex_cost`, the engine's own with the faction's modifiers; a Peaceful Annexation's is `_pa_auth_cost`, the ability's own
+#                    price: Cultural Assimilation -20%, killplan 100309 Marnit 212 paid vs 264 read, the ledger 17-42 under `econ` `au`)
+#                    of every capture first SEEN running (a Peaceful
 #                    Annexation's cost is paid at its start, an Annex occupation's at its siege). A guess slot's Authority wait is then
 #                    (cumulative cost - ledger) / income. It replaces `S = min(cap, 200 + income x idle days)` (Built (80), 464f793): a
 #                    prior of 200 after a purchase read the second village of an income-bound faction as free, and the finish landed three
@@ -384,6 +447,57 @@ def _drop_landed(fb, b, cx, x):
             fb.label(nxt)
 
 
+def _guess_queue(fb, b, cx, x, t, stk, aprod, pkm, sfx, q_g, q_pe, q_c, q_v, q_w, q_s):
+    """The public picture's Authority queue over its guess slots, read as a SET: slot i waits for its own cost plus the cost of every
+    other guess slot that outranks it (more Hegemony; the same Hegemony and an earlier pick), against the ledger after every running
+    capture's debit, `(cum - stk) / aprod`; then lands at max(wait, walk) + siege, or wait + PA_DAYS by Peaceful Annexation when that
+    is sooner. A faction that can buy one village with its Authority buys the one worth most (a special region's 1800 before a plain
+    800), whatever order the slots were picked in: killplan 20261218-100309 Atreides g2710 -> 2770 moved Marnit from slot 1 to 3 as
+    the armies moved and `fin` read 13 -> 31 (real 12.6 -> 10.6; it bought Marnit first at g2934). Rewrites the landing time of each
+    guess slot in map VH_CAPS[k] + sfx (the slot code wrote it with the pick-order cumulative cost) and marks the Peaceful ones."""
+    n = len(q_g)
+    for i in range(n):
+        skip = _uid('vhqs')
+        fb.op('JEq', a=q_g[i], b=b.const('i32', 0), offset=skip)
+        cum, w, d, pd = (fb.reg(cx.t('f64')) for _ in range(4))
+        fb.op('Mov', dst=cum, src=q_c[i])
+        for j in range(n):
+            if j == i:
+                continue
+            nx, ad = _uid('vhqn'), _uid('vhqa')
+            fb.op('JEq', a=q_g[j], b=b.const('i32', 0), offset=nx)
+            fb.op('JSGt', a=q_v[j], b=q_v[i], offset=ad)
+            fb.op('JSLt', a=q_v[j], b=q_v[i], offset=nx)
+            if j > i:
+                fb.op('JAlways', offset=nx)  # the same Hegemony: the earlier pick first
+            fb.label(ad)
+            fb.op('Add', dst=cum, a=cum, b=q_c[j])
+            fb.label(nx)
+        fb.op('Sub', dst=w, a=cum, b=stk)
+        fb.op('SDiv', dst=w, a=w, b=aprod)
+        g1 = _uid('vhqg')
+        fb.op('Mov', dst=d, src=w)
+        fb.op('JSGte', a=d, b=q_w[i], offset=g1)
+        fb.op('Mov', dst=d, src=q_w[i])
+        fb.label(g1)
+        fb.op('Add', dst=d, a=d, b=q_s[i])
+        pn, pz = _uid('vhqp'), _uid('vhqz')
+        fb.op('JEq', a=q_pe[i], b=b.const('i32', 0), offset=pn)
+        fb.op('Mov', dst=pd, src=w)
+        fb.op('JSGte', a=pd, b=b.const('f64', 0), offset=pz)
+        fb.op('Mov', dst=pd, src=b.const('f64', 0))
+        fb.label(pz)
+        fb.op('Add', dst=pd, a=pd, b=b.const('f64', PA_DAYS))
+        fb.op('JSGte', a=pd, b=d, offset=pn)
+        fb.op('Mov', dst=d, src=pd)
+        fb.op('Add', dst=pkm, a=pkm, b=b.const('i32', 1 << i))
+        fb.label(pn)
+        fb.op('Mul', dst=d, a=d, b=b.const('f64', DAY))
+        fb.op('Add', dst=d, a=d, b=t)
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_CAPS[i] + sfx), fb.dyn(x), fb.dyn(d))
+        fb.label(skip)
+
+
 def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     """The VH_N neutral or enemy villages (not ours) that land soonest for x (each pick the soonest of the rest; was: nearest to the main base): for each the days until it is ours = max(the nearest army's
     arrival (aimod_eta, walking or by airfield), the Authority wait for the cumulative Annex cost of it and the ones
@@ -468,11 +582,21 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_ACT), fb.dyn(x), fb.dyn(t))
         fb.label(ow1)
         b.call('haxe.ds.ObjectMap.set', omap, fb.dyn(x), fb.dyn(nown))
+    # per slot, what the public Authority queue below reads (`_guess_queue`): a guess slot's flag, cost, Hegemony, the walk and the siege
+    # days, whether it is taken Peacefully; all 0 for a live slot and an empty one
+    q_g, q_pe = ([fb.reg(cx.t('i32')) for _ in VH_CAPS] for _ in range(2))
+    q_c, q_v, q_w, q_s = ([fb.reg(cx.t('f64')) for _ in VH_CAPS] for _ in range(4))
+    for r_ in q_g + q_pe:
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
+    for r_ in q_c + q_v + q_w + q_s:
+        fb.op('Mov', dst=r_, src=b.const('f64', 0))
+    bv = fb.reg(cx.t('f64'))  # Hegemony of the slot's current best candidate (a tie on the day goes to the dearer village)
     for k, name in enumerate(VH_CAPS):
         name = name + sfx
         best = fb.reg(cx.t('ent.Structure'))
         fb.op('Null', dst=best)
         fb.op('Mov', dst=bd, src=b.const('f64', 10 ** 9))
+        fb.op('Mov', dst=bv, src=b.const('f64', 0))
         fb.op('Mov', dst=j, src=b.const('i32', 0))
         lp, sdone, none, adone, have, mine = (_uid(p) for p in ('vhj', 'vhd', 'vhx', 'vhz', 'vhh', 'vhmi'))
         b.loop_head(lp)
@@ -531,7 +655,19 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('JSGte', a=days, b=d, offset=pn_)
         fb.op('Mov', dst=d, src=days)
         fb.label(pn_)
-        fb.op('JSGte', a=d, b=bd, offset=lp)
+        # the soonest landing; a tie on the day (every Peaceful candidate lands PA_DAYS out in the public picture) goes to the village
+        # worth more Hegemony, so a special region's village is in the slots, not whichever village comes first in the array
+        # (killplan 100309 g2640-2830: Marnit's slot moved 1 -> 3 as the armies moved, `fin` 13 -> 31)
+        tk_ = _uid('vhtk')
+        fb.op('JSGt', a=d, b=bd, offset=lp)
+        fb.op('JSLt', a=d, b=bd, offset=tk_)
+        cv_ = _village_value(fb, b, cx, we, vv)
+        fb.op('JSLte', a=cv_, b=bv, offset=lp)
+        fb.op('Mov', dst=bv, src=cv_)
+        fb.op('JAlways', offset=tk_ + 'e')
+        fb.label(tk_)
+        fb.op('Mov', dst=bv, src=_village_value(fb, b, cx, we, vv))
+        fb.label(tk_ + 'e')
         fb.op('Mov', dst=bd, src=d)
         fb.op('Mov', dst=best, src=w)
         fb.op('JAlways', offset=lp)
@@ -553,6 +689,12 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=best, src=lbest)
         fb.op('Mov', dst=ve, src=lbest)
         fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, lbest, x))
+        lpc_ = _uid('vhlc')
+        fb.op('JEq', a=lpk, b=b.const('i32', 0), offset=lpc_)  # a running Peaceful Annexation paid its own price (the ability's, not the Annex cost)
+        pcl_ = _pa_auth_cost(fb, b, cx, x, lbest)
+        fb.op('JSLte', a=pcl_, b=b.const('f64', 0), offset=lpc_)
+        fb.op('Mov', dst=cost, src=pcl_)
+        fb.label(lpc_)
         if pub:  # the capture's cost leaves the public ledger the first time it is seen running (never twice; a landed village's mark goes at `mine`)
             pj_ = _uid('vhpj')
             fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', paid, fb.dyn(ve)), offset=pj_)
@@ -589,8 +731,16 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x))
         fb.op('JNull', reg=best, offset=none)
         # Authority wait for the cumulative cost, the nearest army's arrival, the Annex siege itself
+        fb.op('Mov', dst=q_g[k], src=b.const('i32', 1))
         fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, best, x))
+        pcn_ = _uid('vhgc')  # a village the faction can take Peacefully is bought at the ability's price (Atreides takes villages so)
+        _peace_ok(fb, b, cx, x, best, pcn_)
+        pcg_ = _pa_auth_cost(fb, b, cx, x, best)
+        fb.op('JSLte', a=pcg_, b=b.const('f64', 0), offset=pcn_)
+        fb.op('Mov', dst=cost, src=pcg_)
+        fb.label(pcn_)
         fb.op('Add', dst=cum, a=cum, b=cost)
+        fb.op('Mov', dst=q_c[k], src=cost)
         fb.op('Sub', dst=days, a=cum, b=stock)
         fb.op('SDiv', dst=days, a=days, b=aprod)
         if pub:
@@ -616,6 +766,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Call3', dst=tmin, fun=helpers['eta'], arg0=x, arg1=me, arg2=ve)  # no army: from the main base
         fb.label(have)
         fb.op('SDiv', dst=tmin, a=tmin, b=b.const('f64', DAY))
+        fb.op('Mov', dst=q_w[k], src=tmin)
         gate = _uid('vhg')
         fb.op('JSGte', a=days, b=tmin, offset=gate)
         fb.op('Mov', dst=days, src=tmin)
@@ -627,8 +778,10 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=sd, src=_ratio(fb, b, OCCUPY_DAYS))
         fb.label(occ)
         fb.op('Add', dst=days, a=days, b=sd)
+        fb.op('Mov', dst=q_s[k], src=sd)
         pn2 = _uid('vhq')  # the Peaceful route (Atreides): the Authority wait + PA_DAYS, no army walk; the sooner of the two
         _peace_ok(fb, b, cx, x, best, pn2)
+        fb.op('Mov', dst=q_pe[k], src=b.const('i32', 1))
         fb.op('Mov', dst=pd, src=pw)
         fb.op('JSGte', a=pd, b=b.const('f64', 0), offset=pn2 + 'z')
         fb.op('Mov', dst=pd, src=b.const('f64', 0))
@@ -636,7 +789,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Add', dst=pd, a=pd, b=b.const('f64', PA_DAYS))
         fb.op('JSGte', a=pd, b=days, offset=pn2)
         fb.op('Mov', dst=days, src=pd)
-        fb.op('Add', dst=pkm, a=pkm, b=b.const('i32', 1 << k))
+        if not pub:  # the public picture marks it in `_guess_queue`, from the days it recomputes
+            fb.op('Add', dst=pkm, a=pkm, b=b.const('i32', 1 << k))
         fb.label(pn2)
         fb.op('Mul', dst=days, a=days, b=b.const('f64', DAY))
         fb.op('Add', dst=days, a=days, b=t)
@@ -682,17 +836,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=cmax, src=cost)
         fb.label(cmk)
         # what it adds: the village, plus a special region's bonus (its region's aiWeight, as rules/annex/valuation.py)
-        val, spd = fb.reg(cx.t('f64')), _uid('vhsp')
-        fb.op('Mov', dst=val, src=vv)
-        zb = b.call('ent.Entity.get_zone', ve)
-        fb.op('JNull', reg=zb, offset=spd)
-        awd = fb.get(zb, 'inf', 'props', 'aiWeight')
-        fb.op('JNull', reg=awd, offset=spd)
-        awf = fb.reg(cx.t('f64'))
-        fb.op('SafeCast', dst=awf, src=awd)
-        fb.op('JSLt', a=awf, b=b.const('f64', 20), offset=spd)
-        fb.op('Add', dst=val, a=val, b=b.const('f64', VH_SPECIAL))
-        fb.label(spd)
+        val = _village_value(fb, b, cx, ve, vv)
+        fb.op('Mov', dst=q_v[k], src=val)
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(x), fb.dyn(days))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_UIDS[k] + sfx), fb.dyn(x),
                fb.dyn(b.cast(fb.get(ve, '__uid'), 'i32')))
@@ -705,6 +850,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         _clear_slot(fb, b, cx, x, k, sfx)
         fb.label(nxt)
     if pub:
+        _guess_queue(fb, b, cx, x, t, stk, aprod, pkm, sfx, q_g, q_pe, q_c, q_v, q_w, q_s)
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_STK), fb.dyn(x), fb.dyn(stk))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_STT), fb.dyn(x), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_CKM + sfx), fb.dyn(x), fb.dyn(ckm))
