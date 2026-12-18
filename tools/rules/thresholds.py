@@ -319,7 +319,13 @@ TRES_T = 300        # s: after such a demolition, other buildings on that villag
 ATTR_PEACE_FORCE = 30  # attribute row Allow_PeaceForce (Atreides): may impose ImproveRelations for Influence
 ATTR_TREATY_OTHER_NOUPKEEP = 1109  # attribute row Treaty_OtherFaction_NoUpkeep (no holder in the data): its partner pays no treaty upkeep
 ATTR_TREATY_BOTH_NOUPKEEP = 1110   # attribute row Treaty_BothFaction_NoUpkeep (JessicaPassive): neither side of its holder's treaties pays upkeep
-CAP_EST = 90       # s: hunt contest: an occupation's full length before its progress rate is known (Fremen Annex of Tuoiel 72 s)
+CAP_DAY = 30      # s per game day (GENERAL "Time"; Const.DAY_DURATION)
+CAP_DAYS_NEUTRAL = 1.5  # days: an Annex of a neutral village (GENERAL "Siege actions"); measured Fremen Annex of Tuoiel 72 s with defenders pausing it
+CAP_DAYS_OWNED = 6      # days: an Annex / Liberate of an owned village (Govlead 065454: Liberate of Qadram apay g4390 -> end g4569 = 179 s)
+CAP_DAYS_PILLAGE_N = 0.5  # days: a Pillage of a neutral village
+CAP_DAYS_PILLAGE_O = 2    # days: a Pillage of an owned village
+CAP_ATR_LIB = 1.1       # Atreides villages take 10% longer to liberate (Atreides.md; Aldalus g3082 -> g3278 = 196 s)
+# an occupation's full length, before its progress rate is known (_cap_rem), from the action kind and the village's owner: not a flat guess
 CAP_STALE = 300    # s: a progress record older than this is restarted
 CONTEST_SPD = 6    # units/s: army speed for a contest's arrival time (aw spd 6-8.4)
 CONTEST_SLACK = 10 # s: a contest still starts when it arrives this late (the capture may stall in the fight)
