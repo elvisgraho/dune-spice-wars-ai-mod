@@ -66,7 +66,14 @@ def build_annex_keep(cx, helpers, scores):
         fb.op('Null', dst=rr)
         snull.append(rr)
     sc = fb.reg(cx.code.types[sfn.type.value].definition.ret.value)
+    # a ranking, not a draw: marker `akrank` tells the Annex value (rules/annex/valuation.py) to keep the candidates that cannot
+    # be paid now, or the village we want most would leave `akeep` (and be raided / pillaged) while a lesser one is payable
+    akrank = _global_map(fb, b, cx, 'akrank')
+    b.call('haxe.ds.ObjectMap.set', akrank, fb.dyn(fac), fb.dyn(t))
+    g3 = fb.try_()
     fb.op('CallN', dst=sc, fun=scores, args=[ann, fac, annex_s] + snull)
+    fb.end_try(g3)
+    b.call('haxe.ds.ObjectMap.set', akrank, fb.dyn(fac), nodyn)
     fb.op('JNull', reg=sc, offset='end')
     pmb = cx.fn('lib.$Extensions_pickMapBest_ent_Structure.pickMapBest')
     pat = [a.value for a in cx.code.types[pmb.type.value].definition.args]
