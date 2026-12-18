@@ -17,7 +17,8 @@ gov / none), the routes the game enables (`bken`) and the nearest real finish wi
 
 The response, from the leader's ETA `el` and ours `es` (padded days, the ratio) and the leader's real finish `elr`:
 - lead        we are the leader: our own route. No military level.
-- accelerate  es <= el x SELF_RACE (x LVL_HYST while it is the incumbent): we race, we do not join a coalition. The one
+- accelerate  es <= el x SELF_RACE x LVL_ENTER to start (a clear lead), kept while es <= el x SELF_RACE (x LVL_HYST until the review):
+              we race, we do not join a coalition. The one
               edge: the old bkill race edge (1.25) and the old vplan accelerate edge (x1.1) disagreed, so a leader at 10
               days and us at 12 logged `deny` at level 0 while a fresh base was open; the two are one function now.
 - intervene   the base kill ends before the leader's real finish (below), level 2.
@@ -65,6 +66,12 @@ SELF_RACE = 1.0   # our own ETA at most this x the leader's: we race, we don't j
 #                   es 108 against the leader's 103 at g1560, took `accelerate`, sent the leader a peace offer that Atreides
 #                   confirmed at g1638, and raced again at g1960-2160; every accelerate row of its had es > el)
 LVL_HYST = 1.3    # the race edge holds while accelerate is the incumbent: up to SELF_RACE x this
+LVL_ENTER = 0.8   # a faction that is NOT racing starts only with a clear lead: es <= el x SELF_RACE x this. A guess: the finish
+#                   forecast reads a climb of jumps with a spread far over 20%, and a near-equal pair is a coin toss that the
+#                   coalition should not bet a member on (killplan 20261218-000633: Fremen es 135 vs el 138 at g1730, 81 vs 83 at
+#                   g2680 took `accelerate`, level 0, out of the base window of both; the leader's finish then halved after a capture
+#                   and it went back to `intervene`). Narrows the entry of 5ce9cc5 (accelerate only when no later than the leader);
+#                   its hold edge (SELF_RACE, LVL_HYST) is unchanged
 # The days a base kill takes (docs/AI-POLICY.md "Victory planner"): VP_ASM_D (assembly + travel) + the base hp / the hp a campaign
 # really takes off per day. Sources: matches 20261216-141526 / -152618 / -175800 (`bcamp bcp` rows: `life` of the campaign base,
 # `n80`; `kstrike` / `kitend` rows bound each faction's go; no base died in any of them, healing seen once, +54 hp/s from d240 in
@@ -196,9 +203,10 @@ def build_victory_tick(cx, helpers):
     fb.label('v_hd')
     # ---- accelerate: the one race edge, widened while it is the incumbent
     rq = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE))
-    fb.op('JFalse', cond=held, offset='v_rq')
+    fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE * LVL_ENTER))  # not the incumbent: a clear lead starts the race
     _ne(fb, b, inc, 'accelerate', 'v_rq')
+    fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE))  # the incumbent keeps it down to an equal finish
+    fb.op('JFalse', cond=held, offset='v_rq')
     fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE * LVL_HYST))
     fb.label('v_rq')
     fb.op('Mul', dst=q, a=el, b=rq)
@@ -627,14 +635,38 @@ VH_GUESS_LAG = 6   # days (a capture that does not close the gap; VH_GUESS_LAG_W
 #                    cand 0). Half that gap, the expected wait for an order that is coming; an order's own walk and siege are in the model
 VH_GUESS_LAG_WIN = 3  # ... when that capture alone closes the gap to the win: the faction is pushing it. Same match: Fremen, 1158 short with
 #                       Authority 173 over the ~150 cost, ordered Rab-mur 73 s = 2.4 days after the +19000 grant (g1378 -> g1451); 3 days
+VH_ORDER_GAP = 10.7  # days between one faction's Annex orders (same measurement as VH_GUESS_LAG: 8 orders over 4 factions in 641 s of
+#                      killplan 20261217-223720; Atreides' five villages g2761-3693 of killplan 20261218-000633 came every 10.4 days).
+#                      Past the listed capture slots the faction goes on taking one village (the map's village amount) per this; the
+#                      public guesses are spaced by it (one order per gap, not three villages landing together)
 VH_DUE = 'vhdue'   # faction -> ObjectMap village -> earliest game time its capture was forecast to land (the overdue clock)
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
 
 
-def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out, tax):
+def _tail_start(fb, b, cx, caps):
+    """f64 register = the latest landing day among the present capture slots `caps` (absent: ETA_MAX or more); VH_BIG when none is
+    present (no village left to take: no continuing captures)."""
+    ts = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ts, src=b.const('f64', -1))
+    for r_ in caps:
+        skip = _uid('vhts')
+        fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=skip)
+        fb.op('JSLte', a=r_, b=ts, offset=skip)
+        fb.op('Mov', dst=ts, src=r_)
+        fb.label(skip)
+    ok = _uid('vhto')
+    fb.op('JSGte', a=ts, b=b.const('f64', 0), offset=ok)
+    fb.op('Mov', dst=ts, src=b.const('f64', VH_BIG))
+    fb.label(ok)
+    return ts
+
+
+def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out, tax, tail=None):
     """out = the smallest days d in [0, ETA_MAX] with h + pr x d + the taxes and captures landed by d >= win (ETA_MAX when
     none): bisection, the sum is non-decreasing in d. taxes / caps: f64 registers of days (VH_BIG: absent); amts: per
-    capture the f64 register of its hegemony (0 counts none); tax: the f64 register of one tax's hegemony."""
+    capture the f64 register of its hegemony (0 counts none); tax: the f64 register of one tax's hegemony; tail: None or
+    (start, rate) f64 registers: past the listed captures the faction goes on taking villages, `rate` Hegemony per day from day
+    `start` on (like the spice taxes past the listed three)."""
     lo, hi, mid, tot, trate = (fb.reg(cx.t('f64')) for _ in range(5))
     it = fb.reg(cx.t('i32'))
     fb.op('SDiv', dst=trate, a=tax, b=b.const('f64', VH_PERIOD))  # a tax per report as a rate
@@ -660,6 +692,13 @@ def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out, tax):
     fb.op('Mul', dst=tk, a=tk, b=trate)
     fb.op('Add', dst=tot, a=tot, b=tk)
     fb.label(tl)
+    if tail is not None:
+        tc, tcl = fb.reg(cx.t('f64')), _uid('vhcl')
+        fb.op('Sub', dst=tc, a=mid, b=tail[0])
+        fb.op('JSLte', a=tc, b=b.const('f64', 0), offset=tcl)
+        fb.op('Mul', dst=tc, a=tc, b=tail[1])
+        fb.op('Add', dst=tot, a=tot, b=tc)
+        fb.label(tcl)
     fb.op('JSLt', a=tot, b=b.const('f64', win), offset=below)
     fb.op('Mov', dst=hi, src=mid)
     fb.op('JAlways', offset=nxt)
@@ -863,7 +902,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         # Annex landed 0.8 days later: killplan 20261217-223720 Fremen on Rab-mur)
         lbest, lbd = fb.reg(cx.t('ent.Structure')), fb.reg(cx.t('f64'))
         _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, orders=not pub)
-        guess, tail, lpaid = _uid('vhgs'), _uid('vhtl'), _uid('vhlp')
+        guess, tail, lpaid, nodue = _uid('vhgs'), _uid('vhtl'), _uid('vhlp'), _uid('vhnd')
         fb.op('JNull', reg=lbest, offset=guess)
         fb.op('Mov', dst=best, src=lbest)
         fb.op('Mov', dst=ve, src=lbest)
@@ -921,9 +960,14 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Add', dst=days, a=days, b=sd)
         fb.op('Mul', dst=days, a=days, b=b.const('f64', DAY))
         fb.op('Add', dst=days, a=days, b=t)
+        fb.op('JAlways', offset=nodue)  # a guess has no overdue clock (see below)
         fb.label(tail)
         # a landing time is a lower bound (the model sees no defender, no retake): one that has passed without the village
-        # turning ours shows an opposition, so the capture is no nearer than the time it is already overdue
+        # turning ours shows an opposition, so the capture is no nearer than the time it is already overdue. Only for a capture
+        # that is EXECUTING (a live order or a running occupation that has not succeeded: that is the opposition). A guess is a
+        # village nobody is taking yet: its landing passing says the faction has not picked it, not that it is blocked, and the
+        # clock made every unpicked guess recede at 1 day per day (Atreides c1 21 -> 29 d and c2 52 -> 62 d over g2030-2280 with no
+        # live slot, so the finish counted taxes only and read 105 d at g2100 for a real 53: killplan 20261218-000633)
         l0, od, dcur = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), b.call('haxe.ds.ObjectMap.get', due, fb.dyn(ve))
         setn, dn = _uid('vhdn'), _uid('vhdd')
         fb.op('JNull', reg=dcur, offset=setn)
@@ -938,6 +982,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.label(setn)
         b.call('haxe.ds.ObjectMap.set', due, fb.dyn(ve), fb.dyn(days))
         fb.label(dn)
+        fb.label(nodue)
         # what it adds: the village, plus a special region's bonus (its region's aiWeight, as rules/annex/valuation.py)
         val, spd = fb.reg(cx.t('f64')), _uid('vhsp')
         fb.op('Mov', dst=val, src=vv)
@@ -979,6 +1024,8 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     `fin` is the PUBLIC one, from maps `...p` (`_scan_captures(pub=True)`: occupations running, no order read, VH_GUESS_LAG on the rest)). A slot is filled first by the captures x is
     executing (`_live_annex`: its Annex orders in Preparation..Action, its Annex occupations running), then by the nearest
     villages (`_scan_captures`' Authority-wait model, a guess).
+    Captures go on past the listed slots (`_tail_start`, VH_ORDER_GAP: one village per gap from the last slot's landing; not in
+    `vhfin0`), and a guess slot has no overdue clock (only an executing capture does; see `_scan_captures`).
     Not run at all when the game blocks the Hegemony victory (rules/bkill.py `eh` false, logged `vplan` `en` without bit 1: a
     Political-only scenario): no `vheg` row, no `vhtx` / `vhfin0` / capture-slot maps; every reader treats an absent key as none."""
     guard = fb.try_()
@@ -1078,18 +1125,24 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.label(vdone)
     zero = b.const('f64', 0)
     f0, f1 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    # past the listed slots the captures go on at one village per VH_ORDER_GAP (own picture from its last slot, public below)
+    crate = fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=crate, a=vv, b=b.const('f64', VH_ORDER_GAP))
+    tail_o = (_tail_start(fb, b, cx, cd), crate)
     _bisect(fb, b, cx, h, pr, tt, cd, [zero] * len(cd), win, f0, tax)  # without any capture
-    _bisect(fb, b, cx, h, pr, tt, cd, am, win, f1, tax)  # with those that land in time
+    _bisect(fb, b, cx, h, pr, tt, cd, am, win, f1, tax, tail_o)  # with those that land in time
     # the finish without capture k alone: what that capture saves (its verdict below)
     fm = [fb.reg(cx.t('f64')) for _ in cd]
     for k, r_ in enumerate(fm):
-        _bisect(fb, b, cx, h, pr, tt, cd, [zero if j == k else am[j] for j in range(len(cd))], win, r_, tax)
+        _bisect(fb, b, cx, h, pr, tt, cd, [zero if j == k else am[j] for j in range(len(cd))], win, r_, tax, tail_o)
     # the PUBLISHED finish (`fin`, read by every AI) is built from public state only: the taxes, and the captures whose Annex
     # occupation is running on the village (maps `vhc1p`..: no order of any faction is read). A capture nobody occupies lands
     # VH_GUESS_LAG days later. f1 above is x's OWN picture (its orders count): the slot verdicts, annex/focus.py and `fr`.
     cl = [fb.reg(cx.t('f64')) for _ in cp]
     ph_ = fb.reg(cx.t('f64'))
     lvm, lpm = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    pg, sp_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # landing of the previous guess (the next order is a gap after it)
+    fb.op('Mov', dst=pg, src=b.const('f64', -VH_ORDER_GAP))
     fb.op('Mov', dst=lvm, src=b.const('i32', 0))
     fb.op('Mov', dst=lpm, src=b.const('i32', 0))
     for k, (r_, l_) in enumerate(zip(cp, cl)):
@@ -1103,6 +1156,12 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.op('Mov', dst=lagr, src=b.const('f64', VH_GUESS_LAG_WIN))
         fb.label(lgd)
         fb.op('Add', dst=l_, a=l_, b=lagr)
+        spk = _uid('vhsp')
+        fb.op('Add', dst=sp_, a=pg, b=b.const('f64', VH_ORDER_GAP))
+        fb.op('JSGte', a=l_, b=sp_, offset=spk)
+        fb.op('Mov', dst=l_, src=sp_)
+        fb.label(spk)
+        fb.op('Mov', dst=pg, src=l_)
         fb.op('JAlways', offset=lsk_)
         fb.label(lvk_)
         fb.op('Add', dst=lpm, a=lpm, b=b.const('i32', 1 << k))
@@ -1111,7 +1170,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.op('Add', dst=lvm, a=lvm, b=b.const('i32', 1 << k))
         fb.label(ons_)
     fg = fb.reg(cx.t('f64'))
-    _bisect(fb, b, cx, h, pr, tt, cl, ap, win, fg, tax)
+    _bisect(fb, b, cx, h, pr, tt, cl, ap, win, fg, tax, (_tail_start(fb, b, cx, cl), crate))
     fb.op('Mov', dst=fin, src=fg)
     # what the finish depends on: the taxes and captures landed by it, the captures it dropped
     tn, cn, cm_ = (fb.reg(cx.t('i32')) for _ in range(3))

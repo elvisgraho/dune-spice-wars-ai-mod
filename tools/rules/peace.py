@@ -24,12 +24,12 @@ does every offer while one of our structures is besieged (peace may be what save
 losing"). Treaties are counted on both sides of the deal (sendRes and receiveRes; rows dsend / dans / dtrt,
 rules/dipobs.py, give the terms). Logs `peace` act=refuse with the sender, the protected target (`tgt`) and the held order's siege action and phase (`sa`, `ph`), or why
 leader, and act=accept why coalition. The leader's own offer is confirmed too (`why peel`) when it is exactly the pact, we hold no
-siege on it, another faction is still publicly at war with it and its real finish is farther than PEEL_ETA days (AI-POLICY "Own base
-under a coalition"): the besieged leader's way to peel a member off a coalition that is not committed to the kill.
+siege on it, another faction is still publicly at war with it and its real finish is farther than PEEL_ETA days and it is below LATE_HEG x LATE_KEEP hegemony
+(AI-POLICY "Own base under a coalition"): the besieged leader's way to peel a member off a coalition that is not committed to the kill.
 """
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import vanilla_gate
-from rules.bkstate import REAL_ETA, ETA_MAX
+from rules.bkstate import REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP
 from rules.pairs import _pair_map, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
 
 
@@ -127,8 +127,12 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         """Fall through when the besieged leader's pact is a break we gain from (AI-POLICY "Own base under a coalition"): we
         hold no siege on it (a started base attack is finished), another faction is still publicly at war with it (the
         coalition goes on without us) and its real finish (map `bkd`, REAL_ETA) is farther than PEEL_ETA days (it is no threat by its
-        days; with no estimate it counts as one). Else jump to `nogo`."""
+        days; with no estimate it counts as one) and it is not in position: a leader at LATE_HEG x LATE_KEEP hegemony or more is past
+        the line where the game is decided by the push on it (the win is at 30k and a leader that late climbs by taxes and villages
+        whatever a days forecast reads), so no member leaves a live push on it. Else jump to `nogo`."""
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), offset=nogo)
+        fb.op('JSGte', a=b.call('ent.Faction.getResource', sender, b.const('i32', 7)), b=b.const('f64', LATE_HEG * LATE_KEEP),
+              offset=nogo)
         ld = fb.reg(cx.t('f64'))
         _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), sender, nogo, dst=ld)
         fb.op('JSLte', a=ld, b=b.const('f64', PEEL_ETA), offset=nogo)

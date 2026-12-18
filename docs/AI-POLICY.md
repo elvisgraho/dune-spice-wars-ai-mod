@@ -171,7 +171,9 @@ below the forced price (~135) and a council ballot took 106 of it at g1800. Desi
 - The members' side: the gate still refuses the leader's offers, except the exact pact (one ImproveRelations a side, no
   resources, no agents) when all hold: we hold no siege on it (`psh`: a started base attack is finished, GENERAL "Kill vs
   keep"), another faction is still publicly at war with it (the coalition goes on without us) and its real finish (`bkd`) is
-  farther than PEEL_ETA days (= ETA_Q; with no estimate it counts as a threat). A member that sieges it, or a leader about to win
+  farther than PEEL_ETA days (= ETA_Q; with no estimate it counts as a threat) and it holds less than `LATE_HEG` x `LATE_KEEP` (18k) hegemony: past that
+  the leader is in position and no member leaves a live push on it, whatever days the forecast reads (killplan 20261218-000633: Smugglers took
+  Atreides' pact g1371, Harkonnen g2201 at 22.6k, Atreides won g3698 a real 49 days later against a read 105). A member that sieges it, or a leader about to win
   by days, is refused as before; peace for the leader against a siege a member holds comes only from the forced pact or the
   Congress, never from a purchase. The war on the leader the plan names (`PK_BKWAR`) keeps first call and is not touched.
 - Bribes (engine: ImproveRelations flags 20 allow resources in the bundle): not built. A pact bundled with Solari or Spice is
@@ -608,9 +610,9 @@ net production only, so a past tax jump is not in the rate, plus the next payabl
 `SpiceReport.getNextReportDate`, every 25 days, payable when the Spice stock covers `Contracts.getOutValue`, 1000 each; the next three
 as steps, every report after them as a rate of 1000 / 25 per day, so a finish farther than 75 days is still found)
 and up to three neutral captures (nearest to the main base; landing = max(nearest army's `aimod_eta`, Authority wait for
-the cumulative Annex cost) + 1.5 days). A capture's landing is a lower bound (no defender or retake is modelled): per faction and village (map `vhdue`) the earliest
+the cumulative Annex cost) + 1.5 days). A capture's landing is a lower bound (no defender or retake is modelled): for a capture the faction is EXECUTING (live order or running occupation), per faction and village (map `vhdue`) the earliest
 landing ever forecast is kept, and once that time has passed with the village still not ours the landing is no nearer than the time
-it is overdue (killplan c98fb6e3: Atreides' 1800 special read 'lands in 7 d' for 60 days, g3140-4800, `vheg` fin 7 vs 31 real; the
+it is overdue; a guess (nobody is taking it yet) has no such clock, it receded 1 day per day and the finish counted taxes only (killplan 20261218-000633, Atreides c1 21 -> 29 d with no live slot, fin 105 d vs 53 real; overturns the guess part of 155b9e6). Past the listed slots the captures go on at one village per `VH_ORDER_GAP` 10.7 days (like the taxes past the listed three), and the public guesses are spaced by it (one order per gap). The clock's origin (killplan c98fb6e3: Atreides' 1800 special read 'lands in 7 d' for 60 days, g3140-4800, `vheg` fin 7 vs 31 real; the
 coalition retook what it took). The clock ends when the village is ours. A capture landing after the finish counts for nothing, so a plan that needed it
 is dropped; observation only, no request is posted and nothing reserves Authority here. Row `vheg` (tx payable, td days
 to the tax, tn taxes and cn captures counted, cm captures dropped, c1-c3 landing days, fin / fin0 days with / without
@@ -659,8 +661,7 @@ to a faction whose real finish (`bkd`) is within `IMMINENT_D` days or no later t
 real finisher, was truced with Harkonnen and the Smugglers against Atreides' 5-day guess).
 needs neither the clear-holder gate nor the ratio gate and confirms on the next pass. `victory.py`
 `build_victory_tick` **decides** and is the only writer of the response, target, reason, needs and
-level. One race edge: **accelerate** when our padded ETA is no later than (`SELF_RACE` 1.0 x) the leader's: a later finish loses the race unless the leader is stopped
-(`LVL_HYST` wider while it is the incumbent), level 0. **Intervene** (the kill fits before the
+level. One race edge: **accelerate** starts when our padded ETA is at most `SELF_RACE` 1.0 x `LVL_ENTER` 0.8 x the leader's (a clear lead: Fremen 135 vs 138 d, 81 vs 83 d took it and left the base window of both, killplan 20261218-000633) and is kept while it is no later than the leader's (`LVL_HYST` wider until the review): a later finish loses the race unless the leader is stopped, level 0. **Intervene** (the kill fits before the
 leader's real finish) is level 2. **Disrupt** (a kill cannot finish, hegemony leader) is level 1: war
 on the leader, its villages are the targets; it also answers a CHOAM leader whose finish is limited by Solari
 (`chlim` money: shares do not move with a war, but devastated villages cut the income the finish is bought with). **Deny**
