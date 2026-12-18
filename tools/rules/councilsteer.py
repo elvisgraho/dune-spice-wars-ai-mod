@@ -16,6 +16,7 @@ council.py (docs/AI-POLICY.md "Council steering"):
   committed by that ballot (`_pending`), since `build_council_commit` keeps every AI ballot open until the end of the phase."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _null_arg, _open_votes, _same_choice
+from rules.councilgate import emit_seat_unbeatable
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'
@@ -174,7 +175,8 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     target cost less than the ballot's own reserve `rsv` (what denying at the council would take), the deniers together can
     still reach the target before the investment deadline (`emit_reach`: the yield falls by one day's worth each pass; pivot4
     C6: Fremen and Smugglers reached 349 of 464, ~205 Influence for nothing) and no richer denier can click instead (the
-    richest pays, C8). One click per estimate pass (the engine refuses one in a council or near the opening)."""
+    richest pays, C8). While `tgf` already holds the Governor charter, only when the deniers' usable votes less the clicks beat
+    its own (`emit_seat_unbeatable`). One click per estimate pass (the engine refuses one in a council or near the opening)."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi = b.const('i32', 0)
     done = _uid('cnbd')
@@ -224,6 +226,9 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     fb.op('ToSFloat', dst=cost, src=b.to_int(fneed))
     fb.op('Mul', dst=cost, a=cost, b=b.const('f64', CN_INV_COST))
     fb.op('JSGte', a=cost, b=rsv, offset=done)  # the ballot is not dearer than the clicks
+    # the leader already sits on the Governor charter: the clicks only put LossOfRights on the agenda, worth it when its ballot
+    # can be won (rules/councilgate.py; govopen 073058: 19 clicks, ~190 Influence, 517 votes against 896)
+    emit_seat_unbeatable(fb, b, cx, lm, x, gk, tgf, facs, nf, cost, done)
     fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
     reach, rich = fb.reg(f64), fb.reg(i32)
     fb.op('Mov', dst=rich, src=zi)
