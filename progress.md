@@ -8,7 +8,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
-  min); agents on: Built (67)-(80) Check lines, the kill campaign, macro play vs optimal. Merged after: Built (81), (82).
+  min); no strike reached Arrakeen (life 39925/40000). Working: Built (68), (72), (73). Contradicted: (71) the freed
+  Atreides slot got a MilitaryBase; (75) no order after `footgo`; (80) Atreides `fin` 1-7 vs 27-39 real, so `rej kill`.
+  Agents on: the finish estimate and the `bkill level` 1/2 flip; Cease Fire idling a village Annex; the far member's
+  ground (`gfar` 100% g820-2785, `footgo`); the go breaking up (`nogo low`, M 618k of Pm 1.32M); the leader's Peaceful
+  Annexes uncontested (raid `why race`); the freed workshop slot; Fremen water reach (no Annex g372-2533); the `bkden`
+  hold idling Harkonnen Authority (g1074-3070); the Landsraad (Diplomatic Congresses voted onto Harkonnen, no Governor
+  pursuit, capped Influence). Queued after the research / build agent: Authority-bound play with idle Solari and
+  Influence (Atreides 25-27k Solari, Smugglers UHQ vs Annex). Merged after: Built (81), (82).
 - Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
   g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
   at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
