@@ -7,6 +7,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed 2b36dc6 (checked: bcheck, opzone, suite 760 OK): Built (131)-(147). `140258` (normal start, Normal AI,
+  2b36dc6): Atreides won by Hegemony g7559 (20.2 min; 125938: g7504). Atreides ended on 9.7k unspent Solari (125938:
+  20.5k); snaps with Solari below 0: 34 of 1012; Smugglers 32 structures. Seen at once: 0 `vstrike` rows again, Arrakeen
+  HP 100 -> 99% (one attack window 117:00-120:55); Smugglers never took Atreides' Hay-ur (id 1239, 177 from Arkanim) after
+  g4918, `sfc` fc median 49%, user: "they could have at least liberated idk, the atredies were far off their territory
+  too close to smugs". Analysis agents read it against the Check lines of Built (131)-(149).
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
