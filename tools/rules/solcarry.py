@@ -25,8 +25,8 @@ stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; 
   (the smallest Solari upkeep of a unit with CP upkeep). The CP patch stays: the army still fills the cap whenever the Solari
   carries it. Row `solgate` (f, carry, sol, net) once per faction per SOLGATE_LOG_T s.
 - `sol-balance`: in debt (stock < 0) every SOL_BAL_T s per faction, when the structural carry is negative (the instant net is a trough
-  or a peak: it swung -102 .. +168 in 30 s, 125938 Harkonnen g4770-4800; the structural net is its time-weighted mean over NEED_DAYS
-  days, maps `solema` / `solemt`, and every disbanded upkeep is added to it at once so the next pass does not shed it twice),
+  or a peak: it swung -102 .. +168 in 30 s, 125938 Harkonnen g4770-4800; the structural net is the lower of its time-weighted means over NEED_DAYS and FAST_DAYS
+  days, maps `solema` / `solemf` / `solemt`, so a fall shows within days; every disbanded upkeep is added to both means at once so the next pass does not shed it twice),
   armies with CP and Solari upkeep are disbanded, least power per Solari of upkeep first (`aimod_pw` / upkeep), until their upkeep
   covers -(structural net + stock / NEED_DAYS) (both per day: `Unit.doGetUpkeepDetail` sums the data's upkeep). A committed army
   (march member, live claim >= P_RAZE, an order from REGROUP on: Regroup / Engage / Action / Retreat) goes last; while
@@ -43,6 +43,7 @@ from rules.vgate import gate_site
 
 CP_RES = 13           # resource sheet index of CommandPoint
 SOLGATE_LOG_T = 30    # s: `solgate` log throttle per faction
+FAST_DAYS = 3         # days of the fast Solari net mean (solari_carry): a fall shows within days, not NEED_DAYS
 SOL_BAL_T = 15        # s: sol-balance pace per faction (vanilla's CP deficit pacing, rules/army.py CP_DISBAND_T)
 KEEP_LAST = 1000000000   # sol-balance key added to an army holding one of our orders in Action: it goes last
 
@@ -79,36 +80,58 @@ def unit_floor():
     return best or 1
 
 
+def _alpha(fb, b, dst, age, span, u):
+    """`dst` = age / span clamped to 0..1: the share of a mean that moves to the instant value after `age` s."""
+    fb.op('SDiv', dst=dst, a=age, b=b.const('f64', span))
+    fb.op('JSLt', a=dst, b=b.const('f64', 1), offset=u + 'a')
+    fb.op('Mov', dst=dst, src=b.const('f64', 1))
+    fb.label(u + 'a')
+    fb.op('JSGte', a=dst, b=b.const('f64', 0), offset=u + 'b')   # a clock that went back
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    fb.label(u + 'b')
+
+
 def solari_carry(fb, b, cx, fac):
     """(net, stock, carry) f64 registers of faction register `fac`: net = the STRUCTURAL net Solari a day, carry = net + stock /
     NEED_DAYS (a debt counts negative). The one reading every Solari decision shares (sol-recruit, sol-balance, upkeep-pick, the
     CHOAM stake's path funding, uhq-gate): the instant `getCachedResNetProd` swings -102 .. +168 within 30 s (125938 Harkonnen
-    g4770-4800), so it is a time-weighted mean of it over NEED_DAYS days (maps `solema` / `solemt`, updated by every reader; a
-    reader at the same instant adds nothing). `credit_net` adds an upkeep the caller has just removed."""
-    net, stock, carry, ema, al, dn, tnow = (fb.reg(cx.t('f64')) for _ in range(7))
+    g4770-4800), so it is smoothed, but never so that a fall is hidden: net = the lower of two time-weighted means of it, a slow one
+    over NEED_DAYS days (map `solema`) and a fast one over FAST_DAYS days (`solemf`), both stamped in `solemt`, updated by every reader
+    (a reader at the same instant adds nothing). The slow mean alone read +17..+41 for 300 s while the net fell 20 -> -20
+    (140258 Smugglers g484-g1135) and +8 against an instant -100..-32 after a spike (g3255); the fast one follows a fall within
+    days, and a rise is only believed at the slow pace. `credit_net` adds an upkeep the caller has just removed."""
+    net, stock, carry, ema, emf, al, dn, tnow, age = (fb.reg(cx.t('f64')) for _ in range(9))
     u = _uid('sn')
-    emap, emt = _global_map(fb, b, cx, 'solema'), _global_map(fb, b, cx, 'solemt')
+    emap, efm, emt = _global_map(fb, b, cx, 'solema'), _global_map(fb, b, cx, 'solemf'), _global_map(fb, b, cx, 'solemt')
     fb.op('Mov', dst=net, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
     fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('Mov', dst=ema, src=net)
+    fb.op('Mov', dst=emf, src=net)
     ev = b.call('haxe.ds.ObjectMap.get', emap, fb.dyn(fac))
     fb.op('JNull', reg=ev, offset=u + 's')
     fb.op('SafeCast', dst=ema, src=ev)
-    _age(fb, b, cx, emt, fac, tnow, u + 's', dst=al)
-    fb.op('SDiv', dst=al, a=al, b=b.const('f64', NEED_DAYS * bks.DAY))
-    fb.op('JSLt', a=al, b=b.const('f64', 1), offset=u + 'a')
-    fb.op('Mov', dst=al, src=b.const('f64', 1))
-    fb.label(u + 'a')
-    fb.op('JSGte', a=al, b=b.const('f64', 0), offset=u + 'b')   # a clock that went back
-    fb.op('Mov', dst=al, src=b.const('f64', 0))
-    fb.label(u + 'b')
+    fb.op('Mov', dst=emf, src=ema)   # no fast mean yet: it starts at the slow one
+    fv = b.call('haxe.ds.ObjectMap.get', efm, fb.dyn(fac))
+    fb.op('JNull', reg=fv, offset=u + 'g')
+    fb.op('SafeCast', dst=emf, src=fv)
+    fb.label(u + 'g')
+    _age(fb, b, cx, emt, fac, tnow, u + 's', dst=age)
+    _alpha(fb, b, al, age, NEED_DAYS * bks.DAY, u + 'x')
     fb.op('Sub', dst=dn, a=net, b=ema)
     fb.op('Mul', dst=dn, a=dn, b=al)
     fb.op('Add', dst=ema, a=ema, b=dn)
+    _alpha(fb, b, al, age, FAST_DAYS * bks.DAY, u + 'y')
+    fb.op('Sub', dst=dn, a=net, b=emf)
+    fb.op('Mul', dst=dn, a=dn, b=al)
+    fb.op('Add', dst=emf, a=emf, b=dn)
     fb.label(u + 's')
     b.call('haxe.ds.ObjectMap.set', emap, fb.dyn(fac), fb.dyn(ema))
+    b.call('haxe.ds.ObjectMap.set', efm, fb.dyn(fac), fb.dyn(emf))
     b.call('haxe.ds.ObjectMap.set', emt, fb.dyn(fac), fb.dyn(tnow))
     fb.op('Mov', dst=net, src=ema)
+    fb.op('JSLte', a=ema, b=emf, offset=u + 'm')
+    fb.op('Mov', dst=net, src=emf)
+    fb.label(u + 'm')
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
     fb.op('SDiv', dst=carry, a=stock, b=b.const('f64', NEED_DAYS))
     fb.op('Add', dst=carry, a=carry, b=net)
@@ -116,10 +139,20 @@ def solari_carry(fb, b, cx, fac):
 
 
 def credit_net(fb, b, cx, fac, net, upkeep):
-    """Add the Solari upkeep a day just removed (a disbanded army) to the structural net `net` (a register of `solari_carry`) and
-    store it: the mean lags, and the next pass must not shed the same upkeep twice."""
+    """Add the Solari upkeep a day just removed (a disbanded army, `Entity.getUpkeep` of it: the day's saving) to the net `net`
+    (a register of `solari_carry`) and to BOTH means: they lag, and the next pass must not shed the same upkeep twice. Each mean
+    takes the saving alone, so the fast one still tracks the real net and the credit fades as the cached net shows the removal."""
     fb.op('Add', dst=net, a=net, b=upkeep)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'solema'), fb.dyn(fac), fb.dyn(net))
+    for name in ('solema', 'solemf'):
+        m = _global_map(fb, b, cx, name)
+        u = _uid('cn')
+        v = b.call('haxe.ds.ObjectMap.get', m, fb.dyn(fac))
+        fb.op('JNull', reg=v, offset=u)
+        x = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=x, src=v)
+        fb.op('Add', dst=x, a=x, b=upkeep)
+        b.call('haxe.ds.ObjectMap.set', m, fb.dyn(fac), fb.dyn(x))
+        fb.label(u)
 
 
 def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
