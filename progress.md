@@ -832,8 +832,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   the cap, every ballot won). g1 / g2 / (9) not exercised. Influence lost on ballots ~510 (042317 ~10). Open (agents
   running): `emit_lost_drop`'s hopeless test runs before g1's free-vote gate (7 free ballots dropped); `_answer` counts
   factions that already acted as able to answer (Fremen 410 paid lost 453 v 482 C8, Atreides 100 paid C6); `trim` after
-  `cut` keeps a hopeless remainder; Built (8) did not hold (4 `stop src checkRegroupOrder` on Defense ArmyFight 3-5.5 s
-  after the order). Harkonnen's no-click is right (415ece9, docs only): g3's hopeless test held it (`tg` 0); a last-pass
+  `cut` keeps a hopeless remainder. Built (8b) (245ebfa, unrun): Built (8) did not hold (Defense orders 47065, 62918
+  cancelled 3 s into Regroup, 63101, 95302): the stall clock is per army and written only when it moves, so an army that
+  joins an order keeps the clock of its earlier fight; strike pass 1b now sets it when an army appears in an order
+  (Waiting..Regroup, map `rgo`) and every tick while a Regroup army fights. Check: no `stop src checkRegroupOrder` on a
+  Defense within 10 s of its `order` row. Open (agent running): 62918 / 63101 pulled 11 Atreides armies 500 away out of
+  the Fremen fight at Zay-dak to the main base (who attacked it, was the pull right). Harkonnen's no-click is right (415ece9, docs only): g3's hopeless test held it (`tg` 0); a last-pass
   volley (~110 clicks) would beat the lock leads (215 v 51, 254 v 67, 279 v 104) for 880-940 Influence, but its 1230
   usable votes at C9 were under each denier alone (1507 / 1524 / 1470) and clicks are paid win or lose. Open (agent
   running): the route choice picks `gov` for a faction poorer than every denier. Built (7) checked (36a3cfc,
