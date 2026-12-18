@@ -15,8 +15,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   g3720); its gains after g900 were 5 neutral villages (Za-iel and Rabnah +1800 each, by Peaceful Annex); Fremen was
   closest (26.1k, own finish ~23 d). Agents on, one each: (a) the g2500 stand-down: strike 3 (the first joint one) took
   36.1k -> 22.8k at 135-250 hp/s, then `vdec iv rej bind kill kd 73` (was 21-30 at g2490 `mode run`), every member
-  `bcmem release why go`; (b) no order on the leader's villages or public slots (`bkden rd 1`, `footgo` with no order
-  700 s, all 8 later sieges on far-east neutrals, no Fremen Liberate); (c) -> Built (74); (d) forced peace: no defect (below); (e) -> Built (70).
+  `bcmem release why go`; (b) -> Built (75); (c) -> Built (74); (d) forced peace: no defect (below); (e) -> Built (70).
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
   each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) -> Built (73); (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
   `rally race rem` 303-535; (45) / (52) -> Built (69). (54), (57),
@@ -360,6 +359,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Built (66) (7a27458, unrun; overturns da2e76b's margin): `build_spice_hold` keeps to vanilla's own target `cost x
   storedSpiceMultiplier - stock` (at least the gap), capped at 1; SPX_MARGIN gone; `spxhold` gains `buf`. Check: `taxpre`
   w 1 `stk` >= `cost`, `taxat` `has` 1.
+  Built (75) (d83778f, unrun; narrows f3e8364 / 2125d85): (1) members read the leader's forecast slots from the PUBLIC
+  maps (`capcontest.public_slot_uid`: `vhu*p` while `vhc*p` lands within the published `bkdh` + CAP_PUB_SLACK_D 1 d), not
+  its own slots plus the own verdict `vhs` (against its own `fr` 3-5 d vs the published `fin` 10-22 d: 18 of 60 slots read
+  late, Hal-Al'fir g2980 `skip race` while in `u2` / `pu2`); feeds raid's race skip and ranking, siege 1e, pressready and
+  the `DEN_CAP_W` Annex contest. (2) Once `footgo` is out, an army already off our land is not refused on walk supply
+  while the way on is no longer than the way back (`_village_leg` `walker`; Harkonnen's Rabnah `footgo` g2770 10 armies,
+  then `mskip gs 7 n 0` g2800, same g3425; `mskip` gains `sp`). Kept: `bkden rd 1` (904bc85 / 6c0e8e9 / 221611); the
+  g3040 Hal-Al'fir Pillage cancel (a prio-10 Defense at home). Check: `mskip` `sp`, an order on `pu` villages after
+  `footgo`, no `skip race` on a public-slot village. Agent on: Rabnah (700+ from every member, no raid row at all).
   Built (74) (3b156b5, unrun; narrows c75ce4e's fixed due): strike 1 (g1370) sent Fremen's 2 armies (197k vs Da 400k,
   floor 120k) in alone by `kstrike why arrive`: `kdue` 1255 was fixed by the first pass with a walk while Fremen (foothold
   hold) and Smugglers' 16 armies (`gofoot`) first left at g1340, so `gr_ar` read Smugglers unable to land by kdue +
