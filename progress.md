@@ -79,6 +79,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (118) (5dd8a06, diagnostic only): the 112940 Smugglers `ImperialBribe` misses (g4501, g5251) were not the hold
+  or the exchange: `snap spi` sat at 415 (not sold, `spxhold` g4091 tr 42 -> 84 did its job), raw production `spp` fell
+  58.7 -> 29.3 -> 0 (g4190-5160) and `pool` was 0 because every partner sits just under its own tax. A miss takes the
+  whole stock, so selling an out-of-reach stock is right; Spice cannot be bought with Solari. Ruled out: "vanilla sold
+  all the Spice", "the hold gave up too early". New row `spxout` (need, cov, pool, rem, pd, stk, cost) inside the tax
+  window when the tax is out of reach. Check: a miss with `cov >= need` in `spxout` is a real hold bug. The production
+  collapse itself is with its own agent.
   Built (117) (68f98ee, unrun; overturns f268f14's pace prior, extends 35d7d0c's `VK_FLOOR`): 112940 Atreides led g5270
   -> win g6881 with `elr` 54 -> 0; H / F / S read `kr` 538, `kd` 672, `rej kill`, `disrupt`, level 1, no base campaign
   in 1600 s. `VP_FULL_D` 527 (23 hp/s x 11% duty from three no-kill matches) priced every fresh kill past a normal
