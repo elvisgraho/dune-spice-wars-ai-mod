@@ -1040,7 +1040,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fb.op('JNotEq', a=rvo, b=rul, offset='ru_d')
     fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, BK_RAID_LEADER))
     fb.label('ru_d')
-    # the leader's next captures (victory.py `vhu1`-`vhu3` with verdict 1 / 3, the forecast of the villages its Hegemony will land): a
+    # the leader's next captures (hegfinish.py `vhu1`-`vhu3` with verdict 1 / 3, the forecast of the villages its Hegemony will land): a
     # neutral one a plan member (level >= 1) can pillage ranks CAP_RAID_W x nearer, at any leader ETA. A Pillage leaves it Devastated =
     # Untargetable 20 days (REVERSING), so the leader cannot siege it meanwhile: the denial a member too weak for the base can still
     # make (killplan 20261217-233212: Atreides took Birnin g2286 and Tab-Al'nun g2412, neutral, 150 from its villages, nobody went)

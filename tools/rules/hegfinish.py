@@ -1,0 +1,727 @@
+"""The Hegemony finish forecast (split out of rules/victory.py, no change): `emit_heg_finish` is called by rules/bkill.py in
+its observation pass per faction. Passive net production + the next payable spice taxes + the captures that can land in time
+(`_scan_captures`, `_live_annex`, `_tail`, `_bisect`); writes the faction's `fin`, the maps `vhfin0` / `vhtx` / `vhc1`.. /
+`vhu1`.. / `vhs1`.. (VH_* below, read by rules/annex/focus.py, rules/annex/scoring.py, rules/capcontest.py) and logs `vheg`
+(docs/AI-POLICY.md "Hegemony finish", docs/LOG-CONTRACT.md)."""
+from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
+from rules.bkstate import DAY, ETA_MAX
+
+# ---- the Hegemony finish: passive rate + the next payable spice taxes + the captures that can land in time ----------
+def _heg_data():
+    """(hegemony per village, per tax paid, days between spice reports) from this build's data; GENERAL's figures if the
+    rows are unreadable (medium map village 600, `ImperialTaxPaid` 1000, `CCT_Spice_Report_Frequency` 25). The village and tax
+    here are only the FALLBACK of `_heg_val`: the amount depends on the match's map size (`ControlledRegions`: Small 800 /
+    Medium 600 / Large 430 / ..., and the engine's own fallback `amount[0]` = 800 for a map type the list lacks: the testbed's
+    `AllFactions`, killplan 125641 read w1 600 where every village landed +800), so the running match's own value is read."""
+    try:
+        rows = {r['id']: r for r in game_rows('hegemony')}
+        vil = next(a['val'] for a in rows['ControlledRegions']['amount'] if a.get('mapType') == 'Medium')
+        tax = rows['ImperialTaxPaid']['amount'][0]['val']
+        per = next(r['value'] for r in game_rows('constant') if r['id'] == 'CCT_Spice_Report_Frequency')
+        return int(vil), int(tax), int(per)
+    except (KeyError, StopIteration, IndexError, TypeError):
+        return 600, 1000, 25
+
+
+VH_VILLAGE, VH_TAX, VH_PERIOD = _heg_data()
+
+
+def _heg_val(fb, b, cx, x, key, fallback):
+    """f64 register = faction `x`'s hegemony amount for source `key` as the engine reads it (`HegemonyData.getValue`: the amount
+    row of the running map size, then the faction's modifiers); `fallback` when the data is unreachable or reads 0."""
+    out = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=out, src=b.const('f64', fallback))
+    ok = _uid('vhq')
+    hd = b.call('ent.Faction.get_hegemonyData', x)
+    fb.op('JNull', reg=hd, offset=ok)
+    nd = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=nd)
+    v = b.call('ent.HegemonyData.getValue', hd, fb.string(key), nd)
+    fb.op('JSLte', a=v, b=b.const('f64', 0), offset=ok)
+    fb.op('Mov', dst=out, src=v)
+    fb.label(ok)
+    return out
+VH_T = 30          # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
+VH_N = 3           # captures kept: the nearest neutral or enemy villages to the main base, in that order
+VH_TAXES = 3       # spice taxes projected (one per report, the next payable one and the two after it)
+ANNEX_DAYS = 1.5   # GENERAL "Siege actions": a neutral village's Annex siege (units in the circle)
+OCCUPY_DAYS = 6    # ... an enemy village's (GENERAL "Siege actions" table: Annex 1.5 days neutral / 6 days enemy)
+VH_SPECIAL = 1000  # hegemony of a special region on top of the village's own (GENERAL "Hegemony sources"); a village
+#                    counts as special like rules/annex/valuation.py does: its region's props.aiWeight >= 20
+VH_ITER = 18       # bisection steps over [0, ETA_MAX] days: 999 / 2^18 days
+VH_BIG = 1000000  # days: no such tax / capture
+VH_LOG = 60        # s between `vheg` rows per faction
+VH_CAPS = ('vhc1', 'vhc2', 'vhc3')  # faction -> game time its k-th capture lands (absent: none); written by the scan
+VH_UIDS = ('vhu1', 'vhu2', 'vhu3')   # faction -> `__uid` (i32) of that k-th village; written by the scan
+VH_STAT = ('vhs1', 'vhs2', 'vhs3')   # faction -> the k-th capture's verdict (absent: none): 1 counted and saves days, 2 dropped
+#                                      (lands after the finish), 3 counted without a saving; rewritten every pass; read by annex/focus.py
+VH_VALS = ('vhw1', 'vhw2', 'vhw3')   # faction -> hegemony the k-th capture adds (village, + VH_SPECIAL in a special region)
+VH_LIVE = ('vhl1', 'vhl2', 'vhl3')   # faction -> 1 when the k-th capture has a live Annex behind it (an order of the faction in
+#                                      Preparation..Action on that village, or its own Annex occupation running there); absent: a guess
+VH_GUESS_LAG = 6   # days (a capture that does not close the gap; VH_GUESS_LAG_WIN below when it does) a capture nobody is executing lands later in the PUBLISHED finish (`fin`; the slot's landing / verdict that
+#                    annex/focus.py reads stay the unlagged model). It is not near: the faction must still pick it, gather and walk.
+#                    Measured on killplan 20261217-223720 (choamcouncil): 8 Annex orders from g811 to g1452 over 4 factions = one per
+#                    faction per ~320 s (10.7 days); Atreides had no Annex order for 190 s of a "5 days" capture (c2 5 -> 3, `pick`
+#                    cand 0). Half that gap, the expected wait for an order that is coming; an order's own walk and siege are in the model
+VH_GUESS_LAG_WIN = 3  # ... when that capture alone closes the gap to the win: the faction is pushing it. Same match: Fremen, 1158 short with
+#                       Authority 173 over the ~150 cost, ordered Rab-mur 73 s = 2.4 days after the +19000 grant (g1378 -> g1451); 3 days
+VH_ORDER_GAP = 10.7  # days between one faction's Annex orders (same measurement as VH_GUESS_LAG: 8 orders over 4 factions in 641 s of
+#                      killplan 20261217-223720; Atreides' five villages g2761-3693 of killplan 20261218-000633 came every 10.4 days).
+#                      Past the listed capture slots the faction goes on taking one village (the map's village amount) per this; the
+#                      public guesses are spaced by it (one order per gap, not three villages landing together)
+VH_FREE = 'vhfr'   # faction -> number of villages not its own and not a main base (the captures that can still be taken); the tail stops with them
+VH_COST = 'vhcs'   # faction (+ 'p' public) -> the dearest Annex cost (engine `getOccupationActionCost`, its faction modifiers in) among its slots
+VH_DUE = 'vhdue'   # faction -> ObjectMap village -> earliest game time its capture was forecast to land (the overdue clock)
+VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
+
+
+def _tail_start(fb, b, cx, caps):
+    """f64 register = the latest landing day among the present capture slots `caps` (absent: ETA_MAX or more); VH_BIG when none is
+    present (no village left to take: no continuing captures)."""
+    ts = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ts, src=b.const('f64', -1))
+    for r_ in caps:
+        skip = _uid('vhts')
+        fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=skip)
+        fb.op('JSLte', a=r_, b=ts, offset=skip)
+        fb.op('Mov', dst=ts, src=r_)
+        fb.label(skip)
+    ok = _uid('vhto')
+    fb.op('JSGte', a=ts, b=b.const('f64', 0), offset=ok)
+    fb.op('Mov', dst=ts, src=b.const('f64', VH_BIG))
+    fb.label(ok)
+    return ts
+
+
+def _tail(fb, b, cx, x, caps, vv, sfx):
+    """(start, rate, cap) f64 registers of the captures past the slots `caps` of faction `x` (picture `sfx`): from the last slot's
+    landing on, villages of `vv` Hegemony at the SLOWER of two rates: one per VH_ORDER_GAP days (the pace of a faction's
+    orders) and what its Authority pays for, aprod / the dearest slot's Annex cost (the engine's own cost with the faction's
+    modifiers: Smugglers' +50% per village, Atreides' +10%, Local Dialect, Outpost Logistics; an Annex is how every faction takes a
+    village, a Fremen Liberate aside; the Authority STOCK was spent by the slots' own waits, so it counts once). cap = the villages
+    left (not ours, not a main base) beyond the slots x vv: the tail ends when none remain."""
+    ts = _tail_start(fb, b, cx, caps)
+    rate, cst, ap, cap, q = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('SDiv', dst=rate, a=vv, b=b.const('f64', VH_ORDER_GAP))
+    fb.op('Mov', dst=cst, src=b.const('f64', 0))
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_COST + sfx), fb.dyn(x))
+    nc = _uid('vtc')
+    fb.op('JNull', reg=v, offset=nc)
+    fb.op('SafeCast', dst=cst, src=v)
+    fb.label(nc)
+    fb.op('JSLte', a=cst, b=b.const('f64', 0), offset=nc + 'e')  # no cost read: the order gap alone
+    fb.op('Mov', dst=ap, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 6)))
+    fb.op('Mul', dst=ap, a=ap, b=vv)
+    fb.op('SDiv', dst=ap, a=ap, b=cst)  # Hegemony per day the Authority income buys
+    fb.op('JSGte', a=ap, b=rate, offset=nc + 'e')
+    fb.op('Mov', dst=rate, src=ap)
+    fb.label(nc + 'e')
+    fb.op('Mov', dst=cap, src=b.const('f64', 0))
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_FREE + sfx), fb.dyn(x))
+    nf = _uid('vtf')
+    fb.op('JNull', reg=v, offset=nf)
+    fb.op('SafeCast', dst=cap, src=v)
+    for r_ in caps:
+        sk = _uid('vts')
+        fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=sk)
+        fb.op('Sub', dst=cap, a=cap, b=b.const('f64', 1))
+        fb.label(sk)
+    fb.op('JSGte', a=cap, b=b.const('f64', 0), offset=nf)
+    fb.op('Mov', dst=cap, src=b.const('f64', 0))
+    fb.label(nf)
+    fb.op('Mul', dst=cap, a=cap, b=vv)
+    return ts, rate, cap
+
+
+def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out, tax, tail=None):
+    """out = the smallest days d in [0, ETA_MAX] with h + pr x d + the taxes and captures landed by d >= win (ETA_MAX when
+    none): bisection, the sum is non-decreasing in d. taxes / caps: f64 registers of days (VH_BIG: absent); amts: per
+    capture the f64 register of its hegemony (0 counts none); tax: the f64 register of one tax's hegemony; tail: None or
+    (start, rate, cap) f64 registers (`_tail`): past the listed captures the faction goes on taking villages, `rate` Hegemony per
+    day from day `start` on, at most `cap` in all (like the spice taxes past the listed three)."""
+    lo, hi, mid, tot, trate = (fb.reg(cx.t('f64')) for _ in range(5))
+    it = fb.reg(cx.t('i32'))
+    fb.op('SDiv', dst=trate, a=tax, b=b.const('f64', VH_PERIOD))  # a tax per report as a rate
+    fb.op('Mov', dst=lo, src=b.const('f64', 0))
+    fb.op('Mov', dst=hi, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=it, src=b.const('i32', 0))
+    head, below, nxt = _uid('vhb'), _uid('vhl'), _uid('vhn')
+    b.loop_head(head)
+    fb.op('Add', dst=mid, a=lo, b=hi)
+    fb.op('Mul', dst=mid, a=mid, b=_ratio(fb, b, 0.5))
+    fb.op('Mul', dst=tot, a=pr, b=mid)
+    fb.op('Add', dst=tot, a=tot, b=h)
+    for r_, am in [(r, tax) for r in taxes] + list(zip(caps, amts)):
+        skip = _uid('vhs')
+        fb.op('JSGt', a=r_, b=mid, offset=skip)
+        fb.op('Add', dst=tot, a=tot, b=am)
+        fb.label(skip)
+    # the reports go on every VH_PERIOD days past the listed taxes: from the last listed one on, the tax is a rate (a short list
+    # made every finish > VH_TAXES x VH_PERIOD days read as none, and the caller fell back to a window rate of the land grabs)
+    tl, tk = _uid('vhtl'), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=tk, a=mid, b=taxes[-1])
+    fb.op('JSLte', a=tk, b=b.const('f64', 0), offset=tl)  # (an absent tax is VH_BIG days: never reached)
+    fb.op('Mul', dst=tk, a=tk, b=trate)
+    fb.op('Add', dst=tot, a=tot, b=tk)
+    fb.label(tl)
+    if tail is not None:
+        tc, tcl = fb.reg(cx.t('f64')), _uid('vhcl')
+        fb.op('Sub', dst=tc, a=mid, b=tail[0])
+        fb.op('JSLte', a=tc, b=b.const('f64', 0), offset=tcl)
+        fb.op('Mul', dst=tc, a=tc, b=tail[1])
+        tcc = _uid('vhcc')
+        fb.op('JSLte', a=tc, b=tail[2], offset=tcc)
+        fb.op('Mov', dst=tc, src=tail[2])
+        fb.label(tcc)
+        fb.op('Add', dst=tot, a=tot, b=tc)
+        fb.label(tcl)
+    fb.op('JSLt', a=tot, b=b.const('f64', win), offset=below)
+    fb.op('Mov', dst=hi, src=mid)
+    fb.op('JAlways', offset=nxt)
+    fb.label(below)
+    fb.op('Mov', dst=lo, src=mid)
+    fb.label(nxt)
+    fb.op('Incr', dst=it)
+    fb.op('JSLt', a=it, b=b.const('i32', VH_ITER), offset=head)
+    fb.op('Mov', dst=out, src=hi)
+
+
+def _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, orders=True):
+    """lbest (ent.Structure register) = the village of a capture x is EXECUTING that lands soonest and is not in `picked` (null:
+    none); lbd (f64) = its days from now (10**9: none). Two readings of what a player sees on the map, never a plan map:
+    - x's own Military orders in Preparation .. Action with `siegeAction` "Annex" on a structure not x's (a human has no
+      `aiController`): days = the slowest order unit's walk (`aimod_eta`, none in Action) + (1 - `getOccupationActionProgress`)
+      x the siege days (ANNEX_DAYS neutral / OCCUPY_DAYS owned, GENERAL "Siege actions");
+    - any village whose `SiegeComponent.getOccupierFaction` is x with occupation action kind "Annex" running (its progress is
+      replicated component state; for a rival it is seen only with vision of the village: the finish is one global value, so
+      it is read here without that gate, as the order is).
+    A capture nobody orders and nobody occupies is not live: the caller's nearest-village guess."""
+    fb.op('Null', dst=lbest)
+    fb.op('Mov', dst=lbd, src=b.const('f64', 10 ** 9))
+    sp, done = _uid('vlsp'), _uid('vld')
+    sd, p, rem, arr, d = (fb.reg(cx.t('f64')) for _ in range(5))
+    ve, ae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    ph, k, ix, j = (fb.reg(cx.t('i32')) for _ in range(4))
+    annex = fb.dyn(fb.string('Annex'))
+
+    def land(s, sg, units, nxt):
+        """days for village s (siege sg) into rem; keep it as lbest when nearer than lbd; then jump to nxt. units: the order's
+        units array (walk counted while the order is not yet in Action), None for an occupation already running"""
+        fb.op('Mov', dst=ve, src=s)
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=x, offset=nxt)
+        for ex in picked:
+            fb.op('JEq', a=s, b=ex, offset=nxt)
+        occ = _uid('vlo')
+        fb.op('Mov', dst=sd, src=_ratio(fb, b, ANNEX_DAYS))
+        fb.op('JNull', reg=b.call('ent.Entity.get_owner', ve), offset=occ)
+        fb.op('Mov', dst=sd, src=_ratio(fb, b, OCCUPY_DAYS))
+        fb.label(occ)
+        fb.op('Mov', dst=p, src=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg))
+        fb.op('Sub', dst=rem, a=b.const('f64', 1), b=p)
+        fb.op('Mul', dst=rem, a=rem, b=sd)
+        fb.op('Mov', dst=arr, src=b.const('f64', 0))
+        if units is not None:
+            nowalk, wl, wd = _uid('vlnw'), _uid('vlw'), _uid('vlwd')
+            fb.op('JEq', a=ph, b=b.const('i32', ACTION), offset=nowalk)
+            a = _army_loop(fb, b, units, b.field(units, 'length'), j, wl, wd)
+            fb.op('Mov', dst=ae, src=a)
+            fb.op('Call3', dst=d, fun=helpers['eta'], arg0=x, arg1=ae, arg2=ve)
+            fb.op('SDiv', dst=d, a=d, b=b.const('f64', DAY))
+            fb.op('JSLte', a=d, b=arr, offset=wl)
+            fb.op('Mov', dst=arr, src=d)
+            fb.op('JAlways', offset=wl)
+            fb.label(wd)
+            fb.label(nowalk)
+        fb.op('Add', dst=rem, a=rem, b=arr)
+        fb.op('JSGte', a=rem, b=lbd, offset=nxt)
+        fb.op('Mov', dst=lbd, src=rem)
+        fb.op('Mov', dst=lbest, src=s)
+        fb.op('JAlways', offset=nxt)
+
+    ctl = b.field(x, 'aiController')  # null for a human player
+    if not orders:
+        fb.op('JAlways', offset=sp)  # the public picture reads no order
+    fb.op('JNull', reg=ctl, offset=sp)
+    aio = b.field(ctl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset=sp)
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset=sp)
+    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
+    lo = _uid('vlo')
+    b.loop_head(lo)
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset=sp)
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', lo)
+    fb.op('EnumIndex', dst=ix, value=b.field(o, 'type'))
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset=lo)
+    fb.op('Mov', dst=ph, src=b.field(o, 'phase'))
+    fb.op('JSLt', a=ph, b=b.const('i32', 2), offset=lo)  # Paused / Waiting: nobody is executing it
+    fb.op('JSGt', a=ph, b=b.const('i32', ACTION), offset=lo)  # Retreat: it is over
+    tt = b.field(o, 'targetType')
+    fb.op('JNull', reg=tt, offset=lo)
+    fb.op('EnumIndex', dst=ix, value=tt)
+    fb.op('JNotEq', a=ix, b=b.const('i32', T_STRUCT), offset=lo)
+    units = b.field(o, 'units')
+    fb.op('JNull', reg=units, offset=lo)
+    fb.op('JSLte', a=b.field(units, 'length'), b=b.const('i32', 0), offset=lo)
+    sa = b.cast(fb.get(o, 'siegeAction'), 'String')
+    fb.op('JNull', reg=sa, offset=lo)
+    fb.op('JNotEq', a=b.call('String.__compare', sa, annex), b=b.const('i32', 0), offset=lo)
+    s = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', lo)
+    sg = b.field(s, 'siege')
+    fb.op('JNull', reg=sg, offset=lo)
+    land(s, sg, units, lo)
+    # an Annex occupation of x's running on a village: any faction, orders or not
+    fb.label(sp)
+    vl = b.field(st, 'villages')
+    fb.op('JNull', reg=vl, offset=done)
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    vlp = _uid('vlp')
+    b.loop_head(vlp)
+    fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=done)
+    w = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=w, offset=vlp)
+    wg = b.field(w, 'siege')
+    fb.op('JNull', reg=wg, offset=vlp)
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', wg), b=x, offset=vlp)
+    kd = b.call('ent.comp.SiegeComponent.getOccupationActionKind', wg)
+    fb.op('JNull', reg=kd, offset=vlp)
+    fb.op('JNotEq', a=b.call('String.__compare', kd, annex), b=b.const('i32', 0), offset=vlp)
+    land(w, wg, None, vlp)
+    fb.label(done)
+
+
+def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
+    """The VH_N neutral or enemy villages (not ours) that land soonest for x (each pick the soonest of the rest; was: nearest to the main base): for each the days until it is ours = max(the nearest army's
+    arrival (aimod_eta, walking or by airfield), the Authority wait for the cumulative Annex cost of it and the ones
+    before it) + the siege (ANNEX_DAYS neutral, OCCUPY_DAYS enemy). Writes the landing game time into map VH_CAPS[k], its hegemony into VH_VALS[k] (removed when there is no such village).
+    The chosen force is checked here, not through the army-array forecast (which counts every supplied unit)."""
+    sfx = 'p' if pub else ''  # pub: the PUBLIC picture (no own orders), separate maps; the default one is x's own picture
+    me = fb.reg(cx.t('ent.Entity'))
+    mb = b.call('ent.Faction.get_mainBase', x)
+    fb.op('JNull', reg=mb, offset=skip)
+    fb.op('Mov', dst=me, src=mb)
+    vl = b.field(st, 'villages')
+    fb.op('JNull', reg=vl, offset=skip)
+    stock, aprod, cum, bd, d, cost, tmin, days = (fb.reg(cx.t('f64')) for _ in range(8))
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', x, b.const('i32', 6)))
+    fb.op('Mov', dst=aprod, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 6)))
+    ok = _uid('vha')
+    fb.op('JSGte', a=aprod, b=_ratio(fb, b, 0.01), offset=ok)
+    fb.op('Mov', dst=aprod, src=_ratio(fb, b, 0.01))
+    fb.label(ok)
+    fb.op('Mov', dst=cum, src=b.const('f64', 0))
+    j, i2 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    we, ae, ve = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
+    picked = []
+    due = _fac_map(fb, b, cx, VH_DUE + sfx, x)  # village -> the earliest landing game time forecast for x (the overdue clock below)
+    # the villages still to take (not ours, not a main base): the continuing captures past the slots stop when none remain
+    nfree, cmax = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=nfree, src=b.const('f64', 0))
+    fb.op('Mov', dst=cmax, src=b.const('f64', 0))
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    fl, fd = _uid('vhfl'), _uid('vhfd')
+    b.loop_head(fl)
+    fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=fd)
+    fw = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=fw, offset=fl)
+    fb.op('Mov', dst=we, src=fw)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=fl)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', fw), offset=fl)
+    fb.op('Add', dst=nfree, a=nfree, b=b.const('f64', 1))
+    fb.op('JAlways', offset=fl)
+    fb.label(fd)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_FREE + sfx), fb.dyn(x), fb.dyn(nfree))
+    for k, name in enumerate(VH_CAPS):
+        name = name + sfx
+        best = fb.reg(cx.t('ent.Structure'))
+        fb.op('Null', dst=best)
+        fb.op('Mov', dst=bd, src=b.const('f64', 10 ** 9))
+        fb.op('Mov', dst=j, src=b.const('i32', 0))
+        lp, sdone, none, adone, have, mine = (_uid(p) for p in ('vhj', 'vhd', 'vhx', 'vhz', 'vhh', 'vhmi'))
+        b.loop_head(lp)
+        fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=sdone)
+        w = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
+        fb.op('Incr', dst=j)
+        fb.op('JNull', reg=w, offset=lp)
+        fb.op('Mov', dst=we, src=w)
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=mine)  # neutral and enemy villages, not our own
+        fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', w), offset=lp)
+        for ex in picked:
+            fb.op('JEq', a=w, b=ex, offset=lp)
+        # the candidate with the soonest landing, not the nearest to the main base (that missed Rab-mur: a cheap neutral village 384
+        # from the army that Fremen took in 3.8 days while the three nearest were costly enemy villages, c 38 / 19 / 37): days =
+        # max(the nearest army's straight walk, the Authority wait for its own cost on top of the picks before it) + the siege.
+        # The public picture has no Authority term: a rival's stock is shown only with intel (information AuthorityStock), so the
+        # guess assumes it is not binding and the lag below carries the decision time
+        vnoa, vh2, nm_, ok2, occ2 = (_uid(p_) for p_ in ('vhna', 'vhn2', 'vhnm', 'vhok', 'vhoc'))
+        fb.op('Mov', dst=d, src=b.const('f64', 10 ** 9))
+        arr_, alen_ = _my_armies(fb, b, x, vnoa)
+        ap_ = _army_loop(fb, b, arr_, alen_, i2, nm_, vnoa)
+        fb.op('Mov', dst=ae, src=ap_)
+        fb.op('Mov', dst=days, src=b.call('ent.Entity.getDistTo', ae, we))
+        fb.op('JSGte', a=days, b=d, offset=nm_)
+        fb.op('Mov', dst=d, src=days)
+        fb.op('JAlways', offset=nm_)
+        fb.label(vnoa)
+        fb.op('JSLt', a=d, b=b.const('f64', 10 ** 8), offset=vh2)
+        fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', me, we))  # no army: from the main base
+        fb.label(vh2)
+        fb.op('SDiv', dst=d, a=d, b=b.const('f64', CONTEST_SPD * DAY))
+        if not pub:
+            fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, w, x))
+            fb.op('Add', dst=cost, a=cost, b=cum)
+            fb.op('Sub', dst=cost, a=cost, b=stock)
+            fb.op('SDiv', dst=cost, a=cost, b=aprod)
+            fb.op('JSGte', a=d, b=cost, offset=ok2)
+            fb.op('Mov', dst=d, src=cost)
+            fb.label(ok2)
+        fb.op('Mov', dst=days, src=_ratio(fb, b, ANNEX_DAYS))
+        fb.op('JNull', reg=b.call('ent.Entity.get_owner', we), offset=occ2)
+        fb.op('Mov', dst=days, src=_ratio(fb, b, OCCUPY_DAYS))
+        fb.label(occ2)
+        fb.op('Add', dst=d, a=d, b=days)
+        fb.op('JSGte', a=d, b=bd, offset=lp)
+        fb.op('Mov', dst=bd, src=d)
+        fb.op('Mov', dst=best, src=w)
+        fb.op('JAlways', offset=lp)
+        fb.label(mine)  # ours: the capture landed, its overdue clock ends (a village lost again starts a new one)
+        b.call('haxe.ds.ObjectMap.remove', due, fb.dyn(we))
+        fb.op('JAlways', offset=lp)
+        fb.label(sdone)
+        # a capture x is executing (a live Annex order, or its Annex occupation running) comes first, whatever the village's
+        # distance: its days are the order's walk + the rest of the siege, not the model's (a guess 18 days off while the
+        # Annex landed 0.8 days later: killplan 20261217-223720 Fremen on Rab-mur)
+        lbest, lbd = fb.reg(cx.t('ent.Structure')), fb.reg(cx.t('f64'))
+        _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, orders=not pub)
+        guess, tail, lpaid, nodue = _uid('vhgs'), _uid('vhtl'), _uid('vhlp'), _uid('vhnd')
+        fb.op('JNull', reg=lbest, offset=guess)
+        fb.op('Mov', dst=best, src=lbest)
+        fb.op('Mov', dst=ve, src=lbest)
+        fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, lbest, x))
+        fb.op('Add', dst=cum, a=cum, b=cost)  # its Authority is spent (or about to be): the guesses behind it wait for the rest
+        lsg = b.field(lbest, 'siege')
+        fb.op('JNull', reg=lsg, offset=lpaid)
+        fb.op('JSGt', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', lsg), b=b.const('f64', 0), offset=lpaid)
+        fb.op('Sub', dst=days, a=cost, b=stock)  # nothing paid yet: the Authority wait of its own cost
+        fb.op('SDiv', dst=days, a=days, b=aprod)
+        fb.op('JSLte', a=days, b=lbd, offset=lpaid)
+        fb.op('Mov', dst=lbd, src=days)
+        fb.label(lpaid)
+        fb.op('Mul', dst=days, a=lbd, b=b.const('f64', DAY))
+        fb.op('Add', dst=days, a=days, b=t)
+        lvk = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=lvk, src=b.const('i32', 1))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x), fb.dyn(lvk))
+        fb.op('JAlways', offset=tail)
+        fb.label(guess)
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x))
+        fb.op('JNull', reg=best, offset=none)
+        # Authority wait for the cumulative cost, the nearest army's arrival, the Annex siege itself
+        fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, best, x))
+        fb.op('Add', dst=cum, a=cum, b=cost)
+        fb.op('Sub', dst=days, a=cum, b=stock)
+        fb.op('SDiv', dst=days, a=days, b=aprod)
+        if pub:
+            fb.op('Mov', dst=days, src=b.const('f64', 0))  # no Authority term in the public picture (see the candidate choice)
+        fb.op('Mov', dst=ve, src=best)
+        fb.op('Mov', dst=tmin, src=b.const('f64', 10 ** 9))
+        arr, alen = _my_armies(fb, b, x, adone)
+        nm = _uid('vhm')
+        ap = _army_loop(fb, b, arr, alen, i2, nm, adone)
+        fb.op('Mov', dst=ae, src=ap)
+        fb.op('Call3', dst=d, fun=helpers['eta'], arg0=x, arg1=ae, arg2=ve)
+        fb.op('JSGte', a=d, b=tmin, offset=nm)
+        fb.op('Mov', dst=tmin, src=d)
+        fb.op('JAlways', offset=nm)
+        fb.label(adone)
+        fb.op('JSLt', a=tmin, b=b.const('f64', 10 ** 8), offset=have)
+        fb.op('Call3', dst=tmin, fun=helpers['eta'], arg0=x, arg1=me, arg2=ve)  # no army: from the main base
+        fb.label(have)
+        fb.op('SDiv', dst=tmin, a=tmin, b=b.const('f64', DAY))
+        gate = _uid('vhg')
+        fb.op('JSGte', a=days, b=tmin, offset=gate)
+        fb.op('Mov', dst=days, src=tmin)
+        fb.label(gate)
+        # the siege itself: an enemy village's Annex takes OCCUPY_DAYS, a neutral one's ANNEX_DAYS
+        sd, occ = fb.reg(cx.t('f64')), _uid('vhoc')
+        fb.op('Mov', dst=sd, src=_ratio(fb, b, ANNEX_DAYS))
+        fb.op('JNull', reg=b.call('ent.Entity.get_owner', ve), offset=occ)
+        fb.op('Mov', dst=sd, src=_ratio(fb, b, OCCUPY_DAYS))
+        fb.label(occ)
+        fb.op('Add', dst=days, a=days, b=sd)
+        fb.op('Mul', dst=days, a=days, b=b.const('f64', DAY))
+        fb.op('Add', dst=days, a=days, b=t)
+        fb.op('JAlways', offset=nodue)  # a guess has no overdue clock (see below)
+        fb.label(tail)
+        # a landing time is a lower bound (the model sees no defender, no retake): one that has passed without the village
+        # turning ours shows an opposition, so the capture is no nearer than the time it is already overdue. Only for a capture
+        # that is EXECUTING (a live order or a running occupation that has not succeeded: that is the opposition). A guess is a
+        # village nobody is taking yet: its landing passing says the faction has not picked it, not that it is blocked, and the
+        # clock made every unpicked guess recede at 1 day per day (Atreides c1 21 -> 29 d and c2 52 -> 62 d over g2030-2280 with no
+        # live slot, so the finish counted taxes only and read 105 d at g2100 for a real 53: killplan 20261218-000633)
+        l0, od, dcur = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), b.call('haxe.ds.ObjectMap.get', due, fb.dyn(ve))
+        setn, dn = _uid('vhdn'), _uid('vhdd')
+        fb.op('JNull', reg=dcur, offset=setn)
+        fb.op('SafeCast', dst=l0, src=dcur)
+        fb.op('JSGt', a=l0, b=days, offset=setn)  # forecast earlier than any before: the clock restarts there
+        fb.op('Sub', dst=od, a=t, b=l0)
+        fb.op('JSLte', a=od, b=b.const('f64', 0), offset=dn)
+        fb.op('Add', dst=od, a=od, b=t)
+        fb.op('JSGte', a=days, b=od, offset=dn)
+        fb.op('Mov', dst=days, src=od)
+        fb.op('JAlways', offset=dn)
+        fb.label(setn)
+        b.call('haxe.ds.ObjectMap.set', due, fb.dyn(ve), fb.dyn(days))
+        fb.label(dn)
+        fb.label(nodue)
+        cmk = _uid('vhcm')
+        fb.op('JSLte', a=cost, b=cmax, offset=cmk)  # the dearest slot's cost: what the next village past the slots costs at least
+        fb.op('Mov', dst=cmax, src=cost)
+        fb.label(cmk)
+        # what it adds: the village, plus a special region's bonus (its region's aiWeight, as rules/annex/valuation.py)
+        val, spd = fb.reg(cx.t('f64')), _uid('vhsp')
+        fb.op('Mov', dst=val, src=vv)
+        zb = b.call('ent.Entity.get_zone', ve)
+        fb.op('JNull', reg=zb, offset=spd)
+        awd = fb.get(zb, 'inf', 'props', 'aiWeight')
+        fb.op('JNull', reg=awd, offset=spd)
+        awf = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=awf, src=awd)
+        fb.op('JSLt', a=awf, b=b.const('f64', 20), offset=spd)
+        fb.op('Add', dst=val, a=val, b=b.const('f64', VH_SPECIAL))
+        fb.label(spd)
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(x), fb.dyn(days))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_UIDS[k] + sfx), fb.dyn(x),
+               fb.dyn(b.cast(fb.get(ve, '__uid'), 'i32')))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_VALS[k] + sfx), fb.dyn(x), fb.dyn(val))
+        picked.append(best)
+        nxt = _uid('vhk')
+        fb.op('JAlways', offset=nxt)
+        fb.label(none)
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(x))
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_UIDS[k] + sfx), fb.dyn(x))
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_VALS[k] + sfx), fb.dyn(x))
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x))
+        fb.label(nxt)
+    cm0 = _uid('vhcz')
+    cmap = _global_map(fb, b, cx, VH_COST + sfx)
+    fb.op('JSGt', a=cmax, b=b.const('f64', 0), offset=cm0)
+    b.call('haxe.ds.ObjectMap.remove', cmap, fb.dyn(x))
+    fb.op('JAlways', offset=cm0 + 'e')
+    fb.label(cm0)
+    b.call('haxe.ds.ObjectMap.set', cmap, fb.dyn(x), fb.dyn(cmax))
+    fb.label(cm0 + 'e')
+
+
+def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
+    """Emit, in the observation pass for faction register `x`: fin (f64 register, set to -1 first by the caller) = days
+    until `x` reaches `win` hegemony. The passive part is the cached net production only (no past tax jump in the rate,
+    so the next tax is not added twice); steps are the next payable spice taxes (the report date from
+    `SpiceReport.getNextReportDate`, then every VH_PERIOD days; payable = the Spice stock covers `Contracts.getOutValue`;
+    VH_TAX each; the next VH_TAXES as steps, the reports after them as a rate, `_bisect`) and the captures (neutral 1.5 days, enemy 6; a special region adds VH_SPECIAL) that land by then (`_scan_captures`, every VH_T s): a capture that lands after
+    the finish counts for nothing, so a plan that needed it is dropped by construction (its Authority stays unreserved
+    here; the Annex focus / goal hold own any reservation). Writes `fin` (-1 stays on any failure: the caller falls back
+    to the rate formula), map `vhfin0` (the same without captures), map `vhtx` (game time of the next payable tax) and logs `vheg`
+    (c1-c3 landing days, w1-w3 the Hegemony each capture adds; a slot's verdict is 1 when the finish without that capture
+    alone is later; `lv` / `lq` the masks of the own / public slots with a LIVE Annex behind them, `fr` the faction's own finish:
+    `fin` is the PUBLIC one, from maps `...p` (`_scan_captures(pub=True)`: occupations running, no order read, VH_GUESS_LAG on the rest)). A slot is filled first by the captures x is
+    executing (`_live_annex`: its Annex orders in Preparation..Action, its Annex occupations running), then by the nearest
+    villages (`_scan_captures`' Authority-wait model, a guess).
+    Captures go on past the listed slots (`_tail`: from the last slot's landing, the slower of one village per VH_ORDER_GAP and
+    what the Authority income pays for at the dearest slot's Annex cost, at most the free villages left; not in `vhfin0`), and a guess slot has no overdue clock (only an executing capture does; see `_scan_captures`).
+    Not run at all when the game blocks the Hegemony victory (rules/bkill.py `eh` false, logged `vplan` `en` without bit 1: a
+    Political-only scenario): no `vheg` row, no `vhtx` / `vhfin0` / capture-slot maps; every reader treats an absent key as none."""
+    guard = fb.try_()
+    end = _uid('vhe')
+    scan_done = _uid('vhsd')
+    vv = _heg_val(fb, b, cx, x, 'ControlledRegions', VH_VILLAGE)  # the running map's village / tax value, not the Medium figure
+    tax = _heg_val(fb, b, cx, x, 'ImperialTaxPaid', VH_TAX)
+    _throttle(fb, b, cx, 'vhscan', x, VH_T, scan_done)
+    _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv)  # x's own picture (its orders count)
+    _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv, pub=True)  # the public picture (no order read)
+    fb.label(scan_done)
+    pr = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pr, src=prod)
+    pok = _uid('vhp')
+    fb.op('JSGte', a=pr, b=_ratio(fb, b, 0.001), offset=pok)
+    fb.op('Mov', dst=pr, src=_ratio(fb, b, 0.001))
+    fb.label(pok)
+    # taxes: days to each (VH_BIG: not payable)
+    tt = [fb.reg(cx.t('f64')) for _ in range(VH_TAXES)]
+    for r_ in tt:
+        fb.op('Mov', dst=r_, src=b.const('f64', VH_BIG))
+    pay = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pay, src=b.const('i32', 0))
+    nd, owed, spice, q = (fb.reg(cx.t('f64')) for _ in range(4))
+    notax = _uid('vhn')
+    sr = b.field(st, 'spiceReport')
+    fb.op('JNull', reg=sr, offset=notax)
+    cm = b.call('ent.Faction.get_contractManager', x)
+    fb.op('JNull', reg=cm, offset=notax)
+    fb.op('Mov', dst=nd, src=b.call('logic.state.SpiceReport.getNextReportDate', sr))
+    fb.op('Mov', dst=owed, src=b.call('logic.faction.Contracts.getOutValue', cm))
+    fb.op('Mov', dst=spice, src=b.call('ent.Faction.getResource', x, b.const('i32', 0)))
+    fb.op('JSLte', a=owed, b=b.const('f64', 0), offset=notax)
+    fb.op('JSLt', a=spice, b=owed, offset=notax)  # the stock does not cover it now: no tax is counted
+    fb.op('Mov', dst=pay, src=b.const('i32', 1))
+    fb.op('Sub', dst=q, a=nd, b=t)
+    fb.op('SDiv', dst=q, a=q, b=b.const('f64', DAY))
+    tok = _uid('vht')
+    fb.op('JSGte', a=q, b=b.const('f64', 0), offset=tok)
+    fb.op('Mov', dst=q, src=b.const('f64', 0))
+    fb.label(tok)
+    for k, r_ in enumerate(tt):
+        fb.op('Add', dst=r_, a=q, b=b.const('f64', VH_PERIOD * k))
+    fb.label(notax)
+    # the next payable tax as a game time (map VH_TAXT, read by annex/focus.py: a village landing before it counts for it)
+    txm, notx, txd = _global_map(fb, b, cx, VH_TAXT), _uid('vhtn'), _uid('vhtd')
+    fb.op('JEq', a=pay, b=b.const('i32', 0), offset=notx)
+    fb.op('Mul', dst=q, a=tt[0], b=b.const('f64', DAY))
+    fb.op('Add', dst=q, a=q, b=t)
+    b.call('haxe.ds.ObjectMap.set', txm, fb.dyn(x), fb.dyn(q))
+    fb.op('JAlways', offset=txd)
+    fb.label(notx)
+    b.call('haxe.ds.ObjectMap.remove', txm, fb.dyn(x))
+    fb.label(txd)
+    # captures: days to each landing (VH_BIG: none)
+    cd = [fb.reg(cx.t('f64')) for _ in VH_CAPS]
+    for r_, name in zip(cd, VH_CAPS):
+        cdone = _uid('vhq')
+        fb.op('Mov', dst=r_, src=b.const('f64', VH_BIG))
+        v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name), fb.dyn(x))
+        fb.op('JNull', reg=v, offset=cdone)
+        fb.op('SafeCast', dst=r_, src=v)
+        fb.op('Sub', dst=r_, a=r_, b=t)
+        fb.op('SDiv', dst=r_, a=r_, b=b.const('f64', DAY))
+        fb.op('JSGte', a=r_, b=b.const('f64', 0), offset=cdone)
+        fb.op('Mov', dst=r_, src=b.const('f64', 0))
+        fb.label(cdone)
+    # what each capture adds (map VH_VALS: the village, + a special region's bonus)
+    am = [fb.reg(cx.t('f64')) for _ in VH_CAPS]
+    for r_, name in zip(am, VH_VALS):
+        vdone = _uid('vhv')
+        fb.op('Mov', dst=r_, src=vv)
+        v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name), fb.dyn(x))
+        fb.op('JNull', reg=v, offset=vdone)
+        fb.op('SafeCast', dst=r_, src=v)
+        fb.label(vdone)
+    # the PUBLIC picture's captures (maps `...p`: occupations running only, never an order): what every other faction reads
+    cp = [fb.reg(cx.t('f64')) for _ in VH_CAPS]
+    for r_, name in zip(cp, VH_CAPS):
+        cdone = _uid('vhq')
+        fb.op('Mov', dst=r_, src=b.const('f64', VH_BIG))
+        v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name + 'p'), fb.dyn(x))
+        fb.op('JNull', reg=v, offset=cdone)
+        fb.op('SafeCast', dst=r_, src=v)
+        fb.op('Sub', dst=r_, a=r_, b=t)
+        fb.op('SDiv', dst=r_, a=r_, b=b.const('f64', DAY))
+        fb.op('JSGte', a=r_, b=b.const('f64', 0), offset=cdone)
+        fb.op('Mov', dst=r_, src=b.const('f64', 0))
+        fb.label(cdone)
+    ap = [fb.reg(cx.t('f64')) for _ in VH_CAPS]
+    for r_, name in zip(ap, VH_VALS):
+        vdone = _uid('vhv')
+        fb.op('Mov', dst=r_, src=vv)
+        v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name + 'p'), fb.dyn(x))
+        fb.op('JNull', reg=v, offset=vdone)
+        fb.op('SafeCast', dst=r_, src=v)
+        fb.label(vdone)
+    zero = b.const('f64', 0)
+    f0, f1 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    # past the listed slots the captures go on (`_tail`; own picture from its last slot, public below)
+    tail_o = _tail(fb, b, cx, x, cd, vv, '')
+    _bisect(fb, b, cx, h, pr, tt, cd, [zero] * len(cd), win, f0, tax)  # without any capture
+    _bisect(fb, b, cx, h, pr, tt, cd, am, win, f1, tax, tail_o)  # with those that land in time
+    # the finish without capture k alone: what that capture saves (its verdict below)
+    fm = [fb.reg(cx.t('f64')) for _ in cd]
+    for k, r_ in enumerate(fm):
+        _bisect(fb, b, cx, h, pr, tt, cd, [zero if j == k else am[j] for j in range(len(cd))], win, r_, tax, tail_o)
+    # the PUBLISHED finish (`fin`, read by every AI) is built from public state only: the taxes, and the captures whose Annex
+    # occupation is running on the village (maps `vhc1p`..: no order of any faction is read). A capture nobody occupies lands
+    # VH_GUESS_LAG days later. f1 above is x's OWN picture (its orders count): the slot verdicts, annex/focus.py and `fr`.
+    cl = [fb.reg(cx.t('f64')) for _ in cp]
+    ph_ = fb.reg(cx.t('f64'))
+    lvm, lpm = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    pg, sp_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # landing of the previous guess (the next order is a gap after it)
+    fb.op('Mov', dst=pg, src=b.const('f64', -VH_ORDER_GAP))
+    fb.op('Mov', dst=lvm, src=b.const('i32', 0))
+    fb.op('Mov', dst=lpm, src=b.const('i32', 0))
+    for k, (r_, l_) in enumerate(zip(cp, cl)):
+        lvk_, lsk_, ons_ = _uid('vhk'), _uid('vhk'), _uid('vhk')
+        fb.op('Mov', dst=l_, src=r_)
+        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_LIVE[k] + 'p'), fb.dyn(x)), offset=lvk_)
+        lagr, lgd = fb.reg(cx.t('f64')), _uid('vhkg')
+        fb.op('Mov', dst=lagr, src=b.const('f64', VH_GUESS_LAG))
+        fb.op('Add', dst=ph_, a=h, b=ap[k])  # the Hegemony after it: a capture that closes the gap to the win is pushed
+        fb.op('JSLt', a=ph_, b=b.const('f64', win), offset=lgd)
+        fb.op('Mov', dst=lagr, src=b.const('f64', VH_GUESS_LAG_WIN))
+        fb.label(lgd)
+        fb.op('Add', dst=l_, a=l_, b=lagr)
+        spk = _uid('vhsp')
+        fb.op('Add', dst=sp_, a=pg, b=b.const('f64', VH_ORDER_GAP))
+        fb.op('JSGte', a=l_, b=sp_, offset=spk)
+        fb.op('Mov', dst=l_, src=sp_)
+        fb.label(spk)
+        fb.op('Mov', dst=pg, src=l_)
+        fb.op('JAlways', offset=lsk_)
+        fb.label(lvk_)
+        fb.op('Add', dst=lpm, a=lpm, b=b.const('i32', 1 << k))
+        fb.label(lsk_)
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_LIVE[k]), fb.dyn(x)), offset=ons_)
+        fb.op('Add', dst=lvm, a=lvm, b=b.const('i32', 1 << k))
+        fb.label(ons_)
+    fg = fb.reg(cx.t('f64'))
+    _bisect(fb, b, cx, h, pr, tt, cl, ap, win, fg, tax, _tail(fb, b, cx, x, cl, vv, 'p'))
+    fb.op('Mov', dst=fin, src=fg)
+    # what the finish depends on: the taxes and captures landed by it, the captures it dropped
+    tn, cn, cm_ = (fb.reg(cx.t('i32')) for _ in range(3))
+    for r_ in (tn, cn, cm_):
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
+    for regs, cnt, miss in ((tt, tn, None), (cd, cn, cm_)):
+        for r_ in regs:
+            skip, late = _uid('vhk'), _uid('vhw')
+            fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=skip)  # absent
+            fb.op('JSGt', a=r_, b=f1, offset=late)
+            fb.op('Add', dst=cnt, a=cnt, b=b.const('i32', 1))
+            fb.op('JAlways', offset=skip)
+            fb.label(late)
+            if miss is not None:
+                fb.op('Add', dst=miss, a=miss, b=b.const('i32', 1))
+            fb.label(skip)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'vhfin0'), fb.dyn(x), fb.dyn(f0))
+    sv = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=sv, a=f0, b=fg)
+    # the verdict per capture slot, every pass (annex/focus.py reads it): 1 saves days (the finish without this capture alone
+    # is later), 3 counted without a saving, 2 dropped (lands after the finish); none at all once the finish is reached
+    # without any capture (f0 ~ 0: every capture would read late)
+    for r_, stat, fk in zip(cd, VH_STAT, fm):
+        absent, late, done_, fin_ = _uid('vva'), _uid('vvl'), _uid('vvd'), _uid('vvf')
+        mp = _global_map(fb, b, cx, stat)
+        fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=absent)
+        fb.op('JSLt', a=f0, b=_ratio(fb, b, 0.01), offset=absent)  # the finish is already reached (below the bisection step): no capture is late or saves
+        fb.op('JSGt', a=r_, b=f1, offset=late)
+        v = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=v, src=b.const('i32', 1))
+        sk = fb.reg(cx.t('f64'))
+        fb.op('Sub', dst=sk, a=fk, b=f1)
+        fb.op('JSGt', a=sk, b=_ratio(fb, b, 0.001), offset=done_)
+        fb.op('Mov', dst=v, src=b.const('i32', 3))
+        fb.op('JAlways', offset=done_)
+        fb.label(late)
+        fb.op('Mov', dst=v, src=b.const('i32', 2))
+        fb.label(done_)
+        b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(x), fb.dyn(v))
+        fb.op('JAlways', offset=fin_)
+        fb.label(absent)
+        b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(x))
+        fb.label(fin_)
+    _throttle(fb, b, cx, 'vhegl', x, VH_LOG, end)
+    row = [('f', fb.get(x, 'kind')), ('h', h), ('p%', pr), ('tx', fb.dyn(pay)), ('td', tt[0]), ('tn', fb.dyn(tn)),
+           ('cn', fb.dyn(cn)), ('cm', fb.dyn(cm_)), ('c1', cd[0]), ('c2', cd[1]), ('c3', cd[2]), ('w1', am[0]), ('w2', am[1]), ('w3', am[2]), ('fin', fg),
+           ('fin0', f0), ('sv', sv), ('fr', f1), ('lv', fb.dyn(lvm)), ('lq', fb.dyn(lpm))]
+    _log_ev(fb, b, cx, helpers, 'vheg', row)
+    fb.label(end)
+    fb.end_try(guard)

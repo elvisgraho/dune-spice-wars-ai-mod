@@ -2,11 +2,11 @@
 Pillage of a neutral village may skip the race rule. Split out of raid.py (rule size limit) so the race skip and the ranking
 read one test."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.victory import VH_STAT, VH_UIDS
+from rules.hegfinish import VH_STAT, VH_UIDS
 
 
 def _forecast_capture(fb, b, cx, ld, ve, no):
-    """Fall through when village ve (Entity register) is one of leader `ld`'s counted forecast captures (victory.py `vhu1`-`vhu3`
+    """Fall through when village ve (Entity register) is one of leader `ld`'s counted forecast captures (hegfinish.py `vhu1`-`vhu3`
     uid with verdict `vhs` 1 saves days or 3 counted; 2 = lands after its finish, not a contest); else jump to `no`."""
     yes = _uid('fcy')
     ccid = fb.reg(cx.t('i32'))
