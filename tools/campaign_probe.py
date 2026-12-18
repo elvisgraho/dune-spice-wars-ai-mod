@@ -435,7 +435,7 @@ class Probe:
                 r[d['dst']] = r[d['src']]
             elif name in ('Add', 'Sub', 'Mul', 'SDiv'):
                 a, b = r[d['a']], r[d['b']]
-                if name == 'SDiv' and b == 0 and isinstance(a + b, float):
+                if name == 'SDiv' and b == 0 and self.fb.regs[d['dst']] == self.frame['cx'].t('f64'):
                     # f64 division follows IEEE as HashLink's does: 0/0 is NaN (rules/build.py `_nan_f`), x/0 is +-inf; an
                     # integer division by zero stays an error
                     r[d['dst']] = math.nan if a == 0 or a != a else math.copysign(math.inf, a)
