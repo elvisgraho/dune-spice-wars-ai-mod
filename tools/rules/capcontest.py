@@ -29,19 +29,16 @@ def _forecast_capture(fb, b, cx, ld, ve, no):
     fb.label(yes)
 
 
-def annex_afford(fb, b, cx, fac, ranked, sc, aff):
-    """aff (bool register) = a neutral village of `ranked` (ArrayObj of Structure: raid.py, every candidate of vanilla's Annex scan;
-    `sc` = the target scores, may be Null) that is still ours to annex costs no more than the Authority stock plus RAID_ANNEX_SOON s
-    of its net production. Ours to annex = a score above 0 (0 = vanilla's invalid target), or no score because the Annex scoring
-    dropped it as stuck (map `afu` > now: its launches kept ending without an order, a block of FAIL_BLOCK s and more): a stuck
-    village is still wanted, only blocked a while. Harkonnen (au 350-445) pillaged the stuck neutrals Gdak (g840) and Qadlulah (g1050)
-    before Instill Fear: no score, so `aa` was false and the pillage doubled their cost for 90 days (annexed d150 / d155; govlead
-    065454). Harkonnen banked 225-372 Authority g1440-2074 (Annex c 141-304) and Pillaged
-    the neutral Qadlulah / Qadwaz with 5-6 armies meanwhile (killplan 20261218-003120); Fremen's Sand-fir Pillage (10 armies, g2190,
-    `aa` 0) ran while Ulval (c 87, au 94-101) was affordable and Kul (c 139, 47 short, the focus) was 47 s of Authority away
-    (choamcouncil 20261218-011037): the old test read the top RAID_KEEP choices only, which the focus and its hold can fill. A
-    neutral Pillage that denies the leader nothing may not take the stack an affordable or imminent Annex needs (raid.py skip
-    why=annex)."""
+def annex_afford(fb, b, cx, helpers, fac, ranked, sc, aff, okc):
+    """Fills okc (ArrayObj of Structure, new and empty from the caller) with the neutral villages of `ranked` (raid.py: every
+    candidate of vanilla's Annex scan) that we can annex now: cost no more than the Authority stock plus RAID_ANNEX_SOON s of its net
+    production, and an army of ours reaches it (aimod_vsupd, the supply check `areach` uses, a Supply Drop credited). A candidate
+    has a score above 0 (0 = vanilla's invalid target), or none because the Annex scoring dropped it as stuck (map `afu` > now: its
+    launches kept ending without an order): a stuck village is still ours to annex, only blocked a while. aff (bool) = a candidate
+    WITH a score is in okc: the global raid skip (why annex) reads it, so a stuck or unreachable village switches off no raid on
+    others (govlead 065454: Fremen's Fadak, 403 at Authority 500, no army in reach, held 606 skips against 2 raid starts).
+    Harkonnen (au 350-445) pillaged the stuck neutrals Gdak (g840) and Qadlulah (g1050) before Instill Fear: unscored, so `aa` was
+    false and the pillage doubled their cost for 90 days (annexed d150 / d155): okc keeps a neutral Pillage off them (raid.py)."""
     u = _uid('aaf')
     zero = b.const('f64', 0)
     fb.op('Bool', dst=aff, value=False)
@@ -55,28 +52,46 @@ def annex_afford(fb, b, cx, fac, ranked, sc, aff):
     soon = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=soon, a=prod, b=b.const('f64', RAID_ANNEX_SOON))
     fb.op('Add', dst=soon, a=soon, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
-    i = fb.reg(cx.t('i32'))
+    i, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
+    scored = fb.reg(cx.t('bool'))
+    sf = fb.reg(cx.t('f64'))
+    ce = fb.reg(cx.t('ent.Entity'))
+    rok = fb.reg(cx.t('bool'))
     b.loop_head(u + 'l')
     fb.op('JSGte', a=i, b=b.field(ranked, 'length'), offset=u + 'x')
     c = b.cast(b.call('hl.types.ArrayObj.getDyn', ranked, i), 'ent.Structure')
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=c, offset=u + 'l')
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', c), offset=u + 'l')
+    fb.op('Mov', dst=ce, src=c)
     sv = b.call('haxe.ds.ObjectMap.get', sc, fb.dyn(c))
     fb.op('JNotNull', reg=sv, offset=u + 's')
     stk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'afu'), fb.dyn(c))  # unscored: only a stuck block counts
     fb.op('JNull', reg=stk, offset=u + 'l')
-    sf = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=sf, src=stk)
     fb.op('JSGte', a=b.field(_state(fb, b, cx), 'time'), b=sf, offset=u + 'l')
+    fb.op('Bool', dst=scored, value=False)
     fb.op('JAlways', offset=u + 'k')
     fb.label(u + 's')
     fb.op('SafeCast', dst=sf, src=sv)
     fb.op('JSLte', a=sf, b=zero, offset=u + 'l')
+    fb.op('Bool', dst=scored, value=True)
     fb.label(u + 'k')
     cost = _annex_cost(fb, b, cx, c, fac)
     fb.op('JSLte', a=cost, b=zero, offset=u + 'l')
     fb.op('JSLt', a=soon, b=cost, offset=u + 'l')
+    # an army that passes the supply check reaches it (the check `areach` runs: non-harvester armies, Supply Drop credited)
+    arr, alen = _my_armies(fb, b, fac, u + 'l')
+    fb.op('Bool', dst=rok, value=False)
+    ay = _army_loop(fb, b, arr, alen, j, u + 'a', u + 'ad')
+    fb.op('JNotNull', reg=b.field(ay, 'harvestComponent'), offset=u + 'a')
+    fb.op('Call3', dst=rok, fun=helpers['vsupd'], arg0=fac, arg1=ay, arg2=ce)
+    fb.op('JFalse', cond=rok, offset=u + 'a')
+    fb.label(u + 'ad')
+    fb.op('JFalse', cond=rok, offset=u + 'l')
+    b.call('hl.types.ArrayObj.push', okc, fb.dyn(c))
+    fb.op('JFalse', cond=scored, offset=u + 'l')
     fb.op('Bool', dst=aff, value=True)
+    fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'x')

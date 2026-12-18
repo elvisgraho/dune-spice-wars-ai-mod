@@ -60,7 +60,7 @@ doesn't go out) and the entry test is RAID_TO instead of ENTER (overwhelming, sh
 Logs `raid` act=start / abort (why defend | home | weak: fo / ft = the forecast's our / their side), and once per RAID_GAP per faction act=refuse for the nearest
 refused candidate with our armies within RAID_R when nothing launched or it was nearer than the launched one (alt): why ready (no army passes life / supply budget), weak (H armies, C
 turrets, Mi militia vs M, tf terrain) or home (hh hostile vs ms ours near home). ax = the first excluded Annex choice
-(the top RAID_KEEP 3 by vanilla's Annex scores are excluded, affordable or not); a neutral village the Annex scoring dropped as stuck (map `afu`) still counts for `aa` when affordable (govlead 065454: Gdak / Qadlulah pillaged at au 350-445), nc = vanilla candidates. Fails safe: in a trap, nothing launched or cancelled on error."""
+(the top RAID_KEEP 3 by vanilla's Annex scores are excluded, affordable or not); a neutral village we can annex now (affordable, an army reaches it by aimod_vsupd; stuck-blocked ones too, capcontest.annex_afford) is never pillaged unless fear target / forecast capture (skip why annex), and `aa` (the global skip) counts only a scored one that is also reachable (govlead 065454: Gdak / Qadlulah pillaged at au 350-445; Fadak unreachable held 606 skips), nc = vanilla candidates. Fails safe: in a trap, nothing launched or cancelled on error."""
 from rules import bkstate as bks
 from rules.bkstate import plan_did
 from rules.commands import _order_change
