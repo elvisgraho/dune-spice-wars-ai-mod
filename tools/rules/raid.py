@@ -57,7 +57,7 @@ doesn't go out) and the entry test is RAID_TO instead of ENTER (overwhelming, sh
   the hostile armies as close (aimod_home). Enemy near home = only raids closer to home than it;
 - pick: the candidate nearest to one of our armies; its nearest raid-ready armies join until RAID_TO x their side
   (at least one army). Order = Military prio 1 (Pillage aiPrio) ArmySiege "Pillage"; vanilla runs it like its own.
-Logs `raid` act=start / abort (why defend | home | weak), and once per RAID_GAP per faction act=refuse for the nearest
+Logs `raid` act=start / abort (why defend | home | weak: fo / ft = the forecast's our / their side), and once per RAID_GAP per faction act=refuse for the nearest
 refused candidate with our armies within RAID_R when nothing launched or it was nearer than the launched one (alt): why ready (no army passes life / supply budget), weak (H armies, C
 turrets, Mi militia vs M, tf terrain) or home (hh hostile vs ms ours near home). ax = the first excluded Annex choice
 (the top RAID_KEEP 3 by vanilla's Annex scores are excluded, affordable or not), nc = vanilla candidates. Fails safe: in a trap, nothing launched or cancelled on error."""
@@ -326,6 +326,14 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     w_atk = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=w_atk, value=True)
     fb.op('CallN', dst=wfc, fun=helpers['forecast'], args=[fac, ve, b.const('f64', RAID_FC_T), w_atk, units])
+    # the forecast's own sides for the abort row (fo / ft): Fremen's Tab-lab Liberate read 1.37 at launch and 0.65 nine
+    # game-seconds later (killplan 070433) with no way to tell which side moved (read before the joint call below
+    # overwrites the maps)
+    wfo, wft = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=wfo, src=zero)
+    fb.op('Mov', dst=wft, src=zero)
+    _fc_sides(fb, b, cx, fac, wfo, wft, 'aw_sd')
+    fb.label('aw_sd')
     # the press: the other plan members pressing this village count as at the launch's final gate (rjf below), else a
     # joint press that launched on their power was dropped `weak` on the first judgement that left them out
     wjq, wjo, wjt = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -379,7 +387,8 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
         _order_change(fb, b, cx, o, 'stop', cancel)
         _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'abort'), ('why', why),
                                              ('tgt', ve), ('H', hr), ('M', mr), ('ph', ph), ('pr%', pr),
-                                             ('sd', sd), ('n', un), ('sa', sa)])
+                                             ('sd', sd), ('n', un), ('sa', sa)] +
+                ([('fo', wfo), ('ft', wft)] if why == 'weak' else []))  # weak: the forecast's sides (ours / theirs)
         fb.op('JAlways', offset='ord')
 
     # ---- 2. launch pass: at most one new raid
