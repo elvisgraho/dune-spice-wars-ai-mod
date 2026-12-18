@@ -680,6 +680,12 @@ cumulative cost). The likely next one: for an Atreides, a neutral village that i
 Pillage: Untargetable + `TAbility_Block` abort the capture with a full refund, `CaptureComponent.update`), an owner change by anyone's Annex (`clear`), Sanctuary; war does not. So the leader contest
 (`capcontest.py` reading `vhu1`-`vhu3`) now sees these villages and a plan member may Pillage one (0.5 d on a neutral village) or Annex it first; the base push keeps its armies as before (`pressready._camp_holds`: a
 neutral forecast capture counts as the campaign's cost, a Pillage / Annex takes only spare or refused armies), no new gate on a base attack. Row `vheg` carries the slot villages (`u1`-`u3` own, `pu1`-`pu3` public, `__uid`, -1 none) to check the choice.
+**Vanilla's peaceful annex against our Annex (`pstart`, rules/pannex.py).** Vanilla's start (`checkPeacefulAnnexation` -> `useAbilityOn`) now logs `pstart` (f, tgt, au, inf, cost, ic, days). Weighed on choamcouncil 011037
+(Atreides, g1847): the Marnit peaceful annex cost 200 Authority + 50 Influence, took 150 s with no army and finished (ours g1997, Hegemony +1.8k); the Tuo-Al'mah Annex it displaced had never paid (cost 168-192, no
+occupation started, its armies held by a Tuo Liberate from g1940, pr 0) and the cheap Zay-dak (cost 18) was still affordable after (28 Authority) but was never launched (a launch-path gap, not an Authority one). So the
+verdict is that vanilla's start stays: it is the sure capture, paid at the start, and `_pannex_ok` (villages, Influence plus the council reserve, hops from the base) already gates it. No cross-gate was added. The cost is
+paid when the use runs, so no spend is pending afterwards: `focus`, `aswap`, `astall` and `capcontest.annex_afford` read the live Authority and already see it. What they cannot see is the start that is about to happen;
+a forecast of it (the same predicate as the gate, plus vanilla's `neutralAdjacencyRatio` and distance limits) is left to a live match that shows the plan losing Authority to `pstart` more than once.
 Two pictures per faction, scanned together every `VH_T` s:
 - PUBLIC (maps `vhc1p`.., `vhw1p`.., `vhl1p`..; the only one the published finish `fin` reads, hence `bkdh` / `bkd`, the leader, coalition, vplan, raids): a
   capture slot is a village whose `SiegeComponent.getOccupierFaction` is the faction with `getOccupationActionKind` "Annex" running (a human's too), days = (1 -

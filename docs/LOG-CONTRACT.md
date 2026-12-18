@@ -134,6 +134,15 @@ retreat (`unitMicroManagement`'s `AIOrder.stop`) stopping such an order; `drain`
 refunds it whole), `au` the faction's Authority stock at the row, `n` the order's armies. No row for an order whose target runs no occupation
 (unpaid). Read the refund as the `snap` / `econ` `au` rising by `ref` within ~60 s after a stop; a capture that finishes keeps the cost.
 
+## Peaceful annex start row (rules/pannex.py `_build_start_row`; read-only, nothing reads it)
+
+`pstart`, all fields present, one row per start vanilla's `ResourceManager.checkPeacefulAnnexation` makes (the `useAbilityOn` call there; our own
+fallback in siege.py logs `pannex` instead): `f` faction kind, `tgt` the village, `au` / `inf` the Authority / Influence stocks just before the use,
+`cost` the Authority and `ic` the Influence the use took (stock before - after, read in the same call; no row when neither dropped), `days` the
+capture's base duration (`PA_DAYS`, x `Capture_Duration_MRatio`). The cost is paid at the start, so no spend stays pending. Check: `pstart` then
+`au` falls by `cost` in the same second, the village `o` is the faction `days` x 30 s later (unless a rival's capture or Devastation stopped it),
+and a vanilla start never appears without this row (a `capture` gain with no `pstart` / `pannex` row on a neutral village would be a miss).
+
 ## Retreat row neutral fields (rules/heal/retreat.py `_rt_neutral`; diagnostic, nothing reads them)
 
 `retreat` rows with `act` neutral carry what the neutral count `en` rests on; every other act logs them as 0: `nn` neutral armies counted,
