@@ -17,14 +17,32 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   36.1k -> 22.8k at 135-250 hp/s, then `vdec iv rej bind kill kd 73` (was 21-30 at g2490 `mode run`), every member
   `bcmem release why go`; (b) no order on the leader's villages or public slots (`bkden rd 1`, `footgo` with no order
   700 s, all 8 later sieges on far-east neutrals, no Fremen Liberate); (c) piecemeal strikes at ~1:1 (g1906-1926 three
-  separate contacts, coalition 1.6M -> 0.8M vs Atreides -0.4M) and Built (64)'s hold; (d) forced peace idled Smugglers'
-  16-army pack g1430-1740; (e) the 10% CHOAM stake took ~8k Solari each from Harkonnen / Smugglers mid-plan.
+  separate contacts, coalition 1.6M -> 0.8M vs Atreides -0.4M) and Built (64)'s hold; (d) forced peace: no defect (below); (e) -> Built (70).
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
-  each: (46) Atreides no `cdem` (Crafts Workshop g3732); (48) -> Built (68); (53) -> Built (67); (56) / (63) Atreides `areach pa
+  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) Atreides `areach pa
   MissingResources([])` x9 at au 435-500, 22-24 idle armies; (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
   `rally race rem` 303-535; (45) / (52) -> Built (69). (54), (57),
   (61): no Annex / Pillage on a `vhu` village or an Atreides one; (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5
   armies for base 38.4k -> 36.2k): wait for the kill analysis.
+  Built (71) (8c39832, unrun; overturns 46a8424's fixed pair): Built (46) never fired for Atreides (Water Sellers g1185,
+  no `cdem`, first workshop `bstart` g3732 on a free slot) because its victims (Marketplace, MaintenanceCenter) were
+  absent from its full villages (ResearchHub, DataCenter, MilitaryBase ...). `_passive_swap` now picks at run time among
+  the present kinds the data fully prices (`econ.swap_kinds`: flat output of valued resources plus upkeep; trait /
+  effect kinds never) the lowest live worth (`_res_value` x output x quirk factor - upkeep; Intel banks to CF_INTEL),
+  and demolishes it only below the workshop's worth (HEG_PRICE 6, a guess, x `THegemony_BaseGain_Flat` 8 - upkeep).
+  `cdem` logs k, v, w. Check: Atreides `cdem` v < w, then workshop `bstart` within ~120 g; no DataCenter `cdem` under
+  500 Intel; Fremen / Harkonnen still `cdem` -> `bstart`.
+  Built (70) (6ed5f51, unrun): the 10% CHOAM stake (`chbuy build m stake`, g900-996, Harkonnen free 20.9k -> 14.1k,
+  Smugglers 14.6k -> 6.6k) during `vplan intervene` bought only Mercenaries + 2 Influence (`CMarket_Bonus_1`).
+  Re-recruiting is Manpower-limited (infantry costs Manpower; median ~10 Solari per CP over 22 refills; `buyx` never
+  MissingResources); the war's Solari is the kit, the deficit and elites / ops. A plain stake lot now keeps back
+  CH_WAR_KIT_SOL 500 + CP cap x CH_WAR_CP_SOL 20 + the net deficit x the leader's days to finish while the plan stands
+  on a non-CHOAM leader (`chbuy why war`, field `war`); route / bid / block keep the full budget. Check: `why war`,
+  Harkonnen's Solari above ~8k through g2000. Smugglers' reserve is small at net +60, so its stake may still go.
+  (d) forced peace (killplan 082449, Atreides on Smugglers g1430; 1c11801 docs only): unrefusable and unbreakable
+  (`breakTreaty` Invalid on `ImproveRelations`), `dwar` at the first BK_T tick after the 300 s; the pack resupplied
+  and recruited (478k -> 812k), `bcgo` 3 s after the war at hp 100. Idle g1521-1740: every neutral `raid skip annex`
+  with Authority 74-105 short (`gfx wait`), sent to the Built (69) agent. Do not reopen without new rows.
   Built (69) (ad646ed, unrun; refines 2125d85): Harkonnen's neutral Pillages of Sand-fir (g2700, 11 armies, `weak`
   g2727) and Hal-Al'fir (g3040) went through the leader-forecast exception (`fcsoon`): Atreides' public forecast listed
   both (`c2` 2 / 3 d) with `lq` 0 and no Atreides Annex order g2500-3500, while Harkonnen had Authority 291-366 vs cost
