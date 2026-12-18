@@ -679,6 +679,27 @@ def _march_join(fb, b, cx, z, fac, t, zx, zy, join):
     Sets (zx, zy) to the fight point and jumps to `join`; otherwise falls through. The one join both march loops use (go.py `gz_mv`, raze.py's
     wave loop)."""
     u = _uid('mj')
+    # a marcher inside the fight (within FLEE_R of the point `_rt_march` stamped in `mex` / `mey` / `met` while one of ours is engaged,
+    # whatever the balance) goes to the fight point too: falling through sent it on along its route (the ring point), out of the fight
+    # it was in, while the marchers behind were called in (killplan 071904 g1395)
+    emx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mex'), fb.dyn(fac))
+    fb.op('JNull', reg=emx, offset=u + 'c')
+    emy = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mey'), fb.dyn(fac))
+    fb.op('JNull', reg=emy, offset=u + 'c')
+    emt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'met'), fb.dyn(fac))
+    fb.op('JNull', reg=emt, offset=u + 'c')
+    efx, efy, eft, ed, ed2 = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('SafeCast', dst=efx, src=emx)
+    fb.op('SafeCast', dst=efy, src=emy)
+    fb.op('SafeCast', dst=eft, src=emt)
+    fb.op('Sub', dst=eft, a=t, b=eft)
+    fb.op('JSGt', a=eft, b=b.const('f64', MARCH_JOIN_T), offset=u + 'c')
+    _dist2(fb, b, z, efx, efy, ed, ed2)
+    fb.op('JSGt', a=ed, b=b.const('f64', FLEE_R * FLEE_R), offset=u + 'c')
+    fb.op('Mov', dst=zx, src=efx)
+    fb.op('Mov', dst=zy, src=efy)
+    fb.op('JAlways', offset=join)
+    fb.label(u + 'c')
     jmx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mfx'), fb.dyn(fac))
     fb.op('JNull', reg=jmx, offset=u)
     jmy = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mfy'), fb.dyn(fac))
