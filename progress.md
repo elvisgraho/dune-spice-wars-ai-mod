@@ -354,7 +354,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Move, `nowar`). Overturns fd5a8e9's hold: 134810's trickle was the missing return. Check: `nrel` -> neutral Annex /
   capture orders -> `nowar` -> `dwar` with the armies at staging. Smugglers' Aldalus Annex (oid 48567) sieged 297 s
   with 2 armies at 11-12 hp after Atreides took the village (g2833, `sfire pr 0`; no enemy-village Annex completed in
-  the log): agent on cancelling / re-pricing an Annex whose target turns into a war enemy's.
+  the log). Cause (985f49c, unrun): the owner change leaves the order running (`SiegeComponent.onChangeOwner` only
+  disbands the militia); the Annex cost is paid when the capture starts and an owned village costs x1.2 (+ the
+  enemy-village term): ~295 vs Smugglers' 243-283, so `checkActionOrder`'s start was refused silently (`pr` 0 = no
+  action) for 297 s, and `ares` held 315 Authority for it, blocking Damwahad / Aranin. No rule covered it (`drain`
+  needs defenders, `release` / `rejoin` progress). `annex/stall.py` `aimod_astall` (wired in behave.py) cancels a
+  Military Annex in Action with no `occupationAction` after ASTALL_T 45 s of `price` (owned village, stock < cost) or
+  `idle` (occupied, no militia, no action); a running capture is never touched. Check: `astall` -> `dstop` src
+  `astall` -> `end` Cancel; no `sfire` `od` / `pr` 0 over 60 s without an `astall` row; none on `pr` > 0. Open: the
+  refusal reason is inferred (row logs `au` / `cost`); the 134810 Aldalus stall (g3485-3730) may be the same.
   Peaceful Annexation in the forecast (e0ae095, unrun): it is a capture on the neutral village (`Structure.capture`
   `.captures` kind `PeacefullyAnnex`, `startTime` / `duration` 5 d x `Capture_Duration_MRatio`, cost paid at start,
   readable by every AI); a Pillage (Devastated: refund 1) or any owner change aborts it, war does not; the log's five

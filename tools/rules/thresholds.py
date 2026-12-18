@@ -321,6 +321,9 @@ RES_INFLUENCE = 10  # resource sheet index of Influence (ent.Faction.getResource
 RES_AUTHORITY = 6   # resource sheet index of Authority
 ANNEX_RISE = 20     # Annex reserve: price rise per village we gain before the next capture starts (per owned outpost
                     # 10 x n^1.2: +18 at 8 villages, +21 at 16)
+ASTALL_CHECK = 5    # annex/stall.py `astall`: scan period, s
+ASTALL_T = 45       # s: an Annex that cannot pay (another faction's village above our Authority) or whose occupation never
+                    # started an action stays this long before the order is cancelled (killplan 005819: 297 s at pr 0)
 PANNEX_INF = 100   # peaceful annex (siege.py launch gate): Atreides use PeacefullyAnnex (50 Influence) only with at least
                    # this much Influence, so force peace / diplomacy keep a reserve
 PANNEX_MIN_VILLAGES = 4  # ... and only once we own this many villages: the opening's idle armies annex for free
