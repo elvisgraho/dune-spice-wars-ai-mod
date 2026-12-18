@@ -8,7 +8,7 @@ from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.annex.hold import focus_yields, ring_yields
 from rules.annex.rivalpa import rival_race
-from rules.hegfinish import _village_value, VH_VILLAGE
+from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, wake_gauge
 from rules.annexstamp import stamp_best, stamp_candidate, stamp_count
 
@@ -1202,26 +1202,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.98))
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t2), fb.dyn(q))
     fb.label('afswap')
-    # the swap spends the Authority on the cheaper `pick` now and puts the best `t1` back by the pick's whole cost; waiting
-    # lands `t1` first, the pick after. In Hegemony-days with the faction's Authority rate r (cancels), c2 the pick's cost,
-    # m what `t1` still lacks: swapping wins only when v2 (c2 + m) > v1 c2 (v = the village's Hegemony on landing, +VH_SPECIAL
-    # in a special region). Equal values (the old rule) always swap; a special-region best (+1000, and its workshop) is
-    # waited for when the pick is a plain village (killplan 20261218-153731 Smugglers: Hay-ur c 179 swapped to Arkanim c 149
-    # at 147 Authority, `aswap` g3200-3460, landed g4482 at 5 a day; 144005 Harkonnen's Pelesek swapped to Tuoin / Lardah)
-    sk_ = _uid('asv')
-    fb.op('JNull', reg=miss1, offset=sk_)
-    fb.op('JSLte', a=b.field(miss1, 'length'), b=zi, offset=sk_)
-    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)), b=zero, offset=sk_)
-    sv1 = _village_value(fb, b, cx, t1, b.const('f64', VH_VILLAGE))
-    sv2 = _village_value(fb, b, cx, pick, b.const('f64', VH_VILLAGE))
-    sm_, sc2c, sl_, sr_ = (fb.reg(cx.t('f64')) for _ in range(4))
-    fb.op('DynGet', dst=sm_, obj=b.call('hl.types.ArrayObj.getDyn', miss1, zi), field=cx.s('qty'))
-    fb.op('Mov', dst=sc2c, src=_annex_cost(fb, b, cx, b.cast(fb.dyn(pick), 'ent.Structure'), fac))
-    fb.op('Add', dst=sl_, a=sc2c, b=sm_)
-    fb.op('Mul', dst=sl_, a=sl_, b=sv2)
-    fb.op('Mul', dst=sr_, a=sc2c, b=sv1)
-    fb.op('JSLt', a=sl_, b=sr_, offset='an_lgb0')   # the best stands: vanilla waits on it
-    fb.label(sk_)
+    swap_waits(fb, b, cx, fac, t1, pick, miss1, 'an_lgb0')  # the swap's worth test (annex/swapgate.py)
     fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.99))
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t1), fb.dyn(q))
     _throttle(fb, b, cx, 'aswap', fac, ASCORE_T, 'an_dro')
