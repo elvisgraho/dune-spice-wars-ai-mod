@@ -12,9 +12,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(102), test fixes 7cf9b81. Agents on: a member's Authority hold while another member is
-  the bottleneck; Built (87)'s `Mc`; the foothold siege left or idle under Cease Fire; the leader's campaign-live siege
-  flag; Plascrete for a waiting main pick; the `fin` slot churn. Not taken: late Crafts
+  Merged after: Built (92)-(104), test fixes 7cf9b81. Agents on: Built (87)'s `Mc`; the leader's campaign-live siege
+  flag; Plascrete for a waiting main pick; the `fin` slot churn; a foothold Annex lost to Resupply; a ready time for a
+  reach- or power-bound member. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
@@ -73,6 +73,23 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (104) (4d417a7, unrun; extends e800bce / Built (85) and 17faba5 / Built (95)): Harkonnen's cost-bound hold (au
+  77 -> 208 g1167-1534, no Annex row) cost one neutral Annex for nothing: its foothold landed ~30 g after Fremen's, and
+  Fremen's reach held the go. The muster posts when its capture can start as far as Authority goes (`bcdne`: now + days
+  to save the missing cost for a why-4 pick, now for why 1 / 3, none for why 5 or a running capture); `aimod_denwait`
+  (`rules/denwait.py`) reads the other members, and the `bkden` allowance `ip` adds production x the gap to the latest
+  member. `bkden eta`: > 0 slack s, -1 another member has no estimate (spends nothing extra), -2 latest or alone
+  (holds). Agent on: a reach- or power-bound member posts no estimate (100309's own case read -1). Read, no fix: the
+  Qadwaz Annex cancels g2130 / g2526 were Defense (prio 10) outranking a 3-army Annex, relaunched. Check: `bkden eta`.
+  Built (103) (722a5e9, unrun; extends aac24b5 / Built (83)): the foothold siege is bkcamp `ArmySiege` +
+  `startOccupationAction`, so `cfire.py` never saw it (100309 Fremen on Arn-Al'nit g2665-3020: `footsg` `ni` 13-15 idle
+  under Atreides' casts at `pr` 66 / 73, a capture due ~g2840 landed g3020, 0 `cfire` rows). One decision `aimod_cfdec`
+  serves orders (`cfire src` order) and the campaign (`aimod_cfocc`, src camp, every muster pass); a waited block leaves
+  every army beyond the CF_KEEP_N 3 nearest to vanilla's planner while one stays within 20 (the gauge falls only with no
+  army in range); a drop ends the pick as `footalt` does. `footann` Success is the Annex action starting, not the
+  capture. Agent on: the g1850-1890 loss of the same capture, 14 armies leaving for vanilla Resupply (orders 29094 /
+  29097 / 29110, g1858) 8 s after the first `footann`, then `footx` why 5. Check: `cfire src` camp rows, `footsg` `ni`
+  falling with one army kept in range, a `pivot` followed by a pick elsewhere.
   Built (102) (0194b13, unrun; narrows Built (82)'s `kfbad`): killplan 100309 go 2 regrouped the whole go on one stack's
   `mtrd` (g2249, S 444k vs E 768k) while other stacks still walked, and the go's P_RALLY re-claim hid Fremen's 13-18 `gfar`
   armies from 42 Annex launches. `kfbad` now regroups only when no other member has sent armies this go without its own
