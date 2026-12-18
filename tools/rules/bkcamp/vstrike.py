@@ -257,7 +257,7 @@ def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq):
     fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', 1))
     fb.op('SDiv', dst=ffq, a=b.const('f64', 1), b=ffq)
     tie = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=tie, a=ffdb, b=b.const('f64', 1e-6))
+    fb.op('SDiv', dst=tie, a=ffdb, b=b.const('f64', 1000000))
     fb.op('Add', dst=ffq, a=ffq, b=tie)
     fb.label(skip)
 
