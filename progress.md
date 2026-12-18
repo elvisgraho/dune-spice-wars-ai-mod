@@ -1683,6 +1683,16 @@ Base kill and armies:
 
 ## Open: other behavior
 
+- Macro audit govlead 065454 / killplan 061533 (agent; day = g/30): taxes paid on time (5/5, 7/7). Banked Authority without
+  a capture (`snap` au vs `nolaunch` Annex NotEnoughArmies / NoAvailableArmy): killplan Harkonnen d73-134 no capture (au 32
+  -> 398), Fremen d60-105 au 209-434 (`nlarm` ms 12: armies in vanilla Military orders); govlead Fremen at the 500 cap
+  d136-175 (Fremen stall agent). Agents on: govlead Harkonnen pillaged neutral Gdak (g840) / Qadlulah (~d35) with au 350-445
+  and `space Annex stuck`, before Instill Fear (d70), annexed only d150 / d155 (raid.py C2 gate); vanilla CHOAM 20-lots spent
+  95k / 66k / 24k / 12k Solari (govlead) for 28.6 / 25.7 / 14.8 / 7.7 %, nobody reached 30 %; expansion research late or
+  never (LayoftheLand d136-171 / never, LocalDialect after the CHOAM chain, OutpostLogistics only Fremen / Harkonnen);
+  Atreides researched WaterSellers d41 but built no Crafts Workshop (first pick d107, `bstall` r157 village slots full);
+  Harkonnen Trade Agreements cut its Authority income ~31 % (d73-100, `dtrt`, aup 7.2 -> 4.96) while Authority-bound;
+  Influence at the cap (govlead Harkonnen 109 d, Fremen 73 d; user's Landsraad agenda rule).
 - Turret lethality (`TURRET_H` 1500, guess): no turret sample in `sfire` (`cv` 0). Needs one army sieging several 2+
   turret villages with no defenders plus a main-base siege; take TURRET_H from the excess over the 3.1 life/s baseline.
 - Oppression: compare `soln` and rebel armies with a non-casting match on the same seed before raising `OPP_REBEL_DAYS`
