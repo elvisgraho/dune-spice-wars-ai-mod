@@ -9,8 +9,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed d11fa3c (checked: bcheck, opzone, suite 760 OK): Built (148)-(149). `144005` (normal start, Normal AI,
   d11fa3c): Atreides won by Hegemony g7502 (19.9 min; 140258: g7559). Arrakeen HP 100 -> 98% (two windows); Atreides
-  ended on ~20.5k free Solari, Harkonnen 287, Smugglers 14; Harkonnen Resupply cancelled in Waiting at Tuoin x77
-  (71:04-113:21). Built (150)-(169) were not in it. Analysis agents on: the Resupply loops, the race to 30k, economy.
+  ended on ~20.5k free Solari, Harkonnen 287, Smugglers 14. Built (150)-(169) were not in it. Found: the Resupply /
+  capture overlaps are one vanilla loop (a prio-10 main-base Defense on rebels near the base, `removeUnit` on every
+  lower order, ended Success by its own termination 0.5 s later; it took 18 armies off Harkonnen's Aynha capture at
+  112:40); Atreides' main base filled with Military buildings at the unit cap (LandsraadQuarters / CouncilChamber
+  refused NotEnoughSpace); Harkonnen's Refinery reservations froze ~1200 Plascrete for ~3900 s; CHOAM techs researched
+  with no stake; the `bstall` streak never expires; 1-3 operations cast per faction with Intel idle. Agents on: no-op
+  Defense (home_spare owner), main-base slot value, Refinery reservation, CHOAM research, `bstall` streak, idle Intel;
+  analysis of the race to 30k.
 - Pushed 2b36dc6 (checked: bcheck, opzone, suite 760 OK): Built (131)-(147). `140258` (normal start, Normal AI,
   2b36dc6): Atreides won by Hegemony g7559 (20.2 min; 125938: g7504). Atreides ended on 9.7k unspent Solari (125938:
   20.5k); snaps with Solari below 0: 34 of 1012; Smugglers 32 structures. Seen at once: 20 `bcamp act vstrike` rows, Arrakeen
