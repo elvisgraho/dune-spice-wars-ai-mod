@@ -778,6 +778,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   on `fresh` (the 31 -> 48 jump on a continuous kr 37 -> 39); killplan's KILL_DAYS_DIV 200 makes VP_ASM_D ~0, so a real
   `fresh` kd adds 11 x 1.25. Harkonnen's 10 s flip at g1920 read an `elr` dip 35 -> 17 -> 35 as an Atreides capture
   landed (`vheg` c1 = 0); open: why the finish estimate dips there (agent running).
+  Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
+  though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
+  base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
+  preparer gave Intel away while saving the kit (230 Intel for 500 Solari at g1800 / g2340, the kit need held by
+  TR_RETRY): the reserve posts the quote in map `bckk` and both gives (`_pick_give`, the tax give, `kit_extra`) keep
+  Intel up to it. The asks stay capped at partner Intel above TR_KEEP_INTEL (10 / 5 / 140 of 289 / 5 / 239): the
+  remaining limit on pooling. Check: `tsettle` matches `dans`, no preparer Intel `tsend` while the reserve stands,
+  Intel at 500 before each wave.
   Built (7) (6c982a4, unrun; overturns the `agkick` reroll of 949e117 / f3604af): 040226 ran Insane (BestCount 1, 300 s
   reroll); by decompile the reroll unassigns all and re-picks one per agent with the top score, so the steer should have
   given Landsraad 2, yet it read 1 and 11 forced rerolls changed nothing (per-category agent counts were never logged).
