@@ -59,6 +59,10 @@ Landsraad resolutions, revolts) and it must not panic over it).
   Black Market Branch from BMB_HQS Underworld HQs, Office of Order: 2 x on a spice / special village, elsewhere
   while net Solari > 0) + FACTION_W where
   checkAddUpgrade allows it without a demolition (`esteer` why faction); Nuclear Silo NaN (why nuke).
+- passive Hegemony (Crafts Workshop, 8 / day, special regions only, 150 Plascrete, upkeep 25 Solari + 2 Water): + CRAFTS_BONUS
+  for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
+  PASSIVE_DEMOLISH (`_passive_swap`, log `cdem`, why `swap`: every other pair NaN for TRES_T s, the workshop too until
+  the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
 - Manpower (user: +4 / +11 a day can't rebuild a wiped army): its RES_VALUE target 20 / day and bank 300 price
   Recruitment Offices up while short; vanilla's Manpower goals stay (raising them would starve crews / militia).
 Fails safe: every wrapper returns vanilla's value on error."""
@@ -324,6 +328,109 @@ def _res_value(fb, b, cx, fac, ri, dst):
         fb.label(u + 'g')
 
 
+def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
+    """Passive Hegemony swap, inside `econ-score` before its bans (labels `nan`, `cpend` = fall through). Vanilla's replace
+    path (VillageUpgradesLimitReached) demolishes the lowest-scored building only when it scores below the pick on
+    vanilla's own score (the re-scorings in checkBuildings skip every steer), so a Crafts Workshop (vanilla -2 .. 17,
+    killplan 5df3d8a7 `bstall` r 157 at Atreides Sha-dud / Zay-dak, Fremen Hal-Al'fir / Rab-mur 13) never took a slot.
+    Same remedy as turret-steer's and spice-first's: a FULL special-region village of ours without a workshop, the
+    workshop's check refused for the slot limit and its cost affordable now: the first of PASSIVE_DEMOLISH present is
+    demolished (`removeUpgrade(uid, null)`, log `cdem` f, s, k; map `cres` village -> when). For TRES_T s every other pair
+    there scores NaN (why `swap`), the workshop too while no slot is free, so the freed slot goes to it (boosted by
+    CRAFTS_BONUS below) and neither vanilla's replace path nor another pick spends it. Fires only from the Crafts pair's
+    own scoring; none of the kinds present: nothing happens (vanilla's replace path, the `bres` bans)."""
+    from rules.research import PASSIVE_BUILDING   # local: research imports the build rules
+    fb.op('JNull', reg=up, offset='cpend')
+    craft = fb.string(PASSIVE_BUILDING)
+    iscr = b.call('String.__compare', ks, fb.dyn(craft))
+    slots = b.call('ent.Structure.getEmptyOutpostSlots', s)
+    cres = _global_map(fb, b, cx, 'cres')      # village -> when a building was demolished for its workshop
+    cwv = b.call('haxe.ds.ObjectMap.get', cres, fb.dyn(se))
+    fb.op('JNull', reg=cwv, offset='cpfree')
+    cwq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=cwq, src=cwv)
+    fb.op('Sub', dst=cwq, a=t, b=cwq)
+    fb.op('JSGt', a=cwq, b=b.const('f64', TRES_T), offset='cpfree')
+    fb.op('JNotEq', a=iscr, b=b.const('i32', 0), offset='cpnan')       # inside the window every other pair drops
+    fb.op('JSGt', a=slots, b=b.const('i32', 0), offset='cpend')        # the workshop goes up into the freed slot
+    fb.label('cpnan')
+    fb.op('Mov', dst=why, src=fb.string('swap'))
+    fb.op('JAlways', offset='nan')
+    fb.label('cpfree')
+    fb.op('JNotEq', a=iscr, b=b.const('i32', 0), offset='cpend')       # only the workshop's own scoring starts it
+    fb.op('JSGt', a=slots, b=b.const('i32', 0), offset='cpend')        # a slot is free: no demolition
+    cz = b.call('ent.Entity.get_zone', se)                             # special region only (vheg.py's test)
+    fb.op('JNull', reg=cz, offset='cpend')
+    caw = fb.get(cz, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=caw, offset='cpend')
+    cawf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=cawf, src=caw)
+    fb.op('JSLt', a=cawf, b=b.const('f64', 20), offset='cpend')
+    gk = cx.fn('logic.Upgrades.getKind')
+    gkt = [a.value for a in cx.code.types[gk.type.value].definition.args]
+    gkn = []
+    for t_ in gkt[2:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        gkn.append(r_)
+    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
+    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, craft] + gkn)
+    fb.op('JNotNull', reg=ku, offset='cpend')                          # one workshop per village
+    ca = cx.fn('logic.Upgrades.checkAddUpgrade')
+    cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
+    cret = cx.code.types[ca.type.value].definition.ret.value
+    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
+    dref = fb.reg(cat[2])
+    fb.op('Ref', dst=dref, src=b.const('i32', 0))
+    cnul = []
+    for t_ in cat[3:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        cnul.append(r_)
+    rr = fb.reg(cret)
+    fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, craft, dref] + cnul)
+    cri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=cri, value=rr)
+    _write_names(rnames)
+    fb.op('JNotEq', a=cri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='cpend')
+    ctl = b.field(1, 'aiController')
+    fb.op('JNull', reg=ctl, offset='cpend')
+    gc = cx.fn('logic.Upgrades.getCost')
+    gcn = []
+    for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        gcn.append(r_)
+    cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
+    fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, craft] + gcn)
+    fb.op('JNull', reg=cost, offset='cpend')
+    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
+    fb.op('JNull', reg=miss, offset='cpaff')
+    fb.op('JSGt', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='cpend')   # not affordable now: keep what stands
+    fb.label('cpaff')
+    rm = cx.fn('logic.Upgrades.removeUpgrade')
+    rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
+    rmret = cx.code.types[rm.type.value].definition.ret.value
+    rmnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[rmret].definition.constructs]
+    inst = fb.reg(rmt[2])
+    fb.op('Null', dst=inst)
+    rr2, ri2, uid = fb.reg(rmret), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    for kind in PASSIVE_DEMOLISH:
+        nxt = _uid('pd')
+        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, fb.string(kind)] + gkn)
+        fb.op('JNull', reg=ku, offset=nxt)
+        fb.op('SafeCast', dst=uid, src=fb.get(ku, 'uid'))
+        fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, uid, inst])
+        fb.op('EnumIndex', dst=ri2, value=rr2)
+        fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='cpend')
+        b.call('haxe.ds.ObjectMap.set', cres, fb.dyn(se), fb.dyn(t))
+        _log_ev(fb, b, cx, helpers, 'cdem', [('f', fb.get(1, 'kind')), ('s', se), ('k', fb.string(kind))])
+        fb.op('Mov', dst=why, src=fb.string('swap'))
+        fb.op('JAlways', offset='nan')
+        fb.label(nxt)
+    fb.label('cpend')
+
+
 def build_econ_score(cx, helpers, new_ids, inner):
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
@@ -352,6 +459,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     # a stalled pick banned at this village
     up = b.field(s, 'upgrades')
+    _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why)
     fb.op('JNull', reg=up, offset='noban')
     bu = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstb', up), ks)
     fb.op('JNull', reg=bu, offset='noban')
@@ -424,16 +532,18 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('sgn')
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
-    # passive Hegemony (killplan 590cda3d: the Crafts Workshop pick sat refused at a full special village for 1000-1800 s,
-    # `bstall` r 157, g2532-4240 on three factions; vanilla replaces the lowest-scored building only when the pick beats it):
-    # while the faction races its own Hegemony route, + CRAFTS_BONUS, like the Water Extractor's
-    from rules.research import PASSIVE_BUILDING, route_objective   # local: research imports the build rules
+    # passive Hegemony: + CRAFTS_BONUS for every faction (killplan 5df3d8a7: Atreides unlocked the workshop d41, scored
+    # it vanilla -2 and first picked it d106; the game ends at 30k Hegemony whatever a faction's route, so the passive
+    # 8 / day is worth building for all). `_passive_swap` (top of this function) frees the slot of a full village
+    from rules.research import PASSIVE_BUILDING   # local: research imports the build rules
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(PASSIVE_BUILDING))), b=b.const('i32', 0),
           offset='ncraft')
-    route_objective(fb, b, cx, 1, 'ncraft')
     fb.op('Add', dst=res, a=res, b=b.const('f64', CRAFTS_BONUS))
     fb.op('Mov', dst=why, src=fb.string('passive'))
-    fb.op('JAlways', offset='log')
+    _throttle(fb, b, cx, 'pasv', se, 60, 'end')   # its own throttle: `esteer`'s per village is spent by the other pairs
+    _log_ev(fb, b, cx, helpers, 'esteer', [('f', fb.get(1, 'kind')), ('s', se), ('k', ks), ('sc', v0), ('why', why),
+                                           ('new', res)])
+    fb.op('JAlways', offset='end')
     fb.label('ncraft')
     vt = value_table()
     vids = sorted(vt)
