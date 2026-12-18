@@ -1,0 +1,246 @@
+"""Resource reservation (`reserve`; docs/AI-POLICY.md "Resource reservation"): a resource is kept for the highest-valued building
+pick that waits on it. Generalises 271090d (`auth-build`'s hold of the Authority hall's Plascrete / Solari from lower-valued pairs).
+
+The failure (killplan 20261218-100309, Atreides): vanilla reserves nothing for a pick that is short of resources.
+`BuildingManager.checkBuildings` picks one pair by weight (`pickMapWeight` over the closure's scores), `checkAddUpgrade` answers
+MissingResources and nothing happens: the pick is kept only by being picked again ~30 s later (`bpick` Main_Command every ~31 s
+g848-1125, `bres` r 16 every 61 s) until `bstall` bans it after BSTALL_RES_T. Atreides' Plascrete: 5000 at g0, 3096 at g510, 409 at
+g750, then 32-428 with +57-83 a day (one day = 30 s); the Command Post (1000 Solari + 500 Plascrete, vanilla score 13) waited from
+g848, banned and re-picked, and the next main picks (Recruit Center, Barracks, Academy, score 0-1) after it, while fifteen village
+buildings at 150 Plascrete each (Missile Battery -2, Recruitment Office -2, Airfield 1, Military Base 2, `bpick` sc; `bstart`
+g855-2615) took every 150 that came in. A building's score carries no price, so a cheap pick that fits the stock goes up at once
+and the dear, higher-valued one never fits. 500 Plascrete is ~8 days (~230 s) of that income: saving fits BSTALL_RES_T.
+
+- **Record**: per faction and resource id, the score of the highest-valued pick waiting on it and when it was noted (maps `rvs` /
+  `rvt`: faction -> StringMap resource id -> value). `_put` replaces it only with a score at least as high or once it is older than
+  RESERVE_T. Writers: (1) `build_reserve_wait`, the checkAddUpgrade call of checkBuildings (the picked pair): MissingResources ->
+  for every resource `AIController.getMissingResources` lists, noted at the pair's score (map `rsc`: the score the hold wrapper
+  last saw for the pair, Upgrades -> StringMap kind -> score), provided every one can be paid within the days left (shortfall / net
+  production, the longest of them, less than `_days_left`; a short resource with no net production is out of reach: no record);
+  Success -> the records of the resources it cost at or below that score end (it was built). (2) rules/authbuild.py: the Authority pair, at its own
+  scoring. Log `rwait` (f, k, sc, w days to pay, e days left over) per faction per 60 s.
+- **Hold** (`build_reserve_hold`, the outermost score wrapper: after every bonus, so the score compared is the one the pick is
+  weighted by): a pair scoring below a fresh record of a resource its cost has (data, `_spend_table`) is NaN (why `rhold`):
+  lower-valued spends of that resource yield until it is paid; higher-valued ones (a battery at a threatened village, +100) and
+  ties pass.
+- **Ends**, with no timer of its own: a record lapses RESERVE_T after its last write, so the reservation ends when the pick is
+  built (Success clears it at once), is no longer the best (a lower score is not written over a fresh higher one, a pick that
+  is no longer picked is not noted again), cannot be paid within the days left or its production is gone (not noted), or `bstall`
+  bans it (econ-score's NaN: it is never picked, so not noted again). It cannot deadlock: the pick itself and every higher-valued
+  pair pass the hold, and what the pick waits on is only ever held from lower-valued spends.
+Fails safe: inner's score on error."""
+from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.build import _nan_f
+from rules.uhq import _days_left
+
+RSV_S, RSV_T, RSV_SC = 'rvs', 'rvt', 'rsc'   # maps: faction -> StringMap resource id -> held score / game time it was noted; Upgrades -> StringMap kind -> last score
+
+
+def _spend_table():
+    """[(resource id, [building ids whose first state costs it])] for every resource some building costs."""
+    users = {}
+    for r in game_rows('building', False):
+        for c in (r.get('states') or [{}])[0].get('cost') or []:
+            if float(c.get('qty') or 0) > 0:
+                users.setdefault(c.get('res'), set()).add(r['id'])
+    return [(rid, sorted(users[rid])) for rid in (r['id'] for r in game_rows('resource', False)) if rid in users]
+
+
+def _sub(fb, b, cx, name, key):
+    from rules.econ import _sub_map   # local: econ imports this module
+    return _sub_map(fb, b, cx, name, key)
+
+
+def rec_maps(fb, b, cx, fac):
+    """(score map, time map): faction `fac`'s StringMaps resource id -> held score / game time it was noted."""
+    return _sub(fb, b, cx, RSV_S, fac), _sub(fb, b, cx, RSV_T, fac)
+
+
+def put(fb, b, cx, hsm, htm, key, score, now):
+    """Note `score` as the held score of resource id `key` (String reg) at time `now`, unless a fresh record of a higher score stands."""
+    go, skip = _uid('rpt'), _uid('rpk')
+    cur = b.call('haxe.ds.StringMap.get', hsm, key)
+    fb.op('JNull', reg=cur, offset=go)
+    ct = b.call('haxe.ds.StringMap.get', htm, key)
+    fb.op('JNull', reg=ct, offset=go)
+    age, hv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=age, src=ct)
+    fb.op('Sub', dst=age, a=now, b=age)
+    fb.op('JSGt', a=age, b=b.const('f64', RESERVE_T), offset=go)
+    fb.op('SafeCast', dst=hv, src=cur)
+    fb.op('JSLt', a=score, b=hv, offset=skip)
+    fb.label(go)
+    b.call('haxe.ds.StringMap.set', hsm, key, fb.dyn(score))
+    b.call('haxe.ds.StringMap.set', htm, key, fb.dyn(now))
+    fb.label(skip)
+
+
+def _each_missing(fb, b, cx, miss, rids, body):
+    """Loop over `miss` (AIController.getMissingResources: [{res, qty}], non-null): for each entry whose resource is one of
+    `rids`, emit body(resource index, resource id, qty reg) in the entry's own block."""
+    i, rs, q = fb.reg(cx.t('i32')), fb.reg(cx.t('String')), fb.reg(cx.t('f64'))
+    top, done = _uid('rmt'), _uid('rmd')
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head(top)
+    fb.op('JSGte', a=i, b=b.field(miss, 'length'), offset=done)
+    it = b.call('hl.types.ArrayObj.getDyn', miss, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=it, offset=top)
+    fb.op('DynGet', dst=rs, obj=it, field=cx.s('res'))
+    fb.op('DynGet', dst=q, obj=it, field=cx.s('qty'))
+    fb.op('JNull', reg=rs, offset=top)
+    for ri, rid in enumerate(rids):
+        nx = _uid('rmn')
+        fb.op('JNotEq', a=b.call('String.__compare', rs, fb.dyn(fb.string(rid))), b=b.const('i32', 0), offset=nx)
+        body(ri, rid, q)
+        fb.op('JAlways', offset=top)
+        fb.label(nx)
+    fb.op('JAlways', offset=top)
+    fb.label(done)
+
+
+def build_reserve_wait(cx, helpers, new_ids, cau):
+    """Wrapper for the checkAddUpgrade call of checkBuildings (the picked pair; econ's `bres` wrapper calls it instead of `cau`):
+    vanilla's answer first, outside the trap, then the record's writer (module doc). Same signature and result as
+    checkAddUpgrade; the answer is returned unchanged, on error too."""
+    ft = cx.code.types[cau.type.value].definition
+    args = [a.value for a in ft.args]
+    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[ft.ret.value].definition.constructs]
+    fb = FB(cx, args, ft.ret.value, fun_type=cau.type.value)
+    b = B(fb)
+    r = fb.reg(ft.ret.value)
+    fb.op('CallN', dst=r, fun=cau.findex.value, args=list(range(len(args))))  # vanilla, outside the trap
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    ri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ri, value=r)
+    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='gate')
+    fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('MissingResources')), offset='end')
+    fb.label('gate')
+    se = b.cast(b.field(0, 'entity'), 'ent.Entity')
+    fb.op('JNull', reg=se, offset='end')
+    fac = b.call('ent.Entity.get_owner', se)
+    fb.op('JNull', reg=fac, offset='end')
+    now, score, worst, days, eff = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    sv = b.call('haxe.ds.StringMap.get', _sub(fb, b, cx, RSV_SC, 0), 1)   # the score the hold wrapper last saw for the pair
+    fb.op('JNull', reg=sv, offset='end')
+    fb.op('SafeCast', dst=score, src=sv)
+    hsm, htm = rec_maps(fb, b, cx, fac)
+    rids = [x['id'] for x in game_rows('resource', False)]
+    gc = cx.fn('logic.Upgrades.getCost')
+    gcn = []
+    for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        gcn.append(r_)
+    cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
+    fb.op('CallN', dst=cost, fun=gc.findex.value, args=[0, 1] + gcn)
+    fb.op('JNull', reg=cost, offset='end')
+    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='built')
+    ctl = b.field(fac, 'aiController')
+    fb.op('JNull', reg=ctl, offset='end')
+    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
+    fb.op('JNull', reg=miss, offset='end')
+    fb.op('JSLte', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='end')
+    # every short resource must be payable from its production within the days left, else nothing is held for the pick
+    fb.op('Mov', dst=worst, src=b.const('f64', 0))
+
+    def pay(i, rid, q):
+        net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', i))
+        fb.op('JSLte', a=net, b=b.const('f64', 0), offset='end')
+        w, nxt = fb.reg(cx.t('f64')), _uid('rwn')
+        fb.op('SDiv', dst=w, a=q, b=net)
+        fb.op('JSLte', a=w, b=worst, offset=nxt)
+        fb.op('Mov', dst=worst, src=w)
+        fb.label(nxt)
+    _each_missing(fb, b, cx, miss, rids, pay)
+    _days_left(fb, b, cx, days)
+    fb.op('Sub', dst=eff, a=days, b=worst)
+    fb.op('JSLte', a=eff, b=b.const('f64', 0), offset='end')
+    _each_missing(fb, b, cx, miss, rids, lambda i, rid, q: put(fb, b, cx, hsm, htm, fb.string(rid), score, now))
+    _throttle(fb, b, cx, 'rwait', fac, 60, 'end')
+    _log_ev(fb, b, cx, helpers, 'rwait', [('f', fb.get(fac, 'kind')), ('k', 1), ('sc', score), ('w', worst), ('e', eff)])
+    fb.op('JAlways', offset='end')
+    fb.label('built')
+
+    def clear(i, rid, q):   # the resources it cost: a record at or below its score ends (a higher-valued pick still waits)
+        nxt = _uid('rbn')
+        hv = b.call('haxe.ds.StringMap.get', hsm, fb.string(rid))
+        fb.op('JNull', reg=hv, offset=nxt)
+        h = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=h, src=hv)
+        fb.op('JSGt', a=h, b=score, offset=nxt)
+        b.call('haxe.ds.StringMap.remove', hsm, fb.string(rid))
+        b.call('haxe.ds.StringMap.remove', htm, fb.string(rid))
+        fb.label(nxt)
+    _each_missing(fb, b, cx, cost, rids, clear)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
+    w = fb.build()
+    new_ids.add(w)
+    return w
+
+
+def build_reserve_hold(cx, helpers, new_ids, inner):
+    """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks): the outermost one, called by the scoring
+    closure's gate instead of `inner` (turret-steer's wrapper). Keeps the pair's score for the wait writer (map `rsc`) and makes
+    the pair NaN while a fresh record of a resource it costs scores above it (log `rhold`: f, k, sc, res, hs). Fails safe:
+    inner's score on error."""
+    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
+    ft = cx.code.types[orig.type.value].definition
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    spend = _spend_table()
+    res = fb.reg(cx.t('f64'))
+    fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
+    guard = fb.try_()
+    fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: kept
+    fb.op('JAlways', offset='end')
+    fb.label('real')
+    fb.op('JNull', reg=1, offset='end')
+    so = fb.get(0, 's')
+    fb.op('JNull', reg=so, offset='end')
+    k = fb.get(0, 'k')
+    fb.op('JNull', reg=k, offset='end')
+    ks = b.cast(k, 'String')
+    s = b.cast(so, 'ent.Structure')
+    fb.op('JNull', reg=s, offset='chk')
+    up = b.field(s, 'upgrades')
+    fb.op('JNull', reg=up, offset='chk')
+    b.call('haxe.ds.StringMap.set', _sub(fb, b, cx, RSV_SC, up), ks, fb.dyn(res))
+    fb.label('chk')
+    now, hs, age = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    hsm, htm = rec_maps(fb, b, cx, 1)
+    hrs = fb.reg(cx.t('String'))
+    for rid, users in spend:
+        nxt = _uid('rhn')
+        hv = b.call('haxe.ds.StringMap.get', hsm, fb.string(rid))
+        fb.op('JNull', reg=hv, offset=nxt)
+        ht = b.call('haxe.ds.StringMap.get', htm, fb.string(rid))
+        fb.op('JNull', reg=ht, offset=nxt)
+        fb.op('SafeCast', dst=age, src=ht)
+        fb.op('Sub', dst=age, a=now, b=age)
+        fb.op('JSGt', a=age, b=b.const('f64', RESERVE_T), offset=nxt)   # lapsed: the pick is built, gone, banned or out of reach
+        fb.op('SafeCast', dst=hs, src=hv)
+        fb.op('JSGte', a=res, b=hs, offset=nxt)    # worth at least the waiting pick: not held
+        fb.op('Mov', dst=hrs, src=fb.string(rid))
+        for i in users:
+            fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(i))), b=b.const('i32', 0), offset='hit')
+        fb.label(nxt)
+    fb.op('JAlways', offset='end')
+    fb.label('hit')
+    _throttle(fb, b, cx, 'rhold', 1, 60, 'nan')
+    _log_ev(fb, b, cx, helpers, 'rhold', [('f', fb.get(1, 'kind')), ('k', k), ('sc', res), ('res', hrs), ('hs', hs)])
+    fb.label('nan')
+    fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    return w
+

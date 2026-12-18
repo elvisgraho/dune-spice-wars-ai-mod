@@ -18,23 +18,22 @@ leader it did all match (a base-kill campaign live on it; Arrakeen at 39925 / 40
   resource with no net production is out of reach: no value). The Annex it buys is the next one (`acmin`): worth = that
   Authority x Hegemony of a village (`ControlledRegions`) / the Annex's Authority, the same Hegemony per Authority the UHQ
   weighing uses (rules/uhq.py "Weigh"). The pair scores max(vanilla, 0) + AUTHB_HEG_SCORE x worth. Log `aauth`.
-- **Hold**: while that pair stands (record `ahs` score, `aht` time, AUTHB_HOLD_T), a pair of another kind that costs a
-  resource the hall is short of (stock below its cost) and scores below it is NaN (why `ahold`): the hall's Plascrete and Solari
-  are kept from lower-value spends only, a pair worth more (a battery at a threatened village, the Command Post under siege:
-  +100) goes through. The hold ends with the record: the hall refused for BSTALL_RES_T is banned by econ-score (NaN reaches this
-  wrapper first), a faction that stops being Authority-bound or whose days run out writes no record.
+- **Reservation** (rules/reserve.py, which generalises 271090d's hold of this pair's Plascrete / Solari): while the pair can go up
+  and is Authority-bound, each scoring notes its score on every resource it is short of (`reserve.put`, records `rvs` / `rvt`); the
+  outermost score wrapper `reserve-hold` then makes every lower-valued pair that costs such a resource NaN until it is paid. The
+  hall is held by the same rule from a higher-valued pick (the Command Post under siege, a battery at a threatened village).
 - **Siege**: econ-score's `defend` filter lets Authority kinds through (`econ.siege_keep` names them); this wrapper then NaNs the pair
   again while the base is besieged and the value is nil, so a besieged faction builds the hall only for its Authority.
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.build import _af_can, _nan_f
+from rules.reserve import put, rec_maps
 from rules.hegfinish import _heg_val, VH_VILLAGE
 from rules.uhq import _days_left
 
 AUTH_RATIO_REF = 'TRes_Prod_ARatio'   # data attribute: x production of the target resource (data building row, scope 2)
 AUTH_FLAT_REF = 'TRes_Prod_Flat'      # data attribute: flat production a day
-HOLD_MAP, HOLD_T_MAP = 'ahs', 'aht'   # faction -> the Authority pair's score / game time of the scoring that wrote it
 
 
 def auth_kinds():
@@ -56,28 +55,6 @@ def auth_kinds():
             out[r['id']] = (ratio, flat, tuple((ridx[c['res']], float(c.get('qty') or 0)) for c in st.get('cost') or []
                                                if c.get('res') in ridx and float(c.get('qty') or 0) > 0))
     return out
-
-
-def _hold_table(kinds):
-    """[(resource index, the largest cost an Authority kind has in it, [building ids of other kinds that cost it])]."""
-    need = {}
-    for _, _, cost in kinds.values():
-        for ri, q in cost:
-            need[ri] = max(need.get(ri, 0.0), q)
-    rows = game_rows('resource', False)
-    out = []
-    for ri in sorted(need):
-        rid = rows[ri]['id']
-        users = sorted(r['id'] for r in game_rows('building', False) if r['id'] not in kinds
-                       and any(c.get('res') == rid and float(c.get('qty') or 0) > 0
-                               for c in ((r.get('states') or [{}])[0].get('cost') or [])))
-        out.append((ri, need[ri], users))
-    return out
-
-
-def _is(fb, b, ks, ids, yes):
-    for i in ids:
-        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(i))), b=b.const('i32', 0), offset=yes)
 
 
 def _wait_days(fb, b, cx, fac, cost, wait, no):
@@ -108,7 +85,7 @@ def build_auth_build(cx, helpers, new_ids, inner):
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
     b = B(fb)
     kinds = auth_kinds()
-    holds = _hold_table(kinds)
+    rids = [x['id'] for x in game_rows('resource', False)]
     res = fb.reg(cx.t('f64'))
     fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
     guard = fb.try_()
@@ -129,7 +106,7 @@ def build_auth_build(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     for n_, kid in enumerate(sorted(kinds)):
         fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kid))), b=b.const('i32', 0), offset=f'ak{n_}')
-    fb.op('JAlways', offset='other')
+    fb.op('JAlways', offset='end')
     for n_, kid in enumerate(sorted(kinds)):
         ratio, flat, cost = kinds[kid]
         no = f'an{n_}'
@@ -164,8 +141,12 @@ def build_auth_build(cx, helpers, new_ids, inner):
         fb.label(f'ap{n_}')
         fb.op('Mul', dst=cmf, a=worth, b=b.const('f64', AUTHB_HEG_SCORE))
         fb.op('Add', dst=res, a=res, b=cmf)
-        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, HOLD_MAP), fb.dyn(1), fb.dyn(res))
-        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, HOLD_T_MAP), fb.dyn(1), fb.dyn(now))
+        hsm, htm = rec_maps(fb, b, cx, 1)    # the reservation: this pair's score on each resource it is short of
+        for ri, qty in cost:
+            ok = _uid('apk')
+            fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri)), b=b.const('f64', qty), offset=ok)
+            put(fb, b, cx, hsm, htm, fb.string(rids[ri]), res, now)
+            fb.label(ok)
         _throttle(fb, b, cx, 'aauth', 1, 60, 'end')
         _log_ev(fb, b, cx, helpers, 'aauth', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('g%', gain), ('e', eff),
                                               ('w', worth), ('new', res)])
@@ -177,29 +158,6 @@ def build_auth_build(cx, helpers, new_ids, inner):
         fb.label(f'ax{n_}')
         fb.op('Mov', dst=res, src=nan)
         fb.op('JAlways', offset='end')
-    # any other pair: held while a fresh Authority pair stands and it costs a resource that pair is short of
-    fb.label('other')
-    hv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, HOLD_MAP), fb.dyn(1))
-    fb.op('JNull', reg=hv, offset='end')
-    ht = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, HOLD_T_MAP), fb.dyn(1))
-    fb.op('JNull', reg=ht, offset='end')
-    hs, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=age, src=ht)
-    fb.op('Sub', dst=age, a=now, b=age)
-    fb.op('JSGt', a=age, b=b.const('f64', AUTHB_HOLD_T), offset='end')
-    fb.op('SafeCast', dst=hs, src=hv)
-    fb.op('JSGte', a=res, b=hs, offset='end')    # worth at least the hall: not held
-    for ri, need, users in holds:
-        nxt = _uid('ahn')
-        fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri)), b=b.const('f64', need), offset=nxt)
-        _is(fb, b, ks, users, 'ahit')
-        fb.label(nxt)
-    fb.op('JAlways', offset='end')
-    fb.label('ahit')
-    _throttle(fb, b, cx, 'ahold', 1, 60, 'ahnan')
-    _log_ev(fb, b, cx, helpers, 'ahold', [('f', fb.get(1, 'kind')), ('k', k), ('sc', res), ('hs', hs)])
-    fb.label('ahnan')
-    fb.op('Mov', dst=res, src=nan)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)

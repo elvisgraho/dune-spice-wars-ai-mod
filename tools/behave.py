@@ -95,6 +95,7 @@ from rules.value import build_sval, build_aval
 from rules.board import build_board
 from rules.tasks import build_claim, build_held, build_tasks_tick
 from rules.authbuild import build_auth_build
+from rules.reserve import build_reserve_hold
 from rules.econ import build_econ_score, build_bres, build_demo_gate, build_goal_smooth, build_pcdump
 from rules.ride import build_wplan, build_wride, build_ride_tick
 from rules.ops import *  # noqa: F401,F403
@@ -326,14 +327,16 @@ def _install(cx, helpers, new_ids):
     report['spice-first'] = 1
     eco = build_econ_score(cx, helpers, new_ids, spf)  # stall bans, water need, extractor / intel (rules/econ.py)
     report['econ-score'] = 1
-    aub = build_auth_build(cx, helpers, new_ids, eco)  # Authority buildings by the Authority they add, their Plascrete / Solari held (rules/authbuild.py)
+    aub = build_auth_build(cx, helpers, new_ids, eco)  # Authority buildings by the Authority they add, noted into the reservation (rules/authbuild.py)
     report['auth-build'] = 1
     rwt = build_reach_water(cx, helpers, new_ids, aub)  # a water producer first while the reach is short (rules/build.py)
     report['reach-water'] = 1
     wnd = build_wonder(cx, helpers, new_ids, rwt)  # wonders: near our base, away from the middle, on discounts (rules/build.py)
     report['wonder-steer'] = 1
     afw = build_airfield(cx, helpers, threat, new_ids, wnd)  # remote villages: Airfield first, spaced (rules/build.py)
-    report.update(build_turret_steer(cx, helpers, threat, cover, new_ids, inner=afw))
+    report.update(build_turret_steer(cx, helpers, threat, cover, new_ids, inner=afw,
+                                     outer=lambda w: build_reserve_hold(cx, helpers, new_ids, w)))  # the reservation's hold is the outermost score (rules/reserve.py)
+    report['reserve-hold'] = 1
     report['airfield-steer'] = 1
     report.update(build_bpick(cx, helpers, new_ids))  # diagnostics: the building pair vanilla picks (rules/build.py)
     report.update(build_bres(cx, helpers, new_ids))  # picked-building results, stall bans (rules/econ.py)
