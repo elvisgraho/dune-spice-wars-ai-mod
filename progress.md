@@ -1745,6 +1745,13 @@ Base kill and armies:
   is weighed by TR_AUTH_MIN. Check: Harkonnen `aup` flat, no `dtrt` agreement while `acand cmin` > Authority, `tin` why
   `auth`; Atreides-with-Jessica keeps offering. Agent on: the LandsraadRepresentative charter's upkeep 0 is not read;
   existing treaties are not cancelled.
+  Built (50) (9642e99, unrun): Fremen Kul-Al'nin (killplan 061533) order 2 held 271 s in Regroup (vanilla
+  `checkRegroupOrder` waits for every member): three F_Elite staged ~130 from the target while F_Sneak 2749 walked from
+  435 to 199 (no `stage` row); a partial Engage needed PART_X 2.0 x `req`. `siege-engage` now skips PART_X when every
+  missing member is measured and farther than STRAG_R (ENGAGE_R + 180), so the near stack needs the plain `req`. Order 1
+  (86 s, Cancel) lost members mid-regroup to an ArmyFight, the micro Flee and `rsg`. Agent on: `sengage` logs only on
+  success (no refusal row), why the Sneak crawled ~0.9 u/s unstaged, members pulled out of a live regroup, govlead
+  065454's 60-133 s regroups (Fremen Qadram Liberate 133 s).
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
   Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
@@ -1753,7 +1760,7 @@ Base kill and armies:
   `annex_afford` rework); Fremen Liberate of Tuo-Al'mah beside Arrakeen g1070-1410 (`wzb` without the 12-army home blob,
   7 piecemeal `uleave`, 13 -> 5 armies) and Atreides Za-iel g3874-4070 (mutual bleed); Harkonnen lost Qadram g4200-4569
   (first rally ~200 s late, `rally race why late` at 2.4:1); Fremen Kul-Al'nin regroups 86 s / 271 s (killplan
-  g3158-3939); CP developments only under base siege (Built 47). Passed: neutral Annex median 100-125 s, retreats
+  g3158-3939, Built 50); CP developments only under base siege (Built 47). Passed: neutral Annex median 100-125 s, retreats
   only below raw 60, supply deaths ~10 % of `odead`. Low priority: Smugglers' three Aldalus tries (killplan, denial of
   the leader, Atreides ForcePeace cost 160 s of 15 armies).
 - Turret lethality (`TURRET_H` 1500, guess): no turret sample in `sfire` (`cv` 0). Needs one army sieging several 2+
