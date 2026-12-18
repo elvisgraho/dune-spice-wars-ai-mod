@@ -24,12 +24,15 @@ stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; 
   recruit path, e.g. `requestUnitRecruitment`) answer +1 (nothing to buy) when carry < the cheapest unit upkeep in the data
   (the smallest Solari upkeep of a unit with CP upkeep). The CP patch stays: the army still fills the cap whenever the Solari
   carries it. Row `solgate` (f, carry, sol, net) once per faction per SOLGATE_LOG_T s.
-- `sol-balance`: in debt (stock < 0) with a negative net, every SOL_BAL_T s per faction, armies with CP and Solari upkeep are
-  disbanded, least power per Solari of upkeep first (`aimod_pw` / upkeep), until their upkeep covers the net (both per day: net is
-  per game day, `Unit.doGetUpkeepDetail` sums the data's upkeep). A committed army (march member, live claim >= P_RAZE, an order
-  in Action) goes last; while `own_base_siege` holds (the forecast leg) it is no candidate at all, nor is an army within
+- `sol-balance`: in debt (stock < 0) every SOL_BAL_T s per faction, when the structural carry is negative (the instant net is a trough
+  or a peak: it swung -102 .. +168 in 30 s, 125938 Harkonnen g4770-4800; the structural net is its time-weighted mean over NEED_DAYS
+  days, maps `solema` / `solemt`, and every disbanded upkeep is added to it at once so the next pass does not shed it twice),
+  armies with CP and Solari upkeep are disbanded, least power per Solari of upkeep first (`aimod_pw` / upkeep), until their upkeep
+  covers -(structural net + stock / NEED_DAYS) (both per day: `Unit.doGetUpkeepDetail` sums the data's upkeep). A committed army
+  (march member, live claim >= P_RAZE, an order from REGROUP on: Regroup / Engage / Action / Retreat) goes last; while
+  `own_base_siege` holds (the forecast leg) it is no candidate at all, nor is an army within
   SIEGE_NEAR_R of the base, and `sol-recruit` refuses nothing: the fight that decides the match comes first, the armies far from
-  it are shed first (the deficit breaks Village buildings and makes units desert: 112940 Smugglers lost both Refineries g4091-4190). Row `soldis` (f, a, sol its upkeep, net, stock). Not built: selling a building (no worth
+  it are shed first (the deficit breaks Village buildings and makes units desert: 112940 Smugglers lost both Refineries g4091-4190). Row `soldis` (f, a, sol its upkeep, net = the structural net, stock). Not built: selling a building (no worth
   reading for the non-producers to set against an army's power; the pricing above keeps the debt-time picks out).
 Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -77,14 +80,46 @@ def unit_floor():
 
 
 def solari_carry(fb, b, cx, fac):
-    """(net, stock, carry) f64 registers of faction register `fac`: carry = net Solari a day + stock / NEED_DAYS (a debt counts
-    negative)."""
-    net, stock, carry = (fb.reg(cx.t('f64')) for _ in range(3))
+    """(net, stock, carry) f64 registers of faction register `fac`: net = the STRUCTURAL net Solari a day, carry = net + stock /
+    NEED_DAYS (a debt counts negative). The one reading every Solari decision shares (sol-recruit, sol-balance, upkeep-pick, the
+    CHOAM stake's path funding, uhq-gate): the instant `getCachedResNetProd` swings -102 .. +168 within 30 s (125938 Harkonnen
+    g4770-4800), so it is a time-weighted mean of it over NEED_DAYS days (maps `solema` / `solemt`, updated by every reader; a
+    reader at the same instant adds nothing). `credit_net` adds an upkeep the caller has just removed."""
+    net, stock, carry, ema, al, dn, tnow = (fb.reg(cx.t('f64')) for _ in range(7))
+    u = _uid('sn')
+    emap, emt = _global_map(fb, b, cx, 'solema'), _global_map(fb, b, cx, 'solemt')
     fb.op('Mov', dst=net, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
+    fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
+    fb.op('Mov', dst=ema, src=net)
+    ev = b.call('haxe.ds.ObjectMap.get', emap, fb.dyn(fac))
+    fb.op('JNull', reg=ev, offset=u + 's')
+    fb.op('SafeCast', dst=ema, src=ev)
+    _age(fb, b, cx, emt, fac, tnow, u + 's', dst=al)
+    fb.op('SDiv', dst=al, a=al, b=b.const('f64', NEED_DAYS * bks.DAY))
+    fb.op('JSLt', a=al, b=b.const('f64', 1), offset=u + 'a')
+    fb.op('Mov', dst=al, src=b.const('f64', 1))
+    fb.label(u + 'a')
+    fb.op('JSGte', a=al, b=b.const('f64', 0), offset=u + 'b')   # a clock that went back
+    fb.op('Mov', dst=al, src=b.const('f64', 0))
+    fb.label(u + 'b')
+    fb.op('Sub', dst=dn, a=net, b=ema)
+    fb.op('Mul', dst=dn, a=dn, b=al)
+    fb.op('Add', dst=ema, a=ema, b=dn)
+    fb.label(u + 's')
+    b.call('haxe.ds.ObjectMap.set', emap, fb.dyn(fac), fb.dyn(ema))
+    b.call('haxe.ds.ObjectMap.set', emt, fb.dyn(fac), fb.dyn(tnow))
+    fb.op('Mov', dst=net, src=ema)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
     fb.op('SDiv', dst=carry, a=stock, b=b.const('f64', NEED_DAYS))
     fb.op('Add', dst=carry, a=carry, b=net)
     return net, stock, carry
+
+
+def credit_net(fb, b, cx, fac, net, upkeep):
+    """Add the Solari upkeep a day just removed (a disbanded army) to the structural net `net` (a register of `solari_carry`) and
+    store it: the mean lags, and the next pass must not shed the same upkeep twice."""
+    fb.op('Add', dst=net, a=net, b=upkeep)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'solema'), fb.dyn(fac), fb.dyn(net))
 
 
 def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
@@ -179,9 +214,11 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('JNull', reg=fac, offset='orig')
     zero = b.const('f64', 0)
     ks, ki = b.const('i32', RES_SOLARI), b.const('i32', CP_RES)
-    net, stock, _ = solari_carry(fb, b, cx, fac)
+    net, stock, cv = solari_carry(fb, b, cx, fac)   # net: the structural net; cv: its carry, the debt repaid over the horizon or not
+    tnow = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('JSGte', a=stock, b=zero, offset='orig')   # no debt
-    fb.op('JSGte', a=net, b=zero, offset='orig')     # the debt is shrinking
+    fb.op('JSGte', a=cv, b=zero, offset='orig')
     _throttle(fb, b, cx, 'solbal', fac, SOL_BAL_T, 'orig')
     sg = fb.reg(cx.t('bool'))   # a real base siege (bkstate.own_base_siege with its forecast leg): committed armies are no candidates
     fb.op('Bool', dst=sg, value=False)
@@ -192,8 +229,6 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.label('sgn')
     mb = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=mb, src=b.call('ent.Faction.get_mainBase', fac))
-    tnow = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
     nul = fb.reg(up_t)
     fb.op('Null', dst=nul)
     cands = _new_array(fb, b, cx)
@@ -206,7 +241,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('JAlways', offset='scan')
     fb.label('pick')
     need, got = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=need, a=zero, b=net)
+    fb.op('Sub', dst=need, a=zero, b=cv)
     fb.op('Mov', dst=got, src=zero)
     best, bk, k = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
     b.loop_head('sel')
@@ -251,7 +286,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     oo = b.cast(b.call('hl.types.ArrayObj.getDyn', ords, oi), 'logic.ai.AIOrder')
     fb.op('Incr', dst=oi)
     fb.op('JNull', reg=oo, offset='ol')
-    fb.op('JSLt', a=b.field(oo, 'phase'), b=b.const('i32', ACTION), offset='ol')
+    fb.op('JSLt', a=b.field(oo, 'phase'), b=b.const('i32', REGROUP), offset='ol')
     ou = b.field(oo, 'units')
     fb.op('JNull', reg=ou, offset='ol')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(c)), offset='ol')
@@ -268,6 +303,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     b.call('hl.types.ArrayObj.remove', cands, fb.dyn(best))
     upb = b.call('ent.Entity.getUpkeep', best, ks, nul)
     fb.op('Add', dst=got, a=got, b=upb)
+    credit_net(fb, b, cx, fac, net, upb)
     _log_ev(fb, b, cx, helpers, 'soldis', [('f', fb.get(fac, 'kind')), ('a', best), ('sol', upb), ('net', net), ('stock', stock)])
     b.call('ent.Unit.disband', best)
     fb.op('JAlways', offset='sel')
