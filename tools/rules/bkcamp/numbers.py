@@ -134,6 +134,13 @@ def _emit_numbers(c):
     # the near M: the part of M within BC_M_R of B (logged as `Mn` only)
     mn = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mn, src=zero)
+    # the coalition's mustered power `mc` = this member's own gated in-circle power `mo` + the other members' posts (`bcmo`): M is the
+    # reporter's own circle (plus allied armies near the base), so the go bar read one member's circle against a reach of the whole
+    # coalition: killplan 20261218-091121 go 1 went at Pm 1.32M with M 618k, Harkonnen's armies still on their way from 1230, 140 out,
+    # and the stack left in two columns that met the defenders apart
+    mc, mo = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=mc, src=zero)
+    fb.op('Mov', dst=mo, src=zero)
     # the muster's own entry test, read before the go (`m_fok` below): the army OWNER's controller orders (`free` counts a
     # non-Patrol order as busy; none: no order test; read per army below: every reporter gets the same answer for an ally's
     # army, where the reporter's own orders showed an ally's busy army as free), the campaign's claim map and the scratch registers
@@ -317,6 +324,7 @@ def _emit_numbers(c):
     fb.op('JFalse', cond=inm, offset='m_nn')
     fb.op('Mov', dst=scode, src=b.const('i32', FLUX_M))  # ... or in M and Pm
     fb.op('Add', dst=mm_, a=mm_, b=q)
+    fb.op('Add', dst=mo, a=mo, b=q)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_M_R), offset='m_nn')
     fb.op('Add', dst=mn, a=mn, b=q)
     fb.label('m_nn')
@@ -428,6 +436,7 @@ def _emit_numbers(c):
     # reporter's P / Pm is its own armies plus the fresh posts of the factions at war with the leader and not with it
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST), fb.dyn(fac), fb.dyn(po))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.PM_POST), fb.dyn(fac), fb.dyn(pmo))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.MO_POST), fb.dyn(fac), fb.dyn(mo))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST_T), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(fac), fb.dyn(be))
     ppost, ppt, ppq = _global_map(fb, b, cx, bks.P_POST), _global_map(fb, b, cx, bks.P_POST_T), fb.reg(cx.t('f64'))
@@ -455,8 +464,13 @@ def _emit_numbers(c):
     fb.op('JNull', reg=pfw, offset='pql')
     fb.op('SafeCast', dst=ppq, src=pfw)
     fb.op('Add', dst=pm, a=pm, b=ppq)
+    pfm = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.MO_POST), fb.dyn(pfx))
+    fb.op('JNull', reg=pfm, offset='pql')
+    fb.op('SafeCast', dst=ppq, src=pfm)
+    fb.op('Add', dst=mc, a=mc, b=ppq)
     fb.op('JAlways', offset='pql')
     fb.label('pq_d')
+    fb.op('Add', dst=mc, a=mc, b=mo)
     _throttle(fb, b, cx, 'bcpmx', fac, 60, 'pmx_d')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pmx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('busy', xbz), ('gate', xgt),
                                           ('gfar', xgf), ('sh', xsh), ('br', xbr), ('brk', xbk), ('bh', xbh), ('bm', xbm), ('bd', xbd), ('bi', xbi), ('bo', xbo), ('life', xlf), ('nostg', xns), ('pm', pm), ('p', pp), ('pmo', pmo), ('po', po)])
@@ -492,4 +506,4 @@ def _emit_numbers(c):
     fb.op('Mov', dst=gm, src=gmq)
     fb.op('JAlways', offset='gml')
     fb.label('gm_d')
-    _give(c, dd=dd, dg=dg, dk=dk, gm=gm, mm_=mm_, mn=mn, pm=pm, pmo=pmo, pp=pp, q=q, sarr=sarr)
+    _give(c, dd=dd, dg=dg, dk=dk, gm=gm, mc=mc, mm_=mm_, mn=mn, pm=pm, pmo=pmo, pp=pp, q=q, sarr=sarr)

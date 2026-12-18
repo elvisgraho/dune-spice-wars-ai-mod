@@ -49,6 +49,13 @@ evidence named here; each was changed back and forth before it settled.
   transition per faction and no accelerate.
 - **One reach for the campaign: max(Pm, M).** Muster entry, exit and go read the same reach against the go bar; a
   separate exit bar left a dead band where a muster could neither go nor leave (`050843`, `d5ed795` -> `d06315d`).
+- **The go leaves as one stack.** Muster -> go also needs the coalition's mustered power `Mc` (every member's gated armies inside its
+  staging circle: own `mo` + the members' `bcmo` posts, phase row `Mc`) at the go bar (kkill x Da), not only the reach (Pm, armies
+  still walking in) and the reporter's own M at BC_GO_NEAR x Da. Killplan `091121` went at Pm 1.32M / M 618k and arrived in columns.
+  No wait under the anvil; after BC_MUSTER_MAX the old test (reach + ring's worth) goes, so a reach that never walks in cannot
+  hold the muster. The re-arm in place (`p_rearm`) is a stack already together and keeps its test. `nogo low n of n` at a go is
+  only the strike gate's "nothing on the ring yet" log (go.py: `gprs` 0, `low` = armies farther than BC_APPROACH + 60 from the
+  base and off the strike point, i.e. still marching), not a refusal.
 - **The base outranks the village.** Leader-village presses yield to a live campaign past attrition; only armies the
   arrival gate refuses, or the spare ones (§5b "Spare armies"), take a leader village (user). The strike mass bar scales with the base's remaining life
   (damage ~ N^2, REVERSING), so do not retune it as a flat ratio.

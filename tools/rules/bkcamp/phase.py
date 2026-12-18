@@ -288,7 +288,7 @@ def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph):
 
 def _emit_phase(c):
     """The shared phase machine per base B (attrition / muster / go / regroup) and its change log."""
-    (b, be, cx, dd, fac, fb, helpers, ld, mm_, mn, pm, pmo, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mm_ mn pm pmo pp q st t zero')
+    (b, be, cx, dd, fac, fb, helpers, ld, mc, mm_, mn, pm, pmo, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mc mm_ mn pm pmo pp q st t zero')
     # kit wait release (`kit_gate`): relo = this pass lets the muster free the armies beyond relq (this member's share of the go bar)
     relo, relq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     fb.op('Bool', dst=relo, value=False)
@@ -571,6 +571,16 @@ def _emit_phase(c):
     fb.op('Mul', dst=thr, a=dda, b=_ratio(fb, b, BC_GO_NEAR))
     fb.op('Mul', dst=thr, a=thr, b=bsc)  # scaled with the base's life like the go bar (kkill): a nearly dead base needs no ring's worth near
     fb.op('JSLt', a=mm_, b=thr, offset='p1b')
+    # ... and the go leaves as one stack: the coalition's mustered power (`mc`, every member's gated armies inside its staging circle) holds
+    # the go bar itself. The reach above counts armies still on their way to the circle (Pm), a go on it sent the circle's part first and the
+    # rest in columns that met the defenders apart (killplan 20261218-091121 go 1: Pm 1.32M, M 618k; go 2: M 1.12M one pass, 481k the next);
+    # the armies are mustered on our own ground meanwhile (no drain, healing), which waiting on the enemy's is not. A muster whose reach never
+    # walks in goes at the old test (reach + the ring's worth in the circle) after BC_MUSTER_MAX, as the even-fight test below does
+    fb.op('JTrue', cond=anv, offset='p1g')  # the anvil's window is shorter than any wait
+    fb.op('Mul', dst=thr, a=dda, b=kkill)
+    fb.op('JSGte', a=mc, b=thr, offset='p1g')
+    fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p_none')
+    fb.label('p1g')
     kit_gate('1')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
     fb.op('JFalse', cond=anv, offset='p_cond')
@@ -757,7 +767,7 @@ def _emit_phase(c):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, n_), fb.dyn(be))
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('from', fb.dyn(ph)),
-                                          ('to', fb.dyn(nph)), ('D', dd), ('Da', dda), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('urg', urg), ('late', late), ('kp', kpot), ('kk', kkill),
+                                          ('to', fb.dyn(nph)), ('D', dd), ('Da', dda), ('M', mm_), ('Mn', mn), ('Mc', mc), ('P', pp), ('Pm', pm), ('urg', urg), ('late', late), ('kp', kpot), ('kk', kkill),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('Mov', dst=ph, src=nph)
     # this member's part
