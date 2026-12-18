@@ -777,7 +777,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (2.85 x elapsed at a 26% loss; kr 19 / 30 / 37 at g1860 / 1990 / 2060), kd = kr x VP_KEEP 0.8 on `run`, x VP_SAFE 1.25
   on `fresh` (the 31 -> 48 jump on a continuous kr 37 -> 39); killplan's KILL_DAYS_DIV 200 makes VP_ASM_D ~0, so a real
   `fresh` kd adds 11 x 1.25. Harkonnen's 10 s flip at g1920 read an `elr` dip 35 -> 17 -> 35 as an Atreides capture
-  landed (`vheg` c1 = 0); open: why the finish estimate dips there (agent running).
+  landed (`vheg` c1 = 0). Built (12) (3c6cff0, unrun): the capture scan runs every VH_T 30 s and left a landed village
+  in its slot maps, read as overdue (lands now) on top of the +1800 already in the stock, so it counted twice for a pass
+  (Atreides' village 803 landed g1910-1970, h 23500 -> 25300; Fremen / Smugglers read `elr` 36 at g1920, Harkonnen 17).
+  `hegfinish._drop_landed` clears, every pass, an own / public slot whose village (map `vhv1`..`vhv3`) is now the
+  faction's. Check: no `vheg` pass with `c1` 0 while `h` jumps, no `elr` dip or `disrupt` flip at a landing.
   Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
   though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
   base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
