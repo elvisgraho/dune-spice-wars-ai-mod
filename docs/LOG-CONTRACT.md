@@ -124,6 +124,12 @@ when the expiry changes. A replacement's new `rpon` follows at the same game tim
 
 Share-change attribution (rules/choam.py; read-only, no market call, no decision re-run, no random draw). `choam` rows gain `can5` (the refusal reason of the lot WE buy; `can` stays the 20-lot vanilla tries), `dk` (`buy` / `sale` / `dil` = CHOAMDilution: shares and total both fell / `tot` = only the total moved / `none`) and the deltas against the faction's previous pass `dsh` shares, `dtot` total, `dopn` pool, `dsol` Solari (all 0 at the first sight). A `can` / `can5` of 8 is `BlockedBy` (Portfolio Scrutiny: `Res_EconomicInvestigation` blocks buying; a sale then pays Hegemony instead of Solari, `qs` 0, `dsol` 0); the row is also written when `can` or `can5` changes. `chtx`, all fields present, one row per settled transaction of the engine's own record (`transactionHistories`, written when `buyShares` / `sellShares` succeeds, whoever calls it): `f` faction kind, `src` (`mod` a buy at the game time of our own purchase, `ai` any other routine of an AI faction such as vanilla's checkCHOAMShares, `human`), `q` signed lot, `px` settled price per share x100, `cost` q x price, `tt` the record's game time. Join a `choam` row's `dsh` to the `chtx` rows between the two passes; a change with no `chtx` row (`dil`, a defeat, a generation) has no buyer.
 
+## Retreat row neutral fields (rules/heal/retreat.py `_rt_neutral`; diagnostic, nothing reads them)
+
+`retreat` rows with `act` neutral carry what the neutral count `en` rests on; every other act logs them as 0: `nn` neutral armies counted,
+`nid` / `nbx` / `nby` / `nbp` the strongest one (uid, position, power), `nsx` / `nsy` the centroid of our armies counted (`my`), `nsd` the
+strongest's distance to it, `nfo` 1 when its fighting target is an army of ours (0: a third party, or no target). The row count is unchanged.
+
 ## Match end row (rules/winend.py; read by tools/winrow.py, which ends `mod match`)
 
 `win`, once per match, exact: `v` the EndReason constructor, `f` the winner's faction kind, `blk` 1 when the testbed blocks that victory (the game goes on), 0 when the game really ends. Details in TESTBED.md.

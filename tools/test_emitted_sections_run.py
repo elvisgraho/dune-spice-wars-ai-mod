@@ -1151,7 +1151,9 @@ class EmittedSectionsRun(unittest.TestCase):
         for neutral_power in (100000, 1):
             with self.subTest(neutral_power=neutral_power):
                 w = Wrapper(self.p, raw=1.0)
-                w.state['armies'].append(Obj(posx=110, posy=0, power=neutral_power, owner=None, isFighting=True))
+                w.state['armies'].append(Obj(posx=110, posy=0, power=neutral_power, owner=None, isFighting=True, __uid=77))
+                fid = {name: f for f, name in w.p.names.items()}
+                w.p.handlers[fid['ent.Entity.getFightingTarget']] = lambda a: None  # the `retreat` row's `nfo` read
                 w.p.handlers[w.p.frames['build_retreat']['mission']] = lambda fac, a: True  # on a mission: the old rules left it to vanilla
                 bal, logs = w.run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
