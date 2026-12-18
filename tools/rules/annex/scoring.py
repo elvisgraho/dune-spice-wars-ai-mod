@@ -764,6 +764,9 @@ def build_scoring(cx, new_ids, helpers):
     # no army of ours reaches (aimod_vsup, the same check) is dropped, so the gauge goes on to one an army can walk to.
     # The faction's capture focus (own `afocus` or external goal) that no army reaches gets its Peaceful Annexation on any
     # pass, launch or not (killplan 20261218-071904: Yanit g2330-2490, no launch was ever made, so the drop never ran).
+    # Without the refusal the pass still prices every Annex candidate against every army (`aimod_vsupd` notes the max supply
+    # a failed walk lacked, rules/reachwater.py `reach_want`), so the water source is asked for before a launch is refused
+    # (Smugglers 20261218-112940: `trippick` cst 119 / cap 98 at g2081, no launch ended, Guerrilla Tactics never asked for).
     # Logs `areach` (f, n dropped) per faction per 60 s
     rk_go, rk_no = _uid('rkg'), _uid('rkn')
     fb.op('JEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_go)
@@ -784,9 +787,12 @@ def build_scoring(cx, new_ids, helpers):
         fb.op('JEq', a=b.call('String.__compare', rks, fb.dyn(fb.string(nm_))), b=b.const('i32', 0), offset=rk_yes)
     fb.label(rk_pa)
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_no)
-    _pannex_holder(fb, b, cx, 1, rk_no)
-    _fx, rktg, _rev = _capture_focus(fb, b, cx, 1, rk_no)
+    rk_nf = _uid('rknf')
+    _pannex_holder(fb, b, cx, 1, rk_nf)
+    _fx, rktg, _rev = _capture_focus(fb, b, cx, 1, rk_nf)
     fb.op('Mov', dst=rkt, src=rktg)
+    fb.op('JAlways', offset=rk_body)
+    fb.label(rk_nf)  # no holder / no focus: rkt stays 0, the pass still prices every Annex candidate (below)
     fb.op('JAlways', offset=rk_body)
     fb.label(rk_yes)
     fb.op('Bool', dst=rkg, value=True)
@@ -801,14 +807,17 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=rki, src=b.const('i32', 0))
     rke = fb.reg(cx.t('ent.Entity'))
     rkok = fb.reg(cx.t('bool'))
+    rkfo = fb.reg(cx.t('bool'))  # the candidate is judged (the drop / the focus's Peaceful Annexation); false: it is only priced
     b.loop_head('rkc')
     fb.op('JSGte', a=rki, b=n, offset='rkdone')
     fb.op('Mov', dst=rke, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, rki), 'ent.Entity'))
     fb.op('Incr', dst=rki)
     fb.op('JNull', reg=rke, offset='rkc')
     rkuo = _uid('rku')
+    fb.op('Mov', dst=rkfo, src=rkg)
     fb.op('JTrue', cond=rkg, offset=rkuo)
-    fb.op('JNotEq', a=b.cast(fb.get(rke, '__uid'), 'i32'), b=rkt, offset='rkc')  # no drop: only the focus is judged
+    fb.op('JNotEq', a=b.cast(fb.get(rke, '__uid'), 'i32'), b=rkt, offset=rkuo)  # no drop: only the focus is judged
+    fb.op('Bool', dst=rkfo, value=True)
     fb.label(rkuo)
     rka, rkl = _my_armies(fb, b, 1, 'rkc')
     rky = _army_loop(fb, b, rka, rkl, rkj, 'rka', 'rkrm')
@@ -817,6 +826,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JTrue', cond=rkok, offset='rkc')
     fb.op('JAlways', offset='rka')
     fb.label('rkrm')
+    fb.op('JFalse', cond=rkfo, offset='rkc')  # priced only: every army failed the check, so `aimod_vsupc` noted the max supply it lacked (`rneed`, the reach reading)
     emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw)  # neutral: the Peaceful Annexation first (annex/pannexreach.py)
     fb.op('JFalse', cond=rkg, offset='rkc')  # the focus stays a candidate: an army that comes within reach still annexes it
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(rke))

@@ -40,7 +40,7 @@ reserve logic saves for it. Logs `turret` (s, h, sc vanilla score) once per vill
 trap, the vanilla score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
-from rules.reachwater import reach_short
+from rules.reachwater import reach_want
 
 
 def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=None):
@@ -824,8 +824,8 @@ WATER_KINDS = ('WindTrap', 'DewCollector')   # the per-wind water producers (dat
 
 def build_reach_water(cx, helpers, new_ids, inner):
     """Reach water (AI-POLICY "Reach is water"): score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks)
-    called by wonder-steer instead of `inner` (the econ score under it). While the faction's reach is short (`reach_short`,
-    rules/reachwater.py: its last launch ended NotEnoughArmies / ArmyNotStrongEnough and the max supply it lacked for a failed walk is within REACH_NEED_MS) a
+    called by wonder-steer instead of `inner` (the econ score under it). While the faction's reach is short (`reach_want`,
+    rules/reachwater.py: the max supply a walk it priced lacked is within REACH_NEED_MS, a refused launch or not) a
     per-wind water producer (WATER_KINDS) on a village of ours on our land (not a main base) that can go up now, once paid or
     once the fight there ends (checkAddUpgrade Success / MissingResources / TRANSIENT; not full, not under construction) scores
     max(score, 0) + REACH_WATER_W + REACH_WIND_W x the village's wind, so the windier village goes first and the economy's
@@ -859,7 +859,7 @@ def build_reach_water(cx, helpers, new_ids, inner):
         fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(nm))), b=b.const('i32', 0), offset='water')
     fb.op('JAlways', offset='end')
     fb.label('water')
-    reach_short(fb, b, cx, 1, 'end')
+    reach_want(fb, b, cx, 1, 'end')
     up = b.field(s, 'upgrades')
     fb.op('JNull', reg=up, offset='end')
     fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks), offset='end')  # full, under construction or locked: untouched
