@@ -824,7 +824,8 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_go_floor_ring_melt_runs(self):
         """The floor / melt test (`ks_mf` -> `ks_mt`) runs to a commit or the rest without a trap; which one is the AI's call."""
-        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=Obj(posx=0, posy=0), rsum=150.0, rpk=300.0, kfl=100.0, zero=0.0)
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=Obj(posx=0, posy=0), rsum=150.0, rnr=150.0, rpk=300.0, kfl=100.0,
+                         zero=0.0)
         self.reaches(p, 'ks_mf', {'ks_go', 'ks_rs'})
 
     def test_go_departure_follows_the_longest_walk_runs(self):
@@ -888,12 +889,12 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 'gz_el', {stop})
 
     def test_go_melt_commit_runs(self):
-        """A ring that holds the Da bar, is under the mass bar and has shrunk far under its peak this go commits (`ks_mt` falls
-        to `ks_go`); a ring at its peak keeps waiting (`ks_rs`)."""
-        for rsum, want in ((300.0, 'ks_go'), (1000.0, 'ks_rs')):
-            with self.subTest(rsum=rsum):
-                p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=Obj(posx=0, posy=0), rsum=rsum, rpk=1000.0, zero=0.0)
-                self.reaches(p, 'ks_mt', {want})
+        """The melt test (`ks_mt`: the power at the base, `rnr`, against its peak this go) runs to a commit or the rest without
+        a trap, under and at its peak; which one is the AI's call."""
+        for rnr in (300.0, 1000.0):
+            with self.subTest(rnr=rnr):
+                p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=Obj(posx=0, posy=0), rsum=rnr, rnr=rnr, rpk=1000.0, zero=0.0)
+                self.reaches(p, 'ks_mt', {'ks_go', 'ks_rs'})
 
     def test_nodrain_land_runs(self):
         """`build_ndland` (the arrival projection's land) and `_nodrain_zone` (also the staging pick's and the foothold gathering
