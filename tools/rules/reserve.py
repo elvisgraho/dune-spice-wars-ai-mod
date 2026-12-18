@@ -45,7 +45,6 @@ Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.build import _nan_f
 from rules.uhq import _days_left
-from rules.reachwater import reach_want
 
 RSV_S, RSV_T, RSV_SC = 'rvs', 'rvt', 'rsc'   # maps: faction -> StringMap resource id -> held score / game time it was noted; Upgrades -> StringMap kind -> last score
 RSV_K = 'rvk'   # map: faction -> StringMap resource id -> kind of the pick that holds it (its own pair is never held by its own record)
@@ -364,16 +363,6 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     fb.op('JNull', reg=up, offset='chk')
     b.call('haxe.ds.StringMap.set', _sub(fb, b, cx, RSV_SC, up), ks, fb.dyn(res))
     fb.label('chk')
-    # the Recycling Vats while a supply lack stands (reach_want): max supply is what the walks lacked, no other record outranks it
-    # (125938: Smugglers' Vats held off Solari by a 700-1100 pick from g751 to g5123, water 25-33 meanwhile)
-    nrx, vts = _uid('rhx'), _uid('rhv')
-    for vk in ('Main_RecyclingVats', 'Main_RecyclingVats_Fremen'):
-        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(vk))), b=b.const('i32', 0), offset=vts)
-    fb.op('JAlways', offset=nrx)
-    fb.label(vts)
-    reach_want(fb, b, cx, 1, nrx)
-    fb.op('JAlways', offset='end')
-    fb.label(nrx)
     now, hs, age = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     hsm, htm = rec_maps(fb, b, cx, 1)

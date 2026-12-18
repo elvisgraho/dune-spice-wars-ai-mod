@@ -34,7 +34,7 @@ class MainRankRuns(unittest.TestCase):
             ids['haxe.ds.StringMap.get']: lambda m, k: m.get(k),
             ids['haxe.ds.StringMap.set']: lambda m, k, v: m.__setitem__(k, v),
             ids['haxe.ds.$StringMap.__constructor__']: lambda m: None,
-            ids['haxe.ds.ObjectMap.get']: lambda m, k: None,   # reach_want: no supply reading
+            ids['haxe.ds.ObjectMap.get']: lambda m, k: None,   # no map reading
         }
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         p.regs.update({0: Obj(s=Obj(upgrades=Obj()), k=kind), 1: fac, 2: None, 3: None})

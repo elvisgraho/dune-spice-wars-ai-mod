@@ -12,21 +12,16 @@ leader) and returns, in s:
 The latest member always holds, so all members can never release at once; a releasing member keeps exactly what its own capture needs
 by the bottleneck's time. Logged on `bkden` as `eta`.
 
-A member held by the reach (Built (97) `reach_short`, no candidate passed) or by the power (`footx` why 5) posts a time only when a real
-cause gives one, and the time is a LOWER bound of its real readiness (it never makes the others spend more than the truth allows):
-  reach  the faction's own research of a water source finishes (`RW_DONE`, posted by rules/research.py when its pick is the water
-         source key: now + the chain's days at today's speed) and the failed walk's shortfall `rneed` is within what that one source
-         adds (REACH_SRC_MS); a bigger gap, a pick that only serves the key on another chain, or a finished research read unknown
+A member held by the reach (no candidate passed: `footx` why 4, nc 0) has no time: no row or engine reading says when a walk that is
+out of its supply reach opens (water is not that lever: docs/strategy/GENERAL.md Supply). A member held by the power (`footx` why 5)
+posts a time only when a real cause gives one, and the time is a LOWER bound of its real readiness (it never makes the others spend
+more than the truth allows):
   power  the refused candidates' lowest bar `pn` over the largest free power `pb` (`footx`), bought with Manpower: the missing power at
          DEN_PW_MP power per Manpower less the stock, at the net Manpower production, while command points are free; the Authority
          saving still counts (the later of the two). No production, a full army or a bar below the free power read unknown.
 Other causes (a stepping-stone capture, a Wind Trap build) give no time: no row or engine reading says when they land."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.reachwater import reach_short
-
-RW_DONE = 'rwdn'   # faction -> game time its water-source research finishes (rules/research.py, set when its pick is that key, else removed)
-
 
 def build_denwait(cx):
     """aimod_denwait(fac, leader) -> f64 (see the module doc)."""
@@ -85,29 +80,6 @@ def build_denwait(cx):
     return fb.build()
 
 
-def post_reach_eta(fb, b, cx, fac, now, days):
-    """Research side (rules/research.py, the pick is the reach key's own chain): the water source lands `days` (f64 reg) game days from `now`."""
-    r = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=r, a=days, b=b.const('f64', bks.DAY))
-    fb.op('Add', dst=r, a=r, b=now)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, RW_DONE), fb.dyn(fac), fb.dyn(r))
-
-
-def clear_reach_eta(fb, b, cx, fac):
-    """Research side, every steer pass before the pick: no water-source research is known to run."""
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, RW_DONE), fb.dyn(fac))
-
-
-def _reach_ready(fb, b, cx, fac, t, no, dst):
-    """`dst` (f64 reg) = the game time the faction's reach opens: its water-source research finishes; jumps to `no` unless the faction is
-    reach-held now (`reach_short`) with a failed walk's shortfall one source closes, and the research is still ahead."""
-    reach_short(fb, b, cx, fac, no)
-    v = _map_val(fb, b, cx, _global_map(fb, b, cx, 'rneed'), fac, no)
-    fb.op('JSGt', a=v, b=b.const('f64', REACH_SRC_MS), offset=no)
-    _map_val(fb, b, cx, _global_map(fb, b, cx, RW_DONE), fac, no, dst=dst)
-    fb.op('JSLte', a=dst, b=t, offset=no)
-
-
 def _power_days(fb, b, cx, fac, pb, pn, no, dst):
     """`dst` (f64 reg) = days to buy the power the refused candidates lack (`pn` bar - `pb` free power) with Manpower; jumps to `no` when no
     production closes it (the bar is not above the free power, command points are full, no net Manpower, or the stock already covers it)."""
@@ -157,21 +129,12 @@ def post_ready_set(fb, b, cx, fac, t, why, waiting, dng, zero, pb, pn):
     fb.label(done)
 
 
-def post_ready_no(fb, b, cx, fac, t, why, nc, zero):
+def post_ready_no(fb, b, cx, fac, t, why):
     """Muster side, on the path with no denial reading: a pick that needs no foothold (`footx` why 1 / 3: the base is in reach) is ready
-    now (DEN_READY = t); a pick that found no candidate (why 4, `nc` f64 reg 0) while the reach holds it is ready when `_reach_ready`
-    says; any other pick has no estimate (removed). Falls through."""
-    rdy, done, rm = _uid('drr'), _uid('drd'), _uid('drm')
+    now (DEN_READY = t); any other pick (a reach hold included) has no estimate (removed). Falls through."""
+    rdy, done = _uid('drr'), _uid('drd')
     fb.op('JEq', a=why, b=b.const('i32', 1), offset=rdy)
     fb.op('JEq', a=why, b=b.const('i32', 3), offset=rdy)
-    fb.op('JNotEq', a=why, b=b.const('i32', 4), offset=rm)
-    fb.op('JSGt', a=nc, b=zero, offset=rm)
-    r = fb.reg(cx.t('f64'))
-    _reach_ready(fb, b, cx, fac, t, rm, r)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.DEN_READY), fb.dyn(fac), fb.dyn(r))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.DEN_READY_T), fb.dyn(fac), fb.dyn(t))
-    fb.op('JAlways', offset=done)
-    fb.label(rm)
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.DEN_READY), fb.dyn(fac))
     fb.op('JAlways', offset=done)
     fb.label(rdy)

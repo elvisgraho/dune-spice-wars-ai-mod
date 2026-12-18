@@ -77,7 +77,7 @@ def _wait_days(fb, b, cx, fac, cost, wait, no):
 
 
 def build_auth_build(cx, helpers, new_ids, inner):
-    """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by reach-water instead of `inner`
+    """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by wonder-steer instead of `inner`
     (the econ score under it); see the module doc. NaN (an invalid, banned or besieged pair) is kept for every pair but an
     Authority kind that econ let through under siege. Fails safe: inner's score on error."""
     from rules.trade import auth_bound   # local: trade reaches the council and research rules

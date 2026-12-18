@@ -351,9 +351,7 @@ def _install(cx, helpers, new_ids):
     report['auth-build'] = 1
     mrk = build_main_rank(cx, helpers, new_ids, aub)  # main-base buildings above village buildings once the income supports them, noted into the reservation (rules/mainrank.py)
     report['main-rank'] = 1
-    rwt = build_reach_water(cx, helpers, new_ids, mrk)  # a water producer first while the reach is short (rules/build.py)
-    report['reach-water'] = 1
-    wnd = build_wonder(cx, helpers, new_ids, rwt)  # wonders: near our base, away from the middle, on discounts (rules/build.py)
+    wnd = build_wonder(cx, helpers, new_ids, mrk)  # wonders: near our base, away from the middle, on discounts (rules/build.py)
     report['wonder-steer'] = 1
     afw = build_airfield(cx, helpers, threat, new_ids, wnd)  # remote villages: Airfield first, spaced (rules/build.py)
     report.update(build_turret_steer(cx, helpers, threat, cover, new_ids, inner=afw,
