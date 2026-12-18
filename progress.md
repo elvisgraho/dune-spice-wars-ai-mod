@@ -1686,7 +1686,7 @@ Base kill and armies:
 - Macro audit govlead 065454 / killplan 061533 (agent; day = g/30): taxes paid on time (5/5, 7/7). Banked Authority without
   a capture (`snap` au vs `nolaunch` Annex NotEnoughArmies / NoAvailableArmy): killplan Harkonnen d73-134 no capture (au 32
   -> 398), Fremen d60-105 au 209-434 (`nlarm` ms 12: armies in vanilla Military orders); govlead Fremen at the 500 cap
-  d136-175 (Fremen stall agent; an expansion-duty army out of vanilla Military orders follows its report). Agents on: govlead Harkonnen pillaged neutral Gdak (g840) / Qadlulah (~d35) with au 350-445
+  d136-175 (Built 44). Agents on: govlead Harkonnen pillaged neutral Gdak (g840) / Qadlulah (~d35) with au 350-445
   and `space Annex stuck`, before Instill Fear (d70), annexed only d150 / d155 (raid.py C2 gate); expansion research late or
   never (LayoftheLand d136-171 / never, LocalDialect after the CHOAM chain, OutpostLogistics only Fremen / Harkonnen);
   Atreides researched WaterSellers d41 but built no Crafts Workshop (first pick d107, `bstall` r157 village slots full);
@@ -1698,6 +1698,14 @@ Base kill and armies:
   Corrino's per-1 %), a sale returns 0.8 / 1.4 of the quote, and the lots pushed the quote to ~480 past CH_STAKE_PX 200 (our
   stake buys answered `price` 43 x). `siegespend.py` now skips the call for every AI of ours; `_stake_buy` is the one buyer.
   Check: no `chtx src ai` for our AIs, `chbuy` only for Corrino / Harkonnen / Smugglers lines or a block / route.
+  Built (44) (3ca2c5b, unrun): govlead Fremen at Authority 500 g3960-5200 with 13-19 armies idle. Max supply is water
+  (`Army.getMaxResStock("Supply")` adds val x owner Water balance): `snap` wat 50 -> 11.5 as armies grew 12 -> 19-23 took
+  `ms` 330 -> 105, reach ~440 -> ~139 off our land; Ulval 143 / Zay-dak ~150 were over the plain cap by 1-10 (`trippick`
+  `cand` 1-6, `NotEnoughArmies`) while a ready Supply Drop sat idle 1200 g (`sdrop-trip` lifted only targets beyond vanilla's
+  `maxSupplyDistZones`). Now `sdrop-trip` also lifts a near order whose plain read fails; `aimod_vsupd` (drop credited)
+  feeds siege-join's filters and `areach`; `trippick` logs `ms` / `cst` / `cap`. Check: `sdrop lock why trip` on a near
+  Annex / Liberate, no `wfail InsufficientSupply` after it, a capture and the next hop at `ms` <= 130. Agent on (post-neutral
+  capture): the step / foothold capture is base-kill-only, water is not steered for reach, Zay-dak `req` 2.0 vs fc 1.24.
 - Turret lethality (`TURRET_H` 1500, guess): no turret sample in `sfire` (`cv` 0). Needs one army sieging several 2+
   turret villages with no defenders plus a main-base siege; take TURRET_H from the excess over the 3.1 life/s baseline.
 - Oppression: compare `soln` and rebel armies with a non-casting match on the same seed before raising `OPP_REBEL_DAYS`
