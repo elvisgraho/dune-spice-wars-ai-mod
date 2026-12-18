@@ -831,12 +831,12 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffdp, src=b.const('f64', 1))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.DENY), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.DENY_NEED), fb.dyn(fac), fb.dyn(ffdn))
-    post_ready_set(fb, b, cx, fac, t, ffwy, ffpd, dng, zero)  # rules/denwait.py: when this capture can start as far as Authority goes (bks.DEN_READY)
+    post_ready_set(fb, b, cx, fac, t, ffwy, ffpd, dng, zero, ffpb, ffpn)  # rules/denwait.py: when this capture can start as far as Authority goes (bks.DEN_READY)
     fb.op('JAlways', offset='dn_d')
     fb.label('dn_no')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.DENY), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.DENY_NEED), fb.dyn(fac))
-    post_ready_no(fb, b, cx, fac, t, ffwy)  # no reading: a pick that needs no foothold is ready now, any other has no estimate
+    post_ready_no(fb, b, cx, fac, t, ffwy, ffnc, zero)  # no reading: a pick that needs no foothold is ready now, any other has no estimate
     fb.label('dn_d')
     # chain reading (maps `bcfnt` / `bcfnd`, read by the Underworld HQ cap only: uhq.py): the pick found candidates and ended on the Annex
     # cost (why 4) or on the armies (why 5): the cheapest candidate's cost is kept from the HQ installs. The denial reading above is

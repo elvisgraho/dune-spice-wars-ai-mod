@@ -89,6 +89,7 @@ from rules.armyclaims import _bk_target
 from rules.build import redirect_all
 from rules.dipobs import _call_orig, _shell
 from rules.reachwater import reach_short
+from rules.denwait import clear_reach_eta, post_reach_eta
 from rules.doctrine import _is_fac
 from rules.game_data import game_rows
 from rules.victory import VK_RAW
@@ -513,6 +514,8 @@ def _faction(fb, b, cx, fac, res, dvl, now, owners, s):
         fb.op('Add', dst=sc0, a=sc0, b=b.const('f64', RR_W))
         b.call('haxe.ds.StringMap.set', res, fb.string(t), fb.dyn(sc0))
         fb.op('Mov', dst=s.pick, src=fb.string(t))
+        if ki == REACH_KEY:   # the pick IS the water source's chain: when it lands is the reach's ready time (rules/denwait.py)
+            post_reach_eta(fb, b, cx, 1, now, s.t)
         chain_ids = {i for i, _ in ch}
         for o, (live, k, _, _) in enumerate(owners):   # the owners this chain serves: their target is on it
             for kj, tj, _ in cands:
@@ -557,6 +560,7 @@ def build_research_steer(cx, helpers, new_ids):
     dvl = b.call('ent.Faction.get_developments', 1)
     fb.op('JNull', reg=dvl, offset='end')
     s = _Pick(fb, b, cx)
+    clear_reach_eta(fb, b, cx, 1)   # re-posted below when this pass's pick is the water source
     for fac in factions():
         nf = _uid('rf')
         _is_fac(fb, b, cx, 1, fac, nf)

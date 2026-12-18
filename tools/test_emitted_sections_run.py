@@ -149,6 +149,26 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual((row['ca'], row['nf'], row['rf'], row['ub']), (150, 2, 1, 3))
                 self.assertIn(row['cp'], (0, 1))
 
+    def test_muster_ready_time_of_a_reach_or_power_held_member_runs(self):
+        """The muster's ready-time post (rules/denwait.py) for a pick with no candidate under a reach reading (research of a water source
+        ahead) and for a power-refused pick bought with Manpower runs to the end of the `footx` section. Not a time."""
+        by_name = {'ent.Faction.getResource': lambda f, i: 10.0, 'ent.Faction.getCachedResNetProd': lambda f, i: 8.0}
+        for why, nc, npw in ((4, 0.0, 0.0), (5, 2.0, 2.0)):
+            with self.subTest(why=why):
+                fac, ld = Obj(kind='Fremen'), Obj()
+                p = self.p.setup('_emit_muster', ffv=None, cpm=False, ffwy=why, ffnc=nc, ffnk=0.0, ffnl=0.0, ffms=0.0, ffng=0.0, ffnl2=0.0, ffcm=1048576.0, t=100.0, fac=fac, ld=ld,
+                                 zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0, ffca=150.0, ffnf=2.0,
+                                 ffrf=1.0, ffub=3.0, ffup=0.0, ffpd=0.0, fful=0.0)
+                p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
+                p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+                m = p.map_ids
+                for name, v in (('aend', 'NotEnoughArmies'), ('rneed', 30.0), ('rnt', 100.0), ('rwdn', 200.0)):
+                    if name in m:
+                        p.maps[m[name]][fac] = v
+                p.logs = []
+                self.reaches(p, 'ff_d', {'ff_xd'})
+                self.assertTrue(any(r.get('act') == 'footx' for r in p.logs))
+
     def test_muster_scan_skips_a_village_nobody_can_attack(self):
         """A candidate the engine says cannot be attacked (`canBeAttacked` false) goes back to the scan and is counted (`ffub`);
         an attackable one passes on to the cost test."""

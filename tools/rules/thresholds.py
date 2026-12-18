@@ -978,6 +978,10 @@ CAP_PA_NEAR_R = 350   # a neutral village this near one of an Atreides leader's 
 CAP_PA_FIN_D = 45     # days: ... while the leader's published finish (`bkdh`) is within this (a guess; 091121 `fin` was 1-40 d from g1700)
 RACE_REF = 275        # Authority a level-2 member keeps for the foothold while no denial reading is fresh AND the muster never priced a foothold (bks.foot_cost wins; annex/scoring.py race reading; killplan 20261217-231522 `footx` cm 241-309, why-4 cost 275-280)
 DEN_HOLD_GAP = 0.4   # the leader's village is saved for (no swap to a cheaper neutral) while its missing Authority is under this share of its cost
+# ready times of a reach- / power-held coalition member (rules/denwait.py, Built (105)); every one reads as a lower bound of the real time
+REACH_SRC_MS = 45   # max supply one water source (+10 net water a day: Desert Trekkers / Army Logistics) adds at the least: 4.7 per water (live 065454: 105 at 11.5, 130 at 16.5, 165 at 24, 240 at 39); a failed walk short by more is not closed by it
+DEN_PW_MP = 1090    # power one Manpower buys (H_Trooper 43.6k power for 40 Manpower, as VAL_PW_K); elite units buy more, so the time is the early side
+DEN_RES_MP = 3      # resource sheet index of Manpower
 # Annex holds yield (rules/annex/hold.py): a dearer target saved for (ring village, own focus) stands only while its missing Authority
 # arrives within AHOLD_SOON game s at the net production; else an affordable candidate is taken now (Fremen g2184-2364: Kul c 139,
 # 47 short at ~0.25 / s, held Ulval c 87 away for ~180 s)
