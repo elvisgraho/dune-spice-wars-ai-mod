@@ -24,7 +24,8 @@ Our sieges (Military order on a structure), and any other Military order (hunt) 
 stray army on the way is): before Action the targeted army alone steps onto rock and stays in the order, held there while the
 worm is near (aimod_wormonly: vanilla's Regroup / Engage march call and our gather / stage / desert-step / spos skip it,
 strike.py strike_skip / common._skip_striking); in Action it leaves the order by removeUnit
-(its last army stays). A Resupply keeps its order (its armies on sand move, a Regroup walk resumes). Other orders (a lone-army Military order, raid walk, Discovery, ...) are stopped and their armies on
+(its last army stays); when that leaves the order's live balance under WORM_CUT_B (_remnant_cut) the order is cancelled and
+the remnant is free with the fled armies (`wcut`; the next launch takes them as one). A Resupply keeps its order (its armies on sand move, a Regroup walk resumes). Other orders (a lone-army Military order, raid walk, Discovery, ...) are stopped and their armies on
 sand moved. Logs `wflee` per moved army (a, rock found, d to the point, w worm distance, ok). In a trap.
 Each moved army's escape is scored against its ring's other land points, logged `wesc` (_esc_shadow): that evaluator
 runs before the Move and its best point is sent when it beats the flee's own by WESC_GAIN. WORM_EDGE_M: a rock point then goes that much deeper along the escape ray when that is rock too
@@ -340,6 +341,30 @@ def _episode_close(fb, b, cx, helpers, fac, a, wepi, t):
     fb.label(none)
 
 
+def _remnant_cut(fb, b, cx, helpers, ctrl, fac, o, cancel):
+    """After a worm-threatened army left the siege `o` in Action (its other armies stay, see module doc): when the
+    order's live balance (vanilla getOrderPowerBalance: the armies still in it vs the defenders, militia included)
+    is below WORM_CUT_B the remnant cannot hold the target, so the order is cancelled and its armies are free again;
+    the fled armies and the remnant are picked up together by the next launch. Atreides' 12-army Annex of Tuo-Al'mah
+    (choamcouncil 011037, g1729-1733: the stack's 9 trailing armies stood 270 from the village on worm sand while
+    3 had reached it) lost 9 in one pass: b 4.1 -> 0.03, and the 3 sat in the militia's fire 110 s (2 died, the
+    last left at 34% life) because nothing judged them: retreat's village balance only raises, the warzone counts no
+    militia. 0 is vanilla's "no units / no zone" answer, not a lost fight. Logs `wcut` (f, oid, n armies left, b)."""
+    g = fb.try_()
+    end = _uid('wcut_end')
+    aiu = b.field(ctrl, 'aiUnits')
+    fb.op('JNull', reg=aiu, offset=end)
+    ob = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ob, src=b.call('logic.ai.AIUnits.getOrderPowerBalance', aiu, o))
+    fb.op('JSLte', a=ob, b=b.const('f64', 0), offset=end)
+    fb.op('JSGte', a=ob, b=b.const('f64', WORM_CUT_B), offset=end)
+    _log_ev(fb, b, cx, helpers, 'wcut', [('f', fb.get(fac, 'kind')), ('oid', fb.get(o, '__uid')),
+                                         ('n', b.field(b.field(o, 'units'), 'length')), ('b', ob)])
+    _order_change(fb, b, cx, o, 'stop', cancel)
+    fb.label(end)
+    fb.end_try(g)
+
+
 def build_worm_flee(cx, helpers):
     """aimod_wormflee(mil, dt) (see module doc)."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
@@ -522,6 +547,7 @@ def build_worm_flee(cx, helpers):
     fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='odone')
     fb.op('JSLte', a=b.field(units, 'length'), b=one, offset='army')
     _take_army(fb, b, cx, o, a)
+    _remnant_cut(fb, b, cx, helpers, ctrl, fac, o, cancel)
     fb.op('JAlways', offset='odone')
     # a Resupply keeps its order: vanilla's fight retreat re-issues it every AIUnits
     # tick, so a Cancel only churned (a Fremen pair to Damnun: 14 cancels in 26 s, match 2026-12-15). Its armies

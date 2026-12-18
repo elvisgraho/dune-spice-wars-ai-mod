@@ -402,7 +402,12 @@ accepted escapes. Preserve Resupply and the unaffected mission where possible. A
 a recovery walk requires the original eligible order in Regroup. Do not replay an old attack
 or overwrite Engage or Action. Evaluate simultaneous losses per warning, time away from the
 objective, repeated escapes and completion. A single loss can cost less than abandoning a
-capture. **Worm rides.** `ride.py` supplies transport to a legal order. Keep the walking fallback and avoid
+capture. A siege in Action keeps its place while armies leave it one by one, but a remnant the worm flee leaves with
+a live order balance under the retreat ratio (`WORM_CUT_B`) is cancelled with the order (`wcut`): the fled armies and the
+remnant are free together and the next launch sizes the capture again, instead of 2-3 armies fighting the militia at b 0.03
+(choamcouncil 011037, Atreides' Tuo-Al'mah Annex: 9 of 12 left in one pass at g1733 because the worm sat on the trailing
+stack 270 from the village, the 3 that had arrived died or fled worn 110 s later). The retreat judge cannot do it:
+its village balance only raises (`bkbal`) and the warzone counts no militia. **Worm rides.** `ride.py` supplies transport to a legal order. Keep the walking fallback and avoid
 spending a thumper on neutral pillage. The engine refuses a ride plan unless a flood from the target reaches sand of our own
 zones inside the worm range (REVERSING "Worm ride thumper slots"): the plan gate and the supply filters ask the engine's
 own flood (`common._ride_reach`) and credit no ride for a target it refuses, so those orders are judged on their walk.
@@ -599,7 +604,7 @@ of the leader village it steps toward). Rows: `bkpress` / `strat` / `raid` start
    (M 331k < H 362k, still launched; won at fight b 149, Ey-ron's relief never arrived whole: `sengage` H 150k).
    Checked 011037: no launch blind spot there; a short force is deliberately not refused (strikes on bases / leaders
    must not be blocked). The Atreides 2-army Tuo Annex of g1800 was a 12-army order (g1697, M 649k vs H 367k)
-   cut to 2 by `worm.build_worm_flee` removals at g1729, not a sizing miss.
+   cut to 3 by `worm.build_worm_flee` removals at g1733 (9 in one pass, then 2 died), not a sizing miss; see Worms.
    Raid checks its selected group. Neither a press nor a passing gate proves an order was created.
 3. **Keep.** `_press_force` includes Military orders on the target plus eligible spares. It uses the full-array forecast.
    Check overlap, late arrivals and the smaller window during occupation. A new enemy, loss of a
