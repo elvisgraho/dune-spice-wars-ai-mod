@@ -35,13 +35,30 @@ def note_reach_need(fb, b, cx, army, cost, cap):
     _record_need(fb, b, cx, own, need, u)
 
 
-def note_reach_short(fb, b, cx, fac, need):
-    """The campaign's own walk (rules/bkcamp/muster.py `_village_leg`, the foothold pick's reach): Faction register `fac` lacked
-    `need` (f64 register, max supply) to walk to a candidate. Written into the same `rneed` / `rnt` record as `note_reach_need`
-    (the walk's own price (route x SUP_U + BC_VIL_ARR) - max supply is already in max supply units, no SD_VAN_K); a campaign
-    whose pick finds nothing in reach asks for water as an Annex walk does (killplan 20261218-112940 Smugglers `footx` why 4
+def min_lack(fb, b, arr, leg, lack, short):
+    """`_village_leg`'s tail for a pick (`lack` given): `leg` (f64 register) is the supply left after the walk's price. Falls through
+    when it still leaves `arr`; otherwise folds the shortfall `arr` - `leg` into `lack` (f64 register, the smallest of the pass,
+    initialised high) and jumps to `short`."""
+    ok = _uid('mlk')
+    fb.op('JSGte', a=leg, b=b.const('f64', arr), offset=ok)
+    fb.op('Sub', dst=leg, a=b.const('f64', arr), b=leg)
+    fb.op('JSLte', a=lack, b=leg, offset=short)
+    fb.op('Mov', dst=lack, src=leg)
+    fb.op('JAlways', offset=short)
+    fb.label(ok)
+
+
+def note_pick_lack(fb, b, cx, fac, lack, dropped, nc):
+    """The campaign's own walk (rules/bkcamp/muster.py `_village_leg`, the foothold pick's reach), emitted where the pick ends with
+    no candidate (`footx` why 4): when candidates were dropped for reach (`dropped`, f64 register) and none reached the cost test
+    (`nc`), Faction register `fac` lacked `lack` (f64 register, the smallest over the dropped, max supply units: the walk's price
+    (route x SUP_U + BC_VIL_ARR) - max supply, no SD_VAN_K) and writes the same `rneed` / `rnt` record as `note_reach_need`. A pick
+    that found a candidate has no supply problem, so nothing is written then (killplan 20261218-112940 Smugglers `footx` why 4
     `nc` 0 `nl` 8-12 g1215-1770, max supply 125-145, no Annex walk failed in that window, so no water was asked for)."""
-    _record_need(fb, b, cx, fac, need, _uid('rns'))
+    u = _uid('rns')
+    fb.op('JSLte', a=dropped, b=b.const('f64', 0), offset=u + 'x')
+    fb.op('JSGt', a=nc, b=b.const('f64', 0), offset=u + 'x')
+    _record_need(fb, b, cx, fac, lack, u)
 
 
 def _record_need(fb, b, cx, own, need, u):

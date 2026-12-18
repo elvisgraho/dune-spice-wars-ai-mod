@@ -9,7 +9,7 @@ from rules.bkcamp.phase import BC_KS_KIT_WAIT
 from rules.bkcamp.capkeep import owned_member, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
-from rules.reachwater import note_reach_short
+from rules.reachwater import min_lack, note_pick_lack
 from rules.bkcamp.vstrike import vs_if, vs_l2, vs_launch, vs_need, vs_power, vs_shift, vs_turret, vs_walk
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
@@ -150,7 +150,7 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, lack=
     `walker` (bool register, claim loop only): the go is out and `x` is already off our land (more than BC_STAGE_AT from it) on the way to
     the village: it is not refused while the route on is no longer than the way back to our land (a refusal sends it home with the same
     drain over a longer way, and the pack splits: killplan 20261218-082449 Harkonnen -> Rabnah `footgo` g2770 sent 10, `mskip` `gs` 7 `n` 0 at g2800).
-    `lack` (f64 register, the pick's `sup` is a max supply): set to the supply the walk is short of (BC_VIL_ARR - what is left), read at `short`."""
+    `lack` (f64 register, the pick's `sup` is a max supply): the smallest supply a refused walk is short of (BC_VIL_ARR - what is left)."""
     u = _uid('vleg')
     leg, lnd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Call3', dst=leg, fun=helpers['rlenw'], arg0=x, arg1=tgt, arg2=b.const('f64', 0))
@@ -168,7 +168,7 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, lack=
     fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
     fb.op('Sub', dst=leg, a=sup, b=leg)
     if lack is not None:
-        fb.op('Sub', dst=lack, a=b.const('f64', BC_VIL_ARR), b=leg)
+        return min_lack(fb, b, BC_VIL_ARR, leg, lack, short)
     if walker is None:
         fb.op('JSLt', a=leg, b=b.const('f64', BC_VIL_ARR), offset=short)
         return
@@ -449,7 +449,8 @@ def _emit_muster(c):
     # health a day (data Army_Supply_NoSupplies_MaxHealthDamageRatio 1) and max supply is per faction (125 -> 250 over a game,
     # Smugglers 200-420), not per stack
     ffrc = fb.reg(cx.t('bool'))  # the candidate's capture puts the base in reach
-    ffln = fb.reg(cx.t('f64'))  # the supply the candidate's walk lacks (`_village_leg` `lack`)
+    ffln = fb.reg(cx.t('f64'))  # the least supply a dropped candidate's walk lacks (`_village_leg` `lack`)
+    fb.op('Mov', dst=ffln, src=b.const('f64', 1 << 20))
     # candidates the scan dropped: `ng` not nearer the base than our staging (a village past FF_MIN, beyond BC_FOOT_NEAR), `nl` out of the
     # stack's supply reach (`_village_leg` with the largest max supply `ms`): `nc` 0 with `nl` > 0 = the reach, not the map
     b.loop_head('ffl')
@@ -490,7 +491,6 @@ def _emit_muster(c):
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_nl')
     fb.op('Add', dst=ffnl2, a=ffnl2, b=b.const('f64', 1))
-    note_reach_short(fb, b, cx, fac, ffln)  # the water gate's reading (rules/reachwater.py): a pick out of reach asks for max supply
     fb.op('JAlways', offset='ffl')
     # a foothold within reach too (`_village_leg` from our staging; user 2026-10-25, match 67: Harkonnen walked from Hayras
     # 850 through enemy land toward Lamtah next to Arrakeen and turned back starving): else a step gets us closer
@@ -660,6 +660,7 @@ def _emit_muster(c):
     fb.label('ffl_d')
     fb.op('JNotNull', reg=ffv, offset='ffl_h')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 4))
+    note_pick_lack(fb, b, cx, fac, ffln, ffnl2, ffnc)  # no candidate, some dropped for reach: the water gate's reading (reachwater.py)
     fb.op('JSLte', a=ffnp, b=zero, offset='ff_d')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 5))  # a candidate the power test refused: the pick ended on power
     fb.op('JAlways', offset='ff_d')
