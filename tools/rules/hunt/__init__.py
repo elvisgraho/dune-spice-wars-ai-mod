@@ -276,6 +276,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # (b) contest candidates: villages near our land besieged by an at-war faction (objective: weight CONTEST_W,
     # the group is anchored on the village)
     fb.label('cdone')
+    fb.op('Null', dst=v)  # no contest village yet (the raider pass (c) reaches eval with an empty village list)
     fb.op('Null', dst=gtg)
     fb.op('Mov', dst=mode, src=one)
     fb.op('Mov', dst=i, src=zi)
