@@ -33,7 +33,7 @@ class QuestHold(unittest.TestCase):
                    'ent.Faction.getCachedResNetProd': lambda f, k: net,
                    'logic.faction.Contracts.getNextContractDate': lambda c: now + rem}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
-        p.handlers[frame['fid']] = lambda *a: called.append(a)
+        p.handlers[frame['fn'].findex.value] = lambda *a: called.append(a)  # vanilla Subquest.complete
         end = p.run(0, {'r', 'h'})
         return end, bool(called), [r for r in p.logs if r.get('e') == 'qhold']
 

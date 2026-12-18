@@ -67,7 +67,8 @@ needs a leader finish far past the hegemony / CHOAM / governor finishes seen so 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
-from rules.thresholds import KILL_DAYS_DIV
+from rules.cfire import CF_TRAIT
+from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
 
 VPLAN_LOG = 60    # s between `vplan` rows per faction
 SELF_RACE = 1.0   # our own ETA at most this x the leader's: we race, we don't join. 1.0: a faction that finishes AFTER the leader
@@ -102,6 +103,10 @@ VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
 VK_T1 = 'vkt1'       # faction -> game time its intervene first saw the base lower than at VK_L0 (the observed pace counts from here)
 VK_TP = 'vktp'       # faction -> time of its last pass here (VK_T1 moves forward by the gap while the response is not intervene)
 VK_LS = 'vkls'       # faction -> the base's life ratio before that damage (VK_L0 then); both outlive a switch to disrupt on the same leader
+VK_SC = 'vksc'       # faction -> commit time of the latest strike on the campaign base it saw (map `bcsk`)
+VK_SH = 'vksh'       # faction -> the base's life ratio at that commit
+VK_SL = 'vksl'       # faction -> the lowest life ratio seen since it (SH - SL: what that strike took)
+VK_SE = 'vkse'       # faction -> the last time that strike was still taking the base's life (its end once the phase leaves 2)
 VP_SAFE = 1.25   # a kill that starts must end before the leader's win with this margin
 VP_OBS_MIN = 0.25  # life ratio the campaign must have taken off before the observed pace replaces the prior: under it the damage is one wave or
 #                    two, a wave's damage per cycle that no clock can tell from a pace. A guess; the waves of killplan 040226 took 10-15% each
@@ -287,6 +292,92 @@ def build_victory_tick(cx, helpers):
     be = bks.camp_base(fb, b, cx, fac, cur, 'v_lr')  # the base our campaign is bound to (a Corrino base that is not its first)
     fb.op('Mov', dst=lr, src=b.call('ent.Entity.get_lifeRatio', be))
     fb.label('v_lr')
+    # ---- the strike's pace (docs/AI-POLICY.md "Victory planner", strike pace). A strike committed on the base (map `bcsk`, phase 2) is the
+    # campaign's own try: its abort / spent / bad-trade rules end it into a regroup, and until then the response is not re-priced by
+    # a cadence (killplan 082449: at g2500, 45 s into the first joint strike that took the base 36102 -> 30188 at 150-290 hp/s, the
+    # observed pace since the first damage (35 days of 1070 s, two weak tries and their muster) replaced the prior at the 0.25 mark:
+    # `kd` 29 -> 73 against `elr` 41, `rej kill`, `disrupt`, level 1, every member `release go` in the fight). The live pace
+    # (the life taken since the commit over the days since) prices the rest of the kill; before VP_LIVE_MIN is taken, or while a
+    # Cease Fire stands on the base's zone (bkcamp/cfhold.py: the go's clocks stand, its members pivot to a village), the plan holds
+    # (`nrj`). Between strikes the strikes still needed at the last one's yield (base life / what it took), each its span plus the
+    # campaign's own re-arm time (VP_REARM_S), plus the days the re-arm is overdue, stand in for the whole-history pace when faster: the
+    # older tries were piecemeal. The samples are this faction's own, per leader (dropped with the first-damage anchor)
+    liv, nrj = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=liv, value=False)
+    fb.op('Bool', dst=nrj, value=False)
+    lvd, ddb = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the live pace's damage days / the last strike's re-arm pace (-1: none)
+    fb.op('Mov', dst=lvd, src=b.const('f64', -1))
+    fb.op('Mov', dst=ddb, src=b.const('f64', -1))
+    fb.op('JNull', reg=be, offset='v_nlv')
+    otvb = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
+    fb.op('JNull', reg=otvb, offset='v_nlv')
+    fb.op('JNotEq', a=b.cast(otvb, 'ent.Faction'), b=cur, offset='v_nlv')  # the stored decision is about this leader
+    scm, shm, slm, sem = (_global_map(fb, b, cx, n) for n in (VK_SC, VK_SH, VK_SL, VK_SE))  # before the jump to v_nlg, which reads them
+    skv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))
+    fb.op('JNull', reg=skv, offset='v_nlg')  # no strike committed on it now (a new go clears it): between strikes
+    skt, h0, sc_, yl, cyv = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('SafeCast', dst=skt, src=skv)
+    fb.op('Mov', dst=h0, src=lr)
+    h0v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_HP0), fb.dyn(be))
+    fb.op('JNull', reg=h0v, offset='v_h0')
+    fb.op('SafeCast', dst=h0, src=h0v)
+    fb.label('v_h0')
+    scv = b.call('haxe.ds.ObjectMap.get', scm, fb.dyn(fac))
+    fb.op('JNull', reg=scv, offset='v_nsk0')
+    fb.op('SafeCast', dst=sc_, src=scv)
+    fb.op('JSLt', a=sc_, b=skt, offset='v_nsk0')
+    fb.op('JSGt', a=sc_, b=skt, offset='v_nsk0')
+    _map_val(fb, b, cx, slm, fac, 'v_skd', dst=yl)  # the same strike: the lowest life it has taken the base to
+    fb.op('JSGte', a=lr, b=yl, offset='v_skd')
+    b.call('haxe.ds.ObjectMap.set', slm, fb.dyn(fac), fb.dyn(lr))
+    fb.op('JAlways', offset='v_skd')
+    fb.label('v_nsk0')  # a new strike (or the first seen): its samples start here
+    b.call('haxe.ds.ObjectMap.set', scm, fb.dyn(fac), fb.dyn(skt))
+    b.call('haxe.ds.ObjectMap.set', sem, fb.dyn(fac), fb.dyn(skt))
+    b.call('haxe.ds.ObjectMap.set', shm, fb.dyn(fac), fb.dyn(h0))
+    b.call('haxe.ds.ObjectMap.set', slm, fb.dyn(fac), fb.dyn(lr))
+    fb.label('v_skd')
+    # the strike is on: phase 2 of the campaign's base
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
+    fb.op('JNull', reg=phv, offset='v_nlg')
+    phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=phi, src=phv)
+    fb.op('JNotEq', a=phi, b=b.const('i32', 2), offset='v_nlg')
+    fb.op('Bool', dst=liv, value=True)
+    fb.op('Bool', dst=nrj, value=True)
+    zlv = b.call('ent.Entity.get_zone', be)
+    fb.op('JNull', reg=zlv, offset='v_nzc')
+    _has_trait(fb, b, cx, zlv, CF_TRAIT, 'v_nlv')  # a Cease Fire on the zone: the base cannot be hit, no pace to read
+    fb.label('v_nzc')
+    fb.op('Sub', dst=yl, a=h0, b=lr)  # the life this strike has taken
+    fb.op('JSLt', a=yl, b=b.const('f64', VP_LIVE_MIN), offset='v_nlv')
+    fb.op('Sub', dst=cyv, a=t, b=skt)
+    fb.op('SDiv', dst=cyv, a=cyv, b=b.const('f64', DAY))
+    fb.op('JSLte', a=cyv, b=b.const('f64', 0), offset='v_nlv')
+    fb.op('Mul', dst=lvd, a=lr, b=cyv)
+    fb.op('SDiv', dst=lvd, a=lvd, b=yl)  # the base's days left at this strike's pace
+    b.call('haxe.ds.ObjectMap.set', sem, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset='v_nlv')
+    fb.label('v_nlg')
+    # between strikes: the strikes still needed at the last one's yield, each a try's span plus the campaign's own re-arm (regroup, muster,
+    # approach: VP_REARM_S); a re-arm that takes longer than that adds the days it is overdue
+    _map_val(fb, b, cx, shm, fac, 'v_nlv', dst=yl)
+    _map_val(fb, b, cx, slm, fac, 'v_nlv', dst=h0)
+    fb.op('Sub', dst=yl, a=yl, b=h0)  # what the last strike took
+    fb.op('JSLt', a=yl, b=b.const('f64', VP_YIELD_MIN), offset='v_nlv')
+    _map_val(fb, b, cx, scm, fac, 'v_nlv', dst=sc_)
+    _map_val(fb, b, cx, sem, fac, 'v_nlv', dst=cyv)
+    fb.op('Sub', dst=sc_, a=cyv, b=sc_)  # its span, s
+    fb.op('Add', dst=sc_, a=sc_, b=b.const('f64', VP_REARM_S))
+    fb.op('Mul', dst=ddb, a=lr, b=sc_)
+    fb.op('SDiv', dst=ddb, a=ddb, b=yl)
+    fb.op('SDiv', dst=ddb, a=ddb, b=b.const('f64', DAY))
+    fb.op('Sub', dst=cyv, a=t, b=cyv)
+    fb.op('Sub', dst=cyv, a=cyv, b=b.const('f64', VP_REARM_S))
+    fb.op('JSLte', a=cyv, b=b.const('f64', 0), offset='v_nlv')
+    fb.op('SDiv', dst=cyv, a=cyv, b=b.const('f64', DAY))
+    fb.op('Add', dst=ddb, a=ddb, b=cyv)  # the days the re-arm is overdue
+    fb.label('v_nlv')
     # the damage days left of the main base at the prior rate; once this leader's base has been hit (anchor VK_T1 / VK_LS: the time of the
     # campaign's first damage and the life ratio before it) the observed pace REPLACES the prior, slower or faster: the life ratio taken
     # off since then over the days since the first damage, which counts every re-muster and walk between waves (killplan 040226: waves
@@ -325,6 +416,18 @@ def build_victory_tick(cx, helpers):
     fb.op('SDiv', dst=xs, a=xs, b=ob)  # the main base's days left at that pace
     fb.op('Mov', dst=dd, src=xs)
     fb.label('v_nobs')
+    # the strike's pace (block above): the live strike's replaces the damage days; between strikes the last cycle's does when it is faster
+    fb.op('JSLt', a=lvd, b=b.const('f64', 0), offset='v_nlo')
+    fb.op('Mov', dst=dd, src=lvd)
+    fb.op('JAlways', offset='v_lo2')
+    fb.label('v_nlo')
+    fb.op('JSLt', a=ddb, b=b.const('f64', 0), offset='v_lo3')
+    fb.op('JSGte', a=ddb, b=dd, offset='v_lo3')
+    fb.op('Mov', dst=dd, src=ddb)
+    fb.label('v_lo2')
+    fb.op('Bool', dst=idl, value=False)  # the idle slack below is the old pace's; the overdue days are in the estimate already
+    fb.op('Mov', dst=dtr, src=b.const('f64', 0))
+    fb.label('v_lo3')
     # every further active main base of the leader (Corrino has up to 2) is another VP_EXTRA base to kill
     fb.op('Mov', dst=xs, src=b.const('f64', 0))
     mbs = b.field(cur, 'mainBases')
@@ -418,6 +521,9 @@ def build_victory_tick(cx, helpers):
     fb.op('JFalse', cond=clo, offset='v_ncm')
     fb.op('Mov', dst=mode, src=fb.string('close'))
     fb.label('v_ncm')
+    fb.op('JFalse', cond=liv, offset='v_nlm')
+    fb.op('Mov', dst=mode, src=fb.string('strike'))  # priced from the strike's own pace
+    fb.label('v_nlm')
     # ---- the campaign's reach (map `bcrr`, posted by rules/bkcamp/phase.py), information only: a fresh post under 1 (the entry bar is not
     # met by the reachable power) marks the kill forecast unreliable (`ru` 1 on `vplan`; `rch` is the read, -1 none). It never changes
     # the response or the level: the attrition campaign at level 2 is what takes the leader's villages while its base is out of reach
@@ -430,7 +536,7 @@ def build_victory_tick(cx, helpers):
     fb.op('JNull', reg=rrv, offset='v_rcd')
     fb.op('SafeCast', dst=rcr, src=rrv)
     fb.label('v_rcd')
-    fb.op('JSGt', a=need, b=elr, offset='v_rej')
+    fb.op('JSGt', a=need, b=elr, offset='v_rjt')
     # the kill fits now; how long can the campaign idle before it stops fitting (map KILL_FIT, read by bkcamp/phase.py `kit_gate`)? Idle
     # days move both sides: the leader's finish `elr` falls one day per day, and with the observed pace `need` grows in proportion to the
     # days since the first damage (need / dtr per day); on the prior or the assembly count it stands. Killplan 043714: the kit wait of
@@ -447,6 +553,14 @@ def build_victory_tick(cx, helpers):
     fb.op('Mul', dst=xs, a=xs, b=b.const('f64', DAY))
     fb.op('Add', dst=xs, a=xs, b=t)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(xs))
+    fb.op('Mov', dst=resp, src=fb.string('intervene'))
+    fb.op('JAlways', offset='v_set')
+    fb.label('v_rjt')
+    # a strike on the base (or its Cease Fire, or one that has taken nothing yet) is not rejected by a cadence: the incumbent holds until
+    # the strike's own end (spent / abort / bad trade: a regroup), then the plan is priced again, from the last cycle's pace
+    fb.op('JFalse', cond=nrj, offset='v_rej')
+    _ne(fb, b, inc, 'intervene', 'v_rej')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(t))  # no idle slack to give the kit wait
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_rej')
@@ -600,6 +714,8 @@ def build_victory_tick(cx, helpers):
     fb.label('v_t1x')
     b.call('haxe.ds.ObjectMap.remove', t1m, fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', lsm, fb.dyn(fac))
+    for mp_ in (VK_SC, VK_SH, VK_SL, VK_SE):  # the strike samples go with the anchor (a different leader, a healed base)
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, mp_), fb.dyn(fac))
     fb.label('v_t1n')
     _ne(fb, b, resp, 'intervene', 'v_t1d')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', t1m, fb.dyn(fac)), offset='v_t1d')

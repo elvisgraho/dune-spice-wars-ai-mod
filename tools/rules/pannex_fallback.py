@@ -1,6 +1,7 @@
 """Peaceful Annexation fallback of the siege launch gate (siege.py step 4; AI-POLICY "Peaceful Annexation where no army
 reaches"). Split out of siege.py (size limit): the emitted code is unchanged."""
 from rules.common import *  # noqa: F401,F403
+from rules.bkstate import denial_need as bks_denial_need
 
 
 def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
@@ -22,6 +23,7 @@ def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
     # the refusal reason of the pick is the `pa` field of the `nolaunch` / `space` rows. The gauge gets Success after
     # vanilla's failure result (Annex has no onFailure blocks); the Ret comes after the trap (a jump out of it leaves
     # it installed).
+    from rules.capcontest import _forecast_capture  # lazy: capcontest star-imports the chain that imports siege
     pdone = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=pdone, value=False)
     pwhy, cwhy = fb.reg(cx.t('String')), fb.reg(cx.t('String'))  # why the ability was not used on the pick / on a village
@@ -68,10 +70,13 @@ def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
     fb.op('Mov', dst=pdd, src=pbd)  # the pick reads no distance (it passes at once); set for the bcheck path
     pi = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=pi, src=b.const('i32', -1))
+    pfc = fb.reg(cx.t('bool'))  # this candidate is a PUBLIC forecast capture of the leader of our plan (capcontest.public_slot_uid)
+    fb.op('Bool', dst=pfc, value=False)
     pvl = b.field(_state(fb, b, cx), 'villages')
     fb.op('JNull', reg=pvl, offset='pa_no')
     b.loop_head('pa_loop')
     fb.op('Null', dst=cwhy)
+    fb.op('Bool', dst=pfc, value=False)
     fb.op('JSGte', a=pi, b=b.const('i32', 0), offset='pa_vi')
     fb.op('Mov', dst=pse, src=tgt)
     fb.op('JAlways', offset='pa_cand')
@@ -84,6 +89,15 @@ def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
     fb.label('pa_cand')
     fb.op('Mov', dst=cwhy, src=fb.string('own'))
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', pse), offset='pa_next')  # the ability takes a neutral village
+    # a neutral village in the public slots of the leader of our plan (level >= 1) goes first: the ability takes no army, so it
+    # draws none off the base kill, and a village that falls to our capture is not the leader's (killplan 082449: Rabnah / Za-iel
+    # +1800 each went to the leader's own Peaceful Annex, 700+ from every member's land). Not nearer-first, the pick or not
+    from rules.armyclaims import _bk_target  # lazy: armyclaims imports bkstate
+    pld = _bk_target(fb, b, cx, pfac, 'pa_nfc')
+    _forecast_capture(fb, b, cx, pld, pse, 'pa_nfc')
+    fb.op('Bool', dst=pfc, value=True)
+    fb.label('pa_nfc')
+    fb.op('JTrue', cond=pfc, offset='pa_pok')
     fb.op('JSLt', a=pi, b=b.const('i32', 0), offset='pa_pok')
     fb.op('Mov', dst=pdd, src=_base_dist(fb, b, pse, pfac))
     fb.op('JSGte', a=pdd, b=pbd, offset='pa_next')  # a nearer one already passed
@@ -105,6 +119,17 @@ def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
     fb.label('pa_cf')
     pst = b.as_a(pse, 'ent.Structure', 'pa_next')
     fb.op('JNull', reg=pst, offset='pa_next')
+    # a forecast capture is bought only from Authority above the foothold's reading (a fresh denial reading, `bkden`): the base attack
+    # keeps its Authority; no reading, nothing held. The engine's own test below refuses a village already occupied (the leader's
+    # Annex running) or devastated
+    fb.op('JFalse', cond=pfc, offset='pa_dn')
+    pdn = bks_denial_need(fb, b, cx, pfac, 'pa_dn')
+    pau = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pau, src=b.call('ent.Faction.getResource', pfac, b.const('i32', RES_AUTHORITY)))
+    fb.op('Sub', dst=pau, a=pau, b=_annex_cost(fb, b, cx, pst, pfac))
+    fb.op('Mov', dst=cwhy, src=fb.string('den'))
+    fb.op('JSLt', a=pau, b=pdn, offset='pa_next')
+    fb.label('pa_dn')
     pres0 = _pannex_call(fb, b, cx, pabm, pst)  # EReason: Success or the refusal
     fb.op('Mov', dst=cwhy, src=fb.string('null'))
     fb.op('JNull', reg=pres0, offset='pa_next')
@@ -113,9 +138,17 @@ def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
     fb.op('Mov', dst=cwhy, src=b.call('$Std.string', fb.dyn(pres0)))
     fb.op('JNotEq', a=pri, b=b.const('i32', 1), offset='pa_next')
     fb.op('Mov', dst=pbest, src=pse)  # passes
+    fb.op('JTrue', cond=pfc, offset='pa_use')  # a forecast capture: at once
     fb.op('JSLt', a=pi, b=b.const('i32', 0), offset='pa_use')  # the pick: at once
     fb.op('Mov', dst=pbd, src=pdd)
     fb.label('pa_next')
+    # a forecast capture the ability could not take: one `pannex` row per village per 60 s, `r` = why (vil / inf / zone / hop / den /
+    # ord, or the engine's refusal: occupied by the leader's Annex, Devastated)
+    fb.op('JFalse', cond=pfc, offset='pa_nfl')
+    _throttle(fb, b, cx, 'pfcrow', pse, 60, 'pa_nfl')
+    _log_ev(fb, b, cx, helpers, 'pannex', [('f', fb.get(pfac, 'kind')), ('tgt', pse), ('inf', pinf), ('r', fb.dyn(cwhy)),
+                                           ('for', pte)])
+    fb.label('pa_nfl')
     fb.op('JSGte', a=pi, b=b.const('i32', 0), offset='pa_nx')
     fb.op('Mov', dst=pwhy, src=cwhy)  # the pick's own verdict (rows `nolaunch` / `space`, field `pa`)
     fb.label('pa_nx')

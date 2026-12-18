@@ -1439,6 +1439,28 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertIn(us, p.maps[ids['vobj']])
         self.assertTrue([r for r in p.logs if r.get('e') == 'vplan'])
 
+    def test_victory_decision_with_a_strike_on_the_base_runs(self):
+        # the strike pace (live pace, held incumbent, the last cycle's samples): the section runs to its end with a committed strike
+        # in phase 2 and with the strike gone (between strikes); never which response or days it reads
+        for strike in (True, False):
+            self.p.maps = {i: {} for i in self.p.map_ids.values()}
+            self.p.logs = []
+            p, us, lead, state, ids = self._victory_world('build_victory_tick', level=2)
+            p.maps[ids['bkl']][state] = lead
+            for m, v in (('bke', 10.0), ('bkd', 9.0), ('bkrt', 'heg')):
+                p.maps[ids[m]][lead] = v
+            p.maps[ids['bke']][us], p.maps[ids['bkrt']][us] = 40.0, 'heg'
+            p.maps[ids['vobj']][us] = 'intervene'
+            base = lead['mainBase']
+            p.maps[ids['bcp']][base] = 2
+            if strike:
+                p.maps[ids['bcsk']][base], p.maps[ids['bcsh0']][base] = 70.0, 1.0
+            p.maps[ids['vksc']][us], p.maps[ids['vksh']][us], p.maps[ids['vksl']][us] = 10.0, 1.0, 0.8
+            p.maps[ids['vkse']][us] = 40.0
+            p.handlers.update({fid: (lambda e: 0.6) for fid, n in p.names.items() if n == 'ent.Entity.get_lifeRatio'})
+            self.reaches(p, 0, {'end'})
+            self.assertTrue([r for r in p.logs if r.get('e') == 'vplan'])
+
     def test_victory_decision_record_row_carries_the_id_the_plan_rows_share(self):
         # section 5 decision record: one `vdec` row when the (response, target) is new, its `did` (kept in map `vdid`) on the
         # plan rows too; the row schema only, never which response the planner takes

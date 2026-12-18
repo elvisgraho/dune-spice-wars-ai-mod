@@ -312,6 +312,8 @@ class Probe:
             return 0
         if self.built.get(fid, ('',))[0].endswith('build_unsafe'):  # aimod_unsafe(s, self, sticky, fac): 0 = safe
             return 0
+        if self.built.get(fid, ('',))[0].endswith('build_owner_pw'):  # aimod_owner_pw(fac, s): the owner's armies in reach (0: no floor; siege smoke runs it)
+            return 0.0
         if name == '$Std.isOfType':
             v, cls = args
             return v is not None and (v.get('_cls', cls) if isinstance(v, dict) else cls) == cls
