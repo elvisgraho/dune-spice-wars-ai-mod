@@ -816,6 +816,11 @@ def _emit_go(c):
     zpx, zpy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _dist2(fb, b, z, apx, apy, zpx, zpy)
     fb.op('JSGt', a=zpx, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gz_mvp')
+    # on the point: the engaged stack still calls it in (killplan 071904 g1395-1435: 5 healthy armies stood on the ring, hp 91-100, 130 from
+    # a fight the other 7 lost, while `mbal` called the stack in: this branch admitted them before the join was read)
+    _march_slot(fb, b, cx, 'bcap', z, 'gz_pa')
+    _march_join(fb, b, cx, z, fac, t, zx, zy, 'gz_dir')
+    fb.label('gz_pa')
     _march_admit(fb, b, cx, helpers, z, fac, be)  # on the point: an explicit admission, no send
     fb.op('JAlways', offset='gz')
     fb.label('gz_mvp')
