@@ -3,6 +3,7 @@
 choice (nothing is written), and the assessment itself. Split from council.py (the 1,300-line rule limit)."""
 from rules.common import *  # noqa: F401,F403
 from rules.dipobs import _nul
+from rules.racewar import emit_racer
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'
@@ -317,8 +318,11 @@ def _cg_score(fb, b, cx, helpers, st, facs, nf, fac, tgt, te, sc):
     winner is forced into ImproveRelations with every player it is not at peace with (`Faction_ForceTruce`, docs/REVERSING.md
     "Diplomatic Congresses result"), so every war of `te` ends, nobody can refuse. Per war of `te` (the pair, other side x):
     a war of ours (te or x is `fac`) is valued by `aimod_cgwar` (+1 a war worth keeping, -1 one we want ended: the score
-    moves by -CG_OWN or +CG_OWN); a war between two others costs 1 when the faction register `tgt` (the plan's target, null
-    with none) is one of them (a coalition war on it ends); any other war is nothing to us. Higher is better."""
+    moves by -CG_OWN or +CG_OWN); a war between two others costs 1 when one of them is a racer (rules/racewar.py: the public
+    leader or the late Hegemony band: the pressure on the race ends, whoever the voter is) or the faction register `tgt` (the
+    plan's target, null with none); any other war is nothing to us. Every voter outside the war reads the same public numbers,
+    so the leader's opponents score the candidates alike and pile on one (the tie-break below), not on the candidate each own
+    war favours. Higher is better."""
     i32 = cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     lp, dn, ox, ot, av, co = (_uid(p) for p in ('cgsl', 'cgsd', 'cgsx', 'cgst', 'cgsa', 'cgsc'))
@@ -335,6 +339,8 @@ def _cg_score(fb, b, cx, helpers, st, facs, nf, fac, tgt, te, sc):
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, te, x), offset=lp)
     fb.op('JEq', a=te, b=fac, offset=ox)
     fb.op('JEq', a=x, b=fac, offset=ot)
+    emit_racer(fb, b, cx, st, te, co)
+    emit_racer(fb, b, cx, st, x, co)
     fb.op('JNull', reg=tgt, offset=lp)
     fb.op('JEq', a=te, b=tgt, offset=co)
     fb.op('JNotEq', a=x, b=tgt, offset=lp)
