@@ -162,8 +162,8 @@ def _emit_muster(c):
     """Muster / regroup / attrition: partner foothold backing, our own foothold / stepping-stone capture (as one
     pack), the staging walk. A scenario `campaignTarget` {faction: village} pins that faction's capture to the village
     (see the foothold capture below); without it nothing here is emitted."""
-    (_ours_claimed, _route_move, add, at, att, b, bcmc, be, cfh, ctrl, cx, fac, fb, ffcap, ffneed, ffsp, free, helpers,
-     j, ld, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
+    (_ours_claimed, _route_move, add, at, att, b, bcmc, be, cfh, cpm, ctrl, cx, fac, fb, ffcap, ffneed, ffsp, free, helpers,
+     j, ld, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh cpm ctrl cx fac fb ffcap ffneed ffsp free helpers j ld '
         'mlen my n ok orders ph pw relo relq spo spq st stg t zero')
     fb.label('mu_start')  # (also a go member with no campaign armies: it musters / takes its foothold or step)
     # muster / regroup: free armies to our staging structure (found above)
@@ -298,6 +298,7 @@ def _emit_muster(c):
     fb.op('JAlways', offset='ff_d')
     fb.label('ff_nf')
     fb.op('JNull', reg=stg, offset='ff_srch')
+    fb.op('JTrue', cond=cpm, offset='ff_srch')  # capture mode (capmode.py): `be` is a village, our staging near it is no base reach: the scan runs
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffse, be), b=b.const('f64', BC_FOOT_NEAR), offset='ff_srch')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 3))
     fb.op('JAlways', offset='ff_d')
@@ -418,7 +419,9 @@ def _emit_muster(c):
         fb.op('Bool', dst=ffst, value=False)
         fb.op('JAlways', offset='ffl_k')
         fb.label('ffl_np')
+    fb.op('JTrue', cond=cpm, offset='ffl_fm')  # capture mode: no base guns to stay out of, the target village itself is a candidate
     fb.op('JSLt', a=ffdb, b=b.const('f64', FF_MIN), offset='ffl')
+    fb.label('ffl_fm')
     fb.op('Bool', dst=ffst, value=False)
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
     fb.op('JNull', reg=stg, offset='ffl')
@@ -710,6 +713,11 @@ def _emit_muster(c):
     ffdn = fb.reg(cx.t('f64'))
     ffdp = fb.reg(cx.t('f64'))  # 1: this pass posted the reading (logged by `footx`)
     fb.op('Mov', dst=ffdp, src=zero)
+    ffcp = fb.reg(cx.t('f64'))  # 1: this pass posted the chain reading (logged by `footx`)
+    fb.op('Mov', dst=ffcp, src=zero)
+    # capture mode (capmode.py): no plan, so no denial / reach / chain reading (the leader's finish and the base's reach are not its
+    # question, and a reading would hold the neutral Annexes and the Supply Drop back for a capture that is only a hop)
+    fb.op('JTrue', cond=cpm, offset='cr_d')
     # reach reading (bks.FOOT_REACH, read by annex/scoring.py's race reference): the pick found no foothold to buy because our staging is
     # already within BC_FOOT_NEAR of the base (why 3) or a partner's foothold is backed (why 1). Killplan 20261218-000633 Fremen: why 3 on
     # all 39 rows, never priced a foothold, so RACE_REF 275 stayed its need and dropped every
@@ -791,8 +799,6 @@ def _emit_muster(c):
     # cost (why 4) or on the armies (why 5): the cheapest candidate's cost is kept from the HQ installs. The denial reading above is
     # dropped on why 5 (more Authority does not help the neutral Annexes), so when the Authority first reached the cost with the armies
     # not free the HQ cap lost its hold and two installs (105 of 202, killplan 201717 Smugglers g1975) took the stock back under the cost
-    ffcp = fb.reg(cx.t('f64'))  # 1: this pass posted the chain reading (logged by `footx`)
-    fb.op('Mov', dst=ffcp, src=zero)
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='cr_d')   # no scan this pass: the last reading stands until it lapses
     fb.op('JNotNull', reg=ffv, offset='cr_no')   # a capture runs: the denial reading holds its cost
     fb.op('JSLt', a=ffwy, b=b.const('i32', 4), offset='cr_no')

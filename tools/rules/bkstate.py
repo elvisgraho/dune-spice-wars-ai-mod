@@ -198,6 +198,10 @@ FOOT_REACH = 'bcrch'  # faction -> game time its muster pick last found no footh
                        # the base (`footx` why 3) or a partner's foothold backed (why 1). Persistent until a pick prices a foothold, a capture
                        # runs, or the campaign rebinds (REBIND_RESET); read by annex/scoring.py: nothing to reserve Authority for
 
+CAP_VIL = 'bccv'      # faction -> its capture-mode target village (an at-war faction's village the stack hops toward; bkcamp/capmode.py)
+CAP_VIL_T = 'bccvt'   # faction -> game time CAP_VIL was picked
+CAP_IDLE = 'bccid'    # faction -> since when its free stack stood idle (capture mode starts after CAP_IDLE_T of it; removed when the stack is busy)
+
 
 def foot_reach(fb, b, cx, fac, no):
     """Jump to `no` unless faction `fac`'s muster last found the base in reach with no foothold to buy (map FOOT_REACH); falls through
