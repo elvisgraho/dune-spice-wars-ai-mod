@@ -29,9 +29,25 @@ def note_reach_need(fb, b, cx, army, cost, cap):
     fb.op('JSLte', a=cost, b=cap, offset=u + 'x')
     own = b.call('ent.Entity.get_owner', army)
     fb.op('JNull', reg=own, offset=u + 'x')
-    need, now, prev, age = (fb.reg(f64) for _ in range(4))
+    need = fb.reg(f64)
     fb.op('Sub', dst=need, a=cost, b=cap)
     fb.op('Mul', dst=need, a=need, b=_ratio(fb, b, 1.0 / SD_VAN_K))
+    _record_need(fb, b, cx, own, need, u)
+
+
+def note_reach_short(fb, b, cx, fac, need):
+    """The campaign's own walk (rules/bkcamp/muster.py `_village_leg`, the foothold pick's reach): Faction register `fac` lacked
+    `need` (f64 register, max supply) to walk to a candidate. Written into the same `rneed` / `rnt` record as `note_reach_need`
+    (the walk's own price (route x SUP_U + BC_VIL_ARR) - max supply is already in max supply units, no SD_VAN_K); a campaign
+    whose pick finds nothing in reach asks for water as an Annex walk does (killplan 20261218-112940 Smugglers `footx` why 4
+    `nc` 0 `nl` 8-12 g1215-1770, max supply 125-145, no Annex walk failed in that window, so no water was asked for)."""
+    _record_need(fb, b, cx, fac, need, _uid('rns'))
+
+
+def _record_need(fb, b, cx, own, need, u):
+    """Store `need` for Faction register `own` unless a fresh smaller one is there (`u`: label prefix, `u + 'x'` is the exit)."""
+    f64 = cx.t('f64')
+    now, prev, age = (fb.reg(f64) for _ in range(3))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rneed'), fb.dyn(own))
     fb.op('JNull', reg=pv, offset=u + 's')
