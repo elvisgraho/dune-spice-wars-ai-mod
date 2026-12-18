@@ -9,7 +9,7 @@ level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by c
 PLAN_ETA). The victory observation / decision maps are named below."""
 from rules.common import _age, _global_map, _log_ev, _map_val, _state, _throttle, _uid
 from rules.armyclaims import _bk_target
-from rules.thresholds import BK_LIVE_T, CLAIM_TTL, CONTEST_SPD, DEN_FRESH
+from rules.thresholds import BK_LIVE_T, CLAIM_TTL, CONTEST_SPD, DEN_FRESH, LOCAL
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -402,6 +402,37 @@ def home_late(fb, b, cx, helpers, army, fac, t, late):
     _throttle(fb, b, cx, 'bcmhl', army, 10, late)
     _log_ev(fb, b, cx, helpers, 'bcmem', [('f', fb.get(fac, 'kind')), ('a', army), ('tf', tgt_kind(fb, b, cx, me)), ('tgt', me),
                                           ('act', 'keep'), ('why', 'late'), ('home', home), ('fall', fall)])
+    fb.op('JAlways', offset=late)
+    fb.label(u + 'ok')
+
+
+def base_raiders_only(fb, b, cx, helpers, army, fac, late):
+    """Jump to `late` when the attack on our own main base is raiders only: no faction besieges or occupies it, no renegade
+    takeover is under way (defend._renegades_at) and no at-war army is within LOCAL of it or heading there (`aimod_threat`).
+    A marcher stays on the attack then: neutral Rebels in the base's village drew a prio-10 Defense (heal/homehold.py base
+    alarm, vanilla's main-base pick takes every idle army) that pulled 12 marchers 700 away, and when it ended the orderless
+    stack at hp 6-90 got vanilla's Resupply (killplan 040226 g2147-2166, `bcmem` loss claim). The same rule as a village's
+    (`dkeep`, heal/picks.py; defend.py: a raider-only siege is the contest hunt's). The home armies still defend. Falls
+    through (Defense keeps first call, `home_late` next) at any faction presence. One row `bcmem` act keep why raiders per
+    army per 10 s."""
+    u = _uid('brd')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset=u + 'ok')
+    sg = b.field(mb, 'siege')
+    fb.op('JNull', reg=sg, offset=u + 't')
+    fb.op('JNotNull', reg=b.field(sg, 'besiegingFaction'), offset=u + 'ok')
+    fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), offset=u + 'ok')
+    fb.label(u + 't')
+    me = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=me, src=mb)
+    from rules.defend import _renegades_at
+    _renegades_at(fb, b, cx, me, u + 'ok')
+    th = fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=me, arg2=b.const('f64', LOCAL))
+    fb.op('JSGt', a=th, b=b.const('f64', 0), offset=u + 'ok')
+    _throttle(fb, b, cx, 'bcmrd', army, 10, late)
+    _log_ev(fb, b, cx, helpers, 'bcmem', [('f', fb.get(fac, 'kind')), ('a', army), ('tf', tgt_kind(fb, b, cx, me)), ('tgt', me),
+                                          ('act', 'keep'), ('why', 'raiders')])
     fb.op('JAlways', offset=late)
     fb.label(u + 'ok')
 
