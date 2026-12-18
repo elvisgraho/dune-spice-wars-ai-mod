@@ -4,6 +4,8 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_split
 from rules.vgate import gate_site
 from rules.intel import _seen_map, _rec_get, _rec_of
+from rules.bkstate import H_WIN
+from rules.hegfinish import _heg_val, VH_VILLAGE
 
 
 
@@ -16,6 +18,10 @@ SIEGE_ATR_LIB = 1.1
 SIEGE_WALK_S = 100        # s: the walk to the village: match 152618's enemy Annex / Liberate took 261-351 s from order to success, 81-171 s
                           # over the 180 s action (aimod_forecast's armies arrive within the window, so the window is walk + action)
 SIEGE_FC_ENTER = 1.2      # launch bar on the forecast ratio (RAID_FC_ENTER: bolder than ENTER; ours is every army that can be there)
+SIEGE_FC_FINISH = 0.75    # ... for the FINISHING Annex: our Hegemony + this village's reaches H_WIN, so a capture ends the game and the
+                          # stack is spent on it (the fight is lost at worst: armies are re-recruited, the win is not); killplan 052625:
+                          # Atreides at 29.3k refused Tab-lab 60 times at 0.5-0.88 and won only at the tax, ~1000 g later
+RES_HEGEMONY = 7          # resource sheet index of Hegemony (ent.Faction.getResource)
 
 
 def siege_window(kind, atreides=False):
@@ -588,6 +594,17 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfw'), fb.dyn(s_e), fb.dyn(fct))
     fcn, fcr = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('f64'))
     fb.op('Null', dst=fcn)
+    # the bar: SIEGE_FC_ENTER, SIEGE_FC_FINISH for an Annex whose village takes our Hegemony to the win (one capture left: the
+    # leader's own push, AI-POLICY "Victory plan"; the village's special-region bonus is not counted, so it is a floor)
+    fcbar, fch, fcv = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=fcbar, src=_ratio(fb, b, SIEGE_FC_ENTER))
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Annex'))), b=zi, offset='fcf_n')
+    fb.op('Call2', dst=fch, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac, arg1=b.const('i32', RES_HEGEMONY))
+    fb.op('Mov', dst=fcv, src=_heg_val(fb, b, cx, fac, 'ControlledRegions', VH_VILLAGE))
+    fb.op('Add', dst=fch, a=fch, b=fcv)
+    fb.op('JSLt', a=fch, b=b.const('f64', H_WIN), offset='fcf_n')
+    fb.op('Mov', dst=fcbar, src=_ratio(fb, b, SIEGE_FC_FINISH))
+    fb.label('fcf_n')
     fct_true = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=fct_true, value=True)
     fb.op('CallN', dst=fcr, fun=helpers['forecast'], args=[fac, s_e, fct, fct_true, fcn])
@@ -611,10 +628,10 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('Mov', dst=fcpc, src=b.const('i32', 1))
     fb.label('fc_npc')
     _log_ev(fb, b, cx, helpers, 'sfc', [('f', fb.get(fac, 'kind')), ('k', 1), ('tgt', s_e), ('fc%', fcr), ('ours', fco),
-                                        ('theirs', fcth), ('pc', fb.dyn(fcpc))])
+                                        ('theirs', fcth), ('pc', fb.dyn(fcpc)), ('bar', fcbar)])
     fb.label('fc_nolog')
     fb.end_try(guard_f)
-    fb.op('JSGte', a=fcr, b=_ratio(fb, b, SIEGE_FC_ENTER), offset='fc_skip')
+    fb.op('JSGte', a=fcr, b=fcbar, offset='fc_skip')
     fb.op('Mov', dst=near, src=s_e)
     fb.op('Mov', dst=why, src=fb.string('fc'))
     fb.op('Bool', dst=blocked, value=True)
