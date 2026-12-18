@@ -7,6 +7,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed 85283c0 (checked: bcheck, opzone, suite 767 OK): Built (200)-(211). The `normal` match exited silently at
+  g 66 (172756, 173139): the building-score chain's summed frames, (213).
 - Pushed eb7e553 (checked: bcheck, opzone, suite 767 OK): Built (181)-(199). `164535` (normal start, Normal AI,
   eb7e553): Atreides won by Hegemony g7064 at 29902; Fremen 24201, Harkonnen 22844, Smugglers 19839 (20k: Fremen g4670,
   Atreides g4860, Harkonnen g5290). No `opatg` race row and no `opatk` all match: (199) never started; `opbuy` `cand`
@@ -65,6 +67,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (213) (e0837ee, unrun): the silent game exit about 5 real s into `normal` at g 65.6 / 66.0 (172756 and 173139,
+  the first building pass; no exception, dump or Windows event) was the building-score wrapper chain's summed frames:
+  each wrapper keeps its frame while the inner one runs (reserve-hold > turret-steer > airfield > wonder > main-rank >
+  auth-build > econ-score > spice-first > uhq-ext > vanilla). main-rank unrolled one body per `Main_*` kind (78 KB) and
+  d0ff069's `reach_days` took it to 115 KB, the chain from ~160 KB (ran) to ~197 KB (quit); every single frame stayed
+  under bcheck's FRAME_BUDGET 128 KB. Now main-rank emits one body per (cost, use test, Command Post) group (20 KB,
+  chain ~102 KB), and bcheck `chain_issues` fails the build when the frames along a nested call path of appended
+  functions pass CHAIN_BUDGET 160 KB (REVERSING "Stack chain limit"). Check: a `normal` match past g 70.
   Built (212) (6ce87ba, unrun; refines (210)): `sol-buy` (`build_sol_buy`, `rules/solcarry.py`) wraps the
   `Structure.recruit` call in `AIUnits.buyUnit` and, on a Success, debits the unit's `Faction.getUnitResUpkeep` (Solari,
   after the Command Post cut) from both Solari means at once. A queued unit's upkeep reaches `getCachedResNetProd` only
