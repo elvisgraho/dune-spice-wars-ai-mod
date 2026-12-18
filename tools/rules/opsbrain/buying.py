@@ -297,6 +297,37 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idc))
     fb.op('JAlways', offset='cr_d')
     fb.label('cr_end')
+    # Affordability (killplan 144005): vanilla's checkMissions buys nothing unless the Intel stock covers the dearest
+    # candidate's Intel price (`maxIntel` over every candidate, affordable or not), then picks by score whatever it can
+    # or cannot pay. A 500-Intel want (Awaken the People, Communication Jamming, Toxic Vapors, Cease Fire) therefore froze every
+    # 100-Intel op while the stock sat at 300-460 (Fremen, Harkonnen, Smugglers, Atreides: 1-3 casts a match). A candidate
+    # whose engine quote exceeds the stock (Intel or Solari) is not offered this pass; the reserves above already removed
+    # what must not be bought while saving, so the saved-for op simply waits until it is affordable.
+    afm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=afm, offset='af_end')
+    afi = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=afi, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))
+    afs = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=afs, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
+    afn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=afn, src=b.field(res, 'length'))
+    b.loop_head('af_d')  # backwards: removal shifts the tail
+    fb.op('JSLte', a=afn, b=b.const('i32', 0), offset='af_end')
+    fb.op('Sub', dst=afn, a=afn, b=b.const('i32', 1))
+    efd = b.call('hl.types.ArrayObj.getDyn', res, afn)
+    fb.op('JNull', reg=efd, offset='af_d')
+    idf = b.cast(fb.get(efd, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=idf, offset='af_d')
+    cf_ = b.call('logic.faction.MissionManager.getMissionCost', afm, fb.get(efd, 'inf'),
+                 b.cast(fb.get(efd, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=cf_, offset='af_d')
+    fb.op('JSLt', a=afi, b=b.call('$HTools.getResAmount', fb.string('Intel'), cf_), offset='af_x')
+    fb.op('JSGte', a=afs, b=b.call('$HTools.getResAmount', fb.string('Solari'), cf_), offset='af_d')
+    fb.label('af_x')
+    b.call('hl.types.ArrayObj.splice', res, afn, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(idf))
+    fb.op('JAlways', offset='af_d')
+    fb.label('af_end')
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
     _throttle(fb, b, cx, 'opbuy', fac, OPB_LOG, 'end')
     ids = _new_array(fb, b, cx)
