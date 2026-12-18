@@ -11,7 +11,7 @@ attacking base ... gathering and waiting on enemy territory is usually inefficie
 through, annexing or pushing base".
 
 What: a level-1 member (kill rejected: no base strike runs, none is ever blocked; a level-2 member enters only through `vs_l2` below, level 0 never) runs the
-muster's attrition capture (`muster.py`: pack at the gathering point, one siege, Annex, else Liberate, else Pillage) with ONE village of
+muster's attrition capture (`muster.py`: pack at the gathering point, one siege, Annex, else Liberate; V is never pillaged) with ONE village of
 the leader's as the reference point, the same one for every member: V = the leader's attackable village (not deep desert) with the smallest
 distance to our no-drain land (`aimod_ndland`) / (1 + HEG_PREF x `aimod_vheg`: a special region's level, a working Crafts Workshop; a
 capture cuts the leader's `ControlledRegions` level once, GENERAL "village Hegemony"). The first member to run sets map `bcvsv` (leader ->

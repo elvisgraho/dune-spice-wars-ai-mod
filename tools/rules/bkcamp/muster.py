@@ -542,7 +542,7 @@ def _emit_muster(c):
     # (a third party's village too: our own raid would Pillage it and Devastate it under the pack; the leader's stays raidable)
     fb.op('JNull', reg=ffo, offset='ffl_hd')
     fb.op('JNotEq', a=ffo, b=ld, offset='ffl_hd')
-    vs_if(fb, vsm, ffc, be, 'ffl_hd')  # the leader's village stays raidable, but not the strike village (our Pillage would Devastate it under the pack)
+    vs_if(fb, vsm, ffc, be, 'ffl_hd')  # the leader's village stays raidable, but not the strike village while a pack can launch on it (`vs_released`: raid's foot hold)
     fb.op('JAlways', offset='ffl_nc')
     fb.label('ffl_hd')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_CAND), fb.dyn(ffc), fb.dyn(t))
@@ -696,6 +696,8 @@ def _emit_muster(c):
     # no Annex (the Authority went meanwhile): Liberate, else Pillage, so the occupation resolves and the armies move
     # on (user: a capture waiting for Authority froze them); the capture ends (FOOT_ANNEX / our claim dropped)
     for act_ in ('Liberate', 'Pillage'):
+        if act_ == 'Pillage':
+            vs_if(fb, vsm, ffv, be, 'ff_log')  # the strike village is never pillaged: Devastated 20 d, it keeps the leader's workshop passive and blocks our capture (GENERAL "Pillage", REVERSING "Crafts Workshop reading")
         fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=ffsg2, arg1=fb.string(act_), arg2=fac, arg3=fffr)
         fb.op('JNotNull', reg=b.field(ffsg2, 'occupationAction'), offset='ff_alt')
     fb.op('JAlways', offset='ff_log')
