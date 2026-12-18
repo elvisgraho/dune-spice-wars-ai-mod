@@ -117,7 +117,11 @@ WBUSY = ('ConstructionInProgress', 'UpgradeInProgress', 'SameConstructionInProgr
 WPER_VIL = 3        # open = fewer than this many per-wind water buildings there and one can go up without a demolition
 WBEST_T = 5         # s: per-faction cache of the best open wind / main-base neighbour count
 RES_VALUE = {'Solari': (1, 150, 2000), 'Plascrete': (2, 30, 500), 'Manpower': (12, 20, 300), 'Water': (4, 25, 0),
-             'Knowledge': (25, 20, 0), 'Influence': (20, 4, 50), 'Intel': (6, 6, 200), 'FuelCell': (6, 15, 0)}
+             'Knowledge': (25, 20, 0), 'Influence': (20, 4, 50), 'Intel': (6, 6, 200), 'FuelCell': (6, 15, 0),
+             'CommandPoint': (10, 4, 0)}   # CommandPoint: net = free points; target 4 = the cheapest army unit's CP upkeep (rules/mainrank.py
+                                           # cp_need), so a faction at its CP cap (net 0: 2 x 10 a point) prices the Command Post's +10 CP at
+                                           # 200 against the Fusion Plant's +10 FuelCell at 120 (153731 Harkonnen: sc 145 vs 58), and a
+                                           # faction with free points (net >= 8) at 0. The Command Post is the only producer (data)
 RES_GATE = {'FuelCell': 'dfuel'}  # valued only for a faction whose doctrine style fields fuel units (rules/doctrine.py
                                   # map `dfuel`); else 0, and a building making only it keeps vanilla's score
 BANK_W = 0.5        # stock shortfall weight in need

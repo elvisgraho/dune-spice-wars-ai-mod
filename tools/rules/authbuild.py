@@ -29,7 +29,7 @@ Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.build import _af_can, _nan_f
-from rules.reserve import put_cost
+from rules.reserve import put_cost, reach_net
 from rules.hegfinish import _heg_val, VH_VILLAGE
 from rules.uhq import _days_left
 
@@ -66,7 +66,8 @@ def _wait_days(fb, b, cx, fac, cost, wait, no):
         ok = _uid('awk')
         stk = b.call('ent.Faction.getResource', fac, b.const('i32', ri))
         fb.op('JSGte', a=stk, b=b.const('f64', qty), offset=ok)
-        net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', ri))
+        net = fb.reg(cx.t('f64'))
+        reach_net(fb, b, cx, fac, ri, net)   # Solari: the structural net (rules/reserve.py)
         fb.op('JSLte', a=net, b=b.const('f64', 0), offset=no)
         w = fb.reg(cx.t('f64'))
         fb.op('Sub', dst=w, a=b.const('f64', qty), b=stk)
