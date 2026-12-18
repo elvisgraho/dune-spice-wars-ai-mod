@@ -84,6 +84,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (133) (dfb0775, unrun; refines aac24b5): `125938` g7460-7505 Fremen held Lardah at `pr` 30 under Atreides'
+  Cease Fire (`cfire` left 85, walk 24, why gauge, `footsg` ni 8-10). The O-waz pivot the analysis named was refused by
+  the launch gate (`sfc` fc 0.96 < SIEGE_FC_ENTER 1.2), the other nearby villages were `untgt`, and the camp already
+  frees all but CF_KEEP_N armies, so the wait cost little. The old Action choice priced the walk to the nearest village
+  not ours without asking whether it could be taken, counted the walk twice and ignored the alternative's own capture
+  length. `rules/cfire.py` now compares staying (left + the gauge still to fill) with the best alternative's finish
+  (one walk + its capture length, neutral 1.5 d / owned 6 d); an alternative must pass the siege forecast at
+  SIEGE_FC_ENTER, else `noalt` (wait). Rows gain `stay` / `alt`. Check: `why=pivot` only with `alt` < `stay`, then an
+  order on the new target within a few s; `why=gauge` with `stay` <= `alt`; `noalt` when nothing passes the forecast;
+  the forecast in the scan costs no visible frame time.
   Built (132) (08da5e4, unrun; overturns Built (114)'s sale): `125938` Harkonnen looped 63 times, buying 310 shares
   for 15,846 and selling 315 for 10,336. The seller was our own `path_check` (every `chtx` sale q -5, our lot; `_txn_rows`
   labelled sales `ai`), not vanilla, whose `checkCHOAMShares` is skipped for our AIs (cb3e6cf). The start test read
