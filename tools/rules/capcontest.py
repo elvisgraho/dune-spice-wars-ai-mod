@@ -31,7 +31,7 @@ def _forecast_capture(fb, b, cx, ld, ve, no):
 
 def _forecast_lands_soon(fb, b, cx, ld, ve, no):
     """After `_forecast_capture` passed: fall through when the leader's capture of ve lands within CAP_ANNEX_RACE_D days (hegfinish.py
-    `vhc` landing time; a time already past counts) - our Annex (1.5 d on the spot, plus the walk) cannot beat it, so a Pillage
+    public `vhc*p` landing time, AI-POLICY Victory planner PUBLIC; a time already past counts) - our Annex (1.5 d on the spot, plus the walk) cannot beat it, so a Pillage
     (0.5 d, Devastated 20 d aborts its Peaceful Annex) is the denial left; else jump to `no` (we Annex it: the village turns ours and
     leaves the Peaceful Annex, which only takes a neutral village, REVERSING). No landing time known: falls through (pillage stays)."""
     yes = _uid('fls')
@@ -45,7 +45,7 @@ def _forecast_lands_soon(fb, b, cx, ld, ve, no):
         ccw = fb.reg(cx.t('i32'))
         fb.op('SafeCast', dst=ccw, src=ccu)
         fb.op('JNotEq', a=ccw, b=ccid, offset=nx)
-        ccl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_CAPS[ck]), fb.dyn(ld))
+        ccl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_CAPS[ck] + 'p'), fb.dyn(ld))  # the PUBLIC landing (`vhc*p`): `vhc*` is the leader's own orders, intel
         fb.op('JNull', reg=ccl, offset=yes)
         cct = fb.reg(cx.t('f64'))
         fb.op('SafeCast', dst=cct, src=ccl)

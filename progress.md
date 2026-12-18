@@ -293,12 +293,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   deny path takes no leader village (`refuse ready` n 0 every row, Harkonnen `footx why 4 nc 0` 1700 g at au 406, Fremen
   Ulval foothold `mskip` n 0-1 16 days, Harkonnen 13-15 armies 264 g on one-army Zay-dak) and no joint attack (`bkpress`
   jn = jp = 0 of 85, ~1.3M together vs one 0.8M stack); Fremen missed the g2251 tax (spice 597 -> 22 by a sale at g2250);
-  `siege.build_spacing` 1e still lets the gauge Pillage a leader forecast capture we could Annex now; the wave's ring
+  the wave's ring
   route passes ~90 from Atreides' field stack (582,784), so a lead element always meets it first (wave 2 the same).
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).
   Check: `raid` rows with `ax` > 400 naming a `vhu` village, then a member's Pillage on it.
+  Built (61) (2125d85 + lead fix, unrun; narrows f50fa4e / ab70233's forecast-capture exemption): a leader forecast capture
+  we can Annex now is Annexed (ours, out of the Peaceful Annex, which takes only a neutral) unless its PUBLIC landing
+  (`vhc*p`) is within CAP_ANNEX_RACE_D 3 d (a guess: Annex 1.5 d + the walk); then the Pillage (0.5 d) is the denial left.
+  `capcontest._forecast_lands_soon`, in siege 1e (`space why annex`) and raid's `ao_ok` / `aa_ok` skips (`fcsoon`). Check:
+  a `vhu` neutral landing > 3 d out gets an Annex order, not a Pillage.
   Built (58) (47863e5, unrun; narrows d752092's own-picture-only Authority term): `vheg fin` 5-8 d vs 21-27 real was the
   public guess slots with no Authority wait (Atreides 12.5 / day vs an Annex ~205); a guess slot now waits cumulative
   cost / net Authority income - days since `vhact` (running occupations are paid, not in the cost). The g2160 blip was a
