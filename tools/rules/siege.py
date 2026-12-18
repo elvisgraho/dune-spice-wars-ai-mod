@@ -78,18 +78,22 @@ def emit_fc_bar(fb, b, cx, fac, kind, fcbar):
     fb.label(done)
 
 
-def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, pool=None):
+def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, pool=None, kind=None):
     """`fcr` = our forecast ratio at the enemy village `s_e` over the window `fct` (rules/forecast.py: every army of ours that can
     be there in time vs the owner's armies, turrets and militia), `fco` / `fcth` its two sides with the joint press (rules/joint.py:
     the other plan members pressing this village count on our side) added: the launch gate 1d and the Annex pick's power drop
-    read the same number. Jumps to `missing` when the forecast left no sides. `pool` (register): receives the armies list."""
+    read the same number. Jumps to `missing` when the forecast left no sides. `pool` (register): receives the armies list; `kind` = the siege kind String register (None: Annex)."""
     fcn = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=fcn)
     fct_true = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=fct_true, value=True)
-    # our side: the armies a siege order can take (rules/fieldable.py), not every army that could walk there; null on an
+    # our side: the pool of a siege order of this kind (rules/fieldable.py: the engine's idle list), not every army that could walk there; null on an
     # error = every army in time, as the forecast reads a null list
-    fb.op('Call3', dst=fcn, fun=helpers['field'], arg0=fac, arg1=s_e, arg2=fct)
+    fk = kind
+    if fk is None:  # an Annex (the power drop, capture mode)
+        fk = fb.reg(cx.t('String'))
+        fb.op('Mov', dst=fk, src=fb.string('Annex'))
+    fb.op('Call4', dst=fcn, fun=helpers['field'], arg0=fac, arg1=s_e, arg2=fct, arg3=fk)
     if pool is not None:  # the gate's `sfc` row counts it
         fb.op('Mov', dst=pool, src=fcn)
     fb.op('CallN', dst=fcr, fun=helpers['forecast'], args=[fac, s_e, fct, fct_true, fcn])
@@ -593,7 +597,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     emit_fc_bar(fb, b, cx, fac, 1, fcbar)
     fco, fcth = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fcn_pool = fb.reg(cx.t('hl.types.ArrayObj'))
-    emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, 'fc_skip', fcn_pool)
+    emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, 'fc_skip', fcn_pool, 1)
     guard_f = fb.try_()
     _throttle(fb, b, cx, 'sfcx', fac, 10, 'fc_nolog')
     # pc: 1 when we are at Peace / Tribute with the owner (checkOrderTerminations cancels a siege on it in Waiting)
