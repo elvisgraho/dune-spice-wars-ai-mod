@@ -1,5 +1,6 @@
 """Peaceful Annexation for an Annex candidate no army reaches (annex/scoring.py `areach` drop; AI-POLICY "Peaceful
-Annexation where no army reaches"). Split out of scoring.py (size limit): the emitted code is unchanged."""
+Annexation where no army reaches"). Runs for every candidate no army reaches on a pass after a failed launch (the drop), and
+on any pass for the faction's capture focus alone (nothing is dropped then). Split out of scoring.py (size limit): the emitted code is unchanged."""
 from rules.common import *  # noqa: F401,F403
 
 

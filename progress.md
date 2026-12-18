@@ -339,9 +339,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   village count and takes reserve + PANNEX_COST 50. Killplan `afocus` churn: each `drop gone` sat on an `areach` game time
   (the drop runs only after a failed launch); the `areach` block now runs after `afocus`. Arn-Al'nit's Liberate
   `NotEnoughArmies` with 12-14 armies is the OWNED_REQ gate (534k vs 309k = 1.73 < 2), kept. Check: no `afocus drop
-  gone` on an `areach` game time; `areach` `pa` not `vil`; au leaves 500 with `pannex` rows. Agents on: a focus village
-  no army reaches gets its Peaceful Annex only after a failed launch (Yanit g2330-2490, Authority met, no launch row);
-  `chbuy m stake` by Atreides / Fremen vs Built 43's Check line. Built (55) (3ee7f66, unrun): CN_PURSUE_MARGIN 200 -> 10 (overturns
+  gone` on an `areach` game time; `areach` `pa` not `vil`; au leaves 500 with `pannex` rows. Built (63) (c2ea63f,
+  unrun): Yanit g2330-2490 (Authority 192-252, no army reach, no launch) waited for a failed launch to get its Peaceful
+  Annex (g2770). The `areach` reach test now also runs without a failed launch for an ability holder's capture focus
+  (`_capture_focus`): an unreached focus gets the Peaceful Annex and stays a candidate; the drop stays behind `aend`.
+  Check: a `pannex` row on the focus village with no `nolaunch` / `areach` before it; none for a reached village.
+  Agent on: `chbuy m stake` by Atreides / Fremen vs Built 43's Check line. Built (55) (3ee7f66, unrun): CN_PURSUE_MARGIN 200 -> 10 (overturns
   abd80f4's guess; C1 asked 680 for a reach of 475, paid 580; the clock is paused in a council, so `getFactionVotesLeft` is
   exact). Post-seat `block` clicks do put LossOfRights on the agenda (C2 had it), but 517 vs the holder's 896 could not
   win: `councilgate.emit_seat_unbeatable` (from `emit_outbid`) clicks only while the others' usable votes less the click
