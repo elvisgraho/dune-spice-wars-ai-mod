@@ -294,6 +294,7 @@ def build_annex_focus(cx, helpers, new_ids):
     repl = _uid('afr')
     fb.op('JNotEq', a=uid, b=otgt, offset=repl)
     b.put(fx, 'sl', slot)   # the focus village itself is counted now: the same record, marked
+    b.put(fx, 'hi', b.const('i32', 1))   # a counted village leads the scan (killplan 070433, see `fresh` below)
     _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'set'), ('why', 'heg'), ('sl', slot),
                                            ('tgt', uid), ('sc', bs), ('lt', ltime), ('tx', taxt)])
     fb.op('JAlways', offset='end')
@@ -310,7 +311,19 @@ def build_annex_focus(cx, helpers, new_ids):
     b.put(rec, 'rev', b.const('i32', 0))
     b.put(rec, 'sl', slot)   # 0: vanilla's score chose it; else the victory pass's counted slot
     b.put(rec, 'w', _ratio(fb, b, AFOC_W))
-    b.put(rec, 'hi', b.const('i32', 0))
+    # a village the victory pass counted (slot > 0: it lands in time and saves days) leads the scan like a high external goal
+    # (rules/goals.py build_goal_lead: its score goes to GOAL_LEAD x the best of the others). At AFOC_W alone it never won:
+    # killplan 070433 Atreides 25.8k g2200-4000 had Aegnih / Birnin as the counted slots (`gfx` boost sc 32-90) while Fremen's
+    # Ulval scored 500-597 and was the pick on every scan, refused by the launch gate (`space` fc / rally / defend), so the
+    # slot villages (neutral, out of army supply: the Peaceful Annexation fallback of siege.py step 4 takes them) were never
+    # asked. No slot (vanilla's score chose it): a lean only.
+    hi_ = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=hi_, src=b.const('i32', 0))
+    nohi = _uid('afhi')
+    fb.op('JSLte', a=slot, b=b.const('i32', 0), offset=nohi)
+    fb.op('Mov', dst=hi_, src=b.const('i32', 1))
+    fb.label(nohi)
+    b.put(rec, 'hi', hi_)
     b.put(rec, 'hs', b.const('f64', 0))   # the hold's progress clock (rules/goals.py _hold_open)
     b.put(rec, 'hq', b.const('f64', 0))
     b.put(rec, 'hx', b.const('i32', 0))
