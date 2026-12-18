@@ -954,8 +954,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (army-to-land + village-to-land) as vsup.py does (GENERAL.md:184). Also moves strat's press pick / keep. Check: `refuse
   ready` ns < nr, `raid start`, no new `InsufficientSupply`. Built (24): premise held only in 052625; here Harkonnen's
   `footx` why 4 were Authority-bound; the step rule stays (unexercised).
-  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); Harkonnen idle past 20k
-  (follow-up: a disrupt member's capture path, NotEnoughArmies with 12 armies, Authority 33-178); leader-village raids
+  Built (36) (70850b0, unrun): the bkcamp pass ended at the level gate for disrupt (level 1) members, so Harkonnen's
+  foothold / step Annex never ran after g3050 (Authority 178 -> 382 unspent; vanilla's Annex of Qadram / Run-riyah /
+  Kul-Al'nin `NotEnoughArmies` / `areach` n 4: vsup's 0.7 x max supply is under the path cost 370+ off land). A level-1
+  member now runs the attrition capture (`lo`, ph 0: no numbers, phase, staging or go). Check: level-1 `footx` /
+  `footcap` / `footann` / `footgo` rows, no `go` / `strike` for level 1. Open: the engine test behind NotEnoughArmies.
+  Agents running (one each): ring wait / thin commit / rotate-out (go.py, rotate.py); leader-village raids
   cancelled (raid.py); Atreides stalled at 25.8k; trade `src` 0 and Influence sold to the winner (trade.py, dipobs.py).
   Govlead on 9dd393f (Built 29, 30, g5b, g4b, cg3) running.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
