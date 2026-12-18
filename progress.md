@@ -722,8 +722,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   any fight within `HOME_HOLD_R` (2 x FLEE_R) of our main base. Check: Defense `order` before the siege dacts, no `stop
   src checkRegroupOrder` on a fighting Defense, `stay why home` at each strike, `micro` Attack over Flee near the base.
   Open (live): Defense pulls on a lone scout / neutral raider; `vret` nm > 0 with adj < 65.
-  Govlead `042317` (4a05a8f: Governor pursue f7e2124, lost-ballot answer d810fe1): ended on time, closed normally.
-  Analysis running. Micro flee
+  Govlead `042317` (4a05a8f: Governor pursue f7e2124, lost-ballot answer d810fe1): ended on time, HEALTH OK. Influence
+  paid on lost ballots ~10 (033747: ~1700 + 390 + 120 + 700). Worked: (a) Harkonnen `fl wait` at the C9 Governor
+  (would have cast 1626 vs Fremen 1750 + Atreides 550; bank kept 1500), CouncilSpeaker renewed C2 / C5, no `inel` after
+  g240; Fremen won the Governor at C9 1630 vs 26. Wrong (sent to fix agents): (1) d810fe1's `_answer` counts an
+  uncommitted rival's whole spendable votes, so two winning ballots were dropped (Fremen Infrastructure 250 vs 158,
+  Harkonnen CouncilEye 200 vs 174; the deny rivals only cut / committed); (2) `zero` (`fl room` / `fit`) at C9: Atreides
+  zeroed a leading 1300 TaxNegociations ballot for a 550 Governor deny, Smugglers a leading 1510 then cast 0 (the
+  Governor already decided), and the charter fell to Harkonnen 39 vs 30; `topup` want 60 vs final ballot 50; (3)
+  Harkonnen's reserve `rsv` 1500 = its Influence cap from C5 to C9 (income wasted), a leading 1130 WaterSellerUnion
+  ballot trimmed to 100 free votes and lost 148 vs 151; no invest click all game (`cnobj pursue/wait` rdy 0 with cs > sc).
+  Not exercised: `request`, `abstain`. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
