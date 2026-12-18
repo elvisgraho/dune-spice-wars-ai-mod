@@ -11,6 +11,7 @@ from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.numbers import _emit_numbers
 from rules.bkcamp.cfhold import _emit_cfhold
+from rules.bkcamp.capmode import _emit_capmode
 from rules.bkcamp.phase import _emit_phase
 from rules.bkcamp.member import _emit_member
 from rules.bkcamp.muster import _emit_muster
@@ -179,22 +180,35 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.op('JNull', reg=lv, offset='end')
     li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=li, src=lv)
-    fb.op('JSLt', a=li, b=b.const('i32', 1), offset='end')
+    # the registers both entries set: the plan's (below) and capture mode's (capmode.py); `cpm` = capture mode (muster.py reads it)
+    lo = fb.reg(cx.t('bool'))
+    cpm = fb.reg(cx.t('bool'))
+    npc = fb.reg(cx.t('bool'))
+    ld = fb.reg(cx.t('ent.Faction'))
+    be = fb.reg(cx.t('ent.Entity'))
+    fb.op('Bool', dst=lo, value=False)
+    fb.op('Bool', dst=cpm, value=False)
+    fb.op('Bool', dst=npc, value=False)
+    fb.op('Null', dst=ld)
+    fb.op('Null', dst=be)
+    # level 0 (lead / accelerate / deny / none: no plan): capture mode, the attrition capture toward an at-war faction's village when
+    # the free stack idles (rules/bkcamp/capmode.py); it sets ld / be / lo / cpm / npc and jumps to `be_d`, or ends the pass
+    fb.op('JSGte', a=li, b=b.const('i32', 1), offset='lv_pl')
+    _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, npc, 'be_d', 'end')
+    fb.label('lv_pl')
     # a level-1 (disrupt) member runs the attrition part only (its own foothold / step capture, muster.py): the plan fell from
     # intervene to disrupt and 12 armies plus 382 Authority sat idle g3130-4076 (killplan 070433, Harkonnen: no capture path at level 1)
-    lo = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=lo, value=False)
     fb.op('JSGte', a=li, b=b.const('i32', 2), offset='lv_ok')
     fb.op('Bool', dst=lo, value=True)
     fb.label('lv_ok')
-    ld = _bk_target(fb, b, cx, fac, 'end')  # this faction's own target (its victory decision), never a State-wide leader
+    ldn = _bk_target(fb, b, cx, fac, 'end')  # this faction's own target (its victory decision), never a State-wide leader
+    fb.op('Mov', dst=ld, src=ldn)
     # Plan membership can precede a successful declaration. Never take armies for a peaceful target.
     # A member out of war with the target (a forced peace and its grace period: Diplomatic Congress winner, PeaceGracePeriod)
     # is no member of the numbers (bkcamp/numbers.py leaves its armies out of P / M, no pass of it reaches the ring, its `bcgp` post
     # goes stale in 2 x BC_T s); `_emit_npstage` releases its armies while the peace lasts longer than BC_NP_BACK and keeps / recalls them
     # at the staging structure for the moment the war returns (pairs.py re-declares when the grace ends; killplan 134810: Harkonnen's pass ended at `nowar`, its
     # claims lapsed, its armies went to vanilla's picks and walked in one to three at a time 300 s later)
-    npc = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=npc, value=False)
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ld), offset='nw_ok')
     fb.op('Bool', dst=npc, value=True)
@@ -202,7 +216,6 @@ def build_bk_campaign(cx, helpers, pw, free):
     # the exact base this campaign is about (map `bcb`, kept while it is one of ld's active main bases; a Corrino base that
     # fell moves the campaign to the next one under a new generation `cg`), bound before any member reads it; a member at peace
     # only reads it (no binding, no generation: it is no campaign member while the peace lasts)
-    be = fb.reg(cx.t('ent.Entity'))
     fb.op('JTrue', cond=npc, offset='be_np')
     be_w = bks.camp_base(fb, b, cx, fac, ld, 'end', bind=True)
     fb.op('Mov', dst=be, src=be_w)

@@ -1,0 +1,170 @@
+"""Base-kill campaign section: capture mode, the village-to-village campaign of a faction that has no plan (level 0).
+
+Why (govlead 065454 / killplan 061533, 2026-12-18; user 2026-12-17 "gathering and waiting on enemy territory is usually
+inefficient, most players have big stacks and just plow through, annexing or pushing base", "if the AI did nothing between 20 and
+30k it clearly screwed up"): once the neutral villages were gone every faction left 40-66 % of its army time with no order, with
+12-19 armies at the CP cap and Authority banked (Fremen, the leader, at the 500 cap for 44 days). The only code that walks a stack
+to an enemy village and captures on the way, the muster's foothold / stepping-stone capture (`muster.py`: one pack, no waiting on
+enemy ground, each capture is our land and a resupply stop), ran only for a plan member (level >= 1: `lead` / `accelerate` / `deny`
+are level 0, rules/victory.py), whose reference point is the leader's main base.
+
+What: a level-0 member whose free stack has stood idle (`CAP_ARMIES` free armies for `CAP_IDLE_T` s, or a capture of ours already
+runs) and that is not on `deny` (a governor / CHOAM leader's counter is the council, no war) runs the SAME attrition capture as a
+level-1 member, with a village as the reference point instead of the base: `ld` = the owner of the target village V, `be` = V,
+`lo` (attrition only: no numbers, no phase, no go, no strike) and `cpm` (capture mode) set. muster.py then picks, per candidate, the
+village within BC_FOOT_NEAR of V (V itself included: no base guns to stay out of, `cpm` skips FF_MIN) or the step >= BC_STEP_GAIN
+nearer V than our staging, inside the stack's supply reach (`_village_leg`: (max supply - BC_VIL_ARR) / SUP_U), affordable, past the
+power test (free power >= BC_FF_K x (the at-war armies near it + BC_FF_MIL)), and captures it as one pack (`footgo`, ArmySiege +
+Annex). V's owner's villages rank before a third party's (BC_THIRD_KEY), the Supply Drop locks to the capture (`sdrop` reads
+`bcfan`), and the next pass picks the next V: each capture extends our land, so the chain walks on.
+
+V: the village of an at-war faction (not deep desert, attackable) with the smallest distance to our no-drain land (`aimod_ndland`),
+x CAP_LEAD_K for the consensus leader's (map `bkl`: denial, user "when someone is leading hegemony we also can take that faction's
+territories"). It is kept (map `bccv`) until it is ours, ownerless, at peace, unattackable, or CAP_STALE_T s old with no capture of
+ours running (then the next best, the old one skipped once). Nothing here touches a plan member, the base campaign's maps (`bcb`,
+phase, go, strike), the denial / chain / reach readings (muster.py skips them under `cpm`), the base push (a plan level >= 1 never
+enters this section) or neutral Annexes (vanilla keeps first call: only armies that stood free for CAP_IDLE_T s are taken, and the
+muster claims them only for a capture that passed its Authority, reach and power tests).
+
+Log `bcamp` act `cmode` (f, vd, tf, tgt V, n free armies, run 1 = a capture of ours runs), once per CAP_LOG_T s per faction."""
+from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
+from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.bkcamp.muster import FF_CLAIM_T
+
+CAP_ARMIES = 4       # free armies that make a stack (the CP cap is 12-19 armies; one big stack, not a pair)
+CAP_IDLE_T = 120     # s the free stack stood idle before capture mode starts (vanilla's own launches take armies first)
+CAP_STALE_T = 600    # s a target village holds with no capture of ours running before the next best replaces it
+CAP_LEAD_K = 0.6     # the consensus leader's village counts this x its distance (denial; a guess)
+CAP_LOG_T = 30       # s between `cmode` rows per faction
+
+
+def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, npc, done, no):
+    """Level-0 pass of `build_bk_campaign`: sets `ld` (Faction), `be` (Entity), `lo`, `cpm` and `npc` and jumps to `done` (the
+    campaign's own base binding is skipped), or jumps to `no` (this pass has no capture mode). Fixed labels `cmd_*` (emitted once;
+    the smoke test starts at `cmd_s`)."""
+    u = 'cmd_'
+    fb.label(u + 's')
+    # 1. a deny response (governor / CHOAM leader: the counter is the council) makes no war
+    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_RESP), fb.dyn(fac))
+    fb.op('JNull', reg=ov, offset=u + 'r')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(ov, 'String'), fb.dyn(fb.string('deny'))), b=b.const('i32', 0), offset=u + 'r')
+    fb.op('JAlways', offset=no)
+    fb.label(u + 'r')
+    # 2. the opening keeps vanilla's first captures
+    fb.op('JSLt', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', EARLY_VILLAGES), offset=no)
+    # 3. a capture of ours runs (map `bcfan` village, not ours yet, our claim on it fresh within FF_CLAIM_T: the muster's own test
+    # `ocap`): capture mode holds, whatever the free count (its armies are in the pack / on the siege, not free)
+    run = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=run, value=False)
+    oce = fb.reg(cx.t('ent.Entity'))
+    ocv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
+    fb.op('JNull', reg=ocv, offset=u + 'ni')
+    fb.op('SafeCast', dst=oce, src=ocv)
+    fb.op('JNull', reg=oce, offset=u + 'ni')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', oce), b=fac, offset=u + 'ni')
+    occ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_CLAIM), fb.dyn(oce))
+    fb.op('JNull', reg=occ, offset=u + 'ni')
+    fb.op('JNotEq', a=b.cast(occ, 'ent.Faction'), b=fac, offset=u + 'ni')
+    ocq = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_CLAIM_T), oce, t, u + 'ni')
+    fb.op('JSGte', a=ocq, b=b.const('f64', FF_CLAIM_T), offset=u + 'ni')
+    fb.op('Bool', dst=run, value=True)
+    fb.label(u + 'ni')
+    # 4. the free stack has stood idle CAP_IDLE_T s (the clock restarts whenever fewer than CAP_ARMIES armies are free)
+    nf = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nf, src=b.const('i32', 0))
+    fb.op('JTrue', cond=run, offset=u + 'tg')
+    orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
+    fb.op('JNull', reg=orders, offset=no)
+    my, mlen = _my_armies(fb, b, fac, no)
+    j = fb.reg(cx.t('i32'))
+    ok = fb.reg(cx.t('bool'))
+    a = _army_loop(fb, b, my, mlen, j, u + 'al', u + 'ad')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'al')
+    fb.op('Call2', dst=ok, fun=free, arg0=a, arg1=orders)
+    fb.op('JFalse', cond=ok, offset=u + 'al')
+    fb.op('Incr', dst=nf)
+    fb.op('JAlways', offset=u + 'al')
+    fb.label(u + 'ad')
+    cim = _global_map(fb, b, cx, bks.CAP_IDLE)
+    fb.op('JSGte', a=nf, b=b.const('i32', CAP_ARMIES), offset=u + 'iv')
+    b.call('haxe.ds.ObjectMap.remove', cim, fb.dyn(fac))
+    fb.op('JAlways', offset=no)
+    fb.label(u + 'iv')
+    iage = _age(fb, b, cx, cim, fac, t, u + 'is')
+    fb.op('JSLt', a=iage, b=b.const('f64', CAP_IDLE_T), offset=no)
+    fb.op('JAlways', offset=u + 'tg')
+    fb.label(u + 'is')  # first pass with a free stack: the clock starts
+    b.call('haxe.ds.ObjectMap.set', cim, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset=no)
+    # 5. the target village: the kept one while it still holds, else the best of the at-war factions' villages
+    fb.label(u + 'tg')
+    cvm, ctm = _global_map(fb, b, cx, bks.CAP_VIL), _global_map(fb, b, cx, bks.CAP_VIL_T)
+    cur, skip, ce = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
+    fb.op('Null', dst=cur)
+    fb.op('Null', dst=skip)
+    cv = b.call('haxe.ds.ObjectMap.get', cvm, fb.dyn(fac))
+    fb.op('JNull', reg=cv, offset=u + 'pk')
+    fb.op('SafeCast', dst=cur, src=cv)
+    fb.op('JNull', reg=cur, offset=u + 'pk')
+    cow = b.call('ent.Entity.get_owner', cur)
+    fb.op('JNull', reg=cow, offset=u + 'inv')
+    fb.op('JEq', a=cow, b=fac, offset=u + 'inv')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, cow), offset=u + 'inv')
+    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', cur, fac), offset=u + 'inv')
+    fb.op('JTrue', cond=run, offset=u + 'use')
+    cage = _age(fb, b, cx, ctm, fac, t, u + 'use')
+    fb.op('JSLt', a=cage, b=b.const('f64', CAP_STALE_T), offset=u + 'use')
+    fb.op('Mov', dst=skip, src=cur)  # held CAP_STALE_T s with no capture: the next best, this one skipped
+    fb.label(u + 'inv')
+    fb.label(u + 'pk')
+    vl = b.field(st, 'villages')
+    fb.op('JNull', reg=vl, offset=no)
+    lead = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=lead, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    bkey, key = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bkey, src=b.const('f64', 1 << 20))
+    best = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=best)
+    b.loop_head(u + 'vl')
+    fb.op('JSGte', a=k, b=b.field(vl, 'length'), offset=u + 'vd')
+    s = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, k), 'ent.Structure')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=s, offset=u + 'vl')
+    fb.op('Mov', dst=ce, src=s)
+    vo = b.call('ent.Entity.get_owner', ce)
+    fb.op('JNull', reg=vo, offset=u + 'vl')
+    fb.op('JEq', a=vo, b=fac, offset=u + 'vl')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, vo), offset=u + 'vl')
+    fb.op('JEq', a=ce, b=skip, offset=u + 'vl')
+    vz = b.call('ent.Entity.get_zone', ce)
+    fb.op('JNull', reg=vz, offset=u + 'vl')
+    fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', vz), offset=u + 'vl')
+    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ce, fac), offset=u + 'vl')
+    fb.op('Call2', dst=key, fun=helpers['ndland'], arg0=fac, arg1=ce)
+    fb.op('JNotEq', a=vo, b=lead, offset=u + 'nl')
+    fb.op('Mul', dst=key, a=key, b=_ratio(fb, b, CAP_LEAD_K))
+    fb.label(u + 'nl')
+    fb.op('JSGte', a=key, b=bkey, offset=u + 'vl')
+    fb.op('Mov', dst=bkey, src=key)
+    fb.op('Mov', dst=best, src=ce)
+    fb.op('JAlways', offset=u + 'vl')
+    fb.label(u + 'vd')
+    fb.op('JNull', reg=best, offset=no)
+    fb.op('Mov', dst=cur, src=best)
+    b.call('haxe.ds.ObjectMap.set', cvm, fb.dyn(fac), fb.dyn(cur))
+    b.call('haxe.ds.ObjectMap.set', ctm, fb.dyn(fac), fb.dyn(t))
+    # 6. the capture's reference point: V, its owner, attrition only, no base binding, never at peace (V's owner is at war)
+    fb.label(u + 'use')
+    fb.op('Mov', dst=be, src=cur)
+    fb.op('Mov', dst=ld, src=b.call('ent.Entity.get_owner', cur))
+    fb.op('Bool', dst=lo, value=True)
+    fb.op('Bool', dst=cpm, value=True)
+    fb.op('Bool', dst=npc, value=False)
+    _throttle(fb, b, cx, 'bccml', fac, CAP_LOG_T, u + 'lg')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'cmode'),
+                                          ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('n', fb.dyn(nf)), ('run', run)])
+    fb.label(u + 'lg')
+    fb.op('JAlways', offset=done)
