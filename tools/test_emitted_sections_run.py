@@ -3594,6 +3594,18 @@ class EmittedSectionsRun(unittest.TestCase):
         p, fac, _ = self._rsteer(0, race=True)
         self._rsteer(0, p=p, fac=fac)
 
+    def test_choam_plan_owner_runs_with_and_without_a_stake_plan(self):
+        """Plumbing only: the CHOAM tree cut and the `choam` owner (rules/research.py) run to their end with no stake stamp and
+        with a live one (map `chplan`, rules/chstake.py), each logging one `rchoam` row on its change; no assertion on a
+        score or a pick."""
+        def scores():
+            return Obj({'SurvivalTraining': 0.0, 'GridexPlane': 0.0, 'StructuredWarehouses': 0.0})
+        p, fac, _ = self._rsteer(0, scores=scores())
+        self.assertEqual(len([r for r in p.logs if r.get('e') == 'rchoam']), 1)
+        p.maps[p.map_ids['chplan']] = {fac: 95.0}
+        self._rsteer(0, p=p, fac=fac, scores=scores())
+        self.assertEqual(len([r for r in p.logs if r.get('e') == 'rchoam']), 2)
+
     # start / completion observers (rules/research.py `rdev`, rules/econ.py `bstart`): the wrapper reaches its end, calls the
     # original once with its own arguments and logs one row (none when the engine refused); no assertion on a decision
     def _obs_fixture(self, section, by_name, orig_result):
