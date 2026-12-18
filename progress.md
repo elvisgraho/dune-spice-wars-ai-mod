@@ -573,7 +573,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   votes, the fixed commit order leaves Harkonnen the blind first mover; (c) the charter race: the pursuer clicks once a
   pass to best + 1 and loses 56-58 to the blocker's last answer with 1220 idle Influence; blocks with nobody eligible
   (g601); the C1-banked 56 handed Fremen the Governor slot at g3998 with no deny until g4119; the C9 last-pass lead of 1
-  lost to Fremen's next click; C8 one poor blocker alone. Micro flee
+  lost to Fremen's next click; C8 one poor blocker alone. Built (b) (57e3c48, unrun): `_pending` counts a faction
+  whose first call ran (`CN_VOTED`) or that placed a ballot at CN_TENT_MARGIN, so `lost` / `cut` / `topup` no longer
+  see an idle bank (faction-choice ballots already went through `cut`; only `gv` / `cg` are skipped); the commit turn
+  starts at council number mod faction count, so the blind first mover rotates (a ballot pays at the close, win or
+  lose). Check: `cnact commit` order rotating, C3-like `cut` `ld` near the real opposition, `cnpay` pi. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
