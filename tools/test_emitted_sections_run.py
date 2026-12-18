@@ -53,7 +53,7 @@ class EmittedSectionsRun(unittest.TestCase):
     # muster
     def test_muster_member_loop_runs(self):
         a, target = Obj(posx=100, posy=0, isFighting=True, free=False), Obj(posx=100, posy=0)
-        p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, ffv=target, bcmc={a: 99}, t=100, orders=[], att=False, cfh=False,
+        p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, ffv=target, bcmc={a: 99}, t=100, orders=[], att=False, cfh=False,
                          fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.maps[p.map_ids['tkp']][a] = 65
         p.maps[p.map_ids['tkt']][a] = 99
@@ -63,7 +63,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_muster_member_loop_runs_for_a_recorded_member_with_a_lapsed_stamp(self):
         """A fighting army the capture record (`bccap`) holds for the village, its member stamp gone, runs the claim loop to its end."""
         a, target = Obj(posx=100, posy=0, isFighting=True, free=False), Obj(posx=100, posy=0)
-        p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, ffv=target, bcmc={}, t=100, orders=[], att=False, cfh=False,
+        p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, ffv=target, bcmc={}, t=100, orders=[], att=False, cfh=False,
                          fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.maps[p.map_ids['bccap']][a] = target
         self.reaches(p, p.fb.labels['mu'] - 1, {'mud'})
@@ -75,7 +75,7 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(why=why):
                 fac, foe = Obj(kind='Fremen'), Obj(kind='Atreides')
                 owner = {'fac': fac, 'foe': foe, None: None}[owner_of]
-                p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, ffv=Obj(posx=500, posy=0), stg=Obj(posx=0, posy=0), zero=0, t=100, fac=fac)
+                p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, ffv=Obj(posx=500, posy=0), stg=Obj(posx=0, posy=0), zero=0, t=100, fac=fac)
                 cx = p.frame['cx']
                 p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0), world=Obj()))
                 by_name = {'world.World.getZoneAt': lambda w, x, y, o=owner: Obj(owner=o, id=0),
@@ -86,14 +86,14 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(p.regs[p.frame['gpx']], want)
 
     def test_muster_foothold_pack_launch_runs(self):
-        p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, my=[Obj(posx=500, posy=0, power=300000, free=True)], mlen=1,
+        p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, my=[Obj(posx=500, posy=0, power=300000, free=True)], mlen=1,
                          ffv=Obj(posx=500, posy=0), gpx=320, gpy=0, zero=0, ffneed=225000, ffgo=True, orders=[],
                          t=100, bcmc={}, ffgm={}, fac=Obj(kind='Fremen'), be=None)
         self.reaches(p, 'ffg_k', {'ffg_d'}, before_op='New')
 
     def test_muster_foothold_scan_runs(self):
         active, nearer = Obj(), Obj()
-        p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, ffc=active, oce=active, ocap=True, ffq=200, ffbd=10, ffv=nearer, ffst=False, ffth=False,
+        p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, ffc=active, oce=active, ocap=True, ffq=200, ffbd=10, ffv=nearer, ffst=False, ffth=False,
                          fac=Obj(), be=Obj(posx=900, posy=0), ffms=235.0, ffrc=False)
         self.reaches(p, 'ffl_pick', {'ffl', 'ffl_d'})
 
@@ -105,7 +105,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for threat, holds in ((0.0, True), (10.0 * power, False)):
             with self.subTest(threat=threat):
                 army = Obj(posx=450, posy=0, power=power, free=True)
-                p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, ffc=Obj(posx=500, posy=0), my=[army], mlen=1, orders=[], att=False,
+                p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, ffc=Obj(posx=500, posy=0), my=[army], mlen=1, orders=[], att=False,
                                  fac=Obj(kind='Fremen'), zero=0.0, t=100.0, ffnp=0.0, ffpb=0.0, ffpn=float(1 << 30),
                                  ffof=None, ffcc=0.0, ffca=0.0, ffbf=None)
                 p.handlers[p.frame['helpers']['threat']] = lambda fac, e, r, th=threat: th
@@ -123,7 +123,7 @@ class EmittedSectionsRun(unittest.TestCase):
         fac, ld = Obj(), Obj()
         for why, nk, cm in ((4, 3.0, 150.0), (4, 1.0, 150.0), (4, 3.0, 9999.0), (5, 3.0, 150.0), (0, 0.0, 150.0)):
             with self.subTest(why=why, nk=nk, cm=cm):
-                p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
+                p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, ffca=cm, ffup=0.0, ffpd=0.0, ffpn=float(1 << 30), ffpb=0.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 self.reaches(p, 'ff_d', {'dn_d'})
@@ -140,7 +140,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for why, nk, cm, npw in ((4, 3.0, 150.0, 0.0), (4, 0.0, 1048576.0, 0.0), (5, 0.0, 1048576.0, 2.0)):
             with self.subTest(why=why, nk=nk, npw=npw):
                 fac, ld = Obj(kind='Smugglers'), Obj()  # a faction of its own per case: the row is throttled per faction (BC_PINX_T)
-                p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffms=0.0, ffng=0.0, ffnl2=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
+                p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffms=0.0, ffng=0.0, ffnl2=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0, ffca=150.0, ffnf=2.0,
                                  ffrf=1.0, ffub=3.0, ffup=0.0, ffpd=0.0, fful=0.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
@@ -164,7 +164,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for why, nc, npw in ((4, 0.0, 0.0), (5, 2.0, 2.0)):
             with self.subTest(why=why):
                 fac, ld = Obj(kind='Fremen'), Obj()
-                p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, ffv=None, cpm=False, ffwy=why, ffnc=nc, ffnk=0.0, ffnl=0.0, ffms=0.0, ffng=0.0, ffnl2=0.0, ffcm=1048576.0, t=100.0, fac=fac, ld=ld,
+                p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, ffv=None, cpm=False, ffwy=why, ffnc=nc, ffnk=0.0, ffnl=0.0, ffms=0.0, ffng=0.0, ffnl2=0.0, ffcm=1048576.0, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0, ffca=150.0, ffnf=2.0,
                                  ffrf=1.0, ffub=3.0, ffup=0.0, ffpd=0.0, fful=0.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
@@ -183,7 +183,7 @@ class EmittedSectionsRun(unittest.TestCase):
         by_name = {n: f for f, n in self.p.names.items()}
         for attackable in (False, True):
             with self.subTest(attackable=attackable):
-                p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, ffc=Obj(), fac=Obj(), ffub=0.0, ffs=Obj(), ffup=0.0, zero=0.0)
+                p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, ffc=Obj(), fac=Obj(), ffub=0.0, ffs=Obj(), ffup=0.0, zero=0.0)
                 p.handlers[by_name['ent.Entity.canBeAttacked']] = lambda e, f, a=attackable: a
                 p.handlers[by_name['ent.Object.get_traits']] = lambda o: None  # no trait application: a block of unknown end, not waited for
                 stop = p.run('ffl_nb', {'ffl', 'ffl_ba'})
@@ -198,7 +198,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for why, nc, ffv, posted in ((4, 3.0, None, True), (5, 3.0, None, True), (5, 0.0, None, False), (4, 3.0, Obj(), False)):
             with self.subTest(why=why, nc=nc, running=ffv is not None):
                 fac, ld = Obj(), Obj()
-                p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, ffv=ffv, ffwy=why, ffnc=nc, ffnk=1.0, ffcm=150.0, ffca=180.0, t=100.0, fac=fac, ld=ld,
+                p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, ffv=ffv, ffwy=why, ffnc=nc, ffnk=1.0, ffcm=150.0, ffca=180.0, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, ffsn=0)  # ffsn: Built (95)'s count of our armies at the capture, written before dn_d
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 self.reaches(p, 'dn_d', {'cr_d'})
@@ -2448,7 +2448,7 @@ class EmittedSectionsRun(unittest.TestCase):
         stg = Obj(posx=900, posy=0)
         a = Obj(isMilitia=False, owner=fac, life=1.0, posx=100, posy=0, isFighting=False, free=False)
         asked = []
-        p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, fac=fac, be=be, stg=stg, ffv=None, cfh=True, ph=2, fsv=None, bcmc={a: 99.0}, t=100.0,
+        p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, fac=fac, be=be, stg=stg, ffv=None, cfh=True, ph=2, fsv=None, bcmc={a: 99.0}, t=100.0,
                          orders=[], att=False, zero=0.0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.handlers[p.frame['helpers']['claim']] = lambda army, rank: (asked.append(rank), True)[1]
         p.maps[p.map_ids[MARCH_GO]][a] = 50.0
@@ -3468,7 +3468,7 @@ class EmittedSectionsRun(unittest.TestCase):
     # state integrity
     def test_a_refused_muster_claim_marks_nothing(self):
         a, owned = Obj(), {}
-        p = self.p.setup('_emit_muster', vsm=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, ffv=Obj(), bcmc=owned, t=100, orders=[], att=True, ffsp=0, cfh=False,
+        p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, ffv=Obj(), bcmc=owned, t=100, orders=[], att=True, ffsp=0, cfh=False,
                          ffcap=50000, fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.handlers[p.frame['helpers']['claim']] = lambda army, rank: False
         self.reaches(p, p.fb.labels['mu'] - 1, {'mud'})

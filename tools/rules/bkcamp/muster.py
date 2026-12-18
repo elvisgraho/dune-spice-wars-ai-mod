@@ -10,7 +10,7 @@ from rules.bkcamp.capkeep import owned_member, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.reachwater import min_lack, note_pick_lack
-from rules.bkcamp.vstrike import vs_if, vs_l2, vs_launch, vs_need, vs_power, vs_shift, vs_turret, vs_walk
+from rules.bkcamp.vstrike import vs_if, vs_l2, vs_launch, vs_need, vs_power, vs_shift, vs_turret, vs_walk, vs_xthrottle
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
@@ -877,7 +877,7 @@ def _emit_muster(c):
     # `footx`: the pick ended without a village and says why (code above; au = our Authority); once per BC_PINX_T per faction
     fb.op('JNotNull', reg=ffv, offset='ff_xd')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='ff_xd')
-    _throttle(fb, b, cx, 'bcffxx', fac, BC_PINX_T, 'ff_xd')
+    vs_xthrottle(fb, b, cx, fac, vs2, BC_PINX_T, 'ff_xd')  # `footx` once per BC_PINX_T s; the second run of a level-2 pass has its own turn
     # why no forward base, in numbers: cm = the cheapest candidate refused on the Annex cost (0: none refused on it), sv = days
     # to save it at our Authority production (-1: none produced, 0: affordable), den = the pass posted the denial reading
     # (bkstate DENY: it holds neutral Annexes and the Underworld HQs back); the HQs / villages we hold are in `uhqhold` / `uhqx`
@@ -913,7 +913,7 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
                                           ('ncost', ffnk), ('nclaim', ffnl), ('np', ffnp), ('pb', ffpb), ('pn', ffxn),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
-                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub), ('up', ffup), ('ul', fful), ('eta', ffet), ('ng', ffng), ('nl', ffnl2), ('ms', ffms)])
+                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub), ('up', ffup), ('ul', fful), ('eta', ffet), ('ng', ffng), ('nl', ffnl2), ('ms', ffms), ('v2', vs2)])
     fb.label('ff_xd')
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)

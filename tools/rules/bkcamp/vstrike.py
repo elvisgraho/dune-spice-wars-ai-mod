@@ -35,8 +35,13 @@ starts), the strat press and raid (they keep the armies this section leaves uncl
 Arrival sync (`vs_walk`, `vs_launch`, `vs_shift`): each member's counted armies post their longest walk to V and the launch test posts the longest one of the
 gathered packs (`bcvsd`); a member's own launch is the coalition's `bcffgo` plus the difference, so the packs land together (the gathering points lay
 140-290 from V). Level 2, phase 0 (`vs_l2`): a member whose foothold pick ended with no village while the entry bar is unmet re-enters the pass as a
-striker for V; never when the muster can start, never while the chain waits on Authority. Strat press (`vs_yield`): a member of the strike presses
-no leader village but V (the pick and the keep), so the factions never split their armies over two.
+striker for V; never when the muster can start, never while the chain waits on Authority. Strat press and raid (`vs_yield`): a member of the strike
+(its membership stamp `bcvsm`, posted first in every strike pass) presses no leader village but V (the pick and the keep), so the factions never split
+their armies over two; except a village the member's own spare power alone beats at the bar V is judged at (a sure capture needs no partner and cuts the
+leader's Hegemony as V would, 125938 Smugglers' Tuoin: M 715k against H 322k, dropped 10 s after the pick for Sadram, hw 0, H 627-800k).
+Launch: the packs arrive together within their walk difference (the sync above); no pack waits at V's ring for a partner (user: gathering and waiting on
+enemy ground is inefficient), a pack strong enough alone goes alone, and one ForcePeace (Atreides, 100 Influence, one faction) then ends one member's
+siege, not the strike (125938: Smugglers sieged Sadram alone g7015-7055, `footalt` Success, ForcePeace g7060, 650 Influence left for six more).
 
 Log `bcamp` act `vstrike` (f, vd, tf, tgt V, hw its Hegemony weight), once per VS_LOG_T s per faction; the capture logs the usual `footx` /
 `footcap` (with `tu` the turret cover and `jc` the partners' credit) / `footgo` / `footann` rows."""
@@ -162,6 +167,12 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('Bool', dst=cpm, value=True)
     fb.op('Bool', dst=npc, value=False)
     fb.op('Bool', dst=vsm, value=True)
+    # the strike's membership, first thing in the pass (before the scan and its power post): the press and raid read it (`vs_yield`). The
+    # power post (`bcvsf`) is written only by a pass that tests V, so it lapsed (VS_FRESH 20 s) in the passes that end earlier (`footx` why 1,
+    # a partner's siege backed): the press then picked a village other than V and dropped it 10 s later (125938 Smugglers g6870 / g6940)
+    mm, mmt = (_global_map(fb, b, cx, n) for n in bks.VS_MEM)
+    b.call('haxe.ds.ObjectMap.set', mm, fb.dyn(fac), fb.dyn(cur))
+    b.call('haxe.ds.ObjectMap.set', mmt, fb.dyn(fac), fb.dyn(t))
     _throttle(fb, b, cx, 'bcvsl', fac, VS_LOG_T, u + 'lg')
     hw = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=hw, fun=helpers['vheg'], arg0=b.cast(cur, 'ent.Structure'))
@@ -301,6 +312,19 @@ def vs_shift(fb, b, cx, fac, vsm, ve, be, age, go, wait, fresh=False):
     fb.label(skip)
 
 
+def vs_xthrottle(fb, b, cx, fac, vs2, period, skip):
+    """The `footx` row's throttle: once per `period` s per faction, and its own turn (map `bcffxv`) for the second run of a level-2 pass (`vs2`): the
+    first run's row of the same pass took the faction's turn, so the second run's ending (V refused on power / reach, no candidate) left no row
+    (125938 Fremen / Harkonnen g6100-6700). Jumps to `skip` when throttled."""
+    u = _uid('vsk')
+    fb.op('JTrue', cond=vs2, offset=u + 'v')
+    _throttle(fb, b, cx, 'bcffxx', fac, period, skip)
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'v')
+    _throttle(fb, b, cx, 'bcffxv', fac, period, skip)
+    fb.label(u + 'd')
+
+
 def vs_l2(fb, b, cx, fac, t, lo, vsm, vs2, ffnk):
     """Muster, phase 0 (attrition) of a level-2 member whose foothold pick ended with no village: it takes the leader's strike village V
     rather than idle (killplan 112940: `footx` why 5 on every pass). Base outranks the village, so: no strike when the entry bar is met or
@@ -321,16 +345,27 @@ def vs_l2(fb, b, cx, fac, t, lo, vsm, vs2, ffnk):
     fb.label(skip)
 
 
-def vs_yield(fb, b, cx, fac, t, vo, ve, skip, hold=None, why=None):
-    """Strat press (strat.py): jump to `skip` when faction `fac` is in the coalition village strike on leader `vo` (its own fresh post, `bcvsfv`
-    / `bcvsft`, names the leader's strike village) and the village `ve` of that leader is not the strike village. The press then has one leader
-    village, V (its pick drops the others, its keep drops a walking press on another): the members never split their armies over two leader
-    villages. Falls through for V itself, for every other owner and for a faction that is not in the strike. `hold` (a bool register): true falls
-    through too (the keep: an occupation under way finishes); `why` (a String register) is set to 'vs' on the jump."""
-    _, mvv, mvt = (_global_map(fb, b, cx, n) for n in bks.VS_FREE)
+def vs_yield(fb, b, cx, fac, t, vo, ve, skip, hold=None, why=None, own=None, their=None, gate=None):
+    """Strat press / raid (strat.py, raidlaunch.py): jump to `skip` when faction `fac` is in the coalition village strike on leader `vo` (its
+    membership stamp `bcvsm` / `bcvsmt`, posted first in every strike pass, names the leader's strike village) and the village `ve` of that
+    leader is not the strike village. The press then has one leader village, V (its pick drops the others, its keep drops a walking press on
+    another): the members never split their armies over two leader villages. Falls through for V itself, for every other owner and for a
+    faction that is not in the strike. `hold` (a bool register): true falls through too (the keep: an occupation under way finishes);
+    `own` / `their` (f64 registers; `gate` a bool register that must be true for the test to apply): the member's own spare power alone beats that
+    village's side at the bar V is judged at (BK_PRESS), so it is a
+    capture that needs no partner and cuts the leader's Hegemony as V would: it stands (125938 Smugglers: Tuoin, M 715k against H 322k, was
+    pressed and dropped 10 s later for V = Sadram, H 627-800k, hw 0, that no partner came to); `why` (a String register) is set to 'vs' on the jump."""
+    mvv, mvt = (_global_map(fb, b, cx, n) for n in bks.VS_MEM)
     ok = _uid('vsy')
+    bq = fb.reg(cx.t('f64'))
     if hold is not None:
         fb.op('JTrue', cond=hold, offset=ok)
+    if own is not None:
+        if gate is not None:
+            fb.op('JFalse', cond=gate, offset=ok + 'g')
+        fb.op('Mul', dst=bq, a=their, b=_ratio(fb, b, BK_PRESS))
+        fb.op('JSGte', a=own, b=bq, offset=ok)
+        fb.label(ok + 'g')
     vv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_VIL), fb.dyn(vo))
     fb.op('JNull', reg=vv, offset=ok)
     pv = b.call('haxe.ds.ObjectMap.get', mvv, fb.dyn(fac))
