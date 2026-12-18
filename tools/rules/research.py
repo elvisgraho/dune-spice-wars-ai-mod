@@ -217,8 +217,12 @@ def post_research_request(fb, b, cx, fac, owner, key, pri, dl, now):
     owner's earlier request."""
     if key not in KEYS or owner not in OWNERS:
         raise ValueError(f'research request: {owner!r} / {key} is not in OWNERS / KEYS (rules/research.py)')
-    for field, reg in (('k', b.const('f64', KEYS.index(key))), ('p', pri),
-                       ('d', dl if dl is not None else b.const('f64', 0)), ('t', now)):
+    _post_key_reg(fb, b, cx, fac, owner, b.const('f64', KEYS.index(key)), pri, dl, now)
+
+
+def _post_key_reg(fb, b, cx, fac, owner, kreg, pri, dl, now):
+    """post_research_request with the key's KEYS index in f64 register `kreg` (one post serves a ladder of keys)."""
+    for field, reg in (('k', kreg), ('p', pri), ('d', dl if dl is not None else b.const('f64', 0)), ('t', now)):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, _rr(field, owner)), fb.dyn(fac), fb.dyn(reg))
 
 
@@ -266,36 +270,35 @@ def route_objective(fb, b, cx, fac, no):
           offset=no)
 
 
-def _ladder_key(fb, b, cx, fac, name, res, pri, now, done, owner, order):
-    """The post of `owner` (GROW / REACH) for faction `name` (inside its `_is_fac` branch): the first key of `order` that the
-    faction's tree has a source for and does not have yet (a source researched = absent from the score map `res`); the
-    last such key even when had (the pick then reads why `have`); a faction with no source at all posts the first key
-    and reads why `tree`. Jumps to `done`."""
-    ks = [k for k in order if candidates(name, KEYS[k])]
-    if not ks:
-        post_research_request(fb, b, cx, fac, owner, KEYS[order[0]], pri, None, now)
-        fb.op('JAlways', offset=done)
-        return
+def _ladder_key(fb, b, cx, name, res, kr, post, order):
+    """The key for faction `name` (inside its `_is_fac` branch), its KEYS index into f64 register `kr`, then a jump to
+    `post` (the owner's one post, `_post_key_reg`): the first key of `order` that the faction's tree has a source for and
+    does not have yet (a source researched = absent from the score map `res`); the last such key even when had (the pick
+    then reads why `have`); a faction with no source at all takes the first key and reads why `tree`."""
+    ks = [k for k in order if candidates(name, KEYS[k])] or [order[0]]
     for i, k in enumerate(ks):
         nxt = _uid('rrn')
         if i < len(ks) - 1:
             for t, _ in candidates(name, KEYS[k]):
                 fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t)), offset=nxt)
-        post_research_request(fb, b, cx, fac, owner, KEYS[k], pri, None, now)
-        fb.op('JAlways', offset=done)
+        fb.op('Mov', dst=kr, src=b.const('f64', k))
+        fb.op('JAlways', offset=post)
         fb.label(nxt)
 
 
 def _grow_request(fb, b, cx, fac, now, res):
     """The grow owner: always (no victory response, no deadline), the faction's next expansion source (`_ladder_key`)."""
-    done = _uid('rrd')
-    pri = b.const('f64', RR_P_GROW)
+    done, post = _uid('rrd'), _uid('rrp')
+    kr = fb.reg(cx.t('f64'))
     for name in factions():
         nf = _uid('rrf')
         _is_fac(fb, b, cx, fac, name, nf)
-        _ladder_key(fb, b, cx, fac, name, res, pri, now, done, GROW, GROW_ORDER + GROW_EXTRA.get(name, ()))
+        _ladder_key(fb, b, cx, name, res, kr, post, GROW_ORDER + GROW_EXTRA.get(name, ()))
         fb.label(nf)
     withdraw_research_request(fb, b, cx, fac, GROW)   # no development rows for this faction kind: no request
+    fb.op('JAlways', offset=done)
+    fb.label(post)
+    _post_key_reg(fb, b, cx, fac, GROW, kr, b.const('f64', RR_P_GROW), None, now)
     fb.label(done)
 
 
@@ -377,13 +380,16 @@ def _reach_request(fb, b, cx, fac, now, res):
     lack closes only through the water: the record lapses REACH_NEED_T s after the last walk that failed. A faction with no source (Corrino's Imperial Command) reads why `tree`."""
     no, done = _uid('rhn'), _uid('rhd')
     reach_want(fb, b, cx, fac, no)
-    pri = b.const('f64', RR_P_REACH)
+    post = _uid('rhp')
+    kr = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=kr, src=b.const('f64', REACH_KEY))   # no development rows for this faction kind: the first key
     for name in factions():
         nf = _uid('rhf')
         _is_fac(fb, b, cx, fac, name, nf)
-        _ladder_key(fb, b, cx, fac, name, res, pri, now, done, REACH, REACH_ORDER)
+        _ladder_key(fb, b, cx, name, res, kr, post, REACH_ORDER)
         fb.label(nf)
-    post_research_request(fb, b, cx, fac, REACH, KEYS[REACH_KEY], pri, None, now)   # no development rows for this faction kind
+    fb.label(post)
+    _post_key_reg(fb, b, cx, fac, REACH, kr, b.const('f64', RR_P_REACH), None, now)
     fb.op('JAlways', offset=done)
     fb.label(no)
     withdraw_research_request(fb, b, cx, fac, REACH)

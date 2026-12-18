@@ -62,6 +62,8 @@ def build_power_drop(cx, helpers, new_ids):
     lastr, lastb, sc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     last = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=last)
+    fb.op('Mov', dst=lastr, src=b.const('f64', 0))   # set on every path: the row reads them after the weak count, which bcheck cannot tie to the write
+    fb.op('Mov', dst=lastb, src=b.const('f64', 0))
     fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
     head, st_, p2 = _uid('pwh'), _uid('pws'), _uid('pw2')
     b.loop_head(head)
