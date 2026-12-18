@@ -84,6 +84,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (131) (fd592c3, unrun; refines 7dbb60a): `125938` C12 g7206 Atreides led DuneGovernor 870 v 688 (`cnasm` ld
+  Atreides, lv 886, sv 688); with `obj` diplomatic_congresses the 20-vote ballot needed room, and `emit_shed`'s leading
+  pass (`lgl` = `exr` - `shd` = 20, `shd` 0 without a deny) zeroed the whole Governor ballot (`cnact zero fl room`); No
+  won 688 to 16 and the Governor was never held. `councilsteer.emit_shed`'s leading pass now spares a leading charter
+  ballot (`HResolutions.isCharter`) when the objective's ballot is no charter: a ballot that wins a charter never funds
+  one that wins none; deny / pursue (`tr` the Governor) unchanged. Check: no `cnact zero` `fl room` on a leading
+  charter ballot unless `obj` is deny or pursue; Governor `cnr` Yes kept.
   Built (130) (f33c623 + 6fba72c, unrun): Smugglers' second Underworld HQ never landed in 112940 (`uhq.py` Weigh
   approved 515 passes with one HQ, none installed). Our rule only weighs; vanilla `checkUWHeadquarters` installs, and
   its Solari cost line `compareGoals("Solari", ..., prio 2) < 0` returns silently (net vs `prodGoals` + stock vs
