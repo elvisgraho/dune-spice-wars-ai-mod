@@ -1760,6 +1760,15 @@ Base kill and armies:
   drafts an army that `isFighting`. Govlead 065454's 60-134 s regroups are the walk of 360-770 units (Fadak's lone straggler
   is STRAG_R's case). Open: F_Sneak 2749 covered 236 units in ~257 s with no row of ours or vanilla micro (data: no speed
   handicap; ~8 u/s elsewhere): read `sengref` `part` / `far` / `M` vs `need` next match.
+  Built (53) (ec6d8bc, unrun; overturns `OWNER_F` for near armies only): Fremen's 11-army Liberate of Tuo-Al'mah (govlead
+  g1070-1410) launched at `sfc` 169 (407k vs 240k) while Atreides' unseen 12-army home blob (528k, 250-330 off) read x0.5 in
+  `aimod_owner_pw` (zone 1); the blob arrived g1340, 7 armies fled piecemeal. (1) `siege._owner_armies` (`acc` mode)
+  counts an owner army within OWNER_REACH_R 540 in full, by position (seen / last sighting / main base); raids and hunt read
+  the same floor. (2) `heal/retreat.py` `_rt_sinc`: a running Military siege in Action at an at-war village (no main base /
+  sietch) with a fight near is judged by the forecast over SIEGE_INC_T 60 s with its own armies; below SIEGE_KEEP_BAR 0.75
+  the fight reads 0 and latches, so the siege leaves as one (`sinc`). Check: `space why fc` or another pick beside a home
+  blob; `sinc` 20-40 s before the first `uleave`, none on sieges that end `Success`. Agent on: retreat.py over 1300 lines
+  (split), Atreides Za-iel, bringing the rest of the stack.
   Built (51) (4a9121f, unrun): the audit read `rally` H / M backwards (H = hostile): Harkonnen at Qadram (govlead g4398) was
   248k vs 598k, 0.41, rightly conceded; detection at contact (g4363, `dhope`) was on time. The bug: `common._cap_rem` took its
   rate record at progress 0 (militia fight, before the Authority payment), so `rem` read 564 vs 171 real (Qadram), 5763 /
@@ -1776,7 +1785,7 @@ Base kill and armies:
   Authority cap, step / foothold outside base-kill, water for reach); `raid skip why annex` on an affordable but unreachable
   neutral switched off all enemy raids (Fremen 606 skips vs 2 starts, Harkonnen 572 vs 2; the pillage agent's
   `annex_afford` rework); Fremen Liberate of Tuo-Al'mah beside Arrakeen g1070-1410 (`wzb` without the 12-army home blob,
-  7 piecemeal `uleave`, 13 -> 5 armies) and Atreides Za-iel g3874-4070 (mutual bleed); Harkonnen Qadram (Built 51); Fremen Kul-Al'nin regroups 86 s / 271 s (killplan
+  7 piecemeal `uleave`, 13 -> 5 armies, Built 53) and Atreides Za-iel g3874-4070 (mutual bleed); Harkonnen Qadram (Built 51); Fremen Kul-Al'nin regroups 86 s / 271 s (killplan
   g3158-3939, Built 50); CP developments only under base siege (Built 47). Passed: neutral Annex median 100-125 s, retreats
   only below raw 60, supply deaths ~10 % of `odead`. Low priority: Smugglers' three Aldalus tries (killplan, denial of
   the leader, Atreides ForcePeace cost 160 s of 15 armies).
