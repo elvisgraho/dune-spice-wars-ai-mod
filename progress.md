@@ -1686,8 +1686,7 @@ Base kill and armies:
 - Macro audit govlead 065454 / killplan 061533 (agent; day = g/30): taxes paid on time (5/5, 7/7). Banked Authority without
   a capture (`snap` au vs `nolaunch` Annex NotEnoughArmies / NoAvailableArmy): killplan Harkonnen d73-134 no capture (au 32
   -> 398), Fremen d60-105 au 209-434 (`nlarm` ms 12: armies in vanilla Military orders); govlead Fremen at the 500 cap
-  d136-175 (Built 44). Agents on: expansion research late or
-  never (LayoftheLand d136-171 / never, LocalDialect after the CHOAM chain, OutpostLogistics only Fremen / Harkonnen);
+  d136-175 (Built 44); research order (Built 47). Agents on:
   Harkonnen Trade Agreements cut its Authority income ~31 % (d73-100, `dtrt`, aup 7.2 -> 4.96) while Authority-bound;
   Influence at the cap (govlead Harkonnen 109 d, Fremen 73 d; user's Landsraad agenda rule).
   Built (43) (cb3e6cf, unrun; overturns d666feb / e2cc238, which skipped vanilla's lots only in a base siege): vanilla's
@@ -1720,6 +1719,15 @@ Base kill and armies:
   MaintenanceCenter: a guess standing in for a value comparison of existing buildings) at a full special village without a
   workshop when it is affordable (`cdem`, why `swap` for TRES_T). Check: `cdem` then `bstart` CraftsWorkshop within ~120 g,
   `esteer` why `passive`, no r157 repeats, `vheg` `p` > 0 from d40-60.
+  Built (47) (ad383e7, unrun; drops the response gate of ac46f57 / d90e006, keeps e2cc238 `defend`): every `vplan` read
+  plan none all govlead, so the `route_objective`-gated route / passive owners never posted (`rdev` pk '-': vanilla's order
+  decided; Lay of the Land d136-171 / never, Local Dialect after the CHOAM chain, CP 40 with Manpower / Solari idle).
+  Research owner `grow` (always, RR_P_GROW 45): Local Dialect Studies, Lay of the Land (Knowledge per village; Fremen and
+  Corrino have none), Outpost Logistics (Atreides Embrace Culture); `passive` unconditional (40); new `cap` (free CP < CP_SHORT
+  5): the Command Post slot (42), then the HighCommand slot (35). Ruled out: gating expansion research on a victory response
+  or a share of the finish ETA. Check: `rdev` Local Dialect / Lay of the Land / Outpost Logistics in the first ~25-30 days
+  with `req` bit 2 and `pk` set, then `req` 16 and 4; `snap` cp above 40 earlier; does holding vanilla ~20 days delay the
+  armory (unmeasured).
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
   Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
@@ -1728,7 +1736,7 @@ Base kill and armies:
   `annex_afford` rework); Fremen Liberate of Tuo-Al'mah beside Arrakeen g1070-1410 (`wzb` without the 12-army home blob,
   7 piecemeal `uleave`, 13 -> 5 armies) and Atreides Za-iel g3874-4070 (mutual bleed); Harkonnen lost Qadram g4200-4569
   (first rally ~200 s late, `rally race why late` at 2.4:1); Fremen Kul-Al'nin regroups 86 s / 271 s (killplan
-  g3158-3939); CP developments only under base siege (research agent). Passed: neutral Annex median 100-125 s, retreats
+  g3158-3939); CP developments only under base siege (Built 47). Passed: neutral Annex median 100-125 s, retreats
   only below raw 60, supply deaths ~10 % of `odead`. Low priority: Smugglers' three Aldalus tries (killplan, denial of
   the leader, Atreides ForcePeace cost 160 s of 15 armies).
 - Turret lethality (`TURRET_H` 1500, guess): no turret sample in `sfire` (`cv` 0). Needs one army sieging several 2+
