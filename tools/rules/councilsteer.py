@@ -286,12 +286,54 @@ def _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, dst, pend):
     fb.label(yd)
 
 
+def _answer(fb, b, cx, lm, facs, nf, fac, r, mine_c, dst):
+    """`dst` (i32) = what the factions that can still commit and already back another choice than register `mine_c` of
+    resolution register `r` may still add there: each can raise its ballot to the usable votes it has (`getFactionSpendableVotes`
+    less what it cast on `r`), and a faction that can win by it does (a surplus cut answers the opposition to the vote,
+    govlead 033747 C5). A faction without a ballot there is not counted (`_pending` counts it on our side)."""
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    y = fb.reg(cx.t('ent.Faction'))
+    iy, cast, add = fb.reg(i32), fb.reg(i32), fb.reg(i32)
+    yl, yd, nx = (_uid(p) for p in ('ansl', 'ansd', 'ansx'))
+    nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
+    fb.op('Mov', dst=dst, src=zi)
+    fb.op('Mov', dst=iy, src=zi)
+    b.loop_head(yl)
+    fb.op('JSGte', a=iy, b=nf, offset=yd)
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, iy), 'ent.Faction'))
+    fb.op('Incr', dst=iy)
+    fb.op('JNull', reg=y, offset=yl)
+    fb.op('JEq', a=y, b=fac, offset=yl)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=yl)
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, y), offset=yl)
+    fb.op('JFalse', cond=b.call(LM + 'hasAction', lm, y), offset=yl)
+    fb.op('Mov', dst=cast, src=b.call(CR + 'getPlayerVotes', r, y))
+    fb.op('JSLte', a=cast, b=zi, offset=yl)  # no ballot there
+    det = b.call(CR + 'getPlayerVoteDetails', r, y)
+    fb.op('JNull', reg=det, offset=yl)
+    fb.op('JSLte', a=b.field(det, 'length'), b=zi, offset=yl)
+    e0 = b.call('hl.types.ArrayObj.getDyn', det, zi)
+    fb.op('JNull', reg=e0, offset=yl)
+    o0 = fb.get(e0, 'voteOption')
+    fb.op('JNull', reg=o0, offset=yl)
+    _same_choice(fb, b, cx, b.cast(o0, 'EResolutionChoice'), mine_c, nx)
+    fb.op('JAlways', offset=yl)  # backs our choice
+    fb.label(nx)
+    fb.op('Sub', dst=add, a=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu), b=cast)
+    fb.op('JSLte', a=add, b=zi, offset=yl)
+    fb.op('Add', dst=dst, a=dst, b=add)
+    fb.op('JAlways', offset=yl)
+    fb.label(yd)
+
+
 def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     """Each resolution of the agenda (`arr`, `np_` entries) where `fac` holds votes (vanilla's ballot: one choice) and the
     open ballot already decides against it is zeroed, so the Influence those votes would cost stays. Decided: the votes
     on our choice (every holder, minor houses included) plus everything the factions that have not committed may still
     cast there (`_pending`: `getFactionVotesLeft`, all of it on our side, or CN_TENT_MARGIN for a faction whose ballot is placed) plus the tie-breaker's CN_TIE_VOTES is below the best other
-    choice. Only readable public votes enter. Jumps to `end` when done; row `cnact` act `lost` per ballot dropped."""
+    choice, and (`_answer`) our choice plus what we can still raise (`getFactionSpendableVotes` less the ballot) is not below the
+    best other choice plus what the uncommitted factions backing it can still raise. Only readable public votes enter. Jumps to `end` when done; row `cnact` act `lost` per ballot dropped."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     facs, nf = _faction_list(fb, b, st, end)
@@ -299,9 +341,11 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     r, mine_c, c = fb.reg(crt), fb.reg(ect), fb.reg(ect)
     j, k, ours, best, cv, pot, mine, pi0, pnd = (fb.reg(i32) for _ in range(9))
     stock = fb.reg(f64)
+    ans, room = fb.reg(i32), fb.reg(i32)
     nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
     nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
-    lp, ck, cd, diff = (_uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf'))
+    nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
+    lp, ck, cd, diff, dr, rk = (_uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldx', 'cldy'))
     fb.op('Mov', dst=j, src=zi)
     b.loop_head(lp)
     fb.op('JSGte', a=j, b=np_, offset=end)
@@ -343,7 +387,19 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, pot, pnd)
     fb.op('Add', dst=pot, a=pot, b=ours)
     fb.op('Add', dst=pot, a=pot, b=b.const('i32', CN_TIE_VOTES))
-    fb.op('JSGte', a=pot, b=best, offset=lp)  # still winnable
+    fb.op('JSLt', a=pot, b=best, offset=dr)  # cannot win whatever it adds
+    # ... and not beaten by the answer of a faction that already backs another choice: the richer rival raises its ballot
+    # to what it can pay (govlead 033747 C5: Smugglers kept 230 / 160 against Fremen's placed 280 / 270 with Fremen's 1215
+    # Influence unspent; Fremen cut to 270 as the last mover and won, 390 paid for nothing)
+    _answer(fb, b, cx, lm, facs, nf, fac, r, mine_c, ans)
+    fb.op('Sub', dst=room, a=b.call(LM + 'getFactionSpendableVotes', lm, fac, nulu), b=mine)
+    fb.op('JSGte', a=room, b=zi, offset=rk)
+    fb.op('Mov', dst=room, src=zi)
+    fb.label(rk)
+    fb.op('Add', dst=room, a=room, b=pot)
+    fb.op('Add', dst=ans, a=ans, b=best)
+    fb.op('JSGte', a=room, b=ans, offset=lp)  # still winnable
+    fb.label(dr)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
     b.call('logic.ai.Politics.setVotes', 0, r, mine_c, zi)
