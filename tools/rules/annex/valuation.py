@@ -8,6 +8,7 @@ from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.annex.hold import focus_yields, ring_yields
 from rules.annex.pick import drop_unaffordable, wake_gauge
+from rules.annexstamp import stamp_best, stamp_candidate, stamp_count
 
 
 def _annex_value(fb, b, cx, helpers, res, mine, mn):
@@ -320,6 +321,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mov', dst=cmin, src=big)
     cnmin = fb.reg(cx.t('f64'))  # ... and the cheapest neutral one (the Underworld HQ reserve's: an easy expansion)
     fb.op('Mov', dst=cnmin, src=big)
+    ncn = fb.reg(cx.t('f64'))  # neutral candidates of this pass (rules/annexstamp.py: read by the Pillage cost)
+    fb.op('Mov', dst=ncn, src=zero)
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('an1')
     fb.op('JSGte', a=i, b=n, offset='an1d')
@@ -338,6 +341,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     cost_of(s, c)
     fb.op('JSLte', a=c, b=zero, offset='an1')
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', se), offset='an1o')
+    stamp_candidate(fb, b, cx, fac, se, ncn)
     fb.op('JSGte', a=c, b=cnmin, offset='an1o')
     fb.op('Mov', dst=cnmin, src=c)
     fb.label('an1o')
@@ -345,6 +349,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mov', dst=cmin, src=c)
     fb.op('JAlways', offset='an1')
     fb.label('an1d')
+    stamp_count(fb, b, cx, fac, ncn)
     # Annex reserve: the cheapest neutral candidate's Authority cost per faction (maps `acmin` / `acmt` time), read by
     # the Underworld HQ cap (rules/uhq.py) so escalating HQ installs don't eat the next easy Annex. Enemy villages
     # don't hold it (user: with the map taken, Smugglers saved 175-205 Authority for Atreides' Hadras and the like
@@ -1257,6 +1262,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_dwk')
     wake_gauge(fb, b, cx, helpers, fac, n)
     fb.label('an_lgb0')
+    stamp_best(fb, b, cx, fac, best)
     fb.op('JNotNull', reg=best, offset='an_lgb')
     fb.op('JSLte', a=nh, b=zi, offset='end')  # held with no ring candidate (its Annex runs): still logged
     fb.label('an_lgb')

@@ -720,6 +720,8 @@ FEAR_MIN_D = 24    # days: a pillage locks the village 22 days (Devastated 20 + 
                    # helps while the missing Authority at our production takes longer than this; shorter: wait and annex
 PILL_ATB = _attr_index('AnnexationCost_PillagePenalty_MRatio')  # attribute only Smugglers' Illicit Methods carries (data AegisoftheUnderworld): its owner pays no Pillaged +100%
 PILL_LOOT = 1000   # Solari a neutral Pillage looted (killplan 20261218-100309 `econ` sol across the end of Smugglers' Pillages: +987 Ara-Al'sud g818, +968 Qadwaz g2809, +1494 Ara-Al'sud g3015; GENERAL lists 500 at the neutral's start, the rest is its production)
+PILL_DAYS = 90    # days the Pillaged +100% Annex cost lasts (data trait `Pillaged`, 2700 s / DAY): an Annex paid after it costs the base again, so only Authority reachable within this window is taxed
+PILL_CAND_FRESH = 120  # s: a village listed by the faction's last Annex scoring pass within this is an Annex candidate for the Pillage cost (rules/annexstamp.py; scoring runs every few seconds)
 RAID_RETRY = 150   # s: a village our raid left (aborted, or cancelled at once by vanilla) isn't raided again this soon
                    # (was 60: Atreides' Tab-Al'tar raid aborted `weak` 62:03 as Harkonnen's 423k came, relaunched 63:30 at
                    # 240k vs 230k and lost it, match 2026-10-04 23:14; a relief stays longer than a minute)
