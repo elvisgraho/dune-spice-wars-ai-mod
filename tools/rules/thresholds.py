@@ -1151,6 +1151,7 @@ WAR_RESERVE = 'wrsv'  # map: faction -> f64 Influence the war on the leader our 
                       # council.inf_reserve reads max(CN_RESERVE, this): vanilla's council ballot (30 Influence of Harkonnen's 20-49
                       # at g2400 / g3000, killplan 71cad88c) and the Annex floor no longer eat the war chest
 CN_INV_COST = 10      # Landsraad_CharterInvestmentCost: Influence a charter investment click costs (attributes 833 / 834 may change it)
+CN_PLAN = 'cnpl'      # map: faction -> f64 game time of the last estimate pass at which its surplus charter / Governor investment (rules/councilinv.py `emit_surplus_invest`) had a target and the Influence to click it; read by rules/mainrank.py (Landsraad Quarters halves every click: attribute 834 in `getInvestmentCost`) within CN_BEAT
 CN_VOTE_STEP = 10     # Landsraad_VotesStep: ballots move in steps of this many votes
 CN_CONDUCT = 'cncd'   # pair map: faction -> (faction -> game time): a faction publicly at war with the leader that had voted at our Diplomatic Congresses / deny ballot with nothing on our choice (observed conduct, read only by our own ballot: rules/council.py)
 CN_DEF_TTL = 900      # s (30 game days): how long such a record discounts that faction's votes still to come from the plausible support (`pl`; the margin never counted them)
