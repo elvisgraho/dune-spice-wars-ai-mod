@@ -1003,7 +1003,6 @@ def _rt_march(rc):
     g6 = fb.try_()
     zero = b.const('f64', 0)
     fb.op('JTrue', cond=zforce, offset='mb_end')
-    fb.op('JSGt', a=bal, b=r, offset='mb_end')
     fb.op('JSLte', a=bal, b=zero, offset='mb_end')
     fb.op('JSLte', a=tot, b=zero, offset='mb_end')
     fb.op('JNull', reg=0, offset='mb_end')
@@ -1046,6 +1045,14 @@ def _rt_march(rc):
     fb.op('JAlways', offset='mbl')
     fb.label('mbd')
     fb.op('JFalse', cond=mhere, offset='mb_end')
+    # a marcher of ours is in this fight: stamp its point (`mex` / `mey` / `met`, whatever the balance is). The march loops (shared.py
+    # `_march_join`) send that marcher into the fight point, never on along its route: killplan 071904 g1395, the 4 of 12 armies inside
+    # FLEE_R of Atreides' 531k fell through to a Move to the ring (650, 886) while the 8 behind were called into the fight, so the stack
+    # split in two at the first contact and the front four fled one by one (`loss flee` x9)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mex'), fb.dyn(1), fb.dyn(mcx))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mey'), fb.dyn(1), fb.dyn(mcy))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'met'), fb.dyn(1), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    fb.op('JSGt', a=bal, b=r, offset='mb_end')  # the fight stands as it is: nobody needs calling in
     fb.op('JSLte', a=mext, b=zero, offset='mb_end')
     mnew = fb.reg(cx.t('f64'))
     fb.op('Add', dst=mnew, a=tot, b=mext)
