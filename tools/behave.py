@@ -56,6 +56,7 @@ from rules.roleplay import build_roleplay_adv, build_roleplay_ban, build_rolepla
 from rules.wormtest import build_worm_test
 from rules.goals import build_goal_hold, build_goal_lead, build_goal_weight, build_goals
 from rules.annex.focus import build_annex_focus
+from rules.annex.powerdrop import build_power_drop
 from rules.annex.stall import build_astall
 from rules.desert import *  # noqa: F401,F403
 from rules.stage import *  # noqa: F401,F403
@@ -285,6 +286,7 @@ def _install(cx, helpers, new_ids):
         helpers['afocus'] = build_annex_focus(cx, helpers, new_ids)  # ... and the faction's own Hegemony-race focus (rules/annex/focus.py)
     helpers['denwait'] = build_denwait(cx)  # rules/denwait.py: the coalition's wait for a held member's Authority (annex/scoring.py denial reading)
     new_ids.add(helpers['denwait'])
+    helpers['pdrop'] = build_power_drop(cx, helpers, new_ids)  # rules/annex/powerdrop.py: an enemy village the launch gate refuses for power leaves the pick
     report.update(build_scoring(cx, new_ids, helpers))
     report.update(build_supply_block(cx, helpers, new_ids))  # rules/annex/scoring.py: no target right after InsufficientSupply
     hthreat = build_threat(cx, pw, prey=True)

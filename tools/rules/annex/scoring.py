@@ -1129,6 +1129,9 @@ def build_scoring(cx, new_ids, helpers):
                                           ('near', near2)])
     fb.op('JAlways', offset='s')
     fb.label('annex')
+    # an enemy village the launch gate would refuse for power leaves the pick while another candidate stays (annex/powerdrop.py;
+    # Fremen's Lardah drawn and refused every ~26 g for 1800 g at the Authority cap, a payable neutral behind it)
+    fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['pdrop'], arg0=0, arg1=1, arg2=2, arg3=res)
     _annex_value(fb, b, cx, helpers, res, mine, mn)
     # nothing left with a positive score: vanilla's tryAction picks no structure and the action ends `Invalid` (REVERSING
     # target pick). `n` = what vanilla listed, `has` = entries still scored, the rest = how many our drops took, per kind

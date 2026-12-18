@@ -1,0 +1,121 @@
+"""Annex pick power drop (docs/AI-POLICY.md "Annex pick"): an enemy village our power cannot take now does not stay the pick while a
+village we can take stays in the list.
+
+Why (match 20261218-125938, Fremen g5032-6849, Authority at the 500 cap the whole time, 19 armies, 13-19 of them free): the
+Annex scoring puts an enemy village first (Lardah, Tab-Al'nit, O-waz, Sadram: `ascore` s 310-800 against 56-103 for the payable
+neutral Za-Al'esek / Tuoin, cost 190 / 171), vanilla's gauge fire draws it, the launch gate (rules/siege.py 1d: the forecast ratio
+against SIEGE_FC_ENTER) refuses it (`sfc` fc 30-57 % of the bar's 100 %: ours 330-470k, theirs 0.6-1.3M), the gauge decays and
+~26 g later the same village is drawn again. 40 refusals, 2 neutral launches. The unaffordable swap (annex/pick.py) never saw it:
+the village WAS affordable, it was too strong. Vanilla keeps no memory of a refusal and scores nothing by what we can take.
+
+What: before the valuation's top-3 swap, every candidate that is an enemy village (owner not us, not a main base) and whose
+forecast ratio at the launch gate (`siege.emit_fc_ratio` / `emit_fc_bar`: the same two numbers the gate reads, joint press
+included) is under the gate's bar leaves the map, when at least one other candidate stays (a neutral village, a main base, an enemy
+village that passes, the pressed village, the capture focus). With every candidate too strong the map stays as it is: the gate
+refuses and the gauge decays as before, there is nothing better to pick. Taking leader territory stays preferred: a leader village
+that passes the bar keeps its score (the 3x foothold, the leader weights), and it is re-read on every fire, so it is back in the
+pick the pass our power covers it, with no timer and no memory (the reading is the gate's own). A base is never judged (the base
+kill has its own gates), the pressed village and the capture focus stand (their own rules decide, annex/focus.py would drop a
+focus that left the list `gone` and swap back).
+
+Map `apw` (village -> the pass time it was weak): written in the first loop, read in the second, which removes the entries equal to
+the pass time. Log `apower` (f, n dropped, ok = candidates that stay, tgt / fc% / bar of the last one dropped) per 30 s per
+faction."""
+from rules.common import *  # noqa: F401,F403
+from rules.common import _global_map, _log_ev, _state, _throttle, _uid
+from rules.goals import _capture_focus
+from rules.siege import emit_fc_bar, emit_fc_ratio, siege_window
+
+
+def build_power_drop(cx, helpers, new_ids):
+    """aimod_pdrop(structures, faction, k, scores) -> void for rules/annex/scoring.py (see module doc): Annex only (kind = arg 2),
+    drops the candidates of list reg 0 that the launch gate would refuse for power while another one stays."""
+    orig = cx.fn('logic.ai.$HScoring.structures')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    fb = FB(cx, [args[0], args[1], args[2], ft.ret.value], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    res = 3
+    fac = 1
+    done = 'end'
+    guard = fb.try_()
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=done)
+    for r_ in (0, 1, 3):
+        fb.op('JNull', reg=r_, offset=done)
+    n = b.field(0, 'length')
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    apw = _global_map(fb, b, cx, 'apw')
+    prs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spv'), fb.dyn(fac))  # the director's pressed village stands
+    fxu = fb.reg(cx.t('i32'))  # the capture focus' village uid (0: none): stands
+    fb.op('Mov', dst=fxu, src=b.const('i32', 0))
+    nfx = _uid('pwf')
+    _fx, fxt, _rev = _capture_focus(fb, b, cx, fac, nfx)
+    fb.op('Mov', dst=fxu, src=fxt)
+    fb.label(nfx)
+    i, strong, weak = (fb.reg(cx.t('i32')) for _ in range(3))
+    for r_ in (i, strong, weak):
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
+    se = fb.reg(cx.t('ent.Entity'))
+    fct, fcr, fcbar, fco, fcth = (fb.reg(cx.t('f64')) for _ in range(5))
+    lastr, lastb, sc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    last = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=last)
+    fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
+    head, st_, p2 = _uid('pwh'), _uid('pws'), _uid('pw2')
+    b.loop_head(head)
+    fb.op('JSGte', a=i, b=n, offset=p2)
+    s = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=s, offset=head)
+    fb.op('Mov', dst=se, src=s)
+    sv = b.call('haxe.ds.ObjectMap.get', res, fb.dyn(se))
+    fb.op('JNull', reg=sv, offset=head)  # not scored: no candidate
+    fb.op('SafeCast', dst=sc, src=sv)
+    fb.op('JSLte', a=sc, b=b.const('f64', 0), offset=head)  # scored 0 or less: vanilla never draws it, it keeps nothing
+    fb.op('JEq', a=fb.dyn(se), b=prs, offset=st_)
+    fb.op('JEq', a=b.cast(fb.get(se, '__uid'), 'i32'), b=fxu, offset=st_)
+    ow = b.call('ent.Entity.get_owner', se)
+    fb.op('JNull', reg=ow, offset=st_)  # neutral: the gate does not judge it
+    fb.op('JEq', a=ow, b=fac, offset=st_)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=st_)  # the base kill has its own gates
+    emit_fc_bar(fb, b, cx, fac, None, fcbar)
+    emit_fc_ratio(fb, b, cx, helpers, fac, se, fct, fcr, fco, fcth, st_)  # no reading: it stays
+    fb.op('JSGte', a=fcr, b=fcbar, offset=st_)
+    b.call('haxe.ds.ObjectMap.set', apw, fb.dyn(se), fb.dyn(now))
+    fb.op('Incr', dst=weak)
+    fb.op('Mov', dst=last, src=se)
+    fb.op('Mov', dst=lastr, src=fcr)
+    fb.op('Mov', dst=lastb, src=fcbar)
+    fb.op('JAlways', offset=head)
+    fb.label(st_)
+    fb.op('Incr', dst=strong)
+    fb.op('JAlways', offset=head)
+    fb.label(p2)
+    fb.op('JSLte', a=weak, b=b.const('i32', 0), offset=done)
+    fb.op('JSLte', a=strong, b=b.const('i32', 0), offset=done)  # all too strong: nothing better to pick, the gate decays as before
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    h2, nx = _uid('pwg'), _uid('pwn')
+    b.loop_head(h2)
+    fb.op('JSGte', a=i, b=n, offset=nx)
+    e2 = b.call('hl.types.ArrayObj.getDyn', 0, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e2, offset=h2)
+    wv = b.call('haxe.ds.ObjectMap.get', apw, e2)
+    fb.op('JNull', reg=wv, offset=h2)
+    wt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=wt, src=wv)
+    fb.op('JSLt', a=wt, b=now, offset=h2)  # weak in an earlier pass: judged again only when this pass reads it weak
+    b.call('haxe.ds.ObjectMap.remove', res, e2)
+    fb.op('JAlways', offset=h2)
+    fb.label(nx)
+    _throttle(fb, b, cx, 'apower', fac, 30, done)
+    _log_ev(fb, b, cx, helpers, 'apower', [('f', fb.get(fac, 'kind')), ('n', fb.dyn(weak)), ('ok', fb.dyn(strong)),
+                                           ('tgt', last), ('fc%', lastr), ('bar', lastb)])
+    fb.label(done)
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    fid = fb.build()
+    new_ids.add(fid)
+    return fid
