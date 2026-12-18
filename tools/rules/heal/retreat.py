@@ -199,9 +199,6 @@ def _rt_latch(rc):
 def _rt_zone(rc):
     """Gather: the warzone centroid and zone, terrain x balance, the `wzbv` / `wzbt` samples, the bold-op hold."""
     (fb, raw, b, cx, terrain, bal,) = _take(rc, 'fb raw b cx terrain bal')
-    tot, r = fb.reg(cx.t('f64')), _ratio(fb, b, RETREAT)  # set before `nopow`: _rt_march reads them on every path
-    fb.op('Mov', dst=tot, src=b.const('f64', 0))
-    _give(rc, tot=tot, r=r)
     fb.op('JEq', a=raw, b=b.const('f64', 1), offset='nopow')  # no enemy power in the warzone
     fb.op('JNull', reg=0, offset='end')
     c = b.call('logic.state.Warzone.get_centroid', 0)
@@ -1265,6 +1262,8 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     fb.op('Bool', dst=zforce, value=False)
     mbd = fb.reg(cx.t('bool'))  # a main-base Defense of ours near the fight: set in _rt_orders, read by _rt_homehold on every path
     fb.op('Bool', dst=mbd, value=False)
+    tot, r = fb.reg(cx.t('f64')), _ratio(fb, b, RETREAT)  # our power there (_rt_supply) / the retreat ratio: _rt_march reads them on every path
+    fb.op('Mov', dst=tot, src=b.const('f64', 0))
     guard = fb.try_()
     rc = SimpleNamespace(**locals())  # the context the stage emitters share (their locals), as in rules/bkcamp
     _rt_life(rc)
