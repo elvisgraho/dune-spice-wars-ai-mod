@@ -461,8 +461,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `res` 1 vs the `cnr` winner, `cnpay` `pi` below H 1330 / A 1380 / S 1190 / F 1400, no `cnasm` repeats. Open: the
   Governor pursue all-in (TESTBED ~688), `deny` sizing against the leader's whole votesLeft, the live tick / phase end;
   deny timing / deadlock next. Micro flee
-  dither (Atreides #2178: Flee point 3-6 from the army inside FLEE_ARRIVE_R 20, Attack / Flee / Idle every ~1.5 s,
-  `micro.py` `_flee_pre` / `flee_owned`) next once micro.py is free.
+  dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
+  released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
+  already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
+  army, no `dact` Move within 20 of it, no 1.5 s cycle; a lost fight still gets its far Move.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
