@@ -38,8 +38,8 @@ are served by it too (`req` mask), the others stay live for the next pick. A wit
 rest unchanged. Research costs Knowledge speed only (no Authority, Solari or Influence): `startDevelopment` runs from
 `checkAlerts` per alert and reads no AI reservation, so an Annex waiting for Authority holds nothing here.
 
-The defend owner (`_defend_request`) asks for the Command Post's unlock while the faction's own base is besieged or a
-campaign is live on it, at RR_P_DEFEND (the scale's 100, over every other owner).
+The defend owner (`_defend_request`) asks for the Command Post's unlock while the faction's own base is besieged or hostile
+armies stand at its door, at RR_P_DEFEND (the scale's 100, over every other owner).
 
 The cap owner (`_cap_request`) asks for more Command Points while the faction's free CP are below CP_SHORT (its army is at
 its cap): the Command Post unlock slot at RR_P_CAP, then with it had the Military T3 +10 CP slot at RR_P_CAP2 (govlead
@@ -297,7 +297,7 @@ def _passive_request(fb, b, cx, fac, now):
 
 
 def _defend_request(fb, b, cx, fac, now):
-    """The defend owner: while the faction's own main base is besieged or a base-kill campaign is live on it
+    """The defend owner: while the faction's own main base is besieged or hostile armies stand at its door
     (`own_base_siege`), the development that unlocks the Command Post (the Military T1 slot: +5 CP and the building, +10 CP; Atreides'
     Post-Trauma Reintegration, Ecaz' Logistical Flourish, Vernius' Guild Collaboration), RR_P_DEFEND, no deadline; else
     withdraw. Research costs Knowledge only, so it takes nothing from the Solari that recruits and heals need. Vanilla weighs

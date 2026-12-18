@@ -1,5 +1,5 @@
 """Base siege spending (docs/AI-POLICY.md "Base siege spending"): while a faction's own main base is besieged
-(`bkstate.own_base_siege`: the base in a fight and below full life, or a base-kill campaign live on it), the Solari goes to
+(`bkstate.own_base_siege`: the base in a fight and below full life, or hostile armies at its door), the Solari goes to
 what restores fighting power first. Vanilla's CHOAM share purchase is a discretionary spend of the whole Solari stock above its
 goal, one 20-lot every 20-100 s (REVERSING "CHOAM market"; siege case): in killplan 211827 it took Atreides' 26k Solari down to 500 at g900-1140
 and 5 more lots (1.7-3.4k each) at g1472-2267 while Arrakeen was razed (g1530-2316) with the army pinned at its 40 CP cap.

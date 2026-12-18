@@ -131,6 +131,7 @@ def install(cx, helpers, new_ids):
     CRUMBS.clear()
     import rules.commands as _commands
     _commands.DACT = helpers  # our doAction sends log `dact`
+    cx.helpers = helpers  # rules/bkstate.py own_base_siege reads the threat query and the log helper without a signature change
     try:
         return _install(cx, helpers, new_ids)
     finally:
