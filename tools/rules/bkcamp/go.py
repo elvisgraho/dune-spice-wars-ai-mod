@@ -810,6 +810,7 @@ def _emit_go(c):
     fb.op('Mul', dst=ghy, a=ghy, b=ghy)
     fb.op('Add', dst=ghx, a=ghx, b=ghy)
     fb.op('JSLte', a=ghx, b=b.const('f64', (BC_KS_RING + BC_KS_AT) ** 2), offset='gz_dir')
+    fb.op('Call3', dst=fb.reg(cx.t('void')), fun=helpers['rhop'], arg0=gze, arg1=gaz, arg2=ghop)  # the `rhop` row (travel.py)
     fb.op('Mov', dst=zx, src=b.field(ghc, 'x'))
     fb.op('Mov', dst=zy, src=b.field(ghc, 'y'))
     fb.label('gz_dir')

@@ -839,6 +839,26 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 0, {'end'})
                 self.assertAlmostEqual(p.regs[p.frame['tot']], want, places=3)
 
+    def test_route_hop_row_runs(self):
+        """`build_rhop` (aimod_rhop, the `rhop` row of a march's zone hop): every engine call it makes is answered, the row is
+        written once and a second call of the same army inside RHOP_T s writes none (smoke only: no judgement of the route)."""
+        za, zh, zm = Obj(n=1), Obj(n=2), Obj(n=3)
+        p = self.p.setup('build_rhop')
+        cx = p.frame['cx']
+        fid = {name: f for f, name in p.names.items()}
+        p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0), world=Obj()))
+        p.handlers.update({fid['ent.Zone.getCenter']: lambda z: Obj(x=200, y=100),
+                           fid['world.World.getZoneAt']: lambda w, x, y: zm,
+                           fid['ent.Zone.getCurrentWormActivity']: lambda z: 0.5,
+                           fid['ent.Entity.get_owner']: lambda e: Obj(kind='Smugglers')})
+        army = Obj(posx=0, posy=0)
+        for n in (1, 2):
+            p.setup('build_rhop')
+            p.regs[0], p.regs[1], p.regs[2] = army, za, zh
+            before = len(p.logs)
+            self.reaches(p, 0, {'end'})
+            self.assertEqual(len(p.logs) - before, 1 if n == 1 else 0)
+
     def test_leave_refuses_nothing_it_does_not_own(self):
         """`build_leave` (aimod_leave, the one contact decision): no target, or an army that is no campaign marcher with no
         destination given, is left to its callers (verdict 0, never a refusal)."""

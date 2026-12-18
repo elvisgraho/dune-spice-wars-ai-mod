@@ -274,6 +274,57 @@ def build_route(cx, worm=True):
     return fb.build()
 
 
+RHOP_T = 20  # game s: one `rhop` row per army this often
+
+
+def build_rhop(cx, helpers):
+    """aimod_rhop(a, from, hop): log one `rhop` row for army a's zone hop (killplan 20261218-020953: 4 of 7 waves met a worm
+    on the zones the route chose and the rows could not say which pass chose them). `aact` / `hact` / `mact`: x100
+    Zone.getCurrentWormActivity of a's zone, of the hop zone and of the zone at the midpoint of the straight leg a -> hop
+    centre (`md` true: that zone isn't the hop zone, the leg cuts through a third zone the route never checked); `hx` / `hy`
+    the hop centre. A `hact` above 0 means the desert-only fallback chose the hop (the worm pass never enters such a zone).
+    At most one row per army per RHOP_T s (map `rhopt`). Log only; in a trap."""
+    fb = FB(cx, [cx.t('ent.Entity'), cx.t('ent.Zone'), cx.t('ent.Zone')], cx.t('void'))
+    b = B(fb)
+    guard = fb.try_()
+    for r in (0, 1, 2):
+        fb.op('JNull', reg=r, offset='end')
+    _throttle(fb, b, cx, 'rhopt', 0, RHOP_T, 'end')
+    hc = b.call('ent.Zone.getCenter', 2)
+    fb.op('JNull', reg=hc, offset='end')
+    hx, hy, mx, my = (fb.reg(cx.t('f64')) for _ in range(4))
+    half = b.const('f64', 0.5)
+    fb.op('Mov', dst=hx, src=b.field(hc, 'x'))
+    fb.op('Mov', dst=hy, src=b.field(hc, 'y'))
+    fb.op('Add', dst=mx, a=hx, b=b.field(0, 'posx'))
+    fb.op('Mul', dst=mx, a=mx, b=half)
+    fb.op('Add', dst=my, a=hy, b=b.field(0, 'posy'))
+    fb.op('Mul', dst=my, a=my, b=half)
+    gw = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gw, **{'global': cx.global_of('$Game')})
+    world = b.field(b.field(gw, 'inst'), 'world')
+    fb.op('JNull', reg=world, offset='end')
+    mz = b.call('world.World.getZoneAt', world, mx, my)
+    fb.op('JNull', reg=mz, offset='end')
+    aact, hact, mact = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=aact, src=b.call('ent.Zone.getCurrentWormActivity', 1))
+    fb.op('Mov', dst=hact, src=b.call('ent.Zone.getCurrentWormActivity', 2))
+    fb.op('Mov', dst=mact, src=b.call('ent.Zone.getCurrentWormActivity', mz))
+    md = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=md, value=False)
+    fb.op('JEq', a=mz, b=2, offset='same')
+    fb.op('Bool', dst=md, value=True)
+    fb.label('same')
+    own = b.call('ent.Entity.get_owner', 0)
+    fb.op('JNull', reg=own, offset='end')
+    _log_ev(fb, b, cx, helpers, 'rhop', [('f', fb.get(own, 'kind')), ('a', 0), ('aact%', aact), ('hact%', hact), ('mact%', mact),
+                                         ('md', md), ('hx', hx), ('hy', hy)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=fb.reg(cx.t('void')))
+    return fb.build()
+
+
 RLEN_HOPS = 40  # aimod_rlen follows at most this many hops (the zone graph's diameter is far smaller; a loop bound, not a limit)
 
 

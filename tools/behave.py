@@ -87,7 +87,7 @@ from rules.orni import build_orni
 from rules.rsguard import build_rsguard
 from rules.leash import build_leash
 from rules.opzone import build_opzone
-from rules.travel import build_eta, build_trip, build_route, build_ddline, build_rlen
+from rules.travel import build_eta, build_trip, build_route, build_ddline, build_rlen, build_rhop
 from rules.forecast import build_forecast
 from rules.joint import build_joint, build_jsync
 from rules.value import build_sval, build_aval
@@ -234,6 +234,8 @@ def _install(cx, helpers, new_ids):
     new_ids.update({helpers['route'], helpers['route_nw'], helpers['ddline']})
     helpers['rlen'] = build_rlen(cx, helpers['route'])  # rules/travel.py: the length of the zone-route walk (the supply projection's leg)
     new_ids.add(helpers['rlen'])
+    helpers['rhop'] = build_rhop(cx, helpers)  # rules/travel.py: the `rhop` row of a route hop (which zone, worm activity)
+    new_ids.add(helpers['rhop'])
     helpers['sval'], helpers['aval'] = build_sval(cx), build_aval(cx, pw)  # rules/value.py: task values (step 2 stage 2)
     new_ids.update({helpers['sval'], helpers['aval']})
     helpers['board'] = build_board(cx, helpers)  # rules/board.py: task board, shadow gate (step 2 stage 3b)
