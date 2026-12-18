@@ -10,6 +10,7 @@ from rules.rotate import rotate_block
 from rules.heal.homehold import _rt_mbd, _rt_homehold
 from rules.heal.vlatch import vanilla_latch
 from rules.heal.siegekeep import _rt_sinc
+from rules.heal.marchtrade import _march_trade
 
 
 
@@ -1019,6 +1020,12 @@ def _rt_march(rc):
     fb.op('Int', dst=mn, ptr=cx.code.add_i32(0).value)
     mext, mp, mdx, mdy = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=mext, src=zero)
+    # the trade's sums (below): the whole march stack's power and army count (any distance), the visible at-war power within MARCH_JOIN_R
+    mall, men, mnf, mone = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Mov', dst=mall, src=zero)
+    fb.op('Mov', dst=men, src=zero)
+    fb.op('Mov', dst=mnf, src=zero)
+    fb.op('Mov', dst=mone, src=b.const('f64', 1))
     mk = fb.reg(cx.t('i32'))
     mo = fb.reg(cx.t('ent.Faction'))
     ma = _army_loop(fb, b, mar, b.field(mar, 'length'), mk, 'mbl', 'mbd')
@@ -1026,12 +1033,22 @@ def _rt_march(rc):
     fb.op('Mov', dst=mo, src=b.call('ent.Entity.get_owner', ma))
     fb.op('JNull', reg=mo, offset='mbl')
     fb.op('JEq', a=mo, b=1, offset='mb_own')
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, mo), offset='mbl')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, mo), offset='mb_foe')
     _bk_partner(fb, b, cx, 1, mo, 'mb_own')
+    fb.op('JAlways', offset='mbl')
+    fb.label('mb_foe')  # an enemy army we can see within MARCH_JOIN_R of the fight: the other side of the trade (`en` of `_rt_pursuit`, wider)
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ma, 1), offset='mbl')
+    _dist2(fb, b, ma, mcx, mcy, mdx, mdy)
+    fb.op('JSGt', a=mdx, b=b.const('f64', MARCH_JOIN_R * MARCH_JOIN_R), offset='mbl')
+    fb.op('Call1', dst=mp, fun=pw, arg0=ma)
+    fb.op('Add', dst=men, a=men, b=mp)
     fb.op('JAlways', offset='mbl')
     fb.label('mb_own')
     bks.march_member(fb, b, cx, ma, 'mb_m', 'mbl')
     fb.label('mb_m')
+    fb.op('Call1', dst=mp, fun=pw, arg0=ma)
+    fb.op('Add', dst=mall, a=mall, b=mp)
+    fb.op('Add', dst=mnf, a=mnf, b=mone)
     _dist2(fb, b, ma, mcx, mcy, mdx, mdy)
     fb.op('JSGt', a=mdx, b=b.const('f64', MARCH_JOIN_R * MARCH_JOIN_R), offset='mbl')
     fb.op('JSGt', a=mdx, b=b.const('f64', FLEE_R * FLEE_R), offset='mb_far')
@@ -1039,7 +1056,6 @@ def _rt_march(rc):
     fb.op('Bool', dst=mhere, value=True)
     fb.op('JAlways', offset='mbl')
     fb.label('mb_far')
-    fb.op('Call1', dst=mp, fun=pw, arg0=ma)
     fb.op('Add', dst=mext, a=mext, b=mp)
     fb.op('Incr', dst=mn)
     fb.op('JAlways', offset='mbl')
@@ -1052,6 +1068,7 @@ def _rt_march(rc):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mex'), fb.dyn(1), fb.dyn(mcx))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mey'), fb.dyn(1), fb.dyn(mcy))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'met'), fb.dyn(1), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    _march_trade(rc, mall, men, mnf)
     fb.op('JSGt', a=bal, b=r, offset='mb_end')  # the fight stands as it is: nobody needs calling in
     # the stack holds this fight as one body (`_wave_hold`'s rule for the committed wave: the balance is no judge of the go, the exits are
     # the armies' own life / supply floors, the rotation and the go's end): killplan 071904, the retreat latch (the balance hovering at

@@ -117,6 +117,17 @@ class RetreatWrapperRuns(unittest.TestCase):
                 bal, logs = w.run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
 
+    def test_the_wrapper_runs_the_march_trade_on_a_second_pass(self):
+        """The march stack's trade (heal/marchtrade.py): the first pass stores the fight's peak, the later ones read it; runs to its end."""
+        p = Probe.shared()
+        for dist in (2 * FLEE_R, FLEE_R // 2):
+            with self.subTest(dist=dist):
+                w = Wrapper(p, raw=0.3)
+                w.march(dist)
+                for _ in range(3):
+                    bal, logs = w.run()
+                    self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
+
     def test_the_wrapper_runs_with_a_main_base_defense_walking_in(self):
         from rules.thresholds import DEFENSE
         p = Probe.shared()

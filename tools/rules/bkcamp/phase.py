@@ -41,7 +41,7 @@ BC_REL_ETA = 270     # ... and the soonest Landsraad 2 member's kit ETA (`kit_et
 BC_KS_LEAD = 150     # s from the go to its first damage: the approach walk (`approach` walk 84-86 in killplan 043714) and the ring's decide time. The kit wait counts it behind the kit's ETA against the kill's own clock (victory.py KILL_FIT). A guess
 BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs every BC_T)
 BC_KS_LOST_MIN = 3   # kit strike: the trade is read once this many wave armies are gone from the campaign area ...
-BC_KS_TRADE = 0.6    # ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
+BC_KS_TRADE = MARCH_TRADE_BASE  # (thresholds.py: 0.6; also the march stack's base credit) ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
 BC_KS_BAD_T = 60     # s the trade reads bad before the go ends
 BC_KS_STALL = 60     # s: a strike whose base life has not dropped by BC_KS_DROP for this long is spent (the go re-arms in place)
 BC_KS_DROP = 0.001   # a life ratio drop that counts as damage (40 of 40000 hp)
@@ -252,6 +252,38 @@ def _emit_spent(fb, b, cx, helpers, fac, be, t, nph):
     b.call('haxe.ds.ObjectMap.set', bdh, fb.dyn(be), fb.dyn(hnow))
     b.call('haxe.ds.ObjectMap.set', bdt, fb.dyn(be), fb.dyn(t))
     fb.label('ss_ok')
+
+
+def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph):
+    """The go ends in regroup while a march fight of this base's campaign reads a bad trade (heal/retreat.py `_march_trade`: the
+    stack lost MARCH_TRADE_LOSS of its power, more than the enemy and the base's damage pay back; map `mbbad` faction -> the last pass
+    that read bad). Any member of the base's campaign, a stamp from this go (>= its go time) not older than MARCH_BAD_T s. Works before
+    and after the strike commit (the kit trade `kitend` counts only wave armies after the commit, and the strike's damage clock waits
+    out BC_KS_STALL): killplan 082449 left Fremen's stack in its fight 50 s while 15 armies became 5. Falls through otherwise. Log `bcamp`
+    act `kfbad` (the stamp's age)."""
+    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(be))
+    fb.op('JNull', reg=gv, offset='fb_ok')
+    gt, q, tq = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('SafeCast', dst=gt, src=gv)
+    fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=fs, offset='fb_ok')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head('fb_l')
+    fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset='fb_ok')
+    fx = b.call('hl.types.ArrayObj.getDyn', fs, k)
+    fb.op('Incr', dst=k)
+    bks.same_base(fb, b, cx, fx, be, 'fb_l')
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mbbad'), fx)
+    fb.op('JNull', reg=tv, offset='fb_l')
+    fb.op('SafeCast', dst=tq, src=tv)
+    fb.op('JSLt', a=tq, b=gt, offset='fb_l')
+    fb.op('Sub', dst=q, a=t, b=tq)
+    fb.op('JSGt', a=q, b=b.const('f64', MARCH_BAD_T), offset='fb_l')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kfbad'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('age', q)])
+    fb.op('Mov', dst=nph, src=b.const('i32', 3))
+    fb.op('JAlways', offset='p_set')
+    fb.label('fb_ok')
 
 
 def _emit_phase(c):
@@ -584,6 +616,7 @@ def _emit_phase(c):
     fb.op('JAlways', offset='p_set')
     fb.label('p2_ng')
     _emit_spent(fb, b, cx, helpers, fac, be, t, nph)  # a spent strike re-arms the go (below the time caps: they bound a go, not a campaign)
+    _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph)  # a stack whose fight trades badly regroups
     # the go's time caps count from the stack's planned arrival on the ring (map `bcgdu`, go.py `kdue`: the go time + the longest member walk,
     # fixed at the first pass with a walk), as the strike's own clocks do: the march is not a wait (killplan 20261217-182854: the re-armed go
     # was regrouped by a cap counted from its go time 140 s after the pack's release, while the ring leg still needed its decide time).
