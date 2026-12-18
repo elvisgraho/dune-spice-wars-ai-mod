@@ -1706,6 +1706,17 @@ Base kill and armies:
   feeds siege-join's filters and `areach`; `trippick` logs `ms` / `cst` / `cap`. Check: `sdrop lock why trip` on a near
   Annex / Liberate, no `wfail InsufficientSupply` after it, a capture and the next hop at `ms` <= 130. Agent on (post-neutral
   capture): the step / foothold capture is base-kill-only, water is not steered for reach, Zay-dak `req` 2.0 vs fc 1.24.
+- Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
+  armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
+  Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
+  Authority cap, step / foothold outside base-kill, water for reach); `raid skip why annex` on an affordable but unreachable
+  neutral switched off all enemy raids (Fremen 606 skips vs 2 starts, Harkonnen 572 vs 2; the pillage agent's
+  `annex_afford` rework); Fremen Liberate of Tuo-Al'mah beside Arrakeen g1070-1410 (`wzb` without the 12-army home blob,
+  7 piecemeal `uleave`, 13 -> 5 armies) and Atreides Za-iel g3874-4070 (mutual bleed); Harkonnen lost Qadram g4200-4569
+  (first rally ~200 s late, `rally race why late` at 2.4:1); Fremen Kul-Al'nin regroups 86 s / 271 s (killplan
+  g3158-3939); CP developments only under base siege (research agent). Passed: neutral Annex median 100-125 s, retreats
+  only below raw 60, supply deaths ~10 % of `odead`. Low priority: Smugglers' three Aldalus tries (killplan, denial of
+  the leader, Atreides ForcePeace cost 160 s of 15 armies).
 - Turret lethality (`TURRET_H` 1500, guess): no turret sample in `sfire` (`cv` 0). Needs one army sieging several 2+
   turret villages with no defenders plus a main-base siege; take TURRET_H from the excess over the 3.1 life/s baseline.
 - Oppression: compare `soln` and rebel armies with a non-casting match on the same seed before raising `OPP_REBEL_DAYS`
