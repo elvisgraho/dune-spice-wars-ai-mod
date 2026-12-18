@@ -64,6 +64,15 @@ class MicroInputTests(unittest.TestCase):
         self.issue('flee', point, self.ok)
         self.assertEqual(self.sent, [point, point, enemy, point])
 
+    def test_two_fights_picks_run_without_trap(self):
+        # Smoke only (no choice asserted): a Reposition to a second point and an Attack on a second target while the
+        # first is held walk the one-owner paths (rules/micro.py _repos_pre, the structure stick) without a trap.
+        a, b = Obj(x=1, y=2), Obj(x=3, y=4)
+        self.issue('reposition', a, self.ok)
+        self.issue('reposition', b, self.ok)
+        self.issue('attack', Obj(), self.ok)
+        self.issue('attack', Obj(), self.ok)
+
     def test_arrival_ends_retreat_ownership_without_losing_the_last_send(self):
         # Supply orders directly. The wrapper must release the completed Move even if the army
         # subsequently leaves the arrival area. No requirement to attack or select a specific target.

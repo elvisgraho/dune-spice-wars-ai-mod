@@ -68,9 +68,8 @@ def _micro_site(cx, helpers, new_ids, site, name):
     elif name == 'flee':
         post = _flee_pre(cx, helpers, fb, b, args, skip)
     else:
-        post = _hold_post
-    if name != 'reposition':
-        fb.op('JTrue', cond=skip, offset='ret')
+        post = _repos_pre(cx, helpers, fb, b, args, skip)
+    fb.op('JTrue', cond=skip, offset='ret')
     fb.op('Call4', dst=res, fun=orig, arg0=0, arg1=1, arg2=opt2, arg3=3)  # outside the traps: vanilla's call as it was
     post(fb, b, cx, res, name)
     fb.label('ret')
@@ -634,6 +633,65 @@ def _hold_pre(fb, b, cx, helpers, skip, name):
     worm_free_log(fb, b, cx, helpers, 0)
     fb.label('h_wfd')
     fb.end_try(g)
+
+
+def _repos_pre(cx, helpers, fb, b, args, skip):
+    """One owner of a Reposition Move across fights (traps its own errors; sets `skip`). unitMicroManagement runs once per
+    warzone the army is in (`cf.armies` = `warzone.getEntities`), each fight with its own Reposition point: an army in two
+    fights got two Moves a tick to alternating points (12 army-ticks, 9039 in 20261218-020953). While an accepted Reposition
+    Move (`rpt`, REPOS_OWN_T s) is fresh, a Reposition to another point than the one accepted (`rpx` / `rpy`) is skipped;
+    the same point goes through as before. Returns the post-call stamp emitter (`rpt` and the point)."""
+    px, py = b.const('f64', 0), b.const('f64', 0)
+    track = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=track, value=False)
+    g = fb.try_()
+    b.as_a(0, 'ent.Army', 'chk_d')
+    et_t = cx.code.types[args[2]].definition.fields[0].type.value
+    tg = fb.reg(et_t)
+    fb.op('JNull', reg=2, offset='chk_d')
+    fb.op('Field', dst=tg, obj=2, field=0)
+    fb.op('JNull', reg=tg, offset='chk_d')
+    et = cx.code.types[et_t].definition
+    wi = [c.name.resolve(cx.code) for c in et.constructs].index('EWorldPosition')
+    ix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ix, value=tg)
+    fb.op('JNotEq', a=ix, b=b.const('i32', wi), offset='chk_d')
+    pt = fb.reg(et.constructs[wi].params[0].value)
+    fb.op('EnumField', dst=pt, value=tg, construct=wi, field=0)
+    fb.op('Mov', dst=px, src=b.field(pt, 'x'))
+    fb.op('Mov', dst=py, src=b.field(pt, 'y'))
+    fb.op('Bool', dst=track, value=True)
+    q = fb.reg(cx.t('f64'))
+    lt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpt'), fb.dyn(0))
+    fb.op('JNull', reg=lt, offset='chk_d')
+    fb.op('SafeCast', dst=q, src=lt)
+    fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', REPOS_OWN_T), offset='chk_d')
+    lx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpx'), fb.dyn(0))
+    ly = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpy'), fb.dyn(0))
+    fb.op('JNull', reg=lx, offset='chk_d')
+    fb.op('JNull', reg=ly, offset='chk_d')
+    fb.op('SafeCast', dst=q, src=lx)
+    fb.op('JNotEq', a=q, b=px, offset='rp_other')
+    fb.op('SafeCast', dst=q, src=ly)
+    fb.op('JNotEq', a=q, b=py, offset='rp_other')
+    fb.op('JAlways', offset='chk_d')
+    fb.label('rp_other')
+    fb.op('Bool', dst=skip, value=True)
+    fb.label('chk_d')
+    fb.end_try(g)
+
+    def post(fb, b, cx, res, name):
+        _hold_post(fb, b, cx, res, name)
+        fb.op('JFalse', cond=track, offset='rpp_d')
+        g2 = fb.try_()
+        _if_rejected(fb, b, cx, res, 'rpp_e')
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rpx'), fb.dyn(0), fb.dyn(px))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rpy'), fb.dyn(0), fb.dyn(py))
+        fb.label('rpp_e')
+        fb.end_try(g2)
+        fb.label('rpp_d')
+    return post
 
 
 def _hold_post(fb, b, cx, res, name):
