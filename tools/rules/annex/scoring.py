@@ -9,6 +9,7 @@ from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.annex.valuation import _annex_value
 from rules.annex.pannexreach import emit_pannex_reach
+from rules.goals import _capture_focus
 from rules.hegfinish import VH_STAT, VH_UIDS
 
 
@@ -913,19 +914,32 @@ def build_scoring(cx, new_ids, helpers):
     # vanilla's siege supply check), cand 0, NotEnoughArmies; the `pick` simulation takes every army unfiltered, so it
     # said sel 3-6). After a launch that ended NotEnoughArmies / ArmyNotStrongEnough, an Annex / Pillage candidate that
     # no army of ours reaches (aimod_vsup, the same check) is dropped, so the gauge goes on to one an army can walk to.
+    # The faction's capture focus (own `afocus` or external goal) that no army reaches gets its Peaceful Annexation on any
+    # pass, launch or not (killplan 20261218-071904: Yanit g2330-2490, no launch was ever made, so the drop never ran).
     # Logs `areach` (f, n dropped) per faction per 60 s
     rk_go, rk_no = _uid('rkg'), _uid('rkn')
     fb.op('JEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_go)
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset=rk_no)
     fb.label(rk_go)
+    # rkg = the DROP runs (a launch of this faction ended NotEnoughArmies / ArmyNotStrongEnough). Without it only the
+    # Peaceful Annexation of the faction's capture focus runs (holder faction, Annex scan): the reach test below is read once
+    # per candidate and both outcomes (drop, Peaceful Annexation) follow from it (annex/pannexreach.py)
+    rkg = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=rkg, value=False)
     rkv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aend'), fb.dyn(1))
-    fb.op('JNull', reg=rkv, offset=rk_no)
+    rk_yes, rk_pa, rk_body = _uid('rky'), _uid('rkq'), _uid('rkb')
+    fb.op('JNull', reg=rkv, offset=rk_pa)
     rks = b.cast(rkv, 'String')
-    rk_yes = _uid('rky')
     for nm_ in ('NotEnoughArmies', 'ArmyNotStrongEnough'):
         fb.op('JEq', a=b.call('String.__compare', rks, fb.dyn(fb.string(nm_))), b=b.const('i32', 0), offset=rk_yes)
-    fb.op('JAlways', offset=rk_no)
+    fb.label(rk_pa)
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_no)
+    _pannex_holder(fb, b, cx, 1, rk_no)
+    _fx, rktg, _rev = _capture_focus(fb, b, cx, 1, rk_no)
+    fb.op('JAlways', offset=rk_body)
     fb.label(rk_yes)
+    fb.op('Bool', dst=rkg, value=True)
+    fb.label(rk_body)
     rkd = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=rkd, src=b.const('i32', 0))
     rkused = fb.reg(cx.t('bool'))  # a Peaceful Annexation was started this pass (one at a time)
@@ -941,6 +955,10 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=rke, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, rki), 'ent.Entity'))
     fb.op('Incr', dst=rki)
     fb.op('JNull', reg=rke, offset='rkc')
+    rkuo = _uid('rku')
+    fb.op('JTrue', cond=rkg, offset=rkuo)
+    fb.op('JNotEq', a=b.cast(fb.get(rke, '__uid'), 'i32'), b=rktg, offset='rkc')  # no drop: only the focus is judged
+    fb.label(rkuo)
     rka, rkl = _my_armies(fb, b, 1, 'rkc')
     rky = _army_loop(fb, b, rka, rkl, rkj, 'rka', 'rkrm')
     fb.op('JNotNull', reg=b.field(rky, 'harvestComponent'), offset='rka')
@@ -949,6 +967,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JAlways', offset='rka')
     fb.label('rkrm')
     emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw)  # neutral: the Peaceful Annexation first (annex/pannexreach.py)
+    fb.op('JFalse', cond=rkg, offset='rkc')  # the focus stays a candidate: an army that comes within reach still annexes it
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(rke))
     fb.op('Incr', dst=rkd)
     fb.op('JAlways', offset='rkc')
