@@ -231,6 +231,7 @@ def _emit_member(c):
         fb.op('Mov', dst=hc, src=b.call('ent.Zone.getCenter', hop))
         fb.op('JNull', reg=hc, offset=direct)
         fb.label(u + 'm')
+        fb.op('Call3', dst=fb.reg(cx.t('void')), fun=helpers['rhop'], arg0=ae_, arg1=az_, arg2=hop)  # the `rhop` row
         _move_to(fb, b, cx, a_, b.field(hc, 'x'), b.field(hc, 'y'), fac, rejected=fail)
         fb.op('Incr', dst=n)
         fb.op('JAlways', offset=moved)
