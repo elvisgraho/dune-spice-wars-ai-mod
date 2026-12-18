@@ -415,6 +415,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `vtgt` village. Hook for the focus agent: `valuation.py` aswap `goalhold` (`an_lgb0`) should let an affordable
   second candidate through when the dearer focus is not paid soon (Ulval 87 vs Kul 47 short); Atreides' cost-0
   Zay-dak focus never got an Annex attempt (no `nolaunch`).
+- Govlead `012646` (1062b2c, time cap g5481, no win): Harkonnen `cnest` `el` 1 g241, `vplan` gov / charter, `cnobj`
+  `pursue` g271 with 8 invest rows, DuneGovernor won at C1 1523-219 (paid 1250 of 1250 vs ~150 real opposition), then
+  C2 LossOfRights passed 343-335 (Atreides 180 Influence) with Harkonnen at 210: tenure ended ~300 s short of a
+  Political win, `inel` g1203 to the end (the L-macro grant is not repeated, so late rules went unread). `block` later
+  held the Governor off C9 against Fremen. Found: deniers could not block in time (`councilsteer` `emit_outbid` waits
+  for the score to reach CN_CHARTER_MIN 50, Harkonnen hit 52 at g481 with reach 27 vs need 53; at g361 a block was
+  winnable); C1 deny deadlock (`council.py` `cvs_fre`: no single denier covers the ~1500 margin, each casts free votes
+  only, pooled they had 3744; pivot4 C8 6214920 must hold); the pursue ballot goes all-in; `emit_surplus_cut` counts
+  Smugglers' idle 880-1160 bank as opposition, so C3 Atreides 960 / Fremen 1030 went on landslides. Sent the cut and
+  all-in evidence to the Landsraad early-voter agent; deny timing / deadlock next once council* is free. Micro flee
+  dither (Atreides #2178: Flee point 3-6 from the army inside FLEE_ARRIVE_R 20, Attack / Flee / Idle every ~1.5 s,
+  `micro.py` `_flee_pre` / `flee_owned`) next once micro.py is free.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
