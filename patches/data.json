@@ -297,6 +297,17 @@
       "expected": 512,
       "value": 513,
       "why": "Recruitable by the AI (flag bit 0, $AIUnits.pickBuyableUnit): vanilla's own flags left it out, so no AI ever bought it (user: fill the air / ship / cannon gap); rules/doctrine.py styles decide how many (docs/strategy/DOCTRINE.md)."
+    },
+    {
+      "sheet": "militaryGauge",
+      "id": "Annexation",
+      "path": [
+        "props",
+        "missingResourceReserveRatio"
+      ],
+      "expected": 0.2,
+      "value": 0,
+      "why": "Vanilla AIMilitary.tryAction reserves 0.2 x the missing Authority on EVERY unaffordable Annex try (ERRManual(id), priority 3: newReserve = missing x ratio + the old reserve, no cap) and frees it only when a launch makes an order (tryArmyAction, after NotEnoughArmies / ArmyNotStrongEnough returns). With no army in reach the launch never makes one, so the sum grows for good: AIController.hasResources(cost, 0) then fails for the ability PeacefullyAnnex (no ai.prio = 0) while the stock covers it (getMissingResources ignores reserves: `MissingResources([])`, Atreides killplan 082449 Authority 435-500 for 1000 g). The mod's own Authority holds (annex-spacing `ares`, goalhold) do the saving. See docs/AI-POLICY.md 'Peaceful Annex refused by a stale Annex reserve'."
     }
   ]
 }
