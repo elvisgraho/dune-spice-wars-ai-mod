@@ -303,7 +303,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   cost 532 (read g1990-2010, `tneed` clear): no Spice sale, escrow or spend of ours exists (the +2000 Solari at the report
   is Fremen income, also on paid taxes), yet `tpay ok 0` and the whole stock went. Same at g2250 in 020953 / 223125
   (Fremen) and 023737 (Smugglers 990 vs 884). Cause unknown (stock fell or cost rose in the last 0.8 s, or a cost change
-  after g2010 the log can't see): a row at the tax moment comes first.
+  after g2010 the log can't see). No data source changes the cost in play (only scenario trait `Kanly_Global` and the
+  disabled quest `HV_PressureLandsraad`; `ImperialTax_Success` / `_Fail` change only the Solari rate). Probe built (011e942,
+  unrun): `taxat` at `Contract.nextContract` (cost, `getTotalCost`, stock, `hasResource`, 879 / 880, `getCostMultiplier`,
+  base, `currentProdTax`, `passedContracts`, `ok`) and `taxpre` (the same at 130 s and the last trade pass before the due
+  time). Check on a g2250 Fremen / Smugglers tax: `has` vs `stk` / `cost`, and whether `taxpre` w 0 / w 1 already show the
+  gap; then fix the cause.
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).
