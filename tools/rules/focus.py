@@ -591,6 +591,8 @@ def build_focus(cx, helpers):
     fb.op('SafeCast', dst=cq, src=cmv)
     fb.op('Sub', dst=cq, a=t, b=cq)
     fb.op('JSGt', a=cq, b=b.const('f64', FGRP_CAMP_T), offset='cg')
+    bks.march_member(fb, b, cx, ca, 'cg_mm', 'cg', be=cbase)  # a protected marcher only (strike.py pass 3): an army held until the stack's departure is none yet
+    fb.label('cg_mm')
     b.call('hl.types.ArrayObj.push', camp, fb.dyn(ca))
     fb.op('JAlways', offset='cg')
     fb.label('cgd')

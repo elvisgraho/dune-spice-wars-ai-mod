@@ -455,7 +455,13 @@ def _takeable(fb, b, cx, army, ot, oo, be, no):
     fb.op('Mov', dst=ve, src=vs)
     bl = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=bl, src=be)
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=no)
+    # the leader's own village (a press: Annex / Liberate / Pillage): taken too while the order is still walking in or engaging, never once
+    # it is in Action (an occupation under way finishes). User 2026-12-18: once the go fires the stack goes; overturns 91ac76e / c6c27ad's
+    # "never taken" (the press served the plan only while the campaign stayed in attrition: `strat drop why camp` ends it at the go anyway)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=u_ok + 'v')
+    fb.op('JSGte', a=b.field(oo, 'phase'), b=b.const('i32', ACTION), offset=no)
+    fb.op('JAlways', offset=u_ok)
+    fb.label(u_ok + 'v')
     # a neutral village within BC_FOOT_NEAR of the base is a foothold / stepping stone (annex/scoring.py FOOT_W weights vanilla's
     # Annex of it toward the base): its Annex is the campaign's own ground-taking, so the dispatch never breaks it (killplan
     # 20261217-203635: the go took Fremen's 10 armies out of the Tuo-Al'mah Annex 104 s in, 313 from Arrakeen, left them on neutral
