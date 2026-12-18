@@ -241,13 +241,13 @@ class EmittedSectionsRun(unittest.TestCase):
         """The Underworld HQ install's compareGoals wrapper (rules/uhqgate.py) runs to its return for a refusing and a passing vanilla
         answer, and the useAbilityOn wrapper for a success and a refusal; smoke only: no answer is pinned."""
         by_name = {n: f for f, n in self.p.names.items()}
-        fac = Obj(kind='Smugglers')
+        fac = Obj(kind='Smugglers', structures=Obj(array=[Obj(kind='UWHeadquarters')]))
         for van in (-2, 1):
             with self.subTest(goal=van):
                 p = self.p.setup('build_uhq_goal')
                 p.regs[0] = Obj(controller=Obj(owner=fac))
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
-                p.handlers = {p.frame['site'].df['fun'].value: lambda *a, v=van: v, by_name['ent.Faction.getResource']: lambda f, i: 100.0,
+                p.handlers = {p.frame['site'].df['fun'].value: lambda *a, v=van: v, by_name['ent.Faction.getResource']: lambda f, i: 100.0, by_name['ent.Faction.getCachedResNetProd']: lambda f, i: -5.0,
                               by_name['logic.ai.ResourceManager.getReservedResources']: lambda *a: 0.0}
                 p.logs = []
                 self.reaches(p, 0, {'end'})

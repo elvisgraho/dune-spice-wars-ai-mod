@@ -10,10 +10,13 @@ so the vanilla install returned before it reached the host at 512 of the 515 app
 came when soln (24) still met the low goal. The goals are per aiType, not difficulty.
 
 - **Goal gate** (`uhq-goal`, wrapper of the compareGoals call in checkUWHeadquarters): the Weigh already decided the install is worth
-  its price, and the wrapper only runs after it passed, so vanilla's second opinion on the Solari economy is dropped: a refusal (< 0)
-  returns 0. The ability's own cost step still needs the Solari in stock (`hasResources`), so a faction in debt still cannot pay.
-  Log `uhqgoal` (throttled): van (vanilla's answer), sol, au, rv (`getReservedResources("Authority", 2)`: what Annex orders and the
-  rest hold above the install's priority, which `hasResource(Authority, qty + rv)` then needs on top of the price).
+  its Authority, and the wrapper runs only after it passed. Vanilla's refusal (< 0) is overruled (returns 0) only when the Solari
+  carry (`solcarry.solari_carry`: net a day + stock / NEED_DAYS) still covers the install: carry - price / NEED_DAYS >= 0, price =
+  UHQ_SOL x (our HQs + 1); the HQ has no upkeep or Solari production of its own (data `structure` UWHeadquarters; its extensions
+  are priced by `uhq-ext`). Otherwise vanilla's answer stands: a Solari stock below 0 destroys village buildings (SolariDeficit,
+  Built (123)). The ability's own cost step still needs the Solari in stock. Log `uhqgoal` (throttled): van (vanilla's answer), sol,
+  net, carry, after (carry - price / NEED_DAYS), au, rv (`getReservedResources("Authority", 2)`: what Annex orders and the rest hold above the
+  install's priority, which `hasResource(Authority, qty + rv)` then needs on top of the price).
 - **Try** (`uhq-try`, wrapper of the useAbilityOn call): the result of the install, which vanilla drops. Log `uhqtry`: rs = the EReason
   construct name (`Success` = installed; `MissingResources` with sol / au below the price, or with both at the price = a reserve
   holds it), a throttled row per faction. Vanilla picks again on its next call (a random pick among its top
@@ -22,10 +25,14 @@ Fails safe: vanilla's answer on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.army import _one_site
+from rules.need import NEED_DAYS
+from rules.solcarry import solari_carry
+from rules.uhq import _count_hqs
 
 CHECK = 'logic.ai.AIController.checkUWHeadquarters'
 CG = 'logic.ai.ResourceManager.compareGoals'
 USE = 'logic.faction.AbilityManager.useAbilityOn'
+UHQ_SOL = 50   # Solari per HQ step (data InstallUWHeadquarter: 50 + RCostPerExistingHQ 50 per HQ of ours; the HQ has no upkeep or Solari production of its own)
 UHQ_PRIO = 2   # the ability row's `props.ai.prio` (data ability InstallUWHeadquarter)
 UHQ_GATE_LOG_T = 10   # s: row throttle per faction
 
@@ -45,12 +52,25 @@ def build_uhq_goal(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     van = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=van, src=r)
-    fb.op('Mov', dst=r, src=b.const('i32', 0))  # the Weigh approved this install: the Solari goals do not overrule it
-    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    # the Solari carry (rules/solcarry.py: net a day + stock / NEED_DAYS) must still cover the price spread over NEED_DAYS
+    n = fb.reg(cx.t('i32'))
+    _count_hqs(fb, b, cx, fac, n, 'end')
+    price = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=price, src=n)
+    fb.op('Add', dst=price, a=price, b=b.const('f64', 1))
+    fb.op('Mul', dst=price, a=price, b=b.const('f64', UHQ_SOL))
+    net, sol, carry = solari_carry(fb, b, cx, fac)
+    after = fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=after, a=price, b=b.const('f64', NEED_DAYS))
+    fb.op('Sub', dst=after, a=carry, b=after)
     au = b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))
     rv = b.call('logic.ai.ResourceManager.getReservedResources', 0, fb.string('Authority'), b.const('i32', UHQ_PRIO))
-    _throttle(fb, b, cx, 'uhqgoal', fac, UHQ_GATE_LOG_T, 'end')
-    _log_ev(fb, b, cx, helpers, 'uhqgoal', [('f', fb.get(fac, 'kind')), ('van', van), ('sol', sol), ('au', au), ('rv', rv)])
+    _throttle(fb, b, cx, 'uhqgoal', fac, UHQ_GATE_LOG_T, 'dec')
+    _log_ev(fb, b, cx, helpers, 'uhqgoal', [('f', fb.get(fac, 'kind')), ('van', van), ('sol', sol), ('net', net), ('carry', carry),
+                                            ('after', after), ('au', au), ('rv', rv)])
+    fb.label('dec')
+    fb.op('JSLt', a=after, b=b.const('f64', 0), offset='end')  # the carry cannot pay it: vanilla's refusal stands
+    fb.op('Mov', dst=r, src=b.const('i32', 0))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=r)
