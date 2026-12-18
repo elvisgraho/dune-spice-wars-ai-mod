@@ -43,6 +43,7 @@ GO_PW = 'bcgp'         # faction -> its go power (armies that can launch: supply
 GO_PW_T = 'bcgpt'      # faction -> when GO_PW was posted
 GO_PW_NOW = 'bcgpr'    # faction -> its ready power on the ring point (the gate's armies, not the support near the base)
 GO_PW_ARR = 'bcgpa'    # faction -> its power through the gate still on its way to the ring point
+GO_PW_SUP = 'bcgps'    # faction -> its campaign power near the base (go.py `gsup`: the ring's, and the armies that walked in to fight), the melt commit's reading
 STAGING = 'bcsg'       # faction -> its staging structure
 GO_TIME = 'bcgt'       # faction -> the go time of its current go (heal.py's wave test)
 
@@ -101,7 +102,7 @@ KS_HP0 = 'bcsh0'       # B -> B's life ratio at the strike commit
 KS_BAD = 'bcsbd'       # B -> since when the trade (base life lost per wave army lost) has read bad
 KS_ARR_PK = 'bcsap'    # B -> the most ring + arriving power the coalition had in this go (the arrival plateau's baseline)
 MFLUX = 'bcmx'        # own army -> its last M / Pm state code (bkcamp/numbers.py FLUX_*; the `mflux` change row)
-KS_RING_PK = 'bcsrp'  # B -> the most ring power (armies on the ring) this go had (the melt commit's baseline; reset with the go)
+KS_RING_PK = 'bcsrp'  # B -> the most near-base power (ring or support, the members summed: go.py `rnr`) this go had (the melt commit's baseline; reset with the go)
 KS_ARR_T = 'bcsat'     # B -> when that power last grew by BC_KS_GROW x the floor (the plateau timer; reset with the go)
 KS_DMG_HP = 'bcsdh'   # B -> B's life ratio at the strike's last damage reading (phase.py `kspent`: the strike is spent when it stops dropping)
 KS_DMG_T = 'bcsdt'    # B -> when that reading was taken (reset with the go)
