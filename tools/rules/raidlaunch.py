@@ -489,27 +489,24 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
                                          ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
     fb.op('JAlways', offset='v')
     fb.label('ao_ok')
-    fb.op('JFalse', cond=aaff, offset='aa_ok')
-    fb.op('JNull', reg=vo, offset='aa_nown')
-    # an enemy village too (a Liberate / Pillage of it gives less than +800 Hegemony; killplan 20261218 choamcouncil: Fremen's Liberate of
-    # Ulval held 11 armies g1220-1570 while its Hal / Kul Annex found none), except the village of the faction our victory response is
-    # about (map `vtgt`: the Hegemony leader): taking its villages is the denial play and stays (user)
-    fb.op('JNull', reg=aald, offset='aa_nown')
-    fb.op('JEq', a=vo, b=aald, offset='aa_ok')
-    fb.label('aa_nown')
-    fb.op('JTrue', cond=fcsoon, offset='aa_ok')
-    fb.op('JTrue', cond=fcap, offset='aa_ok')
-    fb.op('JEq', a=ve, b=fzt, offset='aa_ok')
-    _throttle(fb, b, cx, 'raann', ve, 60, 'v')
-    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
-                                         ('why', fb.string('annex')), ('tgt', ve),
-                                         ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
-    fb.op('JAlways', offset='v')
-    fb.label('aa_ok')
+    # No blanket hold on every other village while some Annex choice is paid for (was `aa`, b9126b3, 283 of Smugglers' 291 skips in match
+    # 140258: 8 pillage starts; enemy Hay-ur at cost 373 against Authority 66-77, neutral Hay-ur at 205 against 48-182). A Pillage takes no
+    # Authority (it loots Solari: pillagecost.py) and the armies of a launching Annex are kept by the gauge hold, `annexwait` and the abort
+    # why annex above; what a Pillage takes from an Annex is that village's own (Devastated 20 d, the Pillaged +100%): `ao` above and `dn`
+    # below keep a village we can pay now, the `choices` hold below the ones we will pay for inside the loot's worth (pillage_dear)
     # not what we annex next
     fb.op('JNull', reg=choices, offset='nochoice')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', choices, fb.dyn(ve)), offset='nochoice')
-    fb.op('JNotEq', a=ve, b=fzt, offset='v')  # the fear target is fair game (raidfear.py)
+    fb.op('JEq', a=ve, b=fzt, offset='nochoice')  # the fear target is fair game (raidfear.py)
+    # ... held only while the Annex is real: an enemy village we can pay for now (annex_now), a neutral one the Pillage would make
+    # dearer by more Hegemony than it loots (pillage_dear: Authority stock + production inside the window reaches its cost; Illicit
+    # Methods / Instill Fear pay no penalty). Smugglers' enemy Hay-ur, top pick at 373 with Authority 66-77, was held all match
+    fb.op('JNull', reg=vo, offset='chn')
+    annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'nochoice')
+    fb.op('JAlways', offset='v')
+    fb.label('chn')
+    pillage_dear(fb, b, cx, helpers, fac, v, ve, 'nochoice')
+    fb.op('JAlways', offset='v')
     fb.label('nochoice')
     fb.op('JEq', a=ve, b=fzt, offset='akok')
     # ... nor what annex-keep listed as one of our Annex choices within AKEEP_T (a village sliding out of the top 3)
@@ -891,12 +888,22 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # listed or scored it (`okc` above reads that scan: Harkonnen's Sand-fir / Hal-Al'fir, killplan 082449, were dropped by the
     # denial reading, unscored and not stuck, so `okc` was empty). Same exceptions as `ao_ok`: the fear target, a live leader capture,
     # the press. Run only here (per candidate that outranks the best so far), not for every village in the list: it walks a path
-    fb.op('JNotNull', reg=vo, offset='dn_ok')
+    # an enemy village too, when we can pay its Annex now (the leader's stays the denial play; `aa` held every enemy village before)
+    fb.op('JNull', reg=vo, offset='dn_n')
+    fb.op('JNull', reg=aald, offset='dn_o')
+    fb.op('JEq', a=vo, b=aald, offset='dn_ok')
+    fb.label('dn_o')
+    fb.label('dn_n')
     fb.op('JTrue', cond=pref, offset='dn_ok')
     fb.op('JTrue', cond=fcsoon, offset='dn_ok')
     fb.op('JTrue', cond=fcap, offset='dn_ok')  # a leader capture that is not our next pick (the choices skip above ran): denial, no Annex to protect
     fb.op('JEq', a=ve, b=fzt, offset='dn_ok')
+    fb.op('JNull', reg=vo, offset='dn_nn')
+    annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'dn_ok')
+    fb.op('JAlways', offset='dn_lg')
+    fb.label('dn_nn')
     annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'dn_dear')
+    fb.label('dn_lg')
     _throttle(fb, b, cx, 'raann', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
                                          ('why', fb.string('annex')), ('tgt', ve),
