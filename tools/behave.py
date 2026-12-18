@@ -96,6 +96,7 @@ from rules.leash import build_leash
 from rules.opzone import build_opzone
 from rules.travel import build_eta, build_trip, build_route, build_route_scr, build_ddline, build_rlen, build_rhop
 from rules.forecast import build_forecast
+from rules.fieldable import build_field
 from rules.joint import build_joint, build_jsync
 from rules.value import build_sval, build_aval
 from rules.board import build_board
@@ -173,6 +174,7 @@ def _install(cx, helpers, new_ids):
     busy.update(fix_micro_inputs(cx, helpers, new_ids))  # rules/micro.py: vanilla micro re-sends every tick
     pw = build_pw(cx)
     threat = build_threat(cx, pw)
+    helpers['threat'] = threat  # first: the launch gate's `sfc` row reads it (rules/siege.py); the Annex value's missing ring village under at-war threat (rules/annex/valuation.py)
     neutral = build_neutral(cx, pw)
     own = build_own(cx, pw)
     helpers['own'] = own  # rules/heal/picks.py no-regen-heal: our power at a fight (the Resupply pull holds a winning army)
@@ -201,10 +203,12 @@ def _install(cx, helpers, new_ids):
     eta = build_eta(cx)  # rules/travel.py: travel time walking or via our airfields
     new_ids.add(eta)
     helpers['eta'] = eta
-    forecast = build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, mission, owner_pw)  # rules/forecast.py
+    dthreat = build_threat(cx, pw, prey=True, rival_local=True)  # the forecast's their side at an owned village (rules/forecast.py)
+    new_ids.add(dthreat)
+    forecast = build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, mission, owner_pw, dthreat)  # rules/forecast.py
     new_ids.add(forecast)
     helpers['forecast'] = forecast
-    helpers['forecast_c'] = build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, mission, owner_pw,
+    helpers['forecast_c'] = build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, mission, owner_pw, dthreat,
                                            contest=True)  # the hunt's contest sizing (rules/forecast.py)
     new_ids.add(helpers['forecast_c'])
     helpers['joint'] = build_joint(cx)  # rules/joint.py: the other plan members' power at a leader village (joint press)
@@ -246,6 +250,9 @@ def _install(cx, helpers, new_ids):
     helpers['vsupd'] = build_vsup(cx, land, helpers['trip'], vcore, lifted=True)  # first: campaign_probe keeps the LAST build's frame (the plain one)
     helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
     new_ids.update({vcore, helpers['vsup'], helpers['vsupd']})
+    sfree = build_free(cx, pw)  # vanilla getUnits' floors (MIN_LIFE / MIN_SUPPLY): the idle test of a siege pick
+    helpers['field'] = build_field(cx, helpers, sfree)  # rules/fieldable.py: the armies a siege order can take (the launch gate's forecast `units`)
+    new_ids.update({sfree, helpers['field']})
     # after vsupd: the launch gate refuses a neutral Pillage of a village we can annex now (capcontest.annex_now)
     spacing = build_spacing(cx, helpers, defend, land, home, homeown, new_ids)
     new_ids.add(spacing)
@@ -278,7 +285,6 @@ def _install(cx, helpers, new_ids):
     new_ids.add(helpers['dmzv'])
     helpers['fclaim'] = build_fclaim(cx, forecast)  # free Annex gate (rules/claim.py): scoring
     new_ids.add(helpers['fclaim'])
-    helpers['threat'] = threat  # Annex value: a missing ring village under at-war threat (rules/annex/valuation.py)
     helpers['land'] = land  # Liberate reach in the target scores (rules/annex/scoring.py)
     goalw = build_goal_weight(cx, helpers, new_ids)  # capture goal weight in the target scores (rules/goals.py)
     if goalw is not None:

@@ -10,8 +10,8 @@ class PowerDrop(unittest.TestCase):
     def _run(self, ratio, kind='Annex', enemy_only=False):
         p = Probe.shared()
         us, foe = Obj(kind='Fremen'), Obj(kind='Atreides')
-        neutral = Obj(posx=100, posy=0, owner=None, __uid=11)
-        enemy = Obj(posx=500, posy=0, owner=foe, __uid=12)
+        neutral = Obj(posx=100, posy=0, owner=None, siege=None, __uid=11)
+        enemy = Obj(posx=500, posy=0, owner=foe, siege=None, __uid=12)
         cands = [enemy] if enemy_only else [enemy, neutral]
         scores = {c: 100.0 for c in cands}
         p.setup('build_power_drop')
@@ -23,6 +23,7 @@ class PowerDrop(unittest.TestCase):
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.handlers[p.frame['helpers']['forecast']] = lambda *a: ratio
         p.handlers[p.frame['helpers']['joint']] = lambda *a: 0.0
+        p.handlers[p.frame['helpers']['field']] = lambda *a: None  # the pool: null = every army in time
         p.regs.update({0: cands, 1: us, 2: kind, 3: scores})
         p.logs = []
         return p.run(0, {'end'}), p, scores

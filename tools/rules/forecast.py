@@ -4,7 +4,9 @@ matters", for every decision, instead of each rule's own radius / discount / rat
 aimod_forecast(fac, place, T, attack, units) -> ratio ours / theirs (theirs 0: FC_NONE). Maps `fco` / `fct` faction ->
 our / their side of the last call (logs). `fct_raw` keeps the enemy side before partner credit for coalition sums.
 - theirs: hostile armies that can be at `place` within T (aimod_threat, fog-aware, radius T x CONTEST_SPD clamped to
-  [LOCAL, FC_MAX_R]: standing within it or moving towards `place`); for a structure owned by another faction at least
+  [LOCAL, FC_MAX_R]: standing within it or moving towards `place`; at a structure we attack that another faction owns
+  aimod_dthreat: the owner's rivals, at war with us too, fight beside nobody and count only within LOCAL, match 140258:
+  Harkonnen stacks 500 away counted as Atreides' defence of Hay-ur); for a structure owned by another faction at least
   aimod_owner_pw (the owner's armies as we know them, unseen ones at its main base: raids on at-war villages were sized
   on the seen part only); + at-war turret cover at `place` (aimod_cover) + the militia of a structure not ours
   (aimod_militia);
@@ -27,7 +29,7 @@ FC_KEEP = 120      # s: a place's launch record (`sfo` ...) is kept this long ag
 PARTNER_FLOOR = 0.3  # ... the leader's side never below this share of itself
 
 
-def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, mission, owner_pw, contest=False):
+def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, mission, owner_pw, dthreat, contest=False):
     """contest=True (aimod_forecast_c, the hunt's contest sizing): a place we contest against its besieger: its own
     militia and its owner's armies are not on their side (they fight the besieger too)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('bool'), cx.t('hl.types.ArrayObj')],
@@ -38,14 +40,14 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     zero = b.const('f64', 0)
-    for mn in ('fco', 'fco_t', 'fct', 'fct_raw'):
+    for mn in ('fco', 'fco_t', 'fct', 'fct_raw', 'fcp_a', 'fcp_f', 'fcp_c', 'fcp_m', 'fcp_j'):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mn), fb.dyn(0), fb.dyn(zero))
     fb.op('JNull', reg=1, offset='end')
     ours, theirs, q, r, d = (fb.reg(cx.t('f64')) for _ in range(5))
     # their side's parts (maps `sfa` / `sfv` / `sfm` with the launch record below): armies (threat, owner floor),
     # turret cover, militia
-    ta, tc, tm = (fb.reg(cx.t('f64')) for _ in range(3))
-    for r_ in (ta, tc, tm):
+    ta, tc, tm, tfl = (fb.reg(cx.t('f64')) for _ in range(4))  # tfl: what the owner floor added to the armies
+    for r_ in (ta, tc, tm, tfl):
         fb.op('Mov', dst=r_, src=zero)
     no_ent = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=no_ent)
@@ -71,7 +73,23 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('JSLte', a=r, b=b.const('f64', FC_MAX_R), offset='rhi')
     fb.op('Mov', dst=r, src=b.const('f64', FC_MAX_R))
     fb.label('rhi')
+    # at a structure we attack that another faction owns: the owner's defenders (its rivals only where they stand, dthreat);
+    # anywhere else the plain measure (our own structure, a field hunt, a neutral village, a defended ally)
+    pown = fb.reg(cx.t('ent.Faction'))  # the owner whose defence this is; null: the plain measure
+    fb.op('Null', dst=pown)
+    if not contest:
+        fb.op('JFalse', cond=3, offset='plain')
+        fb.op('JNull', reg=st, offset='plain')
+        fb.op('JNull', reg=po, offset='plain')
+        fb.op('JEq', a=po, b=0, offset='plain')
+        fb.op('Mov', dst=pown, src=po)
+        fb.label('plain')
+    fb.op('JNull', reg=pown, offset='thrp')
+    fb.op('CallN', dst=theirs, fun=dthreat, args=[0, 1, r, pown, zero])
+    fb.op('JAlways', offset='thrd')
+    fb.label('thrp')
     fb.op('Call3', dst=theirs, fun=threat, arg0=0, arg1=1, arg2=r)
+    fb.label('thrd')
     # Both coalition adjustments require a fight against the structure's owner. A contest is against
     # the besieger, and a field hunt has no structure. Resolve the common eligibility check once.
     joint = fb.reg(cx.t('bool'))
@@ -85,7 +103,12 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
         fb.op('Bool', dst=joint, value=True)
         # A main base still draws its whole army home, even when our partners are there.
         fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='nosplit')
+        fb.op('JNull', reg=pown, offset='sp_p')  # the same measure as above, within LOCAL
+        fb.op('CallN', dst=q, fun=dthreat, args=[0, 1, b.const('f64', LOCAL), pown, zero])
+        fb.op('JAlways', offset='sp_d')
+        fb.label('sp_p')
         fb.op('Call3', dst=q, fun=threat, arg0=0, arg1=1, arg2=b.const('f64', LOCAL))
+        fb.label('sp_d')
         fb.op('Sub', dst=d, a=theirs, b=q)
         fb.op('JSLte', a=d, b=zero, offset='nosplit')
         fb.op('Mul', dst=d, a=d, b=_ratio(fb, b, BK_SPLIT))
@@ -94,6 +117,7 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
         # At least the owner's armies as we know them.
         fb.op('Call2', dst=q, fun=owner_pw, arg0=0, arg1=st)
         fb.op('JSLte', a=q, b=theirs, offset='noown')
+        fb.op('Sub', dst=tfl, a=q, b=theirs)
         fb.op('Mov', dst=theirs, src=q)
         fb.label('noown')
     fb.op('Mov', dst=ta, src=theirs)
@@ -228,6 +252,10 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     for mn, rg in (('sfo', ours), ('sft', theirs), ('sfa', ta), ('sfv', tc), ('sfm', tm)):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mn), fb.dyn(1), fb.dyn(rg))
     fb.label('nrec')
+    # the parts of this call's sides per faction (the launch gate's `sfc` row): their armies (ta, after the owner floor's lift
+    # tfl: ta - tfl is what the armies measure read), turret cover tc, militia tm, partner credit jh taken off
+    for mn, rg in (('fcp_a', ta), ('fcp_f', tfl), ('fcp_c', tc), ('fcp_m', tm), ('fcp_j', jh)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mn), fb.dyn(0), fb.dyn(rg))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fct'), fb.dyn(0), fb.dyn(theirs))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fct_raw'), fb.dyn(0), fb.dyn(raw_theirs))
     fb.op('JSLte', a=theirs, b=zero, offset='end')

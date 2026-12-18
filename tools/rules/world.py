@@ -75,7 +75,7 @@ def _approaching(fb, b, cx, x, p, d, skip, r=None):
     fb.label(ok)
 
 
-def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=True, arrive=False):
+def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=True, arrive=False, rival_local=False):
     """aimod_threat(fac, p, r) -> power of the armies hostile to fac within r of p, or heading there and able to
     arrive within horizon_s (a mover whose path ends farther from p than it is now doesn't count; arrive=True: nor one
     whose path ends outside r, for the rally, see _approaching). Hostile = owned
@@ -88,6 +88,10 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     armies as above; a third party at war with pf is skipped (it fights the prey too); one allied / at peace with pf
     counts within max(r, dn + ALLY_WIN), dn = our nearest army's distance (it arrives before we finish the kill).
     The same faction and range rules apply to sightings, allowing for movement since last seen.
+    rival_local=True (prey mode, aimod_dthreat: the siege forecast's measure at a village its owner pf defends): the prey's
+    rival is no defender and does not come to pf's aid, but it is at war with us too and fights whoever stands next to it:
+    its armies count only within LOCAL of p (a Harkonnen stack 500 away from Atreides' Hay-ur read as Atreides' defence
+    against Smugglers, match 140258), not skipped as in the hunt.
     discount=False (heal / retreat / strand safety: where an army rests, it is still there when the capture ends or
     the stack walks in): no BUSY_W / OCC_W / OUT_W, every army at full power (Atreides retreated at 0 supply to
     Ars-sud 92 from 4 Fremen armies annexing Sindalus, counted at 25%, and lost 180k there)."""
@@ -151,7 +155,14 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
         fb.op('Bool', dst=third, value=False)
         fb.op('JNull', reg=3, offset='range_ready')
         fb.op('JEq', a=xo, b=3, offset='range_ready')  # the prey's own armies
-        fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, 3, xo), offset='loop')  # the prey's rival
+        if rival_local:
+            fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, 3, xo), offset='notrival')  # the prey's rival:
+            fb.op('Mov', dst=radius, src=b.const('f64', LOCAL))  # not a defender, in the fight only where it stands (sightings
+            fb.op('Bool', dst=third, value=True)  # and live armies by the third-party range test below, fog-aware like the rest)
+            fb.op('JAlways', offset='range_ready')
+            fb.label('notrival')
+        else:
+            fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, 3, xo), offset='loop')  # the prey's rival
         fb.op('Mov', dst=radius, src=win)
         fb.op('Bool', dst=third, value=True)
         fb.label('range_ready')
@@ -230,7 +241,7 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     fb.op('JAlways', offset='loop')
     fb.label('done')
     fb.label('end')
-    cost.stop(fb, b, cx, 'hook.threat_stats' if stats else 'hook.hthreat' if prey else 'hook.threat' if discount else 'hook.threat_heal', t0)
+    cost.stop(fb, b, cx, 'hook.threat_stats' if stats else 'hook.hthreat' if prey and not rival_local else 'hook.dthreat' if prey else 'hook.threat' if discount else 'hook.threat_heal', t0)
     fb.op('Ret', ret=tot)
     return fb.build()
 

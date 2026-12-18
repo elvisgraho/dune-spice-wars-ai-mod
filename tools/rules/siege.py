@@ -4,6 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_split, _bk_target
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, _annex_soon, annex_now
 from rules.vgate import gate_site
+from rules.forecast import FC_MAX_R
 from rules.pannex_fallback import emit_pannex_fallback
 from rules.intel import _seen_map, _rec_get, _rec_of
 from rules.bkstate import H_WIN
@@ -39,6 +40,25 @@ def siege_window(kind, atreides=False):
     return SIEGE_WALK_S + SIEGE_ANNEX_S
 
 
+def emit_besieged(fb, b, cx, fac, st, free):
+    """Falls through when the structure register `st` is under a siege / occupation of another faction that fac can see; jumps to `free`
+    otherwise. checkOrderTerminations cancels a siege order on such a village at once (`tcan` w 7). Only a faction's siege is read
+    (a raider's isn't, aimod_sieged) and only in a cell fac sees (REVERSING "Is a siege on another faction's village public?"); fac's
+    own siege there is no hindrance."""
+    sg = b.field(st, 'siege')
+    fb.op('JNull', reg=sg, offset=free)
+    fb.op('JFalse', cond=b.field(sg, 'isUnderSiege'), offset=free)
+    fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', fac, st), offset=free)
+    bf = fb.reg(cx.t('ent.Faction'))
+    have = _uid('bsh')
+    fb.op('Mov', dst=bf, src=b.field(sg, 'besiegingFaction'))
+    fb.op('JNotNull', reg=bf, offset=have)
+    fb.op('Mov', dst=bf, src=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg))
+    fb.op('JNull', reg=bf, offset=free)
+    fb.label(have)
+    fb.op('JEq', a=bf, b=fac, offset=free)
+
+
 def emit_fc_bar(fb, b, cx, fac, kind, fcbar):
     """`fcbar` = the launch bar on the forecast ratio of an Annex / Liberate / Pillage of an enemy village (the launch gate 1d, and
     the Annex pick's power drop, rules/annex/powerdrop.py: one bar for both): SIEGE_FC_ENTER, SIEGE_FC_FINISH for an Annex whose
@@ -58,15 +78,20 @@ def emit_fc_bar(fb, b, cx, fac, kind, fcbar):
     fb.label(done)
 
 
-def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing):
+def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, pool=None):
     """`fcr` = our forecast ratio at the enemy village `s_e` over the window `fct` (rules/forecast.py: every army of ours that can
     be there in time vs the owner's armies, turrets and militia), `fco` / `fcth` its two sides with the joint press (rules/joint.py:
     the other plan members pressing this village count on our side) added: the launch gate 1d and the Annex pick's power drop
-    read the same number. Jumps to `missing` when the forecast left no sides."""
+    read the same number. Jumps to `missing` when the forecast left no sides. `pool` (register): receives the armies list."""
     fcn = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=fcn)
     fct_true = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=fct_true, value=True)
+    # our side: the armies a siege order can take (rules/fieldable.py), not every army that could walk there; null on an
+    # error = every army in time, as the forecast reads a null list
+    fb.op('Call3', dst=fcn, fun=helpers['field'], arg0=fac, arg1=s_e, arg2=fct)
+    if pool is not None:  # the gate's `sfc` row counts it
+        fb.op('Mov', dst=pool, src=fcn)
     fb.op('CallN', dst=fcr, fun=helpers['forecast'], args=[fac, s_e, fct, fct_true, fcn])
     _fc_sides(fb, b, cx, fac, fco, fcth, missing)
     fcj = fb.reg(cx.t('f64'))
@@ -653,6 +678,16 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('JEq', a=fcow, b=fac, offset='fc_skip')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', 2), offset='fc_skip')
     fb.op('Mov', dst=s_e, src=2)
+    # 1d-0. the village is besieged / occupied by another faction we can see: checkOrderTerminations cancels our siege order on it
+    # at once (`tcan` w 7: Smugglers' order 108533 and Fremen's Liberate of Hay-ur, match 140258), so no launch: refuse, why besieged
+    # (the gauge decays and re-asks later). Only a faction's siege is read (a raider's isn't, aimod_sieged) and only in a cell we see
+    emit_besieged(fb, b, cx, fac, 2, 'fc_nbs')
+    fb.op('Mov', dst=near, src=s_e)
+    fb.op('Mov', dst=why, src=fb.string('besieged'))
+    fb.op('Bool', dst=blocked, value=True)
+    fb.op('Bool', dst=decay, value=True)
+    fb.op('JAlways', offset='done')
+    fb.label('fc_nbs')
     fct = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Pillage'))), b=zi, offset='fc_nopil')
@@ -673,7 +708,8 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fcbar = fb.reg(cx.t('f64'))
     emit_fc_bar(fb, b, cx, fac, 1, fcbar)
     fco, fcth = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, 'fc_skip')
+    fcn_pool = fb.reg(cx.t('hl.types.ArrayObj'))
+    emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, 'fc_skip', fcn_pool)
     guard_f = fb.try_()
     _throttle(fb, b, cx, 'sfcx', fac, 10, 'fc_nolog')
     # pc: 1 when we are at Peace / Tribute with the owner (checkOrderTerminations cancels a siege on it in Waiting)
@@ -682,8 +718,30 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), fac, fcow), offset='fc_npc')
     fb.op('Mov', dst=fcpc, src=b.const('i32', 1))
     fb.label('fc_npc')
+    # the parts of both sides (forecast.py maps `fcp_*`, the pool `aimod_field` built): theirs = ta (their armies, owner floor
+    # included) + tc (turrets) + tm (militia) - pj (partner credit); fl = what the owner floor lifted ta by (aimod_owner_pw over
+    # the armies measure); thp = the plain at-war-with-us threat over the same radius (thp - (ta - fl) = the owner's rivals dropped
+    # beyond LOCAL); n = armies in the pool
+    fcpm = {}
+    for mk in ('a', 'f', 'c', 'm', 'j'):
+        pv = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=pv, src=b.const('f64', 0))
+        pr = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fcp_' + mk), fb.dyn(fac))
+        fb.op('JNull', reg=pr, offset=f'fc_np{mk}')
+        fb.op('SafeCast', dst=pv, src=pr)
+        fb.label(f'fc_np{mk}')
+        fcpm[mk] = pv
+    fcthp = fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=fcthp, fun=helpers['threat'], arg0=fac, arg1=s_e, arg2=b.const('f64', FC_MAX_R))
+    fcnp = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fcnp, src=b.const('i32', -1))  # -1: no pool (error: every army in time)
+    fb.op('JNull', reg=fcn_pool, offset='fc_nopool')
+    fb.op('Mov', dst=fcnp, src=b.field(fcn_pool, 'length'))
+    fb.label('fc_nopool')
     _log_ev(fb, b, cx, helpers, 'sfc', [('f', fb.get(fac, 'kind')), ('k', 1), ('tgt', s_e), ('fc%', fcr), ('ours', fco),
-                                        ('theirs', fcth), ('pc', fb.dyn(fcpc)), ('bar', fcbar)])
+                                        ('theirs', fcth), ('pc', fb.dyn(fcpc)), ('bar', fcbar), ('ta', fcpm['a']),
+                                        ('fl', fcpm['f']), ('tc', fcpm['c']), ('tm', fcpm['m']), ('pj', fcpm['j']),
+                                        ('thp', fcthp), ('n', fb.dyn(fcnp))])
     fb.label('fc_nolog')
     fb.end_try(guard_f)
     fb.op('JSGte', a=fcr, b=fcbar, offset='fc_skip')

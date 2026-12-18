@@ -32,6 +32,7 @@ class CapMode(unittest.TestCase):
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.handlers[p.frame['helpers']['forecast']] = lambda *a: ratio  # the launch gate's forecast (siege.emit_fc_ratio)
         p.handlers[p.frame['helpers']['joint']] = lambda *a: 0.0
+        p.handlers[p.frame['helpers']['field']] = lambda *a: None  # the pool: null = every army in time
         p.handlers[p.frame['helpers']['ndland']] = lambda f, e: 120.0
         p.wars = {frozenset({us, foe})}
         p.logs = []
