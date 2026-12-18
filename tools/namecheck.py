@@ -373,6 +373,9 @@ def _pairs(target, value):
     return []
 
 
+REBIND_MARK = '# reg-rebind:'  # on the rebind line: "# reg-rebind: <why>" says the name is deliberately reused here (this line only)
+
+
 def _reg_sig(v):
     """What kind of register a binding makes: fb.reg(T) is its type text, any other builder its method (and first string)."""
     if isinstance(v.func, ast.Name):
@@ -383,39 +386,20 @@ def _reg_sig(v):
     return v.func.attr + (':' + a.value if isinstance(a, ast.Constant) and isinstance(a.value, str) else '')
 
 
-def _reg_clash(nm, stmt, regs, regend, loads, sigs, sig):
+def _reg_clash(nm, stmt, regs, regend, loads, sigs, sig, src_lines):
     """A register name bound again to a fresh register: the first binding was read before this statement (so it was
     live) and the name is read after it, so a later read may mean either one (retreat.py nsn: army count, then array
-    length). Quiet: no read between the two bindings (branches, a spent name), or the same kind of register both times
+    length). Quiet: the rebind line carries a `# reg-rebind: why` marker, or no read between the two bindings (branches, a spent name), or the same kind of register both times
     (fb.reg of one type, one builder call): that is the name reused for the next value of the same shape."""
     if nm.id not in regs or regs[nm.id] >= nm.lineno:
         return False
     if sigs.get(nm.id) == sig:
         return False
+    if any(REBIND_MARK in src_lines[i - 1] for i in range(stmt.lineno, stmt.end_lineno + 1)):
+        return False
     first_end = regend[nm.id]
     ls = loads.get(nm.id, ())
     return any(first_end < ln < stmt.lineno for ln in ls) and any(ln > stmt.end_lineno for ln in ls)
-
-
-# Rebinds of a live register name to another kind of register that were read and judged harmless (2026-12-18): the later
-# reads all mean the new binding (loop temporaries reused as scores, one name per separate builder function, branches).
-# Keyed by (path under rules/, name), so a new clash on another name, or in a new file, is still reported.
-REBIND_REVIEWED = {
-    ('annex/valuation.py', 'lz'),
-    ('annex/valuation.py', 's2'),
-    ('annex/valuation.py', 's3'),
-    ('annex/valuation.py', 'tz'),
-    ('hegfinish.py', 'v'),
-    ('hunt/running.py', 'rv'),
-    ('oppress.py', 'res'),
-    ('raid.py', 'rr'),
-    ('roleplay.py', 'u'),
-    ('siege.py', 'ocn'),
-    ('siege.py', 'po'),
-    ('strat.py', 'pf'),
-    ('strat.py', 'res'),
-    ('vgate.py', 'cur'),
-}
 
 
 def reg_rebinds(files):
@@ -423,6 +407,7 @@ def reg_rebinds(files):
     bad = []
     for f in files:
         path = Path(f).resolve()
+        src_lines = path.read_text(encoding='utf-8').split('\n')
         for fn in (n for n in ast.walk(_parse(path)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
             regs, loads, regend, sigs = {}, {}, {}, {}
             nodes = _own_nodes(fn)
@@ -437,7 +422,7 @@ def reg_rebinds(files):
                         for nm, v in (_pairs(t, None) if gen else _pairs(t, n.value)):
                             if gen and isinstance(t, (ast.Tuple, ast.List)) or v is not None and _is_reg_call(v):
                                 sg = _reg_sig(n.value.elt if gen else v)
-                                if _reg_clash(nm, n, regs, regend, loads, sigs, sg):
+                                if _reg_clash(nm, n, regs, regend, loads, sigs, sg, src_lines):
                                     bad.append((str(path), nm.lineno, regs[nm.id], nm.id, 'another kind of register'))
                                 regs.setdefault(nm.id, nm.lineno)
                                 regend.setdefault(nm.id, n.end_lineno)
@@ -447,7 +432,7 @@ def reg_rebinds(files):
                 elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
                     if _is_reg_call(n.value):
                         sg = _reg_sig(n.value)
-                        if _reg_clash(n.target, n, regs, regend, loads, sigs, sg):
+                        if _reg_clash(n.target, n, regs, regend, loads, sigs, sg, src_lines):
                             bad.append((str(path), n.target.lineno, regs[n.target.id], n.target.id, 'another kind of register'))
                         regs.setdefault(n.target.id, n.target.lineno)
                         regend.setdefault(n.target.id, n.end_lineno)
@@ -477,10 +462,7 @@ def main(argv):
     shadow = shadowed(_py_files(args))
     for f, eline, sline, name in shadow:
         print(f'{f}:{eline}: {name} bound here is replaced by a star import at line {sline} (different object) and read after it')
-    rebound = [h for h in reg_rebinds(_py_files(args))
-               if not (h[4] == 'another kind of register'
-                       and (Path(h[0]).relative_to(TOOLS / 'rules').as_posix() if TOOLS / 'rules' in Path(h[0]).parents
-                            else '', h[3]) in REBIND_REVIEWED)]
+    rebound = reg_rebinds(_py_files(args))
     for f, line, rline, name, how in rebound:
         print(f'{f}:{line}: register {name} (bound at line {rline}) is rebound here as {how} and read after it: it is now a Python '
               f'value, so those reads emit the wrong register (rename it)')

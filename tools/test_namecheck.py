@@ -118,6 +118,11 @@ class NameCheck(unittest.TestCase):
                   "def f(fb, cx):\n    if c:\n        u = fb.reg(cx.t('dyn'))\n    else:\n        u = b.call('x')\n    use(u)\n"]:
             self.assertEqual(self._rebound(q), [], q)
 
+    def test_reg_rebind_marker_silences_that_line_only(self):
+        src = ("def f(fb, b):\n    r = b.call('a')\n    use(r)\n    r = fb.reg(1)  # reg-rebind: second build\n    use(r)\n"
+               "    use(r)\n    r = b.call('c')\n    use(r)\n")
+        self.assertEqual(self._rebound(src), [(7, 2, 'r')])
+
     def test_tree_is_clean(self):
         self.assertEqual(subprocess.run([sys.executable, str(TOOLS / 'namecheck.py')], capture_output=True).returncode, 0)
 

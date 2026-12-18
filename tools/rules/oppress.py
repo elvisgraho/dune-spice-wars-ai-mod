@@ -309,7 +309,7 @@ def build_oppress(cx, helpers, new_ids):
     ut = cx.code.types[ua.type.value].definition
     fb = FB(cx, [x.value for x in ut.args], ut.ret.value, fun_type=ua.type.value)
     b = B(fb)
-    res = fb.reg(ut.ret.value)
+    res = fb.reg(ut.ret.value)  # reg-rebind: the second builder function (its own fb); the first res is spent
     fb.op('CallN', dst=res, fun=ua_site.df['fun'].value, args=list(range(len(ut.args))))
     guard = fb.try_()
     rn = [c.name.resolve(cx.code) for c in cx.code.types[ut.ret.value].definition.constructs]

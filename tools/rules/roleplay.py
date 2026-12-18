@@ -260,7 +260,7 @@ def build_roleplay_on(cx, helpers):
                 u = fb.reg(cx.t('dyn'))
                 fb.op('Null', dst=u)
             else:
-                u = fb.dyn(_ratio(fb, b, until))
+                u = fb.dyn(_ratio(fb, b, until))  # reg-rebind: the other branch of the if: only one of them runs
             e = _entry(fb, b, cx, fb.dyn(fb.string(victim)), u, 'scn')
             b.call('hl.types.ArrayObj.push', arr, fb.dyn(e))
             _log_entry(fb, b, cx, helpers, 'rpon', 0, e, b.const('i32', idx))

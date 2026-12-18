@@ -498,9 +498,9 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Incr', dst=j)
     fb.op('JNull', reg=t, offset='an_m')
     fb.op('Mov', dst=te, src=t)
-    tz = b.call('ent.Entity.get_zone', te)
-    fb.op('JNull', reg=tz, offset='an_m')
-    fb.op('JNotEq', a=b.field(tz, 'owner'), b=fac, offset='an_m')
+    tzn = b.call('ent.Entity.get_zone', te)
+    fb.op('JNull', reg=tzn, offset='an_m')
+    fb.op('JNotEq', a=b.field(tzn, 'owner'), b=fac, offset='an_m')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', se, te))
     fb.op('JSGte', a=d, b=dm, offset='an_m')
     fb.op('Mov', dst=dm, src=d)
@@ -981,10 +981,10 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JSGt', a=q, b=zero, offset='an_lone')  # a contact village is never 'plain'
     fb.op('JEq', a=fb.dyn(best), b=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spv'), fb.dyn(fac)),
           offset='an_lone')  # the director's pressed village stands
-    lz = b.call('ent.Entity.get_zone', best)
-    fb.op('JNull', reg=lz, offset='an_lone')
-    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', lz), offset='an_lone')
-    law = fb.get(lz, 'inf', 'props', 'aiWeight')
+    lz2 = b.call('ent.Entity.get_zone', best)
+    fb.op('JNull', reg=lz2, offset='an_lone')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', lz2), offset='an_lone')
+    law = fb.get(lz2, 'inf', 'props', 'aiWeight')
     fb.op('JNull', reg=law, offset='an_lnx')
     fb.op('SafeCast', dst=aw, src=law)
     fb.op('JSGte', a=aw, b=b.const('f64', 20), offset='an_lone')
@@ -1062,10 +1062,10 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     # list one pick at a time) and the 2nd or 3rd is affordable -> the unaffordable ones above it drop just below it
     # (Harkonnen: Aynnah MissingResources, Gun-ur retried, then the Liberation gauge sent 9 armies across the map)
     t1, t2, t3 = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
-    s1, s2, s3 = (fb.reg(cx.t('f64')) for _ in range(3))
+    sc1, sc2, sc3 = (fb.reg(cx.t('f64')) for _ in range(3))
     for tr in (t1, t2, t3):
         fb.op('Null', dst=tr)
-    for sr in (s1, s2, s3):
+    for sr in (sc1, sc2, sc3):
         fb.op('Mov', dst=sr, src=zero)
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('tp')
@@ -1077,11 +1077,11 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     tv = b.call('haxe.ds.ObjectMap.get', res, fb.dyn(se))
     fb.op('JNull', reg=tv, offset='tp')
     fb.op('SafeCast', dst=q, src=tv)
-    fb.op('JSLte', a=q, b=s3, offset='tp')
-    fb.op('Mov', dst=s3, src=q)
+    fb.op('JSLte', a=q, b=sc3, offset='tp')
+    fb.op('Mov', dst=sc3, src=q)
     fb.op('Mov', dst=t3, src=se)
-    fb.op('JSLte', a=s3, b=s2, offset='tp')  # bubble up
-    for (ta, sa), (tb_, sb) in (((t2, s2), (t3, s3)), ((t1, s1), (t2, s2))):
+    fb.op('JSLte', a=sc3, b=sc2, offset='tp')  # bubble up
+    for (ta, sa), (tb_, sb) in (((t2, sc2), (t3, sc3)), ((t1, sc1), (t2, sc2))):
         fb.op('Mov', dst=q, src=sa)
         fb.op('Mov', dst=sa, src=sb)
         fb.op('Mov', dst=sb, src=q)
@@ -1090,7 +1090,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
         fb.op('Mov', dst=ta, src=tb_)
         fb.op('Mov', dst=tb_, src=tmp)
         if ta is t2:
-            fb.op('JSLte', a=s2, b=s1, offset='tp')
+            fb.op('JSLte', a=sc2, b=sc1, offset='tp')
     fb.op('JAlways', offset='tp')
     fb.label('tpd')
     ctl = b.field(fac, 'aiController')
@@ -1159,13 +1159,13 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('aswt_ok')
     pick, ps_ = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pick, src=t2)
-    fb.op('Mov', dst=ps_, src=s2)
+    fb.op('Mov', dst=ps_, src=sc2)
     affordable(t2, 'af2no')
     fb.op('JAlways', offset='afswap')
     fb.label('af2no')
     fb.op('JNull', reg=t3, offset='an_lgb0')
     fb.op('Mov', dst=pick, src=t3)
-    fb.op('Mov', dst=ps_, src=s3)
+    fb.op('Mov', dst=ps_, src=sc3)
     affordable(t3, 'af3no')
     # t2 unaffordable and above t3: below t3 too
     fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.98))

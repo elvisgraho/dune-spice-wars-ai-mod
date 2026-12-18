@@ -47,10 +47,10 @@ def vanilla_gate_path(fb, b, obj, path, label, null_label=None):
         elif name == '@ai':  # an AIModule's faction
             cur = b.call('logic.ai.AIModule.get_aiOwner', cur)
         else:
-            cur = b.field(cur, name)
+            cur = b.field(cur, name)  # reg-rebind: the chain walk: each step reads the previous cur
         fb.op('JNull', reg=cur, offset=null_label)
     if fb.regs[cur] != fb.cx.t('ent.Faction'):  # the field is typed wider than the faction (as the wrappers cast it)
-        cur = b.as_a(cur, 'ent.Faction', null_label)  # not a raw cast: the orni crew redirect reaches here with an ent.Object
+        cur = b.as_a(cur, 'ent.Faction', null_label)  # not a raw cast: the orni crew redirect reaches here with an ent.Object  # reg-rebind: the chain walk: each step reads the previous cur
     vanilla_gate(fb, b, cur, label)
 
 

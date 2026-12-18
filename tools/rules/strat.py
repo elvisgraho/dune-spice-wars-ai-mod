@@ -1065,7 +1065,7 @@ def strat_levers(cx, new_ids):
     args = [a.value for a in cx.code.types[orig.type.value].definition.args]
     fb = FB(cx, args, cx.t('bool'), fun_type=orig.type.value)
     b = B(fb)
-    res = fb.reg(cx.t('bool'))
+    res = fb.reg(cx.t('bool'))  # reg-rebind: a separate builder function with its own fb
     fb.op('Call2', dst=res, fun=orig.findex.value, arg0=0, arg1=1)
     guard = fb.try_()
     fb.op('JTrue', cond=res, offset='end')
@@ -1204,11 +1204,11 @@ def strat_levers(cx, new_ids):
     fb.op('JNull', reg=z, offset='end')
     gd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')
     gdt = [a.value for a in cx.code.types[gd.type.value].definition.args]
-    pf, tr = fb.reg(gdt[1]), fb.reg(gdt[2])
-    fb.op('Mov', dst=pf, src=owner)
+    pf2, tr = fb.reg(gdt[1]), fb.reg(gdt[2])
+    fb.op('Mov', dst=pf2, src=owner)
     _box_true(fb, cx, tr)  # considerAirfields is Null<Bool>: box it (a raw Bool there threw in the trap)
     zd = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=zd, fun=gd.findex.value, arg0=z, arg1=pf, arg2=tr)
+    fb.op('Call3', dst=zd, fun=gd.findex.value, arg0=z, arg1=pf2, arg2=tr)
     mx = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=mx, src=b.field(0, 'maxSupplyDistZones'))
     fb.op('Add', dst=mx, a=mx, b=ext)
@@ -1229,7 +1229,7 @@ def strat_levers(cx, new_ids):
     args = [a.value for a in ft.args]
     fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
     b = B(fb)
-    res = fb.reg(ft.ret.value)
+    res = fb.reg(ft.ret.value)  # reg-rebind: a separate builder function with its own fb
     g0 = fb.try_()
     fb.op('JNull', reg=1, offset='mk')
     fb.op('JNull', reg=2, offset='mk')
@@ -1269,7 +1269,7 @@ def strat_levers(cx, new_ids):
     orig = cx.fn('logic.ai.AIMilitary.get_aggressiveness')
     fb = FB(cx, [cx.t('logic.ai.AIMilitary')], cx.t('f64'), fun_type=orig.type.value)
     b = B(fb)
-    res = fb.reg(cx.t('f64'))
+    res = fb.reg(cx.t('f64'))  # reg-rebind: a separate builder function with its own fb
     fb.op('Call1', dst=res, fun=orig.findex.value, arg0=0)
     guard = fb.try_()
     fac = b.field(b.field(0, 'controller'), 'owner')

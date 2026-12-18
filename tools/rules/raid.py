@@ -545,9 +545,9 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     sat = [a.value for a in cx.code.types[sfn.type.value].definition.args]
     snull = []
     for n in (3, 4, 5):
-        rr = fb.reg(sat[n])
-        fb.op('Null', dst=rr)
-        snull.append(rr)
+        rrs = fb.reg(sat[n])
+        fb.op('Null', dst=rrs)
+        snull.append(rrs)
     sc = fb.reg(cx.code.types[sfn.type.value].definition.ret.value)
     fb.op('CallN', dst=sc, fun=scores, args=[ann, fac, annex_s] + snull)
     fb.op('JNull', reg=sc, offset='noannex')
@@ -1245,9 +1245,9 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     mm, om = _new_array(fb, b, cx), _new_array(fb, b, cx)  # no missions (vanilla iterates these arrays)
     nulls = []
     for n in (9, 10):  # data, onComplete (null-checked by addOrder's completion closure)
-        rr = fb.reg(at[n])
-        fb.op('Null', dst=rr)
-        nulls.append(rr)
+        rrn = fb.reg(at[n])
+        fb.op('Null', dst=rrn)
+        nulls.append(rrn)
     res = fb.reg(cx.t('logic.ai.AIOrder'))
     sact = fb.reg(cx.t('String'))
     fb.op('Mov', dst=sact, src=pillage_s)
