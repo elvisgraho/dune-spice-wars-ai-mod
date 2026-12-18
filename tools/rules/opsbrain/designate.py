@@ -156,3 +156,34 @@ def kit_preparer(fb, b, cx, state, fac, bkl, no):
     fb.op('JAlways', offset=u)
     fb.label(u + 'd')
     fb.op('JNotEq', a=best, b=fac, offset=no)
+
+
+KIT_DUE_T = 90  # s: a kit gate post (map KIT_WANT) counts this long as 'the strike is due' (its pass runs every BC_T; as BC_KS_FRESH)
+
+
+def kit_due(fb, b, cx, state, fac, bkl, no):
+    """Fall through when the strike the base-kill kit serves is due for faction `fac`'s campaign against leader `bkl`: the kit gate
+    waited on Defense Breaches within KIT_DUE_T s (map KIT_WANT, posted by bkcamp/phase.py `kit_gate`: the go bars are met and no kit
+    is held) or the go runs (phase 2); else jump to `no`. Atreides with its base under siege is not due (Cease Fire first: own_base_siege).
+    One test for the kit's purchase (opsbrain/buying.py) and the slot the arbiter frees for it (slots.py rule 4): no held op is
+    cancelled for a kit that is not offered. Not a gate on the attack: the go and its kit wait are the campaign's."""
+    u = _uid('kd')
+    be = bks.camp_base(fb, b, cx, fac, bkl, no)
+    ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
+    fb.op('JNull', reg=ph, offset=u + 'nw')
+    pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pi, src=ph)
+    fb.op('JEq', a=pi, b=b.const('i32', 2), offset=u + 'dy')
+    fb.label(u + 'nw')
+    wv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(be))
+    fb.op('JNull', reg=wv, offset=no)
+    wt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=wt, src=wv)
+    fb.op('Sub', dst=wt, a=b.field(state, 'time'), b=wt)
+    fb.op('JSGt', a=wt, b=b.const('f64', KIT_DUE_T), offset=no)
+    fb.label(u + 'dy')
+    kd = b.cast(fb.get(fac, 'kind'), 'String')
+    fb.op('JNull', reg=kd, offset=u + 'ns')
+    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset=u + 'ns')
+    bks.own_base_siege(fb, b, cx, fac, no)
+    fb.label(u + 'ns')
