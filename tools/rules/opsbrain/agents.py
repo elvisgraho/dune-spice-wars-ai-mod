@@ -6,7 +6,7 @@ scores for categories outside the faction's table.
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
-from rules.opsbrain.designate import kit_preparer, land_level
+from rules.opsbrain.designate import kit_preparer
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
 from rules.vgate import gate_site
 
@@ -144,8 +144,16 @@ def build_agent_steer(cx, helpers, new_ids):
     b.call('haxe.ds.ObjectMap.set', agm, fb.dyn(1), fb.dyn(top))
     agsp = b.call('ent.Faction.get_spyManager', 1)
     fb.op('JNull', reg=agsp, offset='end')
+    lan_n = fb.reg(cx.t('i32'))  # agents on Landsraad right now (before this agent is placed): the trace of one re-pick pass
+    fb.op('Mov', dst=lan_n, src=b.const('i32', 0))
+    lan_t = fb.reg(gaf_a[1])
+    fb.op('Null', dst=lan_t)
+    lan_a = fb.reg(cx.code.types[gaf.type.value].definition.ret.value)
+    fb.op('Call2', dst=lan_a, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=lan_t)
+    fb.op('Mov', dst=lan_n, src=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', agsp, lan_a))
     _log_ev(fb, b, cx, helpers, 'opag', [('f', fb.get(1, 'kind')), ('top', top),
-                                         ('ag', fb.dyn(b.call('logic.faction.SpyManager.getCurrentAgentsNb', agsp)))])
+                                         ('ag', fb.dyn(b.call('logic.faction.SpyManager.getCurrentAgentsNb', agsp))),
+                                         ('la', fb.dyn(lan_n))])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
@@ -160,19 +168,27 @@ def build_agent_steer(cx, helpers, new_ids):
     return {'agent-steer': 1, 'agent-kick': build_agent_kick(cx, helpers, new_ids)}
 
 
-AG_KICK_T = 120   # s between two kicks of one faction (a reroll puts a Landsraad agent in at once, so a second needs a reason)
+
+
+AG_LAND_N = 2   # agents the loadout wants on Landsraad (Cease Fire and Defense Breaches need level 2 = 2 agents there)
+
+
+AG_DONORS = [('ICounterIntel', 0), ('IField', AG_AUTH_N), ('IChoam', 2), ('ISpaceGuild', 2)]   # (category, agents it keeps), first donor first
 
 
 def build_agent_kick(cx, helpers, new_ids):
-    """agent-kick: Spying.checkAgentAssignments (the call in regularUpdate) -> wrapper. Vanilla moves a placed agent only in
-    `rerollAgentAssignments`: when `rerollAgentsTime` passes (AI_Spying_RerollAgents_Cooldown_Days 20 = 600 s on Medium) it
-    unassigns every agent and the checks re-pick them one by one, through agent-steer (docs/REVERSING.md "Agent
-    assignment"). The kit preparer (designate.kit_preparer; own plan level >= 2) and Atreides (Cease Fire, Landsraad 2)
-    whose Landsraad is below level 2 (level = agents on the category rounded, getRawLevelCap) and could hold more after a
-    reroll (a free slot and an agent beyond the AG_AUTH_N the opening Field pick takes first; none unassigned), would wait out that cooldown (151125 Harkonnen: plan level 2 g1200-1600, reroll
-    g1802, Landsraad 2 g1906). The wrapper sets `rerollAgentsTime` to 0, so the call that follows is the vanilla reroll and
-    agent-steer puts the first re-picked agent on Landsraad. Reassigning costs nothing (Agent_AssignCooldown 0). Row
-    `agkick` (f, lvl) at most every AG_KICK_T s per faction. A vanilla faction (VANILLA_FACTIONS) reaches vanilla."""
+    """agent-kick: Spying.checkAgentAssignments (the call in regularUpdate) -> wrapper that moves one agent onto Landsraad.
+    Vanilla moves a placed agent only in `rerollAgentAssignments` (every AI_Spying_RerollAgents_Cooldown_Days = 300 s on
+    Hard / Insane), which unassigns all of them and re-picks one per call. Killplan 040226: 11 forced rerolls (the first
+    design of this wrapper) re-ran that pass and none raised Atreides' Landsraad above 1 agent, though the re-pick order
+    (agent-steer rows `opag`) put Landsraad first; the decompile (getRawLevelCap = sum of the category's agents' attribute
+    1256, level = its rounded value) leaves only the agent count on the category to change. So the wrapper does it: when
+    the faction wants Landsraad (Atreides always, for Cease Fire; any other faction while it is the base-kill kit
+    preparer, designate.kit_preparer) and fewer than min(AG_LAND_N, slots) agents are on it, the first donor category in
+    AG_DONORS that keeps more agents than its floor gives one (`Spying.getRandomAgentInAssignment`, then `Agent.assign`
+    with every flag null, exactly the AI's own call; Agent_AssignCooldown is 0). The level follows the agent count, so
+    it is held even through the 300 s reroll (the next call restores it). Row `agmove` (f, src, n: agents on Landsraad
+    after) per move; nothing logs when no donor can give. A vanilla faction (VANILLA_FACTIONS) reaches vanilla."""
     from rules.common import _redirect
     orig = cx.fn('logic.ai.Spying.checkAgentAssignments')
     ft = cx.code.types[orig.type.value].definition
@@ -183,15 +199,11 @@ def build_agent_kick(cx, helpers, new_ids):
     guard = fb.try_()
     fac = b.field(0, 'f')
     fb.op('JNull', reg=fac, offset='end')
-    # Atreides always wants Landsraad 2 (Cease Fire, AGENT_CATS rank 0), not only as a base-kill kit preparer; its
-    # reroll puts the opening IField pick (AG_OPEN tier) ahead of Landsraad, so `rsv` agents of the re-pick go to Field
-    # first; the kit preparer's Landsraad pick (AG_BK tier) goes first, rsv 0
-    rsv = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=rsv, src=b.const('i32', 0))
+    # Atreides always wants Landsraad 2 (Cease Fire, AGENT_CATS rank 0); another faction only as the kit preparer (own plan
+    # level >= 2, base-kill target, designate.kit_preparer)
     nat = _uid('kna')
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(fac, 'kind'), 'String'), fb.dyn(fb.string('Atreides'))),
           b=b.const('i32', 0), offset=nat)
-    fb.op('Mov', dst=rsv, src=b.const('i32', AG_AUTH_N))
     fb.op('JAlways', offset='lchk')
     fb.label(nat)
     blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
@@ -202,35 +214,47 @@ def build_agent_kick(cx, helpers, new_ids):
     bkl = _bk_target(fb, b, cx, fac, 'end')
     kit_preparer(fb, b, cx, _state(fb, b, cx), fac, bkl, 'end')
     fb.label('lchk')
-    lv = land_level(fb, b, cx, fac)
-    fb.op('JSGte', a=lv, b=b.const('i32', 2), offset='end')
     gaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
     gaf_a = [a_.value for a_ in cx.code.types[gaf.type.value].definition.args]
+    gaf_r = cx.code.types[gaf.type.value].definition.ret.value
     tn = fb.reg(gaf_a[1])
     fb.op('Null', dst=tn)
-    asg = fb.reg(cx.code.types[gaf.type.value].definition.ret.value)
-    fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tn)
+    land = fb.reg(gaf_r)
+    fb.op('Call2', dst=land, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tn)
     spm = b.call('ent.Faction.get_spyManager', fac)
     fb.op('JNull', reg=spm, offset='end')
-    fb.op('JSLte', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg), b=b.const('i32', 0), offset='end')
-    # a reroll must be able to raise Landsraad: its count after one is min(slots, agents - rsv); no kick when that is not
-    # above the agents it holds (a lone agent on a 1-slot Landsraad, or the rest absorbed by the Field-open picks)
-    cap = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=cap, src=b.call('logic.faction.SpyManager.getNbSlots', spm, asg))
-    tot = fb.reg(cx.t('i32'))
-    fb.op('Call1', dst=tot, fun=cx.fn('logic.faction.SpyManager.getCurrentAgentsNb').findex.value, arg0=spm)
-    fb.op('Sub', dst=tot, a=tot, b=rsv)
-    kb = _uid('knc')
-    fb.op('JSLte', a=cap, b=tot, offset=kb)
-    fb.op('Mov', dst=cap, src=tot)
-    fb.label(kb)
-    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg), b=cap, offset='end')
-    free = b.cast(b.call('logic.faction.SpyManager.getAgentsUnassigned', spm), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=free, offset='end')
-    fb.op('JSGt', a=b.field(free, 'length'), b=b.const('i32', 0), offset='end')  # a free agent: agent-steer places it
-    _throttle(fb, b, cx, 'agkick', fac, AG_KICK_T, 'end')
-    fb.op('SetField', obj=0, field=cx.field(args[0], 'rerollAgentsTime'), src=b.const('f64', 0))
-    _log_ev(fb, b, cx, helpers, 'agkick', [('f', fb.get(fac, 'kind')), ('lvl', fb.dyn(lv))])
+    nb_slots = 'logic.faction.SpyManager.getNbSlots'
+    nb_on = 'logic.faction.SpyManager.getNbAgentsAssignedOnSlot'
+    want = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=want, src=b.call(nb_slots, spm, land))
+    fb.op('JSLte', a=want, b=b.const('i32', 0), offset='end')  # no Landsraad slot
+    w2 = _uid('kw')
+    fb.op('JSLte', a=want, b=b.const('i32', AG_LAND_N), offset=w2)
+    fb.op('Mov', dst=want, src=b.const('i32', AG_LAND_N))
+    fb.label(w2)
+    have = b.call(nb_on, spm, land)
+    fb.op('JSGte', a=have, b=want, offset='end')  # agents are what the level follows (no lag): enough already
+    nofac = fb.reg(cx.code.types[cx.fn('logic.ai.Spying.getRandomAgentInAssignment').type.value].definition.args[2].value)
+    fb.op('Null', dst=nofac)
+    asg_fn = cx.fn('logic.faction.Agent.assign')
+    flags = []  # assign's five optional flags, all null as in the AI's own calls
+    for t_ in [a_.value for a_ in cx.code.types[asg_fn.type.value].definition.args][2:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        flags.append(r_)
+    for cat, floor in AG_DONORS:
+        nx = _uid('kd')
+        dn = fb.reg(gaf_r)
+        fb.op('Call2', dst=dn, fun=gaf.findex.value, arg0=fb.string(cat), arg1=tn)
+        fb.op('JSLte', a=b.call(nb_on, spm, dn), b=b.const('i32', floor), offset=nx)  # it keeps its floor
+        ag = b.call('logic.ai.Spying.getRandomAgentInAssignment', 0, fb.string(cat), nofac)
+        fb.op('JNull', reg=ag, offset=nx)
+        b.call('logic.faction.Agent.assign', ag, land, *flags)
+        now = b.call(nb_on, spm, land)
+        fb.op('JSLte', a=now, b=have, offset=nx)  # the engine refused: the next donor
+        _log_ev(fb, b, cx, helpers, 'agmove', [('f', fb.get(fac, 'kind')), ('src', cat), ('n', fb.dyn(now))])
+        fb.op('JAlways', offset='end')
+        fb.label(nx)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Call1', dst=void, fun=orig.findex.value, arg0=0)  # vanilla, outside any trap
