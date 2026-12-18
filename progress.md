@@ -441,6 +441,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   reachable target; Smugglers' au across `uhqx`. Open (needs `agap` live rows first): the engine's Annexation gauge
   gains Authority production / the average cost of the top 3 candidates, so a cheap candidate (Atreides' Zay-dak, cost
   18) waits like a dear one; a lift in annex/focus.py only if `agap` shows that dead time.
+  Launch sizing (eecfec3, doc only): both premises refuted. Gdak's `join` sized on H 362k including Ey-ron's relief
+  (`fta` 231k); only vanilla's pick saw the militia (REVERSING ~85); the join took all 8 spare armies, launched at M 331k
+  and won at `b` 149. Atreides' 2-army Tuo Annex was the 12-army order 26662 (g1697) cut to 2 by `worm.build_worm_flee`
+  `dstop` at g1729 (`wesc` per unit), not a sizing miss. Open: why Gdak's pick went `sel` 0 (g1532) -> 4 (g1589) at the
+  same req / cand.
 - Govlead `012646` (1062b2c, time cap g5481, no win): Harkonnen `cnest` `el` 1 g241, `vplan` gov / charter, `cnobj`
   `pursue` g271 with 8 invest rows, DuneGovernor won at C1 1523-219 (paid 1250 of 1250 vs ~150 real opposition), then
   C2 LossOfRights passed 343-335 (Atreides 180 Influence) with Harkonnen at 210: tenure ended ~300 s short of a
