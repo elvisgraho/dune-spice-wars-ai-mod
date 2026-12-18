@@ -310,6 +310,8 @@ class Probe:
             return args[0].get('zone')
         if name.endswith('getOccupierFaction'):
             return args[0].get('occupier')
+        if name.endswith('Structure.hasUWHeadquarters'):  # (structure, faction): a fixture structure hosts the HQ of the faction in its `uhq` (rules/hegfinish.py `_charge_uhq`)
+            return args[0].get('uhq') is args[1] if hasattr(args[0], 'get') else False
         if name.endswith('isInOccupationRange'):  # (siege component, army): a fixture army is in range unless it says otherwise
             return args[1].get('inrange', True)
         if name.endswith('Structure.get_isMainBase'):  # a fixture structure is no main base unless it says so
