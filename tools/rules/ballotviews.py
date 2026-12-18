@@ -131,10 +131,10 @@ def _choice_faction(fb, b, cx, e, dst):
     fb.label(done)
 
 
-def _open_votes(fb, b, cx, r, facs, nf, e, acc):
-    """i32 register `acc` = the votes of every holder (each faction and the minor houses) on choice register `e` of
-    resolution register `r`, read from the open ballot (`votes`, readable live: docs/REVERSING.md "Vote timing and the
-    open ballot"); nothing is written."""
+def _open_votes(fb, b, cx, r, facs, nf, e, acc, minors=True):
+    """i32 register `acc` = the votes of every holder (each faction and, unless `minors` is False, the minor houses) on
+    choice register `e` of resolution register `r`, read from the open ballot (`votes`, readable live: docs/REVERSING.md
+    "Vote timing and the open ballot"); nothing is written."""
     i32 = cx.t('i32')
     zi = b.const('i32', 0)
     sink = fb.reg(i32)
@@ -153,6 +153,8 @@ def _open_votes(fb, b, cx, r, facs, nf, e, acc):
     _tally(fb, b, cx, b.call(CR + 'getPlayerVoteDetails', r, y), e, c2, acc, sink)
     fb.op('JAlways', offset=lp)
     fb.label(mn)
+    if not minors:
+        return
     vh = cx.t('logic.state.VoteHolder')
     vnames = [k.name.resolve(cx.code) for k in cx.code.types[vh].definition.constructs]
     vts = b.field(r, 'votes')
@@ -379,6 +381,8 @@ def _judge_congress(fb, b, cx, helpers, tr, fac, st, lm, ch, rvf, rvc, scb, scr)
     fb.op('Mov', dst=tgt, src=ld)
     fb.label(nt)
     sb, bv, rr, i, acc, sc, ix = (fb.reg(i32) for _ in range(7))
+    bp, pwc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bp, src=b.const('f64', 0))
     fb.op('Mov', dst=sb, src=b.const('i32', -(1 << 20)))
     fb.op('Mov', dst=bv, src=b.const('i32', -1))
     fb.op('Mov', dst=scb, src=zi)
@@ -405,10 +409,16 @@ def _judge_congress(fb, b, cx, helpers, tr, fac, st, lm, ch, rvf, rvc, scb, scr)
     fb.op('JSGte', a=i, b=n, offset=fin)
     candidate(lp)
     fb.op('JSLt', a=sc, b=sb, offset=lp)
-    _open_votes(fb, b, cx, tr, facs, nf, e, acc)
-    fb.op('JNotEq', a=sc, b=sb, offset=take)
-    fb.op('JSLte', a=acc, b=bv, offset=lp)  # equal score: strictly more votes, the first of equals stays
+    # equal score: the factions' votes already on it (the minor houses' scatter would break a tie at random: the first
+    # voter's pick is what the others pile on), else the weaker army pays the least (its war presses the leader least)
+    _open_votes(fb, b, cx, tr, facs, nf, e, acc, minors=False)
+    fb.op('Call2', dst=pwc, fun=helpers['fpow'], arg0=te, arg1=fac)
+    fb.op('JSGt', a=sc, b=sb, offset=take)
+    fb.op('JSGt', a=acc, b=bv, offset=take)
+    fb.op('JSLt', a=acc, b=bv, offset=lp)
+    fb.op('JSGte', a=pwc, b=bp, offset=lp)
     fb.label(take)
+    fb.op('Mov', dst=bp, src=pwc)
     fb.op('Mov', dst=sb, src=sc)
     fb.op('Mov', dst=bv, src=acc)
     fb.op('Mov', dst=ch, src=e)
