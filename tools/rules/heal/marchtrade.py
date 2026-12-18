@@ -5,7 +5,7 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import _take
 
 
-def _march_trade(rc, mall, men, mnf):
+def _march_trade(rc, mall, men, mnf, min_):
     """The march stack's trade in the fight at this warzone; jumps to `mb_end` (no raise, no hold, no call-in) while it reads bad."""
     (fb, b, cx, helpers,) = _take(rc, 'fb b cx helpers')
     # Built (64) held a go marcher's fight at RETREAT + 0.01 whatever it read ("Risk: no floor"); killplan 082449: Fremen's stack 15 -> 5 armies
@@ -77,9 +77,14 @@ def _march_trade(rc, mall, men, mnf):
     fb.op('Mov', dst=cr, src=dle)
     fb.label('mt_cr')
     fb.op('JSGte', a=cr, b=dlo, offset='mt_ok')  # the trade pays: the hold stands
+    # a fight the stack still wins on the ground is no lost one: S lost more than E in shares, but the march members in the fight (within MARCH_JOIN_R,
+    # the fighting armies counted: `min_`) still hold at least the visible enemy's power there. 20261218-153731 g5331: 18 armies lost 27 % of their peak,
+    # Atreides' 15 lost 22 %, S 472k against E 458k; the go regrouped and released the 14 armies in contact to flee one by one. The shares say who bled
+    # more, not who holds the field; a stack that is the weaker side now is the bad trade
+    fb.op('JSGte', a=min_, b=men, offset='mt_ok')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mbbad'), fb.dyn(1), fb.dyn(t))
     _throttle(fb, b, cx, 'mtrd', 0, 5, 'mb_end')
     _log_ev(fb, b, cx, helpers, 'mtrd', [('f', fb.get(1, 'kind')), ('lost%', dlo), ('en%', dle), ('base%', dlh), ('pay%', cr),
-                                         ('S', mour), ('E', men), ('n', mnf)])
+                                         ('S', mour), ('Sin', min_), ('E', men), ('n', mnf)])
     fb.op('JAlways', offset='mb_end')
     fb.label('mt_ok')

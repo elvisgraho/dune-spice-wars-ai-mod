@@ -1023,7 +1023,8 @@ def _rt_march(rc):
     mext, mp, mdx, mdy = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=mext, src=zero)
     # the trade's sums (below): the whole march stack's power and army count (any distance), the visible at-war power within MARCH_JOIN_R
-    mall, men, mnf, mone = (fb.reg(cx.t('f64')) for _ in range(4))
+    mall, men, mnf, mone, min_ = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=min_, src=zero)  # the power of the march members within MARCH_JOIN_R of the fight (fighting armies included): the force in the fight
     fb.op('Mov', dst=mall, src=zero)
     fb.op('Mov', dst=men, src=zero)
     fb.op('Mov', dst=mnf, src=zero)
@@ -1053,6 +1054,7 @@ def _rt_march(rc):
     fb.op('Add', dst=mnf, a=mnf, b=mone)
     _dist2(fb, b, ma, mcx, mcy, mdx, mdy)
     fb.op('JSGt', a=mdx, b=b.const('f64', MARCH_JOIN_R * MARCH_JOIN_R), offset='mbl')
+    fb.op('Add', dst=min_, a=min_, b=mp)
     fb.op('JSGt', a=mdx, b=b.const('f64', FLEE_R * FLEE_R), offset='mb_far')
     fb.op('JNotEq', a=mo, b=1, offset='mbl')  # inside the warzone: vanilla's balance has it; ours marks the fight as the march's
     fb.op('Bool', dst=mhere, value=True)
@@ -1070,7 +1072,7 @@ def _rt_march(rc):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mex'), fb.dyn(1), fb.dyn(mcx))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mey'), fb.dyn(1), fb.dyn(mcy))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'met'), fb.dyn(1), fb.dyn(b.field(_state(fb, b, cx), 'time')))
-    _march_trade(rc, mall, men, mnf)
+    _march_trade(rc, mall, men, mnf, min_)
     fb.op('JSGt', a=bal, b=r, offset='mb_end')  # the fight stands as it is: nobody needs calling in
     # the stack holds this fight as one body (`_wave_hold`'s rule for the committed wave: the balance is no judge of the go, the exits are
     # the armies' own life / supply floors, the rotation and the go's end): killplan 071904, the retreat latch (the balance hovering at
