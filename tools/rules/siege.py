@@ -109,7 +109,7 @@ def _owner_armies(fb, b, cx, pw, ai, s, res, fac=None, acc=None):
     fb.op('Call1', dst=p, fun=pw, arg0=x)
     fb.op('JSLte', a=p, b=b.const('f64', 0), offset='oa_l')
     dd2, dq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # squared distance of the army (or its sighting / the main base) to s
-    fb.op('Mov', dst=dd2, src=b.const('f64', 1 << 40))
+    fb.op('Mov', dst=dd2, src=b.const('f64', 2_000_000_000))  # no place: beyond any reach (an integral const must fit an i32)
     fb.op('Bool', dst=bz, value=False)
     fb.op('Bool', dst=bm, value=False)
     fb.op('JTrue', cond=b.call('ent.Entity.isVisibleForFaction', x, fac), offset='oa_vis')
