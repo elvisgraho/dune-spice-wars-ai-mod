@@ -919,7 +919,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `rej kill` (kd 70) g2860, no second wave. Harkonnen's 3 armies arrived alone 240 east and fled ((25) failed for them).
   bkill kept Atreides as target until g4030 although `soon` was Fremen from g3700 (SWITCH_RATIO 0.6); Harkonnen and
   Smugglers raided Atreides villages to the end, 0 starts on Fremen. (22): `ix` resets on captures, but `fin` 31 d vs 7 d
-  real at g3870. (23) failed: `src` 0 on all 12 rows (the alert is never read; `dipobs.py` must post it). (24) not
+  real at g3870. (23) failed: `src` 0 on all 12 rows (the alert is never read; `dipobs.py` must post it). Built (31) (unrun): `dans` posts the answer (`tans` / `tansf`), `tsettle` reads it (alert scan removed; why the alert read failed is not provable offline); `_leader_gate` also counts the State's `bkn` within 40 days as the leader we do not fund (Influence to Fremen x4 at sd 26-30). Check: `tsettle` `src` 1 / 2 matching `dans`; `dlead` rows to the `soon` faction; no Influence sale to it. (24) not
   exercised and its premise is wrong: 11 of 14 Harkonnen `footx` why 4 had nc 1-2 with ncost = nc (Authority-bound, au
   33-178 vs 204-337). (26) partly: 4 `raid start` on leader villages (0 before), all cancelled (`build_raid` self-stop,
   `unitMicroManagement` after retreat, forced peace); Harkonnen still refused 45 of 59 `ready`. (27) not exercised
