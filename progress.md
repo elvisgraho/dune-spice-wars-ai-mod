@@ -84,6 +84,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (144) (46e7f3b, unrun; refines cc8f8b5 and Built (140) item (b)): `125938` Smugglers sieged Sadram alone
+  g7015-7055 on `footcap` P 992k / 1.29M = own 626-660k + `jc` 366-628k, Fremen's free post `bcvsf`, while Fremen's
+  pack was n 1 / 0 (5-7 of 14 armies claimed, the rest `stay` refill, retreat at K 143k). After the coalition's launch
+  (`bcffgo` within BC_FF_GO_T) a partner's credit is the power its muster holds claimed for V (`bcvsc`, posted by
+  `vs_held` after the claim loop: gathering, walking, besieging); before it the free post still forms the coalition.
+  Check: `jc` after a `footgo` tracks the partner's claimed power and reads lower than before it; a retreating partner
+  leaves `jc` near 0 within 20 s and no lone siege starts under the bar.
   Built (143) (1031677, unrun): Black market Spice for the tax (`rules/blackmarket.py` `aimod_bmarket`, chain after the
   trade tick, every 10 s). The `SmugglerBlackMarket` "Buy some Spice" (300 Solari -> 150 Spice, a type 0 priced action)
   is never taken by vanilla (empty `aiWeights`; `isWorldEventActionValid` needs Solari above its high goal). A faction
@@ -122,7 +129,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   their walk difference (sync kept), no hold at V's ring, a strong pack goes alone; no new launch rule. (c) The `vs_l2`
   second run's `footx` shared the first run's throttle (`bcffxx`); it has its own (`bcffxv`) and a `v2` field. Check:
   no `drop why vs` 10 s after a pick; `footx` `v2` 1 rows with V's why / nc / pb / pn / nl; two members' `footsg` n>0
-  within ~30 s. Agent on: `vs_credit` counting a partner's free power while its pack is not coming.
+  within ~30 s. Partner credit after the launch: Built (144).
   Built (139) (d6978e9, unrun; refines 619883f / 057b243 and 6fba72c): `125938` Smugglers' water stalled at 25-33
   g720-4300 (`footx` why 4 `nc` 0, 35 rows g1845-3330; `trippick` lack 96-121 rows per 500 g in g2500-3500). The reach
   owner was asking all along (`reach_want` held in 26 of 28 windows, `rsteer` why `have` from g2738): research had no
