@@ -696,7 +696,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Harkonnen (no Landsraad 2) sat on 410-490 Intel unused g1040-3062. The reserve now posts the preparer's Intel gap (map
   `bckn`) and the goods pass asks partners above TR_KEEP_INTEL for it (`tneed` / `tdec` `own kit`, after Influence,
   before the goal needs). Check: `own kit` Intel offers to the preparer accepted, its Intel over 500 before each wave, a
-  kit cast per wave, fewer `kittimeout`. Open: the Solari half is not reserved (Fremen was Solari-bound at g2890). Micro flee
+  kit cast per wave, fewer `kittimeout`. Open: the Solari half is not reserved (Fremen was Solari-bound at g2890).
+  Built (6) (ce3e699 + 3c4ed40, unrun): the run estimate kept the lever-shrunk prior (`kd` 1-2 vs `elr` 57) because the
+  observed pace replaced it only when faster (f268f14). It now replaces it both ways from the first-damage anchor
+  (`VK_T1` / `VK_LS`): days since the first damage include re-musters and walks and grow while a re-muster idles, so a
+  wave that does not come in time rejects (`rej kill` -> `disrupt`). The anchor outlives `disrupt` on the same leader
+  with its clock frozen (`VK_TP`), so a relaunch needs `elr` to grow ~56% (VP_SAFE / VP_KEEP) or the base to lose life to
+  someone else; a healed base or a new leader drops it. Check: `kd` growing between waves, `disrupt` before `el` 1, `kd`
+  constant under `disrupt`, no flip back, raids / Annex on the leader's villages after it. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
