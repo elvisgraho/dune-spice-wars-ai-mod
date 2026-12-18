@@ -84,6 +84,19 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (139) (d6978e9, unrun; refines 619883f / 057b243 and 6fba72c): `125938` Smugglers' water stalled at 25-33
+  g720-4300 (`footx` why 4 `nc` 0, 35 rows g1845-3330; `trippick` lack 96-121 rows per 500 g in g2500-3500). The reach
+  owner was asking all along (`reach_want` held in 26 of 28 windows, `rsteer` why `have` from g2738): research had no
+  source left after Guerrilla Tactics (g625) and Criminal Past (g764). The unused levers were Main Recycling Vats (+10
+  +1 per Dew Collector, picked from g751, held by `bstall` / `rhold`, landed g5123: water 43.4 -> 57.3) and the UHQ
+  Water Thieves (+3..+6 water each; built 5 times from g4902, gated by the 9-water host floor). The reach owner now
+  walks REACH_ORDER (`research._ladder_key`: the Military T1 source, Local Dialect Studies' per village, Criminal Past's
+  per HQ); Water Thieves scores UHQ_EXT_BASE + 0.3 x host water x UHQ_REACH_WATER_W while a fresh lack is read
+  (`uhq._reach_water`, capped by lack / MS_PER_WATER, no host floor); `uhq-goal` also needs the stock to cover the face
+  price (125938: 26 `uhqtry` MissingResources, all `rv` 0, `sol` 234-390 under the price). Check: Smugglers `bstart`
+  WaterSmugglers before g4500 while a `trippick` lack stands; `rsteer` CriminalPast / LocalDialectStudies with `req` bit
+  32 only after the first source is `done`; no `uhqtry` after a `uhqgoal` with `sol` under the price. Agent on: Main
+  Recycling Vats as a water lever and its `rhold`.
   Built (138) (8ada5da + 787d7e0, diagnostic only): the `125938` Fremen tax miss (SpacialGuildBribe g6003, 591 of 635)
   was not a late need: `taxpre` stk 607 < 635 at g5880 was covered by net production (+0.74/s, `snap` spi 681 at
   g5970); ~98 Spice then left in g5970-5979.7 with no `tsend` / `tin` / `qhold` row (a Contraband quest suspected,
@@ -160,8 +173,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `rules/uhqgate.py`: `uhq-goal` overrules that refusal only while the Solari carry (`solcarry.solari_carry`) less the
   price 50 x (HQs + 1) / NEED_DAYS stays >= 0 (the HQ has no upkeep); `uhq-try` logs the install's EReason. Rows
   `uhqgoal` (van, sol, net, carry, after, au, rv), `uhqtry` (rs). Check: `uhqgoal` van < 0 with after >= 0, then
-  `uhqtry` Success and a second HQ; `after` < 0 all match = the Solari economy blocks it (Built (124)); `uhqtry`
-  MissingResources at the price = the Authority reserve above priority 2 (`rv`).
+  `uhqtry` Success and a second HQ; `after` < 0 all match = the Solari economy blocks it (Built (124)). 125938: Smugglers
+  ended with 21 HQs; its 26 MissingResources were the stock under the price (closed by Built (139)).
   Built (129) (2bce28e + c92b592, unrun; refines 057b243 / Built (127)): the campaign's foothold pick asks for water
   when every candidate is out of supply reach. `bkcamp/muster.py` `_village_leg(lack=)` keeps the smallest shortfall
   over the pass (`reachwater.min_lack`); at the `footx` why 4 exit `reachwater.note_pick_lack` writes it into the same
