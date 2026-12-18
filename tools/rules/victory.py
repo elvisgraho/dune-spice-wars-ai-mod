@@ -312,6 +312,7 @@ def build_victory_tick(cx, helpers):
     otvb = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
     fb.op('JNull', reg=otvb, offset='v_nlv')
     fb.op('JNotEq', a=b.cast(otvb, 'ent.Faction'), b=cur, offset='v_nlv')  # the stored decision is about this leader
+    scm, shm, slm, sem = (_global_map(fb, b, cx, n) for n in (VK_SC, VK_SH, VK_SL, VK_SE))  # before the jump to v_nlg, which reads them
     skv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))
     fb.op('JNull', reg=skv, offset='v_nlg')  # no strike committed on it now (a new go clears it): between strikes
     skt, h0, sc_, yl, cyv = (fb.reg(cx.t('f64')) for _ in range(5))
@@ -321,7 +322,6 @@ def build_victory_tick(cx, helpers):
     fb.op('JNull', reg=h0v, offset='v_h0')
     fb.op('SafeCast', dst=h0, src=h0v)
     fb.label('v_h0')
-    scm, shm, slm, sem = (_global_map(fb, b, cx, n) for n in (VK_SC, VK_SH, VK_SL, VK_SE))
     scv = b.call('haxe.ds.ObjectMap.get', scm, fb.dyn(fac))
     fb.op('JNull', reg=scv, offset='v_nsk0')
     fb.op('SafeCast', dst=sc_, src=scv)
