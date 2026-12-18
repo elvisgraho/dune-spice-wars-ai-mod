@@ -903,6 +903,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (kd 8 -> 17 -> 29, base still 73 %, elr 14) and `rej kill` dropped the plan to `disrupt` at g3190; `victory.py`'s clock
   now stands still while we are at peace with the stored target (extends 3c4ed40). Check: `cnact` DiplomaticCongresses
   `fl pool` `nd` > 0; `vplan` stays `intervene` through a forced peace; `bcgo` on the base after the wars return.
+  Killplan 070433 (e59a4c7: Built 19-28) running. Merged after it, unchecked: Built (29), (g5b), (g4b), (cg3).
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
   ballots and hopeless drops (13 `lost`, none free) but 3 paid ballots were lost, ~2010 Influence (050737: ~510):
