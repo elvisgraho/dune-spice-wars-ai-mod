@@ -1752,14 +1752,21 @@ Base kill and armies:
   (86 s, Cancel) lost members mid-regroup to an ArmyFight, the micro Flee and `rsg`. Agent on: `sengage` logs only on
   success (no refusal row), why the Sneak crawled ~0.9 u/s unstaged, members pulled out of a live regroup, govlead
   065454's 60-133 s regroups (Fremen Qadram Liberate 133 s).
+  Built (51) (4a9121f, unrun): the audit read `rally` H / M backwards (H = hostile): Harkonnen at Qadram (govlead g4398) was
+  248k vs 598k, 0.41, rightly conceded; detection at contact (g4363, `dhope`) was on time. The bug: `common._cap_rem` took its
+  rate record at progress 0 (militia fight, before the Authority payment), so `rem` read 564 vs 171 real (Qadram), 5763 /
+  14213 vs ~196 (killplan Aldalus, holdable at 0.88 / 0.71), and the race window held every enemy army anywhere (713k vs
+  629k instead of 455k vs 404k). The record now restarts at the first progress above 0; callers rally race, hunt `late`,
+  gather hold, release read the real time left. Check: `rally race` `rem` within ~15 % of the time to the `end` row, no `rem`
+  > 300, Aldalus-type villages commit at 0.5-1.0. Agent on: the unknown-rate guess is a flat CAP_EST 90 (Liberate ~180 s,
+  Atreides x1.1, enemy Annex 6 days, neutral Annex 1.5 days).
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
   Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
   Authority cap, step / foothold outside base-kill, water for reach); `raid skip why annex` on an affordable but unreachable
   neutral switched off all enemy raids (Fremen 606 skips vs 2 starts, Harkonnen 572 vs 2; the pillage agent's
   `annex_afford` rework); Fremen Liberate of Tuo-Al'mah beside Arrakeen g1070-1410 (`wzb` without the 12-army home blob,
-  7 piecemeal `uleave`, 13 -> 5 armies) and Atreides Za-iel g3874-4070 (mutual bleed); Harkonnen lost Qadram g4200-4569
-  (first rally ~200 s late, `rally race why late` at 2.4:1); Fremen Kul-Al'nin regroups 86 s / 271 s (killplan
+  7 piecemeal `uleave`, 13 -> 5 armies) and Atreides Za-iel g3874-4070 (mutual bleed); Harkonnen Qadram (Built 51); Fremen Kul-Al'nin regroups 86 s / 271 s (killplan
   g3158-3939, Built 50); CP developments only under base siege (Built 47). Passed: neutral Annex median 100-125 s, retreats
   only below raw 60, supply deaths ~10 % of `odead`. Low priority: Smugglers' three Aldalus tries (killplan, denial of
   the leader, Atreides ForcePeace cost 160 s of 15 armies).
