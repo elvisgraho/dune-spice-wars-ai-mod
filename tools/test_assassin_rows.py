@@ -63,7 +63,13 @@ class AssassinRows(unittest.TestCase):
         spy.update({'ent.Faction.get_spyManager': lambda f: Obj(), 'logic.faction.SpyManager.getCurrentAgentsNb': lambda s: 7,
                     '$HSpying.getAssignmentFromInfiltration': lambda c, f: 3,
                     'logic.faction.SpyManager.getCurrentLevel': lambda s, c, r: 3,
-                    'logic.faction.SpyManager.getNbCounterIntelAgents': lambda s: 1})
+                    'logic.faction.SpyManager.getNbCounterIntelAgents': lambda s: 1,
+                    # asnrace.paid_intel reads the held / started missions: none here
+                    'ent.Faction.get_missionManager': lambda f: Obj(),
+                    'logic.faction.MissionManager.getStartedMissions': lambda mm, t: [],
+                    'logic.faction.MissionManager.getCompleteMissions': lambda mm, t: [],
+                    'hl.types.ArrayObj.copy': list,
+                    'String.__compare': lambda a, b: (a > b) - (a < b)})
         for prev, cur, n in ((None, self.target, 1), (self.target, self.target, 0)):
             p = self._p('build_asn_target', spy, {0: Obj(f=self.us, assassinationTarget=prev)})
             p.handlers[p.frame['orig'].findex.value] = lambda *a, p=p, cur=cur: p.regs[0].update(assassinationTarget=cur)
