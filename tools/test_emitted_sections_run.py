@@ -2899,6 +2899,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'ent.Faction.get_mainBase': lambda f: f['mainBase'],
                    'ent.Faction.getResource': lambda f, i: 100.0,
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.getMaxResStock': lambda f, k: 650.0,  # `cnf` cap (rules/councilpay.py `emit_inf_cap`)
                    'ent.Faction.hasAccessToLandsraad': lambda f: True}
         p.setup('build_council_close')
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
@@ -2969,7 +2970,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(len(acts), len(invested))
         self.assertEqual(len([r for r in p.logs if r.get('e') == 'cnobj' and r['f'] == 'Atreides']), 1)
 
-    def _council_rival_charter(self, other, inf, chosen=None):
+    def _council_rival_charter(self, other, inf, chosen=None, extra=()):
         """The estimate pass for a faction pursuing the Governor charter (score 20, 10 days to the council) while another
         available charter holds score `other` (eligible): (the clicks made, the maps, the log rows, us)."""
         p = self.p
@@ -2979,10 +2980,10 @@ class EmittedSectionsRun(unittest.TestCase):
         us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
         state = Obj(time=100.0, factions=Arr([us]), resolutions=Obj(), landsraad=Obj(data=Obj(choosenCharter=chosen)))
         invested = []
-        scores = {'DuneGovernor': 20, 'Rival': other}
+        scores = {'DuneGovernor': 20, 'Rival': other, **{k: 0 for k in extra}}
         by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor', 'Game.get_gameType': lambda g: 'Default',
                    'logic.state.ResolutionManager.getAvailableCharters':
-                       lambda rm: Arr([Obj(id='DuneGovernor'), Obj(id='Rival')]),
+                       lambda rm: Arr([Obj(id='DuneGovernor'), Obj(id='Rival')] + [Obj(id=k) for k in extra]),
                    'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: Obj(kind='Corrino'),
                    'logic.state.ResolutionManager.getGovernorRemainingTime': lambda rm: 600.0,
                    'logic.state.ResolutionManager.isEligible': lambda rm, f, row: True,
@@ -3008,6 +3009,11 @@ class EmittedSectionsRun(unittest.TestCase):
         p.regs.update({0: Obj(), 1: 1.0})
         self.reaches(p, 0, {'end'})
         return invested, p.maps, p.logs, us
+
+    def test_council_estimate_with_the_representative_charter_listed_runs(self):
+        # the `repr` probe (rules/councilinv.py `emit_repr_probe`) walks the available charters to the Representative's row
+        _, _, logs, _ = self._council_rival_charter(80, 100.0, chosen='Rival', extra=('LandsraadRepresentative',))
+        self.assertEqual(len([r for r in logs if r.get('e') == 'cnobj']), 1)
 
     def test_council_estimate_with_a_rival_charter_stays_within_the_stock(self):
         # how many clicks a rival charter is worth is the AI's choice (live); the contracts: clicks are ours, the reserve

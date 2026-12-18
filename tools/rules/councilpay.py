@@ -10,6 +10,19 @@ from rules.ballotviews import _faction_list
 CNPAY_INF, CNPAY_AU, CNPAY_PI = 'cnpyi', 'cnpya', 'cnpyp'
 
 
+def emit_inf_cap(fb, b, cx, x):
+    """f64 register = faction `x`'s Influence stock cap (`getMaxResStock`; 0 when the engine gives none): the `cnf` row's `cap`.
+    A trim (`cut` / `topup` / `lost`) returns Influence that is worth something only under the cap: at it the income is lost
+    (125938 Atreides sat at 650 of 650 g5743-7486), and `cnf` had no cap field to check that against."""
+    cap, nc = fb.reg(cx.t('f64')), _uid('cnpcp')
+    fb.op('Mov', dst=cap, src=b.const('f64', 0))
+    mxi = b.call('ent.Faction.getMaxResStock', x, fb.string('Influence'))
+    fb.op('JNull', reg=mxi, offset=nc)
+    fb.op('SafeCast', dst=cap, src=mxi)
+    fb.label(nc)
+    return cap
+
+
 def emit_pay_before(fb, b, cx, x, inf, pi):
     """Remember faction `x`'s Influence (f64 `inf`), Authority and the engine's charge (i32 `pi`) before the count."""
     f64 = cx.t('f64')
