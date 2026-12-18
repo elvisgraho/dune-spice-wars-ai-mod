@@ -61,14 +61,30 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (198) (1c456af + 8625e20, unrun; refines (161) and (169)): siege-join step 2a tops up a neutral village that is
+  still below SIEGE_KEEP_BAR x its side after the near top-up, at any distance, from the step-0 supply-checked
+  candidates; an empty vanilla pick of a neutral village is fielded by step 2a alone (`sweak` empties it only below the
+  bar). 153731 Sablat g4491-5323: `cand` 8 `sel` 4, `sweak` M 117k against H 308k; g4766 `cand` 5 `sel` 0. Not a muster
+  hold: home Defense fought and Resupplied, the base campaign claimed ~51k of ~365k. Check: a neutral siege's `sweak` M
+  reaches the bar while `cand` > `sel`, no empty pick with candidates left.
+  Built (197) (ce1d1e3, unrun): `footsg` logs the stack's supply at the ring (`su` / `sm`) and BC_VIL_ARR (`via`);
+  LOG-CONTRACT declares the row. Check: whether `su` against `via` is what decides `_village_leg` 0.35 (the 153731
+  follow-up of (193)).
+  Built (196) (76488ec, unrun; refines 112940's c563968 / 638d791): the reserve record follows what a building buys
+  (153731). RES_VALUE prices `CommandPoint` (10, target 4, bank 0), so the Command Post at `cpf` 0 outranks the Fusion
+  Plant (Harkonnen `rwait` sc 143-155 vs 58 all match). Reachability (reserve `pay`, `authbuild._wait_days`) divides by
+  `reserve.reach_net`, the structural Solari net, so a minus pass no longer unranks a pick the income pays (Smugglers'
+  Main_Command `bstall` at `soln` -118..+60). A shortfall within other picks' reservations (`getReservedResources`) is
+  no wait (Atreides' FuelCellFactory short by the Refinery's 400). Check: Main_Command `bpick` / `rwait` at `cpf` 0
+  above the Fusion Plant; no `bstall` while the structural net is > 0; no `rwait` whose `q` is inside `rp`.
   Built (195) (716ec03, unrun): a Supply Drop is the first op want while a payable Annex that no army reaches is
   dropped, for a faction without Peaceful Annexation (`annex/dropwant.py`, map `sdwant`, SD_WANT_T 120, read by
   `opsbrain/loadouts.ops_scores`). 153731: Harkonnen sat at the Authority cap from g4200 (Authority has no other sink:
   data scan), Pelesek `trippick` cst 184-261 against cap 163-168, 96 `nolaunch NotEnoughArmies`, no drop bought all
   match; the rivals' villages were off limits by Peace with Atreides g1581-6510 ((186) / (190) now press the racers).
-  Follow-up (agent on): Sablat g4380-5361, the Annex pick had `cand` 5 of 16 (the base campaign held the rest), `sweak`
-  M 117-140k against H 308-356k, Atreides took it. Check: `opbuy` MSupplyDrop then `sdrop` rows for such a faction,
-  `trippick` no longer drops the armies, an Annex order on the village; no drop for an unpayable or reachable one.
+  Sablat g4380-5361 (Annex pick `cand` 5 of 16, `sweak` M 117-140k against H 308-356k, Atreides took it): (198). Smoke
+  test a5fd25c. Check: `opbuy` MSupplyDrop then `sdrop` rows for such a faction, `trippick` no longer drops the armies,
+  an Annex order on the village; no drop for an unpayable or reachable one.
   Built (194) (bf4df55, unrun): the muster's partner-siege test (`fsv`) runs before its attrition exit, so a strike
   whose pick yields to a partner's siege (`footx` why 1) keeps its armies at V claimed and backs that siege (`vs_back`,
   which never ran under attrition before). 153731 Atreides at Eyno g5640-5670: nobody claimed, the claims lapsed, a
@@ -170,11 +186,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   no worth cap; row `cnact` act `lead` (`tg` `gr` `lv` `fl`). `orv` already projects each rival's refill to the council
   (153731 `ic` 257 against a real +280), so the `rival` refusals g2405-g5411 stand; the realized No falls far short of
   the banks (153731 c9: 19 against 685 estimated) because later voters drop a lost No and the commit order rotates per
-  council (eea9663). Follow-up (agent on): the No bloc by commit order. Data: no vote touches the Spice tax and none
-  cuts Hegemony directly (GENERAL); vanilla's faction ballots do not aim (144005: Malus votes fell on Smugglers /
-  Fremen, never Atreides). The 144005 Speaker losses (550 vs 540 c9, 510 vs 501 c11) were No-bloc arithmetic, covered by
-  (167). Check: trailers' `cnact` `lead` with `want` > 0 and `res` 1; `cnr` `wk` = the leader on a Malus vote; no `lead`
-  row for the leader or a faction with a `cnobj` objective.
+  council (eea9663). The commit order is not readable (050524c, REVERSING): each AI faction has its own ballot timer,
+  the rotation is a real-time frame effect, so the No bloc stays the conservative upper read. Open (live): 153731 c9
+  Harkonnen's 0 on the Eye's No. Data: no vote touches the Spice tax and none cuts Hegemony directly (GENERAL);
+  vanilla's faction ballots do not aim (144005: Malus votes fell on Smugglers / Fremen, never Atreides). The 144005
+  Speaker losses (550 vs 540 c9, 510 vs 501 c11) were No-bloc arithmetic, covered by (167). Check: trailers' `cnact`
+  `lead` with `want` > 0 and `res` 1; `cnr` `wk` = the leader on a Malus vote; no `lead` row for the leader or a faction
+  with a `cnobj` objective.
   Built (179) (4a8615e, unrun; overturns the time term of 5d660f4 / (160)): `_passive_worth` = PASSIVE_HEG_PRICE 12 x 8
   x (1 + h / 30000), for the pick and the swap. 144005 Harkonnen's only special village Pelesek (annexed g4906,
   Authority-bound) got a Dew Collector and an Airfield, the workshop `new` -16..-21, `bres` r157 g6965, `vheg` `p` 0 to
