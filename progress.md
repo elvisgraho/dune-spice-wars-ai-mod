@@ -928,6 +928,27 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   154 -> 382 unspent, 0 raid starts; Atreides 25.8k g2200-4000, broke (au 41-262), 118 `space Annex stuck`, gate 1d fc
   24-80. Landsraad: ~440 Influence lost on 6 paid ballots; Smugglers / Harkonnen sold Influence to Fremen 7 times (it won
   C5 / C6 with it). Atreides' forced peace on Smugglers (g2620) ended their 15-army siege of Aldalus for 300 g.
+  Killplan 070433, the one wave (agent, unrun, tools/rules/bkcamp go.py / raze.py, travel.py `build_rlen`; checked only
+  ruff / py_compile / namecheck). Causes found in the log and code: (a) the 7-of-12 wave: the 5 slow armies (the east group,
+  route (882,824) -> hop (980,987) -> hop (856,1196) -> ring (612,978), ~710 walked, su 81 % -> 16-24 %) were counted out of `arr`
+  by the ENTRY gate (`_ready_gate refill=True`: ring fight 30 s + worm hold on top of the walk) while the march loop (`gz`, the
+  march gate, no fight cost) kept walking them in: `arr` 406k g2625 -> 35k g2655, the `arrive` rule (nothing arriving) fired g2675
+  with ring 275k, and raze.py's first dispatch refused them `skip refill` (`bcmem loss refill`, the ring wait is not the cause:
+  they were still walking). Marchers are now counted (go.py `gr_mk`) and dispatched (raze.py `dr_ent`) by the march gate
+  (`bks.march_member`), as the go's own send and pull already were; non-marchers keep the entry gate. (b) the 30-65 s spread
+  on the ring: `aimod_rlen(army, base)` routed to the zone of the BASE while the movers route to the zone of the ring point
+  (`gz_mv`: ring (612,978) lies on the far side of Arrakeen from the west group's hop (617,687)), so the departure times
+  (`zdp = kdue - walk`) and the supply projection used a shorter walk than walked: west group est ~31 s walked 61 s, east est 61-66 s
+  walked ~125 s (stack walk `walk 70`). `rlen` / `rlenw` with `near` > 0 now route to the ring point's zone (maps `bcsrx` /
+  `bcsry`) and add the point's distance to the base, which the callers subtract (`BC_KS_RING` / `BC_ARR_RING`); with no ring or
+  `near` 0 nothing changes. UNVERIFIED: that the route to the base zone is the shorter one (hop centres are not logged for
+  the estimate); read `approach` `left` against `onring` `since` and the `walk` row after the next go. (c) rotation is not
+  broken: the 7 `rot out` rows were at hp 31-37 (ROT_LIFE 0.40; the brief's 35-77 is not in the log), all 7 walked 300-380 home, healed
+  to 92-100 % by g2887 and were released; the first left 17 s after the wave began (guns, Dg 646k of D 1.2M); a gun-limited
+  fight with 7 armies is thinned one by one by design, so `rotate.py` is unchanged. The thin wave is the defect, and no second wave
+  came from the 7 healed armies (phase 1 after `kspent`, `rej kill` in victory.py: not mine). Harkonnen's 3 armies share the
+  rlen error (their `kdue` walk came from the same estimate). Check: `skip refill` 0 for `bcmem` members on the ring, `wave`
+  K near `A` (ring + arriving), `onring` n 12 within ~20 s of each other, `approach` `left` ~0 at each army's arrival.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
   ballots and hopeless drops (13 `lost`, none free) but 3 paid ballots were lost, ~2010 Influence (050737: ~510):

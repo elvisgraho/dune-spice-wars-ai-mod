@@ -498,7 +498,22 @@ def _emit_go(c):
     gdq = bks.wave_left(fb, b, cx, y, 'gr_nw')
     fb.op('JSGte', a=gdq, b=gt, offset='gr_d')
     fb.label('gr_nw')
+    # a protected marcher of this go is counted (ready on the ring, or arriving) by the march's projection, the test that sends and pulls it (`gz`
+    # below, raze.py's wave dispatch): the entry gate charges the ring fight and the worm hold on top of the walk it has made, so a marcher that
+    # fell under it mid-march was dropped from `arr` while the march loop still walked it in, the `arrive` commit (nothing arriving) went in
+    # without it and the wave dispatch refused it `skip refill` on the ring (killplan 20261218-070433: `arr` 406k at g2625, 35k at g2655, wave g2675
+    # with 7 of 12, the 5 slow ones at su 16-24 %)
+    bks.march_member(fb, b, cx, y, 'gr_mk', 'gr_en', be=be, fac=fac)
+    fb.label('gr_mk')
+    _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=False, worm='gr_wm')
+    _arrive_gate(fb, b, cx, helpers, y, be, 'gr_st', 'gr_mok', route=True, march=True)
+    fb.op('JAlways', offset='gr_rg')
+    fb.label('gr_st')
+    fb.op('Mov', dst=gwhy, src=fb.string('starved'))
+    fb.op('JAlways', offset='gr_sk')
+    fb.label('gr_en')
     _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=True, worm='gr_wm', be=be)
+    fb.label('gr_rg')
     gqx = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=gqx, fun=pw, arg0=y)
     fb.op('JFalse', cond=apok, offset='gr_np')

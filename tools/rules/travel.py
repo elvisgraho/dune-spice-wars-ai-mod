@@ -366,7 +366,10 @@ def build_rlen(cx, route, worm=False):
     marchers that met worm ground fled to rock 1-3 times and each flee cost them ~WORM_HOLD s before the campaign's next Move, median
     21-23 s, ~28 s behind a clean walk by the ring, ~47 supply, which the straight-line projection never charged). When the army's
     zone, a hop zone or the zone at a leg's midpoint (the last leg's too) is worm-prone, the result is RLEN_WORM_D longer: one hold
-    per walk, as the rows show (1.3 flees per marcher that started on worm ground, 0 for the rest)."""
+    per walk, as the rows show (1.3 flees per marcher that started on worm ground, 0 for the rest).
+    `near` > 0 with a base `to` that has an assembly ring point (maps bcsrx / bcsry): the route runs to the ZONE of that point, as the
+    movers' does (go.py `gz_mv`), and the result is the walk to the point plus the point's distance to the base (the callers subtract the
+    ring radius), so the length, the departure times and the supply projection are those of the walk actually made."""
     fb = FB(cx, [cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('f64')], cx.t('f64'))
     b = B(fb)
     tot, run, px, py, dx, dy = (fb.reg(cx.t('f64')) for _ in range(6))
@@ -384,6 +387,40 @@ def build_rlen(cx, route, worm=False):
     fb.op('JNull', reg=cur, offset='end')
     fb.op('Mov', dst=tz, src=b.call('ent.Entity.get_zone', 1))
     fb.op('JNull', reg=tz, offset='end')
+    # the base-kill marches walk to the assembly ring's point (go.py `_emit_ring`, maps bcsrx / bcsry: B -> x / y), not to the base: the zone route
+    # of the movers runs to the ZONE OF THAT POINT, so the length asked of a base target (`near` > 0: the callers that end their walk at the ring)
+    # follows the route to the ring point's zone and adds the point's distance to the base, which the callers subtract again (BC_KS_RING /
+    # BC_ARR_RING). Killplan 20261218-070433: Fremen's departures were timed by the route to Arrakeen's zone (stack walk 70 s, west group ~31 s
+    # by its estimate) while the movers ran to the ring zone on the far side of the base (hop (617,687) north of it, (856,1196) south: 61 s and
+    # 125 s walked), so the stack reached the ring 30-65 s apart and the slow group arrived at 16-24 % supply
+    fx, fy, rpd = (fb.reg(cx.t('f64')) for _ in range(3))  # the walk's last target (the base, or the ring point) and the point's distance to the base
+    fb.op('Mov', dst=fx, src=b.field(1, 'posx'))
+    fb.op('Mov', dst=fy, src=b.field(1, 'posy'))
+    fb.op('Mov', dst=rpd, src=b.const('f64', 0))
+    fb.op('JSLte', a=2, b=b.const('f64', 0), offset='rn')
+    rxv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrx'), fb.dyn(1))
+    fb.op('JNull', reg=rxv, offset='rn')
+    ryv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsry'), fb.dyn(1))
+    fb.op('JNull', reg=ryv, offset='rn')
+    rgw = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=rgw, **{'global': cx.global_of('$Game')})
+    rwd = b.field(b.field(rgw, 'inst'), 'world')
+    fb.op('JNull', reg=rwd, offset='rn')
+    rpx, rpy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rpx, src=rxv)
+    fb.op('SafeCast', dst=rpy, src=ryv)
+    rtz = b.call('world.World.getZoneAt', rwd, rpx, rpy)
+    fb.op('JNull', reg=rtz, offset='rn')
+    fb.op('Mov', dst=tz, src=rtz)
+    fb.op('Mov', dst=fx, src=rpx)
+    fb.op('Mov', dst=fy, src=rpy)
+    fb.op('Sub', dst=rpx, a=rpx, b=b.field(1, 'posx'))
+    fb.op('Sub', dst=rpy, a=rpy, b=b.field(1, 'posy'))
+    fb.op('Mul', dst=rpx, a=rpx, b=rpx)
+    fb.op('Mul', dst=rpy, a=rpy, b=rpy)
+    fb.op('Add', dst=rpd, a=rpx, b=rpy)
+    fb.op('Mov', dst=rpd, src=b.call('hxd.$Math.sqrt', rpd))
+    fb.label('rn')
     fb.op('Mov', dst=px, src=b.field(0, 'posx'))
     fb.op('Mov', dst=py, src=b.field(0, 'posy'))
     fb.op('Mov', dst=run, src=b.const('f64', 0))
@@ -424,14 +461,15 @@ def build_rlen(cx, route, worm=False):
     fb.op('Mov', dst=cur, src=hop)
     fb.op('JAlways', offset='h')
     fb.label('fin')
-    fb.op('Sub', dst=dx, a=b.field(1, 'posx'), b=px)
-    fb.op('Sub', dst=dy, a=b.field(1, 'posy'), b=py)
+    fb.op('Sub', dst=dx, a=fx, b=px)
+    fb.op('Sub', dst=dy, a=fy, b=py)
     fb.op('Mul', dst=dx, a=dx, b=dx)
     fb.op('Mul', dst=dy, a=dy, b=dy)
     fb.op('Add', dst=dx, a=dx, b=dy)
     fb.op('Add', dst=run, a=run, b=b.call('hxd.$Math.sqrt', dx))
+    fb.op('Add', dst=run, a=run, b=rpd)  # to the base through the ring point (0 with no ring): the callers subtract the ring's radius
     if worm:
-        _worm_leg(fb, b, world, px, py, b.field(1, 'posx'), b.field(1, 'posy'), wmx, wmy, wz, wx)
+        _worm_leg(fb, b, world, px, py, fx, fy, wmx, wmy, wz, wx)
         fb.op('Mul', dst=wx, a=wx, b=b.const('f64', RLEN_WORM_D))
         fb.op('Add', dst=run, a=run, b=wx)
     fb.op('Mov', dst=tot, src=run)
