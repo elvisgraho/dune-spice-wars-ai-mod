@@ -292,11 +292,29 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   8161935. Not exercised: (31), (33), (39)(2), (40), (41)(2), Cease Fire (no Diplomatic Congresses ballot). Agents on:
   deny path takes no leader village (`refuse ready` n 0 every row, Harkonnen `footx why 4 nc 0` 1700 g at au 406, Fremen
   Ulval foothold `mskip` n 0-1 16 days, Harkonnen 13-15 armies 264 g on one-army Zay-dak) and no joint attack (`bkpress`
-  jn = jp = 0 of 85, ~1.3M together vs one 0.8M stack); the leader's next PA villages (Yanit, Birnin, Tab-Al'nun) never a
-  denial target; (38) wave 1 piecemeal (`onring` n 2 at since 65, 9 `loss flee`, K 205k vs A 636k; wave 2 at hp 4-94);
-  (34) `vheg fin` 8 / 5 at g2100 / g2220 vs 27 / 23 d real, and the g2160-2180 intervene/disrupt blip; (41)(1) Fremen
-  Ulval launch H 261k vs 806k at contact; `fightb` / `fpw` volume (5432 / 8461 rows, 3419 identical); Fremen missed the
-  g2251 tax (spice 597 -> 22 by a sale at g2250, -1000); Atreides `afocus` churn (29 sets, 18 within 40 g).
+  jn = jp = 0 of 85, ~1.3M together vs one 0.8M stack); Fremen missed the g2251 tax (spice 597 -> 22 by a sale at g2250);
+  `siege.build_spacing` 1e still lets the gauge Pillage a leader forecast capture we could Annex now; the wave's ring
+  route passes ~90 from Atreides' field stack (582,784), so a lead element always meets it first (wave 2 the same).
+  Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
+  (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
+  (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).
+  Check: `raid` rows with `ax` > 400 naming a `vhu` village, then a member's Pillage on it.
+  Built (58) (47863e5, unrun; narrows d752092's own-picture-only Authority term): `vheg fin` 5-8 d vs 21-27 real was the
+  public guess slots with no Authority wait (Atreides 12.5 / day vs an Annex ~205); a guess slot now waits cumulative
+  cost / net Authority income - days since `vhact` (running occupations are paid, not in the cost). The g2160 blip was a
+  landing emptying a slot until the next 30 s scan: `_drop_landed` runs before the throttle and forces the rescan. Check:
+  the leader's `fin` within ~5 d of real at 26-29k, no 25 -> 5 drop; no `bkill level` 2 -> 1 within 20 g of a landing.
+  Risk: a stock-rich Fremen-type reads late (its occupation still shows ~1.5 d ahead).
+  Built (59) (ba45de3, unrun): the Ulval launch read H 261k vs 806k at contact: `_owner_armies` (`acc`) cut a busy owner
+  army at any distance to BUSY_W 0.25 after Built 53's reach floor; busy armies within OWNER_REACH_R now count in full
+  (inferred: fights 72-340 from Ulval g2853-2893, no per-army sighting rows). `fightb` / `fpw`: one pair per order per
+  FIGHT_ROW_GAP 2 s (`inject._balance_before`, map `fbgate`; LOG-CONTRACT "Fight balance rows"). Check: a launch beside a
+  busy owner stack with H near `sact` `ft`; row counts per match; `fpw` still pairs.
+  Built (60) (33672b4, unrun): wave 1 split at first contact: at g1395 the 4 marchers within FLEE_R of the fight fell
+  through `_march_join` to a Move to the ring while the 8 behind were called in, and in-fight armies were sent back to
+  the ring once the 15 s join expired. `_rt_march` stamps any fight a marcher is in (`mex` / `mey` / `met`) and
+  `_march_join` sends in-fight marchers there. Check: `bkcamp` `dact` Moves of in-fight marchers go to the `mbal` point,
+  none to the ring while the stamp is fresh; fewer `loss flee`.
 - Govopen `073058` (6d03234): Harkonnen Governor win g1501 (invest g270, ballot 680 at C1, seat, 900 s hold). Works: the
   Governor chain, invest before the council, Built 43 (77 `chtx src mod`, no `src ai`), the deniers' defence (no legal
   winning move: stocks ~44 each vs 1219). Not exercised: Built 48 (`surp`: objective pursue / hold), cg4, Built 42.
@@ -306,8 +324,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   village count and takes reserve + PANNEX_COST 50. Killplan `afocus` churn: each `drop gone` sat on an `areach` game time
   (the drop runs only after a failed launch); the `areach` block now runs after `afocus`. Arn-Al'nit's Liberate
   `NotEnoughArmies` with 12-14 armies is the OWNED_REQ gate (534k vs 309k = 1.73 < 2), kept. Check: no `afocus drop
-  gone` on an `areach` game time; `areach` `pa` not `vil`; au leaves 500 with `pannex` rows. Agent on: a focus village no
-  army reaches gets its Peaceful Annex only after a failed launch (Yanit g2330-2490, Authority met, no launch row);
+  gone` on an `areach` game time; `areach` `pa` not `vil`; au leaves 500 with `pannex` rows. Agents on: a focus village
+  no army reaches gets its Peaceful Annex only after a failed launch (Yanit g2330-2490, Authority met, no launch row);
   `chbuy m stake` by Atreides / Fremen vs Built 43's Check line. Built (55) (3ee7f66, unrun): CN_PURSUE_MARGIN 200 -> 10 (overturns
   abd80f4's guess; C1 asked 680 for a reach of 475, paid 580; the clock is paused in a council, so `getFactionVotesLeft` is
   exact). Post-seat `block` clicks do put LossOfRights on the agenda (C2 had it), but 517 vs the holder's 896 could not
