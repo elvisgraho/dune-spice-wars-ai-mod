@@ -23,6 +23,13 @@ leader included: never feed it); the clicks to the target (the best other eligib
 CN_CHARTER_MIN) cost more than the surplus. The ballot is vanilla's with the usual `lost` / `cut` / `topup` trims. Row
 `cnact` act `surp`.
 
+When nothing is bought, `emit_surplus_invest` logs why (`cnact` act `nosurp`, once per faction, council and reason; govlead
+77bcb093: Smugglers sat at its 200 cap g2400-g3240 with no row): `why` obj (a plan of its own holds the Influence: `obj`),
+keep (the stock is above CN_SURPLUS_KEEP x the cap but a reserve holds it: `flr` the floor), elig (no charter it passes
+`isEligible` for: `sd` its Standing, `ne` how many it is eligible for), gov (the Governor race is `pursue` / `deny`), chosen (the
+chosen charter is ours to win), top / inc / cost (the target is met, no increment, the clicks cost more than `sp`), rival (the
+opposition `orv` beats our votes `us` after the clicks), refused (the engine took no click).
+
 Opposition (`emit_charter_opposition`): a charter with ONE eligible candidate offers `RCSupport(false)` and vanilla gives that
 No interest 3 to every faction that is not eligible itself (`Politics.getInterestLevel`), so against a sole candidate the field's
 whole usable votes are the opposition, not the best eligible rival's (which is 0 then): Built 48's test read 0 and would have
@@ -56,19 +63,35 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     zi, one = b.const('i32', 0), b.const('i32', 1)
     done, objok, loop, aft, t2, t3, isgov, nxt, govok, chok, othok = (
         _uid(p) for p in ('cvsd', 'cvso', 'cvsl', 'cvsa', 'cvs2', 'cvs3', 'cvsg', 'cvsn', 'cvsv', 'cvsc', 'cvsh'))
+    # every register the exit row reads is written before the first jump to `done`; `lg` is the exit stage (0: nothing to say)
+    lg, cnum, ne = (fb.reg(i32) for _ in range(3))
+    fl, sp, cost, stock, cap, cv, orv, us, sd = (fb.reg(f64) for _ in range(9))
+    kscore, tgt = fb.reg(i32), fb.reg(i32)
+    why = fb.reg(string)
+    for r in (lg, ne, tgt):
+        fb.op('Mov', dst=r, src=zi)
+    for r in (fl, sp, cost, stock, cap, cv, orv, us, sd):
+        fb.op('Mov', dst=r, src=b.const('f64', 0))
+    fb.op('Mov', dst=kscore, src=b.const('i32', -1))
+    fb.op('Mov', dst=why, src=fb.string('none'))
+
+    def mark(code, reason):
+        fb.op('Mov', dst=lg, src=b.const('i32', code))
+        fb.op('Mov', dst=why, src=fb.string(reason))
     # ---- who: an AI of ours (a human buys by hand, a VANILLA_FACTIONS faction keeps vanilla) with no objective of its own
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=done)
     vanilla_gate(fb, b, x, done)
+    mark(1, 'obj')  # a plan of its own (`pursue`, `hold`, `deny`, `dilute`) holds the Influence
     fb.op('JEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('none'))), b=zi, offset=objok)
     fb.op('JNotEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('watch'))), b=zi, offset=done)
     fb.label(objok)
+    mark(0, 'none')
     fb.op('JTrue', cond=b.call(LM + 'isInCouncil', lm), offset=done)
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset=done)
     res = b.field(st, 'resolutions')
     fb.op('JNull', reg=res, offset=done)
     # ---- the surplus: the stock above the floor (plans' reserves + the Annexation price, or the ballot bank of CN_SURPLUS_KEEP of the cap)
-    stock, cap, fl, sp, cost, cv = (fb.reg(f64) for _ in range(6))
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
     fb.op('Mov', dst=cap, src=stock)
     nocap = _uid('cvsk')
@@ -85,12 +108,20 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Mov', dst=fl, src=cost)
     fb.label(keepok)
     fb.op('Sub', dst=sp, a=stock, b=fl)
+    # a bank under the keep share of the cap is meant to stay: only a stock above it that a reserve holds is a row
+    mark(0, 'none')
+    kp, kpd = fb.reg(f64), _uid('cvsr')
+    fb.op('Mul', dst=kp, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
+    fb.op('JSLt', a=stock, b=kp, offset=kpd)
+    mark(3, 'keep')
+    fb.label(kpd)
     fb.op('JSLt', a=sp, b=b.const('f64', CN_INV_COST), offset=done)
+    mark(0, 'none')
     # ---- the charters: top two scores of the engine's eligible ones (the slot goes to the highest), the Governor's, the best
     # one this faction is eligible for and can use (kid, kscore, krow), whether the chosen one is already one of those
     av = b.call(RM + 'getAvailableCharters', res)
     fb.op('JNull', reg=av, offset=done)
-    i, n, ps, mx1, mx2, kscore, gsc, gel, chel = (fb.reg(i32) for _ in range(9))
+    i, n, ps, mx1, mx2, gsc, gel, chel = (fb.reg(i32) for _ in range(8))
     id1, kid = _nul(fb, string), _nul(fb, string)
     krow = _nul(fb, dyn)
     fb.op('Mov', dst=i, src=zi)
@@ -147,6 +178,7 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.label(t3)
     fb.op('JEq', a=b.call('String.__compare', gk, eid), b=zi, offset=isgov)
     fb.op('JFalse', cond=b.call(RM + 'isEligible', res, x, e), offset=loop)
+    fb.op('Incr', dst=ne)  # a charter this faction passes the engine's eligibility test for
     fb.op('JNull', reg=chosen, offset=nxt)
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(eid, 'String'), chosen), b=zi, offset=nxt)
     fb.op('Mov', dst=chel, src=one)  # the chosen charter is one this faction is eligible for
@@ -167,18 +199,22 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Mov', dst=gsc, src=ps)
     fb.op('JAlways', offset=loop)
     fb.label(aft)
+    mark(5, 'elig')  # no charter this faction passes `isEligible` for (Standing, XP, water, agents) and can use
     fb.op('JNull', reg=kid, offset=done)  # nothing this faction can use
+    mark(6, 'gov')
     # the Governor race belongs to pursue / deny; a charter the faction is eligible for is already the next one's
     fb.op('JEq', a=gel, b=zi, offset=govok)
     fb.op('JSLt', a=gsc, b=b.const('i32', CN_CHARTER_MIN), offset=govok)
     fb.op('JAlways', offset=done)
     fb.label(govok)
+    mark(7, 'chosen')
     fb.op('JNull', reg=chosen, offset=chok)
     fb.op('JEq', a=chel, b=zi, offset=chok)
     fb.op('JEq', a=chlose, b=zi, offset=done)  # ours and ours to win: the slot is useful as it is
     fb.label(chok)
     # ---- the target: the best OTHER eligible charter's score + 1, at least the minimum
-    oth, tgt, need, inc = (fb.reg(i32) for _ in range(4))
+    oth, need, inc = (fb.reg(i32) for _ in range(3))
+    mark(8, 'top')
     fb.op('Mov', dst=oth, src=mx1)
     fb.op('JNotEq', a=b.call('String.__compare', kid, id1), b=zi, offset=othok)
     fb.op('Mov', dst=oth, src=mx2)
@@ -190,8 +226,10 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.label(tmin)
     fb.op('Sub', dst=need, a=tgt, b=kscore)
     fb.op('JSLte', a=need, b=zi, offset=done)  # already the highest
+    mark(9, 'inc')
     fb.op('Mov', dst=inc, src=b.call(LM + 'getInvestmentIncrement', lm, x))
     fb.op('JSLte', a=inc, b=zi, offset=done)
+    mark(10, 'cost')
     # the clicks to the target (a click scores `inc`; ceil) and their price against the surplus
     fn, fi = fb.reg(f64), fb.reg(f64)
     fb.op('ToSFloat', dst=fn, src=need)
@@ -203,7 +241,7 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Mul', dst=cost, a=cost, b=b.const('f64', CN_INV_COST))
     fb.op('JSLt', a=sp, b=cost, offset=done)
     # ---- the rivals: nobody may out-vote us (the leader included: it must not be fed); see emit_charter_opposition
-    orv, us = fb.reg(f64), fb.reg(f64)
+    mark(11, 'rival')
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
     emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, orv)
     fb.op('ToSFloat', dst=us, src=b.call(LM + 'getFactionSpendableVotes', lm, x, nulu))
@@ -212,6 +250,7 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('JSLt', a=us, b=orv, offset=done)
     # ---- the clicks, in one pass (the yield falls a day's worth with every pass): stop at the target, when the engine refuses,
     # when nothing was paid or when the stock would fall under the floor
+    mark(12, 'refused')  # cleared by the first click's row
     inf0, inf1 = fb.reg(f64), fb.reg(f64)
     er, sc2 = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=er, src=zi)
@@ -229,9 +268,30 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(x, 'kind')), ('act', 'surp'), ('r', kid), ('n', sc2), ('want', tgt), ('inf', inf0),
              ('inf2', inf1), ('obj', obj), ('cs', oth), ('tg', cost), ('res', er)])
+    mark(0, 'none')
     fb.op('JSGte', a=inf1, b=inf0, offset=done)  # nothing was paid: the engine refused
     fb.op('JAlways', offset=clk)
     fb.label(done)
+    # ---- why nothing was bought: one `cnact` row per faction, council and stage (Built 48 logged nothing: no row said whether
+    # the stock, a plan, Standing, the slot, the price or the rivals stopped it)
+    fin, newk, old = _uid('cvsz'), _uid('cvsw'), fb.reg(i32)
+    fb.op('JEq', a=lg, b=zi, offset=fin)
+    fb.op('Mov', dst=cnum, src=b.call(LM + 'get_currentCouncilNumber', lm))
+    key = fb.reg(i32)
+    fb.op('Mul', dst=key, a=cnum, b=b.const('i32', 32))
+    fb.op('Add', dst=key, a=key, b=lg)
+    skm = _global_map(fb, b, cx, 'cnsk')
+    pv = b.call('haxe.ds.ObjectMap.get', skm, fb.dyn(x))
+    fb.op('JNull', reg=pv, offset=newk)
+    fb.op('SafeCast', dst=old, src=pv)
+    fb.op('JEq', a=old, b=key, offset=fin)
+    fb.label(newk)
+    b.call('haxe.ds.ObjectMap.set', skm, fb.dyn(x), fb.dyn(key))
+    fb.op('Mov', dst=sd, src=b.call('ent.Faction.getResource', x, b.const('i32', CN_RES_STANDING)))
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(x, 'kind')), ('act', 'nosurp'), ('why', why), ('n', cnum), ('inf', stock), ('flr', fl), ('sp', sp),
+             ('sd', sd), ('ne', ne), ('ks', kscore), ('tg', tgt), ('cost', cost), ('orv', orv), ('us', us), ('obj', obj)])
+    fb.label(fin)
 
 
 def emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, dst):
