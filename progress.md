@@ -9,7 +9,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed fa15e6b (checked: bcheck, opzone, suite 717 OK): Built (81)-(91), the frame split, the probe stubs. `100309`
   (killplan, fa15e6b): Atreides won by hegemony g3089 (9.3 real min); verdict and macro agents on it. Merged after:
-  Built (92)-(94). Agents on: the TerritoryContest vote; kill campaign members that stop Annex scoring.
+  Built (92)-(96). Agent on: the denial `need` reads the cheapest candidate, not the pick's cost.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
   min); no strike reached Arrakeen (life 39925/40000). Working: Built (68), (72), (73). Contradicted: (71) -> Built
   (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Fixed after it: f87a11c
@@ -77,7 +77,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   did not list it, so idle Influence had nothing to buy. `rules/councilprop.py`: an Authority-bound faction with no
   council objective backs its own candidacy through the Diplomatic Congresses sizing when rival reach + 1 votes <=
   0.3 x Authority/day x 20 x PROP_VOTES_PER_AUTH 6. No other resolution or charter turns Influence into Hegemony
-  (TerritoryContest +500 per SpecialRegion, councils 1-2, not built: the region count is unread). Check: `cnact` act
+  (TerritoryContest -> Built (96)). Check: `cnact` act
   `prop`, then `vote` obj `propaganda`, `cnr` wk = us, `aup` +30% for 20 days.
   Built (94) (b9faec3, unrun; overturns UHQ_RES_T / soft / near of 9c4f928, UHQ_LV_T of c387c04, the pay lift of
   3cd5420): Smugglers went 5 -> 19 Underworld HQs for ~875 of ~1100 Authority. g1317-1324 six installs took 255
@@ -87,6 +87,21 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   covers it, or days left x UHQ_HEG_DAY 1 / cost >= village Hegemony / Annex cost (days from `vhfin0`). Row `uhqpass`
   (why 1 no reading / 2 payable / 3 HQ wins). Check: `uhqpass` why, `uhqres` / `uhqhold` `days` / `vhq` / `van`, HQs
   stop near 8-10 when <= 40 days remain, Annex count up.
+  Built (95) (17faba5, unrun; refines e800bce): the silent Annex scoring of a kill campaign member (091121 Smugglers
+  g810-2530; 100309 Smugglers g810-1680, Harkonnen g820-1950) is the denial hold: `bkden` drops every neutral
+  candidate before `acand` is written. 091121: ~530 g a cost-bound save (why 4, au 72 -> 202 vs 205), ~800 g the save
+  again after the HQ installs (Built 94), the rest the race reference. 100309 Smugglers: why 5 at au 116-160 with
+  `footsg` n 0, `mskip` 11-13; `FOOT_IDLE` stamped only while au >= `ca`. The idle stamp now starts on why 5 at any
+  stock and on a running capture with no army at its village; an army there or a why 4 pick clears it. A neutral
+  Annex passes at cost <= stock above the need + the wait's production (`bkden` `ip`). Kept: the cost-bound hold; the
+  race reference after a foothold (231522; at au 10-59 it only held Annexes dearer than DEN_CHEAP, none affordable).
+  Check: `bkden` `ip` rising, `acand` rows in a why-5 wait; a why-4 save still drops; `footann` not later.
+  Built (96) (704b7ad, unrun): TerritoryContest gives every faction 500 Hegemony per special region (a zone with
+  `getSpecialHegemonyProduction` != 0) at the next council, whoever voted; logs show 0-3 regions (`hadd` src
+  TerritoryContest, 223125 g1800 Atreides 3, Smugglers 1). Vanilla votes it by AI type only.
+  `rules/councilterr.py`: a faction with no council objective compares its region count with the leader's (the
+  strongest chaser's when it leads), backs yes when ahead and no when behind, at the cheapest sufficient margin within
+  TERR_VOTES_PER_HEG 0.1 (a guess) x |diff| x 500 votes. Check: `cnact` act `terr`, `cnr` wk, `hadd` next council.
 - Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
   g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
   at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
