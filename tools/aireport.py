@@ -577,7 +577,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
             rides.append(e)
         elif k in ('treaty', 'patrol', 'turret', 'tveto', 'aring', 'pkeep', 'odead', 'okeep', 'fpeace', 'pannex', 'pagate', 'pstart', 'sdrop', 'airpick', 'rejoin', 'dall', 'uhqcap',
                    'uhqres', 'uhqhold', 'uhqp', 'uhqx', 'dmz', 'wsteer', 'wveto', 'afield', 'afveto', 'aagate', 'undeploy', 'bkeep', 'tkeep', 'tdem',
-                   'rpoint', 'rfaf', 'bpick', 'trippick', 'wrank'):
+                   'rpoint', 'rfaf', 'bpick', 'trippick', 'wrank', 'jwait'):
             standoff.append(e)
         elif k in ('wflee', 'weaten', 'dstep', 'whold', 'hrun', 'hpick', 'spos', 'unstick', 'keepcap', 'tension', 'hride', 'rride'):
             worms.append(e)

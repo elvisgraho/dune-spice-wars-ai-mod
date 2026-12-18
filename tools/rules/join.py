@@ -4,6 +4,8 @@ target pass enter)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules import bkstate as bks
+from rules.armyclaims import _bk_target
+from rules.joint import joint_launch
 
 
 JOIN_FC_T = 90  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture) for every target the
@@ -527,6 +529,35 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     b.call('hl.types.ArrayObj.splice', res, b.const('i32', 0), b.field(res, 'length'))
     fb.label('bd_done')
     fb.end_try(guard6)
+    # 6. joint arrival (rules/joint.py, as raid's launch): a launch on a village of the base-kill leader waits for the plan partners
+    # whose launch there is due later than ours (aimod_jsync: an empty pick, vanilla asks again; it ends when their due time
+    # comes), else records where and when ours is due, with its power (partners' jsync / credit). The Liberate of Hay-ur (140258
+    # g6889, `join`) left no record and waited for none, so the members' orders came one at a time against the turrets
+    guard7 = fb.try_()
+    fb.op('JTrue', cond=sim, offset='jn_done')
+    fb.op('JNull', reg=res, offset='jn_done')
+    fb.op('JSLte', a=b.field(res, 'length'), b=b.const('i32', 0), offset='jn_done')
+    jfac = b.field(b.field(0, 'controller'), 'owner')
+    fb.op('JNull', reg=jfac, offset='jn_done')
+    jes, _ = _vfield(fb, b, 1, 'enemyStructure')
+    fb.op('JNull', reg=jes, offset='jn_done')
+    jse = fb.reg(cx.t('ent.Entity'))
+    fb.op('SafeCast', dst=jse, src=fb.dyn(jes))
+    fb.op('JNull', reg=jse, offset='jn_done')
+    jlt = _bk_target(fb, b, cx, jfac, 'jn_done')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', jse), b=jlt, offset='jn_done')
+    jhold = fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=jhold, fun=helpers['jsync'], arg0=jfac, arg1=jse, arg2=res)
+    fb.op('JSLte', a=jhold, b=b.const('f64', 0), offset='jn_go')
+    _throttle(fb, b, cx, 'jwait', jfac, PICK_LOG_T, 'jn_emp')
+    _log_ev(fb, b, cx, helpers, 'jwait', [('f', fb.get(jfac, 'kind')), ('tgt', jse), ('dly', jhold), ('n', b.field(res, 'length'))])
+    fb.label('jn_emp')
+    b.call('hl.types.ArrayObj.splice', res, b.const('i32', 0), b.field(res, 'length'))
+    fb.op('JAlways', offset='jn_done')
+    fb.label('jn_go')
+    joint_launch(fb, b, cx, jfac, jse, res, pw)
+    fb.label('jn_done')
+    fb.end_try(guard7)
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
