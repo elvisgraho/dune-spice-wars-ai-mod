@@ -12,8 +12,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(96). Agents on: the 55-day muster with no foothold; the go as strips; the foothold siege
-  left or idle under Cease Fire; level 1 with no target and the leader's public slots; Fremen reach (not water);
+  Merged after: Built (92)-(96). Merged since: Built (97). Agents on: the 55-day muster with no foothold; the go as strips; the foothold siege
+  left or idle under Cease Fire; level 1 with no target and the leader's public slots;
   Fremen missed the g1500 tax; Administrative Hall unbuilt; repeated Pillage of a neutral. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
@@ -73,6 +73,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (97) (3289c71, unrun; corrects Built (91)'s gate): killplan 100309, the first Built (91) run. `aimod_vsup` prices
+  the walk against 0.7 x supply: `trippick` `cst` > `cap` in all 224 Fremen rows g600-2100, so `NotEnoughArmies` was the
+  supply filter dropping every army (no army or CP shortage). Water rose 9 -> 41 (max supply 104 -> 245); the nearest
+  villages needed ~270 (Tuo-Al'mah cst 188, Qadwaz 174), and the old floor `net water < 25` cut the push at max supply ~155.
+  Now `note_reach_need` (rules/reachwater.py, in `aimod_vsupc`) keeps a faction's smallest failed-walk shortfall (maps
+  `rneed` / `rnt`), and `reach_short` holds while it is within REACH_NEED_MS 180 (REACH_WAT gone). Not built: a cost-side
+  lever (land near the targets makes the walk free; no row shows which action would claim it). Check: Fremen `rsteer`
+  `req` 32 while `trippick` `cst` - `cap` is ~100 or less, no water push while only Yanit-class gaps (d 900) fail;
+  `areach` n falls as `cap` passes the cheap candidates' `cst`.
   Built (92) (8182db9, unrun): Atreides sat at `aup` 7-10/day with Solari 25k, Influence 300-550 and Manpower 300 idle
   (`areach` MissingResources 10-237 g830-3880); Smugglers at cp 65 / cpf 0 g1080-3510 under a 202 Annex, no HighCommand.
   Nothing converts an idle resource into Authority (GENERAL "Authority sources and sinks"). The cap owner asks for

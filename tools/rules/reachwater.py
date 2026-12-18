@@ -19,9 +19,6 @@ from rules.common import _global_map, _ratio, _state, _uid
 BLOCKED_ENDS = ('NotEnoughArmies', 'ArmyNotStrongEnough')
 
 
-BLOCKED_ENDS = ('NotEnoughArmies', 'ArmyNotStrongEnough')
-
-
 def note_reach_need(fb, b, cx, army, cost, cap):
     """Emitted in `aimod_vsupc` after the priced `cost` and the allowed `cap` (f64 registers) of Army register `army` are
     set: a walk that fails the check records its owner's max supply shortfall (cost - cap) / SD_VAN_K (maps `rneed`
