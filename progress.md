@@ -453,7 +453,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   sizes the capture again. Atreides' au 222 -> 28 g1840-1860 (Influence -50) was vanilla's peaceful annex of Marnit
   (200 + 50; ours g1997, h +1.8k), not logged (`checkPeacefulAnnexation` has no row). Hegemony was flat only g1600-1997
   (29.1k at the end, 870 short); the dead time g1844-2000 is the Zay-dak no-attempt (above). Check: `wcut` then `end`
-  Cancel in the same second after a `wesc` burst on an Action siege; no n 2-3 `fightb` at b < 0.1 for minutes. Open: why Gdak's pick went `sel` 0 (g1532) -> 4 (g1589) at the
+  Cancel in the same second after a `wesc` burst on an Action siege; no n 2-3 `fightb` at b < 0.1 for minutes.
+  Peaceful annex start row (a5ab61b, unrun): vanilla's `checkPeacefulAnnexation` start now logs `pstart` (f, tgt, au,
+  inf, cost, ic, days) from a wrapper on its single `useAbilityOn` call (`pannex.py` `_build_start_row`; aireport
+  reads it). Marnit was weighed and judged right (sure, no army, 150 s, +1.8k, while the displaced Tuo Annex never
+  paid); the cost is paid at the start, so no pending spend for the Annex rules to count; no cross-gate. Check: `pstart`
+  with au falling by `cost` in the same second, the village ours ~150 s later; an Authority drop with no `pstart` = a
+  start path missed. Open: a forecast of an imminent vanilla start only if `pstart` keeps taking an Annex's Authority. Open: why Gdak's pick went `sel` 0 (g1532) -> 4 (g1589) at the
   same req / cand.
 - Govlead `012646` (1062b2c, time cap g5481, no win): Harkonnen `cnest` `el` 1 g241, `vplan` gov / charter, `cnobj`
   `pursue` g271 with 8 invest rows, DuneGovernor won at C1 1523-219 (paid 1250 of 1250 vs ~150 real opposition), then

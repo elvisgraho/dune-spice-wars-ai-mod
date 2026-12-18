@@ -569,7 +569,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
             opsev.append(e)
         elif k in ('wplan', 'wreq', 'wride', 'wstall', 'tstk'):
             rides.append(e)
-        elif k in ('treaty', 'patrol', 'turret', 'tveto', 'aring', 'pkeep', 'odead', 'okeep', 'fpeace', 'pannex', 'pagate', 'sdrop', 'airpick', 'rejoin', 'dall', 'uhqcap',
+        elif k in ('treaty', 'patrol', 'turret', 'tveto', 'aring', 'pkeep', 'odead', 'okeep', 'fpeace', 'pannex', 'pagate', 'pstart', 'sdrop', 'airpick', 'rejoin', 'dall', 'uhqcap',
                    'uhqres', 'uhqhold', 'uhqp', 'uhqx', 'dmz', 'wsteer', 'wveto', 'afield', 'afveto', 'aagate', 'undeploy', 'bkeep', 'tkeep', 'tdem',
                    'rpoint', 'rfaf', 'bpick', 'trippick', 'wrank'):
             standoff.append(e)
@@ -841,6 +841,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                    'aring = ring village scored although vanilla put it <= 0 (v0); pkeep = ring village kept from the Pillage gauge; '
                    'fpeace = forced Non-aggression Pact on the attacker of a conceded village (r 1 = sent); '
                    'pannex = an Annex done by the Atreides PeacefullyAnnex ability instead of armies (inf = Influence before); '
+                   'pstart = vanilla started a peaceful annex (cost Authority / ic Influence taken, au / inf before); '
                    'dmz on = at war, the neighbour holds n villages in regions next to ours (taken, not pillaged), dmz war = '
                    'truce broken by declareWar (cap = border villages it was capturing, r 1 = Success); '
                    'uhqhold = no new Underworld HQ: it would leave less Authority (left) than the foothold Annex needs (need); uhqcap = no new Underworld HQ (n ours >= cap); uhqres = no new HQ: Authority left after it < cheapest Annex (au, left, cmin) and nothing pays (pay best host pay, floor the income it needs); uhqp = HQ placement (cand candidates, kept, newf in factions '
@@ -878,6 +879,9 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} rejoin {ent(e.get('tgt'))[:22]} {ent(e.get('a'))[:18]} d{e.get('d')} pr{e.get('pr')} n{e.get('n')} (nobody occupied: ArmySiege re-sent)")
             elif e['e'] == 'airpick':
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} airpick {ent(e.get('tgt'))[:22]} n{e.get('n')} sim{e.get('sim')} (flyers-only pick emptied)")
+            elif e['e'] == 'pstart':
+                out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} pstart {ent(e.get('tgt'))[:22]} au{num(e.get('au'), 0)} "
+                           f"cost{num(e.get('cost'), 0)} inf{num(e.get('inf'), 0)} ic{num(e.get('ic'), 0)} d{e.get('days')}")
             elif e['e'] == 'pagate':
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} pagate {ent(e.get('tgt'))[:22]} (vanilla peaceful annex refused)")
             elif e['e'] == 'sdrop':
