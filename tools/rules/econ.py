@@ -70,7 +70,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 from rules.build import _nan_f, _write_names, redirect_all
 from rules.authbuild import auth_kinds
-from rules import bkstate as bks
+from rules import bkstate as bks, reserve
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
 BSTALL_T = 120      # s: the same picked building refused at a village this long (not a full village) is banned there ...
@@ -815,7 +815,7 @@ def build_bres(cx, helpers, new_ids):
     fb = FB(cx, args, ft.ret.value, fun_type=cau.type.value)
     b = B(fb)
     r = fb.reg(ft.ret.value)
-    fb.op('CallN', dst=r, fun=cau.findex.value, args=list(range(len(args))))  # vanilla, outside the trap
+    fb.op('CallN', dst=r, fun=reserve.build_reserve_wait(cx, helpers, new_ids, cau), args=list(range(len(args))))  # vanilla + the reservation's writer (rules/reserve.py), outside the trap
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')

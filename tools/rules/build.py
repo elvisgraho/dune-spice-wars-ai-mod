@@ -43,9 +43,10 @@ from rules.vgate import gate_site
 from rules.reachwater import reach_short
 
 
-def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None):
+def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=None):
     """Redirect the getBuildingStructureScore calls to the wrapper (see module doc). `inner`: a score wrapper with
-    vanilla's signature to call instead of vanilla (uhq-ext)."""
+    vanilla's signature to call instead of vanilla (uhq-ext). `outer`: builds a score wrapper (w -> wrapper) the closure calls
+    instead of this wrapper (rules/reserve.py: the reservation's hold sees the final score)."""
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     oid = orig.findex.value
     ft = cx.code.types[orig.type.value].definition
@@ -409,7 +410,7 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None):
              if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == oid]
     if len(sites) != 1:
         raise ValueError(f'turret-steer: expected 1 scoring-closure call of getBuildingStructureScore, found {len(sites)}')
-    gate_site(cx, sites[0], w, new_ids, 1, ())  # rules/vgate.py
+    gate_site(cx, sites[0], outer(w) if outer else w, new_ids, 1, ())  # rules/vgate.py
     return {'turret-steer': 1}
 
 
