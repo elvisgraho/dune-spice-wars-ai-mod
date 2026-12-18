@@ -852,7 +852,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   raid candidate test, sizing, forecast gate, `jsync` wait and rank (`JOINT_PREF` x nearer) now count partners pressing it
   or walking to it (`aimod_joint` pressing=True reads launched power `jlp` until `jla`); every launch on a leader village
   records `jlv` / `jla` / `jlp`. Check: a second member's raid start on the same `tgt` within ~60 s of the first, no `weak`
-  abort of the first. Open: a cold start (nobody ready) is unchanged. Agent running: the leader's own Annex stall at 29.3k. Built
+  abort of the first. Open: a cold start (nobody ready) is unchanged. Built (29) (b8d7d55, unrun): Atreides at 29.3k landed nothing
+  g3510-4500: Qal-ur / Aldalus / Yanit lay 440-675 from its 13 free armies (max supply 105: `trippick` drops all, vanilla
+  NotEnoughArmies; `space stuck` is the scoring backoff, right); Damwahad (the village holding 29.3k) fell to Smugglers
+  g3748 after `hunt abort why supply` (457 out); the reachable Tab-lab / Ulval read `sfc` 0.5-0.88 against the 1.2 bar
+  (`space why fc` 31). Gate 1d's bar for an Annex whose village takes Hegemony to H_WIN is now `SIEGE_FC_FINISH` 0.75 (a
+  judgment; `sfc` `bar`; `defend` still first; other captures keep 1.2, 50cb50c). Check: `sfc` `bar` 0.75 then an Annex
+  order at fc 0.75-1.2. Open (agent running): the Peaceful Annexation fallback never fired for Qal-ur / Aldalus / Yanit and
+  Aranin was never a candidate. Agent running: the leader's own Annex stall at 29.3k. Built
   (27) (d325f79, 927952b, unrun): the member's reach test credited max supply to every army (`_arrive_gate(full=True)`)
   while the dispatch used its own supply; supply refills only at a village (vanilla's Resupply trip under 0.9, or an
   annex), so in go 1 (g1650-1785) 12 of Smugglers' 15 armies at su 93-99 % (d 988-999) were never refilled: `pmx sh` 426k
