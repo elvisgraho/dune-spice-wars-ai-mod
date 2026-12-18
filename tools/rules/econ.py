@@ -61,8 +61,8 @@ Landsraad resolutions, revolts) and it must not panic over it).
   checkAddUpgrade allows it without a demolition (`esteer` why faction); Nuclear Silo NaN (why nuke).
 - passive Hegemony (Crafts Workshop, 8 / day, special regions only, 150 Plascrete, upkeep 25 Solari + 2 Water): + CRAFTS_BONUS
   for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
-  PASSIVE_DEMOLISH (`_passive_swap`, log `cdem`, why `swap`: every other pair NaN for TRES_T s, the workshop too until
-  the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
+  `passive_victims()` (the data's below-neutral, low-value buildings, lowest first; `_passive_swap`, log `cdem`, why
+  `swap`: every other pair NaN for TRES_T s, the workshop too until the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
 - Manpower (user: +4 / +11 a day can't rebuild a wiped army): its RES_VALUE target 20 / day and bank 300 price
   Recruitment Offices up while short; vanilla's Manpower goals stay (raising them would starve crews / militia).
 Fails safe: every wrapper returns vanilla's value on error."""
@@ -328,13 +328,44 @@ def _res_value(fb, b, cx, fac, ri, dst):
         fb.label(u + 'g')
 
 
+def passive_victims():
+    """Kinds `_passive_swap` may demolish for the workshop, lowest value first. Value = the building's flat daily output
+    minus upkeep at RES_VALUE's base values (`value_table`, 0 for a kind with none), then the data's own base weight
+    (building.aiWeights entries with no faction / type / battle condition, summed). A kind qualifies when the data rates
+    it below neutral (weight < 0) and its value is at most PASSIVE_DEMOLISH_REF's (the Marketplace, +4 Solari / day, the
+    building the swap was first priced against), in the Economy / Statecraft domains (a Military kind is fighting power:
+    `siege_keep`), with no faction restriction and not a main-base, special-investment, faction or nuke kind. Killplan
+    84e362b: Atreides' full villages held Research Hubs, Military Bases, Data Centers and no Marketplace, so the fixed
+    pair (Marketplace, MaintenanceCenter) found nothing and no `cdem` ever fired."""
+    vt = value_table()
+    ids = [r['id'] for r in game_rows('resource', False)]
+    rows = {r['id']: r for r in game_rows('building', False) if r.get('id')}
+
+    def worth(bid):
+        prod, upk = vt.get(bid, ([], []))
+        v = sum(RES_VALUE[ids[ri]][0] * a * (2 if wind else 1) for ri, a, wind in prod)
+        return v - sum(RES_VALUE[ids[ri]][0] * q for ri, q in upk)
+    ref = worth(PASSIVE_DEMOLISH_REF)
+    skip = set(FACTION_BUILD) | set(NUKE)
+    cand = []
+    for bid, r in rows.items():
+        pr = r.get('props') or {}
+        if (bid in skip or bid.startswith(('Main_', 'SI', 'MB')) or r.get('domain') not in ('Economy', 'Statecraft')
+                or pr.get('onlyForFactions') or pr.get('masterpiece')):
+            continue
+        w = sum(e.get('value') or 0 for e in r.get('aiWeights') or [] if set(e) <= {'value'})
+        if w < 0 and worth(bid) <= ref:
+            cand.append((worth(bid), w, bid))
+    return tuple(b_ for _, _, b_ in sorted(cand))
+
+
 def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     """Passive Hegemony swap, inside `econ-score` before its bans (labels `nan`, `cpend` = fall through). Vanilla's replace
     path (VillageUpgradesLimitReached) demolishes the lowest-scored building only when it scores below the pick on
     vanilla's own score (the re-scorings in checkBuildings skip every steer), so a Crafts Workshop (vanilla -2 .. 17,
     killplan 5df3d8a7 `bstall` r 157 at Atreides Sha-dud / Zay-dak, Fremen Hal-Al'fir / Rab-mur 13) never took a slot.
     Same remedy as turret-steer's and spice-first's: a FULL special-region village of ours without a workshop, the
-    workshop's check refused for the slot limit and its cost affordable now: the first of PASSIVE_DEMOLISH present is
+    workshop's check refused for the slot limit and its cost affordable now: the first of `passive_victims()` present is
     demolished (`removeUpgrade(uid, null)`, log `cdem` f, s, k; map `cres` village -> when). For TRES_T s every other pair
     there scores NaN (why `swap`), the workshop too while no slot is free, so the freed slot goes to it (boosted by
     CRAFTS_BONUS below) and neither vanilla's replace path nor another pick spends it. Fires only from the Crafts pair's
@@ -415,7 +446,7 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     inst = fb.reg(rmt[2])
     fb.op('Null', dst=inst)
     rr2, ri2, uid = fb.reg(rmret), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    for kind in PASSIVE_DEMOLISH:
+    for kind in passive_victims():
         nxt = _uid('pd')
         fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, fb.string(kind)] + gkn)
         fb.op('JNull', reg=ku, offset=nxt)
