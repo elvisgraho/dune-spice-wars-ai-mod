@@ -466,10 +466,21 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `res` 1 vs the `cnr` winner, `cnpay` `pi` below H 1330 / A 1380 / S 1190 / F 1400, no `cnasm` repeats. Open: the
   Governor pursue all-in (TESTBED ~688), `deny` sizing against the leader's whole votesLeft, the live tick / phase end;
   deny timing / deadlock next.
-  Killplan 5ef16ad (02:45): game time froze at g600 at council 1 for 77 s (match FAIL): with every faction AI the Votes
-  phase waits for the commits while game time stands still, and `build_council_commit` waits on the phase's time left,
-  which never falls: a deadlock. Sent to the Landsraad deny agent (structural fix: release on a clock that advances in
-  a paused council); no match can run until it lands. Micro flee
+  Killplan 5ef16ad (02:45) froze at council 1 (g600, 77 s): the commit hold waited on the Votes phase's council time
+  left, and in single player that clock never ends the phase (`LandsraadState.isEnded` / `checkEndTime`: only a timed,
+  multiplayer council), so the wait was ~284 council s at fast config. Fix 32a46aa (unrun): the hold releases once every
+  AI faction that can commit has placed its ballot (`cnvt` = council number), then one commit per turn in list order;
+  CN_COMMIT_S / CN_COMMIT_GAP removed. Check: killplan council 1 passes, one `cnact commit` row per faction (`cap` 0).
+  Governor race (abd80f4, 7bb2667, 32a46aa, unrun): (1) `emit_outbid` blocks on the pursuer's projected score
+  (`emit_pursuer_reach`: its increment + Influence / 10 clicks before the lock), no longer waiting for CN_CHARTER_MIN 50;
+  (2) `cvs_fre`: when no single denier covers the margin, the public pool (factions at war with the leader, not yet
+  voted, no recent defection) pays equal shares (`fl pool`); the free-only fallback of 6214920 stays for an uncoverable
+  margin (pivot4 C8); (3) the pursue ballot (new `councilpool.py`) asks the reach of the factions at war with us (open
+  votes + `getFactionVotesLeft`, CN_TENT_MARGIN once placed) + 9 + CN_PURSUE_MARGIN 200 (`fl size`), the rest kept for
+  the tenure; all-in when the reach is above `want` (`fl reach`; TESTBED's all-in line updated); (4) a leader's placed
+  ballot counts CN_TENT_MARGIN in deny `ld`; (5) LossOfRights revokes all charters (`Charters_LoseAllActive`), so
+  govlead cannot re-grant after council 2: read the late rules from govhold. Check (govlead): `cnact block` before the
+  score reaches 50, `fl pool` rows summing to ~ld + 1 - sd, Harkonnen `fl size` / `reach`, its `cnpay` and council 2. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
