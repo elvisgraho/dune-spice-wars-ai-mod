@@ -122,7 +122,7 @@ def _emit_raze(c):
     _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=True, be=be)
     fb.op('JAlways', offset='dr_g2')
     fb.label('dr_wd')
-    _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=False)
+    _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=False, worm='dr_wm')
     _arrive_gate(fb, b, cx, helpers, dx_, be, 'dr_st', 'dr_g2x', route=True, march=True)  # starving = cannot arrive with the life: the drop / home first
     fb.op('JAlways', offset='dr_g2')
     fb.label('dr_st')
@@ -358,6 +358,12 @@ def _emit_raze(c):
     _march_admit(fb, b, cx, helpers, dx_, fac, be)  # sieging the base: a member of the wave
     fb.label('dr_as')
     fb.op('Incr', dst=dns)
+    fb.op('JAlways', offset='dr')
+    fb.label('dr_wm')  # a wave member waiting out a worm on rock keeps its membership and claim (go.py `gz_wm`); a non-member falls to the release below
+    bks.march_member(fb, b, cx, dx_, 'dr_wmm', 'dr_sk', be=be, fac=fac)
+    fb.label('dr_wmm')
+    _claim_member(fb, b, cx, helpers, bcmc, dx_, t, 'dr_cl', P_RAZE)
+    _log_skip(fb, b, cx, helpers, fac, be, dx_, dwhy, 'dr')
     fb.op('JAlways', offset='dr')
     fb.label('dr_cl')
     fb.op('Mov', dst=dwhy, src=fb.string('claim'))
