@@ -89,7 +89,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   the later cuts to 0 / 100 answered the zero ballot (`cap` 42). d810fe1, fb66d0b, 38eac7e, 80cf4e1, 7dbb60a, fd592c3,
   bb600b8 stand. Data: LossOfRights has no target and no duration, so the 100-Influence cancel has nothing to remove.
   Rows: `cnf` `cap` (`councilpay.emit_inf_cap`, `getMaxResStock`); `cnact lost` `ld` / `sd` / `pnd`; new `cnact repr`
-  (removed by Built (149)). Check: `lost` `ld` < `want` on every drop; Influence under `cap` at `cnf`. Speaker reroll, cancel and the
+  (removed by Built (149)). Check: `lost` `ld` < `want` on every drop, or the drop passed `_answer` (councilsteer.py; 140258 Atr
+  g1200, Har g3001); Influence under `cap` at `cnf`. Speaker reroll, cancel and the
   Representative: Built (149).
   Built (144) (46e7f3b, unrun; refines cc8f8b5 and Built (140) item (b)): `125938` Smugglers sieged Sadram alone
   g7015-7055 on `footcap` P 992k / 1.29M = own 626-660k + `jc` 366-628k, Fremen's free post `bcvsf`, while Fremen's
