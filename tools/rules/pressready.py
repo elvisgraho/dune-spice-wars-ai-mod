@@ -107,9 +107,9 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_ski
     fb.op('JFalse', cond=chd, offset=u + 'nh')
     # a `press` response (the base kill cannot end the win in time) frees what the go has not sent to the ring once its own due passed
     # (bkstate `press_late`: the same test as the keep's `camp` drop and the dispatch's take, so the press is not taken back)
-    bks.press_late(fb, b, cx, cho, chb, y, u + 'nl')
+    bks.press_late(fb, b, cx, cho, chb, y, u + 'npl')
     fb.op('JAlways', offset=u + 'nh')
-    fb.label(u + 'nl')
+    fb.label(u + 'npl')
     # an army the campaign left unclaimed as spare (member.py quota `spo` / `spq`: beyond this member's share of BC_SPARE_K x the go
     # bar, no strike committed) or the kit wait release freed (muster.py) is free for the leader's villages while its stamp is fresh
     tnow = b.field(_state(fb, b, cx), 'time')
