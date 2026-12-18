@@ -662,7 +662,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (`_answer`); before, a pending rival's placed ballot only added CN_TENT_MARGIN to our side (C5: Smugglers kept 230 /
   160 against Fremen's 280 / 270 with 1215 Influence unspent; C9 Harkonnen 120 likely the same). `topup` unchanged.
   Check (govlead): no `cnpay` on charter ballots with `cnv` `w : false`, `lost` by the poorer faction in later calls, no
-  leading ballot of ours dropped. Micro flee
+  leading ballot of ours dropped.
+  Killplan `040226` (d5799d2: the five 030945 fixes): `end: win Hegemony Atreides g3401` (Arrakeen not killed; 030945
+  destroyed it at g2922); HEALTH OK, closed normally. Analysis running. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
