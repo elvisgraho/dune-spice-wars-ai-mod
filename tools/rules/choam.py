@@ -37,21 +37,13 @@ faction -> String. Absent while the market is closed or the faction has no main 
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.vgate import vanilla_gate
+from rules.chstake import null_arg as _null_arg, path_check
 
 
 def choam_finish(fb, b, cx, fac, dst, missing):
     """f64 register `dst` = faction `fac`'s plausible days to a CHOAM majority (CH_FINISH); jump to `missing` when the
     estimate is absent (market closed, no main base, this pass not run yet)."""
     return _map_val(fb, b, cx, _global_map(fb, b, cx, CH_FINISH), fac, missing, dst=dst)
-
-
-def _null_arg(fb, cx, fn_name, index):
-    """A null register of argument `index`'s type of game function `fn_name` (a Ref the callee reads as absent: the
-    default sign / blockInstant, as vanilla's own callers pass it)."""
-    f = cx.fn(fn_name)
-    r = fb.reg(cx.code.types[f.type.value].definition.args[index].value)
-    fb.op('Null', dst=r)
-    return r
 
 
 def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free, d):
@@ -63,8 +55,9 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     deficit must fit in `free` (stock minus vanilla's reserved Solari). Dilution needs no code: the deficit is measured
     against the current total on every pass. Rows `chbuy` for a purchase and, throttled, for a pass that did not buy.
 
-    Mode (row `m`): `stake` CH_STAKE, ceiling CH_STAKE_PX (Harkonnen / Smugglers: the first level line CH_LINE_1, and the CH_STAKE line
-    only while the whole block to it is open, cheap and paid, see "the stake line" below); `route` (bkrt choam) CH_ROUTE_STAKE, ceiling CH_ROUTE_PX; `bid`
+    Mode (row `m`): `stake` CH_STAKE, ceiling CH_STAKE_PX (Harkonnen / Smugglers: the first level line CH_LINE_1, bought only while the whole
+    path to it is paid (rules/chstake.py: else held `path` or sold `sold`), and the CH_STAKE line only while the whole block to it is open,
+    cheap and paid with the war's Solari kept, see "the stake line" below); `route` (bkrt choam) CH_ROUTE_STAKE, ceiling CH_ROUTE_PX; `bid`
     when the route is choam and this pass's own finish estimate `d` is within CH_BID_D days (CH_BID_HYST x that while the
     map CH_BID latch holds): target 0.5, bought while shares <= half of the total (strictly more wins), ceiling
     CH_BID_PX, no deficit-days reserve. A purchase moves pool shares to the buyer (total unchanged), so it never lowers a
@@ -163,6 +156,33 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=ceil, src=b.const('f64', CH_BLOCK_PX))
     fb.op('Mov', dst=mode, src=fb.string('block'))
     fb.label(nbk)
+    # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
+    # target leader's finish. A CHOAM leader (blocking it is the purchase's purpose) and every other mode keep the whole budget
+    wr, nwr = fb.reg(f64), _uid('chwr')
+    fb.op('Mov', dst=wr, src=zero)
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nwr)
+    bks.plan_level_below(fb, b, cx, x, 1, nwr)
+    wl = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x)), 'ent.Faction')
+    fb.op('JNull', reg=wl, offset=nwr)
+    wrt, wnc = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(wl)), _uid('chwn')
+    fb.op('JNull', reg=wrt, offset=wnc)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(wrt, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=wnc)
+    fb.op('JAlways', offset=nwr)
+    fb.label(wnc)
+    fb.op('Mov', dst=wr, src=b.const('f64', CH_WAR_KIT_SOL))
+    wcp = fb.reg(f64)
+    fb.op('Mov', dst=wcp, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
+    fb.op('Mul', dst=wcp, a=wcp, b=b.const('f64', CH_WAR_CP_SOL))
+    fb.op('Add', dst=wr, a=wr, b=wcp)
+    wd, wdn = fb.reg(f64), _uid('chwd')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), wl, wdn, dst=wd)  # days to the leader's finish (absent: none)
+    fb.op('JSGte', a=wd, b=b.const('f64', bks.ETA_MAX), offset=wdn)
+    fb.op('JSGte', a=net, b=zero, offset=wdn)
+    fb.op('Sub', dst=wcp, a=zero, b=net)
+    fb.op('Mul', dst=wcp, a=wcp, b=wd)
+    fb.op('Add', dst=wr, a=wr, b=wcp)
+    fb.label(wdn)
+    fb.label(nwr)
     # ---- the stake line (mode stake, not Corrino): shares between the level lines return nothing (CMarket_Bonus_1 at 10%: Mercenaries,
     # +2 Influence; the 15% army power is Bonus_2 at 30%). Below the first line the target is that line; past it the target stays the
     # second line only while the whole block to it is in the open pool, averages under the stake ceiling and fits the free Solari
@@ -186,6 +206,8 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mul', dst=kp, a=kp, b=qb)  # the block's average price per share
     fb.op('JSGt', a=kp, b=c_spx, offset=hold)
     fb.op('Mul', dst=kc, a=kp, b=kb)
+    fb.op('Add', dst=kc, a=kc, b=wr)  # the war's Solari and the kept floor come before a stake, as in the lot's budget
+    fb.op('Add', dst=kc, a=kc, b=c_ksol)
     fb.op('JSLte', a=kc, b=free, offset=nln)
     fb.label(hold)
     fb.op('Mov', dst=tgt, src=c_l1)
@@ -239,34 +261,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mul', dst=keep, a=keep, b=c_kd)
     fb.label(nk)
     fb.op('Add', dst=keep, a=keep, b=c_ksol)
-    # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
-    # target leader's finish. A CHOAM leader (blocking it is the purchase's purpose) and every other mode keep the whole budget
-    wr, nwr = fb.reg(f64), _uid('chwr')
-    fb.op('Mov', dst=wr, src=zero)
-    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nwr)
-    bks.plan_level_below(fb, b, cx, x, 1, nwr)
-    wl = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x)), 'ent.Faction')
-    fb.op('JNull', reg=wl, offset=nwr)
-    wrt, wnc = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(wl)), _uid('chwn')
-    fb.op('JNull', reg=wrt, offset=wnc)
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(wrt, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=wnc)
-    fb.op('JAlways', offset=nwr)
-    fb.label(wnc)
-    fb.op('Mov', dst=wr, src=b.const('f64', CH_WAR_KIT_SOL))
-    wcp = fb.reg(f64)
-    fb.op('Mov', dst=wcp, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
-    fb.op('Mul', dst=wcp, a=wcp, b=b.const('f64', CH_WAR_CP_SOL))
-    fb.op('Add', dst=wr, a=wr, b=wcp)
-    wd, wdn = fb.reg(f64), _uid('chwd')
-    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), wl, wdn, dst=wd)  # days to the leader's finish (absent: none)
-    fb.op('JSGte', a=wd, b=b.const('f64', bks.ETA_MAX), offset=wdn)
-    fb.op('JSGte', a=net, b=zero, offset=wdn)
-    fb.op('Sub', dst=wcp, a=zero, b=net)
-    fb.op('Mul', dst=wcp, a=wcp, b=wd)
-    fb.op('Add', dst=wr, a=wr, b=wcp)
-    fb.label(wdn)
-    fb.op('Add', dst=keep, a=keep, b=wr)
-    fb.label(nwr)
+    fb.op('Add', dst=keep, a=keep, b=wr)  # the war's Solari (`wr`, read before the stake line)
     fb.op('Add', dst=cost, a=cost, b=keep)
     ri, nlog = fb.reg(i32), fb.reg(f64)
     note, buy, ok, lg = _uid('chn'), _uid('chy'), _uid('chok'), _uid('chlg')
@@ -282,6 +277,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=why, src=fb.string('defend'))
     fb.op('JAlways', offset=note)
     fb.label(sg)
+    path_check(fb, b, cx, market, x, kind, mode, tgt, s, tot, qb, free, net, wr, why, nlog, minem, t, note)
     pool_ok, px_ok = _uid('chpo'), _uid('chpx')
     fb.op('JSGte', a=lv, b=one, offset=pool_ok)  # an empty pool: nothing to buy, nothing called
     fb.op('Mov', dst=why, src=fb.string('pool'))
