@@ -244,15 +244,16 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Null', dst=allc)
     ax = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=ax)
-    fb.op('JSLte', a=b.field(ann, 'length'), b=zi, offset='noannex')
     sfn = cx.fn('logic.ai.$HScoring.structures')
+    sc = fb.reg(cx.code.types[sfn.type.value].definition.ret.value)  # the scores, Null on the `noannex` path (annex_afford reads it)
+    fb.op('Null', dst=sc)
+    fb.op('JSLte', a=b.field(ann, 'length'), b=zi, offset='noannex')
     sat = [a.value for a in cx.code.types[sfn.type.value].definition.args]
     snull = []
     for n in (3, 4, 5):
         rrs = fb.reg(sat[n])
         fb.op('Null', dst=rrs)
         snull.append(rrs)
-    sc = fb.reg(cx.code.types[sfn.type.value].definition.ret.value)
     fb.op('CallN', dst=sc, fun=scores, args=[ann, fac, annex_s] + snull)
     fb.op('JNull', reg=sc, offset='noannex')
     pmb = cx.fn('lib.$Extensions_pickMapBest_ent_Structure.pickMapBest')

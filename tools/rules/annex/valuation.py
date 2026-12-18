@@ -6,6 +6,7 @@ Scoring owns the candidate list, registers and enclosing trap.
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
+from rules.annex.hold import focus_yields, ring_yields
 
 
 def _annex_value(fb, b, cx, helpers, res, mine, mn):
@@ -36,7 +37,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     and the 2nd or 3rd is affordable, the unaffordable ones above it get 0.99 / 0.98 x its score (log `aswap` from, to,
     s); none affordable: vanilla reserves Authority and waits on the best, for ASWAP_WAIT s at most (map `aswt` faction
     -> since when the best is unaffordable): then the best affordable candidate anywhere, every one scored above it
-    to 0.98 x its score (log `aswap` with wait). Never the pressed village. Ring hold (same factions): a candidate next to an unowned deep desert is a ring village (map
+    to 0.98 x its score (log `aswap` with wait). Never the pressed village. Holds yield (rules/annex/hold.py, log `ayield`): the ring hold lifts and
+    `goalhold` lets the walk run for the own focus when the dearer target is over AHOLD_SOON s of Authority away and an affordable candidate exists. Ring hold (same factions): a candidate next to an unowned deep desert is a ring village (map
     'dring' -> now); when a candidate is on an uncontested ring in progress (aimod_ddhold) with fewer than DD_TRIES
     Annex launches (map 'dtries', counted by the launch gate), or one of our armies runs an Annex order on such a
     village, every candidate that isn't a ring village is dropped (Fremen Adur: the spice village was annexed while
@@ -1025,6 +1027,16 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('SafeCast', dst=trq, src=atv)
     fb.op('JSGte', a=trq, b=b.const('f64', DD_TRIES), offset='an_o')
     fb.label('an_hold')
+    # the ring village is far (AHOLD_SOON) and another candidate is affordable now: no hold (rules/annex/hold.py)
+    hy_eta, hy_to = ring_yields(fb, b, cx, fac, res, n, brest, brs, 'an_hy')
+    fb.op('JAlways', offset='an_hd')
+    fb.label('an_hy')
+    _throttle(fb, b, cx, 'ayield', fac, ASCORE_T, 'an_h3')
+    _log_ev(fb, b, cx, helpers, 'ayield', [('f', fb.get(fac, 'kind')), ('why', 'ring'), ('tgt', brest), ('to', hy_to),
+                                           ('c', brc), ('eta', hy_eta),
+                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
+    fb.op('JAlways', offset='an_h3')
+    fb.label('an_hd')
     prs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spv'), fb.dyn(fac))  # strat's pressed village
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('an3')
@@ -1130,7 +1142,17 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     if helpers.get('goalhold') is not None:  # an external capture goal's target stands (rules/goals.py)
         gh = fb.reg(cx.t('bool'))
         fb.op('Call3', dst=gh, fun=helpers['goalhold'], arg0=fac, arg1=t1, arg2=miss1)
-        fb.op('JTrue', cond=gh, offset='an_lgb0')
+        fb.op('JFalse', cond=gh, offset='af1g')
+        gy_to = fb.reg(cx.t('ent.Entity'))
+        fb.op('Null', dst=gy_to)
+        gy_eta = focus_yields(fb, b, cx, fac, t1, 'af1y')  # the own focus is far: the walk below may take an affordable one
+        fb.op('JAlways', offset='an_lgb0')
+        fb.label('af1y')
+        _throttle(fb, b, cx, 'ayield', fac, ASCORE_T, 'af1g')
+        _log_ev(fb, b, cx, helpers, 'ayield', [('f', fb.get(fac, 'kind')), ('why', 'focus'), ('tgt', t1), ('to', gy_to),
+                                               ('c', _annex_cost(fb, b, cx, b.cast(fb.dyn(t1), 'ent.Structure'), fac)), ('eta', gy_eta),
+                                               ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
+        fb.label('af1g')
     # denial hold (bkstate `denial_need`: our foothold capture is bound by Authority and the base is out of our reach): the
     # best is the leader's own village, unaffordable by under DEN_HOLD_GAP of its cost, and the missing Authority comes in
     # within DEN_SAVE_FRAC of the days to the leader's finish at our production: it stands like the pressed village (no

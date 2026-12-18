@@ -918,6 +918,11 @@ DEN_CAP_W = 1.5       # a neutral village among the leader's counted captures (`
 CAP_RAID_W = 0.5      # raid: a neutral village among the leader's counted captures (`vhu` / `vhs`) ranks this x nearer for a plan member (a guess)
 RACE_REF = 275        # Authority a level-2 member keeps for the foothold while no denial reading is fresh AND the muster never priced a foothold (bks.foot_cost wins; annex/scoring.py race reading; killplan 20261217-231522 `footx` cm 241-309, why-4 cost 275-280)
 DEN_HOLD_GAP = 0.4   # the leader's village is saved for (no swap to a cheaper neutral) while its missing Authority is under this share of its cost
+# Annex holds yield (rules/annex/hold.py): a dearer target saved for (ring village, own focus) stands only while its missing Authority
+# arrives within AHOLD_SOON game s at the net production; else an affordable candidate is taken now (Fremen g2184-2364: Kul c 139,
+# 47 short at ~0.25 / s, held Ulval c 87 away for ~180 s)
+AHOLD_SOON = 60     # s
+AHOLD_SCORE = 0.5   # the affordable candidate must score at least this share of the held ring village (ring hold only)
 
 # ---- CHOAM market observation and finish estimate (rules/choam.py; REVERSING "CHOAM market")
 RES_SHARE = 46        # resource sheet row CHOAMShare: a faction's shares are `getResource(46)`; ratio = that / market.totalShares
@@ -1049,6 +1054,11 @@ CN_VOTE_STEP = 10     # Landsraad_VotesStep: ballots move in steps of this many 
 CN_CONDUCT = 'cncd'   # pair map: faction -> (faction -> game time): a faction publicly at war with the leader that had voted at our Diplomatic Congresses / deny ballot with nothing on our choice (observed conduct, read only by our own ballot: rules/council.py)
 CN_DEF_TTL = 900      # s (30 game days): how long such a record discounts that faction's votes still to come from the plausible support (`pl`; the margin never counted them)
 CN_CUT_MARGIN = 10    # votes: slack above the opposition's reach (+ the tie-breaker) that a surplus cut keeps (`cnact` act `cut`, rules/councilsteer.py): compileVotes scales votes by attributes 1104 / 1105 / 1142 (unread), so the open tally is not exact. A guess, one vote step
+CN_VOTED = 'cnvt'     # map: faction -> f64 number of the council whose Votes phase our placeVotes wrapper already ran its full logic for (later calls of the phase only re-read the open ballot: `lost` / `cut` / `topup`)
+CN_COMMIT_S = 4.0     # s of council time left in the Votes phase at which every AI faction commits whatever the order (rules/council.py `build_council_commit`; the phase is 45 s at the slow config). A guess: it only has to leave the last committer some ticks
+CN_COMMIT_GAP = 3.0   # s: the commit window opens this long per AI faction still to commit before CN_COMMIT_S; one faction commits per turn inside it (the lowest in the faction list), a turn lasts until the engine's next AI update. A guess
+CN_TENT_MARGIN = 30   # votes: what a faction that has placed a ballot but not committed may still move onto the choice we face (`lost` / `cut` / `topup`: its ballot on the open tally counts as cast, plus this); one that has placed nothing counts its whole `getFactionVotesLeft`. A guess, 3 vote steps
+CN_TOPUP_MAX = 60     # votes: the most a ballot is raised by one `topup` (the last faction to commit, `cnact` act `topup`); also bounded by `getFactionVotesLeft` and by the Influence above the reserve. A guess
 
 # ---- mixed play (rules/vgate.py)
 # Group focus (rules/focus.py, COMBAT-PUSH item 3): which enemy a local group on one mission fights. Provisional, first build.

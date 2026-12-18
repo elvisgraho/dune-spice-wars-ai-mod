@@ -51,6 +51,7 @@ from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_
 
 CLOSE = 'logic.state.LandsraadManager.closeVotes'
 PLACE = 'logic.ai.Politics.placeVotes'
+COMMIT = 'logic.state.LandsraadManager.commitAction'
 RM = 'logic.state.ResolutionManager.'
 CR = 'logic.state.CouncilResolution.'
 HRES = '$HResolutions.'
@@ -438,7 +439,34 @@ def build_council_vote(cx, helpers, new_ids):
     f64, i32 = cx.t('f64'), cx.t('i32')
     res = fb.reg(ret_t)
     zi, one = b.const('i32', 0), b.const('i32', 1)
+    # the commit is held back until the end of the phase (`build_council_commit`), so the engine calls this wrapper every AI
+    # update until then: the first call of a council is the whole logic (vanilla's ballot, the objective's, the first trim);
+    # a later one only re-reads the open ballot (`lost` / `cut` / `topup`, from `cv_trim`) and does not re-place vanilla's
+    # ballot, which would restore what the trims removed. CN_VOTED marks the council a faction already ran the first call for.
+    again = fb.reg(i32)
+    fb.op('Mov', dst=again, src=zi)
+    ga = fb.try_()
+    fb.op('JNull', reg=0, offset='cv_ae')
+    fa = b.as_a(b.call('logic.ai.AIModule.get_aiOwner', 0), 'ent.Faction', 'cv_ae')
+    fb.op('JNull', reg=fa, offset='cv_ae')
+    sa = _state(fb, b, cx)
+    fb.op('JNull', reg=sa, offset='cv_ae')
+    la = b.field(sa, 'landsraad')
+    fb.op('JNull', reg=la, offset='cv_ae')
+    nowc, prev = fb.reg(f64), fb.reg(f64)
+    fb.op('ToSFloat', dst=nowc, src=b.call(LM + 'get_currentCouncilNumber', la))
+    vmap = _global_map(fb, b, cx, CN_VOTED)
+    _map_val(fb, b, cx, vmap, fa, 'cv_as', dst=prev)
+    fb.op('JSLt', a=prev, b=nowc, offset='cv_as')
+    fb.op('Mov', dst=again, src=one)
+    fb.op('JAlways', offset='cv_ae')
+    fb.label('cv_as')
+    b.call('haxe.ds.ObjectMap.set', vmap, fb.dyn(fa), fb.dyn(nowc))
+    fb.label('cv_ae')
+    fb.end_try(ga)
+    fb.op('JNotEq', a=again, b=zi, offset='cv_re')
     _call_orig(fb, res, tid, len(args))
+    fb.label('cv_re')
     g = fb.try_()
     fb.op('JNull', reg=0, offset='cv_end')
     fac = b.as_a(b.call('logic.ai.AIModule.get_aiOwner', 0), 'ent.Faction', 'cv_end')  # null on the jump path
@@ -466,9 +494,11 @@ def build_council_vote(cx, helpers, new_ids):
     arr = b.cast(fb.get(lm, 'data', 'resolutionProposals', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=arr, offset='cv_end')
     np_ = b.field(arr, 'length')
+    fb.op('JNotEq', a=again, b=zi, offset='cv_sk')
     _assess(fb, b, cx, helpers, fac, st, lm, arr, np_, gov)
     # a delegated exact ballot (adviser request `allocateBallot`, rules/ballotreq.py) replaces our own logic for the phase
     fb.op('JNotEq', a=emit_allocate_ballot(fb, b, cx, helpers, fac, lm, arr, np_), b=zi, offset='cv_end')
+    fb.label('cv_sk')
     # the agenda's two resolutions of interest
     crt = cx.t('logic.state.CouncilResolution')
     lor, gv, tr, r, dil, cg = (fb.reg(crt) for _ in range(6))
@@ -508,6 +538,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=gv, src=r)
     fb.op('JAlways', offset='cv_f')
     fb.label('cv_fd')
+    fb.op('JNotEq', a=again, b=zi, offset='cv_trim')
     # the target resolution and choice by objective
     ch = _nul(fb, cx.t('EResolutionChoice'))
     fkd = fb.dyn(b.cast(fb.get(fac, 'kind'), 'String'))
@@ -927,14 +958,16 @@ def build_council_vote(cx, helpers, new_ids):
     # vanilla's are dropped, in agenda order, until the paid part fits: the engine's `setVotes` replaces a ballot and the
     # choice voted is not readable, so a ballot cannot be scaled down.
     fb.label('cv_trim')
-    # vanilla's paid ballots that the open ballot already decides against are removed first (`cnact` act `lost`)
-    emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_ts')
-    fb.label('cv_ts')  # then the ones that win by more than the opposition can still add are cut to the margin (`cut`)
-    emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, gv, cg, 'cv_tl')
-    fb.label('cv_tl')
     zf = b.const('f64', 0)
     rv = fb.reg(f64)
     inf_reserve(fb, b, cx, fac, rv)
+    # the ballots that win by more than the opposition can still add are cut to the margin (`cut`), the ones that fall short
+    # of it by an affordable step are raised once no faction can answer (`topup`), then the ones the open ballot decides
+    # against whatever is left to add are removed (`lost`)
+    emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rv, gv, cg, 'cv_ts')
+    fb.label('cv_ts')
+    emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_tl')
+    fb.label('cv_tl')
     fb.op('JSLte', a=rv, b=zf, offset='cv_end')
     allow, pif = fb.reg(f64), fb.reg(f64)
     stock = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
@@ -982,6 +1015,73 @@ def build_council_vote(cx, helpers, new_ids):
     return tid, w
 
 
+def build_council_commit(cx, helpers, new_ids):
+    """Wrapper of `LandsraadManager.commitAction(f, phaseKind)`: an AI faction's commit of the Votes phase is held back until
+    the end of the phase, so its ballot stays open to the revisions of `build_council_vote` while the others place theirs
+    (docs/REVERSING.md "Vote timing and the open ballot": vanilla placed the ballot and committed it in the same call, so
+    the first voter never saw the others; `implSetVotes` refuses a committed faction). Held back = the original is called
+    with an empty phase string, which `implInlineCommitAction` answers `Invalid` without touching anything (a human's
+    commit, a vanilla faction's and every other phase pass through). The commit window opens when the council time left
+    in the phase is CN_COMMIT_S + CN_COMMIT_GAP for each AI faction that can still commit; inside it one faction commits
+    per turn, the first in the state's faction list that has not (the others wait for the next AI update), and at
+    CN_COMMIT_S every faction commits whatever the order, so the phase never ends on an open ballot of ours. Row `cnact`
+    act `commit` (`n` the AI factions that could still commit, `cap` the whole seconds left)."""
+    tid, args, ret_t, fb, b = _shell(cx, COMMIT)
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    res = fb.reg(ret_t)
+    zi = b.const('i32', 0)
+    g = fb.try_()
+    fb.op('JNull', reg=1, offset='cm_end')
+    fb.op('JNull', reg=2, offset='cm_end')
+    vanilla_gate(fb, b, 1, 'cm_end')
+    fb.op('JFalse', cond=b.field(1, 'isAI'), offset='cm_end')
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Votes'))), b=zi, offset='cm_end')
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='cm_end')
+    facs, nf = _faction_list(fb, b, st, 'cm_end')
+    n, iy = fb.reg(i32), fb.reg(i32)
+    y, lead = fb.reg(cx.t('ent.Faction')), _nul(fb, cx.t('ent.Faction'))
+    fb.op('Mov', dst=n, src=zi)
+    fb.op('Mov', dst=iy, src=zi)
+    b.loop_head('cm_l')
+    fb.op('JSGte', a=iy, b=nf, offset='cm_ld')
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, iy), 'ent.Faction'))
+    fb.op('Incr', dst=iy)
+    fb.op('JNull', reg=y, offset='cm_l')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset='cm_l')
+    fb.op('JFalse', cond=b.field(y, 'isAI'), offset='cm_l')
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', 0, y), offset='cm_l')
+    fb.op('JFalse', cond=b.call(LM + 'hasAction', 0, y), offset='cm_l')
+    fb.op('Incr', dst=n)
+    fb.op('JNotNull', reg=lead, offset='cm_l')
+    fb.op('Mov', dst=lead, src=y)
+    fb.op('JAlways', offset='cm_l')
+    fb.label('cm_ld')
+    rem, thr = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=rem, src=b.call(LM + 'getRemainingStateTime', 0))
+    fb.op('JSLte', a=rem, b=b.const('f64', CN_COMMIT_S), offset='cm_log')  # the end of the phase: everyone commits
+    fb.op('ToSFloat', dst=thr, src=n)
+    fb.op('Mul', dst=thr, a=thr, b=b.const('f64', CN_COMMIT_GAP))
+    fb.op('Add', dst=thr, a=thr, b=b.const('f64', CN_COMMIT_S))
+    fb.op('JSGt', a=rem, b=thr, offset='cm_hold')  # the window is not open yet
+    fb.op('JEq', a=lead, b=1, offset='cm_log')  # our turn
+    fb.label('cm_hold')
+    fb.op('Mov', dst=2, src=fb.string(''))
+    fb.op('JAlways', offset='cm_end')
+    fb.label('cm_log')
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(1, 'kind')), ('act', 'commit'), ('r', 'Votes'), ('n', n), ('cap', b.to_int(rem)),
+             ('obj', 'none'), ('res', b.const('i32', 1))])
+    fb.label('cm_end')
+    fb.end_try(g)
+    _call_orig(fb, res, tid, len(args))
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    return tid, w
+
+
 def _redirect(cx, tid, w, what):
     """Point every direct call of function `tid` (except inside the wrapper `w`) at `w`; the count, or a ValueError."""
     n = 0
@@ -1007,4 +1107,6 @@ def build_council_observer(cx, helpers, new_ids):
     tid, w = build_council_close(cx, helpers, new_ids)
     n = _redirect(cx, tid, w, CLOSE)
     tid, w = build_council_vote(cx, helpers, new_ids)
-    return {'council-observer': n, 'council-votes': _redirect(cx, tid, w, PLACE)}
+    votes = _redirect(cx, tid, w, PLACE)
+    tid, w = build_council_commit(cx, helpers, new_ids)
+    return {'council-observer': n, 'council-votes': votes, 'council-commit': _redirect(cx, tid, w, COMMIT)}
