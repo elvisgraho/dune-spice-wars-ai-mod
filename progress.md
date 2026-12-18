@@ -621,7 +621,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   opening Field and base-kill Landsraad are `AG_OPEN` / `AG_BK` tiers above); `agent-kick` also covers Atreides and
   kicks only when a reroll can raise Landsraad (level < 2, min(slots, agents - Field-open picks) > agents on it).
   Check (killplan): Atreides `opag` fills Landsraad after Field 2, `ophold` `inf` keeps `ILandsraad l 2`, no `agkick`
-  every 120 s, `MCeaseFire` held, `opcfb` / `opcast why base` on the besieged base. Micro flee
+  every 120 s, `MCeaseFire` held, `opcfb` / `opcast why base` on the besieged base.
+  Built (2) (84d6623 + hook, unrun): every flee is vanilla's balance retreat (a `Resupply` order + `forceFlee` of the
+  whole warzone in one call at <= 0.65; 31 of 35 losses follow an `order Resupply`), not micro; most were at `mbal` st
+  32-58 (lost fights, correct). Amplifier: vanilla's latch shared `rlatch` with our forced zeros, was read before the
+  raise-only passes (`zforce` skipped `mbal` / `bkbal`) and held 0 for 10 s (g1976.5 `wzb` raw 13826% adj 0).
+  `heal/vlatch.py` `vanilla_latch`: own map `rvlatch`, read after the raises and before the home hold, released
+  above `RETREAT_RELEASE` 1.0; row `vret` (nm / nj marchers in / near the fight). Check (killplan): no `wzb` adj 0 at
+  raw >> 100 after `mbal` st > 65, fewer high-hp `bcmem loss flee`, lost fights still flee. Open (live): what dips
+  a raised balance on the first tick (`vret` nm > 0 with adj% < 65). Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
