@@ -16,7 +16,7 @@ new villages"; experts build one as soon as 1000 Solari + 500 Plascrete exist (C
   not ranked: it keeps vanilla's score and holds nothing.
 - **Reservation**: the pair notes its score on each resource it is short of (`reserve.put`, as rules/authbuild.py does), so the
   outermost hold (rules/reserve.py `reserve-hold`) keeps that resource from every lower-valued pair until it is paid; the
-  highest-valued main-base building holds, the others wait behind it. A battery at a threatened village (+100) stays above.
+  highest-valued main-base building holds, the others wait behind it. A battery is held by its worth (rules/reserve.py `tdv`), not its +100 pick bonus: an uncovered standing stack stays above.
 - **Unlocks** (what the building does, not only that it is a main-base building): the Command Post (+10 Command Points) scores one more
   MAINB_RANK while the net CommandPoint is below the cheapest army unit's upkeep (`cp_need`, data: Atreides 4) and its Solari is in stock (125938: Atreides `cp` 55 with `cpf` 0-2 from
   g1260, 219 `buyx` failures, 20k Solari idle, the Command Post at g5160). It goes into the reservation's score.

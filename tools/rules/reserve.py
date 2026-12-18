@@ -24,8 +24,14 @@ and the dear, higher-valued one never fits. 500 Plascrete is ~8 days (~230 s) of
   scoring. Log `rwait` (f, k, sc, w days to pay, left days left over) per faction per 60 s.
 - **Hold** (`build_reserve_hold`, the outermost score wrapper: after every bonus, so the score compared is the one the pick is
   weighted by): a pair scoring below a fresh record of a resource its cost has (data, `_spend_table`) is NaN (why `rhold`):
-  lower-valued spends of that resource yield until it is paid; higher-valued ones (a battery at a threatened village, +100) and
-  ties pass.
+  lower-valued spends of that resource yield until it is paid; higher-valued ones and ties pass. A steer's flat position bonus
+  (MissileBattery STAND_BONUS, Airfield AF_BONUS) orders the pick against village buildings but is not its worth here: the steer
+  writes the worth (map `tdv`, kind -> value, read once by the hold in the same call) and the hold compares and notes THAT: a battery
+  = vanilla score + STAND_BONUS x the share of the nearby at-war power (full from STAND_MIN_H) our cover does not hold yet, so a
+  standing uncovered stack outbids a waiting main-base building and a front village with no army near yields to it (match
+  20261218-182515: 9 batteries at +100 took 1350 Plascrete while Fremen's Research Center waited 2342 s); the Airfield = its vanilla
+  score. Log `rhold` / `turret` carry it as `dv`. A producer that pays its own cost back inside RESERVE_DAYS (`_spend_table`: the
+  Plascrete Factory, 50 for +10 a day) is not held off the resource it makes: it shortens the wait.
 - **Ends**, with no timer of its own: a record lapses RESERVE_T after its last write, so the reservation ends when the pick is
   built (Success clears it at once), is no longer the best (a lower score is not written over a fresh higher one, a pick that
   is no longer picked is not noted again), cannot be paid within the days left or its production is gone (not noted), or `bstall`
@@ -53,11 +59,19 @@ RSV_Q = 'rvq'   # map: faction -> StringMap resource id -> what the held pick is
 
 
 def _spend_table():
-    """[(resource id, [building ids whose first state costs it])] for every resource some building costs."""
+    """[(resource id, [building ids whose first state costs it])] for every resource some building costs, except a producer of
+    that resource that pays its own cost back within RESERVE_DAYS (flat output x RESERVE_DAYS > its cost: the Plascrete Factory, 50
+    for +10 a day): it shortens the wait of the pick the resource is kept for, so the hold does not hold it off."""
     users = {}
     for r in game_rows('building', False):
-        for c in (r.get('states') or [{}])[0].get('cost') or []:
-            if float(c.get('qty') or 0) > 0:
+        st = (r.get('states') or [{}])[0]
+        out = {}
+        for a in st.get('attributes') or []:
+            if a.get('ref') == 'TRes_Prod_Flat' and not a.get('faction'):
+                rs = (a.get('target') or {}).get('resource')
+                out[rs] = out.get(rs, 0.0) + float(a.get('val') or 0)
+        for c in st.get('cost') or []:
+            if float(c.get('qty') or 0) > 0 and out.get(c.get('res'), 0.0) * RESERVE_DAYS <= float(c['qty']):
                 users.setdefault(c.get('res'), set()).add(r['id'])
     return [(rid, sorted(users[rid])) for rid in (r['id'] for r in game_rows('resource', False)) if rid in users]
 
@@ -388,11 +402,19 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     k = fb.get(0, 'k')
     fb.op('JNull', reg=k, offset='end')
     ks = b.cast(k, 'String')
+    cmp_ = fb.reg(cx.t('f64'))   # the worth the pair is held and noted by: its score, or the worth a steer's flat position bonus left out (map `tdv`)
+    fb.op('Mov', dst=cmp_, src=res)
     s = b.cast(so, 'ent.Structure')
     fb.op('JNull', reg=s, offset='chk')
     up = b.field(s, 'upgrades')
     fb.op('JNull', reg=up, offset='chk')
-    b.call('haxe.ds.StringMap.set', _sub(fb, b, cx, RSV_SC, up), ks, fb.dyn(res))
+    tdm = _sub(fb, b, cx, 'tdv', up)
+    tdg = b.call('haxe.ds.StringMap.get', tdm, ks)
+    fb.op('JNull', reg=tdg, offset='tdn')
+    fb.op('SafeCast', dst=cmp_, src=tdg)
+    b.call('haxe.ds.StringMap.remove', tdm, ks)   # written by the steer in this same call: read once
+    fb.label('tdn')
+    b.call('haxe.ds.StringMap.set', _sub(fb, b, cx, RSV_SC, up), ks, fb.dyn(cmp_))
     fb.label('chk')
     now, hs, age = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
@@ -421,7 +443,7 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
         fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(hk)), b=b.const('i32', 0), offset=nxt)   # its own record: never held by it
         fb.label(nok)
         fb.op('SafeCast', dst=hs, src=hv)
-        fb.op('JSGte', a=res, b=hs, offset=nxt)    # worth at least the waiting pick: not held
+        fb.op('JSGte', a=cmp_, b=hs, offset=nxt)    # worth at least the waiting pick: not held
         fb.op('Mov', dst=hrs, src=fb.string(rid))
         for i in users:
             fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(i))), b=b.const('i32', 0), offset='hit')
@@ -429,7 +451,7 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     fb.op('JAlways', offset='end')
     fb.label('hit')
     _throttle(fb, b, cx, 'rhold', 1, 60, 'nan')
-    _log_ev(fb, b, cx, helpers, 'rhold', [('f', fb.get(1, 'kind')), ('k', k), ('sc', res), ('res', hrs), ('hs', hs)])
+    _log_ev(fb, b, cx, helpers, 'rhold', [('f', fb.get(1, 'kind')), ('k', k), ('sc', res), ('dv', cmp_), ('res', hrs), ('hs', hs)])
     fb.label('nan')
     fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
     fb.label('end')

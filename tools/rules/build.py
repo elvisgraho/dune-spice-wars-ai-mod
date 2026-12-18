@@ -36,7 +36,9 @@ Only when Upgrades.checkAddUpgrade says Success or MissingResources (not full, i
 a battery only where a rule above calls for one (user: vanilla's map-exposure score put one on Harkonnen's Yedah, a
 Manpower village no rule saw as a front); logs `tveto` (s, sc vanilla score > 0, n, hops) once per village per 60 s. A standing record not refreshed for 2 x STAND_T
 restarts (map `stnl` last seen). Unaffordable: vanilla's
-reserve logic saves for it. Logs `turret` (s, h, sc vanilla score) once per village per 30 s. Fails safe: in a
+reserve logic saves for it. The +STAND_BONUS orders the pick only: against a waiting reservation (rules/reserve.py hold) the battery
+is worth its vanilla score + STAND_BONUS x min(1, power / STAND_MIN_H) x the share of ENTER x power our cover does not hold (map
+`tdv`, log `turret` `dv`; no army near: its vanilla score), so a waiting main-base building is not outbid by a map-position battery. Logs `turret` (s, h, sc vanilla score) once per village per 30 s. Fails safe: in a
 trap, the vanilla score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
@@ -380,10 +382,40 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     fb.op('JSGte', a=res, b=zero, offset='pos')
     fb.op('Mov', dst=res, src=zero)
     fb.label('pos')
+    # the battery's worth against a waiting reservation (rules/reserve.py hold; map `tdv`): its vanilla score plus STAND_BONUS x the
+    # share of the at-war power near it (full from STAND_MIN_H) that our cover does not hold yet. The pick's score keeps the flat
+    # bonus (the order against village buildings); the hold reads this worth, so a standing, uncovered stack outbids a waiting
+    # main-base building and a front village with no army near does not
+    hb, cb, dvq, dv = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Mov', dst=dv, src=res)
+    fb.op('Mov', dst=hb, src=h)
+    fb.op('JSGt', a=hb, b=b.const('f64', 0), offset='dvh')
+    fb.op('Call3', dst=hb, fun=threat, arg0=1, arg1=se, arg2=b.const('f64', STAND_R))   # a front village: the power near it now
+    fb.label('dvh')
+    fb.op('JSLte', a=hb, b=b.const('f64', 0), offset='dvset')   # no army near: only its vanilla score
+    ne2, na2, tt2 = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('bool'))
+    fb.op('Null', dst=ne2)
+    fb.op('Null', dst=na2)
+    fb.op('Bool', dst=tt2, value=True)
+    fb.op('CallN', dst=cb, fun=cover, args=[1, se, ne2, tt2, na2])
+    fb.op('Mul', dst=dvq, a=hb, b=_ratio(fb, b, ENTER))
+    fb.op('SDiv', dst=dvq, a=cb, b=dvq)
+    fb.op('Sub', dst=dvq, a=b.const('f64', 1), b=dvq)   # the share not covered
+    fb.op('JSLte', a=dvq, b=b.const('f64', 0), offset='dvset')
+    fb.op('SDiv', dst=cb, a=hb, b=b.const('f64', STAND_MIN_H))
+    fb.op('JSLte', a=cb, b=b.const('f64', 1), offset='dvw')
+    fb.op('Mov', dst=cb, src=b.const('f64', 1))
+    fb.label('dvw')
+    fb.op('Mul', dst=dvq, a=dvq, b=cb)
+    fb.op('Mul', dst=dvq, a=dvq, b=b.const('f64', STAND_BONUS))
+    fb.op('Add', dst=dv, a=dv, b=dvq)
+    fb.label('dvset')
+    from rules.econ import _sub_map   # local: econ imports this module
+    b.call('haxe.ds.StringMap.set', _sub_map(fb, b, cx, 'tdv', up), ks, fb.dyn(dv))
     fb.op('Add', dst=res, a=res, b=b.const('f64', STAND_BONUS))
     _throttle(fb, b, cx, 'turret', s, 30, 'end')
     _log_ev(fb, b, cx, helpers, 'turret', [('f', fb.get(1, 'kind')), ('s', s), ('h', h), ('sc', v0), ('n', fb.dyn(ne_n)),
-                                          ('hops', fb.dyn(hops)), ('cen', cen)])
+                                          ('hops', fb.dyn(hops)), ('cen', cen), ('dv', dv)])
     fb.op('JAlways', offset='end')
     # no rule of ours calls for a battery here: dropped (NaN), whatever vanilla's map-exposure score says (user:
     # Harkonnen built one at Yedah, a Manpower village no rule of ours saw as a front)
@@ -967,6 +999,10 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     fb.op('JSGte', a=res, b=b.const('f64', 0), offset='pos')
     fb.op('Mov', dst=res, src=b.const('f64', 0))
     fb.label('pos')
+    # its worth against a waiting reservation (rules/reserve.py hold, map `tdv`): the vanilla score; the position bonus orders it
+    # against village buildings only (logistics, not a defence that outbids a main-base building)
+    from rules.econ import _sub_map   # local: econ imports this module
+    b.call('haxe.ds.StringMap.set', _sub_map(fb, b, cx, 'tdv', up), airfield, fb.dyn(res))
     fb.op('Add', dst=res, a=res, b=b.const('f64', AF_BONUS))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'afw'), fb.dyn(se), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     _throttle(fb, b, cx, 'afield', se, 60, 'end')
