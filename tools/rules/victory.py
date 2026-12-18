@@ -21,7 +21,8 @@ The response, from the leader's ETA `el` and ours `es` (padded days, the ratio) 
               we race, we do not join a coalition. The one
               edge: the old bkill race edge (1.25) and the old vplan accelerate edge (x1.1) disagreed, so a leader at 10
               days and us at 12 logged `deny` at level 0 while a fresh base was open; the two are one function now.
-- intervene   the base kill ends before the leader's real finish (below), level 2.
+- intervene   the base kill ends before the leader's real finish (below), level 2; against a HEGEMONY leader also while the campaign's next
+              strike can land before that finish (`press`, `kl` days; a strike takes damage that stays, a whole kill is not asked of one try).
 - disrupt     the kill cannot finish in time and the leader wins by hegemony: cut its economy (pillage / liberate its
               villages: a village is the map size's ControlledRegions amount (800 Small / 600 Medium / 430 Large, read by the engine's own HegemonyData.getValue), a special +1000, GENERAL sources), level 1.
 - deny        the same for a governor leader (the counter is the council ballot: rules/council.py "Council steering" votes
@@ -50,6 +51,9 @@ real finish or of the base's life relaunches it, over the VP_SAFE margin).
           the walk (`arr`) = its stack's GO_DUE, overdue counted again; a regrouped go restarts at max(prior, days already taken).
 - floor   a running intervene dropped on its days (`rej kill`) leaves its `raw` as `VK_FLOOR`: the fresh estimate of the same leader is no shorter, so a
           prior assembly cannot relaunch what the stack's real walk just priced out (the 10 s level flip of killplan 091121).
+- press   (hegemony leader, the whole kill does not fit) `lnd` = the days until the campaign's next strike can land: a fresh start VP_ASM_D (no
+          less than VK_FLOORL, the rejected plan's), a muster / walk its pre-strike days (`asm` / `arr`), after a strike the go's due or the
+          re-arm VP_REARM_D; times the same factor as the kill (SAFE fresh, KEEP running). It fits while that is within `elr`.
 It compares against `elr`, the real days (the +1 day of `bke` is for ratios only). `raw` is stored per faction (`VK_RAW`) for
 rules/research.py's deadline.
 
@@ -63,9 +67,9 @@ Rows: `bkill` act level (f, lvl, tgt, why = the response, eta_l, eta_s, need, fb
 (f, lead, plan, rl, rs, el, es, kd, hp%, mode, rej, why, lvl; elr real finish, en route mask, need, gap, fb, imm 1 when
 the leader's finish is within IMMINENT_D, rev next review, soon / sd the nearest finish with or without a leader, sr / lim
 its route and the limit rules/choam.py or rules/council.py publish for it; kr the raw kill days) every
-VPLAN_LOG s. `plan` and `why` are both the response. The campaign pace constants are read from three finished matches, none of
-which killed a base (comment at VP_BASE_HP): a whole base is about 527 days of a go at its measured pace, so a fresh intervene
-needs a leader finish far past the hegemony / CHOAM / governor finishes seen so far until the campaign is faster. Fails safe: in the trap."""
+VPLAN_LOG s. `plan` and `why` are both the response. The campaign pace is read from the 20 archived campaigns that hit a base (comment at
+VP_BASE_HP): a whole base is about 96 days from the first damage, so a fresh whole kill needs a finish past (96 + 11) x 1.25 days and a
+hegemony leader's nearer finish is answered by the pressure test (the next strike lands in time), not by dropping the base. Fails safe: in the trap."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
@@ -84,18 +88,21 @@ LVL_ENTER = 0.8   # a faction that is NOT racing starts only with a clear lead: 
 #                   g2680 took `accelerate`, level 0, out of the base window of both; the leader's finish then halved after a capture
 #                   and it went back to `intervene`). Narrows the entry of 5ce9cc5 (accelerate only when no later than the leader);
 #                   its hold edge (SELF_RACE, LVL_HYST) is unchanged
-# The days a base kill takes (docs/AI-POLICY.md "Victory planner"): VP_ASM_D (assembly + travel) + the base hp / the hp a campaign
-# really takes off per day. Sources: matches 20261216-141526 / -152618 / -175800 (`bcamp bcp` rows: `life` of the campaign base,
-# `n80`; `kstrike` / `kitend` rows bound each faction's go; no base died in any of them, healing seen once, +54 hp/s from d240 in
-# 175800 after 26 days without damage). hp/s WHILE the base loses hp: 23 / 24 / 12 (the best, 175800: 14671 hp in 21.3 days of
-# dropping); duty = days the base loses hp / days from the first strike to the last go's end: 11% / 5% / 1% (189 / 123 / 135
-# days). The old 35 days read 152618's one 66 s window (38 hp/s) as if it never paused.
+# The days a base kill takes (docs/AI-POLICY.md "Victory planner"): VP_ASM_D (assembly + travel) + the base's life / the pace a campaign
+# really takes it off. Evidence (work/logs, `bcp` rows `life` of the campaign base, every archived match with a base hit, 20 campaigns;
+# the first damage to the last, `tools` one-off script, recorded in progress.md): 733 % of a base taken over 704 game days = 1.04 % a
+# day, 96 days a whole base, failed campaigns and the four kills (211827 26 d, 030945 31 d, 221611 96 % in 52 d, 173548 71 % in 28 d)
+# together. Damage is permanent (no regen outside the Landsraad window, REVERSING "Base death"): strikes add up. A joint strike takes
+# 100-330 hp/s while it hits (211827 ring 590 k: 40000 -> 13778 in 325 s; 030945 three members: 34840 -> 0 in 175 s), the pace is the
+# cycles between strikes (the re-muster, VP_REARM_S), not the hit. The old prior, 23 hp/s x 11 % duty = 527 days (f268f14), was read
+# from three matches in which no base fell and replaced the flat 35 days that the kills match (26-31 days); it priced every fresh kill
+# past any hegemony finish of a normal match (elr 54 against 672)
 VP_BASE_HP = 40000   # a main base's hp (REVERSING "Base death"); a Corrino base has 30000: VP_EXTRA of one
 VP_EXTRA = 0.75      # an additional active main base of the leader (Corrino has up to 2): its hp as a share of VP_BASE_HP
-VP_HPS = 23          # hp/s a go takes off while it hits (175800's go windows)
-VP_DUTY = 0.11       # the share of a go's days it hits (175800); a go pauses to regroup, refill and wait for the kit
+VP_PACE = 0.0104     # life ratio of a base a campaign takes off per game day, counted from its first damage (the 20 campaigns above)
 VP_ASM_D = 11 / KILL_DAYS_DIV  # days from the decision to the first strike: median of 11 / 6 / 10 / 40 / 41 (the five first strikes of the 3 matches); the test lever divides it too (else a fresh kd stays >= 11 x VP_SAFE)
-VP_FULL_D = VP_BASE_HP / (VP_HPS * DAY * VP_DUTY) / KILL_DAYS_DIV  # days of one whole base (527; a scenario's test lever divides it)
+VP_FULL_D = 1 / VP_PACE / KILL_DAYS_DIV  # days of one whole base (96; a scenario's test lever divides it)
+VP_REARM_D = VP_REARM_S / DAY  # days from the end of a strike to the next one's first damage (the campaign's own timetable: 19)
 VP_CLOSE = 0.25      # a leader's base at or below this life ratio is a kill close to done: it outranks switching to a new consensus leader
                      # while the remaining kill (prior pace x VP_KEEP) still ends before that leader's real finish. A guess: no archive base fell
                      # under 0.66, so it has never fired; docs/AI-POLICY.md "Campaign target" (kill close)
@@ -110,6 +117,7 @@ VK_FLOOR = 'vkfl'    # faction -> the kill days (`raw`) its running intervene wa
 #                      after a rejection that had priced the stack's real walk (`arr`): killplan 20261218-091121 Harkonnen, `bkill` level 1 <-> 2 every
 #                      10 s (g3250-3360: fresh kd 3 fits, the go on its walk reads kd 10 against elr 6, reject, disrupt, fresh kd 3 again), the campaign
 #                      paused and fell back to phase 1 each time. Cleared when the response is intervene again or the incumbent is none (another leader)
+VK_FLOORL = 'vkfll'  # faction -> the days to the next strike (`lnd`) its running intervene was REJECTED on (the pressure test's floor, as VK_FLOOR is the kill's)
 VK_EJ = 'vkej'       # faction -> the leader's real finish (days) its last rejected kill read; with VK_ET (the time) and VK_EH (the leader's hegemony then) it bounds
 #                      the next fresh reading: the finish only comes nearer unless the leader lost hegemony (the block before "intervene"). Kept while the kill stays
 #                      rejected, cleared with VK_FLOOR
@@ -202,6 +210,8 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=need, src=_ratio(fb, b, (VP_FULL_D + VP_ASM_D) * VP_SAFE))
     raw, dd, xs, ob = (fb.reg(cx.t('f64')) for _ in range(4))  # the kill days (raw: before the factors), their damage part, scratch
     fb.op('Mov', dst=raw, src=b.const('f64', 0))
+    lnd = fb.reg(cx.t('f64'))  # days until the campaign's next strike can land (the pressure test below; 0: not read)
+    fb.op('Mov', dst=lnd, src=b.const('f64', 0))
     dtr = fb.reg(cx.t('f64'))  # days since the first damage when the observed pace is in use, else 0 (the kill's idle slack below)
     fb.op('Mov', dst=dtr, src=b.const('f64', 0))
     resp, rl, rs, rj, mode, nd, fbk, gap, cl = (fb.reg(cx.t('String')) for _ in range(9))
@@ -249,7 +259,7 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=inc, src=b.cast(ivv, 'String'))
     fb.label('v_ind')
     _ne(fb, b, inc, 'none', 'v_nfl')  # no incumbent on this leader: a rejection of another leader's plan is not this one's
-    for m_ in (VK_FLOOR, VK_EJ, VK_ET, VK_EH):
+    for m_ in (VK_FLOOR, VK_FLOORL, VK_EJ, VK_ET, VK_EH):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
     fb.label('v_nfl')
     held = fb.reg(cx.t('bool'))
@@ -516,7 +526,19 @@ def build_victory_tick(cx, helpers):
     fb.op('JEq', a=cpi, b=b.const('i32', 0), offset='v_att')
     fb.op('Mov', dst=mode, src=fb.string('run'))
     fb.op('Mov', dst=raw, src=dd)  # assembled already
-    fb.op('JFalse', cond=pfl, offset='v_run')
+    fb.op('JTrue', cond=pfl, offset='v_pfl')
+    # after a strike (or damage): the next one lands at the stack's due when the go has one (a re-arm in place, overdue counted again), else
+    # after the campaign's own re-arm
+    fb.op('Mov', dst=lnd, src=_ratio(fb, b, VP_REARM_D))
+    dvr = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(cbe))
+    fb.op('JNull', reg=dvr, offset='v_run')
+    fb.op('SafeCast', dst=lnd, src=dvr)
+    fb.op('Sub', dst=lnd, a=lnd, b=t)
+    fb.op('SDiv', dst=lnd, a=lnd, b=b.const('f64', DAY))
+    fb.op('JSGte', a=lnd, b=b.const('f64', 0), offset='v_run')
+    fb.op('Sub', dst=lnd, a=b.const('f64', 0), b=lnd)
+    fb.op('JAlways', offset='v_run')
+    fb.label('v_pfl')
     dvv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(cbe))
     fb.op('JNull', reg=dvv, offset='v_nodue')
     fb.op('SafeCast', dst=pdu, src=dvv)
@@ -533,6 +555,7 @@ def build_victory_tick(cx, helpers):
     fb.op('Sub', dst=pdu, a=b.const('f64', 0), b=pdu)  # overdue counts again
     fb.label('v_pab2')
     fb.op('Add', dst=raw, a=dd, b=pdu)
+    fb.op('Mov', dst=lnd, src=pdu)
     fb.label('v_run')
     fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_KEEP))
     fb.op('JAlways', offset='v_need')
@@ -543,6 +566,7 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=pdu, src=pex)  # no less than this decision has already taken without a strike
     fb.label('v_atn')
     fb.op('Add', dst=raw, a=dd, b=pdu)
+    fb.op('Mov', dst=lnd, src=pdu)
     fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_KEEP))
     fb.op('Mov', dst=mode, src=fb.string('asm'))
     fb.op('JAlways', offset='v_need')
@@ -553,6 +577,12 @@ def build_victory_tick(cx, helpers):
     fb.op('JSGte', a=raw, b=flr, offset='v_nfr')
     fb.op('Mov', dst=raw, src=flr)
     fb.label('v_nfr')
+    fb.op('Mov', dst=lnd, src=_ratio(fb, b, VP_ASM_D))  # the first strike lands after the assembly, no sooner than the rejected plan's did
+    flrl = fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_FLOORL), fac, 'v_nfl2', dst=flrl)
+    fb.op('JSGte', a=lnd, b=flrl, offset='v_nfl2')
+    fb.op('Mov', dst=lnd, src=flrl)
+    fb.label('v_nfl2')
     fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_SAFE))
     fb.op('Mov', dst=mode, src=fb.string('fresh'))
     fb.op('JSGt', a=lr, b=_ratio(fb, b, VP_DAMAGED), offset='v_need')
@@ -577,7 +607,7 @@ def build_victory_tick(cx, helpers):
     fb.op('JNull', reg=rrv, offset='v_rcd')
     fb.op('SafeCast', dst=rcr, src=rrv)
     fb.label('v_rcd')
-    fb.op('JSGt', a=need, b=elr, offset='v_rjt')
+    fb.op('JSGt', a=need, b=elr, offset='v_prs')
     # the kill fits now; how long can the campaign idle before it stops fitting (map KILL_FIT, read by bkcamp/phase.py `kit_gate`)? Idle
     # days move both sides: the leader's finish `elr` falls one day per day, and with the observed pace `need` grows in proportion to the
     # days since the first damage (need / dtr per day); on the prior or the assembly count it stands. Killplan 043714: the kit wait of
@@ -596,6 +626,29 @@ def build_victory_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(xs))
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
+    fb.label('v_prs')
+    # ---- the whole kill does not fit a hegemony leader's finish: the campaign still stands while its NEXT strike can land before that
+    # finish (the same factor on the days: need / raw x lnd). A strike is not the kill: the damage stays (no regen outside the Landsraad
+    # window, REVERSING "Base death"), strikes add up (a campaign takes a base in ~96 days, four of twenty did it in 26-52; `VP_PACE`), and the
+    # leader must answer the base. Without it the price of a whole base (never under 100 days in a normal match) forbade every base attack
+    # (normal 20261218-112940: Atreides named leader at g5270, elr 54 -> 0, `kd` 672, `rej kill`, no campaign in 1600 s). The leader's
+    # villages are still taken: the level-2 campaign in attrition is what denies them (rules/bkcamp, annex/scoring.py). A finish nearer than the
+    # next strike lands is what `disrupt` is for: all armies on the villages
+    _ne(fb, b, rl, 'heg', 'v_rjt')
+    fb.op('JSLte', a=raw, b=b.const('f64', 0), offset='v_rjt')
+    fb.op('SDiv', dst=xs, a=need, b=raw)
+    fb.op('Mul', dst=xs, a=xs, b=lnd)  # the days the next strike needs, with the plan's own factor
+    fb.op('JSGt', a=xs, b=elr, offset='v_rjt')
+    fb.op('Sub', dst=xs, a=elr, b=xs)
+    fb.op('Mul', dst=xs, a=xs, b=b.const('f64', DAY))
+    fb.op('Add', dst=xs, a=xs, b=t)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(xs))  # the kit wait ends when the next strike would not land
+    fb.op('JTrue', cond=clo, offset='v_prm')
+    fb.op('JTrue', cond=liv, offset='v_prm')
+    fb.op('Mov', dst=mode, src=fb.string('press'))
+    fb.label('v_prm')
+    fb.op('Mov', dst=resp, src=fb.string('intervene'))
+    fb.op('JAlways', offset='v_set')
     fb.label('v_rjt')
     # a strike on the base (or its Cease Fire, or one that has taken nothing yet) is not rejected by a cadence: the incumbent holds until
     # the strike's own end (spent / abort / bad trade: a regroup), then the plan is priced again, from the last cycle's pace
@@ -611,6 +664,7 @@ def build_victory_tick(cx, helpers):
            fb.dyn(b.call('ent.Faction.getResource', ldr, b.const('i32', 7))))
     _ne(fb, b, inc, 'intervene', 'v_rjf')  # the running plan is dropped on these days: the fresh estimate keeps them
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac), fb.dyn(raw))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_FLOORL), fb.dyn(fac), fb.dyn(lnd))
     fb.label('v_rjf')
     fb.op('Mov', dst=rj, src=fb.string('kill'))
     fb.label('v_rej2')
@@ -644,6 +698,7 @@ def build_victory_tick(cx, helpers):
     fb.label('v_set')
     _ne(fb, b, resp, 'intervene', 'v_kfx')  # the idle slack belongs to a kill that fits: any other response drops it
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))  # the plan runs again: no floor
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOORL), fb.dyn(fac))
     for m_ in (VK_EJ, VK_ET, VK_EH):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
     fb.op('JAlways', offset='v_kfk')
@@ -653,6 +708,7 @@ def build_victory_tick(cx, helpers):
     fb.op('JAlways', offset='v_kfs')
     fb.label('v_kfr')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOORL), fb.dyn(fac))
     for m_ in (VK_EJ, VK_ET, VK_EH):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
     fb.label('v_kfs')
@@ -883,7 +939,7 @@ def build_victory_tick(cx, helpers):
            ('es', es), ('kd', need), ('hp%', lr), ('mode', fb.dyn(mode)), ('rej', fb.dyn(rj)),
            ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)), ('elr', elr), ('en', fb.dyn(en)), ('need', fb.dyn(nd)),
            ('gap', fb.dyn(gap)), ('fb', fb.dyn(fbk)), ('imm', fb.dyn(imm)), ('rev', rev), ('soon', fb.get(soon, 'kind')),
-           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('rch', rcr), ('ru', fb.dyn(rue)), ('did', did)]
+           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('kl', lnd), ('rch', rcr), ('ru', fb.dyn(rue)), ('did', did)]
     fb.op('JNull', reg=cur, offset='v_nolead')
     _log_ev(fb, b, cx, helpers, 'vplan', row[:1] + [('lead', fb.get(cur, 'kind'))] + row[1:])
     fb.op('JAlways', offset='v_end')

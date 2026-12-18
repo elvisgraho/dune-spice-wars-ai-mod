@@ -1524,6 +1524,24 @@ class EmittedSectionsRun(unittest.TestCase):
             self.reaches(p, 0, {'end'})
             self.assertTrue([r for r in p.logs if r.get('e') == 'vplan'])
 
+    def test_victory_decision_with_a_far_hegemony_finish_runs(self):
+        # the pressure test (the next strike's days against a finish the whole kill does not fit): the section runs to its end in the
+        # fresh case and in the running case between strikes and logs `kl`; never which response it takes
+        for run in (False, True):
+            self.p.maps = {i: {} for i in self.p.map_ids.values()}
+            self.p.logs = []
+            p, us, lead, state, ids = self._victory_world('build_victory_tick', level=2)
+            p.maps[ids['bkl']][state] = lead
+            for m, v in (('bke', 55.0), ('bkd', 54.0), ('bkrt', 'heg')):
+                p.maps[ids[m]][lead] = v
+            p.maps[ids['bke']][us], p.maps[ids['bkrt']][us] = 90.0, 'heg'
+            if run:
+                p.maps[ids['vobj']][us] = 'intervene'
+                p.maps[ids['bcp']][lead['mainBase']] = 2
+                p.maps[ids['vkfll']][us] = 5.0
+            self.reaches(p, 0, {'end'})
+            self.assertIn('kl', [r for r in p.logs if r.get('e') == 'vplan'][-1])
+
     def test_victory_decision_record_row_carries_the_id_the_plan_rows_share(self):
         # section 5 decision record: one `vdec` row when the (response, target) is new, its `did` (kept in map `vdid`) on the
         # plan rows too; the row schema only, never which response the planner takes
