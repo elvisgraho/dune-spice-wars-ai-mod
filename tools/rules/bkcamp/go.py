@@ -25,6 +25,7 @@ BC_KS_DA_K = 0.6     # ... or the ring's power >= this x Da = D - Dg (the defend
                      # power that engaged our armies at the ring (`retreat` en) was 416k-600k = 0.55-0.75 x Da, and the coalition's ring power peaked at 0.81 / 0.60 / 0.82 x Da in goes 1-3
                      # (never above 0.49 x D, which carries 600k of gun cover): the bar sits at parity with what meets the ring
 BC_KS_DA_MIN = 0.4   # ... Da never reads below this share of D
+BC_HELD_FREE_T = 30  # an army held on its ground more than this many s before its stack's departure is free of the campaign (a guess)
 BC_KS_GATHER_MAX = 120  # ... s after the stack was due on the ring (`kdue`: the go time + the longest walk of a member, map `bcgdu`) the wave enters
                      # whatever the ring holds (a ring under the floor ends the go). The clocks count from the planned arrival, not from a dispatch: the march is not a wait
 BC_KS_PLATEAU = 60   # ... arrival plateau (`kstrike why plateau`): the ring + arriving power has not grown by BC_KS_GROW x the floor for this
@@ -324,6 +325,7 @@ def _emit_go(c):
     fb.op('Mov', dst=gmt, src=zero)
     spd_ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
     fb.op('Null', dst=spd_ref)
+    hfq = fb.reg(cx.t('f64'))  # s until the stack's departure (the held-free test of the approach loop)
     kdue, gdep, gwk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the stack's planned arrival, its departure and its walk (set at `rsd`, before any `gap`)
     fb.op('Mov', dst=kdue, src=zero)
     fb.op('Mov', dst=gdep, src=zero)
@@ -707,6 +709,13 @@ def _emit_go(c):
     fb.op('Mov', dst=gwhy, src=fb.string('starved'))
     fb.op('JAlways', offset='gz_sk')
     fb.label('gz_nm')
+    # an army that has not left, whose stack's departure is more than BC_HELD_FREE_T s away, is nobody's yet: no claim, no take (user 2026-12-18:
+    # "when someone is leading hedge, we also can take that faction's territories ... if we can't attack the base yet"). Killplan 20261218-000633:
+    # Fremen's Annexes of Zay-dak / Hal-Al'fir found no candidate behind the campaign's held claim 65 while the go waited for its departure. Within
+    # BC_HELD_FREE_T s of `gdep` the dispatch below claims it again and takes a siege that is still walking in (`_takeable`), so the base push is
+    # never delayed by more than an occupation already in Action
+    fb.op('Sub', dst=hfq, a=gdep, b=t)
+    fb.op('JSGt', a=hfq, b=b.const('f64', BC_HELD_FREE_T), offset='gz')
     _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=True, be=be)
     fb.label('gz_g2')
     _claim_member(fb, b, cx, helpers, bcmc, z, t, 'gz_cl', march=(fac, be))
