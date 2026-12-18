@@ -63,7 +63,7 @@ def _forecast_lands_soon(fb, b, cx, ld, ve, no):
 
 
 def _annex_soon(fb, b, cx, fac):
-    """f64 register: the Authority fac can pay within RAID_ANNEX_SOON s (stock + that long of its non-negative net production)."""
+    """f64 register: the Authority fac can pay within RAID_ANNEX_SOON s (stock + that long of its non-negative net production, a per-DAY figure x s / CAP_DAY; was x s: 45 days, killplan 082449 Smugglers au 78-107 read as 330+ against Annex cost 175-205, `skip annex` on every village g1521-1740)."""
     zero = b.const('f64', 0)
     u = _uid('aso')
     prod = fb.reg(cx.t('f64'))
@@ -72,7 +72,7 @@ def _annex_soon(fb, b, cx, fac):
     fb.op('Mov', dst=prod, src=zero)
     fb.label(u)
     soon = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=soon, a=prod, b=b.const('f64', RAID_ANNEX_SOON))
+    fb.op('Mul', dst=soon, a=prod, b=b.const('f64', RAID_ANNEX_SOON / CAP_DAY))  # getCachedResNetProd is per DAY (econ `aun` 7 = 7.1 / day of stock): s / CAP_DAY days
     fb.op('Add', dst=soon, a=soon, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
     return soon
 
