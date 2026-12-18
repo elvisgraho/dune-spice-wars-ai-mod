@@ -47,7 +47,7 @@ from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
-                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, auth_bound)
+                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, auth_bound, upkeep_free)
 
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)
 TREATY_FOR = (('Influence', 'PoliticalAgreement'), ('Solari', 'TradeAgreement'))  # treaty `linkedResource`
@@ -273,6 +273,7 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
         fb.op('JAlways', offset=nx)
         fb.label(nod)
         nab = _uid('gta')
+        upkeep_free(fb, b, cx, fac, None, nab)  # our own Jessica: no upkeep on any treaty of ours, only the 10 at the send (TR_AUTH_MIN above)
         auth_bound(fb, b, cx, fac, nab)  # Authority-bound (a fresh Annex reserve above the stock): the upkeep slows that Annex
         fb.op('JAlways', offset=nx)
         fb.label(nab)
