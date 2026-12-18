@@ -431,6 +431,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   222 -> 28 at g1840-1860 was another spend (cause open). New row `apay` (why paid / retreat / drain; pr, ref, au, n).
   Check: `apay paid` then au -= ref; a stop with pr < 100 then au += ref. Open: Gdak's launch (g1589 `pick` req 1.25)
   read only the militia (`sact` H 29.6k) while Ey-ron's 231k relief (`fta`) was next door.
+  Annex launch reach (8320da1, unrun): Harkonnen's 12 idle armies g1391-1589 failed NotEnoughArmies because the picks
+  (Qadram / Hal-Al'fir / Alifiel 557-667 away, Ashesek) were out of supply reach: join.py `trippick` dropped every army
+  (real `pick` cand 0) while the unfiltered `pick` simulation read cand 11; Patrol (priority below Annex 3) was not a
+  blocker. After a launch ends NotEnoughArmies / ArmyNotStrongEnough, scoring.py drops the Annex / Pillage candidates
+  no army reaches (`vsup`, path cached per target; row `areach`); `nlarm` gains ar / lo / su / fr / id; row `agap` logs
+  a scoring pass >= 90 s after the last. Smugglers' -35 Authority drops were Underworld HQ installs (5 + 5 per HQ):
+  UHQ_NEAR_AU 60 -> 180 so an install waits while an Annex is 124-181 short. Check: `areach` then an Annex `order` on a
+  reachable target; Smugglers' au across `uhqx`. Open (needs `agap` live rows first): the engine's Annexation gauge
+  gains Authority production / the average cost of the top 3 candidates, so a cheap candidate (Atreides' Zay-dak, cost
+  18) waits like a dear one; a lift in annex/focus.py only if `agap` shows that dead time.
 - Govlead `012646` (1062b2c, time cap g5481, no win): Harkonnen `cnest` `el` 1 g241, `vplan` gov / charter, `cnobj`
   `pursue` g271 with 8 invest rows, DuneGovernor won at C1 1523-219 (paid 1250 of 1250 vs ~150 real opposition), then
   C2 LossOfRights passed 343-335 (Atreides 180 Influence) with Harkonnen at 210: tenure ended ~300 s short of a
