@@ -820,6 +820,9 @@ SPARE_FRESH = 20    # s: a spare stamp counts this long (campaign pass BC_T 5 + 
 BC_BREACH_R = 250   # Defense Breaches: cast once a wave army of the member's current go is this close to the leader's base (main base range 80)
 BC_M_R = 450        # a member's armies this close to the base count in the near M (the muster ring BC_MUSTER_R; match 074636: of
                     # Fremen's M 1.55M only 0.59M stood within 250)
+# a campaign member at peace with its target (bkcamp `_emit_npstage`): its armies are released to the rest of the AI while the peace
+# has more than this left (s: a neutral Annex 1.5 days = 45 s plus the walk back to staging; a guess), recalled to the staging below it
+BC_NP_BACK = 90
 
 
 # ---- task claims (rules/tasks.py, AI-POLICY Task claims)

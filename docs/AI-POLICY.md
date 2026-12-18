@@ -1246,9 +1246,18 @@ The campaign uses direct commands and a shared strike against the main base.
 - Member at peace with the target (forced peace after a Diplomatic Congress, PeaceGracePeriod; `bcamp` act `nowar`: `n` armies held,
   `s` the staging): its pass no longer ends at once. `bkcamp/__init__.py` `_emit_npstage` keeps the armies that stand at its staging
   (within `BC_STAGE_AT`, or already ours with a live claim) claimed there, below the refill floors / striking / worm held ones
-  excepted; no numbers, phase, bind or go, and nothing is recruited or walked in peace. `pairs.py` re-declares when the grace ends
+  excepted; no numbers, phase, bind or go. `pairs.py` re-declares when the grace ends
   (killplan 134810: Harkonnen `blocked` r 28 at g3010, `dwar` at g3320, within one day of the window's end), so the armies are
-  at the staging when the war returns. `pmx` carries `po` / `pmo`, the reporter's own share of `p` / `pm` (those two are the coalition's,
+  at the staging when the war returns. Release (user: "cease fire should stop ... do some stuff while ceasfire holds"; killplan
+  20261218-005819: Smugglers' 9 armies stood at staging g3130-3440 on `nowar` n 5-9 while the leader went 27k -> 28k; evidence that
+  overturns fd5a8e9's "holds its staged armies", whose cost the first live peace made visible): while the peace's time left (the engine's
+  PeaceGracePeriod on the pair, `getRemainingPeaceOfferingGracePeriod` x DAY, read rounded down) exceeds `BC_NP_BACK` the pass does not
+  hold: claims are not renewed (lapse in CLAIM_TTL), a protected marcher's membership ends (`bcmem` release why peace), the campaign
+  stamp is dropped (`bcamp` act `nrel`: `n` released this pass, `na` armies, `left` s), and Annex picks, neutral captures and strat use
+  the armies. Within `BC_NP_BACK` (or no reading) the hold above returns and a free army outside `BC_STAGE_AT` walks to the staging
+  (plain Move every `BC_MOVE_T`; one with an order of its own finishes it). A war that returns finds them admitted by the muster as
+  before. Unverified live: that nothing else (strat's plan-level-2 reads) keeps a released army idle, and the return in time.
+  `pmx` carries `po` / `pmo`, the reporter's own share of `p` / `pm` (those two are the coalition's,
   the same for every reporter, so a member that sends nothing was invisible in them: killplan 134810 Smugglers' `gate` 0.4-1.2M
   is its whole force, refused by the arrival projection: a 700-800 walk off its land costs more supply than its armies carry, and
   dispatch (`skip refill`, d 560-800) refuses the same armies; Pm and dispatch agree). The one remedy is a nearer no-drain ground, and
