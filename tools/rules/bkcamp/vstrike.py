@@ -28,6 +28,8 @@ What differs from capture mode / the plan's attrition capture (muster.py `vsm`):
   partner's launch: its pack sends too, so the stacks arrive within their walk difference of each other;
 - V is no other member's claim (the claim exclusivity is off for V), no Annex-cost test (the capture's Annex falls back to Liberate, then
   Pillage when the Authority is short; Annex and Liberate both cut the leader's village), and the raids hold off it (`bcffc`).
+Candidates other than V (`vs_open`, `vs_rank`; 164535): V is the coalition's first target, not the only one. A neutral village, a village of the leader or the running
+capture needs no direction toward V (the muster's `ng` gate) and, with V refused on power, ranks by its Hegemony weight: a village the stack beats now is taken.
 Not touched: the base campaign (level >= 1 plan members at level 2 run their own phases; this section ends the pass for them before it
 starts), the strat press and raid (they keep the armies this section leaves unclaimed), the denial / chain / reach readings (skipped under
 `cpm`, as in capture mode).
@@ -218,6 +220,45 @@ def vs_if(fb, vsm, x, y, target=None, mov=None):
         fb.op('JAlways', offset=target)
     else:
         fb.op('Mov', dst=mov[0], src=mov[1])
+    fb.label(skip)
+
+
+def vs_open(fb, b, vsm, ffc, ld, ocap, oce, yes):
+    """Muster candidate loop (the direction gate: a village beyond BC_FOOT_NEAR of `be` must be nearer `be` than our staging): in a village strike
+    (`vsm`) jump to `yes` (the foothold's reach test) for a neutral village, a village of the leader `ld` and the running capture (`ocap`, `oce`),
+    whatever their direction from V. V is only the coalition's first target: a village the stack beats now is Hegemony taken from the race and
+    stays a candidate when V is refused on power (164535: Eyno, neutral, special region, worth 1800 against V's 800, was a candidate of all three
+    trailers, but `ng` dropped it while the staging lay nearer V; the 16-army ring at it went to O-waz `footx` why 5 and Atreides annexed it
+    2 s later, g6837; Fremen's running Sablat capture, `footgo` K 648k against H 295k, was dropped for Mimwahad the same way, g5500-5515).
+    The pick still ranks V first when its power test passes (`vs_rank`), and the running capture is kept as before."""
+    skip = _uid('vso')
+    fb.op('JFalse', cond=vsm, offset=skip)
+    o = b.call('ent.Entity.get_owner', ffc)
+    fb.op('JNull', reg=o, offset=yes)
+    fb.op('JEq', a=o, b=ld, offset=yes)
+    fb.op('JFalse', cond=ocap, offset=skip)
+    fb.op('JEq', a=ffc, b=oce, offset=yes)
+    fb.label(skip)
+
+
+def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq):
+    """Muster candidate loop, strike pass: a neutral village or a village of the leader other than V ranks by its Hegemony weight
+    (1 / (1 + HEG_PREF x `aimod_vheg`), the distance to V as the tie), after V (-1) and before every step / foothold of the plain ranking:
+    the stack that cannot beat V takes the village it can, the special-region one first (`vs_open`)."""
+    skip = _uid('vsk')
+    fb.op('JFalse', cond=vsm, offset=skip)
+    fb.op('JEq', a=ffc, b=be, offset=skip)
+    o = b.call('ent.Entity.get_owner', ffc)
+    fb.op('JNull', reg=o, offset=skip + 'o')
+    fb.op('JNotEq', a=o, b=ld, offset=skip)
+    fb.label(skip + 'o')
+    fb.op('Call1', dst=ffq, fun=helpers['vheg'], arg0=ffs)
+    fb.op('Mul', dst=ffq, a=ffq, b=_ratio(fb, b, HEG_PREF))
+    fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', 1))
+    fb.op('SDiv', dst=ffq, a=b.const('f64', 1), b=ffq)
+    tie = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=tie, a=ffdb, b=b.const('f64', 1e-6))
+    fb.op('Add', dst=ffq, a=ffq, b=tie)
     fb.label(skip)
 
 
