@@ -9,7 +9,7 @@ from rules.bkcamp.phase import BC_KS_KIT_WAIT
 from rules.bkcamp.capkeep import owned_member, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
-from rules.bkcamp.vstrike import vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_need, vs_power, vs_shift, vs_turret, vs_walk, vs_xthrottle
+from rules.bkcamp.vstrike import vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_need, vs_open, vs_power, vs_rank, vs_shift, vs_turret, vs_walk, vs_xthrottle
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
@@ -471,6 +471,7 @@ def _emit_muster(c):
     fb.label('ffl_fm')
     fb.op('Bool', dst=ffst, value=False)
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
+    vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft')  # a strike pass: a neutral / leader village or the running capture needs no direction toward V
     fb.op('JNull', reg=stg, offset='ffl')
     fb.op('JSGte', a=ffdb, b=ffsd, offset='ffl_ng')  # not nearer the base than our staging at all: no step
     fb.label('ffl_sgk')
@@ -608,8 +609,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffpn, src=ffq)
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_pw')
-    # a foothold: nearest to our staging (our side), else to the base; a step: BC_STEP_KEY + its distance to B (any
-    # foothold first, then the step that gains most)
+    # a foothold: nearest to our staging (our side), else to the base; a step: BC_STEP_KEY + its distance to B (foothold first)
     fb.op('Mov', dst=ffq, src=ffdb)
     fb.op('JTrue', cond=ffst, offset='ffl_st')
     fb.op('JNull', reg=stg, offset='ffl_pick')
@@ -630,6 +630,7 @@ def _emit_muster(c):
     fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_REACH_KEY))
     fb.label('ffl_rk')
     vs_if(fb, vsm, ffc, be, mov=(ffq, b.const('f64', -1)))  # the strike village ranks before every step / foothold (its power test passed above)
+    vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq)  # then the neutral / leader village by its Hegemony weight
     if pinned:
         fb.op('JFalse', cond=ffpin, offset='ffl_npk')
         fb.op('Mov', dst=ffv, src=ffc)
