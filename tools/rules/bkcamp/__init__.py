@@ -50,10 +50,13 @@ def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
     fb.op('Bool', dst=rc, value=False)
     left = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=left, src=b.const('f64', 0))
+    na = fb.reg(cx.t('i32'))  # the member's army count for `nrel`, set on every path (`mlen` only after the null tests)
+    fb.op('Mov', dst=na, src=b.const('i32', 0))
     fb.op('JNull', reg=stg, offset=u + 'e')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset=u + 'e')
     my, mlen = _my_armies(fb, b, fac, u + 'e')
+    fb.op('Mov', dst=na, src=mlen)
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     # the peace's time left against the walk back; no reading (no owner): hold, never recall
     fb.op('JNull', reg=be, offset=u + 'nl')
@@ -109,7 +112,7 @@ def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
     fb.label(u + 'r')
     _throttle(fb, b, cx, 'bcnr', fac, 30, u + 'd')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nrel'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
-                                          ('n', fb.dyn(n)), ('na', fb.dyn(mlen)), ('left', left)])
+                                          ('n', fb.dyn(n)), ('na', fb.dyn(na)), ('left', left)])
     fb.label(u + 'd')
 
 
