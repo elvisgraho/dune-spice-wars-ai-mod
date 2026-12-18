@@ -125,6 +125,17 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
     # the same point sent within FLEE_RESEND_T s: skip (the movementMode test vanilla's Reposition uses never
     # matched here: the Move's stored Target isn't the point as given, match 2026-10-25 1028)
     # Arrival ends ownership (fmt), but the last accepted destination still throttles duplicate Moves.
+    # A Flee point the army already stands at (within FLEE_ARRIVE_R) is no retreat: skipped, so the fight it is in goes on.
+    # Accepted, it read as arrived at once, released the site, and vanilla's Attack came back 0.5 s later: Attack / Flee /
+    # Idle every ~1.5 s (Atreides #2178, govlead 20261218-012646 g1401-1406, g1555-1562). Vanilla's other Flee point
+    # (the real retreat, 44 away) is a separate call and goes through when it is not skipped here.
+    rx, ry = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=rx, a=b.field(army, 'posx'), b=px)
+    fb.op('Sub', dst=ry, a=b.field(army, 'posy'), b=py)
+    fb.op('Mul', dst=rx, a=rx, b=rx)
+    fb.op('Mul', dst=ry, a=ry, b=ry)
+    fb.op('Add', dst=rx, a=rx, b=ry)
+    fb.op('JSLt', a=rx, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset='fo_skip')
     sent, fmx, fmy = (_global_map(fb, b, cx, key) for key in ('fmsent', 'fmx', 'fmy'))
     # One owner across fights: an army in two fights is dispatched a Flee per fight each tick, each to its own point
     # (Atreides 32054, match 105315 g6401: two Moves per tick alternating 357,704 / 833,877, 23 reversals). While the
