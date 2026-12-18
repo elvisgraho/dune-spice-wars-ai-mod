@@ -225,7 +225,7 @@ def _install(cx, helpers, new_ids):
     new_ids.update({helpers['claim'], helpers['held']})
     helpers['trip'] = build_trip(cx)  # rules/travel.py: supply distance, deep desert at its real drain
     new_ids.add(helpers['trip'])
-    vcore = build_vsup_core(cx)  # rules/vsup.py: the vanilla siege supply check, one measure (raidsup, siege-join)
+    vcore = build_vsup_core(cx, land)  # rules/vsup.py: the vanilla siege supply check, one measure (raidsup, siege-join)
     helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
     new_ids.update({vcore, helpers['vsup']})
     helpers['route'] = build_route(cx)  # rules/travel.py: next zone on a path around the deep desert

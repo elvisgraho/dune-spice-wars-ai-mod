@@ -214,7 +214,7 @@ def _vsup_walk(fb, b, cx, a, leg, s, cost):
     fb.end_try(g)
 
 
-def build_vsup_core(cx):
+def build_vsup_core(cx, land):
     """aimod_vsupc(a, leg) -> true when army a walking a leg `leg` long off our land passes vanilla's siege supply check
     (AIOrders.hx:1943: InsufficientSupply in Waiting when the path cost > SD_VAN_K x the lowest order army's supply).
     One measure for every siege launcher (raid `aimod_raidsup`, siege-join's candidate and add filters via
@@ -231,8 +231,21 @@ def build_vsup_core(cx):
     fb.op('JNull', reg=0, offset='end')
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', 0), b=b.const('f64', 0), offset='end')
     cost, cap, q = (fb.reg(cx.t('f64')) for _ in range(3))
+    ae0 = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae0, src=0)
     fb.op('Mul', dst=cost, a=1, b=_ratio(fb, b, SUP_U * VSUP_PATH))  # the estimate where the path can't be read
     _vsup_walk(fb, b, cx, 0, 1, 3, cost)
+    # the army's own walk to the rally point (engine: fillArmySteps prices army -> rally slot first, then rally -> target;
+    # f@41229 / f@41255): an army farther than RALLY_NONE_R from the target rallies on our land, and what it walks to get
+    # there outside our zones drains too. Priced at the straight rate from its distance to our land (the path walk above
+    # starts at the rally point). Smugglers' Aldalus Liberate, 9 armies 148-233 out, died InsufficientSupply 1.5 s
+    # after launch at supply 128 (killplan 070433)
+    fb.op('JNull', reg=3, offset='vrx')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ae0, 3), b=b.const('f64', RALLY_NONE_R), offset='vrx')
+    fb.op('Call2', dst=q, fun=land, arg0=b.call('ent.Entity.get_owner', ae0), arg1=ae0)
+    fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, SUP_U * VSUP_PATH))
+    fb.op('Add', dst=cost, a=cost, b=q)
+    fb.label('vrx')
     fb.op('Mul', dst=cap, a=b.call('ent.Army.get_supply', 0), b=_ratio(fb, b, SD_VAN_K))
     fb.op('JFalse', cond=2, offset='vc')  # the engine reads no drop for this target
     fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', 0), offset='vc')
@@ -249,6 +262,10 @@ def build_vsup_core(cx):
     fb.op('JSLte', a=q, b=cap, offset='vc')
     fb.op('Mov', dst=cap, src=q)
     fb.label('vc')
+    # the last priced cost / cap per army (maps `vsq` / `vsk`): ride.py's `wfail` row logs them for the cancelled order's
+    # lowest-supply army, so the next InsufficientSupply shows how far our pricing sat from the engine's
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'vsq'), fb.dyn(ae0), fb.dyn(cost))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'vsk'), fb.dyn(ae0), fb.dyn(cap))
     fb.op('JSLte', a=cost, b=cap, offset='end')
     fb.op('Bool', dst=res, value=False)
     fb.label('end')

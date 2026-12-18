@@ -426,6 +426,8 @@ def build_wplan(cx, helpers, new_ids):
     wn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=wn, src=b.const('i32', 0))
     wmin, wfar, wq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    wlo = fb.reg(cx.t('ent.Entity'))  # that army (its priced cost / cap, maps `vsq` / `vsk`, rules/vsup.py)
+    fb.op('Null', dst=wlo)
     wsup = fb.reg(cx.t('f64'))  # the lowest absolute supply (what vanilla's check prices: cost > SD_VAN_K x it)
     fb.op('Mov', dst=wsup, src=b.const('f64', 99999))
     fb.op('Mov', dst=wmin, src=b.const('f64', 9))
@@ -445,6 +447,7 @@ def build_wplan(cx, helpers, new_ids):
     fb.op('Mov', dst=wq, src=b.call('ent.Army.get_supply', wa))
     fb.op('JSGte', a=wq, b=wsup, offset='wu_sp')
     fb.op('Mov', dst=wsup, src=wq)
+    fb.op('Mov', dst=wlo, src=wa)
     fb.label('wu_sp')
     fb.op('SDiv', dst=wq, a=b.call('ent.Army.get_supply', wa), b=b.call('ent.Army.get_maxSupply', wa))
     fb.op('JSGte', a=wq, b=wmin, offset='wu_s')
@@ -463,9 +466,20 @@ def build_wplan(cx, helpers, new_ids):
     fb.op('JNull', reg=wtg, offset='wld_n')
     fb.op('Call2', dst=wld, fun=helpers['land'], arg0=fac, arg1=wtg)
     fb.label('wld_n')
+    wcst, wcap = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=wcst, src=b.const('f64', 0))
+    fb.op('Mov', dst=wcap, src=b.const('f64', 0))
+    fb.op('JNull', reg=wlo, offset='wc_n')
+    wcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'vsq'), fb.dyn(wlo))
+    fb.op('JNull', reg=wcv, offset='wc_n')
+    fb.op('SafeCast', dst=wcst, src=wcv)
+    wcv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'vsk'), fb.dyn(wlo))
+    fb.op('JNull', reg=wcv2, offset='wc_n')
+    fb.op('SafeCast', dst=wcap, src=wcv2)
+    fb.label('wc_n')
     _log_ev(fb, b, cx, helpers, 'wfail', [('f', fb.get(fac, 'kind')), ('tgt', _otgt(fb, b, cx, o)), ('r', 1),
                                           ('n', fb.dyn(wn)), ('min%', wmin), ('far', wfar), ('sup', wsup),
-                                          ('ld', wld), ('oid', fb.get(o, '__uid')),
+                                          ('cst', wcst), ('cap', wcap), ('ld', wld), ('oid', fb.get(o, '__uid')),
                                           ('sa', b.cast(fb.get(o, 'siegeAction'), 'String'))])
     fb.label('wl_no')
     fb.end_try(g)

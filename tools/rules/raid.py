@@ -22,7 +22,7 @@ the refill stay, else the weakest; the rest are released; logged act split). Fir
 - starve (our own Liberate in Action at no progress, `rord`: every army that still has supply above the way home (RAID_WALK_U x its
   distance to our land + SUP_RESERVE) is within RAID_STALL of that line; one army with more keeps the siege; armies already
   below the line are ignored; logs H armies on the line, M armies; a pillage is never judged: its refill ends the stall);
-- weak (still walking, phase < Engage; only raids we launched, map `rord`: vanilla's sieges are siege-join's): the battle forecast (rules/forecast.py) with the raid's armies over RAID_FC_T
+- weak (still walking, phase < Engage; only raids we launched, map `rord`: vanilla's sieges are siege-join's): the battle forecast (rules/forecast.py) with the raid's armies over the raid window (raidlaunch RAID_FC_T / RAID_FC_T_OWN against an owned village)
   below ABORT (relief arrived; in the fight the vanilla fight retreat decides). The launch's final gate is the same
   forecast with the picked armies at RAID_FC_ENTER (refuse why fc).
 
@@ -65,7 +65,7 @@ from rules import bkstate as bks
 from rules.bkstate import plan_did
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.raidlaunch import RAID_FC_T, raid_launch
+from rules.raidlaunch import raid_fc_window, raid_launch
 
 
 def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend, militia, threat, free, home,
@@ -325,7 +325,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     wfc = fb.reg(cx.t('f64'))
     w_atk = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=w_atk, value=True)
-    fb.op('CallN', dst=wfc, fun=helpers['forecast'], args=[fac, ve, b.const('f64', RAID_FC_T), w_atk, units])
+    fb.op('CallN', dst=wfc, fun=helpers['forecast'], args=[fac, ve, raid_fc_window(fb, b, cx, ve), w_atk, units])
     # the forecast's own sides for the abort row (fo / ft): Fremen's Tab-lab Liberate read 1.37 at launch and 0.65 nine
     # game-seconds later (killplan 070433) with no way to tell which side moved (read before the joint call below
     # overwrites the maps)
