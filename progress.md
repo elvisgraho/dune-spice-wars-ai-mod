@@ -62,11 +62,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   jump (165k -> 534k) was partner credit leaving with the partners' muster, not a forecast fault. Check: `bcamp spare`
   rows in phase 1 under press; Annex / Liberate orders on the leader's villages; the go still departs when `Pm` meets
   the bar; `rq` moves smoothly with `Pm`, no claim / release flip per pass.
-  Built (177) (f31a6d8, unrun; refines ebc1b8c, 638d791): `main-rank` scores NaN a Main_* kind no district takes (all
-  NotEnoughSpace) or whose benefit is unusable now (Manpower / TrainingSlot givers without free Command Points,
-  `_cp_thr`; Influence capacity / charter / vote kinds below CN_SURPLUS_KEEP of the cap); row `mdead`. Ruled out:
-  main-base dismantle-and-replace (no refund found, full price again). Check: Atreides `bres` r 77 on Main_* = 0
-  (144005: 14); `mdead` why use for RecruitCenter / MilitaryAcademy while `cpf` < 4.
+  Built (177) (f31a6d8 + 487777e, unrun; refines ebc1b8c, 638d791): `main-rank` scores NaN a Main_* kind no district
+  takes (all NotEnoughSpace) or whose benefit is unusable now (Manpower / TrainingSlot givers without free Command
+  Points, `_cp_thr`; Influence capacity / charter / vote kinds below CN_SURPLUS_KEEP of the cap and with no live charter
+  / Governor plan: `cnres` > 0 or map `cnpl` posted by `emit_surplus_invest` within CN_BEAT; LandsraadQuarters halves
+  each charter click, `getInvestmentCost` attribute 834); row `mdead`. Ruled out: main-base dismantle-and-replace (no
+  refund found, full price again). Check: Atreides `bres` r 77 on Main_* = 0 (144005: 14); `mdead` why use for
+  RecruitCenter / MilitaryAcademy while `cpf` < 4; LandsraadQuarters / CouncilChamber `bstart` only near the Influence
+  cap, with a `rsv` row or `cnact` `surp` within 300 s.
   Built (176) (016d94f + 0d83073, unrun; narrows the (140) reading of 951fde3): the village strike's partner credit
   after the launch is the power at V or within VS_ARR_T 45 s of it (`vs_held`), not the claimed power; the raid's `foot`
   hold on V ends (`vs_released`) when no `footgo` came within BC_FF_GO_T + `bcvsd` of V's pick. 144005: lone sieges at
