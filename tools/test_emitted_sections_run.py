@@ -3300,7 +3300,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual((a in fled, a in pending), (recorded, recorded))
 
     # research requests (rules/research.py `build_research_steer`): plumbing only, no pick is judged
-    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None, race=False, ends=None, water=10.0):
+    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None, race=False, ends=None, water=10.0, auth=None):
         """One run of the rsteer wrapper after vanilla's score call, for Fremen at plan `level` against a leader with a
         real finish in 40 days. Returns (probe, faction, score map)."""
         fac, ld, st = fac or Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(time=now)
@@ -3322,6 +3322,9 @@ class EmittedSectionsRun(unittest.TestCase):
             p.handlers[ids['ent.Faction.getCachedResNetProd']] = lambda f, i: water
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=st))
         p.maps[p.map_ids['aend']] = dict(ends or {})   # the faction's last launch end (rules/annex/supplyblock.py)
+        if auth and 'acmin' in p.map_ids:   # (cheapest Annex cost, Authority stock): the reserve reading `trade.auth_bound` reads
+            p.maps[p.map_ids['acmin']], p.maps[p.map_ids['acmt']] = {fac: auth[0]}, {fac: now - 10.0}
+            p.handlers[ids['ent.Faction.getResource']] = lambda f, i: auth[1]
         p.maps[p.map_ids['bkv']] = {fac: level}
         p.maps[p.map_ids[V_TGT]] = {fac: ld}   # the faction's own campaign target (armyclaims._bk_target reads `vtgt`)
         p.maps[p.map_ids['vtgt']] = {fac: ld}  # `_bk_target` reads the faction's own target
@@ -3362,6 +3365,13 @@ class EmittedSectionsRun(unittest.TestCase):
         p, _, _ = self._rsteer(0, fac=fac, ends={fac: 'NotEnoughArmies'})
         self._rsteer(0, p=p, fac=fac, ends={fac: 'Success'})
         self._rsteer(0, p=p, fac=fac, ends={fac: 'NotEnoughArmies'}, water=40.0)
+
+    def test_authority_bound_cap_owner_runs_to_its_end(self):
+        """Plumbing only: the cap owner (research) runs to its end with an Annex reserve reading above the Authority stock and
+        with the stock above it, capped (net Command Points under CP_SHORT) and not; which key it posts is judged live."""
+        fac = Obj(kind='Smugglers')
+        for water, auth in ((10.0, (202.0, 44.0)), (10.0, (202.0, 300.0)), (-5.0, (202.0, 44.0)), (-5.0, (202.0, 300.0))):
+            self._rsteer(0, fac=fac, water=water, auth=auth)
 
     def _reach_water(self, kind, refused, water=10.0, add='Success', main=False):
         """One run of the reach-water score wrapper (rules/build.py) over a Fremen pair at a village of wind 5; returns (probe, score)."""
