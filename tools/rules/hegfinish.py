@@ -104,6 +104,28 @@ def _pa_auth_cost(fb, b, cx, x, s):
     fb.op('JAlways', offset=head)
     fb.label(done)
     return out
+def _paid_annex(fb, b, cx, x, s):
+    """f64 register = the Authority faction `x` paid to START the Annex occupation of structure `s` (ent.Structure register): the engine
+    records it per village and faction when the siege starts (`SiegeComponent.implInlineStartOccupationAction`:
+    `Structure.factionData.map[x].lastCaptureCost` = the cost less its no-refund part, `lastCaptureNoRefund`; replicated state like
+    `Structure.capture`). The price at the START, not `_annex_cost` read when the occupation is first seen (it moves with the villages
+    the faction owns by then). 0 when there is no record (the caller keeps `_annex_cost`)."""
+    out, nr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=out, src=b.const('f64', 0))
+    done = _uid('vpa')
+    fd = b.field(s, 'factionData')
+    fb.op('JNull', reg=fd, offset=done)
+    mp = b.field(fd, 'map')
+    fb.op('JNull', reg=mp, offset=done)
+    rec = b.cast(b.call('haxe.ds.ObjectMap.get', b.cast(mp, 'haxe.ds.ObjectMap'), fb.dyn(x)), 'ent.FactionData')
+    fb.op('JNull', reg=rec, offset=done)
+    fb.op('Mov', dst=out, src=b.field(rec, 'lastCaptureCost'))
+    fb.op('Mov', dst=nr, src=b.field(rec, 'lastCaptureNoRefund'))
+    fb.op('Add', dst=out, a=out, b=nr)
+    fb.label(done)
+    return out
+
+
 VH_T = 30         # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
 VH_N = 3           # captures kept: the nearest neutral or enemy villages to the main base, in that order
 VH_TAXES = 3       # spice taxes projected (one per report, the next payable one and the two after it)
@@ -691,7 +713,13 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=best, src=lbest)
         fb.op('Mov', dst=ve, src=lbest)
         fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, lbest, x))
-        lpc_ = _uid('vhlc')
+        lpc_, lpa_ = _uid('vhlc'), _uid('vhla')
+        fb.op('JNotEq', a=lpk, b=b.const('i32', 0), offset=lpa_)  # an Annex occupation: what its start paid (`_paid_annex`)
+        pdl_ = _paid_annex(fb, b, cx, x, lbest)
+        fb.op('JSLte', a=pdl_, b=b.const('f64', 0), offset=lpc_)
+        fb.op('Mov', dst=cost, src=pdl_)
+        fb.op('JAlways', offset=lpc_)
+        fb.label(lpa_)
         fb.op('JEq', a=lpk, b=b.const('i32', 0), offset=lpc_)  # a running Peaceful Annexation paid its own price (the ability's, not the Annex cost)
         pcl_ = _pa_auth_cost(fb, b, cx, x, lbest)
         fb.op('JSLte', a=pcl_, b=b.const('f64', 0), offset=lpc_)
