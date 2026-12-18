@@ -7,6 +7,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
+  min); agents on: Built (67)-(80) Check lines, the kill campaign, macro play vs optimal. Merged after: Built (81), (82).
 - Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
   g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
   at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
