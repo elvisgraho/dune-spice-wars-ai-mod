@@ -76,6 +76,7 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
   qhold : f, price, stock, cost, rem, net, late, slack (a Spice-costing quest's auto-completion refused: the tax would go uncovered; late = s past the due date, slack < 0 = Spice short after paying; rules/questhold.py)
   sphold : f (vanilla's checkCHOAMShares skipped: f's own main base is besieged; rules/siegespend.py)
   rchoam : f, plan (CHOAM stake plan live 1 / none 0 for the research steer; the CHOAM techs are cut without one; rules/research.py)
+  rpass : f, live (the Crafts Workshop can pay: a special-region village owned or landing soon 1 / not 0; the unlock development is cut at 0; rules/research.py)
   sgnear : f, th (own main base counts as besieged only because hostile armies stand at its door (within LOCAL, or arriving within HORIZON), power th; rules/bkstate.py own_base_siege)
   dtru  : f, a, to, src (an army a of a faction at Peace with f taken for an enemy and dropped; src defense = checkStructures' Defense group, defworm = addOrder's Defense worm test, action = checkActionOrder's ArmyFight; once per faction per 30 s; rules/army.py defense-truce / peace-targets)
   cpdis : f, a, cp, free (CP overflow: temporary army a disbanded, cp = its CP upkeep, free = net CP before; rules/army.py)

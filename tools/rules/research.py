@@ -68,6 +68,7 @@ unconditional (govlead 065454, killplan 5df3d8a7): every `vplan` plan was `none`
 owners (victory response + a deadline of half the real finish ETA) never posted: Lay of the Land came d136-171 or never,
 Local Dialect Studies behind the CHOAM chain, Outpost Logistics only for Fremen / Harkonnen. Annex is Authority-bound for
 every faction and each village is +600 Hegemony and +0.5 Knowledge a day, so the savings pay from the first village.
+The passive cut (`_passive_cut`): with no special village owned or landing soon (`_passive_live`, the passive owner's own test) the faction's own Crafts Workshop unlock development loses RR_W in vanilla's score map, so vanilla's pick does not take it either (killplan 73d9e4d5: Harkonnen's Symbols of Authority, cost 403, g4251-4886, no special village all match); row `rpass`.
 The choam owner (`_choam_cut`, `_choam_request`): CHOAM Integration / CHOAM Support lose RR_W in the score map while the faction has no live
 stake plan (map CH_PLAN, rules/chstake.py `plan_stamp`), and with one the owner asks for CHOAM Support (docs/AI-POLICY.md "CHOAM research by
 stake plan"); row `rchoam`.
@@ -106,6 +107,7 @@ OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'choam')   # every own
 CAMPAIGN, GROW, PASSIVE, DEFEND, CAP, CHOAM = OWNERS
 CHOAM_TECHS = ('GridexPlane', 'StructuredWarehouses')   # CHOAM Integration (Branch building, +1 CHOAM agent slot, rate preview) and CHOAM Support (-15% share price, +0.1 Solari rate per share): worth Knowledge only to a faction with shares
 CAP_STAGES = (5, 7)   # the cap owner's keys in order: the Command Post unlock (Military T1: +5 CP, the building's +10), then Military Propaganda's slot (HighCommand: +10 CP)
+PASSIVE_ROW = 'rpsl'   # map: faction -> last passive-unlock state logged as `rpass` (1 the workshop can pay / 0 not)
 CHOAM_ROW = 'rchl'   # map: faction -> last stake-plan state logged as `rchoam` (1 live / 0 none)
 RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
 WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')   # the code of a pick state: the highest reached wins
@@ -289,16 +291,12 @@ def _grow_request(fb, b, cx, fac, now, res):
     fb.label(done)
 
 
-def _passive_request(fb, b, cx, fac, now):
-    """The passive owner: the development that unlocks the Crafts Workshop, while the workshop can pay (it stands only in a
-    special-region village, GENERAL "Hegemony sources"): the faction OWNS a special-region village (`state.villages`: owner
-    the faction, region aiWeight >= 20, as rules/vheg.py), or its own capture plan (hegfinish maps `vhc1`.. landing time,
-    `vhw1`.. Hegemony) holds a village worth VH_SPECIAL more that lands within RR_PASSIVE_SOON days; otherwise it withdraws and
-    the research goes to what pays now (killplan 99cff71a: Harkonnen researched Instill Fear, Monitoring Networks and Symbols of
-    Authority g534-1353, ~600 s of its queue, and owned no special village all match, `vheg` `p` 0). No deadline (a workshop
-    pays from the day it stands), under the grow owner's. A faction that has it reads why `have`. Ac46f57 made the request
-    unconditional (a special village was always near in the killplans before); this keeps its priority and key."""
-    post, done, nx = _uid('rpp'), _uid('rpd'), _uid('rpn')
+def _passive_live(fb, b, cx, fac, now, no):
+    """Jump to `no` unless the Crafts Workshop can pay the faction (it stands only in a special-region village, GENERAL
+    "Hegemony sources"): the faction OWNS a special-region village (`state.villages`: owner the faction, region aiWeight >= 20, as
+    rules/vheg.py), or its own capture plan (hegfinish maps `vhc1`.. landing time, `vhw1`.. Hegemony) holds a village worth
+    VH_SPECIAL more that lands within RR_PASSIVE_SOON days. Read by the request and the cut, so both follow the same village state."""
+    yes, nx = _uid('rpp'), _uid('rpn')
     vl = b.field(_state(fb, b, cx), 'villages')
     fb.op('JNull', reg=vl, offset=nx)
     j = fb.reg(cx.t('i32'))
@@ -317,7 +315,7 @@ def _passive_request(fb, b, cx, fac, now):
     awf = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=awf, src=awd)
     fb.op('JSLt', a=awf, b=b.const('f64', 20), offset=lp)
-    fb.op('JAlways', offset=post)   # an owned special-region village
+    fb.op('JAlways', offset=yes)   # an owned special-region village
     fb.label(nx)
     for k in range(len(VH_CAPS)):
         skip = _uid('rpk')
@@ -325,13 +323,58 @@ def _passive_request(fb, b, cx, fac, now):
         fb.op('JSLt', a=age, b=b.const('f64', -RR_PASSIVE_SOON * DAY), offset=skip)
         val = _map_val(fb, b, cx, _global_map(fb, b, cx, VH_VALS[k]), fac, skip)
         fb.op('JSLt', a=val, b=b.const('f64', VH_SPECIAL), offset=skip)
-        fb.op('JAlways', offset=post)   # a special-region village lands soon
+        fb.op('JAlways', offset=yes)   # a special-region village lands soon
         fb.label(skip)
-    withdraw_research_request(fb, b, cx, fac, PASSIVE)
-    fb.op('JAlways', offset=done)
-    fb.label(post)
+    fb.op('JAlways', offset=no)
+    fb.label(yes)
+
+
+def _passive_request(fb, b, cx, fac, now):
+    """The passive owner: the development that unlocks the Crafts Workshop, while the workshop can pay (`_passive_live`);
+    otherwise it withdraws and the research goes to what pays now (killplan 99cff71a: Harkonnen researched Instill Fear,
+    Monitoring Networks and Symbols of Authority g534-1353, ~600 s of its queue, and owned no special village all match, `vheg`
+    `p` 0). No deadline (a workshop pays from the day it stands), under the grow owner's. A faction that has it reads why
+    `have`. Ac46f57 made the request unconditional (a special village was always near in the killplans before); this keeps its
+    priority and key."""
+    no, done = _uid('rpq'), _uid('rpd')
+    _passive_live(fb, b, cx, fac, now, no)
     post_research_request(fb, b, cx, fac, PASSIVE, Key('unlock', PASSIVE_BUILDING), b.const('f64', RR_P_PASSIVE), None, now)
+    fb.op('JAlways', offset=done)
+    fb.label(no)
+    withdraw_research_request(fb, b, cx, fac, PASSIVE)
     fb.label(done)
+
+
+def _passive_cut(fb, b, cx, helpers, fac, now, res):
+    """The Crafts Workshop unlock is worth Knowledge only while the workshop can pay (`_passive_live`). Without a special-region
+    village in hand or landing soon, the faction's own unlock development (per faction `candidates`: Valuable Trinkets, Harkonnen's
+    Symbols of Authority) loses RR_W in score map `res`, so vanilla's own pick (killplan 73d9e4d5: Harkonnen researched Symbols
+    of Authority, cost 403, g4251-4886 with no special village all match, ahead of Spying Logistic and Cruel Reputation) does
+    not take it. A village taken later lifts the cut at the next pick. Only the unlock itself is cut: its prerequisites keep their
+    own value. Logs `rpass` (f, live 0 / 1) on a change."""
+    f64 = cx.t('f64')
+    cut, done, st = _uid('rpc'), _uid('rpe'), fb.reg(f64)
+    fb.op('Mov', dst=st, src=b.const('f64', 1))
+    _passive_live(fb, b, cx, fac, now, cut)
+    fb.op('JAlways', offset=done)
+    fb.label(cut)
+    fb.op('Mov', dst=st, src=b.const('f64', 0))
+    key = Key('unlock', PASSIVE_BUILDING)
+    for name in factions():
+        nf = _uid('rpf')
+        _is_fac(fb, b, cx, fac, name, nf)
+        for target, _ in candidates(name, key):
+            nx = _uid('rpt')
+            fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(target)), offset=nx)
+            sc = fb.reg(f64)
+            fb.op('SafeCast', dst=sc, src=b.call('haxe.ds.StringMap.get', res, fb.string(target)))
+            fb.op('Sub', dst=sc, a=sc, b=b.const('f64', RR_W))
+            b.call('haxe.ds.StringMap.set', res, fb.string(target), fb.dyn(sc))
+            fb.label(nx)
+        fb.op('JAlways', offset=done)
+        fb.label(nf)
+    fb.label(done)
+    _live_row(fb, b, cx, helpers, fac, st, PASSIVE_ROW, 'rpass', 'live')
 
 
 def _defend_request(fb, b, cx, fac, now):
@@ -429,6 +472,22 @@ def _choam_live(fb, b, cx, fac, now, no):
     fb.op('JSGt', a=age, b=b.const('f64', CH_PLAN_TTL), offset=no)
 
 
+def _live_row(fb, b, cx, helpers, fac, st, row_map, event, field):
+    """Log `event` (f, `field` = f64 register `st`) once when `st` differs from the last one logged for the faction (map `row_map`)."""
+    f64 = cx.t('f64')
+    lm = _global_map(fb, b, cx, row_map)
+    lv, last = b.call('haxe.ds.ObjectMap.get', lm, fb.dyn(fac)), fb.reg(f64)
+    fb.op('Mov', dst=last, src=b.const('f64', -1))
+    nl, same = _uid('rcl'), _uid('rcs')
+    fb.op('JNull', reg=lv, offset=nl)
+    fb.op('SafeCast', dst=last, src=lv)
+    fb.label(nl)
+    fb.op('JEq', a=st, b=last, offset=same)
+    b.call('haxe.ds.ObjectMap.set', lm, fb.dyn(fac), fb.dyn(st))
+    _log_ev(fb, b, cx, helpers, event, [('f', fb.get(fac, 'kind')), (field, st)])
+    fb.label(same)
+
+
 def _choam_cut(fb, b, cx, helpers, fac, now, res):
     """The CHOAM tree is worth Knowledge only to a faction that holds or funds shares (`_choam_live`). Without a plan the two
     techs of CHOAM_TECHS in score map `res` lose RR_W, so vanilla's pick (aiWeights 20 / 25 for the Economy type, killplan
@@ -451,17 +510,7 @@ def _choam_cut(fb, b, cx, helpers, fac, now, res):
         b.call('haxe.ds.StringMap.set', res, fb.string(t), fb.dyn(sc))
         fb.label(nx)
     fb.label(done)
-    lm = _global_map(fb, b, cx, CHOAM_ROW)
-    lv, last = b.call('haxe.ds.ObjectMap.get', lm, fb.dyn(fac)), fb.reg(f64)
-    fb.op('Mov', dst=last, src=b.const('f64', -1))
-    nl, same = _uid('rcl'), _uid('rcs')
-    fb.op('JNull', reg=lv, offset=nl)
-    fb.op('SafeCast', dst=last, src=lv)
-    fb.label(nl)
-    fb.op('JEq', a=st, b=last, offset=same)
-    b.call('haxe.ds.ObjectMap.set', lm, fb.dyn(fac), fb.dyn(st))
-    _log_ev(fb, b, cx, helpers, 'rchoam', [('f', fb.get(fac, 'kind')), ('plan', st)])
-    fb.label(same)
+    _live_row(fb, b, cx, helpers, fac, st, CHOAM_ROW, 'rchoam', 'plan')
 
 
 def _choam_request(fb, b, cx, fac, now):
@@ -634,6 +683,7 @@ def build_research_steer(cx, helpers, new_ids):
     _defend_request(fb, b, cx, 1, now)
     _cap_request(fb, b, cx, 1, now, res)
     _choam_cut(fb, b, cx, helpers, 1, now, res)
+    _passive_cut(fb, b, cx, helpers, 1, now, res)
     _choam_request(fb, b, cx, 1, now)
     owners = [_load_owner(fb, b, cx, 1, now, o) for o in OWNERS]
     dvl = b.call('ent.Faction.get_developments', 1)

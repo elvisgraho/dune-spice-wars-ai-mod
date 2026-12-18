@@ -3629,6 +3629,19 @@ class EmittedSectionsRun(unittest.TestCase):
         p.maps[p.map_ids['vhc1']], p.maps[p.map_ids['vhw1']] = {fac: 130.0}, {fac: 1600.0}
         self._rsteer(0, p=p, fac=fac, villages=[])
 
+    def test_passive_cut_runs_and_logs_its_state_change(self):
+        """Plumbing only: the unlock cut (research `_passive_cut`) runs to its end over a score map holding Harkonnen's unlock
+        development, with no special village and with one, logging one `rpass` row per change of the live flag; no assertion
+        on a score or a pick."""
+        def scores():
+            return Obj({'SurvivalTraining': 0.0, 'SymbolsOfAuthority': 0.0})
+        fac = Obj(kind='Harkonnen')
+        p, fac, _ = self._rsteer(0, fac=fac, villages=[], scores=scores())
+        self.assertEqual(len([r for r in p.logs if r.get('e') == 'rpass']), 1)
+        special = Obj(inf=Obj(props=Obj(aiWeight=20)))
+        self._rsteer(0, p=p, fac=fac, villages=[Obj(owner=fac, zone=special)], scores=scores())
+        self.assertEqual(len([r for r in p.logs if r.get('e') == 'rpass']), 2)
+
     def test_choam_plan_owner_runs_with_and_without_a_stake_plan(self):
         """Plumbing only: the CHOAM tree cut and the `choam` owner (rules/research.py) run to their end with no stake stamp and
         with a live one (map `chplan`, rules/chstake.py), each logging one `rchoam` row on its change; no assertion on a
