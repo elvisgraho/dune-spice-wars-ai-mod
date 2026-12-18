@@ -22,9 +22,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
   each: (46) Atreides no `cdem` (Crafts Workshop g3732); (48) -> Built (68); (53) -> Built (67); (56) / (63) Atreides `areach pa
   MissingResources([])` x9 at au 435-500, 22-24 idle armies; (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
-  `rally race rem` 303-535; (45) / (52) Harkonnen `raid start` Sand-fir `aa false` at au 330-366 vs c 142. (54), (57),
+  `rally race rem` 303-535; (45) / (52) -> Built (69). (54), (57),
   (61): no Annex / Pillage on a `vhu` village or an Atreides one; (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5
   armies for base 38.4k -> 36.2k): wait for the kill analysis.
+  Built (69) (ad646ed, unrun; refines 2125d85): Harkonnen's neutral Pillages of Sand-fir (g2700, 11 armies, `weak`
+  g2727) and Hal-Al'fir (g3040) went through the leader-forecast exception (`fcsoon`): Atreides' public forecast listed
+  both (`c2` 2 / 3 d) with `lq` 0 and no Atreides Annex order g2500-3500, while Harkonnen had Authority 291-366 vs cost
+  142-201. `_forecast_lands_soon` now needs a live public capture (`vhl*p`); a guess slot is ours to Annex. `raid start`
+  logs `an` (Annex scan size) and `ak` (`okc` size). Agent on: Harkonnen had no `acand` / `ascore` g2060-3230 while 11
+  armies were free for a raid. Check: no `raid start` on a neutral guess slot; `skip why annex`, then an Annex order.
   Built (68) (a575951, unrun; log only): no `cnact surp` in 082449 because Smugglers, at the Influence cap (200, obj
   none, `rv` 0) g2400-3240, read Standing 224 / 237 at councils 4-5 (`cnf sd`), under the 250 every non-Governor charter
   needs (Representative 350): no charter passed `isEligible`, and `emit_surplus_invest` left silently. It now logs the
