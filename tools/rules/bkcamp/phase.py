@@ -614,7 +614,7 @@ def _emit_phase(c):
     # refilling, held or claimed away) must reach the same near bar. M keeps a wave's armies as they are (a hurt wave must not end its
     # go by shrinking M), so right after a strike it still read the whole wave: killplan 20261218-000633 g2935, M 558k, Fremen 26 busy,
     # Harkonnen 9 refill, Smugglers 10 claim; the ring read 16k and the go ended in `kabort` + 120 s regroup (g3095). Short of it the
-    # campaign musters (no regroup wait; its go test reads the dispatch-honest M of phase 1). A solo member that can hurt the base passes
+    # campaign musters (no regroup wait; its go test reads the dispatch-honest M of phase 1)
     rdy, rq3 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rdy, src=mm_)
     rfs3 = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')

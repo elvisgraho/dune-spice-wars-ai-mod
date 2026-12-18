@@ -301,7 +301,9 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(why=why):
                 base, fac = Obj(life=life), Obj(kind='F')
                 p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base, ph=2, nph=3, t=now, el=10.0,
-                                 st=Obj(factions=Arr([]), time=now), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
+                                 st=Obj(factions=Arr([fac]), time=now), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
+                for name, value in ((bks.CAMP_BASE, base), (bks.GO_PW_T, now), (bks.GO_PW, 1300.0)):
+                    p.maps[p.map_ids[name]][fac] = value
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
                 if strike is not None:
                     p.maps[p.map_ids[bks.STRIKE]][base] = strike
@@ -313,14 +315,23 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_rearm_in_place_needs_the_force_a_go_needs(self):
         """A go that starts again in place (`p_rearm`: spent strike, lost wave) stays phase 2 only with the reach at the go bar
-        (max(M, Pm) >= kkill x Da) and the near power in the circle (M >= BC_GO_NEAR x Da), the two tests of the muster's own go;
-        short of either it musters (phase 1), the muster's hold and exit bar deciding after."""
+        (max(M, Pm) >= kkill x Da), the near power in the circle (M >= BC_GO_NEAR x Da) and the members' posted ready power
+        (`bcgp`, the armies the dispatch can send now) at that near bar; short of any it musters (phase 1), the muster's hold and
+        exit bar deciding after."""
+        from rules import bkstate as bks
         from rules.bkcamp.phase import BC_GO_NEAR
-        da, kk = 1000.0, 1.25
-        for why, mm, pm, want in (('both', max(kk, BC_GO_NEAR) * da + 1, 0.0, 2), ('reach by Pm, M in the circle', BC_GO_NEAR * da + 1, kk * da + 1, 2),
-                                  ('reach short', BC_GO_NEAR * da + 1, kk * da - 1, 1), ('M short', BC_GO_NEAR * da - 1, kk * da + 1, 1)):
+        da, kk, now = 1000.0, 1.25, 1000.0
+        for why, mm, pm, ready, want in (('both', max(kk, BC_GO_NEAR) * da + 1, 0.0, None, 2),
+                                         ('reach by Pm, M in the circle', BC_GO_NEAR * da + 1, kk * da + 1, None, 2),
+                                         ('reach short', BC_GO_NEAR * da + 1, kk * da - 1, None, 1),
+                                         ('M short', BC_GO_NEAR * da - 1, kk * da + 1, None, 1),
+                                         ('ready short', max(kk, BC_GO_NEAR) * da + 1, 0.0, BC_GO_NEAR * da - 1, 1)):
             with self.subTest(why=why):
-                p = self.p.setup('_emit_phase', bsc=1.0, fac=Obj(), be=Obj(life=0.5), ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk)
+                fac, base = Obj(), Obj(life=0.5)
+                p = self.p.setup('_emit_phase', bsc=1.0, fac=fac, be=base, ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk, t=now,
+                                 st=Obj(factions=Arr([fac])))
+                for name, value in ((bks.CAMP_BASE, base), (bks.GO_PW_T, now), (bks.GO_PW, mm if ready is None else ready)):
+                    p.maps[p.map_ids[name]][fac] = value
                 self.assertEqual(p.run('p_rearm', {'p_set'}), 'p_set')
                 self.assertEqual(p.regs[p.frame['nph']], want)
 
@@ -904,7 +915,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac = Obj(kind='F')
                 a = Obj(isMilitia=False, owner=fac, **state)
                 bz = Obj()
-                p = self.p.setup('_emit_go', t=100, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
+                p = self.p.setup('_emit_go', t=100, gdep=0.0, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
                                  bcmc={}, be=Obj(posx=0, posy=0, land=500, zone=bz))
                 if drop == 'sdcamp':
                     p.maps[p.map_ids['sdcamp']][fac] = 98.0
@@ -935,7 +946,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac, leader = Obj(kind='F'), Obj(kind='L')
                 a, other = Obj(isMilitia=False, owner=fac), Obj(isMilitia=False, owner=fac)
                 order = Obj(units=[a, other], type=MILITARY, priority=prio, target=Obj(owner=leader if mine else None))
-                p = self.p.setup('_emit_go', t=100, garr=[a], orders=[order], bcmc={},
+                p = self.p.setup('_emit_go', t=100, gdep=0.0, garr=[a], orders=[order], bcmc={},
                                  be=Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader))
                 helpers, cx = p.frame['helpers'], p.frame['cx']
                 p.logs.clear()  # the probe's log is shared by every subtest: a `take` row of an earlier case is not this one's

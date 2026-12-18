@@ -327,7 +327,7 @@ class Probe:
             return self.hegemony_amount(args[1])
         raise AssertionError(f'unsupported call {name} (function {fid}, emitted by {self.built.get(fid, (None,))[0]}) {args}')
 
-    def run(self, start, stops, limit=10000, before_op=None):
+    def run(self, start, stops, limit=40000, before_op=None):
         pc = self.fb.labels[start] if isinstance(start, str) else start
         stop_at = {self.fb.labels[s] if isinstance(s, str) else s: s for s in stops}
         for _ in range(limit):
