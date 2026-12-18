@@ -233,6 +233,7 @@ VH_DUE = 'vhdue'   # faction -> ObjectMap village -> earliest game time its capt
 VH_SEEN = 'vhseen'  # faction -> ObjectMap village -> game time the capture was last seen executing (the overdue clock only runs on a capture
 #                    executed without a break: an order cancelled and given again later starts a new clock; killplan 20261218-003120 Atreides'
 #                    Sha-dud read 77 d at its Annex order, 2300 s after a first landing forecast that nobody executed)
+VH_WEAK = 'vhweak'  # faction -> ObjectMap village -> the scan time (game s) at which the power test judged it too weak (`_scan_captures`)
 VH_SEEN_GAP = 3 * VH_T  # s: a capture not seen executing for this long (scans come every VH_T) lost its clock
 VH_CKM, VH_UAM = 'vhck', 'vhua'  # faction (+ 'p') -> mask (1 / 2 / 4) of the slots whose day the overdue clock / the Authority wait of an unpaid executing Annex decided (`vheg` `ck` / `ua`)
 VH_PKM = 'vhpk'    # faction (+ 'p' public) -> mask (1 / 2 / 4) of the capture slots that are a PEACEFUL Annex (running, or the likely next one)
@@ -592,7 +593,9 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     """The VH_N neutral or enemy villages (not ours) that land soonest for x (each pick the soonest of the rest; was: nearest to the main base): for each the days until it is ours = max(the nearest army's
     arrival (aimod_eta, walking or by airfield), the Authority wait for the cumulative Annex cost of it and the ones
     before it) + the siege (ANNEX_DAYS neutral, OCCUPY_DAYS enemy). Writes the landing game time into map VH_CAPS[k], its hegemony into VH_VALS[k] (removed when there is no such village).
-    The chosen force is checked here, not through the army-array forecast (which counts every supplied unit)."""
+    The chosen force is checked here, not through the army-array forecast (which counts every supplied unit). A candidate x's power
+    cannot take (the launch gate's forecast ratio under its bar, `sfc`; a neutral one under the siege keep's) is no capture: it is skipped, so
+    a village held by 1-2M against a 0.4M stack does not land in days (killplan 20261218-164535). A live order is kept."""
     sfx = 'p' if pub else ''  # pub: the PUBLIC picture (no own orders), separate maps; the default one is x's own picture
     me = fb.reg(cx.t('ent.Entity'))
     mb = b.call('ent.Faction.get_mainBase', x)
@@ -681,6 +684,10 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     for r_ in q_c + q_v + q_w + q_s:
         fb.op('Mov', dst=r_, src=b.const('f64', 0))
     bv = fb.reg(cx.t('f64'))  # Hegemony of the slot's current best candidate (a tie on the day goes to the dearer village)
+    from rules.siege import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window  # here: rules/siege.py imports this module
+    pw_bar, pw_r, pw_o, pw_h, pw_t, pw_c = (fb.reg(cx.t('f64')) for _ in range(6))  # the power test of a candidate (below)
+    pwf = _fac_map(fb, b, cx, VH_WEAK, x)  # village -> game time of the scan that judged it too weak for x
+    fb.op('Mov', dst=pw_t, src=b.const('f64', siege_window('Annex')))
     for k, name in enumerate(VH_CAPS):
         name = name + sfx
         best = fb.reg(cx.t('ent.Structure'))
@@ -750,6 +757,36 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         # (killplan 100309 g2640-2830: Marnit's slot moved 1 -> 3 as the armies moved, `fin` 13 -> 31)
         tk_ = _uid('vhtk')
         fb.op('JSGt', a=d, b=bd, offset=lp)
+        # the power test the launch uses: a village x's armies cannot take is no capture that lands in days (match 20261218-164535:
+        # Fremen's slots sat on enemy villages held by 1.1-1.9M against its 0.3-0.5M, c1 1 day for ~1100 s, `fin` 6 against the real
+        # 63, and the others read the phantom race). A Peaceful Annexation takes no siege, so it needs no test; an enemy village is
+        # judged at the launch gate's bar (`sfc`, siege.emit_fc_bar), a neutral one at the siege keep's (`sinc`), a village another
+        # faction besieges is refused, as the Annex pick's power drop reads them (rules/annex/powerdrop.py)
+        pw_no, pw_ok, pw_nb, pw_fc = (_uid(p_) for p_ in ('vhpn', 'vhpo', 'vhpb', 'vhpf'))
+        _peace_ok(fb, b, cx, x, w, pw_no)
+        fb.op('JAlways', offset=pw_ok)
+        fb.label(pw_no)
+        pw_ow = b.call('ent.Entity.get_owner', we)
+        fb.op('JNull', reg=pw_ow, offset=pw_nb + 'n')
+        # judged too weak at this scan already (an earlier slot, or the other picture of the same scan: one answer per village per scan)
+        pw_pv, pw_cn = b.call('haxe.ds.ObjectMap.get', pwf, fb.dyn(we)), _uid('vhpc')
+        fb.op('JNull', reg=pw_pv, offset=pw_cn)
+        fb.op('SafeCast', dst=pw_c, src=pw_pv)
+        fb.op('JSGte', a=pw_c, b=t, offset=lp)
+        fb.label(pw_cn)
+        emit_besieged(fb, b, cx, x, w, pw_nb)
+        fb.op('JAlways', offset=lp)  # besieged by another faction: the launch gate refuses it
+        fb.label(pw_nb)
+        emit_fc_bar(fb, b, cx, x, None, pw_bar)
+        fb.op('JAlways', offset=pw_fc)
+        fb.label(pw_nb + 'n')
+        fb.op('Mov', dst=pw_bar, src=_ratio(fb, b, SIEGE_KEEP_BAR))
+        fb.label(pw_fc)
+        emit_fc_ratio(fb, b, cx, helpers, x, we, pw_t, pw_r, pw_o, pw_h, pw_ok)  # no reading: it stays
+        fb.op('JSGte', a=pw_r, b=pw_bar, offset=pw_ok)
+        b.call('haxe.ds.ObjectMap.set', pwf, fb.dyn(we), fb.dyn(t))
+        fb.op('JAlways', offset=lp)
+        fb.label(pw_ok)
         fb.op('JSLt', a=d, b=bd, offset=tk_)
         cv_ = _village_value(fb, b, cx, we, vv)
         fb.op('JSLte', a=cv_, b=bv, offset=lp)
