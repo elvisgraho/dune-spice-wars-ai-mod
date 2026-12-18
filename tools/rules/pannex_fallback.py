@@ -64,6 +64,7 @@ def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
     fb.op('Null', dst=pbest)
     pbd, pdd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pbd, src=b.const('f64', 1 << 31))
+    fb.op('Mov', dst=pdd, src=pbd)  # the pick reads no distance (it passes at once); set for the bcheck path
     pi = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=pi, src=b.const('i32', -1))
     pvl = b.field(_state(fb, b, cx), 'villages')
