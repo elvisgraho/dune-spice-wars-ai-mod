@@ -373,6 +373,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   380k; go 3 Smugglers walked through Atreides land on 135 max supply, fought Militia and starved with 222 s to walk
   (agent on both). Open: the `arrive` commit's up-to-60 s wait (0baa899) vs the standing wave: read `dep` / `arr` at
   contact before changing it.
+  March losses (bf9bc58, unrun): go 1's `strike start why camp` (H 393k = the 387k group on the route, not one
+  defender) was cancelled by the campaign's own march loop: `_ready_gate` read the fresh strike as `hold` and released
+  all 11 marchers (`bcmem loss hold`), the strike (members only) ended `owner` 1 s later. go.py `gz_mk` now skips a
+  marcher in `strc` (keeps membership; the whole-column strike stays, the 2026-10-25 rule). Go 3's starvation:
+  `_arrive_gate` credited our land with the straight `ndland` distance while the zone route ran 1.3x (228 walked for
+  177 gained), so 135 max supply passed at 78% projected life; the credit is now scaled by route / straight (`route`
+  callers: count, march and sweep share the test), a stack that cannot finish goes to `gofoot`. 23 `starved` losses
+  (Fremen 11, Smugglers 12). New: `approach` `su`, `strike` `Mc`. Check: no `loss hold` after `strike start why
+  camp`; `pmx gfar` / `gofoot` for 135-supply stacks, no `starved` within 60 s of an `admit`. Agent on raze.py's same
+  `loss hold` release and muster.py:953's `min(rlen, ndland)`. Open: the Fremen column fled strung out at raw 79 vs
+  387k (retreat knows no marching stack; no evidence for a hold number yet).
 - Choamcouncil `011037` (1062b2c): Fremen Hegemony win g2736 by passive gain after its last tax (29687 at g2280, +42
   per 60 s; nobody past 30k: A 29130, S 25668, H 25200). Held: `tpay` 12/12 ok; `vheg` running slots right (no far
   read, `ua` 0, `fr` 1 d at g2700); no neutral Pillage with `aa` true; `cut` 7 rows, no outcome flipped (late voters
