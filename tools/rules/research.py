@@ -49,7 +49,9 @@ AI type only). It adds to the defend owner, which stays the siege's (e2cc238).
 The reach owner (`_reach_request`) asks for a water source (`Key('effect', TRes_Prod_Flat, Water)`: Desert Trekkers / Army
 Logistics, +10 water a day, one level-1 military slot) at RR_P_REACH, over the expansion request's, while the faction is held
 back by its reach (rules/reachwater.py: its last launch ended NotEnoughArmies / ArmyNotStrongEnough and the max supply it lacked for a failed walk is within
-REACH_NEED_MS). Max supply is the faction's base + attribute x net water, so every walk off our land costs more of it the lower the
+REACH_NEED_MS). While the lack is read it keeps asking down REACH_ORDER (`_ladder_key`): the Military T1 source, then Local Dialect Studies' water per
+village (Smugglers: Criminal Past's per-HQ water); research has no other water source (data scan of every development attribute on Water), so the later
+levers are buildings (Dew Collector, Recycling Vats: rules/build.py) and the UHQ water extension (rules/uhq.py). Max supply is the faction's base + attribute x net water, so every walk off our land costs more of it the lower the
 water is (killplan 20261218-091121: Fremen 5.3 water / day g1000-2460, 10-17 Annex candidates dropped as unreachable every 60 s,
 au 500, no Annex g372-g2533; the grow owner's picks (Outpost Logistics, Call to Arms, Support Structures, Water Sellers
 Contacts, High Command, then Sky Gazing) came first, Desert Trekkers at g2198-2504, and the next Annex order 29 s later). Vanilla weighs
@@ -103,16 +105,20 @@ ANNEX_PEACE = 'Outpost_PeacefulAnnex_TRes_Cost_MRatio'   # Atreides' Embrace Cul
 PASSIVE_BUILDING = 'CraftsWorkshop'   # the passive-Hegemony building (GENERAL: 8 / day each, special regions only)
 COMMAND_POST = 'Main_Command'   # the Command Post: +10 CP (data `building` Main_Command), unlocked by the Military T1 development (+5 CP)
 WATER_SRC = 'TRes_Prod_Flat'   # Desert Trekkers / Army Logistics (Fremen, Military T1) and the faction replacements: +10 Water a day (Smugglers' Guerrilla Tactics +15)
+WATER_VILLAGE = 'Outpost_TResProd_PerVillageOwned_Flat'   # Local Dialect Studies (Expansion T0): +1 Water per owned village (not Smugglers: Criminal Past replaces it)
+WATER_UHQ = 'UH_TRes_Flat'   # Smugglers' Criminal Past (Expansion T0, replaces Local Dialect Studies): +0.5 Water per Underworld HQ
 KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per owned village (Fremen's Freedom Fighters: Solari)
 KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE),
         Key('unlock', PASSIVE_BUILDING), Key('unlock', COMMAND_POST),
         Key('effect', KNOW, 'Knowledge'), Key('dev', 'HighCommand'), Key('effect', WATER_SRC, 'Water'),
-        Key('dev', 'AegisoftheUnderworld'))   # every key a request may carry (index = the stored key id)
+        Key('dev', 'AegisoftheUnderworld'),
+        Key('effect', WATER_VILLAGE, 'Water'), Key('effect', WATER_UHQ, 'Water'))   # every key a request may carry (index = the stored key id)
 GROW_ORDER = (2, 6, 1, 3)   # the grow owner's keys in the order it asks for them (cheapest tier first, Knowledge before the owned-village Annex term); see `_grow_key`
 GROW_EXTRA = {'Smugglers': (8, 9)}   # per faction, after GROW_ORDER: Smugglers' water source (Guerrilla Tactics +15: its walks are paid from water, Annex and Pillage alike) and Illicit Methods (key 9, the `dev` slot of Outpost Logistics: Pillaged +100% x 0, +1 Arrakis agent slot = Authority)
 OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'reach')   # every owner (bit 1 << index in the `req` mask)
 CAMPAIGN, GROW, PASSIVE, DEFEND, CAP, REACH = OWNERS
-REACH_KEY = KEYS.index(Key('effect', WATER_SRC, 'Water'))   # the reach owner's key: a water source
+REACH_KEY = KEYS.index(Key('effect', WATER_SRC, 'Water'))   # the reach owner's first key: the Military T1 water source
+REACH_ORDER = (REACH_KEY, KEYS.index(Key('effect', WATER_VILLAGE, 'Water')), KEYS.index(Key('effect', WATER_UHQ, 'Water')))   # the reach owner's keys in the order it asks for them (`_ladder_key`): the biggest source first (+10 / +15 for ~300 s of research), then the T0 per-village and per-HQ ones (+1 per village, +0.5 per HQ for ~140 s)
 CAP_STAGES = (5, 7)   # the cap owner's keys in order: the Command Post unlock (Military T1: +5 CP, the building's +10), then Military Propaganda's slot (HighCommand: +10 CP)
 RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
 WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')   # the code of a pick state: the highest reached wins
@@ -260,14 +266,14 @@ def route_objective(fb, b, cx, fac, no):
           offset=no)
 
 
-def _grow_key(fb, b, cx, fac, name, res, pri, now, done):
-    """The grow owner's post for faction `name` (inside its `_is_fac` branch): the first key of GROW_ORDER that the
+def _ladder_key(fb, b, cx, fac, name, res, pri, now, done, owner, order):
+    """The post of `owner` (GROW / REACH) for faction `name` (inside its `_is_fac` branch): the first key of `order` that the
     faction's tree has a source for and does not have yet (a source researched = absent from the score map `res`); the
     last such key even when had (the pick then reads why `have`); a faction with no source at all posts the first key
     and reads why `tree`. Jumps to `done`."""
-    ks = [k for k in GROW_ORDER + GROW_EXTRA.get(name, ()) if candidates(name, KEYS[k])]
+    ks = [k for k in order if candidates(name, KEYS[k])]
     if not ks:
-        post_research_request(fb, b, cx, fac, GROW, KEYS[GROW_ORDER[0]], pri, None, now)
+        post_research_request(fb, b, cx, fac, owner, KEYS[order[0]], pri, None, now)
         fb.op('JAlways', offset=done)
         return
     for i, k in enumerate(ks):
@@ -275,19 +281,19 @@ def _grow_key(fb, b, cx, fac, name, res, pri, now, done):
         if i < len(ks) - 1:
             for t, _ in candidates(name, KEYS[k]):
                 fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t)), offset=nxt)
-        post_research_request(fb, b, cx, fac, GROW, KEYS[k], pri, None, now)
+        post_research_request(fb, b, cx, fac, owner, KEYS[k], pri, None, now)
         fb.op('JAlways', offset=done)
         fb.label(nxt)
 
 
 def _grow_request(fb, b, cx, fac, now, res):
-    """The grow owner: always (no victory response, no deadline), the faction's next expansion source (`_grow_key`)."""
+    """The grow owner: always (no victory response, no deadline), the faction's next expansion source (`_ladder_key`)."""
     done = _uid('rrd')
     pri = b.const('f64', RR_P_GROW)
     for name in factions():
         nf = _uid('rrf')
         _is_fac(fb, b, cx, fac, name, nf)
-        _grow_key(fb, b, cx, fac, name, res, pri, now, done)
+        _ladder_key(fb, b, cx, fac, name, res, pri, now, done, GROW, GROW_ORDER + GROW_EXTRA.get(name, ()))
         fb.label(nf)
     withdraw_research_request(fb, b, cx, fac, GROW)   # no development rows for this faction kind: no request
     fb.label(done)
@@ -364,12 +370,20 @@ def _cap_request(fb, b, cx, fac, now, res):
     fb.label(done)
 
 
-def _reach_request(fb, b, cx, fac, now):
-    """The reach owner: while `reach_want` (rules/reachwater.py: a walk priced in the last REACH_NEED_T s lacked a max supply one source closes, refused launch or not), the water source key at RR_P_REACH, no deadline; else
-    withdraw. A faction that has a source reads why `have`, one with none (Corrino's Imperial Command) why `tree`."""
+def _reach_request(fb, b, cx, fac, now, res):
+    """The reach owner: while `reach_want` (rules/reachwater.py: a walk priced in the last REACH_NEED_T s lacked a max supply one source closes, refused launch or not), the faction's next water source (`_ladder_key`, REACH_ORDER: the
+    Military T1 source, then Local Dialect Studies' per-village water or Smugglers' Criminal Past per-HQ water) at RR_P_REACH, no deadline; else
+    withdraw. It keeps asking down the ladder while the lack is read (a source had = the next key; the last reads why `have`), and the
+    lack closes only through the water: the record lapses REACH_NEED_T s after the last walk that failed. A faction with no source (Corrino's Imperial Command) reads why `tree`."""
     no, done = _uid('rhn'), _uid('rhd')
     reach_want(fb, b, cx, fac, no)
-    post_research_request(fb, b, cx, fac, REACH, KEYS[REACH_KEY], b.const('f64', RR_P_REACH), None, now)
+    pri = b.const('f64', RR_P_REACH)
+    for name in factions():
+        nf = _uid('rhf')
+        _is_fac(fb, b, cx, fac, name, nf)
+        _ladder_key(fb, b, cx, fac, name, res, pri, now, done, REACH, REACH_ORDER)
+        fb.label(nf)
+    post_research_request(fb, b, cx, fac, REACH, KEYS[REACH_KEY], pri, None, now)   # no development rows for this faction kind
     fb.op('JAlways', offset=done)
     fb.label(no)
     withdraw_research_request(fb, b, cx, fac, REACH)
@@ -516,7 +530,7 @@ def _faction(fb, b, cx, fac, res, dvl, now, owners, s):
         fb.op('Add', dst=sc0, a=sc0, b=b.const('f64', RR_W))
         b.call('haxe.ds.StringMap.set', res, fb.string(t), fb.dyn(sc0))
         fb.op('Mov', dst=s.pick, src=fb.string(t))
-        if ki == REACH_KEY:   # the pick IS the water source's chain: when it lands is the reach's ready time (rules/denwait.py)
+        if ki in REACH_ORDER:   # the pick IS a water source's chain: when it lands is the reach's ready time (rules/denwait.py)
             post_reach_eta(fb, b, cx, 1, now, s.t)
         chain_ids = {i for i, _ in ch}
         for o, (live, k, _, _) in enumerate(owners):   # the owners this chain serves: their target is on it
@@ -557,7 +571,7 @@ def build_research_steer(cx, helpers, new_ids):
     _passive_request(fb, b, cx, 1, now)
     _defend_request(fb, b, cx, 1, now)
     _cap_request(fb, b, cx, 1, now, res)
-    _reach_request(fb, b, cx, 1, now)
+    _reach_request(fb, b, cx, 1, now, res)
     owners = [_load_owner(fb, b, cx, 1, now, o) for o in OWNERS]
     dvl = b.call('ent.Faction.get_developments', 1)
     fb.op('JNull', reg=dvl, offset='end')

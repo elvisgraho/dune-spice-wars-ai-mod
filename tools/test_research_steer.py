@@ -2,7 +2,7 @@
 built by bcheck / every boot build and smoke-run in test_emitted_sections_run.py; no AI choice is tested here."""
 import unittest
 
-from rules.research import BONUS, CAP_STAGES, KEYS, REACH_KEY, Key, candidates, effect_gain, factions, plan
+from rules.research import BONUS, CAP_STAGES, KEYS, REACH_KEY, REACH_ORDER, Key, candidates, effect_gain, factions, plan
 
 
 class ResearchTree(unittest.TestCase):
@@ -56,6 +56,17 @@ class ResearchTree(unittest.TestCase):
             self.assertEqual([t for t, _ in candidates(fac, KEYS[REACH_KEY])], [tgt], fac)
         for fac in ('Corrino', 'Vernius'):
             self.assertEqual(candidates(fac, KEYS[REACH_KEY]), [], fac)
+
+    def test_water_ladder_follows_each_faction_tree(self):
+        """Data fact: the reach owner's later keys. Local Dialect Studies' water per village is every tree's Expansion T0 row but
+        Smugglers' and Vernius' (replaced by rows without it); Smugglers' replacement, Criminal Past, carries Water per Underworld
+        HQ instead. So Smugglers' ladder is Guerrilla Tactics then Criminal Past, and research has no other water source."""
+        first, village, hq = (KEYS[k] for k in REACH_ORDER)
+        self.assertEqual(first, KEYS[REACH_KEY])
+        self.assertEqual([t for t, _ in candidates('Smugglers', village)], [])
+        self.assertEqual([t for t, _ in candidates('Smugglers', hq)], ['CriminalPast'])
+        self.assertEqual([t for t, _ in candidates('Atreides', village)], ['LocalDialectStudies'])
+        self.assertEqual(candidates('Atreides', hq), [])
 
     def test_dev_key_maps_the_slot_to_the_faction_row(self):
         (target, chain), = candidates('Vernius', Key('dev', 'HighCommand'))

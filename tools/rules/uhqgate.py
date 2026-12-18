@@ -14,7 +14,11 @@ came when soln (24) still met the low goal. The goals are per aiType, not diffic
   carry (`solcarry.solari_carry`: net a day + stock / NEED_DAYS) still covers the install: carry - price / NEED_DAYS >= 0, price =
   UHQ_SOL x (our HQs + 1); the HQ has no upkeep or Solari production of its own (data `structure` UWHeadquarters; its extensions
   are priced by `uhq-ext`). Otherwise vanilla's answer stands: a Solari stock below 0 destroys village buildings (SolariDeficit,
-  Built (123)). The ability's own cost step still needs the Solari in stock. Log `uhqgoal` (throttled): van (vanilla's answer), sol,
+  Built (123)). The ability's own cost step still needs the Solari in stock, so the overrule also needs the stock to cover the price
+  (face: UHQ_SOL x (HQs + 1); a development's discount, -15% for Smugglers' Criminal Barons, only makes the real price lower, so the
+  install waits at most that part of the price in income): 125938 had 26 `uhqtry` MissingResources, every one with `rv` 0 and the
+  stock below the price (`uhqgoal` sol 234-390; the installs that landed paid ~340 at n 7 and ~460 at n 10 = 0.85 x face, stock
+  339 and 390 refused), while the carry (net + stock / NEED_DAYS, positive at 53-88) said yes every 11 s. Log `uhqgoal` (throttled): van (vanilla's answer), sol,
   net, carry, after (carry - price / NEED_DAYS), au, rv (`getReservedResources("Authority", 2)`: what Annex orders and the rest hold above the
   install's priority, which `hasResource(Authority, qty + rv)` then needs on top of the price).
 - **Try** (`uhq-try`, wrapper of the useAbilityOn call): the result of the install, which vanilla drops. Log `uhqtry`: rs = the EReason
@@ -70,6 +74,7 @@ def build_uhq_goal(cx, helpers, new_ids):
                                             ('after', after), ('au', au), ('rv', rv)])
     fb.label('dec')
     fb.op('JSLt', a=after, b=b.const('f64', 0), offset='end')  # the carry cannot pay it: vanilla's refusal stands
+    fb.op('JSLt', a=sol, b=price, offset='end')  # nor can the stock: the ability's cost step would answer MissingResources (see module doc)
     fb.op('Mov', dst=r, src=b.const('i32', 0))
     fb.label('end')
     fb.end_try(guard)
