@@ -300,8 +300,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Govopen `073058` (6d03234): Harkonnen Governor win g1501 (invest g270, ballot 680 at C1, seat, 900 s hold). Works: the
   Governor chain, invest before the council, Built 43 (77 `chtx src mod`, no `src ai`), the deniers' defence (no legal
   winning move: stocks ~44 each vs 1219). Not exercised: Built 48 (`surp`: objective pursue / hold), cg4, Built 42.
-  Agents on: Atreides at Authority 490 with 62 `nolaunch NotEnoughArmies` and 4 annexes (others 7-9); `chbuy m stake`
-  by Atreides / Fremen vs Built 43's Check line. Built (55) (3ee7f66, unrun): CN_PURSUE_MARGIN 200 -> 10 (overturns
+  Built (56) (77c4462, unrun): Atreides at Authority 490-500 with 9 idle armies g240-1500 was out of supply reach of
+  every candidate (`trippick` cst 195-261 > cap 96-108, `areach` n 8-16), and its Peaceful Annex was refused `vil` (< 4
+  villages) g195-1097, then `inf` (reserve + 100) g1190-1520. `_pannex_ok(noreach=True)` (the `areach` call only) skips the
+  village count and takes reserve + PANNEX_COST 50. Killplan `afocus` churn: each `drop gone` sat on an `areach` game time
+  (the drop runs only after a failed launch); the `areach` block now runs after `afocus`. Arn-Al'nit's Liberate
+  `NotEnoughArmies` with 12-14 armies is the OWNED_REQ gate (534k vs 309k = 1.73 < 2), kept. Check: no `afocus drop
+  gone` on an `areach` game time; `areach` `pa` not `vil`; au leaves 500 with `pannex` rows. Agent on: a focus village no
+  army reaches gets its Peaceful Annex only after a failed launch (Yanit g2330-2490, Authority met, no launch row);
+  `chbuy m stake` by Atreides / Fremen vs Built 43's Check line. Built (55) (3ee7f66, unrun): CN_PURSUE_MARGIN 200 -> 10 (overturns
   abd80f4's guess; C1 asked 680 for a reach of 475, paid 580; the clock is paused in a council, so `getFactionVotesLeft` is
   exact). Post-seat `block` clicks do put LossOfRights on the agenda (C2 had it), but 517 vs the holder's 896 could not
   win: `councilgate.emit_seat_unbeatable` (from `emit_outbid`) clicks only while the others' usable votes less the click
