@@ -9,8 +9,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
   min); no strike reached Arrakeen (life 39925/40000). Working: Built (68), (72), (73). Contradicted: (71) -> Built
-  (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Agents on: Smugglers Underworld HQ
-  installs past a fresh Annex reserve; the Imperial Propaganda ballot with idle Influence. Merged after: Built (81)-(92); fa15e6b
+  (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Agent on: Smugglers Underworld HQ
+  installs past a fresh Annex reserve. Merged after: Built (81)-(93); fa15e6b
   (probe stubs);
   f87a11c (`mtrd` repeated `en`); b398512 (cfire `cf_np` placed twice). Frame: `_arrive_gate` is emitted once per flag
   set (`aimod_agate_*`, `bkcamp/shared.py build_agate`, built in behave.py after `ndland`; the probe runs it,
@@ -70,6 +70,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Nothing converts an idle resource into Authority (GENERAL "Authority sources and sinks"). The cap owner asks for
   HighCommand (Military Propaganda, +20% Authority while no faction fields more CP) at RR_P_AUTH 41 while
   `trade.auth_bound` holds. Check: `rsteer` `pick HighCommand` `req` 16 while au < `acand` cmin; `aup` +20% after.
+  Built (93) (fc39f91, unrun): Imperial Propaganda (+30% Authority for 20 days to the vote winner, the only Authority
+  resolution, listed in the first 7 councils only) was on one agenda in six (g600): Atreides cast 110 of 166 usable
+  against the Smugglers' 194. Its Influence was 66-147 at councils 1-4 and idle (299-442) only at councils 5-6, which
+  did not list it, so idle Influence had nothing to buy. `rules/councilprop.py`: an Authority-bound faction with no
+  council objective backs its own candidacy through the Diplomatic Congresses sizing when rival reach + 1 votes <=
+  0.3 x Authority/day x 20 x PROP_VOTES_PER_AUTH 6. No other resolution or charter turns Influence into Hegemony
+  (TerritoryContest +500 per SpecialRegion, councils 1-2, not built: the region count is unread). Check: `cnact` act
+  `prop`, then `vote` obj `propaganda`, `cnr` wk = us, `aup` +30% for 20 days.
 - Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
   g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
   at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
