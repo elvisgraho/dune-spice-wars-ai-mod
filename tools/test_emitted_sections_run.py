@@ -132,7 +132,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for why, nk, cm, npw in ((4, 3.0, 150.0, 0.0), (4, 0.0, 1048576.0, 0.0), (5, 0.0, 1048576.0, 2.0)):
             with self.subTest(why=why, nk=nk, npw=npw):
                 fac, ld = Obj(kind='Smugglers'), Obj()  # a faction of its own per case: the row is throttled per faction (BC_PINX_T)
-                p = self.p.setup('_emit_muster', ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
+                p = self.p.setup('_emit_muster', ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffnl=0.0, ffms=0.0, ffng=0.0, ffnl2=0.0, ffcm=cm, t=100.0, fac=fac, ld=ld,
                                  zero=0.0, be=Obj(posx=0, posy=0), ffnp=npw, ffpb=120000.0, ffpn=225000.0, ffca=150.0, ffnf=2.0,
                                  ffrf=1.0, ffub=3.0, ffup=0.0, ffpd=0.0, fful=0.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
@@ -1040,7 +1040,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p.handlers = {helpers['striking']: lambda army: why == 'hold',
                               helpers['wormonly']: lambda army: why == 'worm',
                               helpers['land']: lambda fac, e: e.get('land', 0.0),
-                              helpers['ndland']: lambda fac, e: e.get('land', 0.0), helpers['rlen']: _rlen, helpers['rlenw']: _rlen}
+                              helpers['ndland']: lambda fac, e: e.get('land', 0.0), helpers['rlen']: _rlen, helpers['rlenw']: _rlen, helpers['rlenws']: _rlen, helpers['rlenm']: _rlen}
                 if why == 'claim':
                     p.maps[p.map_ids['tkp']][a] = P_RAZE + 1
                     p.maps[p.map_ids['tkt']][a] = 100
@@ -1061,7 +1061,7 @@ class EmittedSectionsRun(unittest.TestCase):
         helpers, cx = p.frame['helpers'], p.frame['cx']
         p.logs.clear()
         p.handlers = {helpers['striking']: lambda army: False, helpers['wormonly']: lambda army: True,
-                      helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen, helpers['rlenw']: _rlen}
+                      helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen, helpers['rlenw']: _rlen, helpers['rlenws']: _rlen, helpers['rlenm']: _rlen}
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         p.maps[p.map_ids[MARCH_GO]][a] = 50.0
         p.maps[p.map_ids[MARCH_BASE]][a] = be
@@ -1088,7 +1088,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 helpers, cx = p.frame['helpers'], p.frame['cx']
                 p.logs.clear()  # the probe's log is shared by every subtest: a `take` row of an earlier case is not this one's
                 p.handlers = {helpers['striking']: lambda army: False, helpers['wormonly']: lambda army: False,
-                              helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen, helpers['rlenw']: _rlen,
+                              helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen, helpers['rlenw']: _rlen, helpers['rlenws']: _rlen, helpers['rlenm']: _rlen,
                               cx.fn('hl.types.ArrayObj.remove').findex.value: lambda arr, x: arr.remove(x) is None,
                               cx.fn('logic.ai.AIOrder.removeAbilitiesOfUnit').findex.value: lambda o, x: None}
                 p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
@@ -3008,6 +3008,7 @@ class EmittedSectionsRun(unittest.TestCase):
         if third_war:  # the third faction is publicly at war with the leader (a possible partner, its choice unknown)
             p.wars = {frozenset({self._ballot_third, rival})}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.handlers.update({fid: (lambda f, viewer: 100.0) for fid, v in p.built.items() if v[0].endswith('build_fpow')})  # equal power (`_judge_congress`)
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
         p.maps[p.map_ids['cnobj']][us] = obj
         p.maps[p.map_ids['cnvt']] = {us: 2.0} if again else {}  # the council number of our last full run (the stub says 2)

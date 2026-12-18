@@ -30,6 +30,7 @@ class Machine:
         fb = self.fbs[fid]
         p = Probe.__new__(Probe)
         p.code, p.names, p.maps, p.calls, p.built, p.logs = self.code, self.names, {}, [], {}, self.logs
+        p.frames = {}  # no emitted arrival gate here (Probe.call looks its frames up)
         p.frame = {'helpers': {'log': self.helpers['log'], 'ent': self.helpers['ent']}}
         p.handlers = {
             self.fids['$Std.string']: lambda x: str(x),
