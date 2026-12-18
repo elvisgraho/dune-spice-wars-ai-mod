@@ -242,6 +242,8 @@ class Probe:
                               args[0].get('posy', 0)-args[1].get('posy', 0))
         if name.endswith('getOccupationActionProgress'):  # (siege component): a fixture's `progress` (the structure stands in for its siege)
             return args[0].get('progress', 0.0)
+        if name.endswith('getOccupationActionKind'):  # (siege component): a fixture's `occKind` ('Annex' / 'Pillage' / 'Liberate'), none by default
+            return args[0].get('occKind')
         if name.endswith('Unit.getSpeed'):  # (unit, ref): a fixture army walks at its `speed` (default the plan's 6)
             return args[0].get('speed', 6.0)
         if name.endswith(('isDead', 'isTransported', 'isFighting', 'isMoving', 'isWormTarget', 'canBeWormTarget')):
