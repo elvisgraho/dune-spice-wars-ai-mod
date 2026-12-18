@@ -2,7 +2,7 @@
 Pillage of a neutral village may skip the race rule. Split out of raid.py (rule size limit) so the race skip and the ranking
 read one test."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.hegfinish import VH_STAT, VH_UIDS
+from rules.hegfinish import VH_CAPS, VH_STAT, VH_UIDS
 
 
 def _forecast_capture(fb, b, cx, ld, ve, no):
@@ -26,6 +26,33 @@ def _forecast_capture(fb, b, cx, ld, ve, no):
         fb.op('JAlways', offset=yes)
         fb.label(nx)
     fb.op('JAlways', offset=no)
+    fb.label(yes)
+
+
+def _forecast_lands_soon(fb, b, cx, ld, ve, no):
+    """After `_forecast_capture` passed: fall through when the leader's capture of ve lands within CAP_ANNEX_RACE_D days (hegfinish.py
+    `vhc` landing time; a time already past counts) - our Annex (1.5 d on the spot, plus the walk) cannot beat it, so a Pillage
+    (0.5 d, Devastated 20 d aborts its Peaceful Annex) is the denial left; else jump to `no` (we Annex it: the village turns ours and
+    leaves the Peaceful Annex, which only takes a neutral village, REVERSING). No landing time known: falls through (pillage stays)."""
+    yes = _uid('fls')
+    ccid = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ccid, src=b.cast(fb.get(ve, '__uid'), 'i32'))
+    now = b.field(_state(fb, b, cx), 'time')
+    for ck in range(3):
+        nx = _uid('fln')
+        ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[ck]), fb.dyn(ld))
+        fb.op('JNull', reg=ccu, offset=nx)
+        ccw = fb.reg(cx.t('i32'))
+        fb.op('SafeCast', dst=ccw, src=ccu)
+        fb.op('JNotEq', a=ccw, b=ccid, offset=nx)
+        ccl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_CAPS[ck]), fb.dyn(ld))
+        fb.op('JNull', reg=ccl, offset=yes)
+        cct = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=cct, src=ccl)
+        fb.op('Sub', dst=cct, a=cct, b=now)
+        fb.op('JSLte', a=cct, b=b.const('f64', CAP_ANNEX_RACE_D * CAP_DAY), offset=yes)
+        fb.op('JAlways', offset=no)
+        fb.label(nx)
     fb.label(yes)
 
 

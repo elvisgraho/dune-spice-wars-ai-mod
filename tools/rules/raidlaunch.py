@@ -6,7 +6,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target
 from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
-from rules.capcontest import _forecast_capture, annex_afford
+from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_afford
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
 
@@ -286,6 +286,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fzd, fzk, fzo = (fb.reg(cx.t('f64')) for _ in range(3))
     fear_pick(fb, b, cx, fac, ax, fzt, fzd, fzk)
     fb.op('Mov', dst=fzo, src=zero)
+    fcsoon = fb.reg(cx.t('bool'))  # ... and its capture lands within CAP_ANNEX_RACE_D days: we cannot Annex it first, a Pillage is the denial
     aaff, fcap = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))  # an Annex choice is paid for; this candidate is a leader forecast capture
     okc = _new_array(fb, b, cx)  # neutral villages we can annex now: affordable and an army reaches them (stuck-blocked ones too)
     annex_afford(fb, b, cx, helpers, fac, ann, sc, aaff, okc)  # aaff: one of them is scored (not stuck)
@@ -368,6 +369,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.label('notrecent')
     # not a village our own Underworld HQ exploits (a pillage devastates our income there)
     fb.op('JTrue', cond=b.call('ent.Structure.hasUWHeadquarters', v, fac), offset='v')
+    fb.op('Bool', dst=fcsoon, value=False)
     fb.op('Bool', dst=fcap, value=False)  # set below on the not-pressed path; the pressed one skips it (reach reads it)
     fb.op('Bool', dst=pref, value=False)
     fb.op('JNull', reg=pvd, offset='notpress')
@@ -399,6 +401,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # will use is held (`foot`) and annexed, never pillaged. With no live campaign (attrition) the step test below stays
     _forecast_capture(fb, b, cx, rcld, ve, 'rc_nfc')
     fb.op('Bool', dst=fcap, value=True)
+    _forecast_lands_soon(fb, b, cx, rcld, ve, 'fcs_n')
+    fb.op('Bool', dst=fcsoon, value=True)
+    fb.label('fcs_n')
     fb.op('JAlways', offset='race_ok')
     fb.label('rc_nfc')
     rcb = fb.reg(cx.t('ent.Entity'))
@@ -441,7 +446,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # on Qadlulah / Qadwaz with 225-372 Authority banked, Annex c 141-304, `nolaunch` NoAvailableArmy). Fear target and enemy villages stay
     # a neutral village we can annex now (okc, stuck-blocked ones too; capcontest.annex_afford) is never pillaged unless it is the fear
     # target (Instill Fear: no Pillaged +100%) or a leader forecast capture (user: take it, don't pillage it; govlead 065454 Gdak / Qadlulah)
-    fb.op('JTrue', cond=fcap, offset='ao_ok')
+    fb.op('JTrue', cond=fcsoon, offset='ao_ok')
     fb.op('JEq', a=ve, b=fzt, offset='ao_ok')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', okc, fb.dyn(ve)), offset='ao_ok')
     _throttle(fb, b, cx, 'raann', ve, 60, 'v')
@@ -458,7 +463,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JNull', reg=aald, offset='aa_nown')
     fb.op('JEq', a=vo, b=aald, offset='aa_ok')
     fb.label('aa_nown')
-    fb.op('JTrue', cond=fcap, offset='aa_ok')
+    fb.op('JTrue', cond=fcsoon, offset='aa_ok')
     fb.op('JEq', a=ve, b=fzt, offset='aa_ok')
     _throttle(fb, b, cx, 'raann', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),

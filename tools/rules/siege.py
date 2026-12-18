@@ -2,7 +2,7 @@
 (defend / bunker / annex-spacing), discovery gate, busy-siege null fix."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_split, _bk_target
-from rules.capcontest import _forecast_capture, _annex_soon, annex_now
+from rules.capcontest import _forecast_capture, _forecast_lands_soon, _annex_soon, annex_now
 from rules.vgate import gate_site
 from rules.pannex_fallback import emit_pannex_fallback
 from rules.intel import _seen_map, _rec_get, _rec_of
@@ -676,12 +676,13 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     # 1e. a neutral village we can annex now is not pillaged (Devastated 20 d blocks the Annex, and without Illicit Methods the Pillaged
     # trait doubles its cost 90 d: Smugglers' siege-join Pillage of Gdak g1581 with 13 armies, `raid skip why annex` 11 s before; the raid
     # pass adds its own orders and keeps this rule itself, raidlaunch `okc`): the same test (capcontest.annex_now). The leader's forecast
-    # captures stay pillageable, as there. Refusal as `fc`: the gauge decays and re-asks later
+    # captures landing within CAP_ANNEX_RACE_D days stay pillageable (we cannot Annex first), later ones are Annexed. Refusal as `fc`: the gauge decays and re-asks later
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Pillage'))), b=zi, offset='pn_ok')
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', 2), offset='pn_ok')
     fb.op('Mov', dst=s_e, src=2)
     pnl = _bk_target(fb, b, cx, fac, 'pn_nfc')
     _forecast_capture(fb, b, cx, pnl, s_e, 'pn_nfc')
+    _forecast_lands_soon(fb, b, cx, pnl, s_e, 'pn_nfc')  # a capture landing later than our Annex could: Annex it (the test below)
     fb.op('JAlways', offset='pn_ok')
     fb.label('pn_nfc')
     annex_now(fb, b, cx, helpers, fac, 2, s_e, _annex_soon(fb, b, cx, fac), 'pn_ok')
