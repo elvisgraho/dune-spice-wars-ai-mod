@@ -15,7 +15,7 @@ class FieldPool(unittest.TestCase):
         village = Obj(posx=500, posy=0)
         p.setup('build_field')
         p.maps = {i: {} for i in p.map_ids.values()}
-        armies = us.armies.array
+        armies = us['armies']['array']
         by_name = {'$HAI.getDefaultUnitQueryArgs': lambda k: {}, 'logic.ai.AIUnits.getUnits': lambda u, q: armies[:2],  # the engine's idle list
                    'ent.Entity.get_lifeRatio': lambda e: 1.0, 'ent.Entity.isFighting': lambda e: False}
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
