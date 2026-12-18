@@ -899,8 +899,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   worm ground only at hop zones (`rhop` `md` 23 of 29). `aimod_rlenw` adds RLEN_WORM_D (~95) once when the army's zone, a
   hop zone or a leg midpoint has worm activity; `_arrive_gate(route=True)` and `_village_leg` read it. Focus costs no
   measurable rate (3.9-5.3), no term. Check: `starved` / `refill` near 0 within 200 of the ring, no `gfar` stall from
-  over-refusal. Open (live): flee displacement and repeat flees (~8 of the 28 s). Open (agent running): Fremen's ~14
-  `bcmem loss flee` (g1570-1635, micro retreat).
+  over-refusal. Open (live): flee displacement and repeat flees (~8 of the 28 s). Built (21) (861eb99, unrun; corrects
+  9ee6e6c): Fremen's 12 `bcmem loss flee` in 043714 (18 of 25 in 052625) were a stack thrown away: Atreides' home blob
+  (16-20 armies, 770k) met a column strung 200+ long, and armies fled one by one to Arn-Al'nit. `_rt_march` raised the
+  balance linearly by (tot+they)/tot, while the engine's balance (`HPowerScore.computeAgainst`: sum potential x sum
+  health x count^1.8) is n^3.8 for equal armies (rows: raw 23 = ~10 of 14 vs 14; stacks of 10-14 read st 33-46). The
+  raise is now ratio^MARCH_LAW (2 + data ArmyLengthFactor). Check: `mbal` st over 65 for nm 8+, far fewer `loss flee` on
+  70-100 % hp marchers. Open (live): mixed-size stacks overstate the exponent; lone arrivals at raw 0 still flee; the
+  column's strung length (dispatch spacing).
   Built (7) (6c982a4, unrun; overturns the `agkick` reroll of 949e117 / f3604af): 040226 ran Insane (BestCount 1, 300 s
   reroll); by decompile the reroll unassigns all and re-picks one per agent with the top score, so the steer should have
   given Landsraad 2, yet it read 1 and 11 forced rerolls changed nothing (per-category agent counts were never logged).
