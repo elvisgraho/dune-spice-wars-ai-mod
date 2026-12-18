@@ -881,8 +881,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   worm ground only at hop zones (`rhop` `md` 23 of 29). `aimod_rlenw` adds RLEN_WORM_D (~95) once when the army's zone, a
   hop zone or a leg midpoint has worm activity; `_arrive_gate(route=True)` and `_village_leg` read it. Focus costs no
   measurable rate (3.9-5.3), no term. Check: `starved` / `refill` near 0 within 200 of the ring, no `gfar` stall from
-  over-refusal. Open: flee displacement and repeat flees (~8 of the 28 s); Fremen's ~14 `bcmem loss flee` (g1570-1635,
-  micro retreat) not examined.
+  over-refusal. Open (live): flee displacement and repeat flees (~8 of the 28 s). Open (agent running): Fremen's ~14
+  `bcmem loss flee` (g1570-1635, micro retreat).
   Built (7) (6c982a4, unrun; overturns the `agkick` reroll of 949e117 / f3604af): 040226 ran Insane (BestCount 1, 300 s
   reroll); by decompile the reroll unassigns all and re-picks one per agent with the top score, so the steer should have
   given Landsraad 2, yet it read 1 and 11 forced rerolls changed nothing (per-category agent counts were never logged).
