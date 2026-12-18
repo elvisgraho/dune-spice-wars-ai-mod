@@ -10,7 +10,7 @@ from rules.annex.valuation import _annex_value
 from rules.annex.pannexreach import emit_pannex_reach
 from rules.annex.supplyblock import build_supply_block  # noqa: F401  re-exported (rules/annex/__init__.py)
 from rules.goals import _capture_focus
-from rules.hegfinish import VH_STAT, VH_UIDS
+from rules.capcontest import public_slot_uid
 
 
 BK_LIB, BK_ANX, BK_PIL = 1.5, 1.3, 0.4  # base-kill plan: the leader's villages by siege kind (liberate > annex > pillage)
@@ -204,8 +204,8 @@ def build_scoring(cx, new_ids, helpers):
     fb.label('bkp_d')
     # leader capture contest (killplan 194621: Atreides' Hegemony jumped +1800 at each special-region Annex, Za-iel neutral g2324
     # and Qafwan g2996, +1000 at each tax; Za-iel scored 34 for Smugglers, no member contested it): a neutral Annex candidate
-    # that is one of the leader's counted captures (hegfinish.py `vhu1`-`vhu3` with verdict `vhs` 1 or 3, the leader's next
-    # villages by landing time) scores x DEN_CAP_W, so a member Annexes it first (the leader's level then stays below that
+    # that is one of the leader's counted captures (hegfinish.py PUBLIC slots `vhu1p`-`vhu3p` within the published finish, capcontest
+    # `public_slot_uid`: members read the public picture only; the leader's next villages by landing time) scores x DEN_CAP_W, so a member Annexes it first (the leader's level then stays below that
     # village's 800 / 1800: REVERSING "How Hegemony is gained"). Annex only. It reorders the member's own Annex picks and
     # spends no Authority the pick would not spend; the denial drop below still removes a dear candidate while the foothold
     # (base attack) is bound by Authority
@@ -213,17 +213,7 @@ def build_scoring(cx, new_ids, helpers):
     lcu = []
     for k in range(3):
         u_ = fb.reg(cx.t('i32'))
-        fb.op('Mov', dst=u_, src=b.const('i32', -1))
-        sk = _uid('lcs')
-        sv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STAT[k]), fb.dyn(bkt))
-        fb.op('JNull', reg=sv_, offset=sk)
-        st_ = fb.reg(cx.t('i32'))
-        fb.op('SafeCast', dst=st_, src=sv_)
-        fb.op('JEq', a=st_, b=b.const('i32', 2), offset=sk)   # dropped: lands after the leader's finish
-        uv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[k]), fb.dyn(bkt))
-        fb.op('JNull', reg=uv_, offset=sk)
-        fb.op('SafeCast', dst=u_, src=uv_)
-        fb.label(sk)
+        public_slot_uid(fb, b, cx, bkt, k, u_)   # the PUBLIC slot (-1: absent, or landing after the published finish)
         lcu.append(u_)
     lcid = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=bki, src=b.const('i32', 0))

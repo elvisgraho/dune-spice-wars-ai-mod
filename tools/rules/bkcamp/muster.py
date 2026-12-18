@@ -135,17 +135,23 @@ def _emit_pin_alive(fb, b, cx, st, fac, pn, alive):
     fb.label('ffpa_d')
 
 
-def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short):
+def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None):
     """Jump to `short` when the walk of `x` (an Entity register: an army, or our staging structure for the pick) to the village `tgt`
     leaves it under BC_VIL_ARR of supply `sup` (an f64 register); falls through otherwise. The one test of "this army can walk to that
     village", read by the claim loop's gate, the capture's power test (`_ff_power`), the pack's count and the pick's reach: they could
     not disagree (killplan 20261218-043714: the pick's reach read 450 from staging, the stack's 150 max supply walks 237, so Tuo-Al'mah /
     Za-iel were picked, the pack formed `footgo` x3 and no army could walk to it). Off our land the leg is the whole route to the village,
-    from our land the village's own distance to our no-drain ground when that is shorter, scaled by the route's detour (`_detour`)."""
+    from our land the village's own distance to our no-drain ground when that is shorter, scaled by the route's detour (`_detour`).
+    `walker` (bool register, claim loop only): the go is out and `x` is already off our land (more than BC_STAGE_AT from it) on the way to
+    the village: it is not refused while the route on is no longer than the way back to our land (a refusal sends it home with the same
+    drain over a longer way, and the pack splits: killplan 20261218-082449 Harkonnen -> Rabnah `footgo` g2770 sent 10, `mskip` `gs` 7 `n` 0 at g2800)."""
     u = _uid('vleg')
     leg, lnd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Call3', dst=leg, fun=helpers['rlenw'], arg0=x, arg1=tgt, arg2=b.const('f64', 0))
     fb.op('Call2', dst=lnd, fun=helpers['ndland'], arg0=fac, arg1=x)
+    fw, bk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the route on / the way back to our land (read by `walker` below)
+    fb.op('Mov', dst=fw, src=leg)
+    fb.op('Mov', dst=bk, src=lnd)
     fb.op('JSGt', a=lnd, b=b.const('f64', BC_STAGE_AT), offset=u + 'l')  # already off our land: the whole route is walked off it
     fb.op('Call2', dst=lnd, fun=helpers['ndland'], arg0=fac, arg1=tgt)
     # the village's distance to our land is a straight line; the army walks the route over it too (`_detour`, as `_arrive_gate`)
@@ -155,7 +161,14 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short):
     fb.label(u + 'l')
     fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
     fb.op('Sub', dst=leg, a=sup, b=leg)
-    fb.op('JSLt', a=leg, b=b.const('f64', BC_VIL_ARR), offset=short)
+    if walker is None:
+        fb.op('JSLt', a=leg, b=b.const('f64', BC_VIL_ARR), offset=short)
+        return
+    fb.op('JSGte', a=leg, b=b.const('f64', BC_VIL_ARR), offset=u + 'k')
+    fb.op('JFalse', cond=walker, offset=short)
+    fb.op('JSLte', a=bk, b=b.const('f64', BC_STAGE_AT), offset=short)  # on our land: no walk off it to keep
+    fb.op('JSGt', a=fw, b=bk, offset=short)  # the way back is shorter: refused
+    fb.label(u + 'k')
 
 
 def _emit_muster(c):
@@ -977,6 +990,13 @@ def _emit_muster(c):
     ngl, ngs = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # armies this pass's village gate refused on life / on the walk's supply (`mskip`)
     fb.op('Mov', dst=ngl, src=b.const('i32', 0))
     fb.op('Mov', dst=ngs, src=b.const('i32', 0))
+    muwk = fb.reg(cx.t('bool'))  # our capture's go is out (`footgo` within BC_FF_GO_T): its armies already off our land are not refused on the walk's supply
+    fb.op('Mov', dst=muwk, src=ffgo)
+    fb.op('JNotNull', reg=ffv, offset='muwk_d')
+    fb.op('Bool', dst=muwk, value=False)
+    fb.label('muwk_d')
+    ngm = fb.reg(cx.t('f64'))  # lowest supply among the armies the walk gate refused this pass (`mskip` `sp`)
+    fb.op('Mov', dst=ngm, src=b.const('f64', 1 << 30))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
     # a Cease Fire on the base's zone holds the go (cfhold.py): a protected marcher of this go (`cfm`) is pulled off enemy ground by
@@ -1013,13 +1033,16 @@ def _emit_muster(c):
     fb.op('Mov', dst=muv, src=x)
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=_ratio(fb, b, BC_DEP_LIFE), offset='mu_gl')
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', x), b=b.const('f64', 0), offset='muw_ok')
-    _village_leg(fb, b, cx, helpers, fac, muv, mgt, b.call('ent.Army.get_supply', x), 'mu_gs')
+    _village_leg(fb, b, cx, helpers, fac, muv, mgt, b.call('ent.Army.get_supply', x), 'mu_gs', walker=muwk)
     fb.op('JAlways', offset='muw_ok')
     fb.label('mu_gl')  # refused on life (counted for the `mskip` row)
     fb.op('Incr', dst=ngl)
     fb.op('JAlways', offset='mu')
     fb.label('mu_gs')  # refused on the walk's supply
     fb.op('Incr', dst=ngs)
+    fb.op('JSLte', a=ngm, b=b.call('ent.Army.get_supply', x), offset='mu_gsm')
+    fb.op('Mov', dst=ngm, src=b.call('ent.Army.get_supply', x))
+    fb.label('mu_gsm')
     fb.op('JAlways', offset='mu')
     fb.label('muw_bs')
     _arrive_gate(fb, b, cx, helpers, x, mgt, 'mu', 'muw_ok', route=True)
@@ -1192,7 +1215,7 @@ def _emit_muster(c):
     fb.label('mu_sk')
     _throttle(fb, b, cx, 'bcmsk', fac, 30, 'mu_nsk')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'mskip'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', mgt),
-                                          ('gl', fb.dyn(ngl)), ('gs', fb.dyn(ngs)), ('n', fb.dyn(n))])
+                                          ('gl', fb.dyn(ngl)), ('gs', fb.dyn(ngs)), ('sp', ngm), ('n', fb.dyn(n))])
     fb.label('mu_nsk')
     fb.op('JSLte', a=nrl, b=b.const('i32', 0), offset='mu_nrl')
     _throttle(fb, b, cx, 'bcrel', fac, 30, 'mu_nrl')
