@@ -70,6 +70,7 @@ def build_annex_keep(cx, helpers, scores):
     # be paid now, or the village we want most would leave `akeep` (and be raided / pillaged) while a lesser one is payable
     akrank = _global_map(fb, b, cx, 'akrank')
     b.call('haxe.ds.ObjectMap.set', akrank, fb.dyn(fac), fb.dyn(t))
+    fb.op('Null', dst=sc)  # stays null when the scores call throws
     g3 = fb.try_()
     fb.op('CallN', dst=sc, fun=scores, args=[ann, fac, annex_s] + snull)
     fb.end_try(g3)
