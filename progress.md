@@ -987,8 +987,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   funding gate (`_leader_gate`) blocked only `vtgt`; it now also blocks the State-wide `soon` faction within SOON_FEED_D
   40 d (4 of the 7 sales to Fremen were at `soon` 26-30 d), same response / FEED rules. Check: `src` 1 / 2 matching the
   `dans` rows; no Influence / Spice sale to `soon` within 40 d from an intervene / disrupt / deny faction (`dlead`).
+  Built (40) (c174fbb, unrun): Aldalus (1800 Hegemony) fell to Smugglers' 16-army Liberate (order 52502, g3032-3278)
+  while Atreides had 12 armies and ~1M within reach: `dhope` g3080 (M 404k / H 455k = 0.89 < DEF_HOPE_IN 1.0), `rally
+  race late` g3082 (628k / 713k) and g3172 (779k / 1.10M), `giveup` both; no Defense order ever went to it. Our code:
+  every defence bar was a flat 1.0 whatever the village is worth. `aimod_stake` (rules/vheg.py: 1 / (1 + DEF_STAKE_K x
+  vheg weight), floor DEF_STAKE_FLOOR 0.5; a plain village stays 1.0) scales DEF_HOPE_IN / COMMIT (defend.py), the
+  rally's race / here / cap / timeout tests (rally.py) and DEF_GATE (heal/picks.py). Check: a besieged special-region
+  village shows `rally act race` / `commit` / `here` at forecasts 0.5-1.0 and a Defense order instead of `giveup`, no
+  `dhope` above 0.5; whether armies 500 away arrive before the siege ends (`rem`).
   Agents running (one each): raid launch undercount and
-  walk pricing (raidlaunch.py, vsup.py, world.py, ride.py); Aldalus lost to a Liberate siege (village defence).
+  walk pricing (raidlaunch.py, vsup.py, world.py, ride.py).
   Govlead on 9dd393f (Built 29, 30, g5b, g4b, cg3) running.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
@@ -1727,4 +1735,3 @@ guard, raid `behind`, Defense gate + doomed stay, rally reach, capture top-up (`
 - Vanilla `isEnemy` is `!isAlly`, so truce partners count as enemies in vanilla Defense groups, worm tests and
   Action-phase ArmyFight (handled by `dtru`). A pillaged or liberated village is untargetable 20 days. `buyx` "buy Invalid"
   is vanilla at the CP cap. Offline tests never pin AI choices (README).
-- Defense stake (killplan 070433, unrun): Atreides lost Aldalus (special region, 1800 Hegemony) to a 16-army Smugglers Liberate (order 52502, g3032-3278) with 12 armies and ~1M within reach: `dhope` g3080 (M 404k / H 455k = 0.89 < DEF_HOPE_IN 1.0), `rally race late` g3082 (628k vs 713k) and g3172 (779k vs 1.10M), `giveup` both; no Defense order ever went to Aldalus (the rally gathered at Zay-dak / Tuo-Al'mah, 500+ away). Cause: our code, flat 1.0 bars with no notion of the village's worth (vanilla's pick only feeds the gate). Built (unrun): `aimod_stake` (rules/vheg.py, DEF_STAKE_K 1.0, DEF_STAKE_FLOOR 0.5) scales DEF_HOPE_IN / COMMIT (defend.py), the rally's four tests (rally.py) and DEF_GATE (heal/picks.py); smoke `test_defense_stake_runs`. Live check: a besieged special-region village shows `rally act race` / `commit` / `here` at forecasts 0.5-1.0 and a Defense order to it instead of `giveup`; no `dhope` above 0.5. Open: whether the walk in time (`rem` read 5763 at the siege start: no progress yet) lets armies 500 away arrive; the 0.5 floor and K are untuned.
