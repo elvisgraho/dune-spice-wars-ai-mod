@@ -6,7 +6,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
-from rules.capcontest import _annex_soon, _forecast_capture, _forecast_lands_soon, annex_afford, annex_now
+from rules.capcontest import _annex_soon, _forecast_capture, _forecast_lands_soon, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
 
@@ -397,19 +397,26 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=fcap, value=False)
     fb.op('JNotNull', reg=vo, offset='race_ok')
     rcld = _bk_target(fb, b, cx, fac, 'race_ok')
-    _np_released(fb, b, cx, fac, rcld, 'race_ok')  # at peace with the leader (released armies): no race to run, neutrals are free
     # one of the leader's forecast captures (rules/capcontest.py) is never a race skip: the ranking below sends it nearer (cf4f37e
     # sat after this skip, which refused every one of them: killplan 20261218-000633 Sha-dud / Damwahad / Arn-Al'nit / Zay-dak,
     # 12-32 `skip race` rows each, then Atreides captured them). Any other neutral village while the base campaign is live
     # (muster / go / regroup of a member's campaign) pulls armies the base push needs and denies nothing: Smugglers' Pillages of
     # Sand-fir / Aldalus / Ara-Al'sud / Aranin g2500-3120 (2 of 4 Cancel, `kabort` g3095). Not a step either: a foothold the push
     # will use is held (`foot`) and annexed, never pillaged. With no live campaign (attrition) the step test below stays
-    _forecast_capture(fb, b, cx, rcld, ve, 'rc_nfc')
+    # (091121: any listed slot counts, not only one landing within the published finish `fin` 1-9 d against `c` 5-75 d: 14 race skips of
+    # villages that were slots at the time. A neutral village an Atreides leader can Peaceful-Annex near its land, with the finish near,
+    # is a denial candidate too, pa_near: Qal-ur, never a slot before g3020, took its +800 at g3450; it sets fcap, the leader-village
+    # reach, and still yields to the live campaign's `rcamp` below. At peace with the leader the neutrals are free (released armies);
+    # fcap keeps the denial reach there. Annex first when affordable (`ao_ok` below), else Pillage: only spare armies, `_launch_ready`)
+    _forecast_capture(fb, b, cx, rcld, ve, 'rc_pn', False)
     fb.op('Bool', dst=fcap, value=True)
     _forecast_lands_soon(fb, b, cx, rcld, ve, 'fcs_n')
     fb.op('Bool', dst=fcsoon, value=True)
     fb.label('fcs_n')
     fb.op('JAlways', offset='race_ok')
+    fb.label('rc_pn')
+    pa_near(fb, b, cx, rcld, ve, v, fcap)
+    _np_released(fb, b, cx, fac, rcld, 'race_ok')  # at peace with the leader (released armies): no race to run, neutrals are free
     fb.label('rc_nfc')
     rcb = fb.reg(cx.t('ent.Entity'))
     _camp_live(fb, b, cx, fac, rcld, 'rc_nl', rcb)
@@ -441,6 +448,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JAlways', offset='race_l')
     fb.label('race_c')
     fb.op('JSLt', a=rcdv, b=rcdl, offset='race_ok')   # a step toward them: stays
+    fb.op('JTrue', cond=fcap, offset='race_ok')       # a village the leader can Peaceful-Annex nearby (pa_near)
     _throttle(fb, b, cx, 'rrace', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
                                          ('why', fb.string('race')), ('tgt', ve)])
@@ -843,7 +851,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # make (killplan 20261217-233212: Atreides took Birnin g2286 and Tab-Al'nun g2412, neutral, 150 from its villages, nobody went)
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', ve), offset='cc_d')
     ccl = _bk_target(fb, b, cx, fac, 'cc_d')
-    _forecast_capture(fb, b, cx, ccl, ve, 'cc_d')
+    _forecast_capture(fb, b, cx, ccl, ve, 'cc_d', False)
     fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, CAP_RAID_W))
     fb.label('cc_d')
     # a leader village a partner presses or walks to ranks JOINT_PREF x nearer (the strat pick's shared rank): the members' presses meet
