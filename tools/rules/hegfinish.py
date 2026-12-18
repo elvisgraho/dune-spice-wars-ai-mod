@@ -822,6 +822,27 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     fb.op('Mov', dst=pg, src=b.const('f64', -VH_ORDER_GAP))
     fb.op('Mov', dst=lvm, src=b.const('i32', 0))
     fb.op('Mov', dst=lpm, src=b.const('i32', 0))
+    # pm = 1 when the present public slots TOGETHER close the gap to the win but none does alone: the faction needs all of its
+    # nearby villages, so it is pushing them (VH_GUESS_LAG_WIN each, no idle floor, no order gap; Built (22) 2a347ba floor kept for the single-capture case: killplan 052625 Atreides stalled 33 d). killplan 20261218-061533 Fremen
+    # 27100 + 800 + 800 + 1800 >= 30000: fin 31 d at g3870 (idle floor 19 + order gaps), the three landed in 7 d
+    pm, tot_, mx_ = fb.reg(cx.t('i32')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pm, src=b.const('i32', 0))
+    fb.op('Mov', dst=tot_, src=h)
+    fb.op('Mov', dst=mx_, src=h)
+    for r_, am_ in zip(cp, ap):
+        sk_, nm_ = _uid('vhpa'), _uid('vhpb')
+        fb.op('JSGte', a=r_, b=b.const('f64', ETA_MAX), offset=sk_)
+        fb.op('Add', dst=tot_, a=tot_, b=am_)
+        fb.op('Add', dst=ph_, a=h, b=am_)
+        fb.op('JSLte', a=ph_, b=mx_, offset=nm_)
+        fb.op('Mov', dst=mx_, src=ph_)
+        fb.label(nm_)
+        fb.label(sk_)
+    pe_ = _uid('vhpe')
+    fb.op('JSLt', a=tot_, b=b.const('f64', win), offset=pe_)
+    fb.op('JSGte', a=mx_, b=b.const('f64', win), offset=pe_)
+    fb.op('Mov', dst=pm, src=b.const('i32', 1))
+    fb.label(pe_)
     for k, (r_, l_) in enumerate(zip(cp, cl)):
         lvk_, lsk_, ons_ = _uid('vhk'), _uid('vhk'), _uid('vhk')
         fb.op('Mov', dst=l_, src=r_)
@@ -832,6 +853,13 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.op('JSLt', a=ph_, b=b.const('f64', win), offset=lgd)
         fb.op('Mov', dst=lagr, src=b.const('f64', VH_GUESS_LAG_WIN))
         fb.label(lgd)
+        # a push (see `pm` above): no idle floor, no order gap between the guesses
+        npush = _uid('vhnp')
+        fb.op('JEq', a=pm, b=b.const('i32', 0), offset=npush)
+        fb.op('Mov', dst=lagr, src=b.const('f64', VH_GUESS_LAG_WIN))
+        fb.op('Add', dst=l_, a=l_, b=lagr)
+        fb.op('JAlways', offset=lsk_)
+        fb.label(npush)
         # a faction that has captured nothing for `idle` days is not capturing at the model's pace: its next order is no sooner than
         # the wait it has already shown (killplan 20261218-052625: Atreides' guess read 1-3 days for 33 days, no order, fin 4-7 vs 23)
         lgi = _uid('vhli')
