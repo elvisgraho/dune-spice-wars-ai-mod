@@ -63,7 +63,7 @@ Landsraad resolutions, revolts) and it must not panic over it).
   of Authority), 150 Plascrete, upkeep 25 Solari + 2 Water): + `_passive_worth` (PASSIVE_HEG_PRICE x 8 x (1 + h / 30000), a day of Hegemony counts more the nearer the finish) for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
   the present priced building of lowest live worth, if below the workshop's (`swap_kinds`, `_res_value` prices, `_passive_worth`;
   `_passive_swap`, log `cdem`, why `swap`: every other pair NaN for TRES_T s, the workshop too until the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
-- Solari carry (rules/solcarry.py `upkeep-pick`): a pair adding Solari upkeep the net + stock / NEED_DAYS cannot carry scores NaN (why `carry`); a kind the model
+- Solari carry (rules/solcarry.py `upkeep-pick`): a pair adding Solari upkeep the persistent net cannot carry (net of the Spice income it adds) scores NaN (why `carry`); a kind the model
   does not price pays its upkeep at the Solari value (`esteer` why `upkeep`). Also `sol-recruit` / `sol-balance` there.
 - need (rules/need.py, `_res_value`): the target rate rises by what the highest-valued waiting pick is short of (map `rvq`), the bank to its cost, and stock above the
   bank counts as income over NEED_DAYS: a resource every main pick waits on is not read as a surplus, a rich stock is not read as short.
@@ -551,7 +551,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     # a stalled pick banned at this village
     up = b.field(s, 'upgrades')
-    # Solari carry (rules/solcarry.py): upkeep a pick adds beyond what net + stock carry scores NaN (why carry); non-producers pay it
+    # Solari carry (rules/solcarry.py): upkeep a pick adds beyond what the persistent net carries (net of its own Spice income) scores NaN (why carry); non-producers pay it
     emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, _res_value, set(value_table()))
     _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why)
     fb.op('JNull', reg=up, offset='noban')
