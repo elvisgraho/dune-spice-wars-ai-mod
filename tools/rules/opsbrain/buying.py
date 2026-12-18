@@ -208,6 +208,8 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Mov', dst=kri, src=b.const('f64', 0))
     knm = _global_map(fb, b, cx, bks.KIT_NEED)  # the Intel the kit still lacks (tradegoods.py asks for it); gone unless set below
     b.call('haxe.ds.ObjectMap.remove', knm, fb.dyn(fac))
+    kkm = _global_map(fb, b, cx, bks.KIT_KEEP)  # the quote itself: the trade gives keep it (a gap of 0 still holds the Intel)
+    b.call('haxe.ds.ObjectMap.remove', kkm, fb.dyn(fac))
     fb.op('JFalse', cond=prep, offset='kr_end')
     kmm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=kmm, offset='kr_end')
@@ -228,6 +230,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Mov', dst=kri, src=b.call('$HTools.getResAmount', fb.string('Intel'), ckq))
     fb.label('kr_qd')
     fb.op('JSLte', a=kri, b=b.const('f64', 0), offset='kr_end')
+    b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(kri))
     kgap = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=kgap, a=kri, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))
     fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
