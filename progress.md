@@ -373,6 +373,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   380k; go 3 Smugglers walked through Atreides land on 135 max supply, fought Militia and starved with 222 s to walk
   (agent on both). Open: the `arrive` commit's up-to-60 s wait (0baa899) vs the standing wave: read `dep` / `arr` at
   contact before changing it.
+- Choamcouncil `011037` (1062b2c): Fremen Hegemony win g2736 by passive gain after its last tax (29687 at g2280, +42
+  per 60 s; nobody past 30k: A 29130, S 25668, H 25200). Held: `tpay` 12/12 ok; `vheg` running slots right (no far
+  read, `ua` 0, `fr` 1 d at g2700); no neutral Pillage with `aa` true; `cut` 7 rows, no outcome flipped (late voters
+  saved ~300 Influence). Found: paid Annexes given up (Harkonnen Gdak ~223 paid, micro `sxfail` retreat g1689;
+  Atreides Tuo ~192 paid, `drain` cancel g1844; each then waited 420-470 s for Authority); priority-1 Liberates held
+  the armies while an Annex was affordable (Fremen Ulval g1220-1570 ~200 s; Atreides Tuo g1940-2050 over the cost-18
+  Zay-dak focus); Fremen's Sand-fir Pillage g2190 `aa` false while Ulval (87) was affordable (`annex_afford` saw only
+  the waiting Kul); early voters paid 1070-1190 for lost ballots in council 1. Agents on: paid-Annex give-ups, raids
+  vs an affordable Annex, Landsraad early voters, march losses. Left (annex/* is busy): the focus waits for a dearer
+  top target while a cheaper one is affordable (Fremen Ulval 87 dropped `why late` for Kul 139 g2280; Atreides Tuo
+  168 over Birnin 142 g1590-1698); Harkonnen's 12 idle armies g1391-1561 (`au` 262-312, `nolaunch` NotEnoughArmies /
+  ArmyNotStrongEnough, `nlarm` all 0 from g1503); Smugglers' three unexplained -35 Authority drops.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
