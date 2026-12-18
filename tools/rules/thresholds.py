@@ -675,6 +675,11 @@ CHASE_LIFE = 0.35  # hunt: a prey running on its own land is followed only while
 HUNT_AREA_T = 60   # s: no chase / neutral hunt starts within LOCAL of where a hunt aborted on supply / weak / turret / desert
 TRIVIAL = 0.1      # fight retreat `trivial`: off our zone, no mission, the enemy there worth < this x our power -> 0
 WZB_T = 5          # s: diagnostic `wzb` row (fight balance raw / adjusted) per warzone at most this often
+SIEGE_INC_T = 60   # s: fight retreat `sinc`: the horizon of a running siege's forecast (who can reach the village in a minute)
+SIEGE_KEEP_BAR = 0.75  # ... the siege's own armies / their side (armies, turrets, militia, forecast.py) below this: the whole
+                   # siege leaves at once (balance 0, the latch). The launch bar is SIEGE_FC_ENTER 1.2 over the whole window; the
+                   # engine's balance goes with n^3.8 (0.75 -> ~0.33), so a siege above it stays and fights
+SINC_T = 3         # s: `sinc` judges an order at most this often (a held verdict rides the RETREAT_LATCH_T latch)
 PURSUIT_STALE = 3  # s: a warzone record not refreshed for this long belongs to an earlier fight (the balance is read
                    # every tick while the fight runs)
 GIVEUP_T = 90      # s: an army a chase gave up on (`chase` abort) isn't chased again for this long (it outruns us;

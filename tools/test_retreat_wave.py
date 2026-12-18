@@ -149,6 +149,23 @@ class RetreatWrapperRuns(unittest.TestCase):
                 bal, logs = w.run()
                 self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
 
+    def test_the_wrapper_runs_with_a_running_siege_of_an_enemy_village(self):
+        """The incoming-force judge (heal/retreat.py `_rt_sinc`): a Military siege of ours in Action on an at-war village at the
+        fight, the battle forecast reading low and high. Which side wins is judged live."""
+        from rules.thresholds import ACTION, MILITARY, T_STRUCT
+        p = Probe.shared()
+        for fc in (0.1, 5.0):
+            with self.subTest(fc=fc):
+                w = Wrapper(p, raw=2.0)
+                enemy = next(f for f in w.state['armies'] if f is not w.wave).get('owner')
+                village = Obj(posx=w.wave.get('posx') + 10, posy=0, owner=enemy)
+                w.fac['aiController']['aiOrders']['orders'].append(
+                    Obj(type=(MILITARY,), targetType=(T_STRUCT,), priority=10, phase=ACTION, units=[w.wave], target=village))
+                w.p.handlers[w.fid['logic.ai.AIOrder.getTarget']] = lambda o: o.get('target')
+                w.p.handlers[w.p.frames['build_retreat']['helpers']['forecast']] = lambda fac, s, t, atk, units, v=fc: v
+                bal, logs = w.run()
+                self.assertEqual([e for e in logs if e.get('e') == 'trap'], [])
+
 
 if __name__ == '__main__':
     unittest.main()
