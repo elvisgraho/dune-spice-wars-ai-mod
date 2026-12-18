@@ -995,8 +995,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   rally's race / here / cap / timeout tests (rally.py) and DEF_GATE (heal/picks.py). Check: a besieged special-region
   village shows `rally act race` / `commit` / `here` at forecasts 0.5-1.0 and a Defense order instead of `giveup`, no
   `dhope` above 0.5; whether armies 500 away arrive before the siege ends (`rem`).
-  Agents running (one each): raid launch undercount and
-  walk pricing (raidlaunch.py, vsup.py, world.py, ride.py).
+  Built (41) (b8d9b9d, unrun): (1) the leader-raid launch read Atreides 270k (Zay-dak g3500) vs 806k at first contact
+  (`sact` g3562): their side counted hostile armies within RAID_FC_T 75 x CONTEST_SPD (450) and a 640k blob stood 493-542
+  out. The launch's last forecast gate and the walking `weak` abort now use RAID_FC_T_OWN 150 (the forecast's 900 cap)
+  against an owned village (`raid_fc_window`, raidlaunch.py); neutral villages keep 75. Expect fewer leader raids until
+  stacks are bigger. (2) Aldalus g2200 `wfail InsufficientSupply`: vanilla prices each army's own itinerary, army ->
+  rally slot -> target (`fillArmySteps` / `estimateSupplyCost`, cost > 0.7 x supply); `_vsup_walk` priced only the slot ->
+  target leg. `build_vsup_core(cx, land)` adds the army -> rally leg off our land (SUP_U x VSUP_PATH) beyond RALLY_NONE_R.
+  `wfail` logs `cst` / `cap` (maps `vsq` / `vsk`). Check: `raid refuse why fc` near the contact numbers, a leader raid
+  start followed by contact, any `wfail InsufficientSupply` with `cst` <= `cap` = still under-priced (vanilla cap / 0.7).
+  8161935: Built (36)'s level-1 path left 56 registers unassigned for bcheck; it now sets every one the skipped sections hand on.
   Govlead `065454` on 9dd393f (Built 29, 30, g5b, g4b, cg3): ended on time (g5280), HEALTH ERROR (2 traps in
   `trade.build_trade_tick`: cast ent.Structure / String to ent.Faction, g5050 / g5200); analysis agent running.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
