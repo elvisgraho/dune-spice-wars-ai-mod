@@ -237,7 +237,7 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
     shortage, the deal stands) and `deny` (true: refuse). Fail-open: any null or throw leaves `deny` false. Run it in
     its own trap. A deal with a treaty (peace bundle: rules/peace.py) is not looked at; a vanilla faction, a human and
     a faction whose response does not target `they` neither (no entry in `vobj` / `vtgt`)."""
-    end, hit, found, nod = _uid('ldx'), _uid('ldr'), _uid('ldf'), _uid('ldn')
+    end, found, nod = _uid('ldx'), _uid('ldf'), _uid('ldn')
     nd = _nul(fb, cx.t('dyn'))
     zero = b.const('i32', 0)
     for r_ in (us, they):
@@ -257,9 +257,13 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
     # ... or a RACER by state (`they` is late: >= LATE_KEEP x LATE_HEG hegemony, public, and ahead of us): whatever our single
     # target or response is, we trail it and do not fund it (killplan 153731: Smugglers' target was Fremen, so Atreides, the
     # other racer, bought 200 Influence of them; Harkonnen and Fremen sold it more, it won by Hegemony at g6751)
+    # the response check comes last for the target / nearest-finish candidates: one whose response is not intervene / disrupt /
+    # deny (accelerate included) is not a reason to end, it falls to the racer-by-state test (killplan 164535: Fremen's target was
+    # Atreides at response accelerate, `tv == they` skipped the state test, and it sold Atreides 50 Influence at g6020 while
+    # trailing 22646 to 24711)
     tv, sooner, tgt_ok, heg_chk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(us)), _uid('lds'), \
         _uid('ldo'), _uid('ldh')
-    rac = _false(fb, cx)
+    rac, race_hit = _false(fb, cx), _uid('ldq')
     fb.op('JNull', reg=tv, offset=sooner)
     fb.op('JEq', a=b.cast(tv, 'ent.Faction'), b=they, offset=tgt_ok)
     fb.label(sooner)
@@ -273,23 +277,21 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
     sdd = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=sdd, src=dv)
     fb.op('JSGt', a=sdd, b=b.const('f64', SOON_FEED_D), offset=heg_chk)
-    fb.op('JAlways', offset=tgt_ok)
+    fb.label(tgt_ok)
+    ov, hit = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(us)), _uid('ldr')
+    fb.op('JNull', reg=ov, offset=heg_chk)
+    resp = b.cast(ov, 'String')
+    for nm in LEAD_RESP:
+        fb.op('JEq', a=b.call('String.__compare', resp, fb.dyn(fb.string(nm))), b=zero, offset=hit)
+    fb.op('JAlways', offset=heg_chk)
+    fb.label(hit)
+    fb.op('Mov', dst=rsp, src=fb.dyn(resp))
+    fb.op('JAlways', offset=race_hit)
     fb.label(heg_chk)
     theirs = b.call('ent.Faction.getResource', they, b.const('i32', 7))
     fb.op('JSLt', a=theirs, b=b.const('f64', LATE_HEG * LATE_KEEP), offset=end)
     fb.op('JSGte', a=b.call('ent.Faction.getResource', us, b.const('i32', 7)), b=theirs, offset=end)
     fb.op('Bool', dst=rac, value=True)
-    fb.label(tgt_ok)
-    race_hit = _uid('ldq')
-    fb.op('JTrue', cond=rac, offset=race_hit)
-    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(us))
-    fb.op('JNull', reg=ov, offset=end)
-    resp = b.cast(ov, 'String')
-    for nm in LEAD_RESP:
-        fb.op('JEq', a=b.call('String.__compare', resp, fb.dyn(fb.string(nm))), b=zero, offset=hit)
-    fb.op('JAlways', offset=end)
-    fb.label(hit)
-    fb.op('Mov', dst=rsp, src=fb.dyn(resp))
     fb.label(race_hit)
     rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ROUTE_NAME), fb.dyn(they))
     route, rnone, rgot = fb.reg(cx.t('String')), _uid('ldz'), _uid('ldw')
