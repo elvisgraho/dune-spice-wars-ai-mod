@@ -912,10 +912,25 @@ def _emit_go(c):
     fb.op('Sub', dst=gdep, a=kdue, b=gwk)
     fb.label('dp_d')
     dpa = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), fb.dyn(fac))
-    fb.op('JNull', reg=dpa, offset='dp_e')
+    fb.op('JNull', reg=dpa, offset='dp_n')
     fb.op('SafeCast', dst=gev, src=dpa)
-    fb.op('JSLt', a=gev, b=gt, offset='dp_e')
+    fb.op('JSLt', a=gev, b=gt, offset='dp_n')
     fb.op('Mov', dst=gdep, src=gt)
+    fb.op('JAlways', offset='dp_e')
+    fb.label('dp_n')
+    # this member's stack has not sent an army in this go and its departure is due already (`gdep` < now: the dispatch started late, `nogo dep` -14):
+    # the stack lands at now + its walk, so the due moves there BEFORE the armies are timed, not after the first of them left (`ad_set` below stays for
+    # a member whose walk is posted later). Killplan 20261218-153731 go 5225: due 5298, first pass g5240, the 12 armies whose walk was shorter than the
+    # stack's 73 s left at once on the stale due (their `kdue` less own walk was <= now) and `ad_set` moved the due to 5313 only after them, so the
+    # 5 whose own departure was later left 15 s behind them (g5255, from 346-358 out) and the column reached the fight strung over 25 s. Bounded as
+    # `ad_set` is (BC_KS_SLIP_MAX from the go time): never a slide that follows the clock
+    fb.op('JSGte', a=gdep, b=t, offset='dp_e')
+    fb.op('JSLte', a=gwk, b=zero, offset='dp_e')
+    fb.op('Sub', dst=q, a=t, b=gt)
+    fb.op('JSGt', a=q, b=b.const('f64', BC_KS_SLIP_MAX), offset='dp_e')
+    fb.op('Add', dst=kdue, a=t, b=gwk)
+    fb.op('Mov', dst=gdep, src=t)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(be), fb.dyn(kdue))
     fb.label('dp_e')
     # the strike's time: BC_KS_GATHER_MAX s into the go the strike is decided whatever the ring holds (`ks_to`: it commits
     # only a ring that can still fight, else the go restages); from BC_KS_DECIDE_T s on, a go whose ring plus the armies
