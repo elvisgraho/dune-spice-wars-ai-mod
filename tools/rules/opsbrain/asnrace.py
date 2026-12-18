@@ -11,10 +11,12 @@ names a racer to 30k that will not finish before an assassination can complete t
 its AI type, and agent steering (agents.py) and the purchase scores (loadouts.py) follow from the map ASN_TARGET.
 
 The time an assassination needs, from data constants: `ASN_LEAD_D` (agents re-picked at the reroll, cells placed, assassin
-walk) + the run (`Assassination_Score_Required` / (`Assassination_Progress_Per_Agent` x 3 agents on the target) + the Intel still missing for the cells and the start at what 3 agents on the
+walk) + the run (`Assassination_Score_Required` / (`Assassination_Progress_Per_Agent` x 3 agents on the target x the mean factor of a decay cycle) + the Intel still missing for the cells and the start at what 3 agents on the
 target's Faction category produce (`IFaction` productionPerAgent, per day). Taken only when the racer's days to its Hegemony
 finish (map ROUTE_HEG) cover it, with at least ASN_AGENTS agents (the required levels' sum). A running assassination is never
 retargeted; a target that stops being a racer is dropped before the start."""
+import math
+
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate_path
@@ -33,11 +35,18 @@ ASN_INTEL = sum(q['qty'] for m in (_ASN, _CELLS) for q in m['cost'] if q['res'] 
 ASN_INTEL_DAY = next(q['qty'] for q in _FAC['productionPerAgent'] if q['res'] == 'Intel') * ASN_FAC_AGENTS  # per day
 # `SpyManager.getAssassinationSpeedProgress` = days x Const.valueCache[490] (Assassination_Progress_Per_Agent, 1) x the agents on the
 # target x `assassination.factor`; `updateAssassinationFactor` multiplies the factor each tick by exp(Assassination_Progress_Per_CounterAgent
-# (-0.065) x the target's counter-intel agents x days). The cap is valueCache[492] (Assassination_Score_Required, 50); the index of a
-# constant is its row index in the data. With 3 agents and no counter-intel agent the run is 50 / 3 days; with one counter-intel agent the
-# progress tends to 3 / 0.065 = 46 < 50 and never completes: only a target without counter-intel agents can be assassinated (`opatg` cia)
-ASN_RUN_D = _const('Assassination_Score_Required') / (_const('Assassination_Progress_Per_Agent') * ASN_FAC_AGENTS)
-ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _const('Assassination_Score_Required')   # share of the cap per day at factor 1
+# (-0.065) x the target's counter-intel agents x days): the exposure time per counter-intel agent (the engine's own
+# `getAssassinationEstimatedTime` reads the same). It is not a cap: an assassin sent into one of the target's villages
+# (`OnAssassinSentEnemyVillage`) calls `resetFactorAssassination` (factor 1), which vanilla's `checkAssassins` does whenever
+# the factor is under AI_Assassination_Factor_SendAssassin (needs one of our cells in the target's zones; alert
+# "AssassinationFactorReset": the defender must find and remove the remaining cells). The cap is valueCache[492]
+# (Assassination_Score_Required, 50); the index of a constant is its row index in the data. Over a decay cycle from 1 to
+# the resend threshold t the mean factor is (1 - t) / ln(1 / t), whatever the counter-intel count (unseen: NbAgents is only
+# the total); the lowest threshold of the table (Easy) is the slowest case.
+_THR = min(v['val'] for r in game_rows('constant') if r['id'] == 'AI_Assassination_Factor_SendAssassin' for v in r['values'])
+ASN_FACTOR_MEAN = (1 - _THR) / math.log(1 / _THR)
+ASN_RUN_D = _const('Assassination_Score_Required') / (_const('Assassination_Progress_Per_Agent') * ASN_FAC_AGENTS * ASN_FACTOR_MEAN)
+ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _const('Assassination_Score_Required')   # share of the cap per day at factor 1, 3 agents
 ASN_LEAD_D = 15    # days: the agent reroll (AI_Spying_RerollAgents_Cooldown_Days, 10 on Hard), cells placed, the assassin's walk
 
 
@@ -54,9 +63,10 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     cur = b.field(sp, 'assassinationTarget')
     idle = _uid('aridle')
     fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', spm), offset=idle)
-    # a running one is never retargeted. Ours stops when its own progress rate cannot finish before the racer does: the rate is
-    # (agents on the target x Assassination_Progress_Per_Agent x `assassination.factor`) / cap per day, and the factor only
-    # falls (the target's counter-intel agents, which we cannot see: NbAgents is the total, `information` sheet)
+    # a running one is never retargeted. Ours stops only when it cannot finish before the racer does even at its best rate (the
+    # factor at 1, 3 agents: `ASN_RATE_K` of the cap per day, the rate every reset by an assassin restores): the share of the
+    # cap still `left` against what that rate adds in the racer's days to its finish. The decay itself is no evidence (the
+    # vanilla assassin resets it); a lost cell cancels the run in the engine (`checkCancelAssassination`)
     fb.op('JNull', reg=own, offset=done)
     fb.op('JNotEq', a=cur, b=own, offset=done)
     sev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_HEG), fb.dyn(own))
@@ -65,9 +75,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fac_ = b.call('logic.faction.SpyManager.getAssassinationFactor', spm)
     left = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=left, a=b.const('f64', 1), b=b.call('logic.faction.SpyManager.getAssassinationPercent', spm, own))
-    rate = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=rate, a=fac_, b=b.const('f64', ASN_RATE_K))
-    fb.op('Mul', dst=need, a=rate, b=eta)  # the share of the cap it still adds before the racer finishes
+    fb.op('Mul', dst=need, a=b.const('f64', ASN_RATE_K), b=eta)  # the share of the cap the best rate still adds before the racer finishes
     fb.op('JSGte', a=need, b=left, offset=done)
     b.call('logic.faction.SpyManager.doCancelAssassination', spm, own)
     b.call('haxe.ds.ObjectMap.set', blk, fb.dyn(f), fb.dyn(own))

@@ -93,7 +93,7 @@ class AssassinRows(unittest.TestCase):
                     self.assertTrue({'race', 'eta', 'need'} <= set(row))
 
     def test_a_running_assassination_that_cannot_finish_writes_one_stop_row(self):
-        """asnrace.py: our own running pick at a rate that falls short of the racer's finish (factor 0.1, 1 day left) is
+        """asnrace.py: our own running pick that cannot add the cap share left before the racer's finish (1 day) is
         cancelled and logged once; the fixture only supplies the engine reads, the rule's threshold is not judged here."""
         spy = self._spy()
         cancelled = []
