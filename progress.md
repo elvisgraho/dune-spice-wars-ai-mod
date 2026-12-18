@@ -10,8 +10,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pushed eb7e553 (checked: bcheck, opzone, suite 767 OK): Built (181)-(199). `164535` (normal start, Normal AI,
   eb7e553): Atreides won by Hegemony g7064 at 29902; Fremen 24201, Harkonnen 22844, Smugglers 19839 (20k: Fremen g4670,
   Atreides g4860, Harkonnen g5290). No `opatg` race row and no `opatk` all match: (199) never started; `opbuy` `cand`
-  empty in all 236 rows. Built (200)-(211) from it. Agents on: the recruit gate's lag after a buy, Harkonnen's
-  Oppression gap.
+  empty in all 236 rows. Built (200)-(211) from it. Open: Harkonnen's Oppression gap (`oppcand`, (212)).
 - Pushed ec674c5 (checked: bcheck, opzone, suite 761 OK): Built (150)-(180). `153731` (normal start, Normal AI,
   ec674c5): Atreides won by Hegemony g6751 (144005: g7502) at 29829 with Fremen at 29861 (the consensus leader since
   g6550), Smugglers 18341, Harkonnen 16100. Arrakeen: one sustained attack 87:05-88:55, 1 point of damage. Found: no
@@ -66,6 +65,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (212) (6ce87ba, unrun; refines (210)): `sol-buy` (`build_sol_buy`, `rules/solcarry.py`) wraps the
+  `Structure.recruit` call in `AIUnits.buyUnit` and, on a Success, debits the unit's `Faction.getUnitResUpkeep` (Solari,
+  after the Command Post cut) from both Solari means at once. A queued unit's upkeep reaches `getCachedResNetProd` only
+  when its training ends, so 164535's Smugglers burst g3518-3611 (5-6 recruits) all passed `sol-recruit` on a stale net
+  and `sol-balance` later shed 10 units. Row `oppcand` (`rules/oppress.py`): Oppression scoring found no village, `n` =
+  villages vanilla let through (0 = the Ended-stack cap, MaxEndedStacks 2; > 0 = none over MinimumScore 60). Open: why
+  Harkonnen cast no Oppression g4494-4679 (`vo` 2 -> 0, net +39 -> -108); its rows cannot tell the stack cap from the
+  score. Check: `solgate` carry falls within a recruit burst, no `soldis` of a unit bought in the last 100 s; `oppcand`
+  `n` between two casts.
   Built (211) (cbe510d, unrun; refines (180) 7662e59 / 031182d): leader ballot after 164535. The target's reach is its
   whole spendable bank less its ballot there (Malus too): Atreides' tentative 583 on CouncilJudge c9 was cut to 93 after
   `lost` removed the trailers' No. A ballot is cast when the margin is within `lim` + `pool` (`councilden.py`: the room
@@ -85,8 +93,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   -> +42 was its own Oppression income lapsing (`econ` `vo` 2 -> 0, no cast g4494-4679), Smugglers' g3518-3611 slide was
   recruit upkeep. `upkeep-pick` judges a filler (a kind the value model does not price, not `Main_*`) on the structural
   net alone, so a one-off stock no longer admits a lasting upkeep (04b9100; refines 07f451c; 3 of 28 filler picks passed
-  on stock). Follow-up (agent on): the recruit gate does not count the upkeep of units it just bought; Harkonnen's
-  Oppression gap.
+  on stock). Recruit lag: (212).
   Built (209) (2f1a370, unrun): Harkonnen's three power collapses in 164535 (g4676, g5618-5666, g6276-6354; snap armies
   19 -> 5, 20 -> 9, 15 -> 1) were `sol-balance` sheds (`soldis` 14 / 15 / 19), not fights, worms or desertion (`mdead` /
   `odead` 0 / 1 / 2); the Defense / hunt orders ended Cancel n 0 because their members were disbanded. `sol-balance`
