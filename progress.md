@@ -53,8 +53,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Built (179) (4a8615e, unrun; overturns the time term of 5d660f4 / (160)): `_passive_worth` = PASSIVE_HEG_PRICE 12 x 8
   x (1 + h / 30000), for the pick and the swap. 144005 Harkonnen's only special village Pelesek (annexed g4906,
   Authority-bound) got a Dew Collector and an Airfield, the workshop `new` -16..-21, `bres` r157 g6965, `vheg` `p` 0 to
-  21.1k; (160)'s share-left factor read 27-36 at 19-21k against ~57 upkeep. Check: `esteer` passive `new` >= 90 at h
-  15-21k; workshop `bdone` soon after the capture or a `cdem` swap; `vheg` `p` > 0.
+  21.1k; (160)'s share-left factor read 27-36 at 19-21k against ~57 upkeep. Pelesek's late annex was Authority income
+  (~10 a day, cheaper villages first) and a base-defence fight taking its army, and the Missile Batteries were carried
+  fillers (`esteer` why upkeep -25): no rule changed there. Check: `esteer` passive `new` >= 90 at h 15-21k; workshop
+  `bdone` soon after the capture or a `cdem` swap; `vheg` `p` > 0.
   Built (178) (1624975 + 5b5007c, unrun; extends (156), (151)): the press split: while `bcpc` is posted the phase-1
   muster claims the go bar itself (`BC_PRESS_SPARE_K` 1.0, not `BC_SPARE_K` 1.5) x `pmo/pm`, fading as (`Pm`/bar)^3
   below it (no step at the bar); the rest is spare for the leader's villages. 144005: `Pm` 1.25M vs 1.5 x bar 1.26M left
@@ -87,10 +89,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   300) from the share buy; research.py's 6th owner `choam` (`_choam_cut` / `_choam_request`, RR_P_CHOAM 30), row
   `rchoam`. 144005: CHOAM techs researched with no stake. Check: `rchoam` plan 1 before a CHOAM tech `rdev`; none
   without a stake plan; the stamp does not flap.
-  Built (172) (f16bef1, unrun): the ops buy (`getAllPossibleMissions` wrapper, opsbrain/buying.py) drops candidates
-  whose `getMissionCost` exceeds the Intel or Solari stock (`opbuy` `drop`); vanilla `checkMissions` buys nothing while
-  the dearest candidate is out of reach. 144005: 1-3 operations per faction with Intel idle. Check: `opbuy` `drop` rows,
-  more `opcast` per faction, Intel not banked past the cheapest mission.
+  Built (172) (f16bef1 + d93ecee, unrun): the ops buy (`getAllPossibleMissions` wrapper, opsbrain/buying.py) drops
+  candidates whose `getMissionCost` exceeds the Intel or Solari stock (`opbuy` `drop`); vanilla `checkMissions` buys
+  nothing while the dearest candidate is out of reach. 144005: 1-3 operations per faction with Intel idle. While
+  Atreides holds its Cease Fire Intel reserve (ff3cc3d; ~0 Intel income, 185 flat g1100-4100 in 144005) it posts the gap
+  to CF_INTEL in the kit maps (KIT_NEED / KIT_KEEP), so the goods pass asks a partner for Intel against Solari.
+  MGearSabotage's hold stays (no slot or Intel taken from a better op; d8ef695). Check: `opbuy` `drop` rows, more
+  `opcast` per faction, Intel not banked past the cheapest mission; Atreides `tneed` res Intel own kit then `tdec` /
+  `tquote`; Cease Fire bought before g4000 and cast earlier than g7050; `opcast` why `turrets` in a siege-heavy match.
   Built (171) (6c03660, unrun; narrows (165)): the main-base Defense pick is emptied while no active main base is under
   a real attack (`heal/homespare.clear_idle_alarm`, row `dquiet` f n). Cause (decompile; `140258`, `144005`): the engine
   ends a Defense Success when `!isUnderSiege && besiegers <= 0 && occupier == null`, the negation of vanilla's
