@@ -299,8 +299,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   spent 116 Authority on neutral Kul-Al'nin at g2521 and had no foothold Authority to the end): the leader's REAL_ETA
   (`elr`) fell 18 -> 4 d at g2490 with `vheg fin` 17 -> 5 (real ~14 d), under DEN_MIN_D 10, so muster dropped DENY / CHAIN.
   The reading and the scorer agree; the input was the finish estimate Built (58) fixes. `footx` gains `eta` (3b137d8).
-  Check: `den` vs `eta` while the real finish is 10+ d. Agents on: Fremen missed the g2251 tax (spice 597 -> 22 by a sale at g2250);
-  whether a losing go stack should leave as one body rather than army by army (wave 1: 9 `loss flee` one by one).
+  Check: `den` vs `eta` while the real finish is 10+ d. Agent on: Fremen missed the g2251 tax (spice 597 -> 22 by a sale
+  at g2250).
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).
@@ -332,6 +332,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   reach on any bearing, and a detour costs supply (100 -> 41 over 76 s), so the column goes in as one stack. `mbal` st
   was 174 / 68 / 74 until g1406 (above RETREAT 0.65); the refusal at st 59-64 after was a fair losing read. Check:
   ring-point armies Move to the `mbal` point while it is fresh; `kstrike` K near A.
+  Built (64) (bf9e4e8, unrun; reverses 861eb99 / 9ee6e6c "still losing as a stack: nobody is called in"): vanilla's
+  retreat latch is one decision per warzone but moves only the idle armies: at g1402 1 of 9 fled (8 under our Moves
+  stayed), then 4, 2, 1 (9 `loss flee` in 35 s), each leaver cutting the stack by ((n-1)/n)^3.8 while st hovered 0.59-0.74
+  around RETREAT 0.65. `_rt_march` holds a fight with a go marcher in it at RETREAT + 0.01 and calls the whole stack in
+  whatever it reads, as `_wave_hold` does for the committed wave; exits stay the armies' life / supply floors, rotation and
+  the go's end; a deliberate 0 is never overridden; `mbal` logs the real `st%`. Check: `mbal` st% < 65 with no `vret` for
+  nm > 0, few `loss flee`, Fremen armies 12-13 through the first fight. Risk: no floor; add one if the stack dies in place.
 - Govopen `073058` (6d03234): Harkonnen Governor win g1501 (invest g270, ballot 680 at C1, seat, 900 s hold). Works: the
   Governor chain, invest before the council, Built 43 (77 `chtx src mod`, no `src ai`), the deniers' defence (no legal
   winning move: stocks ~44 each vs 1219). Not exercised: Built 48 (`surp`: objective pursue / hold), cg4, Built 42.
