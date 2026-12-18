@@ -291,6 +291,25 @@ def build_ndland(cx):
     return fb.build()
 
 
+def _detour(fb, b, cx, e, bb, leg):
+    """A new f64 register: the walk's detour = route length `leg` / straight distance from `e` to `bb` (>= 1; 1 when no route is read:
+    `e` None, a zero distance, or a route not longer than the line). The one correction for the credit of our own land: the credit
+    (`aimod_ndland`) is a straight distance, the army walks the zone route over that ground too, so every projection that
+    credits it (`_arrive_gate`, the muster's village gate) multiplies the credit by this, and count, march, sweep and muster read one leg."""
+    u = _uid('dtr')
+    dtr = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dtr, src=b.const('f64', 1))
+    if e is None:
+        return dtr
+    dd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', e, bb))
+    fb.op('JSLte', a=dd, b=b.const('f64', 0), offset=u + 'nd')
+    fb.op('JSLte', a=leg, b=dd, offset=u + 'nd')
+    fb.op('SDiv', dst=dtr, a=leg, b=dd)
+    fb.label(u + 'nd')
+    return dtr
+
+
 def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=False, march=False):
     """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring and fight there
     with enough life; label `ok` is placed after the test (an army without supply passes). Projection: supply on arrival = supply - SUP_U x
@@ -340,14 +359,7 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
         fb.op('Call3', dst=leg, fun=helpers['rlen'], arg0=e, arg1=bb, arg2=b.const('f64', BC_ARR_RING + BC_KS_AT))
     else:  # a vanilla order (a village press / siege): vanilla paths it
         fb.op('Mov', dst=leg, src=b.call('ent.Entity.getDistTo', e, bb))
-    dtr, dst_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the walk's detour: route length / straight distance (>= 1; 1 when no route is read)
-    fb.op('Mov', dst=dtr, src=b.const('f64', 1))
-    if route:
-        fb.op('Mov', dst=dst_, src=b.call('ent.Entity.getDistTo', e, bb))
-        fb.op('JSLte', a=dst_, b=b.const('f64', 0), offset=u + 'nd')
-        fb.op('JSLte', a=leg, b=dst_, offset=u + 'nd')
-        fb.op('SDiv', dst=dtr, a=leg, b=dst_)
-        fb.label(u + 'nd')
+    dtr = _detour(fb, b, cx, e, bb, leg) if route else _detour(fb, b, cx, None, None, None)
     fb.op('Sub', dst=leg, a=leg, b=rr)
     fb.op('JSGte', a=leg, b=b.const('f64', 0), offset=u + 'p')
     fb.op('Mov', dst=leg, src=b.const('f64', 0))

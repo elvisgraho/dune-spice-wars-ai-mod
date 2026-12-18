@@ -261,12 +261,12 @@ justify proposing an action. It cannot grant permission to move another mission'
   released army rejoins only through the next accepted send, and in the same go only when `_arrive_gate` (the route's supply
   projection) still passes (`MARCH_OUT`). While marching, the approach gate is the withdrawal floor (`LIFE_CRIT`,
   `DR_HOLD_SUP`), not the dispatch's refill gate. Nothing offline says who should march: tests check ownership, stale
-  A marcher in the campaign's own en-route strike (`strike.py` pass 3, map `strc`) keeps its membership: go.py's march loop skips it (no send, no
+  A marcher in the campaign's own en-route strike (`strike.py` pass 3, map `strc`) keeps its membership: go.py's march loop and raze.py's wave loop skip it (no send, no
   release) and the strike hands the march back when it ends (killplan 20261218-005819 g1304: the gate read the strike as `hold`, released all 11
   marchers and the strike, which recruits members only, ended `owner` a second later). The strike's H is the local force (threat within LOCAL of the
   target plus cover), not the one army in sight: 393k there was the 387k group the column met 40 s later. The arrival projection's credit for our
   land (`ndland`, a straight distance) is scaled by the route's detour (route length / straight distance, `route` callers only): Smugglers' zone
-  route ran 1.3 x the line, so 135 max supply passed the gate and starved 222 from the base (23 `starved` losses, Fremen + Smugglers).
+  route ran 1.3 x the line, so 135 max supply passed the gate and starved 222 from the base (23 `starved` losses, Fremen + Smugglers). The muster's village gate (`muster.py`, army to our capture / the partner's foothold, `BC_VIL_ARR`) credits the village's distance to our land the same way: one helper (`shared._detour`) serves both.
   cleanup and refused sends only. Live check: rows `bcmem` act `admit` per army at the departure, `claimx` for a rescue
   that found only marchers, a rebellion during the approach and during base damage with and without spare armies.
   **Own-base fight hold** (`heal/retreat.py` `_rt_homehold`): a fight where one of our armies stands on a main-base Defense (priority >= 10), or a

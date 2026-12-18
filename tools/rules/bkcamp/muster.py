@@ -954,6 +954,8 @@ def _emit_muster(c):
     fb.op('Call2', dst=mulb, fun=helpers['ndland'], arg0=fac, arg1=muv)
     fb.op('JSGt', a=mulb, b=b.const('f64', BC_STAGE_AT), offset='mu_vl')  # already off our land: the whole route is walked off it
     fb.op('Call2', dst=mulb, fun=helpers['ndland'], arg0=fac, arg1=mgt)
+    # the village's distance to our land is a straight line; the army walks the route over it too (`_detour`, as `_arrive_gate`)
+    fb.op('Mul', dst=mulb, a=mulb, b=_detour(fb, b, cx, muv, mgt, muleg))
     fb.op('JSLte', a=muleg, b=mulb, offset='mu_vl')
     fb.op('Mov', dst=muleg, src=mulb)
     fb.label('mu_vl')
