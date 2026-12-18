@@ -46,6 +46,7 @@ ASN_INTEL_DAY = next(q['qty'] for q in _FAC['productionPerAgent'] if q['res'] ==
 _THR = min(v['val'] for r in game_rows('constant') if r['id'] == 'AI_Assassination_Factor_SendAssassin' for v in r['values'])
 ASN_FACTOR_MEAN = (1 - _THR) / math.log(1 / _THR)
 ASN_RUN_D = _const('Assassination_Score_Required') / (_const('Assassination_Progress_Per_Agent') * ASN_FAC_AGENTS * ASN_FACTOR_MEAN)
+ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _const('Assassination_Score_Required')   # share of the cap per day at factor 1, 3 agents
 ASN_LEAD_D = 15    # days: the agent reroll (AI_Spying_RerollAgents_Cooldown_Days, 10 on Hard), cells placed, the assassin's walk
 
 
