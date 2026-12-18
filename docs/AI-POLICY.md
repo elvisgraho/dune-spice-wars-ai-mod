@@ -946,6 +946,26 @@ The campaign uses direct commands and a shared strike against the main base.
   132825 had no capture, h 0 -> 30265 without one drop), a one-time cut worth ~15 days of its spice tax (1000 / 25 days), and an Annex adds the same to us; a neutral Annex adds only
   ours. Pillage leaves the village owned (Devastated, -50% production: `Pillaged`), so it is not credited as a cut (unverified: no
   `vheg` drop was found after a Pillage). The cut is a level, not a rate: the leader's accrual (taxes, craft workshops) is unchanged.
+  Capture contest reaches the ranking (killplan 20261218-000633, Atreides won by Hegemony g3698, five captures Sha-dud g1835 /
+  Marnit g2761 / Damwahad g2985 / Arn-Al'nit g3256 / Zay-dak g3693, no member order on any of them; `raid` skip why `race` 12-32 rows
+  each on four of them): cf4f37e's ranking sat after 2d945da's race skip, so a forecast capture a member could not call a "step" never
+  reached it (an ordering fault, not a flip-flop: both were built for the same denial). Built (`rules/capcontest.py`, raid.py): the leader's
+  counted forecast captures (`vhu` uid, `vhs` 1 / 3) are never a race skip; every other neutral village is a skip why `rcamp` while the
+  member's campaign is live and past attrition (`pressready._camp_live`: level 2, run within `BK_LIVE_T`, phase 1-3). Evidence: Smugglers'
+  four neutral Pillages g2500 (phase 1, 3 armies) / g2990 (12) / g3080 (2) / g3120 (5, phase 2) against the base push, 2 of 4 Cancel,
+  `kabort` g3095; a Pillage of a village that is no capture of the leader denies nothing (it stays neutral, no Devastation matter to
+  the leader), and a step the push will use is a foothold (`foot` hold, annexed). Attrition (phase 0) keeps the step test. `_camp_holds` now
+  also holds the campaign's admitted armies for a neutral village (it held them for the leader's villages only), so a contest Pillage
+  takes only an army the arrival gate refuses or a spare one (`bcsa` / `bcrl` stamps): never an army the base push counts. The base is
+  not preempted: the spare quota and the gate are unchanged, and the go is never capped.
+  Why the press / `ready` stayed empty (same match, rows): `raid` `refuse ready` showed H / C / Mi / M 0 because those fields are zeroed
+  before the test that fails (the weak test never ran); the failing gate is `_launch_ready`. `bkpress` over 96 rows: armies in reach `ar`
+  2980 / 1257 / 1946 (Fremen / Smugglers / Harkonnen), `ah` (campaign-held) 2302 / 923 / 979, `as` (supply only) 89 / 111 / 484, `ay` (ready)
+  67 / 0 / 0; Fremen's `wr` 0 everywhere, `soft` 12 of 257 village scans. So the press never ran because the campaign (phase 1 muster,
+  `Pm` 450k of `D` 1.2M, `kp` 1, for ~2800 g with one go) held 50-77% of the armies in reach and the rest failed the supply budget or
+  the forecast (g1600 Fremen: `bq` 215k against `bh` 744k, the leader's stack at home: correct refusals). That hold is the user's rule
+  (the base push outranks the leader's villages) and the spare quota is the lever; the muster that sits far under its bar for 2800 g
+  is the campaign's design (bkcamp), not the press's. `raid` `refuse` rows now carry `ns` / `nh` (LOG-CONTRACT) so this is read per village.
   Leader capture contest (killplan 194621, built unrun): the leader's neutral captures (victory.py `vhu1`-`vhu3`, verdict `vhs` 1 / 3)
   are Annex candidates of a member with a level >= 1 plan: score x `DEN_CAP_W` 1.5 (guess; annex/scoring.py, before the foothold
   boost and the denial drop, so a dear candidate still drops while the foothold is bound by Authority). Engine / data: the leader's
