@@ -103,11 +103,11 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
         fb.op('Bool', dst=joint, value=True)
         # A main base still draws its whole army home, even when our partners are there.
         fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='nosplit')
-        fb.op('JNull', reg=pown, offset='sp_p')  # the same measure as above, within LOCAL
-        fb.op('CallN', dst=q, fun=dthreat, args=[0, 1, b.const('f64', LOCAL), pown, zero])
+        fb.op('JNull', reg=pown, offset='sp_p')  # the same measure as above, within BK_SPLIT_R (beyond it the leader's armies are split)
+        fb.op('CallN', dst=q, fun=dthreat, args=[0, 1, b.const('f64', BK_SPLIT_R), pown, zero])
         fb.op('JAlways', offset='sp_d')
         fb.label('sp_p')
-        fb.op('Call3', dst=q, fun=threat, arg0=0, arg1=1, arg2=b.const('f64', LOCAL))
+        fb.op('Call3', dst=q, fun=threat, arg0=0, arg1=1, arg2=b.const('f64', BK_SPLIT_R))
         fb.label('sp_d')
         fb.op('Sub', dst=d, a=theirs, b=q)
         fb.op('JSLte', a=d, b=zero, offset='nosplit')

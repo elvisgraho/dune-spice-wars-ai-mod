@@ -120,6 +120,7 @@ OWNER_MB_F = (1, 0.8, 0.65, 0.5, 0.2)    # ... _MainBase_Factor (the target is a
 # (govlead 065454, g1070-1410). Farther armies keep the table. A busy (fighting / capturing) army in reach counts in full too:
 # Fremen's Ulval launch (killplan 071904, g2860) read 261k vs 806k at contact with the stack fighting 70-340 away (x BUSY_W).
 OWNER_REACH_R = CONTEST_SPD * SIEGE_ANNEX_S // 2
+assert OWNER_REACH_R == BK_SPLIT_R  # the base-kill split stops where the reach starts
 
 
 
@@ -270,6 +271,8 @@ def _owner_armies(fb, b, cx, pw, ai, s, res, fac=None, acc=None):
     fb.label('oa_nm')
     fb.op('JFalse', cond=bks, offset='oa_ns')
     fb.op('JSLte', a=dz, b=b.const('i32', 0), offset='oa_ns')
+    if acc is not None:  # within reach of the village (the same OWNER_REACH_R) the leader's army walks in: not split
+        fb.op('JSLte', a=dd2, b=b.const('f64', BK_SPLIT_R * BK_SPLIT_R), offset='oa_ns')
     fb.op('Mul', dst=f, a=f, b=_ratio(fb, b, BK_SPLIT))
     fb.label('oa_ns')
     if acc is not None:

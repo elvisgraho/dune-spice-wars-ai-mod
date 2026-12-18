@@ -7,6 +7,7 @@ from rules import bkstate as bks
 from rules.armyclaims import _bk_target
 from rules.joint import joint_launch
 from rules.siege import emit_fc_bar
+from rules.commands import _order_change
 
 
 JOIN_FC_T = 90  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture) for every target the
@@ -645,7 +646,10 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=no_arr)
     i, j, idx, near, nfar, nsoon = (fb.reg(cx.t('i32')) for _ in range(6))
-    h, m, p, q, tf, req, du = (fb.reg(cx.t('f64')) for _ in range(7))
+    h, m, p, q, tf, req, du, keepb = (fb.reg(cx.t('f64')) for _ in range(8))
+    reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
+    cancel = fb.reg(reason)
+    fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
     one, strag = b.const('i32', 1), b.const('f64', STRAG_R)
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=i, src=zi)
@@ -695,6 +699,7 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Call3', dst=q, fun=neutral, arg0=fac, arg1=se, arg2=local)
     fb.op('Add', dst=h, a=h, b=q)
     fb.op('Mov', dst=tf, src=b.const('f64', 1))  # terrain is in the forecast's side
+    fb.op('Mov', dst=keepb, src=zero)
     fb.op('Mov', dst=req, src=enter)
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', se), offset='ownv')
     fb.op('Mov', dst=req, src=nreq)
@@ -715,6 +720,7 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.label('ownv')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='owned')
     emit_fc_bar(fb, b, cx, fac, None, req)
+    fb.op('Mov', dst=keepb, src=_ratio(fb, b, SIEGE_KEEP_BAR))  # the keep's bar (heal/siegekeep.py `sinc`): below it the siege is cancelled on arrival
     fb.label('owned')
     _nbump(fb, b, cx, fac, se, req)  # a neutral village whose militia beat us lately (as at launch)
     fb.op('Mul', dst=q, a=h, b=req)
@@ -730,6 +736,22 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, PART_X))
     fb.label('all')
     fb.op('JSGte', a=m, b=q, offset='sgo')
+    # an owned village whose force is all there (no member on the way that reaches the fight: the near stack is the whole force, as
+    # above) and below the keep's bar of their side: waiting changes nothing, `sinc` cancels it on arrival (match 153731: Gur-nun's 14
+    # armies at M / H 0.54 walked in 44 s to be cancelled at fc 46). Leave now, by the same forecast: the armies are free again
+    fb.op('JSLte', a=keepb, b=zero, offset='nocut')
+    fb.op('JSGte', a=near, b=un, offset='cutj')
+    fb.op('JSGt', a=nsoon, b=zi, offset='nocut')
+    fb.op('Add', dst=idx, a=near, b=nfar)
+    fb.op('JSLt', a=idx, b=un, offset='nocut')
+    fb.label('cutj')
+    fb.op('Mul', dst=p, a=h, b=keepb)
+    fb.op('JSGte', a=m, b=p, offset='nocut')
+    _log_ev(fb, b, cx, helpers, 'sengcut', [('f', fb.get(fac, 'kind')), ('tgt', se), ('M', m), ('H', h), ('bar', keepb),
+                                            ('near', near), ('n', un)])
+    _order_change(fb, b, cx, o, 'stop', cancel)
+    fb.op('JAlways', offset='o')
+    fb.label('nocut')
     # refused: one row per order per SREF_T s (why it stays in Regroup: part = members missing, need = H x req x PART_X
     # when part, near / far = counted at / beyond ENGAGE_R, soon = a missing member within STRAG_R)
     _throttle(fb, b, cx, 'sengref', o, SREF_T, 'o')
