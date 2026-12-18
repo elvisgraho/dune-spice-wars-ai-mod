@@ -6,6 +6,7 @@ from rules import bkstate as bks
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
 from rules.dipobs import _nul
 from rules.councilsteer import emit_watch, emit_outbid, CN_TIE_VOTES
+from rules.councilinv import emit_surplus_invest
 from rules.vgate import vanilla_gate
 
 LM = 'logic.state.LandsraadManager.'
@@ -388,6 +389,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.label(idone)
     # ---- deny: keep the Governor charter off the next agenda by out-investing it, when that is cheaper than the ballot
     emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
+    # ---- the surplus: Influence above every plan's reserve buys the best charter the faction can win and use onto the agenda
+    emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, inf_reserve(fb, b, cx, x, fb.reg(f64)))
 
 
 def gov_finish(fb, b, cx, fac, dst, missing):
