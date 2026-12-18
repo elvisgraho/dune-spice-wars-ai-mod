@@ -764,7 +764,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `zero fl fit` at `want` 0, `topup res 1` matching `cnv`. council.py is at 1295 / 1300 lines.
   Killplan `043714` (57a7e64: Built (1) march pull, (3) pause, (5) kit Intel pool, (6) observed kill pace): `end: win
   Hegemony Atreides g3001` (040226: g3401), boost seen (max 1600 -> 20900), HEALTH OK, closed normally; the report reads
-  "Smugglers disrupt vs Atreides g2120-g3001: stalled at mobilization". Analysis running. Micro flee
+  "Smugglers disrupt vs Atreides g2120-g3001: stalled at mobilization". Analysis running.
+  Built (7) (6c982a4, unrun; overturns the `agkick` reroll of 949e117 / f3604af): 040226 ran Insane (BestCount 1, 300 s
+  reroll); by decompile the reroll unassigns all and re-picks one per agent with the top score, so the steer should have
+  given Landsraad 2, yet it read 1 and 11 forced rerolls changed nothing (per-category agent counts were never logged).
+  `agent-kick` now moves one agent onto Landsraad (`Spying.getRandomAgentInAssignment` + `Agent.assign`) for Atreides and
+  the kit preparer while fewer than min(2, slots) are on it, donors CounterIntel, then surplus Field / Choam / SpaceGuild;
+  row `agmove` (f, src, n); `opag` gains `la`. Check: `agmove` n=2, `ophold` `inf` `ILandsraad` 2 through each reroll,
+  `MCeaseFire` held, `opcfb` on the besieged base. Open: if `la` is 2 right after a pass and the level still falls, look
+  at a Sietch alliance or HEffect unassigns. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
