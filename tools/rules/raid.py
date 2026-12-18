@@ -64,7 +64,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target
 from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach, _camp_live
-from rules.capcontest import _forecast_capture
+from rules.capcontest import _forecast_capture, annex_afford
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
 
@@ -566,6 +566,8 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     fzd, fzk, fzo = (fb.reg(cx.t('f64')) for _ in range(3))
     fear_pick(fb, b, cx, fac, ax, fzt, fzd, fzk)
     fb.op('Mov', dst=fzo, src=zero)
+    aaff, fcap = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))  # an Annex choice is paid for; this candidate is a leader forecast capture
+    annex_afford(fb, b, cx, fac, choices, aaff)
 
     need, dmin, dall, mh, ly = (fb.reg(cx.t('f64')) for _ in range(5))
     nr, nready = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
@@ -659,6 +661,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # pillaged Aldalus g3740, 449 from the nearest Atreides village against 403 from its land, 10 armies for 76 s; a pillage is
     # no denial: it leaves the village owned, REVERSING "Crafts Workshop reading", and Devastated blocks the partners' Annex
     # 20 days). The ranking below (BK_RAID_NEUTRAL) only orders what is left. Logs act=skip why=race
+    fb.op('Bool', dst=fcap, value=False)
     fb.op('JNotNull', reg=vo, offset='race_ok')
     rcld = _bk_target(fb, b, cx, fac, 'race_ok')
     # one of the leader's forecast captures (rules/capcontest.py) is never a race skip: the ranking below sends it nearer (cf4f37e
@@ -668,6 +671,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
     # Sand-fir / Aldalus / Ara-Al'sud / Aranin g2500-3120 (2 of 4 Cancel, `kabort` g3095). Not a step either: a foothold the push
     # will use is held (`foot`) and annexed, never pillaged. With no live campaign (attrition) the step test below stays
     _forecast_capture(fb, b, cx, rcld, ve, 'rc_nfc')
+    fb.op('Bool', dst=fcap, value=True)
     fb.op('JAlways', offset='race_ok')
     fb.label('rc_nfc')
     rcb = fb.reg(cx.t('ent.Entity'))
@@ -705,6 +709,18 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
                                          ('why', fb.string('race')), ('tgt', ve)])
     fb.op('JAlways', offset='v')
     fb.label('race_ok')
+    # an Annex choice is paid for (Authority stock >= its cost): a neutral village that is no forecast capture of the leader (it denies
+    # nothing: Pillage leaves it owned by nobody and Devastated 20 d) takes no armies the Annex needs (Harkonnen g1490-1731: 5-6 armies
+    # on Qadlulah / Qadwaz with 225-372 Authority banked, Annex c 141-304, `nolaunch` NoAvailableArmy). Fear target and enemy villages stay
+    fb.op('JFalse', cond=aaff, offset='aa_ok')
+    fb.op('JNotNull', reg=vo, offset='aa_ok')
+    fb.op('JTrue', cond=fcap, offset='aa_ok')
+    fb.op('JEq', a=ve, b=fzt, offset='aa_ok')
+    _throttle(fb, b, cx, 'raann', ve, 60, 'v')
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
+                                         ('why', fb.string('annex')), ('tgt', ve)])
+    fb.op('JAlways', offset='v')
+    fb.label('aa_ok')
     # not what we annex next
     fb.op('JNull', reg=choices, offset='nochoice')
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', choices, fb.dyn(ve)), offset='nochoice')
@@ -1275,7 +1291,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
                                          ('M', m), ('n', b.field(arr, 'length')), ('dm', best_d),
                                          ('sd', best_sd), ('hh', best_hh), ('ms', best_ms), ('ax', ax),
                                          ('nc', vn), ('ok', ok), ('rec', rec), ('bh', nbh), ('lib', best_lib),
-                                         ('pr', prs), ('pa', pag), ('fz', fzo), ('fd', fzd), ('hw', rhw)])
+                                         ('pr', prs), ('pa', pag), ('fz', fzo), ('fd', fzd), ('hw', rhw), ('aa', aaff)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

@@ -32,6 +32,67 @@ LV_RING, LV_W2 = 2.0, 1.5
 TK_BLOCK = 90      # s: ... and after one of its sieges was cancelled before Action because another order took an army
 
 
+def _army_state_row(fb, b, cx, helpers, names, ix, fac, rsn):
+    """Row `nlarm` (f, r, ms, mf, df, rs, pt, dc, ot, au) when a siege launch ended without an army (NoAvailableArmy / NotEnoughArmies /
+    ArmyNotStrongEnough), once per 20 s per faction: the units held by each of our order kinds, the reading `nolaunch` lacks. ms = Military
+    siege orders (ArmySiege: Pillage / Annex / ...), mf = Military ArmyFight, df = Defense, rs = Resupply, pt = Patrol, dc = Discovery, ot =
+    any other order; au = the Authority stock. Vanilla's Annex idle query takes life >= 0.9 (safe-regen armies), supply >= 0.9 and no order
+    of priority >= 3, so an army in a Resupply order (below both) or a fight / Defense (prio 5) is never in it (Harkonnen g1731-2074:
+    12 armies, 5-7 in ArmyFight / Defense / Resupply at a time, `pick` cand 0 while the all-armies simulation had sel 3-6)."""
+    nl_do, nl_no = _uid('nld'), _uid('nln')
+    for nm in ('NoAvailableArmy', 'NotEnoughArmies', 'ArmyNotStrongEnough'):
+        if nm in names:
+            fb.op('JEq', a=ix, b=b.const('i32', names.index(nm)), offset=nl_do)
+    fb.op('JAlways', offset=nl_no)
+    fb.label(nl_do)
+    _throttle(fb, b, cx, 'nlarm', fac, 20, nl_no)
+    ords = b.field(b.field(b.field(0, 'controller'), 'aiOrders'), 'orders')
+    cnt = {}
+    for k in ('ms', 'mf', 'df', 'rs', 'pt', 'dc', 'ot'):
+        cnt[k] = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=cnt[k], src=b.const('i32', 0))
+    fb.op('JNull', reg=ords, offset=nl_no + 'r')
+    k, tix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    lp, ldone = _uid('nll'), _uid('nle')
+    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
+    b.loop_head(lp)
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset=ldone)
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', lp)
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset=lp)
+    n = b.field(ou, 'length')
+    ot = b.field(o, 'type')
+    fb.op('JNull', reg=ot, offset=lp)
+    fb.op('EnumIndex', dst=tix, value=ot)
+    for code, key in ((DEFENSE, 'df'), (RESUPPLY, 'rs'), (PATROL, 'pt'), (DISCOVERY, 'dc')):
+        nx = _uid('nlk')
+        fb.op('JNotEq', a=tix, b=b.const('i32', code), offset=nx)
+        fb.op('Add', dst=cnt[key], a=cnt[key], b=n)
+        fb.op('JAlways', offset=lp)
+        fb.label(nx)
+    oth = _uid('nlo')
+    fb.op('JNotEq', a=tix, b=b.const('i32', MILITARY), offset=oth)
+    act = b.cast(fb.get(o, 'action'), 'String')
+    fight = _uid('nlf')
+    fb.op('JNull', reg=act, offset=fight + 's')
+    fb.op('JEq', a=b.call('String.__compare', act, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset=fight)
+    fb.label(fight + 's')
+    fb.op('Add', dst=cnt['ms'], a=cnt['ms'], b=n)
+    fb.op('JAlways', offset=lp)
+    fb.label(fight)
+    fb.op('Add', dst=cnt['mf'], a=cnt['mf'], b=n)
+    fb.op('JAlways', offset=lp)
+    fb.label(oth)
+    fb.op('Add', dst=cnt['ot'], a=cnt['ot'], b=n)
+    fb.op('JAlways', offset=lp)
+    fb.label(ldone)
+    fb.label(nl_no + 'r')
+    _log_ev(fb, b, cx, helpers, 'nlarm', [('f', fb.get(fac, 'kind')), ('r', rsn)] + [(key, cnt[key]) for key in cnt]
+            + [('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
+    fb.label(nl_no)
+
+
 def build_supply_block(cx, helpers, new_ids):
     """`supblk`: AIMilitary.onActionEnd (every call site outside our wrappers) -> wrapper: an action ended
     InsufficientSupply (vanilla's path supply check at launch: the lowest army supply below the trip's cost) marks map
@@ -66,6 +127,7 @@ def build_supply_block(cx, helpers, new_ids):
     fb.op('JNull', reg=rsn, offset='er_n')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'aend'), fb.dyn(fac), fb.dyn(rsn))
     fb.label('er_n')
+    _army_state_row(fb, b, cx, helpers, names, ix, fac, rsn)
     fb.op('JNotEq', a=ix, b=b.const('i32', isup), offset='end')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'supf'), fb.dyn(fac), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     _log_ev(fb, b, cx, helpers, 'supblk', [('f', fb.get(fac, 'kind')), ('k', 1)])
