@@ -36,7 +36,10 @@ a Corrino has up to 2) x VP_FULL_D (a whole base at the measured campaign pace, 
 campaign already runs. Once the leader's base has been hit, the observed pace replaces the prior (slower
 or faster): the life ratio taken off (`VK_LS` - now) over the days since the first damage (`VK_T1`), so every re-muster and walk
 between waves counts and the days since the last wave grow while a re-muster idles; the muster before the first wave is not in it
-and the first wave alone never rejects (several waves are normal). The anchor outlives a switch to `disrupt` on the same leader.
+and the days right after the first wave are about 0, but they grow with the idle re-muster, so a second wave that does not come in time
+is evidence and rejects (several waves are normal; a fast cycle keeps going). The anchor outlives a switch to `disrupt` on the same
+leader and its clock stands still while the faction is not on `intervene` (the rejected days are kept, so only a change of the leader's
+real finish or of the base's life relaunches it, over the VP_SAFE margin).
 - fresh   no campaign runs and the base is whole (lr > VP_DAMAGED): raw x VP_SAFE.
 - finish  the base is damaged (lr <= VP_DAMAGED): the same formula (the remaining hp only through lr), label only.
 - run     our response already is intervene on this leader: (raw without assembly) x VP_KEEP, below the start edge, so
@@ -95,6 +98,7 @@ VK_RAW = 'vkdy'      # faction -> the kill days it needs now, without the safety
 VK_T0 = 'vkt0'       # faction -> game time its intervene started on this leader (the observed progress is measured from here)
 VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
 VK_T1 = 'vkt1'       # faction -> game time its intervene first saw the base lower than at VK_L0 (the observed pace counts from here)
+VK_TP = 'vktp'       # faction -> time of its last pass here (VK_T1 moves forward by the gap while the response is not intervene)
 VK_LS = 'vkls'       # faction -> the base's life ratio before that damage (VK_L0 then); both outlive a switch to disrupt on the same leader
 VP_SAFE = 1.25   # a kill that starts must end before the leader's win with this margin
 VP_KEEP = 0.8     # a running campaign continues while the remaining kill x this still fits (hysteresis below VP_SAFE)
@@ -143,6 +147,21 @@ def build_victory_tick(cx, helpers):
     vobj, vtgt, vfb, vrev, vneed = (_global_map(fb, b, cx, n) for n in (bks.V_RESP, bks.V_TGT, bks.V_FALL, bks.V_REV,
                                                                          bks.V_NEED))
     vdid = _global_map(fb, b, cx, bks.V_DID)
+    t1m, lsm, tpm = (_global_map(fb, b, cx, n) for n in (VK_T1, VK_LS, VK_TP))
+    # the observed-pace clock (VK_T1) stands still while this faction is not on `intervene`: the stored response of the previous pass
+    # is not intervene -> the gap since that pass (VK_TP) moves the anchor forward. A rejected kill keeps the days it was rejected on
+    # until the picture changes (the leader's real finish, or the base's life), so it cannot relaunch from a growing idle time
+    ov0 = b.call('haxe.ds.ObjectMap.get', vobj, fb.dyn(fac))
+    fb.op('JNull', reg=ov0, offset='v_tsd')
+    fb.op('JEq', a=b.call('String.__compare', b.cast(ov0, 'String'), fb.dyn(fb.string('intervene'))), b=b.const('i32', 0),
+          offset='v_tsd')
+    t1v, tpv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, t1m, fac, 'v_tsd', dst=t1v)
+    _map_val(fb, b, cx, tpm, fac, 'v_tsd', dst=tpv)
+    fb.op('Sub', dst=tpv, a=t, b=tpv)
+    fb.op('Add', dst=t1v, a=t1v, b=tpv)
+    b.call('haxe.ds.ObjectMap.set', t1m, fb.dyn(fac), fb.dyn(t1v))
+    fb.label('v_tsd')
     # ---- the numbers (padded ETAs for the ratio, the leader's real finish for the deadline)
     cur = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=cur, src=b.cast(b.call('haxe.ds.ObjectMap.get', bkl, sk), 'ent.Faction'))
@@ -258,9 +277,9 @@ def build_victory_tick(cx, helpers):
     # campaign's first damage and the life ratio before it) the observed pace REPLACES the prior, slower or faster: the life ratio taken
     # off since then over the days since the first damage, which counts every re-muster and walk between waves (killplan 040226: waves
     # took 10-15% each, 12-16 days apart for 2000 g; the prior stayed `kd` 1-2 against `elr` 57, held `intervene` to el 1). The muster before
-    # the first damage is not in it (a several-wave kill is normal: the first wave alone never rejects; the days since it grow while a
-    # re-muster idles, so a plan whose waves cannot finish in time falls out on its own). Kept across a switch to `disrupt` on the same
-    # leader, so the shrunk prior does not relaunch a campaign that was seen not to fit; a healed base (taken < 0.01) drops it
+    # the first damage is not in it (a several-wave kill is normal: right after the first wave the days are about 0; they grow while a
+    # re-muster idles, so a wave that does not come in time rejects). Kept across a switch to `disrupt` on the same leader with a clock
+    # that stands still (top of the pass), so the shrunk prior does not relaunch a campaign that was seen not to fit; a healed base drops it
     fb.op('Mul', dst=dd, a=lr, b=_ratio(fb, b, VP_FULL_D))
     fb.op('Mov', dst=xs, src=b.const('f64', 0))
     fb.op('Mov', dst=ob, src=b.const('f64', 0))
@@ -521,7 +540,6 @@ def build_victory_tick(cx, helpers):
     # the first-damage anchor (VK_T1 / VK_LS, read by the kill estimate): set the first pass an intervene on this leader sees its base
     # lower than at the intervene's start; it outlives a switch to another response on the same leader (the stored target still is
     # this one here: it is rewritten below) and goes with a different leader or a healed base
-    t1m, lsm = _global_map(fb, b, cx, VK_T1), _global_map(fb, b, cx, VK_LS)
     ot3 = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
     fb.op('JNull', reg=ot3, offset='v_t1x')
     fb.op('JNotEq', a=b.cast(ot3, 'ent.Faction'), b=cur, offset='v_t1x')
@@ -542,6 +560,7 @@ def build_victory_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', t1m, fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', lsm, fb.dyn(fac), fb.dyn(l03))
     fb.label('v_t1d')
+    b.call('haxe.ds.ObjectMap.set', tpm, fb.dyn(fac), fb.dyn(t))  # the pass time the clock above measures its gap from
     # the decision id: the game second this (response, target) began, kept while it holds; the previous response for the row
     pv = fb.reg(cx.t('String'))
     fb.op('Mov', dst=pv, src=fb.string('-'))
