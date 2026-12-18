@@ -18,10 +18,16 @@ power test (free power >= BC_FF_K x (the at-war armies near it, at least the own
 Annex). V's owner's villages rank before a third party's (BC_THIRD_KEY), the Supply Drop locks to the capture (`sdrop` reads
 `bcfan`), and the next pass picks the next V: each capture extends our land, so the chain walks on.
 
-V: the village of an at-war faction (not deep desert, attackable) with the smallest distance to our no-drain land (`aimod_ndland`),
-x CAP_LEAD_K for the consensus leader's (map `bkl`: denial, user "when someone is leading hegemony we also can take that faction's
-territories"). It is kept (map `bccv`) until it is ours, ownerless, at peace, unattackable, or CAP_STALE_T s old with no capture of
-ours running (then the next best, the old one skipped once). Nothing here touches a plan member, the base campaign's maps (`bcb`,
+V: the village of an at-war faction (not deep desert, attackable, not a main base's weight class: bases keep their own gates) that our
+power can take now, with the smallest distance to our no-drain land (`aimod_ndland`), x CAP_LEAD_K for the consensus leader's (map
+`bkl`: denial, user "when someone is leading hegemony we also can take that faction's territories"). "Can take now" is the launch
+gate's own reading (`siege.emit_fc_bar` / `emit_fc_ratio`: the forecast ratio against SIEGE_FC_ENTER, the same two numbers the Annex
+pick's power drop reads), judged on a candidate only when it would beat the best so far and on the kept V every pass: no timer, no
+memory (Fremen 125938 held Sadram, then Lardah, 600 s each with `run` false, 15-18 free armies and `footx` why 5: V was the nearest
+village by distance only, ours 330-470k against theirs 0.6-1.3M; Built (135) kept those armies free, this keeps the mode from naming
+the village). It is kept (map `bccv`) until it is ours, ownerless, at peace, unattackable, under the gate's bar, or CAP_STALE_T s old
+with no capture of ours running (then the next best, the old one skipped once: a V that fails for another reason than power, the
+walk's supply reach or a foothold that never starts). Nothing here touches a plan member, the base campaign's maps (`bcb`,
 phase, go, strike), the denial / chain / reach readings (muster.py skips them under `cpm`), the base push (a plan level >= 1 never
 enters this section) or neutral Annexes (vanilla keeps first call: only armies that stood free for CAP_IDLE_T s are taken, and the
 muster claims them only for a capture that passed its Authority, reach and power tests).
@@ -37,6 +43,21 @@ CAP_IDLE_T = 120     # s the free stack stood idle before capture mode starts (v
 CAP_STALE_T = 600    # s a target village holds with no capture of ours running before the next best replaces it
 CAP_LEAD_K = 0.6     # the consensus leader's village counts this x its distance (denial; a guess)
 CAP_LOG_T = 30       # s between `cmode` rows per faction
+
+
+def _cap_power(fb, b, cx, helpers, fac, s, se, weak):
+    """Jumps to `weak` when the enemy village `se` (`s` its ent.Structure register) is under the launch gate's bar for an Annex of ours
+    (`siege.emit_fc_bar` / `emit_fc_ratio`, the Annex pick's power drop reads the same); falls through otherwise. A main base is not
+    judged (the base kill has its own gates) and a forecast with no sides stays (no reading)."""
+    from rules.siege import emit_fc_bar, emit_fc_ratio, siege_window  # lazy: siege imports the chain that imports this module's package
+    ok = _uid('cpo')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=ok)
+    fct, fcr, fcbar, fco, fcth = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
+    emit_fc_bar(fb, b, cx, fac, None, fcbar)
+    emit_fc_ratio(fb, b, cx, helpers, fac, se, fct, fcr, fco, fcth, ok)
+    fb.op('JSLt', a=fcr, b=fcbar, offset=weak)
+    fb.label(ok)
 
 
 def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, npc, done, no):
@@ -112,7 +133,9 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     fb.op('JEq', a=cow, b=fac, offset=u + 'inv')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, cow), offset=u + 'inv')
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', cur, fac), offset=u + 'inv')
-    fb.op('JTrue', cond=run, offset=u + 'use')
+    fb.op('JTrue', cond=run, offset=u + 'use')  # a capture of ours runs: its armies are in the siege, the reading would call V weak
+    cst = b.as_a(cur, 'ent.Structure', u + 'inv')
+    _cap_power(fb, b, cx, helpers, fac, cst, cur, u + 'inv')  # under the gate's bar now: V is no target, the pick below judges the rest
     cage = _age(fb, b, cx, ctm, fac, t, u + 'use')
     fb.op('JSLt', a=cage, b=b.const('f64', CAP_STALE_T), offset=u + 'use')
     fb.op('Mov', dst=skip, src=cur)  # held CAP_STALE_T s with no capture: the next best, this one skipped
@@ -148,6 +171,7 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     fb.op('Mul', dst=key, a=key, b=_ratio(fb, b, CAP_LEAD_K))
     fb.label(u + 'nl')
     fb.op('JSGte', a=key, b=bkey, offset=u + 'vl')
+    _cap_power(fb, b, cx, helpers, fac, s, ce, u + 'vl')  # only a candidate that would be the pick is judged
     fb.op('Mov', dst=bkey, src=key)
     fb.op('Mov', dst=best, src=ce)
     fb.op('JAlways', offset=u + 'vl')

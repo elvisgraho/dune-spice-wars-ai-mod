@@ -8,6 +8,7 @@ from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.annex.valuation import _annex_value
 from rules.annex.pannexreach import emit_pannex_reach
+from rules.annex.pannexsweep import emit_pannex_sweep
 from rules.annex.supplyblock import build_supply_block  # noqa: F401  re-exported (rules/annex/__init__.py)
 from rules.goals import _capture_focus
 from rules.capcontest import public_slot_uid
@@ -839,6 +840,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('ToSFloat', dst=rkf, src=rkd)
     _log_ev(fb, b, cx, helpers, 'areach', [('f', fb.get(1, 'kind')), ('n', rkf), ('pa', rkpw)])
     fb.label(rk_no)
+    emit_pannex_sweep(fb, b, cx, helpers)  # neutral villages outside vanilla's list: the ability is asked on every Annex pass (annex/pannexsweep.py)
     if helpers.get('goalw') is not None:  # an accepted capture goal (rules/goals.py build_goal_weight)
         fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['goalw'], arg0=0, arg1=1, arg2=2, arg3=res)
     # tension lift (strat_levers): an at-war owner vanilla doesn't target (desiredStatus 0) keeps only the villages
