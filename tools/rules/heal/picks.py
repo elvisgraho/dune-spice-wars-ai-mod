@@ -469,6 +469,7 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.label('mbh_m')
         mhf = b.field(b.field(0, 'controller'), 'owner')
         fb.op('JNull', reg=mhf, offset='nmbh')
+        bks.base_raiders_only(fb, b, cx, helpers, a, mhf, 'mbh_l')  # raiders only at the base: the marcher stays on the attack
         bks.home_late(fb, b, cx, helpers, a, mhf, rlq, 'mbh_l')
         fb.op('JAlways', offset='nmbh')
         fb.label('mbh_l')
