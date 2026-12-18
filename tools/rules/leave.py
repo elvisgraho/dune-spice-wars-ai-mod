@@ -19,13 +19,21 @@ with no destination is no marcher and nothing is refused). A negative verdict re
                the front back; a runner falling back to its base draws the stack off its target: Fremen's Annex of
                Harrekh, 12 armies died under Carthag)
   LV_LATE  -3  the detour would put `a` on the strike point after the go's window closes (go due + BC_KS_GATHER_MAX)
+  LV_OFFROUTE -4 a marcher still walking to the ring (farther from the base than BC_ARR_RING + BC_KS_AT) judges `e` against the
+               route it walks, the leg to the go's ring point, not the straight line to the base: `e` blocks the leg only when
+               the walk there and back costs at most LV_BLOCK_X more than the leg (dist(a, e) + dist(e, ring) - dist(a, ring));
+               an enemy beside the route, or at the base beyond the ring, is the ring's and the wave's fight, not a detour for
+               one marcher (killplan 043714: Smugglers' 2435 and Fremen's marchers 250-290 out were sent by focus at a hero
+               standing at the base, a Marauder 100 past the ring and A_Soldiers 100 west of the route: "no farther from the
+               base than a" held for every defender; the stack moved 150 units in 60 g and was strung out into the fight)
 A fresh `flee` or emergency Move is never judged here: the callers leave an owned army alone before they ask."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned, _bk_target
 
 LV_OK, LV_FIRE, LV_BLOCK, LV_ENGAGE = 0, 1, 2, 3
-LV_CHASE, LV_BEHIND, LV_LATE = -1, -2, -3
+LV_CHASE, LV_BEHIND, LV_LATE, LV_OFFROUTE = -1, -2, -3, -4
+LV_BLOCK_X = 35  # extra walk (there and back, beyond the leg) at which an enemy still stands on the marcher's route (a guess: one LV_FIRE_R)
 LV_FIRE_R = 35  # an army this close to an enemy shoots it where it stands (a Hawk's range 35, the BK_ENGAGE_R note; a guess)
 DIVERT_T = 10   # s: a refusal row per army and source at most this often
 
@@ -57,6 +65,7 @@ def wave_chase(fb, b, cx, army, fac, te, t, no, member=None):
 def build_leave(cx):
     """aimod_leave(a, e, d) -> i32 (see the module doc). Traps its own errors: LV_OK."""
     from rules.bkcamp.go import BC_KS_GATHER_MAX  # go.py imports micro, which reads this module's helper by name only
+    from rules.bkcamp.shared import BC_ARR_RING, BC_KS_AT
     ent = cx.t('ent.Entity')
     fb = FB(cx, [ent, ent, ent], cx.t('i32'))
     b = B(fb)
@@ -93,6 +102,8 @@ def build_leave(cx):
     fb.op('JAlways', offset='end')
     fb.label('lv_d')
     dest = fb.reg(ent)
+    ringm = fb.reg(cx.t('bool'))  # the verdict reads the leg to the ring point (set below)
+    fb.op('Bool', dst=ringm, value=False)
     fb.op('Mov', dst=dest, src=2)
     fb.op('JNotNull', reg=dest, offset='lv_hd')
     # no destination: the campaign's own marchers walk to its base; any other army is no marcher (nothing refused)
@@ -104,10 +115,45 @@ def build_leave(cx):
     fb.label('lv_hd')
     fb.op('Mov', dst=ded, src=b.call('ent.Entity.getDistTo', 1, dest))
     fb.op('Mov', dst=dad, src=b.call('ent.Entity.getDistTo', 0, dest))
+    # a marcher still walking to the ring (farther from the base than the ring and its on-point tolerance) is judged on its
+    # route, the leg to the go's ring point: ded / dad become the distances to that point (the window below reads only
+    # their difference); anything else (a wave or ring army, another destination, no ring point of this go) keeps the base
+    fb.op('JSLte', a=dad, b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='lv_rn')
+    ld2 = _bk_target(fb, b, cx, fac, 'lv_rn')
+    be2 = bks.camp_base(fb, b, cx, fac, ld2, 'lv_rn')
+    fb.op('JNotEq', a=be2, b=dest, offset='lv_rn')
+    rtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_RING_T), fb.dyn(dest))
+    fb.op('JNull', reg=rtv, offset='lv_rn')
+    rxv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_RING_X), fb.dyn(dest))
+    fb.op('JNull', reg=rxv, offset='lv_rn')
+    ryv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_RING_Y), fb.dyn(dest))
+    fb.op('JNull', reg=ryv, offset='lv_rn')
+    gv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(fac))
+    fb.op('JNull', reg=gv2, offset='lv_rn')
+    rq, rg, rx, ry, rtmp = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('SafeCast', dst=rq, src=rtv)
+    fb.op('SafeCast', dst=rg, src=gv2)
+    fb.op('JSLt', a=rq, b=rg, offset='lv_rn')  # a ring point of an earlier go
+    fb.op('SafeCast', dst=rx, src=rxv)
+    fb.op('SafeCast', dst=ry, src=ryv)
+    _dist2(fb, b, 1, rx, ry, ded, rtmp)
+    fb.op('Mov', dst=ded, src=b.call('hxd.$Math.sqrt', ded))
+    _dist2(fb, b, 0, rx, ry, dad, rtmp)
+    fb.op('Mov', dst=dad, src=b.call('hxd.$Math.sqrt', dad))
+    fb.op('Bool', dst=ringm, value=True)
+    fb.label('lv_rn')
     fb.op('JSLte', a=ded, b=dad, offset='lv_ah')
     fb.op('Mov', dst=res, src=b.const('i32', LV_BEHIND))
     fb.op('JAlways', offset='end')
     fb.label('lv_ah')
+    # on the ring route: an enemy beside it is no blocker (the walk there and back beyond the leg is more than LV_BLOCK_X)
+    fb.op('JFalse', cond=ringm, offset='lv_nx')
+    fb.op('Add', dst=dq, a=ded, b=dae)
+    fb.op('Sub', dst=dq, a=dq, b=dad)
+    fb.op('JSLte', a=dq, b=b.const('f64', LV_BLOCK_X), offset='lv_nx')
+    fb.op('Mov', dst=res, src=b.const('i32', LV_OFFROUTE))
+    fb.op('JAlways', offset='end')
+    fb.label('lv_nx')
     # the go's strike window: the walk to it and back on the route must still reach the strike point before the strike is
     # decided whatever the ring holds (go due + BC_KS_GATHER_MAX); outside a go (no due of this go) the window is open
     fb.op('Mov', dst=res, src=b.const('i32', LV_BLOCK))
