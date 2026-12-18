@@ -18,8 +18,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (133) (0 `cfire` rows), (136) for Harkonnen; wrong premise (139) (Smugglers `watn` 44 -> 101, Fremen 92; user: "100
   is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
-  Agents on: the joint press's terrain scale in the join's step 2b (169). Mechanical: `build_ddclean` ->
-  `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed (rule-size limit).
+  Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed
+  (rule-size limit).
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
@@ -48,9 +48,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   our top-up's). The 270k at g4979 was Harkonnen's armies within 900 of Hay-ur, which `dthreat` drops beyond LOCAL. The
   launch fields what the gate judged: the gate stores its pool and bar for an owned village it passed (maps `sfp` /
   `sfb`), and the siege-join's step 2b adds the nearest pool armies at any distance until our side reaches bar x theirs
-  / terrain, else the pick is empty (`sweak`); the pool leaves fighting armies out (killplan 061533). JOIN_R and the
-  near top-up stand for neutrals and sietches. Check: `sfc` `fl` / `thp` / `n`; `thp - (ta - fl)` ~ 270k at a
-  Hay-ur-like spot; `join` `M` ~ `sfc` `ours` at the same launch; no order at M/H below the bar.
+  / terrain, else the pick is empty (`sweak`), comparing our power x terrain + the joint press with bar x their side as
+  the gate does (1f22f3d); the pool leaves fighting armies out (killplan 061533). JOIN_R and the near top-up stand for
+  neutrals and sietches. Check: `sfc` `fl` / `thp` / `n`; `thp - (ta - fl)` ~ 270k at a Hay-ur-like spot; `join` `M` ~
+  `sfc` `ours` at the same launch; no order at M/H below the bar.
   Built (168) (a7d2475, unrun; overturns 619883f, 057b243, d6978e9, 2bce28e / c92b592 and 83578ce's Guerrilla Tactics
   ask: the water chases of Built (127), (129), (139), (122)): reach is not a water target (user: "100 is ridiculous
   number, people in real games are fine at 25 water, even far off the map"; `140258` Smugglers `watn` 44 -> 101 while
