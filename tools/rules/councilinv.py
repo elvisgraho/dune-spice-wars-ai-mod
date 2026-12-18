@@ -11,30 +11,38 @@ positive Water, LandsraadRepresentative +100 Influence cap and no treaty cost, e
 no rule of ours uses, so it is not bought.
 
 `emit_surplus_invest` (estimate pass, `_objective`, every pass): a faction of ours with no council objective of its own (obj
-`none` / `watch`: `pursue`, `hold`, `deny`, `dilute` have their own Influence plan) buys the best charter it is eligible for
-(`ResolutionManager.isEligible`, the engine's own test: Standing, XP, water, agents, and the Atreides 10k rule) with the
-Influence ABOVE what its plans reserve: floor = max(`inf_reserve` (council, war chest, break chest) + PANNEX_INF (the
-Peaceful Annexation's price), CN_SURPLUS_KEEP x the Influence cap), so a bank under 75% of its cap spends nothing and the
-clicks never take what a plan needs. Not bought when: the Governor charter is eligible with a score of CN_CHARTER_MIN or
-more (that race belongs to `pursue` / `deny`, rules/councilobj.py, rules/councilsteer.py); a charter is already the next
-council's and the faction is eligible for it (the slot is useful as it is); a rival eligible for the charter has usable
-votes that our usable votes after the clicks do not beat by the tie-breaker + 1 (the charter would go to the rival, the
-leader included: never feed it); the clicks to the target (the best other eligible charter's score + 1, at least
-CN_CHARTER_MIN) cost more than the surplus. The ballot is vanilla's with the usual `lost` / `cut` / `topup` trims. Row
-`cnact` act `surp`.
+`none` / `watch`: `pursue`, `hold`, `deny`, `dilute` have their own Influence plan) invests the Influence ABOVE the plan's
+floor (rules/infplan.py: max(`inf_reserve` + PANNEX_INF, CN_SURPLUS_KEEP x the Influence cap less the income to the next
+council)) in the best charter it is eligible for (`ResolutionManager.isEligible`, the engine's own test: Standing, XP, water,
+agents, and the Atreides 10k rule). The floor reads the income against the cap (the bank it means to bring to the council is
+CN_SURPLUS_KEEP x cap; the income refills part of it), so a faction at its cap always has its income to spend; it was a flat
+0.75 x cap (9220c71), which left Atreides 163 spendable at a 650 cap for five councils of c563968 (ballots trimmed to the
+margin, nothing else to buy). Target, in this order:
+1. The GOVERNOR's charter when the faction is eligible for it (Standing 450 and a charter held, data `eligibilityConds`) and
+   does not hold it: the user's rule, "if you want gov or some charter role, you need to spend influence voting on it in the
+   landsraat before the council starts so it gets picked". The score to reach is the best other charter's + 1 (at least
+   CN_CHARTER_MIN). The surplus path used to leave the Governor to `pursue` / `deny` (route `gov` only), so a faction that
+   was eligible for it with 650 Influence on a `hold`-less route (c563968 Atreides from g6013) never clicked it. The ballot is
+   then vanilla's (own candidacy, interest 4) and a win makes it the sitting governor, `hold`.
+2. Otherwise the best other charter it is eligible for (CouncilSpeaker, CouncilEye, WaterSellerUnion, LandsraadRepresentative;
+   CouncilJudge only trains Landsraad soldiers, not bought).
+Not bought when: the Governor charter is eligible for another faction with a banked score of CN_CHARTER_MIN or more and not
+for us (that race belongs to `deny`, rules/councilobj.py, rules/councilsteer.py); the target is already the next council's
+(for a non-Governor charter only when we are eligible for it and out-voted by no rival); a rival eligible for the charter has
+usable votes that our usable votes after the clicks do not beat by the tie-breaker + 1 (the charter would go to the rival, the
+leader included: never feed it); the clicks to the target cost more than the surplus. Row `cnact` act `surp`.
 
-When nothing is bought, `emit_surplus_invest` logs why (`cnact` act `nosurp`, once per faction, council and reason; govlead
-77bcb093: Smugglers sat at its 200 cap g2400-g3240 with no row): `why` obj (a plan of its own holds the Influence: `obj`),
-keep (the stock is above CN_SURPLUS_KEEP x the cap but a reserve holds it: `flr` the floor), elig (no charter it passes
-`isEligible` for: `sd` its Standing, `ne` how many it is eligible for), gov (the Governor race is `pursue` / `deny`), chosen (the
-chosen charter is ours to win), top / inc / cost (the target is met, no increment, the clicks cost more than `sp`), rival (the
-opposition `orv` beats our votes `us` after the clicks), refused (the engine took no click).
+When nothing is bought, `emit_surplus_invest` logs why (`cnact` act `nosurp`, once per faction, council and reason; `ic` the
+income to the council, `flr` the floor): `why` obj (a plan of its own holds the Influence: `obj`), keep (the stock does not
+clear the floor `flr`), elig (no charter it passes `isEligible` for: `sd` its Standing, `ne` how many it is eligible for), gov
+(the Governor race is `deny`'s), chosen (the chosen charter is ours to win), top / inc / cost (the target is met, no
+increment, the clicks cost more than `sp`), rival (the opposition `orv` beats our votes `us` after the clicks), refused (the
+engine took no click).
 
-Opposition (`emit_charter_opposition`): a charter with ONE eligible candidate offers `RCSupport(false)` and vanilla gives that
-No interest 3 to every faction that is not eligible itself (`Politics.getInterestLevel`), so against a sole candidate the field's
-whole usable votes are the opposition, not the best eligible rival's (which is 0 then): Built 48's test read 0 and would have
-bought a charter every ineligible bank then voted down. Outbid a rival's slot (item 2): the chosen charter is also not "useful as
-it is" when we are eligible for it and `emit_charter_opposition` beats our usable votes (`chlose`): the clicks then go onto
+Opposition (`emit_charter_opposition`): the best usable votes among the other factions eligible for the charter (0 with none).
+The No bloc of a sole candidate is NOT counted: see the function (bb600b8 counted the field's whole votes; c563968's normal
+start put 42 / 103 / 6 on three sole candidacies). Outbid a rival's slot: the chosen charter is also not "useful as
+it is" when we are eligible for it and a richer rival is eligible too (`chlose`): the clicks then go onto
 another charter we can win, never onto the chosen one. Our candidacy on a bought charter is kept out of the war-chest trim of
 `build_council_vote` (`emit_skip_own_charter`): `cut` / `topup` / `lost` judge it.
 
@@ -43,11 +51,14 @@ Landsraad seat), so its only charter is the Governor's (Fremen-only conditions: 
 76% of the sietches not Devastated, no prerequisite charter); its Influence bank (cap 1200 + 50 per allied sietch) is the vote
 of that route and its No votes against sole candidates, and its overflow has no charter sink. Standing for the others comes from
 the Embassy (+10 / council), Propaganda Cell (+1), Intelligence Network (+10 on a won resolution), a Non-aggression Pact (+4 per
-council each), ImperialAudit (+30, a Landsraad seat is needed) and CrashedShip rewards, none bought with Influence directly; a Non-aggression Pact's price is Influence, so the cap Influence of a faction under 250 buys one: rules/standpact.py"""
+council each), ImperialAudit (+30, a Landsraad seat is needed) and CrashedShip rewards, none bought with Influence directly; a Non-aggression Pact's price is Influence, so the spare Influence of a faction under the Standing its next charter asks buys one (rules/standpact.py: 250 for CouncilSpeaker / Judge / Eye /
+WaterSellerUnion, 350 LandsraadRepresentative, 450 the Governor; the Standing cap is 500). Standing grew +8 to +26 a council in c563968 (Harkonnen 212 -> 294, Smugglers 200 -> 298 over ten
+councils, Atreides 210 -> 469 with its Embassy), so the Governor's 450 is a late-game door for the others and the pact's +4 a council each is a small part of it"""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _null_arg, _choice_faction
 from rules.dipobs import _nul
 from rules.councilsteer import CN_TIE_VOTES
+from rules.infplan import emit_inf_floor
 from rules.vgate import vanilla_gate
 
 LM = 'logic.state.LandsraadManager.'
@@ -65,12 +76,12 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
         _uid(p) for p in ('cvsd', 'cvso', 'cvsl', 'cvsa', 'cvs2', 'cvs3', 'cvsg', 'cvsn', 'cvsv', 'cvsc', 'cvsh'))
     # every register the exit row reads is written before the first jump to `done`; `lg` is the exit stage (0: nothing to say)
     lg, cnum, ne = (fb.reg(i32) for _ in range(3))
-    fl, sp, cost, stock, cap, cv, orv, us, sd = (fb.reg(f64) for _ in range(9))
+    fl, sp, cost, stock, cap, cv, orv, us, sd, icm = (fb.reg(f64) for _ in range(10))
     kscore, tgt = fb.reg(i32), fb.reg(i32)
     why = fb.reg(string)
     for r in (lg, ne, tgt):
         fb.op('Mov', dst=r, src=zi)
-    for r in (fl, sp, cost, stock, cap, cv, orv, us, sd):
+    for r in (fl, sp, cost, stock, cap, cv, orv, us, sd, icm):
         fb.op('Mov', dst=r, src=b.const('f64', 0))
     fb.op('Mov', dst=kscore, src=b.const('i32', -1))
     fb.op('Mov', dst=why, src=fb.string('none'))
@@ -101,29 +112,18 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('JSLte', a=cv, b=stock, offset=nocap)
     fb.op('Mov', dst=cap, src=cv)
     fb.label(nocap)
-    fb.op('Mul', dst=fl, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
-    fb.op('Add', dst=cost, a=floor, b=b.const('f64', PANNEX_INF))
-    keepok = _uid('cvsb')
-    fb.op('JSGte', a=fl, b=cost, offset=keepok)
-    fb.op('Mov', dst=fl, src=cost)
-    fb.label(keepok)
+    emit_inf_floor(fb, b, cx, x, lm, cap, floor, icm, fl)
     fb.op('Sub', dst=sp, a=stock, b=fl)
-    # a bank under the keep share of the cap is meant to stay: only a stock above it that a reserve holds is a row
-    mark(0, 'none')
-    kp, kpd = fb.reg(f64), _uid('cvsr')
-    fb.op('Mul', dst=kp, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
-    fb.op('JSLt', a=stock, b=kp, offset=kpd)
-    mark(3, 'keep')
-    fb.label(kpd)
+    mark(3, 'keep')  # the stock does not clear the floor (reserves, or the bank the income to the council does not refill)
     fb.op('JSLt', a=sp, b=b.const('f64', CN_INV_COST), offset=done)
     mark(0, 'none')
     # ---- the charters: top two scores of the engine's eligible ones (the slot goes to the highest), the Governor's, the best
     # one this faction is eligible for and can use (kid, kscore, krow), whether the chosen one is already one of those
     av = b.call(RM + 'getAvailableCharters', res)
     fb.op('JNull', reg=av, offset=done)
-    i, n, ps, mx1, mx2, gsc, gel, chel = (fb.reg(i32) for _ in range(8))
+    i, n, ps, mx1, mx2, gsc, gel, chel, gxel = (fb.reg(i32) for _ in range(9))
     id1, kid = _nul(fb, string), _nul(fb, string)
-    krow = _nul(fb, dyn)
+    krow, gkrow = _nul(fb, dyn), _nul(fb, dyn)
     fb.op('Mov', dst=i, src=zi)
     fb.op('Mov', dst=n, src=b.field(av, 'length'))
     fb.op('Mov', dst=mx1, src=b.const('i32', -1))
@@ -131,6 +131,7 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Mov', dst=kscore, src=b.const('i32', -1))
     fb.op('Mov', dst=gsc, src=zi)
     fb.op('Mov', dst=gel, src=zi)
+    fb.op('Mov', dst=gxel, src=zi)
     fb.op('Mov', dst=chel, src=zi)
     chosen = fb.get(lm, 'data', 'choosenCharter')
     # the chosen charter is one this faction is eligible for but a rival out-votes it: the slot feeds the rival (chlose 1), so
@@ -197,9 +198,28 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.label(isgov)
     fb.op('Mov', dst=gel, src=one)
     fb.op('Mov', dst=gsc, src=ps)
+    # the Governor charter is one this faction can bid for itself (the surplus pays its investment, `emit_surplus_invest` doc)
+    fb.op('JFalse', cond=b.call(RM + 'isEligible', res, x, e), offset=loop)
+    fb.op('JEq', a=b.call(RM + 'getCharterOwner', res, b.cast(eid, 'String')), b=x, offset=loop)  # it holds it: `hold`
+    fb.op('Mov', dst=gxel, src=one)
+    fb.op('Mov', dst=gkrow, src=e)
     fb.op('JAlways', offset=loop)
     fb.label(aft)
     mark(5, 'elig')  # no charter this faction passes `isEligible` for (Standing, XP, water, agents) and can use
+    # eligible for the Governor's own charter: it is the bid, the one the user's rule is about (the investment before the
+    # council); the slot is not "useful as it is" unless it already is the Governor's
+    gnb, gset = _uid('cvsx'), _uid('cvse')
+    fb.op('JEq', a=gxel, b=zi, offset=gnb)
+    mark(7, 'chosen')
+    fb.op('JNull', reg=chosen, offset=gset)
+    fb.op('JNotEq', a=b.call('String.__compare', gk, chosen), b=zi, offset=gset)
+    fb.op('JAlways', offset=done)  # the Governor charter is already the next council's
+    fb.label(gset)
+    fb.op('Mov', dst=kid, src=gk)
+    fb.op('Mov', dst=kscore, src=gsc)
+    fb.op('Mov', dst=krow, src=gkrow)
+    fb.op('JAlways', offset=chok)
+    fb.label(gnb)
     fb.op('JNull', reg=kid, offset=done)  # nothing this faction can use
     mark(6, 'gov')
     # the Governor race belongs to pursue / deny; a charter the faction is eligible for is already the next one's
@@ -290,28 +310,28 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.op('Mov', dst=sd, src=b.call('ent.Faction.getResource', x, b.const('i32', CN_RES_STANDING)))
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(x, 'kind')), ('act', 'nosurp'), ('why', why), ('n', cnum), ('inf', stock), ('flr', fl), ('sp', sp),
-             ('sd', sd), ('ne', ne), ('ks', kscore), ('tg', tgt), ('cost', cost), ('orv', orv), ('us', us), ('obj', obj)])
+             ('sd', sd), ('ic', icm), ('ne', ne), ('ks', kscore), ('tg', tgt), ('cost', cost), ('orv', orv), ('us', us), ('obj', obj)])
     fb.label(fin)
 
 
 def emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, dst):
     """f64 register `dst` = the usable votes (`getFactionSpendableVotes`) a ballot of faction `x` on the charter row `krow` must
-    beat. With a rival eligible for the charter: the best eligible rival's (the leader included). With NONE: the whole field's
-    (every other living faction), because a charter with a single candidate offers `RCSupport(false)` and vanilla's
-    `Politics.getInterestLevel` gives that No 3 (important) to every faction that is not itself eligible (decompiled 18 December:
-    `RCSupport(false)` on a charter returns 0 only when a team mate is eligible, else 3 when the faction is not), so every
-    ineligible AI spends its bank against a sole candidate (govlead 065454: Fremen, Standing 0, put 1200 on its No ballots).
-    Not counted: a rival's allies (they back an ally's charter at 3), a human's choices."""
+    beat: the best other faction eligible for it (the leader included), 0 with none. Not counted: the No bloc of a sole
+    candidate (vanilla's `RCSupport(false)`, interest 3 for every ineligible faction, `Politics.getInterestLevel`: bb600b8 read
+    the field's whole usable votes as that bloc, from govlead 065454's testbed caps of 1200-1500); the normal start of
+    c563968 showed the No on three sole candidacies at 42 / 103 / 6 votes (CouncilEye 127 v 42, CouncilJudge 201 v 103,
+    WaterSellerUnion 29 v 6) against fields of 289 / 326 / 315 usable votes, and the whole-field reading blocked every
+    purchase ('rival', orv 524 against 328, council 5) while the engine's random score gave the charter anyway. A lost
+    ballot costs the clicks (30-60 Influence) and its votes are dropped by `lost`. Not counted either: a rival's allies, a
+    human's choices."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, zero = b.const('i32', 0), b.const('f64', 0)
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
-    orv, tot, ut = (fb.reg(f64) for _ in range(3))
-    nre, oi = fb.reg(i32), fb.reg(i32)
+    ut = fb.reg(f64)
+    oi = fb.reg(i32)
     y = fb.reg(cx.t('ent.Faction'))
-    rl, rd, nx = (_uid(p) for p in ('cvor', 'cvod', 'cvon'))
-    fb.op('Mov', dst=orv, src=zero)
-    fb.op('Mov', dst=tot, src=zero)
-    fb.op('Mov', dst=nre, src=zi)
+    rl, rd = (_uid(p) for p in ('cvor', 'cvod'))
+    fb.op('Mov', dst=dst, src=zero)
     fb.op('Mov', dst=oi, src=zi)
     b.loop_head(rl)
     fb.op('JSGte', a=oi, b=nf, offset=rd)
@@ -320,18 +340,12 @@ def emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, dst):
     fb.op('JNull', reg=y, offset=rl)
     fb.op('JEq', a=y, b=x, offset=rl)
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=rl)  # eliminated: casts nothing
-    fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
-    fb.op('Add', dst=tot, a=tot, b=ut)
     fb.op('JFalse', cond=b.call(RM + 'isEligible', res, y, krow), offset=rl)
-    fb.op('Incr', dst=nre)
-    fb.op('JSLte', a=ut, b=orv, offset=rl)
-    fb.op('Mov', dst=orv, src=ut)
+    fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
+    fb.op('JSLte', a=ut, b=dst, offset=rl)
+    fb.op('Mov', dst=dst, src=ut)
     fb.op('JAlways', offset=rl)
     fb.label(rd)
-    fb.op('Mov', dst=dst, src=orv)
-    fb.op('JSGt', a=nre, b=zi, offset=nx)
-    fb.op('Mov', dst=dst, src=tot)
-    fb.label(nx)
 
 
 def emit_skip_own_charter(fb, b, cx, r, fac, gk, skip):
