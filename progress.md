@@ -904,8 +904,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Atreides). Now with no fresh reading a level-2 member at war with the leader keeps RACE_REF 275 (guess from `footx`
   cm) as the need in the annex drop (`bkden` rd 0), and `raid.py` skips a neutral Pillage that is no step toward a
   leader village (`raid skip why race`). Pillage is no denial (a Devastated village stays owned, its workshop runs, and
-  it blocks partners' Annex 20 days). Open: `strat.py` press falls back to Pillage on leader villages out of Annex range
-  (Harkonnen Tuo-Al'mah x4, dropped weak); RACE_REF should follow a persistent foothold-cost reading. Check: `bkden`
+  it blocks partners' Annex 20 days). Both follow-ups were built later (checked, no change): no Pillage press on a leader
+  village (07074f1: Annex, else Liberate, else no press; aedb302: out of range waits on raid's ready force); RACE_REF 275
+  is only the first-pricing fallback, `bks.foot_cost` (b9811a5) is the need once a foothold is priced. Check: no `strat`
+  `mode pillage` on a leader village, `bkpress` `wr` while the force is short, `bkden` `need` = the `footx` cm; `bkden`
   rd 0, `raid skip why race`, Harkonnen `au` growing toward `footx` cm.
   Foothold reach (b9811a5, unrun): muster posts a persistent foothold cost (`bks.FOOT_COST`, `bcfco`) wherever it
   prices one; the annex race need reads it (RACE_REF only until first priced). Heal / retreat (`bc_go`, `dk_hold`, the
