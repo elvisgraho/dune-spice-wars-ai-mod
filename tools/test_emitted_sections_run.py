@@ -2640,7 +2640,7 @@ class EmittedSectionsRun(unittest.TestCase):
         us = Obj(kind='Atreides', mainBase=Obj(), aiController=Obj())
         rival = Obj(kind='Harkonnen', mainBase=Obj())
         state = Obj(time=100.0, factions=Arr([us, rival]), resolutions=Obj(),
-                    landsraad=Obj(data=Obj(choosenCharter=None)))
+                    landsraad=Obj(data=Obj(choosenCharter=chosen)))
         invested = []
         by_name = {'Game.getGovernorKind': lambda g: 'DuneGovernor', 'Game.get_gameType': lambda g: 'Default',
                    'logic.state.ResolutionManager.getAvailableCharters': lambda rm: Arr([Obj(id='DuneGovernor')]),
@@ -2727,7 +2727,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(len([r for r in logs if r.get('e') == 'cnobj']), 1)
 
     def _council_estimate(self, response, scores, factions=2, gov_score=None, tgt_route='gov', rival_ai=False, votes=300,
-                          inf=100.0, increment=7, eligible=None):
+                          inf=100.0, increment=7, eligible=None, chosen=None):
         """The estimate pass with a rival (Harkonnen; processed first so its public eligibility is known when ours runs) and
         a faction of ours (Atreides) whose response is `response` (None: no response yet): (the clicks made, the maps, the
         log rows, us, rival). `scores` maps the charters offered to their investment scores."""
@@ -2750,7 +2750,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0,
                    'logic.state.LandsraadManager.getCharterPriority': lambda lm, k: scores[k],
                    'logic.state.LandsraadManager.getInvestmentIncrement': lambda lm, f: increment,
-                   'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: votes,
+                   'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: votes(f) if callable(votes) else votes,
                    'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 3,
                    'logic.state.LandsraadManager.canInvestOnCharter': lambda lm, f, k: True,
                    'logic.state.LandsraadManager.investOnCharter': lambda lm, f, k: invested.append((f, k)) or 1,
@@ -2816,12 +2816,28 @@ class EmittedSectionsRun(unittest.TestCase):
         for name, inf in (('surplus', 1190.0), ('under the floor', 100.0)):
             with self.subTest(name):
                 invested, maps, logs, us, _ = self._council_estimate(None, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, inf=inf,
-                                                                     eligible=only_us, votes=300)
+                                                                     eligible=only_us,
+                                                                     votes=lambda f: 1500 if f['kind'] == 'Atreides' else 50)
                 if name == 'surplus':
                     self.assertTrue(invested)
                 else:
                     self.assertEqual(invested, [])
                 self.assertTrue(all(f is us and k == 'CouncilSpeaker' for f, k in invested))
+                rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'surp']
+                self.assertEqual(len(rows), len(invested))
+
+    def test_council_surplus_runs_with_a_chosen_charter_a_rival_out_votes(self):
+        # breakage only: a chosen charter we are eligible for and a richer rival (the opposition test of the charter) and a
+        # sole candidate against the whole field run to the exit; whatever is clicked is ours and never the Governor's
+        only_us = lambda f, row: f['kind'] == 'Atreides'
+        for name, chosen, votes in (('rival richer', 'CouncilSpeaker', lambda f: 300 if f['kind'] == 'Atreides' else 5000),
+                                    ('rival poorer', 'CouncilSpeaker', lambda f: 1500 if f['kind'] == 'Atreides' else 50),
+                                    ('no chosen', None, lambda f: 300)):
+            with self.subTest(name):
+                invested, _, logs, us, _ = self._council_estimate(
+                    None, {'DuneGovernor': 0, 'CouncilSpeaker': 60, 'CouncilEye': 0}, inf=1190.0, eligible=only_us,
+                    votes=votes, chosen=chosen)
+                self.assertTrue(all(f is us and k not in ('DuneGovernor',) for f, k in invested))
                 rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'surp']
                 self.assertEqual(len(rows), len(invested))
 
