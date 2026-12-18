@@ -6,6 +6,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
+from rules.bkcamp.vstrike import vs_yield
 from rules.hegsrc import HS_RAID_W, leader_near
 from rules.capcontest import _annex_soon, _forecast_capture, _forecast_lands_soon, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
@@ -364,6 +365,12 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, vo), offset='v')
     fb.label('owner_ok')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', v), offset='v')
+    # a member of the coalition village strike (its own fresh `bcvsf` post names V) leaves the leader's other villages to the strike, as the
+    # strat press does (bkcamp/vstrike.py `vs_yield`): a new occupation there would take the armies the strike needs at V; a village with an
+    # order on it is no candidate, so an occupation under way finishes; neutral villages and other owners are unchanged
+    fb.op('JNull', reg=vo, offset='vs_n')
+    vs_yield(fb, b, cx, fac, b.field(state, 'time'), vo, ve, 'v')
+    fb.label('vs_n')
     sg = b.field(v, 'siege')
     fb.op('JNull', reg=sg, offset='v')
     fb.op('JNotNull', reg=b.field(sg, 'besiegingFaction'), offset='v')
