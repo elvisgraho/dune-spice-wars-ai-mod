@@ -12,7 +12,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(104), test fixes 7cf9b81. Agents on: Built (87)'s `Mc`; the leader's campaign-live siege
+  Merged after: Built (92)-(105), test fixes 7cf9b81. Agents on: the leader's campaign-live siege
   flag; Plascrete for a waiting main pick; the `fin` slot churn; a foothold Annex lost to Resupply; a ready time for a
   reach- or power-bound member. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
@@ -73,6 +73,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (105) (fa2e233, unrun; fixes Built (87)): `Mc` was read in one pass at phase 1->2 and never again; in 100309
+  Fremen's 11 armies read M then GFAR (`mflux` g1620.167) in the start pass, and one member marched (525k). `bcmo` now
+  counts only armies that pass the march's reach test in the same pass; while no army of the go is sent, a go started on
+  `Mc` re-reads the members' sendable power (`bcgp`, `aimod_gobasis` in `bkcamp/gobasis.py`) every pass, and under
+  `kkill` x Da the phase returns to the muster (`kgohold`, 2 -> 1). The start bar, the anvil, the fallback and re-arms
+  are unchanged. Row `gomc` (mo, gfar, gp, age, sent per member) at each 1->2. Check: `gomc` mo near gp; `kgohold`; no
+  M -> GFAR flip in the start pass. Live only: whether the `kdue` slide (first-send slip from unready armies, `skip
+  refill` su 12-28) remains once the go starts on real power.
   Built (104) (4d417a7, unrun; extends e800bce / Built (85) and 17faba5 / Built (95)): Harkonnen's cost-bound hold (au
   77 -> 208 g1167-1534, no Annex row) cost one neutral Annex for nothing: its foothold landed ~30 g after Fremen's, and
   Fremen's reach held the go. The muster posts when its capture can start as far as Authority goes (`bcdne`: now + days
@@ -94,8 +102,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `mtrd` (g2249, S 444k vs E 768k) while other stacks still walked, and the go's P_RALLY re-claim hid Fremen's 13-18 `gfar`
   armies from 42 Annex launches. `kfbad` now regroups only when no other member has sent armies this go without its own
   stamp (`kfbad keep` 1 / 0); the stamped member runs the muster's part; the re-claim skips armies `_arrive_gate` refuses.
-  Agent on: Built (87)'s `Mc` is read once at phase 1->2 and Fremen's 11 armies went M -> GFAR in that pass (`mflux`
-  g1620.167). Check: `kfbad keep`, Annex `nolaunch` NoAvailableArmy for a `gofoot` member.
+  Check: `kfbad keep`, Annex `nolaunch` NoAvailableArmy for a `gofoot` member.
   Built (101) (bbb9094, unrun; extends 35d7d0c / Built (90) and 514ce0a / Built (89)): 100309 g2520-3089, the leader's last
   Hegemony source Marnit (`vheg pu1`/`pu3`, 1000+ from every member) was in no member's Annex or raid list: vanilla's
   `getSiegeableVillages` keeps only `isInSupplyRange` villages. `rules/hegsrc.py`: the `isInSupplyRange` wrapper (strat.py)

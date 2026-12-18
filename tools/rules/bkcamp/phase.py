@@ -5,6 +5,7 @@ from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
 from rules.bkcamp.go import BC_KS_DA_K, _emit_da
+from rules.bkcamp.gobasis import _emit_gobasis, _emit_gomc_row
 from rules.bkill import LATE_HEG, LATE_KEEP
 
 BC_GO_NEAR = BC_KS_DA_K  # muster -> go also needs this x Da of M already in the staging circle (a ring's worth)
@@ -316,6 +317,8 @@ def _emit_phase(c):
     (b, be, cx, dd, fac, fb, helpers, ld, mc, mm_, mn, pm, pmo, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mc mm_ mn pm pmo pp q st t zero')
     # kit wait release (`kit_gate`): relo = this pass lets the muster free the armies beyond relq (this member's share of the go bar)
     relo, relq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
+    gmc = fb.reg(cx.t('i32'))  # 1 when this pass's muster -> go change rests on Mc (map `bcgmc`, gobasis.py); the anvil, the fallback and a re-arm leave 0
+    fb.op('Mov', dst=gmc, src=b.const('i32', 0))
     fb.op('Bool', dst=relo, value=False)
     fb.op('Mov', dst=relq, src=zero)
     dg = c.dg
@@ -603,8 +606,11 @@ def _emit_phase(c):
     # walks in goes at the old test (reach + the ring's worth in the circle) after BC_MUSTER_MAX, as the even-fight test below does
     fb.op('JTrue', cond=anv, offset='p1g')  # the anvil's window is shorter than any wait
     fb.op('Mul', dst=thr, a=dda, b=kkill)
-    fb.op('JSGte', a=mc, b=thr, offset='p1g')
+    fb.op('JSGte', a=mc, b=thr, offset='p1m')
     fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p_none')
+    fb.op('JAlways', offset='p1g')
+    fb.label('p1m')
+    fb.op('Mov', dst=gmc, src=b.const('i32', 1))
     fb.label('p1g')
     kit_gate('1')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
@@ -652,6 +658,7 @@ def _emit_phase(c):
     fb.label('p2_ng')
     _emit_spent(fb, b, cx, helpers, fac, be, t, nph)  # a spent strike re-arms the go (below the time caps: they bound a go, not a campaign)
     _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph)  # a stack whose fight trades badly regroups
+    _emit_gobasis(fb, b, cx, helpers, fac, be, t, nph, dda, kkill)  # a go on Mc keeps its bar until an army is sent (2 -> 1)
     # the go's time caps count from the stack's planned arrival on the ring (map `bcgdu`, go.py `kdue`: the go time + the longest member walk,
     # fixed at the first pass with a walk), as the strike's own clocks do: the march is not a wait (killplan 20261217-182854: the re-armed go
     # was regrouped by a cap counted from its go time 140 s after the pack's release, while the ring leg still needed its decide time).
@@ -786,6 +793,8 @@ def _emit_phase(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.LEFT_ATT), fb.dyn(be), fb.dyn(t))  # left attrition
     fb.label('p_at')
     fb.op('JNotEq', a=nph, b=b.const('i32', 2), offset='p_log')
+    _emit_gomc_row(fb, b, cx, helpers, be)  # the members' readings the go starts on (before the go time moves)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_MC), fb.dyn(be), fb.dyn(gmc))
     b.call('haxe.ds.ObjectMap.set', bcgo, fb.dyn(be), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))  # a new go: the strike starts over
     for n_ in (bks.KS_RING_T, bks.GO_DUE, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD, bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_RING_PK, bks.KS_DMG_HP, bks.KS_DMG_T):  # ... the ring, the wave count's peak, the strike life, the trade timer, the arrival plateau (peak + timer) and the damage clock
