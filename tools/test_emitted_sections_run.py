@@ -915,7 +915,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac = Obj(kind='F')
                 a = Obj(isMilitia=False, owner=fac, **state)
                 bz = Obj()
-                p = self.p.setup('_emit_go', t=100, gdep=0.0, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
+                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
                                  bcmc={}, be=Obj(posx=0, posy=0, land=500, zone=bz))
                 if drop == 'sdcamp':
                     p.maps[p.map_ids['sdcamp']][fac] = 98.0
@@ -947,7 +947,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac, leader = Obj(kind='F'), Obj(kind='L')
                 a, other = Obj(isMilitia=False, owner=fac), Obj(isMilitia=False, owner=fac)
                 order = Obj(units=[a, other], type=MILITARY, priority=prio, phase=ph, target=Obj(owner=leader if mine else None))
-                p = self.p.setup('_emit_go', t=100, gdep=0.0, garr=[a], orders=[order], bcmc={},
+                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, garr=[a], orders=[order], bcmc={},
                                  be=Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader))
                 helpers, cx = p.frame['helpers'], p.frame['cx']
                 p.logs.clear()  # the probe's log is shared by every subtest: a `take` row of an earlier case is not this one's
