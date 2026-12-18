@@ -522,7 +522,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                 if not o['ph'] or o['ph'][-1] != name:
                     o['ph'].append(name)
             elif k == 'fightb':
-                pw = last_fpw or {}
+                pw = last_fpw if last_fpw and last_fpw.get('b') == e.get('b') else {}  # fpw / fightb are written together (inject FIGHT_ROW_GAP)
                 o['fight'].append((t, e.get('b'), pw.get('my'), pw.get('en')))
                 last_fpw = None
             elif k == 'odead':  # one of its armies removed as dead (rules/orders.py): a real loss

@@ -537,7 +537,7 @@ def trace_wrapper(cx, target, label, helpers, src=None):
 
 # ------------------------------------------------------------------ wrappers
 
-GATED = frozenset({'micro', 'uleave'})  # rows whose callback decides whether the row is written (ctx['emit'])
+GATED = frozenset({'micro', 'uleave', 'fightb', 'fpw'})  # rows whose callback decides whether the row is written (ctx['emit'])
 
 def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=False):
     """New function with target's exact signature: logs, calls target, returns its result.
@@ -562,7 +562,7 @@ def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=F
     emit = None
     if event in GATED:
         emit = fb.reg(cx.t('bool'))
-        fb.op('Bool', dst=emit, value=event == 'micro')  # micro: a logging error keeps the observation; uleave: only the callback's gate logs
+        fb.op('Bool', dst=emit, value=event in ('micro', 'fightb', 'fpw'))  # micro / fightb / fpw: a logging error keeps the observation; uleave: only the callback's gate logs
         ctx.update(emit=emit, micro_repeats=micro_repeats)
     if before:
         guard = fb.try_()
@@ -805,6 +805,42 @@ def _stop_before(fb, d, c):
     _siege_arm(fb, d, c, o, tgt)
 
 
+FIGHT_ROW_GAP = 2  # s of game time: `fightb` / `fpw` rows per order (vanilla evaluates every fight order about 10 x a second)
+
+
+def _balance_before(fb, d, c):
+    """`fightb` / `fpw` throttle (killplan 071904: 5432 / 8461 rows, 3419 of the `fpw` identical to the row before): one
+    row per order per FIGHT_ROW_GAP s. The decision is made here, before vanilla's evaluation, and left in map `fbgate`
+    (key: the map itself) for the `fpw` wrapper of the compute call inside it, so the pair stays whole."""
+    from aware import B
+    from rules.common import _global_map, _throttle
+    cx, b = fb.cx, B(fb)
+    gm = _global_map(fb, b, cx, 'fbgate')
+    due, skip, done = fb.reg(cx.t('bool')), f'_fbs{len(fb.ops)}', f'_fbd{len(fb.ops)}'
+    fb.op('Bool', dst=due, value=True)
+    fb.op('JNull', reg=c['args'][1], offset=done)
+    _throttle(fb, b, cx, 'fbrow', c['args'][1], FIGHT_ROW_GAP, skip)
+    fb.op('JAlways', offset=done)
+    fb.label(skip)
+    fb.op('Bool', dst=due, value=False)
+    fb.label(done)
+    b.call('haxe.ds.ObjectMap.set', gm, fb.dyn(gm), fb.dyn(due))
+    fb.op('Mov', dst=c['emit'], src=due)
+
+
+def _fpw_before(fb, d, c):
+    """`fpw`: written only when the `fightb` of this evaluation is (its gate in map `fbgate`; no gate: written)."""
+    from aware import B
+    from rules.common import _global_map
+    cx, b = fb.cx, B(fb)
+    gm = _global_map(fb, b, cx, 'fbgate')
+    v, due, done = b.call('haxe.ds.ObjectMap.get', gm, fb.dyn(gm)), fb.reg(cx.t('bool')), f'_fpd{len(fb.ops)}'
+    fb.op('JNull', reg=v, offset=done)
+    fb.op('SafeCast', dst=due, src=v)
+    fb.op('Mov', dst=c['emit'], src=due)
+    fb.label(done)
+
+
 def _pw_after(fb, d, c):
     r = c['args'][0]
     put(fb, d, 'b', fb.get(r, 'balance'))
@@ -965,8 +1001,8 @@ EVENTS = [
     ('end', 'logic.ai.AIOrders.removeOrder', None, _end_before, None),
     ('phase', 'logic.ai.AIOrder.changePhase', None, _phase_before, _phase_to),
     ('phase', 'logic.ai.AIOrder.nextPhase', None, _phase_before, _next_after),
-    ('fightb', 'logic.ai.AIUnits.getOrderPowerBalance', None, None, _balance_after),
-    ('fpw', '$HPowerScore.compute', 'logic.ai.AIUnits.getOrderPowerBalance', None, _pw_after),
+    ('fightb', 'logic.ai.AIUnits.getOrderPowerBalance', None, _balance_before, _balance_after),
+    ('fpw', '$HPowerScore.compute', 'logic.ai.AIUnits.getOrderPowerBalance', _fpw_before, _pw_after),
     ('mark', _info_closure, 'ui.BaseConsole.initUser', None, None),  # console `info` = marker (macro L)
     ('snap', 'logic.ai.AIController.dailyUpdate', None, _snap_before, None),
     ('fight', 'logic.ai.AIUnits.initFight', None, None, _fight_after),
