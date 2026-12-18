@@ -464,11 +464,14 @@ def build_scoring(cx, new_ids, helpers):
     dnth = fb.reg(cx.t('f64'))
     dnaf = fb.reg(cx.t('f64'))  # Authority we hold above the capture's need: what a stepping stone may cost
     fb.op('Sub', dst=dnaf, a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)), b=dnn)
-    # an idle foothold (affordable, armies / power short, bks.FOOT_IDLE): the Authority produced while it waited. A neutral Annex costing no
-    # more was repaid in that time, so the foothold has not been delayed by it and the Annex stays (+800 Hegemony, ground toward the leader).
-    # Killplan 091121 g2370-2975 why 5 pb 51k-420k vs pn 1.1-1.5M; 082449 g2075-3705 why 5 for 1600 s. Overturns the hold of 6c0e8e9 / 221611
-    # (why 5 keeps the reading) only past that wait: a foothold that starts within the Annex's repay time still holds the Authority
+    # an idle foothold (armies / power short, no army at its village yet, bks.FOOT_IDLE): the Authority produced while it waited. The capture
+    # needs its cost only when the armies come, and the wait so far is the estimate of the wait left (a guess): an Annex costing no more than
+    # the stock above the need plus that production leaves the need back by then, so the foothold is not delayed by it and the Annex stays
+    # (+800 Hegemony, ground toward the leader). Killplan 091121 g2370-2975 why 5 pb 51k-420k vs pn 1.1-1.5M; 082449 g2075-3705 why 5 for
+    # 1600 s; 100309 Smugglers g810-1680 and Harkonnen g820-1950 (stock under the cost, capture running with no army at its village). Refines
+    # e800bce (its repay time counted only from the Authority covering the cost, and stood alone: now the stock above the need adds to it)
     dnip = bks.foot_idle_made(fb, b, cx, 1)
+    fb.op('Add', dst=dnip, a=dnip, b=dnaf)
     fb.op('Mul', dst=dnth, a=dnn, b=_ratio(fb, b, DEN_CHEAP))
     dnmb = b.call('ent.Faction.get_mainBase', 1)
     fb.op('JNull', reg=dnmb, offset='dnv_d')
@@ -491,8 +494,7 @@ def build_scoring(cx, new_ids, helpers):
     # 20261218-000633 Harkonnen sat at the 500 Authority cap g2520-2760 (reading need 215, `footx` why 5, armies short) and every
     # pass dropped 6-8 Annexes that left 285+ above the need: the income past the cap was lost. Extends 2d945da's exception from
     # the race reference (rd 0) to the reading (rd 1); a cost-bound capture (why 4, au under the need) never passes it
-    fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnaf, offset='dnv')
-    fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnip, offset='dnv')   # repaid while the foothold sat idle: stays
+    fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnip, offset='dnv')   # the stock above the need plus what the idle wait produced: stays
     # a stepping stone of the village reach steer (LV_MIN..w from a leader village) stays only when it does not delay the
     # foothold capture the reading keeps Authority for (muster.py: the foothold near the leader's base, bound by Authority):
     # our Authority after paying it still covers the capture's `need`. Smugglers' foothold came at g3140 with the reading
@@ -518,7 +520,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.label('dnv_l')
     fb.op('JSLte', a=dnc, b=b.const('i32', 0), offset='dnv_d')
     _throttle(fb, b, cx, 'bkden', 1, 60, 'dnv_d')
-    _log_ev(fb, b, cx, helpers, 'bkden', [('f', fb.get(1, 'kind')), ('need', dnn), ('n', fb.dyn(dnc)), ('rd', fb.dyn(dnrd))])
+    _log_ev(fb, b, cx, helpers, 'bkden', [('f', fb.get(1, 'kind')), ('need', dnn), ('n', fb.dyn(dnc)), ('rd', fb.dyn(dnrd)), ('ip', dnip)])
     fb.label('dnv_d')
     fb.op('JSLte', a=bkn, b=b.const('i32', 0), offset='bk_d')
     _throttle(fb, b, cx, 'bkpart', 1, 60, 'bk_d')

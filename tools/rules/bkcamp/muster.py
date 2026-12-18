@@ -256,6 +256,8 @@ def _emit_muster(c):
     # 5 the power test dropped it; nc candidates that reached the Annex cost test, ncost / nclaim those it (the claim) refused
     ffwy = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ffwy, src=b.const('i32', 0))
+    ffsn = fb.reg(cx.t('i32'))  # our armies within BC_DR_AT of the running capture's village (`footsg` n; 0: none there yet, or no capture)
+    fb.op('Mov', dst=ffsn, src=b.const('i32', 0))
     ffnc, ffnk, ffnl = (fb.reg(cx.t('f64')) for _ in range(3))
     for r_ in (ffnc, ffnk, ffnl):
         fb.op('Mov', dst=r_, src=zero)
@@ -688,6 +690,15 @@ def _emit_muster(c):
         _throttle(fb, b, cx, 'bcffp', fac, 1 << 30, 'ff_pl')  # once per faction and match
         _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pin'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv)])
         fb.label('ff_pl')
+    # our armies at the running capture's village, every pass (`ffsn`; the `footsg` count below is throttled): the denial hold's idle stamp reads it
+    fb.op('JNull', reg=ffv, offset='sn_d')
+    snj = fb.reg(cx.t('i32'))
+    sna = _army_loop(fb, b, my, mlen, snj, 'snl', 'sn_d')
+    fb.op('JNotNull', reg=b.field(sna, 'harvestComponent'), offset='snl')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', sna, ffv), b=b.const('f64', BC_DR_AT), offset='snl')
+    fb.op('Incr', dst=ffsn)
+    fb.op('JAlways', offset='snl')
+    fb.label('sn_d')
     _throttle(fb, b, cx, 'bcffl', fac, 30, 'ff_d')
     _foot_reach(fb, b, cx, helpers, fac, ffv, be, ffms, ffrc)  # `rch`: the pick's capture puts the base in reach
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footcap'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('P', ffp),
@@ -824,8 +835,16 @@ def _emit_muster(c):
     # cost (why 4) or on the armies (why 5): the cheapest candidate's cost is kept from the HQ installs. The denial reading above is
     # dropped on why 5 (more Authority does not help the neutral Annexes), so when the Authority first reached the cost with the armies
     # not free the HQ cap lost its hold and two installs (105 of 202, killplan 201717 Smugglers g1975) took the stock back under the cost
+    # a capture runs (no scan, why 0): the denial reading holds its cost. Our armies at its village (`footsg` n): it is landing and needs the
+    # Authority now, so the idle stamp goes. None there yet (the pack gathers, or `mskip` refuses its armies: 100309 Smugglers g985-1505
+    # `footsg` n 0 with `mskip` n 11-13, 870 g with no Annex scoring row): it waits on armies, so the stamp starts or stays. The chain
+    # reading is left as it was. Refines e800bce, which stamped on a scan only
+    fb.op('JNull', reg=ffv, offset='cr_sc')
+    fb.op('JSLte', a=ffsn, b=b.const('i32', 0), offset='cr_id')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac))
+    fb.op('JAlways', offset='cr_d')
+    fb.label('cr_sc')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='cr_d')   # no scan this pass: the last reading stands until it lapses
-    fb.op('JNotNull', reg=ffv, offset='cr_no')   # a capture runs: the denial reading holds its cost
     fb.op('JSLt', a=ffwy, b=b.const('i32', 4), offset='cr_no')
     fb.op('JSGt', a=ffwy, b=b.const('i32', 5), offset='cr_no')
     fb.op('JSLte', a=ffnc, b=zero, offset='cr_no')
@@ -838,11 +857,14 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffcp, src=b.const('f64', 1))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CHAIN), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CHAIN_NEED), fb.dyn(fac), fb.dyn(ffca))
-    # idle foothold (bks.FOOT_IDLE, read by annex/scoring.py's denial reading): the Authority covers the cheapest candidate and the pick still ended
-    # on the armies / power (why 5). Killplan 20261218-091121 Harkonnen: no target g840-3955, why 5 with pb 51k-420k vs pn 1.1-1.5M g2370-2975,
-    # the hold dropped 5-10 neutral Annexes per pass for 66 days. The stamp keeps its first time; any other pass removes it
+    # idle foothold (bks.FOOT_IDLE, read by annex/scoring.py's denial reading): the pick ended on the armies / power (why 5), or the capture
+    # runs with none of our armies at its village (above): it waits on armies, not on the Authority, which is needed only when they come.
+    # Killplan 20261218-091121 Harkonnen: no target g840-3955, why 5 with pb 51k-420k vs pn 1.1-1.5M g2370-2975, the hold dropped 5-10
+    # neutral Annexes per pass for 66 days. The stamp keeps its first time; why 4 (cost-bound: the capture needs the Authority now) removes
+    # it. It no longer needs the Authority to cover the cost (100309 Smugglers why 5 at au 116-147 under cm 179, ca 104: the wait counted
+    # nothing): the Annex check adds the production of the wait to what the stock holds above the need
     fb.op('JNotEq', a=ffwy, b=b.const('i32', 5), offset='cr_ni')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), b=ffca, offset='cr_ni')
+    fb.label('cr_id')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac)), offset='cr_d')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac), fb.dyn(t))
     fb.op('JAlways', offset='cr_d')
