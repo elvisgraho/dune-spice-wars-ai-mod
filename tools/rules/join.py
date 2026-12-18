@@ -6,6 +6,7 @@ from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
 from rules.joint import joint_launch
+from rules.siege import emit_fc_bar
 
 
 JOIN_FC_T = 90  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture) for every target the
@@ -619,7 +620,7 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     36-55 from it went to 85-106 while a 6th came from home); siege-join makes far members common. An order in
     Regroup moves on to Engage (nextPhase) once the battle forecast (rules/forecast.py) with its armies within
     ENGAGE_R of the target over SENGAGE_FC_T (+ neutral raiders at it on their side) reaches
-    ENTER (NEUTRAL_REQ for a neutral target, EARLY_REQ in the opening, SITE_REQ at a sietch / renegade base, as at
+    ENTER (a main base; an owned village: the launch gate's bar, SIEGE_FC_ENTER or SIEGE_FC_FINISH; NEUTRAL_REQ for a neutral target, EARLY_REQ in the opening, SITE_REQ at a sietch / renegade base, as at
     launch), and at least one army is there; the others walk straight in (policy §4 Gathering). Only
     armies at the target count: armies strung out within LOCAL walked in one by one, the weakest first (Harkonnen
     raid on Har-Al'sud lost H_Demo 2v3 before its third army arrived). Logs `sengage`. In a trap: nothing on error."""
@@ -695,7 +696,7 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Add', dst=h, a=h, b=q)
     fb.op('Mov', dst=tf, src=b.const('f64', 1))  # terrain is in the forecast's side
     fb.op('Mov', dst=req, src=enter)
-    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', se), offset='owned')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', se), offset='ownv')
     fb.op('Mov', dst=req, src=nreq)
     fb.op('JTrue', cond=b.call('ent.Structure.isSietch', s), offset='strong')
     fb.op('JFalse', cond=b.call('ent.Structure.isRenegadeBase', s), offset='nrb')
@@ -706,6 +707,14 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('JSGte', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', EARLY_VILLAGES),
           offset='owned')
     fb.op('Mov', dst=req, src=_ratio(fb, b, EARLY_REQ))  # opening (as at launch)
+    fb.op('JAlways', offset='owned')
+    # an owned village (not a main base: the base kill's own gates): the bar the launch gate 1d judged it at (rules/siege.py
+    # emit_fc_bar: SIEGE_FC_ENTER, the finishing Annex SIEGE_FC_FINISH), so a siege that launched engages with what the gate
+    # judged. ENTER here read 1.5 x PART_X 2.0 against a launch at 0.75: Fremen's finishing Annex of Gur-nun (match 153731)
+    # waited 85 s in the ring and was cancelled at `sinc`
+    fb.label('ownv')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='owned')
+    emit_fc_bar(fb, b, cx, fac, None, req)
     fb.label('owned')
     _nbump(fb, b, cx, fac, se, req)  # a neutral village whose militia beat us lately (as at launch)
     fb.op('Mul', dst=q, a=h, b=req)
