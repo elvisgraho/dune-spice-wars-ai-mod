@@ -1014,6 +1014,16 @@ CH_BLOCK_PX = 600      # most a share may cost on average for a block (first val
 CH_BUY_LOT = 5         # shares per purchase at most (CMarket_Transaction_Options 5, the engine's small option); a pool under it is bought whole (`implInlineBuyShares` takes any amount)
 CH_KEEP_SOL = 400      # Solari a purchase never takes below, on top of vanilla's reserve (sres)
 CH_KEEP_D = 3          # days of a Solari deficit (negative net rate) kept in stock as well
+RES_CP = 13            # resource sheet row of CommandPoint (the cap is `getCachedResProd`, as army.py CP_RES)
+# The war's own Solari comes before a plain stake (rules/choam.py `_stake_buy`, why `war`): while the faction's plan is a war on a leader
+# whose route is not CHOAM, a stake lot is bought only from what is left after (1) the kit's Solari, (2) refilling the command-point cap,
+# (3) the Solari deficit carried until the leader's finish. Killplan 20261218-082449 (84e362b): Harkonnen 20.9k -> 12.6k and Smugglers
+# 14.6k -> 6.5k on the 10% line at g900-1265 while both stood in `vplan intervene` on the Hegemony leader; Solari net was -100 / day for
+# Harkonnen (stock 12.6k -> 6k by g3000) and the 10% line yields CMarket_Bonus_1 only (Mercenaries, +2 Influence production).
+CH_WAR_KIT_SOL = 500   # Solari of Defense Breaches (MDefenseSabotage, GENERAL operations table: 500 Intel + 500 Solari), the kit a strike waits for
+CH_WAR_CP_SOL = 20     # Solari per command point of the cap to refill an army after a strike. Measured over 22 refills of the log (CP freed >= 4 within
+                       # 40 s, Solari spent plus net income per CP): median 10 (infantry costs Manpower; elites 20 / CP, drones 33-100 / CP pay Solari),
+                       # so 2 x the median covers the Solari-paid units. Re-recruiting is Manpower-limited first (buyx mp 36-125), not Solari
 CH_REFUSE_LOG = 60     # s between `chbuy` rows of one faction that did not buy (budget / refused)
 CH_HIT = 'chhit'       # map: faction -> 1 once it reached its stake (later purchases are maintenance, why `keep`)
 CH_REFUSED = 'chbr'    # map: faction -> time of its last unbought `chbuy` row (throttle)
