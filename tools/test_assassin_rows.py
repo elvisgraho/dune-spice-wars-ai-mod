@@ -14,6 +14,7 @@ class AssassinRows(unittest.TestCase):
         p = Probe.shared().setup(section)
         cx = p.frame['cx']
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
+        p.maps[cx.global_of('$Const')] = Obj(fValuesCache=None)  # asnrace reads the live difficulty's constants; none here
         for name, fn in handlers.items():
             p.handlers[cx.fn(name).findex.value] = fn
         p.regs.update(regs)
