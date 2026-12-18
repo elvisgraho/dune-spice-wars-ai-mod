@@ -33,8 +33,10 @@ The response, from the leader's ETA `el` and ours `es` (padded days, the ratio) 
 The days a kill needs depend on the campaign's state (`need`, row field `kd`; lr = the leader's main base life ratio):
 The kill days `raw` = the damage days left + assembly: damage days = (lr + VP_EXTRA per further active main base of the leader,
 a Corrino has up to 2) x VP_FULL_D (a whole base at the measured campaign pace, constants below); assembly VP_ASM_D unless the
-campaign already runs. A running campaign's own progress (life ratio taken off since its intervene began, once it ran VP_OBS_D
-days, `VK_T0` / `VK_L0`) replaces the prior for the main base when it is faster. Healing is not read (seen once in 3 matches).
+campaign already runs. Once the leader's base has been hit, the observed pace replaces the prior (slower
+or faster): the life ratio taken off (`VK_LS` - now) over the days since the first damage (`VK_T1`), so every re-muster and walk
+between waves counts and the days since the last wave grow while a re-muster idles; the muster before the first wave is not in it
+and the first wave alone never rejects (several waves are normal). The anchor outlives a switch to `disrupt` on the same leader.
 - fresh   no campaign runs and the base is whole (lr > VP_DAMAGED): raw x VP_SAFE.
 - finish  the base is damaged (lr <= VP_DAMAGED): the same formula (the remaining hp only through lr), label only.
 - run     our response already is intervene on this leader: (raw without assembly) x VP_KEEP, below the start edge, so
@@ -85,7 +87,6 @@ VP_EXTRA = 0.75      # an additional active main base of the leader (Corrino has
 VP_HPS = 23          # hp/s a go takes off while it hits (175800's go windows)
 VP_DUTY = 0.11       # the share of a go's days it hits (175800); a go pauses to regroup, refill and wait for the kit
 VP_ASM_D = 11 / KILL_DAYS_DIV  # days from the decision to the first strike: median of 11 / 6 / 10 / 40 / 41 (the five first strikes of the 3 matches); the test lever divides it too (else a fresh kd stays >= 11 x VP_SAFE)
-VP_OBS_D = 10        # days a running campaign must have run before its own measured rate may replace the prior
 VP_FULL_D = VP_BASE_HP / (VP_HPS * DAY * VP_DUTY) / KILL_DAYS_DIV  # days of one whole base (527; a scenario's test lever divides it)
 VP_CLOSE = 0.25      # a leader's base at or below this life ratio is a kill close to done: it outranks switching to a new consensus leader
                      # while the remaining kill (prior pace x VP_KEEP) still ends before that leader's real finish. A guess: no archive base fell
@@ -93,6 +94,8 @@ VP_CLOSE = 0.25      # a leader's base at or below this life ratio is a kill clo
 VK_RAW = 'vkdy'      # faction -> the kill days it needs now, without the safety / keep factors (rules/research.py reads it)
 VK_T0 = 'vkt0'       # faction -> game time its intervene started on this leader (the observed progress is measured from here)
 VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
+VK_T1 = 'vkt1'       # faction -> game time its intervene first saw the base lower than at VK_L0 (the observed pace counts from here)
+VK_LS = 'vkls'       # faction -> the base's life ratio before that damage (VK_L0 then); both outlive a switch to disrupt on the same leader
 VP_SAFE = 1.25   # a kill that starts must end before the leader's win with this margin
 VP_KEEP = 0.8     # a running campaign continues while the remaining kill x this still fits (hysteresis below VP_SAFE)
 VP_DAMAGED = 0.7  # leader main base life ratio at or below this: a finish of a damaged base, not a fresh campaign
@@ -251,22 +254,27 @@ def build_victory_tick(cx, helpers):
     be = bks.camp_base(fb, b, cx, fac, cur, 'v_lr')  # the base our campaign is bound to (a Corrino base that is not its first)
     fb.op('Mov', dst=lr, src=b.call('ent.Entity.get_lifeRatio', be))
     fb.label('v_lr')
-    # the damage days left of the main base at the prior rate; a running campaign's own progress since it started (life ratio
-    # lost per day) replaces it when it is faster than the prior
+    # the damage days left of the main base at the prior rate; once this leader's base has been hit (anchor VK_T1 / VK_LS: the time of the
+    # campaign's first damage and the life ratio before it) the observed pace REPLACES the prior, slower or faster: the life ratio taken
+    # off since then over the days since the first damage, which counts every re-muster and walk between waves (killplan 040226: waves
+    # took 10-15% each, 12-16 days apart for 2000 g; the prior stayed `kd` 1-2 against `elr` 57, held `intervene` to el 1). The muster before
+    # the first damage is not in it (a several-wave kill is normal: the first wave alone never rejects; the days since it grow while a
+    # re-muster idles, so a plan whose waves cannot finish in time falls out on its own). Kept across a switch to `disrupt` on the same
+    # leader, so the shrunk prior does not relaunch a campaign that was seen not to fit; a healed base (taken < 0.01) drops it
     fb.op('Mul', dst=dd, a=lr, b=_ratio(fb, b, VP_FULL_D))
-    _ne(fb, b, inc, 'intervene', 'v_nobs')
     fb.op('Mov', dst=xs, src=b.const('f64', 0))
     fb.op('Mov', dst=ob, src=b.const('f64', 0))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_T0), fac, 'v_nobs', xs)
-    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_L0), fac, 'v_nobs', ob)
-    fb.op('Sub', dst=xs, a=t, b=xs)
-    fb.op('SDiv', dst=xs, a=xs, b=b.const('f64', DAY))  # days it has run
-    fb.op('JSLt', a=xs, b=b.const('f64', VP_OBS_D), offset='v_nobs')
-    fb.op('Sub', dst=ob, a=ob, b=lr)  # the life ratio it took off
+    otv0 = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
+    fb.op('JNull', reg=otv0, offset='v_nobs')
+    fb.op('JNotEq', a=b.cast(otv0, 'ent.Faction'), b=cur, offset='v_nobs')  # the anchor is this leader's
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_T1), fac, 'v_nobs', xs)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_LS), fac, 'v_nobs', ob)
+    fb.op('Sub', dst=ob, a=ob, b=lr)  # the life ratio taken off since the first damage began
     fb.op('JSLt', a=ob, b=_ratio(fb, b, 0.01), offset='v_nobs')
+    fb.op('Sub', dst=xs, a=t, b=xs)
+    fb.op('SDiv', dst=xs, a=xs, b=b.const('f64', DAY))  # days since the first damage (a cycle in progress counts)
     fb.op('Mul', dst=xs, a=xs, b=lr)
     fb.op('SDiv', dst=xs, a=xs, b=ob)  # the main base's days left at that pace
-    fb.op('JSGte', a=xs, b=dd, offset='v_nobs')
     fb.op('Mov', dst=dd, src=xs)
     fb.label('v_nobs')
     # every further active main base of the leader (Corrino has up to 2) is another VP_EXTRA base to kill
@@ -510,6 +518,30 @@ def build_victory_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_T0), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_L0), fb.dyn(fac))
     fb.label('v_ad')
+    # the first-damage anchor (VK_T1 / VK_LS, read by the kill estimate): set the first pass an intervene on this leader sees its base
+    # lower than at the intervene's start; it outlives a switch to another response on the same leader (the stored target still is
+    # this one here: it is rewritten below) and goes with a different leader or a healed base
+    t1m, lsm = _global_map(fb, b, cx, VK_T1), _global_map(fb, b, cx, VK_LS)
+    ot3 = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
+    fb.op('JNull', reg=ot3, offset='v_t1x')
+    fb.op('JNotEq', a=b.cast(ot3, 'ent.Faction'), b=cur, offset='v_t1x')
+    ls3 = fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, lsm, fac, 'v_t1n', dst=ls3)
+    fb.op('Sub', dst=ls3, a=ls3, b=lr)
+    fb.op('JSGte', a=ls3, b=_ratio(fb, b, 0.01), offset='v_t1n')
+    fb.label('v_t1x')
+    b.call('haxe.ds.ObjectMap.remove', t1m, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', lsm, fb.dyn(fac))
+    fb.label('v_t1n')
+    _ne(fb, b, resp, 'intervene', 'v_t1d')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', t1m, fb.dyn(fac)), offset='v_t1d')
+    l03 = fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_L0), fac, 'v_t1d', dst=l03)
+    fb.op('Sub', dst=ls3, a=l03, b=lr)
+    fb.op('JSLt', a=ls3, b=_ratio(fb, b, 0.01), offset='v_t1d')
+    b.call('haxe.ds.ObjectMap.set', t1m, fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', lsm, fb.dyn(fac), fb.dyn(l03))
+    fb.label('v_t1d')
     # the decision id: the game second this (response, target) began, kept while it holds; the previous response for the row
     pv = fb.reg(cx.t('String'))
     fb.op('Mov', dst=pv, src=fb.string('-'))
