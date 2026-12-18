@@ -77,11 +77,8 @@ from rules.council import build_council_tick, build_council_observer  # noqa: E4
 from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
 from rules.bkcamp.shared import build_ndland, build_agate  # noqa: E402
-<<<<<<< HEAD
 from rules.denwait import build_denwait  # noqa: E402
-=======
 from rules.bkcamp.gobasis import build_gobasis  # noqa: E402
->>>>>>> worktree-agent-a543bb378173799e8
 from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP  # noqa: E402
 from rules.micro import fix_micro_inputs  # noqa: E402
 from rules.leave import build_leave  # noqa: E402
