@@ -119,6 +119,19 @@ def held(fb, b, cx, fac, rid, dst):
     fb.label(u)
 
 
+def reach_net(fb, b, cx, fac, ri, dst):
+    """dst (f64 reg) = the net production a day of resource index `ri` that "payable within RESERVE_DAYS" divides the shortfall by:
+    `getCachedResNetProd`, but for Solari the structural net (`solcarry.solari_carry`: the lower of two time-weighted means). The
+    instant net swung -102 .. +168 within 30 s (125938 Harkonnen), so a pick ranked and held on a plus pass and was unranked, with its
+    hold lapsed, on the next minus one (153731 Harkonnen: `rwait` Main_Command / Main_FusionPlant every 60 s but the held pot was
+    spent between passes)."""
+    fb.op('Mov', dst=dst, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', ri)))
+    if ri == RES_SOLARI:
+        from rules.solcarry import solari_carry   # local: solcarry reads this module's ledger
+        net, _, _ = solari_carry(fb, b, cx, fac)
+        fb.op('Mov', dst=dst, src=net)
+
+
 def put_cost(fb, b, cx, fac, cost, rids, kind, score, now):
     """The record of a pick that waits (authbuild, mainrank: `cost` = [(resource index, qty)] constants): when it is short of
     any resource, every resource of its cost is noted at `score` (`put`): the units still short in `rvq` (0 for one the stock
@@ -264,10 +277,24 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('Mov', dst=wst, src=b.const('f64', 0))
     fb.op('Mov', dst=wrs, src=fb.string(''))
 
+    inc = fb.reg(cx.t('f64'))   # 1 once a short resource waits on income (not only on other picks' reservations)
+    fb.op('Mov', dst=inc, src=b.const('f64', 0))
+
     def pay(i, rid, q):
-        net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', i))
-        fb.op('JSLte', a=net, b=b.const('f64', 0), offset='end')
         w, nxt = fb.reg(cx.t('f64')), _uid('rwn')
+        # a resource the stock covers (shortfall within the reservations above the pick's priority) is not waited for: its income
+        # pays nothing of it; the pick waits on another pick's reservation (153731 Atreides: FuelCellFactory cost 130 at stock 419-492,
+        # rp 400 = the Refinery's reservation: q 57-132, a record + a reset stall streak for ~630 s that held lower picks)
+        rmp = b.field(ctl, 'resourceManager')
+        fb.op('JNull', reg=rmp, offset=nxt + 'c')
+        rpq = b.call('logic.ai.ResourceManager.getReservedResources', rmp, fb.string(rid), pr)
+        fb.op('JSGt', a=q, b=rpq, offset=nxt + 'c')
+        fb.op('JAlways', offset=nxt)
+        fb.label(nxt + 'c')
+        net = fb.reg(cx.t('f64'))
+        reach_net(fb, b, cx, fac, i, net)
+        fb.op('JSLte', a=net, b=b.const('f64', 0), offset='end')
+        fb.op('Mov', dst=inc, src=b.const('f64', 1))
         fb.op('SDiv', dst=w, a=q, b=net)
         fb.op('JSLte', a=w, b=worst, offset=nxt)
         fb.op('Mov', dst=worst, src=w)
@@ -276,6 +303,7 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
         fb.op('Mov', dst=wrs, src=fb.string(rid))
         fb.label(nxt)
     _each_missing(fb, b, cx, miss, rids, pay)
+    fb.op('JSLte', a=inc, b=b.const('f64', 0), offset='end')   # short only by reservations: no record, no stall excuse
     _days_left(fb, b, cx, days)
     fb.op('Sub', dst=eff, a=days, b=worst)
     fb.op('JSLte', a=eff, b=b.const('f64', 0), offset='end')
