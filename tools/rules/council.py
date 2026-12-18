@@ -789,6 +789,8 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSLte', a=ldr, b=b.const('i32', CN_TENT_MARGIN), offset='cvs_ln')
     fb.op('Mov', dst=ldr, src=b.const('i32', CN_TENT_MARGIN))
     fb.label('cvs_ln')
+    ldp = fb.reg(i32)  # the rival's own votes to come, before the later free votes join (the pool below reads it)
+    fb.op('Mov', dst=ldp, src=ldr)
     _later_free(fb, b, cx, lm, tr, fac, ldf, facs2, nf2, cng, ldr)  # Diplomatic Congresses: the free votes of every faction still to commit (a candidate may vote for another)
     need = fb.reg(i32)
     fb.op('Add', dst=need, a=lside, b=ldr)
@@ -871,6 +873,13 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSGt', a=need, b=want, offset='cvs_zx')
     fb.op('JAlways', offset='cvs_nsh')
     fb.label('cvs_zx')
+    # a rival that has not placed its ballot may still cast its whole stock (`ldr`, 1600 in govlead 065454 g4803): no pool share
+    # is paid against that. A partner it counts on may back another candidate (Fremen backed Smugglers, who backed Fremen),
+    # and the last voter, who sees the placed votes, decides: killplan 052625's pool faced a rival whose 343 votes were placed
+    fb.op('JSLte', a=ldp, b=b.const('i32', CN_TENT_MARGIN), offset='cvs_zk')
+    fb.op('Mov', dst=want, src=zi)
+    fb.op('JAlways', offset='cvs_end')
+    fb.label('cvs_zk')
     emit_cg_share(fb, b, cx, need, want, pl, ndn, step, pf, 'cvs_end')  # not coverable alone: the pool's equal share, else none
     fb.label('cvs_zs')  # deny: the whole margin (no cost is shared with a faction whose votes are not on our choice yet)
     fb.label('cvs_nsh')
