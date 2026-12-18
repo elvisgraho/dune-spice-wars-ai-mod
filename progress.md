@@ -338,6 +338,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   pays only when a muster sits under its bar longer than walk + Annex (6 d): read muster durations. Check: no campaign
   ArmyFight / ArmySiege before `bcmem admit`, `bcamp take` `bo` 1 on a walking leader-village siege, `phase 2->1`
   after a spent strike, Fremen / Smugglers `cand` > 0 in a go's held window.
+- Killplan `005819` (2af17cb): Atreides Hegemony win g3839 (000633: g3698), Arrakeen 100 -> 73% (go 1 -19 pp, goes
+  2-6 ~8 pp). Held: no campaign ArmyFight / ArmySiege before `bcmem admit`; `take` `bo` 4 x22 / 5 x2; `phase 2->1` after
+  `kspent` (g1595); `vheg` fin accurate (99 d at g860 -> g3830); retreat neutral `nsd` <= 71 (no third party). Found: the
+  go departs with armies that cannot leave (`nogo low` = n, `approach wait` 50-130 s, trickle, every admitted army of
+  goes 2-6 lost before the ring); go 4's ring at its floor (245k vs 239k) fled piecemeal before a commit; the held-free
+  window freed Harkonnen's Sand-fir Annex (g3623) that the go took 22 s later; Atreides' forced peace on Smugglers
+  (g3130, over the Aldalus siege) held its 9 staged armies 300 s; Atreides' five late villages (no Annex order after
+  g521: Peaceful Annexations, inferred) were never in the forecast slots, so 528 `raid skip rcamp` rows covered them
+  all. Agents on: the go's dispatch / ring commit / held-free window, the staged armies under a forced peace, Peaceful
+  Annexation in the forecast and the contest. Open: the floor `need` is 14-19% of D (go 6: 330k vs en 0.9-1.1M).
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
