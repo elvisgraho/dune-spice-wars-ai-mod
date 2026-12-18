@@ -7,9 +7,9 @@ one try (phase 2) from its go time `GO` on. Times are game seconds (State.time).
 level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by common
 `_bk_target`) are not campaign state; only the two the campaign and the ops brain read are named here (PLAN_LEVEL,
 PLAN_ETA). The victory observation / decision maps are named below."""
-from rules.common import _age, _global_map, _log_ev, _map_val, _state, _throttle, _uid
+from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid
 from rules.armyclaims import _bk_target
-from rules.thresholds import CLAIM_TTL, CONTEST_SPD, DEN_FRESH, LOCAL, RES_AUTHORITY
+from rules.thresholds import CLAIM_TTL, CONTEST_SPD, DEF_FC_T, DEF_GATE, DEN_FRESH, LOCAL, RES_AUTHORITY
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -513,6 +513,22 @@ def own_base_siege(fb, b, cx, fac, yes):
     fb.op('JAlways', offset=u + 't')
     fb.label(u + 'rd')
     fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=me, arg2=b.const('f64', SIEGE_NEAR_R))
+    # a passing raid is not a siege: the forecast at the base (the Defense gate's measure, DEF_GATE over DEF_FC_T) must say our side
+    # does not hold against what can be there; a base that holds spends as usual (killplan 20261218-112940: Smugglers' g437-470 raid
+    # and 83066 at the door held its Refinery off until g613). Row `sgfc` (f, th, fc) per base per 30 s when the reading was > 0
+    fb.op('JSLte', a=th, b=b.const('f64', 0), offset=u + 'fz')
+    fc, thr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    nul, atk = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=thr, src=th)
+    fb.op('Null', dst=nul)
+    fb.op('Bool', dst=atk, value=False)
+    fb.op('CallN', dst=fc, fun=helpers['forecast'], args=[fac, me, b.const('f64', DEF_FC_T), atk, nul])
+    _throttle(fb, b, cx, 'sgfr', me, 30, u + 'fy')
+    _log_ev(fb, b, cx, helpers, 'sgfc', [('f', fb.get(fac, 'kind')), ('th', thr), ('fc', fc)])
+    fb.label(u + 'fy')
+    fb.op('JSLt', a=fc, b=_ratio(fb, b, DEF_GATE), offset=u + 'fz')
+    fb.op('Mov', dst=th, src=b.const('f64', 0))
+    fb.label(u + 'fz')
     b.call('haxe.ds.ObjectMap.set', tm, fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', vm, fb.dyn(fac), fb.dyn(th))
     fb.op('JSLte', a=th, b=b.const('f64', 0), offset=u + 'n')

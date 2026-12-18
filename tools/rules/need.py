@@ -11,6 +11,8 @@ quantities over NEED_DAYS (the days a pick may wait for its resources: BSTALL_RE
 - the target rate T grows by what the waiting pick is still short of, spread over NEED_DAYS: T' = T + P / NEED_DAYS (P: the
   highest-valued pick waiting on the resource, map `rvq`, written with its `rvs` record by rules/reserve.py and gone with it);
 - the bank B rises to that pick's cost, B' = max(B, stock + P), while it waits;
+- a stock below 0 (a debt) is repaid out of income over NEED_DAYS: net' = net + stock / NEED_DAYS (Solari: killplan 20261218-112940,
+  Fremen -1034 and Smugglers -1289 with `soln` near 0 read a plain shortfall of the 150 target, never a debt);
 - stock above B' (no waiting pick: above the bank) is income over NEED_DAYS: net' = net + (stock - B') / NEED_DAYS, for a
   resource with a bank. A resource with no bank (Water, Knowledge, Fuel cells) has no such stock.
 need = clamp((T' - net') / T', -1, 1) + BANK_W x (B' - stock) / B' while stock < B'. With no waiting pick and a stock at or below
@@ -69,6 +71,10 @@ def emit_need(fb, b, cx, fac, ri, rid, target, bank, soft, bank_w, need):
         fb.op('JAlways', offset=u + 'nx')
         fb.label(u + 'ne')
     fb.op('Mov', dst=c, src=net)
+    fb.op('JSGte', a=stock, b=b.const('f64', 0), offset=u + 'nx')   # a debt is repaid out of income over the same days: net' = net + stock / days
+    dd = fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=dd, a=stock, b=days)
+    fb.op('Add', dst=c, a=net, b=dd)
     fb.label(u + 'nx')
     fb.op('Sub', dst=need, a=t2, b=c)
     fb.op('SDiv', dst=need, a=need, b=t2)
