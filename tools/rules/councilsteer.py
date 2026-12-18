@@ -22,12 +22,12 @@ CR = 'logic.state.CouncilResolution.'
 CN_TIE_VOTES = 9  # Landsraad_MinorHouses_MaxTieBreaker_Votes: a tie adds up to this many random minor-house votes
 
 
-def emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag):
+def emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag, rival=None):
     """f64 register `rsv` = the Influence faction `x` keeps for a Governor vote it has no objective for yet, and String
     register `tag` = `watch` when that is above 0 (else unchanged). Publishes / removes CN_RESERVE[x]. The side to beat is
     the strongest other faction that is publicly eligible now (an entry in CN_FINISH, the estimate pass's own public map):
     its usable votes (`getFactionSpendableVotes`) less our vote income, as the `deny` reserve is sized. A faction with
-    no main base casts nothing."""
+    no main base casts nothing. Faction register `rival` (when given, null before) = that strongest rival."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, zero = b.const('i32', 0), b.const('f64', 0)
     resm, fin = _global_map(fb, b, cx, CN_RESERVE), _global_map(fb, b, cx, CN_FINISH)
@@ -49,6 +49,8 @@ def emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag):
     fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
     fb.op('JSLte', a=ut, b=opp, offset=lp)
     fb.op('Mov', dst=opp, src=ut)
+    if rival is not None:
+        fb.op('Mov', dst=rival, src=y)
     fb.op('JAlways', offset=lp)
     fb.label(dn)
     fb.op('Mov', dst=rsv, src=zero)
@@ -69,17 +71,21 @@ def emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag):
     fb.label(fin_)
 
 
-def emit_reach(fb, b, cx, x, inc, nx, cost, facs, nf, dst):
+def emit_reach(fb, b, cx, x, inc, nx, cost, facs, nf, dst, rich=None):
     """f64 register `dst` = the score the deniers together can still add to the best other charter before the investment
     deadline. A click scores `getInvestmentIncrement` = `s` x ceil(days left) (`s` = inc / ceil(days)), so each pass (CN_T =
     one game day, one click per faction) is worth one day less; the engine refuses a click within a day of the opening, so
     `ceil(days) - 1` passes are left. A denier is counted when it is `x` or publishes a `deny` objective with a reserve above
     `cost` (the ballot-sized reserve beats the clicks: its own `emit_outbid` gate), and clicks `min(passes, floor(stock /
     CN_INV_COST))` times: s x (c x m - c (c - 1) / 2), m = ceil(days). The stock is the whole Influence: the clicks replace
-    the ballot the reserve was kept for."""
+    the ballot the reserve was kept for. A faction with no objective but a `watch` reserve above `cost` counts too (it blocks
+    the same way, `emit_outbid`). `rich` (i32 register, when given) is set to 1 when a counted denier other than `x` holds
+    more Influence than `x`: the richest pays the clicks (C8: the poorest blocked alone while the rich sat out)."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, zero = b.const('i32', 0), b.const('f64', 0)
     objm, resm = _global_map(fb, b, cx, CN_OBJ), _global_map(fb, b, cx, CN_RESERVE)
+    infx = fb.reg(f64)
+    fb.op('Mov', dst=infx, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
     m, sy, pp, c, t, sf, rs = (fb.reg(f64) for _ in range(7))
     oi = fb.reg(i32)
     y = fb.reg(cx.t('ent.Faction'))
@@ -101,13 +107,18 @@ def emit_reach(fb, b, cx, x, inc, nx, cost, facs, nf, dst):
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=lp)
     fb.op('JEq', a=y, b=x, offset=ok)
     v = b.call('haxe.ds.ObjectMap.get', objm, fb.dyn(y))
-    fb.op('JNull', reg=v, offset=lp)
+    wch = _uid('cnrv')
+    fb.op('JNull', reg=v, offset=wch)  # no objective: a watcher counts by its reserve
     fb.op('Mov', dst=ov, src=b.cast(v, 'String'))
     fb.op('JNotEq', a=b.call('String.__compare', ov, fb.dyn(fb.string('deny'))), b=zi, offset=lp)
+    fb.label(wch)
     r = b.call('haxe.ds.ObjectMap.get', resm, fb.dyn(y))
     fb.op('JNull', reg=r, offset=lp)
     fb.op('SafeCast', dst=rs, src=r)
     fb.op('JSGte', a=cost, b=rs, offset=lp)
+    if rich is not None:
+        fb.op('JSGte', a=infx, b=b.call('ent.Faction.getResource', y, b.const('i32', RES_INFLUENCE)), offset=ok)
+        fb.op('Mov', dst=rich, src=b.const('i32', 1))
     fb.label(ok)
     fb.op('SDiv', dst=c, a=b.call('ent.Faction.getResource', y, b.const('i32', RES_INFLUENCE)), b=b.const('f64', CN_INV_COST))
     fb.op('ToSFloat', dst=c, src=b.to_int(c))
@@ -127,73 +138,84 @@ def emit_reach(fb, b, cx, x, inc, nx, cost, facs, nf, dst):
 
 def emit_pursuer_reach(fb, b, cx, lm, tgf, nx, dst):
     """f64 register `dst` = the score the leader `tgf` (the faction the deny is about: public) can still add to its Governor
-    charter before the investment deadline, one click per pass like `emit_reach`: s x (c x m - c (c - 1) / 2) with m =
-    ceil(days left), s = its increment / m, c = min(passes, floor(its Influence / CN_INV_COST)); 0 with no pass left."""
+    charter at its last pass before the lock. The pursuer answers a blocker's click in the same pass with as many clicks as
+    its stock pays (`_objective`'s investment loop), so only the stock limits it, and the last pass is the one that counts:
+    its click scores `getInvestmentIncrement` / ceil(days left) x 2 (ceil 2 = the last day the engine takes a click) and it
+    makes floor(Influence / CN_INV_COST) of them; 0 with no pass left. (Before this a pursuer clicked once a pass and the
+    reach was one click a pass: govlead 023737 C1 lost 56-58 with 1220 Influence idle.)"""
     f64 = cx.t('f64')
     zero = b.const('f64', 0)
-    m, sy, pp, c, t, sf = (fb.reg(f64) for _ in range(6))
-    within, dn = _uid('cnpw'), _uid('cnpd')
+    m, sy, c = (fb.reg(f64) for _ in range(3))
+    dn = _uid('cnpd')
     fb.op('Mov', dst=dst, src=zero)
     fb.op('Add', dst=m, a=nx, b=b.const('f64', 0.9997))
     fb.op('ToSFloat', dst=m, src=b.to_int(m))
     fb.op('JSLt', a=m, b=b.const('f64', 2), offset=dn)
     fb.op('ToSFloat', dst=sy, src=b.call(LM + 'getInvestmentIncrement', lm, tgf))
     fb.op('SDiv', dst=sy, a=sy, b=m)
-    fb.op('Sub', dst=pp, a=m, b=b.const('f64', 1))
     fb.op('SDiv', dst=c, a=b.call('ent.Faction.getResource', tgf, b.const('i32', RES_INFLUENCE)), b=b.const('f64', CN_INV_COST))
     fb.op('ToSFloat', dst=c, src=b.to_int(c))
-    fb.op('JSLte', a=c, b=pp, offset=within)
-    fb.op('Mov', dst=c, src=pp)
-    fb.label(within)
-    fb.op('Mul', dst=t, a=c, b=m)
-    fb.op('Sub', dst=sf, a=c, b=b.const('f64', 1))
-    fb.op('Mul', dst=sf, a=sf, b=c)
-    fb.op('SDiv', dst=sf, a=sf, b=b.const('f64', 2))
-    fb.op('Sub', dst=t, a=t, b=sf)
-    fb.op('Mul', dst=dst, a=t, b=sy)
+    fb.op('Mul', dst=dst, a=c, b=sy)
+    fb.op('Mul', dst=dst, a=dst, b=b.const('f64', 2))
     fb.label(dn)
 
 
 def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf):
-    """The cheaper deny. While `obj` is `deny` and the Governor charter (id `gk`) is on course for the next agenda (score at
-    least CN_CHARTER_MIN, or short of it but within the leader `tgf`'s own reach before the lock, `emit_pursuer_reach`; and not below the best other eligible charter's, id `csk`; String, null when the estimate found no
-    other eligible charter; both scores are read now, so a click of another denier in the same pass counts), invest in `csk`
-    until its score is above the Governor charter's: `chooseNextCharter` takes the highest score and a tie goes to the
-    charter invested earlier, so the target is the Governor charter's score + 1. Each click costs
-    CN_INV_COST and adds `getInvestmentIncrement` (ceil of the days left to the next opening, scaled by the issuer's
-    attributes), read from the engine. Done only when the clicks to the target cost less than the ballot's own reserve
-    `rsv` (the leader's usable votes less our income: what denying at the council would take) and the deniers together can
-    still reach the target before the investment deadline (`emit_reach`: the yield falls by one day's worth each pass, so a
-    race the coalition's Influence cannot finish is not started and is stopped at once, whatever was already paid;
-    pivot4 C6: Fremen and Smugglers reached 349 of 464, ~205 Influence for nothing); one click per estimate pass (the engine refuses one in a council, near the opening, without Influence). Another
-    denier's click past the Governor charter's score ends it for everybody."""
+    """The cheaper deny. While `obj` is `deny` (a faction with no objective but a `watch` reserve passes `deny` too once the
+    Governor charter's banked score is at least CN_CHARTER_MIN and a rival is publicly eligible) and the leader `tgf` (the
+    deny's public target, the strongest eligible rival for a watcher) is publicly eligible (a CN_FINISH entry: with nobody
+    eligible there is no slot to deny), invest in the strongest other eligible charter (id `csk`; String, null when the
+    estimate found none) until its score is above the Governor charter's at the lock: `chooseNextCharter` takes the highest
+    score and a tie goes to the charter with the earlier `firstInvestmentTime` (REVERSING; not the earlier clicker, so a
+    tie is not relied on). The Governor charter's score is its score now (read now, so a click of another denier in the
+    same pass counts) plus what `tgf` can still add at its last pass (`emit_pursuer_reach`: it answers within the pass with
+    every click its stock pays); below CN_CHARTER_MIN that sum must still reach it. Each click costs CN_INV_COST and adds
+    `getInvestmentIncrement` (ceil of the days left, scaled by the issuer's attributes). Done only when the clicks to the
+    target cost less than the ballot's own reserve `rsv` (what denying at the council would take), the deniers together can
+    still reach the target before the investment deadline (`emit_reach`: the yield falls by one day's worth each pass; pivot4
+    C6: Fremen and Smugglers reached 349 of 464, ~205 Influence for nothing) and no richer denier can click instead (the
+    richest pays, C8). One click per estimate pass (the engine refuses one in a council or near the opening)."""
     f64, i32 = cx.t('f64'), cx.t('i32')
-    zi, one = b.const('i32', 0), b.const('i32', 1)
+    zi = b.const('i32', 0)
     done = _uid('cnbd')
     inc, need, er, sc2, sc, cs = (fb.reg(i32) for _ in range(6))
     fneed, finc, cost, inf0, inf1 = (fb.reg(f64) for _ in range(5))
     fb.op('Mov', dst=er, src=zi)
     fb.op('Mov', dst=sc2, src=zi)
-    fb.op('JNotEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('deny'))), b=zi, offset=done)
+    isw = _uid('cnbw')
+    fb.op('JEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('deny'))), b=zi, offset=isw)
+    fb.op('JNotEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('watch'))), b=zi, offset=done)
+    fb.label(isw)
     fb.op('JNull', reg=csk, offset=done)
+    # nobody who can take the Governor: no slot to deny (govlead 023737 g601: three factions paid 30 Influence with every
+    # faction `inel`); `tgf` is the faction the deny is about (public), eligible when CN_FINISH holds an entry for it
+    fb.op('JNull', reg=tgf, offset=done)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CN_FINISH), fb.dyn(tgf)), offset=done)
     fb.op('Mov', dst=sc, src=b.call(LM + 'getCharterPriority', lm, gk))
     fb.op('Mov', dst=cs, src=b.call(LM + 'getCharterPriority', lm, csk))
-    # below the minimum it is not chosen at all, but the leader `tgf` (the deny's public target) keeps clicking: judged on the
-    # score it can still reach before the lock, not on today's (govlead 012646: Harkonnen reached 52 at g481, four days before
-    # the council, when the coalition's reach was 27 against 53; at 27 with eight days left it was 105 against 28)
+    # the pursuer answers in the same pass with every click its stock pays, so the lead the block must hold at the lock is
+    # what the leader `tgf` can still add at its last pass (`emit_pursuer_reach`), not 1 (govlead 023737 C9: 252 against 251,
+    # Fremen clicked 253 at the last pass). Below the minimum the charter is not chosen at all, but the leader keeps clicking:
+    # judged on the score it can still reach before the lock (govlead 012646: Harkonnen reached 52 at g481, four days
+    # before the council, when the coalition's reach was 27 against 53)
     okmin = _uid('cnbm')
-    fb.op('JSGte', a=sc, b=b.const('i32', CN_CHARTER_MIN), offset=okmin)
     fpr, fsc = fb.reg(f64), fb.reg(f64)
     emit_pursuer_reach(fb, b, cx, lm, tgf, nx, fpr)
+    fb.op('JSGte', a=sc, b=b.const('i32', CN_CHARTER_MIN), offset=okmin)
     fb.op('ToSFloat', dst=fsc, src=sc)
     fb.op('Add', dst=fsc, a=fsc, b=fpr)
     fb.op('JSLt', a=fsc, b=b.const('f64', CN_CHARTER_MIN), offset=done)
     fb.label(okmin)
-    fb.op('JSGt', a=cs, b=sc, offset=done)  # another charter already leads
     fb.op('Mov', dst=inc, src=b.call(LM + 'getInvestmentIncrement', lm, x))
     fb.op('JSLte', a=inc, b=zi, offset=done)
-    fb.op('Sub', dst=need, a=sc, b=cs)
-    fb.op('Add', dst=need, a=need, b=one)  # strictly above the Governor charter's score
+    fb.op('ToSFloat', dst=fneed, src=sc)
+    fb.op('Add', dst=fneed, a=fneed, b=fpr)
+    fb.op('ToSFloat', dst=finc, src=cs)
+    fb.op('Sub', dst=fneed, a=fneed, b=finc)
+    fb.op('Add', dst=fneed, a=fneed, b=b.const('f64', 1))  # strictly above the Governor charter's score at its best
+    fb.op('JSLte', a=fneed, b=b.const('f64', 0), offset=done)  # already ahead of everything the pursuer can add
+    fb.op('Add', dst=fneed, a=fneed, b=b.const('f64', 0.9997))
+    fb.op('Mov', dst=need, src=b.to_int(fneed))  # ceil: the pursuer's reach is fractional
     fb.op('ToSFloat', dst=fneed, src=need)
     fb.op('ToSFloat', dst=finc, src=inc)
     fb.op('Add', dst=fneed, a=fneed, b=finc)
@@ -203,10 +225,14 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     fb.op('Mul', dst=cost, a=cost, b=b.const('f64', CN_INV_COST))
     fb.op('JSGte', a=cost, b=rsv, offset=done)  # the ballot is not dearer than the clicks
     fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
-    reach = fb.reg(f64)
-    emit_reach(fb, b, cx, x, inc, nx, cost, facs, nf, reach)
+    reach, rich = fb.reg(f64), fb.reg(i32)
+    fb.op('Mov', dst=rich, src=zi)
+    emit_reach(fb, b, cx, x, inc, nx, cost, facs, nf, reach, rich)
     fb.op('ToSFloat', dst=finc, src=need)
     fb.op('JSLt', a=reach, b=finc, offset=done)  # the coalition's Influence does not reach the target before the lock
+    # the richest denier pays: a poorer one waits while a richer one can click (C8: Harkonnen, 150 Influence, made 14 clicks
+    # while Atreides 818 and Smugglers 488 sat out)
+    fb.op('JNotEq', a=rich, b=zi, offset=done)
     fb.op('JTrue', cond=b.call(LM + 'isInCouncil', lm), offset=done)
     fb.op('JFalse', cond=b.call(LM + 'canInvestOnCharter', lm, x, csk), offset=done)
     fb.op('EnumIndex', dst=er, value=b.call(LM + 'investOnCharter', lm, x, csk))
