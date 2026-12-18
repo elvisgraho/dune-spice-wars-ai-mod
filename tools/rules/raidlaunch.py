@@ -325,6 +325,8 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     jqc, jt_true = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))  # joint press credit (rules/joint.py)
     fb.op('Mov', dst=jqc, src=zero)
     fb.op('Bool', dst=jt_true, value=True)
+    jpr = fb.reg(cx.t('bool'))  # a partner presses / walks to this leader village: it ranks first for us too
+    jcr = fb.reg(cx.t('bool'))  # the launched village takes the joint credit and records its launch (the press, or any leader village)
 
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('v')
@@ -711,9 +713,16 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('Mov', dst=rej_why_c, src=why_weak)
     # joint press (rules/joint.py): the pressed village counts the power of the other plan members pressing it too
-    fb.op('JFalse', cond=pref, offset='rj_n')
+    # ... for the leader's villages too, press or not (killplan 052625: Fremen's Rab-Al'mon read weak 389k vs ~640k while Smugglers
+    # and Harkonnen refused other leader villages alone): only partners pressing it or already walking to it count (pressing=True)
+    fb.op('Bool', dst=jpr, value=False)
+    fb.op('JTrue', cond=pref, offset='rj_c')
+    fb.op('JFalse', cond=rlead, offset='rj_n')
+    fb.label('rj_c')
     fb.op('Call3', dst=jqc, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=jt_true)
     fb.op('Add', dst=m, a=m, b=jqc)
+    fb.op('JSLte', a=jqc, b=zero, offset='rj_n')
+    fb.op('Bool', dst=jpr, value=True)
     fb.label('rj_n')
     fb.op('JSLt', a=m, b=q, offset='refuse')
     # an at-war village: its owner defends it (not "may come"): the whole side at RAID_OWNED_FAR (was ENTER), not RAID_FAR
@@ -781,6 +790,10 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     _forecast_capture(fb, b, cx, ccl, ve, 'cc_d')
     fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, CAP_RAID_W))
     fb.label('cc_d')
+    # a leader village a partner presses or walks to ranks JOINT_PREF x nearer (the strat pick's shared rank): the members' presses meet
+    fb.op('JFalse', cond=jpr, offset='jp_d')
+    fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, JOINT_PREF))
+    fb.label('jp_d')
     fb.op('JFalse', cond=pref, offset='noeff')
     fb.op('Mov', dst=eff, src=zero)
     fb.label('noeff')
@@ -827,12 +840,17 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('SafeCast', dst=pag, src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spt'), fb.dyn(fac)))
     fb.op('Sub', dst=pag, a=t, b=pag)
     fb.label('prld')
+    fb.op('Mov', dst=jcr, src=prs)
+    jlt = _bk_target(fb, b, cx, fac, 'jcr_d')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', best), b=jlt, offset='jcr_d')
+    fb.op('Bool', dst=jcr, value=True)
+    fb.label('jcr_d')
 
     # launch: the nearest raid-ready armies in reach until RAID_TO x their side (at least one)
     fb.op('Mul', dst=need, a=best_h, b=raid_to)
     fb.op('SDiv', dst=need, a=need, b=best_tf)
     cover_at(m, best, True, atk=True)
-    fb.op('JFalse', cond=prs, offset='rl_n')  # the press: the other members' power there counts toward the force
+    fb.op('JFalse', cond=jcr, offset='rl_n')  # the press / a leader village: the other members' power there counts toward the force
     fb.op('Call3', dst=jqc, fun=helpers['joint'], arg0=fac, arg1=best, arg2=jt_true)
     fb.op('Add', dst=m, a=m, b=jqc)
     fb.label('rl_n')
@@ -918,7 +936,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.label('homeok')
     # the press: partners whose press on this village launched earlier are due there later than ours would be: wait so
     # the members arrive together (rules/joint.py aimod_jsync; the wait ends when their due time comes)
-    fb.op('JFalse', cond=prs, offset='syncok')
+    fb.op('JFalse', cond=jcr, offset='syncok')
     jhold = fb.reg(cx.t('f64'))
     fb.op('Call3', dst=jhold, fun=helpers['jsync'], arg0=fac, arg1=best, arg2=arr)
     fb.op('JSLte', a=jhold, b=zero, offset='syncok')
@@ -936,7 +954,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     t_atk = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=t_atk, value=True)
     fb.op('CallN', dst=rfc, fun=helpers['forecast'], args=[fac, fbe, b.const('f64', RAID_FC_T), t_atk, arr])
-    fb.op('JFalse', cond=prs, offset='rjf_n')  # the press: the forecast's our side + the other members' power there
+    fb.op('JFalse', cond=jcr, offset='rjf_n')  # the press / a leader village: the forecast's our side + the other members' power there
     fb.op('Call3', dst=jqc, fun=helpers['joint'], arg0=fac, arg1=fbe, arg2=jt_true)
     fb.op('JSLte', a=jqc, b=zero, offset='rjf_n')
     jfo, jft = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -996,9 +1014,11 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     b.call('haxe.ds.ObjectMap.set', lastmap, fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', retrymap, fb.dyn(best), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rord'), fb.dyn(res), fb.dyn(t))  # ours: `weak` applies
-    fb.op('JFalse', cond=prs, offset='fail')
+    fb.op('JFalse', cond=prs, offset='jl_n')
     _press_why(fb, b, cx, fac, 'start')
-    joint_launch(fb, b, cx, fac, best, arr)  # where and when this press is due, for the partners' jsync
+    fb.label('jl_n')
+    fb.op('JFalse', cond=jcr, offset='fail')
+    joint_launch(fb, b, cx, fac, best, arr, pw)  # where, when and with what power this launch is due, for the partners' jsync / credit
     fb.label('fail')
     rhw = fb.reg(cx.t('f64'))  # the target's Hegemony weight (rules/vheg.py; the press pick ranks by it, raid's own order does not)
     fb.op('Mov', dst=rhw, src=zero)
