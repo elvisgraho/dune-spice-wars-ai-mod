@@ -49,7 +49,7 @@ from rules.councilobj import inf_reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (DAY, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK, T_ROW, KIT_KEEP,
                            T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN, T_NEEDS, T_SETTLED,
-                           T_CTR, T_CTRO, T_GDKEY, T_FIN, denial_need, plan_did)
+                           T_CTR, T_CTRO, T_GDKEY, T_FIN, T_ANS, T_ANSF, denial_need, plan_did)
 
 NONE = -1000000000  # tgap's answer when there is no tax to project
 C_BAD, C_BUSY, C_DRAFT, C_NODRAFT, C_ITEMS, C_WEIGHT, C_TRADABLE, C_UNLOCK = -1, -2, -3, -4, -5, -6, -7, -8
@@ -409,6 +409,8 @@ def build_trade_exec(cx, helpers):
     fb.label('spend')
     fb.op('JNull', reg=4, offset='sdone')
     fb.op('Mov', dst=stl, src=fb.string('pending'))
+    for name in (T_ANS, T_ANSF):  # an answer of an earlier offer is not this one's
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(0))
     _mset(fb, b, _global_map(fb, b, cx, T_BASE), 0, a0)
     _mset(fb, b, _global_map(fb, b, cx, T_PEER), 0, 1)
     _mset(fb, b, _global_map(fb, b, cx, T_ASK), 0, 5)
@@ -656,37 +658,29 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     _map_val(fb, b, cx, _global_map(fb, b, cx, T_ROW), fac, 'fr0', dst=arow)
     fb.label('fr0')
     fb.op('Sub', dst=dlt, a=b.call('ent.Faction.getResource', fac, arow), b=base)
-    # the engine's own answer to our offer: implConfirmTrade / implRefuseTrade add `TradeAccepted` / `TradeDeclined` (focus
-    # FTrade(receiver), lifetime 20) to the SENDER's alerts inside the closure that moves the goods. A stock delta reads
-    # whatever else spent the resource in the window (killplan 052625: three accepted kit offers settled as `refused`, d 31 /
-    # -24 / -405 once the kit cast), so it only decides when no such alert is left (`src` 0 in the row)
+    # the receiver's answer to our offer, posted by the `dans` wrapper (rules/dipobs.py build_dip_answer: T_ANS 'accepted' /
+    # 'declined' + T_ANSF the receiver, keyed by the sender, cleared at the send). killplan 070433: reading the engine's own
+    # `TradeAccepted` alert off the sender's AlertsManager (b821c34) gave `src` 0 on all 12 rows, accepted offers included, so the
+    # answer is taken at the call that gave it. A stock delta reads whatever else spent the resource in the window (killplan
+    # 052625: three accepted kit offers settled as `refused`, d 31 / -24 / -405 once the kit cast), so it only decides when no
+    # answer was posted (`src` 0 in the row)
     ans = _i(fb, cx)
     fb.op('Mov', dst=ans, src=b.const('i32', 0))
-    gal = fb.try_()
-    alarr = b.cast(fb.get(b.call('ent.Faction.get_alerts', fac), 'alerts', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=alarr, offset='alend')
-    aln, ali = _i(fb, cx), _i(fb, cx)
-    fb.op('Mov', dst=aln, src=b.field(alarr, 'length'))
-    fb.op('Mov', dst=ali, src=b.const('i32', 0))
-    b.loop_head('allp')
-    fb.op('JSGte', a=ali, b=aln, offset='alend')
-    ale = b.call('hl.types.ArrayObj.getDyn', alarr, ali)
-    fb.op('Incr', dst=ali)
-    fb.op('JNull', reg=ale, offset='allp')
-    alk = fb.get(ale, 'kind')
-    fb.op('JNull', reg=alk, offset='allp')
-    alp = b.call('$Type.enumParameters', fb.get(ale, 'fkind'))
-    fb.op('JNull', reg=alp, offset='allp')
-    fb.op('JSLte', a=b.call('hl.types.ArrayDyn.get_length', alp), b=b.const('i32', 0), offset='allp')
-    fb.op('JNotEq', a=b.cast(b.call('hl.types.ArrayDyn.getDyn', alp, b.const('i32', 0)), 'ent.Faction'), b=px, offset='allp')
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(alk, 'String'), fb.dyn(fb.string('TradeAccepted'))), b=b.const('i32', 0), offset='aln1')
+    am, afm = _global_map(fb, b, cx, T_ANS), _global_map(fb, b, cx, T_ANSF)
+    av = b.call('haxe.ds.ObjectMap.get', am, fb.dyn(fac))
+    afv = b.call('haxe.ds.ObjectMap.get', afm, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', am, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', afm, fb.dyn(fac))
+    fb.op('JNull', reg=av, offset='alend')
+    fb.op('JNull', reg=afv, offset='alend')
+    fb.op('JNotEq', a=b.cast(afv, 'ent.Faction'), b=px, offset='alend')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(av, 'String'), fb.dyn(fb.string('accepted'))), b=b.const('i32', 0), offset='aln1')
     fb.op('Mov', dst=ans, src=b.const('i32', 1))
+    fb.op('JAlways', offset='alend')
     fb.label('aln1')
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(alk, 'String'), fb.dyn(fb.string('TradeDeclined'))), b=b.const('i32', 0), offset='allp')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(av, 'String'), fb.dyn(fb.string('declined'))), b=b.const('i32', 0), offset='alend')
     fb.op('Mov', dst=ans, src=b.const('i32', 2))
-    fb.op('JAlways', offset='allp')
     fb.label('alend')
-    fb.end_try(gal)
     fr = fb.reg(cx.t('String'))
     fb.op('Mov', dst=fr, src=fb.string('settled'))
     fb.op('Mul', dst=aq0, a=aq0, b=_ratio(fb, b, 0.9))

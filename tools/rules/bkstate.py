@@ -598,6 +598,7 @@ T_CTRO = 'tco'      # pair map: sender -> the refused offer's id (trade.time, a 
 T_GDKEY = 'tgk'     # the goods pass's last decision row key per faction
 T_NEEDAT = 'tna'    # faction -> dyn object {<resource>: time of the goods pass's last offer for that need} (a need offered for waits TR_RETRY)
 T_FIN = 'tfn'       # faction -> String settled | refused: how the last pending offer ended (the adviser executor reports it)
+T_ANS, T_ANSF = 'tans', 'tansf'  # sender -> 'accepted' / 'declined' (the receiver's answer, posted by the `dans` wrapper) and the receiver
 
 
 def heg_contender(fb, b, cx, x, leader, yes):

@@ -70,7 +70,7 @@ Every wrapper first reads its facts in one trap, calls the original, then logs i
 leaves its field null, never the original's call changed."""
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate
-from rules.bkstate import V_RESP, V_TGT, ROUTE_NAME, DAY
+from rules.bkstate import V_RESP, V_TGT, ROUTE_NAME, DAY, T_ANS, T_ANSF, SOON, SOON_D
 
 SEND, CONFIRM, REFUSE = 'logic.TradeManager.sendTrade', 'logic.TradeManager.confirmTrade', \
     'logic.TradeManager.refuseTrade'
@@ -84,6 +84,7 @@ WAR, START, END = 'logic.state.DiplomacyManager.declareWar', 'logic.state.Diplom
 FEED = (('Spice', ('heg',)), ('Influence', ('heg', 'gov')), ('Solari', ('choam',)))
 LEAD_RESP = ('intervene', 'disrupt', 'deny')  # our responses that target a leader (map `vobj`; lead / accelerate / none do not)
 LEAD_REFUSE = 'CannotProposeToFaction'        # the EReason a refused send returns (vanilla's doTrade ignores it)
+SOON_FEED_D = 40                              # days: the State's nearest finish this near is a leader we do not fund (not measured; Fremen sat at 26-30 for the four sales of killplan 070433)
 LEAD_TAX_D = 10                               # days before our Spice contract that count as a dated shortage
 # Send-refusal facts (`dchk`, docs/LOG-CONTRACT.md): masks over fixed names, bit i = the i-th name below
 CHK_TREATIES = ('ResearchAgreement', 'TradeAgreement', 'PoliticalAgreement', 'ImproveRelations')
@@ -250,9 +251,24 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
         fb.op('SafeCast', dst=k, src=tl)
         fb.op('JSGt', a=k, b=zero, offset=end)
         fb.label(skip)
-    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(us))
-    fb.op('JNull', reg=tv, offset=end)
-    fb.op('JNotEq', a=b.cast(tv, 'ent.Faction'), b=they, offset=end)  # the leader is the one we deal with
+    # the leader is the one we deal with: the one our response targets, or the State-wide nearest finish (`bkn`, the faction
+    # every other rule reads as the race's leader) once it is within SOON_FEED_D days (killplan 070433: our plan named Atreides
+    # until g4030 while Fremen, `soon` from g3310 at 26-30 days, bought four Influence offers and won)
+    tv, sooner, tgt_ok = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(us)), _uid('lds'), _uid('ldo')
+    fb.op('JNull', reg=tv, offset=sooner)
+    fb.op('JEq', a=b.cast(tv, 'ent.Faction'), b=they, offset=tgt_ok)
+    fb.label(sooner)
+    stt = _state(fb, b, cx)
+    fb.op('JNull', reg=stt, offset=end)
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, SOON), fb.dyn(stt))
+    fb.op('JNull', reg=sv, offset=end)
+    fb.op('JNotEq', a=b.cast(sv, 'ent.Faction'), b=they, offset=end)
+    dv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, SOON_D), fb.dyn(stt))
+    fb.op('JNull', reg=dv, offset=end)
+    sdd = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sdd, src=dv)
+    fb.op('JSGt', a=sdd, b=b.const('f64', SOON_FEED_D), offset=end)
+    fb.label(tgt_ok)
     ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(us))
     fb.op('JNull', reg=ov, offset=end)
     resp = b.cast(ov, 'String')
@@ -542,6 +558,16 @@ def build_dip_answer(cx, helpers, new_ids, act):
                                              ('gr', hold['gr']), ('gt', hold['gt'])])
         if act == 'confirm' and why != 'confirm':
             _log_lead(fb, b, cx, helpers, 'answer', af, sf, lead, ot)
+        if row_act != 'cancel':  # post the answer for the sender's `tsettle` (rules/trade.py): a confirm that did not settle posts nothing
+            skip = _uid('dpa')
+            if row_act == 'confirm':
+                fb.op('JNotEq', a=ri, b=one, offset=skip)
+            fb.op('JNull', reg=sf, offset=skip)
+            fb.op('JNull', reg=af, offset=skip)
+            b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, T_ANS), fb.dyn(sf),
+                   fb.dyn(fb.string('accepted' if row_act == 'confirm' else 'declined')))
+            b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, T_ANSF), fb.dyn(sf), fb.dyn(af))
+            fb.label(skip)
         fb.end_try(g2)
 
     if act == 'confirm':  # an acceptance that would fund the leader our response targets is the vanilla refusal instead
