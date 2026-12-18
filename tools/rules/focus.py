@@ -26,7 +26,7 @@ leash holds is no member. Per group:
   - the winner's detachment gets the target (maps `fgt` army -> enemy, `fgs` -> pass time, `fgg` -> M) and an ArmyFight from
     this pass (re-sent every FGRP_RESEND_T s unless it already fights it); the rest of the group is stamped `fgm` (holds its
     siege: micro refuses their ArmyFight at an army). A group whose enemies do not matter before M falls is stamped `fgm` whole.
-    An army that was assigned last pass and is not now gets ArmySiege on M at once (only while M's owner is neutral, ours or at war with us: a peace is not broken by it).
+    An army that was assigned last pass and is not now gets ArmySiege on M at once (only while M's owner is neutral, ours or at war with us: a peace is not broken by it), except a protected marcher of the campaign still beyond BC_ARR_RING + BC_KS_AT of M: it goes on with the go's march to the ring.
 Readers: micro.py (`focus_assigned` / `focus_held`: the assigned army's ArmyFight goes to the focus, a holder's is refused),
 raze.py (an assigned army is fighting, never re-sent ArmySiege), strike.py (`focus_pref`: the group's focus is the strike's
 target). Rows: `fgrp` (f, act set / keep / end, why, tgt, M, n members, na assigned, ttk, dc, dk, T = M's fall time) and
@@ -85,6 +85,7 @@ def focus_pref(fb, b, cx, fac, m, x, dn, zero):
 def build_focus(cx, helpers):
     """aimod_focus(mil, dt) (see the module doc)."""
     from rules.micro import flee_owned  # lazy: micro.py reads this module's helpers
+    from rules.bkcamp.shared import BC_ARR_RING, BC_KS_AT  # lazy: shared.py imports micro, which imports this module
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -657,6 +658,12 @@ def build_focus(cx, helpers):
     fb.op('JEq', a=rto, b=fac, offset='rl3')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, rto), offset='rl')
     fb.label('rl3')
+    # a protected marcher still walking to the ring goes on with the go's march (its Move, re-sent by go.py): the siege is the
+    # wave's, from the ring, and ArmySiege from 250-290 out walks the army at the base off the stack's route (killplan 043714)
+    bks.march_member(fb, b, cx, ra, 'rl_mm', 'rl_ok', be=rtge)
+    fb.label('rl_mm')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', rae, rtge), b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='rl')
+    fb.label('rl_ok')
     _do_on(fb, b, cx, rae, 'ArmySiege', rtge, fac)
     b.call('haxe.ds.ObjectMap.remove', fgsn, fb.dyn(ra))
     fb.op('JAlways', offset='rl')
