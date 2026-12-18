@@ -19,11 +19,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
   Agents on: the supply reach model and the water chase of Built (139); a home Defense (rebels) leaving a distant Annex
-  the armies it keeps (the cancels (161) leaves); racing a visible rival Peaceful Annexation where an Annex can land
-  first (user: "i can see peaceful annexes as a homan of other faction"; Atreides' Hay-ur start g4767 landed g4918,
-  Smugglers' Annex from au 205 at g4815 would land ~g4937); the charter No bloc priced as placed shares, charter order
-  and the LossOfRights exposure (159). Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` ->
-  `rules/pcdump.py`, strat.py header trimmed (rule-size limit).
+  the armies it keeps (the cancels (161) leaves); the charter No bloc priced as placed shares, charter order and the
+  LossOfRights exposure (159).; the field pool (JOIN_R, busy rule, the 270k source of (157)); partner-siege arrival sync
+  (158); Fremen's unexplained Authority drops, sietch pillage and Annex refunds in the ledger (163). Mechanical:
+  `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed (rule-size limit).
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
@@ -45,6 +44,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (164) (4f2ff7e, unrun): a rival's running Peaceful Annexation is public (user: "i can see peaceful annexes as a
+  homan of other faction"), and the Annex choice reads it on its top candidate (`annex/rivalpa.py`, from
+  `_annex_value`). It races (the pick stands, no `aswap` walk-away) when Authority eta + 1.5 days of occupation fits the
+  time left and `aimod_field` has a free army within the rest; otherwise the village drops below the 2nd candidate and
+  no army is sent. `140258` Hay-ur (Atreides start g4767, our land ~g4937 vs g4918) reads `w 0`. Pillage denial stays
+  with `capcontest` / raid's race skip. Row `arace`. Check: `arace` rows on a village with an Atreides `pstart`; `w 1`
+  ends in our Annex landing before `pstart` + 150 s (the rival's refund); `w 0` in a pick change.
   Built (163) (b2c60db, unrun; extends Built (137)): the public Authority ledger (`vheg` `sk`) charges Underworld HQ
   installs. `140258` Smugglers spent 1730 Authority: ~960 in 9 Annexes (seen), ~700 in 15 HQ installs (not seen), so
   `sk` sat at 500 against `econ au` 6-250 (median over-read +256). Pillage costs 0 Authority (data).
