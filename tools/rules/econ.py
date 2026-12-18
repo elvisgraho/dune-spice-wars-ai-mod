@@ -380,9 +380,12 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     demolished (`removeUpgrade(uid, null)`, log `cdem` f, s, k, v its worth, w the workshop's; map `cres` village -> when). For TRES_T s every other pair
     there scores NaN (why `swap`), the workshop too while no slot is free, so the freed slot goes to it (boosted by
     CRAFTS_BONUS below) and neither vanilla's replace path nor another pick spends it. Fires only from the Crafts pair's
-    own scoring; none of the kinds present: nothing happens (vanilla's replace path, the `bres` bans)."""
+    own scoring; none of the kinds present: nothing happens (vanilla's replace path, the `bres` bans). Never while our
+    own base is besieged (`bkstate.own_base_siege`): the `defend` filter keeps only Military kinds then."""
     from rules.research import PASSIVE_BUILDING   # local: research imports the build rules
     fb.op('JNull', reg=up, offset='cpend')
+    # besieged: the `defend` filter drops the workshop, so the freed slot went to a MilitaryBase (20261218-091121 g1118)
+    bks.own_base_siege(fb, b, cx, 1, 'cpend')
     craft = fb.string(PASSIVE_BUILDING)
     iscr = b.call('String.__compare', ks, fb.dyn(craft))
     slots = b.call('ent.Structure.getEmptyOutpostSlots', s)
