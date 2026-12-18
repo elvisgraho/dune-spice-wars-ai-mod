@@ -450,7 +450,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   sietch with Al-Gaib). Fremen sat at 200 ~2040 s (~600 income lost), Smugglers at 550 from g3000 (~80). Every `cnasm`
   shows `rv 0`; Fremen's `lost` / `cut` ballots were unwinnable or already won; no one was Governor-eligible and no
   Influence spend denies Hegemony. Ruled out: a full bank ranked first in the trade give (`_pick_give` stock / keep;
-  drains ~nothing, re-tunes 7e54758). Reopen only if a faction is refused on Solari while its Influence is capped.
+  drains ~nothing, re-tunes 7e54758). Reopen only if a faction is refused on Solari while its Influence is capped. Reopened
+  by the user's Landsraad agenda rule (charters are picked by invested Influence): Built (48).
 - AI-POLICY.md compressed (3d58a5e): 230 -> 198 kB (history narration and per-match evidence cut to one-line "why not
   X" with commit ids; every rule, threshold, row name and docstring-cited heading kept; the kit preparer text fixed to
   `designate.kit_preparer`'s order). A second pass could cut 3b and 5a further.
@@ -1016,7 +1017,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   stands (033747 / 050737: pooled deniers beat a poorer pursuer; the test reads the others' current usable votes, so the
   route opens when they spend down); C7 rightly not outbid. Scenario `govopen` (the others start at Influence 0) runs the
   invest -> agenda -> ballot chain: check `cnobj pursue` `tg` > 0, `cnact invest` before C1, DuneGovernor in `cnr` C1-C3,
-  no 240 s flip. Open: all four sat at the Influence cap all game (a spender for the overflow; with the economy analysis).
+  no 240 s flip. All four sat at the Influence cap all game: Built (48).
   (g4b) held: 17 `lost`, none where the dropped side won.
   (cg3) not clean: C8 Diplomatic Congresses 579 v 575, Smugglers 520 for Fremen and Fremen 530 for Smugglers (each the
   other's backer and rival; `ld` 1609 vs n 520). (29) not exercised (`sfc` bar 1 all game: no Hegemony route).
@@ -1687,8 +1688,7 @@ Base kill and armies:
   a capture (`snap` au vs `nolaunch` Annex NotEnoughArmies / NoAvailableArmy): killplan Harkonnen d73-134 no capture (au 32
   -> 398), Fremen d60-105 au 209-434 (`nlarm` ms 12: armies in vanilla Military orders); govlead Fremen at the 500 cap
   d136-175 (Built 44); research order (Built 47). Agents on:
-  Harkonnen Trade Agreements cut its Authority income ~31 % (d73-100, `dtrt`, aup 7.2 -> 4.96) while Authority-bound;
-  Influence at the cap (govlead Harkonnen 109 d, Fremen 73 d; user's Landsraad agenda rule).
+  Harkonnen Trade Agreements cut its Authority income ~31 % (d73-100, `dtrt`, aup 7.2 -> 4.96) while Authority-bound.
   Built (43) (cb3e6cf, unrun; overturns d666feb / e2cc238, which skipped vanilla's lots only in a base siege): vanilla's
   `checkCHOAMShares` 20-lots took 95k / 66.5k / 24k / 11.5k Solari (govlead Smugglers / Atreides / Harkonnen / Fremen) for
   28.6 / 25.7 / 14.8 / 7.7 %; nobody reached the 30 % line, shares pay no dividend (only the 10 / 30 / 50 % lines and
@@ -1728,6 +1728,15 @@ Base kill and armies:
   or a share of the finish ETA. Check: `rdev` Local Dialect / Lay of the Land / Outpost Logistics in the first ~25-30 days
   with `req` bit 2 and `pk` set, then `req` 16 and 4; `snap` cp above 40 earlier; does holding vanilla ~20 days delay the
   armory (unmeasured).
+  Built (48) (9220c71, unrun): Influence at the cap (govlead Harkonnen 109 d, Fremen 73 d); only 2 of 8 councils had a
+  charter on the agenda (random score), and Atreides won both cheaply (70-80 own votes): the slot was missing, not the votes.
+  `rules/councilinv.py` `emit_surplus_invest` (end of `councilobj._objective`): an AI with objective none / watch and
+  Influence above max(`inf_reserve` + PANNEX_INF, CN_SURPLUS_KEEP 0.75 x cap) clicks the best eligible non-Governor,
+  non-Judge charter it lacks to (best other score + 1, >= 50) in one pass; not while the Governor charter is banked >= 50,
+  the chosen charter is already one it is eligible for, or an eligible rival (the leader included) has the votes. Test
+  trimmed to breakage. Check govlead: `cnact surp` before councils, never DuneGovernor, never under 0.75 x cap; the charter
+  in `cnr` and our `cnv`; `lost` after a `surp` = waste. Open: Fremen (Standing 0) and Standing < 250 have no charter to
+  buy; outbidding a useless chosen charter; our own charter ballot.
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
   Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
