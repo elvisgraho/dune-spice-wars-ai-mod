@@ -60,6 +60,7 @@ class Wrapper:
         h[fid['ent.Structure.isSietch']] = lambda st: False
         h[fid['ent.Structure.isRenegadeBase']] = lambda st: False
         h[fid['ent.Structure.get_isMainBase']] = lambda st: False
+        h[fid['logic.ai.AIUnits.getOrderPowerBalance']] = lambda aiu, o: 1.0
         h[fid['haxe.ds.$ObjectMap.__constructor__']] = lambda m: None
         self.fid = fid
 
