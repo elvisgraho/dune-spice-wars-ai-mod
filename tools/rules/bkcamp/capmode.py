@@ -14,7 +14,7 @@ level-1 member, with a village as the reference point instead of the base: `ld` 
 `lo` (attrition only: no numbers, no phase, no go, no strike) and `cpm` (capture mode) set. muster.py then picks, per candidate, the
 village within BC_FOOT_NEAR of V (V itself included: no base guns to stay out of, `cpm` skips FF_MIN) or the step >= BC_STEP_GAIN
 nearer V than our staging, inside the stack's supply reach (`_village_leg`: (max supply - BC_VIL_ARR) / SUP_U), affordable, past the
-power test (free power >= BC_FF_K x (the at-war armies near it + BC_FF_MIL)), and captures it as one pack (`footgo`, ArmySiege +
+power test (free power >= BC_FF_K x (the at-war armies near it, at least the owner's armies in reach (aimod_owner_pw), + BC_FF_MIL)), and captures it as one pack (`footgo`, ArmySiege +
 Annex). V's owner's villages rank before a third party's (BC_THIRD_KEY), the Supply Drop locks to the capture (`sdrop` reads
 `bcfan`), and the next pass picks the next V: each capture extends our land, so the chain walks on.
 

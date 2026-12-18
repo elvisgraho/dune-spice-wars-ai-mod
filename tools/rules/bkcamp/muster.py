@@ -362,6 +362,16 @@ def _emit_muster(c):
         fb.op('JAlways', offset=lp)
         fb.label(lpd)
         fb.op('Call3', dst=ffh, fun=helpers['threat'], arg0=fac, arg1=tgt, arg2=b.const('f64', BC_FF_R))
+        # at least the village owner's armies in reach as we know them (killplan 20261218-082449: Fremen's footcap on Ulval,
+        # Atreides' at g1125, read H 388k = the armies standing within BC_FF_R; Atreides' unseen home stack (`rally` M 750k,
+        # Mall 995k) came: `sfc` read theirs 526-666k for the same village. The launch gate's floor, `aimod_owner_pw`; 0 for a
+        # neutral village)
+        ffoe = b.as_a(tgt, 'ent.Structure', lp + '_ow')
+        ffoq = fb.reg(cx.t('f64'))
+        fb.op('Call2', dst=ffoq, fun=helpers['owner_pw'], arg0=fac, arg1=ffoe)
+        fb.op('JSLte', a=ffoq, b=ffh, offset=lp + '_ow')
+        fb.op('Mov', dst=ffh, src=ffoq)
+        fb.label(lp + '_ow')
         fb.op('Add', dst=ffh, a=ffh, b=b.const('f64', BC_FF_MIL))
         fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K))
 

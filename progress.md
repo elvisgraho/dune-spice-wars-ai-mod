@@ -7,6 +7,61 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 ## Status
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
+- Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
+  g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
+  at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
+  Arrakeen at 57% and 11-20 armies each, then annexed neutrals only. Atreides `ForcePeace` (g1430) kept Smugglers out to
+  g1740; Fremen struck alone at g1370 (`kstrike why arrive`, M 663k vs D 1.17M). Atreides won on its 5th tax (29.7k at
+  g3720); its gains after g900 were 5 neutral villages (Za-iel and Rabnah +1800 each, by Peaceful Annex); Fremen was
+  closest (26.1k, own finish ~23 d). Agents on, one each: (a) the g2500 stand-down: strike 3 (the first joint one) took
+  36.1k -> 22.8k at 135-250 hp/s, then `vdec iv rej bind kill kd 73` (was 21-30 at g2490 `mode run`), every member
+  `bcmem release why go`; (b) no order on the leader's villages or public slots (`bkden rd 1`, `footgo` with no order
+  700 s, all 8 later sieges on far-east neutrals, no Fremen Liberate); (c) piecemeal strikes at ~1:1 (g1906-1926 three
+  separate contacts, coalition 1.6M -> 0.8M vs Atreides -0.4M) and Built (64)'s hold; (d) forced peace: no defect (below); (e) -> Built (70).
+  Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
+  each: (46) -> Built (71); (48) -> Built (68); (53) -> Built (67); (56) / (63) Atreides `areach pa
+  MissingResources([])` x9 at au 435-500, 22-24 idle armies; (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
+  `rally race rem` 303-535; (45) / (52) -> Built (69). (54), (57),
+  (61): no Annex / Pillage on a `vhu` village or an Atreides one; (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5
+  armies for base 38.4k -> 36.2k): wait for the kill analysis.
+  Built (71) (8c39832, unrun; overturns 46a8424's fixed pair): Built (46) never fired for Atreides (Water Sellers g1185,
+  no `cdem`, first workshop `bstart` g3732 on a free slot) because its victims (Marketplace, MaintenanceCenter) were
+  absent from its full villages (ResearchHub, DataCenter, MilitaryBase ...). `_passive_swap` now picks at run time among
+  the present kinds the data fully prices (`econ.swap_kinds`: flat output of valued resources plus upkeep; trait /
+  effect kinds never) the lowest live worth (`_res_value` x output x quirk factor - upkeep; Intel banks to CF_INTEL),
+  and demolishes it only below the workshop's worth (HEG_PRICE 6, a guess, x `THegemony_BaseGain_Flat` 8 - upkeep).
+  `cdem` logs k, v, w. Check: Atreides `cdem` v < w, then workshop `bstart` within ~120 g; no DataCenter `cdem` under
+  500 Intel; Fremen / Harkonnen still `cdem` -> `bstart`.
+  Built (70) (6ed5f51, unrun): the 10% CHOAM stake (`chbuy build m stake`, g900-996, Harkonnen free 20.9k -> 14.1k,
+  Smugglers 14.6k -> 6.6k) during `vplan intervene` bought only Mercenaries + 2 Influence (`CMarket_Bonus_1`).
+  Re-recruiting is Manpower-limited (infantry costs Manpower; median ~10 Solari per CP over 22 refills; `buyx` never
+  MissingResources); the war's Solari is the kit, the deficit and elites / ops. A plain stake lot now keeps back
+  CH_WAR_KIT_SOL 500 + CP cap x CH_WAR_CP_SOL 20 + the net deficit x the leader's days to finish while the plan stands
+  on a non-CHOAM leader (`chbuy why war`, field `war`); route / bid / block keep the full budget. Check: `why war`,
+  Harkonnen's Solari above ~8k through g2000. Smugglers' reserve is small at net +60, so its stake may still go.
+  (d) forced peace (killplan 082449, Atreides on Smugglers g1430; 1c11801 docs only): unrefusable and unbreakable
+  (`breakTreaty` Invalid on `ImproveRelations`), `dwar` at the first BK_T tick after the 300 s; the pack resupplied
+  and recruited (478k -> 812k), `bcgo` 3 s after the war at hp 100. Idle g1521-1740: every neutral `raid skip annex`
+  with Authority 74-105 short (`gfx wait`), sent to the Built (69) agent. Do not reopen without new rows.
+  Built (69) (ad646ed, unrun; refines 2125d85): Harkonnen's neutral Pillages of Sand-fir (g2700, 11 armies, `weak`
+  g2727) and Hal-Al'fir (g3040) went through the leader-forecast exception (`fcsoon`): Atreides' public forecast listed
+  both (`c2` 2 / 3 d) with `lq` 0 and no Atreides Annex order g2500-3500, while Harkonnen had Authority 291-366 vs cost
+  142-201. `_forecast_lands_soon` now needs a live public capture (`vhl*p`); a guess slot is ours to Annex. `raid start`
+  logs `an` (Annex scan size) and `ak` (`okc` size). Agent on: Harkonnen had no `acand` / `ascore` g2060-3230 while 11
+  armies were free for a raid. Check: no `raid start` on a neutral guess slot; `skip why annex`, then an Annex order.
+  Built (68) (a575951, unrun; log only): no `cnact surp` in 082449 because Smugglers, at the Influence cap (200, obj
+  none, `rv` 0) g2400-3240, read Standing 224 / 237 at councils 4-5 (`cnf sd`), under the 250 every non-Governor charter
+  needs (Representative 350): no charter passed `isEligible`, and `emit_surplus_invest` left silently. It now logs the
+  exit: `cnact` act `nosurp` why obj / keep / elig / gov / chosen / top / inc / cost / rival / refused, once per faction,
+  council and reason (map `cnsk`), with `sd`, `ne`, `ks`, `sp`, `flr`, `orv`, `us`. Test trimmed to breakage. Agent on:
+  a sink for cap Influence while no charter admits the faction. Check: `nosurp elig` with `sd` under 250 at the cap.
+  Built (67) (7758832, unrun; extends Built 53 ec6d8bc): Fremen's Annex of Ulval (neutral until Atreides took it g435)
+  fell to `fightb` b 0.04 at g380 and lost an army at g406; `sinc` first fired g436 because `_rt_sinc` skipped a village
+  with no owner. A neutral village is now judged by the same forecast (SIEGE_INC_T, SIEGE_KEEP_BAR 0.75): a rival
+  annexing it is on the forecast's side. The foothold capture (`footcap` g1125 H 388k = armies within BC_FF_R only;
+  `sfc` theirs 526-666k, Atreides `rally` M 750k) now floors H at `aimod_owner_pw` (the launch gate's floor) + BC_FF_MIL.
+  Check: a neutral-`tgt` `sinc` before the first `uleave`, none on neutral Annexes that end `Success`; `footcap` H near
+  the owner's `rally` M. Risk: a neutral siege beside a strong third party leaves under fc 0.75.
 - `221611` (killplan, 5930df2): HEALTH OK, Atreides won by hegemony g4339 (10.5 real min). Arrakeen (`bcp` life)
   40000 -> 30925 (Fremen strike g2235) -> 16255 (Smugglers `kstrike melt` g2995) -> 1593 (4%) at g3830, then flat to the
   end. Lost the kill: (1) piecemeal entry: the Fremen stack bled 100% -> 4-24% in the guns before any `kstrike`
@@ -299,16 +354,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   spent 116 Authority on neutral Kul-Al'nin at g2521 and had no foothold Authority to the end): the leader's REAL_ETA
   (`elr`) fell 18 -> 4 d at g2490 with `vheg fin` 17 -> 5 (real ~14 d), under DEN_MIN_D 10, so muster dropped DENY / CHAIN.
   The reading and the scorer agree; the input was the finish estimate Built (58) fixes. `footx` gains `eta` (3b137d8).
-  Check: `den` vs `eta` while the real finish is 10+ d. Agent on: Fremen missed the g2250 tax (-1000) with stock 597 vs
-  cost 532 (read g1990-2010, `tneed` clear): no Spice sale, escrow or spend of ours exists (the +2000 Solari at the report
-  is Fremen income, also on paid taxes), yet `tpay ok 0` and the whole stock went. Same at g2250 in 020953 / 223125
-  (Fremen) and 023737 (Smugglers 990 vs 884). Cause unknown (stock fell or cost rose in the last 0.8 s, or a cost change
-  after g2010 the log can't see). No data source changes the cost in play (only scenario trait `Kanly_Global` and the
-  disabled quest `HV_PressureLandsraad`; `ImperialTax_Success` / `_Fail` change only the Solari rate). Probe built (011e942,
-  unrun): `taxat` at `Contract.nextContract` (cost, `getTotalCost`, stock, `hasResource`, 879 / 880, `getCostMultiplier`,
-  base, `currentProdTax`, `passedContracts`, `ok`) and `taxpre` (the same at 130 s and the last trade pass before the due
-  time). Check on a g2250 Fremen / Smugglers tax: `has` vs `stk` / `cost`, and whether `taxpre` w 0 / w 1 already show the
-  gap; then fix the cause.
+  Check: `den` vs `eta` while the real finish is 10+ d.
+  Missed tax (071904 Fremen g2250, 020953 / 223125 / 023737): the probe (`taxat` / `taxpre`, 011e942) read it in 082449:
+  a real shortfall. The cost is fixed within a period (`Contract.nextContract` sets `currentProdTax` = 0.3 x the harvest of
+  the period just ended; w 0 / w 1 / `taxat` read the same cost; it grows only tax to tax: Fremen 341 -> 702 -> 731 -> 856).
+  Harkonnen g2250 stock 583 vs 584: the `spice-hold` margin (da2e76b, SPX_MARGIN 10 % of the gap) was ~1 Spice at gap 10.
+  Built (66) (7a27458, unrun; overturns da2e76b's margin): `build_spice_hold` keeps to vanilla's own target `cost x
+  storedSpiceMultiplier - stock` (at least the gap), capped at 1; SPX_MARGIN gone; `spxhold` gains `buf`. Check: `taxpre`
+  w 1 `stk` >= `cost`, `taxat` `has` 1. Agent on: Atreides g1500 240 vs 273: `snap` spi 269 -> 192 between g1410 and
+  g1430 while Solari rose ~90 above its pace (a sale?), no `tsend`, no Spice cost in data.
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
   (`_press_reach(fc=True)`: BK_PRESS_R, BK_ATT_PRESS_R in attrition; `_launch_ready` still keeps the campaign's armies).

@@ -1083,4 +1083,5 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
                                          ('M', m), ('n', b.field(arr, 'length')), ('dm', best_d),
                                          ('sd', best_sd), ('hh', best_hh), ('ms', best_ms), ('ax', ax),
                                          ('nc', vn), ('ok', ok), ('rec', rec), ('bh', nbh), ('lib', best_lib),
-                                         ('pr', prs), ('pa', pag), ('fz', fzo), ('fd', fzd), ('hw', rhw), ('aa', aaff)])
+                                         ('pr', prs), ('pa', pag), ('fz', fzo), ('fd', fzd), ('hw', rhw), ('aa', aaff),
+                                         ('an', b.field(ann, 'length')), ('ak', b.field(okc, 'length'))])

@@ -2871,6 +2871,15 @@ class EmittedSectionsRun(unittest.TestCase):
                 rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'surp']
                 self.assertEqual(len(rows), len(invested))
 
+    def test_council_surplus_without_an_eligible_charter_runs_and_says_why(self):
+        # breakage only: a faction at its cap that no charter admits (Standing) runs the surplus pass to its exit, buys
+        # nothing it can't, and the row for it (`nosurp`) is written for our faction only, with a reason of the module's list
+        invested, _, logs, us, _ = self._council_estimate(None, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, inf=1190.0,
+                                                          eligible=lambda f, row: False)
+        rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'nosurp']
+        self.assertTrue(all(r['f'] == 'Atreides' and r['why'] in (
+            'obj', 'keep', 'elig', 'gov', 'chosen', 'top', 'inc', 'cost', 'rival', 'refused') for r in rows))
+
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
                         committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0, again=False):
         """The placeVotes wrapper for objective `obj` on an agenda of resolution `kinds` (each with the choices of the same

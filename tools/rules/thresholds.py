@@ -941,9 +941,9 @@ RR_P_CAMPAIGN = 50    # priority of the base-kill campaign's request (Siege Ince
 RR_MAX_OWNERS = 6     # owners in rules/research.py OWNERS (the `req` log mask and pick signature hold 6 bits)
 RR_P_GROW = 45        # priority of the expansion request (cheaper Annex, Lay of the Land), under the campaign's, over the passive's
 CRAFTS_BONUS = 40     # Crafts Workshop building score + this for every faction (rules/econ.py; Water Extractor's WX_BONUS is 50)
-PASSIVE_DEMOLISH = ('Marketplace', 'MaintenanceCenter')  # a full special village without a workshop demolishes the first of
-                      # these present for it (rules/econ.py `_passive_swap`, log `cdem`; data: Marketplace +4 / day no upkeep,
-                      # MaintenanceCenter an allied-villages trait for 2 Water, aiWeight -6; the workshop is 8 Hegemony / day for 25 Solari + 2 Water; a guess)
+HEG_PRICE = 6         # Solari-equivalent value of 1 Hegemony point, for the Crafts Workshop swap only (rules/econ.py `_passive_swap`): the workshop is worth
+                      # HEG_PRICE x its Hegemony / day (data THegemony_BaseGain_Flat 8) minus its upkeep at live resource values; a full special village
+                      # without one demolishes its priced building worth least when that is below it. No code prices Hegemony in resources: a guess
 RR_P_PASSIVE = 40     # priority of the Crafts Workshop unlock request (passive Hegemony): under the campaign's and the expansion request's
 RR_P_CAP = 42         # priority of the capped army's request for the Command Post unlock (+CP): under the expansion request's, over the passive's
 RR_P_CAP2 = 35        # ... for the Military T3 +10 CP slot: under every other owner but the campaign's deadline-less misses
@@ -1014,6 +1014,16 @@ CH_BLOCK_PX = 600      # most a share may cost on average for a block (first val
 CH_BUY_LOT = 5         # shares per purchase at most (CMarket_Transaction_Options 5, the engine's small option); a pool under it is bought whole (`implInlineBuyShares` takes any amount)
 CH_KEEP_SOL = 400      # Solari a purchase never takes below, on top of vanilla's reserve (sres)
 CH_KEEP_D = 3          # days of a Solari deficit (negative net rate) kept in stock as well
+RES_CP = 13            # resource sheet row of CommandPoint (the cap is `getCachedResProd`, as army.py CP_RES)
+# The war's own Solari comes before a plain stake (rules/choam.py `_stake_buy`, why `war`): while the faction's plan is a war on a leader
+# whose route is not CHOAM, a stake lot is bought only from what is left after (1) the kit's Solari, (2) refilling the command-point cap,
+# (3) the Solari deficit carried until the leader's finish. Killplan 20261218-082449 (84e362b): Harkonnen 20.9k -> 12.6k and Smugglers
+# 14.6k -> 6.5k on the 10% line at g900-1265 while both stood in `vplan intervene` on the Hegemony leader; Solari net was -100 / day for
+# Harkonnen (stock 12.6k -> 6k by g3000) and the 10% line yields CMarket_Bonus_1 only (Mercenaries, +2 Influence production).
+CH_WAR_KIT_SOL = 500   # Solari of Defense Breaches (MDefenseSabotage, GENERAL operations table: 500 Intel + 500 Solari), the kit a strike waits for
+CH_WAR_CP_SOL = 20     # Solari per command point of the cap to refill an army after a strike. Measured over 22 refills of the log (CP freed >= 4 within
+                       # 40 s, Solari spent plus net income per CP): median 10 (infantry costs Manpower; elites 20 / CP, drones 33-100 / CP pay Solari),
+                       # so 2 x the median covers the Solari-paid units. Re-recruiting is Manpower-limited first (buyx mp 36-125), not Solari
 CH_REFUSE_LOG = 60     # s between `chbuy` rows of one faction that did not buy (budget / refused)
 CH_HIT = 'chhit'       # map: faction -> 1 once it reached its stake (later purchases are maintenance, why `keep`)
 CH_REFUSED = 'chbr'    # map: faction -> time of its last unbought `chbuy` row (throttle)
@@ -1050,7 +1060,6 @@ TR_RETRY = 150       # s: no second offer to a pair sooner (a refusal is not ret
 TR_TRIES = 3         # offers per faction and tax
 TR_TTL = 60          # s: a published need not refreshed is dead
 TR_BUSY = 3          # s: a trade attempt marked in progress blocks a second one this long
-SPX_MARGIN = 0.1     # Spice kept above the tax's gap by the exchange hold (rules/trade.py `build_spice_hold`): the harvest is an estimate
 SPX_LOG_T = 60       # s: `spxhold` log throttle per faction (a diagnostic pace)
 TR_IN_WIN = 450      # s before the tax inside which an incoming deal is read against the shortfall (15 game days)
 TR_IN_EPS = 5        # Spice: an incoming deal that deepens the gap by no more than this passes

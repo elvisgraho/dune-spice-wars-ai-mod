@@ -51,9 +51,14 @@ def _rt_sinc(rc):
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', sst), offset='sil')
     _strong_site(fb, b, sst, 'sil')
     sow = b.call('ent.Entity.get_owner', sst)
-    fb.op('JNull', reg=sow, offset='sil')  # neutral: no owner's armies to come
+    # a neutral village is judged too (killplan 20261218-082449: Fremen's Annex of Ulval, neutral until Atreides took it at
+    # g435, fell to b 0.04 at g380 against an Atreides army that stood there, lost the first army g406; `sinc` skipped it as
+    # "no owner's armies to come" and first fired g436 when the owner flag flipped: fc 12). The forecast counts any at-war
+    # army that can be there, so the rival annexing it is on their side without being its owner.
+    fb.op('JNull', reg=sow, offset='sin_nw')
     fb.op('JEq', a=sow, b=1, offset='sil')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, sow), offset='sil')
+    fb.label('sin_nw')
     fb.op('Mov', dst=sse, src=sst)
     fb.op('Sub', dst=sdx, a=b.field(sse, 'posx'), b=scx)
     fb.op('Sub', dst=sdy, a=b.field(sse, 'posy'), b=scy)

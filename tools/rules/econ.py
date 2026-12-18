@@ -61,8 +61,8 @@ Landsraad resolutions, revolts) and it must not panic over it).
   checkAddUpgrade allows it without a demolition (`esteer` why faction); Nuclear Silo NaN (why nuke).
 - passive Hegemony (Crafts Workshop, 8 / day, special regions only, 150 Plascrete, upkeep 25 Solari + 2 Water): + CRAFTS_BONUS
   for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
-  PASSIVE_DEMOLISH (`_passive_swap`, log `cdem`, why `swap`: every other pair NaN for TRES_T s, the workshop too until
-  the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
+  the present priced building of lowest live worth, if below the workshop's (`swap_kinds`, `_res_value` prices, HEG_PRICE;
+  `_passive_swap`, log `cdem`, why `swap`: every other pair NaN for TRES_T s, the workshop too until the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
 - Manpower (user: +4 / +11 a day can't rebuild a wiped army): its RES_VALUE target 20 / day and bank 300 price
   Recruitment Offices up while short; vanilla's Manpower goals stay (raising them would starve crews / militia).
 Fails safe: every wrapper returns vanilla's value on error."""
@@ -287,10 +287,12 @@ def value_table():
     return out
 
 
-def _res_value(fb, b, cx, fac, ri, dst):
-    """dst = the current value of resource index ri for faction fac (RES_VALUE)."""
+def _res_value(fb, b, cx, fac, ri, dst, bank=None):
+    """dst = the current value of resource index ri for faction fac (RES_VALUE); bank: a stock to save up to instead of
+    RES_VALUE's own (a reserve the caller knows of)."""
     rid = game_rows('resource', False)[ri]['id']
-    base, target, bank = RES_VALUE[rid]
+    base, target, bank0 = RES_VALUE[rid]
+    bank = bank0 if bank is None else bank
     net, need, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     u = _uid('rv')
     fb.op('Mov', dst=net, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', ri)))
@@ -328,14 +330,54 @@ def _res_value(fb, b, cx, fac, ri, dst):
         fb.label(u + 'g')
 
 
+def swap_kinds():
+    """[(building id, [(res index, amount)], [(res index, qty)])]: the buildings `_passive_swap` can price from the data
+    alone. A kind is priced when its first state's attributes are all flat, unconditional-by-faction production of a valued
+    resource (TRes_Prod_Flat; at least one) and every upkeep resource is valued. A kind with any other attribute (a trait for
+    the villages around, stealth detection, a bonus to another building: SpiceSilos, MaintenanceCenter, ResearchStation,
+    MonitoringStation, Military Base ...) has its worth in effects nothing here prices, so it is not comparable and is never
+    a victim; nor is a per-wind producer (its output needs the zone), a Manpower / Plascrete producer (vanilla's surplus
+    demolition is off for them: NO_DEMO, `pcdump`), a main-base, special-investment, faction or nuke kind."""
+    ids = [r['id'] for r in game_rows('resource', False)]
+    skip = set(FACTION_BUILD) | set(NUKE)
+    out = []
+    for r in game_rows('building', False):
+        bid = r.get('id') or ''
+        pr = r.get('props') or {}
+        st = (r.get('states') or [{}])[0]
+        at = st.get('attributes') or []
+        if (bid in skip or bid.startswith(('Main_', 'SI', 'MB')) or pr.get('onlyForFactions') or pr.get('masterpiece')
+                or not at or any(a.get('ref') != 'TRes_Prod_Flat' or a.get('faction') for a in at)):
+            continue
+        prod = [(ids.index(a['target']['resource']), float(a.get('val') or 0)) for a in at]
+        if any(ids[ri] not in RES_VALUE or ids[ri] in NO_DEMO for ri, _ in prod):
+            continue
+        upk = [(ids.index(u['res']), float(u.get('qty') or 0)) for u in st.get('upkeep') or []]
+        if any(ids[ri] not in RES_VALUE for ri, _ in upk):
+            continue
+        out.append((bid, prod, upk))
+    return out
+
+
+def passive_workshop():
+    """(Hegemony per day, [(res index, qty)] upkeep) of the passive building, from its data row (THegemony_BaseGain_Flat)."""
+    from rules.research import PASSIVE_BUILDING   # local: research imports the build rules
+    ids = [r['id'] for r in game_rows('resource', False)]
+    r = next(r for r in game_rows('building', False) if r.get('id') == PASSIVE_BUILDING)
+    st = (r.get('states') or [{}])[0]
+    heg = sum(float(a.get('val') or 0) for a in st.get('attributes') or [] if a.get('ref') == 'THegemony_BaseGain_Flat')
+    return heg, [(ids.index(u['res']), float(u.get('qty') or 0)) for u in st.get('upkeep') or []]
+
+
 def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     """Passive Hegemony swap, inside `econ-score` before its bans (labels `nan`, `cpend` = fall through). Vanilla's replace
     path (VillageUpgradesLimitReached) demolishes the lowest-scored building only when it scores below the pick on
     vanilla's own score (the re-scorings in checkBuildings skip every steer), so a Crafts Workshop (vanilla -2 .. 17,
     killplan 5df3d8a7 `bstall` r 157 at Atreides Sha-dud / Zay-dak, Fremen Hal-Al'fir / Rab-mur 13) never took a slot.
     Same remedy as turret-steer's and spice-first's: a FULL special-region village of ours without a workshop, the
-    workshop's check refused for the slot limit and its cost affordable now: the first of PASSIVE_DEMOLISH present is
-    demolished (`removeUpgrade(uid, null)`, log `cdem` f, s, k; map `cres` village -> when). For TRES_T s every other pair
+    workshop's check refused for the slot limit and its cost affordable now: the present priced kind (`swap_kinds`) with the
+    lowest live worth, if that is below the workshop's (HEG_PRICE x its Hegemony / day minus its upkeep, same prices), is
+    demolished (`removeUpgrade(uid, null)`, log `cdem` f, s, k, v its worth, w the workshop's; map `cres` village -> when). For TRES_T s every other pair
     there scores NaN (why `swap`), the workshop too while no slot is free, so the freed slot goes to it (boosted by
     CRAFTS_BONUS below) and neither vanilla's replace path nor another pick spends it. Fires only from the Crafts pair's
     own scoring; none of the kinds present: nothing happens (vanilla's replace path, the `bres` bans)."""
@@ -408,26 +450,63 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     fb.op('JNull', reg=miss, offset='cpaff')
     fb.op('JSGt', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='cpend')   # not affordable now: keep what stands
     fb.label('cpaff')
+    # the victim by the faction's live resource values (`_res_value`: need against target, the stock against its bank; Intel
+    # banks up to Cease Fire's price, the reserve the ops brain saves for), against what the workshop is worth now
+    from rules.opsbrain.buying import CF_INTEL   # local: the ops rules import the build rules
+    kinds = swap_kinds()
+    heg, wupk = passive_workshop()
+    ids_ = [r['id'] for r in game_rows('resource', False)]
+    used = sorted({ri for _, pr_, uk_ in kinds for ri, _ in pr_ + uk_} | {ri for ri, _ in wupk})
+    rv = {}
+    for ri in used:
+        rv[ri] = fb.reg(cx.t('f64'))
+        _res_value(fb, b, cx, 1, ri, rv[ri], CF_INTEL if ids_[ri] == 'Intel' else None)
+    wv = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=wv, src=b.const('f64', HEG_PRICE * heg))
+    q = fb.reg(cx.t('f64'))
+    for ri, qty in wupk:
+        fb.op('Mul', dst=q, a=rv[ri], b=b.const('f64', qty))
+        fb.op('Sub', dst=wv, a=wv, b=q)
+    best, w = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=best, src=b.const('f64', 1e18))
+    bestk = fb.reg(cx.t('String'))
+    fb.op('Null', dst=bestk)
+    buid = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=buid, src=b.const('i32', 0))
+    for kind, prod, upk in kinds:
+        nxt = _uid('pd')
+        kr = fb.string(kind)
+        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, kr] + gkn)
+        fb.op('JNull', reg=ku, offset=nxt)
+        fb.op('Mov', dst=w, src=b.const('f64', 0))
+        for ri, amt in prod:
+            fb.op('Mul', dst=q, a=rv[ri], b=b.const('f64', amt))
+            fb.op('Add', dst=w, a=w, b=q)
+        fb.op('Mul', dst=w, a=w, b=b.call('logic.Upgrades.getUpgradeFactor', up, kr))   # a quirk's factor scales the output
+        for ri, qty in upk:
+            fb.op('Mul', dst=q, a=rv[ri], b=b.const('f64', qty))
+            fb.op('Sub', dst=w, a=w, b=q)
+        fb.op('JSGte', a=w, b=best, offset=nxt)
+        fb.op('Mov', dst=best, src=w)
+        fb.op('Mov', dst=bestk, src=kr)
+        fb.op('SafeCast', dst=buid, src=fb.get(ku, 'uid'))
+        fb.label(nxt)
+    fb.op('JNull', reg=bestk, offset='cpend')                              # nothing priced stands here
+    fb.op('JSGte', a=best, b=wv, offset='cpend')                           # the workshop is worth no more than it
     rm = cx.fn('logic.Upgrades.removeUpgrade')
     rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
     rmret = cx.code.types[rm.type.value].definition.ret.value
     rmnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[rmret].definition.constructs]
     inst = fb.reg(rmt[2])
     fb.op('Null', dst=inst)
-    rr2, ri2, uid = fb.reg(rmret), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    for kind in PASSIVE_DEMOLISH:
-        nxt = _uid('pd')
-        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, fb.string(kind)] + gkn)
-        fb.op('JNull', reg=ku, offset=nxt)
-        fb.op('SafeCast', dst=uid, src=fb.get(ku, 'uid'))
-        fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, uid, inst])
-        fb.op('EnumIndex', dst=ri2, value=rr2)
-        fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='cpend')
-        b.call('haxe.ds.ObjectMap.set', cres, fb.dyn(se), fb.dyn(t))
-        _log_ev(fb, b, cx, helpers, 'cdem', [('f', fb.get(1, 'kind')), ('s', se), ('k', fb.string(kind))])
-        fb.op('Mov', dst=why, src=fb.string('swap'))
-        fb.op('JAlways', offset='nan')
-        fb.label(nxt)
+    rr2, ri2 = fb.reg(rmret), fb.reg(cx.t('i32'))
+    fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, buid, inst])
+    fb.op('EnumIndex', dst=ri2, value=rr2)
+    fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='cpend')
+    b.call('haxe.ds.ObjectMap.set', cres, fb.dyn(se), fb.dyn(t))
+    _log_ev(fb, b, cx, helpers, 'cdem', [('f', fb.get(1, 'kind')), ('s', se), ('k', bestk), ('v', best), ('w', wv)])
+    fb.op('Mov', dst=why, src=fb.string('swap'))
+    fb.op('JAlways', offset='nan')
     fb.label('cpend')
 
 

@@ -183,6 +183,7 @@ def _install(cx, helpers, new_ids):
     militia = build_militia(cx)
     owner_pw = build_owner_pw(cx, pw)  # rules/siege.py: an at-war village owner's armies by our knowledge
     new_ids.add(owner_pw)
+    helpers['owner_pw'] = owner_pw  # the foothold capture's H floor (rules/bkcamp/muster.py `_ff_power`)
     eta = build_eta(cx)  # rules/travel.py: travel time walking or via our airfields
     new_ids.add(eta)
     helpers['eta'] = eta
