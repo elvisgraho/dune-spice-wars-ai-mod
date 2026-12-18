@@ -273,13 +273,16 @@ def build_vsup_core(cx, land):
     return fb.build()
 
 
-def build_vsup(cx, land, trip, vcore):
+def build_vsup(cx, land, trip, vcore, lifted=False):
     """aimod_vsup(fac, a, s) -> army a's walk to the entity s passes vanilla's siege supply check (aimod_vsupc): the leg
     is the straight distance, at most the army's distance to our land + the target's (only the leg off our land
     drains), less a worm ride's leg when rules/ride.py would ride it, x the deep-desert factor aimod_trip / straight;
     with no ride and the army farther than RALLY_NONE_R from the target, at least the target's distance to our land
     (the order rallies on our land: vanilla prices the walk from there). A free drop counts only for a target beyond
-    vanilla's reach (`_vreach`)."""
+    vanilla's reach (`_vreach`): the PLAIN verdict for a near target, which `sdrop-trip` asks to decide whether the
+    order needs the drop. `lifted` (aimod_vsupd, behave.py builds it first: the probe keeps the last build's frame):
+    a free drop counts for any target, what the engine reads once `sdrop-trip` lifts a near order that fails the
+    plain check; the siege launch's filters (siege-join, `areach`) ask this one."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     res = fb.reg(cx.t('bool'))
@@ -315,7 +318,10 @@ def build_vsup(cx, land, trip, vcore):
     fb.op('Mov', dst=leg, src=l2)  # rallies on our land: the walk is priced from there
     fb.label('vrl')
     lift = fb.reg(cx.t('bool'))
-    _vreach(fb, b, cx, 0, 2, lift)
+    if lifted:
+        fb.op('Bool', dst=lift, value=True)  # vcore credits the drop only while a free one was seen (sdfree) and the army is not mechanical
+    else:
+        _vreach(fb, b, cx, 0, 2, lift)
     fb.op('Call4', dst=res, fun=vcore, arg0=1, arg1=leg, arg2=lift, arg3=2)
     fb.label('end')
     fb.op('Ret', ret=res)
