@@ -12,8 +12,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `gfar` / `gofoot` armies (one member marched); (90) `bkill` lvl 1/2/1 g2670-2830, `fin` 31 vs real 10.6 at g2770.
   Not reached: (81) (`kroute` nb 0 x19), (83) (0 `cfire`: the foothold siege is bkcamp `ArmySiege`, not an order).
   Partial: (84), (85), (89) (the winning Marnit had no member row), (91) (`areach` 12-19 at wat 20-41). Held: (86).
-  Merged after: Built (92)-(107), test fixes 7cf9b81 / 1d92f27. Agents on: Plascrete for a waiting main pick; the `fin` slot
-  churn; a foothold Annex lost to Resupply. Not taken: late Crafts
+  Merged after: Built (92)-(108), test fixes 7cf9b81 / 1d92f27. Agents on: Plascrete for a waiting main pick; the `fin` slot
+  churn; the muster's lapsed claims at its capture village. Not taken: late Crafts
   Workshops (tuning). The denial `need` already prices a running capture (`dn_run`): Run-riyah's 117 short was our
   own siege skipping the cost test (the Sadnih fix); it landed by `footalt`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
@@ -72,6 +72,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (108) (a265114, unrun; corrects Built (103)'s supply reading): 100309 Fremen on Arn-Al'nit: 14 armies at 63%
+  supply in occupation range (`oc` Arn-Al'nit, `hz` false, supply flat 135 / 139 g1850 -> g1860) got vanilla Resupply
+  8 s after the first `footann` (their claims had lapsed: `ownrel` why `order` prio 30), walked 150 to Qafwan, the gauge
+  fell, the capture landed g3020. Engine: `isInHostileZone` is false in occupation range, so an occupation drains no
+  supply; vanilla's Resupply pulls below 0.9 supply / life (`AI_UnitSupply_LowValue`). `rules/occhold.py`
+  `aimod_occhold`: an army occupying a non-main-base village its faction occupies (action running, in range, life >=
+  LIFE_CRIT, supply >= DR_HOLD_SUP) is kept off the Resupply pull in `no_regen_heal` (`stay` why `occupy`). Agent on:
+  why the muster's claims on armies at its own capture village lapsed. Check: `stay why occupy` after `footann`, no
+  Resupply `order` for in-range armies, the capture within the Annex time, no second `footann`.
   Built (107) (07f071e, unrun; extends 4d417a7 / Built (104) and 3289c71 / Built (97)): a reach- or power-held member
   posted no `bcdne`, so every other member read `bkden eta` -1. A reach-held member (`footx` why 4, nc 0, `reach_short`)
   posts its water-source research's finish (`rwdn`, set by the research steer when its pick is the reach key's own chain)

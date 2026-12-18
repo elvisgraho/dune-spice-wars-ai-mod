@@ -28,7 +28,7 @@ an AIOrder, so the wrapper never saw it (killplan 20261218-100309, Fremen on Arn
 village lacks attribute 626 and is not contested, and the progress falls (a whole gauge in one day, 30 s) only while NO army of ours is within
 `Siege_Occupation_Distance` (20) of it. So under a waited block one army in range keeps the whole gauge: `aimod_cfocc` returns 1 and the muster
 leaves every army beyond the CF_KEEP_N nearest (`aimod_cfspare`) unclaimed and unsent: vanilla's planner may use it (another village,
-Resupply: the stack stood on hostile ground draining 50 supply a day) and the muster claims it again once the block lifts. A drop
+Resupply) and the muster claims it again once the block lifts. A drop
 verdict (`long` / `pivot`) ends the pick as `footalt` does (maps `bcfan`, `bcffv`) so every army is free and the next pick is another village.
 Row `cfire`: f, src (order / camp), oid (order uid, null for camp), tgt, op (the trait), left s, ph (the order's phase, 0 for camp), pr% (the
 occupation progress, Action only), walk s (one way, Action only), choice (wait: cancel skipped / the stack keeps its gauge; drop: vanilla cancel
