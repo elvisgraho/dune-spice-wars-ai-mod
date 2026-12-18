@@ -7,6 +7,7 @@ from rules.vgate import gate_site
 from rules.pannex_fallback import emit_pannex_fallback
 from rules.intel import _seen_map, _rec_get, _rec_of
 from rules.bkstate import H_WIN
+from rules.pillagecost import pillage_dear
 from rules.hegfinish import _heg_val, VH_VILLAGE
 
 
@@ -685,7 +686,11 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     _forecast_lands_soon(fb, b, cx, pnl, s_e, 'pn_nfc')  # a capture landing later than our Annex could: Annex it (the test below)
     fb.op('JAlways', offset='pn_ok')
     fb.label('pn_nfc')
-    annex_now(fb, b, cx, helpers, fac, 2, s_e, _annex_soon(fb, b, cx, fac), 'pn_ok')
+    annex_now(fb, b, cx, helpers, fac, 2, s_e, _annex_soon(fb, b, cx, fac), 'pn_dear')
+    fb.op('JAlways', offset='pn_blk')
+    fb.label('pn_dear')  # an Annex payable later is weighed against the loot (rules/pillagecost.py)
+    pillage_dear(fb, b, cx, helpers, fac, 2, s_e, 'pn_ok')
+    fb.label('pn_blk')
     fb.op('Mov', dst=near, src=s_e)
     fb.op('Mov', dst=why, src=fb.string('annex'))
     fb.op('Bool', dst=blocked, value=True)
