@@ -18,10 +18,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (133) (0 `cfire` rows), (136) for Harkonnen; wrong premise (139) (Smugglers `watn` 44 -> 101, Fremen 92; user: "100
   is ridiculous number, people in real games are fine at 25 water, even far off the map"); partly (134) (lead clicks unpriced, Judge blocks buys), (135) (Harkonnen
   at 500 through a Tuoin cancel loop), (140) (two members on one village: one besieger per village, `tcan w 7`), (144).
-  Agents on: the supply reach model and the water chase of Built (139); the charter No bloc priced as placed shares,
-  charter order and the LossOfRights exposure (159); the field pool (JOIN_R, busy rule, the 270k source of (157)).
-  Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py header trimmed
-  (rule-size limit).
+  Agents on: the supply reach model and the water chase of Built (139); the field pool (JOIN_R, busy rule, the 270k
+  source of (157)). Mechanical: `build_ddclean` -> `rules/ddclean.py`, `build_pcdump` -> `rules/pcdump.py`, strat.py
+  header trimmed (rule-size limit).
 - Pushed 689d0d3 (checked: bcheck, opzone, suite 745 OK): Built (114)-(130). `125938` (normal start, Normal AI,
   689d0d3): Atreides won by Hegemony g7504 (20.5 min; 112940: g6881). Final Hegemony Atreides 29.1k, Fremen 22.5k,
   Harkonnen 22.1k, Smugglers 21.3k (112940: Smugglers 15.9k). Snaps with Solari below 0: 3 of 1004 (112940: ~230);
@@ -43,6 +42,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (167) (beb61c0, unrun; refines Built (152) de8827a): charter No bloc and order. `councilinv.py`: the
+  sole-candidate No bloc is CN_NO_SHARE 0.78 of the ineligible AIs' ballot votes (`placeVotes` places the whole bank by
+  coefficient; REVERSING "Size of the No bloc"), replacing the /3 that fitted final tallies after our own `lost` drop.
+  The Speaker is bought first (only its reroll guards a holder against LossOfRights, Built (149)); an extra charter
+  (Eye, WaterSellerUnion) while we hold one needs the Speaker held, since two active charters let LossOfRights be listed
+  and it revokes all (row `nosurp` why `expo`). Check: `surp r CouncilSpeaker` first; `nosurp expo` with a non-Speaker
+  charter held; `rival` `orv` ~0.78 x the ineligible banks.
   Built (166) (merge 34c7e63, unrun; extends (158), spos ownership): siege armies waiting in the ring. Hay-ur `140258`:
   Smugglers' staged S_Demos (order in Regroup, `ph 3`, 76-116 from the village) were pulled out of the ring by vanilla
   micro (`Idle -> Attack(MissileBattery)`; `odead` 44239 g6915 by the battery), not by an early Engage (`sengref`
