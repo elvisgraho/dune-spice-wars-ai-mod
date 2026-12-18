@@ -84,6 +84,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (149) (d318af6, unrun; refines Built (145) 8f854df): decompiled, `125938` C10 LossOfRights stayed on the agenda
+  through a vanilla gap: `Politics.checkSpeaker` rerolls it only when the Speaker holds the Governor charter, so
+  Atreides (Speaker + four charters, no Governor) kept it. `rules/councilspk.py` wraps `checkSpeaker`: an AI of ours
+  with a reroll left that holds a charter rerolls the LossOfRights proposal through
+  `LandsraadManager.rerollResolution(res, f, null)` before the original body runs; row `cnact reroll` (`r`, `n`
+  charters, `res` EReason, 1 = Success). The 100-Influence cancel is a data capability no faction has (attributes
+  `Allow_CancelResolution` / `Allow_CancelNegativeResolution` are granted by nothing), so there is no AI decision to
+  make. LandsraadRepresentative is never available while the Political victory is on (`isCharterAvailable` hard-codes
+  it), which explains `nosurp` `ne` 4; the `repr` probe is removed. Check: `cnact reroll res 1` at SpeakerReview of a
+  council where the Speaker holds a charter and LossOfRights is on the agenda, then no LossOfRights `cnasm`.
   Built (148) (ebc1b8c, unrun; refines Built (142) 638d791 and 1be14e2): decompiled `checkAddUpgrade` ->
   `implInlineAddUpgrade`: the district argument is an input index (NotEnoughSpace past the data length or on a full
   district), so Built (142)'s any-district loop stands; Arrakeen's district 0 has one slot. `rv` 400-550 is vanilla's
@@ -129,10 +139,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   the later cuts to 0 / 100 answered the zero ballot (`cap` 42). d810fe1, fb66d0b, 38eac7e, 80cf4e1, 7dbb60a, fd592c3,
   bb600b8 stand. Data: LossOfRights has no target and no duration, so the 100-Influence cancel has nothing to remove.
   Rows: `cnf` `cap` (`councilpay.emit_inf_cap`, `getMaxResStock`); `cnact lost` `ld` / `sd` / `pnd`; new `cnact repr`
-  (`st` 0 not listed / 1 not charter-eligible / 2 not eligible for us / 3 both, `ow`, `sd`) for LandsraadRepresentative,
-  which the data makes eligible at Standing 350 + a charter but never reached an agenda. Check: `repr` `st` names where
-  it stops; `lost` `ld` < `want` on every drop; Influence under `cap` at `cnf`. Agent on: the Council Speaker reroll
-  (Atreides held the seat at C10) and vanilla's cancel, by `dec`.
+  (removed by Built (149)). Check: `lost` `ld` < `want` on every drop; Influence under `cap` at `cnf`. Speaker reroll, cancel and the
+  Representative: Built (149).
   Built (144) (46e7f3b, unrun; refines cc8f8b5 and Built (140) item (b)): `125938` Smugglers sieged Sadram alone
   g7015-7055 on `footcap` P 992k / 1.29M = own 626-660k + `jc` 366-628k, Fremen's free post `bcvsf`, while Fremen's
   pack was n 1 / 0 (5-7 of 14 armies claimed, the rest `stay` refill, retreat at K 143k). After the coalition's launch

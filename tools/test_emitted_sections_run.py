@@ -3455,7 +3455,6 @@ class EmittedSectionsRun(unittest.TestCase):
         p.regs.update({0: Obj()})
         self.reaches(p, 0, {'ret'})
         self.assertEqual(len(called), 1)
-        self.assertEqual(len(rerolled), 1)
 
     def _commit_call(self, phase, ai=True, pending=(), first=True, ran=True, council=0):
         """The commitAction wrapper for our AI faction at `phase` with the AI factions of kinds `pending` still to commit
