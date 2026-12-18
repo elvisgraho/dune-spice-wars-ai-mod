@@ -14,8 +14,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   lower order, ended Success by its own termination 0.5 s later; it took 18 armies off Harkonnen's Aynha capture at
   112:40); Atreides' main base filled with Military buildings at the unit cap (LandsraadQuarters / CouncilChamber
   refused NotEnoughSpace); Harkonnen's Refinery reservations froze ~1200 Plascrete for ~3900 s; CHOAM techs researched
-  with no stake; the `bstall` streak never expires; 1-3 operations cast per faction with Intel idle. Agents on: the
-  political levers against the leader (Landsraad Influence, tax, Speaker); follow-ups of (172), (175)-(178).
+  with no stake; the `bstall` streak never expires; 1-3 operations cast per faction with Intel idle.
 - Pushed 2b36dc6 (checked: bcheck, opzone, suite 760 OK): Built (131)-(147). `140258` (normal start, Normal AI,
   2b36dc6): Atreides won by Hegemony g7559 (20.2 min; 125938: g7504). Atreides ended on 9.7k unspent Solari (125938:
   20.5k); snaps with Solari below 0: 34 of 1012; Smugglers 32 structures. Seen at once: 20 `bcamp act vstrike` rows, Arrakeen
@@ -50,6 +49,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (180) (7662e59, unrun): the leader ballot (`rules/councillead.py` `emit_lead_ballot`, from
+  `councilprop.emit_free_ballots`): a trailing faction with no council objective backs the public leader (`bkl`) on the
+  Malus faction votes ArchitecturalSurveys / VehicleRegulation / SaleIncentive / ControlledMarkets (a faction vote's
+  trait falls on its winner) and itself against the leader on the Bonus ones (ImperialPropaganda,
+  InfrastructureValidations, TaxNegociations, CHOAMNegotiations, TroopInventories, MilitaryService,
+  SpacingGuildRessources for a damaged base); the cheapest sufficient ballot, paid from Influence above the idle line,
+  up to LEAD_VOTES_MAX 200; row `cnact` act `lead`. Data: no vote touches the Spice tax and none cuts Hegemony directly
+  (GENERAL); vanilla's faction ballots do not aim (144005: Malus votes fell on Smugglers / Fremen, never Atreides). The
+  144005 Speaker losses (550 vs 540 c9, 510 vs 501 c11) were No-bloc arithmetic, covered by (167). Check: trailers'
+  `cnact` `lead` with `want` > 0 and `res` 1; `cnr` `wk` = the leader on a Malus vote; no `lead` row for the leader or a
+  faction with a `cnobj` objective.
   Built (179) (4a8615e, unrun; overturns the time term of 5d660f4 / (160)): `_passive_worth` = PASSIVE_HEG_PRICE 12 x 8
   x (1 + h / 30000), for the pick and the swap. 144005 Harkonnen's only special village Pelesek (annexed g4906,
   Authority-bound) got a Dew Collector and an Airfield, the workshop `new` -16..-21, `bres` r157 g6965, `vheg` `p` 0 to
