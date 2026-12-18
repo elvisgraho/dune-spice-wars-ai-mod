@@ -70,6 +70,24 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (218) (6057b34, unrun; refines 04b9100 and 07f451c, keeps (210)'s persistent shed and (212)'s debit; replaces
+  (210)'s filler rule): one lasting carry. `solari_carry(lasting=True)` leaves a stock above 0 out (a debt still
+  counts); `upkeep-pick` (every building kind) and `sol-recruit` read it, one-time costs keep net + stock / 10. A pick's
+  upkeep is net of its own Spice income: a Spice is worth the CHOAM rate (data 1.5-2.5, middle 2), a harvester makes 25
+  a day, so a Refinery (12 upkeep) funds itself and is admitted at any net (REVERSING "Spice exchange"). 182515
+  Smugglers: 127 Refinery vetoes g913-g6425 (`esteer` why `carry`, `spp` 28 vs 55-77), a 10-unit burst on a 607 pillage
+  stock at `soln` -23 (g2300) shed at g2500, RecruitmentOffice / DataCenter on stock at negative `soln`. Check: no
+  `esteer` carry on a Refinery, Smugglers' `spp` >= 55, no recruit burst after a `hadd` VillagePillaged, `snap` `sol` <
+  0 for short.
+  Built (217) (efbdd0f, unrun; refines a383747's hold, 1be14e2 / c563968's main rank): Plascrete goes to a waiting
+  `Main_*` pick before a flat bonus. The hold compares a pick's worth (map `tdv`: a battery is vanilla + `STAND_BONUS` x
+  at-war power share x uncovered share, an Airfield vanilla), not its flat +100; `turret` / `rhold` gain `dv`.
+  `econ.RES_CAPPED`: Manpower output counts only the room under its cap. `_spend_table` exempts a producer that pays its
+  cost back within `RESERVE_DAYS` (PlascreteFactory). 182515: Fremen's Main_ResearchCenter waited 2342 s while 9
+  front-village batteries took ~1350 Plascrete; Atreides built 5 Recruitment Offices at Manpower 300 (served build
+  requests, `addBuildRequest` / `doAddBuilding`; a request queued before a record still goes up). Check: `rhold` battery
+  `dv` below `hs` while a `Main_*` `rwait` stands, no office `bstart` at `mp` 300, a PlascreteFactory `bstart` while
+  `rwait` `rs` is Plascrete, `Main_*` waits under the 2342 / 2220 s baselines.
   Built (216) (9357ab5, unrun; extends a840ef3): research cuts the Crafts Workshop unlock development from vanilla's
   score map (RR_W, as the CHOAM cut) while no special-region village is owned or lands within RR_PASSIVE_SOON days; the
   passive request and the cut share `_passive_live`; row `rpass` (f, live, on change). 182515: Harkonnen's vanilla pick
