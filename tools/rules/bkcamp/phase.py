@@ -40,6 +40,7 @@ BC_REL_K = 1.2       # kit wait release: the muster holds this x the go bar (BC_
 BC_REL_BACK = 150    # ... and only while the wait has this many s left (the march back from a far Annex / raid: ~130 s) ...
 BC_REL_ETA = 270     # ... and the soonest Landsraad 2 member's kit ETA (`kit_eta`: s until it pays Defense Breaches) is over this (was: best Intel under 400 = 100 Intel at ~0.37/s). Guesses, one run (killplan 590cda3d)
 BC_KS_LEAD = 150     # s from the go to its first damage: the approach walk (`approach` walk 84-86 in killplan 043714) and the ring's decide time. The kit wait counts it behind the kit's ETA against the kill's own clock (victory.py KILL_FIT). A guess
+BC_PRESS_RATE_T = 30  # s of muster before its gain rate (M / elapsed) is read for the `press` release below; a guess (a shorter muster is one army's walk, not a rate)
 BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs every BC_T)
 BC_KS_LOST_MIN = 3   # kit strike: the trade is read once this many wave armies are gone from the campaign area ...
 BC_KS_TRADE = MARCH_TRADE_BASE  # (thresholds.py: 0.6; also the march stack's base credit) ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
@@ -429,6 +430,31 @@ def _emit_phase(c):
     fb.op('Mul', dst=spq, a=dda, b=_ratio(fb, b, BC_KILL * BC_SPARE_K))
     fb.op('Mul', dst=spq, a=spq, b=pmo)
     fb.op('SDiv', dst=spq, a=spq, b=pm)
+    # a `press` response (victory.py: the whole kill does not fit the leader's finish; map PRESS_CUT) holds the muster only while the go can
+    # still land: KILL_FIT less now = the seconds left before the next strike would not land (the leader's finish less the strike's own days),
+    # against the time this muster needs to reach the go bar at the rate it gained so far (M / elapsed: an upper bound of the rate, so the
+    # release errs toward keeping the base attack) plus the ring's lead (BC_KS_LEAD: the walk to the first damage). Past it the muster is
+    # not a base attack, it only keeps the armies off the leader's villages: the share is 0, every free army spare (as in the regroup).
+    # killplan 20261218-140258: the muster of all three members reached the go bar in 65-100 s against ~240 s left, so it was kept
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(fac)), offset='sp_pn')
+    spk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac))
+    fb.op('JNull', reg=spk, offset='sp_pn')
+    fb.op('JSLt', a=el, b=b.const('f64', BC_PRESS_RATE_T), offset='sp_pn')
+    fb.op('JSLte', a=mm_, b=zero, offset='sp_pn')
+    sprm, spbr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sprm, src=spk)
+    fb.op('Sub', dst=sprm, a=sprm, b=t)  # s the next strike can still land in
+    fb.op('Mul', dst=spbr, a=dda, b=kkill)
+    fb.op('Sub', dst=spbr, a=spbr, b=mm_)  # the go bar still to gain
+    fb.op('JSGte', a=spbr, b=zero, offset='sp_pg')
+    fb.op('Mov', dst=spbr, src=zero)
+    fb.label('sp_pg')
+    fb.op('Mul', dst=spbr, a=spbr, b=el)
+    fb.op('SDiv', dst=spbr, a=spbr, b=mm_)  # s to the bar at the rate so far
+    fb.op('Add', dst=spbr, a=spbr, b=b.const('f64', BC_KS_LEAD))
+    fb.op('JSGte', a=sprm, b=spbr, offset='sp_pn')
+    fb.op('Mov', dst=spq, src=zero)
+    fb.label('sp_pn')
     # regroup (phase 3): the spent wave's go is over and no go can depart before regroup, re-muster and the hold are done, so no
     # army is held for a departure and none is a share to keep: every free army is spare for a leader village (killplan
     # 20261218-020953: 18 / 28 / 6 `claimx` refusals at held 65 of the Fremen / Smugglers / Harkonnen Annex picks came in regroup,
