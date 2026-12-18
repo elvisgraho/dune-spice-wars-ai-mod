@@ -8,7 +8,7 @@ from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.annex.valuation import _annex_value
-from rules.victory import VH_STAT, VH_UIDS
+from rules.hegfinish import VH_STAT, VH_UIDS
 
 
 BK_LIB, BK_ANX, BK_PIL = 1.5, 1.3, 0.4  # base-kill plan: the leader's villages by siege kind (liberate > annex > pillage)
@@ -235,7 +235,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.label('bkp_d')
     # leader capture contest (killplan 194621: Atreides' Hegemony jumped +1800 at each special-region Annex, Za-iel neutral g2324
     # and Qafwan g2996, +1000 at each tax; Za-iel scored 34 for Smugglers, no member contested it): a neutral Annex candidate
-    # that is one of the leader's counted captures (victory.py `vhu1`-`vhu3` with verdict `vhs` 1 or 3, the leader's next
+    # that is one of the leader's counted captures (hegfinish.py `vhu1`-`vhu3` with verdict `vhs` 1 or 3, the leader's next
     # villages by landing time) scores x DEN_CAP_W, so a member Annexes it first (the leader's level then stays below that
     # village's 800 / 1800: REVERSING "How Hegemony is gained"). Annex only. It reorders the member's own Annex picks and
     # spends no Authority the pick would not spend; the denial drop below still removes a dear candidate while the foothold

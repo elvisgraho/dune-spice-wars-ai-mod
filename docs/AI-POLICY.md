@@ -605,7 +605,7 @@ score alone is insufficient evidence to block a launch.
 
 Three chain functions share maps, every 10 s per faction, in this order. `bkill.py` `build_bkill_tick`
 **observes**: for each enabled route (`Game.isVictoryAvailable`; none enabled, as in the testbed, reads as all
-on) it keeps every faction's real days to finish (Hegemony from `victory.py` `emit_heg_finish`: the cached
+on) it keeps every faction's real days to finish (Hegemony from `hegfinish.py` `emit_heg_finish`: the cached
 net production only, so a past tax jump is not in the rate, plus the next payable spice taxes (report date
 `SpiceReport.getNextReportDate`, every 25 days, payable when the Spice stock covers `Contracts.getOutValue`, 1000 each; the next three
 as steps, every report after them as a rate of 1000 / 25 per day, so a finish farther than 75 days is still found)
@@ -628,7 +628,7 @@ Overtaken leader (`bkill.py`, label `ot_k`): the position band above holds a sit
 
 Overtake margin and contenders (killplan `20261217-231522`, Atreides 22.4k after the coalition's own Annex of Birnin g2795, Fremen 23.7k with a real finish 73 vs 97 d inflated by that denial: `ot_k` crowned Fremen g3070 after the 90 s hold = 3 game days, Smugglers and Harkonnen truced Atreides at once, the war on Fremen was blocked by their own truce until g3240, Atreides led again g3510 after a tax). The overtaker now also needs a lead of `OVERTAKE_K` 0.175 x its own distance to 30k (1750 at `LATE_HEG`, ~1100 at 23.7k, ~260 at 28.5k, so the 173548 last-stretch case still swaps): a tax / Annex jump is 1-2k, a few hundred far from the win line is a race, and every swap drops the campaign, truces the old leader and wars the members. Overturns the "no 3500 lead needed" of c0aa06b only below that margin. A hegemony contender of the leader (`bkstate.heg_contender`: >= `LATE_KEEP` x `LATE_HEG` and within `LEAD_HEG` x `LEAD_KEEP` of it, either side) is no coalition partner: `aimod_pstance` reads it as stance 0 and `aimod_bkprop` sends it no truce, so a denial never hands the other half of the race free time (public numbers only). The `LEAD_CONFIRM` cap of b303022 only shortens the hold of a candidate within ~8 days of the finish; it did not cause the flip.
 
-Live captures in the Hegemony forecast (`victory.py` `_live_annex`, `_scan_captures`; killplan `20261217-223720` choamcouncil: every AI's finish was 18 days
+Live captures in the Hegemony forecast (`hegfinish.py` `_live_annex`, `_scan_captures`; killplan `20261217-223720` choamcouncil: every AI's finish was 18 days
 wrong because the capture slots were filled from the 3 villages nearest the main base with an Authority-wait model while the real Annex was under way).
 Two pictures per faction, scanned together every `VH_T` s:
 - PUBLIC (maps `vhc1p`.., `vhw1p`.., `vhl1p`..; the only one the published finish `fin` reads, hence `bkdh` / `bkd`, the leader, coalition, vplan, raids): a
@@ -974,7 +974,7 @@ The campaign uses direct commands and a shared strike against the main base.
   the forecast (g1600 Fremen: `bq` 215k against `bh` 744k, the leader's stack at home: correct refusals). That hold is the user's rule
   (the base push outranks the leader's villages) and the spare quota is the lever; the muster that sits far under its bar for 2800 g
   is the campaign's design (bkcamp), not the press's. `raid` `refuse` rows now carry `ns` / `nh` (LOG-CONTRACT) so this is read per village.
-  Leader capture contest (killplan 194621, built unrun): the leader's neutral captures (victory.py `vhu1`-`vhu3`, verdict `vhs` 1 / 3)
+  Leader capture contest (killplan 194621, built unrun): the leader's neutral captures (hegfinish.py `vhu1`-`vhu3`, verdict `vhs` 1 / 3)
   are Annex candidates of a member with a level >= 1 plan: score x `DEN_CAP_W` 1.5 (guess; annex/scoring.py, before the foothold
   boost and the denial drop, so a dear candidate still drops while the foothold is bound by Authority). Engine / data: the leader's
   jumps there were +1800 per special-region Annex (Za-iel neutral g2324, Qafwan taken from Fremen g2996), +1000 per `ImperialTaxPaid`

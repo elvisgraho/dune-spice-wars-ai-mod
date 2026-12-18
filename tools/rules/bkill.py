@@ -5,7 +5,7 @@ order, every BK_T s per faction, and share their state through global maps (rule
    AI (public numbers): per alive faction X its win ETA in game days (DAY s each) on each ENABLED route
    (`Game.isVictoryAvailable`; with none enabled, as in the testbed where victories are blocked so a match never ends,
    all three read as on, or no leader would ever form there; mask in map `bken`):
-   - hegemony: rules/victory.py `emit_heg_finish` (the cached net production + the spice taxes, the next three as steps and
+   - hegemony: rules/hegfinish.py `emit_heg_finish` (the cached net production + the spice taxes, the next three as steps and
      every report after them as a rate + the neutral captures that land in time; log `vheg`), map `bkdh`. No observed-rate
      window: a total that gains in jumps (villages, taxes) has no rate to read off its past (killplan 0a798807: a window
      rate of 216 / day at a flat 21.4k, el 32 -> 103 when the jump left the window). A faction with no payable tax and no
@@ -45,7 +45,7 @@ from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D, H_WIN, LATE_HEG, LATE_
 from rules.pairs import propose, _war_cost, PK_BKWAR, PK_TRUCE
 from rules.choam import choam_finish
 from rules.council import gov_finish
-from rules.victory import emit_heg_finish
+from rules.hegfinish import emit_heg_finish
 
 # H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K: rules/bkstate.py (the stance and the truce read the same band)
 CHOAM_MIN = 0.38   # user: one faction above ~38% CHOAM ... (the coalition's clear top holder)
@@ -207,7 +207,7 @@ def build_bkill_tick(cx, helpers):
     fb.label('hh_d')
     fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 7)))
     # r: the cached passive production per day (logged `bthreat` r). Not an observed rate: a Hegemony total that gains in jumps
-    # (villages, taxes) has no rate to read off its past; the finish is rules/victory.py's structural estimate
+    # (villages, taxes) has no rate to read off its past; the finish is rules/hegfinish.py's structural estimate
     fb.op('Mov', dst=r, src=prod)
     fb.op('Mov', dst=eta, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=rd, src=b.const('f64', ETA_MAX))
@@ -219,7 +219,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('JSLt', a=h, b=b.const('f64', LATE_HEG), offset='nlate')
     fb.op('Bool', dst=late, value=True)
     fb.label('nlate')
-    # rules/victory.py: passive production + the next payable spice taxes + the captures that land in time (-1: failed)
+    # rules/hegfinish.py: passive production + the next payable spice taxes + the captures that land in time (-1: failed)
     fb.op('Mov', dst=q, src=b.const('f64', -1))
     emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, q, H_WIN)
     # the estimate fails (-1) or finds no finish in ETA_MAX days (no payable tax and no passive production: nothing recurs): the

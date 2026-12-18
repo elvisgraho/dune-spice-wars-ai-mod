@@ -20,14 +20,14 @@ external goal's revision is 1 or more), weight AFOC_W, expiry AFOC_TTL s. Each l
   no target, so that is the Annex under way, not a loss. The record stays untouched (no refresh) and the goal sweep ends
   it: `gfx` st done when the village turns ours, expired at its expiry (live match 20261216-215326: 9 of 10 focuses were
   dropped "gone" at or right after the faction's own launch, so `done` could never be logged).
-The victory pass (rules/victory.py `emit_heg_finish`) owns which captures count: per capture slot it writes the village uid
+The victory pass (rules/hegfinish.py `emit_heg_finish`) owns which captures count: per capture slot it writes the village uid
 (`vhu1`-`vhu3`) and a verdict (`vhs1`-`vhs3`: 1 counted and saves days, 2 dropped, 3 counted without a saving) next to the
 landing time `vhc1`-`vhc3`; this module only reads them, no second scan. A new focus prefers the first valid candidate of
 a verdict-1 slot over the best score (why heg, sl the slot, lt its landing game time); a village of a verdict-2 slot is
 never chosen (the scan skips it), and an own focus on one is dropped at once (why late) so the faction never waits
 Authority for a capture that misses the finish. Among counted villages the first one landing before the faction's next
 payable spice tax (map `vhtx`) goes first: it counts for that tax's Hegemony; none such, the first counted. The verdict
-covers enemy villages too (their Annex takes 6 days, a special region adds 1000 Hegemony: victory.py). No verdict (no scan
+covers enemy villages too (their Annex takes 6 days, a special region adds 1000 Hegemony: hegfinish.py). No verdict (no scan
 yet, no neighbour village): vanilla's best (why score; the record keeps sl 0). A kept focus with sl 0 is checked again each
 scan: once a counted village is a valid candidate it takes over (drop why swap, then set why heg; the same village only
 gets its sl set). Rows `afocus` (f, st set / drop, why heg / score / late / gone / swap, sl, tgt village uid, sc its score,
@@ -36,11 +36,11 @@ adds a record, the weight and the hold are the goal hooks'."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.common import _global_map, _log_ev, _ratio, _state, _uid
 from rules.research import route_objective
-from rules.victory import VH_CAPS, VH_STAT, VH_TAXT, VH_UIDS
+from rules.hegfinish import VH_CAPS, VH_STAT, VH_TAXT, VH_UIDS
 
 
 def _slots(fb, b, cx, fac):
-    """The victory pass's verdict per capture slot (rules/victory.py `vhs1`-`vhs3`, `vhu1`-`vhu3`): [(status, uid)] i32
+    """The victory pass's verdict per capture slot (rules/hegfinish.py `vhs1`-`vhs3`, `vhu1`-`vhu3`): [(status, uid)] i32
     registers, status 0 / uid -1 when the slot is absent; the third is the uid only when dropped (else -1). 1 = counted and
     saves days, 2 = dropped (lands after the finish), 3 = counted without a saving."""
     out = []
