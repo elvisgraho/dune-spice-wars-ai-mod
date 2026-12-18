@@ -41,7 +41,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.p.maps = {i: {} for i in self.p.map_ids.values()}
         hp = self.p.frames['_emit_numbers']['helpers']
         # aimod_land / aimod_ndland (the arrival projection's): on our land
-        self.p.handlers = {hp['land']: lambda fac, e: 0.0, hp['ndland']: lambda fac, e: 0.0, hp['rlen']: _rlen}
+        self.p.handlers = {hp['land']: lambda fac, e: 0.0, hp['ndland']: lambda fac, e: 0.0, hp['rlen']: _rlen, hp['rlenw']: _rlen}
         self.p.logs = []
         self.p.wars = set()
 
@@ -647,6 +647,16 @@ class EmittedSectionsRun(unittest.TestCase):
             p.regs = {0: Obj(maxSupply=300, supply=300, owner=owner, posx=0, posy=0), 1: 30.0, 2: 400.0, 3: owned,
                       4: Obj()}
             self.reaches(p, 0, {'end'})
+        # a disrupt member's strike on its leader's own village (the one-way path): runs to its exit too
+        leader = Obj()
+        p = self.p.setup('build_raidsup')
+        p.handlers[p.frame['vcore']] = lambda a, d, lift, s: True
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.maps[p.map_ids['bkv']][owner] = 1
+        p.maps[p.map_ids['vtgt']][owner] = leader
+        p.regs = {0: Obj(maxSupply=300, supply=300, owner=owner, posx=0, posy=0), 1: 30.0, 2: 400.0, 3: True,
+                  4: Obj(owner=leader)}
+        self.reaches(p, 0, {'end'})
 
     # capture / go / claim
     def test_capture_observation_runs(self):
@@ -660,7 +670,7 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_go_approach_runs(self):
         for label, loop, actor in (('gc_ok', 'gcl', 'gca'), ('gz_el', 'gz', 'z')):
-            p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, gdep=0.0, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
+            p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, gdep=0.0, zdp=0.0, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
             self.reaches(p, label, {loop})
 
     def test_march_membership_sweep_runs(self):
@@ -750,6 +760,11 @@ class EmittedSectionsRun(unittest.TestCase):
                 if why:
                     self.assertEqual(p.regs[p.frame['ksw']], why)
 
+    def test_go_floor_ring_melt_runs(self):
+        """The floor / melt test (`ks_mf` -> `ks_mt`) runs to a commit or the rest without a trap; which one is the AI's call."""
+        p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=Obj(posx=0, posy=0), rsum=150.0, rpk=300.0, kfl=100.0, zero=0.0)
+        self.reaches(p, 'ks_mf', {'ks_go', 'ks_rs'})
+
     def test_go_departure_follows_the_longest_walk_runs(self):
         """The members' stacks leave so that they arrive together (go.py `rsd` .. `dp_e`): the planned arrival is the go time + the
         longest posted walk, fixed once set; a member leaves at that time less its own walk, so a shorter walk leaves later; a member
@@ -807,7 +822,7 @@ class EmittedSectionsRun(unittest.TestCase):
         """An army of the stack is claimed and held on its own ground until the member's departure (`gz_el`: `gdep`), then it marches."""
         for t, gdep, stop in ((100.0, 150.0, 'gz'), (100.0, 50.0, 'gz_out')):
             with self.subTest(t=t, gdep=gdep):
-                p = self.p.setup('_emit_go', t=t, gdep=gdep)
+                p = self.p.setup('_emit_go', t=t, gdep=gdep, zdp=gdep)
                 self.reaches(p, 'gz_el', {stop})
 
     def test_go_melt_commit_runs(self):
@@ -851,22 +866,32 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(p.regs[p.frame['best']], want)
 
     def test_route_length_follows_the_zone_hops(self):
-        """`build_rlen` (aimod_rlen, the base-kill supply projection's leg): the walk through the zone route's hop centres
-        is longer than the straight line when the route bends; no path, a missing zone or a hop already near the target
-        leave the straight distance (never shorter than the line)."""
-        za, zh, zt = Obj(n=1), Obj(n=2), Obj(n=3)  # distinct contents: Obj compares by value
+        """`build_rlen` (aimod_rlen, the base-kill supply projection's leg; the probe keeps the `worm=True` build, aimod_rlenw): the
+        walk through the zone route's hop centres is longer than the straight line when the route bends; no path, a missing zone
+        or a hop already near the target leave the straight distance (never shorter than the line). Over worm-prone ground
+        (`getCurrentWormActivity` > 0 in a zone it walks) it reads longer than the same walk over safe ground, never shorter;
+        the route's own length is the same either way."""
+        za, zh, zt, zm = Obj(n=1), Obj(n=2), Obj(n=3), Obj(n=4)  # distinct contents: Obj compares by value
         cases = (('bent route', {id(za): zh, id(zh): zt}, 100.0, 2 * (200 ** 2 + 200 ** 2) ** 0.5),
                  ('no path', {id(za): None}, 100.0, 400.0),
                  ('hop within near of the target', {id(za): zh, id(zh): zt}, 300.0, 400.0))
         for why, nxt, near, want in cases:
-            with self.subTest(why=why):
-                p = self.p.setup('build_rlen')
-                cx = p.frame['cx']
-                p.handlers = {p.frame['route']: lambda cur, to: nxt.get(id(cur)),
-                              cx.fn('ent.Zone.getCenter').findex.value: lambda z: Obj(x=200, y=200)}
-                p.regs[0], p.regs[1], p.regs[2] = Obj(posx=0, posy=0, zone=za), Obj(posx=400, posy=0, zone=zt), near
-                self.reaches(p, 0, {'end'})
-                self.assertAlmostEqual(p.regs[p.frame['tot']], want, places=3)
+            for act in (0.0, 0.5):
+                with self.subTest(why=why, worm=act):
+                    p = self.p.setup('build_rlen')
+                    cx = p.frame['cx']
+                    fid = {name: f for f, name in p.names.items()}
+                    p.maps[cx.global_of('$Game')] = Obj(inst=Obj(world=Obj()))
+                    p.handlers = {p.frame['route']: lambda cur, to: nxt.get(id(cur)),
+                                  cx.fn('ent.Zone.getCenter').findex.value: lambda z: Obj(x=200, y=200),
+                                  fid['world.World.getZoneAt']: lambda w, x, y: zm,
+                                  fid['ent.Zone.getCurrentWormActivity']: lambda z, a=act: a}
+                    p.regs[0], p.regs[1], p.regs[2] = Obj(posx=0, posy=0, zone=za), Obj(posx=400, posy=0, zone=zt), near
+                    self.reaches(p, 0, {'end'})
+                    if act > 0 and why != 'no path':
+                        self.assertGreater(p.regs[p.frame['tot']], want + 1)
+                    else:
+                        self.assertAlmostEqual(p.regs[p.frame['tot']], want, places=3)
 
     def test_route_hop_row_runs(self):
         """`build_rhop` (aimod_rhop, the `rhop` row of a march's zone hop): every engine call it makes is answered, the row is
@@ -964,7 +989,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac = Obj(kind='F')
                 a = Obj(isMilitia=False, owner=fac, **state)
                 bz = Obj()
-                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
+                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, spd_ref=None, zero=0.0, fac=fac, garr=[a], orders=[Obj(units=[a])] if why == 'busy' else [],
                                  bcmc={}, be=Obj(posx=0, posy=0, land=500, zone=bz))
                 if drop == 'sdcamp':
                     p.maps[p.map_ids['sdcamp']][fac] = 98.0
@@ -974,7 +999,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 p.handlers = {helpers['striking']: lambda army: why == 'hold',
                               helpers['wormonly']: lambda army: why == 'worm',
                               helpers['land']: lambda fac, e: e.get('land', 0.0),
-                              helpers['ndland']: lambda fac, e: e.get('land', 0.0), helpers['rlen']: _rlen}
+                              helpers['ndland']: lambda fac, e: e.get('land', 0.0), helpers['rlen']: _rlen, helpers['rlenw']: _rlen}
                 if why == 'claim':
                     p.maps[p.map_ids['tkp']][a] = P_RAZE + 1
                     p.maps[p.map_ids['tkt']][a] = 100
@@ -991,11 +1016,11 @@ class EmittedSectionsRun(unittest.TestCase):
         fac, leader = Obj(kind='F'), Obj(kind='L')
         be = Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader, mainBase=True)
         a = Obj(isMilitia=False, owner=fac)
-        p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, garr=[a], orders=[], bcmc={}, be=be, fac=fac)
+        p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, spd_ref=None, zero=0.0, garr=[a], orders=[], bcmc={}, be=be, fac=fac)
         helpers, cx = p.frame['helpers'], p.frame['cx']
         p.logs.clear()
         p.handlers = {helpers['striking']: lambda army: False, helpers['wormonly']: lambda army: True,
-                      helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen}
+                      helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen, helpers['rlenw']: _rlen}
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         p.maps[p.map_ids[MARCH_GO]][a] = 50.0
         p.maps[p.map_ids[MARCH_BASE]][a] = be
@@ -1017,12 +1042,12 @@ class EmittedSectionsRun(unittest.TestCase):
                 fac, leader = Obj(kind='F'), Obj(kind='L')
                 a, other = Obj(isMilitia=False, owner=fac), Obj(isMilitia=False, owner=fac)
                 order = Obj(units=[a, other], type=MILITARY, priority=prio, phase=ph, target=Obj(owner=leader if mine else None))
-                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, garr=[a], orders=[order], bcmc={},
+                p = self.p.setup('_emit_go', t=100, gdep=0.0, kdue=0.0, gwk=0.0, gt=0.0, spd_ref=None, zero=0.0, fac=fac, garr=[a], orders=[order], bcmc={},
                                  be=Obj(posx=0, posy=0, land=500, zone=Obj(), owner=leader))
                 helpers, cx = p.frame['helpers'], p.frame['cx']
                 p.logs.clear()  # the probe's log is shared by every subtest: a `take` row of an earlier case is not this one's
                 p.handlers = {helpers['striking']: lambda army: False, helpers['wormonly']: lambda army: False,
-                              helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen,
+                              helpers['land']: lambda fac, e: 0.0, helpers['ndland']: lambda fac, e: 0.0, helpers['rlen']: _rlen, helpers['rlenw']: _rlen,
                               cx.fn('hl.types.ArrayObj.remove').findex.value: lambda arr, x: arr.remove(x) is None,
                               cx.fn('logic.ai.AIOrder.removeAbilitiesOfUnit').findex.value: lambda o, x: None}
                 p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))

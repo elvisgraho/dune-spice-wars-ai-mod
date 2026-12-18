@@ -829,7 +829,101 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   removed the unpayable top village, so `akeep` lost it to raid / Pillage while a lesser one was annexed; its scores call
   now sets map `akrank`, under which the drop is skipped (the wake still runs; the draw still takes only a payable one).
   Check: while the top `ascore` `tgt` is unpayable and a lesser one payable, no raid / Pillage `order` on `tgt`.
-  Killplan `052625` (65f0855: Built (7), (10)-(16)): Atreides won on Hegemony at g4501. Analysis running.
+  Killplan `052625` (65f0855: Built (7), (10)-(16)): Atreides won on Hegemony at g4501 (20k+ from g860; nobody else
+  above 25k). Worked: (11) `starved` 0 (043714: 10 of 13); (7) Smugglers `agmove` x8, Atreides Landsraad 3 from g1534.
+  Not worked: (10) 3 confirmed `own kit` offers again `tsettle refused` (`d` is a stock delta, negative once the kit
+  casts or other spending eats the Intel). Not exercised: (12), (13), (15), (16) (Smugglers' 8 MissingResources ends had no
+  payable candidate: Annex price 175 -> 334 vs Authority ~0.24/g). (14) partly: 11 `mskip`, all the leg gate (gs).
+  Story: kill decided g940; kitwait to g1225; 3 gos aborted (`kabort` g1800 / 2285 / 2615, ring 0-5, arr 49-168k vs need
+  150-190k) = ~1300 g of march-and-gather with no damage; one wave g2910-3005 (kit cast, base 99.7 -> 73.1 %, ~133 hp/g)
+  ended by Atreides' Diplomatic Congresses (Peace with all three at g3000; attackers cast n 0 / `fl keep`); then all three
+  `disrupt` (`rej kill`: `vheg` fin 4-7 / fr 1-3 d g3510-4490 vs a real 33 d) for 1300 g, raids `refuse ready` M 0, no
+  wave 2; Harkonnen never joined (`gofoot`, `footx why 4` Authority 197 vs ~280, x51); `loss flee` Fre 33 / Smu 24
+  (Atreides roaming armies hit marchers 150-250 out). Built (26) (4fb1508, unrun; narrows f3504d3): in `disrupt` g3190-
+  4500 no raid started on a leader village; Fremen had 15 armies at supply 175-205, 141-232 from its land, in `refuse
+  ready` ns 15 n 0 (g3410-3800): vanilla's check (>= 174) passed them, `aimod_raidsup`'s way-home term (0.7 x (in + back),
+  285+) never could. A level-1 member's strike on its `vtgt` leader's own village now skips the way-home term (arrival and
+  vanilla's check still bind; level 2 and neutral villages keep it). Fremen's Alifin `weak` (H 1.4-1.7M vs M 390-500k) is
+  right; Harkonnen (sd 273-366, `am` 0) is geometry (foothold: Built (24)); Smugglers `am` 8-14 of `as` 36-47 is refill
+  (Built (27)). Check: `raid refuse why ready` `ns` on leader villages falls, `raid start` `lib` true or
+  strat Annex on leader villages, no InsufficientSupply cancels, strand / loss rows of one-way strikes. Built (28)
+  (ebdeb03, unrun): `bkpress` `jn` / `jp` were 0 in all 46 rows g3490-4500 and strat never posted `press` (posts need ready
+  armies); Fremen alone read `weak` (Birnin M 523-571k vs H 730-754k; Rab-Al'mon 389k vs 686k-1.07M). A leader village's
+  raid candidate test, sizing, forecast gate, `jsync` wait and rank (`JOINT_PREF` x nearer) now count partners pressing it
+  or walking to it (`aimod_joint` pressing=True reads launched power `jlp` until `jla`); every launch on a leader village
+  records `jlv` / `jla` / `jlp`. Check: a second member's raid start on the same `tgt` within ~60 s of the first, no `weak`
+  abort of the first. Open: a cold start (nobody ready) is unchanged. Built (29) (b8d7d55, unrun): Atreides at 29.3k landed nothing
+  g3510-4500: Qal-ur / Aldalus / Yanit lay 440-675 from its 13 free armies (max supply 105: `trippick` drops all, vanilla
+  NotEnoughArmies; `space stuck` is the scoring backoff, right); Damwahad (the village holding 29.3k) fell to Smugglers
+  g3748 after `hunt abort why supply` (457 out); the reachable Tab-lab / Ulval read `sfc` 0.5-0.88 against the 1.2 bar
+  (`space why fc` 31). Gate 1d's bar for an Annex whose village takes Hegemony to H_WIN is now `SIEGE_FC_FINISH` 0.75 (a
+  judgment; `sfc` `bar`; `defend` still first; other captures keep 1.2, 50cb50c). Check: `sfc` `bar` 0.75 then an Annex
+  order at fc 0.75-1.2. Open (agent running): the Peaceful Annexation fallback never fired for Qal-ur / Aldalus / Yanit and
+  Aranin was never a candidate. Agent running: the leader's own Annex stall at 29.3k. Built
+  (27) (d325f79, 927952b, unrun): the member's reach test credited max supply to every army (`_arrive_gate(full=True)`)
+  while the dispatch used its own supply; supply refills only at a village (vanilla's Resupply trip under 0.9, or an
+  annex), so in go 1 (g1650-1785) 12 of Smugglers' 15 armies at su 93-99 % (d 988-999) were never refilled: `pmx sh` 426k
+  opened the go (dropping the muster's Ashesek capture with 12 armies) and the dispatch refused them `skip refill`. The
+  go's `nrch` and Pm's `sh` now credit max supply only under `BC_VAN_SUP` 0.9; above it the army is judged at its own
+  supply: `gfar` (the foothold capture goes on and its annex refills) or sent. No top-up order of ours (no in-place
+  refill, ~43 s round trip). Check: a stack at 90-100 % 600+ out shows `pmx` `gfar`, `footcap` / `footgo` continue, no
+  `phase 2` then `nogo low`. Left: a member with some passing armies keeps its `gfar` ones idle (the muster does not run
+  beside the go's march). Built (25) (fb658ba,
+  unrun): the three `kabort` gos (g1800 / 2285 / 2615) left each member's armies together at `gdep` from 100-640 out, so
+  they stood strung ~480 along the route; the defenders (0.4-0.6M) met the leading armies alone at the hops (`retreat` raw
+  0-33, 12 of 12 / 17 of 18 marchers fled), `onring` n 1 against floors 170-193k. Go 2 held 218k against a 170k floor
+  until it melted to 0 (melt needed the Da bar). Each army now leaves at the due less its own walk (`zdp`; a marcher or an
+  army on the ring keeps `gdep`), so the stack converges on the route; a ring at the floor melts like one at the Da bar
+  (narrows 2f76ae6); the `late` bar covers only members whose stack left (narrows 240fea0; Harkonnen's ready Zay-dak stack
+  sat out g2530-2905). Its test pinned which rings commit and was cut to a run check (68bb0ef). Check: `approach` `left`
+  ~0 per army, `onring` n growing, few `loss flee` in the first 60 s, `kstrike why melt` at ring >= floor, `skip late`
+  only for members with `approach` rows. Open: Smugglers' 12 armies `skip refill` at su 99 (gfar test at max supply
+  passes, dispatch refuses; check `pmx` vs `skip refill`). Built (24) (a59c4fd, unrun): Harkonnen was not Authority-bound: all 51 `footx` why 4 had `nc` 0
+  (no candidate; the Authority-bound rows were Smugglers'). From Hal-Al'fir (628) the villages in reach (max supply
+  130-185, reach 222-337) were Fremen's; after Zay-dak (g2237, 533) the base sat at the reach's edge; Za-iel (leader's,
+  446, 273 from staging) missed BC_STEP_GAIN 150 by 63. A village under the step gain is now a step when its capture puts
+  the base in reach and the staging does not (`_foot_reach`). Check: `footcap` step / `rch` true, `footgo`, `footsg` n > 0,
+  `pmx` `gfar` falling. go.py's `late` rule kept the ready Zay-dak stack (supply 100, life 100) out g2530-2905 while vanilla
+  used almost none of it (3 Military vs 15 Patrol orders): sent to the go agent. Built (23) (b821c34, unrun; follow-up of Built (10)): `tsettle` still read a stock delta (d 31 / -24 /
+  -405 on offers with `dans confirm r 1`); the follow-up now reads the engine's answer, the sender's last `TradeAccepted` /
+  `TradeDeclined` alert for the partner (`implConfirmTrade` / `implRefuseTrade`), row `src` 1 / 2, 0 when no alert was
+  left and the `tpw` stock reading decided. Check: `tsettle` `src` 1 / 2 matching `dans`; if `src` 0 is common, the `dans`
+  wrapper (`dipobs.py`) should post the outcome. Built (22) (2a347ba, unrun): `fin0` read the real window (23 d at g3810), but the
+  published `fin` read 4-7 g3810-4490 because guess slot `c1` (never ordered: `lq` 0, `nolaunch Annex NotEnoughArmies` on
+  Qal-ur; VH_GUESS_LAG_WIN 3 d assumes the faction pushes the winning capture) kept reading 1-3 d; the g3510 forecast of
+  8 d failed on an unforeseeable village loss (29361 -> 28582). `hegfinish` tracks days since the last public capture
+  (map `vhact`: `vhown` count rose, or a running Annex occupation) and a guess slot's lag is max(VH_GUESS_LAG / _WIN,
+  idle); `vheg` `ix`. Check: `ix` grows 1 / day with `lq` 0, `fin` = min(`fin0`, `c1` + max(lag, `ix`)). Open: the first
+  ~10 d after a capture still read optimistic (~11 vs 23); Atreides' own Annex stall (`NotEnoughArmies` on a village the
+  model says an army can siege). Built (20) (d4bf3db, unrun): (1) the Diplomatic Congresses scoring was right (cgs -1 vs
+  cgr -18), but Atreides stood 343 v 56 after paying 280 and each member needed ~290 against caps 200 / 239 / 250, so all
+  kept (`fl keep`); `councilpool.emit_cg_share` lets the at-war pool that has not voted (`pl` / `nd`, the deny pool's
+  CN_VOTED / defector checks) pay an equal share, at least what the others cannot carry, at most its cap (`fl pool`;
+  short caps still keep). (2) The wars came back (g3315-3340), but the observed-pace clock aged through the forced peace
+  (kd 8 -> 17 -> 29, base still 73 %, elr 14) and `rej kill` dropped the plan to `disrupt` at g3190; `victory.py`'s clock
+  now stands still while we are at peace with the stored target (extends 3c4ed40). Check: `cnact` DiplomaticCongresses
+  `fl pool` `nd` > 0; `vplan` stays `intervene` through a forced peace; `bcgo` on the base after the wars return.
+  Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
+  charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
+  ballots and hopeless drops (13 `lost`, none free) but 3 paid ballots were lost, ~2010 Influence (050737: ~510):
+  Atreides C2 1200 (1367 v 1393; the last committer Harkonnen cut 1430 -> 1390 and won by 26; Atreides saw 1433 and kept),
+  Smugglers C7 Diplomatic Congresses 680 (799 v 801: the backed candidate Atreides cast its 10 free votes the other way;
+  `ld` did not count it), Harkonnen C9 130 (first committer, outbid). (g5) partly: `block` clicks 144 -> 11 (~55
+  Influence), but a 240 s `pursue/wait` -> `none` -> `deny` / `watch` cycle ran ~20 times per faction (the drop covers only a
+  current `bkl` leader; the others' 30 s deny windows reserve 1200 each early) and three factions idled at the 1200 cap in
+  C1-C3. (17) not exercised; (18) no failure (8 Pillage, none on the top `ascore` village). (g5 cycle: Built (g5b).)
+  Built (g4b) (80cf4e1, unrun; narrows fb66d0b / d810fe1 / 38eac7e): `emit_lost_drop` credited the trailing ballot with
+  `topup` room although `topup` runs only when nobody can still commit (`pnd` 0), and `_pending` credited a placed rival
+  backing the other choice to our side, so Atreides' C2 1300 (1200 paid) was kept at 1367 v 1433. Now `_pending(...,
+  mine_c)` skips such a rival's votes (still counted in `pend`) and the room credit is 0 while `pnd` > 0. Check: `lost` for
+  a paid ballot trailing a placed later committer, no `lost` where the dropped side wins, `topup` rows as before. Open: a
+  first mover outbid by an unplaced faction (C9; counting an unplaced bank repeats 042317); a placed rival's answer bound
+  (CN_TENT_MARGIN 30 vs its `topup` 60). Built (cg3) (e4aee47, unrun): C7 Diplomatic Congresses, Smugglers backed
+  Atreides with 730 (680 paid) against 791; the backed candidate, uncommitted, cast its 10 free votes for the rival (801 v
+  799). `council.py`'s `need` counted only the rival faction's votes left, none when the rival was us; `ballotviews.
+  _later_free` adds every uncommitted faction's unplaced free votes (`getFreeVotes` minus placed; not us, not the rival's
+  faction) to `ldr` (a candidate may vote for another; paid votes stay unpooled, 114800). Check: Diplomatic Congresses
+  `cnact` `n` covers the rival tally plus later free votes, or `fl keep`; no council lost by fewer than those. Open: Harkonnen Defense orders cancelled by `unitMicroManagement` within 1 s (56 times; vanilla?).
   Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, no trap. No Governor ballot all game:
   Harkonnen's Governor charter rose 51 -> 119 (C5-C9) with no click, and the three deniers clicked another charter above
   it every council (144 `block` clicks = 1435 Influence; C9 121 vs 119). g3 worked (Harkonnen `rsv` 0, stock never at
@@ -854,9 +948,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   usable votes at C9 were under each denier alone (1507 / 1524 / 1470) and clicks are paid win or lose. Built (g5)
   (f5b18e9, unrun; extends 8fb0519 / f7e2124): `councilobj._drop_hopeless` removes the `cnfin` entry of an eligible
   non-governor `bkl` leader whose best bank (cap + vote income) is under the others' summed usable votes + tie-breaker +
-  CN_PURSUE_MARGIN + 1: no Governor route, no `deny` / `watch` / `block` against it, it plays `clear`; a non-leader keeps
-  its entry. Check: no `cnobj pursue/wait` and no `block` for a leader poorer than the others together, a richer leader
-  still `pursue` / `deny`; watch for `cnobj` flips on one faction (leader lost and re-crowned). Built (7) checked (36a3cfc,
+  CN_PURSUE_MARGIN + 1: no Governor route, no `deny` / `watch` / `block` against it, it plays `clear`. Built (g5b)
+  (4cc7f87, unrun; drops g5's `bkl` condition): in 054923 the leader-only drop cycled Harkonnen (250-300 Influence vs
+  3600+) ~20 times at 240 s (crowned on its Governor ETA -> entry dropped -> uncrowned -> others `deny` 30 s with 1200
+  reserves -> `pursue/wait` again); every eligible non-governor is now judged, leader or not. Check: no `cnobj` flip loop,
+  no `deny` / `block` / want=1200 `trim` against a faction poorer than all others, a richer one still `pursue` / `deny`. Built (7) checked (36a3cfc,
   comments / docs only): `opag la` is the count before each pick inside the reroll (0 is its unassign), every pass ends
   with 2 on Landsraad; Atreides' level read 1 g124, 2 g308, 3 g920-4636, then 2 to the end, never under 2 after g308,
   MCeaseFire `held`; the level climbs ~150 s per step (`getInfiltrationIncrease`). The 3 `agmove` (g4621 / 5404 / 5431)
@@ -875,8 +971,20 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   pull (floor BC_DEP_LIFE 0.6, the entry floor, zero slack) then sent them to vanilla Resupply 400+ away. `refill` is the
   wave loop's knock-on. A marcher is now pulled only while its way back to our land (`aimod_ndland` x the route detour)
   is shorter than the walk still ahead; nearer the ring it walks on; dying (< LIFE_CRIT) still releases. Check:
-  `starved` near 0 within 200 of the ring, ring n growing, no `dying` spike. Open: the departure estimate has no worm /
-  focus delay term; Fremen's ~14 `bcmem loss flee` (g1570-1635, micro retreat) not examined.
+  `starved` near 0 within 200 of the ring, ring n growing, no `dying` spike. Built (19) (c2af5b5, unrun): the departure
+  estimate charges the worm hold: 043714 / 040226 Smugglers marchers ran 3.0-3.7 toward the base vs 4.4-4.8 clean, ~28 s
+  (~47 supply) behind at the ring, 1-3 `wflee` each, 21-23 s median flee -> next Move (WORM_HOLD 20); the route avoids
+  worm ground only at hop zones (`rhop` `md` 23 of 29). `aimod_rlenw` adds RLEN_WORM_D (~95) once when the army's zone, a
+  hop zone or a leg midpoint has worm activity; `_arrive_gate(route=True)` and `_village_leg` read it. Focus costs no
+  measurable rate (3.9-5.3), no term. Check: `starved` / `refill` near 0 within 200 of the ring, no `gfar` stall from
+  over-refusal. Open (live): flee displacement and repeat flees (~8 of the 28 s). Built (21) (861eb99, unrun; corrects
+  9ee6e6c): Fremen's 12 `bcmem loss flee` in 043714 (18 of 25 in 052625) were a stack thrown away: Atreides' home blob
+  (16-20 armies, 770k) met a column strung 200+ long, and armies fled one by one to Arn-Al'nit. `_rt_march` raised the
+  balance linearly by (tot+they)/tot, while the engine's balance (`HPowerScore.computeAgainst`: sum potential x sum
+  health x count^1.8) is n^3.8 for equal armies (rows: raw 23 = ~10 of 14 vs 14; stacks of 10-14 read st 33-46). The
+  raise is now ratio^MARCH_LAW (2 + data ArmyLengthFactor). Check: `mbal` st over 65 for nm 8+, far fewer `loss flee` on
+  70-100 % hp marchers. Open (live): mixed-size stacks overstate the exponent; lone arrivals at raw 0 still flee; the
+  column's strung length (dispatch spacing).
   Built (7) (6c982a4, unrun; overturns the `agkick` reroll of 949e117 / f3604af): 040226 ran Insane (BestCount 1, 300 s
   reroll); by decompile the reroll unassigns all and re-picks one per agent with the top score, so the steer should have
   given Landsraad 2, yet it read 1 and 11 forced rerolls changed nothing (per-category agent counts were never logged).

@@ -42,10 +42,10 @@ faction -> String. `gov_finish` loads one. Fails safe: each in a trap, the origi
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
-from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
+from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress, _later_free  # noqa: F401
 from rules.dipobs import _shell, _call_orig, _nul
 from rules.councilsteer import emit_lost_drop, emit_shed, emit_surplus_cut
-from rules.councilpool import emit_pursue_ask
+from rules.councilpool import emit_pursue_ask, emit_cg_share
 from rules.councilpay import emit_pay_before, emit_pay_after
 from rules.vgate import vanilla_gate
 from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, LM
@@ -789,6 +789,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSLte', a=ldr, b=b.const('i32', CN_TENT_MARGIN), offset='cvs_ln')
     fb.op('Mov', dst=ldr, src=b.const('i32', CN_TENT_MARGIN))
     fb.label('cvs_ln')
+    _later_free(fb, b, cx, lm, tr, fac, ldf, facs2, nf2, cng, ldr)  # Diplomatic Congresses: the free votes of every faction still to commit (a candidate may vote for another)
     need = fb.reg(i32)
     fb.op('Add', dst=need, a=lside, b=ldr)
     fb.op('Add', dst=need, a=need, b=one)
@@ -819,23 +820,14 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JEq', a=z, b=ldf, offset='cvs_z')
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, z), offset='cvs_z')
     fb.op('JEq', a=cng, b=zi, offset='cvs_zn')
-    # Diplomatic Congresses: the factions at war with the leader (public) that have not voted may add their votes, but where
-    # they will put them is theirs to decide: those votes are only the logged `pl` (assumed, unconfirmed), never counted. A
-    # partner's votes count when they are on our choice (`dside`, read from the open ballot above)
+    # Diplomatic Congresses: the factions at war with the rival that have not run their ballot yet join the same public pool as a
+    # deny ballot's (`pl` / `nd`; their votes are never counted as covering, `emit_cg_share` only splits what none covers alone)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, z, ldf), offset='cvs_z')
-    # an apparent ally that voted elsewhere at one of our recent ballots (conduct record, CN_DEF_TTL s): its votes to come are
-    # not even plausible support (`df` counts it; the margin never counted them)
-    _age(fb, b, cx, cdm, z, tnow, 'cvs_zk', dst=cage)
-    fb.op('JSGte', a=cage, b=b.const('f64', CN_DEF_TTL), offset='cvs_zk')
-    fb.op('Incr', dst=dfn)
-    fb.op('JAlways', offset='cvs_z')
-    fb.label('cvs_zk')
-    fb.op('Add', dst=pl, a=pl, b=b.call(LM + 'getFactionVotesLeft', lm, tr, z,
-                                        _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
-    fb.op('JAlways', offset='cvs_z')
+    fb.op('JAlways', offset='cvs_zp')
     fb.label('cvs_zn')
     fb.op('JNull', reg=ldf, offset='cvs_zv')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, z, ldf), offset='cvs_zv')
+    fb.label('cvs_zp')
     # the pool (`pl` / `nd`): the factions publicly at war with the leader that have not run their ballot logic this council
     # (a ballot already placed is final and sits on the open tally) and are not an apparent ally that voted elsewhere lately
     _map_val(fb, b, cx, _global_map(fb, b, cx, CN_VOTED), z, 'cvs_zo', dst=pv)
@@ -879,8 +871,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSGt', a=need, b=want, offset='cvs_zx')
     fb.op('JAlways', offset='cvs_nsh')
     fb.label('cvs_zx')
-    fb.op('Mov', dst=want, src=zi)
-    fb.op('JAlways', offset='cvs_end')
+    emit_cg_share(fb, b, cx, need, want, pl, ndn, step, pf, 'cvs_end')  # not coverable alone: the pool's equal share, else none
     fb.label('cvs_zs')  # deny: the whole margin (no cost is shared with a faction whose votes are not on our choice yet)
     fb.label('cvs_nsh')
     nq = fb.reg(f64)

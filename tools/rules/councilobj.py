@@ -69,23 +69,23 @@ def _ne(fb, b, s, lit, skip):
 
 
 def _drop_hopeless(fb, b, cx, x, hold, el, lm, facs, nf, clear):
-    """The Governor route is a plan only a faction that can win the ballot has. While faction `x` (eligible, not the sitting
-    governor) is the public leader (`bkl`), every other faction denies it, so the side to beat is all of them: when the best its
-    bank can be (the Influence cap `getMaxResStock`, or the stock if higher, + its vote income) cannot beat their usable votes
-    by what the ballot asks (tie-breaker + CN_PURSUE_MARGIN + 1), its `CN_FINISH` entry is removed (the estimate pass sets it
-    every pass, this runs after it): no Governor route (rules/bkill.py), no `deny` against it, no `watch` for it, no `block` clicks
-    on its charter, and `x` falls through to `clear` (its Landsraad play is its charters and resolutions, other routes). A
-    non-leader keeps its entry: nobody denies it, `_objective`'s own test (at-war opposition) judges its pursue (govlead
-    050737: Harkonnen `pursue/wait` g270-g5628 at 1230 usable votes against 4500, 144 `block` clicks of 3 deniers)."""
+    """The Governor route is a plan only a faction that can win the ballot has. For faction `x` (eligible, not the sitting
+    governor), whether or not it is the public leader now: the Governor route itself is what crowns it (the leader's ETA is
+    `CN_FINISH`, rules/bkill.py), and a public leader is denied by every other faction, so the side to beat is all of them.
+    When the best its bank can be (the Influence cap `getMaxResStock`, or the stock if higher, + its vote income) cannot beat
+    their usable votes by what the ballot asks (tie-breaker + CN_PURSUE_MARGIN + 1), its `CN_FINISH` entry is removed (the
+    estimate pass sets it every pass, this runs after it): no Governor route (rules/bkill.py), so it is never crowned on it, no
+    `deny` against it, no `watch` for it, no `block` clicks on its charter, no reserve held back against it, and `x` falls
+    through to `clear` (its Landsraad play is its charters and resolutions, other routes). The test must not read `bkl`: f5b18e9
+    judged only the sitting leader, so the drop took its ETA away, bkill uncrowned it, the entry came back and 90 s later it was
+    crowned again (govlead 054923: Harkonnen at 250-300 Influence against 3600+ was `pursue/wait` -> leader -> entry dropped ->
+    the other three `deny` 30 s with 1200 reserves -> `pursue/wait`, ~20 cycles of 240 s, while three factions idled at the
+    Influence cap). Before f5b18e9 (050737: 144 `block` clicks at 1230 usable votes against 4500) the hopeless entry stayed."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one, zero = b.const('i32', 0), b.const('i32', 1), b.const('f64', 0)
     skip, lp, dn, nc = (_uid(p) for p in ('cnhs', 'cnhl', 'cnhd', 'cnhc'))
     fb.op('JSGte', a=hold, b=one, offset=skip)
     fb.op('JSLt', a=el, b=one, offset=skip)
-    stp = _state(fb, b, cx)
-    fb.op('JNull', reg=stp, offset=skip)
-    lcn = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(stp)), 'ent.Faction')
-    fb.op('JNotEq', a=lcn, b=x, offset=skip)
     opp, ut, inf0, cv, per = (fb.reg(f64) for _ in range(5))
     oi = fb.reg(i32)
     y = fb.reg(cx.t('ent.Faction'))

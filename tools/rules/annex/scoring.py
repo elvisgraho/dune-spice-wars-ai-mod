@@ -8,6 +8,7 @@ from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.vgate import gate_site
 from rules.annex.valuation import _annex_value
+from rules.annex.pannexreach import emit_pannex_reach
 from rules.hegfinish import VH_STAT, VH_UIDS
 
 
@@ -906,55 +907,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JTrue', cond=rkok, offset='rkc')
     fb.op('JAlways', offset='rka')
     fb.label('rkrm')
-    # a NEUTRAL Annex candidate no army reaches is what the Peaceful Annexation is for (Atreides, no army needed): one
-    # per pass, when the ability is usable and `_pannex_ok` passes (killplan 052625: Qal-ur / Aldalus / Yanit were
-    # dropped here for 1000 game s while Atreides held 29.3k with Authority 300-500 and Influence 200-490; the
-    # siege.py fallback only ever asked the ability about the gauge's pick). Logs `pannex` (the same row as that fallback)
-    rkn = _uid('rkp')
-    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rkn + 'x')
-    fb.op('JTrue', cond=rkused, offset=rkn + 'x')
-    gpr = fb.try_()
-    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', rke), offset=rkn)
-    rkab = b.call('ent.Faction.get_abilities', 1)
-    fb.op('JNull', reg=rkab, offset=rkn)
-    _pannex_ok(fb, b, cx, 1, rke, rkn, rkpw)  # sets rkpw (row `areach`, field `pa`) to the failed test
-    fb.op('Mov', dst=rkpw, src=fb.string('ord'))
-    rkst = b.as_a(rke, 'ent.Structure', rkn)
-    fb.op('JNull', reg=rkst, offset=rkn)
-    rkords = b.field(b.field(b.field(1, 'aiController'), 'aiOrders'), 'orders')
-    fb.op('JNull', reg=rkords, offset=rkn)
-    rkq, rkx = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=rkq, src=b.field(rkords, 'length'))
-    b.loop_head(rkn + 'o')
-    fb.op('JSLte', a=rkq, b=b.const('i32', 0), offset=rkn + 'f')
-    fb.op('Sub', dst=rkq, a=rkq, b=b.const('i32', 1))
-    rko = b.as_a(b.call('hl.types.ArrayObj.getDyn', rkords, rkq), 'logic.ai.AIOrder', rkn + 'o')
-    rkt = b.field(rko, 'targetType')
-    fb.op('JNull', reg=rkt, offset=rkn + 'o')
-    fb.op('EnumIndex', dst=rkx, value=rkt)
-    fb.op('JNotEq', a=rkx, b=b.const('i32', T_STRUCT), offset=rkn + 'o')
-    fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', rko), b=rke, offset=rkn)  # armies are on it
-    fb.op('JAlways', offset=rkn + 'o')
-    fb.label(rkn + 'f')
-    rkc = _pannex_call(fb, b, cx, rkab, rkst)
-    fb.op('Mov', dst=rkpw, src=fb.string('null'))
-    fb.op('JNull', reg=rkc, offset=rkn)
-    rkci = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=rkci, value=rkc)
-    fb.op('Mov', dst=rkpw, src=b.call('$Std.string', fb.dyn(rkc)))  # the engine's refusal (EReason) or Success
-    fb.op('JNotEq', a=rkci, b=b.const('i32', 1), offset=rkn)  # not Success
-    rkinf = fb.reg(cx.t('f64'))
-    fb.op('Call2', dst=rkinf, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=1,
-          arg1=b.const('i32', RES_INFLUENCE))
-    rkr = _pannex_call(fb, b, cx, rkab, rkst, True)
-    rknone = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=rknone)
-    _log_ev(fb, b, cx, helpers, 'pannex', [('f', fb.get(1, 'kind')), ('tgt', rke), ('inf', rkinf), ('r', fb.dyn(rkr)),
-                                           ('for', rknone)])
-    fb.op('Bool', dst=rkused, value=True)
-    fb.label(rkn)
-    fb.end_try(gpr)
-    fb.label(rkn + 'x')
+    emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw)  # neutral: the Peaceful Annexation first (annex/pannexreach.py)
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(rke))
     fb.op('Incr', dst=rkd)
     fb.op('JAlways', offset='rkc')

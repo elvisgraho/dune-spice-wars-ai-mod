@@ -144,7 +144,7 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short):
     from our land the village's own distance to our no-drain ground when that is shorter, scaled by the route's detour (`_detour`)."""
     u = _uid('vleg')
     leg, lnd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=leg, fun=helpers['rlen'], arg0=x, arg1=tgt, arg2=b.const('f64', 0))
+    fb.op('Call3', dst=leg, fun=helpers['rlenw'], arg0=x, arg1=tgt, arg2=b.const('f64', 0))
     fb.op('Call2', dst=lnd, fun=helpers['ndland'], arg0=fac, arg1=x)
     fb.op('JSGt', a=lnd, b=b.const('f64', BC_STAGE_AT), offset=u + 'l')  # already off our land: the whole route is walked off it
     fb.op('Call2', dst=lnd, fun=helpers['ndland'], arg0=fac, arg1=tgt)
@@ -398,6 +398,7 @@ def _emit_muster(c):
     # health a day (data Army_Supply_NoSupplies_MaxHealthDamageRatio 1) and max supply is per faction (125 -> 250 over a game,
     # Smugglers 200-420), not per stack
     ffrc = fb.reg(cx.t('bool'))  # the candidate's capture puts the base in reach
+    ffsr = fb.reg(cx.t('bool'))  # our staging puts the base in reach already (a short-gain step is then no step)
     b.loop_head('ffl')
     fb.op('JSGte', a=ffk, b=b.field(ffvl, 'length'), offset='ffl_d')
     ffs = b.cast(b.call('hl.types.ArrayObj.getDyn', ffvl, ffk), 'ent.Structure')
@@ -422,10 +423,22 @@ def _emit_muster(c):
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
     fb.op('JNull', reg=stg, offset='ffl')
     fb.op('Sub', dst=ffq, a=ffsd, b=b.const('f64', BC_STEP_GAIN))
-    fb.op('JSGt', a=ffdb, b=ffq, offset='ffl')  # not nearer the base
+    fb.op('JSGt', a=ffdb, b=ffq, offset='ffl_sg')  # gain short of BC_STEP_GAIN: a step only when it brings the base into reach
+    fb.label('ffl_sgk')
     _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl')  # out of the stack's supply reach
     fb.op('Bool', dst=ffst, value=True)
     fb.op('JAlways', offset='ffl_k')
+    # a short gain is still a step when the capture puts the base in the march's reach and the staging does not (killplan 20261218-052625:
+    # Harkonnen, staging Zay-dak 533 out, max supply ~175 (reach 308): the stack stood at `gfar` / `gofoot` for ~800 s on the edge of the reach
+    # with `footx` why 4 `nc` 0 while Za-iel, the leader's village 446 out and 273 from the staging, failed the 150 gain by 63 and was never
+    # a candidate; its capture is a leg of 111 supply against a reach of 308)
+    fb.label('ffl_sg')
+    fb.op('JSGte', a=ffdb, b=ffsd, offset='ffl')  # not nearer the base at all
+    _foot_reach(fb, b, cx, helpers, fac, ffc, be, ffms, ffrc)
+    fb.op('JFalse', cond=ffrc, offset='ffl')  # the capture does not bring the base into reach
+    _foot_reach(fb, b, cx, helpers, fac, ffse, be, ffms, ffsr)
+    fb.op('JTrue', cond=ffsr, offset='ffl')  # the staging reaches it already: no step needed
+    fb.op('JAlways', offset='ffl_sgk')
     # a foothold within reach too (`_village_leg` from our staging; user 2026-10-25, match 67: Harkonnen walked from Hayras
     # 850 through enemy land toward Lamtah next to Arrakeen and turned back starving): else a step gets us closer
     fb.label('ffl_ft')

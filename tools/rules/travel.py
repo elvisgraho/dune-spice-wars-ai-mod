@@ -326,18 +326,53 @@ def build_rhop(cx, helpers):
 
 
 RLEN_HOPS = 40  # aimod_rlen follows at most this many hops (the zone graph's diameter is far smaller; a loop bound, not a limit)
+# aimod_rlenw's worm hold, in walk units: a march over worm-prone ground meets a worm, flees to rock and is held WORM_HOLD s (worm.py), which
+# the walk's supply drain pays at the walk's own rate (SUP_U per unit = SUP_DRAIN_S per s): WORM_HOLD s x (SUP_DRAIN_S / SUP_U) units of walk
+RLEN_WORM_D = WORM_HOLD * SUP_DRAIN_S / SUP_U
 
 
-def build_rlen(cx, route):
+def _worm_touch(fb, b, z, wx):
+    """Set f64 register `wx` to 1 when zone register `z` is worm-prone ground (`Zone.getCurrentWormActivity` > 0: 0 on a main-base
+    zone, the zone's own worm level elsewhere); a null zone touches nothing."""
+    u = _uid('wt')
+    fb.op('JNull', reg=z, offset=u)
+    fb.op('JSLte', a=b.call('ent.Zone.getCurrentWormActivity', z), b=b.const('f64', 0), offset=u)
+    fb.op('Mov', dst=wx, src=b.const('f64', 1))
+    fb.label(u)
+
+
+def _worm_leg(fb, b, world, ax, ay, bx, by, mx, my, z, wx):
+    """`wx` = 1 when the zone at the midpoint of the leg (ax, ay) -> (bx, by) (f64 registers; `mx`, `my`, `z` scratch) is worm-prone:
+    the leg cuts through a zone the route's hop test never looked at (rhop `md`)."""
+    half = b.const('f64', 0.5)
+    fb.op('Add', dst=mx, a=ax, b=bx)
+    fb.op('Mul', dst=mx, a=mx, b=half)
+    fb.op('Add', dst=my, a=ay, b=by)
+    fb.op('Mul', dst=my, a=my, b=half)
+    fb.op('Mov', dst=z, src=b.call('world.World.getZoneAt', world, mx, my))
+    _worm_touch(fb, b, z, wx)
+
+
+def build_rlen(cx, route, worm=False):
     """aimod_rlen(a, to, near) -> f64: the length of the walk the base-kill marches send army `a` on toward entity `to`:
     a's position -> the centre of each zone hop of `aimod_route` (the next zone of a desert-free zone path, taken again
     from every hop reached) -> `to`. The march ends its hops where a hop centre lies within `near` of `to` (straight on
     from there: go.py `gz_dir`) or the next hop is `to`'s own zone (`_route_move` goes direct). The straight distance
     when a or `to` has no zone, no path exists or on error, so a projection built on it never reads shorter than the
-    straight line. Same helper as the movers' (`route`), so the supply projection and the march cannot disagree."""
+    straight line. Same helper as the movers' (`route`), so the supply projection and the march cannot disagree.
+    worm=True (aimod_rlenw, the supply projection's leg, `_arrive_gate`): the walk also pays the worm hold. The route's hops are
+    chosen to avoid worm ground, but the legs between hop centres cut through zones the route never checks and the fallback pass
+    walks worm zones (rhop rows: `md` on 23 of 29 first hops, `hact` > 0 on 16; killplan 20261218-043714 / 040226: Smugglers'
+    marchers that met worm ground fled to rock 1-3 times and each flee cost them ~WORM_HOLD s before the campaign's next Move, median
+    21-23 s, ~28 s behind a clean walk by the ring, ~47 supply, which the straight-line projection never charged). When the army's
+    zone, a hop zone or the zone at a leg's midpoint (the last leg's too) is worm-prone, the result is RLEN_WORM_D longer: one hold
+    per walk, as the rows show (1.3 flees per marcher that started on worm ground, 0 for the rest)."""
     fb = FB(cx, [cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('f64')], cx.t('f64'))
     b = B(fb)
     tot, run, px, py, dx, dy = (fb.reg(cx.t('f64')) for _ in range(6))
+    wx, wmx, wmy = (fb.reg(cx.t('f64')) for _ in range(3))
+    wz = fb.reg(cx.t('ent.Zone'))
+    fb.op('Mov', dst=wx, src=b.const('f64', 0))
     k = fb.reg(cx.t('i32'))
     cur, tz, hop = (fb.reg(cx.t('ent.Zone')) for _ in range(3))
     fb.op('Mov', dst=tot, src=b.const('f64', 0))
@@ -353,6 +388,12 @@ def build_rlen(cx, route):
     fb.op('Mov', dst=py, src=b.field(0, 'posy'))
     fb.op('Mov', dst=run, src=b.const('f64', 0))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
+    if worm:
+        gw = fb.reg(cx.t('$Game'))
+        fb.op('GetGlobal', dst=gw, **{'global': cx.global_of('$Game')})
+        world = b.field(b.field(gw, 'inst'), 'world')
+        fb.op('JNull', reg=world, offset='end')
+        _worm_touch(fb, b, cur, wx)
     b.loop_head('h')
     fb.op('JSGte', a=k, b=b.const('i32', RLEN_HOPS), offset='fin')
     fb.op('Incr', dst=k)
@@ -369,6 +410,9 @@ def build_rlen(cx, route):
     fb.op('Add', dst=dx, a=dx, b=dy)
     fb.op('Mul', dst=dy, a=2, b=2)
     fb.op('JSLte', a=dx, b=dy, offset='fin')  # the hop lies within `near` of the target: straight on from here
+    if worm:
+        _worm_touch(fb, b, hop, wx)
+        _worm_leg(fb, b, world, px, py, b.field(hc, 'x'), b.field(hc, 'y'), wmx, wmy, wz, wx)
     fb.op('Sub', dst=dx, a=b.field(hc, 'x'), b=px)
     fb.op('Sub', dst=dy, a=b.field(hc, 'y'), b=py)
     fb.op('Mul', dst=dx, a=dx, b=dx)
@@ -386,6 +430,10 @@ def build_rlen(cx, route):
     fb.op('Mul', dst=dy, a=dy, b=dy)
     fb.op('Add', dst=dx, a=dx, b=dy)
     fb.op('Add', dst=run, a=run, b=b.call('hxd.$Math.sqrt', dx))
+    if worm:
+        _worm_leg(fb, b, world, px, py, b.field(1, 'posx'), b.field(1, 'posy'), wmx, wmy, wz, wx)
+        fb.op('Mul', dst=wx, a=wx, b=b.const('f64', RLEN_WORM_D))
+        fb.op('Add', dst=run, a=run, b=wx)
     fb.op('Mov', dst=tot, src=run)
     fb.label('end')
     fb.end_try(guard)

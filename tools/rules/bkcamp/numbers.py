@@ -393,12 +393,14 @@ def _emit_numbers(c):
     fb.label('m_rf')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset='m_lf')
     # `gfar`, a part of `gate`: refused even at max supply (the walk off our land costs more than the army carries, a Supply
-    # Drop's credit included). An army that passes at max supply and is only short now arrives once it is resupplied: it is
+    # Drop's credit included; max supply only for an army under vanilla's 90 % resupply trigger, else its own supply: killplan 052625,
+    # 12 Smugglers armies at su 93-99 % counted `sh` (Pm 652k opened the go) and sat `skip refill`, nothing ever refilled them). An army that
+    # passes at max supply and is only short now arrives once it is resupplied: it is
     # reachable power, so Pm counts it (`sh` on the `pmx` row; M still does not: the go sends what is ready). Killplan 165117:
     # Smugglers' Pm share swung 31k - 460k and Harkonnen's 0 - 312k between rows 60 s apart with P steady at ~1.46M, `gate`
     # minus `gfar` up to 323k / 277k: armies cross the supply floor as they resupply and walk, and every swing under the 1.5 x Da
     # go bar reset the phase's 20 s hold
-    _arrive_gate(fb, b, cx, helpers, a, be, 'm_gf', 'm_gp', full=True, route=True)
+    _arrive_gate(fb, b, cx, helpers, a, be, 'm_gf', 'm_gp', full=True, route=True, idle=True)
     fb.op('Add', dst=xsh, a=xsh, b=q)
     fb.op('Add', dst=pm, a=pm, b=q)
     fb.op('Add', dst=pmo, a=pmo, b=q)

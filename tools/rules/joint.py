@@ -10,13 +10,13 @@ nothing with power posted in reach of it (members that pick in one window share 
 
 aimod_joint(fac, village, pressing) -> f64: JOINT_W x the posts of the other members of fac's plan (same target, not at war
 with fac) younger than JOINT_TTL. pressing=False (the pick): a member counts when it presses nothing or presses this village;
-pressing=True (the keep, raid's launch, the siege gate): only members pressing this very village. 0 for a faction with no
+pressing=True (the keep, raid's launch, the siege gate): only members pressing this very village, or whose launch on it still walks there (map `jlp`: the power it launched). 0 for a faction with no
 plan. Each member still sends only its own armies; the credit only lifts the softness / keep / launch tests."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
 
 JPV, JPT, JCN, SPV = 'jpv', 'jpt', 'jcn', 'spv'
-JLV, JLA = 'jlv', 'jla'  # faction -> the leader village its press launched on / the game time its armies are due there
+JLV, JLA, JLP = 'jlv', 'jla', 'jlp'  # faction -> the leader village its press launched on / the game time its armies are due there / their power
 
 
 def _due(fb, b, cx, ve, arr, dst):
@@ -35,11 +35,21 @@ def _due(fb, b, cx, ve, arr, dst):
     fb.op('Add', dst=dst, a=far, b=b.field(_state(fb, b, cx), 'time'))
 
 
-def joint_launch(fb, b, cx, fac, ve, arr):
-    """Faction fac's press launched on leader village ve with the armies of arr: record where and when they are due
-    (read by aimod_jsync of the partners)."""
+def joint_launch(fb, b, cx, fac, ve, arr, pw):
+    """Faction fac's launch (press or plain raid) on leader village ve with the armies of arr: record where and when they are due
+    (read by aimod_jsync of the partners) and their power (`pw`: the power function's index; read by aimod_joint with pressing=True
+    while they still walk there)."""
     due = fb.reg(cx.t('f64'))
     _due(fb, b, cx, ve, arr, due)
+    u = _uid('jlp')
+    tot, p, i = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=tot, src=b.const('f64', 0))
+    a = _army_loop(fb, b, arr, b.field(arr, 'length'), i, u + 'l', u + 'd')
+    fb.op('Call1', dst=p, fun=pw, arg0=a)
+    fb.op('Add', dst=tot, a=tot, b=p)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, JLP), fb.dyn(fac), fb.dyn(tot))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, JLV), fb.dyn(fac), fb.dyn(ve))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, JLA), fb.dyn(fac), fb.dyn(due))
 
@@ -91,15 +101,33 @@ def build_joint(cx):
     fb.op('JNotEq', a=sp, b=fb.dyn(1), offset='lp')
     fb.op('JAlways', offset='post')
     fb.label('none')
-    fb.op('JTrue', cond=2, offset='lp')  # pressing: only an ally pressing this very village
+    fb.op('JTrue', cond=2, offset='lnch')  # pressing: only an ally pressing this very village, or walking to it (below)
     fb.label('post')
     wv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, JPV, g), fb.dyn(1))
-    fb.op('JNull', reg=wv, offset='lp')
+    fb.op('JNull', reg=wv, offset='lnch')
     fb.op('SafeCast', dst=w, src=wv)
-    fb.op('JSLte', a=w, b=b.const('f64', 0), offset='lp')
+    fb.op('JSLte', a=w, b=b.const('f64', 0), offset='lnch')
+    fb.label('jadd')
     fb.op('Add', dst=cnt, a=cnt, b=b.const('f64', 1))  # an ally with power in reach of this village (or pressing it)
     fb.op('Add', dst=res, a=res, b=w)
     fb.op('JAlways', offset='lp')
+    # pressing=True: an ally whose launch is on this very village and still walks to it counts the power it launched (jlp): its armies are
+    # no longer ready (no post) but they are the pooled stack's, on the way (killplan 052625: a partner's power was only ever counted
+    # while posted ready, never once it launched)
+    fb.label('lnch')
+    fb.op('JFalse', cond=2, offset='lp')
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, JLV), fb.dyn(g))
+    fb.op('JNull', reg=lv, offset='lp')
+    fb.op('JNotEq', a=lv, b=fb.dyn(1), offset='lp')
+    la = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, JLA), fb.dyn(g))
+    fb.op('JNull', reg=la, offset='lp')
+    fb.op('SafeCast', dst=w, src=la)
+    fb.op('JSLte', a=w, b=t, offset='lp')  # already there (or gone)
+    lw = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, JLP), fb.dyn(g))
+    fb.op('JNull', reg=lw, offset='lp')
+    fb.op('SafeCast', dst=w, src=lw)
+    fb.op('JSLte', a=w, b=b.const('f64', 0), offset='lp')
+    fb.op('JAlways', offset='jadd')
     fb.label('done')
     fb.op('Mul', dst=res, a=res, b=b.const('f64', JOINT_W))
     fb.label('end')
