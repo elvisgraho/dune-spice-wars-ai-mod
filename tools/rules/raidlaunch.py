@@ -6,7 +6,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
-from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_afford
+from rules.capcontest import _annex_soon, _forecast_capture, _forecast_lands_soon, annex_afford, annex_now
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
 
@@ -854,6 +854,22 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=eff, src=zero)
     fb.label('noeff')
     fb.op('JSGte', a=eff, b=best_d, offset='v')
+    # the candidate that would become the launch target: a neutral village we can annex now (capcontest.annex_now: cost within the
+    # Authority stock + RAID_ANNEX_SOON s of production, an army reaches it) is never pillaged, whether or not vanilla's Annex scan
+    # listed or scored it (`okc` above reads that scan: Harkonnen's Sand-fir / Hal-Al'fir, killplan 082449, were dropped by the
+    # denial reading, unscored and not stuck, so `okc` was empty). Same exceptions as `ao_ok`: the fear target, a live leader capture,
+    # the press. Run only here (per candidate that outranks the best so far), not for every village in the list: it walks a path
+    fb.op('JNotNull', reg=vo, offset='dn_ok')
+    fb.op('JTrue', cond=pref, offset='dn_ok')
+    fb.op('JTrue', cond=fcsoon, offset='dn_ok')
+    fb.op('JEq', a=ve, b=fzt, offset='dn_ok')
+    annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'dn_ok')
+    _throttle(fb, b, cx, 'raann', ve, 60, 'v')
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
+                                         ('why', fb.string('annex')), ('tgt', ve),
+                                         ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
+    fb.op('JAlways', offset='v')
+    fb.label('dn_ok')
     for dst, src in ((best, ve), (best_d, eff), (best_h, h), (best_sd, sd), (best_tf, tf),
                      (best_hh, hh), (best_ms, ms), (best_lib, vlib), (best_rr, rr)):
         fb.op('Mov', dst=dst, src=src)
