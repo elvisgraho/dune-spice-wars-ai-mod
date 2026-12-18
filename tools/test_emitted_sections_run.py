@@ -2323,36 +2323,33 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertNotIn(a, p.maps[p.map_ids[MARCH_OUT]])
 
     def test_cfire_cancel_wrapper_runs(self):
+        """The shared Cease Fire decision (`aimod_cfdec`, called by the cancel wrapper and by the foothold capture) runs to its return
+        whatever the phase and the time left; a `cfire` row and the verdict agree. Which cases wait and which drop is the rule's choice
+        (judged live): the cases only straddle the two bounds as inputs."""
         p = self.p
-        frame = p.frames['build_cfire']
+        frame = p.frames['build_cfdec']
         fac = Obj(kind='Atreides')
         village = Obj(owner=Obj(kind='Harkonnen'))
         zone = Obj(traits=Obj({'TCeaseFire': 1, 'applications': Obj(array=Arr([Obj(id='TCeaseFire', style=(2, 90.0))]))}))
         village['zone'] = zone
         from rules.thresholds import ACTION, CF_WAIT_T
-        # the wrapper runs to its return whatever the phase and the time left; a `cfire` row and the cancel agree. Which cases wait
-        # and which drop is the rule's choice (judged live): the cases only straddle the two bounds as inputs
         alt = Obj(owner=Obj(kind='Harkonnen'), posx=60, posy=0)
         for phase, left, progress, villages in ((ACTION, 90, 0.0, [alt]), (ACTION, 90, 0.8, [alt]), (ACTION, 90, 0.0, []),
                                                 (ACTION - 2, CF_WAIT_T - 10, 0.0, [alt]), (ACTION - 2, CF_WAIT_T + 10, 0.0, [alt])):
-            with self.subTest(phase=phase, left=left, progress=progress, villages=len(villages)):
-                village['siege'] = Obj(progress=progress)
-                called = []
-                by_name = {'logic.ai.AIOrder.get_faction': lambda o: fac, 'ent.Entity.canBeAttacked': lambda e, f: False,
-                           'logic.state.State.areAtPeace': lambda *a: False,
-                           'logic.TraitsManager.getAppEndTime': lambda tm, app, end=100.0 + left: end}
-                p.setup('build_cfire')
-                p.logs = []
-                p.regs.update({0: Obj({'siegeAction': 'Annex', 'target': village, 'phase': phase, '__uid': 7}), 1: 2})
-                p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, villages=Arr(villages))))
-                p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
-                p.handlers[frame['fid']] = lambda *a: called.append(a)
-                self.reaches(p, 0, {'ret'})
-                rows = [r for r in p.logs if r.get('e') == 'cfire']
-                if rows:
-                    self.assertEqual(bool(called), rows[-1]['choice'] == 'drop')
-                else:
-                    self.assertLessEqual(len(called), 1)
+            for src in ('order', 'camp'):
+                with self.subTest(phase=phase, left=left, progress=progress, villages=len(villages), src=src):
+                    village['siege'] = Obj(progress=progress)
+                    by_name = {'ent.Entity.canBeAttacked': lambda e, f: False, 'logic.state.State.areAtPeace': lambda *a: False,
+                               'logic.TraitsManager.getAppEndTime': lambda tm, app, end=100.0 + left: end}
+                    p.setup('build_cfdec')
+                    p.logs = []
+                    p.regs.update({0: fac, 1: village, 2: phase == ACTION, 3: src, 4: 7 if src == 'order' else None, 5: phase})
+                    p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0, villages=Arr(villages))))
+                    p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+                    self.reaches(p, 0, {'end'})
+                    rows = [r for r in p.logs if r.get('e') == 'cfire']
+                    self.assertTrue(rows)
+                    self.assertEqual(p.regs[frame['res']] >= 4, rows[-1]['choice'] == 'drop')
 
     def test_steal_cancel_wrapper_runs_and_logs_one_row(self):
         """addOrder's completion closure cancel (`_build_steal_cancel`): over a plain fixture the wrapper runs to its return,
