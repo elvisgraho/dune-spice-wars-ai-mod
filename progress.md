@@ -14,9 +14,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   lower order, ended Success by its own termination 0.5 s later; it took 18 armies off Harkonnen's Aynha capture at
   112:40); Atreides' main base filled with Military buildings at the unit cap (LandsraadQuarters / CouncilChamber
   refused NotEnoughSpace); Harkonnen's Refinery reservations froze ~1200 Plascrete for ~3900 s; CHOAM techs researched
-  with no stake; the `bstall` streak never expires; 1-3 operations cast per faction with Intel idle. Agents on: no-op
-  Defense (home_spare owner), main-base slot value, Refinery reservation, CHOAM research, `bstall` streak, idle Intel;
-  analysis of the race to 30k.
+  with no stake; the `bstall` streak never expires; 1-3 operations cast per faction with Intel idle. Agents on: the
+  political levers against the leader (Landsraad Influence, tax, Speaker); follow-ups of (172), (175)-(178).
 - Pushed 2b36dc6 (checked: bcheck, opzone, suite 760 OK): Built (131)-(147). `140258` (normal start, Normal AI,
   2b36dc6): Atreides won by Hegemony g7559 (20.2 min; 125938: g7504). Atreides ended on 9.7k unspent Solari (125938:
   20.5k); snaps with Solari below 0: 34 of 1012; Smugglers 32 structures. Seen at once: 20 `bcamp act vstrike` rows, Arrakeen
@@ -51,6 +50,40 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (179) (4a8615e, unrun; overturns the time term of 5d660f4 / (160)): `_passive_worth` = PASSIVE_HEG_PRICE 12 x 8
+  x (1 + h / 30000), for the pick and the swap. 144005 Harkonnen's only special village Pelesek (annexed g4906,
+  Authority-bound) got a Dew Collector and an Airfield, the workshop `new` -16..-21, `bres` r157 g6965, `vheg` `p` 0 to
+  21.1k; (160)'s share-left factor read 27-36 at 19-21k against ~57 upkeep. Check: `esteer` passive `new` >= 90 at h
+  15-21k; workshop `bdone` soon after the capture or a `cdem` swap; `vheg` `p` > 0.
+  Built (178) (1624975, unrun; extends (156), (151)): the press split: while `bcpc` is posted the phase-1 muster claims
+  the go bar itself (`BC_PRESS_SPARE_K` 1.0, not `BC_SPARE_K` 1.5) x `pmo/pm`, and nothing while pooled `Pm` is under
+  it; the rest is spare for the leader's villages. 144005: `Pm` 1.25M vs 1.5 x bar 1.26M left no spare army, Fremen's
+  Lardah Annex dropped `weak` (reach 480k -> 26k), no village siege in 2700 g. Check: `bcamp spare` rows in phase 1
+  under press; Annex / Liberate orders on the leader's villages; the go still departs when `Pm` meets the bar.
+  Built (177) (f31a6d8, unrun; refines ebc1b8c, 638d791): `main-rank` scores NaN a Main_* kind no district takes (all
+  NotEnoughSpace) or whose benefit is unusable now (Manpower / TrainingSlot givers without free Command Points,
+  `_cp_thr`; Influence capacity / charter / vote kinds below CN_SURPLUS_KEEP of the cap); row `mdead`. Ruled out:
+  main-base dismantle-and-replace (no refund found, full price again). Check: Atreides `bres` r 77 on Main_* = 0
+  (144005: 14); `mdead` why use for RecruitCenter / MilitaryAcademy while `cpf` < 4.
+  Built (176) (016d94f, unrun; narrows the (140) reading of 951fde3): the village strike's partner credit after the
+  launch is the power at V or within VS_ARR_T 45 s of it (`vs_held`), not the claimed power; the raid's `foot` hold on V
+  ends (`vs_released`) when no `footgo` came within BC_FF_GO_T + `bcvsd` of V's pick. 144005: lone sieges at 0.33x
+  (Smugglers Mimha) on credit from armies at home; `raid skip why foot` x8 with no launch. Check: `footcap` `jc` after a
+  `footgo` = members' power at V; `raid skip why foot` stops ~180 s + `bcvsd` after a `vstrike` with no `footgo`.
+  Built (175) (d237f7a, unrun; refines 2f76ae6): the go's melt peak and test read max(ring, members' near-base power
+  `gsup`, map `bcgps`); `kstrike` carries `near` and `pk`. Check: `kstrike why melt` only with `near` < 0.9 x `pk`.
+  Built (174) (037b300, unrun): `build_spice_first` affordability counts reservations above REFINERY_PRIO 4 (vanilla's
+  Refinery reservation, 400 Plascrete per discovered spice field, released only when built); the turret path stays at 3.
+  144005: Harkonnen's Refinery reservations froze ~1200 Plascrete ~3900 s, the full spice villages got no `sdem`. Check:
+  `sdem` at full spice villages; Plascrete not idle above 1000 with a Refinery pending.
+  Built (173) (0632c05, unrun): CHOAM techs follow the stake plan: `chstake.plan_stamp` (map `chplan`, TTL CH_PLAN_TTL
+  300) from the share buy; research.py's 6th owner `choam` (`_choam_cut` / `_choam_request`, RR_P_CHOAM 30), row
+  `rchoam`. 144005: CHOAM techs researched with no stake. Check: `rchoam` plan 1 before a CHOAM tech `rdev`; none
+  without a stake plan; the stamp does not flap.
+  Built (172) (f16bef1, unrun): the ops buy (`getAllPossibleMissions` wrapper, opsbrain/buying.py) drops candidates
+  whose `getMissionCost` exceeds the Intel or Solari stock (`opbuy` `drop`); vanilla `checkMissions` buys nothing while
+  the dearest candidate is out of reach. 144005: 1-3 operations per faction with Intel idle. Check: `opbuy` `drop` rows,
+  more `opcast` per faction, Intel not banked past the cheapest mission.
   Built (171) (6c03660, unrun; narrows (165)): the main-base Defense pick is emptied while no active main base is under
   a real attack (`heal/homespare.clear_idle_alarm`, row `dquiet` f n). Cause (decompile; `140258`, `144005`): the engine
   ends a Defense Success when `!isUnderSiege && besiegers <= 0 && occupier == null`, the negation of vanilla's
