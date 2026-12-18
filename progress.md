@@ -84,6 +84,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (147) (e3e882e + revert 2127187 of Built (141)'s trade pact; refines 7e54758 and e85357c): trade at war.
+  Decompiled: `checkStartTrade` f@2450 has no war test; `checkTradeResource` f@23755 / `getDiplomaticReason` f@3434
+  pass when the status is in the resource's `diplomaticStatuses` (Spice, Solari, Plascrete, Manpower, Influence,
+  Agent, Intel list War and Peace; Water, Fuel Cell, Knowledge none); `tradeRequestReceived` f@8283 and
+  `getResourceWeight` f@2478 carry a war term only for a human sender. So an AI-to-AI resource trade at war is accepted
+  on its weights. `125938` Fremen's `nopartner` (g5980, tax missed by 44) was our own war skip. The tax tick, the goods
+  pass and the Spice hold now skip an at-war faction only when a siege (`psh` / `pbs`) or a war decision (`war_intent`)
+  holds the war (`trade.war_trade_skip`; the leader is still skipped, an Agreement treaty still needs a Truce). The
+  trade pact (PK_TRADE) had no partner left only it could reach and is reverted. `aimod_tin` also refuses an incoming
+  request that takes Solari / Plascrete below `held` (`rvc`; 125938 Atreides confirmed Plascrete requests through
+  vanilla at g2500 / g2580). Check: `tcand` toward at-war factions, then `tsend`, `tsettle` and `tpay ok 1`; `tdec
+  nopartner` `nw` only for a siege or campaign war; `tin act refuse why held` while a held pick stands.
   Built (146) (d40a44e, unrun; refines 77c4462 and 24e39f4, closes Built (135)'s capture-mode item): `125938` Atreides
   g6900-7504 was Authority-bound, not gate-bound: `au` 89 -> 313 at ~11 a day against a cheapest Annex of 302; no
   `nolaunch` / `sfc` / `apower` row; the 302 was payable at g7444 and the tax won at g7504 (h 29079 + 800 stays under
@@ -130,17 +142,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   CommandPoint < MAINB_CP_FREE 3 and its Solari is in stock; Recycling Vats +MAINB_RANK more while `reach_want`, and
   the hold never holds Vats then; `rwait` adds `hk` (holder) and `rp` (vanilla reservations above priority 3). Check:
   Atreides `rwait` sc >= 58 for Main_Command, its `bstart` well before g5160, Smugglers Vats `bstart` before g5123 with
-  no `rhold` on it while a `trippick` lack stands. Agent on: the district argument, vanilla's reservation semantics and
-  Plascrete trades while a main-base record holds.
-  Built (141) (2b5b460, unrun): Trade pact (`rules/tradepact.py` `aimod_tpact`, PK_TRADE 8 in `pairs.py`, before
-  PK_STAND). `125938` Fremen was at war with everyone until g6101 (conflict is the default state), so the trade tick
-  read `nopartner` at g5980 and the tax missed by 44 at g6003 (first `tsend` g6240); no Standing pact (no seat), no
-  coalition truce (no plan level). A faction within TP_LEAD 540 s of its tax whose stock plus TR_HARVEST of the harvest
-  is under cost x TP_BUF, with no non-war partner pool that covers it, proposes a Normal pact to the Spice-richest
-  at-war faction that is not the leader, in a siege with us, a war decision (dmz / guard / bk) or an open offer; the
-  price fits above the council reserve. Row `pdec act truce why trade`. Check: `pdec why trade`, then `dstat
-  War->Peace`, `tdec act offer`, `tsend`, `tpay ok 1`; no `pdec why trade` on the leader or a dmz / guard / bk target.
-  Agent on: whether a resource trade at war is accepted (the engine's `checkStartTrade` has no war test).
+  no `rhold` on it while a `trippick` lack stands. Incoming Plascrete requests: Built (147). Agent on: the district
+  argument and vanilla's reservation semantics.
   Built (140) (951fde3, unrun; refines d72decc = Built (126) and de54789 = Built (128)): `125938` the village strike
   never landed. (a) `vs_yield` read the member's power post `bcvsf` (written only by a pass that tests V, fresh 20 s);
   Smugglers' g6855 pass ended `footx` why 1, so the press picked Aynha (g6870) and Tuoin (g6940) and dropped each `vs`
