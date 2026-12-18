@@ -729,7 +729,7 @@ def _emit_muster(c):
     _foot_reach(fb, b, cx, helpers, fac, ffv, be, ffms, ffrc)  # `rch`: the pick's capture puts the base in reach
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footcap'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('P', ffp),
                                           ('H', ffh), ('step', ffbs), ('rch', ffrc), ('tp', fftp), ('tu', fftu), ('jc', ffjc)])
-    emit_footsg(fb, b, cx, helpers, fac, ffv, be, my, mlen)  # `footsg` (footdiag.py): the capture's siege as the engine holds it, and what our armies near it do
+    emit_footsg(fb, b, cx, helpers, fac, ffv, be, my, mlen, BC_VIL_ARR)  # `footsg` (footdiag.py): the capture's siege as the engine holds it, and what our armies near it do
     fb.label('ff_d')
     # denial reading (AI-POLICY "Denial reading"; maps `bcden` / `bcdnk`, read by annex/scoring + valuation, strat, sdrop):
     # our foothold / step capture is bound by Authority (the pick ended with every candidate refused on the Annex cost, why 4)
