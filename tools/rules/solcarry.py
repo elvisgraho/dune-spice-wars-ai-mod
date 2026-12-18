@@ -22,7 +22,7 @@ One reading carries all of it: carry = net Solari a day + free stock / NEED_DAYS
 stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; it is carried when carry - U >= 0.
 
 - `upkeep-pick` (`emit_upkeep_pick`, called at the top of `econ-score`'s pair scoring): a building kind whose first state costs
-  Solari upkeep beyond the flat Solari it makes (data) scores NaN (why `carry`, row `esteer`) when carry - U < 0; for a filler (a kind the value model does not price, not a `Main_*` kind) the carry is the structural net alone, because its upkeep lasts the match and a one-off stock pays only a debt (164535: 5 of 28 such picks passed on stock at net < U; refines 07f451c). A kind that
+  Solari upkeep beyond the flat Solari it makes (data) scores NaN (why `carry`, row `esteer`) when carry - U < 0; for a filler (a kind the value model does not price, not a `Main_*` kind) the carry is the structural net alone, because its upkeep lasts the match and a one-off stock pays only a debt (164535: 3 of 28 such picks passed on stock at instant net < U; refines 07f451c). A kind that
   lowers army upkeep (Command Post, `Army_TResUpkeep_MRatio` 0.7) is exempt. A kind the value model does not price (every
   kind but the producers of valued resources) also scores - U x the Solari value (`_res_value`: the need rises as the net and
   the stock fall, and with a debt, rules/need.py), row `esteer` why `upkeep`; the producers keep the model's own upkeep term.
