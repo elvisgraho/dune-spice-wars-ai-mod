@@ -90,7 +90,7 @@ KS_RING_T = 'bcsrt'    # B -> the go time it was picked for
 GO_ARR_RL = 'bcgrl'    # army -> its best (smallest) remaining route to the ring seen while arriving (go.py `gr_ar`)
 GO_ARR_PT = 'bcgrp'    # army -> when that remaining route last shrank
 GO_ARR_SEEN = 'bcgrs'  # army -> when the arrival estimate last saw it (older than two passes: starts over)
-GO_DUE = 'bcgdu'       # B -> the time the coalition's stacks are due on the ring: the go time + the longest member walk (go.py `kdue`, fixed at the first pass with a walk; reset with the go)
+GO_DUE = 'bcgdu'       # B -> the time the coalition's stacks are due on the ring: the go time + the longest member walk (go.py `kdue`, fixed at the first pass with a walk, moved later only by a member's late first send (go.py `ad_set`, <= BC_KS_SLIP_MAX); reset with the go)
 KS_WAVE = 'bcsw'       # faction -> wave armies of this go still in its campaign area (posted every go pass)
 KS_WAVE_T = 'bcswt'    # faction -> when KS_WAVE was posted
 KS_PEAK = 'bcspk'      # B -> the most wave armies the coalition had at once in this go

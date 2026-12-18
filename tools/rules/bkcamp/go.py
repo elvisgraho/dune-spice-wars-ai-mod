@@ -28,7 +28,9 @@ BC_KS_DA_MIN = 0.4   # ... Da never reads below this share of D
 BC_HELD_FREE_T = 30  # an army held on its ground more than this many s before its stack's departure is free of the campaign (a guess)
 BC_KS_GATHER_MAX = 120  # ... s after the stack was due on the ring (`kdue`: the go time + the longest walk of a member, map `bcgdu`) the wave enters
                      # whatever the ring holds (a ring under the floor ends the go). The clocks count from the planned arrival, not from a dispatch: the march is not a wait
-BC_KS_PLATEAU = 60   # ... arrival plateau (`kstrike why plateau`): the ring + arriving power has not grown by BC_KS_GROW x the floor for this
+BC_KS_SLIP_MAX = BC_FF_GO_T  # ... a member whose stack first leaves later than `kdue` moves the due to its landing time when the slip is at most this (the longest a capture hold keeps
+                     # a member out, shared.py; killplan 20261218-082449: due 1255, left g1340, landing 1398 / 1420 = 143 / 165 s later); later: a straggler
+BC_KS_PLATEAU = 60  # ... arrival plateau (`kstrike why plateau`): the ring + arriving power has not grown by BC_KS_GROW x the floor for this
                      # many s from BC_KS_DECIDE_T on: a ring at the floor strikes now, one under it ends the go (`kabort`), neither waits out
                      # the max (175800: 6 of 8 strikes went at the 10-day timeout, the ring formed in days 8-9 at best)
 BC_KS_GROW = 0.05    # ... a growth counts at this share of the floor (BC_KS_DA_K x BC_KS_TO_K x Da)
@@ -904,6 +906,19 @@ def _emit_go(c):
     fb.op('JSGte', a=apq, b=gt, offset='ad_done')
     fb.label('ad_set')
     b.call('haxe.ds.ObjectMap.set', apm, fb.dyn(fac), fb.dyn(t))
+    # a stack that leaves late moves the planned arrival with it (killplan 20261218-082449: `kdue` 1255 was fixed by the first pass with a walk, the
+    # members' armies sat in the foothold hold / `gofoot` until g1340, then walked 58 / 80 s; at g1370 Smugglers' 16 armies were 50 s out, "cannot
+    # reach the ring before kdue + BC_KS_GATHER_MAX" (`gr_ar`), `arr` 0, and the `arrive` commit sent Fremen's 2 armies (197k vs Da 400k) in alone
+    # 114 s "after due"). The first send of a member this go lands its stack at t + its walk: when that is later than `kdue` (and no more than
+    # BC_KS_SLIP_MAX later: a capture hold's own bound) the due is that time, so the members that left together count as arriving together
+    adl, ads = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('JSLte', a=gwk, b=zero, offset='ad_done')  # no walk posted: nothing to land
+    fb.op('Add', dst=adl, a=t, b=gwk)
+    fb.op('Sub', dst=ads, a=adl, b=kdue)
+    fb.op('JSLte', a=ads, b=zero, offset='ad_done')  # on time
+    fb.op('JSGt', a=ads, b=b.const('f64', BC_KS_SLIP_MAX), offset='ad_done')  # a straggler (the late rules below)
+    fb.op('Mov', dst=kdue, src=adl)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(be), fb.dyn(kdue))
     fb.label('ad_done')
     _throttle(fb, b, cx, 'bcapl', fac, 30, 'end')
     gev2, gev3 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -1052,7 +1067,8 @@ def _emit_go(c):
     fb.op('Mov', dst=ksring, src=rsum)
     # the stack is due on the ring the go time + the longest walk after it (map `bcgdu` B -> time, read by the phase's go cap): fixed at the
     # first pass that has a walk, so a member whose armies become reachable later (a foothold taken) joins late instead of moving the
-    # ring's clocks. A member leaves its staging at the due time less its own walk, so the stacks arrive together: the coalition is
+    # ring's clocks (c75ce4e). One exception, `ad_set` above: a stack that actually leaves later than its slot (<= BC_KS_SLIP_MAX) moves the due to its landing
+    # time, as it is walking then, not a wait. A member leaves its staging at the due time less its own walk, so the stacks arrive together: the coalition is
     # synchronized by departure, not by a point to wait on. Left already (`bcapt` of this go): its late armies follow at once
     dvo = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(be))
     fb.op('JNull', reg=dvo, offset='dv_n')
