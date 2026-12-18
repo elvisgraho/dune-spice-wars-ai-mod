@@ -420,8 +420,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   of a fight that has one of our marchers (raise only, not over a deliberate 0; row `mbal`), and a stack that holds is
   announced (`mfx` / `mfy` / `mft`): go.py sends its marchers in reach straight to it for MARCH_JOIN_T (15 s). Check:
   `mbal` raw% / adj% / st% / n; no `bcmem loss flee` while st% > 65; rear `dact` Move to the `mbal` point within ~20 s;
-  `onring` for Harkonnen / Smugglers above 1-2. Open: a lone army strung 300+ ahead of its partners (outside 250);
-  raze.py's wave loop has no join.
+  `onring` for Harkonnen / Smugglers above 1-2. Column (5358975, unrun): raze.py's wave loop joins through
+  the same `shared._march_join`; the strung column (go 2380: a lone Harkonnen army 156 ahead met 51k at raw 6) came
+  from the send slot: each army walks to its own next zone hop (150-230), and an army whose Move ended stood idle to
+  the next 20 s `bcap` / `bcdm` slot (six with 152 hops idled 12 s a slot, the one with a 231 hop never did). Now
+  `_march_slot` re-sends a marcher whose Move ended at once; one still walking keeps BC_MOVE_T. Check: no `dact` Move gap
+  above ~6 s between a marcher's legs; lead-to-rear spread under 250. Open: why the first legs stopped ~80 short of the
+  hop target (positions froze g2408-2420); read the Move end rows if stops remain.
   Micro, one owner across warzones (a86f638, 7b5054a, unrun): vanilla `unitMicroManagement` runs one micro pass per
   warzone the army is in (`cf.armies` = `warzone.getEntities`), each with its own target / Reposition point, so a
   multi-warzone army got 2-3 orders a tick (Fremen 2808 / 21263: ArmyFight 7476, ArmyFight 17582, ArmySiege 2122; 198
