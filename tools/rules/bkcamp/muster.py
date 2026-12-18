@@ -258,6 +258,8 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffwy, src=b.const('i32', 0))
     ffsn = fb.reg(cx.t('i32'))  # our armies within BC_DR_AT of the running capture's village (`footsg` n; 0: none there yet, or no capture)
     fb.op('Mov', dst=ffsn, src=b.const('i32', 0))
+    cfo = fb.reg(cx.t('i32'))  # `aimod_cfocc` (cfire.py) on the running capture's village, every pass: 1 its Cease Fire block is waited (the armies beyond the keepers are left unclaimed below), 2 the pick ended on it
+    fb.op('Mov', dst=cfo, src=b.const('i32', 0))
     ffnc, ffnk, ffnl = (fb.reg(cx.t('f64')) for _ in range(3))
     for r_ in (ffnc, ffnk, ffnl):
         fb.op('Mov', dst=r_, src=zero)
@@ -692,6 +694,8 @@ def _emit_muster(c):
         fb.label('ff_pl')
     # our armies at the running capture's village, every pass (`ffsn`; the `footsg` count below is throttled): the denial hold's idle stamp reads it
     fb.op('JNull', reg=ffv, offset='sn_d')
+    # the campaign's own siege under a Cease Fire (killplan 20261218-100309: 15 armies idle ~350 s on Arn-Al'nit, no `cfire` row): the shared decision
+    fb.op('CallN', dst=cfo, fun=helpers['cfocc'], args=[fac, ffv])
     snj = fb.reg(cx.t('i32'))
     sna = _army_loop(fb, b, my, mlen, snj, 'snl', 'sn_d')
     fb.op('JNotNull', reg=b.field(sna, 'harvestComponent'), offset='snl')
@@ -1149,6 +1153,15 @@ def _emit_muster(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SPARE_ARMY), fb.dyn(x), fb.dyn(t))
     fb.op('JAlways', offset='mu')
     fb.label('mu_nsp')
+    # a waited Cease Fire on the capture's village (`cfo` 1): the gauge keeps its progress with the CF_KEEP_N nearest armies in range, the rest is
+    # left unclaimed and unsent for the block (vanilla's planner: another village, Resupply); the claim loop takes it again once the block lifts
+    fb.op('JNotEq', a=cfo, b=b.const('i32', 1), offset='mu_cfk')
+    fb.op('JTrue', cond=cfm, offset='mu_cfk')  # a held marcher is the go's
+    fb.op('JNull', reg=ffv, offset='mu_cfk')
+    cfs = fb.reg(cx.t('bool'))
+    fb.op('CallN', dst=cfs, fun=helpers['cfspare'], args=[fac, x, ffv])
+    fb.op('JTrue', cond=cfs, offset='mu')
+    fb.label('mu_cfk')
     # every free army belongs to the muster (P_RALLY, refreshed each pass: vanilla's siege picks leave it), on its way
     # or already there
     fb.op('JFalse', cond=cfm, offset='mcf_n')

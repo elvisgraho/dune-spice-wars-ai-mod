@@ -115,7 +115,7 @@ from rules.questhold import build_quest_hold  # noqa: E402
 from rules.taxprobe import build_tax_settle  # noqa: E402
 from rules.oppress import build_oppress
 from rules.orders import *  # noqa: F401,F403
-from rules.cfire import build_cfire
+from rules.cfire import build_cfire, build_cfdec, build_cfocc, build_cfspare
 
 
 def install(cx, helpers, new_ids):
@@ -285,6 +285,9 @@ def _install(cx, helpers, new_ids):
     raidable = build_free(cx, pw, RAID_LIFE, 0, resupply_ok=True)
     raidsup = build_raidsup(cx, vcore)
     helpers['ndland'] = build_ndland(cx)  # strat `_launch_ready` / keep read the campaign's arrival gate (bkcamp `_arrive_gate`); built before raid / strat
+    for k_, fn_ in (('cfdec', build_cfdec), ('cfocc', build_cfocc), ('cfspare', build_cfspare)):  # rules/cfire.py: the Cease Fire decision shared by the order wrapper and the foothold capture (before the campaign)
+        helpers[k_] = fn_(cx, helpers)
+        new_ids.add(helpers[k_])
     for flags in ((True, True, False, True), (False, True, True, False), (False, True, False, False), (True, True, False, False), (False, False, False, False)):
         helpers[('agate',) + flags] = build_agate(cx, helpers, **dict(zip(('full', 'route', 'march', 'idle'), flags)))  # bkcamp/shared.py: the arrival gate, one function per flag set (`_arrive_gate` calls it)
         new_ids.add(helpers[('agate',) + flags])

@@ -931,7 +931,9 @@ OPZ_RESEND_T = 6      # s: an army this rule moved is not decided again (the Mov
 
 # ---- Cease Fire reaction (rules/cfire.py, AI-POLICY "Cease Fire on a siege target")
 CF_WAIT_T = 40        # s: a siege order not yet in Action whose target is blocked by Cease Fire for at most this much longer keeps its armies (a re-march costs more; a full block is 90 s). In Action the choice is read: gauge at risk + the walk to the nearest other village vs the block's end (rules/cfire.py)
-CF_LOG_T = 10         # s: one `cfire` row per order
+CF_LOG_T = 10         # s: one `cfire` row per target
+CF_KEEP_N = 3         # armies of a foothold capture that stay in range of its village while a waited Cease Fire pauses the gauge (the engine needs one in range: progress falls only with none within CF_OCC_R; two more cover a loss); the rest is left to vanilla's planner (rules/cfire.py `aimod_cfspare`)
+CF_OCC_R = 20         # `Siege_Occupation_Distance`: an army this near the village keeps its occupation gauge (REVERSING `Occupation contest`)
 
 
 # ---- research requests (rules/research.py)
