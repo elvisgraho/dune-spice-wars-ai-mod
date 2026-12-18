@@ -47,6 +47,10 @@ leave every archive unreadable for no measured gain.
     overwritten kind each fail. A hook row that lacks one field passes.
 - A log checked offline needs a build with the match's scenario config (without `wormTest`, the `wtest` rows are unknown kinds).
 
+## Fight balance rows (tools/inject.py `_balance_before`; read by tools/aireport.py, which pairs them)
+
+`fightb` (`getOrderPowerBalance` returned: the order's fields and `b`) and `fpw` (the `HPowerScore.compute` inside it: `b`, `my`, `en`, written before its `fightb`). Vanilla evaluates every fight order about 10 times a second (killplan 071904: 5432 `fightb`, 8461 `fpw`, 3419 of them equal to the row before). Both rows of one evaluation are written together or not at all: at most one pair per order per FIGHT_ROW_GAP (2 s of game time); the first evaluation of an order always writes. `aireport` reads the first and the last sample of an order's fight, so the last row can lag the true last evaluation by up to FIGHT_ROW_GAP; it pairs an `fpw` with a `fightb` only when their `b` agree.
+
 ## Cost row (rules/cost.py; measurement only, nothing reads it but `mod log`)
 
 `cost` {k, a}: one row per 60 game s for the whole match (not per faction: no `f`). `a` = [{s section, us total microseconds

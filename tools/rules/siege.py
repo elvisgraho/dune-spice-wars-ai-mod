@@ -47,7 +47,8 @@ OWNER_MB_F = (1, 0.8, 0.65, 0.5, 0.2)    # ... _MainBase_Factor (the target is a
 # remembered -> its sighting, unseen -> the owner's main base) counts in full whatever its zone count. The zone table says "an
 # army zones away is seen coming and the capture retreats"; a 180 s Liberate gives it the time, and the Atreides home blob
 # (12 armies, 528k, 250-330 from Tuo-Al'mah, never seen) read x 0.5 -> 240k of 528k: Fremen's 11-army Liberate bled out
-# (govlead 065454, g1070-1410). Farther armies keep the table.
+# (govlead 065454, g1070-1410). Farther armies keep the table. A busy (fighting / capturing) army in reach counts in full too:
+# Fremen's Ulval launch (killplan 071904, g2860) read 261k vs 806k at contact with the stack fighting 70-340 away (x BUSY_W).
 OWNER_REACH_R = CONTEST_SPD * SIEGE_ANNEX_S // 2
 
 
@@ -190,6 +191,8 @@ def _owner_armies(fb, b, cx, pw, ai, s, res, fac=None, acc=None):
         fb.label('oa_fr')
     fb.op('JSLte', a=f, b=b.const('f64', 0), offset='oa_l')
     fb.op('JFalse', cond=bz, offset='oa_nb')
+    if acc is not None:  # busy (fighting / capturing) within reach: it disengages inside the window, in full as well (killplan 071904)
+        fb.op('JSLte', a=dd2, b=b.const('f64', OWNER_REACH_R * OWNER_REACH_R), offset='oa_nb')
     fb.op('Mul', dst=f, a=f, b=_ratio(fb, b, BUSY_W))
     fb.label('oa_nb')
     fb.op('JFalse', cond=bm, offset='oa_nm')
