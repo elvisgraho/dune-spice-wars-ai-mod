@@ -199,6 +199,9 @@ def _rt_latch(rc):
 def _rt_zone(rc):
     """Gather: the warzone centroid and zone, terrain x balance, the `wzbv` / `wzbt` samples, the bold-op hold."""
     (fb, raw, b, cx, terrain, bal,) = _take(rc, 'fb raw b cx terrain bal')
+    tot, r = fb.reg(cx.t('f64')), _ratio(fb, b, RETREAT)  # set before `nopow`: _rt_march reads them on every path
+    fb.op('Mov', dst=tot, src=b.const('f64', 0))
+    _give(rc, tot=tot, r=r)
     fb.op('JEq', a=raw, b=b.const('f64', 1), offset='nopow')  # no enemy power in the warzone
     fb.op('JNull', reg=0, offset='end')
     c = b.call('logic.state.Warzone.get_centroid', 0)
@@ -232,9 +235,9 @@ def _rt_zone(rc):
 
 def _rt_supply(rc):
     """Judge: supply factor over our armies there (short / stranded / doomed power), the recall, the doomed hold."""
-    (fb, cx, b, cxp, cyp, pw, short, land, mission, sf, bal,) = _take(rc, 'fb cx b cxp cyp pw short land mission sf bal')
+    (fb, cx, b, cxp, cyp, pw, short, land, mission, sf, bal, tot,) = _take(rc, 'fb cx b cxp cyp pw short land mission sf bal tot')
     # supply factor over our armies in the warzone (same radius as vanilla's balance)
-    tot, st, p, dx, dy = (fb.reg(cx.t('f64')) for _ in range(5))
+    st, p, dx, dy = (fb.reg(cx.t('f64')) for _ in range(4))
     zero = b.const('f64', 0)
     fb.op('Mov', dst=tot, src=zero)
     fb.op('Mov', dst=st, src=zero)
@@ -324,8 +327,7 @@ def _rt_supply(rc):
     fb.op('JSGte', a=bal, b=hold, offset='ndoom')
     fb.op('Mov', dst=bal, src=hold)
     fb.label('ndoom')
-    r = _ratio(fb, b, RETREAT)
-    _give(rc, dm=dm, doom=doom, dx=dx, dy=dy, ok=ok, p=p, r=r, r2=r2, tot=tot, zero=zero)
+    _give(rc, dm=dm, doom=doom, dx=dx, dy=dy, ok=ok, p=p, r2=r2, zero=zero)
 
 def _rt_pursuit(rc):
     """Judge: the enemy power within CONTACT and the pursuit clock (map `pst` / `psp` / `psl`): balance 0 when we only chase."""
