@@ -911,8 +911,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `ld` did not count it), Harkonnen C9 130 (first committer, outbid). (g5) partly: `block` clicks 144 -> 11 (~55
   Influence), but a 240 s `pursue/wait` -> `none` -> `deny` / `watch` cycle ran ~20 times per faction (the drop covers only a
   current `bkl` leader; the others' 30 s deny windows reserve 1200 each early) and three factions idled at the 1200 cap in
-  C1-C3. (17) not exercised; (18) no failure (8 Pillage, none on the top `ascore` village). Agents running on the three
-  Landsraad problems. Open: Harkonnen Defense orders cancelled by `unitMicroManagement` within 1 s (56 times; vanilla?).
+  C1-C3. (17) not exercised; (18) no failure (8 Pillage, none on the top `ascore` village). (g5 cycle: Built (g5b).)
+  Built (g4b) (80cf4e1, unrun; narrows fb66d0b / d810fe1 / 38eac7e): `emit_lost_drop` credited the trailing ballot with
+  `topup` room although `topup` runs only when nobody can still commit (`pnd` 0), and `_pending` credited a placed rival
+  backing the other choice to our side, so Atreides' C2 1300 (1200 paid) was kept at 1367 v 1433. Now `_pending(...,
+  mine_c)` skips such a rival's votes (still counted in `pend`) and the room credit is 0 while `pnd` > 0. Check: `lost` for
+  a paid ballot trailing a placed later committer, no `lost` where the dropped side wins, `topup` rows as before. Open: a
+  first mover outbid by an unplaced faction (C9; counting an unplaced bank repeats 042317); a placed rival's answer bound
+  (CN_TENT_MARGIN 30 vs its `topup` 60). Agent running: the Diplomatic Congresses free-vote margin. Open: Harkonnen Defense orders cancelled by `unitMicroManagement` within 1 s (56 times; vanilla?).
   Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, no trap. No Governor ballot all game:
   Harkonnen's Governor charter rose 51 -> 119 (C5-C9) with no click, and the three deniers clicked another charter above
   it every council (144 `block` clicks = 1435 Influence; C9 121 vs 119). g3 worked (Harkonnen `rsv` 0, stock never at
