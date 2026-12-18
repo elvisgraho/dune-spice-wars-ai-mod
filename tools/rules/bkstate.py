@@ -79,6 +79,7 @@ KIT_BREACH = 'bckb'    # faction -> last pass it held Defense Breaches (MDefense
 KIT_SAB = 'bckg'       # faction -> last pass it held Defense Sabotage (MGearSabotage) unused (logged only)
 LAND_L2 = 'bcl2'       # faction -> last pass its Landsraad level was 2 or more (posted by bkcamp/phase.py; opsbrain/designate.py ranks the kit preparer by it)
 KIT_ETA = 'bcin'      # faction -> seconds until it can pay Defense Breaches (Intel and Solari against the engine's quote at its net production; 0 affordable now, KIT_ETA_NONE not on offer / locked / short with no income), posted with LAND_L2 (designate.post_land) and removed with it. The kit wait counts the least of the fresh posts; the preparer is the Landsraad 2 member with the least (killplan 5df0e23c: Smugglers at 367-399 Intel of 500 +0.13/s was ~800 s away; the old fixed 300 Intel bar passed it)
+KIT_NEED = 'bckn'    # faction -> Intel the kit preparer still lacks for the engine's Defense Breaches quote (posted by opsbrain/buying.py's kit reserve each buying pass, removed when it has none; tradegoods.py asks the partners with spare Intel for it: killplan 040226, the preparer earned ~0.3 Intel/s against 500 per kit while Harkonnen, no Landsraad 2, sat on 410-490 unused)
 KIT_ETA_NONE = 1e9    # KIT_ETA of a member that cannot pay the kit at all
 KIT_DAY_S = 30        # game s per day (net production is per day)
 PREP_FRESH = 15        # s: a kit / Landsraad post counts this long for the designation and the go's wait (the campaign pass runs every BC_T 5 s)
