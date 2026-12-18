@@ -9,9 +9,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed 9684599 (checked): Built (66)-(80). `091121` (killplan, 9684599): Atreides won by hegemony g3946 (10.2 real
   min); no strike reached Arrakeen (life 39925/40000). Working: Built (68), (72), (73). Contradicted: (71) -> Built
-  (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Agent on: Fremen water reach (no
-  Annex g372-2533). Queued after it: Authority-bound play with idle Solari and Influence (Atreides 25-27k Solari,
-  Smugglers UHQ vs Annex). Merged after: Built (81)-(90); f87a11c (`mtrd` repeated `en`). Not pushed: bcheck frame
+  (86); (80) -> Built (90). Built (75) held (every `footgo` ended in `footann` Success). Agent on: Authority-bound play
+  with idle Solari and Influence (Atreides 25-27k Solari, Smugglers UHQ vs Annex). Merged after: Built (81)-(91);
+  f87a11c (`mtrd` repeated `en`). Not pushed: bcheck frame
   `build_bk_campaign` 16810 registers over 16384 (Built 81's gate inlined 9x); agent on the split (`_arrive_gate` as
   emitted functions).
   Built (83) (aac24b5, unrun; overturns the Action wait of 3c1d971): Fremen's Annex of Ur-Al'gah waited out two
@@ -57,6 +57,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   still reads early (12.8 vs 26.9 at g3140). Victory: `VK_FLOOR` keeps a rejected running intervene's days for the
   fresh estimate, which ended the `bkill level` 1<->2 flip (fresh kd 3 vs the `arr` go's kd 10, elr 6). Check: `sk`
   vs `econ au`; `fin` near real; no level flip; intervene still launches with a far finish.
+  Built (91) (619883f, unrun): Fremen sat at 5.3 water/day g1020-2460 (au 500, `areach` dropping 10-17 candidates per
+  60 s, no Annex g372-2533, last at 21.4k): nothing bought water (grow owner took Outpost Logistics and the military
+  chain; vanilla weighs Desert Trekkers for the Military AI type only, done g2504; `wrank`'s Wind Trap lost to the value
+  model). `reachwater.reach_short` (last launch NotEnoughArmies / ArmyNotStrongEnough and net water < REACH_WAT 25) gates
+  a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
+  Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
+  `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
 - Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
   g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
   at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
