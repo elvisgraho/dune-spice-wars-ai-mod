@@ -971,6 +971,21 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 0, {'end'})
                 self.assertEqual(p.regs[p.frame['res']], want)
 
+    def test_defense_stake_runs(self):
+        """`build_stake` (aimod_stake, the factor every defense bar of a village is multiplied by): 1 for a village with no
+        Hegemony weight, lower with its weight, never below DEF_STAKE_FLOOR (the exact values are tuning, judged live)."""
+        from rules.thresholds import DEF_STAKE_FLOOR
+        got = {}
+        for weight in (0.0, 0.5, 1.0, 9.0):
+            p = self.p.setup('build_stake')
+            p.handlers = {p.frame['vheg']: lambda s, w=weight: w}
+            p.regs[0] = Obj(posx=0, posy=0)
+            self.reaches(p, 0, {'end'})
+            got[weight] = p.regs[p.frame['res']]
+        self.assertEqual(got[0.0], 1.0)
+        self.assertTrue(got[1.0] < got[0.5] < got[0.0])
+        self.assertTrue(got[9.0] >= DEF_STAKE_FLOOR - 1e-9 and got[9.0] <= got[1.0])
+
     def test_ready_gate_runs(self):
         """`_ready_gate` (the go's approach loop, refill=True): each skip reason it emits lands on the skip label with its
         reason string, and an available army falls through to the campaign's own claim and the next label. The supply
