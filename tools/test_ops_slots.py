@@ -12,8 +12,10 @@ class OperationSlots(unittest.TestCase):
         cx = p.frame['cx']
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
         p.maps[p.map_ids['bkv']][fac] = 2
-        if kit:  # the designated kit preparer: at war with the leader, a fresh Landsraad 2 post, the quote affordable
-            leader = Obj(kind='Atreides')
+        base = Obj(kind='Main')
+        if kit:  # the designated kit preparer: at war with the leader, a fresh Landsraad 2 post, the quote affordable, the strike due
+            leader = Obj(kind='Atreides', mainBases=[base])
+            p.maps[p.map_ids['bckwn']][base] = 399.0  # the kit gate waited on Defense Breaches a pass ago (designate.kit_due)
             p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0, factions=Obj(array=[fac, leader]))))
             p.maps[p.map_ids['vtgt']][fac] = leader
             p.maps[p.map_ids['bcl2']][fac] = 399.0
@@ -39,6 +41,7 @@ class OperationSlots(unittest.TestCase):
             ('logic.faction.MissionManager.getMissionCost', lambda mm, inf, target: Obj(cost=200.0)),
             ('$HTools.getResAmount', lambda res, cost: cost['cost']),
             ('ent.Faction.get_spyManager', lambda f: Obj()),
+            ('ent.Faction.get_mainBase', lambda f: base),
             ('logic.faction.SpyManager.getAssassinationPercent', lambda s, f: 0.25),
             ('ent.Faction.getResource', lambda f, r: 1000.0),
             ('logic.faction.SpyManager.getNbCounterIntelAgents', lambda s: 2),
@@ -75,7 +78,7 @@ class OperationSlots(unittest.TestCase):
                 self.assertEqual(len(held), len(before) - len(requested))
 
     def test_kit_preparer_frees_a_slot_for_defense_breaches(self):
-        """Contract: a kit preparer with every slot full cancels one held op that is not part of the base-kill plan (never
+        """Contract: a kit preparer whose strike is due, with every slot full, cancels one held op that is not part of the base-kill plan (never
         Defense Sabotage / Supply Drop), logged `opcell` why kitdrop; with Defense Breaches already started it cancels none;
         without the preparer role (no Landsraad 2 post) it cancels none."""
         protected = {'MGearSabotage', 'MSupplyDrop', 'MDefenseSabotage', 'CellSearch', 'MCeaseFire', 'MAdministrativeBurden'}
