@@ -84,6 +84,33 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (143) (1031677, unrun): Black market Spice for the tax (`rules/blackmarket.py` `aimod_bmarket`, chain after the
+  trade tick, every 10 s). The `SmugglerBlackMarket` "Buy some Spice" (300 Solari -> 150 Spice, a type 0 priced action)
+  is never taken by vanilla (empty `aiWeights`; `isWorldEventActionValid` needs Solari above its high goal). A faction
+  with a fresh `tneed` buys one market per pass through `WorldEventComponent.startOrContinueAction(fac, 0, null)` (no
+  army, no Discovery gate), only when the markets in reach (`canStartOrContinueAction`) close the whole gap and the
+  Solari carry and stock pay the whole price. Row `bmkt`. Check: `bmkt act=buy rs=1`, then a smaller `tneed`, then
+  `tpay ok 1`, Spice +150 and Solari -300 across the buy. Unverified: that the call pays and consumes the event.
+  Built (142) (638d791, unrun; refines 1be14e2 and e85357c): `125938` Atreides ended on 20.4k Solari with `cpf` 0-2 and
+  its Command Post at g5160. Main_Command / IntelAgency / Embassy read vanilla's score in `rwait` (sc 13 / 16 / -13;
+  Harkonnen's Command Post 58): `main-rank`'s `_af_can` asked district 0 only (Arrakeen has 6), so a kind read not
+  buildable once district 0 filled. `rv` 400-550 is vanilla's reservation for aiPrio 3-4 buildings (Refinery 400
+  Plascrete and the 150s), counted against Main_* picks (no aiPrio); the Command Post waited for stock 900 while
+  150-Plascrete village picks kept it under. Now any district counts; the Command Post +MAINB_RANK more while net
+  CommandPoint < MAINB_CP_FREE 3 and its Solari is in stock; Recycling Vats +MAINB_RANK more while `reach_want`, and
+  the hold never holds Vats then; `rwait` adds `hk` (holder) and `rp` (vanilla reservations above priority 3). Check:
+  Atreides `rwait` sc >= 58 for Main_Command, its `bstart` well before g5160, Smugglers Vats `bstart` before g5123 with
+  no `rhold` on it while a `trippick` lack stands. Agent on: the district argument, vanilla's reservation semantics and
+  Plascrete trades while a main-base record holds.
+  Built (141) (2b5b460, unrun): Trade pact (`rules/tradepact.py` `aimod_tpact`, PK_TRADE 8 in `pairs.py`, before
+  PK_STAND). `125938` Fremen was at war with everyone until g6101 (conflict is the default state), so the trade tick
+  read `nopartner` at g5980 and the tax missed by 44 at g6003 (first `tsend` g6240); no Standing pact (no seat), no
+  coalition truce (no plan level). A faction within TP_LEAD 540 s of its tax whose stock plus TR_HARVEST of the harvest
+  is under cost x TP_BUF, with no non-war partner pool that covers it, proposes a Normal pact to the Spice-richest
+  at-war faction that is not the leader, in a siege with us, a war decision (dmz / guard / bk) or an open offer; the
+  price fits above the council reserve. Row `pdec act truce why trade`. Check: `pdec why trade`, then `dstat
+  War->Peace`, `tdec act offer`, `tsend`, `tpay ok 1`; no `pdec why trade` on the leader or a dmz / guard / bk target.
+  Agent on: whether a resource trade at war is accepted (the engine's `checkStartTrade` has no war test).
   Built (140) (951fde3, unrun; refines d72decc = Built (126) and de54789 = Built (128)): `125938` the village strike
   never landed. (a) `vs_yield` read the member's power post `bcvsf` (written only by a pass that tests V, fresh 20 s);
   Smugglers' g6855 pass ended `footx` why 1, so the press picked Aynha (g6870) and Tuoin (g6940) and dropped each `vs`
