@@ -55,11 +55,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   Authority-bound) got a Dew Collector and an Airfield, the workshop `new` -16..-21, `bres` r157 g6965, `vheg` `p` 0 to
   21.1k; (160)'s share-left factor read 27-36 at 19-21k against ~57 upkeep. Check: `esteer` passive `new` >= 90 at h
   15-21k; workshop `bdone` soon after the capture or a `cdem` swap; `vheg` `p` > 0.
-  Built (178) (1624975, unrun; extends (156), (151)): the press split: while `bcpc` is posted the phase-1 muster claims
-  the go bar itself (`BC_PRESS_SPARE_K` 1.0, not `BC_SPARE_K` 1.5) x `pmo/pm`, and nothing while pooled `Pm` is under
-  it; the rest is spare for the leader's villages. 144005: `Pm` 1.25M vs 1.5 x bar 1.26M left no spare army, Fremen's
-  Lardah Annex dropped `weak` (reach 480k -> 26k), no village siege in 2700 g. Check: `bcamp spare` rows in phase 1
-  under press; Annex / Liberate orders on the leader's villages; the go still departs when `Pm` meets the bar.
+  Built (178) (1624975 + 5b5007c, unrun; extends (156), (151)): the press split: while `bcpc` is posted the phase-1
+  muster claims the go bar itself (`BC_PRESS_SPARE_K` 1.0, not `BC_SPARE_K` 1.5) x `pmo/pm`, fading as (`Pm`/bar)^3
+  below it (no step at the bar); the rest is spare for the leader's villages. 144005: `Pm` 1.25M vs 1.5 x bar 1.26M left
+  no spare army, Fremen's Lardah Annex dropped `weak` (reach 480k -> 26k), no village siege in 2700 g. Lardah's `hold`
+  jump (165k -> 534k) was partner credit leaving with the partners' muster, not a forecast fault. Check: `bcamp spare`
+  rows in phase 1 under press; Annex / Liberate orders on the leader's villages; the go still departs when `Pm` meets
+  the bar; `rq` moves smoothly with `Pm`, no claim / release flip per pass.
   Built (177) (f31a6d8, unrun; refines ebc1b8c, 638d791): `main-rank` scores NaN a Main_* kind no district takes (all
   NotEnoughSpace) or whose benefit is unusable now (Manpower / TrainingSlot givers without free Command Points,
   `_cp_thr`; Influence capacity / charter / vote kinds below CN_SURPLUS_KEEP of the cap); row `mdead`. Ruled out:
