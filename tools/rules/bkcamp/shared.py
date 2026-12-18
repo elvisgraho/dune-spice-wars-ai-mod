@@ -563,10 +563,10 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
         fb.op('Mov', dst=ta, src=army)
         # a Resupply / Discovery order has no structure target to name: logged without `vil`, taken all the same
         fb.op('Mov', dst=te, src=b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', u + 'tn'))
-        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', ta), ('vil', te), ('bo', ot)])
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', ta), ('vil', te), ('bo', ot), ('ph', b.field(oo, 'phase'))])
         fb.op('JAlways', offset=u + 'tk')
         fb.label(u + 'tn')
-        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', ta), ('bo', ot)])
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fo, 'kind')), ('act', 'take'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('a', ta), ('bo', ot), ('ph', b.field(oo, 'phase'))])
         fb.label(u + 'tk')
         _take_army(fb, b, cx, oo, army)
     fb.label(u + 'tx')

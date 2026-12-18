@@ -363,6 +363,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `pu1`-`pu3` slot village ids and `pk` / `pq` Peaceful masks; the contest (`rcamp` bypass, CAP_RAID_W, DEN_CAP_W)
   follows the slots unchanged, `_camp_holds` keeps the base push's armies. Check: `u1` = the village that lands, `rcamp`
   skips stop there, `raid start` Pillages of `u` villages, a CaptureAborted alert.
+  Go dispatch (240fea0, unrun): `nogo low` = n is placement (a stack waiting for `gdep`), not a failed dispatch: every
+  go had `admit dispatch` rows. A non-member army that would reach the ring more than BC_KS_DECIDE_T after `kdue` with
+  no strike committed is not sent (`skip` why `late`; eight stragglers had `left` -4 to -61). `nogo` gains `lsup` /
+  `dep`, `take` gains `ph`. Refuted: go 4's flight was right (3-4 armies, 245k, inside the guns vs `en` 420-700k;
+  `melt` cannot fire between the floor and the Da bar), and the held-free window did not free the Sand-fir Annex
+  (Harkonnen late, `wait` -57, armies in priority-5 Defense orders outside `garr`; vanilla's pick launched it). The
+  real losses: go 1 Fremen `strike start why camp` took all 11 marchers at g1304 for a Trooper 88 away, then fled `en`
+  380k; go 3 Smugglers walked through Atreides land on 135 max supply, fought Militia and starved with 222 s to walk
+  (agent on both). Open: the `arrive` commit's up-to-60 s wait (0baa899) vs the standing wave: read `dep` / `arr` at
+  contact before changing it.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the

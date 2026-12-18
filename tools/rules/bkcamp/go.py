@@ -408,6 +408,8 @@ def _emit_go(c):
     # F_Special at supply 39 in, the drop locked to the order and vanilla's check still cancelled it, twice)
     nlow = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=nlow, src=b.const('i32', 0))
+    nlsp = fb.reg(cx.t('i32'))  # the part of `low` that failed the supply share (the rest is not on the ring yet: a stack waiting for its departure)
+    fb.op('Mov', dst=nlsp, src=b.const('i32', 0))
     nbusy = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=nbusy, src=b.const('i32', 0))
     ndd = fb.reg(cx.t('i32'))
@@ -608,8 +610,10 @@ def _emit_go(c):
     fb.op('Bool', dst=gin, value=True)
     fb.label('ga_zo')
     gsr = _supply_share(fb, b, cx, y, 'ga_ok')
-    fb.op('JSLte', a=gsr, b=zero, offset='ga_low')
+    fb.op('JSLte', a=gsr, b=zero, offset='ga_ls')
     fb.op('JAlways', offset='ga_ok')
+    fb.label('ga_ls')
+    fb.op('Incr', dst=nlsp)
     fb.label('ga_low')
     fb.op('Incr', dst=nlow)
     fb.op('JAlways', offset='ga')
@@ -716,6 +720,24 @@ def _emit_go(c):
     # never delayed by more than an occupation already in Action
     fb.op('Sub', dst=hfq, a=gdep, b=t)
     fb.op('JSGt', a=hfq, b=b.const('f64', BC_HELD_FREE_T), offset='gz')
+    # an army that would walk onto the ring after the go's decide time is not sent (killplan 20261218-005819: 8 stragglers re-admitted after
+    # `kdue` with `left` -4 to -61, one army at a time into the defenders, then `release go` at the abort; Harkonnen's go 6 late stack
+    # `wait` -57 walked 109 s and its freed armies were cancelled out of a neutral Annex). From BC_KS_DECIDE_T s after `kdue` the go ends
+    # at once when the ring plus the arriving power is under the floor, so a later arrival never counts. Not a stack that is due (the
+    # first dispatch lands on `kdue`), not once the strike is committed (a late member joins the wave: `_late_member_wave`)
+    fb.op('JSLte', a=kdue, b=gt, offset='gz_lt')
+    fb.op('JSLte', a=gwk, b=zero, offset='gz_lt')
+    fb.op('Add', dst=hfq, a=t, b=gwk)
+    fb.op('Sub', dst=hfq, a=hfq, b=kdue)
+    fb.op('JSLte', a=hfq, b=b.const('f64', BC_KS_DECIDE_T), offset='gz_lt')
+    lsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))
+    fb.op('JNull', reg=lsv, offset='gz_lw')
+    fb.op('SafeCast', dst=hfq, src=lsv)
+    fb.op('JSGte', a=hfq, b=gt, offset='gz_lt')
+    fb.label('gz_lw')
+    fb.op('Mov', dst=gwhy, src=fb.string('late'))
+    fb.op('JAlways', offset='gz_sk')
+    fb.label('gz_lt')
     _ready_gate(fb, b, cx, helpers, orders, z, t, gwhy, 'gz_sk', refill=True, be=be)
     fb.label('gz_g2')
     _claim_member(fb, b, cx, helpers, bcmc, z, t, 'gz_cl', march=(fac, be))
@@ -1103,9 +1125,11 @@ def _emit_go(c):
     fb.op('JAlways', offset='gap')
     fb.label('go_nr')
     _throttle(fb, b, cx, 'bcng', fac, 30, 'gap')  # the log only: the march still runs (review 2026-10-25)
+    ndp = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=ndp, a=gdep, b=t)  # s until this member's stack departs (negative: due already, a late member)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nogo'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
-                                          ('n', b.field(garr, 'length')), ('low', fb.dyn(nlow)), ('busy', fb.dyn(nbusy)),
-                                          ('dd', fb.dyn(ndd)), ('due', kdue)])
+                                          ('n', b.field(garr, 'length')), ('low', fb.dyn(nlow)), ('lsup', fb.dyn(nlsp)), ('busy', fb.dyn(nbusy)),
+                                          ('dd', fb.dyn(ndd)), ('due', kdue), ('dep', ndp)])
     fb.op('JAlways', offset='gap')  # its armies approach meanwhile
     # the strike commit by the ring's bar or the timeout (log `kstrike` why, the ring's power, D, M); B's life now is
     # the trade's baseline (`bcsh0`)
