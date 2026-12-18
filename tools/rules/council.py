@@ -614,6 +614,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=tr, src=cg)
     fb.op('Mov', dst=cng, src=one)
     fb.op('Mov', dst=obj, src=fb.string('diplomatic_congresses'))
+    fb.op('JAlways', offset='cv_go')  # the first call goes on to the ballot (the block below is a later call's only)
     # a later call of the council (`again`) re-reads the open ballot only; `tr` is the objective's resolution it placed in the
     # first call (the same pick as above), so the trim below can leave that ballot alone
     fb.label('cv_ag')

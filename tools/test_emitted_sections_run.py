@@ -3023,7 +3023,7 @@ class EmittedSectionsRun(unittest.TestCase):
         p.logs = []
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
-        p.maps[p.map_ids['cnvt']] = {f: 1.0 for f in [us] + (others if ran else [])}
+        p.maps[p.map_ids['cnvt']] = {f: float(council) for f in [us] + (others if ran else [])}  # placed this council
         seen = []
         p.handlers[frame['tid']] = lambda *a: seen.append(a[2])
         p.regs.update({0: Obj(), 1: us, 2: phase})
