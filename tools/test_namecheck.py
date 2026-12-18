@@ -104,6 +104,20 @@ class NameCheck(unittest.TestCase):
         for q in quiet:
             self.assertEqual(self._rebound(q), [], q)
 
+    def test_live_register_rebound_to_another_kind_of_register_and_read_after_is_reported(self):
+        # rules/heal/retreat.py 3818240: nnn, nbp, nsn = (fb.reg(f64) ..), then nsn = b.field(nsa, 'length'), nsn read after
+        src = ("def build(fb, b, cx):\n    nnn, nsn = (fb.reg(cx.t('f64')) for _ in range(2))\n"
+               "    fb.op('Mov', dst=nsn, src=nnn)\n    nsn = b.field(nsa, 'length')\n    fb.op('Add', dst=nnn, a=nnn, b=nsn)\n")
+        self.assertEqual(self._rebound(src), [(4, 2, 'nsn')])
+        helper = "def build(fb, b, cx):\n    k = _f(fb, cx)\n    use(k)\n    k = b.call('x')\n    use(k)\n"
+        self.assertEqual(self._rebound(helper), [(4, 2, 'k')])
+
+    def test_register_rebound_to_the_same_kind_of_register_is_quiet(self):
+        for q in ["def f(fb, cx):\n    k = fb.reg(cx.t('i32'))\n    use(k)\n    k = fb.reg(cx.t('i32'))\n    use(k)\n",
+                  "def f(fb, b):\n    v = b.call('m.get', 1)\n    use(v)\n    v = b.call('m.get', 2)\n    use(v)\n",
+                  "def f(fb, cx):\n    if c:\n        u = fb.reg(cx.t('dyn'))\n    else:\n        u = b.call('x')\n    use(u)\n"]:
+            self.assertEqual(self._rebound(q), [], q)
+
     def test_tree_is_clean(self):
         self.assertEqual(subprocess.run([sys.executable, str(TOOLS / 'namecheck.py')], capture_output=True).returncode, 0)
 

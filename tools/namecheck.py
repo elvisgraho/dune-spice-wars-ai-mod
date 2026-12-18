@@ -323,7 +323,13 @@ NOT_REG_CALLS = {'range', 'len', 'int', 'float', 'str', 'list', 'dict', 'set', '
                  'enumerate', 'zip', 'sorted', 'reversed', 'round', 'bool', 'open'}
 
 
+REG_HELPERS = {'_f', '_i', '_nul', '_arr', '_nan', '_age'}  # rules' own helpers returning a fresh register: helper(fb, ...)
+
+
 def _is_reg_call(v):
+    if isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id in REG_HELPERS and v.args \
+            and isinstance(v.args[0], ast.Name) and v.args[0].id in REG_BUILDERS:
+        return True
     return (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute)
             and (v.func.attr == 'reg' or (v.func.attr in REG_CALLS and isinstance(v.func.value, ast.Name)
                                           and v.func.value.id in REG_BUILDERS)))
@@ -367,13 +373,58 @@ def _pairs(target, value):
     return []
 
 
+def _reg_sig(v):
+    """What kind of register a binding makes: fb.reg(T) is its type text, any other builder its method (and first string)."""
+    if isinstance(v.func, ast.Name):
+        return v.func.id
+    a = v.args[0] if v.args else None
+    if v.func.attr == 'reg':
+        return 'reg:' + (ast.unparse(a) if a is not None else '')
+    return v.func.attr + (':' + a.value if isinstance(a, ast.Constant) and isinstance(a.value, str) else '')
+
+
+def _reg_clash(nm, stmt, regs, regend, loads, sigs, sig):
+    """A register name bound again to a fresh register: the first binding was read before this statement (so it was
+    live) and the name is read after it, so a later read may mean either one (retreat.py nsn: army count, then array
+    length). Quiet: no read between the two bindings (branches, a spent name), or the same kind of register both times
+    (fb.reg of one type, one builder call): that is the name reused for the next value of the same shape."""
+    if nm.id not in regs or regs[nm.id] >= nm.lineno:
+        return False
+    if sigs.get(nm.id) == sig:
+        return False
+    first_end = regend[nm.id]
+    ls = loads.get(nm.id, ())
+    return any(first_end < ln < stmt.lineno for ln in ls) and any(ln > stmt.end_lineno for ln in ls)
+
+
+# Rebinds of a live register name to another kind of register that were read and judged harmless (2026-12-18): the later
+# reads all mean the new binding (loop temporaries reused as scores, one name per separate builder function, branches).
+# Keyed by (path under rules/, name), so a new clash on another name, or in a new file, is still reported.
+REBIND_REVIEWED = {
+    ('annex/valuation.py', 'lz'),
+    ('annex/valuation.py', 's2'),
+    ('annex/valuation.py', 's3'),
+    ('annex/valuation.py', 'tz'),
+    ('hegfinish.py', 'v'),
+    ('hunt/running.py', 'rv'),
+    ('oppress.py', 'res'),
+    ('raid.py', 'rr'),
+    ('roleplay.py', 'u'),
+    ('siege.py', 'ocn'),
+    ('siege.py', 'po'),
+    ('strat.py', 'pf'),
+    ('strat.py', 'res'),
+    ('vgate.py', 'cur'),
+}
+
+
 def reg_rebinds(files):
     """[(file, rebind_line, reg_line, name, how)]: a register name rebound to a non-register in the same function."""
     bad = []
     for f in files:
         path = Path(f).resolve()
         for fn in (n for n in ast.walk(_parse(path)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
-            regs, loads = {}, {}
+            regs, loads, regend, sigs = {}, {}, {}, {}
             nodes = _own_nodes(fn)
             for n in nodes:
                 if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
@@ -385,12 +436,22 @@ def reg_rebinds(files):
                         gen = isinstance(n.value, (ast.GeneratorExp, ast.ListComp)) and _is_reg_call(n.value.elt)
                         for nm, v in (_pairs(t, None) if gen else _pairs(t, n.value)):
                             if gen and isinstance(t, (ast.Tuple, ast.List)) or v is not None and _is_reg_call(v):
+                                sg = _reg_sig(n.value.elt if gen else v)
+                                if _reg_clash(nm, n, regs, regend, loads, sigs, sg):
+                                    bad.append((str(path), nm.lineno, regs[nm.id], nm.id, 'another kind of register'))
                                 regs.setdefault(nm.id, nm.lineno)
+                                regend.setdefault(nm.id, n.end_lineno)
+                                sigs.setdefault(nm.id, sg)
                             elif v is not None and _plainly_not_reg(v, regs):
                                 hits.append((nm, 'assigned a non-register', n.end_lineno))
                 elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
                     if _is_reg_call(n.value):
+                        sg = _reg_sig(n.value)
+                        if _reg_clash(n.target, n, regs, regend, loads, sigs, sg):
+                            bad.append((str(path), n.target.lineno, regs[n.target.id], n.target.id, 'another kind of register'))
                         regs.setdefault(n.target.id, n.target.lineno)
+                        regend.setdefault(n.target.id, n.end_lineno)
+                        sigs.setdefault(n.target.id, sg)
                     elif _plainly_not_reg(n.value, regs):
                         hits.append((n.target, 'assigned a non-register', n.end_lineno))
                 elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name):
@@ -416,7 +477,10 @@ def main(argv):
     shadow = shadowed(_py_files(args))
     for f, eline, sline, name in shadow:
         print(f'{f}:{eline}: {name} bound here is replaced by a star import at line {sline} (different object) and read after it')
-    rebound = reg_rebinds(_py_files(args))
+    rebound = [h for h in reg_rebinds(_py_files(args))
+               if not (h[4] == 'another kind of register'
+                       and (Path(h[0]).relative_to(TOOLS / 'rules').as_posix() if TOOLS / 'rules' in Path(h[0]).parents
+                            else '', h[3]) in REBIND_REVIEWED)]
     for f, line, rline, name, how in rebound:
         print(f'{f}:{line}: register {name} (bound at line {rline}) is rebound here as {how} and read after it: it is now a Python '
               f'value, so those reads emit the wrong register (rename it)')
