@@ -79,6 +79,16 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (127) (057b243, unrun; refines 619883f's refusal-based reach gate and 3289c71's walk shortfall): proactive
+  water. 112940 Smugglers `trippick` cst 119 / cap 98 at g2081 with no refused launch (`aend`), so no water request at the
+  g2180 research pick; vanilla's Advanced Engineering then held the slot to g4837, Guerrilla Tactics never came (`ms`
+  95-140, `nolaunch NotEnoughArmies` g3680-4049, one Dew Collector g3968). Now `reach_want` (`rules/reachwater.py`: a
+  fresh `rneed` within REACH_NEED_MS, no refusal needed) drives the research reach owner and the `reach-water` build
+  rule; the Annex scan (`annex/scoring.py` `areach`) prices every candidate each pass so the nearest unreachable village
+  writes `rneed` before the faction waits on Authority (drop / Peaceful Annexation still gated on a refusal or focus,
+  `rkfo`). `reach_short` stays the denial wait's reading. Check: `rsteer` why pick for the water source after a
+  `trippick` cst > cap (need <= 180) and before any `nolaunch`; `rwater` earlier; `selfsup ms` +45-90. Watch: the scan's
+  per-pass cost (every candidate x army, A* cached per target per VSUP_WALK_T) in `bench` frame time.
   Built (126) (d72decc, unrun; refines cc8f8b5 = Built (120), no earlier rule overturned): the village strike's three open items.
   (1) Arrival sync: the members' gathering points lay 140-290 from V and one `bcffgo` launched all, so packs landed one at a
   time. `vs_walk` posts each member's longest pack walk (`bcvsw`: distance less BC_AT_RING over `getSpeed`, the go's clamps),
