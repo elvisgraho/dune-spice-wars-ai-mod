@@ -592,6 +592,17 @@ def _rt_neutral(rc):
     nen, nmy, np_ = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=nen, src=b.const('f64', 0))
     fb.op('Mov', dst=nmy, src=b.const('f64', 0))
+    # what the neutral count rests on (row `retreat` act neutral; zeros on every other act): nn armies counted, the strongest one (nid, nbx /
+    # nby, its power nbp, nfo 1 = its fighting target is an army of ours), our stack's centroid (nsx / nsy over nsn armies) and the strongest
+    # one's distance to it (nsd). Killplan 20261218-000633: Hal-Al'fir en 214k vs my 130k, Qadlulah en 30k vs my 9.9k, while `fightb` b read
+    # 2.7-4.8: were those neutrals fighting us, or a third party near the siege?
+    nnn, nbp, nbx, nby, nsx, nsy, nsn, nsd, nfo = (fb.reg(cx.t('f64')) for _ in range(9))
+    for r_ in (nnn, nbp, nbx, nby, nsx, nsy, nsn, nsd, nfo):
+        fb.op('Mov', dst=r_, src=b.const('f64', 0))
+    nid = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nid, src=b.const('i32', 0))
+    nbe = fb.reg(cx.t('ent.Army'))
+    fb.op('Null', dst=nbe)
     nsa = b.field(_state(fb, b, cx), 'armies')
     nsn = b.field(nsa, 'length')
     ni = fb.reg(cx.t('i32'))
@@ -609,6 +620,10 @@ def _rt_neutral(rc):
     fb.op('JSGt', a=ex, b=b.const('f64', FLEE_R * FLEE_R), offset='nel')
     fb.op('Call1', dst=np_, fun=pw, arg0=nx)
     fb.op('Add', dst=nen, a=nen, b=np_)
+    fb.op('Add', dst=nnn, a=nnn, b=b.const('f64', 1))
+    fb.op('JSLte', a=np_, b=nbp, offset='nel')
+    fb.op('Mov', dst=nbp, src=np_)
+    fb.op('Mov', dst=nbe, src=nx)
     fb.op('JAlways', offset='nel')
     fb.label('neld')
     fb.op('JSLte', a=nen, b=b.const('f64', 0), offset='nwin')
@@ -619,14 +634,36 @@ def _rt_neutral(rc):
     fb.op('JSGt', a=ex, b=b.const('f64', FLEE_R * FLEE_R), offset='nol')
     fb.op('Call1', dst=np_, fun=pw, arg0=na)
     fb.op('Add', dst=nmy, a=nmy, b=np_)
+    fb.op('Add', dst=nsx, a=nsx, b=b.field(na, 'posx'))
+    fb.op('Add', dst=nsy, a=nsy, b=b.field(na, 'posy'))
+    fb.op('Add', dst=nsn, a=nsn, b=b.const('f64', 1))
     fb.op('JAlways', offset='nol')
     fb.label('nold')
     fb.op('JSLte', a=nmy, b=b.const('f64', 0), offset='nwin')  # none of ours there
     fb.op('Mul', dst=np_, a=nen, b=_ratio(fb, b, RETREAT))
     fb.op('JSGt', a=nmy, b=np_, offset='nwin')
     fb.op('Mov', dst=dact, src=fb.string('neutral'))
+    fb.op('JNull', reg=nbe, offset='dgo')
+    fb.op('Mov', dst=nid, src=b.cast(fb.get(nbe, '__uid'), 'i32'))
+    fb.op('Mov', dst=nbx, src=b.field(nbe, 'posx'))
+    fb.op('Mov', dst=nby, src=b.field(nbe, 'posy'))
+    fb.op('SDiv', dst=nsx, a=nsx, b=nsn)  # nmy > 0: at least one of ours counted
+    fb.op('SDiv', dst=nsy, a=nsy, b=nsn)
+    fb.op('Sub', dst=ex, a=nbx, b=nsx)
+    fb.op('Sub', dst=ey, a=nby, b=nsy)
+    fb.op('Mul', dst=ex, a=ex, b=ex)
+    fb.op('Mul', dst=ey, a=ey, b=ey)
+    fb.op('Add', dst=ex, a=ex, b=ey)
+    fb.op('Mov', dst=nsd, src=b.call('hxd.$Math.sqrt', ex))
+    nft = b.call('ent.Entity.getFightingTarget', nbe)
+    fb.op('JNull', reg=nft, offset='dgo')
+    nfo_o = b.call('ent.Entity.get_owner', nft)
+    fb.op('JNull', reg=nfo_o, offset='dgo')
+    fb.op('JNotEq', a=nfo_o, b=1, offset='dgo')  # 1: the faction (reg 1) whose armies fight
+    fb.op('Mov', dst=nfo, src=b.const('f64', 1))
     fb.op('JAlways', offset='dgo')
-    _give(rc, dact=dact, ex=ex, ey=ey, ncx=ncx, ncy=ncy, nen=nen, nmy=nmy)
+    _give(rc, dact=dact, ex=ex, ey=ey, ncx=ncx, ncy=ncy, nen=nen, nmy=nmy, nnn=nnn, nbp=nbp, nbx=nbx, nby=nby, nsx=nsx,
+          nsy=nsy, nsd=nsd, nfo=nfo, nid=nid)
 
 def _rt_orders(rc):
     """Gather: our armies there by order (`rsp` Resupply, `oth` another order, `dfn` Defense); a mission there ends it."""
@@ -761,7 +798,7 @@ def _rt_campaign(rc):
 
 def _rt_disengage(rc):
     """Act: disengage / trespass pick the act, balance 0, latch it and log `retreat`; closes the main try."""
-    (fb, dact, dfn, rsp, oth, cx, b, ncx, ncy, bal, zforce, helpers, raw, nen, nmy, guard,) = _take(rc, 'fb dact dfn rsp oth cx b ncx ncy bal zforce helpers raw nen nmy guard')
+    (fb, dact, dfn, rsp, oth, cx, b, ncx, ncy, bal, zforce, helpers, raw, nen, nmy, guard, nnn, nbp, nbx, nby, nsx, nsy, nsd, nfo, nid,) = _take(rc, 'fb dact dfn rsp oth cx b ncx ncy bal zforce helpers raw nen nmy guard nnn nbp nbx nby nsx nsy nsd nfo nid')
     fb.op('Mov', dst=dact, src=fb.string('disengage'))
     # a Defense of ours there (vs rebels / raiders: no power counted, raw 1.0) fights on: one healing army there made
     # it retreat every tick, checkStructures re-sent the rest (Harkonnen at Fa-nit vs Rebels, 85 Defense cancel /
@@ -795,7 +832,8 @@ def _rt_disengage(rc):
     _wave_near(fb, b, cx, ncx, ncy, wv2, wd2)
     _log_ev(fb, b, cx, helpers, 'retreat', [('f', fb.get(1, 'kind')), ('act', dact), ('raw%', raw),
                                             ('adj%', bal), ('x', ncx), ('y', ncy), ('wave', wv2), ('dB', wd2),
-                                            ('en', nen), ('my', nmy)])
+                                            ('en', nen), ('my', nmy), ('nn', nnn), ('nid', fb.dyn(nid)), ('nbp', nbp), ('nbx', nbx),
+                                            ('nby', nby), ('nsx', nsx), ('nsy', nsy), ('nsd', nsd), ('nfo', nfo)])
     fb.label('end')
     fb.end_try(guard)
 
