@@ -46,17 +46,18 @@ class BesiegedChoam(unittest.TestCase):
         self.assertFalse(ran)
         self.assertEqual([r['f'] for r in rows], ['Atreides'])
 
-    def test_a_skirmish_at_full_life_and_old_damage_in_peace_do_not(self):
+    def test_a_skirmish_at_full_life_and_old_damage_in_peace_log_no_hold_row(self):
+        """The call is skipped for every AI of ours (our stake is the one CHOAM buyer); only a siege writes `sphold`."""
         for why, base in (('full life', Obj(isFighting=True, life=1.0)), ('no fight', Obj(isFighting=False, life=0.6))):
             with self.subTest(why=why):
                 ran, rows = self.run_wrapper(base)
-                self.assertTrue(ran)
+                self.assertFalse(ran)
                 self.assertEqual(rows, [])
 
-    def test_a_live_campaign_on_the_base_holds_it_only_while_a_member_still_runs_it(self):
+    def test_a_live_campaign_on_the_base_logs_the_siege_hold_only_while_a_member_still_runs_it(self):
         base = Obj(isFighting=False, life=1.0)
-        self.assertFalse(self.run_wrapper(base, seen_age=BK_LIVE_T - 1)[0])
-        self.assertTrue(self.run_wrapper(base, seen_age=BK_LIVE_T + 1)[0])
+        self.assertEqual(len(self.run_wrapper(base, seen_age=BK_LIVE_T - 1)[1]), 1)
+        self.assertEqual(self.run_wrapper(base, seen_age=BK_LIVE_T + 1)[1], [])
 
 
 class SiegeData(unittest.TestCase):
