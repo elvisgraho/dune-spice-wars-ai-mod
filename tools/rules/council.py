@@ -45,6 +45,7 @@ from rules.ballotreq import emit_allocate_ballot
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
 from rules.dipobs import _shell, _call_orig, _nul
 from rules.councilsteer import emit_watch, emit_outbid, emit_lost_drop
+from rules.councilpay import emit_pay_before, emit_pay_after
 from rules.vgate import vanilla_gate
 
 CLOSE = 'logic.state.LandsraadManager.closeVotes'
@@ -318,7 +319,7 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
              ('inf', inf0), ('inf2', inf1), ('obj', obj), ('cs', cs), ('tg', tgt), ('res', er)])
     fb.label(idone)
     # ---- deny: keep the Governor charter off the next agenda by out-investing it, when that is cheaper than the ballot
-    emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv)
+    emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf)
 
 
 def gov_finish(fb, b, cx, fac, dst, missing):
@@ -557,10 +558,12 @@ def build_council_close(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'cnf',
             [('f', fb.get(x, 'kind')), ('n', n), ('inf', inf), ('cv%', cv), ('us', us), ('pl', pl), ('pi', pi),
              ('cm', cm), ('acc', acc), ('sd', sd)])
+    emit_pay_before(fb, b, cx, x, inf, pi)
     fb.op('JAlways', offset='cc_f')
     fb.label('cc_pe')
     fb.end_try(g)
     _call_orig(fb, res, tid, len(args))
+    emit_pay_after(fb, b, cx, helpers, n)  # `cnpay`: what the count charged (rules/councilpay.py)
     # ---- after: the compiled votes of the council's resolutions (lastCouncilResolutions; the proposals are cleared)
     g2 = fb.try_()
     st2 = _state(fb, b, cx)
@@ -878,7 +881,12 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSLte', a=b.field(ca, 'length'), b=zi, offset='cv_z')
     c0 = b.cast(b.call('hl.types.ArrayObj.getDyn', ca, zi), 'EResolutionChoice')
     fb.op('JNull', reg=c0, offset='cv_z')
+    zv = fb.reg(i32)
+    fb.op('Mov', dst=zv, src=b.call(CR + 'getPlayerVotes', r, fac))
     b.call('logic.ai.Politics.setVotes', 0, r, c0, zi)
+    # the dropped ballot (pivot4 C6: Atreides' 100 / 120 on CHOAMNegotiations / LossOfRights went silently, and CHOAMNegotiations went to a rival)
+    _log_ev(fb, b, cx, helpers, 'cnact', [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', zv),
+                                          ('inf', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))), ('obj', obj), ('res', one)])
     fb.op('JAlways', offset='cv_z')
     fb.label('cv_zd')
     # the ballot: every vote the engine will still take, in steps of CN_VOTE_STEP

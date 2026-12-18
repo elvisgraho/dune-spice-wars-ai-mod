@@ -65,7 +65,63 @@ def emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag):
     fb.label(fin_)
 
 
-def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv):
+def emit_reach(fb, b, cx, x, inc, nx, cost, facs, nf, dst):
+    """f64 register `dst` = the score the deniers together can still add to the best other charter before the investment
+    deadline. A click scores `getInvestmentIncrement` = `s` x ceil(days left) (`s` = inc / ceil(days)), so each pass (CN_T =
+    one game day, one click per faction) is worth one day less; the engine refuses a click within a day of the opening, so
+    `ceil(days) - 1` passes are left. A denier is counted when it is `x` or publishes a `deny` objective with a reserve above
+    `cost` (the ballot-sized reserve beats the clicks: its own `emit_outbid` gate), and clicks `min(passes, floor(stock /
+    CN_INV_COST))` times: s x (c x m - c (c - 1) / 2), m = ceil(days). The stock is the whole Influence: the clicks replace
+    the ballot the reserve was kept for."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi, zero = b.const('i32', 0), b.const('f64', 0)
+    objm, resm = _global_map(fb, b, cx, CN_OBJ), _global_map(fb, b, cx, CN_RESERVE)
+    m, sy, pp, c, t, sf, rs = (fb.reg(f64) for _ in range(7))
+    oi = fb.reg(i32)
+    y = fb.reg(cx.t('ent.Faction'))
+    ov = fb.reg(cx.t('String'))
+    lp, dn, ok, within = (_uid(p) for p in ('cnrl', 'cnrd', 'cnrk', 'cnrw'))
+    fb.op('Mov', dst=dst, src=zero)
+    fb.op('Add', dst=m, a=nx, b=b.const('f64', 0.9997))
+    fb.op('ToSFloat', dst=m, src=b.to_int(m))  # ceil(days left): the engine takes ceil(days - 0.0002)
+    fb.op('JSLt', a=m, b=b.const('f64', 2), offset=dn)  # no pass with more than a day left
+    fb.op('ToSFloat', dst=sy, src=inc)
+    fb.op('SDiv', dst=sy, a=sy, b=m)
+    fb.op('Sub', dst=pp, a=m, b=b.const('f64', 1))
+    fb.op('Mov', dst=oi, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=oi, b=nf, offset=dn)
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, oi), 'ent.Faction'))
+    fb.op('Incr', dst=oi)
+    fb.op('JNull', reg=y, offset=lp)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=lp)
+    fb.op('JEq', a=y, b=x, offset=ok)
+    v = b.call('haxe.ds.ObjectMap.get', objm, fb.dyn(y))
+    fb.op('JNull', reg=v, offset=lp)
+    fb.op('Mov', dst=ov, src=b.cast(v, 'String'))
+    fb.op('JNotEq', a=b.call('String.__compare', ov, fb.dyn(fb.string('deny'))), b=zi, offset=lp)
+    r = b.call('haxe.ds.ObjectMap.get', resm, fb.dyn(y))
+    fb.op('JNull', reg=r, offset=lp)
+    fb.op('SafeCast', dst=rs, src=r)
+    fb.op('JSGte', a=cost, b=rs, offset=lp)
+    fb.label(ok)
+    fb.op('SDiv', dst=c, a=b.call('ent.Faction.getResource', y, b.const('i32', RES_INFLUENCE)), b=b.const('f64', CN_INV_COST))
+    fb.op('ToSFloat', dst=c, src=b.to_int(c))
+    fb.op('JSLte', a=c, b=pp, offset=within)
+    fb.op('Mov', dst=c, src=pp)
+    fb.label(within)
+    fb.op('Mul', dst=t, a=c, b=m)
+    fb.op('Sub', dst=sf, a=c, b=b.const('f64', 1))
+    fb.op('Mul', dst=sf, a=sf, b=c)
+    fb.op('SDiv', dst=sf, a=sf, b=b.const('f64', 2))
+    fb.op('Sub', dst=t, a=t, b=sf)
+    fb.op('Mul', dst=t, a=t, b=sy)
+    fb.op('Add', dst=dst, a=dst, b=t)
+    fb.op('JAlways', offset=lp)
+    fb.label(dn)
+
+
+def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf):
     """The cheaper deny. While `obj` is `deny` and the Governor charter (id `gk`) is on course for the next agenda (score at
     least CN_CHARTER_MIN and not below the best other eligible charter's, id `csk`; String, null when the estimate found no
     other eligible charter; both scores are read now, so a click of another denier in the same pass counts), invest in `csk`
@@ -73,8 +129,10 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv):
     charter invested earlier, so the target is the Governor charter's score + 1. Each click costs
     CN_INV_COST and adds `getInvestmentIncrement` (ceil of the days left to the next opening, scaled by the issuer's
     attributes), read from the engine. Done only when the clicks to the target cost less than the ballot's own reserve
-    `rsv` (the leader's usable votes less our income: what denying at the council would take) and the stock pays them all;
-    one click per estimate pass (the engine refuses one in a council, near the opening, without Influence). Another
+    `rsv` (the leader's usable votes less our income: what denying at the council would take) and the deniers together can
+    still reach the target before the investment deadline (`emit_reach`: the yield falls by one day's worth each pass, so a
+    race the coalition's Influence cannot finish is not started and is stopped at once, whatever was already paid;
+    pivot4 C6: Fremen and Smugglers reached 349 of 464, ~205 Influence for nothing); one click per estimate pass (the engine refuses one in a council, near the opening, without Influence). Another
     denier's click past the Governor charter's score ends it for everybody."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
@@ -102,7 +160,10 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv):
     fb.op('Mul', dst=cost, a=cost, b=b.const('f64', CN_INV_COST))
     fb.op('JSGte', a=cost, b=rsv, offset=done)  # the ballot is not dearer than the clicks
     fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
-    fb.op('JSLt', a=inf0, b=cost, offset=done)  # the stock does not pay every click to the target
+    reach = fb.reg(f64)
+    emit_reach(fb, b, cx, x, inc, nx, cost, facs, nf, reach)
+    fb.op('ToSFloat', dst=finc, src=need)
+    fb.op('JSLt', a=reach, b=finc, offset=done)  # the coalition's Influence does not reach the target before the lock
     fb.op('JTrue', cond=b.call(LM + 'isInCouncil', lm), offset=done)
     fb.op('JFalse', cond=b.call(LM + 'canInvestOnCharter', lm, x, csk), offset=done)
     fb.op('EnumIndex', dst=er, value=b.call(LM + 'investOnCharter', lm, x, csk))
@@ -110,7 +171,7 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv):
     fb.op('Mov', dst=sc2, src=b.call(LM + 'getCharterPriority', lm, csk))
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(x, 'kind')), ('act', 'block'), ('r', csk), ('n', sc2), ('want', sc), ('inf', inf0),
-             ('inf2', inf1), ('obj', obj), ('cs', cs), ('tg', cost), ('res', er)])
+             ('inf2', inf1), ('obj', obj), ('cs', cs), ('tg', cost), ('cap', reach), ('res', er)])
     fb.label(done)
 
 
