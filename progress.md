@@ -286,6 +286,25 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 ## Open: seen live and wrong (rows contradict the fix)
 
+- Killplan `071904` (210e9ee): Atreides Hegemony win g2925 (6.6 real min; macro 12000 vs 8000, Peaceful Annex of
+  Birnin g2008 / Yanit g2770 gave the last 1600); the three at peace took no Atreides village all match (all 30 Annex
+  Success neutral). Passed: (36) level-1 footholds, (37) `afocus heg` + PA on slot villages, (39)(1) `tsettle src 1`,
+  8161935. Not exercised: (31), (33), (39)(2), (40), (41)(2), Cease Fire (no Diplomatic Congresses ballot). Agents on:
+  deny path takes no leader village (`refuse ready` n 0 every row, Harkonnen `footx why 4 nc 0` 1700 g at au 406, Fremen
+  Ulval foothold `mskip` n 0-1 16 days, Harkonnen 13-15 armies 264 g on one-army Zay-dak) and no joint attack (`bkpress`
+  jn = jp = 0 of 85, ~1.3M together vs one 0.8M stack); the leader's next PA villages (Yanit, Birnin, Tab-Al'nun) never a
+  denial target; (38) wave 1 piecemeal (`onring` n 2 at since 65, 9 `loss flee`, K 205k vs A 636k; wave 2 at hp 4-94);
+  (34) `vheg fin` 8 / 5 at g2100 / g2220 vs 27 / 23 d real, and the g2160-2180 intervene/disrupt blip; (41)(1) Fremen
+  Ulval launch H 261k vs 806k at contact; `fightb` / `fpw` volume (5432 / 8461 rows, 3419 identical); Fremen missed the
+  g2251 tax (spice 597 -> 22 by a sale at g2250, -1000); Atreides `afocus` churn (29 sets, 18 within 40 g).
+- Govopen `073058` (6d03234): Harkonnen Governor win g1501 (invest g270, ballot 680 at C1, seat, 900 s hold). Works: the
+  Governor chain, invest before the council, Built 43 (77 `chtx src mod`, no `src ai`), the deniers' defence (no legal
+  winning move: stocks ~44 each vs 1219). Not exercised: Built 48 (`surp`: objective pursue / hold), cg4, Built 42.
+  Agents on: Atreides at Authority 490 with 62 `nolaunch NotEnoughArmies` and 4 annexes (others 7-9); the pursue ballot
+  sized stock + CN_PURSUE_MARGIN 200 (580 paid vs reachable ~430); deniers' post-seat `block` clicks on CouncilSpeaker /
+  CouncilEye (~190 Influence; purpose vs LossOfRights unverified); `chbuy m stake` by Atreides / Fremen vs Built 43's
+  Check line.
+
 - Killplan `000633` (8bfc0c0): Atreides Hegemony win g3698 (231522: g4406), Arrakeen 100 -> 50%. Atreides kept all
   five captures after g940 (Sha-dud, Marnit, Damwahad, Arn-Al'nit, Zay-dak): 0 member orders on Atreides assets,
   `raid skip why race` on each before it fell (race skip runs before the cf4f37e contest), raid `ready` refusals with
