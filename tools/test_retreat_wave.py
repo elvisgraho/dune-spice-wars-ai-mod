@@ -59,6 +59,7 @@ class Wrapper:
         h[fid['ent.Faction.get_mainBase']] = lambda fac: fac.get('mainBase')
         h[fid['ent.Structure.isSietch']] = lambda st: False
         h[fid['ent.Structure.isRenegadeBase']] = lambda st: False
+        h[fid['ent.Structure.get_isMainBase']] = lambda st: False
         h[fid['haxe.ds.$ObjectMap.__constructor__']] = lambda m: None
         self.fid = fid
 
