@@ -1167,9 +1167,10 @@ VANILLA_FACTIONS = ()  # faction kinds ("Atreides", ...) that run vanilla AI: th
 VP_LIVE_MIN = 0.01     # life ratio a committed strike must have taken off the base before its live pace prices the kill (rules/victory.py "strike pace"). Under it the strike has just begun (no pace to read): the plan holds. 1%: the same floor the first-damage anchor uses (a hit is 0.01 or more); killplan 082449: strike 3 read 4% in 5 s at g2460 (36102 -> 35658 at 150-290 hp/s)
 VP_REARM_S = 570      # s: the base-kill campaign's own timetable from the end of a strike to the next one's first damage: BC_REGROUP 120 + BC_MUSTER_MAX 300 + BC_KS_LEAD 150 (rules/bkcamp/phase.py; keep in step). victory.py prices the strikes still needed at (the last strike's span + this) each. Killplan 082449: the tries were 1000 s apart (g1370 / g2455) with the muster short of mass, the bar scaled down by a struck base; a guess for the next one
 VP_YIELD_MIN = 0.02    # life ratio a finished strike must have taken for its cycle to be a pace sample (victory.py): under it the cycle's rate would divide by a few hits. A guess; killplan 082449's three tries took 100 -> 96% (g1370-1490, `kspent`), -> 90% (`kabort` g2000) and 90 -> 57% (g2455-2550)
-KILL_DAYS_DIV = 1      # test lever, not behavior: divides victory.py's VP_FULL_D (the damage days of a whole base) and VP_ASM_D (the assembly days: a fresh kd is (full + asm) x 1.25). 1: the build is
-                       # unchanged. Set by a scenario's `"switches": {"KILL_DAYS_DIV": 40}` (a number >= 1) so a level-2 kill plan
-                       # starts in a short match (the real estimate, ~538 days, never passes a fresh intervene there)
+KILL_DAYS_DIV = 1      # test lever, not behavior: divides victory.py's VP_FULL_D (the damage days of a whole base) and VP_ASM_D (the assembly days). 1: the build is
+                       # unchanged. Set by a scenario's `"switches": {"KILL_DAYS_DIV": 40}` (a number >= 1): a short scenario prices the kill in its own
+                       # clock. A normal match needs none: the pace prior is the measured 96 days of a whole base and a hegemony leader's next strike
+                       # is priced apart (victory.py "press"), so a base campaign starts at a normal finish (the old 527-day prior never did)
 LOG_OFF = False        # test lever, not behavior: `aimod_log` (inject.build_log) returns at once, so no AIMOD row is written (memory
                        # experiment `vanilla4quiet`). False: the build is unchanged. Set by a scenario's `"switches": {"LOG_OFF": true}`
 COST_LOG = True        # measurement, not behavior: our entry points add their real time to per-section totals and the tick wrapper logs
