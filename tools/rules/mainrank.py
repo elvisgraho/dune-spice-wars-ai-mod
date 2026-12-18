@@ -17,11 +17,30 @@ new villages"; experts build one as soon as 1000 Solari + 500 Plascrete exist (C
 - **Reservation**: the pair notes its score on each resource it is short of (`reserve.put`, as rules/authbuild.py does), so the
   outermost hold (rules/reserve.py `reserve-hold`) keeps that resource from every lower-valued pair until it is paid; the
   highest-valued main-base building holds, the others wait behind it. A battery at a threatened village (+100) stays above.
+- **Unlocks** (what the building does, not only that it is a main-base building): the Command Post (+10 Command Points) scores one more
+  MAINB_RANK while the net CommandPoint is below MAINB_CP_FREE and its Solari is in stock (125938: Atreides `cp` 55 with `cpf` 0-2 from
+  g1260, 219 `buyx` failures, 20k Solari idle, the Command Post at g5160); Recycling Vats (+10 water, +1 per Dew Collector) one more
+  while `reach_want` reads a supply lack (Smugglers' water 25-33 g720-4300, the Vats at g5123). Both go into the reservation's score.
+- **Districts**: a kind counts as buildable when any district of the main base takes it. The check passed district 0 only; in 125938
+  Atreides' Command Post / Intel Agency / Embassy and, after their first buildings, Harkonnen's and Smugglers' main kinds read their
+  vanilla score (`rwait` sc 13 / 16 / -13 against 58 for Harkonnen's Command Post), i.e. were not ranked (unverified cause: live check
+  `mrank` rows for Main_Command / Main_IntelAgency).
 Log `mrank`: f, k, sc (vanilla), w (days to pay), new.
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.build import _af_can
 from rules.reserve import put_cost
+from rules.reachwater import reach_want
+
+CP_RES = 13   # resource sheet index of CommandPoint (net a day = free Command Points)
+WATER_MAIN = ('Main_RecyclingVats', 'Main_RecyclingVats_Fremen')   # +10 water and 1 per Dew Collector, once (data)
+
+
+def district_count():
+    """How many districts a main base has (data `structure` props.districtSlots; the fewest of the rows that list any, 1 if none)."""
+    n = [len((r.get('props') or {}).get('districtSlots') or []) for r in game_rows('structure', False)]
+    n = [x for x in n if x > 0]
+    return min(n) if n else 1
 from rules.authbuild import auth_kinds, _wait_days
 
 
@@ -49,6 +68,7 @@ def build_main_rank(cx, helpers, new_ids, inner):
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
     b = B(fb)
     kinds = main_kinds()
+    nd = district_count()
     rids = [x['id'] for x in game_rows('resource', False)]
     res = fb.reg(cx.t('f64'))
     fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
@@ -75,7 +95,11 @@ def build_main_rank(cx, helpers, new_ids, inner):
         fb.op('JNull', reg=s, offset='end')
         up = b.field(s, 'upgrades')
         fb.op('JNull', reg=up, offset='end')
-        fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks), offset='end')
+        okd = _uid('mrd')
+        for d_ in range(nd):   # a main base has several districts: the kind goes up if any of them takes it (district 0 alone filled up after the first buildings)
+            fb.op('JTrue', cond=_af_can(fb, b, cx, up, ks, d_), offset=okd)
+        fb.op('JAlways', offset='end')
+        fb.label(okd)
         wait = fb.reg(cx.t('f64'))
         _wait_days(fb, b, cx, 1, kinds[kid], wait, 'end')   # no net production of a short resource: out of reach, not ranked
         fb.op('JSGt', a=wait, b=b.const('f64', RESERVE_DAYS), offset='end')
@@ -83,6 +107,19 @@ def build_main_rank(cx, helpers, new_ids, inner):
         fb.op('Mov', dst=res, src=b.const('f64', 0))
         fb.label(f'mp{n_}')
         fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
+        if kid == 'Main_Command':   # what it unlocks: +10 Command Points. Capped (no unit fits) with its Solari in stock: above every other main-base building
+            skp = _uid('mrc')
+            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=b.const('f64', MAINB_CP_FREE), offset=skp)
+            for ri_, qty_ in kinds[kid]:
+                if rids[ri_] == 'Solari':
+                    fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)), b=b.const('f64', qty_), offset=skp)
+            fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
+            fb.label(skp)
+        if kid in WATER_MAIN:   # what it unlocks: max supply, while a walk the faction priced lacked supply
+            skp = _uid('mrw')
+            reach_want(fb, b, cx, 1, skp)
+            fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
+            fb.label(skp)
         put_cost(fb, b, cx, 1, kinds[kid], rids, ks, res, now)   # the reservation: this pair's score on its cost while it is short of any of it
         _throttle(fb, b, cx, 'mrank', 1, 60, 'end')
         _log_ev(fb, b, cx, helpers, 'mrank', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('w', wait), ('new', res)])

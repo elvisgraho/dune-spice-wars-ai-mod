@@ -890,15 +890,17 @@ def build_reach_water(cx, helpers, new_ids, inner):
     return w
 
 
-def _af_can(fb, b, cx, up, airfield):
+def _af_can(fb, b, cx, up, airfield, district=0):
     """Bool register: Upgrades.checkAddUpgrade(up, Airfield) is Success, MissingResources or TRANSIENT (can go up now,
-    once paid, or once the village is out of combat / occupation: its pick then is vanilla's reserved request; not full)."""
+    once paid, or once the village is out of combat / occupation: its pick then is vanilla's reserved request; not full). `district`: the
+    district index passed (a village has the one; a main base has several, and a kind that no free slot of district 0 takes
+    answers NoBuildingSlotAvailable there: rules/mainrank.py asks each)."""
     ca = cx.fn('logic.Upgrades.checkAddUpgrade')
     cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
     cret = cx.code.types[ca.type.value].definition.ret.value
     rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
     dref = fb.reg(cat[2])
-    fb.op('Ref', dst=dref, src=b.const('i32', 0))
+    fb.op('Ref', dst=dref, src=b.const('i32', district))
     cnul = []
     for t_ in cat[3:]:
         r_ = fb.reg(t_)
