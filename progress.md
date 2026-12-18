@@ -1686,8 +1686,7 @@ Base kill and armies:
 - Macro audit govlead 065454 / killplan 061533 (agent; day = g/30): taxes paid on time (5/5, 7/7). Banked Authority without
   a capture (`snap` au vs `nolaunch` Annex NotEnoughArmies / NoAvailableArmy): killplan Harkonnen d73-134 no capture (au 32
   -> 398), Fremen d60-105 au 209-434 (`nlarm` ms 12: armies in vanilla Military orders); govlead Fremen at the 500 cap
-  d136-175 (Built 44). Agents on: govlead Harkonnen pillaged neutral Gdak (g840) / Qadlulah (~d35) with au 350-445
-  and `space Annex stuck`, before Instill Fear (d70), annexed only d150 / d155 (raid.py C2 gate); expansion research late or
+  d136-175 (Built 44). Agents on: expansion research late or
   never (LayoftheLand d136-171 / never, LocalDialect after the CHOAM chain, OutpostLogistics only Fremen / Harkonnen);
   Atreides researched WaterSellers d41 but built no Crafts Workshop (first pick d107, `bstall` r157 village slots full);
   Harkonnen Trade Agreements cut its Authority income ~31 % (d73-100, `dtrt`, aup 7.2 -> 4.96) while Authority-bound;
@@ -1706,6 +1705,15 @@ Base kill and armies:
   feeds siege-join's filters and `areach`; `trippick` logs `ms` / `cst` / `cap`. Check: `sdrop lock why trip` on a near
   Annex / Liberate, no `wfail InsufficientSupply` after it, a capture and the next hop at `ms` <= 130. Agent on (post-neutral
   capture): the step / foothold capture is base-kill-only, water is not steered for reach, Zay-dak `req` 2.0 vs fc 1.24.
+  Built (45) (ab70233 + 1841d70, unrun; extends ee57401 / b9126b3): govlead Harkonnen pillaged the neutral Gdak (g840) and
+  Qadlulah (g1050) at au 350-445 before Instill Fear (annexed d150 / d155): both `space Annex stuck`, so unscored, and
+  `annex_afford` (scored candidates only) gave `aa` false (C2 not involved, `fz 0`). The reverse: Fremen's Fadak (403 at
+  Authority 500, no army in reach) kept `aa` true and the raid skip held 606 rows against 2 starts (Harkonnen 572 vs 2).
+  `annex_afford` now walks vanilla's whole Annex scan into `okc` (affordable within RAID_ANNEX_SOON, reached by an army
+  passing `aimod_vsupd`, scored or stuck-blocked); an `okc` neutral is never pillaged (but the fear target / a forecast
+  capture); the global skip counts only scored reachable ones. Check: `raid skip why annex` on an affordable reachable
+  neutral; enemy raids start while an Annex target is out of reach. Left: Smugglers' siege-join Pillage of Gdak (g1581 /
+  g2405, `siege.py` opgate), why Gdak / Qadlulah went stuck.
 - Army audit govlead 065454 / killplan 061533 (agent): 40-66 % of army-time unordered, 8-26 % own-land Patrol, 12-19
   armies at the CP cap all match; captures per army-day fall 4-6x once the neutrals are gone (Harkonnen 5.1 -> 1.6,
   Fremen 6.4 -> 1.6 govlead); one enemy village flipped per match. Agents on: post-neutral capture campaign (free stack at
