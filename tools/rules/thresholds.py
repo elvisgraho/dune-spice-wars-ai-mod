@@ -544,6 +544,8 @@ RAID_GAUGE_T = 20  # ... unless it stayed that full this many s: the Annex isn't
 RAID_ANNEX_FRESH = 15  # s: ... but an Annex that ended NotEnoughArmies / ArmyNotStrongEnough / NoAvailableArmy this recently
                    # holds raids (its armies are coming free) ...
 RAID_ANNEX_MAX = 150   # s: ... for at most this long per failure streak (until an Annex succeeds): then raids go again
+RAID_ANNEX_SOON = 45   # s: a neutral village counts as an affordable Annex (raid skip why annex, `aa`) when the Authority stock plus this many s of
+                   # net production pays its cost (Fremen's Kul was 47 short of 139, g2180-2190, while its Sand-fir Pillage took 10 armies)
 HRUN_T = 20        # s: an outgunned harvester under fire is sent to a safe field (or home) at most this often
 INTEL_T = 1        # s: fog of war (rules/intel.py): sighting pass per AI faction
 SEEN_T = 90        # s: a hostile army unseen this long is no longer counted by the local queries (aimod_fpow keeps it)
