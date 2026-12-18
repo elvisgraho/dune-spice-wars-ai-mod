@@ -9,7 +9,7 @@ from rules.bkcamp.phase import BC_KS_KIT_WAIT
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
-BC_STEP_GAIN = 150   # ... or a stepping stone: this much nearer the base than our staging ...
+# (a stepping stone: any village nearer the base than our staging that the stack can walk to; BC_STEP_GAIN 150 gone)
 BC_VIL_ARR = 30 * SUP_DRAIN_S + SUP_RESERVE  # supply an army must still hold on reaching a village it will besiege: ~30 s of drain (the
                      # militia fight until the occupation range is entered, where the drain stops: `isInHostileZone` false in `isInOccupationRange`)
                      # + the reserve (50 + 17 = 67). Not BC_DEP_SUP x max: that share is for the base fight, with no drain stop
@@ -389,7 +389,7 @@ def _emit_muster(c):
         fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K))
 
     # stepping stones (user 2026-10-25, match 61: Fremen, far from Arrakeen, did nothing for 17 min; it could have
-    # taken villages to extend its reach): with no foothold candidate, a village >= BC_STEP_GAIN nearer B than our
+    # taken villages to extend its reach): with no foothold candidate, a village nearer B than our
     # staging and within the stack's supply reach of it (`_village_leg`) qualifies too; footholds come first
     ffsd, ffdb = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffsd, src=b.const('f64', 1 << 20))
@@ -422,7 +422,11 @@ def _emit_muster(c):
     # health a day (data Army_Supply_NoSupplies_MaxHealthDamageRatio 1) and max supply is per faction (125 -> 250 over a game,
     # Smugglers 200-420), not per stack
     ffrc = fb.reg(cx.t('bool'))  # the candidate's capture puts the base in reach
-    ffsr = fb.reg(cx.t('bool'))  # our staging puts the base in reach already (a short-gain step is then no step)
+    # candidates the scan dropped: `ng` not nearer the base than our staging (a village past FF_MIN, beyond BC_FOOT_NEAR), `nl` out of the
+    # stack's supply reach (`_village_leg` with the largest max supply `ms`): `nc` 0 with `nl` > 0 = the reach, not the map
+    ffng, ffnl2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ffng, src=zero)
+    fb.op('Mov', dst=ffnl2, src=zero)
     b.loop_head('ffl')
     fb.op('JSGte', a=ffk, b=b.field(ffvl, 'length'), offset='ffl_d')
     ffs = b.cast(b.call('hl.types.ArrayObj.getDyn', ffvl, ffk), 'ent.Structure')
@@ -448,28 +452,25 @@ def _emit_muster(c):
     fb.op('Bool', dst=ffst, value=False)
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
     fb.op('JNull', reg=stg, offset='ffl')
-    fb.op('Sub', dst=ffq, a=ffsd, b=b.const('f64', BC_STEP_GAIN))
-    fb.op('JSGt', a=ffdb, b=ffq, offset='ffl_sg')  # gain short of BC_STEP_GAIN: a step only when it brings the base into reach
+    fb.op('JSGte', a=ffdb, b=ffsd, offset='ffl_ng')  # not nearer the base than our staging at all: no step
     fb.label('ffl_sgk')
-    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl')  # out of the stack's supply reach
+    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl')  # out of the stack's supply reach
     fb.op('Bool', dst=ffst, value=True)
     fb.op('JAlways', offset='ffl_k')
-    # a short gain is still a step when the capture puts the base in the march's reach and the staging does not (killplan 20261218-052625:
-    # Harkonnen, staging Zay-dak 533 out, max supply ~175 (reach 308): the stack stood at `gfar` / `gofoot` for ~800 s on the edge of the reach
-    # with `footx` why 4 `nc` 0 while Za-iel, the leader's village 446 out and 273 from the staging, failed the 150 gain by 63 and was never
-    # a candidate; its capture is a leg of 111 supply against a reach of 308)
-    fb.label('ffl_sg')
-    fb.op('JSGte', a=ffdb, b=ffsd, offset='ffl')  # not nearer the base at all
-    _foot_reach(fb, b, cx, helpers, fac, ffc, be, ffms, ffrc)
-    fb.op('JFalse', cond=ffrc, offset='ffl')  # the capture does not bring the base into reach
-    _foot_reach(fb, b, cx, helpers, fac, ffse, be, ffms, ffsr)
-    fb.op('JTrue', cond=ffsr, offset='ffl')  # the staging reaches it already: no step needed
-    fb.op('JAlways', offset='ffl_sgk')
+    # a step is any village nearer the base than our staging that the stack can walk to (killplan 20261218-091121: Fremen, staging a sietch
+    # 365 out, max supply ~124, `footx` why 4 `nc` 0 g870-2865 at Authority 500: the pick took only a step gaining BC_STEP_GAIN 150 or putting
+    # the base in reach, and a stack with a short reach can only walk short hops; the pick still takes the step that gains most)
+    fb.label('ffl_ng')
+    fb.op('Add', dst=ffng, a=ffng, b=b.const('f64', 1))
+    fb.op('JAlways', offset='ffl')
+    fb.label('ffl_nl')
+    fb.op('Add', dst=ffnl2, a=ffnl2, b=b.const('f64', 1))
+    fb.op('JAlways', offset='ffl')
     # a foothold within reach too (`_village_leg` from our staging; user 2026-10-25, match 67: Harkonnen walked from Hayras
     # 850 through enemy land toward Lamtah next to Arrakeen and turned back starving): else a step gets us closer
     fb.label('ffl_ft')
     fb.op('JNull', reg=stg, offset='ffl_k')
-    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl')
+    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl')
     fb.label('ffl_k')
     ffo = b.call('ent.Entity.get_owner', ffc)
     fb.op('JNull', reg=ffo, offset='ffl_own')
@@ -880,7 +881,7 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
                                           ('ncost', ffnk), ('nclaim', ffnl), ('np', ffnp), ('pb', ffpb), ('pn', ffxn),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
-                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub), ('up', ffup), ('ul', fful), ('eta', ffet)])
+                                          ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub), ('up', ffup), ('ul', fful), ('eta', ffet), ('ng', ffng), ('nl', ffnl2), ('ms', ffms)])
     fb.label('ff_xd')
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
