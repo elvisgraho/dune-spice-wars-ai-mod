@@ -1027,7 +1027,9 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   the last voter decides (d4bf3db's 052625 pool faced placed votes, still pooled). Check: no `fl pool` against an
   unplaced rival, no Influence spent on a lost Diplomatic Congresses ballot.
   (30) one `pannex` Success (Atreides Qal-ur g4600), Atreides Authority-bound; Fremen / Harkonnen / Smugglers probe
-  PeacefullyAnnex (Atreides-only) and log `pa Invalid` 12-58 times (agent). Traps: the `tsettle` alert scan cast param 0
+  PeacefullyAnnex (Atreides-only) and log `pa Invalid` 12-58 times: Built (42) (6cc3edf, unrun) `common._pannex_holder`
+  gates both probes on the engine's `AbilityManager.isAbilityForFaction` over `Data.ability.byId['PeacefullyAnnex']`
+  (`onlyForFactions` [Atreides]; no faction name in code); check no `pa Invalid` for non-holders, Atreides `pa` / `pannex` as before. Traps: the `tsettle` alert scan cast param 0
   before the kind filter; the scan is gone since 8856f73. Race: Fremen 20.1k g3000 -> 25.2k end, sat at Authority 500
   g3960-5200 with 13-18 armies, `sfc` fc 130-313 on five enemy villages, every try `nolaunch NotEnoughArmies` / `space
   stuck` (`trippick` sup ~105 vs 143-645 away; agent). Atreides 21.3k, Smugglers 17.5k, Harkonnen 15.8k.
