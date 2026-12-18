@@ -34,7 +34,8 @@ _CELLS = next(r for r in game_rows('mission') if r['id'] == 'InfiltrationCells')
 _FAC = next(r for r in game_rows('infiltration') if r['id'] == 'IFaction')
 ASN_AGENTS = sum(q['level'] for q in _ASN['requiredLevels'])  # 3 on the target + 1 in each other category
 ASN_FAC_AGENTS = next(q['level'] for q in _ASN['requiredLevels'] if q['category'] == 'IFaction')
-ASN_INTEL = sum(q['qty'] for m in (_ASN, _CELLS) for q in m['cost'] if q['res'] == 'Intel')
+ASN_START_INTEL = sum(q['qty'] for q in _ASN['cost'] if q['res'] == 'Intel')    # paid when the Assassination mission is bought
+ASN_CELLS_INTEL = sum(q['qty'] for q in _CELLS['cost'] if q['res'] == 'Intel')  # paid when the InfiltrationCells mission is bought
 ASN_INTEL_DAY = next(q['qty'] for q in _FAC['productionPerAgent'] if q['res'] == 'Intel') * ASN_FAC_AGENTS  # per day
 # `SpyManager.getAssassinationSpeedProgress` = days x Const.valueCache[490] (Assassination_Progress_Per_Agent, 1) x the agents on the
 # target x `assassination.factor`; `updateAssassinationFactor` multiplies the factor each tick by exp(Assassination_Progress_Per_CounterAgent
@@ -60,11 +61,71 @@ ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _cons
 ASN_LEAD_D = 15    # days: the agent reroll (AI_Spying_RerollAgents_Cooldown_Days, 10 on Hard), cells placed, the assassin's walk
 
 
+def mission_present(fb, b, cx, mm, mid, yes):
+    """Jump to `yes` when mission `mid` is started or held (complete, unused) in mission manager `mm`; else fall through."""
+    u = _uid('msp')
+    gsm = cx.fn('logic.faction.MissionManager.getStartedMissions')
+    snull = fb.reg(cx.code.types[gsm.type.value].definition.args[1].value)
+    fb.op('Null', dst=snull)
+    gcm = cx.fn('logic.faction.MissionManager.getCompleteMissions')
+    fnull = fb.reg(cx.code.types[gcm.type.value].definition.args[1].value)
+    fb.op('Null', dst=fnull)
+    for k_, raw in enumerate((b.call('logic.faction.MissionManager.getStartedMissions', mm, snull),
+                              b.call('logic.faction.MissionManager.getCompleteMissions', mm, fnull))):
+        w = f'{u}{k_}'
+        fb.op('JNull', reg=raw, offset=w + 'd')
+        arr = b.call('hl.types.ArrayObj.copy', raw)  # the engine's mission arrays are shared statics
+        i = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=i, src=b.const('i32', 0))
+        b.loop_head(w)
+        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=w + 'd')
+        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
+        fb.op('Incr', dst=i)
+        fb.op('JNull', reg=m, offset=w)
+        if k_:
+            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=w)
+        mi = b.field(m, 'id')
+        fb.op('JNull', reg=mi, offset=w)
+        fb.op('JEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(mid))), b=b.const('i32', 0), offset=yes)
+        fb.op('JAlways', offset=w)
+        fb.label(w + 'd')
+
+
+def paid_intel(fb, b, cx, f):
+    """f64 register: the Intel of the assassination chain faction `f` has already paid (sunk). The start's when the Assassination
+    mission is held or running (`SpyManager.isAssassinating`); the cells' when InfiltrationCells is held / started or the run
+    has cells placed (`getAssassinationInfiltrationCellCount` is 0 without a run)."""
+    paid = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=paid, src=b.const('f64', 0))
+    mm = b.call('ent.Faction.get_missionManager', f)
+    spm = b.call('ent.Faction.get_spyManager', f)
+    u = _uid('pdi')
+    fb.op('JNull', reg=mm, offset=u + 'e')
+    fb.op('JNull', reg=spm, offset=u + 'e')
+    fb.op('JTrue', cond=b.call('logic.faction.SpyManager.isAssassinating', spm), offset=u + 'a')
+    mission_present(fb, b, cx, mm, 'Assassination', u + 'a')
+    fb.op('JAlways', offset=u + 'c')
+    fb.label(u + 'a')
+    fb.op('Add', dst=paid, a=paid, b=b.const('f64', ASN_START_INTEL))
+    fb.label(u + 'c')
+    fb.op('JSGt', a=b.call('logic.faction.SpyManager.getAssassinationInfiltrationCellCount', spm), b=b.const('i32', 0),
+          offset=u + 'p')
+    mission_present(fb, b, cx, mm, 'InfiltrationCells', u + 'p')
+    fb.op('JAlways', offset=u + 'e')
+    fb.label(u + 'p')
+    fb.op('Add', dst=paid, a=paid, b=b.const('f64', ASN_CELLS_INTEL))
+    fb.label(u + 'e')
+    return paid
+
+
 def emit_need(fb, b, cx, f, intel_extra, need):
     """need (f64 days) = the days an assassination still takes for faction register `f` if `intel_extra` more Intel is spent
     elsewhere first: ASN_LEAD_D + the run at the LIVE difficulty's resend threshold (`Const.fValuesCache`) + the Intel still
     missing for the cells and the start at what 3 agents on the target's Faction category make (a planned count: the steering
-    puts them there once the target is taken)."""
+    puts them there once the target is taken). Intel already paid is sunk (`paid_intel`): the start once the Assassination
+    mission is held or running, the cells once InfiltrationCells is held / started or the run has placed them. Counting the full
+    600 after the 500 was spent made the racer look out of reach and dropped the target of a mission already bought
+    (20261218-182515: Fremen g4917 bought, g4918 `asnskip` need 87 against eta 74, held unused 1700 s)."""
     run = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=run, src=b.const('f64', ASN_RUN_D))
     d = _uid('anr')
@@ -90,7 +151,8 @@ def emit_need(fb, b, cx, f, intel_extra, need):
             fb.op('Mov', dst=run, src=b.const('f64', _run_days(thr)))
     fb.label(d)
     gap = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=gap, a=b.const('f64', ASN_INTEL), b=intel_extra)
+    fb.op('Add', dst=gap, a=b.const('f64', ASN_START_INTEL + ASN_CELLS_INTEL), b=intel_extra)
+    fb.op('Sub', dst=gap, a=gap, b=paid_intel(fb, b, cx, f))
     fb.op('Sub', dst=gap, a=gap, b=b.call('ent.Faction.getResource', f, b.const('i32', RES_INTEL)))
     g_ = _uid('ang')
     fb.op('JSGte', a=gap, b=b.const('f64', 0), offset=g_)
