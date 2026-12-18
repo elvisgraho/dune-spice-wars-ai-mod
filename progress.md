@@ -79,6 +79,19 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (121) (1be14e2, unrun; refines a383747's days-left horizon): 112940 main-base buildings: Fremen none, Smugglers
+  g6783, Harkonnen Hall g1947, Atreides Hall g3784 with 11k idle Solari at the end. The reservation horizon was the days
+  left to the finish (`rwait` left 632), so Solari was held for ~0 income; `BSTALL_RES_T` 300 s banned every Hall wait
+  (15-17 days at +30-35 Plascrete; `bstall` Hall r 16 for 344 g2330); the Hall's own decaying score was held off its own
+  record (`rhold` sc 435 hs 437); vanilla scores a main-base building 0-17 against village buildings up to 41. Now
+  `reserve.py`: a pick is held only when its worst shortfall / net is within RESERVE_DAYS 20, an in-horizon pick restarts
+  its `bstk` streak (never stalled while it saves), map `rvk` lets the holder's own kind replace its record;
+  `authbuild.py` notes only in-horizon waits; `rules/mainrank.py` (`main-rank`, row `mrank`): a `Main_*` pair payable
+  within the horizon scores max(vanilla, 0) + MAINB_RANK 45 and holds Plascrete / Solari from village buildings. `rwait`
+  gains rs / q / st / rv (vanilla reservations). Check: `rwait w` <= 20, `mrank` rows, no `bstall` r 16 on a `Main_*` pick
+  with live `rwait`, the first `Main_*` `bstart` per faction well before g1500 with Plascrete -500. Unverified: why `bres`
+  Hall read r 16 at sol 1748 / pc 675-739 (suspect vanilla Plascrete reservations: read `rwait rv`), why the g3784 Hall
+  showed no 500 drop; whether +45 starves the village economy (tuning, live).
   Built (120) (cc8f8b5, unrun; extends 70850b0 and 24e39f4): coalition village strike (`rules/bkcamp/vstrike.py`).
   112940 H / F / S level 1 vs Atreides g5270-6881 took no village: level 1 captured only toward the base (`footx` why 5,
   pb 150-600k vs pn 500-1000k; `bkpress` best 20-112%, hw 0; `raid refuse weak` M 22-480k vs H 520-870k, n usually 5-15
