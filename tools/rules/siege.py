@@ -576,6 +576,10 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('Bool', dst=decay, value=True)
     fb.op('JAlways', offset='done')
     fb.label('fc_nbs')
+    # the launch record of the pool and the bar (siege-join's top-up reads and clears them, rules/join.py 2b): none left from an
+    # earlier pass of this village
+    for mk_ in ('sfp', 'sfb'):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, mk_), fb.dyn(s_e))
     fct = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Pillage'))), b=zi, offset='fc_nopil')
@@ -632,12 +636,17 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
                                         ('thp', fcthp), ('n', fb.dyn(fcnp))])
     fb.label('fc_nolog')
     fb.end_try(guard_f)
-    fb.op('JSGte', a=fcr, b=fcbar, offset='fc_skip')
+    fb.op('JSGte', a=fcr, b=fcbar, offset='fc_pass')
     fb.op('Mov', dst=near, src=s_e)
     fb.op('Mov', dst=why, src=fb.string('fc'))
     fb.op('Bool', dst=blocked, value=True)
     fb.op('Bool', dst=decay, value=True)
     fb.op('JAlways', offset='done')
+    # passed: the launch's pool and bar for the siege-join (the order must field what the gate judged)
+    fb.label('fc_pass')
+    fb.op('JNull', reg=fcn_pool, offset='fc_skip')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfp'), fb.dyn(s_e), fb.dyn(fcn_pool))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfb'), fb.dyn(s_e), fb.dyn(fcbar))
     fb.label('fc_skip')
 
     # 1e. a neutral village we can annex now is not pillaged (Devastated 20 d blocks the Annex, and without Illicit Methods the Pillaged
