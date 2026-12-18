@@ -48,7 +48,7 @@ from rules.councilsteer import emit_lost_drop, emit_shed, emit_surplus_cut
 from rules.councilpool import emit_pursue_ask, emit_cg_share
 from rules.councilpay import emit_pay_before, emit_pay_after
 from rules.vgate import vanilla_gate
-from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, LM
+from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, emit_skip_own_charter, LM
 
 CLOSE = 'logic.state.LandsraadManager.closeVotes'
 PLACE = 'logic.ai.Politics.placeVotes'
@@ -1121,6 +1121,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JEq', a=r, b=cg, offset='cv_t')
     fb.label('cv_ns')
     fb.op('JEq', a=b.call(RM + 'getCharterOwner', resm, b.cast(fb.get(r, 'kind'), 'String')), b=fac, offset='cv_t')  # our own charter
+    emit_skip_own_charter(fb, b, cx, r, fac, gk, 'cv_t')  # a charter candidacy we paid the investment for (surp): `cut` / `topup` / `lost` judge it
     tmn, tfr, tkp = fb.reg(i32), fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=tmn, src=b.call(CR + 'getPlayerVotes', r, fac))
     fb.op('Mov', dst=tfr, src=b.call(CR + 'getFreeVotes', r, fac))
