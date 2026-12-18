@@ -45,6 +45,7 @@ from rules.ballotreq import emit_allocate_ballot
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
 from rules.dipobs import _shell, _call_orig, _nul
 from rules.councilsteer import emit_lost_drop, emit_shed, emit_surplus_cut
+from rules.councilpool import emit_pursue_ask
 from rules.councilpay import emit_pay_before, emit_pay_after
 from rules.vgate import vanilla_gate
 from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, LM
@@ -657,8 +658,17 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=dfn, src=zi)
     abk = fb.reg(cx.t('String'))  # their kinds, the row's `ak`
     fb.op('Mov', dst=abk, src=fb.string(''))
+    pf, szf = fb.reg(i32), fb.reg(i32)  # pf: 1 when a deny ballot that no one covers alone pays its share of the pool (`fl pool`); szf: 1 when a pursue ballot was sized (`fl size`)
+    fb.op('Mov', dst=pf, src=zi)
+    fb.op('Mov', dst=szf, src=zi)
     fb.op('JNotEq', a=cng, b=zi, offset='cvs_dn')
-    _ne(fb, b, obj, 'deny', 'cvs_end')
+    _ne(fb, b, obj, 'deny', 'cvs_pu')
+    fb.op('JAlways', offset='cvs_dn')
+    # pursue: the ballot asks for the open opposition + a margin and keeps the stock's reserve (rules/councilpool.py)
+    fb.label('cvs_pu')
+    _ne(fb, b, obj, 'pursue', 'cvs_end')
+    emit_pursue_ask(fb, b, cx, fac, st, tr, ch, want, isd, szf, 'cvs_end')
+    fb.op('JAlways', offset='cvs_end')
     fb.label('cvs_dn')
     fb.op('Mov', dst=isd, src=one)
     lch = _nul(fb, cx.t('EResolutionChoice'))
@@ -748,6 +758,11 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, ldf), offset='cvs_ln')
     fb.op('Mov', dst=ldr, src=b.call(LM + 'getFactionVotesLeft', lm, tr, ldf,
                                      _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    # a leader whose ballot is placed on this resolution is read like any placed ballot (`_pending`): it is on the open
+    # tally (`lside`) and may still move CN_TENT_MARGIN, not all it could cast (0152d5b did this for `lost` / `cut` / `topup`)
+    fb.op('JSLte', a=b.call(CR + 'getPlayerVotes', tr, ldf), b=zi, offset='cvs_ln')
+    fb.op('JSLte', a=ldr, b=b.const('i32', CN_TENT_MARGIN), offset='cvs_ln')
+    fb.op('Mov', dst=ldr, src=b.const('i32', CN_TENT_MARGIN))
     fb.label('cvs_ln')
     need = fb.reg(i32)
     fb.op('Add', dst=need, a=lside, b=ldr)
@@ -764,6 +779,8 @@ def build_council_vote(cx, helpers, new_ids):
     cdm = _pair_map(fb, b, cx, CN_CONDUCT, fac)
     tnow, cage = fb.reg(f64), fb.reg(f64)
     fb.op('Mov', dst=tnow, src=b.field(st, 'time'))
+    nwc, pv = fb.reg(f64), fb.reg(f64)  # the council number; the council a faction's full logic last ran for (CN_VOTED)
+    fb.op('ToSFloat', dst=nwc, src=b.call(LM + 'get_currentCouncilNumber', lm))
     iz = fb.reg(i32)
     z = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=iz, src=zi)
@@ -794,6 +811,16 @@ def build_council_vote(cx, helpers, new_ids):
     fb.label('cvs_zn')
     fb.op('JNull', reg=ldf, offset='cvs_zv')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, z, ldf), offset='cvs_zv')
+    # the pool (`pl` / `nd`): the factions publicly at war with the leader that have not run their ballot logic this council
+    # (a ballot already placed is final and sits on the open tally) and are not an apparent ally that voted elsewhere lately
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CN_VOTED), z, 'cvs_zo', dst=pv)
+    fb.op('JSGte', a=pv, b=nwc, offset='cvs_z')
+    fb.label('cvs_zo')
+    _age(fb, b, cx, cdm, z, tnow, 'cvs_zq', dst=cage)
+    fb.op('JSGte', a=cage, b=b.const('f64', CN_DEF_TTL), offset='cvs_zq')
+    fb.op('Incr', dst=dfn)
+    fb.op('JAlways', offset='cvs_z')
+    fb.label('cvs_zq')
     fb.op('Add', dst=pl, a=pl, b=b.call(LM + 'getFactionVotesLeft', lm, tr, z,
                                         _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
     fb.op('Incr', dst=ndn)
@@ -850,8 +877,8 @@ def build_council_vote(cx, helpers, new_ids):
     # them and pays only what is still uncovered when it votes (docs/AI-POLICY.md; pivot4 council 8: the first voter paid
     # 190 of 190 Influence for a margin its own votes could not cover, the later ones' income votes alone would have)
     fb.label('cvs_fre')
-    fq = fb.reg(f64)
-    fw = fb.reg(i32)
+    fq, fpc = fb.reg(f64), fb.reg(f64)
+    fw, sfq, sfl2 = (fb.reg(i32) for _ in range(3))
     fb.op('Mov', dst=fw, src=zi)
     fb.op('Mov', dst=fq, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CN_RES_VOTE)))
     fb.op('JSLte', a=fq, b=b.const('f64', 0), offset='cvs_frz')
@@ -860,8 +887,42 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSLte', a=fw, b=want, offset='cvs_frz')
     fb.op('Mov', dst=fw, src=want)  # never above every vote the engine still takes
     fb.label('cvs_frz')
+    capw = fb.reg(i32)  # the votes this faction may cast (`want` before the free-only fallback)
+    fb.op('Mov', dst=capw, src=want)
     fb.op('Mov', dst=want, src=fw)
     fb.op('Mov', dst=fre, src=one)
+    # pooled: the factions publicly at war with the leader that have not run yet (`pl`, `nd`) can together cover what none
+    # covers alone (govlead 012646 council 1: caps 1300 / 1244 / 1200 against ~1455, each cast free votes and assumed the
+    # next paid; pooled 3744). Each pays an equal share of the margin left (`w2`: this faction's own and every one still to
+    # come, `nd` + 1), at least what the others' caps cannot carry (`w2` less the pool) and at least the free votes; the
+    # next denier sees these votes on the open ballot and pays the rest, so the last one covers what is left. Not pooled
+    # (the caps together fall short): the free-only fallback above, which pivot4 C8 needed (6214920)
+    fb.op('JSLte', a=ndn, b=zi, offset='cvs_end')
+    fb.op('Add', dst=sfq, a=capw, b=pl)
+    fb.op('JSLt', a=sfq, b=w2, offset='cvs_end')
+    fb.op('ToSFloat', dst=fq, src=w2)
+    fb.op('ToSFloat', dst=fpc, src=ndn)
+    fb.op('Add', dst=fpc, a=fpc, b=b.const('f64', 1))
+    fb.op('SDiv', dst=fq, a=fq, b=fpc)
+    fb.op('SDiv', dst=fq, a=fq, b=step)
+    fb.op('Add', dst=fq, a=fq, b=b.const('f64', 0.9999))
+    fb.op('Mul', dst=sfq, a=b.to_int(fq), b=b.const('i32', CN_VOTE_STEP))  # the equal share
+    fb.op('Sub', dst=sfl2, a=w2, b=pl)
+    fb.op('JSLte', a=sfl2, b=zi, offset='cvs_ps')
+    fb.op('ToSFloat', dst=fq, src=sfl2)
+    fb.op('Add', dst=fq, a=fq, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=fq, a=fq, b=step)
+    fb.op('Mul', dst=sfl2, a=b.to_int(fq), b=b.const('i32', CN_VOTE_STEP))  # what the others cannot carry
+    fb.op('JSLte', a=sfl2, b=sfq, offset='cvs_ps')
+    fb.op('Mov', dst=sfq, src=sfl2)
+    fb.label('cvs_ps')
+    fb.op('JSLte', a=sfq, b=capw, offset='cvs_pc')
+    fb.op('Mov', dst=sfq, src=capw)
+    fb.label('cvs_pc')
+    fb.op('JSLte', a=sfq, b=fw, offset='cvs_end')  # never below the free votes
+    fb.op('Mov', dst=want, src=sfq)
+    fb.op('Mov', dst=fre, src=zi)
+    fb.op('Mov', dst=pf, src=one)
     fb.op('JAlways', offset='cvs_end')
     fb.label('cvs_cov')
     # it also covers the votes the factions that have not committed (and are not publicly at war with the leader) may
@@ -925,6 +986,14 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JEq', a=fre, b=zi, offset=flf)
     fb.op('Mov', dst=fls, src=fb.string('free'))
     fb.label(flf)
+    flp = _uid('cvfp')
+    fb.op('JEq', a=pf, b=zi, offset=flp)
+    fb.op('Mov', dst=fls, src=fb.string('pool'))
+    fb.label(flp)
+    flz = _uid('cvfz')
+    fb.op('JEq', a=szf, b=zi, offset=flz)
+    fb.op('Mov', dst=fls, src=fb.string('size'))
+    fb.label(flz)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'vote'), ('r', b.cast(fb.get(tr, 'kind'), 'String')), ('n', now),
              ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('pl', pl), ('inf', inf0),

@@ -125,9 +125,38 @@ def emit_reach(fb, b, cx, x, inc, nx, cost, facs, nf, dst):
     fb.label(dn)
 
 
-def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf):
+def emit_pursuer_reach(fb, b, cx, lm, tgf, nx, dst):
+    """f64 register `dst` = the score the leader `tgf` (the faction the deny is about: public) can still add to its Governor
+    charter before the investment deadline, one click per pass like `emit_reach`: s x (c x m - c (c - 1) / 2) with m =
+    ceil(days left), s = its increment / m, c = min(passes, floor(its Influence / CN_INV_COST)); 0 with no pass left."""
+    f64 = cx.t('f64')
+    zero = b.const('f64', 0)
+    m, sy, pp, c, t, sf = (fb.reg(f64) for _ in range(6))
+    within, dn = _uid('cnpw'), _uid('cnpd')
+    fb.op('Mov', dst=dst, src=zero)
+    fb.op('Add', dst=m, a=nx, b=b.const('f64', 0.9997))
+    fb.op('ToSFloat', dst=m, src=b.to_int(m))
+    fb.op('JSLt', a=m, b=b.const('f64', 2), offset=dn)
+    fb.op('ToSFloat', dst=sy, src=b.call(LM + 'getInvestmentIncrement', lm, tgf))
+    fb.op('SDiv', dst=sy, a=sy, b=m)
+    fb.op('Sub', dst=pp, a=m, b=b.const('f64', 1))
+    fb.op('SDiv', dst=c, a=b.call('ent.Faction.getResource', tgf, b.const('i32', RES_INFLUENCE)), b=b.const('f64', CN_INV_COST))
+    fb.op('ToSFloat', dst=c, src=b.to_int(c))
+    fb.op('JSLte', a=c, b=pp, offset=within)
+    fb.op('Mov', dst=c, src=pp)
+    fb.label(within)
+    fb.op('Mul', dst=t, a=c, b=m)
+    fb.op('Sub', dst=sf, a=c, b=b.const('f64', 1))
+    fb.op('Mul', dst=sf, a=sf, b=c)
+    fb.op('SDiv', dst=sf, a=sf, b=b.const('f64', 2))
+    fb.op('Sub', dst=t, a=t, b=sf)
+    fb.op('Mul', dst=dst, a=t, b=sy)
+    fb.label(dn)
+
+
+def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf):
     """The cheaper deny. While `obj` is `deny` and the Governor charter (id `gk`) is on course for the next agenda (score at
-    least CN_CHARTER_MIN and not below the best other eligible charter's, id `csk`; String, null when the estimate found no
+    least CN_CHARTER_MIN, or short of it but within the leader `tgf`'s own reach before the lock, `emit_pursuer_reach`; and not below the best other eligible charter's, id `csk`; String, null when the estimate found no
     other eligible charter; both scores are read now, so a click of another denier in the same pass counts), invest in `csk`
     until its score is above the Governor charter's: `chooseNextCharter` takes the highest score and a tie goes to the
     charter invested earlier, so the target is the Governor charter's score + 1. Each click costs
@@ -149,7 +178,17 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf):
     fb.op('JNull', reg=csk, offset=done)
     fb.op('Mov', dst=sc, src=b.call(LM + 'getCharterPriority', lm, gk))
     fb.op('Mov', dst=cs, src=b.call(LM + 'getCharterPriority', lm, csk))
-    fb.op('JSLt', a=sc, b=b.const('i32', CN_CHARTER_MIN), offset=done)  # below the minimum it is not chosen at all
+    # below the minimum it is not chosen at all, but the leader `tgf` (the deny's public target) keeps clicking: judged on the
+    # score it can still reach before the lock, not on today's (govlead 012646: Harkonnen reached 52 at g481, four days before
+    # the council, when the coalition's reach was 27 against 53; at 27 with eight days left it was 105 against 28)
+    okmin = _uid('cnbm')
+    fb.op('JSGte', a=sc, b=b.const('i32', CN_CHARTER_MIN), offset=okmin)
+    fpr, fsc = fb.reg(f64), fb.reg(f64)
+    emit_pursuer_reach(fb, b, cx, lm, tgf, nx, fpr)
+    fb.op('ToSFloat', dst=fsc, src=sc)
+    fb.op('Add', dst=fsc, a=fsc, b=fpr)
+    fb.op('JSLt', a=fsc, b=b.const('f64', CN_CHARTER_MIN), offset=done)
+    fb.label(okmin)
     fb.op('JSGt', a=cs, b=sc, offset=done)  # another charter already leads
     fb.op('Mov', dst=inc, src=b.call(LM + 'getInvestmentIncrement', lm, x))
     fb.op('JSLte', a=inc, b=zi, offset=done)

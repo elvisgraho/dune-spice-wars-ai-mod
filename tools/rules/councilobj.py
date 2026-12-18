@@ -275,7 +275,7 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
              ('inf', inf0), ('inf2', inf1), ('obj', obj), ('cs', cs), ('tg', tgt), ('res', er)])
     fb.label(idone)
     # ---- deny: keep the Governor charter off the next agenda by out-investing it, when that is cheaper than the ballot
-    emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf)
+    emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
 
 
 def gov_finish(fb, b, cx, fac, dst, missing):
