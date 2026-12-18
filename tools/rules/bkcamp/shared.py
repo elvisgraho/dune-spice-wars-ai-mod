@@ -30,6 +30,7 @@ BC_DR_T = 2          # ... re-sent this often while idle there (an idle army: at
 BC_DR_BUSY_T = 20    # ... and this often while it has an action running (its ArmySiege walk: not restarted)
 BC_DEP_SUP = 0.5     # muster / direct raze before its wave left: below this supply share or BC_DEP_LIFE life an army
 BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
+BC_VAN_SUP = 0.9     # AI_UnitSupply_LowValue (data): vanilla sends an idle army under this supply share to resupply; at or above it none does
 BC_ARR_FIGHT_S = 30  # s of ring fight the arrival projection charges in supply (one day: the ring melts within ~35 s, killplan 20261217-231522; the drain
                      # does not rise in a fight, `Army_Supply_DrainCombatRatio` 1, so it is the walk's drain continued; a guess)
 BC_ARR_LIFE_DMG = 0.4  # ... and the life an army must keep at its end when the base is damaged (below BC_DMG_LIFE): finished by what arrives (a guess)
@@ -310,7 +311,7 @@ def _detour(fb, b, cx, e, bb, leg):
     return dtr
 
 
-def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=False, march=False):
+def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=False, march=False, idle=False):
     """The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring and fight there
     with enough life; label `ok` is placed after the test (an army without supply passes). Projection: supply on arrival = supply - SUP_U x
     the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit), less the
@@ -328,7 +329,13 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     who is counted, sent and pulled, no count -> march -> pull flip-flop): no entry life floor, the life it has now less the days it would
     walk dry is the test; and only while the way back to our land is shorter than the walk still ahead (nearer the ring than home, it walks on).
     `full`: the same projection for the army at its max supply and whole (diagnostic split of the gate's refusals in the
-    `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now)."""
+    `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now).
+    `idle` (with `full`): the max supply is credited only to an army vanilla's idle resupply will take (supply share under
+    BC_VAN_SUP, `AI_UnitSupply_LowValue`: a Resupply trip to a village refills it, then it is the dispatch's again); at or above it
+    nothing refills the army, so it is judged at the supply it has. One supply for the member's reach test (`gfar`, `nrch`, Pm's
+    `sh`) and the dispatch's refill gate: killplan 20261218-052625, go 1: 12 of Smugglers' 15 armies stood 100 s at su 99-93 %
+    (no drain on our ground, no trip: vanilla starts one under 90 %), `gfar` passed them at max supply (`sh` 426k, Pm 652k opened the
+    go) and the dispatch refused them `skip refill` (the walk missed BC_DEP_LIFE by the 1-7 % share): held, never sent, never `gofoot`."""
     u = _uid('ag')
     if not (full or march):
         fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=refill)
@@ -402,7 +409,17 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
     # supply on arrival, less the fight's cost: what is short is walked at 0 supply, up to the whole max health a day
     # (DRY_DEATH_D / REVERSING "Supply Drop", `Army_Supply_NoSupplies_MaxHealthDamageRatio` 1: 50 supply short = 1 day = all the life)
     fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
-    fb.op('Sub', dst=leg, a=b.call('ent.Army.get_maxSupply' if full else 'ent.Army.get_supply', a), b=leg)
+    sup = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=sup, src=b.call('ent.Army.get_supply', a))
+    if full:
+        if idle:
+            sq = fb.reg(cx.t('f64'))
+            fb.op('SDiv', dst=sq, a=sup, b=b.call('ent.Army.get_maxSupply', a))
+            fb.op('JSGte', a=sq, b=_ratio(fb, b, BC_VAN_SUP), offset=u + 'vs')
+        fb.op('Mov', dst=sup, src=b.call('ent.Army.get_maxSupply', a))
+        if idle:
+            fb.label(u + 'vs')
+    fb.op('Sub', dst=leg, a=sup, b=leg)
     fb.op('Sub', dst=leg, a=fc, b=leg)  # the supply it falls short of (<= 0: none)
     fb.op('JSLte', a=leg, b=b.const('f64', 0), offset=ok)
     fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, 1 / (SUP_DRAIN_S * 30)))  # days at 0 supply = the max health ratio lost

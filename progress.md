@@ -845,9 +845,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   285+) never could. A level-1 member's strike on its `vtgt` leader's own village now skips the way-home term (arrival and
   vanilla's check still bind; level 2 and neutral villages keep it). Fremen's Alifin `weak` (H 1.4-1.7M vs M 390-500k) is
   right; Harkonnen (sd 273-366, `am` 0) is geometry (foothold: Built (24)); Smugglers `am` 8-14 of `as` 36-47 is refill
-  (agent running on `skip refill`). Check: `raid refuse why ready` `ns` on leader villages falls, `raid start` `lib` true or
+  (Built (27)). Check: `raid refuse why ready` `ns` on leader villages falls, `raid start` `lib` true or
   strat Annex on leader villages, no InsufficientSupply cancels, strand / loss rows of one-way strikes. Open (agent
-  running): the members do not pool on one leader village. Agent running: the leader's own Annex stall at 29.3k. Built (25) (fb658ba,
+  running): the members do not pool on one leader village. Agent running: the leader's own Annex stall at 29.3k. Built
+  (27) (d325f79, 927952b, unrun): the member's reach test credited max supply to every army (`_arrive_gate(full=True)`)
+  while the dispatch used its own supply; supply refills only at a village (vanilla's Resupply trip under 0.9, or an
+  annex), so in go 1 (g1650-1785) 12 of Smugglers' 15 armies at su 93-99 % (d 988-999) were never refilled: `pmx sh` 426k
+  opened the go (dropping the muster's Ashesek capture with 12 armies) and the dispatch refused them `skip refill`. The
+  go's `nrch` and Pm's `sh` now credit max supply only under `BC_VAN_SUP` 0.9; above it the army is judged at its own
+  supply: `gfar` (the foothold capture goes on and its annex refills) or sent. No top-up order of ours (no in-place
+  refill, ~43 s round trip). Check: a stack at 90-100 % 600+ out shows `pmx` `gfar`, `footcap` / `footgo` continue, no
+  `phase 2` then `nogo low`. Left: a member with some passing armies keeps its `gfar` ones idle (the muster does not run
+  beside the go's march). Built (25) (fb658ba,
   unrun): the three `kabort` gos (g1800 / 2285 / 2615) left each member's armies together at `gdep` from 100-640 out, so
   they stood strung ~480 along the route; the defenders (0.4-0.6M) met the leading armies alone at the hops (`retreat` raw
   0-33, 12 of 12 / 17 of 18 marchers fled), `onring` n 1 against floors 170-193k. Go 2 held 218k against a 170k floor
