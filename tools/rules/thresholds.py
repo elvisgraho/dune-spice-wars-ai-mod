@@ -949,10 +949,10 @@ RR_TTL = 120          # s a request stays live after its owner last posted it (a
 RR_P_CAMPAIGN = 50    # priority of the base-kill campaign's request (Siege Incentives); 0-100: 100 survival, 50 campaign, 10 opportunistic
 RR_MAX_OWNERS = 6     # owners in rules/research.py OWNERS (the `req` log mask and pick signature hold 6 bits)
 RR_P_GROW = 45        # priority of the expansion request (cheaper Annex, Lay of the Land), under the campaign's, over the passive's
-PASSIVE_HEG_PRICE = 10  # score units per Hegemony / day of a passive building (Crafts Workshop 8 / day: 80 at the start of the race, x (30000 - h) / 30000 later; rules/econ.py
+PASSIVE_HEG_PRICE = 12  # score units per Hegemony / day of a passive building (Crafts Workshop 8 / day: 96 at the start of the race, x (30000 - h) / 30000 later; rules/econ.py
                       # `_passive_worth`, also the swap's worth of the workshop). Replaces the flat CRAFTS_BONUS 40 (killplan 20261218-140258: Atreides' first workshop came 1270 game s
                       # after its unlock at 40 - 25 Solari upkeep, Harkonnen's priced up to -5 while Solari was short and none was built; the value model's other producers
-                      # score 10-40 a day, Water Extractor +50). A guess: the match is judged by the 30k that ends it, so a day of passive Hegemony beats a day of any resource
+                      # score 10-40 a day, Water Extractor +50). Must clear the Main_* picks' 45 after the Solari upkeep (25 at value 1) so `reserve` (highest score holds the Plascrete) does not hold the 150 behind a 500 (Fremen g2720-4765, 140258: stock 495 waiting on a Main_ResearchCenter), and Smugglers' Eygah (full special village, workshop `new` 3-12, then -7) got a Missile Battery, Recruitment Office and Dew Collector first. A guess: the match is judged by the 30k that ends it, so a day of passive Hegemony beats a day of any resource
 HEG_PRICE = 6         # Solari-equivalent value of 1 Hegemony point (rules/pillagecost.py only; the workshop swap used it until PASSIVE_HEG_PRICE). A guess
 RR_P_PASSIVE = 44     # priority of the Crafts Workshop unlock request (passive Hegemony): under the campaign's, reach's and the expansion request's, over the cap owners' (killplan 20261218-140258: Atreides' HighCommand (RR_P_AUTH 41) ran g1721-2522, the unlock came g2945; each workshop pays 8 a day, the +20% Authority of HighCommand ~2-5)
 RR_P_CAP = 42         # priority of the capped army's request for the Command Post unlock (+CP): under the expansion request's and the passive's (RR_P_PASSIVE 44)
