@@ -190,7 +190,7 @@ Observed by `rules/choam.py` (row `choam`, maps `chfin` / `chlim`; TESTBED "CHOA
 - **Legal quote.** `getShareBuyPrice(f)` f@14271 = `sharePrice x getBuyingFactor(f)`; the factor is `CMarket_Share_Price_BuyFactor`
   1.4 x the faction's attribute 1664 (`CMarket_Share_BuyPrice_MRatio`: CHOAM Support 0.85, Harkonnen Extortion 0.85 while
   oppressing). One price per share for the whole lot. `getShareSellPrice` f@14273 = `sharePrice x` 0.8 (`SellFactor`) x attribute
-  1669 (`CMarket_Share_SellPrice_MRatio`: Insider Trader 0.5 listed in data; Insider Trading dev x1.2). A buy then multiplies
+  1669 (`CMarket_Share_SellPrice_MRatio`: Insider Trader 0.5 listed in data; Insider Trading dev x1.2). **Measured (125938, g1523-1558, 5-lots):** the quote went 25.0 -> 34.7 over 40 shares (open pool 243 -> 191) and to 42.7 by g1614 with no purchase, ~10 x kb / total in the exponent, not the 1.5 / total below: the quote follows the open pool (computeSharesPrice target), so a block's price is `rules/chstake.py` CH_RUN_IMPACT, sales brought it back (4272 -> 2899 over 8 sales). A buy then multiplies
   `sharePrice` by total / (total - qty x 1.5) (`_IncreasePerShareTransaction`; a sale divides by the same). The base price
   moves 10x per day (`computeSharesPrice` f@14253: pulled to `getTargetPrice` by elasticity 0.1, plus a volatility term that
   depends on the pool against `CMarket_Share_Price_TargetOpen` 250 x the Minor Houses' share).
